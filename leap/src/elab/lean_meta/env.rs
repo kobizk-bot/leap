@@ -11231,30 +11231,40 @@ lean_rt::prim! {
     /// `importedEntries` across every imported module.
     fn get_module_entries[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Ref, m: Ref, level: u8) -> Obj {
         let checked = Env::resolve(rt, env)?;
-        if !checked.engine() || !m.is_scalar() || !super::file_build() {
-            return rt.fallback_fn((inst, ext, env, m, level));
-        }
         let exts = if level == 0 { checked.exts() } else { checked.get().field(1) };
         if lean_states(exts) {
             return rt.fallback_fn((inst, ext, env, m, level));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
-        let module_idx = m.unbox();
-        let server_view = (level != 0).then(|| exts.external_word()).flatten().and_then(|(k, v)| (k == K_SERVER_EXTS).then_some(v));
-        let ei = ext_idx(ext.field(0));
-        let res = realize::with_environment(rt, checked, |rt| {
-            if let Some(view) = server_view {
-                single_module_server_entries(rt, view, ei, module_idx)
-            } else {
-                let current = rt.elab().module;
-                single_module_decl_entries(rt, current, ei, module_idx)
+        if checked.engine() && m.is_scalar() && super::file_build() {
+            let module_idx = m.unbox();
+            let server_view = (level != 0).then(|| exts.external_word()).flatten().and_then(|(k, v)| (k == K_SERVER_EXTS).then_some(v));
+            let ei = ext_idx(ext.field(0));
+            let res = realize::with_environment(rt, checked, |rt| {
+                if let Some(view) = server_view {
+                    single_module_server_entries(rt, view, ei, module_idx)
+                } else {
+                    let current = rt.elab().module;
+                    single_module_decl_entries(rt, current, ei, module_idx)
+                }
+            })?;
+            match res {
+                SingleModule::Entries(Some(s)) => return Ok(s.into_obj()),
+                SingleModule::Entries(None) => return Ok(empty_array().to_owned()),
+                SingleModule::Fallback | SingleModule::OutOfRange => {}
             }
-        })?;
-        match res {
-            SingleModule::Entries(Some(s)) => Ok(s.into_obj()),
-            SingleModule::Entries(None) => Ok(empty_array().to_owned()),
-            SingleModule::Fallback | SingleModule::OutOfRange => rt.fallback_fn((inst, ext, env, m, level)),
         }
+        // Lean 4.37 marks `EnvExtension.getStateImpl` `@[inline]`, so `getModuleEntries._redArg`
+        // indexes `exts` as a Lean `Array` directly and cannot run via `fallback_fn` on our
+        // external extension state representation.
+        let s = state_from_array(rt, ext.field(0), exts)?;
+        let imported_entries = s.ref_handle().field(0);
+        if let Some(idx) = m.is_scalar().then(|| m.unbox())
+            && idx < imported_entries.array_len()
+        {
+            return Ok(imported_entries.array_get(idx).to_owned());
+        }
+        Ok(empty_array().to_owned())
     }
 }
 
@@ -11263,29 +11273,37 @@ lean_rt::prim! {
     /// building `irBaseExts` across every imported module.
     fn get_module_ir_entries[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Ref, m: Ref) -> Obj {
         let checked = Env::resolve(rt, env)?;
-        if !checked.engine() || !m.is_scalar() || !super::file_build() {
-            return rt.fallback_fn((inst, ext, env, m));
-        }
-        if checked.kernel().field(4).external_word() != Some((K_IR_EXTS, 0)) {
+        let ir_exts = checked.kernel().field(4);
+        if lean_states(ir_exts) {
             return rt.fallback_fn((inst, ext, env, m));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
-        let module_idx = m.unbox();
-        let ext_base = ext.field(0);
-        let res = realize::with_environment(rt, checked, |rt| -> R<Option<Ref<'static>>> {
-            let current = rt.elab().module;
-            if module_idx >= imported(rt, current)?.srcs.len() {
-                return Ok(None);
+        if checked.engine() && m.is_scalar() && super::file_build() && ir_exts.external_word() == Some((K_IR_EXTS, 0)) {
+            let module_idx = m.unbox();
+            let ext_base = ext.field(0);
+            let res = realize::with_environment(rt, checked, |rt| -> R<Option<Ref<'static>>> {
+                let current = rt.elab().module;
+                if module_idx >= imported(rt, current)?.srcs.len() {
+                    return Ok(None);
+                }
+                match single_module_imported_entries(rt, current, ext_base, module_idx)? {
+                    Some((ir_arr, _)) => Ok(Some(ir_arr.unwrap_or_else(empty_array))),
+                    None => Ok(None),
+                }
+            })?;
+            if let Some(arr) = res {
+                return Ok(arr.to_owned());
             }
-            match single_module_imported_entries(rt, current, ext_base, module_idx)? {
-                Some((ir_arr, _)) => Ok(Some(ir_arr.unwrap_or_else(empty_array))),
-                None => Ok(None),
-            }
-        })?;
-        match res {
-            Some(arr) => Ok(arr.to_owned()),
-            None => rt.fallback_fn((inst, ext, env, m)),
         }
+        // Lean 4.37 marks `EnvExtension.getStateImpl` `@[inline]` into `getModuleIREntries._redArg`.
+        let s = state_from_array(rt, ext.field(0), ir_exts)?;
+        let imported_entries = s.ref_handle().field(0);
+        if let Some(idx) = m.is_scalar().then(|| m.unbox())
+            && idx < imported_entries.array_len()
+        {
+            return Ok(imported_entries.array_get(idx).to_owned());
+        }
+        Ok(empty_array().to_owned())
     }
 }
 
