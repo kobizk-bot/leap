@@ -60,6 +60,15 @@ pub(super) struct ModuleMessages {
     kernel_mark: usize,
     /// Whether the last line is one the module printed without ending it (`print_console`).
     open: bool,
+    /// Stream writes survive backtracking, independently of the current message log.
+    output: Option<CommandOutput>,
+}
+
+/// `IO.FS.withIsolatedStreams` around a file command or snapshot task.
+pub(super) struct CommandOutput {
+    pos: u32,
+    stderr: bool,
+    text: String,
 }
 
 impl ModuleMessages {
@@ -308,10 +317,10 @@ impl<C: Core> Elab<C> {
         self.emit_range(&reference, pos, end, Severity::Error, text.into(), None)
     }
 
-    /// Drain the command's rendered structured messages (including snapshot tasks and exponent warnings)
-    /// for LSP diagnostic streaming.
-    pub(crate) fn take_command_messages(&mut self) -> (Vec<Rc<Message>>, Vec<String>) {
+    /// Finish the command's own messages before reporting the snapshot tasks it spawned.
+    fn finish_command_log(&mut self) -> (MessageLog, Vec<String>) {
         let refused = self.log_refused_exponents();
+        let output = self.finish_output(None);
         let reported = match self.messages.snapshot_tasks.take() {
             Some(tasks) => self.report_snapshot_tasks(tasks),
             None => Ok(()),
@@ -324,7 +333,15 @@ impl<C: Core> Elab<C> {
         if let Err(e) = refused {
             extra_errors.push(format!("exponent warnings: {e:?}"));
         }
-        let messages = std::mem::take(&mut self.messages);
+        if let Err(e) = output {
+            extra_errors.push(format!("command output: {e:?}"));
+        }
+        (std::mem::take(&mut self.messages), extra_errors)
+    }
+
+    /// Drain the command's rendered structured messages for LSP diagnostic streaming.
+    pub(crate) fn take_command_messages(&mut self) -> (Vec<Rc<Message>>, Vec<String>) {
+        let (messages, extra_errors) = self.finish_command_log();
         let mut out: Vec<Rc<Message>> = messages.iter().filter(|m| !m.reported).cloned().collect();
         if !out.iter().any(|m| m.severity == Severity::Error) {
             for reason in &messages.suppressed_kernel_refusals {
@@ -402,20 +419,9 @@ impl<C: Core> Elab<C> {
     /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a
     /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
-        let refused = self.log_refused_exponents();
-        let reported = match self.messages.snapshot_tasks.take() {
-            Some(tasks) => self.report_snapshot_tasks(tasks),
-            None => Ok(()),
-        };
-        self.render_message_texts();
-        let mut errors = self.messages.errors_since(0);
-        if let Err(e) = reported {
-            errors.push(format!("snapshot tasks: {e}"));
-        }
-        if let Err(e) = refused {
-            errors.push(format!("exponent warnings: {e:?}"));
-        }
-        let messages = std::mem::take(&mut self.messages);
+        let (messages, extra_errors) = self.finish_command_log();
+        let mut errors = messages.errors_since(0);
+        errors.extend(extra_errors);
         if errors.is_empty() {
             errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
         }
@@ -552,11 +558,29 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// What Lean code writes to the process's standard output or error while the module elaborates: `lean` prints it
-    /// where it is written, after the earlier commands' messages and before the current command's own, which it prints
-    /// when the command ends. The module's message lines take it verbatim.
-    pub(crate) fn print_console(&mut self, text: &str) {
+    /// `Language.Lean.doElab` and `wrapAsyncAsSnapshot` isolate stdout and, by default, stderr together.
+    pub(super) fn start_output(&mut self, pos: u32) -> Option<CommandOutput> {
+        let stderr = self.scope_option("stderrAsMessages").as_deref() != Some("false");
+        self.module_messages.output.replace(CommandOutput { pos, stderr, text: String::new() })
+    }
+
+    /// Report a stream's contents as one message at the command or task's start, even on failure.
+    pub(super) fn finish_output(&mut self, outer: Option<CommandOutput>) -> R<()> {
+        let Some(output) = std::mem::replace(&mut self.module_messages.output, outer) else { return Ok(()) };
+        if output.text.is_empty() { return Ok(()); }
+        let suppress = std::mem::replace(&mut self.suppress_elab_errors, false);
+        let r = self.emit_range(&Syntax::missing(), output.pos, None, Severity::Information, output.text.into(), None);
+        self.suppress_elab_errors = suppress;
+        r
+    }
+
+    /// Writes outside an isolated stream go directly to the module's message lines.
+    pub(crate) fn print_console(&mut self, fd: i32, text: &str) {
         if text.is_empty() {
+            return;
+        }
+        if let Some(output) = &mut self.module_messages.output && (fd == 1 || output.stderr) {
+            output.text.push_str(text);
             return;
         }
         let (body, open) = match text.strip_suffix('\n') { Some(body) => (body, false), None => (text, true) };
@@ -628,9 +652,9 @@ mod tests {
         el.log_at(&r, Severity::Information, "first".into()).unwrap();
         el.command_logged_errors();
         el.log_at(&r, Severity::Warning, "own".into()).unwrap();
-        el.print_console("a\n\nb");
-        el.print_console("c\n");
-        el.print_console("d");
+        el.print_console(1, "a\n\nb");
+        el.print_console(2, "c\n");
+        el.print_console(1, "d");
         assert_eq!(el.take_module_messages(), ["1:0: info: first", "a", "", "bc", "d1:0: warning: own"]);
     }
 

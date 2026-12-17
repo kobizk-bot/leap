@@ -763,3 +763,18 @@ fn info_tree_terms_keep_their_metavariables() {
 fn nested_command_preserves_mctx_depth() {
     check_project(&[("Aeneas", include_str!("../fixtures/nested_command_mctx_depth.lean"))]);
 }
+
+#[test]
+fn tactic_diagnostics_keep_enclosing_term_and_command_macros() {
+    check_project(&[("Aeneas", include_str!("../fixtures/term_macro_diagnostics.lean"))]);
+}
+
+#[test]
+fn commands_and_proof_tasks_capture_their_own_output() {
+    let project = check_project(&[("Aeneas", include_str!("../fixtures/isolated_output.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap();
+    assert_eq!(messages, concat!(
+        "20:21-20:32: info: logged\n20:0: info: first second\n\n",
+        " second\n23:21-23:32: info: logged\n23:0: info: first\n",
+    ));
+}

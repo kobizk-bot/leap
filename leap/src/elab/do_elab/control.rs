@@ -345,7 +345,7 @@ impl<C: Core> Elab<C> {
         if is_pattern {
             return err("A `do←` binder must be a variable. Bind a variable and `match` on it in the body.");
         }
-        let lifted = self.with_fun_binders(&binders, &self.null(vec![]), Some(slot_ty), |me, xs, _| {
+        let lifted = self.with_fun_binders(&binders, Some(slot_ty), |me, xs, _| {
             let body = me.forwarder_lift(ctx, &forwarder, |me, ctx, pc| me.elab_do_seq(ctx, &arg.body, pc, true))?;
             me.m.mk_lambda(xs, body)
         })?;

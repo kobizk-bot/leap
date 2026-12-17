@@ -579,7 +579,7 @@ impl<C: Core> Host for MetaHost<C> {
         if rt.host.console_to_process || !rt.host.has_elab() {
             return lean_rt::prims::io::write_process(rt, fd, b);
         }
-        rt.elab().print_console(&String::from_utf8_lossy(b));
+        rt.elab().print_console(fd, &String::from_utf8_lossy(b));
         Ok(())
     }
     fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, previous: usize) -> lean_rt::interp::R<Obj> { env::retain_cell_value(rt, value, previous) }

@@ -3119,9 +3119,10 @@ impl Workspace {
         announced_resolving: &mut bool,
     ) -> Option<Result<Plan, PlanError>> {
         let githash = resolver_githash(resolver);
+        let tc_key = crate::artifact::hex(&load_set(&self.base).key());
         let frontend = load_frontend_options(resolver);
         let crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: catalog_obs, mutated } =
-            crate::build::toml_workspace::resolve_workspace(&self.dir, &self.prefix, &githash, frontend.as_ref())
+            crate::build::toml_workspace::resolve_workspace(&self.dir, &self.prefix, &githash, &tc_key, frontend.as_ref())
         else {
             return None;
         };
@@ -3266,17 +3267,19 @@ impl Workspace {
         {
             return res;
         }
-        if let Some(res) = self.try_plan_from_native_toml(
-            &resolver,
-            &leap,
-            &given,
-            targets,
-            &entry,
-            &diag_plan_path,
-            is_no_targets,
-            cfg,
-            announced_resolving,
-        ) {
+        if !cfg.reconfigure
+            && let Some(res) = self.try_plan_from_native_toml(
+                &resolver,
+                &leap,
+                &given,
+                targets,
+                &entry,
+                &diag_plan_path,
+                is_no_targets,
+                cfg,
+                announced_resolving,
+            )
+        {
             return res;
         }
         let resolver = self.prepared_resolver(cfg);
@@ -3365,7 +3368,7 @@ impl Workspace {
                 let _ = std::fs::remove_file(after_obs);
             }
             let mut meta_handled = false;
-            let mut resolved: Option<Result<(Plan, Vec<u8>, Vec<PathBuf>, crate::build::plan::WorkspaceCatalog), String>> = None;
+            let mut resolved: Option<Result<(Plan, Vec<u8>, Vec<PathBuf>, crate::build::plan::WorkspaceCatalog, Vec<crate::build::toml_workspace::ExtractedPkgConfig>), String>> = None;
             let mut inline_natives_sent = false;
             let mut inline_stock_sent = false;
             let (code, observed, output) = run_resolver_interactive(
@@ -3385,16 +3388,17 @@ impl Workspace {
                             serde_json::from_slice::<crate::build::plan::WorkspaceMeta>(&bytes)
                                 .map_err(|e| format!("{}: {e}", meta_out.display()))
                         })
-                        .and_then(|meta| {
+                        .and_then(|mut meta| {
                             let catalog = meta.to_catalog();
+                            let pkg_configs = std::mem::take(&mut meta.pkg_configs);
                             crate::build::plan::resolve_from_meta(meta, &self.kept(), &self.dir)
                                 .map(|(plan, scanned)| {
                                     let json = serde_json::to_vec(&plan).expect("serialize build plan");
-                                    (plan, json, scanned, catalog)
+                                    (plan, json, scanned, catalog, pkg_configs)
                                 })
                         });
                     let _ = std::fs::remove_file(&meta_out);
-                    if let Ok((ref plan, ref json, _, _)) = res {
+                    if let Ok((ref plan, ref json, _, _, _)) = res {
                         if !is_no_targets {
                             let _ = write_atomic(&diag_plan_path, json);
                         }
@@ -3472,7 +3476,7 @@ impl Workspace {
                     LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
                 }
             }
-            let (plan, plan_bytes, scanned_files, catalog) = match resolved {
+            let (plan, plan_bytes, scanned_files, catalog, pkg_configs) = match resolved {
                 Some(Ok(r)) => r,
                 Some(Err(msg)) => return Err(PlanError::Failed(format!("{msg}\n").into_bytes())),
                 None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
@@ -3571,6 +3575,14 @@ impl Workspace {
                 self.flush_plan_store();
                 let entry_bg = entry.clone();
                 let ctx_bg = plan_cache::context_key(&resolver, &leap, &self.dir, &self.prefix);
+                if !pkg_configs.is_empty()
+                    && output.is_empty()
+                    && !self.lake_config_dir().join("has-messages").exists()
+                    && plan_cache::can_cache(&catalog_obs)
+                {
+                    let tc_key = crate::artifact::hex(&load_set(&self.base).key());
+                    crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, &catalog_obs);
+                }
                 let catalog_entry_bg = self.workspace_catalog_entry(&resolver, &leap);
                 let catalog_bytes = serde_json::to_vec(&catalog).ok();
                 let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
@@ -6898,6 +6910,8 @@ const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 
 /// The source of `LeapServer`, the LSP request adapter (leap/lean-meta/LeapServer.lean).
 const LEAP_SERVER: &str = include_str!("../lean-meta/LeapServer.lean");
+const BUNDLED_MATHLIB_LAKEFILE: &[u8] = include_bytes!("../../release/cache-workspaces/mathlib/lakefiles/mathlib.lean");
+const BUNDLED_PROOFWIDGETS_LAKEFILE: &[u8] = include_bytes!("../../release/cache-workspaces/mathlib/lakefiles/proofwidgets.lean");
 
 /// The reference index's entries of `plan`'s modules.
 fn workspace_module_infos(plan: &Plan) -> Vec<crate::lsp::refs::WorkspaceModuleInfo> {
@@ -7032,8 +7046,9 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
     let missing: Vec<&str> = modules.iter().copied().filter(|m| !rows.contains_key(*m)).collect();
     if !missing.is_empty() {
         let githash = resolver_githash(&resolver_path);
+        let tc_key = crate::artifact::hex(&load_set(&toolchain).key());
         let frontend = load_frontend_options(&resolver_path);
-        let native = match crate::build::toml_workspace::resolve_workspace(dir, &prefix, &githash, frontend.as_ref()) {
+        let native = match crate::build::toml_workspace::resolve_workspace(dir, &prefix, &githash, &tc_key, frontend.as_ref()) {
             crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: obs, mutated } => {
                 crate::build::plan::lake_options_from_catalog(&catalog, &missing).map(|res| (res, obs, mutated))
             }
@@ -7138,10 +7153,74 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
             let fe_path = out.join("frontend-options.json");
             std::fs::write(&fe_path, &output)
                 .unwrap_or_else(|e| fail(&format!("{}: {e}", fe_path.display())));
+            bundle_prebuilt_pkg_configs(&set_dir, &base_set, &out, &on);
         }
     }
     bundle_toolchain_startup_snapshots(&base, &out);
     0
+}
+
+/// Pre-evaluate the pinned `mathlib` and `proofwidgets` `lakefile.lean` configurations using the
+/// freshly built `LakeOptions` resolver and ship them in `out/package-configs/<key>.json` so
+/// Mathlib-dependent `lakefile.toml` workspaces resolve natively without starting `LakeOptions`.
+fn bundle_prebuilt_pkg_configs(
+    resolver_set: &Path,
+    base_set: &crate::build::deps::DependencySet,
+    out: &Path,
+    toolchain_env: &(&str, String),
+) {
+    let leap = std::env::current_exe().expect("this executable");
+    let tc_key = crate::artifact::hex(&base_set.key());
+    let githash = resolver_githash(resolver_set);
+    let temp = TempDir::new("leap-bundle-pkgcfg");
+    let work = temp.path();
+    let install_path = try_toolchain_prefix()
+        .unwrap_or_else(|_| work.to_path_buf())
+        .display()
+        .to_string();
+    let dest_dir = out.join("package-configs");
+    let env = [toolchain_env.clone(), ("LEAN_GITHASH", githash)];
+
+    let eval_one = |name: &str, source_bytes: &[u8], opts: &[(String, String)], tag: &str| {
+        let pkg_dir = work.join(format!("{name}-{tag}"));
+        std::fs::create_dir_all(&pkg_dir).expect("create bundled pkg-config dir");
+        let lakefile = pkg_dir.join("lakefile.lean");
+        std::fs::write(&lakefile, source_bytes).expect("write bundled lakefile.lean");
+        let out_json = work.join(format!("{name}-{tag}.json"));
+        let opts_json = serde_json::to_string(opts).expect("serialize lakeOpts");
+        let args = [
+            String::from("pkg-config"),
+            out_json.display().to_string(),
+            install_path.clone(),
+            lakefile.display().to_string(),
+            opts_json,
+        ];
+        let (code, _, output) = run_resolver(resolver_set, &args, &leap, &pkg_dir, &env);
+        if code != 0 {
+            fail(&format!(
+                "bundle-programs: LakeOptions pkg-config failed for {name} ({tag}): {}",
+                String::from_utf8_lossy(&output)
+            ));
+        }
+        let bytes = std::fs::read(&out_json)
+            .unwrap_or_else(|e| fail(&format!("bundle-programs: read {}: {e}", out_json.display())));
+        let extracted: crate::build::toml_workspace::ExtractedPkgConfig = serde_json::from_slice(&bytes)
+            .unwrap_or_else(|e| fail(&format!("bundle-programs: invalid pkg-config JSON for {name}: {e}")));
+        crate::build::toml_workspace::write_bundled_pkg_config(&dest_dir, &tc_key, source_bytes, &extracted)
+            .unwrap_or_else(|e| fail(&format!("bundle-programs: write package-config for {name}: {e}")));
+        extracted
+    };
+
+    let mathlib = eval_one("mathlib", BUNDLED_MATHLIB_LAKEFILE, &[], "default");
+    eval_one("proofwidgets", BUNDLED_PROOFWIDGETS_LAKEFILE, &[], "default");
+    let mut seen_pw_opts: Vec<Vec<(String, String)>> = vec![Vec::new()];
+    for dep in &mathlib.pkg.deps {
+        if dep.name == "proofwidgets" && !seen_pw_opts.contains(&dep.opts) {
+            let tag = format!("opt{}", seen_pw_opts.len());
+            eval_one("proofwidgets", BUNDLED_PROOFWIDGETS_LAKEFILE, &dep.opts, &tag);
+            seen_pw_opts.push(dep.opts.clone());
+        }
+    }
 }
 
 /// Recursively copy directory `src` into `dst`, skipping lock/temporary files and `module-visibility.bin`
@@ -8172,9 +8251,10 @@ fn try_workspace_plan_with_progress(
         return Ok(plan);
     }
     crate::build::lsp_env::lsp_phase("plan: cache miss");
+    let tc_key = crate::artifact::hex(&load_set(&ws.base).key());
     let frontend = load_frontend_options(&resolver_path);
     if let crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: mut obs, mutated } =
-        crate::build::toml_workspace::resolve_workspace(&ws.dir, &ws.prefix, &githash, frontend.as_ref())
+        crate::build::toml_workspace::resolve_workspace(&ws.dir, &ws.prefix, &githash, &tc_key, frontend.as_ref())
         && let crate::build::plan::CatalogResolve::Resolved {
             plan,
             plan_bytes,
@@ -8250,11 +8330,15 @@ fn try_workspace_plan_with_progress(
         ));
     }
     let meta_bytes = std::fs::read(&meta_out).map_err(|e| format!("{}: {e}", meta_out.display()))?;
-    let meta: crate::build::plan::WorkspaceMeta = serde_json::from_slice(&meta_bytes)
+    let mut meta: crate::build::plan::WorkspaceMeta = serde_json::from_slice(&meta_bytes)
         .map_err(|e| format!("{}: {e}", meta_out.display()))?;
+    let pkg_configs = std::mem::take(&mut meta.pkg_configs);
     let (plan, scanned_files) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
     let json = serde_json::to_vec(&plan).expect("serialize build plan");
     if let Some(ref mut obs) = observed {
+        if output.is_empty() && !ws.lake_config_dir().join("has-messages").exists() {
+            crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, obs);
+        }
         for file in scanned_files {
             obs.read.insert(file.clone());
             obs.real.insert(file);

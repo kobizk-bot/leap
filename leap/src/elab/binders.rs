@@ -233,26 +233,8 @@ impl<C: Core> Elab<C> {
     /// `∀ binders, b`; with a type, `∀ x y : T, b` is `∀ (x : T) (y : T), b` (Lean's `expandForall` and
     /// `expandSimpleBinderWithType`).
     pub fn elab_forall(&mut self, stx: &Syntax) -> R<Expr> {
-        let mut bs: Vec<Syntax> = stx.arg(1).args().to_vec();
-        let opt_ty = stx.arg(2);
-        if opt_ty.nargs() > 0 {
-            let t = opt_ty.arg(0).arg(1);
-            let null = self.k.null;
-            for b in bs.iter_mut() {
-                if !(b.is_ident() || b.kind() == self.k.hole) {
-                    return self.with_ref(&t, |_| err("unexpected type ascription"));
-                }
-                *b = Syntax::node(self.k.explicit_binder, vec![
-                    Syntax::atom("("),
-                    Syntax::node(null, vec![b.clone()]),
-                    Syntax::node(null, vec![Syntax::atom(":"), t.clone()]),
-                    Syntax::node(null, vec![]),
-                    Syntax::atom(")"),
-                ]);
-            }
-        }
         let saved = self.m.lctx();
-        let r = self.elab_binders_then(&bs, |me, xs| {
+        let r = self.elab_binders_then(stx.arg(1).args(), |me, xs| {
             let body = me.elab_type(&stx.arg(4))?;
             me.m.mk_forall(&xs, body)
         });
@@ -280,19 +262,12 @@ impl<C: Core> Elab<C> {
 
     pub fn elab_fun(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
         let b = stx.arg(1);
-        if b.kind() == self.k.match_alts {
-            let e = self.expand_match_alts_into_match(stx, &b, false);
-            return self.elab_term(&e, expected, true, true);
-        }
         if b.kind() != self.k.basic_fun {
             return err("unsupported fun");
         }
-        let binders: Vec<Syntax> = b.arg(0).args().to_vec();
-        let opt_ty = b.arg(1);
-        let body = b.arg(3);
-        // Elaborate the expanded patterns under this lambda's implicit-binder policy.
-        let (binders, body, _) = self.expand_fun_binders(&binders, &body)?;
-        self.with_fun_binders(&binders, &opt_ty, expected, |me, xs, exp| {
+        // `expandFun` handles patterns. Normalize remaining parenthesized variable binders.
+        let (binders, body, _) = self.expand_fun_binders(b.arg(0).args(), &b.arg(3))?;
+        self.with_fun_binders(&binders, expected, |me, xs, exp| {
             let e = me.elab_ensuring(&body, exp)?;
             me.m.mk_lambda(xs, e)
         })
@@ -300,17 +275,11 @@ impl<C: Core> Elab<C> {
 
     /// Elaborate function binders against successive expected domains, then run the body in their telescope.
     pub(super) fn with_fun_binders(
-        &mut self, binders: &[Syntax], opt_ty: &Syntax, expected: Option<Expr>,
+        &mut self, binders: &[Syntax], expected: Option<Expr>,
         body: impl FnOnce(&mut Self, &[Expr], Option<Expr>) -> R<Expr>,
     ) -> R<Expr> {
-        // `fun x y : T => b`: the type applies to every binder.
         let mut views = Vec::new();
         for bd in binders {
-            // `expandFun`'s `expandSimpleBinderWithType`: under a type, each binder is an identifier or `_`.
-            if opt_ty.nargs() > 0 && !(bd.is_ident() || bd.kind() == self.k.hole) {
-                let t = opt_ty.arg(0).arg(1);
-                return self.with_ref(&t, |_| err("unexpected type ascription"));
-            }
             if bd.kind() == self.k.tuple {
                 return err("unsupported fun binder pattern");
             }
@@ -319,12 +288,6 @@ impl<C: Core> Elab<C> {
             for v in vs.iter_mut() {
                 v.ty = self.binder_type(&v.ty, &v.tactic, &mut declared)?;
                 v.tactic = None;
-            }
-            if opt_ty.nargs() > 0 {
-                let t = opt_ty.arg(0).arg(1);
-                for v in vs.iter_mut() {
-                    v.ty = t.clone();
-                }
             }
             views.append(&mut vs);
         }
@@ -707,6 +670,12 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
+    pub(super) fn is_fun_variable_binder(&self, bd: &Syntax) -> bool {
+        let k = bd.kind();
+        k == self.k.implicit_binder || k == self.k.strict_implicit_binder || k == self.k.inst_binder
+            || k == self.k.explicit_binder || k == self.k.hole || bd.is_ident()
+    }
+
     /// `fun p₁ ... pₙ => b` with anonymous-constructor patterns: binders
     /// whose values are destructured with `casesOn`.
     /// Lean's `expandFunBinders`: each binder that is not a variable binder (a pattern, or a parenthesized term
@@ -727,9 +696,7 @@ impl<C: Core> Elab<C> {
         };
         for bd in binders {
             let k = bd.kind();
-            if k == self.k.implicit_binder || k == self.k.strict_implicit_binder || k == self.k.inst_binder || k == self.k.explicit_binder
-                || k == self.k.hole || bd.is_ident()
-            {
+            if self.is_fun_variable_binder(bd) {
                 new_binders.push(bd.clone());
                 continue;
             }
@@ -828,8 +795,6 @@ impl<C: Core> Elab<C> {
         let from = stx.arg(2);
         let val = if from.kind() == self.k.from_term {
             from.arg(1)
-        } else if from.kind() == self.k.by_tactic_ {
-            Syntax::node(self.k.by_tactic, from.args().to_vec())
         } else {
             return err("unsupported show");
         };

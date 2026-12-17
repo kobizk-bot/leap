@@ -744,22 +744,17 @@ fn link_artifact(from: &Path, to: &Path) {
     }
 }
 
-/// `deps-set OUT BASE SET`: the dependency set SET of the build in OUT and its own dependency set BASE: BASE's modules,
-/// then each module the build made (built or stood in) in build order, with BASE's `head.jsonl`. Every module of the
-/// build has an artifact; one without (a blocked module) fails, naming it.
-/// Whether `dir`, a complete toolchain set, has the programs it ships beside its artifacts (its bin/, the layout
-/// bench/remote/cadical.sh makes and `leapmeta-key.py dir` keys): bin/cadical, which bv_decide runs beside the
-/// runtime's `IO.appPath` (bin/lean). `Err`: what to do about a set without them.
+/// Check that `bv_decide` can find `bin/cadical` beside the runtime's `IO.appPath` (`bin/lean`).
+/// `bench/cadical.sh` supplies the solver and `bench/leapmeta-key.py dir` keys the set by that script.
 pub fn toolchain_programs(dir: &Path) -> Result<(), String> {
     if dir.join("bin/cadical").is_file() { return Ok(()); }
-    Err(format!("{}: the toolchain set has no bin/cadical: refresh it (bench/remote/leap-refresh.sh), or add its programs \
-        with bench/remote/cadical.sh SET PREVIOUS", dir.display()))
+    Err(format!("{}: incomplete toolchain set (missing bin/cadical). Run `leap update --force` to reinstall leap. \
+        If you set LEAP_TOOLCHAIN, point it at a complete toolchain set.", dir.display()))
 }
 
 /// The Lean core a toolchain set holds, by its contents: the SHA-256 (hex) of its manifest's lines outside LeapMeta,
 /// each with its newline (what `grep -v '^LeapMeta' SET/modules.txt | sha256sum` prints). A project's dependency set
-/// built over a toolchain set records it (`core-id`, bench/remote/deps-part.sh), and a build over one checks it
-/// ([`for_core`]).
+/// records this hash in `core-id` for [`for_core`] to check.
 pub fn core_id(set: &Path) -> String {
     use sha2::Digest;
     let manifest = std::fs::read_to_string(set.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", set.join("modules.txt").display()));
@@ -773,9 +768,8 @@ pub fn core_id(set: &Path) -> String {
 
 /// The dependency set a build over DEPS reads when it runs on the toolchain set `toolchain`: DEPS itself when DEPS
 /// records no Lean core (`core-id`: a set not built over a toolchain set) or `toolchain`'s ([`core_id`]); otherwise the
-/// same project's set over `toolchain`'s core that the shared data keeps beside DEPS (`by-core/CORE/NAME`,
-/// bench/remote/deps-publish.sh). Without one the build stops here: DEPS's artifacts import another Lean core than the
-/// one it would run on, which it cannot load.
+/// same project's set over `toolchain`'s core kept beside DEPS in `by-core/CORE/NAME`. Without a matching set the
+/// build stops here because it cannot load artifacts that import a different Lean core.
 pub fn for_core(deps: &Path, toolchain: &Path) -> PathBuf {
     let Ok(recorded) = std::fs::read_to_string(deps.join("core-id")) else { return deps.to_path_buf() };
     let core = core_id(toolchain);
@@ -794,6 +788,8 @@ pub fn for_core(deps: &Path, toolchain: &Path) -> PathBuf {
     }
 }
 
+/// `deps-set OUT BASE SET` writes BASE's modules and `head.jsonl` to SET, followed by the modules in OUT in build
+/// order. Every module must have an artifact. The error names any blocked modules.
 pub fn from_build(out: &Path, base: &Path, set: &Path) {
     let base = DependencySet::load(base);
     let rows = std::fs::read_to_string(out.join("status.jsonl")).unwrap_or_else(|e| panic!("{}: {e}", out.join("status.jsonl").display()));

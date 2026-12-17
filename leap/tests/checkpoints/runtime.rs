@@ -248,10 +248,7 @@ def main : List String → IO UInt32
 "#;
     let project = fixture(&[("AeneasMeta", source)]);
     let scratch = scratch();
-    let dependencies = scratch.join(format!("verif-elab/{}-env", project.1));
-    let lean_path = std::fs::read_to_string(dependencies.join("lean-path.txt"))
-        .expect("file-build test data; run cargo test through bench-internal/remote/remote-run");
-    let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lean-meta/.lake/build/lib/lean");
+    let lean_path = project.lean_path(&scratch);
     let bin = env!("CARGO_BIN_EXE_leap-elab");
 
     for (i, arg) in (0..12).map(|i| (i, if i % 2 == 0 { "normal" } else { "exit" })) {
@@ -268,7 +265,7 @@ def main : List String → IO UInt32
             .arg("AeneasMeta")
             .arg("--run-main")
             .arg(arg)
-            .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()))
+            .env("LEAP_LEAN_PATH", &lean_path)
             .env("LEAP_BUILD_CACHE", run_cache())
             .env("LEAP_BUILD_LANES", "1");
         let output = run_fixture_command(&mut command);

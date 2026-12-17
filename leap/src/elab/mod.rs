@@ -1280,7 +1280,9 @@ impl<C: Core> Elab<C> {
         self.fixed_elabs.clear();
         self.do_action_base += self.do_actions.len();
         self.do_actions.clear();
-        self.term_reader = Default::default();
+        // A declaration starts a fresh term state inside the command's lexical macro stack
+        // (Command.runTermElabM). The enclosing macro expansion unwinds when its command returns.
+        self.term_reader.fixed = Default::default();
         self.section_fvars.clear();
         self.let_recs_to_lift.clear();
         self.auto_bound = None;
@@ -2117,16 +2119,13 @@ impl<C: Core> Elab<C> {
             return result;
         }
 
-        // These native term paths account for their builtin macro's attempt here. The interpreted
-        // dispatcher takes its own scopes when it receives the term.
-        let k = &self.k;
-        if [k.forall, k.fun_, k.explicit, k.show].contains(&kind) {
-            self.fresh_macro_scope();
+        // A builtin macro that rewrites a binder or a show term must surround elaboration
+        // of the result, including postponed terms and tactics, with its macro stack entry.
+        if let Some(result) = self.builtin_term_macro(stx) {
+            return result;
         }
         match kind {
             kind if kind == self.k.assumption_term || kind == self.k.tuple => self.lean_meta_expand_imported_macro(stx).transpose(),
-            kind if kind == self.k.explicit => Ok(self.explicit_fun_macro(stx)),
-            kind if kind == self.k.struct_inst => self.struct_inst_macro(stx),
             kind if kind == self.k.show_term => {
                 let term = Syntax::node(self.k.show_term_impl, stx.args().to_vec());
                 Ok(Some(Syntax::node(self.k.no_implicit_lambda, vec![Syntax::atom("no_implicit_lambda%"), term])))

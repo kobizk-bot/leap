@@ -402,10 +402,113 @@ def libSettingsJ (frontend : OptionDecls) (lib : LeanLib) : Json :=
 def libServerSettingsJ (frontend : OptionDecls) (lib : LeanLib) : Json :=
   leanOptionsJ frontend lib.serverOptions
 
+def nameMapStrJ (m : NameMap String) : Json :=
+  let pairs := (m.toArray.map fun (k, v) => (k.toString, v)).qsort (fun a b => a.1 < b.1)
+  Json.arr <| pairs.map fun (k, v) => Json.arr #[toJson k, toJson v]
+
+def leanCfgJ (c : LeanConfig) : Json :=
+  Json.mkObj [
+    ("buildType", toJson c.buildType.toString),
+    ("leanOptions", Json.arr <| c.leanOptions.map fun o => Json.arr #[toJson o.name.toString, toJson o.value]),
+    ("moreServerOptions", Json.arr <| c.moreServerOptions.map fun o => Json.arr #[toJson o.name.toString, toJson o.value]),
+    ("moreLeanArgs", toJson c.moreLeanArgs),
+    ("weakLeanArgs", toJson c.weakLeanArgs),
+    ("hasLinkObjsOrLibs", toJson (!c.moreLinkObjs.isEmpty || !c.moreLinkLibs.isEmpty)),
+    ("allowNonModules", toJson c.allowNonModules),
+    ("requiresModuleSystem", toJson c.requiresModuleSystem)
+  ]
+
+def depSrcJ : Option DependencySrc → Json
+  | none => Json.null
+  | some (.path dir copy) => Json.mkObj [("kind", "path"), ("dir", toJson dir.toString), ("copy", toJson copy)]
+  | some (.git url rev? subDir?) => Json.mkObj [
+      ("kind", "git"), ("url", toJson url), ("rev", toJson rev?), ("subDir", toJson (subDir?.map (·.toString)))
+    ]
+
 def globJ : Lake.Glob → Json
   | .one n => Json.mkObj [("kind", "one"), ("name", n.toString)]
   | .submodules n => Json.mkObj [("kind", "submodules"), ("name", n.toString)]
   | .andSubmodules n => Json.mkObj [("kind", "andSubmodules"), ("name", n.toString)]
+
+def pkgConfigJ (pkg : Package) (lakeOpts : NameMap String) : Json :=
+  let customDecls := pkg.targetDecls.filterMap fun d =>
+    if d.kind.isAnonymous then some d.name.toString else none
+  let libs := pkg.leanLibs.map fun lib => Json.mkObj [
+    ("name", toJson lib.name.toString),
+    ("srcDir", toJson lib.config.srcDir.toString),
+    ("roots", toJson (lib.config.roots.map (·.toString))),
+    ("globs", Json.arr (lib.config.globs.map globJ)),
+    ("precompileModules", toJson lib.config.precompileModules),
+    ("hasExtraDeps", toJson (!lib.config.needs.isEmpty || !lib.extraDepTargets.isEmpty)),
+    ("lean", leanCfgJ lib.config.toLeanConfig)
+  ]
+  let exes := pkg.leanExes.map fun exe => Json.mkObj [
+    ("name", toJson exe.name.toString),
+    ("srcDir", toJson exe.config.srcDir.toString),
+    ("root", toJson exe.config.root.toString),
+    ("exeName", toJson exe.config.exeName),
+    ("hasExtraDeps", toJson (!exe.config.needs.isEmpty || !exe.config.extraDepTargets.isEmpty)),
+    ("lean", leanCfgJ exe.config.toLeanConfig)
+  ]
+  let deps := pkg.depConfigs.map fun d => Json.mkObj [
+    ("name", toJson d.name.toString),
+    ("src", depSrcJ d.src?),
+    ("opts", nameMapStrJ d.opts)
+  ]
+  Json.mkObj [
+    ("pkgDir", toJson pkg.dir.toString),
+    ("relConfigFile", toJson pkg.relConfigFile.toString),
+    ("lakeOpts", nameMapStrJ lakeOpts),
+    ("pkg", Json.mkObj [
+      ("origName", toJson pkg.origName.toString),
+      ("bootstrap", toJson pkg.bootstrap),
+      ("srcDir", toJson pkg.config.srcDir.toString),
+      ("buildDir", toJson pkg.config.buildDir.toString),
+      ("leanLibDir", toJson pkg.config.leanLibDir.toString),
+      ("nativeLibDir", toJson pkg.config.nativeLibDir.toString),
+      ("binDir", toJson pkg.config.binDir.toString),
+      ("packagesDir", toJson pkg.config.packagesDir.toString),
+      ("precompileModules", toJson pkg.precompileModules),
+      ("moreGlobalServerArgs", toJson pkg.moreGlobalServerArgs),
+      ("hasExtraDepTargets", toJson (!pkg.extraDepTargets.isEmpty)),
+      ("hasExternLibs", toJson (!pkg.externLibs.isEmpty)),
+      ("enableArtifactCache", toJson pkg.enableArtifactCache?),
+      ("restoreAllArtifacts", toJson pkg.restoreAllArtifacts?),
+      ("lean", leanCfgJ pkg.config.toLeanConfig),
+      ("defaultTargets", toJson (pkg.defaultTargets.map (·.toString))),
+      ("customTargets", toJson customDecls),
+      ("libs", Json.arr libs),
+      ("exes", Json.arr exes),
+      ("deps", Json.arr deps)
+    ])
+  ]
+
+/-- Evaluate a single standalone `lakefile.lean` package with `lakeOpts` and write `pkgConfigJ` to `out`. -/
+unsafe def pkgConfig (installPath out lakefile optsJson : String) : IO Unit := do
+  let baseCfg ← loadConfigHere installPath
+  let lakefilePath := System.FilePath.mk lakefile
+  let some pkgDir := lakefilePath.parent | throw <| IO.userError s!"pkg-config: {lakefile} has no parent"
+  let some relCfg := lakefilePath.fileName | throw <| IO.userError s!"pkg-config: {lakefile} has no filename"
+  let pairs : Array (String × String) ← match Json.parse optsJson >>= fromJson? with
+    | .ok a => pure a
+    | .error e => throw <| IO.userError s!"pkg-config: invalid opts JSON: {e}"
+  let lakeOpts : NameMap String := pairs.foldl (init := {}) fun m (k, v) => m.insert (stringToLegalOrSimpleName k) v
+  let cfg : LoadConfig := {
+    baseCfg with
+    wsDir := pkgDir
+    pkgDir := pkgDir
+    relConfigFile := System.FilePath.mk relCfg
+    configFile := lakefilePath
+    lakeOpts
+    reconfigure := true
+  }
+  let (pkg?, log) ← (Lake.loadPackage cfg).run?
+  let some pkg := pkg? | throw <| IO.userError s!"pkg-config failed for {lakefile}: {log}"
+  let pid ← IO.Process.getPID
+  let nanos ← IO.monoNanosNow
+  let tmp := System.FilePath.mk s!"{out}.tmp.{pid}.{nanos}"
+  IO.FS.writeFile tmp (pkgConfigJ pkg lakeOpts).compress
+  IO.FS.rename tmp (System.FilePath.mk out)
 
 def seedModJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
   Json.mkObj [
@@ -604,10 +707,18 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
       seeds := seeds.push (seedModJ frontend mod)
   -- Emit libraries and executables in exact `Workspace.findModule?`/`findTargetModule?` search order:
   -- packages forward, each package's libs/exes reversed.
+  let mut optsByPkg : NameMap (NameMap String) := NameMap.empty.insert ws.root.baseName {}
+  for pkg in ws.packages do
+    for dep in pkg.depConfigs.reverse do
+      unless optsByPkg.contains dep.name do
+        optsByPkg := optsByPkg.insert dep.name dep.opts
   let mut libs : Array Json := #[]
   let mut exes : Array Json := #[]
   let mut packages : Array Json := #[]
+  let mut pkgConfigs : Array Json := #[]
   for pkg in ws.packages do
+    if pkg.relConfigFile.extension == some "lean" then
+      pkgConfigs := pkgConfigs.push (pkgConfigJ pkg (optsByPkg.getD pkg.baseName {}))
     let customDecls := pkg.targetDecls.filterMap fun d =>
       if d.kind.isAnonymous then some d.name.toString else none
     packages := packages.push <| Json.mkObj [
@@ -661,7 +772,8 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     ("rootLeanOptions", leanOptionsJ frontend ws.leanOptions),
     ("rootLeanArgs", toJson ws.leanArgs),
     ("moreGlobalServerArgs", toJson ws.root.moreGlobalServerArgs),
-    ("rootServerOptions", leanOptionsJ frontend ws.serverOptions)
+    ("rootServerOptions", leanOptionsJ frontend ws.serverOptions),
+    ("pkgConfigs", Json.arr pkgConfigs)
   ]).compress
   let tmp := System.FilePath.mk (out.toString ++ ".tmp")
   IO.FS.writeFile tmp payload
@@ -776,6 +888,7 @@ date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`);
 toolchain's installation. -/
 unsafe def runMain : List String → IO Unit
   | ["frontend-options"] => frontendOptions
+  | ["pkg-config", out, installPath, lakefile, optsJson] => pkgConfig installPath out lakefile optsJson
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "meta" :: out :: installPath :: keep :: nativesSysroot :: nativesOut :: specs => do
       workspaceMeta (← loadWorkspaceForCLI installPath) out keep nativesSysroot nativesOut specs

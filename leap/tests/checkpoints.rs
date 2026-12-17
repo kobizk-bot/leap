@@ -23,6 +23,13 @@ impl Project {
         std::fs::create_dir(&path).unwrap();
         Self(path, name)
     }
+
+    fn lean_path(&self, scratch: &std::path::Path) -> String {
+        let path = scratch.join(format!("verif-elab/{}-env/lean-path.txt", self.1));
+        let dependencies = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lean-meta/.lake/build/lib/lean");
+        format!("{}:{}", dependencies.trim(), meta.display())
+    }
 }
 
 /// The pinned project a fixture module belongs to: its dependency environment, parser export and kernel export are
@@ -350,11 +357,6 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
 /// The build of `target` in `project` into `out`, with the environment `vars`, however it ends.
 fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, PathBuf)]) -> std::process::Output {
     let scratch = scratch();
-    let dependencies = scratch.join(format!("verif-elab/{}-env", project.1));
-    let lean_path = std::fs::read_to_string(dependencies.join("lean-path.txt"))
-        .expect("file-build test data; run cargo test through bench-internal/remote/remote-run");
-    let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("lean-meta/.lake/build/lib/lean");
     let mut command = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
     command.arg("build")
         .arg(&project.0)
@@ -364,7 +366,7 @@ fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, 
         .arg(project.0.join("parse.jsonl"))
         .arg(out)
         .arg(target)
-        .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()))
+        .env("LEAP_LEAN_PATH", project.lean_path(&scratch))
         .env("LEAP_BUILD_CACHE", run_cache())
         // One lane, unless the test asks for lanes.
         .env("LEAP_BUILD_LANES", "1");

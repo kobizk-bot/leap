@@ -1205,6 +1205,8 @@ pub struct WorkspaceMeta {
     pub more_global_server_args: Vec<String>,
     #[serde(default)]
     pub root_server_options: Option<Box<RawValue>>,
+    #[serde(default)]
+    pub pkg_configs: Vec<super::toml_workspace::ExtractedPkgConfig>,
 }
 
 /// Target-independent workspace metadata persisted in `.lake/leap/workspace-meta` so switching to a sibling
@@ -2332,6 +2334,7 @@ pub fn resolve_targets_from_catalog(
         root_lean_args: catalog.root_lean_args.clone(),
         more_global_server_args: catalog.more_global_server_args.clone(),
         root_server_options: catalog.root_server_options.clone(),
+        pkg_configs: Vec::new(),
     };
     match resolve_from_meta(meta, kept_path, cwd) {
         Ok((plan, scanned_files)) => {

@@ -202,6 +202,7 @@ impl<C: Core> Elab<C> {
         let span = source_span(stx);
         // The end of input begins where the file's text ends.
         self.command_pos = span.map_or(text.len() as u32, |(a, _)| a);
+        self.start_output(self.command_pos);
         let hint = span.and_then(|(a, b)| text.get(a as usize..b as usize))
             .map(|src| lean_rt::name::string_hash(src.trim_matches([' ', '\t', '\r', '\n']).as_bytes()));
         self.enter_command_quot_context(hint);

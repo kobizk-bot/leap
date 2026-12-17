@@ -60,6 +60,7 @@ impl<C: Core> Elab<C> {
         }
         let outer_traces = std::mem::take(&mut self.traces);
         let nested = self.task_logs.len();
+        let output = self.start_output(self.get_ref().head_pos().unwrap_or(0));
         let r = f(self);
         let flushed = self.retain_meta_traces().and_then(|()| {
             let reference = self.get_ref().clone();
@@ -67,7 +68,8 @@ impl<C: Core> Elab<C> {
             self.flush_traces(&reference, traces)
         });
         self.traces = outer_traces;
-        let r = r.and_then(|v| flushed.map(|()| v));
+        let printed = self.finish_output(output);
+        let r = r.and_then(|v| flushed.and(printed).map(|()| v));
         let task = std::mem::replace(&mut self.messages, outer);
         if lean_caller {
             self.append_native_snapshot_task(task)?;

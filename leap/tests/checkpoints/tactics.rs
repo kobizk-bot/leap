@@ -670,3 +670,8 @@ fn contextual_simp_hypotheses_reach_lean_callbacks() {
 fn cases_and_induction_use_active_scoped_eliminators() {
     check_project(&[("Aeneas", include_str!("../fixtures/scoped_eliminators.lean"))]);
 }
+
+#[test]
+fn push_cast_discharges_side_conditions_at_each_location() {
+    check_project(&[("Aeneas", include_str!("../fixtures/push_cast_discharger.lean"))]);
+}

@@ -1,6 +1,6 @@
 //! Lean's own macros, expanded natively where no dependency declares a macro for the kind: the Init notations'
 //! `macro_rules` and `infix`/`notation` macros (operators, list and array literals, `if`, `xs[i]`, interpolated
-//! strings, `throwError`), and the builtin macros of `structInst`, `fun`, `@fun`, `∀`, parentheses, tuples, type
+//! strings, `throwError`), and the builtin macros of `structInst`, `show`, `fun`, `@fun`, `∀`, parentheses, tuples, type
 //! ascriptions and a `do` block's `if`. Each macro's try takes one fresh macro scope, as `expandMacroImpl?` does.
 use super::Elab;
 use crate::core::Core;
@@ -97,13 +97,42 @@ pub(super) fn quote_str(s: &str) -> String {
 }
 
 impl<C: Core> Elab<C> {
+    /// Builtin macros shared by term elaboration and explicit macro expansion.
+    pub(super) fn builtin_term_macro(&mut self, stx: &Syntax) -> Option<R<Option<Syntax>>> {
+        let k = stx.kind();
+        if k == self.k.struct_inst {
+            return Some(self.struct_inst_macro(stx));
+        }
+        if k == self.k.show {
+            self.fresh_macro_scope();
+            // `expandShow` preserves the source of the `by` token in `show T from by ...`.
+            let by = stx.arg(2);
+            return Some(Ok((by.kind() == self.k.by_tactic_).then(|| {
+                let value = Syntax::node(self.k.by_tactic, by.args().to_vec());
+                let from = Syntax::node(self.k.from_term, vec![Syntax::atom("from"), value]);
+                Syntax::node(k, vec![stx.arg(0), stx.arg(1), from])
+            })));
+        }
+        if k == self.k.fun_ || k == self.k.explicit || k == self.k.forall {
+            self.fresh_macro_scope();
+            return Some(if k == self.k.fun_ {
+                self.fun_macro(stx)
+            } else if k == self.k.explicit {
+                Ok(self.explicit_fun_macro(stx))
+            } else {
+                self.forall_macro(stx)
+            });
+        }
+        None
+    }
+
     /// The expansion of `stx` by Lean's own macro of its kind when it is one of the ported ones: `None` when the
     /// kind is not, `Some(None)` when the macro does not apply. The macro's try takes a fresh scope
     /// (`expandMacroImpl?`).
     pub(in crate::elab) fn core_macro(&mut self, stx: &Syntax) -> Option<R<Option<Syntax>>> {
         let k = stx.kind();
-        if k == self.k.struct_inst {
-            return Some(self.struct_inst_macro(stx));
+        if let Some(result) = self.builtin_term_macro(stx) {
+            return Some(result);
         }
         if k == self.k.tuple {
             let scope = self.fresh_macro_scope();
@@ -130,16 +159,6 @@ impl<C: Core> Elab<C> {
         if k == self.k.do_if {
             self.fresh_macro_scope();
             return Some(Ok(self.do_if_macro(stx)));
-        }
-        if k == self.k.fun_ || k == self.k.explicit || k == self.k.forall {
-            self.fresh_macro_scope();
-            return Some(if k == self.k.fun_ {
-                self.fun_macro(stx)
-            } else if k == self.k.explicit {
-                Ok(self.explicit_fun_macro(stx))
-            } else {
-                self.forall_macro(stx)
-            });
         }
         let kind = self.m.st_ref().names.display(k);
         if let Some(&(_, elab, atom, f)) = OPERATORS.iter().find(|o| o.0 == kind) {
@@ -206,13 +225,15 @@ impl<C: Core> Elab<C> {
         if b.kind() != self.k.basic_fun {
             return Ok(None);
         }
-        let binders = b.arg(0).args().to_vec();
+        let bs = b.arg(0);
+        let binders = bs.args();
         let (binders, body) = if b.arg(1).nargs() > 0 {
             let ty = b.arg(1).arg(0).arg(1);
             let bs = binders.iter().map(|x| self.simple_binder_with_type(&ty, x)).collect::<R<Vec<_>>>()?;
             (bs, b.arg(3))
         } else {
-            let (binders, body, is_pattern) = self.expand_fun_binders(&binders, &b.arg(3))?;
+            if binders.iter().all(|bd| self.is_fun_variable_binder(bd)) { return Ok(None); }
+            let (binders, body, is_pattern) = self.expand_fun_binders(binders, &b.arg(3))?;
             if !is_pattern { return Ok(None); }
             (binders, body)
         };
@@ -347,7 +368,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `expandSimpleBinderWithType`: `(x : T)` for an identifier or hole `x`.
     fn simple_binder_with_type(&mut self, ty: &Syntax, x: &Syntax) -> R<Syntax> {
         if !x.is_ident() && x.kind() != self.k.hole {
-            return crate::meta::err("unexpected type ascription");
+            return self.with_ref(ty, |_| crate::meta::err("unexpected type ascription"));
         }
         let null = self.k.null;
         Ok(Syntax::node(self.k.explicit_binder, vec![
