@@ -1209,7 +1209,7 @@ pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::St
     let names = taken.iter().map(|(_, o, _)| o.clone().into_obj().downcast::<lean_rt::views::Name>().map_err(Trap)).collect::<lean_rt::interp::R<Vec<_>>>()?;
     let names: Obj<lean_rt::view::Array<lean_rt::views::Name>> = Obj::array_of(names.into_iter());
     let since = rt.elab().command_records;
-    let (recent, held) = env::recent_entries(rt, since, env::Env::of(env1)?)?;
+    let (recent, held) = env::recent_entries(rt, since, env0_root, env::Env::of(env1)?)?;
     let recent = recent.into_obj().downcast().map_err(Trap)?;
     let held = held.into_obj().downcast().map_err(Trap)?;
     let out = lean_rt::calls::new_records(rt, env0_root.clone().into_obj(), env1.to_owned(), names.borrow(), recent, held, lean_rt::typed::Erased)?;

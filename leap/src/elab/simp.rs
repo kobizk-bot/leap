@@ -4786,12 +4786,12 @@ impl<C: Core> Elab<C> {
     /// The theorems `preprocess` makes of the constant `c`, with their keys and whether they are permutations.
     pub(super) fn const_thms(&mut self, c: Name, inv: bool) -> R<Vec<ConstThm>> {
         let s = self.m.save();
-        self.m.enter_depth();
+        let saved_level_depth = self.m.enter_depth();
         let val = self.const_fresh_levels(c);
         let ps = self.preprocess(val, inv, true);
         // Lean's `shouldPreprocess`: a statement concluding in an equation is the constant itself.
         let eq = self.m.infer(val).and_then(|t| self.should_preprocess(t)).map(|p| !p);
-        self.m.exit_depth();
+        self.m.exit_depth(saved_level_depth);
         self.m.restore(s);
         let ps = ps?;
         let plain = !inv && eq?;
@@ -4810,9 +4810,9 @@ impl<C: Core> Elab<C> {
     /// The keys of a local theorem, its proof instantiated in a fresh metavariable depth.
     fn local_proof_keys_val(&mut self, p: LocalProof) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
-        self.m.enter_depth();
+        let saved_level_depth = self.m.enter_depth();
         let r = self.local_proof(p).and_then(|v| self.thm_keys(v, SimpCfg::global_index(), FxHashSet::default()));
-        self.m.exit_depth();
+        self.m.exit_depth(saved_level_depth);
         self.m.restore(s);
         r
     }
@@ -5058,7 +5058,7 @@ impl<C: Core> Elab<C> {
     /// The discrimination tree path of an equation's left side under its index configuration and unfolded lets.
     pub(super) fn thm_keys(&mut self, val: Expr, cfg: SimpCfg, zeta_set: FxHashSet<u32>) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
-        self.m.enter_depth();
+        let saved_level_depth = self.m.enter_depth();
         let r = (|| {
             let t = self.m.infer(val)?;
             let t = self.m.instantiate_mvars(t);
@@ -5077,7 +5077,7 @@ impl<C: Core> Elab<C> {
             }
             Ok(Some((keys, perm)))
         })();
-        self.m.exit_depth();
+        self.m.exit_depth(saved_level_depth);
         // `mkSimpTheoremKeys`'s depth scope preserves the zeta-delta reductions observed during indexing.
         if r.is_ok() {
             self.m.restore_preserving_zeta(s);

@@ -84,7 +84,7 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let fvars = self.m.ctx_fvars(lctx);
         let saved = self.m.save();
-        self.m.enter_depth();
+        let saved_level_depth = self.m.enter_depth();
         // `withoutRecover`: an elaboration error is the tactic's, not a `sorry` whose type no hypothesis has.
         let found = (|| {
             let t = self.without_err_to_sorry(|me| {
@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
             let t = self.m.instantiate_mvars(t);
             self.throw_msg(crate::md!["Failed to find a hypothesis with type", crate::meta::msg_data::MsgData::Indent(t)])
         })();
-        self.m.exit_depth();
+        self.m.exit_depth(saved_level_depth);
         self.m.restore(saved);
         self.m.set_lctx(lctx);
         let x = found?;

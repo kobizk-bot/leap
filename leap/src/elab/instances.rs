@@ -687,7 +687,7 @@ impl<C: Core> Elab<C> {
     /// and its class.
     fn instance_keys(&mut self, ty: Expr) -> R<(Vec<String>, Option<Name>)> {
         let s = self.m.save();
-        self.m.enter_depth();
+        let saved_level_depth = self.m.enter_depth();
         let r = (|| {
             let (_, _, t) = self.m.meta_telescope_reducing(ty)?;
             let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t))?;
@@ -695,7 +695,7 @@ impl<C: Core> Elab<C> {
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             Ok((keys, class))
         })();
-        self.m.exit_depth();
+        self.m.exit_depth(saved_level_depth);
         self.m.restore(s);
         r
     }
@@ -727,7 +727,7 @@ impl<C: Core> Elab<C> {
         let saved = self.m.save();
         let lctx = self.m.lctx();
         let (strict, trace) = (self.m.opts().check_synth_order, self.m.opts().trace_synth_order);
-        self.m.enter_depth();
+        let saved_level_depth = self.m.enter_depth();
         let result = (|| match self.m.compute_synth_order(decl, strict, trace)? {
             SynthOrder::Ready { order, types } => {
                 if trace {
@@ -741,7 +741,7 @@ impl<C: Core> Elab<C> {
             }
             SynthOrder::OutParams(result) => err(self.instance_diagnostic(InstanceDiagnostic::OutParams(result))?),
         })();
-        self.m.exit_depth();
+        self.m.exit_depth(saved_level_depth);
         self.m.set_lctx(lctx);
         self.m.restore(saved);
         result

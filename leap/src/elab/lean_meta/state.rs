@@ -1554,7 +1554,7 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
 }
 
 pub(super) fn extend_captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, ctx: &crate::meta::projection::DiagnosticContext) -> R<Obj<lean::MetavarContext>> {
-    let mut m = with_depth(m, ctx.depth);
+    let mut m = with_depth(m, ctx.depth, ctx.level_assign_depth);
     let (mut counter, mut lcounter) = (
         nat_of(m.borrow().mvar_counter(), "metavariable index out of range")?,
         nat_of(m.borrow().lmvar_counter(), "metavariable index out of range")?,
@@ -1604,12 +1604,8 @@ pub(super) fn replace_projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>, cou
 fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::MetavarContext>> {
     let (exprs, levels) = projection_counters(rt);
     let empty = rt.host.sync.f.empty_mctx();
-    let depth = rt.elab().m.mctx_depth() as usize;
-    let m = with_counters(empty, exprs, levels);
-    if m.borrow().depth().to_machine::<usize>() == Some(depth) { return Ok(m); }
-    let mut m = m.into_mut();
-    m.set_depth(Obj::<lean_rt::view::Nat>::of_u64(depth as u64));
-    Ok(m.into_obj())
+    let engine = &rt.elab().m;
+    Ok(with_depth(with_counters(empty, exprs, levels), engine.mctx_depth(), engine.level_floor()))
 }
 
 /// Run an independent Lean MetaM without letting its context restores undo the suspended caller's work.
@@ -1625,7 +1621,7 @@ pub(super) fn isolated_metavariables<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: im
 
 fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::Handles, &mut super::handles::Handles), f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
     let el = rt.elab();
-    let (saved, lctx, depth) = (el.m.save(), el.m.lctx(), el.m.mctx_depth());
+    let (saved, lctx, depth, floor) = (el.m.save(), el.m.lctx(), el.m.mctx_depth(), el.m.level_floor());
     let pending = el.pending.clone();
     let pending_diagnostics = std::mem::take(&mut el.pending_diagnostics);
     let mut names = super::handles::Handles::default();
@@ -1646,6 +1642,7 @@ fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::H
     let el = rt.elab();
     el.m.restore(saved);
     el.m.set_mctx_depth(depth);
+    el.m.set_level_floor(floor);
     el.m.set_lctx(lctx);
     el.pending = pending;
     el.pending_diagnostics = pending_diagnostics;
@@ -1701,6 +1698,7 @@ fn at_engine_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContex
     let mut c = m.borrow().copy_ctor().into_mut();
     drop(m);
     c.set_depth(Obj::<lean_rt::view::Nat>::of_u64(depth as u64));
+    c.set_level_assign_depth(Obj::<lean_rt::view::Nat>::of_u64(rt.elab().m.level_floor() as u64));
     let c = c.into_obj();
     record_now(rt, c.borrow())?;
     // The native caller has already raised the engine's depth.
@@ -1728,6 +1726,7 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     let empty = rt.host.sync.f.empty_mctx();
     let mut base = with_counters(empty, exprs, levels).into_mut();
     base.set_depth(Obj::<lean_rt::view::Nat>::of_u64(depth as u64));
+    base.set_level_assign_depth(last.context().level_assign_depth().to_owned());
     let base = base.into_obj();
     let point = rt.elab().m.point();
     let n = rt.elab().m.num_mvars();
@@ -1991,10 +1990,12 @@ pub(super) fn with_map_field(m: Obj<lean::MetavarContext>, field: usize, source:
     m.into_obj()
 }
 
-pub(super) fn with_depth(m: Obj<lean::MetavarContext>, depth: u32) -> Obj<lean::MetavarContext> {
-    if m.borrow().depth().to_machine::<u32>() == Some(depth) { return m; }
+pub(super) fn with_depth(m: Obj<lean::MetavarContext>, depth: u32, floor: u32) -> Obj<lean::MetavarContext> {
+    if m.borrow().depth().to_machine::<u32>() == Some(depth)
+        && m.borrow().level_assign_depth().to_machine::<u32>() == Some(floor) { return m; }
     let mut m = m.into_mut();
     m.set_depth(Obj::<lean_rt::view::Nat>::of_u64(depth as u64));
+    m.set_level_assign_depth(Obj::<lean_rt::view::Nat>::of_u64(floor as u64));
     m.into_obj()
 }
 
@@ -2238,6 +2239,7 @@ fn restore_held<C: Core>(rt: &mut Rt<MetaHost<C>>, v: Version<C::Point>) {
 /// `Term.State`: native term state follows Lean's `Term.State` versions in `boundary::TermStates`.
 fn enter_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     let v = &rt.host.sync.versions[i];
+    let floor = v.context().level_assign_depth().to_machine::<u32>().expect("a synchronized level depth");
     let (point, depth, renamed) = (v.point.clone().expect("a live synchronized context"), v.depth, v.renamed.clone());
     if rt.elab().m.goto_point(&point) {
         // The trail holds its state again: a point on it restores it without replaying.
@@ -2245,6 +2247,7 @@ fn enter_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
         rt.host.sync.versions[i].point = Some(point);
     }
     set_depth(rt, depth);
+    rt.elab().m.set_level_floor(floor);
     rt.host.hs.rename_to(&renamed);
     rt.host.sync.scanned_revision = None;
 }
@@ -2348,11 +2351,17 @@ fn declared_as<C: Core>(rt: &mut Rt<MetaHost<C>>, d: Ref<'_, lean::MetavarDecl>,
 
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
 pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'_, lean::MetavarContext>) -> R<()> {
-    if rt.profile.is_none() { return sync_go(rt, m); }
-    let t = crate::instr::count();
-    let r = sync_go(rt, m);
-    rt.host.sync_instr += crate::instr::count() - t;
-    r
+    let floor = meta_depth(m.level_assign_depth())?;
+    if rt.profile.is_none() {
+        sync_go(rt, m)?;
+    } else {
+        let t = crate::instr::count();
+        let r = sync_go(rt, m);
+        rt.host.sync_instr += crate::instr::count() - t;
+        r?;
+    }
+    rt.elab().m.set_level_floor(floor);
+    Ok(())
 }
 
 fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>) -> R<()> {

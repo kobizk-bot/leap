@@ -130,7 +130,7 @@ impl<C: Core> Elab<C> {
             // The theorem's conclusion must unify with the target as it is (`withNewMCtxDepth`).
             let fits = {
                 let saved = self.m.save();
-                self.m.enter_depth();
+                let saved_level_depth = self.m.enter_depth();
                 let c = self.const_fresh(name);
                 let r = (|| -> R<bool> {
                     let ty = self.m.infer(c)?;
@@ -141,7 +141,7 @@ impl<C: Core> Elab<C> {
                     let (_, _, concl) = concl?;
                     self.m.is_def_eq(tgt, concl)
                 })();
-                self.m.exit_depth();
+                self.m.exit_depth(saved_level_depth);
                 self.m.restore(saved);
                 crate::meta::catch(r, |_| Ok(false))?
             };

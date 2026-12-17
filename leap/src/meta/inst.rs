@@ -72,7 +72,7 @@ pub struct Caches {
     pub defeq_closed: FxHashMap<super::defeq::DefEqKey, bool>,
     pub closed_stamp: (u64, u64, bool),
     /// Binder comparisons in their local context and configuration, valid while assignments are unchanged.
-    pub binding: FxHashMap<(Expr, Expr, super::Ctx, u64, u32), (u64, bool, bool)>,
+    pub binding: FxHashMap<(Expr, Expr, super::Ctx, u64, u32, u32), (u64, bool, bool)>,
     /// Instantiated universe-level lists while assignments are unchanged.
     pub inst_levels: FxHashMap<Levels, (u64, Levels)>,
     pub inst_pos: FxHashMap<Expr, Vec<u32>>,

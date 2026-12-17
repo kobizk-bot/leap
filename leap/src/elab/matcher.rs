@@ -228,19 +228,18 @@ impl<C: Core> Elab<C> {
         self.fsub_apply(&rs, e)
     }
 
-    /// `Alt.applyFVarSubst`: the substitution applied to the patterns, the types of the pattern variables, the
-    /// right-hand side and the constraints. A pattern variable whose type changes is redeclared with the new type
-    /// (Lean updates the declaration in place).
-    fn alt_subst(&mut self, alt: &Alt, s: &FVarSubst, drop: &[u32]) -> Alt {
+    /// Rebuild the pattern telescope in order, renaming references to each changed declaration.
+    fn map_alt_decls(&mut self, vars: &[u32], s: &FVarSubst, drop: &[u32], instantiate: impl Fn(&mut Self, Expr) -> Expr) -> (Vec<u32>, FxHashMap<u32, u32>) {
         let mut r: FxHashMap<u32, u32> = FxHashMap::default();
         let mut decls = Vec::new();
-        for &x in &alt.fvar_decls {
+        for &x in vars {
             if drop.contains(&x) {
                 continue;
             }
             let d = self.m.fdecl(x).clone();
-            let ty = self.subst_renamed(d.ty, s, &r);
-            let val = d.val.map(|v| self.subst_renamed(v, s, &r));
+            let t = instantiate(self, d.ty);
+            let ty = self.subst_renamed(t, s, &r);
+            let val = d.val.map(|v| instantiate(self, v)).map(|v| self.subst_renamed(v, s, &r));
             if ty == d.ty && val == d.val {
                 decls.push(x);
             } else {
@@ -252,6 +251,25 @@ impl<C: Core> Elab<C> {
                 decls.push(y);
             }
         }
+        (decls, r)
+    }
+
+    /// Lean's `instantiateAltLHSMVars` instantiates the declarations as well as the patterns.
+    pub(super) fn instantiate_alt_decls(&mut self, mut lhs: AltLhs) -> AltLhs {
+        let empty = FVarSubst::default();
+        let (decls, r) = self.map_alt_decls(&lhs.fvar_decls, &empty, &[], |me, e| me.m.instantiate_mvars(e));
+        if !r.is_empty() {
+            lhs.fvar_decls = decls;
+            lhs.patterns = lhs.patterns.iter().map(|p| self.pattern_subst(p, &empty, &r)).collect();
+        }
+        lhs
+    }
+
+    /// `Alt.applyFVarSubst`: the substitution applied to the patterns, the types of the pattern variables, the
+    /// right-hand side and the constraints. A pattern variable whose type changes is redeclared with the new type
+    /// (Lean updates the declaration in place).
+    fn alt_subst(&mut self, alt: &Alt, s: &FVarSubst, drop: &[u32]) -> Alt {
+        let (decls, r) = self.map_alt_decls(&alt.fvar_decls, s, drop, |_, e| e);
         let patterns = alt.patterns.iter().map(|p| self.pattern_subst(p, s, &r)).collect();
         let rhs = self.subst_renamed(alt.rhs, s, &r);
         let cnstrs = alt.cnstrs.iter().map(|&(a, b)| (self.subst_renamed(a, s, &r), self.subst_renamed(b, s, &r))).collect();

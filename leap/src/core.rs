@@ -481,6 +481,8 @@ pub trait Core: 'static {
     fn collect_mvars(&mut self, e: Expr) -> Vec<u32>;
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T;
     fn mctx_depth(&self) -> u32;
+    fn set_level_floor(&mut self, depth: u32);
+    fn level_floor(&self) -> u32;
     /// Identity of the innermost native metavariable depth scope, if any.
     fn native_mctx_scope(&self) -> Option<u64>;
     fn has_native_mctx_scope(&self, scope: u64) -> bool;
@@ -497,9 +499,18 @@ pub trait Core: 'static {
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope;
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope);
     /// Change the current depth without saving or restoring metavariable state.
-    fn enter_depth(&mut self);
-    fn exit_depth(&mut self);
     fn set_mctx_depth(&mut self, depth: u32);
+    fn enter_depth(&mut self) -> u32 {
+        let saved = self.level_floor();
+        let depth = self.mctx_depth() + 1;
+        self.set_mctx_depth(depth);
+        self.set_level_floor(depth);
+        saved
+    }
+    fn exit_depth(&mut self, saved: u32) {
+        self.set_mctx_depth(self.mctx_depth().checked_sub(1).expect("metavariable context depth underflow"));
+        self.set_level_floor(saved);
+    }
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
     /// Restore temporary metavariables while retaining tracked zeta-delta reductions.
@@ -1705,8 +1716,8 @@ impl Core for Meta {
     fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         Meta::new_depth(self, f)
     }
-    fn enter_depth(&mut self) {
-        self.depth += 1;
+    fn set_mctx_depth(&mut self, depth: u32) {
+        self.depth = depth;
     }
     fn enter_depth_scope(&mut self) -> crate::meta::DepthScope {
         Meta::enter_depth_scope(self)
@@ -1714,6 +1725,10 @@ impl Core for Meta {
     fn exit_depth_scope(&mut self, scope: crate::meta::DepthScope) {
         Meta::exit_depth_scope(self, scope)
     }
+    fn set_level_floor(&mut self, depth: u32) {
+        self.level_assign_depth = depth;
+    }
+    fn level_floor(&self) -> u32 { self.level_assign_depth }
     fn mctx_depth(&self) -> u32 {
         self.depth
     }
@@ -1740,12 +1755,6 @@ impl Core for Meta {
         self.hb.core_init = budget.0;
         self.opts.max_heartbeats = budget.1 / 1000;
         outer
-    }
-    fn exit_depth(&mut self) {
-        self.depth = self.depth.checked_sub(1).expect("metavariable context depth underflow");
-    }
-    fn set_mctx_depth(&mut self, depth: u32) {
-        self.depth = depth;
     }
     fn save(&self) -> Saved {
         Meta::save(self)

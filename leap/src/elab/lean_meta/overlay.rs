@@ -447,7 +447,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: sup
         let (recent, held) = if changed_non_simp.is_empty() {
             (Obj::array_of(std::iter::empty::<Obj>()), Obj::array_of(std::iter::empty::<Obj>()))
         } else {
-            let (r, h) = super::env::recent_entries(rt, since, super::env::Env::of(env.ref_handle())?)?;
+            let (r, h) = super::env::recent_entries(rt, since, &env0, super::env::Env::of(env.ref_handle())?)?;
             (record_entries(r)?, record_entries(h)?)
         };
         let compare = Obj::array_of(uncached_compare.iter().map(|&(i, _)| Obj::<Nat>::small(i)));

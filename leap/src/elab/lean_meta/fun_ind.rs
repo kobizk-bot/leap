@@ -51,9 +51,9 @@ fn get_fun_induct_in<C: Core>(
         let saved_transparency = e.m.transparency();
         e.m.set_lctx(Ctx(0));
         e.m.set_transparency(Transparency::Default);
-        e.m.enter_depth();
+        let saved_level_depth = e.m.enter_depth();
         let result = e.realize_reserved(principle);
-        e.m.exit_depth();
+        e.m.exit_depth(saved_level_depth);
         e.m.set_lctx(saved_ctx);
         e.m.set_transparency(saved_transparency);
         let mut added: Vec<_> = e.effects.consts[consts..].iter().map(|c| c.name).collect();

@@ -496,7 +496,7 @@ impl<C: Core> Elab<C> {
                 }
                 pats.push(p);
             }
-            out.push(AltLhs { reference: l.reference, fvar_decls: l.fvar_decls, patterns: pats });
+            out.push(self.instantiate_alt_decls(AltLhs { reference: l.reference, fvar_decls: l.fvar_decls, patterns: pats }));
         }
         Ok(out)
     }

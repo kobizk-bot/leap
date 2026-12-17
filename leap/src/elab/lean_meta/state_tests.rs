@@ -409,7 +409,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             let saved = rt.elab().m.save();
             hole(&mut rt.elab().m);
             rt.elab().m.restore(saved);
-            rt.elab().m.enter_depth();
+            let saved_level_depth = rt.elab().m.enter_depth();
             let holes = [outer_hole, hole(&mut rt.elab().m)];
             let outer = initial(rt, &[holes[1]]).unwrap();
             for (index, native_id) in [(1, 2), (0, 0), (1, 2)] {
@@ -432,7 +432,7 @@ fn declaration_indices_survive_partial_and_nested_projections() {
                 rt.host.sync.resume(caller);
             }
             drop(outer);
-            rt.elab().m.exit_depth();
+            rt.elab().m.exit_depth(saved_level_depth);
         });
     }).unwrap().join().unwrap();
 }

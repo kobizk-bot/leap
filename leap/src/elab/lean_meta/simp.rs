@@ -1610,10 +1610,11 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
         let (ms_ref, t) = (t.fst(), t.snd());
         let (core_ctx, t) = (t.fst(), t.snd());
         let (cs_ref, t) = (t.fst(), t.snd());
+        let (sctx, meta_ctx) = with_zeta_delta_set(rt, ctx, sctx, meta_ctx)?;
         let env = SimpEnv {
-            methods: methods.to_owned(), sctx: sctx.to_owned(),
+            methods: methods.to_owned(), sctx,
             sref: sref.as_st_ref::<lean::MetaSimpState>().map_err(lean_rt::interp::Trap)?.to_owned(),
-            meta_ctx: meta_ctx.to_owned(),
+            meta_ctx,
             ms_ref: ms_ref.as_st_ref::<lean::MetaState>().map_err(lean_rt::interp::Trap)?.to_owned(),
             core_ctx: core_ctx.to_owned(),
             cs_ref: cs_ref.as_st_ref::<lean::CoreState>().map_err(lean_rt::interp::Trap)?.to_owned(),
@@ -1642,6 +1643,33 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
     })();
     state::stash_callback(rt, outer);
     r
+}
+
+/// The `Simp.Context` and Meta context of a callback of the run `ctx` with the run's let variables to unfold, as
+/// `elabSimpArgs` gives them to the context (`setZetaDeltaSet`) and `SimpM.run`'s `withSimpContext` to the Meta
+/// context (`withTrackingZetaDeltaSet`): Lean code the run calls back (a simproc's discharger simplifying a side goal)
+/// unfolds them as the run does.
+fn with_zeta_delta_set<C: Core>(
+    rt: &mut Rt<H<C>>, ctx: &SimpCtx, sctx: Ref<'_, lean::MetaSimpContext>, meta_ctx: Ref<'_, lean::MetaContext>,
+) -> R<(Obj<lean::MetaSimpContext>, Obj<lean::MetaContext>)> {
+    if ctx.zeta_delta_args.is_empty() {
+        return Ok((sctx.to_owned(), meta_ctx.to_owned()));
+    }
+    let mut set = Obj::<lean::TreeImpl<lean::FVarId, Any>>::leaf();
+    for &x in &ctx.zeta_delta_args {
+        set = super::terms::name_set_insert_obj(set, super::handles::fvar_name(&mut rt.host, x))?;
+    }
+    let mut used = Obj::<lean::TreeImpl<lean::FVarId, Any>>::leaf();
+    for &x in ctx.zeta_delta_args.iter().filter(|x| ctx.init_used_zeta_delta.contains(x)) {
+        used = super::terms::name_set_insert_obj(used, super::handles::fvar_name(&mut rt.host, x))?;
+    }
+    let mut s = sctx.to_owned().into_mut();
+    s.set_zeta_delta_set(set.clone());
+    s.set_init_used_zeta_delta(used);
+    let mut m = meta_ctx.to_owned().into_mut();
+    m.set_track_zeta_delta(true);
+    m.set_zeta_delta_set(set);
+    Ok((s.into_obj(), m.into_obj()))
 }
 
 /// The local theorem proofs with metavariables, which the callback's frame must have for the run's cached theorems.

@@ -29,7 +29,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| Ex::error("unknown constant"))?;
         // Validate it and take the keys of the equation's type (at default transparency, as Lean's `withDefault`).
         let s = self.m.save();
-        self.m.enter_depth();
+        let saved_level_depth = self.m.enter_depth();
         let r = (|| {
             let mut t = ty;
             loop {
@@ -48,7 +48,7 @@ impl<C: Core> Elab<C> {
             }
             self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(args[0]))
         })();
-        self.m.exit_depth();
+        self.m.exit_depth(saved_level_depth);
         self.m.restore(s);
         let keys = r?;
         // `evalPrio (prio.getD (← `(prio| default)))`: `default` is a macro too.

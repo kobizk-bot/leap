@@ -98,6 +98,7 @@ pub(crate) struct TacticVersion {
     /// The caller can still hold older handles, but its assignments are not this declaration's.
     owner: usize,
     depth: u32,
+    level_assign_depth: u32,
     version: Version,
     exprs: u32,
     levels: u32,
@@ -110,7 +111,7 @@ impl TacticVersion {
 
     pub(crate) fn capture(m: &mut Meta) -> Self {
         m.materialize_lazy_mvar_tys();
-        Self { owner: m.tactic_owner(), depth: m.depth,
+        Self { owner: m.tactic_owner(), depth: m.depth, level_assign_depth: m.level_assign_depth,
             version: m.diagnostic_versions.capture(m.trail.len()),
             exprs: m.mvars.len() as u32, levels: m.lmvars.len() as u32 }
     }
@@ -161,7 +162,7 @@ impl TacticVersion {
         let fvar_assignments = self.version.fvar_assignments(m, versions, self.owner, self.exprs);
         exprs.sort_unstable_by_key(|d| d.0);
         levels.sort_unstable_by_key(|d| d.0);
-        Metavariables { depth: self.depth, exprs, levels, fvar_assignments }
+        Metavariables { depth: self.depth, level_assign_depth: self.level_assign_depth, exprs, levels, fvar_assignments }
     }
 }
 
@@ -342,13 +343,14 @@ impl Dependencies {
 
 pub(crate) struct Metavariables {
     pub depth: u32,
+    pub level_assign_depth: u32,
     pub exprs: Vec<(u32, MVarDecl, Option<Expr>, Option<Delayed>)>,
     pub levels: Vec<(u32, u32, Option<Level>)>,
     pub fvar_assignments: im::OrdMap<u32, Expr>,
 }
 
 impl Metavariables {
-    fn from_bindings(m: &Meta, depth: u32, mut bindings: Bindings, exprs: FxHashSet<u32>, levels: FxHashSet<u32>) -> Self {
+    fn from_bindings(m: &Meta, depth: u32, level_assign_depth: u32, mut bindings: Bindings, exprs: FxHashSet<u32>, levels: FxHashSet<u32>) -> Self {
         let mut exprs: Vec<_> = exprs.into_iter().map(|i| {
             let decl = bindings.decls.remove(&i).unwrap_or_else(|| m.mdecl(i).clone());
             let value = bindings.assignments.remove(&i).unwrap_or_else(|| m.assignment(i));
@@ -362,7 +364,7 @@ impl Metavariables {
         }).collect();
         exprs.sort_unstable_by_key(|d| d.0);
         levels.sort_unstable_by_key(|d| d.0);
-        Self { depth, exprs, levels, fvar_assignments: im::OrdMap::new() }
+        Self { depth, level_assign_depth, exprs, levels, fvar_assignments: im::OrdMap::new() }
     }
 }
 
@@ -372,6 +374,7 @@ impl Metavariables {
 pub struct DiagnosticReader {
     local: Ctx,
     depth: u32,
+    level_assign_depth: u32,
     config: u64,
     version: Version,
     auxiliary: super::aux::DiagnosticView,
@@ -385,7 +388,7 @@ impl DiagnosticReader {
         m.materialize_lazy_mvar_tys();
         Self {
             local: m.lctx,
-            depth: m.depth,
+            depth: m.depth, level_assign_depth: m.level_assign_depth,
             config: Core::meta_config_key(m),
             version: m.diagnostic_versions.capture(m.trail.len()),
             auxiliary: m.aux.diagnostic_view(),
@@ -404,7 +407,7 @@ impl DiagnosticReader {
             roots.extend(decl.val);
         }
         let (exprs, levels) = reachable_at(m, roots, &[], |_| true, Some(&bindings));
-        let Metavariables { exprs, levels, .. } = Metavariables::from_bindings(m, self.depth, bindings, exprs, levels);
+        let Metavariables { exprs, levels, .. } = Metavariables::from_bindings(m, self.depth, self.level_assign_depth, bindings, exprs, levels);
         let mut seen = FxHashSet::default();
         let auxiliary = self.auxiliary.iter().rev().filter(|entry| seen.insert(entry.constant.name)).filter_map(|entry| {
             let constant = entry.get(self.exporting)?.clone();
@@ -415,7 +418,7 @@ impl DiagnosticReader {
             };
             Some(DiagnosticAuxiliary { matcher: self.matchers.get(&constant.name).map(|m| m.to_owned()), constant, export })
         }).collect();
-        DiagnosticContext { local: self.local, depth: self.depth, config: self.config, exprs, levels, auxiliary }
+        DiagnosticContext { local: self.local, depth: self.depth, level_assign_depth: self.level_assign_depth, config: self.config, exprs, levels, auxiliary }
     }
 }
 
@@ -430,6 +433,7 @@ pub(crate) struct DiagnosticAuxiliary {
 pub struct DiagnosticContext {
     pub local: Ctx,
     pub depth: u32,
+    pub level_assign_depth: u32,
     pub config: u64,
     pub exprs: Vec<(u32, MVarDecl, Option<Expr>, Option<Delayed>)>,
     pub levels: Vec<(u32, u32, Option<Level>)>,

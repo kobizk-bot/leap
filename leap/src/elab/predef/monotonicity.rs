@@ -21,7 +21,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.find(decl).map(|c| c.ty).ok_or_else(|| Ex::error("unknown constant"))?;
         let s = self.m.save();
         let lctx = self.m.lctx();
-        self.m.enter_depth();
+        let saved_level_depth = self.m.enter_depth();
         let r = (|| {
             // `withReducible <| forallMetaTelescopeReducing`.
             let old = self.m.transparency();
@@ -37,7 +37,7 @@ impl<C: Core> Elab<C> {
             let keys = self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(e))?;
             keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()
         })();
-        self.m.exit_depth();
+        self.m.exit_depth(saved_level_depth);
         self.m.set_lctx(lctx);
         self.m.restore(s);
         let keys = r?;

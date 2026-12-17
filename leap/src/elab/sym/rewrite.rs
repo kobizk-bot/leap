@@ -339,9 +339,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `Theorem.rewrite`: `e` rewritten by `thm` when its pattern matches, side conditions by `d`.
     pub(in crate::elab) fn sym_theorem_rewrite(&mut self, cx: &mut SimpCx<'_, C>, thm: &Theorem, e: Expr, d: Discharge<C>) -> R<SymRes> {
-        self.m.enter_depth();
+        let saved_level_depth = self.m.enter_depth();
         let r = self.sym_theorem_rewrite_core(cx, thm, e, d);
-        self.m.exit_depth();
+        self.m.exit_depth(saved_level_depth);
         r
     }
 

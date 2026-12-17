@@ -39,9 +39,9 @@ pub(super) fn realize<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean_rt
         let saved_reference = reference.head_pos().map(|_| e.replace_ref(reference.clone()));
         e.m.set_lctx(crate::meta::Ctx(0));
         e.m.set_transparency(crate::meta::Transparency::Default);
-        e.m.enter_depth();
+        let saved_level_depth = e.m.enter_depth();
         let r = f(e);
-        e.m.exit_depth();
+        e.m.exit_depth(saved_level_depth);
         e.m.set_lctx(saved_ctx);
         e.m.set_transparency(saved_transparency);
         if let Some(outer) = saved_reference { e.replace_ref(outer); }

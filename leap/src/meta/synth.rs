@@ -388,9 +388,10 @@ impl Meta {
         let searches = self.synth.searches;
         let saved = self.save();
         let saved_lazy = self.lazy_mvar_tys.mark();
-        let old_allow = self.allow_level_assign;
+        // Instance search raises the expression depth but inherits Lean's level assignment boundary.
+        let level_assign_depth = self.level_assign_depth;
         self.depth += 1;
-        self.allow_level_assign = true;
+
         let outer_hidden = self.searched_hidden.replace(false);
         self.searching += 1;
         let mut goal_eq_ty = false;
@@ -402,7 +403,7 @@ impl Meta {
         self.searching -= 1;
         let searched_hidden = self.searched_hidden.replace(outer_hidden || self.searched_hidden.get());
         self.depth -= 1;
-        self.allow_level_assign = old_allow;
+        self.level_assign_depth = level_assign_depth;
         self.restore(saved);
         self.lazy_mvar_tys.truncate(saved_lazy);
         let (abst, summary) = r?;

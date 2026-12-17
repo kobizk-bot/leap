@@ -671,6 +671,12 @@ fn cases_and_induction_use_active_scoped_eliminators() {
     check_project(&[("Aeneas", include_str!("../fixtures/scoped_eliminators.lean"))]);
 }
 
+/// A level created inside a read-only scope stays assignable in its nested instance-search scope.
+#[test]
+fn nested_level_assignment_depth() {
+    check_project(&[("AeneasMeta", include_str!("../fixtures/nested_level_assignment_depth.lean"))]);
+}
+
 #[test]
 fn push_cast_discharges_side_conditions_at_each_location() {
     check_project(&[("Aeneas", include_str!("../fixtures/push_cast_discharger.lean"))]);
@@ -687,4 +693,12 @@ fn postponed_tactic_info_survives_context_restoration() {
         ("Aeneas", include_str!("../fixtures/info_hole_context.lean")),
         ("AeneasMeta", include_str!("../fixtures/info_hole_resume.lean")),
     ]);
+}
+
+/// A Lean simproc `simp` calls back runs with the run's let variables to unfold (`zetaDeltaSet`), as Lean's
+/// `withSimpContext` gives them: Mathlib's `field` discharger proves a side goal from an argument that states it of a
+/// let variable the run unfolds.
+#[test]
+fn simp_callbacks_unfold_the_runs_let_variables() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_callback_zeta_delta.lean"))]);
 }

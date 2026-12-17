@@ -50,6 +50,7 @@ impl<C: Core> Elab<C> {
     ) -> R<T> {
         let ctx = self.m.lctx();
         let transparency = self.m.transparency();
+        let floor = self.m.level_floor();
         let depth = self.m.mctx_depth();
         let mut meta = Meta::enter(self).ok_or_else(|| Ex::error("do element handler requires the Lean runtime"))?;
         let rt = &mut meta.rt;
@@ -77,6 +78,7 @@ impl<C: Core> Elab<C> {
         })();
         let el = rt.elab();
         el.m.set_mctx_depth(depth);
+        el.m.set_level_floor(floor);
         el.m.set_lctx(ctx);
         el.m.set_transparency(transparency);
         let scope = core_state.as_ref().map_or(Ok(()), |cell| frame::give_macro_scope(rt, cell.borrow()));
