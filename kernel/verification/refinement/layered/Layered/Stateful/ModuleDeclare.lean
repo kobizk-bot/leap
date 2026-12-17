@@ -49,7 +49,7 @@ private theorem lowered_mutual_members {s : parse.Input}
     ⟨termBound denoted.type, by rw [kind]; exact termBound valueDenoted⟩,
     fun _ eq => by rw [kind] at eq; cases eq⟩, raw.hints, kind⟩
   intro key found
-  obtain ⟨_, _, denoted⟩ := Model.forall₂_mem_left denoted.params found
+  obtain ⟨_, _, denoted⟩ := List.Forall₂.mem_left denoted.params found
   exact nameBound denoted
 
 private theorem mutual_declaration_inner_refusal
@@ -81,7 +81,7 @@ private theorem packed_quotient_row {s : parse.Input} {d : env.Decl} {sig : Mode
     cases read <;> exact termCell_some_lt arenas.terms.store.terms.store.packed ‹_›
   refine ⟨⟨nameBound denoted.1, ?_, by rw [kind]; trivial⟩, ⟨termBound denoted.2.2, by rw [kind]; trivial⟩, ?_⟩
   · intro key found
-    obtain ⟨_, _, decoded⟩ := Model.forall₂_mem_left denoted.2.1 found
+    obtain ⟨_, _, decoded⟩ := List.Forall₂.mem_left denoted.2.1 found
     exact nameBound decoded
   · intro text eq
     rw [kind] at eq
@@ -1558,7 +1558,7 @@ private theorem mutual_member_model_refs {s : parse.Input} {k : Model.KM}
     · exact .inl (RepViews.visibleModelRow rep.views rep.packed.envRows named declared)
     · obtain ⟨other, inRaw, pairEq⟩ := List.mem_map.mp inScope
       have actual : other.1.name = key := (congrArg Prod.fst pairEq).trans keyEq
-      obtain ⟨peer, inValues, peerDen, _⟩ := Model.forall₂_mem_left aligned inRaw
+      obtain ⟨peer, inValues, peerDen, _⟩ := List.Forall₂.mem_left aligned inRaw
       have same := (actual ▸ peerDen.1 : DenotesName s key peer.sig.name).functional named
       exact .inr (List.mem_map.mpr ⟨peer, inValues, same⟩)
 
@@ -1785,7 +1785,7 @@ private theorem mutual_declaration_inner_success {blake3 : List UInt8 → Model.
     · exact viewOK
   have members := lowered_mutual_members arenas.keys arenas.terms lengths lowered
   have identity (q) (mem : q ∈ built.val) : q.1.identity = none := by
-    obtain ⟨_, _, rel⟩ := Model.forall₂_mem_left ready mem
+    obtain ⟨_, _, rel⟩ := List.Forall₂.mem_left ready mem
     obtain ⟨⟨_, _, _, _, _, _, none, _⟩, _⟩ := rel
     exact none
   obtain ⟨growth, healthy, viewsEq, rootEq, termEq, namesEq, keysEq, packed, live, marks, identities, lookups⟩ :=
@@ -4823,22 +4823,6 @@ theorem inductive_add_typed_repM_refusal {blake3 : List UInt8 → Model.Digest}
 
 /-! ### Active-view inductive block registration helpers -/
 
-private theorem aux_recursor_str_eq {k : Nat} {initial suffix : String} {text : Str} {digits : U64}
-    (seed : alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr "rec_") = Result.ok initial)
-    (num : digits.val = k + 1)
-    (decimal : env.push_decimal initial digits = Result.ok suffix)
-    (deref : alloc.string.String.Insts.CoreOpsDerefDerefStr.deref suffix = Result.ok text) :
-    strToUTF8? text = some s!"rec_{k + 1}" := by
-  have hinit : initial = "rec_" := by
-    have h1 := RegisterInstalledProof.registration_text (strOfString_stringOfStr seed)
-    have h2 := RegisterInstalledProof.registration_text (strOfString_toStr (by rw [U32.max_eq]; decide : "rec_".toByteArray.size ≤ U32.max))
-    exact Option.some.inj (h1.symm.trans h2)
-  have hsuf := Layered.Check.push_decimal_eq_toString initial digits suffix decimal
-  rw [hinit, num] at hsuf
-  have htext := RegisterInstalledProof.registration_text deref
-  rw [hsuf] at htext
-  simpa only [toString] using htext
-
 /-- Generated recursor suffix predicate (`"rec"` or `"rec_1"`, `"rec_2"`, …). -/
 private def IsRecSuffix (suf : String) : Prop :=
   suf = "rec" ∨ ∃ a : Nat, suf = s!"rec_{a + 1}"
@@ -5577,7 +5561,7 @@ private theorem inductive_register_installed_trace {before out : parse.Input}
         | @cons a b xs ys hab htl ih =>
           obtain ⟨hnot, hnd'⟩ := List.nodup_cons.mp hnd
           refine List.nodup_cons.mpr ⟨fun hmem => ?_, ih hnd'⟩
-          obtain ⟨b', hb', hab'⟩ := Model.forall₂_mem_left htl hmem
+          obtain ⟨b', hb', hab'⟩ := List.Forall₂.mem_left htl hmem
           exact hnot (hab.functional hab' ▸ hb')
       exact hgenNd hfor2WireNames hndWire
     have hrecCells : ∀ pk ∈ primKeys ++ auxKeys, ∃ par ∈ types.val, ∃ suf sufStr,
@@ -6608,7 +6592,7 @@ private theorem registered_quotientCopyOwners
         (hsup (houtRoot.symm.trans hr) qk other same).imp hkeepPres
           (ownerOf_append_ne_none (new := [entry]) rfl)⟩
     · obtain ⟨raw, hrm, rfl⟩ := hrawMem key hdir
-      obtain ⟨model, _, hdn⟩ := Model.forall₂_mem_left horderedOut hrm
+      obtain ⟨model, _, hdn⟩ := List.Forall₂.mem_left horderedOut hrm
       exact ⟨hnewBound raw.name hdir, model.name, hdn.name, fun _ _ _ _ => .inl (hnewPres hdir)⟩
     · have houtCo := hcopyCol.symm ▸ hco
       obtain ⟨_, hb, _, dn, _, hdn, _⟩ := hcopyRouting actual key houtCo
@@ -6680,7 +6664,7 @@ private theorem registered_fixedSupportCopyOwner
           List.mem_map.mpr ⟨e0, List.mem_of_find?_eq_some hf, rfl⟩, hr0⟩, by simpa using hr0Eq⟩
     exact (Model.KM.ownerOf_append_of_mem (new := [entry]) rfl hmemOld).trans hown0
   · obtain ⟨raw, hrm, rfl⟩ := hrawMem actual hmAct
-    obtain ⟨model, hmM, hmdn⟩ := Model.forall₂_mem_left horderedOut hrm
+    obtain ⟨model, hmM, hmdn⟩ := List.Forall₂.mem_left horderedOut hrm
     refine ⟨v, model.name, view, hmdn.name, ?_⟩
     unfold Model.KM.ownerOf
     rw [show k'.entries = k.entries ++ [entry] from rfl, List.find?_append]
@@ -6974,7 +6958,7 @@ private theorem registered_recDisplaySuffix
       rcases List.mem_append.mp hxInInst with hnmMem | hrecMem
       · exfalso
         -- Show `dx.name ∈ names.val` contradicts `dx.kind = .Recursor`
-        obtain ⟨r, hrM, hrDen⟩ := Model.forall₂_mem_left horderedOut hrm
+        obtain ⟨r, hrM, hrDen⟩ := List.Forall₂.mem_left horderedOut hrm
         have hrRec : ∃ np ni nm nmin rules kf ind, r.kind = .recursor np ni nm nmin rules kf ind := by
           obtain ⟨np, ni, nm, nmin, rules, kf, ind, hk⟩ := hrec
           have hdk := hrDen.kind; rw [hk] at hdk
@@ -7018,7 +7002,7 @@ private theorem registered_recDisplaySuffix
                 refine .cons hhd.1.1 (Layered.Check.forall₂_append' ?_ ih)
                 exact List.forall₂_map_left_iff.mpr (List.forall₂_map_right_iff.mpr (hhd.2.2.1.imp fun _ _ hc => hc.1.1))
             exact hgen hdenB.2
-          obtain ⟨nmFC, hnmFC, hdnFC⟩ := Model.forall₂_mem_left hnamesDenS hnmMem
+          obtain ⟨nmFC, hnmFC, hdnFC⟩ := List.Forall₂.mem_left hnamesDenS hnmMem
           have hsame : r.name = nmFC := hrDen.name.functional (hdnFC.mono hgrowOut)
           rw [hsame]
           obtain ⟨i, hiM, hmemI⟩ := List.mem_flatMap.mp hnmFC
@@ -7033,7 +7017,7 @@ private theorem registered_recDisplaySuffix
           · obtain ⟨c, hcM, rfl⟩ := List.mem_map.mp hctM
             have hicM : (b.types[idx], c) ∈ b.types.flatMap (fun i => i.ctors.map (i, ·)) :=
               List.mem_flatMap.mpr ⟨b.types[idx], List.getElem_mem hidx, List.mem_map.mpr ⟨c, hcM, rfl⟩⟩
-            obtain ⟨r1, hr1M, hnm1, _⟩ := Model.forall₂_mem_left hctorsRs hicM
+            obtain ⟨r1, hr1M, hnm1, _⟩ := List.Forall₂.mem_left hctorsRs hicM
             obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr1M
             refine List.mem_map.mpr ⟨((rs.drop b.types.length).take (Model.totalCtorsT b))[j]'hj, ?_, hnm1⟩
             rw [List.getElem_take, List.getElem_drop]
@@ -7172,7 +7156,7 @@ private theorem registered_recDisplaySuffix
     have hparNe : par ∉ installed.val := by
       intro hnewKey
       obtain ⟨new, hnewM, hkeyEq⟩ := hrawMem par hnewKey
-      obtain ⟨newRow, hrowM, hdenNew⟩ := Model.forall₂_mem_left horderedOut hnewM
+      obtain ⟨newRow, hrowM, hdenNew⟩ := List.Forall₂.mem_left horderedOut hnewM
       have hrxRec : ∃ np ni nm nmin rules kf ind, rx.kind = .recursor np ni nm nmin rules kf ind := by
         obtain ⟨np, ni, nm, nmin, rules, kf, ind, hk⟩ := hrec
         have hdk := hrxDen.kind; rw [hk] at hdk
@@ -7307,7 +7291,7 @@ private theorem registered_quotientDisplay
             lookupCopiesMap out.views.copies disp = .ok (some cs) ∧ h ∈ cs.val := by
   intro h raw model q fam eq hrow hmean hq hne
   rcases hfromOld hrow with ⟨hrm, _⟩ | hold
-  · obtain ⟨r, hrM, hrDen⟩ := Model.forall₂_mem_left horderedOut hrm
+  · obtain ⟨r, hrM, hrDen⟩ := List.Forall₂.mem_left horderedOut hrm
     have hk1 := hmean.kind; rw [hq] at hk1
     have hk2 := hrDen.kind
     cases hrk : r.kind with
@@ -7592,7 +7576,7 @@ private theorem registered_active_views
   have hnewBound : ∀ h ∈ installed.val, h.val < arenaLen out.env.names := by
     intro h hm
     obtain ⟨d, hd, rfl⟩ := hrawMem h hm
-    obtain ⟨r, _, hden⟩ := Model.forall₂_mem_left horderedOut hd
+    obtain ⟨r, _, hden⟩ := List.Forall₂.mem_left horderedOut hd
     exact display_parent_bound hpackedOut.keys.keys hden.name
   have hcopyRouting : ∀ c d, lookupModU32 out.views.copy_of c = .ok (some d) →
       c.val < arenaLen out.env.names ∧ d.val < arenaLen out.env.names ∧
@@ -7705,7 +7689,7 @@ private theorem registered_active_views
       subst hnmEq
       rcases List.mem_cons.mp hfix with rfl | hsup
       · obtain ⟨raw, hrawM, rfl⟩ := hrawMem key (hinstSplit.symm ▸ List.mem_append_left _ hnmMem)
-        obtain ⟨row, hrowM, hrowDen⟩ := Model.forall₂_mem_left horderedOut hrawM
+        obtain ⟨row, hrowM, hrowDen⟩ := List.Forall₂.mem_left horderedOut hrawM
         exact (hmodelFresh row hrowM).1 (hrowDen.name.functional hdn)
       · have hprot := fixedSupport_protected rep.packed.keys.keys.tables hdnS hsup
         have hchk := root_declaration_unprotected (hrootDecl (houtRoot.symm.trans hr)) key
@@ -7935,7 +7919,7 @@ private theorem registered_active_views
       intro h raw hrow
       rw [heffective]
       rcases hfromOld hrow with ⟨hrm, _⟩ | hold
-      · obtain ⟨r, hmem, hden⟩ := Model.forall₂_mem_left horderedOut hrm
+      · obtain ⟨r, hmem, hden⟩ := List.Forall₂.mem_left horderedOut hrm
         exact ⟨r, List.mem_append_right _ hmem, hden⟩
       · obtain ⟨row, hmem, hmean⟩ := rep.views.effectiveBackward h raw hold
         exact ⟨row, List.mem_append_left _ hmem, hmean.mono hgrowOut⟩
@@ -8067,7 +8051,7 @@ private theorem register_checked_inductive_block {s before out : parse.Input}
           exact List.forall₂_map_left_iff.mpr (List.forall₂_map_right_iff.mpr (hhd.2.2.1.imp fun _ _ hc => hc.1.1))
       exact hgen hdenB.2
     intro h hm
-    obtain ⟨nm, _, hdn⟩ := Model.forall₂_mem_left hnamesDenS hm
+    obtain ⟨nm, _, hdn⟩ := List.Forall₂.mem_left hnamesDenS hm
     exact ⟨nm, hdn⟩
   have htableRaws : ∀ raw ∈ raws, rows' raw.name = some raw :=
     fun raw hr => (lookup raw.name raw).mpr (.inr ⟨hr, rfl⟩)
@@ -8092,7 +8076,7 @@ private theorem register_checked_inductive_block {s before out : parse.Input}
   have hindTrace' : InductiveRegisteredRows s installed.val prepared registered := hinstSplit.symm ▸ hindTrace
   have hnamedPrep : ∀ h ∈ installed.val, ∃ nm, DenotesName prepared h nm := by
     intro h hm
-    obtain ⟨r, _, hdn⟩ := Model.forall₂_mem_left hfor2Wire hm
+    obtain ⟨r, _, hdn⟩ := List.Forall₂.mem_left hfor2Wire hm
     exact ⟨r.name, hdn⟩
   have routes := inductive_block_routes rep (hgrowB.trans hgrowPrep) hpPrep hindTrace'
     hprepViews hprepActive hnodupKeys habsent hnamedPrep
@@ -8314,7 +8298,7 @@ private theorem inductive_names_fresh {s s₁ : parse.Input} {g : RepGhost}
         exact List.forall₂_map_left_iff.mpr (List.forall₂_map_right_iff.mpr (hhd.2.2.1.imp fun _ _ hc => hc.1.1))
     exact hgen hden.2
   intro key hkey
-  obtain ⟨nm, hnmMem, hdnS⟩ := Model.forall₂_mem_left hnamesDenS hkey
+  obtain ⟨nm, hnmMem, hdnS⟩ := List.Forall₂.mem_left hnamesDenS hkey
   obtain ⟨ind, hindMem, hmemInd⟩ := List.mem_flatMap.mp hnmMem
   obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hindMem
   have hrowIn : ∃ r ∈ rs, r.name = nm := by
@@ -8326,7 +8310,7 @@ private theorem inductive_names_fresh {s s₁ : parse.Input} {g : RepGhost}
     · obtain ⟨c, hcM, rfl⟩ := List.mem_map.mp hctM
       have hicM : (b.types[idx], c) ∈ b.types.flatMap (fun i => i.ctors.map (i, ·)) :=
         List.mem_flatMap.mpr ⟨b.types[idx], List.getElem_mem hidx, List.mem_map.mpr ⟨c, hcM, rfl⟩⟩
-      obtain ⟨r, hrMem, hnmEq, _⟩ := Model.forall₂_mem_left hctorsRs hicM
+      obtain ⟨r, hrMem, hnmEq, _⟩ := List.Forall₂.mem_left hctorsRs hicM
       exact ⟨r, List.mem_of_mem_drop (List.mem_of_mem_take hrMem), hnmEq⟩
   obtain ⟨r, hrMem, hrNm⟩ := hrowIn
   obtain ⟨raw, hrawMem, hrawDen⟩ := List.Forall₂.mem_right hfor2 _ hrMem
@@ -8468,7 +8452,7 @@ theorem inductive_add_typed_repM_runP {blake3 : List UInt8 → Model.Digest}
       have hnoQuotRaw : ∀ raw ∈ raws, ∀ q fam eq, DenotesKind s₂ raw.kind (.quotient q fam eq) → q ≠ .type →
           DenotesName s₂ raw.name (Model.quotName q) ∧ QuotientCandidate s₂ raw.name raw.name := by
         intro raw hraw q fam eq hdk _
-        obtain ⟨r, hrMem, hrDen⟩ := Model.forall₂_mem_left hfor2 hraw
+        obtain ⟨r, hrMem, hrDen⟩ := List.Forall₂.mem_left hfor2 hraw
         have hk := (hrDen.mono hgrow₁).kind
         cases hrk : r.kind with
         | quotient q' fam' eq' => exact (hnoQuot r hrMem q' fam' eq' hrk).elim

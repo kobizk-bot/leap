@@ -607,6 +607,16 @@ impl Conv {
         self.expr(rt, e)
     }
 
+    /// A term info's term as the elaborator recorded it: in a declaration's trees, its metavariables kept, which the
+    /// trees' context declares with their assignments, as Lean's trees hold it; a linter that reads it without
+    /// instantiating (the index variable linter) sees no variable unification put in place afterwards.
+    fn info_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<Obj<lean::Expr>> {
+        if self.live || self.tactic_roots.is_some() {
+            return self.term(rt, e);
+        }
+        self.recorded_term(rt, e)
+    }
+
     fn opt_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Option<Expr>) -> R<Obj<Opt<lean::Expr>>> {
         Ok(match e {
             Some(e) => Obj::some(if self.live { self.term(rt, e)? } else { self.recorded_term(rt, e)? }),
@@ -746,7 +756,7 @@ impl Conv {
                 let stx = self.syntax(rt, stx);
                 let lctx = self.lctx(rt, *lctx)?;
                 let expected = self.opt_term(rt, *expected)?;
-                let expr = self.term(rt, *expr)?;
+                let expr = self.info_term(rt, *expr)?;
                 Obj::<lean::Info>::of_term_info(Obj::<lean::TermInfo>::new(
                     Obj::<lean::ElabInfo>::new(el, stx), lctx, expected, expr, *is_binder, *displayable,
                 ))

@@ -1,6 +1,6 @@
 # Kernel proof: coordinator notes
 
-Coordinator-only notes for the leap-kernel correctness proof, kept current-state: edit in place, never append history. The coordinator thread is `150cff60-70e5-4c5a-bc88-7107551809b4`. Technical content lives in the plan (`ideas/kernel-soundness/` on `stateful-layer-plan`) and in the Lean; this file records who does what, standing rules, and open items.
+Coordinator-only notes for the leap-kernel correctness proof, kept current-state: edit in place, never append history. The coordinator thread is `150cff60-70e5-4c5a-bc88-7107551809b4`. Technical content lives in the plan (`lab/ideas/kernel-soundness/` on `stateful-layer-plan`) and in the Lean; this file records who does what, standing rules, and open items.
 
 ## Goal and standing directives (Gregor)
 

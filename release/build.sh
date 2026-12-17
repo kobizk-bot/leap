@@ -4,16 +4,16 @@
 # commit's LeapMeta (Lean core and LeapMeta built by leap, with cadical in bin/), the base every build runs on.
 #
 # The tarball's directory leap-TAG-linux-x86_64/:
-#   bin/leap          the command, which runs bin/leap-elab under the name `leap` with this release's environment;
-#                     bin/lean and bin/lake likewise, for a binary that answers under those names (the release is
-#                     then an elan toolchain)
-#   bin/leap-elab     the binary (cargo's `measure` profile: fat LTO, x86-64-v3), with leap-launch beside it
+#   bin/leap          symlink to leap-elab (`bin/lean` and `bin/lake` likewise); leap-elab dispatches on argv[0],
+#                     finds its release root from its own executable path, and configures ELAN_HOME and LLVM tools
+#   bin/leap-elab     the binary (cargo's `measure` profile: fat LTO, x86-64-v3)
+#   bin/leap-launch   version-free front (installed as ~/.leap/bin/leap and ~/.leap/front/bin/{leap,lean,lake}) and
+#                     stub for compiled Lean executables
 #   bin/native/       the toolchain's native library, built for this binary over SET (`leap-elab native-env`)
 #   programs/         pre-built helper program artifacts (`LakeOptions` resolver and `LeapServer` LSP adapter)
 #   toolchain/        SET, which the installation links as leap's toolchain set (~/.cache/leap/toolchains/NAME)
-#   sysroot/          the LLVM tools leap compiles native code with (opt, llc, rust-lld and their libLLVM), laid out as
-#                     rustc's sysroot, which libexec/rustc reports to leap
-#   libexec/rustc     answers `rustc --print sysroot` with sysroot/, and passes anything else to the PATH's rustc
+#   sysroot/          the LLVM tools leap compiles native code with (opt, llc, rust-lld and their libLLVM), found
+#                     directly relative to bin/leap-elab
 #   src/lean/         Lean's sources of the toolchain's version, as a stock toolchain has them
 #   elan/             an empty elan installation of the toolchain, whose prefix leap gives Lake and reads nothing of
 #   metadata.json     the tag, the commit, the toolchain, the artifact format (SET/format) and LeapMeta's key
@@ -55,7 +55,7 @@ build_env=(LEAP_VERSION="$tag" LEAP_COMMIT="${revision:0:10}" RUSTFLAGS=-Ctarget
   SOURCE_DATE_EPOCH="$(git -C "$repo" log -1 --format=%ct "$revision")")
 (cd "$repo/leap" && env "${build_env[@]}" cargo "${cargo_args[@]}") 2> "$stage/cargo-build.log" || { tail -40 "$stage/cargo-build.log" >&2; exit 1; }
 root=$stage/$name
-mkdir -p "$root/bin" "$root/libexec" "$root/elan/toolchains/$toolchain"
+mkdir -p "$root/bin" "$root/elan/toolchains/$toolchain"
 cp "$repo/leap/target/measure/leap-elab" "$repo/leap/target/measure/leap-launch" "$root/bin/"
 cp -a "$set" "$root/toolchain"
 # The native library is keyed by the binary's content and the toolchain's images: built for the copied binary.
@@ -78,43 +78,20 @@ for tool in opt llc rust-lld; do
   ! ldd "$root/sysroot/$tools/$tool" | grep -q 'not found' || { echo "release/build.sh: $tool misses a library" >&2; exit 1; }
 done
 
-# The commands: bin/leap-elab under each name, with this release's LLVM tools (libexec/rustc) and elan prefix. `lean`
-# and `lake` (which make the release an elan toolchain, for editors' `lean --server`) only for a binary that answers
-# under those names, as leap does since its language server.
-commands=(leap)
-[[ $(bash -c 'exec -a lean "$0" --version' "$root/bin/leap-elab" 2> /dev/null) == "Lean (version "* ]] && commands+=(lean lake)
-for command in "${commands[@]}"; do
-  cat > "$root/bin/$command" <<WRAPPER
-#!/usr/bin/env bash
-# $command: bin/leap-elab under the name \`$command\`, with this release's LLVM tools (libexec/rustc) and elan prefix.
-root=\$(cd "\$(dirname "\$(readlink -f "\$0")")/.." && pwd)
-export ELAN_HOME=\$root/elan
-export PATH=\$root/libexec:\$PATH
-exec -a $command "\$root/bin/leap-elab" "\$@"
-WRAPPER
-  chmod +x "$root/bin/$command"
+# The commands: symlinks to bin/leap-elab, which dispatches on argv[0] and resolves its own release root
+# (bundled elan/, sysroot/, toolchain/, src/lean/).
+for command in leap lean lake; do
+  ln -s leap-elab "$root/bin/$command"
 done
 # Lean's own sources, where a toolchain has them (src/lean), for editors' go-to-definition into Init, Std and Lean: the
 # build machine's stock toolchain of the same version.
 mkdir -p "$root/src"
 cp -a "${ELAN_HOME:-$HOME/.elan}/toolchains/$toolchain/src/lean" "$root/src/lean"
-cat > "$root/libexec/rustc" <<'RUSTC'
-#!/usr/bin/env bash
-# rustc for leap: `--print sysroot` is this release's LLVM tools' sysroot; anything else runs the PATH's own rustc.
-here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-if [ "$*" = "--print sysroot" ]; then
-  echo "$(dirname "$here")/sysroot"
-  exit 0
-fi
-PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd:)
-exec rustc "$@"
-RUSTC
-chmod +x "$root/libexec/rustc"
 
 # Pre-build `LakeOptions` (workspace resolver) and `LeapServer` (LSP adapter) over this release's toolchain so
 # first-run `leap build` and `lake serve` materialize their sets without compiling from source.
-LEAP_TOOLCHAIN=$root/toolchain ELAN_HOME=$root/elan PATH=$root/libexec:$PATH \
-  "$root/bin/leap-elab" bundle-programs "$root/programs"
+mkdir -p "$stage/home"
+HOME=$stage/home LEAP_TOOLCHAIN=$root/toolchain "$root/bin/leap-elab" bundle-programs "$root/programs"
 
 python3 - "$root/metadata.json" "$tag" "$revision" "$set" "$lean_toolchain" <<'META'
 import json, sys

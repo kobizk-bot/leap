@@ -51,7 +51,7 @@ The [full Mathlib baseline](../protos/mathlib-kernel/README.md) now demonstrates
 
 ## Builds on
 
-[Lean Kernel Arena and our checkers](../refs/lean-kernel-arena.md), [checking without a small kernel](beyond-the-kernel.md), [disable local kernel checking](skip-local-type-checking.md), [faster decide](faster-decide.md), [dean lookup](dean-lookup.md), and [zk kernel checking](zk-kernel.md).
+[Lean Kernel Arena and our checkers](../refs/lean-kernel-arena.md), [checking without a small kernel](beyond-the-kernel.md), [disable local kernel checking](skip-local-type-checking.md), [faster decide](faster-decide.md), dean lookup, and [zk kernel checking](zk-kernel.md).
 
 ## Open questions
 

@@ -651,7 +651,7 @@ fn leap_install(root: &std::path::Path) -> (PathBuf, PathBuf, PathBuf) {
     use std::{fs, os::unix::fs::symlink};
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     let elan = std::env::var_os("ELAN_HOME").map_or_else(|| home.join(".elan"), PathBuf::from);
-    let key_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bench/remote/leapmeta-key.py");
+    let key_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bench/leapmeta-key.py");
     let key = Command::new("python3").args(["-B", key_script.to_str().unwrap(), "dir", "HEAD"]).output().unwrap();
     assert!(key.status.success(), "{}", String::from_utf8_lossy(&key.stderr));
     let set = scratch().join("deps/leap").join(String::from_utf8_lossy(&key.stdout).trim());

@@ -6252,7 +6252,8 @@ private theorem blockLayoutPos_hosts_opened_pubOpen {ν : Renaming}
       (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup ∧
       (∀ p ∈ syn.pubParams s c, p.2.ClosedAt 0) ∧
       (∀ f ∈ syn.pubFields s c, f.2.ClosedAt 0) ∧
-      (syn.pubRet s c).ClosedAt 0) :
+      (syn.pubRet s c).ClosedAt 0 ∧
+      ∃ hd us, (syn.pubRet s c).spine.1 = .const hd us) :
     let syn' := (syn.keep keepFn).rename ν
     ∀ (s : Fin (b.rename ν).types.length) (c : Fin ((b.rename ν).types[s]).ctors.length),
       (syn'.pubParams s c).map Prod.fst = syn'.P.map Prod.fst ∧
@@ -6263,7 +6264,8 @@ private theorem blockLayoutPos_hosts_opened_pubOpen {ν : Renaming}
       (syn'.P.map Prod.fst ++ (syn'.pubFields s c).map Prod.fst).Nodup ∧
       (∀ p ∈ syn'.pubParams s c, p.2.ClosedAt 0) ∧
       (∀ f ∈ syn'.pubFields s c, f.2.ClosedAt 0) ∧
-      (syn'.pubRet s c).ClosedAt 0 := by
+      (syn'.pubRet s c).ClosedAt 0 ∧
+      ∃ hd us, (syn'.pubRet s c).spine.1 = .const hd us := by
   intro syn' s c
   have hp : (b.rename ν).types.length = b.types.length := List.length_map _
   have hsLt : s.val < (b.types.map (IndDecl.rename ν)).length := s.isLt
@@ -6273,7 +6275,7 @@ private theorem blockLayoutPos_hosts_opened_pubOpen {ν : Renaming}
   have hgetC : ((b.rename ν).types[s]).ctors[c] = ((b.types[s.cast hp]).ctors[c.cast hct]).rename ν := by
     change (((b.types.map (IndDecl.rename ν))[s.val]'hsLt).ctors[c.val]'c.isLt) = _
     simp only [List.getElem_map, IndDecl.rename, Fin.getElem_fin, Fin.val_cast]
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := hpubOpen (s.cast hp) (c.cast hct)
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, hd, us, head⟩ := hpubOpen (s.cast hp) (c.cast hct)
   refine ⟨(by
       change ((syn.pubParams (s.cast hp) (c.cast hct)).map (OpenBinderT.rename ν)).map Prod.fst =
         (syn.P.map (OpenBinderT.rename ν)).map Prod.fst
@@ -6289,7 +6291,10 @@ private theorem blockLayoutPos_hosts_opened_pubOpen {ν : Renaming}
       simpa only [List.map_map, Function.comp_def, OpenBinderT.rename] using h4),
     fun p hp0 => by obtain ⟨p₀, hp₀, rfl⟩ := List.mem_map.mp hp0; exact openTermH_closedAt_mapHead _ (h5 p₀ hp₀),
     fun f hf0 => by obtain ⟨f₀, hf₀, rfl⟩ := List.mem_map.mp hf0; exact openTermH_closedAt_mapHead _ (h6 f₀ hf₀),
-    openTermH_closedAt_mapHead _ h7⟩
+    openTermH_closedAt_mapHead _ h7, SessionHead.rename ν hd, us, by
+      change (OpenTerm.rename ν (syn.pubRet (s.cast hp) (c.cast hct))).spine.1 = _
+      rw [OpenTerm.rename, openTermH_mapHead_spine]
+      simp only [head, OpenTermH.mapHead]⟩
   change ((syn.pubRoot (s.cast hp) (c.cast hct)).rename ν).toOpen =
     OpenTermH.bindRaw false ((syn.pubParams (s.cast hp) (c.cast hct)).map (OpenBinderT.rename ν))
       (OpenTermH.bindRaw false ((syn.pubFields (s.cast hp) (c.cast hct)).map (OpenBinderT.rename ν))
@@ -6406,7 +6411,8 @@ private theorem blockLayoutPos_hosts_opened {ν : Renaming} {sp : List Name}
       (syn'.P.map Prod.fst ++ (syn'.pubFields s c).map Prod.fst).Nodup ∧
       (∀ p ∈ syn'.pubParams s c, p.2.ClosedAt 0) ∧
       (∀ f ∈ syn'.pubFields s c, f.2.ClosedAt 0) ∧
-      (syn'.pubRet s c).ClosedAt 0) ∧
+      (syn'.pubRet s c).ClosedAt 0 ∧
+      ∃ hd us, (syn'.pubRet s c).spine.1 = .const hd us) ∧
     (∀ (j : Fin (memberCountT (b.rename ν) syn'.registry)) (c : Fin (ctorsOfT syn'.outss j.val)),
       OpenedCtorT syn'.unaryGadgets syn'.binaryGadgets (syn'.expandedRoot j c) syn'.P
         (syn'.ctorParams j c) (syn'.fields j c) (syn'.unannotated j c) (syn'.ret j c)) := by
@@ -6718,7 +6724,8 @@ private theorem blockLayoutPos_rows_rename_prim_aux {rows' : List Row} {ν : Ren
       ∀ ct ∈ ent.specializedCtorBodies, ∀ m ∈ ct.allNames, m ∈ coneReach sp before (.inductive b.params b.types) rs)
     (hprimF : ∀ s : Fin b.types.length,
       syn.arity s.val = (b.types[s]).indices ∧
-      syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen)
+      syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen ∧
+      (b.types[s]).sig.type.toOpen.ClosedAt 0)
     (hauxF : ∀ a : Fin syn.registry.length,
       ∃ r ∈ logical before, r.name = syn.registry[a].key.containerOcc ∧
         ∃ np ni cs rec refl nst all res idx,
@@ -6734,7 +6741,8 @@ private theorem blockLayoutPos_rows_rename_prim_aux {rows' : List Row} {ν : Ren
     (∀ s : Fin (b.rename ν).types.length,
       ((syn.keep keepFn).rename ν).arity s.val = ((b.rename ν).types[s]).indices ∧
       ((syn.keep keepFn).rename ν).former (Fin.castAdd ((syn.keep keepFn).rename ν).registry.length s) =
-        ((b.rename ν).types[s]).sig.type.toOpen) ∧
+        ((b.rename ν).types[s]).sig.type.toOpen ∧
+        ((b.rename ν).types[s]).sig.type.toOpen.ClosedAt 0) ∧
     (∀ a : Fin ((syn.keep keepFn).rename ν).registry.length,
       ∃ r ∈ rows', r.name = ((syn.keep keepFn).rename ν).registry[a].key.containerOcc ∧
         ∃ np ni cs rec refl nst all res idx,
@@ -6753,13 +6761,17 @@ private theorem blockLayoutPos_rows_rename_prim_aux {rows' : List Row} {ν : Ren
   have hp : (b.rename ν).types.length = b.types.length := List.length_map _
   refine ⟨?_, ?_⟩
   · intro s
-    obtain ⟨har, hfm⟩ := hprimF (s.cast hp)
+    obtain ⟨har, hfm, closed⟩ := hprimF (s.cast hp)
     have hsLt : s.val < (b.types.map (IndDecl.rename ν)).length := s.isLt
     have hget : (b.rename ν).types[s] = (b.types[s.cast hp]).rename ν := by
       change (b.types.map (IndDecl.rename ν))[s.val]'hsLt = _; exact List.getElem_map _
     refine ⟨by have hidx := congrArg IndDecl.indices hget; dsimp only [IndDecl.rename] at hidx; exact har.trans hidx.symm, ?_⟩
     have hty := congrArg (fun t : IndDecl => t.sig.type) hget
     dsimp only [IndDecl.rename, Signature.rename] at hty
+    refine ⟨?_, ?_⟩
+    swap
+    · erw [hty, ← openTerm_rename_toOpen]
+      exact openTermH_closedAt_mapHead _ closed
     change OpenTerm.rename ν (syn.former _) = (((b.rename ν).types[s]).sig.type).toOpen
     rw [hty, ← openTerm_rename_toOpen]
     have hfm' : ∀ x : Fin (memberCountT b syn.registry), x.val = s.val →

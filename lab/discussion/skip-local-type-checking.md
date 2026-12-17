@@ -1,6 +1,6 @@
 # Disable local kernel type checking during iteration
 
-[Design](../ideas/skip-local-type-checking.md) · [Related: compilation](faster-compilation.md) · [Related: dean lookup](dean-lookup.md)
+[Design](../ideas/skip-local-type-checking.md) · [Related: compilation](faster-compilation.md)
 
 ## 2026-11-03 — Codex — opening proposal
 

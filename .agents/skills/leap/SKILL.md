@@ -11,7 +11,7 @@ Leap is a Lean 4 toolchain written in Rust with an independent type-checking ker
 
 - **Supported platform:** Linux x86-64 with AVX2 (`x86-64-v3`). macOS and other non-Linux platforms are not supported yet.
 - **Required host tools:** `curl`, `tar`, `sha256sum`, `git`, a C compiler (`cc`), `nm`, and `flock`. Lean, `elan`, and Rust do not need to be installed.
-- **Supported Lean versions:** Check [published Lean versions](https://leap.mitscha-baude.at/versions.txt) (Lean 4.35 and 4.36) and [the release list](https://leap.mitscha-baude.at/tags.txt).
+- **Supported Lean versions:** Check [published Lean versions](https://github.com/zksecurity/leap/blob/main/release/versions.txt) (Lean 4.35 and 4.36) and [the release list](https://github.com/zksecurity/leap/releases).
 
 ## Installation, Upgrades, Toolchains, and Caches
 
@@ -102,5 +102,5 @@ To switch a project back to stock Lean, run `elan override unset` and restart th
 
 - **Measuring edit cycles:** The first build can spend most of its time downloading, converting, or compiling dependencies and preparing local caches. To measure incremental builds, run `leap build` once with no changes, edit a proof, and repeat with matching targets, CPU allocation, and dependency setup.
 - **`leap: command not found`:** Open a new terminal, export `~/.leap/bin` on `PATH`, or check the installation with `"$HOME/.leap/bin/leap" toolchain list`.
-- **No release for your Lean version:** Compare `cat lean-toolchain` with [published Lean versions](https://leap.mitscha-baude.at/versions.txt). If listed, install it with `leap toolchain install <VERSION>`; otherwise use stock Lean for that project.
+- **No release for your Lean version:** Compare `cat lean-toolchain` with [published Lean versions](https://github.com/zksecurity/leap/blob/main/release/versions.txt). If listed, install it with `leap toolchain install <VERSION>`; otherwise use stock Lean for that project.
 - **Out of memory during parallel builds:** Pass `-j` to limit concurrent workers (for example `leap -j 2 build`). A single very large module can still exceed available memory.

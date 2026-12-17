@@ -705,7 +705,7 @@ def build_shard(work, targets, checkpoints, results):
     shim.mkdir()
     (shim / 'lake').write_text(f'#!/usr/bin/env bash\nexec -a leap {ROOT / "leap/target/release/leap-elab"} "$@"\n')
     (shim / 'lake').chmod(0o755)
-    name = subprocess.run([sys.executable, '-B', ROOT / 'bench/remote/leapmeta-key.py', 'dir', 'HEAD'], cwd=ROOT,
+    name = subprocess.run([sys.executable, '-B', ROOT / 'bench/leapmeta-key.py', 'dir', 'HEAD'], cwd=ROOT,
                           check=True, capture_output=True, text=True).stdout.strip()
     if not re.fullmatch(r'[0-9a-f]{64}', name):
         raise ValueError(f'leapmeta-key.py dir HEAD: not a set name: {name!r}')

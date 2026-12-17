@@ -499,6 +499,7 @@ pub trait Core: 'static {
     /// Change the current depth without saving or restoring metavariable state.
     fn enter_depth(&mut self);
     fn exit_depth(&mut self);
+    fn set_mctx_depth(&mut self, depth: u32);
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
     /// Restore temporary metavariables while retaining tracked zeta-delta reductions.
@@ -1741,7 +1742,10 @@ impl Core for Meta {
         outer
     }
     fn exit_depth(&mut self) {
-        self.depth -= 1;
+        self.depth = self.depth.checked_sub(1).expect("metavariable context depth underflow");
+    }
+    fn set_mctx_depth(&mut self, depth: u32) {
+        self.depth = depth;
     }
     fn save(&self) -> Saved {
         Meta::save(self)

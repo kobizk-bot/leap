@@ -2,7 +2,7 @@
 # kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]: leap-side elaboration + kernel-worker A/B gate for
 # kernel changes that touch memory, stores, caches, the evaluator, the term store, or the ingest path.
 # Run on a pool VM from a checkout outside ~/code/leap-kernel-worktrees/:
-#   bench/remote/remote-run submit -- bash bench/kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]
+#   bash bench/kernel-arena/elab-ab.sh OUT [ROUNDS] [BASE]   (on a VM)
 #
 # Fixed workload (two suites, both built over the published CompPoly dependency set with cold page cache
 # into per-side isolated LEAP_BUILD_CACHE and HOME/.cache/leap directories):
@@ -84,7 +84,7 @@ rm -rf "$work/base-src" "$work/base-target"
 sha256sum "$work/bin/base" "$work/bin/cand" > "$out/binaries.sha256"
 
 # Resolve published CompPoly toolchain + dependency set (identical to bench/validate-builds.sh)
-tc_name=$(python3 -B "$tree/bench/remote/leapmeta-key.py" dir "$cand")
+tc_name=$(python3 -B "$tree/bench/leapmeta-key.py" dir "$cand")
 [ -s "$s/deps/leap/$tc_name/format" ] || { echo "elab-ab: missing toolchain deps/leap/$tc_name" >&2; exit 1; }
 deps=$(SCRATCH=$s "$tree/bench/project-set.sh" "$tree" comppoly)
 stock_lean_path=$(cat "$s/verif-elab/comppoly-env/lean-path.txt")

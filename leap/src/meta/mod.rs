@@ -1507,6 +1507,23 @@ pub struct DepthScope {
     id: u64,
 }
 
+/// Caller settings saved across a nested forwarded command (`elabCommand`) whose `reset_settings`
+/// resets per-declaration state.
+pub(crate) struct SavedCommandSettings {
+    opts: Opts,
+    lctx: Ctx,
+    postponed: PostponedList,
+    depth: u32,
+    native_mctx_scopes: Vec<u64>,
+    allow_level_assign: bool,
+    transparency: Transparency,
+    cfg: defeq::Cfg,
+    zeta_delta: bool,
+    zeta_delta_set: FxHashSet<u32>,
+    zeta_tracked: Option<ZetaTracking>,
+    synth_pending_depth: u32,
+}
+
 /// The engine's settings of the running Lean task, which each task has of its own as a thread of its own has in stock
 /// (`Meta::swap_task_registers`), and the caches it holds while another task runs under other settings
 /// (`Meta::switch_task_caches`). The metavariable assignments are the task's world, which a switch reaches with
@@ -2297,6 +2314,49 @@ impl Meta {
         self.config_stash = [const { None }; 8];
         self.zeta_tracked = None;
         *self.synth = synth::State::default();
+    }
+
+    /// Save a suspended caller's per-declaration settings before a forwarded command runs `reset_settings`.
+    pub(crate) fn save_command_settings(&mut self) -> SavedCommandSettings {
+        self.clear_config_stash();
+        SavedCommandSettings {
+            opts: self.opts,
+            lctx: self.lctx,
+            postponed: std::mem::take(&mut self.postponed),
+            depth: self.depth,
+            native_mctx_scopes: std::mem::take(&mut self.native_mctx_scopes),
+            allow_level_assign: self.allow_level_assign,
+            transparency: self.transparency,
+            cfg: self.cfg,
+            zeta_delta: self.zeta_delta,
+            zeta_delta_set: std::mem::take(&mut self.zeta_delta_set),
+            zeta_tracked: self.zeta_tracked.take(),
+            synth_pending_depth: self.synth.pending_depth,
+        }
+    }
+
+    /// Restore the caller's settings saved by [`Self::save_command_settings`].
+    pub(crate) fn restore_command_settings(&mut self, saved: SavedCommandSettings) {
+        let prev_cache = self.cache_settings();
+        self.opts = saved.opts;
+        self.lctx = saved.lctx;
+        self.postponed = saved.postponed;
+        self.depth = saved.depth;
+        self.native_mctx_scopes = saved.native_mctx_scopes;
+        self.allow_level_assign = saved.allow_level_assign;
+        self.transparency = saved.transparency;
+        self.cfg = saved.cfg;
+        self.zeta_delta = saved.zeta_delta;
+        self.zeta_delta_set = saved.zeta_delta_set;
+        self.zeta_tracked = saved.zeta_tracked;
+        self.synth.pending_depth = saved.synth_pending_depth;
+        self.clear_config_stash();
+        if self.cache_settings() != prev_cache || self.cache_settings().is_none() {
+            self.caches.clear();
+            crate::shared::clear_map(&mut self.dq.transient);
+            self.whnf_memo.clear();
+            self.infer_memo.clear();
+        }
     }
 
     // Constants.
@@ -4972,6 +5032,32 @@ mod depth_scope_tests {
         m.reset();
         assert_eq!(m.depth, 0);
         assert!(m.native_mctx_scopes.is_empty());
+    }
+
+    #[test]
+    fn save_and_restore_command_settings_preserves_depth_and_scopes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let scope = m.enter_depth_scope();
+        assert_eq!(m.depth, 1);
+        assert_eq!(m.native_mctx_scopes.len(), 1);
+        let saved = m.save_command_settings();
+        m.reset_settings();
+        assert_eq!(m.depth, 0);
+        assert!(m.native_mctx_scopes.is_empty());
+        m.restore_command_settings(saved);
+        assert_eq!(m.depth, 1);
+        assert_eq!(m.native_mctx_scopes.len(), 1);
+        m.exit_depth_scope(scope);
+        assert_eq!(m.depth, 0);
+        assert!(m.native_mctx_scopes.is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "metavariable context depth underflow")]
+    fn exit_depth_panics_on_underflow() {
+        use crate::core::Core;
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        m.exit_depth();
     }
 }
 

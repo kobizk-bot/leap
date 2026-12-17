@@ -1,4 +1,6 @@
-"""Measure the same CLI edit and cache hit on the PR merge and its first parent."""
+"""Measure the same CLI edit and cache hit on the PR merge and its first parent (pr-performance.py TMP OUT, which
+shard-cli.sh runs), and judge it (pr-performance.py report OUT BASE MERGE: OUT/summary.md and OUT/status.json, the CLI
+check's result, from OUT/samples.json and OUT/smoke-passed)."""
 import json
 import os
 from pathlib import Path
@@ -116,6 +118,20 @@ def report(samples, base, merge):
     return "\n".join(lines), errors
 
 
+def judge(out, base, merge):
+    samples = json.loads((out / "samples.json").read_text())
+    summary, errors = report(samples, base, merge)
+    (out / "summary.md").write_text(summary)
+    print(summary, flush=True)
+    smoke = (out / "smoke-passed").is_file()
+    detail = "Smoke passed" if smoke else "Smoke failed"
+    for case, metric, a, b, _, failed in metrics(samples):
+        if failed or not errors:
+            detail += f" · {case} {metric} {(b / a - 1) * 100:+.1f}%"
+    state = "success" if smoke and not errors else "failure"
+    (out / "status.json").write_text(json.dumps({"state": state, "description": detail}))
+
+
 def run(tmp, out):
     trees = {"base": tmp / "base", "merge": Path.cwd()}
     results = []
@@ -150,5 +166,7 @@ def run(tmp, out):
 if __name__ == "__main__":
     if sys.argv[1] == "trial":
         trial(Path(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4]))
+    elif sys.argv[1] == "report":
+        judge(Path(sys.argv[2]), sys.argv[3], sys.argv[4])
     else:
         sys.exit(run(Path(sys.argv[1]), Path(sys.argv[2])))

@@ -69,7 +69,7 @@ case $part in
   checkpoints) bash bench/gate/checkpoints.sh "$out/checkpoints" ;;
   lsp)
     bash bench/gate/checkpoints.sh "$out/checkpoints" > "$out/checkpoints.log" 2>&1
-    LEAP_TOOLCHAIN=$HOME/code/leap-scratch/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD) \
+    LEAP_TOOLCHAIN=$HOME/code/leap-scratch/deps/leap/$(python3 -B bench/leapmeta-key.py dir HEAD) \
       python3 -B bench/lsp/session.py "$out/lsp" ;;
   core-tests) bash bench/gate/shard-core-tests.sh "$out" ;;
   checks) bash bench/gate/shard-checks.sh "$out" ;;

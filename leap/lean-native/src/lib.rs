@@ -239,9 +239,19 @@ const OPT: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64
 const LLC: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
 
 /// Where the toolchain's LLVM tools are, found once per process.
+/// A packaged release bundles `opt`, `llc` and `rust-lld` under `<release>/sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin`
+/// beside `bin/leap-elab`; development builds outside a release fall back to `rustc --print sysroot`.
 pub fn tools() -> PathBuf {
     static TOOLS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     TOOLS.get_or_init(|| {
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(root) = exe.parent().and_then(|p| p.parent())
+        {
+            let bundled = root.join("sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin");
+            if bundled.join("opt").is_file() {
+                return bundled;
+            }
+        }
         let out = Command::new("rustc").args(["--print", "sysroot"]).output().expect("rustc");
         let sysroot = String::from_utf8(out.stdout).unwrap();
         PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin")

@@ -1645,8 +1645,7 @@ fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::H
     names.end_declaration();
     let el = rt.elab();
     el.m.restore(saved);
-    while el.m.mctx_depth() < depth { el.m.enter_depth(); }
-    while el.m.mctx_depth() > depth { el.m.exit_depth(); }
+    el.m.set_mctx_depth(depth);
     el.m.set_lctx(lctx);
     el.pending = pending;
     el.pending_diagnostics = pending_diagnostics;
@@ -2203,14 +2202,9 @@ fn meta_index(n: Ref<'_, Nat>) -> R<usize> {
 
 /// Put the engine at the synchronized depth `d`.
 fn set_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, d: usize) {
-    while rt.host.sync.depth < d {
-        rt.elab().m.enter_depth();
-        rt.host.sync.depth += 1;
-    }
-    while rt.host.sync.depth > d {
-        rt.elab().m.exit_depth();
-        rt.host.sync.depth -= 1;
-    }
+    let d = u32::try_from(d).expect("metavariable depth out of range");
+    rt.elab().m.set_mctx_depth(d);
+    rt.host.sync.depth = d as usize;
 }
 
 /// Restore a version's engine state, depth and names, including after an interrupted synchronization.

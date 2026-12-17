@@ -1,0 +1,13 @@
+# The dependency validation's daily parts (deps-run.sh): Lean core, the packages below Mathlib, Lean and Lake, and all
+# of Mathlib, started by validate-deps-daily.timer at 02:00 and 14:00. validate-deps runs the mathlib part. Installed with
+# validate-deps.service.
+[Unit]
+Description=leap dependency validation, daily parts: Init and Std, Batteries to ProofWidgets, Lean and Lake, all of Mathlib, built from source on Boat VMs
+
+[Service]
+Type=exec
+ExecStart=/bin/bash /home/agent/code/leap-internal/bench-internal/remote/deps-run.sh toolchain core small lean mathlib-all
+Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/agent
+# The all-Mathlib part, the longest (about 5.5 hours on its xlarge VM), ends well before the next activation.
+RuntimeMaxSec=23h

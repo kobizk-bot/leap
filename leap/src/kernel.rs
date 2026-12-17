@@ -1668,9 +1668,11 @@ impl crate::meta::Meta {
                 E::Proj(n, _, a) => { name = Some(n); roots.push(a); }
                 E::MData(_, a) => roots.push(a),
                 E::FVar(i) => {
-                    if i as usize >= self.fvars.len() || !self.ctx_contains(self.lctx, i) {
+                    // A dependent declaration can still refer to the version of an FVarId from
+                    // before replaceLocalDeclDefEq. Close over its declaration in this telescope.
+                    let Some(i) = self.fvars.get(i as usize).and_then(|_| self.local_fvar(self.lctx, i)) else {
                         return err("kernel check: free variable outside the local context");
-                    }
+                    };
                     locals.insert(i);
                     let d = &self.fvars[i as usize];
                     roots.push(d.ty);

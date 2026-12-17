@@ -13,16 +13,17 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 
 ## How to work
 
-- The goal is a correct and complete Lean elaborator, not passing boards; failing modules only point at what to do next. Port a component whole: read Lean's source for it, port every branch, option and error path, and compute from the same data Lean does. No special cases, no stubs for paths Lean handles, no fixes that only make one test pass.
+- zksecurity/leap is public: commits, branch names, PR titles, descriptions and comments are visible to everyone. Never put secrets, held-out benchmark items or data, client material or private host details in them.
+- The goal is a correct and complete Lean elaborator, not passing boards; failing modules only point at what to do next. Port a component whole: read Lean's source for it, port every branch, option and error path, and compute from the same data Lean does. No special cases, no stubs for paths Lean handles, no fixes that only make one test pass. Dedicated fast paths are for Lean behavior a very large number of Lean users rely on (core, widely used Batteries or Mathlib tactics and extensions), identified robustly; never for one project or library its users don't share, and never for building one library itself (a shortcut that only speeds up building Mathlib, not projects that use it, doesn't qualify).
 - Fix a class of bug by design (types, data structures, invariants), not with runtime checks or guards.
 - Design for speed and memory up front: no copied environments or extension states, no eager work Lean does lazily, no per-command work Lean skips.
-- Shared scripts and tooling (`bench/remote`, `bench/gate`, the lanes) have no owner: when one slows or blocks your work, fix it yourself.
+- Shared scripts and tooling (`bench-internal/remote`, `bench/gate`, the lanes) have no owner: when one slows or blocks your work, fix it yourself.
 - Write code into files with the edit tool or a quoted heredoc (`<<'EOF'`); code passed through an unquoted heredoc, an interpolated string or backticks is run by the shell, which drops text from the source and creates stray files (`->x` is a redirect).
 - No flaky tests: a test that fails and then passes unchanged is fixed or removed by its area's owner before their next item.
 - Decide implementation questions yourself. Work autonomously through your stream; while a long job runs, work on the next thing.
 - Don't do evidence work: no certificates, status narratives, run reports or bookkeeping files. Docs are evergreen: what the system is and how to run it, no history and no commit hashes.
 - Kernel proof workers must fix Lean warnings as soon as they appear. Never ship proof code with warnings or suppress them to pass the build. Follow the proof landing rules in [kernel/AGENTS.md](../kernel/AGENTS.md).
-- Develop kernel proofs at 20,000 heartbeats. Use 20,000 from the first attempt when removing an override. Fix slow proofs immediately. Only an individual proof that would require major reengineering at 20,000 may use Lean's default 200,000. Never exceed 200,000 or disable the limit.
+- Develop kernel proofs at 20,000 heartbeats. Use 20,000 from the first attempt when removing an override. Fix slow proofs immediately. Only an individual proof that would require major reengineering at 20,000 may use Lean's default 200,000. Never exceed 200,000 or disable the limit. Never make a proof, tactic or command depend on heartbeat counts or time (`IO.getNumHeartbeats`, splitting work into batches to fit a limit): fix the bottleneck instead.
 - A fix for a failure in a real project counts only after a plain `leap build` (no targets) of the whole project passes on the same warm checkout, so every downstream module, including audit modules, builds with the fix.
 
 ## Compatibility
@@ -35,7 +36,7 @@ Your own stream (from the orchestrator) says which of these you're driving. Spee
 
 ## Landing
 
-- Land a branch you pushed from your VM (`git push origin BRANCH`) with `REMOTE_VM=<your VM> ~/code/leap/bench/remote/land submit BRANCH` when your work is ready. It merges main into it (no checkout on the host), compile-checks the merge on your VM, runs the CI gate and pushes; on a conflict, merge origin/main on your VM, push and land again. Merge, never rebase or force-push; never `git stash` (the stash list is shared across worktrees).
+- Land a branch you pushed from your VM (`git push origin BRANCH`) with `REMOTE_VM=<your VM> ~/code/leap-internal/bench-internal/remote/land submit BRANCH` when your work is ready. It merges main into it (no checkout on the host), compile-checks the merge on your VM, runs the CI gate and pushes; on a conflict, merge origin/main on your VM, push and land again. Merge, never rebase or force-push; never `git stash` (the stash list is shared across worktrees).
 - Test what you changed before landing on the modules it touches. Don't run full boards yourself; validation and the nightly run them centrally.
 - When a change is meant to move speed or memory, show it with a same-VM A/B of base and candidate, alternated over at least two rounds. Wall time and memory are the measures; instruction counts are diagnostics.
 - The nightly and validation bisect regressions to their commit and send them to its author: fix forward first. Revert only a change that is fundamentally wrong.
@@ -54,11 +55,11 @@ When a unit you started on your VM with `systemd-run --user --unit=wake-NAME` en
 
 ## Pool VMs
 
-For work that needs a pool VM (large A/Bs, the lanes), submit it: `~/code/leap/bench/remote/remote-run submit CMD…` returns a job ID; `remote-run status|logs|cancel ID` and `remote-run list` control jobs. When a job ends, an event lands in `~/code/leap-scratch/remote/jobs/inbox/$T3CODE_THREAD_ID/` and your thread is woken through your webhook task (one-time setup: a webhook `schedule_task` bound to your thread whose prompt says to read and act on those files, with its URL saved to `~/.config/leap-jobs/hooks/$T3CODE_THREAD_ID`).
+For work that needs a pool VM (large A/Bs, the lanes), submit it: `~/code/leap-internal/bench-internal/remote/remote-run submit CMD…` returns a job ID; `remote-run status|logs|cancel ID` and `remote-run list` control jobs. When a job ends, an event lands in `~/code/leap-scratch/remote/jobs/inbox/$T3CODE_THREAD_ID/` and your thread is woken through your webhook task (one-time setup: a webhook `schedule_task` bound to your thread whose prompt says to read and act on those files, with its URL saved to `~/.config/leap-jobs/hooks/$T3CODE_THREAD_ID`).
 
 ## Host
 
-The host is shared: in your own shell it's for editing, git and light scripts. Never run `cargo build`, `leap-elab`, `lean` or `lake` on it. Compare instruction counts only within one CPU model. Kill only PIDs you started, never by name. Shared files under `~/code/leap-scratch` are replaced by atomic rename, never rewritten in place; regenerations run under `bench/remote/shared-write`. Read projects from the pinned copies (`~/code/leap-scratch/projects/…`, `~/code/leap-scratch/aeneas-lib`). All Boat VMs together cost at most $80 a day.
+The host is shared: in your own shell it's for editing, git and light scripts. Never run `cargo build`, `leap-elab`, `lean` or `lake` on it. Compare instruction counts only within one CPU model. Kill only PIDs you started, never by name. Shared files under `~/code/leap-scratch` are replaced by atomic rename, never rewritten in place; regenerations run under `bench-internal/remote/shared-write`. Read projects from the pinned copies (`~/code/leap-scratch/projects/…`, `~/code/leap-scratch/aeneas-lib`). All Boat VMs together cost at most $80 a day.
 
 ## Messages
 

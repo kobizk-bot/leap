@@ -1,0 +1,16 @@
+# The progress dashboard's web server: ~/sites/leap/current on 127.0.0.1:8319, which `tailscale serve` publishes on the
+# host's tailnet; a drop-in on the host (leap-dashboard.service.d) sets that address as the unit's Documentation. Install with:
+# systemctl --user link ~/code/leap-internal/bench-internal/dashboard/leap-dashboard.service && systemctl --user enable --now leap-dashboard
+# tailscale serve --bg --https=8443 http://127.0.0.1:8319
+[Unit]
+Description=leap progress dashboard: static web root on 127.0.0.1:8319
+# Restart however often it stops: never give up.
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -m http.server 8319 --bind 127.0.0.1 --directory /home/agent/sites/leap/current
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

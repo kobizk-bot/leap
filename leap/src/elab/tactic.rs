@@ -1272,7 +1272,7 @@ impl<C: Core> Elab<C> {
             if self.m.mdecl(g).user_name.is_anon() {
                 let tag = if anonymous == 1 { parent } else {
                     let stem = self.append_index_after(suffix, idx);
-                    self.m.st().names.append(parent, stem)
+                    super::hygiene::append_tag(&mut self.m.st().names, parent, stem)
                 };
                 self.m.set_mvar_user_name(g, tag);
                 idx += 1;

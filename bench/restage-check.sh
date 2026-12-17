@@ -2,7 +2,7 @@
 # restage-check.sh OUT P: file-build project P (validate-part.sh's files-P) three times, its zygote's kernel worker
 # restaging never, after every few modules it installs, and at the default threshold (LEAP_KERNEL_RESTAGE_BYTES), and
 # compare the builds' artifact digests module by module; exits 1 when any differs. Each build's restages are counted
-# from its log. Run it on a VM: REMOTE_VM=<your VM> bench/remote/remote-run bash bench/restage-check.sh OUT P.
+# from its log. Run it on a VM: bash bench/restage-check.sh OUT P.
 set -uo pipefail
 out=$1
 p=$2

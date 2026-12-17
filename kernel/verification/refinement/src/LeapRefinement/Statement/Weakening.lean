@@ -101,7 +101,7 @@ theorem ulevelDenotes_list_det {ps : List Name} (hnd : ps.Nodup) :
     rw [ulevelDenotes_det hnd h₁ h₂, ulevelDenotes_list_det hnd t₁ t₂]
 
 /-- Generalized reading coherence for `Statement.Reads` across equivalent local telescopes and
-equivalent substitutions (parallels `ModuleTheory.exprDenotes_unique_defeq_gen` directly on `Term`).
+equivalent substitutions.
 Proof idea: induction on `h1` generalizing `Γ, Ξ₂, sub₁, sub₂, e₂, T`; invert `h2`:
 - `bound`: `SubstEquiv` + `Defeq.retype`.
 - `sort`/`const`/`natLit`/`strLit`: `ULevel.Denotes.det` / `list_det` + determinism of `ρ.head`/`litN`/`litS`.

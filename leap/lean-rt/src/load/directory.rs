@@ -340,17 +340,31 @@ impl Cache {
     }
 
     pub(super) fn restore<H: Host>(&self, rt: &mut Rt<H>, im: &Images) -> Result<bool, Error> {
-        let data = match std::fs::read(&self.path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-            other => other?,
-        };
-        let Some((header, payload)) = data.split_at_checked(64) else { return Ok(false) };
-        if &header[..32] != self.key.as_bytes() || &header[32..] != blake3::hash(payload).as_bytes() {
-            return Ok(false);
+        let mut candidates = vec![self.path.clone()];
+        if let Some(dir_name) = self.path.parent().and_then(std::path::Path::file_name) {
+            for root in &im.startup_search_dirs {
+                let cand = root.join(dir_name).join("ir-functions.bin");
+                if !candidates.contains(&cand) {
+                    candidates.push(cand);
+                }
+            }
         }
-        let Ok(dir) = bincode::deserialize::<Directory>(payload) else { return Ok(false) };
-        drop(data);
-        Ok(Self::apply_directory(rt, im, dir, &self.path, false)?.is_some())
+        for cand in candidates {
+            let data = match std::fs::read(&cand) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                other => other?,
+            };
+            let Some((header, payload)) = data.split_at_checked(64) else { continue };
+            if &header[..32] != self.key.as_bytes() || &header[32..] != blake3::hash(payload).as_bytes() {
+                continue;
+            }
+            let Ok(dir) = bincode::deserialize::<Directory>(payload) else { continue };
+            drop(data);
+            if Self::apply_directory(rt, im, dir, &cand, false)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Search `im.startup_search_dirs` for the longest matching prefix cache (`0..p`) so extending a dependency

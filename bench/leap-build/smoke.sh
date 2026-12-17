@@ -11,7 +11,7 @@ repo=$(cd "$here/../.." && pwd)
 source "$repo/bench/lean-version.sh"
 scratch=${SCRATCH:-$HOME/code/leap-scratch}
 leap=$repo/leap/target/release/leap-elab
-name=$(cd "$repo" && python3 -B bench/remote/leapmeta-key.py dir HEAD)
+name=$(cd "$repo" && python3 -B bench/leapmeta-key.py dir HEAD)
 [[ $name =~ ^[0-9a-f]{64}$ ]] || { echo "leapmeta-key.py dir HEAD: not a set name: $name" >&2; exit 2; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

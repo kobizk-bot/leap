@@ -14,9 +14,10 @@ npm ci
 cd ../semantics
 LEAN_NUM_THREADS=1 prlimit --as=17179869184 -- lake build JS.Verify jstypecheck
 cd ../..
-python3 typescript/survey/fetch.py ~/code/leap-scratch/ts-corpora
-npm ci --ignore-scripts --prefix ~/code/leap-scratch/ts-corpora/scure-base
-python3 typescript/survey/survey.py ~/code/leap-scratch/ts-corpora /tmp/ts-survey-report
+CORPORA=$PWD/../ts-corpora
+python3 typescript/survey/fetch.py "$CORPORA"
+npm ci --ignore-scripts --prefix "$CORPORA"/scure-base
+python3 typescript/survey/survey.py "$CORPORA" /tmp/ts-survey-report
 python3 typescript/survey/report.py /tmp/ts-survey-report
 ```
 

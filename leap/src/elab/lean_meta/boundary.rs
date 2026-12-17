@@ -2859,6 +2859,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     let scope = super::messages::enter(rt, super::messages::Caller::Command(csref.to_owned()));
     let outer_view = super::enter_caller(rt, csref);
     let outer_scope = rt.elab().m.engine().enter_tactic_scope();
+    let outer_meta_settings = rt.elab().m.engine().save_command_settings();
     // A declaration can be elaborated inside a tactic via liftCommandElabM.
     // Its reset must not freeze the caller's unfinished frames or consume its holes.
     let enabled = rt.elab().info.enabled;
@@ -2866,6 +2867,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.elab().info.enabled = enabled;
     let r = forwarded_command(rt, syntax, cctx, csref, &stx, entry);
     rt.elab().info = outer_info;
+    rt.elab().m.engine().restore_command_settings(outer_meta_settings);
     rt.elab().m.engine().leave_tactic_scope(outer_scope);
     super::leave_caller(rt, outer_view);
     let messages = super::messages::leave(rt, scope);

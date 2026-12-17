@@ -43,10 +43,11 @@ impl<C: Core> Meta<C> {
             syntax::to_lean_owned(&mut self.rt.host, &reference)
         };
         let el = self.rt.elab();
-        let (lctx, transparency) = (el.m.lctx(), el.m.transparency());
+        let (lctx, transparency, depth) = (el.m.lctx(), el.m.transparency(), el.m.mctx_depth());
         let result = self.core_run(core, kind, |m| m.run_tactic(f, tactic, reference, goals));
         self.rt.host.sync.resume(caller);
         let el = self.rt.elab();
+        el.m.set_mctx_depth(depth);
         el.m.set_transparency(transparency);
         el.m.set_lctx(lctx);
         if let Some(s) = &core_state { frame::give_macro_scope(&mut self.rt, s.borrow()).map_err(crate::meta::Ex::trap)?; }

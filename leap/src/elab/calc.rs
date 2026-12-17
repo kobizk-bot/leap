@@ -190,7 +190,7 @@ impl<C: Core> Elab<C> {
             if self.m.is_def_eq(rhs_ty, elhs_ty)? {
                 let last = self.m.st().apps(er, &[rhs, erhs]);
                 let step = self.n("calc.step");
-                let step_tag = self.m.st().names.append(tag, step);
+                let step_tag = super::hygiene::append_tag(&mut self.m.st().names, tag, step);
                 let hole = self.m.new_mvar_named(last, MKind::SyntheticOpaque, step_tag);
                 let saved = self.save_elab();
                 let extended = self.mk_calc_trans(value, ty, hole, last).and_then(|(val, et)| {

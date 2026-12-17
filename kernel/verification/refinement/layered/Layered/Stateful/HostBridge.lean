@@ -1056,15 +1056,6 @@ theorem knownKept_of_coupled {W : Layered.Nbe.World} {g : GenContextC}
   · intro n hn; exact helper `Bool.true (by decide) (by decide) n (hc.knownMatch.bool_true ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.1 n d hn hd)
   · intro n hn; exact helper `Bool.false (by decide) (by decide) n (hc.knownMatch.bool_false ▸ hn) (fun d hd => hc.knownReservedSafe.2.2.2.2 n d hn hd)
 
-private theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} :
-    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {a}, a ∈ l1 → ∃ b ∈ l2, R a b
-  | _, _, .nil, _, h => absurd h List.not_mem_nil
-  | _, _, .cons hab hrest, a, h => by
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨_, List.mem_cons_self .., hab⟩
-    · obtain ⟨b, hb, hr⟩ := forall₂_mem_left hrest h
-      exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
-
 /-- Close a keep predicate whose kept declarations come from the cone and which keeps every
 cone handle. Undeclared handles may also be kept. -/
 theorem keepClosed_of_coneRefsClosed_of_keep {W : Layered.Nbe.World} {g : GenContextC}
@@ -1120,7 +1111,7 @@ theorem keepClosed_of_coneRefsClosed_of_keep {W : Layered.Nbe.World} {g : GenCon
       rw [hd] at hd'
       cases hd'
       obtain ⟨rulesM, indN, hrk, -, hrules⟩ := hcp.kindRec _ _ _ _ _ _ _ hk'
-      obtain ⟨rm, hrm, hctor, -, -⟩ := forall₂_mem_left hrules hr
+      obtain ⟨rm, hrm, hctor, -, -⟩ := List.Forall₂.mem_left hrules hr
       refine keepOf r hrC _ _ hctor (List.mem_append_right _ ?_)
       rw [hrk]
       exact List.mem_cons_of_mem _ (List.mem_flatMap.mpr ⟨rm, hrm, List.mem_cons_self ..⟩)
@@ -1128,7 +1119,7 @@ theorem keepClosed_of_coneRefsClosed_of_keep {W : Layered.Nbe.World} {g : GenCon
       rw [hd] at hd'
       cases hd'
       obtain ⟨rulesM, indN, hrk, -, hrules⟩ := hcp.kindRec _ _ _ _ _ _ _ hk'
-      obtain ⟨rm, hrm, -, -, hrhs⟩ := forall₂_mem_left hrules hr
+      obtain ⟨rm, hrm, -, -, hrhs⟩ := List.Forall₂.mem_left hrules hr
       obtain ⟨nm, hm, hmem⟩ := names hrhs hc'
       refine keepOf r hrC _ _ hm (List.mem_append_right _ ?_)
       rw [hrk]
@@ -1151,7 +1142,7 @@ theorem keepClosed_of_coneRefsClosed_of_keep {W : Layered.Nbe.World} {g : GenCon
       rw [hd] at hd'
       cases hd'
       obtain ⟨ctorsN, allN, resU, idxU, hrk, hctors, -, -, -⟩ := hcp.kindFormer _ _ _ _ _ _ _ _ _ hk'
-      obtain ⟨nm, hnm, hdecc⟩ := forall₂_mem_left hctors hcm
+      obtain ⟨nm, hnm, hdecc⟩ := List.Forall₂.mem_left hctors hcm
       refine keepOf r hrC _ _ hdecc (List.mem_append_right _ ?_)
       rw [hrk]
       exact List.mem_append_left _ hnm
@@ -1159,7 +1150,7 @@ theorem keepClosed_of_coneRefsClosed_of_keep {W : Layered.Nbe.World} {g : GenCon
       rw [hd] at hd'
       cases hd'
       obtain ⟨ctorsN, allN, resU, idxU, hrk, -, hall, -, -⟩ := hcp.kindFormer _ _ _ _ _ _ _ _ _ hk'
-      obtain ⟨nm, hnm, hdecc⟩ := forall₂_mem_left hall hcm
+      obtain ⟨nm, hnm, hdecc⟩ := List.Forall₂.mem_left hall hcm
       refine keepOf r hrC _ _ hdecc (List.mem_append_right _ ?_)
       rw [hrk]
       exact List.mem_append_right _ hnm
@@ -1371,7 +1362,7 @@ theorem physLevel_paramsIn {W : Layered.Nbe.World} {decodeName : U32 → Option 
     cases hu with
     | param h' hp =>
       cases lv_eq' h h'
-      obtain ⟨nm', hnm', hd'⟩ := forall₂_mem_left hps hp
+      obtain ⟨nm', hnm', hd'⟩ := List.Forall₂.mem_left hps hp
       rw [hdec] at hd'
       cases hd'
       exact hnm'
@@ -2941,7 +2932,7 @@ theorem nodup_of_decode {decodeName : U32 → Option Model.Name} :
   | _, _, .cons hab hrest, hnd => by
     rw [List.nodup_cons] at hnd ⊢
     refine ⟨fun hmem => ?_, nodup_of_decode hrest hnd.2⟩
-    obtain ⟨b, hb, hdb⟩ := forall₂_mem_left hrest hmem
+    obtain ⟨b, hb, hdb⟩ := List.Forall₂.mem_left hrest hmem
     rw [hab] at hdb
     cases hdb
     exact hnd.1 hb
@@ -3051,7 +3042,7 @@ theorem rowReadsT_to_rowReadsAsC {P : Model.Pred} {ν : Model.Renaming} {W : Lay
     refine ⟨ι, η, sSort, dec, _, hrow.params.length_eq.trans hpsLen', hrc, hdec', hresI,
       hcoI ▸ hindc, hnp, hni, hnm, hnmin, hkk, ?_⟩
     intro ls l rl hrl
-    obtain ⟨rm, hrm, hctor, hnf, hrhs⟩ := forall₂_mem_left hrules hrl
+    obtain ⟨rm, hrm, hctor, hnf, hrhs⟩ := List.Forall₂.mem_left hrules hrl
     obtain ⟨c, rhs₀, hnfc, hcm, hrd', hpt', htyc⟩ := hrr (rm.rename ν) (List.mem_map_of_mem hrm)
     obtain ⟨hresC, hcoC⟩ := predBindingTable_ref (P := P) (ν := ν) (g := g)
       (hdecodeInj := hc.decodeInj)
@@ -3450,7 +3441,7 @@ private theorem nodup_decoded {decodeName : U32 → Option Model.Name}
   | _, _, .cons hab hrest, hnd => by
     rw [List.nodup_cons] at hnd ⊢
     refine ⟨fun hmem => ?_, nodup_decoded hinj hrest hnd.2⟩
-    obtain ⟨a, ha, hda⟩ := forall₂_mem_left hrest.flip hmem
+    obtain ⟨a, ha, hda⟩ := List.Forall₂.mem_left hrest.flip hmem
     exact hnd.1 (by rw [hinj _ _ _ hab hda]; exact ha)
 
 /-- The `String` literal support kept in the cone keeps the string builtins `W.known` resolves. -/

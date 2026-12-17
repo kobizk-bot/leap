@@ -1,0 +1,12 @@
+# The nightly check (bench-internal/gate/nightly.sh) of origin/next's head, the next Lean version's port, into
+# ~/code/leap-scratch/nightly-next/next-MMDD-HHMM-SHORT, then its bisection (nightly-head.sh), started by
+# nightly-next.timer at 03:00 beside main's. Installed with nightly-next.timer (symlinks in ~/.config/systemd/user).
+[Unit]
+Description=leap nightly check of next: all of Mathlib, the projects and Clean, Lean core with IR and every Lean test, on Boat VMs
+
+[Service]
+Type=exec
+ExecStart=/bin/bash /home/agent/code/leap-internal/bench-internal/gate/nightly-head.sh next
+Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/agent
+RuntimeMaxSec=8h

@@ -968,6 +968,20 @@ theorem map_get_remove (hK : LawfulKey E C) {m m' : storage.Map K V} {k : K} {b 
 
 end
 
-
+/-- Two finite maps with identical lookup functions have the same number of entries. -/
+theorem fmLook_keys_length {K V : Type} [DecidableEq K]
+    {a b : KernelModel.FiniteMap K V} (same : fmLook a = fmLook b) :
+    a.entries.length = b.entries.length := by
+  have membership (m : KernelModel.FiniteMap K V) (key : K) :
+      key ∈ m.entries.map Prod.fst ↔ (fmLook m key).isSome := by
+    simp only [fmLook, Option.isSome_map, List.find?_isSome, List.mem_map, decide_eq_true_eq]
+  have abr : a.entries.map Prod.fst ⊆ b.entries.map Prod.fst := by
+    intro k hk
+    exact (membership b k).mpr (same ▸ (membership a k).mp hk)
+  have bar : b.entries.map Prod.fst ⊆ a.entries.map Prod.fst := by
+    intro k hk
+    exact (membership a k).mpr (same.symm ▸ (membership b k).mp hk)
+  simpa only [List.length_map] using
+    Nat.le_antisymm (a.unique.length_le_of_subset abr) (b.unique.length_le_of_subset bar)
 
 end Layered.Check

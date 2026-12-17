@@ -20,15 +20,6 @@ namespace Model
 
 /-! ### List helpers -/
 
-theorem forall₂_mem_left {α β : Type _} {R : α → β → Prop} :
-    ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ {x : α}, x ∈ l₁ → ∃ y ∈ l₂, R x y
-  | _, _, .nil, _, hx => by cases hx
-  | _, _, .cons hxy hrest, _, hx => by
-    rcases List.mem_cons.mp hx with rfl | hx
-    · exact ⟨_, by simp, hxy⟩
-    · obtain ⟨y, hy, h⟩ := forall₂_mem_left hrest hx
-      exact ⟨y, List.mem_cons_of_mem _ hy, h⟩
-
 theorem mem_take_drop_split {α : Type _} {l : List α} (n m : Nat) {x : α} (hx : x ∈ l) :
     x ∈ l.take n ∨ x ∈ (l.drop n).take m ∨ x ∈ l.drop (n + m) := by
   have h : l = l.take n ++ ((l.drop n).take m ++ (l.drop n).drop m) := by
@@ -125,7 +116,7 @@ theorem primary_mem (h : BlockShape b rs nst) :
   · have hic : (t, c) ∈ b.types.flatMap fun i => i.ctors.map (i, ·) := by
       simp only [List.mem_flatMap, List.mem_map]
       exact ⟨t, ht, c, hc, rfl⟩
-    obtain ⟨r, hr, hsig, _⟩ := forall₂_mem_left h.ctors hic
+    obtain ⟨r, hr, hsig, _⟩ := List.Forall₂.mem_left h.ctors hic
     rw [List.mem_map]
     exact ⟨r, List.mem_of_mem_drop (List.mem_of_mem_take hr), hsig.1.symm⟩
 

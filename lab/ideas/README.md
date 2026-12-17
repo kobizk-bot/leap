@@ -10,14 +10,12 @@ One page per idea, named `<short-name>.md`. Each page has:
 ## Index
 
 - [Faster `decide`](faster-decide.md)
-- [Look up checked work in dean before compiling locally](dean-lookup.md)
 - [Faster compilation and the development loop](faster-compilation.md)
 - [Disable local kernel type checking during iteration](skip-local-type-checking.md)
 - [Evaluate a custom kernel for zk verification and fast native checking](custom-kernel.md)
 - [Content-addressed declaration store](content-addressed-store.md)
 - [Checking without a small kernel](beyond-the-kernel.md)
 - [zk proofs of kernel checking](zk-kernel.md)
-- [Weaving `vlean` into `leap`](vlean.md)
 - [TypeScript as a Lean frontend](typescript-frontend.md)
 - [A Lean stack in Rust](rust-stack.md)
 - [Native module artifacts](module-artifacts.md)

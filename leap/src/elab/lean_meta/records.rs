@@ -670,3 +670,38 @@ mod tests {
         }).unwrap().join().unwrap();
     }
 }
+
+impl<C: Core> crate::elab::Elab<C> {
+    /// The active registrations in the second stage of Lean's custom eliminator map. Imported
+    /// globals live in the first stage and are already indexed by the native environment.
+    pub(in crate::elab) fn active_custom_eliminator(&mut self, induction: bool, key: &[Name]) -> crate::meta::R<Option<Name>> {
+        let module = self.module;
+        let Some(mut meta) = super::Meta::enter(self).filter(|_| super::file_build()) else { return Ok(None) };
+        active_eliminator(&mut meta.rt, module, induction, key).map_err(crate::meta::Ex::trap)
+    }
+}
+
+fn active_eliminator<C: Core>(rt: &mut Rt<H<C>>, module: Name, induction: bool, key: &[Name]) -> R<Option<Name>> {
+    use lean_rt::name::mix_hash;
+    use lean_rt::view::{Bool, Prod};
+    use lean_rt::views::{SMap, ScopedEnvExtension, ScopedStateStack};
+
+    type Map = SMap<Prod<Bool, Array<LName>>, LName>;
+    let f = rt.find_str("Lean.Meta.customEliminatorExt").expect("custom eliminator extension");
+    let ext: Obj<ScopedEnvExtension<Any, Any, Map>> = rt.call_fn(rt.typed_fn(f), ())?;
+    let env = super::env::environment(rt, module)?;
+    // Opening a namespace can activate a registration before any Lean code has read the extension.
+    let stack = super::env::persistent_state_default_in(rt, ext.borrow().ext().erase(), super::env::Env::of(env.ref_handle())?)?;
+    let stack = stack.downcast::<ScopedStateStack<Any, Any, Map>>().map_err(Trap)?;
+    let Some((top, _)) = stack.borrow().state_stack().uncons() else { return Ok(None) };
+    let active = top.state().field2();
+    if super::phm::phm_empty(active) { return Ok(None) }
+    let names = &rt.elab().m.st_ref().names;
+    let types = key.iter().fold(7, |h, &n| mix_hash(h, names.lean_hash(n)));
+    let hash = mix_hash(if induction { 11 } else { 13 }, types);
+    let entry = super::phm::phm_find(active, hash, |k| {
+        Ok::<_, Trap>(k.fst().get() == induction && k.snd().len() == key.len()
+            && k.snd().iter().zip(key).all(|(n, &c)| super::syntax::same_name(names, c, n.erase())))
+    })?;
+    Ok(entry.map(|(_, n)| super::syntax::native_name_ref(&mut rt.host, n)))
+}

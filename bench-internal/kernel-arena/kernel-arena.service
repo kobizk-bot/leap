@@ -1,0 +1,11 @@
+# The daily Lean Kernel Arena Mathlib run (daily.sh), started by kernel-arena.timer. Install with:
+# systemctl --user link ~/code/leap-internal/bench-internal/kernel-arena/kernel-arena.{service,timer} && systemctl --user enable --now kernel-arena.timer
+[Unit]
+Description=leap Kernel Arena: Mathlib checked by leap-kernel on a Boat VM
+
+[Service]
+Type=exec
+ExecStart=/bin/bash /home/agent/code/leap-internal/bench-internal/kernel-arena/daily.sh
+Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/agent
+RuntimeMaxSec=8h

@@ -32,8 +32,8 @@ mkdir -p "$out/ignored"
       done
   done > "$out/ignored.txt"
 snap=$s/snap/comppoly
-want=$(python3 -B "$tree/bench/remote/snap-schema.py" tree "$tree")
-have=$(python3 -B "$tree/bench/remote/snap-schema.py" published "$s")
+want=$(python3 -B "$tree/bench/snap-schema.py" tree "$tree")
+have=$(python3 -B "$tree/bench/snap-schema.py" published "$s")
 if [ "$have" != "$want" ]; then
   bin=$(cd "$tree/leap" && cargo build --release -q --bin leap-elab --message-format=json 2>> "$out/ignored-build.log" |
     jq -r 'select(.executable != null and .target.name == "leap-elab" and .profile.test == false) | .executable' | tail -n 1)

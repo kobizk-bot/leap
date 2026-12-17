@@ -1087,6 +1087,8 @@ pub struct Scope {
     pub cats: im::HashMap<Name, Shared<Category>>,
     /// The scoped entries of the visible modules by namespace, and the namespaces whose entries are active.
     pub scoped: im::HashMap<Name, im::Vector<Scoped>>,
+    /// Uncompiled scoped entries deferred until their namespace is activated in single-module builds.
+    pub deferred_scoped: im::HashMap<Name, Rc<Vec<(Rc<str>, crate::parse::state::Entry)>>>,
     pub active: FxHashSet<Name>,
     /// The syntax node kinds (`isValidSyntaxNodeKind`).
     pub kinds: crate::name::NameSet,
@@ -1390,11 +1392,13 @@ pub struct Engine<'a> {
     pub lean_error: Option<(Name, String)>,
     /// Parser declarations the parse named (`parserOfStack`) that are not read yet.
     pub needed: Vec<Name>,
+    /// Deferred scoped parser namespaces opened by `open ... in` during this parse.
+    pub needed_scoped: Vec<Name>,
 }
 
 impl<'a> Engine<'a> {
     pub fn new(g: &'a Graph, rt: &'a mut dyn Interp, k: &'a Kinds, src: &'a str, lines: &'a [u32], antiquot_expr: Pid) -> Engine<'a> {
-        Engine { g, rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new() }
+        Engine { g, rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new() }
     }
 
     /// Run a predicate closure; one that fails to evaluate counts as unsupported and is false.
@@ -2046,7 +2050,11 @@ impl<'a> Engine<'a> {
                         if add_simple {
                             opened.insert(0, ns);
                         }
-                        scope.activate(ns);
+                        if scope.deferred_scoped.contains_key(&ns) {
+                            self.needed_scoped.push(ns);
+                        } else {
+                            scope.activate(ns);
+                        }
                     }
                 }
                 let c2 = Ctx { scope: Rc::new(scope), opened: Rc::new(opened), ..c.clone() };
@@ -2058,7 +2066,7 @@ impl<'a> Engine<'a> {
             }
             PView::Lean(h, decl, _) => {
                 let (g, k, src, lines, ae) = (self.g, self.k, self.src, self.lines, self.antiquot_expr);
-                let (mut unsupported, mut needed): (FxHashMap<Name, u32>, Vec<Name>) = (FxHashMap::default(), Vec::new());
+                let (mut unsupported, mut needed, mut needed_scoped): (FxHashMap<Name, u32>, Vec<Name>, Vec<Name>) = (FxHashMap::default(), Vec::new(), Vec::new());
                 let mut lean_error = None;
                 let mut native = |rt: &mut dyn Interp, id: Pid, input: &str, c: &Ctx, s: &mut St| {
                     let own;
@@ -2074,6 +2082,7 @@ impl<'a> Engine<'a> {
                         *unsupported.entry(n).or_default() += k;
                     }
                     needed.extend(e.needed);
+                    needed_scoped.extend(e.needed_scoped);
                     if lean_error.is_none() { lean_error = e.lean_error; }
                 };
                 let r = self.rt.lean_run(h, src, c, s, &mut native);
@@ -2081,6 +2090,7 @@ impl<'a> Engine<'a> {
                     *self.unsupported.entry(n).or_default() += k;
                 }
                 self.needed.extend(needed);
+                self.needed_scoped.extend(needed_scoped);
                 if self.lean_error.is_none() { self.lean_error = lean_error; }
                 if let Err(m) = r {
                     *self.unsupported.entry(decl).or_default() += 1;

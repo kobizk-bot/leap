@@ -1320,6 +1320,16 @@ pub struct Env {
 impl Env {
     /// The structure census's decoded constants: in the imported table (the zygote's, which a lane inherits), among
     /// the local constants, and in the lane's own cache; and the bytes of one.
+    /// Drop per-module constant decode memos (e.g. after single-module parser startup).
+    pub fn clear_decode_memos(&self) {
+        for m in &self.mapped {
+            *m.memo.borrow_mut() = None;
+        }
+        if let Some(lane_memos) = &self.lane_memos {
+            lane_memos.borrow_mut().clear();
+        }
+    }
+
     pub fn census_decoded(&self) -> ([usize; 3], usize) {
         let imported = self.imported.decoded_count();
         let local = self.consts.prefix.chunks.iter().flat_map(|c| c.get().into_iter().flat_map(|c| c.iter())).take(self.consts.prefix.len)

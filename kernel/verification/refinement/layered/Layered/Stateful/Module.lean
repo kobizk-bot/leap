@@ -7380,16 +7380,6 @@ theorem includes_ord_lt {mv : parse.views.ModuleViews} {ord₁ ord₂ : U32}
   have hv : (UScalar.cast UScalarTy.Usize ord₁).val = ord₁.val := by scalar_tac
   omega
 
-theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} {l₁ : List α} {l₂ : List β}
-    (h : List.Forall₂ R l₁ l₂) {a : α} (ha : a ∈ l₁) : ∃ b ∈ l₂, R a b := by
-  induction h with
-  | nil => cases ha
-  | cons hab _ ih =>
-    rcases List.mem_cons.mp ha with rfl | ha'
-    · exact ⟨_, List.mem_cons_self .., hab⟩
-    · obtain ⟨b, hb, hr⟩ := ih ha'
-      exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
-
 theorem reg_includes_old {before after : parse.views.ModuleViews}
     {modIdx curOrd : U32} {modName : Str} {imports : Slice U32}
     (reg : ModuleRegistration before after modIdx modName imports curOrd)
@@ -9732,7 +9722,7 @@ theorem enter_module_view_ok_repM
     cases Result.ok_injective (hnameFresh.symm.trans hrawOrd)
   have himpInstalled : ∀ imp ∈ imports.val, (k.artifactOf (UInt32.ofNat imp.val)).isSome := by
     intro imp himp
-    obtain ⟨⟨pOrd, bits⟩, _, hpMod, hpBits⟩ := forall₂_mem_left reg.orderedImports himp
+    obtain ⟨⟨pOrd, bits⟩, _, hpMod, hpBits⟩ := List.Forall₂.mem_left reg.orderedImports himp
     have hlt : pOrd.val < s.views.closures.len.val := by
       have h := base_index_lt hwfClo hpBits
       have hv : (UScalar.cast UScalarTy.Usize pOrd).val = pOrd.val := by scalar_tac
@@ -9870,7 +9860,7 @@ theorem enter_module_view_ok_repM
         obtain ⟨s0, hs0, hmReach⟩ := closureReach_seed_split.mp hmClo'
         obtain ⟨imp, himpMem, hs0Eq⟩ := List.mem_map.mp hs0
         subst hs0Eq
-        obtain ⟨⟨pOrd, bits⟩, hpPairMem, hpair⟩ := forall₂_mem_left reg.orderedImports himpMem
+        obtain ⟨⟨pOrd, bits⟩, hpPairMem, hpair⟩ := List.Forall₂.mem_left reg.orderedImports himpMem
         refine ⟨pOrd, ?_, ?_⟩
         · rw [reg.orderedParents]; exact List.mem_map.mpr ⟨(pOrd, bits), hpPairMem, rfl⟩
         · have h7 := (hrep.views.registryMatch.2.2.2.2.2.2.1 imp mIdx pOrd ord hpair.1 hmMod).2
@@ -17281,7 +17271,7 @@ theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
   · intro h d atRow
     rw [effective]
     rcases fromOld atRow with ⟨member, rfl⟩ | old
-    · obtain ⟨r, mem, den⟩ := Model.forall₂_mem_left ordered member
+    · obtain ⟨r, mem, den⟩ := List.Forall₂.mem_left ordered member
       exact ⟨r, List.mem_append_right _ mem, den⟩
     · obtain ⟨r, mem, den⟩ := prior.effectiveBackward h d old
       exact ⟨r, List.mem_append_left _ mem, den.mono grow⟩
@@ -17606,7 +17596,7 @@ theorem append_inactive_block_views_grow {s out : parse.Input} {k : Model.KM}
   · intro h d atRow
     rw [effective]
     rcases fromOld atRow with ⟨member, rfl⟩ | old
-    · obtain ⟨r, mem, den⟩ := Model.forall₂_mem_left ordered member
+    · obtain ⟨r, mem, den⟩ := List.Forall₂.mem_left ordered member
       exact ⟨r, List.mem_append_right _ mem, den⟩
     · obtain ⟨r, mem, den⟩ := prior.effectiveBackward h d old
       exact ⟨r, List.mem_append_left _ mem, den.mono grow⟩
@@ -19017,7 +19007,7 @@ theorem append_active_block_owners {s out : parse.Input} {k : Model.KM}
         exact ro
       · obtain ⟨idx, got, modelOwner⟩ := present ord yes
         exact ⟨idx, modules.symm ▸ got, modelOwner⟩
-    · obtain ⟨r, member, denotes⟩ := Model.forall₂_mem_left ordered mem
+    · obtain ⟨r, member, denotes⟩ := List.Forall₂.mem_left ordered mem
       rw [meaning.name.functional denotes.name, ownedNew r member]
       obtain ⟨slot, assigned⟩ := assigned raw.name (hperm.mem_iff.mpr (List.mem_map.mpr ⟨raw, mem, rfl⟩))
       refine ⟨some ordinal, ?_, by simp, fun ord eq => ?_⟩
@@ -19368,7 +19358,7 @@ theorem append_active_block_visibility {s out : parse.Input} {k : Model.KM}
   obtain ⟨d, rowAt⟩ := Option.isSome_iff_exists.mp installed
   rcases (lookup h d).mp rowAt with old | ⟨member, rfl⟩
   swap
-  · obtain ⟨r, mem, denotes⟩ := Model.forall₂_mem_left ordered member
+  · obtain ⟨r, mem, denotes⟩ := List.Forall₂.mem_left ordered member
     have same := nameAt.functional denotes.name
     have owns : k'.ownerOf r.name = some v.module := by
       rw [Model.KM.ownerOf_append_of_not_mem (new := [entry]) rfl (modelFresh r mem)]
@@ -22890,7 +22880,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
       prior.views.ownerSupport _ (freshKey h mem), core.option.Option.map]
   have newBound (h : U32) (mem : h ∈ names.val) : h.val < arenaLen out.env.names := by
     obtain ⟨d, row, rfl⟩ := someNew h mem
-    obtain ⟨r, _, den⟩ := Model.forall₂_mem_left ordered row
+    obtain ⟨r, _, den⟩ := List.Forall₂.mem_left ordered row
     rw [nameArenas]
     exact display_parent_bound prior.packed.keys.keys (den.name.mono back)
   have copyRouting (c d : U32) (read : lookupModU32 out.views.copy_of c = .ok (some d)) :
@@ -23080,7 +23070,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
               List.mem_map.mpr ⟨e0, List.mem_of_find?_eq_some hf, rfl⟩, hr0⟩, by simpa using hr0Eq⟩
         exact (Model.KM.ownerOf_append_of_mem (new := [entry]) rfl hmemOld).trans hown0
       · obtain ⟨raw, hrawMem, hrawName⟩ := someNew actual hmemAct
-        obtain ⟨model, hmodelMem, hmodelDen⟩ := Model.forall₂_mem_left ordered hrawMem
+        obtain ⟨model, hmodelMem, hmodelDen⟩ := List.Forall₂.mem_left ordered hrawMem
         refine ⟨v, model.name, view, hrawName ▸ hmodelDen.name, ?_⟩
         unfold Model.KM.ownerOf
         rw [show k'.entries = k.entries ++ [entry] from rfl, List.find?_append]
@@ -23180,7 +23170,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
           (support (root.symm.trans hr) qk other same).imp keepPresent
             (ownerOf_append_ne_none (new := [entry]) rfl)⟩
       · obtain ⟨raw, mem, rfl⟩ := someNew key direct
-        obtain ⟨model, _, denoted⟩ := Model.forall₂_mem_left ordered mem
+        obtain ⟨model, _, denoted⟩ := List.Forall₂.mem_left ordered mem
         exact ⟨newBound raw.name direct, model.name, denoted.name, fun _ _ _ _ => .inl (newPresent direct)⟩
       · have outCopy := copyCol.symm ▸ copy
         obtain ⟨_, bound, _, dn, _, denoted, _⟩ := copyRouting actual key outCopy
@@ -23284,7 +23274,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
   · intro h raw atRow
     rw [effective]
     rcases fromOld atRow with ⟨member, _⟩ | old
-    · obtain ⟨r, mem, den⟩ := Model.forall₂_mem_left ordered member
+    · obtain ⟨r, mem, den⟩ := List.Forall₂.mem_left ordered member
       exact ⟨r, List.mem_append_right _ mem, den⟩
     · obtain ⟨row, member, meaning⟩ := prior.views.effectiveBackward h raw old
       exact ⟨row, List.mem_append_left _ member, meaning.mono grow⟩
@@ -23360,7 +23350,7 @@ private theorem append_active_block_views {s before out : parse.Input} {k : Mode
     have hparNe : par ∉ names.val := by
       intro newKey
       obtain ⟨new, newMember, atKey⟩ := someNew par newKey
-      obtain ⟨newRow, member, denotes⟩ := Model.forall₂_mem_left ordered newMember
+      obtain ⟨newRow, member, denotes⟩ := List.Forall₂.mem_left ordered newMember
       obtain ⟨rx, hrxMem, hrxDen⟩ := prior.views.effectiveBackward x dx hxOld
       have hrxRec : ∃ np ni nm nmin rules kf ind, rx.kind = .recursor np ni nm nmin rules kf ind := by
         obtain ⟨np, ni, nm, nmin, rules, kf, ind, hk⟩ := hrec
@@ -23714,7 +23704,7 @@ theorem register_checked_block {s before out : parse.Input}
     exact fresh d row
   have named (key : U32) (mem : key ∈ names.val) : ∃ n, DenotesName s key n := by
     obtain ⟨d, row, rfl⟩ := rawMember key mem
-    obtain ⟨r, _, den⟩ := Model.forall₂_mem_left ordered row
+    obtain ⟨r, _, den⟩ := List.Forall₂.mem_left ordered row
     exact ⟨r.name, den.name⟩
   have traced (state : parse.Input) (trace : RegisterBlockRows names.val before state) :
       RegisterScreenedRows s names.val before state :=
@@ -23762,7 +23752,7 @@ theorem register_checked_block {s before out : parse.Input}
       (den : DenotesName out key nm) (fixed : nm ∈ Lean.Name.anonymous :: fixedSupportNames) : False := by
     rcases List.mem_cons.mp fixed with rfl | support
     · obtain ⟨raw, rawMem, rfl⟩ := rawMember key mem
-      obtain ⟨row, rowMem, meaning⟩ := Model.forall₂_mem_left ordered rawMem
+      obtain ⟨row, rowMem, meaning⟩ := List.Forall₂.mem_left ordered rawMem
       exact (modelFresh row rowMem).1 (meaning.name.functional (den.mono back))
     · have protect := fixedSupport_protected rep.packed.keys.keys.tables (den.mono back) support
       have checked := root_declaration_unprotected (hrootDecl (rootOut.symm.trans hr)) key mem
@@ -25266,34 +25256,6 @@ private theorem restoreViewColumns {s out : parse.Input} {k : Model.KM} {ctr : N
   · intro active
     rw [trace.partials, current, ite_eq_right (Option.isSome_iff_ne_none.mp active)]
     exact (pref.active active).2
-
-private theorem fmLook_keys_length {K V : Type} [DecidableEq K]
-    {a b : KernelModel.FiniteMap K V} (same : fmLook a = fmLook b) :
-    a.entries.length = b.entries.length := by
-  have membership (m : KernelModel.FiniteMap K V) (key : K) :
-      key ∈ m.entries.map Prod.fst ↔ (fmLook m key).isSome := by
-    simp only [fmLook, Option.isSome_map, List.find?_isSome, List.mem_map, decide_eq_true_eq]
-  have abr : a.entries.map Prod.fst ⊆ b.entries.map Prod.fst := by
-    intro k hk
-    exact (membership b k).mpr (same ▸ (membership a k).mp hk)
-  have bar : b.entries.map Prod.fst ⊆ a.entries.map Prod.fst := by
-    intro k hk
-    exact (membership a k).mpr (same.symm ▸ (membership b k).mp hk)
-  simpa only [List.length_map] using
-    Nat.le_antisymm (a.unique.length_le_of_subset abr) (b.unique.length_le_of_subset bar)
-
-private theorem mapLen_snap {V : Type} {a b : storage.Map U32 V}
-    (snapshot : mapSnap a = mapSnap b) (base : a.flat = b.flat) :
-    Layered.Session.mapLen a = Layered.Session.mapLen b := by
-  have overlaySame := congrArg Prod.fst snapshot
-  have sizes := fmLook_keys_length (congrArg Prod.fst overlaySame)
-  have len := congrArg Prod.snd snapshot
-  unfold Layered.Session.mapLen storage.Map.impl.len
-  rw [base]
-  cases b.flat <;> simp only [core.option.Option.is_none, Option.isNone, ↓reduceIte]
-  · unfold std.collections.hash.map.HashMap.len
-    exact congrArg Result.ok (UScalar.eq_of_val_eq sizes)
-  · exact congrArg Result.ok len
 
 private theorem rewindViewMap {K V : Type} [DecidableEq K]
     {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K} {C : core.clone.Clone K}

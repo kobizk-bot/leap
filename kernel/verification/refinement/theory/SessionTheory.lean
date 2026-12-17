@@ -33,11 +33,7 @@ public import SessionTheory.Inductive.FamAxBridge
 public import SessionTheory.Inductive.Evidence
 
 public import SessionTheory.Inductive.Presentation
-public import SessionTheory.Inductive.PresentedRule
 public import SessionTheory.Inductive.Certified
-public import SessionTheory.Inductive.SubmittedAt
-public import SessionTheory.Inductive.GeneratedAt
-public import SessionTheory.Inductive.StepC
 public import SessionTheory.Inductive.Coherence
 public import SessionTheory.Decoded
 public import SessionTheory.RawTrees

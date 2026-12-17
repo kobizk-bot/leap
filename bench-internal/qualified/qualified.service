@@ -1,0 +1,11 @@
+# The night's qualified session (bench-internal/qualified/nightly.sh), started by qualified.timer. Installed with qualified.timer
+# (symlinks in ~/.config/systemd/user).
+[Unit]
+Description=leap qualified speed session: balanced rounds of stock against leap (or a milestone A/B) on one exclusive VM
+
+[Service]
+Type=exec
+ExecStart=/bin/bash /home/agent/code/leap-internal/bench-internal/qualified/nightly.sh
+Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/agent
+RuntimeMaxSec=22h

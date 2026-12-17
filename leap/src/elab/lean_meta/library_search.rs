@@ -1545,14 +1545,18 @@ fn ensure_stage1<C: Core>(
     let eff_modules = header.modules();
     let mut cache = LibrarySearchCache::empty(header.to_owned(), n_mods);
 
-    let mut mod_infos: Vec<(Option<(Name, bool)>, bool)> = Vec::with_capacity(n_mods);
+    // A module imported for its IR alone (`hasData` false) has the `.ir` part as its `ModuleData`, which has no
+    // constants: Lean's scan finds none in it.
+    let mut mod_infos: Vec<Option<(Option<(Name, bool)>, bool)>> = Vec::with_capacity(n_mods);
     for mod_idx in 0..n_mods {
+        let eff = eff_modules.get(mod_idx).expect("an effective import per module");
+        if !eff.has_data() {
+            mod_infos.push(None);
+            continue;
+        }
         let mdata = module_data.get(mod_idx).expect("module_data index");
         let k_info = super::env::module_data_info(rt, mdata);
-        let import_all = eff_modules
-            .get(mod_idx)
-            .is_some_and(|eff| eff.to_import().import_all());
-        mod_infos.push((k_info, import_all));
+        mod_infos.push(Some((k_info, eff.to_import().import_all())));
     }
 
     let wk = WellKnown::lookup(&rt.host.elab_ref().m.st_ref().names);
@@ -1563,8 +1567,12 @@ fn ensure_stage1<C: Core>(
     let mut store_scratch: Vec<Expr> = Vec::new();
     let mut lean_name_cache: FxHashMap<usize, Option<Name>> = FxHashMap::default();
 
-    for (mod_idx, (k_info, import_all)) in mod_infos.into_iter().enumerate() {
+    for (mod_idx, info) in mod_infos.into_iter().enumerate() {
         let mod_idx_u32 = mod_idx as u32;
+        let Some((k_info, import_all)) = info else {
+            cache.mod_meta.push(ModOrderMeta::Olean);
+            continue;
+        };
         if let Some((module, private)) = k_info {
             cache.mod_meta.push(if private {
                 ModOrderMeta::Private { module, ranks: None }

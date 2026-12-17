@@ -2,7 +2,7 @@
 
 Leap main's workers work under `agents/WORKER-RULES.md` (in the main checkout `~/code/leap`, kept at origin/main): read it at the start of every task and again after every context compaction.
 
-Never compile or run `cargo build`, `leap-elab`, `lean` or `lake` on the host: workers build on their own Boat VM, and the automated lanes (validation, the dependency run) use `bench/remote/remote-run` (see `bench/remote/README.md`).
+Never compile or run `cargo build`, `leap-elab`, `lean` or `lake` on the host: workers build on their own Boat VM, and the automated lanes (validation, the dependency run) use `bench-internal/remote/remote-run` (see `bench-internal/remote/README.md`).
 
 ## Pull requests
 

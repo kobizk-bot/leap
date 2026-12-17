@@ -1,4 +1,5 @@
 import Layered.Check.CheckBlock
+import SessionTheory.ListLemmas
 import Layered.Check.MetaStore
 import Layered.Check.AddTyped
 import Layered.Check.DeclareFrames
@@ -70,7 +71,7 @@ theorem indRows_present {np : Usize} {recursive : Bool} {names : Slice U32} {res
   have hik : (inds[j], ils[j]'(by omega)) ∈ inds.zip ils := by
     rw [List.mem_iff_getElem]
     exact ⟨j, by simp [List.length_zip, hlen, hj], by simp⟩
-  obtain ⟨d, hd, nv, ident, -, rfl⟩ := forall₂_mem_left' hds hik
+  obtain ⟨d, hd, nv, ident, -, rfl⟩ := List.Forall₂.mem_left hds hik
   exact foldl_update_member (·.name) (fun x => x) ds R _ hd
 
 end Layered.Check

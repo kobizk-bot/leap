@@ -146,7 +146,7 @@ case $part in
     rm -rf "$d"
     mkdir -p "$d"
     # The set of this checkout's LeapMeta and artifact format (leapmeta-key.py dir).
-    name=$(python3 -B "$tree/bench/remote/leapmeta-key.py" dir "$(git -C "$tree" rev-parse HEAD)")
+    name=$(python3 -B "$tree/bench/leapmeta-key.py" dir "$(git -C "$tree" rev-parse HEAD)")
     [[ $name =~ ^[0-9a-f]{64}$ ]]
     set=$s/deps/leap/$name
     if [ ! -s "$set/format" ]; then

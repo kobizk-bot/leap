@@ -15,13 +15,13 @@ Start with changes that preserve the existing acceptance policy:
 1. Compare ordinary `decide` with `decide +kernel` on the pinned toolchain. The [Lean tactic reference](https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Tactic-Reference/#Lean.Parser.Tactic.decide) describes the latter as avoiding duplicate evaluation during proof construction. Measure independent replay separately; that claim does not imply replay disappears.
 2. Improve the decision procedure: use efficient data representations, share repeated subcomputations, and replace reducibility-hostile instances where justified. Require the same theorem statement and dependencies in every comparison.
 3. For expensive domains, compute a certificate using a fast producer and prove a small checker correct once. Each theorem supplies a certificate whose validation reduces cheaply. Count certificate generation, serialization, proof construction, storage, and replay; a large certificate can simply move the bottleneck.
-4. Reuse an already checked theorem through [dean lookup](dean-lookup.md). This helps repeated computations; it cannot make a novel computation cheap.
+4. Reuse an already checked theorem through dean lookup. This helps repeated computations; it cannot make a novel computation cheap.
 
 Native evaluation is a separate trust choice. Lean's [proof-validation manual](https://lean-lang.org/doc/reference/latest/ValidatingProofs/) explains that native proofs depend on compiler correctness. Record transitive axioms and the verifier's actual policy rather than presenting a native timing as an equivalent kernel-only speedup. Any new evaluator or kernel reduction optimization also needs its own correctness argument.
 
 ## Builds on
 
-[Kernel share](../bench/kernel-share.md), [dean](../refs/dean.md), [checking without a small kernel](beyond-the-kernel.md), and [dean lookup](dean-lookup.md). These are complementary approaches: cheaper fresh computation and reuse of prior computation.
+[Kernel share](../bench/kernel-share.md), dean, [checking without a small kernel](beyond-the-kernel.md), and dean lookup. These are complementary approaches: cheaper fresh computation and reuse of prior computation.
 
 ## Open questions
 

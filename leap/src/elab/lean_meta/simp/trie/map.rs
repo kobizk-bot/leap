@@ -356,7 +356,7 @@ lean_rt::prim! {
     }
 }
 
-fn add_theorem_ref<C: Core>(
+pub(in crate::elab::lean_meta::simp) fn add_theorem_ref<C: Core>(
     rt: &mut Rt<H<C>>,
     mut state: Obj<lean::MetaSimpTheorems>,
     theorem: Ref<lean::MetaSimpTheorem>,

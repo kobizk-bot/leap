@@ -1,7 +1,6 @@
 import Layered.Check.QuotientCalls
 import Layered.Session.ValidateKind
 import Layered.Check.ModuleDeclarationReads
-import ModuleTheory.Coupling
 
 /-! # Quotient display names and the successful member exclusion check -/
 
@@ -185,32 +184,3 @@ theorem typed_quotient_admission_at {input output : parse.Input} {sig : declarat
       primitive, finished⟩
 
 end Layered.Check
-
-namespace Layered.Check.ModuleCodec
-
-open Leap.ModuleTheory
-
-/-- A replayed row uses the flags on its decoded declaration when the row is
-placed in the receiving cut. -/
-theorem replay_quotRowsSafe (block : ReplayBlock U32)
-    (decoded : ∀ member ∈ block.rows, ∃ physical input reader tail group index d,
-      (physical : parse.artifact.decls.BlockReader).declaration input reader group index =
-        Result.ok (.Ok d, tail) ∧ member.installed = Layered.Session.rowV d) :
-    QuotRowsSafe (ModuleItem.rows UScalar.val (.replay block)) := by
-  intro r hr tag kind
-  change r ∈ block.rows.filterMap (ReplayRow.placed UScalar.val) at hr
-  obtain ⟨member, memberAt, placed⟩ := List.mem_filterMap.mp hr
-  unfold ReplayRow.placed at placed
-  obtain ⟨decodedKey, _, rfl⟩ := Option.map_eq_some_iff.mp placed
-  obtain ⟨physical, input, reader, tail, group, index, d, read, row⟩ := decoded member memberAt
-  have tagged : d.kind = .Quot tag := by
-    change member.installed.kind = .quotient tag at kind
-    rw [row] at kind
-    cases h : d.kind <;> simp [Layered.Session.rowV, Layered.Session.kindV, h] at kind ⊢
-    exact kind
-  obtain ⟨_, safe, total, _⟩ := replayed_quotient_row_shape read tagged
-  change decide member.installed.Safe = true
-  rw [row]
-  exact decide_eq_true ⟨safe, total⟩
-
-end Layered.Check.ModuleCodec

@@ -15,7 +15,7 @@ pin=$(awk '$1 == "Mathlib" { print $2 }' "$build/inputs.txt")
 revision=$(awk '$1 == "Leap" { print $2 }' "$build/inputs.txt")
 set=$(cat "$build/artifact-set.txt")
 test -s "$set/modules.txt"
-format=$(python3 -B bench/remote/export-format.py rev "$revision")
+format=$(python3 -B bench/export-format.py rev "$revision")
 # The comparison's meta-export runs on leap's installed toolchain (~/.cache/leap/toolchains/NAME, a VM's cache, which may
 # be empty): installed as the build's own set, the one its artifacts were made on (mathlib-cold.sh's base).
 key=$(awk '$1 == "Toolchain" { print $2 }' "$build/inputs.txt")

@@ -461,3 +461,11 @@ fn a_clique_s_functional_induction_is_realized_for_its_first_function() {
 fn nested_realization_keeps_its_export_form() {
     check_project(&[("CompPoly", include_str!("../fixtures/nested_realization_export.lean"))]);
 }
+
+/// `fun_induction` and `fun_cases` of a `module`'s public definitions whose bodies are not exposed, one well-founded
+/// recursive: the realization's environment does not export, as the definitions were added in, so the principles are
+/// derived from the bodies the module sees.
+#[test]
+fn unexposed_module_definitions_fun_induction() {
+    check_project(&[("CompPoly", include_str!("../fixtures/funind_unexposed_module.lean"))]);
+}

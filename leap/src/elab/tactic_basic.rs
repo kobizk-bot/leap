@@ -353,7 +353,12 @@ impl<C: Core> Elab<C> {
                 let new_rhs = if rhs.kind() == synth_k {
                     rhs.clone()
                 } else if rhs.kind() == hole_k {
-                    let tag = if alts.len() > 1 { self.m.st().names.str(parent, &format!("match_{next}")) } else { parent };
+                    let tag = if alts.len() > 1 {
+                        let suffix = self.m.n(&format!("match_{next}"));
+                        super::hygiene::append_tag(&mut self.m.st().names, parent, suffix)
+                    } else {
+                        parent
+                    };
                     next += 1;
                     Syntax::node(synth_k, vec![Syntax::atom("?"), Syntax::ident(tag)])
                 } else {

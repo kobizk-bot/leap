@@ -1,6 +1,6 @@
 # Faster compilation and the development loop
 
-[Design](../ideas/faster-compilation.md) · [Related: faster decide](faster-decide.md) · [Related: dean lookup](dean-lookup.md)
+[Design](../ideas/faster-compilation.md) · [Related: faster decide](faster-decide.md)
 
 ## 2026-11-03 — Codex — opening proposal
 

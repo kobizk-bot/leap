@@ -1,4 +1,5 @@
 import Layered.Stateful.ModuleCommit
+import SessionTheory.ListLemmas
 import Layered.Stateful.ModuleImport
 import Layered.Check.ModuleLocalPlacement
 
@@ -1854,7 +1855,7 @@ private theorem import_replay_fixed_views
         List.mem_map.mpr ⟨unmasked, oldRow, keepsName.symm.trans ((congrArg Model.Row.name atRow).trans same.symm)⟩
       rw [Model.KM.ownerOf_append_of_mem (new := installed) rfl inOld] at owner
       exact (inv.owner_ne nm owner).elim
-    · obtain ⟨row, member, named, _⟩ := Model.forall₂_mem_left coverage new
+    · obtain ⟨row, member, named, _⟩ := List.Forall₂.mem_left coverage new
       obtain ⟨e, inEntries, atRow⟩ :=
         List.mem_flatMap.mp ((Model.flatMap_wireRows_perm installed).mem_iff.mp member)
       exact (noCopy e inEntries row atRow fixed mem ((DenotesName.functional denotes named) ▸ copy)).elim
@@ -2011,7 +2012,7 @@ private theorem import_replay_close_views
     exact Model.KM.allRows_names_nodup (Model.KM.inv_flushed inv.1 inv.2.2.2.2.2.2.1)
   have oldBound := arenaLen_le_of_extends rep.packed.keys.keys.tables.1 packed.keys.keys.tables.1 growth.2.2.2.2.1
   have keyBound h (mem : h ∈ rows.declarations.val) : h.val < arenaLen replayed.env.names := by
-    obtain ⟨_, _, _, raw, read, _⟩ := Model.forall₂_mem_left coverage mem
+    obtain ⟨_, _, _, raw, read, _⟩ := List.Forall₂.mem_left coverage mem
     exact (packed.envRows.names h raw read) ▸ (packed.envNames h raw read).1
   have room := effectiveRows_room_at_fresh_keys rep beforeDistinct distinct vacant oldBound
     packed.bounded.names keyBound
@@ -2090,7 +2091,7 @@ private theorem import_replay_close_views
     obtain ⟨raw, atKey⟩ := Option.isSome_iff_exists.mp read
     exact Option.isSome_iff_exists.mpr ⟨raw, kept key raw atKey⟩
   have newPresent {key} (member : key ∈ rows.declarations.val) : (after key).isSome := by
-    obtain ⟨_, _, _, raw, read, _⟩ := Model.forall₂_mem_left coverage member
+    obtain ⟨_, _, _, raw, read, _⟩ := List.Forall₂.mem_left coverage member
     exact Option.isSome_iff_exists.mpr ⟨raw, read⟩
   have prefixCopies : call.afterTerms.views.copies = opened.views.copies := congrArg (·.copies) prefixViews
   obtain ⟨bucketKey, bucketMember⟩ := registration_copy_buckets opened registered atPayload distinct
@@ -2265,7 +2266,7 @@ private theorem import_replay_close_views
           ⟨named, empty⟩ | ⟨disp, bucket, named, found, member⟩
         · exact retain h named (.inl ⟨rfl, empty⟩)
         · exact retain disp named (.inr ⟨bucket, found, member⟩)
-      · obtain ⟨wire, member, denotes⟩ := Model.forall₂_mem_left ordered decoded
+      · obtain ⟨wire, member, denotes⟩ := List.Forall₂.mem_left ordered decoded
         obtain ⟨f, e, wireKind⟩ := replay_quotient_kind meaning denotes kind
         have named := quotientNames wire member qk f e wireKind ▸ denotes.name
         have keyMember : raw.name ∈ rows.declarations.val := keyOrder ▸ List.mem_map_of_mem decoded
@@ -2281,7 +2282,7 @@ private theorem import_replay_close_views
           intro root kind primitive same
           exact (support (rootKept.symm.trans root) kind primitive same).imp keepPresent
             (ownerOf_append_ne_none (new := installed) rfl)
-        · obtain ⟨row, _, named, _⟩ := Model.forall₂_mem_left coverage fresh
+        · obtain ⟨row, _, named, _⟩ := List.Forall₂.mem_left coverage fresh
           exact ⟨keyBound key fresh, row.name, named, fun _ _ _ _ => .inl (newPresent fresh)⟩
         · rcases copySource actual key copy with before | ⟨_, _, _, nm, _, named, _, _, outside⟩
           · obtain ⟨_, _, _, nm, _, named, _⟩ := rep.views.displayRouting.1 actual key before
@@ -2367,7 +2368,7 @@ private theorem replay_decl_root {s : parse.Input} {d : env.Decl} {row : Model.S
     · intro found
       exact .inr (by simpa only [Model.SRow.inst, sk, Model.SKind.inst] using found)
   · obtain ⟨rule, inRules, rfl⟩ := List.mem_map.mp member
-    obtain ⟨rl, rlMem, read⟩ := Model.forall₂_mem_left kind.2.2.2.2.1 inRules
+    obtain ⟨rl, rlMem, read⟩ := List.Forall₂.mem_left kind.2.2.2.2.1 inRules
     obtain ⟨source, sourceMem, rfl⟩ := List.mem_map.mp rlMem
     refine ⟨source.rhs, read.2.2, ?_, ?_, ?_⟩
     · intro ref found

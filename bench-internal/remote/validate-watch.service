@@ -1,0 +1,13 @@
+# The validation lane (watch-main.sh). Install with: systemctl --user link ~/code/leap-internal/bench-internal/remote/validate-watch.service && systemctl --user enable --now validate-watch
+[Unit]
+Description=leap validation lane: validate every new main head on Boat VMs
+
+[Service]
+ExecStart=/bin/bash /home/agent/code/leap-internal/bench-internal/remote/watch-main.sh
+Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/agent
+Restart=always
+RestartSec=60
+
+[Install]
+WantedBy=default.target

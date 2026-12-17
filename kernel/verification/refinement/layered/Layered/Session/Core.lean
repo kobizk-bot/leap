@@ -23,6 +23,20 @@ namespace Layered.Session
 noncomputable abbrev mapLen {V : Type} (m : storage.Map U32 V) : Result Usize :=
   storage.Map.impl.len U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash m
 
+/-- Two `U32`-keyed storage maps with the same snapshot and flat base report the same length. -/
+theorem mapLen_snap {V : Type} {a b : storage.Map U32 V}
+    (snapshot : mapSnap a = mapSnap b) (base : a.flat = b.flat) :
+    mapLen a = mapLen b := by
+  have overlaySame := congrArg Prod.fst snapshot
+  have sizes := fmLook_keys_length (congrArg Prod.fst overlaySame)
+  have len := congrArg Prod.snd snapshot
+  unfold mapLen storage.Map.impl.len
+  rw [base]
+  cases b.flat <;> simp only [core.option.Option.is_none, Option.isNone, ↓reduceIte]
+  · unfold std.collections.hash.map.HashMap.len
+    exact congrArg Result.ok (UScalar.eq_of_val_eq sizes)
+  · exact congrArg Result.ok len
+
 /-- A map with no flat table and no local entries. -/
 def MapEmpty {K V : Type} (m : storage.Map K V) : Prop :=
   m.flat = none ∧ m.«local».contents.entries = []

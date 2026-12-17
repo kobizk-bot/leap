@@ -1338,7 +1338,7 @@ impl FlatParsers {
             scoped.insert(*ns, list.iter().cloned().collect());
         }
         let active: FxHashSet<Name> = meta.builtin_active.iter().copied().collect();
-        Scope { tokens, cats, scoped, active, kinds }
+        Scope { tokens, cats, scoped, deferred_scoped: Default::default(), active, kinds }
     }
 
     pub(super) fn open(path: &Path, names: &mut Names) -> Option<(Self, FlatMeta)> {

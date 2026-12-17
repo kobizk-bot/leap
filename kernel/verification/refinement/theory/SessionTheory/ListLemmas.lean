@@ -52,3 +52,9 @@ theorem List.Forall₂.mem_right {α : Type u} {β : Type v} {R : α → β → 
   obtain ⟨i, hi, hEq⟩ := List.mem_iff_getElem.mp hb
   have hi' : i < xs.length := h.length_eq.symm ▸ hi
   exact ⟨xs[i], List.getElem_mem hi', by rw [← hEq]; exact h.get hi' hi⟩
+
+/-- A member of the left list of a `Forall₂` relation has a related member on the right. -/
+theorem List.Forall₂.mem_left {α : Type u} {β : Type v} {R : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β}, List.Forall₂ R xs ys → ∀ {a : α}, a ∈ xs → ∃ b ∈ ys, R a b := by
+  intro xs ys h a ha
+  exact List.Forall₂.mem_right h.flip a ha

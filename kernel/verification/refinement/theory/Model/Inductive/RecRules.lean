@@ -125,7 +125,7 @@ theorem blockRoles_safe_shape {rs : List Row} (hlay : BlockLayoutPos P.rows b sy
           b.types.flatMap fun i => i.ctors.map (i, ·) := by
         simp only [List.mem_flatMap, List.mem_map]
         exact ⟨b.types[i], List.getElem_mem i.isLt, _, List.getElem_mem j.isLt, rfl⟩
-      obtain ⟨r, hr, hsig, _⟩ := forall₂_mem_left hctorRs hic
+      obtain ⟨r, hr, hsig, _⟩ := List.Forall₂.mem_left hctorRs hic
       have hmem := List.mem_of_mem_drop (List.mem_of_mem_take hr)
       exact ⟨r, hmem, hsig.1.symm, hsig.2.1.symm, hsig.2.2.symm, hflags r hmem⟩
   · intro t₀ h0 a

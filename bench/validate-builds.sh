@@ -22,7 +22,7 @@ file_build() {
   local bin=$1 p=$2 d=$3 name src
   shift 3
   src=$(readlink -f "$tree/leap/lean-meta/../..")
-  name=$(python3 -B "$src/bench/remote/leapmeta-key.py" dir "$(git -C "$src" rev-parse HEAD)")
+  name=$(python3 -B "$src/bench/leapmeta-key.py" dir "$(git -C "$src" rev-parse HEAD)")
   [[ $name =~ ^[0-9a-f]{64}$ ]] && [ -s "$s/deps/leap/$name/format" ] ||
     { echo "build failed: no artifact toolchain set deps/leap/$name for this checkout" > "$d.log"; return 0; }
   # P's set over that toolchain set's Lean core (project-set.sh): a bisection's probe of an older commit runs on an

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # kernel-arena/ab.sh OUT [ROUNDS] [BASE]: the speed A/B every kernel change lands with, run on one VM from the
-# candidate's checkout as `REMOTE_VM=ID bench/remote/remote-run bench/kernel-arena/ab.sh OUT [ROUNDS] [BASE]`. The base
+# candidate's checkout as `bench/kernel-arena/ab.sh OUT [ROUNDS] [BASE]`. The base
 # is BASE when given (e.g. `$(git merge-base HEAD origin/main)` computed on the host where `origin/main` is current, or
 # `HEAD` for a same-SHA A/A), else `git merge-base HEAD origin/main`; the candidate is the checkout as synced. Both are
 # built from scratch in the same fixed directories (`/var/tmp/kernel-ab/work`, `/var/tmp/kernel-ab/pgo`,

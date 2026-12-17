@@ -1,0 +1,6 @@
+leap
+Copyright 2026 zkSecurity
+
+leap's parser, elaborator, metaprogramming runtime, build system and language server port algorithms and behavior from Lean 4 and Lake (copyright Microsoft Corporation and the Lean contributors) and from Batteries and Mathlib (copyright their contributors), all licensed under the Apache License 2.0.
+
+kernel/ and kernel/verification/metalean/ carry their own LICENSE and NOTICE files. Third-party Rust crates keep their own licenses (MIT, Apache-2.0, BSD, Zlib, MPL-2.0 and others); their sources are on crates.io.

@@ -18,7 +18,8 @@ written and are not fetched when read back. The charge bounds them where reclaim
 
 A disk file's mapping in another process is opened through /proc/PID/map_files, which needs CAP_SYS_ADMIN: the
 sampler runs that part as a helper under `sudo -n` (`cgroup-anon-peak.py --mapped-files PROCS`), which answers each
-line on its standard input with the bytes those files hold resident."""
+line on its standard input with the bytes those files hold resident. A user without sudo (a pull request's CI job,
+bench/ci/job.sh, which judges no memory) counts no mapped files."""
 import ctypes
 import os
 import signal
@@ -104,8 +105,9 @@ def stop(*_):
 
 def sample(stat, out):
     procs = os.path.join(os.path.dirname(stat), 'cgroup.procs')
-    helper = subprocess.Popen(['sudo', '-n', sys.executable, '-I', '-B', os.path.abspath(__file__), '--mapped-files', procs],
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    helper = (subprocess.Popen(['sudo', '-n', sys.executable, '-I', '-B', os.path.abspath(__file__), '--mapped-files', procs],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+              if subprocess.run(['sudo', '-n', 'true'], capture_output=True).returncode == 0 else None)
     anon_peak = anon_when = total_peak = total_when = total_anon = total_file = 0
     peak_private = peak_shmem = peak_mapped = 0
     mapped, asked = 0, -1.0
@@ -117,7 +119,7 @@ def sample(stat, out):
                 f.seek(0)
                 values = dict(line.split() for line in f.read().splitlines())
                 now = time.monotonic()
-                if now - asked >= 0.1:
+                if helper and now - asked >= 0.1:
                     helper.stdin.write('\n')
                     helper.stdin.flush()
                     line = helper.stdout.readline()
@@ -140,8 +142,9 @@ def sample(stat, out):
             f.write(f'{anon_peak} {anon_when} {total_peak} {total_when} {total_anon} {total_file} {peak_private} '
                     f'{peak_shmem} {peak_mapped}\n')
     finally:
-        helper.stdin.close()
-        helper.wait()
+        if helper:
+            helper.stdin.close()
+            helper.wait()
 
 
 if sys.argv[1] == '--mapped-files':

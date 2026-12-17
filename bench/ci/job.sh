@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# bench/ci/job.sh needs JOB | run JOB OUT: a pull request's CI job (bench/ci/pr.json's), in this checkout of the PR's merge
+# with main on a VM of its own, which runs it as an unprivileged user with no credentials.
+#   needs JOB     the job's Lean toolchain and the shared data it reads, as JSON: {"toolchain", "native": whether it
+#                 links the native library (then the host's native objects come along), "inputs": paths relative to
+#                 ~/code/leap-scratch (bench/gate/inputs.txt's), "exclude": tar patterns}. Asked again after each round
+#                 of data until it names nothing new.
+#   run JOB OUT   builds, waits for the data (~/.ci/inputs: ready or failed), runs the job into OUT and writes its result,
+#                 OUT/status.json: {"state": "success|failure|error", "description"}. BASE is the merge's first parent
+#                 (main).
+# The jobs:
+#   checks        the landing guards (bench/gate/landing-guards.sh BASE HEAD), then the compile check: cargo check of
+#                 every target, the tests included, and lean-meta's lake build
+#   core-tests    Lean core, the Lean tests and the unit tests (bench/gate/shard-core-tests.sh), judged by verdict.py
+#   projects      CompPoly's, CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh), judged by verdict.py
+#   cli           the CLI smoke test and the paired performance comparison with BASE (bench/gate/shard-cli.sh,
+#                 bench/gate/pr-performance.py)
+set -uo pipefail
+command=$1 job=$2
+scratch=$HOME/code/leap-scratch
+toolchain=$(cat leap/lean-meta/lean-toolchain)
+lmkey() { python3 -B bench/leapmeta-key.py dir HEAD; }
+
+needs() {
+  local paths=() native=true exclude=()
+  case $job in
+    checks) native=false ;;
+    core-tests | cli) mapfile -t paths < <(bash bench/gate/inputs.sh "$job" lmkey="$(lmkey)") ;;
+    projects)
+      mapfile -t paths < <(bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
+      # The projects' checkouts without their builds and histories (30 GB -> 22 MB): the dependency sets hold the builds.
+      exclude=(.lake .git)
+      # A toolchain set over another Lean core than the projects' published sets reads their sets of its core.
+      local set=$scratch/deps/leap/$(lmkey) cid p
+      if [ -s "$set/modules.txt" ]; then
+        cid=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
+        for p in comppoly compstark aeneas; do
+          [ "$(cat "$scratch/deps/$p/core-id" 2> /dev/null || echo "$cid")" = "$cid" ] || paths+=("deps/by-core/$cid/$p")
+        done
+      fi
+      ;;
+    *) echo "job.sh: no job $job" >&2; exit 2 ;;
+  esac
+  python3 -c 'import json, sys; n = int(sys.argv[3]); print(json.dumps({"toolchain": sys.argv[1], "native": sys.argv[2] == "true", "exclude": sys.argv[4:4 + n], "inputs": sys.argv[4 + n:]}))' \
+    "$toolchain" "$native" "${#exclude[@]}" "${exclude[@]}" "${paths[@]}"
+}
+
+out=
+result() {
+  python3 -c 'import json, sys; json.dump({"state": sys.argv[1], "description": sys.argv[2]}, open(sys.argv[3], "w"))' "$1" "$2" "$out/status.json"
+  exit 0
+}
+build() {
+  (cd leap && CARGO_INCREMENTAL=0 cargo build --release -q && cd lean-meta && lake build -q) ||
+    result failure "Release build failed (cargo build --release or LeapMeta build)"
+}
+inputs() {
+  until [ -s "$HOME/.ci/inputs" ]; do sleep 5; done
+  [ "$(cat "$HOME/.ci/inputs")" = ready ] || result error "The runner could not send the job's data"
+}
+# verdict NAME STATUS: verdict.py's judgement of shard NAME, which exited STATUS, in OUT.
+verdict() {
+  echo "$1" > "$out/planned.txt"
+  echo "$1 $2 0 stateless" > "$out/shards.txt"
+  git rev-parse HEAD > "$out/revision"
+  python3 -B bench/gate/verdict.py "$out"
+  case $? in
+    0) result success "$1 passed" ;;
+    3) result error "$1: the runner failed" ;;
+  esac
+  result failure "Failed $(python3 -c 'import json, sys; print(", ".join(f"{f["part"]} {f["item"]}".strip() for f in json.load(open(sys.argv[1]))["failures"]))' "$out/verdict.json")"
+}
+
+run() {
+  out=$1
+  mkdir -p "$out"
+  local status=0
+  case $job in
+    checks)
+      bash bench/gate/landing-guards.sh "$BASE" HEAD ||
+        result failure "Landing guards failed (reversions, generated calls, heartbeat accounting or unsafe budget)"
+      (cd leap && cargo check -q --all-targets && cd lean-meta && lake build -q) ||
+        result failure "Compilation failed (cargo check --all-targets or LeapMeta build)"
+      result success "Landing guards and compilation passed"
+      ;;
+    core-tests)
+      build
+      inputs
+      (cd leap && ./native.sh target/release/leap-elab) || result failure "Native library link failed (native.sh)"
+      bash bench/gate/shard-core-tests.sh "$out" || status=$?
+      verdict core-tests "$status"
+      ;;
+    projects)
+      build
+      inputs
+      (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
+        result failure "Native library link failed (native.sh)"
+      bash bench/gate/shard-projects.sh "$out" || status=$?
+      verdict projects "$status"
+      ;;
+    cli)
+      build
+      inputs
+      (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
+        result failure "Native library link failed (native.sh)"
+      bash bench/gate/shard-cli.sh "$out"
+      [ -s "$out/samples.json" ] || result error "CLI build or measurement failed before all four pairs completed"
+      python3 -B bench/gate/pr-performance.py report "$out" "$BASE" "$(git rev-parse HEAD)" ||
+        result error "The performance report failed"
+      ;;
+    *) echo "job.sh: no job $job" >&2; exit 2 ;;
+  esac
+}
+
+case $command in
+  needs) needs ;;
+  run) run "$3" ;;
+  *) echo "usage: job.sh needs JOB | run JOB OUT" >&2; exit 2 ;;
+esac

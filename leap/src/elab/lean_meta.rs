@@ -1560,9 +1560,9 @@ impl RegionHeaderCache {
         if let Ok(raw) = std::fs::read(Self::cache_path()) {
             Self::decode_into(&raw, &mut entries);
         }
-        if let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN") {
-            let tc_path = std::path::PathBuf::from(tc).join("startup").join("region-headers.bin");
-            if let Ok(raw) = std::fs::read(tc_path) {
+        for root in crate::build::cache::bundled_startup_roots() {
+            let bundled = root.join("region-headers.bin");
+            if let Ok(raw) = std::fs::read(bundled) {
                 Self::decode_into(&raw, &mut entries);
             }
         }
@@ -2275,6 +2275,7 @@ impl<C: Core> Meta<C> {
         crate::build::startup_files::snapshot_before_release();
         image_index::release_ir_pages(&im);
         alias_stock_names(&mut rt, path);
+        crate::elab::return_freed_memory();
         log_meta("release_ir_pages");
         if let Some(initialized) = initialized {
             rt.install_initialized_constants(initialized);
@@ -3294,6 +3295,19 @@ pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
 /// In a lane just forked from the zygote: the tables it interns names and terms into become read-only layers under
 /// fresh ones of its own (`Names`, `Exprs` and the meta layer's name maps), so that interning writes no page the lane
 /// shares with the zygote.
+static MULTI_MODULE_BUILD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_multi_module_build(on: bool) {
+    MULTI_MODULE_BUILD.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn set_single_module_mode<C: Core>(e: &mut Elab<C>) {
+    MULTI_MODULE_BUILD.store(false, std::sync::atomic::Ordering::Relaxed);
+    if let Some(mut meta) = Meta::enter(e) {
+        meta.rt.host.exts.set_single_module_mode();
+    }
+}
+
 pub fn layer_for_lane<C: Core>(e: &mut Elab<C>) {
     e.m.st().names.layer_for_lane();
     e.m.st().ex.layer_for_lane();
@@ -4697,7 +4711,7 @@ pub fn set_running_program() {
 /// Whether this process runs a program (`--run-main`): its Lean code runs outside any native frame.
 /// Whether this process is running a multi-module build large enough to amortize packed read-only VMA arenas.
 pub(crate) fn is_multi_module_build() -> bool {
-    !running_program() && BUILD_MODULES.with(|b| b.borrow().len() >= 16)
+    !running_program() && MULTI_MODULE_BUILD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 pub(super) fn running_program() -> bool {
@@ -4973,6 +4987,19 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
 
 /// Whether `module`'s image takes its IR from its artifact ([`artifact_image`]).
 /// Whether `module`'s image is made from an artifact of our own build ([`artifact_image`]).
+/// Drop per-module header/directory metadata from `DEPENDENCY_IMAGES` once all images
+/// have been loaded and no child lanes will fork. Keeps module membership and hashes.
+pub(crate) fn trim_dependency_images_after_load() {
+    DEPENDENCY_IMAGES.with(|d| {
+        for img in d.borrow_mut().values_mut() {
+            img.path = std::path::PathBuf::new();
+            img.header.module = String::new();
+            img.header.direct = Vec::new();
+            img.directory.clear();
+        }
+    });
+}
+
 pub(self) fn artifact_module(module: &str) -> bool {
     toolchain_set().is_some_and(|t| t.contains_key(module)) || DEPENDENCY_IMAGES.with(|d| d.borrow().contains_key(module))
 }

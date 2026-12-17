@@ -5,7 +5,7 @@
 # names differ from that core's. Fails, naming the set, when it is not published.
 set -euo pipefail
 tree=$(cd "$1" && pwd)
-name=$(cd "$tree" && python3 -B bench/remote/leapmeta-key.py dir HEAD)
+name=$(cd "$tree" && python3 -B bench/leapmeta-key.py dir HEAD)
 set=${SCRATCH:-$HOME/code/leap-scratch}/deps/leap/$name
 [[ $name =~ ^[0-9a-f]{64}$ ]] && [ -s "$set/format" ] || { echo "leap-toolchain.sh: no published artifact toolchain set for $tree ($set)" >&2; exit 1; }
 echo "$set"

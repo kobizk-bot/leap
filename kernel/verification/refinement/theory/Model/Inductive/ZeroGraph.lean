@@ -709,7 +709,7 @@ theorem installed_template {ι : IndSig} {η : Head P.ζ (.inductive ι)} (i : I
         i.b.types.flatMap (fun t => t.ctors.map (t, ·)) := by
       simp only [List.mem_flatMap, List.mem_map]
       exact ⟨_, List.getElem_mem _, _, List.getElem_mem _, rfl⟩
-    obtain ⟨rc', hrc', hsig', _⟩ := forall₂_mem_left hctorRs hcmem
+    obtain ⟨rc', hrc', hsig', _⟩ := List.Forall₂.mem_left hctorRs hcmem
     have hrc'P : rc' ∈ P.rows := hsub rc' (List.mem_append_right _
       (List.mem_of_mem_drop (List.mem_of_mem_take hrc')))
     have hrcn' : rc.name = ((i.b.types[s]'(by omega)).ctors[k]'hkc).sig.name := by

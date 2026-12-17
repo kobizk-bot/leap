@@ -1,6 +1,6 @@
 # TheAlgorithms TypeScript case study
 
-These sources come from [TheAlgorithms/TypeScript](https://github.com/TheAlgorithms/TypeScript) at commit [`19b4ced86c99815f142d4a46a028f55487b8038a`](https://github.com/TheAlgorithms/TypeScript/tree/19b4ced86c99815f142d4a46a028f55487b8038a), abbreviated **U** below. The upstream checkout is outside leap, at `/home/agent/code/thealgorithms-typescript`. [LICENSE](LICENSE) preserves its MIT notice. No upstream dependencies or tests are vendored.
+These sources come from [TheAlgorithms/TypeScript](https://github.com/TheAlgorithms/TypeScript) at commit [`19b4ced86c99815f142d4a46a028f55487b8038a`](https://github.com/TheAlgorithms/TypeScript/tree/19b4ced86c99815f142d4a46a028f55487b8038a), abbreviated **U** below. The upstream checkout is outside leap (`$UPSTREAM` below). [LICENSE](LICENSE) preserves its MIT notice. No upstream dependencies or tests are vendored.
 
 The experiment keeps algorithm names, comparisons, and control structure wherever the generator permits them. It does not replace an imperative algorithm by an unrelated recursive sort to make verification easier. `verify_ts` generates kernel-checked models and semantic links for fourteen of the sixteen algorithms: linear search, merge sort, the mean and quick sort ([Checked models and theorems](#checked-models-and-theorems)) and nine more with in-place writes, swaps, nested loops and calls between helpers ([The other algorithms](#the-other-algorithms)). Linear search, merge sort, the mean, quick sort, bubble, insertion and selection sort and both binary searches have their correctness stated as contracts, with every obligation proved. The other two are explicit generator blockers; their lightly adapted sources live in `blocked/` so their limitations are reproducible and do not prevent the Lean package from building. Beyond the sixteen, the 0-1 knapsack table is verified down to optimality ([Dynamic programming](#dynamic-programming)), and Bellman-Ford down to shortest walks and reachable negative cycles, and Dijkstra's algorithm with its priority queue, after fixing [the queue's key](DIJKSTRA_BUG.md), down to shortest walks ([Graphs](#graphs)).
 
@@ -58,8 +58,9 @@ Reusable Number, array, sortedness, permutation and loop-invariant facts live in
 Use Node 26 and the repository's Lean toolchain. Install the parser dependency with `npm ci` in `typescript/parse`. Clone the upstream repository outside leap and check out U:
 
 ```sh
-git clone https://github.com/TheAlgorithms/TypeScript.git /home/agent/code/thealgorithms-typescript
-git -C /home/agent/code/thealgorithms-typescript checkout 19b4ced86c99815f142d4a46a028f55487b8038a
+UPSTREAM=$PWD/../thealgorithms-typescript
+git clone https://github.com/TheAlgorithms/TypeScript.git "$UPSTREAM"
+git -C "$UPSTREAM" checkout 19b4ced86c99815f142d4a46a028f55487b8038a
 ```
 
 Build each package with warnings treated as failures. On the shared server, cap resident memory with a cgroup for the build or Lean's `-M15000` option for a single elaboration, and use one Lean worker. The cgroup below limits all processes of each build to 15 GiB.
@@ -71,7 +72,7 @@ LEAN_NUM_THREADS=1 lake env lean -M15000 -j1 test/verify/Lib.lean
 cd ../examples
 systemd-run --user --scope -p MemoryMax=15G env LEAN_NUM_THREADS=1 lake --wfail build
 systemd-run --user --scope -p MemoryMax=15G env LEAN_NUM_THREADS=1 lake --wfail build TheAlgorithmsShallow
-node thealgorithms/check.mjs /home/agent/code/thealgorithms-typescript
+node thealgorithms/check.mjs "$UPSTREAM"
 ```
 
 The check script elaborates the accepted modules' Lean files afresh, with their contracts' obligations, and requires them to be warning-free. It invokes `verify_ts` separately on every blocked module and asserts its specific diagnostic. A rejected module is an expected failure, not a success counted as verification. Temporary source files are removed even if a check fails.

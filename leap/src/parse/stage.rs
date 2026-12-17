@@ -235,7 +235,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
                 ParserEffect::PushScope(_) => f.push_scope(),
                 ParserEffect::PopScope(_) => f.pop_scope(),
                 ParserEffect::EndLocalScope(d, _) => f.end_local_scope(d),
-                ParserEffect::Activate(ns, _) => f.activate(ns),
+                ParserEffect::Activate(ns, _) => f.activate_with(ps, &mut src, ns),
             }
         }
         // The parser state the command leaves against stock's.

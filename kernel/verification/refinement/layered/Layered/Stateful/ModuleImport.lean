@@ -13435,7 +13435,7 @@ private theorem import_replay_reserved_safe
     have same := Option.some.inj ((growth.2.2.2.2.1 _ _ oldAt).symm.trans cells)
     subst prev
     exact rep.live.reservedSafe h d text old oldAt reserved
-  · obtain ⟨model, atRow, named, raw, found, denotes⟩ := Model.forall₂_mem_left coverage new
+  · obtain ⟨model, atRow, named, raw, found, denotes⟩ := List.Forall₂.mem_left coverage new
     cases Option.some.inj (found.symm.trans row)
     obtain ⟨nm, fixed, isReserved, display⟩ := reserved_display_name reserved
     obtain ⟨plain, notAnonymous⟩ := fixed_plain nm fixed
@@ -13551,7 +13551,7 @@ theorem import_replay_env_invariants
           Present key := by
         refine resolvedDeclOperand (P := Present) ?_ ?_ ref
         · intro key localMember
-          obtain ⟨_, _, _, raw, found, _⟩ := Model.forall₂_mem_left coverage localMember
+          obtain ⟨_, _, _, raw, found, _⟩ := List.Forall₂.mem_left coverage localMember
           exact ⟨raw, (packed.envRows.map key).trans (congrArg Result.ok found)⟩
         · intro slot layout i key selected atKey
           exact preserve (replay_imported_decl inv rep call.readRefs call.importedRows selected atKey)

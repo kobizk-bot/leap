@@ -1,6 +1,7 @@
 import Layered.Check.NameScoping
 import Layered.Check.LitScoping
 import Layered.Check.Positive
+import SessionTheory.ListLemmas
 
 /-!
 # Type Formers of an Inductive Block (`inductive.rs`: `check_type_formers`)
@@ -86,15 +87,6 @@ def ParamsAhead (nodes : scope_backend.Storage) (locals : alloc.vec.Vec (U32 × 
         RawScoped nodes ty (fun i => F i ∧ i < q.1.val) ∧
         ∀ e, val = some e → RawScoped nodes e (fun i => F i ∧ i < q.1.val)) ∧
       ParamsAhead nodes locals (fun i => F i ∨ i = q.1.val) hs
-
-theorem forall₂_mem_left_mem {α β : Type} {R : α → β → Prop} :
-    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {a : α}, a ∈ l1 → ∃ b ∈ l2, R a b
-  | _, _, .nil, _, ha => by cases ha
-  | _, _, .cons hr hrest, _, ha => by
-    rcases List.mem_cons.mp ha with rfl | ha
-    · exact ⟨_, List.mem_cons_self, hr⟩
-    · obtain ⟨b, hb, hr'⟩ := forall₂_mem_left_mem hrest ha
-      exact ⟨b, List.mem_cons_of_mem _ hb, hr'⟩
 
 /-- A lookup in a list keeps its result in an extension of the list. -/
 theorem getElem?_append_of_some {α : Type} {L added : List α} {k : Nat} {x : α} (h : L[k]? = some x) :
@@ -1257,7 +1249,7 @@ theorem former_tele_loop_ok :
             rcases hnew1 with ⟨q, added, tyl, hvq, -, -, hlocq, hq1v, -, -⟩ | ⟨hf0, -, hxc⟩
             · obtain rfl := VarOK.functional hvq hv0
               exact ⟨tyl, by rw [hlocq, hq1v]; simp⟩
-            · obtain ⟨qp, hqp, hvp⟩ := forall₂_mem_left_mem hparams.1 (List.mem_of_getElem? hxc)
+            · obtain ⟨qp, hqp, hvp⟩ := List.Forall₂.mem_left hparams.1 (List.mem_of_getElem? hxc)
               obtain rfl := VarOK.functional (hvp.grow hq1.xN hq1.locals) hv0
               obtain ⟨tyq, valq, -, hlq, -⟩ := hvp
               obtain ⟨add, hadd⟩ := hq1.locals

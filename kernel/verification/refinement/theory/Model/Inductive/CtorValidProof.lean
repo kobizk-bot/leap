@@ -1945,14 +1945,10 @@ start_proof matchedBinders_defAux_equiv {P : Pred} {b : BlockDecl} {syn : BlockS
     revert hgK hparam hP_xs hbs_s_cl hbs_b_cl hnd hE hdefs hgB hregFormer hΓs_k hΓb_k hty_s hty_b htake_eq hrs_j hrb_j0
 
 resume_proof matchedBinders_defAux_equiv := by
-  have hrb_j : Reads (defAuxEnv P b syn bev) .all (defAuxRoles P b syn bev)
-      syn.universes bev.universes_nodup
-      (LocalTele.ofCtx (Γ ++ Δ_s.take k' (Nat.le_of_lt hk')))
-      (localMapT (xs ++ (bs_s.take k').map Prod.fst) (n + k'))
-      (OpenTerm.close bev.priv (bs_b[j_b]).2) (Δ_b.proj j_s) := by
-    rw [htake_eq]
-    exact reads_ofCtx_ctxEquiv_cv hE bev.universes_nodup hΓb_k hΓs_k
-      (ctxEquiv_symm heq_k) hrb_j0 hty_b0
+  have hrb_j := reads_ofCtx_ctxEquiv_cv hE bev.universes_nodup hΓb_k hΓs_k
+    (ctxEquiv_symm heq_k) hrb_j0 hty_b0
+  have htake_j : (bs_b.take j_b.val).map Prod.fst = (bs_s.take k').map Prod.fst := htake_eq.symm
+  rw [htake_j] at hrb_j
   revert hgK hparam hP_xs hbs_s_cl hbs_b_cl hnd hdefs hgB hregFormer hty_s hty_b hrs_j hrb_j
 
 resume_proof matchedBinders_defAux_equiv := by

@@ -126,7 +126,7 @@ case $side in
   leap)
     revision=$(git -C "$repo" rev-parse HEAD)
     toolchain=leanprover--lean4---v$(sed 's/.*:v//' "$project/lean-toolchain")
-    set_dir=$shared/deps/leap/$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$revision")
+    set_dir=$shared/deps/leap/$(python3 -B "$repo/bench/leapmeta-key.py" dir "$revision")
     mkdir -p "$work/bin" "$work/home/.cache/leap/toolchains" "$work/elan/toolchains/$toolchain" "$work/tmp"
     ln -s "$set_dir" "$work/home/.cache/leap/toolchains/$toolchain"
     cp "$repo/leap/target/measure/leap-elab" "$repo/leap/target/measure/leap-launch" "$work/bin/"

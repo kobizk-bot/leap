@@ -23,6 +23,7 @@ pub struct File {
     /// Parser declarations the last command named that are not read yet: read them
     /// (`Parsers::parser_of_decl`), [`File::rewind`] and parse the command again.
     pub needed: Vec<Name>,
+    pub needed_scoped: Vec<Name>,
     /// The errors parsing the last command reported (`parseCommand`'s messages): where each is, where its range ends,
     /// and its text.
     pub errors: Vec<(u32, Option<u32>, String)>,
@@ -42,7 +43,7 @@ pub struct Mark {
 
 impl File {
     pub fn new(src: &str) -> File {
-        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), errors: Vec::new(), verso: false, verso_module: None }
+        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new(), errors: Vec::new(), verso: false, verso_module: None }
     }
 
     pub fn mark(&self) -> Mark {
@@ -117,6 +118,7 @@ impl File {
         }
         self.lean_error = e.lean_error.take();
         self.needed = std::mem::take(&mut e.needed);
+        self.needed_scoped = std::mem::take(&mut e.needed_scoped);
         for (n, k) in e.unsupported.drain() {
             *self.unsupported.entry(n).or_default() += k;
         }
@@ -237,8 +239,11 @@ impl Frontend {
                 self.file.command(ps, &mut rt, &scope)
             };
             if let Some(failure) = self.file.lean_error.take() { ps.failures.push(failure); }
-            if self.file.needed.is_empty() {
+            if self.file.needed.is_empty() && self.file.needed_scoped.is_empty() {
                 return stx;
+            }
+            for ns in std::mem::take(&mut self.file.needed_scoped) {
+                self.materialize_scoped(ps, src, ns);
             }
             let cats = self.scope().cats.keys().copied().collect();
             for d in std::mem::take(&mut self.file.needed) {
@@ -320,7 +325,52 @@ impl Frontend {
     }
 
     /// `activateScoped`: the entries scoped to `ns` come into force in the current scope.
+    fn materialize_scoped(&mut self, ps: &mut Parsers, src: &mut Src, ns: Name) {
+        let Some(raw) = self.scope().deferred_scoped.get(&ns).cloned() else {
+            return;
+        };
+        let mut cats: rustc_hash::FxHashSet<Name> = self.scope().cats.keys().copied().collect();
+        let mut compiled = im::Vector::new();
+        for (module, e) in raw.iter() {
+            match ps.read(src, &cats, e) {
+                Ok(x) => {
+                    if let crate::parse::engine::Scoped::Category(c, _) = &x {
+                        cats.insert(*c);
+                    }
+                    compiled.push_back(x);
+                }
+                Err(err) => {
+                    ps.failures.push((Name::ANON, format!("{module}: {err}")));
+                }
+            }
+        }
+        for scope_rc in &mut self.scopes {
+            if scope_rc.deferred_scoped.contains_key(&ns) {
+                let s = Rc::make_mut(scope_rc);
+                s.deferred_scoped.remove(&ns);
+                if !compiled.is_empty() {
+                    let mut combined = compiled.clone();
+                    if let Some(existing) = s.scoped.remove(&ns) {
+                        combined.append(existing);
+                    }
+                    s.scoped.insert(ns, combined);
+                }
+            }
+        }
+    }
+
+    pub fn activate_with(&mut self, ps: &mut Parsers, src: &mut Src, ns: Name) {
+        if self.scope().active.contains(&ns) {
+            return;
+        }
+        self.materialize_scoped(ps, src, ns);
+        Rc::make_mut(self.scopes.last_mut().expect("parser state")).activate(ns);
+    }
+
     pub fn activate(&mut self, ns: Name) {
+        if self.scope().active.contains(&ns) {
+            return;
+        }
         Rc::make_mut(self.scopes.last_mut().expect("parser state")).activate(ns);
     }
     pub fn push_scope(&mut self) {

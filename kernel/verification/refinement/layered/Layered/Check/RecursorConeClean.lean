@@ -713,17 +713,17 @@ private theorem minorCert_leafIn {self : inductive.Recursors} {nodes : scope_bac
   · obtain ⟨-, hFr, hFv, -, hDec⟩ := hy
     refine ⟨fun a ha c hc => ?_, fun q hq c hc => ?_, fun dec hdec => ?_⟩
     · obtain ⟨v, hv, hden⟩ := List.Forall₂.mem_right hFr a ha
-      obtain ⟨fq, _, hvF⟩ := forall₂_mem_left_mem hOpenF.1 hv
+      obtain ⟨fq, _, hvF⟩ := List.Forall₂.mem_left hOpenF.1 hv
       obtain ⟨_, _, hcell, _, _⟩ := hvF
       have haEq : a = .free fq.1 := RawTermDenotes.functional hden (.free hcell)
       rw [haEq] at hc; cases hc
     · obtain ⟨v, hv, hvQ⟩ := List.Forall₂.mem_right hFv q hq
-      obtain ⟨fq, hfq, hvF⟩ := forall₂_mem_left_mem hOpenF.1 hv
+      obtain ⟨fq, hfq, hvF⟩ := List.Forall₂.mem_left hOpenF.1 hv
       have hqEq : q = fq := varOK_det hvQ hvF
       subst hqEq
       exact hSubP c (hfqsP q hfq c hc)
     · obtain ⟨el, hel, hD⟩ := List.Forall₂.mem_right hDec dec hdec
-      obtain ⟨recR, hrecR, hRE⟩ := forall₂_mem_left_mem hRecEnt hel
+      obtain ⟨recR, hrecR, hRE⟩ := List.Forall₂.mem_left hRecEnt hel
       obtain ⟨rw, hrw, rfl⟩ := List.mem_map.mp hrecR
       obtain ⟨hxsP, hidxP, -⟩ := hW rw hrw
       obtain ⟨hname, hfDen, hidxDen, hxsDen, hxsVar, -⟩ := hD
@@ -734,17 +734,17 @@ private theorem minorCert_leafIn {self : inductive.Recursors} {nodes : scope_bac
         have hEq : dec.2.1 = .free rw.1.1.1 := RawTermDenotes.functional hfDen (.free hcell)
         rw [hEq] at hc; cases hc
       · obtain ⟨hidx, hhidx, hda⟩ := List.Forall₂.mem_right hidxDen a ha
-        obtain ⟨a', ha', hda'⟩ := forall₂_mem_left_mem hidxRE hhidx
+        obtain ⟨a', ha', hda'⟩ := List.Forall₂.mem_left hidxRE hhidx
         have hEq : a = a' := RawTermDenotes.functional hda hda'
         subst hEq
         exact hidxP a ha' c hc
       · obtain ⟨x, hx, hdx⟩ := List.Forall₂.mem_right hxsDen a ha
-        obtain ⟨xq, _, hvx⟩ := forall₂_mem_left_mem hxsOpen.1 hx
+        obtain ⟨xq, _, hvx⟩ := List.Forall₂.mem_left hxsOpen.1 hx
         obtain ⟨_, _, hcell, _, _⟩ := hvx
         have hEq : a = .free xq.1 := RawTermDenotes.functional hdx (.free hcell)
         rw [hEq] at hc; cases hc
       · obtain ⟨x, hx, hvq⟩ := List.Forall₂.mem_right hxsVar q hq
-        obtain ⟨xq, hxq, hvx⟩ := forall₂_mem_left_mem hxsOpen.1 hx
+        obtain ⟨xq, hxq, hvx⟩ := List.Forall₂.mem_left hxsOpen.1 hx
         have hEq : q = xq := varOK_det hvq hvx
         subst hEq
         exact hxsP q hxq c hc
@@ -794,7 +794,7 @@ private theorem declOut_leafIn {self : inductive.Recursors} {inds : List inducti
                 · obtain ⟨q, _, rfl⟩ := List.mem_map.mp ha; cases hca
               · cases hR
   · rw [hkind0] at hk; cases hk
-    obtain ⟨yk, hyk, hro⟩ := forall₂_mem_left_mem hRules hr
+    obtain ⟨yk, hyk, hro⟩ := List.Forall₂.mem_left hRules hr
     have hyMem : yk.1 ∈ Rs := by
       have hfil : yk.1 ∈ Rs.filter (fun y => decide (y.1.induct = ik.1.d.name)) :=
         List.fst_mem_of_mem_zipIdx hyk
@@ -2059,7 +2059,7 @@ private theorem recursor_declarations_cone_finish
     simp only [List.getElem_zip] at hRj
     exact (hMinPair j (by omega)).2 _ hRj
   intro d hd
-  obtain ⟨ik, -, hDO⟩ := forall₂_mem_left_mem hdecls hd
+  obtain ⟨ik, -, hDO⟩ := List.Forall₂.mem_left hdecls hd
   exact declOut_leafIn hDO hPqsP hMvP hMivP
     (fun iq hiq => ⟨(hIsP iq hiq).1, (hIsP iq hiq).2.1⟩) hRsP
 
@@ -2539,7 +2539,7 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
         subst hEq; exact hShapesConst)
     have hGenK : ∀ dg ∈ decls.val, K dg.name := by
       intro dg hdgMem
-      obtain ⟨_, -, hDO⟩ := forall₂_mem_left_mem hDecls hdgMem
+      obtain ⟨_, -, hDO⟩ := List.Forall₂.mem_left hDecls hdgMem
       obtain ⟨_, -, hNmAt, -⟩ := hDO
       rw [hselfN] at hNmAt
       exact hRecK dg.name (List.mem_of_getElem? hNmAt)

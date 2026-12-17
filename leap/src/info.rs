@@ -1936,9 +1936,8 @@ pub struct Info {
     /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, with their modules, in load order;
     /// `Meta::congr_theorems` orders them as simp tries them.
     pub congr_thms: SharedMap<Name, Vec<(CongrThm, u32)>>,
-    /// The discrimination tree keys of the simp theorems `simp [c]` (`simp [← c]` when the flag
-    /// is set) makes of a theorem whose statement has `no_index` annotations, which the
-    /// environment export drops; one per theorem in `preprocess` order.
+    /// The exported discrimination tree keys for theorems with `no_index` annotations, in
+    /// `preprocess` order. An explicit simp argument computes its path in the caller's environment.
     pub no_index_keys: NoIndexMap,
     /// Theorems with Lean's `@[defeq]` tag (proved by `rfl`), which `dsimp` may use.
     pub defeq: InfoNameSet,
@@ -2398,6 +2397,11 @@ impl Info {
             }
             *known = n;
         }
+    }
+
+    /// Release cached multi-module import views once the sole module in a single-module build has entered its view.
+    pub fn clear_views(&mut self) {
+        self.views = Default::default();
     }
 
     /// Mark this `Info` as belonging to a forked single-module lane: freeze layered base maps and keep inherited

@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 leap=$(cd "$here/../../leap" && pwd)
 if [[ -z ${REMOTE_SHARED_GENERATION:-} ]]; then
   cd "$here/../.."
-  exec "$HOME/code/leap/bench/remote/remote-run" "$here/board.sh" "$@"
+  exec "$HOME/code/leap-internal/bench-internal/remote/remote-run" "$here/board.sh" "$@"
 fi
 s=${SCRATCH:-$HOME/code/leap-scratch}
 mkdir -p "$1"

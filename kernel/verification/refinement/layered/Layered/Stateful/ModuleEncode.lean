@@ -114,7 +114,7 @@ private theorem nodup_of_forall₂_functional {α β : Type} {R : α → β → 
     simp only [List.nodup_cons] at hnd ⊢
     refine ⟨?_, ih hnd.2⟩
     intro hmem
-    obtain ⟨y', hy', hR'⟩ := Model.forall₂_mem_left tl hmem
+    obtain ⟨y', hy', hR'⟩ := List.Forall₂.mem_left tl hmem
     have hEq := hfun _ _ _ hd hR'
     exact hnd.1 (hEq ▸ hy')
 
@@ -4009,7 +4009,7 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
     intro entry hmem
     rcases List.mem_append.mp hmem with hd | hs
     · obtain ⟨_, _, _, mArt, _, _, _, hstr, _, _, _, _⟩ :=
-        Model.forall₂_mem_left himps.2 (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using hd)
+        List.Forall₂.mem_left himps.2 (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using hd)
       exact ⟨mArt.name, by simpa only [alloc.sync.Arc.as_ref] using hstr⟩
     · obtain ⟨slot, hslot⟩ := List.mem_iff_getElem?.mp
         (by simpa only [alloc.vec.Vec.deref, Slice.from_val] using hs)
@@ -4296,17 +4296,17 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
     rw [hAddEq, hOrder.length_eq, ← hRowOrder0]
   have hDeclsLt : ∀ h ∈ rows.declarations.val, h.val < arenaLen s.env.names := by
     intro h hh
-    obtain ⟨r, _, hden⟩ := Model.forall₂_mem_left hOwnForall hh
+    obtain ⟨r, _, hden⟩ := List.Forall₂.mem_left hOwnForall hh
     exact denotesName_lt_arenaLen hrep.packed hden
   have hNamesLt : ∀ h ∈ rows.names.val, h.val < arenaLen s.env.names := by
     intro h hh
     rw [congrArg (·.names.val) hRowsEq] at hh
-    obtain ⟨nm, _, hden⟩ := Model.forall₂_mem_left hNamesDen hh
+    obtain ⟨nm, _, hden⟩ := List.Forall₂.mem_left hNamesDen hh
     exact denotesName_lt_arenaLen hrep.packed hden
   have hLevelsLt : ∀ h ∈ rows.levels.val, h.val < arenaLen s.t.u.levels := by
     intro h hh
     rw [congrArg (·.levels.val) hRowsEq] at hh
-    obtain ⟨u, _, hden⟩ := Model.forall₂_mem_left hLevelsDen hh
+    obtain ⟨u, _, hden⟩ := List.Forall₂.mem_left hLevelsDen hh
     exact denotesLevel_lt_arenaLen hrep.packed hden
   have hInitLC : LevelParamsClosed initial := by
     intro i h poly hl _ _

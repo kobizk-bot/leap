@@ -30,8 +30,8 @@ mkdir -p "$out"
 # when either differs.
 guard_inputs() {
   local checkout=$1 side=$2 want have project envdir
-  want=$(python3 "$checkout/bench/remote/export-format.py" rev HEAD)
-  have=$(python3 "$checkout/bench/remote/export-format.py" published "$scratch")
+  want=$(python3 "$checkout/bench/export-format.py" rev HEAD)
+  have=$(python3 "$checkout/bench/export-format.py" published "$scratch")
   if [ "$want" = "$have" ] && [ "$deps" = "$scratch/deps" ]; then
     printf '%s\n' "$scratch"
     return

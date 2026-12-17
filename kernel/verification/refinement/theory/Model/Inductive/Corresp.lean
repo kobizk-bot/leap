@@ -620,7 +620,7 @@ theorem blockOf_former_rowReadsT (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (
   let ty₀ : Expr (P.ζ.snoc (.inductive ι)) r.params.length 0 := hlenEq.symm ▸ ty₀_syn
   let u : Level r.params.length := hlenEq.symm ▸ bev.fe.uA j
   have hformSyn : syn.former j = (b.types[s]).sig.type.toOpen :=
-    (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 s).2
+    (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 s).2.1
   have hRd0 : Reads P.E .all P.ρ syn.universes bev.universes_nodup .nil (fun _ => none)
       r.type (bev.fe.A j) := by
     have h1 := (bev.reads.1.1 j).1
@@ -2312,7 +2312,7 @@ private theorem eq_synProjFree {rows₀ : List Row} {b : BlockDecl} {syn : Block
   have hfields0_len : (syn.fields ⟨0, by omega⟩ ⟨0, hc0_out⟩).length = 0 := by
     rw [hfields0_nil]; rfl
   have hsimF : (syn.former ⟨0, by omega⟩).Simple := by
-    have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
+    have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2.1
     have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
         Fin.castAdd syn.registry.length ⟨0, by omega⟩ := Fin.ext rfl
     rw [hcast, hf]
@@ -2617,7 +2617,7 @@ theorem eq_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     -- Invert `bev.fe.A 0` from `RootReadsT` + `hEqType0`, then get `CtxEquiv` to `Eq.block.{params, indices}` and `fe.level = .zero`.
     have hformer0 : OpenTerm.close bev.priv (syn.former ⟨0, by omega⟩) =
         .pi (.sort (.param u)) (.pi (.bound 0) (.pi (.bound 1) (.sort .zero))) := by
-      have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
+      have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2.1
       have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
           Fin.castAdd syn.registry.length ⟨0, by omega⟩ := Fin.ext rfl
       rw [hcast, hf, OpenTerm.close_toOpen]
@@ -3479,7 +3479,7 @@ theorem iff_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     omega
   -- Invert former `bev.fe.A 0`.
   have hformerEq : syn.former ⟨0, by omega⟩ = (b.types[0]'(by omega)).sig.type.toOpen := by
-    have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
+    have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2.1
     have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
         Fin.castAdd syn.registry.length ⟨0, by omega⟩ := Fin.ext rfl
     rw [hcast]; exact hf
@@ -3772,7 +3772,7 @@ private theorem nonempty_synProjFree {rows₀ : List Row} {b : BlockDecl} {syn :
       obtain ⟨P', idx', l', _, hP'eq, _, hto⟩ := hgs
       have hP'eq := hP'eq rfl
       have hsimF : (syn.former ⟨0, by omega⟩).Simple := by
-        have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
+        have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2.1
         have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
             Fin.castAdd syn.registry.length ⟨0, by omega⟩ := Fin.ext rfl
         rw [hcast, hf]; change (b.types[0]'(by omega)).sig.type.toOpen.Simple
@@ -3788,7 +3788,7 @@ private theorem nonempty_synProjFree {rows₀ : List Row} {b : BlockDecl} {syn :
       have hgs := (hgsAll ⟨0, by omega⟩).2.2.1
       obtain ⟨P', idx', l', _, _, hI'eq, hto⟩ := hgs
       have hsimF : (syn.former ⟨0, by omega⟩).Simple := by
-        have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
+        have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2.1
         have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
             Fin.castAdd syn.registry.length ⟨0, by omega⟩ := Fin.ext rfl
         rw [hcast, hf]; change (b.types[0]'(by omega)).sig.type.toOpen.Simple
@@ -4102,7 +4102,7 @@ theorem nonempty_block_canon {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
       omega
     have hformer0 : OpenTerm.close bev.priv (syn.former ⟨0, by omega⟩) =
         .pi (.sort (.param u)) (.sort .zero) := by
-      have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2
+      have hf := (hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨0, by omega⟩).2.1
       have hcast : (⟨0, by omega⟩ : Fin (memberCountT b syn.registry)) =
           Fin.castAdd syn.registry.length ⟨0, by omega⟩ := Fin.ext rfl
       rw [hcast, hf, OpenTerm.close_toOpen]; exact hNeType0

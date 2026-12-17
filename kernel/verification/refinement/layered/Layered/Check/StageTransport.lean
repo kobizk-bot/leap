@@ -308,7 +308,7 @@ theorem block_families_validated {inds : List inductive.Ind} {ils : List U32} {d
       have hmem : (inds[j], ils[j]) ∈ inds.zip ils := by
         have := List.getElem_mem (l := inds.zip ils) (n := j) (by simp only [List.length_zip]; omega)
         simpa using this
-      obtain ⟨y, hy, ident, rfl⟩ := forall₂_mem_left_mem hMeta hmem
+      obtain ⟨y, hy, ident, rfl⟩ := List.Forall₂.mem_left hMeta hmem
       exact hne _ hy rfl
   refine ⟨fun n hn text htx => ?_, fun n hn htx => ?_⟩
   · obtain ⟨ik, -, ident, d, hikn, rfl, t, t', ctx, hv⟩ := hrow n hn

@@ -3223,6 +3223,8 @@ impl<C: Core> Elab<C> {
             self.lean_meta_sync_macro_scopes();
         } else if k == self.k.variable {
             // Lean's `elabVariable`: `optional visibility >> "variable" >> many1 bracketedBinder`.
+            // Both binder annotation updates and the new binders elaborate in the command's current scope.
+            self.scope.sync(&mut self.m);
             let mut binders = Vec::new();
             for b in c.arg(2).args() {
                 binders.extend(self.replace_binder_annotation(b)?);

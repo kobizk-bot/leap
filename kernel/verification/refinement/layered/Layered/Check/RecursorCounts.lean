@@ -1,4 +1,5 @@
 import Layered.Check.RecursorClosed
+import SessionTheory.ListLemmas
 import Layered.Check.NestedRestore
 
 /-!
@@ -68,7 +69,7 @@ theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
   intro d hd
   unfold CountsBelow
   intro p i m n rules kk ind hk
-  obtain ⟨ik, hik, iq, -, -, -, -, -, -, rules', hkind, -⟩ := forall₂_mem_left' hDeclOut hd
+  obtain ⟨ik, hik, iq, -, -, -, -, -, -, rules', hkind, -⟩ := List.Forall₂.mem_left hDeclOut hd
   rw [hkind] at hk
   injection hk with hp hi hm hn
   subst hp hi hm hn
@@ -77,9 +78,9 @@ theorem recursor_declarations_counts {G : Ghost} {Δ : Ctx} {ck ck' : check.Chec
   have hQ : qsM.Pairwise (fun a b => a.1.val < b.1.val) :=
     hpw.sublist ((List.sublist_append_right pqs qsM).trans (List.sublist_append_left _ _))
   have hikm : ik.1 ∈ inds.val := List.fst_mem_of_mem_zipIdx hik
-  obtain ⟨info, hinfo, n', hmc⟩ := forall₂_mem_left' hMC hikm
+  obtain ⟨info, hinfo, n', hmc⟩ := List.Forall₂.mem_left hMC hikm
   obtain ⟨_, _, _, _, _, hilen, -⟩ := hmc
-  obtain ⟨iq', -, hin⟩ := forall₂_mem_left' hII hinfo
+  obtain ⟨iq', -, hin⟩ := List.Forall₂.mem_left hII hinfo
   refine ⟨?_, ?_, ?_, ?_⟩
   · have h1 := length_le_of_pairwise_handles hP
     rw [hPvLen] at h1

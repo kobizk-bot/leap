@@ -23,7 +23,7 @@ This is a scheduling and workflow proposal. The expected local saving is bounded
 
 [A custom kernel](custom-kernel.md) is an alternative to postponing validation: evaluate a faster checker locally or remotely, and retain explicit provenance for its results.
 
-[Faster compilation](faster-compilation.md), [faster decide](faster-decide.md), [dean lookup](dean-lookup.md), [Lean build pipeline](../refs/lean-build-pipeline.md), and [turbo-lean](../refs/turbo-lean.md).
+[Faster compilation](faster-compilation.md), [faster decide](faster-decide.md), dean lookup, [Lean build pipeline](../refs/lean-build-pipeline.md), and [turbo-lean](../refs/turbo-lean.md).
 
 ## Open questions
 

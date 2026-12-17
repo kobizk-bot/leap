@@ -250,7 +250,7 @@ def main : List String → IO UInt32
     let scratch = scratch();
     let dependencies = scratch.join(format!("verif-elab/{}-env", project.1));
     let lean_path = std::fs::read_to_string(dependencies.join("lean-path.txt"))
-        .expect("file-build test data; run cargo test through bench/remote/remote-run");
+        .expect("file-build test data; run cargo test through bench-internal/remote/remote-run");
     let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lean-meta/.lake/build/lib/lean");
     let bin = env!("CARGO_BIN_EXE_leap-elab");
 
@@ -645,4 +645,9 @@ elab "#drop_bad" : command => do
         let use_r = use_row.unwrap_or_else(|| panic!("{label}: no status.jsonl row for Use"));
         assert_eq!(use_r["status"], "built", "{label}: expected built status for Use, got {use_r}");
     }
+}
+
+#[test]
+fn native_evaluation_can_retry_after_state_restore() {
+    check_project(&[("Aeneas", include_str!("../fixtures/retry_native_evaluation.lean"))]);
 }

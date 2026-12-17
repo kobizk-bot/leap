@@ -485,6 +485,11 @@ impl<C: Core> Elab<C> {
 
     /// Stage an auxiliary for publication. The code adding it binds it in its environment.
     pub(super) fn queue_aux_decl(&mut self, d: AuxDecl) {
+        self.install_queued_aux(&d);
+        self.aux_decls.push(d);
+    }
+
+    pub(super) fn install_queued_aux(&mut self, d: &AuxDecl) {
         self.note_added(d.name);
         if self.async_proof {
             self.branch_decls.insert(d.name);
@@ -500,7 +505,6 @@ impl<C: Core> Elab<C> {
             let check = d.check_limit.map_or(crate::meta::aux::Check::Ordinary, crate::meta::aux::Check::Staged);
             self.add_preliminary_aux(c, d.exported, check);
         }
-        self.aux_decls.push(d);
     }
 
     /// Keep the native declaration overlay closed so it can survive a realization snapshot. The pending

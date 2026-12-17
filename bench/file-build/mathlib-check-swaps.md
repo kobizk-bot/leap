@@ -1,6 +1,6 @@
 # The Mathlib check's module changes
 
-Each all-Mathlib run's changes to mathlib-check.txt (bench/remote/mathlib-check-adapt.py), with their reasons.
+Each all-Mathlib run's changes to mathlib-check.txt, with their reasons.
 
 ## 1127-0200-19c873522 against 1126-0212-bcffb9a9b
 

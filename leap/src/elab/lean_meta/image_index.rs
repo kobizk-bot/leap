@@ -299,24 +299,27 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
         .collect::<Result<_, _>>()?;
     let ir_regions: Vec<_> = images.modules().iter().map(|m| (m.ir, m.ir_sig)).collect();
     let (key, pkeys) = prefix_keys(images, &regions);
+    let dir_name = lean_rt::native::hex(&key.as_bytes()[..16]);
+    let mut search_dirs = vec![super::cache_dir().join("startup")];
+    for bundled in crate::build::cache::bundled_startup_roots() {
+        if !search_dirs.contains(&bundled) {
+            search_dirs.push(bundled);
+        }
+    }
     let dir = super::startup_cache(&key);
     let path = dir.join("olean-entries.bin");
     let path = path.as_path();
-    let mut search_dirs = vec![super::cache_dir().join("startup")];
-    if let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN") {
-        let tc_startup = PathBuf::from(tc).join("startup");
-        if tc_startup.is_dir() {
-            search_dirs.push(tc_startup);
-        }
-    }
     images.registration_cache = Some((dir.join("ir-functions.bin"), key));
     images.startup_search_dirs = search_dirs.clone();
     images.startup_prefix_keys = pkeys.clone();
-    if let Ok(raw) = std::fs::read(path)
-        && let Some((indices, ir_indices)) = decode(&raw, key, &regions, &ir_regions)
-    {
-        images.set_entry_directory(indices, ir_indices);
-        return Ok(());
+    for root in &search_dirs {
+        let cand = root.join(&dir_name).join("olean-entries.bin");
+        if let Ok(raw) = std::fs::read(&cand)
+            && let Some((indices, ir_indices)) = decode(&raw, key, &regions, &ir_regions)
+        {
+            images.set_entry_directory(indices, ir_indices);
+            return Ok(());
+        }
     }
     let fps = module_fingerprints(images, &regions);
     let (prefix_len, mut directory, mut ir_directory) = find_best_prefix(&search_dirs, &fps, &pkeys)
@@ -428,8 +431,8 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
             chunk_start = chunk_end;
         }
     }
-    // If `ir-functions.bin` is not yet cached, prefetch un-displaced `Section::Ir` mappings in parallel before `load_rt`.
-    if !dir.join("ir-functions.bin").is_file() {
+    // If `ir-functions.bin` is not yet cached in any startup root, prefetch un-displaced `Section::Ir` mappings in parallel before `load_rt`.
+    if !search_dirs.iter().any(|r| r.join(&dir_name).join("ir-functions.bin").is_file()) {
         let ir_ranges: Vec<RegionRange> = images
             .modules()
             .iter()

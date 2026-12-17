@@ -19,7 +19,7 @@ None of these removes the dominant costs. The measured levers are elsewhere: imp
 
 ## Builds on
 
-[dean](../refs/dean.md), [Lean Kernel Arena](../refs/lean-kernel-arena.md), [con-leche](../refs/con-leche.md), [Metamath Zero](../refs/metamath-zero.md), [CakeML and Candle](../refs/cakeml.md), [turbo-lean](../refs/turbo-lean.md), [Lean's build pipeline](../refs/lean-build-pipeline.md).
+dean, [Lean Kernel Arena](../refs/lean-kernel-arena.md), [con-leche](../refs/con-leche.md), [Metamath Zero](../refs/metamath-zero.md), [CakeML and Candle](../refs/cakeml.md), [turbo-lean](../refs/turbo-lean.md), [Lean's build pipeline](../refs/lean-build-pipeline.md).
 
 ## Open questions
 

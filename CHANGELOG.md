@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Releases are published as GitHub Releases of zksecurity/leap, and the installer and `leap update`/`leap toolchain` find them there. An installation older than this release looks for updates on the old release server: run the installer once (`curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh`) to move it over.
 - Incremental `leap build` and `leap lean` cache workspace prefix dependency sets and `mmap`ped snapshots (`ws-sets`/`ws-snapshots`) with async kernel image loading, lazy `mmap`ped IR function rows, compact `lean-rt` function metadata, lazy native binding, one-shot initializer bytecode execution, single-module parser scratch release, and binary plan caching, cutting warm edit latency and peak anonymous memory well below `main` (and below stock Lean on `DagSim` and no-op builds) with zero idle resident memory.
 - Concurrent `leap build` invocations sharing `~/.cache/leap` coordinate source-elaborating lanes through a memory-adaptive `flock`-backed machine lane pool (`lane-slots/`), scaling concurrent lanes by available RAM and enforcing cgroup/host headroom and a 14 GiB combined used-RAM ceiling during heavy waves so two concurrent worktree builds stay below stock's peak anonymous memory with zero OOM kills and no solo regression.
 - A program that walks every declaration of a project built from source by Leap finds the same declarations as with stock Lean, except one: the walk of one large verification project counts one `NonVacuous` declaration fewer.
@@ -9,6 +10,7 @@
 - Commands no longer count more heartbeats than stock Lean (none of the measured commands exceeds stock's count).
 - Large kernel-verification modules elaborate faster: term instantiation and abstraction use constant-time lookups and native fast paths, info trees are frozen once per command instead of repeatedly, and command scopes, open declarations and section variables are cached across frames.
 - Cache path-dependence classification fails closed on any unexempted `getFileName` observation (including derived non-path values such as `utf8ByteSize`), limiting portable cross-worktree exceptions to static relative `include_str` expressions, Mathlib's `Mathlib.Linter.Style.Header.headerLinter`, and `Aeneas.Extract.Extract`'s five `mkAttribute` attributes (`rustType`, `rustTraitDecl`, `rustFun`, `rustTraitImpl`, `rustConst`) on canonical `Aeneas.*` modules.
+- Tactic subgoal tag suffixes (`split` `isTrue`/`isFalse`, `refine`/`calc`/`change`/`show` numbered tags, `match` `match_i`, `calc.step`, and `conv` `congr` tags) append before hygienic macro scopes matching Lean's `Name.append`/`appendTag`, fixing `Case tag not found` errors after hygienic tactics such as `by_cases`.
 
 ## 4.36-0.8
 

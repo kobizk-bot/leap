@@ -851,7 +851,22 @@ fn format_duration_ms(ms: u64) -> String {
     }
 }
 
-fn exe_root() -> Option<PathBuf> {
+/// The caller's `ELAN_HOME` captured before [`configure_release_env`] points `ELAN_HOME` at the bundled `elan/`.
+static CALLER_ELAN_HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+
+/// Configure environment variables that a packaged release provides for itself and its children.
+/// Must be called on the main thread before spawning worker threads.
+pub fn configure_release_env() {
+    let _ = CALLER_ELAN_HOME.set(std::env::var_os("ELAN_HOME").map(PathBuf::from));
+    if let Some(root) = exe_root() {
+        let elan = root.join("elan");
+        if elan.join("toolchains").is_dir() {
+            leap_sys::process::set_env_var("ELAN_HOME", &elan);
+        }
+    }
+}
+
+pub(crate) fn exe_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bin = exe.parent()?;
     bin.parent().map(Path::to_path_buf)
@@ -1355,7 +1370,9 @@ fn dependencies_label(modules: &[&crate::build::plan::Module]) -> String {
     }
 }
 
-const DEFAULT_RELEASE_URL: &str = "https://leap.mitscha-baude.at";
+/// The repository's files that find releases (`install.sh`, `release/tags.txt`,
+/// `release/versions.txt`), on its main branch; the releases themselves are its GitHub Releases.
+const DEFAULT_RELEASE_URL: &str = "https://raw.githubusercontent.com/zksecurity/leap/main";
 const UPDATE_CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 
 fn leap_home() -> PathBuf {
@@ -1522,7 +1539,7 @@ fn parse_lean_version(arg: &str) -> Result<String, String> {
     }
 }
 
-/// A line of the release site's `versions.txt`: a Lean version leap has releases for, its newest release, and its
+/// A line of `release/versions.txt`: a Lean version leap has releases for, its newest release, and its
 /// status (`active` for the latest release's Lean version, `maintenance` for the others).
 #[derive(Debug, PartialEq, Eq)]
 struct SiteLine {
@@ -1538,20 +1555,39 @@ fn parse_versions(text: &str) -> Result<Vec<SiteLine>, String> {
             [lean, tag, status] if parse_lean_version(lean).as_deref() == Ok(lean) && is_valid_release_tag(tag) => {
                 out.push(SiteLine { lean: lean.to_owned(), tag: tag.to_owned(), status: status.to_owned() });
             }
-            _ => return Err(format!("unexpected line in the release site's versions.txt: `{line}`")),
+            _ => return Err(format!("unexpected line in release/versions.txt: `{line}`")),
         }
     }
     Ok(out)
 }
 
-/// The release site's file `name`.
+/// `curl ARGS URL`, its output captured, with `LEAP_GITHUB_TOKEN`'s authorization when it is set (a token that can read
+/// zksecurity/leap, which a private repository needs): the header goes through curl's stdin, not its command line.
+fn curl(args: &[&str], url: &str) -> Result<std::process::Output, String> {
+    use std::io::Write;
+    let mut child = Command::new("curl")
+        .args(args)
+        .args(["-H", "@-", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to run `curl`: {e}"))?;
+    let mut stdin = child.stdin.take().expect("curl's stdin is piped");
+    if let Ok(token) = std::env::var("LEAP_GITHUB_TOKEN")
+        && !token.is_empty()
+    {
+        // A curl that ended before reading it reports its own failure.
+        let _ = stdin.write_all(format!("Authorization: Bearer {token}\n").as_bytes());
+    }
+    drop(stdin);
+    child.wait_with_output().map_err(|e| format!("failed to run `curl`: {e}"))
+}
+
+/// The repository's file `name`.
 fn fetch_site_file(url: &str, name: &str) -> Result<String, String> {
     let file_url = format!("{url}/{name}");
-    let out = Command::new("curl")
-        .args(["-fsSL", "--max-time", "15", &file_url])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("failed to run `curl`: {e}"))?;
+    let out = curl(&["-fsSL", "--max-time", "15"], &file_url)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
         return Err(if err.is_empty() {
@@ -1563,9 +1599,9 @@ fn fetch_site_file(url: &str, name: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// The Lean versions leap has releases for, from the release site; the active one's tag is the latest release.
+/// The Lean versions leap has releases for, from `release/versions.txt`; the active one's tag is the latest release.
 fn fetch_versions(url: &str) -> Result<Vec<SiteLine>, String> {
-    let lines = parse_versions(&fetch_site_file(url, "versions.txt")?)?;
+    let lines = parse_versions(&fetch_site_file(url, "release/versions.txt")?)?;
     if let Some(active) = lines.iter().find(|l| l.status == "active") {
         write_latest_check(&active.tag);
     }
@@ -1601,28 +1637,16 @@ fn installed_toolchains(home: &Path) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// Install the release `tag` with `install.sh` (hosted on GitHub for the default release server, or beside a custom
-/// `LEAP_RELEASE_URL` in tests), which keeps download, SHA256 check, layout, `current`, the toolchain link, the front
-/// and the elan link in one place.
-const DEFAULT_INSTALL_URL: &str = "https://raw.githubusercontent.com/zksecurity/leap/main/install.sh";
-
+/// Install the release `tag` with the repository's `install.sh`, which keeps download, SHA256 check, layout,
+/// `current`, the toolchain link, the front and the elan link in one place.
 fn run_installer(url: &str, home: &Path, tag: &str) -> Result<(), String> {
     let tmp = TempDir::new("leap-update");
     let script = tmp.path().join("install.sh");
-    let install_url = if url == DEFAULT_RELEASE_URL {
-        DEFAULT_INSTALL_URL.to_string()
-    } else {
-        format!("{url}/install.sh")
-    };
-    let dl = Command::new("curl")
-        .args(["-fsSL", "--max-time", "30", "-o"])
-        .arg(&script)
-        .arg(&install_url)
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|e| format!("failed to run `curl`: {e}"))?;
-    if !dl.success() {
-        return Err(format!("failed to download {install_url} ({dl})"));
+    let install_url = format!("{url}/install.sh");
+    let script_path = script.to_string_lossy();
+    let dl = curl(&["-fsSL", "--max-time", "30", "-o", &script_path], &install_url)?;
+    if !dl.status.success() {
+        return Err(format!("failed to download {install_url}: {}", String::from_utf8_lossy(&dl.stderr).trim()));
     }
     let status = Command::new("sh")
         .arg(&script)
@@ -1821,8 +1845,11 @@ fn run_toolchain(args: &[String], leading: &CliOptions) -> i32 {
 }
 
 fn elan_leap_linked() -> bool {
-    let elan = std::env::var_os("ELAN_HOME")
-        .map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"), PathBuf::from);
+    let elan = CALLER_ELAN_HOME
+        .get()
+        .and_then(|v| v.clone())
+        .or_else(|| std::env::var_os("ELAN_HOME").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"));
     elan.join("toolchains/leap").exists()
 }
 
@@ -1878,7 +1905,7 @@ fn run_self_update(args: &[String], leading: &CliOptions) -> i32 {
     for (lean, tags) in &installed {
         if !site.iter().any(|l| l.lean == *lean) {
             let tag = tags.last().expect("installed_toolchains lists Lean versions with releases");
-            println!("Lean {lean}: leap {tag} (the release site has no releases for Lean {lean}).");
+            println!("Lean {lean}: leap {tag} (no releases are published for Lean {lean}).");
         }
     }
     let targets = site.iter().filter(|l| l.status == "active" || newest_installed(&l.lean).is_some());
@@ -1957,13 +1984,13 @@ fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
     if needs_refresh {
         let Some(parent) = path.parent() else { return };
         let _ = std::fs::create_dir_all(parent);
-        let url = format!("{}/latest", release_url());
+        let url = format!("{}/release/versions.txt", release_url());
         let tmp = path.with_extension(format!("json.bg.{}", std::process::id()));
         // Detached best-effort refresh: never blocks the current command.
         let _ = Command::new("sh")
             .args([
                 "-c",
-                "tag=$(curl -fsSL --max-time 3 \"$1\" 2>/dev/null | tr -d '\\r\\n') && case \"$tag\" in v[0-9]*|[0-9]*.*-[0-9]*.*) printf '{\"checked_at\":%s,\"latest\":\"%s\"}\\n' \"$(date +%s)\" \"$tag\" > \"$2\" && mv -f \"$2\" \"$3\" ;; esac",
+                "tag=$({ [ -z \"$LEAP_GITHUB_TOKEN\" ] || printf 'Authorization: Bearer %s\\n' \"$LEAP_GITHUB_TOKEN\"; } | curl -fsSL --max-time 3 -H @- \"$1\" 2>/dev/null | awk '$3 == \"active\" {print $2}') && case \"$tag\" in v[0-9]*|[0-9]*.*-[0-9]*.*) printf '{\"checked_at\":%s,\"latest\":\"%s\"}\\n' \"$(date +%s)\" \"$tag\" > \"$2\" && mv -f \"$2\" \"$3\" ;; esac",
                 "sh",
             ])
             .arg(&url)
@@ -2893,13 +2920,19 @@ impl Workspace {
         }));
     }
 
+    /// Deterministic path to the resolver program set for this workspace's toolchain, computed
+    /// purely from the toolchain key without compiling or materializing `LakeOptions`.
+    fn resolver_path(&self) -> PathBuf {
+        resolver_path_for(&self.base)
+    }
+
     /// Look up an already-cached plan for `targets` without invoking the resolver or logging progress.
     fn try_cached_plan(&self, targets: &[String], cfg: BuildCfg) -> Option<Plan> {
-        if cfg.reconfigure || !program_set_cached(&self.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
+        if cfg.reconfigure {
             return None;
         }
         let leap = std::env::current_exe().expect("this executable");
-        let resolver = resolver(&self.base, &[]);
+        let resolver = self.resolver_path();
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         let cached = plan_cache::lookup(&entry, &resolver_given(&resolver));
         self.cached_plan.set(cached.is_some());
@@ -2912,11 +2945,11 @@ impl Workspace {
     /// contains a module with exact lexical path `file` (e.g. reusing a prior `leap build TARGET` plan for
     /// `leap lean FILE` without re-running `LakeOptions`).
     fn try_cached_plan_for_file(&self, file: &Path, cfg: BuildCfg, skip_targets: &[&[String]]) -> Option<Plan> {
-        if cfg.reconfigure || !program_set_cached(&self.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
+        if cfg.reconfigure {
             return None;
         }
         let leap = std::env::current_exe().expect("this executable");
-        let resolver = resolver(&self.base, &[]);
+        let resolver = self.resolver_path();
         let ctx = plan_cache::context_key(&resolver, &leap, &self.dir, &self.prefix);
         let skip_owned: Vec<String> = skip_targets
             .iter()
@@ -3071,13 +3104,104 @@ impl Workspace {
         }
     }
 
+    /// Resolve a `lakefile.toml` workspace directly in Rust without preparing or spawning `LakeOptions`.
+    #[allow(clippy::too_many_arguments)]
+    fn try_plan_from_native_toml(
+        &self,
+        resolver: &Path,
+        leap: &Path,
+        given: &[(&str, String)],
+        targets: &[String],
+        entry: &Path,
+        diag_plan_path: &Path,
+        is_no_targets: bool,
+        cfg: BuildCfg,
+        announced_resolving: &mut bool,
+    ) -> Option<Result<Plan, PlanError>> {
+        let githash = resolver_githash(resolver);
+        let frontend = load_frontend_options(resolver);
+        let crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: catalog_obs, mutated } =
+            crate::build::toml_workspace::resolve_workspace(&self.dir, &self.prefix, &githash, frontend.as_ref())
+        else {
+            return None;
+        };
+        let mut plan_obs = catalog_obs.clone();
+        match crate::build::plan::resolve_targets_from_catalog(&catalog, targets, &self.kept(), &self.dir) {
+            crate::build::plan::CatalogResolve::Fallback => None,
+            crate::build::plan::CatalogResolve::UnknownTarget => Some(Err(PlanError::UnknownTarget)),
+            crate::build::plan::CatalogResolve::Failed(msg) => Some(Err(PlanError::Failed(format!("{msg}
+").into_bytes()))),
+            crate::build::plan::CatalogResolve::Resolved {
+                plan,
+                plan_bytes,
+                scanned_files,
+                listed_dirs,
+                checked_paths,
+                real_paths,
+            } => {
+                if !*announced_resolving {
+                    log_progress(cfg, "Resolving workspace...");
+                    *announced_resolving = true;
+                }
+                if !is_no_targets {
+                    let _ = write_atomic(diag_plan_path, &plan_bytes);
+                }
+                let kept = self.kept();
+                let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
+                plan_obs.read.insert(kept_abs.clone());
+                plan_obs.stat.insert(kept_abs);
+                for file in &scanned_files {
+                    plan_obs.read.insert(file.clone());
+                    plan_obs.real.insert(file.clone());
+                }
+                for dir in listed_dirs {
+                    plan_obs.listed.insert(dir);
+                }
+                for path in checked_paths {
+                    plan_obs.stat.insert(path.clone());
+                    plan_obs.lstat.insert(path);
+                }
+                for path in real_paths {
+                    plan_obs.real.insert(path);
+                }
+                self.cached_plan.set(false);
+                *self.inline_natives.borrow_mut() = None;
+                *self.inline_stock.borrow_mut() = None;
+                if !mutated
+                    && plan_cache::can_cache(&plan_obs)
+                    && std::fs::create_dir_all(entry.parent().expect("the plans' directory")).is_ok()
+                {
+                    self.flush_plan_store();
+                    let entry_bg = entry.to_path_buf();
+                    let ctx_bg = plan_cache::context_key(resolver, leap, &self.dir, &self.prefix);
+                    let catalog_entry_bg = self.workspace_catalog_entry(resolver, leap);
+                    let catalog_bytes = serde_json::to_vec(&catalog).ok();
+                    let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
+                    sources.extend(scanned_files);
+                    let given_bg: Vec<(String, String)> = given.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
+                    self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
+                        let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
+                        let _ = plan_cache::store_bytes_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &sources, &plan_obs, &given_ref);
+                        if let Some(cat_bytes) = catalog_bytes
+                            && plan_cache::can_cache(&catalog_obs)
+                        {
+                            let _ = plan_cache::store_value(&catalog_entry_bg, &cat_bytes, &catalog_obs, &given_ref);
+                        }
+                    }));
+                    *self.plan_entry.borrow_mut() = Some(entry.to_path_buf());
+                }
+                Some(Ok(plan))
+            }
+        }
+    }
+
     /// Resolve `targets` into a build plan, distinguishing `unknown target` from other resolver failures.
     /// `announced_resolving` ensures `"Resolving workspace..."` is logged at most once across fallback attempts.
     fn try_plan_inner(&self, targets: &[String], cfg: BuildCfg, announced_resolving: &mut bool) -> Result<Plan, PlanError> {
         let diag_plan_path = self.state.join("plan.json");
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
-        let resolver = self.prepared_resolver(cfg);
+        let resolver = self.resolver_path();
         let given = resolver_given(&resolver);
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &given) };
@@ -3142,6 +3266,20 @@ impl Workspace {
         {
             return res;
         }
+        if let Some(res) = self.try_plan_from_native_toml(
+            &resolver,
+            &leap,
+            &given,
+            targets,
+            &entry,
+            &diag_plan_path,
+            is_no_targets,
+            cfg,
+            announced_resolving,
+        ) {
+            return res;
+        }
+        let resolver = self.prepared_resolver(cfg);
         if !*announced_resolving {
             log_progress(cfg, "Resolving workspace...");
             *announced_resolving = true;
@@ -3180,6 +3318,10 @@ impl Workspace {
         let _natives_check_sep_tmp_guard = natives_check_sep_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
         let _natives_after_obs_guard = natives_after_obs_opt.as_ref().map(|p| TempPath::new(p.clone()));
         let mut run_env = given.to_vec();
+        let frontend_cache_out = frontend_options_cache_path(&resolver);
+        if !frontend_options_available(&resolver) {
+            run_env.push(("LEAP_FRONTEND_OPTIONS_OUT", frontend_cache_out.display().to_string()));
+        }
         // Freeze resolver observations once `LakeOptions meta` atomically publishes `meta_out`, so inline native
         // builds that run afterwards on the same process do not taint the workspace plan's dependencies.
         run_env.push(("LEAP_OBSERVED_UNTIL", meta_out.display().to_string()));
@@ -4786,7 +4928,7 @@ impl Workspace {
             // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose
             // dependency modules the list now names.
             self.flush_plan_store();
-            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry, &resolver_given(&resolver(&self.base, &[]))); }
+            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry, &resolver_given(&self.resolver_path())); }
         }
     }
 
@@ -5122,6 +5264,9 @@ impl Workspace {
     /// file ([`Workspace::seed_lake_configs`]).
     fn store_lake_configs(&self, githash: &str) {
         let Some(_lock) = self.lock_workspace_dir() else { return };
+        // Lake does not replay elaboration diagnostics when importing a configuration olean.
+        // Another workspace must elaborate those configurations on its own first load.
+        if self.lake_config_dir().join("has-messages").exists() { return; }
         let configs = self.lean_configs();
         let Ok(dirs) = std::fs::read_dir(self.lake_config_dir()) else { return };
         for dir in dirs.flatten().map(|d| d.path()) {
@@ -6817,6 +6962,39 @@ fn release_loaded_sets() {
     LOADED_SETS.with_borrow_mut(|loaded| loaded.clear());
 }
 
+/// Deterministic path to the resolver program set for `base`, without compiling or materializing it.
+fn resolver_path_for(base: &Path) -> PathBuf {
+    program_set_dir(base, "resolver", "LakeOptions", LAKE_OPTIONS).1.join("set")
+}
+
+/// User-cache path for the JSON array of Lean frontend option names matching `resolver`.
+fn frontend_options_cache_path(resolver: &Path) -> PathBuf {
+    resolver.parent().expect("resolver cache dir").join("frontend-options.json")
+}
+
+/// Whether a bundled or cached `frontend-options.json` exists for `resolver`.
+fn frontend_options_available(resolver: &Path) -> bool {
+    exe_root().is_some_and(|r| r.join("programs/frontend-options.json").is_file())
+        || frontend_options_cache_path(resolver).is_file()
+}
+
+/// Load the set of Lean frontend option names from the release bundle (`programs/frontend-options.json`)
+/// or the per-resolver cache directory.
+fn load_frontend_options(resolver: &Path) -> Option<rustc_hash::FxHashSet<String>> {
+    let candidates = [
+        exe_root().map(|r| r.join("programs/frontend-options.json")),
+        Some(frontend_options_cache_path(resolver)),
+    ];
+    for path in candidates.into_iter().flatten() {
+        if let Ok(bytes) = std::fs::read(&path)
+            && let Ok(names) = serde_json::from_slice::<Vec<String>>(&bytes)
+        {
+            return Some(names.into_iter().collect());
+        }
+    }
+    None
+}
+
 /// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it ([`program_set`], the build with
 /// the environment variables `env`).
 fn resolver(base: &Path, env: &[(&str, String)]) -> PathBuf {
@@ -6845,26 +7023,47 @@ fn resolver_given(resolver: &Path) -> [(&'static str, String); 1] {
 pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<String, serde_json::Value> {
     let toolchain = std::env::var_os("LEAP_TOOLCHAIN").map_or_else(toolchain_set, PathBuf::from);
     let on = ("LEAP_TOOLCHAIN", toolchain.display().to_string());
-    let resolver = resolver(&toolchain, std::slice::from_ref(&on));
+    let resolver_path = resolver_path_for(&toolchain);
     let leap = std::env::current_exe().expect("this executable");
     let prefix = toolchain_prefix();
     let entry = crate::elab::lean_meta::cache_dir().join("options")
-        .join(plan_cache::key(&resolver, &leap, dir, &prefix, &[]));
-    let (mut rows, mut observed) = plan_cache::lookup_rows(&entry, &resolver_given(&resolver)).unwrap_or_default();
+        .join(plan_cache::key(&resolver_path, &leap, dir, &prefix, &[]));
+    let (mut rows, mut observed) = plan_cache::lookup_rows(&entry, &resolver_given(&resolver_path)).unwrap_or_default();
     let missing: Vec<&str> = modules.iter().copied().filter(|m| !rows.contains_key(*m)).collect();
     if !missing.is_empty() {
-        let list = entry.with_extension(format!("modules-{}", unique_suffix()));
-        std::fs::create_dir_all(entry.parent().expect("the options' directory")).expect("create the options' directory");
-        std::fs::write(&list, missing.join("\n")).expect("write the modules to resolve");
-        let args = [String::from("options"), list.display().to_string(), prefix.display().to_string()];
-        let (code, run, output) = run_resolver(&resolver, &args, &leap, dir, &[on, ("LEAN_GITHASH", resolver_githash(&resolver))]);
-        let _ = std::fs::remove_file(&list);
-        if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
-        let resolved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&output).expect("resolved Lake module options");
-        rows.extend(resolved);
-        if let Some(run) = run {
-            plan_cache::merge(&mut observed, run);
-            plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver));
+        let githash = resolver_githash(&resolver_path);
+        let frontend = load_frontend_options(&resolver_path);
+        let native = match crate::build::toml_workspace::resolve_workspace(dir, &prefix, &githash, frontend.as_ref()) {
+            crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: obs, mutated } => {
+                crate::build::plan::lake_options_from_catalog(&catalog, &missing).map(|res| (res, obs, mutated))
+            }
+            crate::build::toml_workspace::NativeTomlResult::Fallback => None,
+        };
+        if let Some((resolved, run, mutated)) = native {
+            rows.extend(resolved);
+            if !mutated {
+                plan_cache::merge(&mut observed, run);
+                plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver_path));
+            }
+        } else {
+            let resolver = resolver(&toolchain, std::slice::from_ref(&on));
+            let list = entry.with_extension(format!("modules-{}", unique_suffix()));
+            std::fs::create_dir_all(entry.parent().expect("the options' directory")).expect("create the options' directory");
+            std::fs::write(&list, missing.join("\n")).expect("write the modules to resolve");
+            let args = [String::from("options"), list.display().to_string(), prefix.display().to_string()];
+            let mut env = vec![on, ("LEAN_GITHASH", githash)];
+            if !frontend_options_available(&resolver) {
+                env.push(("LEAP_FRONTEND_OPTIONS_OUT", frontend_options_cache_path(&resolver).display().to_string()));
+            }
+            let (code, run, output) = run_resolver(&resolver, &args, &leap, dir, &env);
+            let _ = std::fs::remove_file(&list);
+            if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
+            let resolved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&output).expect("resolved Lake module options");
+            rows.extend(resolved);
+            if let Some(run) = run {
+                plan_cache::merge(&mut observed, run);
+                plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver));
+            }
         }
     }
     modules.iter().map(|&m| (m.to_owned(), rows[m].clone())).collect()
@@ -6926,8 +7125,122 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
             serde_json::to_vec(&manifest).expect("serialize bundled program manifest"),
         )
         .unwrap_or_else(|e| fail(&format!("{}: {e}", manifest_path.display())));
+        if kind == "resolver" {
+            let leap = std::env::current_exe().expect("this executable");
+            let cwd = std::env::current_dir().expect("current directory");
+            let args = [String::from("frontend-options")];
+            let (code, _, output) = run_resolver(&set_dir, &args, &leap, &cwd, &[on.clone()]);
+            if code != 0 {
+                fail(&format!("bundle-programs: LakeOptions frontend-options failed: {}", String::from_utf8_lossy(&output)));
+            }
+            let _: Vec<String> = serde_json::from_slice(&output)
+                .unwrap_or_else(|e| fail(&format!("bundle-programs: invalid frontend-options JSON: {e}")));
+            let fe_path = out.join("frontend-options.json");
+            std::fs::write(&fe_path, &output)
+                .unwrap_or_else(|e| fail(&format!("{}: {e}", fe_path.display())));
+        }
     }
+    bundle_toolchain_startup_snapshots(&base, &out);
     0
+}
+
+/// Recursively copy directory `src` into `dst`, skipping lock/temporary files and `module-visibility.bin`
+/// (which hashes `dev`/`ino` and is rebuilt cheaply per install).
+fn copy_bundled_dir(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap_or_else(|e| fail(&format!("{}: {e}", dst.display())));
+    for entry in std::fs::read_dir(src).unwrap_or_else(|e| fail(&format!("{}: {e}", src.display()))) {
+        let entry = entry.unwrap_or_else(|e| fail(&format!("{}: {e}", src.display())));
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if name_str.starts_with('.') || name_str.ends_with(".lease") || name_str.ends_with(".build")
+            || name_str.ends_with(".tmp") || name_str == "module-visibility.bin"
+        {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&name);
+        if from.is_dir() {
+            copy_bundled_dir(&from, &to);
+        } else if from.is_file() {
+            std::fs::copy(&from, &to).unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
+        }
+    }
+}
+
+/// Pre-build the toolchain's startup snapshot (`deps_snapshot`, `kernel.image`, and `startup/` indices)
+/// into `out/snapshots` and `out/startup` at release-build time so first-run builds and `LakeOptions`
+/// fallback runs on a fresh `HOME` map them directly without replaying Lean core.
+fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
+    let temp = TempDir::new("leap-bundle-snap");
+    let work = temp.path();
+    let fake_home = work.join("home");
+    std::fs::create_dir_all(&fake_home).expect("create temp home");
+    let seed_file = work.join("StartupSeed.lean");
+    std::fs::write(&seed_file, "import Init
+").expect("write startup seed");
+    let imp = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
+    let plan = serde_json::json!({
+        "targets": [],
+        "env": [],
+        "natives": [],
+        "modules": [{
+            "name": "Leap.StartupSeed",
+            "file": seed_file,
+            "package": null,
+            "module": false,
+            "imports": [imp("Init", false), imp("Init", true)],
+            "settings": [],
+            "precompile": false
+        }]
+    });
+    let plan_path = work.join("plan.json");
+    std::fs::write(&plan_path, plan.to_string()).expect("write startup seed plan");
+    let build_out = work.join("build");
+    let mut build = Command::new(std::env::current_exe().expect("this executable"));
+    own_build(&mut build);
+    build
+        .arg("build")
+        .arg("--plan")
+        .arg(&plan_path)
+        .arg(base)
+        .arg(&build_out)
+        .arg("--startup-only")
+        .arg("Leap.StartupSeed")
+        .env("HOME", &fake_home)
+        .env("LEAP_TOOLCHAIN", base)
+        .env_remove("LEAP_BUILD_CACHE")
+        .env_remove("LEAP_LEAN_PATH");
+    let log_path = work.join("startup.log");
+    let log_file = std::fs::File::create(&log_path).unwrap_or_else(|e| fail(&format!("{}: {e}", log_path.display())));
+    let status = build
+        .stdin(Stdio::null())
+        .stdout(log_file.try_clone().expect("startup log"))
+        .stderr(log_file)
+        .env("LEAP_BUILD_LANES", "1")
+        .status()
+        .expect("run startup-only snapshot build");
+    if !status.success() {
+        fail_with_log(&format!("bundle-programs: startup snapshot build ended with {status}"), &log_path);
+    }
+    let snap_src = fake_home.join(".cache/leap/snapshots");
+    if snap_src.is_dir() {
+        let snap_dst = out.join("snapshots");
+        for entry in std::fs::read_dir(&snap_src).unwrap_or_else(|e| fail(&format!("{}: {e}", snap_src.display()))) {
+            let entry = entry.unwrap_or_else(|e| fail(&format!("{}: {e}", snap_src.display())));
+            let from = entry.path();
+            let name = entry.file_name();
+            if let Some(key) = name.to_str()
+                && from.is_dir()
+                && crate::build::cache::snapshot_complete(&from, key)
+            {
+                copy_bundled_dir(&from, &snap_dst.join(key));
+            }
+        }
+    }
+    let startup_src = fake_home.join(".cache/leap/startup");
+    if startup_src.is_dir() {
+        copy_bundled_dir(&startup_src, &out.join("startup"));
+    }
 }
 
 /// The source of stock's elaboration-data exporter (bench/term-elab/TermElab.lean), whose `meta` mode writes what each
@@ -7760,17 +8073,17 @@ fn plan_src_search_path(plan: Option<&Plan>) -> String {
 
 fn try_toolchain_prefix() -> Result<PathBuf, String> {
     let name = toolchain_name();
-    let elan = std::env::var_os("ELAN_HOME")
-        .map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"), PathBuf::from);
-    let prefix = elan.join("toolchains").join(&name);
-    if prefix.is_dir() {
-        return Ok(prefix);
-    }
     if let Some(root) = exe_root() {
         let bundled = root.join("elan/toolchains").join(&name);
         if bundled.is_dir() {
             return Ok(bundled);
         }
+    }
+    let elan = std::env::var_os("ELAN_HOME")
+        .map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"), PathBuf::from);
+    let prefix = elan.join("toolchains").join(&name);
+    if prefix.is_dir() {
+        return Ok(prefix);
     }
     Err(format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display()))
 }
@@ -7847,22 +8160,65 @@ fn try_workspace_plan_with_progress(
 ) -> Result<Plan, String> {
     let leap = std::env::current_exe().map_err(|e| e.to_string())?;
     let on = ("LEAP_TOOLCHAIN", ws.base.display().to_string());
-    if !program_set_cached(&ws.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
-        on_progress("Preparing workspace resolver (one-time)...");
-    }
-    let resolver = resolver(&ws.base, std::slice::from_ref(&on));
-    crate::build::lsp_env::lsp_phase("plan: resolver program set");
-    let githash = resolver_githash(&resolver);
-    let given = resolver_given(&resolver);
+    let resolver_path = ws.resolver_path();
+    let githash = resolver_githash(&resolver_path);
+    let given = resolver_given(&resolver_path);
     let entry = ws
         .state
         .join("plans")
-        .join(plan_cache::key(&resolver, &leap, &ws.dir, &ws.prefix, targets));
+        .join(plan_cache::key(&resolver_path, &leap, &ws.dir, &ws.prefix, targets));
     if let Some(plan) = plan_cache::lookup(&entry, &given) {
         crate::build::lsp_env::lsp_phase("plan: cache hit");
         return Ok(plan);
     }
     crate::build::lsp_env::lsp_phase("plan: cache miss");
+    let frontend = load_frontend_options(&resolver_path);
+    if let crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: mut obs, mutated } =
+        crate::build::toml_workspace::resolve_workspace(&ws.dir, &ws.prefix, &githash, frontend.as_ref())
+        && let crate::build::plan::CatalogResolve::Resolved {
+            plan,
+            plan_bytes,
+            scanned_files,
+            listed_dirs,
+            checked_paths,
+            real_paths,
+        } = crate::build::plan::resolve_targets_from_catalog(&catalog, targets, &ws.kept(), &ws.dir)
+    {
+        crate::build::lsp_env::lsp_phase("plan: native toml");
+        if !mutated {
+            let kept = ws.kept();
+            let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
+            obs.read.insert(kept_abs.clone());
+            obs.stat.insert(kept_abs);
+            for file in &scanned_files {
+                obs.read.insert(file.clone());
+                obs.real.insert(file.clone());
+            }
+            for dir in listed_dirs {
+                obs.listed.insert(dir);
+            }
+            for path in checked_paths {
+                obs.stat.insert(path.clone());
+                obs.lstat.insert(path);
+            }
+            for path in real_paths {
+                obs.real.insert(path);
+            }
+            if plan_cache::can_cache(&obs) {
+                let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
+                sources.extend(scanned_files);
+                let ctx = plan_cache::context_key(&resolver_path, &leap, &ws.dir, &ws.prefix);
+                let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
+                plan_cache::store_bytes_in_context(&entry, Some(&ctx), &plan_bytes, &sources, &obs, &given);
+            }
+        }
+        return Ok(plan);
+    }
+    if !program_set_cached(&ws.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
+        on_progress("Preparing workspace resolver (one-time)...");
+    }
+    let resolver = resolver(&ws.base, std::slice::from_ref(&on));
+    crate::build::lsp_env::lsp_phase("plan: resolver program set");
     on_progress("Resolving workspace...");
     let _ = std::fs::create_dir_all(&ws.state);
     let meta_dir = TempDir::new("leap-lsp-meta");

@@ -1173,7 +1173,7 @@ private theorem queryParamHandlesNodup {s : parse.Input} {handles : List U32} {n
     obtain ⟨avoid, unique⟩ := List.nodup_cons.mp distinct
     refine List.nodup_cons.mpr ⟨?_, ih unique⟩
     intro duplicate
-    obtain ⟨other, mem, named⟩ := Layered.Check.forall₂_mem_left_mem rest duplicate
+    obtain ⟨other, mem, named⟩ := List.Forall₂.mem_left rest duplicate
     exact avoid (DenotesName.functional named den ▸ mem)
 
 private theorem queryOperandBound {s : parse.Input} {t : term.Terms} {e : U32} {tm : Model.Term}
@@ -4935,7 +4935,8 @@ private theorem ruleCertifyFrame {ck : check.Checker} {e w : U32}
   all_goals rec_terms_return h keeps laws
 
 include laws in
-private theorem ruleWhnfFrame {ck : check.Checker} {e : U32}
+/-- Weak-head normalization preserves the checker term frame on every verdict. -/
+theorem ruleWhnfFrame {ck : check.Checker} {e : U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
     (h : check.Checker.whnf ck e = .ok out) : keeps ck.en.t out.2.en.t := by
   unfold check.Checker.whnf at h
@@ -5785,7 +5786,8 @@ theorem unannotatedFrame {keeps : term.Terms → term.Terms → Prop}
     (call : inductive.unannotated ck e = .ok out) : keeps ck.en.t out.2.en.t :=
   laws.of_eq (unannotatedTerms call)
 
-private theorem checkedLocalFrame {keeps : term.Terms → term.Terms → Prop}
+/-- Opening a checked local preserves the checker term frame on every verdict. -/
+theorem checkedLocalFrame {keeps : term.Terms → term.Terms → Prop}
     (laws : CheckerTermFrame keeps) {ck : check.Checker} {e : U32} {binder : Option U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
     (h : check.Checker.checked_local ck e binder = .ok out) :

@@ -9,7 +9,6 @@ One page per paper, project or system, named `<short-name>.md`. Each page has:
 
 ## Index
 
-- [dean](dean.md): content-addressed caching and citation for Lean kernel checking
 - [turbo-lean](turbo-lean.md): incremental verification and native compilation tooling for Lean 4
 - [zklean](zklean.md): succinct zk certificates for Lean claims
 - [EasyProver](easyprover.md): agentic Lean proving with an elastic elaboration service (arXiv 2610.38174)

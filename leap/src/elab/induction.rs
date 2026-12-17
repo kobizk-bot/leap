@@ -1163,7 +1163,8 @@ impl<C: Core> Elab<C> {
         if key.is_empty() {
             return Ok(None);
         }
-        let found = self.m.info().custom_eliminator(induction, key);
+        let found = self.active_custom_eliminator(induction, &key)?
+            .or_else(|| self.m.info().custom_eliminator(induction, key));
         Ok(found.map(|c| self.const_fresh(c)))
     }
 

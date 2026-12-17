@@ -1,4 +1,5 @@
 import Layered.Check.NestedRestoreBasics
+import SessionTheory.ListLemmas
 import Layered.Check.InputShape
 import Layered.Check.PackageVerdicts
 
@@ -637,7 +638,7 @@ private theorem restore_ok_lit (gL : LitGate) (recmap : Slice (U32 × U32)) :
     obtain ⟨re, hre, hfe, hnl⟩ := he
     obtain ⟨hargs, -, hargsR⟩ := terms_spine_spec hre hsp
     have hargS : ∀ x ∈ argsVal args, RawScopedLit inp.t.scope gL x (paramsF pqs) := fun x hx => by
-      obtain ⟨y, hy, hxy⟩ := forall₂_mem_left' hargsR hx
+      obtain ⟨y, hy, hxy⟩ := List.Forall₂.mem_left hargsR hx
       exact ⟨y, hxy, fun i hi => hfe i (freeIn_spine_arg hy hi), fun hl => hnl (rawHasLit_spine_arg hy hl)⟩
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
@@ -905,7 +906,7 @@ private theorem restore_binders_loop_lit (gL : LitGate) (recmap : Slice (U32 × 
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     obtain ⟨re, hre, hfe, hnl⟩ := he
     obtain ⟨node, hcell⟩ := rawTermDenotes_cell hre
-    obtain ⟨q, hq, hvq⟩ := forall₂_mem_left' hn.2.1.1 hp
+    obtain ⟨q, hq, hvq⟩ := List.Forall₂.mem_left hn.2.1.1 hp
     obtain ⟨ty0, val0, hpc, -, -⟩ := hvq
     have hfp : ∀ j, FreeIn j (.free q.1) → paramsF pqs j.val := fun j hj => by
       change q.1 = j at hj; rw [← hj]; exact .inr ⟨q, hq, rfl⟩

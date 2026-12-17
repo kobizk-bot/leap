@@ -5,9 +5,9 @@
 # mathlib, modules, workspace, olean, repo, shared, toolchain and work, and writes OUT/inputs.txt, OUT/workspace.txt
 # and OUT/native.log.
 cold_workspace() {
-key=$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir HEAD)
+key=$(python3 -B "$repo/bench/leapmeta-key.py" dir HEAD)
 base=$shared/deps/leap/$key
-expected=$(python3 -B "$repo/bench/remote/leapmeta-key.py" rev HEAD)
+expected=$(python3 -B "$repo/bench/leapmeta-key.py" rev HEAD)
 if [ ! -s "$base/format" ] || [ ! -x "$base/bin/cadical" ] ||
     [ "$(cat "$base/leapmeta-key" 2>/dev/null)" != "$expected" ]; then
   printf 'Shared generation %s needs toolchain %s with matching LeapMeta and cadical.\n' \

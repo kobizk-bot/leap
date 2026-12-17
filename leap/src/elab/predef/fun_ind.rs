@@ -1268,9 +1268,27 @@ impl<C: Core> Elab<C> {
             // `projectMutualInduct`) is for the clique's first function, whose realization context, enabled last
             // (`addPreDefAttributes`), sees the other functions' and the unary function's.
             let (RecEqnInfo::Structural { decl_names, .. } | RecEqnInfo::Wf { decl_names, .. }) = &*info;
-            me.realize_const(decl_names[0], induct, |me| me.derive_induction_realize(unfolding, &info))?;
+            me.realize_const(decl_names[0], induct, |me| {
+                me.in_definition_context(decl_names[0], induct, |me| me.derive_induction_realize(unfolding, &info))
+            })?;
             Ok(induct)
         })
+    }
+
+    /// `f` in the environment of definition `owner`'s realizations of `key` (`enableRealizationsForConst`): Lean adds a
+    /// definition whose body is not exposed, its recursive functions and their unary and non-recursive forms
+    /// `withoutExporting`, so their principles derive from the bodies the module sees, not from the exported view in
+    /// which those are axioms.
+    fn in_definition_context<T>(&mut self, owner: Name, key: Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if !self.realization_exporting(owner, key) || self.has_exposed_body(owner) {
+            return f(self);
+        }
+        let saved = self.replace_exporting(false);
+        let view = self.m.enter_view(false);
+        let r = f(self);
+        self.m.leave_view(view);
+        self.set_exporting(saved);
+        r
     }
 
     /// `deriveInduction`'s realization of the induction principle of the function with equation info `info`.
@@ -1862,10 +1880,12 @@ impl<C: Core> Elab<C> {
         }
         self.prepend_error("Cannot derive functional cases principle (please report this issue)".into(), |me| {
             me.realize_const(name, cases, |me| {
-                if me.m.find(cases).is_none() {
-                    me.derive_cases_core(unfolding, name, cases)?;
-                }
-                Ok(())
+                me.in_definition_context(name, cases, |me| {
+                    if me.m.find(cases).is_none() {
+                        me.derive_cases_core(unfolding, name, cases)?;
+                    }
+                    Ok(())
+                })
             })?;
             Ok(cases)
         })

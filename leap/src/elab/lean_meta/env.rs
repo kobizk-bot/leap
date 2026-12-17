@@ -617,6 +617,13 @@ impl Drop for Version {
     }
 }
 
+/// The two Lean visibility forms of a retired constant. A staged declaration has no index
+/// position yet, so restoring its branch also needs the pending declaration and its queue slot.
+struct RetiredConstant {
+    forms: [Option<State>; 2],
+    staged: Option<Box<(usize, crate::elab::decl::AuxDecl)>>,
+}
+
 /// Rollback removes the live binding. Environments that contained it retain both
 /// visibility forms until the last snapshot of the binding is released.
 #[derive(Clone)]
@@ -627,7 +634,7 @@ struct Binding {
     previous: Option<std::rc::Rc<Binding>>,
     /// Whether discarding the installation's last binding retracts the declaration.
     owns_installation: bool,
-    retired: std::rc::Rc<std::cell::OnceCell<[Option<State>; 2]>>,
+    retired: std::rc::Rc<std::cell::OnceCell<RetiredConstant>>,
     /// The installation's position in the native constant index, when it has one: a branch that adds a constant of a
     /// name another branch's binding has makes an installation of its own, chained to that binding (`previous`).
     installation: Option<u32>,
@@ -1141,6 +1148,8 @@ pub struct Exts {
     lane_source_map_states: FxHashMap<(usize, usize), State>,
     /// Per-lane overlays for import caches after `fork()` so lanes never CoW zygote tables.
     lane_mode: bool,
+    /// Single-module in-process build: no sibling modules will reuse intermediate import checkpoints.
+    single_module_mode: bool,
     lane_ignore_zygote_deps: bool,
     lane_invalidated_deps: rustc_hash::FxHashSet<usize>,
     lane_dependency_states: FxHashMap<(usize, usize), State>,
@@ -1376,6 +1385,8 @@ impl Exts {
 
     #[inline]
     pub(super) fn in_lane_mode(&self) -> bool { self.lane_mode }
+
+    pub(super) fn set_single_module_mode(&mut self) { self.single_module_mode = true; }
 
     pub(super) fn mapped_build_regions(&self) -> &[lean_rt::region::Region] {
         &self.mapped_build_regions
@@ -2044,7 +2055,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
             }
         };
         let binding = Binding::new(module, epoch, None);
-        assert!(binding.retired.set([Some(private), public]).is_ok());
+        assert!(binding.retired.set(RetiredConstant { forms: [Some(private), public], staged: None }).is_ok());
         bindings.insert(c.name.0, binding);
     }
     let consts = constants_object_with_extra(&rt.host.exts, constants.epoch_scope, &bindings, constants.extra.clone());
@@ -2971,7 +2982,7 @@ impl Exts {
                 Some(b) if b.epoch == epoch || self.sees_epoch(parent, b.epoch) => continue,
                 // A forwarded command can publish a declaration already installed by a nested frame. Both branches
                 // refer to that installation until it is retracted.
-                Some(b) if b.installation == installation => b.on_branch(epoch),
+                Some(b) if b.installation == installation && b.retired.get().is_none_or(|r| r.staged.is_none()) => b.on_branch(epoch),
                 // A constant of a name another branch bound: its own installation, that branch's staying for it.
                 Some(b) => b.superseded(epoch, owns_installation, installation),
                 None => Binding { owns_installation, ..Binding::new(module, epoch, installation) },
@@ -3019,6 +3030,11 @@ impl Exts {
             .or_else(|| binding.before(epoch0)).cloned();
         if let Some(kept) = kept {
             self.added_at.insert(n, kept.clone(), self.newest_epoch());
+            if !std::rc::Rc::ptr_eq(&kept.retired, &binding.retired)
+                && let Some(pending) = kept.retired.get().and_then(|r| r.staged.clone())
+            {
+                return Some(Retracted::Staged(binding, pending));
+            }
             // The environment has an earlier installation of the name: the module's constant is that one again.
             return (kept.installation != binding.installation).then_some(Retracted::Superseded(binding, kept.installation));
         }
@@ -3036,6 +3052,7 @@ fn installed<C: Core>(rt: &mut Rt<H<C>>, names: impl IntoIterator<Item = Name>) 
 /// environment keeps (its native index position, when it has one) is the module's constant of the name again.
 enum Retracted {
     Gone(Binding),
+    Staged(Binding, Box<(usize, crate::elab::decl::AuxDecl)>),
     Superseded(Binding, Option<u32>),
 }
 
@@ -3371,7 +3388,7 @@ pub fn retract_bindings<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) -> R<()> {
     for &n in names {
         let Some(binding) = rt.host.exts.added_at.remove(n.0) else { continue };
         rt.host.exts.envs.clear();
-        retire_binding(rt, n, &binding)?;
+        retire_binding(rt, n, &binding, None)?;
     }
     Ok(())
 }
@@ -3383,13 +3400,27 @@ pub fn supersede_bindings<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) -> R<()> {
     for &n in names {
         let Some(binding) = rt.host.exts.added_at.get(&n.0).cloned() else { continue };
         rt.host.exts.envs.clear();
-        retire_binding(rt, n, &binding)?;
+        retire_binding(rt, n, &binding, None)?;
     }
     Ok(())
 }
 
+/// A branch retrying a staged addDecl replaces the earlier branch's pending publication.
+/// Snapshots still see the earlier constant, and switching back restores its queue position.
+fn supersede_staged<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> R<()> {
+    if !rt.elab().m.branch_hides(n) { return Ok(()); }
+    let Some(binding) = rt.host.exts.added_at.get(&n.0).cloned() else { return Ok(()) };
+    let pending = &mut rt.elab().aux_decls;
+    let Some(index) = pending.iter().rposition(|d| d.name == n) else { return Ok(()) };
+    let d = pending.extract_from(index, |d| d.name == n).next().unwrap();
+    rt.host.exts.envs.clear();
+    retire_binding(rt, n, &binding, Some(Box::new((index, d))))
+}
+
 /// The installation of `n`, whose binding `binding` left: the environments that hold the binding keep its constant.
-fn retire_binding<C: Core>(rt: &mut Rt<H<C>>, n: Name, binding: &Binding) -> R<()> {
+fn retire_binding<C: Core>(
+    rt: &mut Rt<H<C>>, n: Name, binding: &Binding, staged: Option<Box<(usize, crate::elab::decl::AuxDecl)>>,
+) -> R<()> {
     if std::rc::Rc::strong_count(&binding.retired) > 1 && binding.retired.get().is_none() {
         let [private, public] = match binding.installation {
             Some(i) => retain_installed_constant(rt, i as usize),
@@ -3397,7 +3428,7 @@ fn retire_binding<C: Core>(rt: &mut Rt<H<C>>, n: Name, binding: &Binding) -> R<(
         };
         if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), Ref::scalar(0))?; }
         if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), private.as_ref().map_or(Ref::scalar(0), State::ref_handle))?; }
-        let _ = binding.retired.set([private, public]);
+        let _ = binding.retired.set(RetiredConstant { forms: [private, public], staged });
     }
     rt.host.exts.public_axioms.remove(&n.0);
     rt.host.exts.consts.remove(&n.0);
@@ -3448,10 +3479,18 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: Env<'_>
         match retracted {
             Retracted::Gone(binding) => {
                 dropped.push(n);
-                retire_binding(rt, Name(n), &binding)?;
+                retire_binding(rt, Name(n), &binding, None)?;
+            }
+            Retracted::Staged(binding, pending) => {
+                retire_binding(rt, Name(n), &binding, None)?;
+                let (index, d) = *pending;
+                let elab = rt.elab();
+                elab.aux_decls.extract_from(0, |a| a.name == d.name).for_each(drop);
+                elab.install_queued_aux(&d);
+                elab.aux_decls.splice_at(index, [d]);
             }
             Retracted::Superseded(binding, kept) => {
-                retire_binding(rt, Name(n), &binding)?;
+                retire_binding(rt, Name(n), &binding, None)?;
                 superseded.push((Name(n), kept));
             }
         }
@@ -3902,7 +3941,7 @@ fn has_retired_constant<C: Core>(rt: &Rt<H<C>>, consts: Ref<'_>, n: Name, public
     let seen = realize::epoch(map.epoch_scope);
     if !map.bindings.ptr_eq(&rt.host.exts.added_at)
         && let Some(binding) = map.bindings.get(&n.0).and_then(|b| b.seen_by(&rt.host.exts.epochs, seen))
-        && let Some(forms) = binding.retired.get()
+        && let Some(RetiredConstant { forms, .. }) = binding.retired.get()
     {
         let m = &rt.host.elab_ref().m;
         if m.is_hidden(n) && m.find_kernel(n).is_none() { return Some(false); }
@@ -3924,7 +3963,7 @@ fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, n: Name, public
     let seen = realize::epoch(map.epoch_scope);
     if !map.bindings.ptr_eq(&rt.host.exts.added_at)
         && let Some(binding) = map.bindings.get(&n.0).and_then(|b| b.seen_by(&rt.host.exts.epochs, seen))
-        && let Some(forms) = binding.retired.get()
+        && let Some(RetiredConstant { forms, .. }) = binding.retired.get()
     {
         let m = &rt.elab().m;
         if m.is_hidden(n) && m.find_kernel(n).is_none() { return Some(None); }
@@ -6656,7 +6695,6 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean:
         let e = super::handles::to_expr(&mut rt.host, term)?;
         // The term's free variable names, as the local context's declarations (`boundary::in_context`).
         let e = super::boundary::in_context(rt, e);
-        let xs = rt.elab().m.ctx_fvars(ctx);
         let mut roots = vec![e];
         let mut seen = rustc_hash::FxHashSet::default();
         while let Some(x) = roots.pop() {
@@ -6669,7 +6707,8 @@ fn kernel_check_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, lctx: Ref<'_, lean:
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => roots.extend([t, b]),
                 E::Let(_, t, v, b, _) => roots.extend([t, v, b]),
                 E::Proj(_, _, x) | E::MData(_, x) => roots.push(x),
-                E::FVar(i) if xs.contains(&i) => {
+                E::FVar(i) => {
+                    let Some(i) = rt.elab().m.local_fvar(ctx, i) else { continue };
                     let d = rt.elab().m.fdecl(i).clone();
                     roots.push(d.ty);
                     roots.extend(d.val);
@@ -7933,6 +7972,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     }
     ensure_scoped_imports(rt, i, p, descr)?;
     let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
+    let single_use = in_lane || rt.host.exts.single_module_mode;
     let is_parser = if let Some(pi) = rt.host.exts.parser_ext_idx {
         pi == i
     } else {
@@ -7992,10 +8032,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             if !entries.same(empty) && entries.array_size() > 0 {
                 key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
             }
-            if !in_lane || layer == target {
+            if !single_use || layer == target {
                 rt.host.exts.cache_entry_key(i, layer, key);
             }
-            if !in_lane {
+            if !single_use {
                 rt.host.exts.plan_project_key(i, layer, key, layer == target);
             }
         }
@@ -8149,7 +8189,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             } else {
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let decoded = est_value_obj(rt, out, "scoped imported entry")?;
-                if !in_lane && is_keyed_decode && realize::is_certified(rt, alpha) {
+                if !single_use && is_keyed_decode && realize::is_certified(rt, alpha) {
                     decoded.borrow().lasting();
                     if let Ok(published) = realize::imported_state(rt, decoded.borrow(), Ref::scalar(0)) {
                         published.borrow().lasting();
@@ -8209,6 +8249,20 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     rt.host.exts.lane_simp_inv1.insert((i, next), set.clone());
                 }
             }
+        } else if rt.host.exts.single_module_mode {
+            if next == key && !do_finalize {
+                super::simp::trie::lazy::seal(rt)?;
+                if pure && !lean_rt::obj::global_has_impure() {
+                    realize::certify_pure_root(rt, state.borrow());
+                    realize::certify_pure_root(rt, scoped.borrow());
+                }
+                let saved = (State::from(state.clone()), State::from(scoped.clone()));
+                let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
+                imports.states.insert(next, saved);
+                if let Some(set) = &inv1_hashes {
+                    imports.simp_inv1.insert(next, set.clone());
+                }
+            }
         } else if next == key
             || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.is_planned())
                 && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth))
@@ -8253,6 +8307,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").finalized.insert(key, state.clone());
     }
     rt.host.exts.dependency_state_insert((target, i), state.clone());
+    if single_use && lean_rt::obj::release_unused_small_objects() != 0 {
+        crate::elab::return_freed_memory();
+    }
     Ok((state, pure))
 }
 
@@ -8267,6 +8324,7 @@ fn source_map_dep_state<C: Core>(
     rt: &mut Rt<H<C>>, p: Ref<'_>, i: usize, name: &str, image_table: &ImageEntryTable, ctx: Ref<'_>,
 ) -> R<State> {
     let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
+    let single_use = in_lane || rt.host.exts.single_module_mode;
     let dep_layer = rt.host.exts.dependency_layer;
     let mut chain = Vec::new();
     let mut layer = dep_layer;
@@ -8281,7 +8339,7 @@ fn source_map_dep_state<C: Core>(
         };
         let entries = image_table.get(m, private).unwrap_or_else(Persistent::empty_array).get();
         key = rt.host.exts.entry_key(i, key, entries, false);
-        if !in_lane || l == dep_layer {
+        if !single_use || l == dep_layer {
             rt.host.exts.cache_entry_key(i, l, key);
         }
     }
@@ -8309,10 +8367,14 @@ fn source_map_dep_state<C: Core>(
         let empty = Persistent::empty_array().get().to_owned();
         let out = rt.apply_obj(add_imp, [empty, ctx.to_owned(), Obj::scalar(0)])?;
         let base = State::from(est_value_obj(rt, out, name)?);
-        if !in_lane {
+        if !single_use {
             base.ref_handle().lasting();
             let pub_base = State::from(realize::imported_state(rt, base.ref_handle(), Ref::scalar(0))?);
             pub_base.ref_handle().lasting();
+            rt.host.exts.source_map_states.insert((i, 0), pub_base.clone());
+            pub_base
+        } else if !in_lane {
+            let pub_base = State::from(realize::imported_state(rt, base.ref_handle(), Ref::scalar(0))?);
             rt.host.exts.source_map_states.insert((i, 0), pub_base.clone());
             pub_base
         } else {
@@ -8339,12 +8401,17 @@ fn source_map_dep_state<C: Core>(
         if pure && lean_rt::obj::impure_epoch() != epoch {
             pure = false;
         }
-        if !in_lane && next == key {
+        if !single_use && next == key {
             st.ref_handle().lasting();
             let published = State::from(realize::imported_state(rt, st.ref_handle(), Ref::scalar(0))?);
             published.ref_handle().lasting();
             rt.host.exts.source_map_states.insert((i, next), published.clone());
             st = published;
+        } else if single_use && !in_lane && next == key {
+            if pure && !lean_rt::obj::global_has_impure() {
+                realize::certify_pure_root(rt, st.ref_handle());
+            }
+            rt.host.exts.source_map_states.insert((i, next), st.clone());
         } else if in_lane && next == key {
             if pure && !lean_rt::obj::global_has_impure() {
                 realize::certify_pure_root(rt, st.ref_handle());
@@ -8481,6 +8548,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         previous_state = Some(base_st.clone());
         let mut st = base_st.into_obj();
         let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
+        let single_use = in_lane || rt.host.exts.single_module_mode;
         let final_layer = pending.first().copied();
         let add_entry = p.ref_handle().field(3).to_owned();
         let steps: Vec<(Option<usize>, Ref<'static>)> = if in_lane && from_entries && target == rt.host.exts.dependency_layer {
@@ -8492,7 +8560,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
             pending.into_iter().rev().map(|layer| {
                 let ImportSource::Entries(module, private) = rt.host.exts.imports.node(layer).1 else { unreachable!("a build module's entries") };
                 let es = module_entries(rt, module, private, &name);
-                let save = (!in_lane || Some(layer) == final_layer).then_some(layer);
+                let save = (!single_use || Some(layer) == final_layer).then_some(layer);
                 (save, es)
             }).collect()
         };
@@ -9688,7 +9756,7 @@ thread_local! {
 }
 
 pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
-    if !super::is_multi_module_build() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();
         let arena = slot.get_or_insert_with(|| {
@@ -12794,7 +12862,8 @@ fn check_staged_add_decl<C: Core>(
     let elab = rt.elab();
     let names: Vec<_> = aux.iter().map(|x| x.name).collect();
     if let [name] = names.as_slice()
-        && (elab.m.sees_name_in_view(*name) || elab.aux_decls.iter().any(|d| d.name == *name))
+        && (elab.m.sees_name_in_view(*name)
+            || !elab.m.branch_hides(*name) && elab.aux_decls.iter().any(|d| d.name == *name))
     {
         let report = crate::kernel::report::Report::already_declared(&elab.m.st_ref().names, *name);
         let error = super::kernel_exception::kernel_error(rt, Some(&report), "", opts)?;
@@ -12851,6 +12920,7 @@ fn check_staged_add_decl<C: Core>(
                 partial: false, check_limit: Some(limit), kernel_replacement: None, all: crate::env::Block::Alone,
             }
         };
+        supersede_staged(rt, name)?;
         rt.elab().queue_aux_decl(queued);
         retained = Some(name);
     } else if let [d] = &aux[..] {
@@ -13061,6 +13131,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
         } else {
             let kind = x.kind;
+            supersede_staged(rt, name)?;
             rt.elab().queue_aux_decl(x);
             if !staged_sync {
                 rt.elab().fork_on_add(kind, true);

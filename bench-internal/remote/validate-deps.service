@@ -1,0 +1,17 @@
+# The dependency validation's mathlib part (deps-run.sh), the union of the three projects' Mathlib closures, and
+# compstark-deps over its set, after core, lean and leap (main's artifact toolchain set over our own Lean core) when the
+# published set lacks the head's Lean core, at main's head (deps-run.sh skips a head whose run ended): started by
+# validate-watch (watch-main.sh's leap_core) for each head whose toolchain set lacks its Lean core, and, with
+# validate-deps.timer enabled, three minutes after the last run ended, so that the deps VM checks one head after
+# another; the end-to-end board reads each run, and mathlib-check-lane.py deps bisects what it lost.
+# validate-deps-daily runs the other parts. Install with:
+# systemctl --user link ~/code/leap-internal/bench-internal/remote/validate-deps{,-daily}.{service,timer} && systemctl --user enable --now validate-deps.timer validate-deps-daily.timer
+[Unit]
+Description=leap dependency validation, mathlib and compstark-deps parts (with main's toolchain set when its Lean core is stale): the imports of CompPoly, CompStark and Aeneas built from source on Boat VMs
+
+[Service]
+Type=exec
+ExecStart=/bin/bash /home/agent/code/leap-internal/bench-internal/remote/deps-run.sh core lean leap mathlib compstark-deps strata-deps veil-deps
+Environment=PATH=/home/agent/.local/bin:/home/agent/.ascii/bin:/home/agent/.elan/bin:/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/agent
+RuntimeMaxSec=23h

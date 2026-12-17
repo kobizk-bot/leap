@@ -3,7 +3,6 @@
 Repository-local discussion threads for proposals and experiments. Use these while GitHub Discussions is unavailable. The design in `ideas/` records the current proposal; its linked thread records questions, counterproposals and evidence.
 
 - [Faster `decide`](faster-decide.md)
-- [Look up checked work in dean](dean-lookup.md)
 - [Faster compilation](faster-compilation.md)
 - [Disable local kernel type checking](skip-local-type-checking.md)
 - [A custom kernel for zk verification and fast native checking](custom-kernel.md)

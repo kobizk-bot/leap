@@ -36,6 +36,7 @@ mod units;
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    cli::configure_release_env();
     stack::run(command)
 }
 

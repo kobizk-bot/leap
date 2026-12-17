@@ -1,4 +1,4 @@
-# The closure check's adaptive roots (bench/remote/mathlib-check-lane.py), one per line, each built with its import
+# The closure check's adaptive roots, one per line, each built with its import
 # closure on own imports over the published toolchain set, for each new main head, on the closure VM, beside Init and Std
 # and Aeneas's whole closure. After each all-Mathlib run, mathlib-check-adapt.py adds the origins of its regressions that
 # neither the check nor the mathlib part's build covers and drops the redundant or covered roots

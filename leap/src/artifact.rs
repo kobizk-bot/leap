@@ -319,6 +319,12 @@ pub struct Directory {
     entries: Vec<Entry>,
 }
 
+impl Directory {
+    pub fn clear(&mut self) {
+        self.entries = Vec::new();
+    }
+}
+
 struct R<'a> {
     b: &'a [u8],
     at: usize,

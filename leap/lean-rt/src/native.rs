@@ -288,11 +288,38 @@ pub struct Loaded {
     pub stale: Vec<String>,
 }
 
+fn cached_big_int(s: &str) -> u64 {
+    static BIG_INTS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<Box<str>, u64>>> =
+        std::sync::OnceLock::new();
+    let cache = BIG_INTS.get_or_init(Default::default);
+    if let Some(&raw) = cache.lock().unwrap().get(s) {
+        return raw;
+    }
+    let o = Obj::big_int(s.parse().expect("a numeral"));
+    o.mark_persistent();
+    let raw = o.into_raw() as u64;
+    let mut guard = cache.lock().unwrap();
+    *guard.entry(s.into()).or_insert(raw)
+}
+
+fn cached_static_string(s: &'static str) -> u64 {
+    static STRS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<&'static str, u64>>> =
+        std::sync::OnceLock::new();
+    let cache = STRS.get_or_init(Default::default);
+    if let Some(&raw) = cache.lock().unwrap().get(s) {
+        return raw;
+    }
+    let raw = cached_string(s).addr() as u64;
+    let mut guard = cache.lock().unwrap();
+    *guard.entry(s).or_insert(raw)
+}
+
 /// The table of a module of descriptor `d` mapped at `begin`, its slots starting at their stubs or at the callees an
 /// earlier run under the same function directory resolved them to (`resolved`).
 fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
     let ns = d.nslots();
-    let mut table = vec![0u64; SLOT_WORDS * ns + d.lits().len()].into_boxed_slice();
+    let lits = d.lits();
+    let mut table = vec![0u64; SLOT_WORDS * ns + lits.len()].into_boxed_slice();
     for k in 0..ns {
         let stub = d.slot_stub(k);
         table[SLOT_WORDS * k] = stub;
@@ -302,17 +329,15 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
             table[SLOT_WORDS * k + 1] = w as u64;
         }
     }
-    for (j, l) in d.lits().iter().enumerate() {
+    for (j, l) in lits.iter().enumerate() {
         table[SLOT_WORDS * ns + j] = if l.kind == 2 {
             (begin + l.len as usize) as u64
         } else {
             let s = std::str::from_utf8(l.bytes()).expect("UTF-8 literal");
             if l.kind == 0 {
-                cached_string(s).addr() as u64
+                cached_static_string(s)
             } else {
-                let o = Obj::big_int(s.parse().expect("a numeral"));
-                o.mark_persistent();
-                o.into_raw() as u64
+                cached_big_int(s)
             }
         };
     }

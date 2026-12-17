@@ -2076,6 +2076,44 @@ fn find_module_by_src<'a>(
     Some(None)
 }
 
+/// Resolve `LakeOptions.options` rows directly from `catalog` for `modules`, returning `None` if any
+/// module is not found in `catalog` (so callers fall back to `LakeOptions`).
+pub(crate) fn lake_options_from_catalog(
+    catalog: &WorkspaceCatalog,
+    modules: &[&str],
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let parsed_libs: Vec<ParsedLib<'_>> = catalog.libs.iter().map(ParsedLib::new).collect();
+    let mut rows = serde_json::Map::with_capacity(modules.len());
+    for &mod_name in modules {
+        let (_, seed) = find_target_module(catalog, &parsed_libs, mod_name)?;
+        let settings: serde_json::Value = serde_json::from_str(seed.settings.get()).ok()?;
+        let mut obj = serde_json::Map::new();
+        obj.insert(String::from("settings"), settings);
+        obj.insert(
+            String::from("package"),
+            match seed.pkg_id {
+                Some(id) => serde_json::Value::String(id),
+                None => serde_json::Value::Null,
+            },
+        );
+        obj.insert(String::from("precompile"), serde_json::Value::Bool(seed.precompile));
+        if !seed.lean_args.is_empty() {
+            obj.insert(
+                String::from("leanArgs"),
+                serde_json::Value::Array(seed.lean_args.into_iter().map(serde_json::Value::String).collect()),
+            );
+        }
+        if !seed.weak_lean_args.is_empty() {
+            obj.insert(
+                String::from("weakLeanArgs"),
+                serde_json::Value::Array(seed.weak_lean_args.into_iter().map(serde_json::Value::String).collect()),
+            );
+        }
+        rows.insert(mod_name.to_owned(), serde_json::Value::Object(obj));
+    }
+    Some(rows)
+}
+
 /// Match `Lake.Workspace.findTargetModule?` against `catalog`: per package in order, `leanExes` reversed then `leanLibs` reversed.
 fn find_target_module<'a>(
     catalog: &'a WorkspaceCatalog,

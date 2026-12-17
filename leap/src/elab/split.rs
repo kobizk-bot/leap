@@ -22,10 +22,13 @@ pub(super) enum Split {
 }
 
 impl<C: Core> Elab<C> {
-    /// `byCasesDec`'s goal tags: the goal's tag with `isTrue` and with `isFalse`.
+    /// `byCasesDec`'s goal tags: the goal's tag with `isTrue` and with `isFalse` appended before macro scopes.
     pub(super) fn by_cases_dec_tags(&mut self, g: u32) -> (Name, Name) {
         let tag = self.m.mdecl(g).user_name;
-        (self.m.st().names.str(tag, "isTrue"), self.m.st().names.str(tag, "isFalse"))
+        let is_true = self.m.n("isTrue");
+        let is_false = self.m.n("isFalse");
+        let names = &mut self.m.st().names;
+        (super::hygiene::append_tag(names, tag, is_true), super::hygiene::append_tag(names, tag, is_false))
     }
 
     /// Lean's `evalSplit`: split the target, a hypothesis, or the first available location.

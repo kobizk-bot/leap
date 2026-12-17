@@ -1,4 +1,5 @@
 import Model.ProofParts
+import SessionTheory.ListLemmas
 import Layered.Stateful.PackedTermFrames
 import LeapRefinement.Transfer.Twin.EnvInstallM4
 import LeapRefinement.Transfer.Twin.ParseInstallM4
@@ -6614,7 +6615,7 @@ private theorem safeBlockCtorParams {before : List Model.Entry} {np : Nat} {type
     obtain ⟨ctor, found, ctorName⟩ := List.mem_map.mp member
     have occurs : (block.types[index], ctor) ∈ block.types.flatMap (fun i => i.ctors.map (i, ·)) :=
       List.mem_flatMap.mpr ⟨_, List.getElem_mem index.isLt, List.mem_map.mpr ⟨_, found, rfl⟩⟩
-    obtain ⟨row, inRows, shape, _⟩ := Model.forall₂_mem_left shape.ctors occurs
+    obtain ⟨row, inRows, shape, _⟩ := List.Forall₂.mem_left shape.ctors occurs
     have readType := pos.2.1 _ (List.getElem_mem index.isLt)
     have readCtor := readType.2.2 _ found
     exact ⟨row, List.mem_of_mem_drop (List.mem_of_mem_take inRows), shape.1.symm.trans ctorName,
@@ -8404,7 +8405,7 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
   have nameBounds : DeclNamesIn (arenaLen before.env.names) rawRow := by
     refine ⟨quotientNameBound keys denSig.1, ?_, ?_⟩
     · intro p present
-      obtain ⟨_, _, den⟩ := Model.forall₂_mem_left denSig.2.1 present
+      obtain ⟨_, _, den⟩ := List.Forall₂.mem_left denSig.2.1 present
       exact quotientNameBound keys den
     · rw [hrowKind]
       trivial

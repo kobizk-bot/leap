@@ -613,26 +613,36 @@ enum ImportedStorage<H: Host> {
         src: crate::load::MappedRows,
         registered: FxHashMap<u32, (Kind<H>, bool)>,
         chunks: Box<[std::sync::OnceLock<Box<[Fun<H>]>>]>,
-        /// Native pointers for unmaterialized imported functions so `load_native` does not
-        /// materialize every toolchain `Fun<H>` chunk up front.
-        native: Vec<Option<crate::native::NativeFn>>,
+        /// Sparse per-chunk native pointers for unmaterialized imported functions so
+        /// `load_native` neither materializes toolchain `Fun<H>` chunks nor allocates a dense
+        /// table across uncompiled dependency functions.
+        native: Box<[Option<Box<[Option<crate::native::NativeFn>; FN_CHUNK]>>]>,
         /// Bitset of imported functions whose native code takes parameters (`params == true`).
         native_params: Vec<u64>,
     },
 }
 
+#[inline(always)]
+fn mapped_native_get(
+    native: &[Option<Box<[Option<crate::native::NativeFn>; FN_CHUNK]>>],
+    id: usize,
+) -> Option<crate::native::NativeFn> {
+    native.get(id / FN_CHUNK)?.as_deref()?[id % FN_CHUNK]
+}
+
 fn decode_mapped_chunk<H: Host>(
     src: &crate::load::MappedRows,
     registered: &FxHashMap<u32, (Kind<H>, bool)>,
-    native: &[Option<crate::native::NativeFn>],
+    native: &[Option<Box<[Option<crate::native::NativeFn>; FN_CHUNK]>>],
     chunk_idx: usize,
 ) -> Box<[Fun<H>]> {
     let start = chunk_idx * FN_CHUNK;
     let end = (start + FN_CHUNK).min(src.len());
+    let native_chunk = native.get(chunk_idx).and_then(|c| c.as_deref());
     (start..end)
         .map(|id| {
             let mut fun = src.decode_fun(id, registered);
-            if let Some(n) = native.get(id).copied().flatten() {
+            if let Some(n) = native_chunk.and_then(|c| c[id - start]) {
                 fun.native = Some(n);
             }
             fun
@@ -722,7 +732,7 @@ impl<H: Host> ImportedFunctions<H> {
                 if let Some(chunk) = chunks[id / FN_CHUNK].get() {
                     chunk[id % FN_CHUNK].native
                 } else {
-                    native.get(id).copied().flatten()
+                    mapped_native_get(native, id)
                 }
             }
         }
@@ -739,7 +749,7 @@ impl<H: Host> ImportedFunctions<H> {
                 if let Some(chunk) = chunks[id / FN_CHUNK].get() {
                     chunk[id % FN_CHUNK].native
                 } else {
-                    native.get(id).copied().flatten()
+                    mapped_native_get(native, id)
                 }
             }
         }
@@ -752,10 +762,8 @@ impl<H: Host> ImportedFunctions<H> {
         if let Some(chunk) = chunks[id / FN_CHUNK].get_mut() {
             chunk[id % FN_CHUNK].native = Some(n);
         } else {
-            if native.len() <= id {
-                native.resize(id + 1, None);
-            }
-            native[id] = Some(n);
+            let slot = native[id / FN_CHUNK].get_or_insert_with(|| Box::new([None; FN_CHUNK]));
+            slot[id % FN_CHUNK] = Some(n);
         }
         if params {
             let word = id >> 6;
@@ -839,7 +847,8 @@ impl<H: Host> Functions<H> {
     fn install_mapped(&mut self, src: crate::load::MappedRows, registered: FxHashMap<u32, (Kind<H>, bool)>) {
         debug_assert!(self.imported.is_empty() && self.added.is_empty());
         let n = src.len();
-        let chunks = (0..n.div_ceil(FN_CHUNK)).map(|_| std::sync::OnceLock::new()).collect();
+        let nchunks = n.div_ceil(FN_CHUNK);
+        let chunks = (0..nchunks).map(|_| std::sync::OnceLock::new()).collect();
         self.changed.clear();
         self.changed_bits = vec![0u64; n.div_ceil(64)].into_boxed_slice();
         self.imported = std::sync::Arc::new(ImportedFunctions {
@@ -847,7 +856,7 @@ impl<H: Host> Functions<H> {
                 src,
                 registered,
                 chunks,
-                native: Vec::new(),
+                native: vec![None; nchunks].into_boxed_slice(),
                 native_params: Vec::new(),
             },
             shared_heads: Vec::new(),

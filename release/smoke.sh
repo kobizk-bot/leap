@@ -3,11 +3,16 @@
 # its own: a cold HOME, an environment of nothing but HOME and a PATH whose rustc, cargo, rustup and LLVM tools fail and
 # record that they ran, and the shipped bin/leap building a workspace of two libraries: Tiny, which Lake precompiles
 # (`precompileModules`), and Consumer, which imports it and evaluates its code. The build must compile Tiny's native
-# code with the release's own tools (libexec/rustc's sysroot: opt, llc, rust-lld and their libLLVM), load it into
-# Consumer's process and print Consumer's result; a missing wrapper, tool or library fails it. Exit 0 when it passes.
+# code with the release's own bundled tools (sysroot: opt, llc, rust-lld and their libLLVM), load it into
+# Consumer's process and print Consumer's result; a missing tool, symlink or library fails it. Exit 0 when it passes.
 set -euo pipefail
 root=$(realpath "$1")
-[ -x "$root/bin/leap" ] || { echo "release/smoke.sh: $root has no bin/leap" >&2; exit 1; }
+for cmd in leap lean lake; do
+  [ -L "$root/bin/$cmd" ] && [ "$(readlink "$root/bin/$cmd")" = leap-elab ] ||
+    { echo "release/smoke.sh: $root/bin/$cmd must be a symlink to leap-elab" >&2; exit 1; }
+done
+[ ! -e "$root/libexec" ] || { echo "release/smoke.sh: unexpected $root/libexec" >&2; exit 1; }
+[ -x "$root/bin/leap-launch" ] || { echo "release/smoke.sh: $root has no bin/leap-launch" >&2; exit 1; }
 toolchains=("$root"/elan/toolchains/*/)
 [ ${#toolchains[@]} = 1 ] && [ -d "${toolchains[0]}" ] ||
   { echo "release/smoke.sh: $root/elan/toolchains has no single toolchain" >&2; exit 1; }

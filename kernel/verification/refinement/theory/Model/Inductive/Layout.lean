@@ -499,7 +499,8 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
   syn.outss.length = memberCountT b syn.registry ∧
   (∀ s : Fin b.types.length,
     syn.arity s.val = (b.types[s]).indices ∧
-    syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen) ∧
+    syn.former (Fin.castAdd syn.registry.length s) = (b.types[s]).sig.type.toOpen ∧
+    (b.types[s]).sig.type.toOpen.ClosedAt 0) ∧
   (∀ a : Fin syn.registry.length,
     ∃ r ∈ rows₀, r.name = syn.registry[a].key.containerOcc ∧
       ∃ np ni cs rec refl nst all res idx,
@@ -529,7 +530,8 @@ def BlockLayoutPos (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) (rs :
     (syn.P.map Prod.fst ++ (syn.pubFields s c).map Prod.fst).Nodup ∧
     (∀ p ∈ syn.pubParams s c, p.2.ClosedAt 0) ∧
     (∀ f ∈ syn.pubFields s c, f.2.ClosedAt 0) ∧
-    (syn.pubRet s c).ClosedAt 0) ∧
+    (syn.pubRet s c).ClosedAt 0 ∧
+    ∃ hd us, (syn.pubRet s c).spine.1 = .const hd us) ∧
   (∀ j c, OpenedCtorT syn.unaryGadgets syn.binaryGadgets (syn.expandedRoot j c)
     syn.P (syn.ctorParams j c) (syn.fields j c) (syn.unannotated j c) (syn.ret j c)) ∧
   (∀ j c g,

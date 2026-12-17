@@ -322,15 +322,6 @@ theorem ruleRaw_closed {us : List U32} {pqs Mv Miv Fv : List (U32 × RawTerm)} {
 
 /-! ### The generated rows -/
 
-theorem forall₂_mem_left' {α β : Type} {R : α → β → Prop} :
-    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {a : α}, a ∈ l1 → ∃ b ∈ l2, R a b
-  | _, _, .nil, _, ha => by cases ha
-  | _, _, .cons hr hrest, _, ha => by
-    rcases List.mem_cons.mp ha with rfl | ha
-    · exact ⟨_, List.mem_cons_self, hr⟩
-    · obtain ⟨b, hb, h⟩ := forall₂_mem_left' hrest ha
-      exact ⟨b, List.mem_cons_of_mem _ hb, h⟩
-
 theorem forall₂_get_right {α β : Type} {R : α → β → Prop} :
     ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → ∀ {k : Nat} {b : β}, l2[k]? = some b →
       ∃ a, l1[k]? = some a ∧ R a b
@@ -406,7 +397,7 @@ theorem recursor_rows_closed {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.E
     rw [VarOK.functional hv hvz] at hj
     exact hz j hj
   intro d hd
-  obtain ⟨ik, hik, hdo⟩ := forall₂_mem_left' hdecls hd
+  obtain ⟨ik, hik, hdo⟩ := List.Forall₂.mem_left hdecls hd
   obtain ⟨iq, hiq, -, -, -, -, hty, rules, hkind, hrules⟩ := hdo
   have hiqm : iq ∈ Is := List.mem_of_getElem? hiq
   obtain ⟨info, hinfo, hI⟩ := List.Forall₂.mem_right hIs _ hiqm
@@ -417,7 +408,7 @@ theorem recursor_rows_closed {W : World} {T : LocalTable} {Δ : Ctx} {en : nbe.E
   intro np' ni nm nmin rules' k' ind' hk' r hr
   rw [hkind] at hk'
   cases hk'
-  obtain ⟨yk, hyk, hro⟩ := forall₂_mem_left' hrules hr
+  obtain ⟨yk, hyk, hro⟩ := List.Forall₂.mem_left hrules hr
   obtain ⟨-, -, m, hm, hrhs⟩ := hro
   refine ⟨_, hrhs, freeBound_eq_zero_iff.mpr ?_⟩
   -- the constructor of the rule and its minor premise certificate

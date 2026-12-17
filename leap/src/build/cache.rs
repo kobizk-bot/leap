@@ -11,7 +11,8 @@ const RUN_CACHE: &str = "LEAP_BUILD_CACHE";
 /// A shared lease lasts for the entire file build, including accesses after the initial mapping.
 pub(crate) struct Lease {
     pub path: PathBuf,
-    file: File,
+    /// Lease lock file in writable user/project cache, or `None` for immutable bundled release snapshots.
+    file: Option<File>,
     /// The set's writer lock (`KEY.build`), held from acquisition until the set is published: one process at a time
     /// checks, makes or repairs a set, while sets of other keys are made at the same time.
     writer: Option<File>,
@@ -103,9 +104,63 @@ fn project_cache(source: &Path) -> (PathBuf, Retention) {
     (user.join("projects").join(format!("{name}-{}", &identity.to_hex()[..16])), PROJECT)
 }
 
+/// Immutable read-only snapshot roots shipped beside the executable (`<root>/programs/snapshots`)
+/// or inside `LEAP_TOOLCHAIN` (`$LEAP_TOOLCHAIN/snapshots`).
+pub(crate) fn bundled_snapshot_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(root) = crate::cli::exe_root() {
+        let p = root.join("programs/snapshots");
+        if p.is_dir() {
+            roots.push(p);
+        }
+    }
+    if let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN") {
+        let p = PathBuf::from(tc).join("snapshots");
+        if p.is_dir() && !roots.contains(&p) {
+            roots.push(p);
+        }
+    }
+    roots
+}
+
+/// Immutable read-only startup cache roots shipped beside the executable (`<root>/programs/startup`)
+/// or inside `LEAP_TOOLCHAIN` (`$LEAP_TOOLCHAIN/startup`).
+pub(crate) fn bundled_startup_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(root) = crate::cli::exe_root() {
+        let p = root.join("programs/startup");
+        if p.is_dir() {
+            roots.push(p);
+        }
+    }
+    if let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN") {
+        let p = PathBuf::from(tc).join("startup");
+        if p.is_dir() && !roots.contains(&p) {
+            roots.push(p);
+        }
+    }
+    roots
+}
+
 impl Lease {
     pub(super) fn reader(path: PathBuf, file: File) -> Self {
-        Self { path, file, writer: None }
+        Self { path, file: Some(file), writer: None }
+    }
+
+    /// Acquire a read-only lease on a complete snapshot bundled in `<root>/programs/snapshots` or
+    /// `$LEAP_TOOLCHAIN/snapshots`, without writing into `~/.cache/leap/snapshots`.
+    /// Skipped when `LEAP_BUILD_CACHE` isolates a test run's cache.
+    pub fn try_acquire_bundled(key: &str) -> Option<Self> {
+        if std::env::var_os(RUN_CACHE).is_some() {
+            return None;
+        }
+        for root in bundled_snapshot_roots() {
+            let dir = root.join(key);
+            if SnapshotFiles::complete(&dir, key).unwrap_or(false) {
+                return Some(Self { path: dir, file: None, writer: None });
+            }
+        }
+        None
     }
 
     pub fn acquire(source: &Path, key: &str) -> Self {
@@ -119,7 +174,7 @@ impl Lease {
         let (root, _) = project_cache(source);
         let (path, file) = try_lease_existing(&root, key)?;
         touch_lease(&root, key);
-        Some(Lease { path, file, writer: None })
+        Some(Lease { path, file: Some(file), writer: None })
     }
 
     pub fn acquire_ws_kernel(source: &Path, key: &str) -> Self {
@@ -142,7 +197,7 @@ impl Lease {
         if !root.join(key).exists() && std::env::var_os(RUN_CACHE).is_none() {
             prune(root, key, SystemTime::now(), retention).expect("prune project cache");
         }
-        Self { path: root.join(key), file, writer: Some(writer) }
+        Self { path: root.join(key), file: Some(file), writer: Some(writer) }
     }
 
     /// The set's writer lock serializes its writers. An exclusive entry lease also drains readers
@@ -150,7 +205,8 @@ impl Lease {
     pub(super) fn prepare_snapshot(&self, build: impl FnOnce(&Path)) -> io::Result<()> {
         let key = self.path.file_name().unwrap().to_str().unwrap();
         if SnapshotFiles::complete(&self.path, key)? { return Ok(()); }
-        lock(&self.file, libc::LOCK_EX)?;
+        let file = self.file.as_ref().expect("writable snapshot lease");
+        lock(file, libc::LOCK_EX)?;
         if self.path.try_exists()? { fs::remove_dir_all(&self.path)?; }
         let staging = staging(&self.path);
         if staging.try_exists()? { fs::remove_dir_all(&staging)?; }
@@ -160,11 +216,13 @@ impl Lease {
         SnapshotFiles::seal(&staging, key)?;
         fs::rename(&staging, &self.path)?;
         File::open(self.path.parent().unwrap())?.sync_all()?;
-        lock(&self.file, libc::LOCK_SH)
+        lock(file, libc::LOCK_SH)
     }
 
     pub fn published(&mut self) {
-        self.file.set_modified(SystemTime::now()).expect("touch cache lease");
+        if let Some(ref file) = self.file {
+            file.set_modified(SystemTime::now()).expect("touch cache lease");
+        }
         // The writer lock covers publication; subsequent runs can share the snapshot while this lease lives.
         self.writer.take();
     }
@@ -296,7 +354,9 @@ fn staging(path: &Path) -> PathBuf {
 impl Drop for Lease {
     fn drop(&mut self) {
         // Retention is measured from the end of use, including runs longer than the idle timeout.
-        let _ = self.file.set_modified(SystemTime::now());
+        if let Some(ref file) = self.file {
+            let _ = file.set_modified(SystemTime::now());
+        }
     }
 }
 
@@ -643,7 +703,7 @@ mod tests {
         drop(current);
         // Hits renew last use, and dropping the lease records when the run actually finished.
         let lease = project.acquire("current");
-        lease.file.set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
+        lease.file.as_ref().unwrap().set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
         drop(lease);
         assert!(project.0.join("current.lease").metadata().unwrap().modified().unwrap().elapsed().unwrap() < Duration::from_secs(5));
     }
@@ -683,7 +743,7 @@ mod tests {
     fn retention_protects_active_leases_before_retaining_idle_sets() {
         let project = Project::new();
         let active = project.acquire("active");
-        active.file.set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
+        active.file.as_ref().unwrap().set_modified(SystemTime::now() - Duration::from_secs(7200)).unwrap();
         project.set("recent", 1);
         let current = project.acquire("current");
         assert!(active.path.is_dir());

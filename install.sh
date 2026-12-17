@@ -1,19 +1,25 @@
 #!/bin/sh
 # install.sh [TAG]: install leap, the release TAG (the latest one by default), into $LEAP_HOME (~/.leap):
 #   curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh -s -- 4.35-0.6
-# A release is a leap toolchain for one Lean version (LEAN, e.g. 4.35.0, from the site's tags.txt). It downloads the
-# release's tarball, checks it against the release's SHA256SUMS, unpacks it into $LEAP_HOME/toolchains/LEAN/TAG, makes
+#   curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh -s -- 4.36-0.8
+# A release is a leap toolchain for one Lean version, published as the GitHub Release TAG of zksecurity/leap. The
+# repository's release/tags.txt lists each release and its Lean version (LEAN, e.g. 4.36.0), newest last. It downloads
+# the release's tarball, checks it against the release's SHA256SUMS, unpacks it into $LEAP_HOME/toolchains/LEAN/TAG, makes
 # it $LEAP_HOME/current when LEAN is the newest line installed, and links its toolchain set where leap reads it
-# (~/.cache/leap/toolchains/leanprover--lean4---vLEAN). It installs the site's version-free front (front.sh) as
-# $LEAP_HOME/bin/leap, which runs each project's Lean version's toolchain, and as the `lean`, `lake` and `leap` of
+# (~/.cache/leap/toolchains/leanprover--lean4---vLEAN). It installs the version-free front (leap-launch) as
+# $LEAP_HOME/bin/leap, which runs each project's Lean version's toolchain, and links it as the `lean`, `lake` and `leap` of
 # $LEAP_HOME/front/bin; puts $LEAP_HOME/bin on PATH in new shells (the user's POSIX shell profiles, and fish's conf.d),
 # and, with elan installed, links $LEAP_HOME/front as the elan toolchain `leap`. Then `leap build` in a project on a
 # Lean version leap has builds it, as `lake build` does. Releases an earlier install put
 # in $LEAP_HOME/releases/TAG (all of Lean 4.35.0) move to $LEAP_HOME/toolchains/4.35.0/TAG.
+# The repository's files are read at LEAP_RELEASE_URL (its main branch on raw.githubusercontent.com) and the releases'
+# files at LEAP_DOWNLOAD_URL/TAG (GitHub's release downloads). LEAP_GITHUB_TOKEN, a GitHub token that can read
+# zksecurity/leap, authorizes every request, and the release files then come through GitHub's API: a private
+# repository's releases have no public download URL.
 # leap needs Linux on x86_64 with AVX2 (x86-64-v3), git, a C compiler (`cc`, for projects with C code) and `nm`.
 set -eu
-url=${LEAP_RELEASE_URL:-https://leap.mitscha-baude.at}
+repo=${LEAP_RELEASE_URL:-https://raw.githubusercontent.com/zksecurity/leap/main}
+download=${LEAP_DOWNLOAD_URL:-https://github.com/zksecurity/leap/releases/download}
 home=${LEAP_HOME:-$HOME/.leap}
 
 fail() { echo "install.sh: $*" >&2; exit 1; }
@@ -23,18 +29,43 @@ for tool in curl tar sha256sum git cc nm; do
   command -v "$tool" > /dev/null || fail "leap needs $tool; install it first"
 done
 
-tag=${1:-$(curl -fsSL "$url/latest")}
+# get URL FILE CURL_ARGS...: URL into FILE (- for stdout), with LEAP_GITHUB_TOKEN's authorization when it is set (the
+# header goes through stdin, not the command line).
+get() {
+  get_url=$1 get_out=$2
+  shift 2
+  { [ -z "${LEAP_GITHUB_TOKEN:-}" ] || printf 'Authorization: Bearer %s\n' "$LEAP_GITHUB_TOKEN"; } |
+    curl -fL -H @- "$@" -o "$get_out" "$get_url"
+}
+# asset NAME FILE CURL_ARGS...: release $tag's file NAME into FILE.
+asset() {
+  asset_name=$1 asset_out=$2
+  shift 2
+  if [ -n "${LEAP_GITHUB_TOKEN:-}" ]; then
+    asset_url=$(get "https://api.github.com/repos/zksecurity/leap/releases/tags/$tag" - -sS | awk -v n="\"name\": \"$asset_name\"," '
+      /"url": "https:\/\/api\.github\.com\/repos\/[^"]*\/releases\/assets\/[0-9]+"/ {u = $2}
+      index($0, n) && u != "" && !found {gsub(/[",]/, "", u); print u; found = 1}')
+    [ -n "$asset_url" ] || fail "release $tag has no $asset_name on GitHub"
+    set -- -H 'Accept: application/octet-stream' "$@"
+  else
+    asset_url=$download/$tag/$asset_name
+  fi
+  get "$asset_url" "$asset_out" "$@" || fail "could not download $asset_name of leap $tag"
+}
+
+tags=$(get "$repo/release/tags.txt" - -sS) || fail "could not read the list of releases, $repo/release/tags.txt"
+tag=${1:-$(printf '%s\n' "$tags" | tail -n 1 | cut -d' ' -f1)}
 case $tag in v[0-9]* | [0-9]*.*-[0-9]*.*) ;; *) fail "not a release tag: $tag" ;; esac
-lean=$(curl -fsSL "$url/tags.txt" | awk -v t="$tag" '$1 == t {print $2; exit}')
-[ -n "$lean" ] || fail "no release $tag at $url (its tags.txt)"
+lean=$(printf '%s\n' "$tags" | awk -v t="$tag" '$1 == t {print $2; exit}')
+[ -n "$lean" ] || fail "no release $tag in $repo/release/tags.txt"
 toolchain=leanprover--lean4---v$lean
 name=leap-$tag-linux-x86_64
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 echo "Downloading leap $tag"
-curl -fSL --progress-bar -o "$tmp/$name.tar.gz" "$url/releases/$lean/$tag/$name.tar.gz"
+asset "$name.tar.gz" "$tmp/$name.tar.gz" --progress-bar
 echo "Verifying and extracting leap $tag..."
-curl -fsSL -o "$tmp/SHA256SUMS" "$url/releases/$lean/$tag/SHA256SUMS"
+asset SHA256SUMS "$tmp/SHA256SUMS" -sS
 (cd "$tmp" && sha256sum -c --quiet SHA256SUMS) || fail "the download does not match the release's SHA256SUMS"
 
 # An earlier install's releases (releases/TAG, before the layout named the Lean version: all Lean 4.35.0) move to
@@ -82,8 +113,8 @@ fi
 mkdir -p "$HOME/.cache/leap/toolchains"
 ln -sfn "$dir/toolchain" "$HOME/.cache/leap/toolchains/$toolchain"
 
-# The front, written beside its place and renamed into it (an earlier install's bin/leap was a link into current).
-curl -fsSL -o "$home/bin/leap.tmp" "$url/front.sh" || fail "could not download $url/front.sh"
+# The front (`leap-launch`), copied from current beside its place and renamed into it.
+cp "$home/current/bin/leap-launch" "$home/bin/leap.tmp" || fail "missing $home/current/bin/leap-launch"
 chmod 755 "$home/bin/leap.tmp"
 mv -f "$home/bin/leap.tmp" "$home/bin/leap"
 mkdir -p "$home/front/bin"

@@ -1,4 +1,5 @@
 import Model.ProofParts
+import SessionTheory.ListLemmas
 import LeapRefinement.Transfer.Twin.EnvInstallM4
 import LeapRefinement.Transfer.Twin.InputDependencies
 import LeapRefinement.Transfer.Twin.ParseInstallM4
@@ -2638,7 +2639,7 @@ finish_proof quotientDeclareReplay := by
   have sig₅ := hsig.mono grow₅'
   have shape₆ := quotientPrimitiveShape rep₅
     (fun p member => by
-      obtain ⟨nm, -, den⟩ := Model.forall₂_mem_left sig₅.2.1 member
+      obtain ⟨nm, -, den⟩ := List.Forall₂.mem_left sig₅.2.1 member
       exact quotientNameBound keys₅ den)
     (fun key chosen => by
       cases Option.some.inj chosen

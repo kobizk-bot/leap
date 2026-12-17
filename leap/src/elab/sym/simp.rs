@@ -280,7 +280,9 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn sym_mk_congr_fun(&mut self, s: &mut SymState, e: Expr, f: Expr, a: Expr, f2: Expr, hf: Expr, done: bool, cd: bool) -> R<SymRes> {
         let ft = self.sym_infer(s, f)?;
         let ft = self.whnf_d(ft)?;
-        let E::Pi(x, _, _, bx) = self.m.st_ref().get(ft) else { return err("failed to build congruence proof, function expected") };
+        let E::Pi(x, _, _, bx) = self.m.st_ref().get(ft) else {
+            return self.throw_msg(crate::md!["failed to build congruence proof, function expected", crate::meta::msg_data::MsgData::Indent(f)]);
+        };
         let alpha = self.sym_infer(s, a)?;
         let u = self.sym_level(s, alpha)?;
         let et = self.sym_infer(s, e)?;

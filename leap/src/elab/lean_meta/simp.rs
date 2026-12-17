@@ -65,7 +65,11 @@ pub struct LeanFn {
 
 /// The `SimpM` and `MetaM` context of the `mainCore` call a native simp run stands for, where its Lean functions run.
 #[derive(Clone)]
-pub struct LeanEnv(Rc<SimpEnv>);
+pub struct LeanEnv {
+    run: Rc<SimpEnv>,
+    /// Prefix of native local theorems already present in the caller's context.
+    initial_locals: usize,
+}
 
 /// A native run's theorems as Lean's `SimpTheoremsArray`s for the Lean code it calls back: its simp sets before its
 /// local changes, and with the overlay of its local theorems and erasures at `version` (`SimpCtx::overlay_version`).
@@ -720,7 +724,7 @@ fn native_simproc(name: &str) -> bool {
     matches!(name, "reduceIte" | "reduceDIte" | "reduceCtorEq")
 }
 
-fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg: SimpCfg) -> Result<Mapped, String> {
+fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, cfg: SimpCfg) -> Result<Mapped, String> {
     let (sctx, methods) = (args.ctx.borrow(), args.methods.borrow());
     let env = args.m.csref.with_value(rt, |st| st.env().to_owned());
     let tr = |t: lean_rt::interp::Trap| format!("meta layer: {}", t.0);
@@ -970,7 +974,6 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, senv: &Rc<SimpEnv>, cfg:
     if let Some(sp) = simprocs {
         take_simprocs(rt, &mut ctx, sp, env)?;
     }
-    ctx.lean_env = Some(LeanEnv(senv.clone()));
     ctx.lean_well_behaved_discharge = methods.well_behaved_discharge();
     let disch = methods.discharge();
     if closure_of(rt, disch, 0).as_deref() != Some("Lean.Meta.Simp.dischargeDefault?._boxed") {
@@ -1268,7 +1271,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     let senv = Rc::new(env);
     let prof = rt.profile.is_some() || rt.trace_frames;
     let t0 = if prof { crate::instr::count() } else { 0 };
-    let mapped = map(rt, args, &senv, cfg);
+    let mapped = map(rt, args, cfg);
     if prof { rt.host.simp_counts.mapping += crate::instr::count() - t0; }
     let mut m = match mapped {
         Ok(m) => m,
@@ -1294,7 +1297,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     // In the caller's options (`diagnostics` decides what the run counts).
     let r = ngen_in.and_then(|()| {
         let r = lean_rt::calls::core_options(rt, refs.cctx)
-            .and_then(|opts| super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, args.e.borrow())));
+            .and_then(|opts| super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, &senv, args.e.borrow())));
         let ngen_out = boundary::decl_ngen_to_core(rt, refs.csref);
         ngen_out.and(r)
     });
@@ -1521,7 +1524,7 @@ fn install_mapped_theorems<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped) -> crate:
 }
 
 /// The native simp of `e` (borrowed) with the theorems `m` adds.
-fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: Ref<'_, lean::Expr>) -> crate::meta::R<SRes> {
+fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, senv: &Rc<SimpEnv>, e: Ref<'_, lean::Expr>) -> crate::meta::R<SRes> {
     // The linter checks theorem construction, which the caller has already done.
     let check_rfl = std::mem::replace(&mut rt.elab().m.opts_mut().simp_rfl_check_transparency, false);
     let tracking = (!m.ctx.index_zeta_set.is_empty()).then(|| rt.elab().m.enter_zeta_tracking());
@@ -1531,6 +1534,7 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, e: Ref<'_, lean::Expr
     }
     rt.elab().m.opts_mut().simp_rfl_check_transparency = check_rfl;
     installed?;
+    m.ctx.lean_env = Some(LeanEnv { run: senv.clone(), initial_locals: m.ctx.local.len() });
     let e = to_expr(&mut rt.host, e.erase())
         .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))?;
     let r = rt.elab().simp_catching_runtime(&mut m.ctx, e)?;
@@ -1566,7 +1570,7 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
         let current = ctx.lean_thms.as_ref().filter(|t| same_sets(t) && t.version == ctx.overlay_version).map(|t| t.full.clone());
         let mk = match current {
             Some(_) => {
-                callback_thms_roots(rt, ctx, &mut roots);
+                callback_thms_roots(rt, ctx, 0, &mut roots);
                 Obj::scalar(0)
             }
             None => {
@@ -1641,23 +1645,22 @@ fn native_callback<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, ctx: &mut SimpCtx, ro
 }
 
 /// The local theorem proofs with metavariables, which the callback's frame must have for the run's cached theorems.
-fn callback_thms_roots<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut Vec<Expr>) {
+fn callback_thms_roots<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, start: usize, roots: &mut Vec<Expr>) {
     let st = rt.elab().m.st_ref();
-    for t in &ctx.local {
+    for t in &ctx.local[start..] {
         if let crate::elab::simp::LocalProof::Term(proof, _) = t.proof && !ctx.erased.contains(&t.origin.id()) && st.ex.has_any_mvar(proof) {
             roots.push(proof);
         }
     }
 }
 
-/// Encode the run's theorem overlay, putting each proof's metavariables in the callback's frame.
-fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut Vec<Expr>) -> R<[Obj; 5]> {
+/// The local theorem proofs and their discrimination keys, in insertion order.
+fn callback_theorems<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, start: usize, roots: &mut Vec<Expr>) -> R<Vec<Obj<lean::MetaSimpTheorem>>> {
     use crate::elab::simp::LocalProof;
-    use crate::elab::simp_stats::{Origin, OriginId};
     use crate::level::LNode;
 
     let mut thms = Vec::new();
-    for t in &ctx.local {
+    for t in &ctx.local[start..] {
         if ctx.erased.contains(&t.origin.id()) {
             continue;
         }
@@ -1690,18 +1693,26 @@ fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut V
         thms.push((t, proof, params, backward));
     }
 
-    let names = |rt: &mut Rt<H<C>>, ns: &[Name]| {
-        let ns: Vec<_> = ns.iter().map(|&n| super::syntax::lean_name_owned(&mut rt.host, n)).collect();
-        Obj::<Array<lean::Name>>::array_of(ns.into_iter())
-    };
     let thms: Vec<_> = thms.into_iter().map(|(t, proof, params, backward)| {
         let keys: Vec<_> = t.keys.iter().map(|&k| lean_discr_key(rt, k)).collect();
         let keys = Obj::<Array<lean::DiscrKey>>::array_of(keys.into_iter());
-        let params = names(rt, &params);
+        let params = callback_names(rt, &params);
         let proof = super::handles::term(&mut rt.host, proof);
         let origin = lean_origin(rt, &[], &t.origin);
         Obj::<lean::MetaSimpTheorem>::new(keys, params, proof, Obj::<Nat>::small(t.prio as usize), t.post, t.perm, origin, t.rfl, backward)
     }).collect();
+    Ok(thms)
+}
+
+fn callback_names<C: Core>(rt: &mut Rt<H<C>>, ns: &[Name]) -> Obj<Array<lean::Name>> {
+    let ns: Vec<_> = ns.iter().map(|&n| super::syntax::lean_name_owned(&mut rt.host, n)).collect();
+    Obj::array_of(ns.into_iter())
+}
+
+/// Encode the run's theorem overlay, putting each proof's metavariables in the callback's frame.
+fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut Vec<Expr>) -> R<[Obj; 5]> {
+    use crate::elab::simp_stats::{Origin, OriginId};
+    let thms = callback_theorems(rt, ctx, 0, roots)?;
     let mut unfold: Vec<Obj> = ctx.unfold.iter().map(|&n| super::syntax::lean_name_owned(&mut rt.host, n).erase()).collect();
     unfold.extend(ctx.unfold_fvars.iter().map(|&x| super::handles::fvar_name(&mut rt.host, x).erase()));
     let erased: Vec<_> = ctx.erased.iter().map(|&id| {
@@ -1713,7 +1724,7 @@ fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut V
         lean_origin(rt, &[], &origin)
     }).collect();
     let has_base = ctx.base.is_some_and(|base| ctx.sets.first() == Some(&base));
-    Ok([names(rt, &ctx.sets).erase(), Obj::scalar(has_base as usize), Obj::<Array<lean::MetaSimpTheorem>>::array_of(thms.into_iter()).erase(),
+    Ok([callback_names(rt, &ctx.sets).erase(), Obj::scalar(has_base as usize), Obj::<Array<lean::MetaSimpTheorem>>::array_of(thms.into_iter()).erase(),
         Obj::<Array<Any>>::array_of(unfold.into_iter()).erase(), Obj::<Array<lean::SimpOrigin>>::array_of(erased.into_iter()).erase()])
 }
 
@@ -1725,13 +1736,41 @@ fn callback_thms_closure<C: Core>(rt: &mut Rt<H<C>>, fixed: [Obj; 5]) -> R<Obj> 
     Ok(lean_rt::obj::Obj::closure_of(f, arity, fixed.into()))
 }
 
+/// Lean's `withNewLemmas` extends the first theorem set in the reader context too:
+/// a custom method can read it directly, even when it never calls the native simplifier.
+fn contextual_theorems<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, e: &SimpEnv, start: usize, roots: &mut Vec<Expr>) -> R<Obj<Array<lean::MetaSimpTheorems>>> {
+    if let Some(t) = &ctx.lean_thms && t.version == ctx.overlay_version {
+        callback_thms_roots(rt, ctx, start, roots);
+        return Ok(t.full.clone());
+    }
+    let base = e.sctx.borrow().simp_theorems().to_owned();
+    let mut first = match base.borrow().get(0) {
+        Some(t) => t.to_owned(),
+        None => {
+            let f = rt.find_str("Lean.Meta.instInhabitedSimpTheorems").expect("empty simp set");
+            rt.call_fn(rt.typed_fn(f), ())?
+        }
+    };
+    for thm in callback_theorems(rt, ctx, start, roots)? {
+        first = trie::map::add_theorem_ref(rt, first, thm.borrow(), None)?;
+    }
+    let mut full = base.clone();
+    if full.borrow().is_empty() {
+        full = Obj::array_of(std::iter::once(first));
+    } else {
+        full.replace(0, first);
+    }
+    ctx.lean_thms = Some(LeanThms { sets: ctx.sets.clone(), base: ctx.base, thms: base, version: ctx.overlay_version, full: full.clone() });
+    Ok(full)
+}
+
 /// Call `h` on `root` with its `SimpM` context, a Lean function giving a `T`.
 fn callback<C: Core, T>(rt: &mut Rt<H<C>>, h: &LeanFn, ctx: &mut SimpCtx, root: Expr) -> R<crate::meta::R<Obj<T>>> {
     match ctx.lean_env.clone() {
         Some(e) => {
-            let initial = super::messages::resume_core(rt, e.0.cs_ref.borrow())?;
-            let result = callback_in(rt, &h.f, &e.0, ctx, root);
-            super::messages::finish_core(rt, initial, e.0.cs_ref.borrow())?;
+            let initial = super::messages::resume_core(rt, e.run.cs_ref.borrow())?;
+            let result = callback_in(rt, &h.f, &e.run, ctx, root);
+            super::messages::finish_core(rt, initial, e.run.cs_ref.borrow())?;
             result
         }
         None => native_callback(rt, &h.f, ctx, root),
@@ -1746,6 +1785,11 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
     let root_only = [root];
     let mut roots = std::borrow::Cow::Borrowed(root_only.as_slice());
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
+    let contextual = match &ctx.lean_env {
+        Some(lean) if ctx.local.len() > lean.initial_locals =>
+            Some(contextual_theorems(rt, ctx, e, lean.initial_locals, roots.to_mut())?),
+        _ => None,
+    };
     let ms = e.ms_ref.borrow();
     let postponed_empty_before = rt.elab().m.postponed_levels().is_empty();
     let ms_postponed_before = ms.with_value(rt, |st| st.postponed().to_owned());
@@ -1780,10 +1824,13 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
                 }
             }
         };
-        let sctx_obj = if e.sctx.borrow().discharge_depth() == depth && e.sctx.borrow().in_d_simp() == ctx.in_dsimp {
+        let sctx_obj = if contextual.is_none() && e.sctx.borrow().discharge_depth() == depth && e.sctx.borrow().in_d_simp() == ctx.in_dsimp {
             e.sctx.clone()
         } else {
             let mut s = e.sctx.clone().into_mut();
+            if let Some(thms) = contextual {
+                s.set_simp_theorems(thms);
+            }
             s.set_discharge_depth(depth);
             s.set_in_d_simp(ctx.in_dsimp);
             s.into_obj()
@@ -2102,7 +2149,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: bounda
         Frames(usize, Obj<lean_rt::views::MetavarContext>, u64),
     }
     let mut ctx = std::mem::take(&mut rt.host.simp_runs[active].ctx);
-    let callers = match ctx.lean_env.as_ref().map(|e| e.0.id()) {
+    let callers = match ctx.lean_env.as_ref().map(|e| e.run.id()) {
         Some(run) => {
             state::run_entered(rt, run);
             Callers::Run(run)

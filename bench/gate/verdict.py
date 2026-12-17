@@ -604,9 +604,9 @@ def main():
             rep = milestone(out, name, failures)
             if rep is not None:
                 milestone_reports[name] = rep
-    core(out, failures)
-    tests(out, failures)
     if any(name == 'core-tests' for name, *_ in shards):
+        core(out, failures)
+        tests(out, failures)
         unit(out, failures)
     if any(name == 'projects' for name, *_ in shards):
         projects(out, failures)

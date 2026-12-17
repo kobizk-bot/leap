@@ -996,7 +996,7 @@ theorem KM.nativeNameOf_inj {k : KM} (hnd : (k.natives.map Prod.snd).Nodup) {i j
 theorem forall₂_exists_left {α β : Type} {R : α → β → Prop} :
     ∀ {l₁ : List α} {l₂ : List β}, List.Forall₂ R l₁ l₂ → ∀ a ∈ l₁, ∃ b, R a b := by
   intro l₁ l₂ h a ha
-  obtain ⟨b, _, hR⟩ := forall₂_mem_left h ha
+  obtain ⟨b, _, hR⟩ := List.Forall₂.mem_left h ha
   exact ⟨b, hR⟩
 
 theorem getElem?_append_cases {α : Type} {L N : List α} {i : Nat} {y : α}

@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# release/publish.sh DIST ROOT: publish the release that release/build.sh made in DIST into the web root ROOT, by the
-# Lean version it builds (LEAN, e.g. 4.35.0, from its metadata's toolchain): ROOT/releases/LEAN/TAG/ (the tarball,
-# SHA256SUMS, metadata.json, and build.json, the record of how its binaries were built, which release/build.sh writes),
-# its binary cache into ROOT/cache/LEAN/FORMAT/ (release/cache.sh's DIST/cache), the
-# indexes: ROOT/tags.txt (each published tag and its Lean version), ROOT/versions.txt (each Lean version, its newest
-# tag and its status: `active` for the newest tag's Lean version, `maintenance` for the others) and ROOT/latest (the
-# newest tag, by version order), then the site's own files (release/site.sh). A tag's files never change: publishing a published tag checks that they are the same,
-# and refreshes the site's files.
+# release/publish.sh DIST CACHE: publish the release that release/build.sh made in DIST, of the Lean version it builds
+# (LEAN, e.g. 4.36.0, from its metadata's toolchain), from this checkout of main: the GitHub Release TAG of
+# zksecurity/leap with the tarball, SHA256SUMS, metadata.json and build.json (the record of how its binaries were
+# built, which release/build.sh writes) and this checkout's CHANGELOG section of TAG as its notes; its binary cache
+# (release/cache.sh's DIST/cache) into the server's directory CACHE/LEAN/FORMAT/; then TAG in the lists of releases,
+# release/tags.txt and release/versions.txt (release/index.sh), committed and pushed to main. A tag's files never
+# change: publishing a published tag checks that its release has the same files.
 set -euo pipefail
 dist=$(realpath "$1")
-root=$(realpath -m "$2")
+cache=$(realpath -m "$2")
 here=$(cd "$(dirname "$0")" && pwd)
 tag=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tag"])' "$dist/metadata.json")
 revision=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "$dist/metadata.json")
@@ -19,61 +18,60 @@ tagged=$(git -C "$here" rev-parse --verify "refs/tags/$tag^{commit}")
   { echo "release/publish.sh: $revision must match $tag on origin/main" >&2; exit 1; }
 lean=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["toolchain"].removeprefix("leanprover/lean4:v"))' "$dist/metadata.json")
 [[ $lean =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || { echo "release/publish.sh: not a Lean version: $lean" >&2; exit 1; }
-rel=$root/releases/$lean
 name=leap-$tag-linux-x86_64
 (cd "$dist" && sha256sum -c --quiet SHA256SUMS)
-if [ -e "$rel/$tag" ]; then
-  # A tag published before build.json existed has none on either side.
-  cmp -s "$dist/SHA256SUMS" "$rel/$tag/SHA256SUMS" && cmp -s "$dist/metadata.json" "$rel/$tag/metadata.json" &&
-    { [ ! -e "$dist/build.json" ] && [ ! -e "$rel/$tag/build.json" ] || cmp -s "$dist/build.json" "$rel/$tag/build.json"; } ||
-    { echo "release/publish.sh: $tag is published with other files" >&2; exit 1; }
+files=("$dist/SHA256SUMS" "$dist/metadata.json")
+[ ! -e "$dist/build.json" ] || files+=("$dist/build.json")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$here/tags.txt" "$work/tags.txt"
+bash "$here/index.sh" "$work" "$tag" "$lean"
+if gh release view "$tag" -R zksecurity/leap > /dev/null 2>&1; then
+  gh release download "$tag" -R zksecurity/leap -D "$work/published" -p SHA256SUMS -p metadata.json -p build.json
+  for f in "${files[@]}"; do cmp -s "$f" "$work/published/${f##*/}" || { echo "release/publish.sh: $tag is published with another ${f##*/}" >&2; exit 1; }; done
+  [ -e "$dist/build.json" ] || [ ! -e "$work/published/build.json" ] || { echo "release/publish.sh: $tag is published with a build.json" >&2; exit 1; }
 else
-  mkdir -p "$rel"
-  chmod a+rX "$root/releases" "$rel"
-  rm -rf "$rel/$tag.tmp"
-  mkdir "$rel/$tag.tmp"
-  cp "$dist/$name.tar.gz" "$dist/SHA256SUMS" "$dist/metadata.json" "$dist/build.json" "$rel/$tag.tmp/"
-  chmod -R a+rX "$rel/$tag.tmp"
-  mv "$rel/$tag.tmp" "$rel/$tag"
+  awk -v h="## $tag" '$0 == h {f = 1; next} /^## / {f = 0} f' "$here/../CHANGELOG.md" | sed '/./,$!d' > "$work/notes.md"
+  [ -s "$work/notes.md" ] || { echo "release/publish.sh: CHANGELOG.md has no section $tag" >&2; exit 1; }
+  printf '\nLeap for Lean %s. Install it with\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh -s -- %s\n```\n' \
+    "$lean" "$tag" >> "$work/notes.md"
+  gh release create "$tag" -R zksecurity/leap --verify-tag --title "leap $tag" --notes-file "$work/notes.md" \
+    --latest="$([ "$(tail -1 "$work/tags.txt" | cut -d' ' -f1)" = "$tag" ] && echo true || echo false)" \
+    "$dist/$name.tar.gz" "${files[@]}"
 fi
 
-# The release's binary cache (release/cache.sh's DIST/cache/FORMAT/KEY.tar.zst and .sha256) into ROOT/cache/LEAN/FORMAT/,
+# The release's binary cache (release/cache.sh's DIST/cache/FORMAT/KEY.tar.zst and .sha256) into CACHE/LEAN/FORMAT/,
 # each archive checked, written beside its place and renamed into it, its .sha256 last (the client reads an archive
-# only with it). A key published already stays as it is. ROOT/cache/LEAN/FORMAT/index.txt lists the keys.
+# only with it). A key published already stays as it is. CACHE/LEAN/FORMAT/index.txt lists the keys.
 for dir in "$dist"/cache/*/; do
   [ -d "$dir" ] || continue
   format=$lean/$(basename "$dir")
-  mkdir -p "$root/cache/$format"
-  chmod a+rX "$root/cache/$lean"
+  mkdir -p "$cache/$format"
+  chmod a+rX "$cache/$lean"
   for sum in "$dir"*.tar.zst.sha256; do
     [ -e "$sum" ] || continue
     archive=${sum%.sha256}
     key=$(basename "$archive" .tar.zst)
-    [ ! -e "$root/cache/$format/$key.tar.zst.sha256" ] || continue
+    [ ! -e "$cache/$format/$key.tar.zst.sha256" ] || continue
     (cd "$dir" && sha256sum -c --quiet "$(basename "$sum")")
-    cp "$archive" "$root/cache/$format/$key.tar.zst.tmp" && chmod 644 "$root/cache/$format/$key.tar.zst.tmp"
-    mv "$root/cache/$format/$key.tar.zst.tmp" "$root/cache/$format/$key.tar.zst"
-    cp "$sum" "$root/cache/$format/$key.tar.zst.sha256.tmp" && chmod 644 "$root/cache/$format/$key.tar.zst.sha256.tmp"
-    mv "$root/cache/$format/$key.tar.zst.sha256.tmp" "$root/cache/$format/$key.tar.zst.sha256"
+    cp "$archive" "$cache/$format/$key.tar.zst.tmp" && chmod 644 "$cache/$format/$key.tar.zst.tmp"
+    mv "$cache/$format/$key.tar.zst.tmp" "$cache/$format/$key.tar.zst"
+    cp "$sum" "$cache/$format/$key.tar.zst.sha256.tmp" && chmod 644 "$cache/$format/$key.tar.zst.sha256.tmp"
+    mv "$cache/$format/$key.tar.zst.sha256.tmp" "$cache/$format/$key.tar.zst.sha256"
   done
-  (cd "$root/cache/$format" && ls | sed -n 's/\.tar\.zst\.sha256$//p' | sort) > "$root/cache/$format/index.txt.tmp"
-  chmod 644 "$root/cache/$format/index.txt.tmp" && mv "$root/cache/$format/index.txt.tmp" "$root/cache/$format/index.txt"
+  (cd "$cache/$format" && ls | sed -n 's/\.tar\.zst\.sha256$//p' | sort) > "$cache/$format/index.txt.tmp"
+  chmod 644 "$cache/$format/index.txt.tmp" && mv "$cache/$format/index.txt.tmp" "$cache/$format/index.txt"
 done
 
-put() { chmod 644 "$root/$1.tmp" && mv "$root/$1.tmp" "$root/$1"; }
-# The indexes, from the published releases (ROOT/releases/LEAN/TAG).
-(cd "$root/releases" && for d in */*/; do
-  [ -d "$d" ] || continue
-  d=${d%/}; tag=${d#*/}; lean=${d%%/*}
-  case $tag in
-    *.tmp) ;;
-    v[0-9]*) echo "0 $tag $lean" ;;
-    [0-9]*.*-[0-9]*.*) echo "1 $tag $lean" ;;
-  esac
-done) | sort -V | cut -d' ' -f2- > "$root/tags.txt.tmp" && put tags.txt
-tail -1 "$root/tags.txt" | cut -d' ' -f1 > "$root/latest.tmp" && put latest
-active=$(tail -1 "$root/tags.txt" | cut -d' ' -f2)
-awk '{newest[$2] = $1} END {for (v in newest) print v, newest[v]}' "$root/tags.txt" | sort -V |
-  awk -v active="$active" '{print $1, $2, ($1 == active ? "active" : "maintenance")}' > "$root/versions.txt.tmp" && put versions.txt
-bash "$here/site.sh" "$root"
-echo "release/publish.sh: $tag published in $root (latest: $(cat "$root/latest"))"
+# The lists of releases, committed to main: a push that main moved under merges it first.
+cp "$work/tags.txt" "$work/versions.txt" "$here/"
+if ! git -C "$here" diff --quiet -- tags.txt versions.txt; then
+  git -C "$here" commit -q -m "release: $tag in the lists of releases" -- tags.txt versions.txt
+  for attempt in 1 2 3 4 5; do
+    git -C "$here" push -q origin HEAD:main && break
+    [ "$attempt" != 5 ] || { echo "release/publish.sh: could not push the lists of releases to main" >&2; exit 1; }
+    git -C "$here" fetch -q origin refs/heads/main:refs/remotes/origin/main
+    git -C "$here" merge -q --no-edit origin/main
+  done
+fi
+echo "release/publish.sh: $tag published (latest: $(tail -1 "$here/tags.txt" | cut -d' ' -f1))"

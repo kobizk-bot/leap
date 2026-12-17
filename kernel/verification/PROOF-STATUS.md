@@ -1,6 +1,6 @@
 # leap-kernel correctness proof: the first attempt (historical, 2026-11-27)
 
-> **Historical record, not current status.** This report describes the first proof attempt on the `kernel-proof` branch as it stood when that work was paused on 2026-11-27: a large body of work (about a million Lean lines) whose approach was then abandoned. The current proof is the refinement proof on `kernel-metatheory`, planned in `ideas/kernel-soundness/` on `stateful-layer-plan`; its coordination state is in `COORDINATOR.md` next to this file.
+> **Historical record, not current status.** This report describes the first proof attempt on the `kernel-proof` branch as it stood when that work was paused on 2026-11-27: a large body of work (about a million Lean lines) whose approach was then abandoned. The current proof is the refinement proof on `kernel-metatheory`, planned in `lab/ideas/kernel-soundness/` on `stateful-layer-plan`; its coordination state is in `COORDINATOR.md` next to this file.
 
 The proof work is paused. This report covers what is proved, what is open, why the proof is not converging, and the options for continuing. It describes `kernel-proof` at `163810d336` (2026-11-27 12:22 +0100). The proof lives on that branch, under `kernel/verification/aeneas/lean/Proof/`, and its open-input ledger is `kernel/verification/notes/OPEN-INPUTS.md` there.
 

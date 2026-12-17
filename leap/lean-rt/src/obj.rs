@@ -446,6 +446,14 @@ pub fn release_unused_small_objects() -> usize {
     })
 }
 
+/// Return completely empty small-object chunks whenever reserved bytes exceed 8 MiB, without geometric backoff.
+pub fn reclaim_unused_small_objects_now() -> usize {
+    with_free(|f| {
+        if f.reserved < (8 << 20) { return 0; }
+        release_empty_chunks(f)
+    })
+}
+
 fn release_empty_chunks(f: &mut Free) -> usize {
     if f.chunks.is_empty() { return 0; }
     // SAFETY: `f` is this thread's exclusive allocator state; every chunk in `f.chunks` was allocated with

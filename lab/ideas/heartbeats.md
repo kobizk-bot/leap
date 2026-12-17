@@ -45,7 +45,7 @@ A command owns the overlay comparison that exports its changes. Charge the work 
 
 A counted allocation of Lean code is one heartbeat, as in stock. A unit of a native path costs what that path's work costs the machine against it: the path's instructions per unit, measured in isolation, over the instructions lean-rt spends per counted allocation when it runs Lean code. The count is the Lean allocations plus, for each path, its units times its cost.
 
-- The reference is lean-rt's instructions per counted allocation, pooled over the commands of the compatibility corpus that run almost only Lean code (over 10,000 allocations, native units under 2% of them): 532 on the fixed VM (bx_zaughzk4), with the release build that R1 uses too.
+- The reference is lean-rt's instructions per counted allocation, pooled over the commands of the compatibility corpus that run almost only Lean code (over 10,000 allocations, native units under 2% of them): 532 on one fixed machine, with the release build that R1 uses too.
 - A path's cost comes from R1 (`r1_instructions_per_unit_by_path` in `elab/src/meta/unit_tests.rs`): the path's G4 case at two sizes, its own instructions being the case's less the other paths' units at their costs, measured before it. The costs are pinned in `units::PATH_COST`, in thousandths of an allocation.
 - Costs are measured, never tuned: never adjusted to make a command or a file fit a budget, never fitted to stock's counts. A command over stock under the measured costs is speed debt in leap.
 - A path is itemized only where the cost of one of its items varies too widely. Defeq's quick check compares whole terms structurally, so the pairs of nodes `Expr.eqv` visits are units of their own path, `eqv`, not part of a unification pair's cost.

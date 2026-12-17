@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""pr-check NUMBER HEAD_SHA: the CI of a pull request's head admitted to it (pr-watch.py): its merge with main checked by
+the merge's own CI plan and scripts (bench/ci/pr.json, bench/ci/job.sh), each job on a fresh VM with no credentials
+(ci-vm.sh); this host only orchestrates and posts the plan's statuses. Never pushes."""
+import concurrent.futures
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+REMOTE = Path(__file__).resolve().parent
+REPO = "zksecurity/leap"
+ROOT = Path.home() / "code/leap"
+SCRATCH = Path.home() / "code/leap-scratch"
+# The statuses of a head that conflicts with main, whose merge has no plan to read.
+CONFLICT_CONTEXTS = ("Leap / Internal CI", "Leap / CLI smoke and performance")
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def status(sha, context, state, description):
+    print(context, sha[:12], state, description, flush=True)
+    subprocess.run(["gh", "api", "--silent", f"repos/{REPO}/statuses/{sha}",
+                    "-f", f"state={state}", "-f", f"context={context}",
+                    "-f", "description=" + " ".join(description.split())[:140]], check=True, timeout=60)
+
+
+def approved_merge(number, sha):
+    # Fetch the PR ref even for forks. Never use a contributor-supplied branch name or URL.
+    git("fetch", "--quiet", "--no-tags", "origin", "refs/heads/main:refs/remotes/origin/main",
+        f"refs/pull/{number}/head")
+    # The base is the main checkout's commit (watch-main.sh fast-forwards it to origin/main every five minutes).
+    base = git("rev-parse", "HEAD")
+    if subprocess.call(["git", "merge-base", "--is-ancestor", base, "origin/main"]):
+        raise SystemExit("Run pr-check from the main checkout")
+    pr = json.loads(subprocess.check_output(["gh", "api", f"repos/{REPO}/pulls/{number}"], timeout=60))
+    if pr["state"] != "open" or pr["base"]["ref"] != "main" or pr["head"]["sha"] != sha:
+        raise SystemExit("Expected an open PR to main at the approved head. Review the current revision first.")
+    git("cat-file", "-e", sha + "^{commit}")
+    merged = subprocess.run(["git", "merge-tree", "--write-tree", "--no-messages", base, sha], text=True,
+                            capture_output=True)
+    if merged.returncode == 1:
+        for context in CONFLICT_CONTEXTS:
+            status(sha, context, "failure", f"main {base[:9]} · Conflicts with main: merge main into the branch")
+        raise SystemExit(f"PR #{number} at {sha} conflicts with main {base}")
+    if merged.returncode:
+        raise SystemExit(merged.stderr)
+    tree = merged.stdout.split("\n")[0]
+    merge = git("commit-tree", tree, "-p", base, "-p", sha, "-m", f"Check PR #{number} against {base}")
+    return base, merge
+
+
+def run_plan(sha, base, merge, out):
+    """The merge's CI plan (bench/ci/pr.json, ci-host.py plan): each job on a VM of its own (ci-vm.sh), at once; each
+    context's status, pending until its jobs end, then the worst of its jobs' results: a failing job's description, or
+    the context's own when they all pass."""
+    lines = subprocess.check_output([sys.executable, "-I", REMOTE / "ci-host.py", "plan", merge], text=True).splitlines()
+    contexts = dict(line.removeprefix("context ").split("\t", 1) for line in lines if line.startswith("context "))
+    jobs = [line.split(" ", 2) for line in lines if not line.startswith("context ")]
+    prefix = f"main {base[:9]} · "
+    for context in contexts:
+        status(sha, context, "pending", prefix + "running")
+
+    def job(name, vm_type):
+        subprocess.call([REMOTE / "ci-vm.sh", name, vm_type, merge, out / name])
+        state, description = subprocess.check_output(
+            [sys.executable, "-I", REMOTE / "ci-host.py", "status", out / name], text=True).rstrip("\n").split("\t", 1)
+        print(f"{name}: {state}: {description}", flush=True)
+        return state, description
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        results = dict(zip((name for name, *_ in jobs), pool.map(lambda j: job(j[0], j[1]), jobs)))
+    passed = True
+    for context, success in contexts.items():
+        mine = [(name, *results[name]) for name, _, c in jobs if c == context]
+        bad = [(n, s, d) for n, s, d in mine if s != "success"]
+        state = "error" if any(s == "error" for _, s, _ in bad) else "failure" if bad else "success"
+        detail = "; ".join(f"{n}: {d}" for n, _, d in bad) if bad else success if len(mine) > 1 else mine[0][2]
+        status(sha, context, state, prefix + detail)
+        passed &= state == "success"
+    return passed
+
+
+def main(args):
+    if args and args[0] in ("submit", "status", "logs", "cancel", "wait"):
+        command = "submit-pr" if args[0] == "submit" else args[0]
+        os.execv(REMOTE / "remote-job", ["remote-job", command, *args[1:]])
+    if len(args) != 2 or not re.fullmatch("[1-9][0-9]*", args[0]) or not re.fullmatch("[0-9a-f]{40}", args[1]):
+        raise SystemExit("usage: bench-internal/remote/pr-check [submit] NUMBER HEAD_SHA")
+    if REMOTE != ROOT / "bench-internal/remote":
+        raise SystemExit("Use the host main checkout")
+    os.chdir(ROOT)
+    number, sha = args
+    parent = SCRATCH / "gates"
+    parent.mkdir(exist_ok=True)
+    with (parent / f"pr-{number}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        base, merge = approved_merge(number, sha)
+        out = Path(tempfile.mkdtemp(prefix=f"pr-{number}-{sha[:12]}-", dir=parent))
+        print(f"Checking {sha} on {base} as {merge} in {out}", flush=True)
+        return int(not run_plan(sha, base, merge, out))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

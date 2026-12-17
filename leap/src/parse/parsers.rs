@@ -386,7 +386,7 @@ impl Parsers {
             k: Kinds::new(names),
             c: Consts::new(names),
             memo: Memo::default(),
-            builtin: Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), active: Default::default(), kinds: Default::default() },
+            builtin: Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds: Default::default() },
             aliases: FxHashMap::default(),
             alias_info: Rc::default(),
             decls: FxHashMap::default(),
@@ -1045,20 +1045,26 @@ impl Parsers {
     pub fn scope_once(&mut self, src: &mut Src, export: &Export, imports: &[Import], is_module: bool) -> Scope {
         let order = export.parser_sources(imports, is_module);
         let mut scope = self.builtin.clone();
+        let mut deferred: FxHashMap<Name, Vec<(Rc<str>, Entry)>> = FxHashMap::default();
         for m in &order {
-            self.apply_module_once(src, export, &mut scope, m);
+            self.apply_module_once_deferred(src, export, &mut scope, &mut deferred, m);
+        }
+        for (ns, list) in deferred {
+            scope.deferred_scoped.insert(ns, Rc::new(list));
         }
         scope
     }
     /// Discard parser-prefix caches and eval memos unused once a single-module build's starting
     /// scope has been constructed.
     pub fn release_single_module_scratch(&mut self) {
+        self.builtin = Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds: Default::default() };
         self.scopes = FxHashMap::default();
         self.layers = Vec::new();
         self.bases = FxHashMap::default();
         self.base_layers = FxHashMap::default();
         self.dependencies = FxHashSet::default();
         self.modules = FxHashMap::default();
+        self.lane_modules = FxHashMap::default();
         self.memo = self.memo.fresh();
         self.g.retain_decl_infos();
     }
@@ -1213,6 +1219,55 @@ impl Parsers {
         complete
     }
 
+    fn apply_module_once_deferred(
+        &mut self,
+        src: &mut Src,
+        export: &Export,
+        scope: &mut Scope,
+        deferred: &mut FxHashMap<Name, Vec<(Rc<str>, Entry)>>,
+        module: &str,
+    ) {
+        if export.module_entries_empty(module) {
+            return;
+        }
+        if let Some(entries) = self.module_get(module).cloned() {
+            for (ns, entry) in entries.iter() {
+                match ns {
+                    None => scope.apply(entry),
+                    Some(ns) => scope.scoped.entry(*ns).or_default().push_back(entry.clone()),
+                }
+            }
+            return;
+        }
+        if let Some(flat) = &self.flat
+            && let Some(entries) = flat.ps_module_slice(module)
+        {
+            flat.apply_flat_module(entries, scope);
+            return;
+        }
+        let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
+        let mut mod_rc: Option<Rc<str>> = None;
+        for (ns, e) in export.module_entries(module) {
+            if let Some(ns) = ns {
+                let mname = mod_rc.get_or_insert_with(|| Rc::from(module)).clone();
+                deferred.entry(ns).or_default().push((mname, e.to_owned()));
+                continue;
+            }
+            match self.read_view(src, &cats, e) {
+                Ok(x) => {
+                    if let Scoped::Category(c, _) = &x {
+                        cats.insert(*c);
+                    }
+                    scope.apply(&x);
+                }
+                Err(err) => {
+                    self.failures.push((Name::ANON, format!("{module}: {err}")));
+                }
+            }
+        }
+    }
+
+    #[allow(dead_code)]
     fn apply_module_once(&mut self, src: &mut Src, export: &Export, scope: &mut Scope, module: &str) {
         if export.module_entries_empty(module) {
             return;

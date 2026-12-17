@@ -25,6 +25,8 @@ pub(crate) mod plan;
 pub(crate) mod par;
 pub(crate) mod plan_cache;
 pub(crate) mod recovery;
+pub(crate) mod toml_parse;
+pub(crate) mod toml_workspace;
 pub(crate) mod user_cache;
 pub mod write;
 

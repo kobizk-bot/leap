@@ -3906,14 +3906,14 @@ private theorem installed_unmasked {sFl sOut : parse.Input} {k : Model.KM}
     ∀ blk ∈ sFl.views.installed_blocks.val, ∀ h ∈ blk.val,
       unmaskedRows sFl.views.partial_definitions.val g.rows h = g.rows h := by
   intro blk present h member
-  obtain ⟨entry, found, block⟩ := Model.forall₂_mem_left blocks present
-  obtain ⟨row, inWire, denoted⟩ := Model.forall₂_mem_left block member
+  obtain ⟨entry, found, block⟩ := List.Forall₂.mem_left blocks present
+  obtain ⟨row, inWire, denoted⟩ := List.Forall₂.mem_left block member
   obtain ⟨inEntries, owned⟩ := List.mem_filter.mp found
   have rowOwner := Model.KM.ownerOf_of_mem inv inEntries ((entry.wireRows_mem_iff row).mp inWire)
   rw [beq_iff_eq.mp owned, ← owner] at rowOwner
   apply unmaskedRows_of_not_mem
   intro d hd same
-  obtain ⟨mask, inMask, _, _, _, named, _⟩ := Model.forall₂_mem_left rep.views.maskedExact hd
+  obtain ⟨mask, inMask, _, _, _, named, _⟩ := List.Forall₂.mem_left rep.views.maskedExact hd
   rw [same] at named
   have eq := named.functional (denoted.mono back)
   exact rep.views.maskOwners v active mask inMask (eq.symm ▸ rowOwner)

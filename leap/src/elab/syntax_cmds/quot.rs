@@ -1148,11 +1148,11 @@ enum Check {
 enum Bind {
     None,
     /// `have x := __discr`.
-    Var(Name),
+    Var(Syntax),
     /// `have x := @TSyntax.mk ks __discr`.
-    TSyntax(Name, Vec<Name>),
+    TSyntax(Syntax, Vec<Name>),
     /// `have x := @TSyntaxArray.mk ks (Syntax.getArgs __discr)` and the like for splices.
-    Splice(Name, Vec<Name>, String, String),
+    Splice(Syntax, Vec<Name>, String, String),
     /// `x@p`: `p`'s, then `have x := __discr`.
     At(Name, Box<Bind>),
 }
@@ -1169,10 +1169,10 @@ enum Head {
     /// A splice between fixed patterns. Its arguments match a slice of the discriminant's children.
     Slice { prefix: usize, suffix: usize, args: Vec<Stx> },
     /// An optional splice `$[contents]?` as the whole node (`quoted`), binding the antiquotations `ids` in it.
-    OptSplice { quoted: Stx, contents: Vec<Stx>, ids: Vec<Name> },
+    OptSplice { quoted: Stx, contents: Vec<Stx>, ids: Vec<Syntax> },
     /// A splice `$[contents]*` (`$[contents],*` with `sep_by`) as the whole node (`quoted`), binding the arrays of
     /// the antiquotations `ids` in it.
-    ManySplice { quoted: Stx, contents: Vec<Stx>, ids: Vec<Name>, sep_by: bool },
+    ManySplice { quoted: Stx, contents: Vec<Stx>, ids: Vec<Syntax>, sep_by: bool },
     /// `x@p` of a node or splice pattern `p`: `p`'s test and expansion, the right-hand side under `have x := __discr`.
     At(Name, Box<Head>),
 }
@@ -1198,7 +1198,7 @@ impl<H: Host> Q<'_, H> {
     fn head(&mut self, pat: &Pat) -> R<Head> {
         match pat {
             Pat::Hole => Ok(Head::Unconditional(Bind::None)),
-            Pat::Var(x) => Ok(Head::Unconditional(Bind::Var(*x))),
+            Pat::Var(x) => Ok(Head::Unconditional(Bind::Var(Syntax::ident(*x)))),
             Pat::At(x, p) => Ok(match self.head(p)? {
                 Head::Unconditional(b) => Head::Unconditional(Bind::At(*x, Box::new(b))),
                 Head::Antiquot(ks, b) => Head::Antiquot(ks, Bind::At(*x, Box::new(b))),
@@ -1212,7 +1212,7 @@ impl<H: Host> Q<'_, H> {
                     // `have $(getAntiquotTerm quoted) := __discr`: an identifier binds the token, `_` nothing.
                     let t = self.antiquot_term(quoted);
                     return match &t {
-                        Stx::Ident(_, _, x, _) => Ok(Head::Unconditional(Bind::Var(*x))),
+                        Stx::Ident(..) => Ok(Head::Unconditional(Bind::Var(t.to_syntax()))),
                         _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Ok(Head::Unconditional(Bind::None)),
                         _ => Err("unsupported antiquotation kind in pattern".into()),
                     };
@@ -1223,7 +1223,7 @@ impl<H: Host> Q<'_, H> {
                     let c = self.canonical_antiquot(quoted);
                     let t = self.antiquot_term(&c);
                     let b = match &t {
-                        Stx::Ident(_, _, x, _) => Bind::TSyntax(*x, ks.clone()),
+                        Stx::Ident(..) => Bind::TSyntax(t.to_syntax(), ks.clone()),
                         _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Bind::None,
                         _ => return Err("unsupported antiquotation kind in pattern".into()),
                     };
@@ -1244,7 +1244,7 @@ impl<H: Host> Q<'_, H> {
                         _ => String::new(),
                     };
                     return Ok(Head::Unconditional(match &t {
-                        Stx::Ident(_, _, x, _) => Bind::Splice(*x, ks, sk, sep),
+                        Stx::Ident(..) => Bind::Splice(t.to_syntax(), ks, sk, sep),
                         _ if kind_is(self.h, &t, "Lean.Parser.Term.hole") => Bind::None,
                         _ => return Err("unsupported antiquotation kind in pattern".into()),
                     }));
@@ -1253,7 +1253,9 @@ impl<H: Host> Q<'_, H> {
                     let k = self.h.st_ref().names.display(k).to_string();
                     let splice = arg(quoted, 0);
                     let contents = arg(&splice, 3).args().to_vec();
-                    let ids = antiquotation_ids(&mut self.h.st().names, &splice)?.into_iter().filter_map(|id| id.ident_name()).collect();
+                    // The generated binders and their uses share the source identifier. Lean's linter
+                    // groups the aliases introduced by the splice by that source range.
+                    let ids = antiquotation_ids(&mut self.h.st().names, &splice)?;
                     return Ok(if k == "optional" {
                         Head::OptSplice { quoted: quoted.clone(), contents, ids }
                     } else {
@@ -1317,12 +1319,12 @@ impl<H: Host> Q<'_, H> {
         let d = Syntax::ident(discr);
         match b {
             Bind::None => rhs,
-            Bind::Var(x) => self.binding("have", Syntax::ident(*x), d, rhs),
+            Bind::Var(x) => self.binding("have", x.clone(), d, rhs),
             Bind::TSyntax(x, ks) => {
                 let ks = self.q_names(ks);
                 let mk = self.explicit("Lean.TSyntax.mk");
                 let v = self.app(mk, vec![ks, d]);
-                self.binding("have", Syntax::ident(*x), v, rhs)
+                self.binding("have", x.clone(), v, rhs)
             }
             Bind::Splice(x, ks, kind, sep) => {
                 let ks = self.q_names(ks);
@@ -1345,7 +1347,7 @@ impl<H: Host> Q<'_, H> {
                         self.app(mk, vec![ks, sep, args])
                     }
                 };
-                self.binding("have", Syntax::ident(*x), v, rhs)
+                self.binding("have", x.clone(), v, rhs)
             }
             Bind::At(x, inner) => {
                 let r = self.bind_rhs(inner, discr, rhs);
@@ -1638,9 +1640,9 @@ impl<H: Host> Q<'_, H> {
                 let unit = self.cid("Unit.unit");
                 let mut nones = vec![unit.clone()];
                 let mut somes = vec![unit];
-                for &x in &ids {
+                for x in &ids {
                     nones.push(self.cid("Option.none"));
-                    somes.push(self.capp("Option.some", vec![Syntax::ident(x)]));
+                    somes.push(self.capp("Option.some", vec![x.clone()]));
                 }
                 let call_none = self.app(yes_id.clone(), nones);
                 let call_some = self.app(yes_id.clone(), somes);
@@ -1652,7 +1654,7 @@ impl<H: Host> Q<'_, H> {
                 let body = self.node("termIfThenElse", vec![Syntax::atom("if"), is_none, Syntax::atom("then"), call_none, Syntax::atom("else"), inner]);
                 let hole = self.node("Lean.Parser.Term.hole", vec![Syntax::atom("_")]);
                 let mut binders = vec![hole];
-                binders.extend(ids.iter().map(|&x| Syntax::ident(x)));
+                binders.extend(ids);
                 self.let_delayed(yes_id, binders, y, body)
             }
             Head::ManySplice { contents, ids, sep_by, .. } => {
@@ -1666,13 +1668,12 @@ impl<H: Host> Q<'_, H> {
                 if sep_by {
                     elems = self.capp("Array.getSepElems", vec![elems]);
                 }
-                let id_stx: Vec<Syntax> = ids.iter().map(|&x| Syntax::ident(x)).collect();
-                let tuple = self.mk_tuple(&id_stx);
-                let res = if let [one] = id_stx.as_slice() {
+                let tuple = self.mk_tuple(&ids);
+                let res = if let [one] = ids.as_slice() {
                     one.clone()
                 } else {
                     let tuples = Syntax::ident(self.fresh("tuples"));
-                    for id in &id_stx {
+                    for id in &ids {
                         let proj = self.fun_pat(tuple.clone(), id.clone());
                         let m = self.capp("Array.map", vec![proj, tuples.clone()]);
                         y = self.binding("have", id.clone(), m, y);

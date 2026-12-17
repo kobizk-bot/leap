@@ -24,7 +24,7 @@ timed() {
 timed stock-olean bash bench/gate/stock-olean.sh "$out/stock-olean" > "$out/stock-olean.log" 2>&1 &
 olean=$!
 timed checkpoints bash bench/gate/checkpoints.sh "$out/checkpoints" > "$out/checkpoints.log" 2>&1 || status=1
-LEAP_TOOLCHAIN=$HOME/code/leap-scratch/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD) \
+LEAP_TOOLCHAIN=$HOME/code/leap-scratch/deps/leap/$(python3 -B bench/leapmeta-key.py dir HEAD) \
   timed lsp python3 -B bench/lsp/session.py "$out/lsp" > "$out/lsp.log" 2>&1 || status=1
 wait "$olean" || status=1
 exit "$status"

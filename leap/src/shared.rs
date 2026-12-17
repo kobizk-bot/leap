@@ -304,10 +304,15 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
     pub fn contains_key(&self, key: &K) -> bool { self.get(key).is_some() }
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if !self.frozen && self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
-            let old = base.insert(key, value);
-            self.len += usize::from(old.is_none());
-            return old;
+        if !self.frozen && self.changes.is_empty() {
+            if self.base.is_empty() && Rc::strong_count(&self.base) > 1 {
+                self.base = Rc::new(rustc_hash::FxHashMap::default());
+            }
+            if let Some(base) = Rc::get_mut(&mut self.base) {
+                let old = base.insert(key, value);
+                self.len += usize::from(old.is_none());
+                return old;
+            }
         }
         let old = self.get(&key).cloned();
         self.len += usize::from(old.is_none());
