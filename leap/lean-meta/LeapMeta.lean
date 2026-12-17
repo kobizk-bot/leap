@@ -4120,7 +4120,7 @@ def runVersoDoc (s : FrameSpec) (stx : Syntax) :
     else
       let tctx := s.termContext
       Command.liftTermElabM do
-        Meta.setMCtx s.mctx
+        setMCtx s.mctx
         Meta.withLCtx s.lctx s.localInstances do
           withReader (fun ctx => { ctx with sectionVars := tctx.sectionVars, sectionFVars := tctx.sectionFVars }) do
             addVersoDocString stx[0].getId stx[2] ⟨stx[1]⟩) stx
