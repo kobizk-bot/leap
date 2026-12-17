@@ -6080,28 +6080,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Elaborate a declaration's Verso doc comment (`Leap.runVersoDoc`) in the local context `lctx` captured before
-    /// `addDecl`, matching Lean's `addPreDefDocs docCtx`.
-    pub(super) fn lean_verso_doc(&mut self, lctx: crate::meta::Ctx, stx: &crate::parse::stx::Stx) -> R<()> {
-        let Some(mut meta) = Meta::enter(self) else { return err("addVersoDocString needs the meta layer") };
-        let Some(f) = meta.rt.find_str("Leap.runVersoDoc") else {
-            return err("meta layer: no IR for Leap.runVersoDoc");
-        };
-        let out = meta.core_run(false, "addVersoDocString", |meta| {
-            let l = syntax::to_lean_cached(&mut meta.rt.host, stx);
-            meta.run_lean_command_in(lctx, l.clone(), |rt, spec| {
-                let out = rt.call_objs(f, vec![spec.erase(), l.erase(), Obj::scalar(0)])?;
-                out.downcast::<lean_rt::view::IoResult<CommandOut>>().map_err(lean_rt::interp::Trap)
-            })
-        });
-        drop(meta);
-        match out {
-            Ok(Some(recs)) => self.take_records(recs),
-            Ok(None) => err("unexpected syntax addVersoDocString"),
-            Err(msg) => err(msg),
-        }
-    }
-
     /// Fast path for plain Markdown `moduleDoc` commands (`/-! ... -/`): adds the `ModuleDoc` directly to
     /// `moduleDocExt` without building a `Command.State` frame. Returns `Ok(false)` if Verso module docs are
     /// present so the caller falls back to `Lean.Elab.Command.elabModuleDoc` for its error path.
@@ -6172,7 +6150,7 @@ impl<C: Core> Elab<C> {
 
     /// Elaborate a declaration's Verso doc comment (`Leap.runVersoDoc`) in the local context `lctx` captured before
     /// `addDecl`, matching Lean's `addPreDefDocs docCtx`.
-    pub(super) fn lean_verso_doc(&mut self, lctx: crate::meta::Ctx, stx: &crate::parse::stx::Stx) -> R<()> {
+    pub(super) fn lean_verso_doc(&mut self, lctx: crate::meta::Ctx, stx: &crate::syntax::Syntax) -> R<()> {
         let Some(mut meta) = Meta::enter(self) else { return err("addVersoDocString needs the meta layer") };
         let Some(f) = meta.rt.find_str("Leap.runVersoDoc") else {
             return err("meta layer: no IR for Leap.runVersoDoc");

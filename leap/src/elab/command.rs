@@ -1381,7 +1381,7 @@ impl<C: Core> Elab<C> {
                 .decl_doc_lctx
                 .filter(|&(_, g)| g == self.reset_generation)
                 .map_or(crate::meta::Ctx(0), |(c, _)| c);
-            return self.lean_verso_doc(lctx, &Stx::of_syntax(&args));
+            return self.lean_verso_doc(lctx, &args);
         }
         let has_text = (body.kind() == self.m.n("Lean.Parser.Command.commentBody") && body.arg(0).atom_val().is_some())
             || body.atom_val().is_some();
