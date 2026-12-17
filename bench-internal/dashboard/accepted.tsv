@@ -1,2 +1,0 @@
-# Regressions accepted as they are (velocity.py closes them): culprit commit, ISO time, reason; tab-separated.
-f0d449242410	2026-12-07T07:40:00+00:00	measurement correction: the native compiler's tools' instructions are counted (Aeneas total +163 G with +168 G newly counted tools, categorized work +2.8 G; 8-core span +101 G)

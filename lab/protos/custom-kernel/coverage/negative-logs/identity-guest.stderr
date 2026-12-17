@@ -1,7 +1,0 @@
-stderr:
-stderr: thread '<unnamed>' (1) panicked at /tmp/zklean-sp1-build-v6.10.0/source/vendor/nanoda/src/tc.rs:981:71:
-stderr: assertion failed: self.def_eq(u, v)
-stderr: stack backtrace:
-stderr: note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
-stderr: assertion failed: self.def_eq(u, v)
-Error: guest execution failed with exit code 1

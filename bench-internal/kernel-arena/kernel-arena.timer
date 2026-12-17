@@ -1,9 +1,0 @@
-[Unit]
-Description=leap Kernel Arena Mathlib run, daily
-
-[Timer]
-OnCalendar=*-*-* 05:00 Europe/Berlin
-Persistent=true
-
-[Install]
-WantedBy=timers.target

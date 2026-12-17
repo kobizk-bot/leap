@@ -1,4 +1,3 @@
 module	reason	build_or_check
 Kernel.FunsExternal_Template	Extractor template for external function signatures.	check_external_templates.py checks linked names and digests. Its emitted Lean checks verify signatures when elaborated.
 Kernel.TypesExternal_Template	Extractor template for external type signatures.	check_external_templates.py checks linked names and digests. Its emitted Lean checks verify signatures when elaborated.
-Probe.Unwind	Examples that exercise the `peel` tactic of `Layered.Check.Unwind` on extracted kernel calls.	Outside the documented manual targets. No release lane checks its proof.

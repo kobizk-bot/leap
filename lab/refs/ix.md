@@ -23,4 +23,4 @@ From the README and `docs/`:
 
 ## Relevance
 
-Goals 1 and 2, and the closest existing system to the [content-addressed store](../ideas/content-addressed-store.md): alpha-invariant content addresses for every Lean declaration, a checker with a consistency proof, sharded zk proving of environment checking, and peer-to-peer distribution of addressed data. Its address scheme is a third one to compare with dean's addresses and zklean's identities. Whether its sharded proofs of Init reach Mathlib, and at what cost, is the measurement to watch.
+Goals 1 and 2, and the closest existing system to the [content-addressed store](../ideas/content-addressed-store.md): alpha-invariant content addresses for every Lean declaration, a checker with a consistency proof, sharded zk proving of environment checking, and peer-to-peer distribution of addressed data. Its address scheme is one to compare with zklean's identities. Whether its sharded proofs of Init reach Mathlib, and at what cost, is the measurement to watch.

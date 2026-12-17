@@ -1,9 +1,0 @@
-[Unit]
-Description=leap runner duties (ten-minutes), every ten minutes
-
-[Timer]
-OnCalendar=*:0/10
-AccuracySec=1s
-
-[Install]
-WantedBy=timers.target

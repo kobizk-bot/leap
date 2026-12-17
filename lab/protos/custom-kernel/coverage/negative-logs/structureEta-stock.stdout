@@ -1,2 +1,0 @@
-Lean default kernel rejects the solution: while replaying declaration 'Coverage.structureEta':
-(kernel) invalid reference to undefined universe level parameter 'u'

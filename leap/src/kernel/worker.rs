@@ -4182,7 +4182,7 @@ fn replay_bootstrap_sections(kernel: &mut Kernel, partial_axioms: &[(u32, WireNa
         const BATCH: usize = 64;
         std::thread::scope(|scope| -> Result<(), String> {
             let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Vec<u8>, String>>(BATCH);
-            scope.spawn(move || {
+            let reader = scope.spawn(move || {
                 for chunk in tail.chunks(BATCH) {
                     let batch = crate::build::par::map(chunk, |(_, at)| read_section_bytes(at));
                     for item in batch {
@@ -4211,6 +4211,7 @@ fn replay_bootstrap_sections(kernel: &mut Kernel, partial_axioms: &[(u32, WireNa
                 }
             }
             drop(rx);
+            reader.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
             result
         })?;
     }

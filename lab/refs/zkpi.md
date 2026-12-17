@@ -10,7 +10,7 @@ The paper's §7.2 evaluates 2,000 sampled theorems, half from each library: 57.9
 
 ## Verified
 
-Our [controlled coverage probes](../protos/custom-kernel/coverage/README.md) reproduce quotient and eta failures in the pinned implementation. A small indexed case reaches circuit compilation, while a `Nat.le_trans` certificate fails native simulation despite passing the native checker. The identity control produces a verified proof. These are seven selected cases, not a reproduction of the paper's library-wide sample.
+Our coverage probes reproduce quotient and eta failures in the pinned implementation. A small indexed case reaches circuit compilation, while a `Nat.le_trans` certificate fails native simulation despite passing the native checker. The identity control produces a verified proof. These are seven selected cases, not a reproduction of the paper's library-wide sample.
 
 ## Relevance
 

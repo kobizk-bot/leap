@@ -1,9 +1,0 @@
-[Unit]
-Description=leap qualified speed session, nightly
-
-[Timer]
-OnCalendar=*-*-* 00:30 UTC
-Persistent=true
-
-[Install]
-WantedBy=timers.target

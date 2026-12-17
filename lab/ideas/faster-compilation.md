@@ -2,13 +2,13 @@
 
 ## Goals
 
-1 (fast building and checking), 4 (tooling). Status: proposal; no new benchmark results. [Discussion](../discussion/faster-compilation.md).
+1 (fast building and checking), 4 (tooling).
 
 ## Sketch
 
 Optimize the wall time between an edit and usable feedback, and separately the time to a complete build or independent verification. Here “compilation” includes orchestration, imports, elaboration, proof checking, code generation and native compilation; measuring them separately prevents optimizing the wrong phase.
 
-The [existing sample](../bench/kernel-share.md) puts import at 38–54% of per-file CPU time and kernel checking near 4–5% on randomly selected files. It is a small sample with prebuilt dependencies, not a full-build profile. The [build-pipeline reference](../refs/lean-build-pipeline.md) describes upstream work on artifact caching, private interfaces, parallelism and incrementality. Establish the baseline on the pinned toolchain before adding competing machinery.
+On randomly selected files with prebuilt dependencies, import takes the largest share of per-file CPU time and kernel checking a small one; a full-build profile is still needed. The [build-pipeline reference](../refs/lean-build-pipeline.md) describes upstream work on artifact caching, private interfaces, parallelism and incrementality. Establish the baseline on the pinned toolchain before adding competing machinery.
 
 Investigate in this order, revising the order if measurement disagrees:
 
@@ -16,7 +16,7 @@ Investigate in this order, revising the order if measurement disagrees:
 2. **Keep imports and elaborator state warm.** Prototype a persistent worker for a fixed toolchain and project snapshot. Reuse a valid command prefix after edits, then re-elaborate the affected suffix. Measure startup, IPC, state validation and memory alongside in-worker time. The [turbo-lean review](../refs/turbo-lean.md) demonstrates why internal millisecond timings alone are insufficient.
 3. **Reduce avoidable elaboration.** Profile expensive typeclass search, simplification, generated terms and repeated metaprograms. Try localized source or tactic changes before a compiler fork. Reusing declarations below an edit requires accounting for parser and elaborator state, including notation, instances, attributes, options and plugins; declaration dependency hashes alone do not capture this.
 4. **Tune code generation and scheduling where they matter.** Separate proof feedback from runnable artifacts when the workflow permits it; build required metaprogram/native dependencies before use. Measure job counts, critical path and memory pressure. More workers can increase wall time through contention.
-5. **Reuse dean results.** Add statement lookup for repeated proof work and [decide optimizations](faster-decide.md) for costly fresh computation. Report their contribution separately from general compilation changes.
+5. **Reuse checked results.** Add statement lookup for repeated proof work (as dean does) and [decide optimizations](faster-decide.md) for costly fresh computation. Report their contribution separately from general compilation changes.
 
 An additional workflow experiment is to [disable local kernel type checking](skip-local-type-checking.md) during iteration and defer or offload full validation. Measure both local feedback and time to a checked result.
 

@@ -4,7 +4,7 @@ The elaborator, kernel worker and CLI run in the same `leap-elab` executable. Th
 
 ## Read the data
 
-The compressed compiler data lives in `~/artifacts/kernel-consumers/TAG/`. On a Boat worker, unpack the matching published release into `dist` and its inventory archive into `data`. Check the archive and both deployed executables with the `check-data.py` matching that release record's schema. For a historical release record such as `v0.1.5`, run `check-data.py` from the inventory revision that introduced that release record. Current captures produced by this `summarize.py` include `modeSummary`, `processHandoffModes`, and `unresolvedByMode` and are checked with this `check-data.py`. With `tools`, `record`, and `archives` set to absolute paths for the matching inventory directory, release record, and artifact directory for `TAG`, run
+Unpack the published release into `dist` and its compressed compiler-inventory archive into `data`. Verify the archive checksum and check both deployed executables with the `check-data.py` matching that release record's schema. Captures produced by this `summarize.py` include `modeSummary`, `processHandoffModes`, and `unresolvedByMode`, and are checked with this `check-data.py`. With `tools`, `record`, and `archives` set to absolute paths for this inventory directory, the matching release record (`releases/<tag>`), and the directory holding `$TAG-compiler-inventory.tar.zst`, run
 
 ```bash
 (cd "$archives" && sha256sum -c "$record/archive.sha256")
@@ -25,15 +25,13 @@ Use the release checkout, its original build path, Cargo profile, toolchain and 
 
 ```bash
 bash "$tools/build-observer.sh" "$work/observe"
-python3 "$tools/replay.py" "$checkout/elab" "$work/cargo-build.log" "$dist/bin" "$work/capture" "$work/observe"
+python3 "$tools/replay.py" "$checkout/leap" "$work/cargo-build.log" "$dist/bin" "$work/capture" "$work/observe"
 python3 "$tools/summarize.py" "$work/capture" "$work/summary"
 python3 "$tools/native.py" "$dist/bin/native" "$dist/bin" "$work/native"
 ```
 
 The replay checks both executable digests and reads the compiler argv from Cargo's verbose output. It recovers build-script settings from the normal build, checks them against rustc's dependency files, captures the binary, client library, launcher, runtime and kernel compilations, and stops before code generation. Each target directory includes its argv, effective target configuration, typed bodies and calls, monomorphic instances and references. The site numbers are local to the archived capture.
 
-For v0.1.5 the verbose log comes from a byte-identical reproduction. The build used the published source path and the mimalloc timestamp recorded in the release binary, with the epoch given in `release.json`. In this version a lane communicates with a forked kernel worker. Its child resumes the request loop, and SIGUSR1 sets the cancellation flag read by checks under `with_limits`.
-
-Two sites in the v0.1.5 binary have no Rust target candidate. The native adapter call reads the function and adapter pair installed from a module descriptor. The shipped table is in the archive. The other site calls a boxed task-completion callback in `lean-rt/src/tasks/blocking.rs`. Its queue starts empty, the source producer is `background_task`, and the matching producer has no monomorphic instance in the captured binary. Both sites stay in the data. The release's meta extern table registers kernel operations through the host. The exported runtime symbol `leap_call_export` dispatches by Lean name.
+A capture requires a byte-identical reproduction of the deployed `leap-elab` and `leap-launch` binaries, using the source path, toolchain, and build metadata recorded in `release.json`. Any indirect call site without a Rust target candidate in the captured crates (such as a native adapter call loaded from a module descriptor, or a callback whose producer has no monomorphic instance in the binary) remains in the data with an empty candidate list and must be assessed separately, alongside the meta extern table and the exported `leap_call_export` runtime dispatch symbol.
 
 `check-data.py` checks the identity and internal consistency of this data. A production soundness claim also requires the matching extracted kernel image and a reviewed interpretation covering every inventoried operation.

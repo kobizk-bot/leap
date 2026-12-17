@@ -1,4 +1,0 @@
-Summary transcribed from observed process output; the full raw progress log was not retained.
-con-ron: check done: 747182/747182 t=139.281s (check 81.792s)
-con-ron: done: parse 32.176s, install 25.313s, check 81.792s, 4 workers t=139.281s
-con-ron: accepted 753993 declarations (--verified)

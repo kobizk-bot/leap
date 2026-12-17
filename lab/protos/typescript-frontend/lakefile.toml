@@ -1,8 +1,0 @@
-name = "ts-frontend"
-defaultTargets = ["TsFrontend", "Examples"]
-
-[[lean_lib]]
-name = "TsFrontend"
-
-[[lean_lib]]
-name = "Examples"

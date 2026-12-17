@@ -19,7 +19,7 @@ The Aeneas fork’s standalone Lake configuration defaults to Mathlib `v4.36.0-r
 
 ## 2. One-command extraction and build
 
-Run on a VM (never on the host; run at most one `aeneas` process at a time on a 15 GB VM):
+Requires ~7 GB RAM (run at most one `aeneas` process at a time on a 15 GB machine):
 
 ```bash
 cd kernel/verification/refinement

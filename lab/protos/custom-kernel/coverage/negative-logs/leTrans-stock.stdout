@@ -1,5 +1,0 @@
-Lean default kernel rejects the solution: while replaying declaration 'Coverage.leTrans':
-(kernel) declaration type mismatch, 'Coverage.leTrans' has type
-  Type 1
-but it is expected to have type
-  ∀ {n m k : Nat}, LE.le n m → LE.le m k → LE.le n k

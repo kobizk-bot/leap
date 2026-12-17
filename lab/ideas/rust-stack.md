@@ -10,7 +10,7 @@ A new elaborator for Lean's surface language, written in Rust around one engine 
 
 ### Why a new elaborator
 
-Swapping Lean's C++ layer (runtime, kernel, interpreter) while keeping the elaborator's Lean code and its metaprogramming API is bounded: on Mathlib files, an API-compatible stack gains about 3×, at most 5×, unless it does less work ([elaboration profile](../bench/elaboration-profile.md)). The larger gains, smalltt's 11 to 50× on elaboration-heavy code ([smalltt](../refs/smalltt.md)), need a different term representation and different algorithms inside unification and reduction, which Lean's `Expr` and `MetaM` fix. Forking Lean's elaborator in Lean itself would pay the same porting cost and stay limited by Lean's runtime, where reference counting and allocation take 27% of elaboration time.
+Swapping Lean's C++ layer (runtime, kernel, interpreter) while keeping the elaborator's Lean code and its metaprogramming API is bounded: on Mathlib files, an API-compatible stack gains about 3×, at most 5×, unless it does less work. The larger gains, smalltt's 11 to 50× on elaboration-heavy code ([smalltt](../refs/smalltt.md)), need a different term representation and different algorithms inside unification and reduction, which Lean's `Expr` and `MetaM` fix. Forking Lean's elaborator in Lean itself would pay the same porting cost and stay limited by Lean's runtime, where reference counting and allocation take 27% of elaboration time.
 
 ### Why Rust
 
@@ -26,17 +26,17 @@ Swapping Lean's C++ layer (runtime, kernel, interpreter) while keeping the elabo
 - Instance search, with results cached across files and builds.
 - `simp`: the rewriting loop, the lemma index and congruence.
 - Decision procedures: `omega`, `ring`, `linarith` and the core of `norm_num`.
-- The kernel, the [content-addressed declaration store](content-addressed-store.md), and an incremental query engine at declaration granularity, in the style of rust-analyzer's `salsa`, in a long-running process instead of one process per file.
+- The kernel, a [content-addressed declaration store](content-addressed-store.md), and an incremental query engine at declaration granularity, in the style of rust-analyzer's `salsa`, in a long-running process instead of one process per file.
 
-On Mathlib files the term core alone is 28% of CPU and sits under at least 47% of non-import time, and instance search under at least 32% ([elaboration profile](../bench/elaboration-profile.md)).
+On Mathlib files the term core alone is 28% of CPU and sits under at least 47% of non-import time, and instance search under at least 32%.
 
 ### Metaprogramming (slow path, Lean)
 
-Tactics, term and command elaborators, macros, notations, linters and commands are written in Lean against a meta API and call into the engine. Today this layer costs about 14% of Mathlib's CPU, mostly because it is interpreted; compiled, with fast engine calls underneath, it is a small share.
+Tactics, term and command elaborators, macros, notations, linters and commands are written in Lean against a meta API and call into the engine. In stock Lean this layer costs about 14% of Mathlib's CPU, mostly because it is interpreted; compiled, with fast engine calls underneath, it is a small share.
 
 Extensions that are data, such as `@[simp]` lemmas, instances and attributes, stay on the fast path. Extensions that are code, such as simprocs, `norm_num` and `positivity` extensions and unification hints, become Lean callbacks that the engine invokes: slower per call, but rare.
 
-`Expr` is handled the way Lean handles `Nat`, an inductive type in the logic with a different runtime representation. To Lean code it remains the inductive type with `.app f a` and `.const n us`; at runtime it is a handle into the engine's term store. A handle carries its constructor tag, the fields Lean code has read and its `Expr.data`, so compiled code matches on handles, reads their fields and builds applications over them (computing the new node's `data` as Lean does) without calling the engine; only a field's first read and the engine's own operations (`instantiate`, `whnf`, `isDefEq`) cross. A term Lean code builds is an ordinary Lean object until it reaches the engine, which then takes it into its store. Terms are not laid out as Lean objects: the store keeps its hash-consed layout, and a handle costs a few words. Metavariables, local contexts and the environment live in the engine and are reached through the functions Lean code already uses (`MVarId.assign`, `getLocalDecl`, `isDefEq`). The slow path can therefore be Lean's own `MetaM` API implemented on the engine, so that Mathlib's tactics run from source with no conversion at the boundary. What can still differ is behavior: changing one unification heuristic breaks 13 of 96 Mathlib files ([elaborator sensitivity](../bench/elaborator-sensitivity.md)), so compatibility is a list of fixes rather than a rewrite.
+`Expr` is handled the way Lean handles `Nat`, an inductive type in the logic with a different runtime representation. To Lean code it remains the inductive type with `.app f a` and `.const n us`; at runtime it is a handle into the engine's term store. A handle carries its constructor tag, the fields Lean code has read and its `Expr.data`, so compiled code matches on handles, reads their fields and builds applications over them (computing the new node's `data` as Lean does) without calling the engine; only a field's first read and the engine's own operations (`instantiate`, `whnf`, `isDefEq`) cross. A term Lean code builds is an ordinary Lean object until it reaches the engine, which then takes it into its store. Terms are not laid out as Lean objects: the store keeps its hash-consed layout, and a handle costs a few words. Metavariables, local contexts and the environment live in the engine and are reached through the functions Lean code already uses (`MVarId.assign`, `getLocalDecl`, `isDefEq`). The slow path can therefore be Lean's own `MetaM` API implemented on the engine, so that Mathlib's tactics run from source with no conversion at the boundary. What can still differ is behavior: changing one unification heuristic breaks 13 of 96 Mathlib files, so compatibility is a list of fixes rather than a rewrite.
 
 Meta code is Lean code, so the elaborator also handles Lean as a programming language (`do` notation, structures, typeclasses, `match`), which the mathematics needs anyway.
 
@@ -88,12 +88,4 @@ The stack imports Mathlib's elaborated results rather than re-elaborating its so
 
 ## Builds on
 
-[smalltt](../refs/smalltt.md), [leap-kernel](../../kernel/README.md), [Lean's build pipeline](../refs/lean-build-pipeline.md) (including what is not written in Lean), [the `.olean` format](../refs/olean.md), [content-addressed declaration store](content-addressed-store.md), [zk proofs of kernel checking](zk-kernel.md), [elaboration profile](../bench/elaboration-profile.md), [elaborator sensitivity](../bench/elaborator-sensitivity.md), [Mathlib slices](../../bench/mathlib-slices.md).
-
-## Open questions
-
-- How large is the `MetaM` surface the slow path must implement? Count the distinct `Lean.Meta`, `Lean.Elab` and `Lean.Core` functions referenced by Mathlib, Batteries and Aesop.
-- How much of Lean's surface language does the first milestone need: a term-mode elaborator with typeclass resolution on the imported Mathlib environment, checked by leap-kernel? Elaborate CompPoly's or ArkLib's term-mode declarations and record what fails.
-- What does the export of Mathlib's elaborated environment need beyond lean4export's kernel terms: which environment extensions do tactics read, and in what form?
-- Does smalltt's speedup survive typeclass-heavy mathematics, where much of the time is search rather than conversion? Compare instruction counts on the same declarations once the first milestone runs.
-- How should the hill-climbing benchmarks change for a stack that does not re-elaborate Mathlib's source? New files on top of Mathlib, such as CompPoly's or ArkLib's, measured in instructions and in edit-loop cost.
+[smalltt](../refs/smalltt.md), [leap-kernel](../../kernel/README.md), [Lean's build pipeline](../refs/lean-build-pipeline.md) (including what is not written in Lean), [the `.olean` format](../refs/olean.md), [content-addressed declaration store](content-addressed-store.md), [zk proofs of kernel checking](zk-kernel.md), [Mathlib slices](../../bench/mathlib-slices.md).

@@ -288,10 +288,17 @@ fn assert_no_extra_threads(what: &str) {
     let mut threads = read_threads();
     if !threads.iter().all(|&t| t == me || t == main) {
         // On Linux, `pthread_join` returns via `CLONE_CHILD_CLEARTID` slightly before the kernel removes
-        // the exiting thread's `/proc/self/task/<tid>` entry; wait briefly for the reap to finish.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+        // the exiting thread's `/proc/self/task/<tid>` entry; wait briefly for the reap to finish without
+        // spin-starving the exiting thread under heavy CPU load.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        let mut spins = 0u32;
         while !threads.iter().all(|&t| t == me || t == main) && std::time::Instant::now() < deadline {
-            std::thread::yield_now();
+            if spins < 16 {
+                std::thread::yield_now();
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            spins += 1;
             threads = read_threads();
         }
     }
@@ -728,5 +735,30 @@ mod tests {
         // Oversized (truncated) datagrams are rejected even from the same UID.
         tx.send(&[0x55u8; 16]).unwrap();
         assert_eq!(recv_same_uid_dgram(&rx, &mut buf).unwrap(), None);
+    }
+}
+
+#[cfg(test)]
+mod fork_thread_tests {
+    use super::*;
+
+    #[test]
+    fn joined_scoped_threads_finish_before_fork_check() {
+        for _ in 0..20 {
+            std::thread::scope(|s| {
+                let handles: Vec<_> = (0..8)
+                    .map(|_| {
+                        s.spawn(|| {
+                            let buf = vec![0u8; 4096];
+                            std::hint::black_box(&buf);
+                        })
+                    })
+                    .collect();
+                for h in handles {
+                    h.join().unwrap();
+                }
+            });
+            assert_no_extra_threads("test-fork");
+        }
     }
 }

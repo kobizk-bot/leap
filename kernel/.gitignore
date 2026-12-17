@@ -1,4 +1,2 @@
-resources/
 /target/
 *.long-type-*.txt
-/verification/results/

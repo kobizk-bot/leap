@@ -1,3 +1,0 @@
-# Fingerprinted generated exports and logs preserve upstream whitespace.
-*.legacy -whitespace
-*.stdout -whitespace

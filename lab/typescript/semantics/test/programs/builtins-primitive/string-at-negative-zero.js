@@ -1,3 +1,0 @@
-export function main() {
-  return "abc".at(-0);
-}

@@ -1,9 +1,0 @@
-[Unit]
-Description=leap: wake a worker's thread when a unit on its VM ends
-
-[Timer]
-OnBootSec=2min
-OnUnitInactiveSec=1min
-
-[Install]
-WantedBy=timers.target

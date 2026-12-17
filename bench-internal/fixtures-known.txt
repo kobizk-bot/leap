@@ -1,3 +1,0 @@
-# Fixture tests that fail on main for a known reason, each with its owner (WORKER-RULES' worker names) and why. The
-# validation board (validate-board.sh) names them instead of counting them as newly failing, and says when one passes;
-# the owner removes its line with the fix.

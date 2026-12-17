@@ -26,8 +26,9 @@ checker does not vouch for unsafe code, and declining does not accept it.
 `tests/deviations.tsv` lists the fixtures where we deliberately give a different outcome
 than the upstream suite, each with its reason.
 
-Each case runs in its own systemd scope capped at REGRESS_MEMORY. Source roots come from the environment (CONLECHE, CATALOG_WITNESSES, OFFICIAL_FINDINGS,
-ARENA); the defaults are this machine's paths. A missing or empty fixture folder, or an Arena test
+Each case runs in its own systemd scope capped at REGRESS_MEMORY. External corpora are enabled
+when their environment variables are set (ARENA, CONLECHE, CATALOG_WITNESSES, OFFICIAL_FINDINGS);
+the in-repo fixtures always run. A set but missing or empty fixture folder, or an Arena test
 without its outcome file, is an error. Prints every mismatch and exits 1 if there is any.
 """
 import concurrent.futures
@@ -42,12 +43,11 @@ import tempfile
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-HOME = Path.home()
 BINARY = Path(os.environ.get("CHECKER", ROOT / "target/release/leap-kernel"))
-ARENA = Path(os.environ.get("ARENA", HOME / "code/leap-scratch/kernel-data/arena"))
-CONLECHE = Path(os.environ.get("CONLECHE", "/tmp/lka-src/con-leche"))
-CATALOG = Path(os.environ.get("CATALOG_WITNESSES", HOME / "code/langbench-eval/soundness-bugs/witnesses"))
-FINDINGS = Path(os.environ.get("OFFICIAL_FINDINGS", HOME / "code/leap-scratch/kernel-data/official-kernel-findings"))
+ARENA = Path(os.environ["ARENA"]) if os.environ.get("ARENA") else None
+CONLECHE = Path(os.environ["CONLECHE"]) if os.environ.get("CONLECHE") else None
+CATALOG = Path(os.environ["CATALOG_WITNESSES"]) if os.environ.get("CATALOG_WITNESSES") else None
+FINDINGS = Path(os.environ["OFFICIAL_FINDINGS"]) if os.environ.get("OFFICIAL_FINDINGS") else None
 TIMEOUT = int(os.environ.get("REGRESS_TIMEOUT", "30"))
 # Cases expected to produce a verdict (not timeout/OOM) get a wider safety cap so slow or
 # lightly provisioned VMs do not turn borderline cases into spurious timeouts.
@@ -74,6 +74,8 @@ def fixtures(paths, root):
 
 
 def arena_cases():
+    if ARENA is None:
+        return
     exports = ARENA / "_build/tests"
     for folder in ["tutorial", "bugs", "other", "corner-cases", "perf"]:
         for path in fixtures((exports / folder).rglob("*.ndjson"), exports / folder):
@@ -87,6 +89,8 @@ def arena_cases():
 
 
 def conleche_cases():
+    if CONLECHE is None:
+        return
     ours = {path.name for path in (ROOT / "tests/conleche").glob("*.ndjson")}
     for line in (CONLECHE / "tests/e2e-expected.txt").read_text().splitlines():
         if line and not line.startswith("#"):
@@ -110,6 +114,8 @@ def rejected_cases():
             accepted[name] = reason
     unsafe = [b'"isUnsafe":true', b'"safety":"unsafe"', b'"safety":"partial"']
     for prefix, root in [("catalog", CATALOG), ("official-findings", FINDINGS)]:
+        if root is None:
+            continue
         for path in fixtures(root.rglob("*.ndjson"), root):
             data = path.read_bytes()
             expected = REJECT | DECLINE if any(u in data for u in unsafe) else REJECT
@@ -118,7 +124,7 @@ def rejected_cases():
                 accepted.pop(name)
                 expected = ACCEPT
             yield expected, name, path, TIMEOUT
-    if accepted:
+    if CATALOG is not None and accepted:
         sys.exit(f"acceptance expectations for missing catalog fixtures: {sorted(accepted)}")
 
 
@@ -243,8 +249,18 @@ def cases():
     for expected, name, path, timeout in raw:
         expected = deviations.pop(name, expected)
         out.append((expected, name, path, timeout if "timeout" in expected else max(timeout, VERDICT_TIMEOUT)))
-    if deviations:
-        sys.exit(f"deviations for unknown fixtures: {sorted(deviations)}")
+    enabled_external = {
+        prefix
+        for prefix, root in [("arena/", ARENA), ("conleche/", CONLECHE), ("catalog/", CATALOG), ("official-findings/", FINDINGS)]
+        if root is not None
+    }
+    external_prefixes = ("arena/", "conleche/", "catalog/", "official-findings/")
+    unknown = [
+        name for name in deviations
+        if not name.startswith(external_prefixes) or any(name.startswith(p) for p in enabled_external)
+    ]
+    if unknown:
+        sys.exit(f"deviations for unknown fixtures: {sorted(unknown)}")
     return out
 
 

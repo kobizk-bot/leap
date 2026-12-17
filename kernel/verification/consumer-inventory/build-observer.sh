@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the driver with the production compiler's private libraries on Boat.
+# Build the driver with the production compiler's private libraries.
 set -euo pipefail
 if [[ $# != 1 ]]; then
     echo "usage: $0 OUTPUT" >&2

@@ -10,7 +10,7 @@ Two formal theorems cover different scopes. The single-session theorem (`kernel_
 
 The source checks below support [four uses of the kernel](#6-what-each-result-means), provided four conditions hold.
 
-1. **Finish the remaining proofs.** The build theorem still depends on unfinished steps in the [inductive declaration proofs](stateful-layer-m3-inductive.md#open-proofs-behind-the-checked-block). Until those steps are proved, the guarantee is conditional.
+1. **Complete all proof obligations.** Check that neither theorem reaches an admitted step (`sorry`) by running `lake env lean -DmaxHeartbeats=20000 scripts/end_walk.lean` from `kernel/verification/refinement/`. While any step remains unfinished, the guarantee is conditional.
 2. **Accept the trusted base and hash assumption.** You must trust the Rust compiler and the [assumptions about the computer and operating system](stateful-layer-premises.md). The theorem also allows an explicit alternative outcome, `HasBlake3CollisionM6`, in which two different kernel sections committed in the runs under consideration have the same BLAKE3 hash. Concluding soundness requires ruling out that outcome.
 3. **Assume no external tampering.** Outside actors must leave Leap’s files and processes on the machine alone. Leap’s own code must still preserve the bytes it writes and reads.
 4. **Trace every import and saved state to a compatible producer (§4).** Every imported kernel section and every load of saved kernel state must match the exact bytes produced by an earlier operation in the same run or another run at the same kernel revision. This includes local files, the libraries shipped with Leap, and downloaded archives reused in later builds. For distributed files, you must trust both their production and their delivery, even on a machine that builds offline.
@@ -23,7 +23,7 @@ Application source paths below are relative to `leap/src/` unless noted otherwis
 git log -1 --no-merges --grep='^Production-source: ' --format='%(trailers:key=Production-source,valueonly)' -- lab/ideas/kernel-soundness/production-applicability.md ideas/kernel-soundness/production-applicability.md
 ```
 
-For a release, compare that revision against the release sources under `kernel/`, `leap/`, and `release/build.sh`. Inspect every change that affects the evidence below and renew the four verdicts for that release, following the [deployment checks](stateful-layer-plan.md#deployment-coverage) and [list of kernel operations](stateful-layer-m6.md#1-call-alphabet-and-release-coverage).
+For a release, compare that revision against the release sources under `kernel/`, `leap/`, and `release/build.sh`. Inspect every change that affects the evidence below and renew the four verdicts for that release, following the call alphabet and release checklist below.
 
 | Question | Source check |
 |---|---|
@@ -31,6 +31,29 @@ For a release, compare that revision against the release sources under `kernel/`
 | Do the build settings agree? | `release/build.sh:50–56` selects the 64-bit x86 build and the `measure` settings, which inherit termination on panic from `release`. The kernel’s `diagnostic` feature is off (`leap/Cargo.toml:31,42–54`). Debug assertions and overflow checks are off, matching `kernel/verification/aeneas/translate.sh`. |
 | Which code calls the kernel? | Only five files under `leap/src/` call into the kernel, namely `build/checkpoint.rs`, `build/driver.rs`, `kernel.rs`, `kernel/report.rs`, and `kernel/worker.rs`. The first two use only the helper that computes a file path. Direct local checking is test-only (`kernel/worker.rs:420–424`). The kernel worker runs all production checks. |
 | Are the calls modeled? | Of the 41 operations used, 26 are in `Call` (the proof’s list of session operations) and 15 in `CallM6` (its list of module operations). `name_text` is unused, while `term_counts` and the unmodeled `Input::count` are test-only. Seven helpers handle paths (`snapshot::path`), spelling (`is_special_name`), universe arguments (`universe_args`, `UniverseArgs::as_slice`), diagnostics (`Error::exception`, `Error::provisional_constants`), and checking limits (`with_limits`). |
+
+### Call alphabet and release checklist
+
+`CallM6` and `CallReturnM6` in `kernel/verification/refinement/layered/Layered/Stateful/DagTypes.lean` extend the session alphabet `Call` in `src/LeapRefinement/Statement/KernelAPI.lean`. A successful `writeBootstrap` event records the bytes published by the rename even though the Rust function returns unit.
+
+| Category | Rust entry point | Return or handle | Consumer under `leap/src/` |
+|---|---|---|---|
+| **Session operations (`Call`)** | `Input::new`, builders, `declare`, `flush`, `checkpoint`, `commit_checkpoint`, `rollback`, queries, inspections, memory calls | `CallReturn` | `kernel.rs`, `kernel/report.rs`, `kernel/worker.rs` |
+| **Root creation** | `Input::new_root(threads)` (`parse.rs`) | `InputId` (`root = true`) | `kernel/worker.rs` |
+| **Module identity and root view** | `Input::name_native_module(index, name)`, `Input::enter_root_view(index, name, imports, partial_axioms)` (`parse/views.rs`) | `Result<()>` | `kernel/worker.rs` |
+| **View naming and inspection** | `visible_constant`, `declaration_name`, `declared`, `display_name`, `repeated`, `view_generation` (`parse/views.rs`) | `Name` / `bool` / `u64` | `kernel.rs` |
+| **Module artifacts** | `begin_module_artifact`, `commit_module_artifact`, `rollback_module_artifact`, `import_module_artifact` (`artifact/{mod,io}.rs`) | `ModuleCheckpoint` / `Section` / `()` / `Provenance` | `kernel/worker.rs` |
+| **Bootstrap snapshots** | `snapshot::write_bootstrap`, `snapshot::load_bootstrap_mapped`, `snapshot::load_bootstrap_mapped_root` (`snapshot.rs`) | `io::Result<()>` / `io::Result<InputId>` | `kernel/worker.rs` |
+| **In-process freeze/thaw** | `snapshot::freeze`, `snapshot::thaw` (`snapshot/thaw.rs`) | `Result<Arc<Frozen>, (io::Error, Input)>` / `InputId` | `kernel/worker.rs` |
+| **Checking pools** | `checker_pool`, `Checkers::clone`, `Input::bind_checkers` | `PoolId` / `()` | `kernel/worker.rs` |
+
+Applying `kernel_sound` or `kernel_sound_dag` to a release requires checking five items:
+
+- **Source and build match.** Run `python3 -I kernel/verification/audit/check-image.py HEAD` against the release revision to verify kernel sources, `Cargo.toml`, `Cargo.lock`, build script, extraction inputs, and generated Lean image against `Generated.stamp`. Verify that the release builds that kernel with matching target pointer width (`Usize`), feature flags, conditional compilation, overflow and debug-assertion settings, and `panic = "abort"`.
+- **Call inventory.** Audit every public kernel call in each configured mode (`leap/src/build/{checkpoint,driver}.rs`, `kernel.rs`, `kernel/{report,worker}.rs`), including wrappers, imports, and callbacks. `InventoryModeled` (`ReleaseAudit.Coverage`) checks supplied entry lists against `Call`, and `InventoryModeledM6` (`ReleaseAudit.DagCoverage`) checks supplied entry lists against `CallM6` plus the exempt `snapshot::path` helper. Neither establishes list completeness. `Input::count` and the standalone NDJSON reader `read_and_check` are outside both modeled alphabets. Account for `with_limits` scopes and cancellation polls, `is_special_name`, `universe_args` / `UniverseArgs::as_slice`, and `Error::exception` / `Error::provisional_constants`.
+- **Safe-caller and execution rules.** Safe Rust enforces the borrow, exclusive-access, and move rules (`Borrowing`, `DisjointLivePublicM6`), synchronous calls pair returns with invocations (`ReturnPairing`, `PublicWellBracketedM6`), and `panic = "abort"` ends the process on panic so no input is reused after an unwind (`NoReuseAfterUnwind`, `NoReuseAfterUnwindM6`). Verify that unsafe code, foreign calls, native callbacks, and forked workers preserve live resources, avoid overlapping calls on a single lane, and leave inherited kernel handles untouched.
+- **Host effects and pool handles.** Verify that checking-pool clones, binds, thread entry, and drops match the host rules (`src/LeapRefinement/Host/WellBehaved.lean` and `Layered/Stateful/DagHost.lean`), and that mapped backing files stay byte-stable through the last read by every user.
+- **Producer linkage (multi-process theorem).** Establish `DagWiring`: every successful import matches an earlier successful module commit with the exact same bytes and BLAKE3 hash (`importMatch`), every successful bootstrap load matches an earlier successful bootstrap write of the exact same bytes (`snapshotMatch`), and event order plus producer edges admit a strict ranking. Verify `StagingUnmodifiedM6` for writes relied on by loads (no other writer modifies a staged file before rename), trace pre-existing local, cached, and downloaded files to their producers, and retain the theorem’s `HasBlake3CollisionM6` alternative.
 
 ## 2. Code outside Rust’s automatic memory checks
 
@@ -109,7 +132,7 @@ A forwarded command can return a synchronous refusal as an exception or send it 
 
 **At the end of the command.** If the command has no other errors, Leap adds the separately recorded reasons to the build errors. The driver also fails the build if an uncaught error exception reaches it without a logged error (`elab/log.rs:402–424`, `build/driver.rs:2284–2294,2306–2319`).
 
-**Suppression and recovery.** The [build tests](../../../leap/tests/checkpoints/runtime.rs) cover both a [synthetic `sorry`](../../../leap/tests/fixtures/suppressed_kernel_refusal_fails_build.lean) and a caller that sets `suppressElabErrors`. With asynchronous and synchronous checking, the module’s messages show no error, yet the build fails and leaves neither an output artifact nor a user-cache entry. In the `suppressElabErrors` example, stock Lean writes a module containing the replacement axiom. Leap blocks the importer, a [recorded difference from stock Lean](../../../bench/lean-tests/deviations.tsv).
+**Suppression and recovery.** The [build tests](../../../leap/tests/checkpoints/runtime.rs) cover both a [synthetic `sorry`](../../../leap/tests/fixtures/suppressed_kernel_refusal_fails_build.lean) and a caller that sets `suppressElabErrors`. With asynchronous and synchronous checking, the module’s messages show no error, yet the build fails and leaves neither an output artifact nor a user-cache entry. In the `suppressElabErrors` example, stock Lean writes a module containing the replacement axiom. Leap blocks the importer, an intentional difference from stock Lean.
 
 **Capturing a logged error.** If the command reporter logs the error, it records no separate reason for that refusal. Restoring the log removes the later entries and updates the error count (`elab/lean_meta/messages.rs:1057–1078`, `elab/log.rs:132–138`). In the [capture test](../../../leap/tests/checkpoints/runtime.rs#L559), `#drop_bad` restores the saved log directly and `#guard_msgs` captures the expected error. The test runs each case with synchronous and asynchronous checking. All four builds succeed and publish both modules. The declaring module reports no errors. In the importing module, `#print axioms suppressedRefusal` lists `suppressedRefusal` itself. The kernel accepted the replacement axiom.
 

@@ -1,5 +1,0 @@
-Lean default kernel rejects the solution: while replaying declaration 'Coverage.identity':
-(kernel) declaration type mismatch, 'Coverage.identity' has type
-  Type
-but it is expected to have type
-  ∀ (p : Prop), p → p

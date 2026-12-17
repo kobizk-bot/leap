@@ -16,8 +16,6 @@ What ties the Lean function to the code is a compiler in the other direction:
 
 So no proof is generated per program.
 
-[`typescript/core`](../typescript/core) pilots this on binary search: the function, a lowering specification that reproduces the source's syntax tree, the statement of compiler correctness, and a correctness proof of the function.
-
 ### Why the compiler goes from Lean to JavaScript
 
 - JavaScript is the target language, not the source. Proofs are only ever about programs the compiler emits, and a compiler that knows its types never emits code that reaches implicit conversions or prototype lookups on unknown objects. The correctness proof meets the well-behaved part of the JavaScript semantics.
@@ -57,7 +55,7 @@ An array or record that the JavaScript updates in place is a value the Lean func
 
 The correctness theorem has to speak about every Lean function the compiler accepts, and a theorem cannot range over Lean source code. So the supported subset is a datatype in Lean: syntax trees with one constructor per supported construct (an addition, an array read, an `if`, a loop, a call of another function of the program). A function `denote` gives a tree its meaning, the ordinary Lean function it stands for. `denote` holds no cleverness: each constructor maps to the Lean construct of the same name.
 
-Every imported function gets its tree, and equals `denote` of the tree by reflexivity, checked by the kernel alone: 80 ms for binary search. A recursive function is first rewritten with its unfolding equation. The tree mirrors the elaborated term, the function after Lean has expanded `do` notation, node by node, including the tuple that holds a loop's variables and the flag that encodes an early `return`. The tool that computes the tree from the definition, the reifier, is untrusted because the kernel checks its result.
+Every imported function gets its tree, and equals `denote` of the tree by reflexivity, checked by the kernel alone. A recursive function is first rewritten with its unfolding equation. The tree mirrors the elaborated term, the function after Lean has expanded `do` notation, node by node, including the tuple that holds a loop's variables and the flag that encodes an early `return`. The tool that computes the tree from the definition, the reifier, is untrusted because the kernel checks its result.
 
 ### Lowering
 
@@ -71,7 +69,7 @@ For binary search this gives the syntax tree `tsc`'s parser gives for the source
 
 ### Correctness and trust
 
-Compiler correctness is one statement in plain Lean ([`TS/Correct.lean`](../typescript/core/TS/Correct.lean)). A relation, defined by recursion on the subset's types, says when a JavaScript value implements a Lean value in a state of the [reference semantics](../typescript/semantics/README.md): an integer is its number, an array is a dense array object (one without holes) whose elements implement its elements. A compiled program implements a program when a call of an exported function, on arguments that implement the Lean arguments with no two of them the same array, terminates with what the Lean function returns, delivered as a return value or as the final content of an argument updated in place. The compiler is correct when every program it accepts is implemented by its output. A read outside an array and a call of a built-in method look at the built-in prototypes (`Array.prototype`, `Object.prototype`), so the statement assumes that nobody has modified them.
+Compiler correctness is one statement in plain Lean. A relation, defined by recursion on the subset's types, says when a JavaScript value implements a Lean value in a state of a reference semantics of JavaScript: an integer is its number, an array is a dense array object (one without holes) whose elements implement its elements. A compiled program implements a program when a call of an exported function, on arguments that implement the Lean arguments with no two of them the same array, terminates with what the Lean function returns, delivered as a return value or as the final content of an argument updated in place. The compiler is correct when every program it accepts is implemented by its output. A read outside an array and a call of a built-in method look at the built-in prototypes (`Array.prototype`, `Object.prototype`), so the statement assumes that nobody has modified them.
 
 The proof has two parts. Each clean-up pass is an equivalence of programs of the imperative language, whose meaning is in `M`: Lean against Lean, without JavaScript. Only emission is proved against the JavaScript semantics.
 
@@ -91,7 +89,7 @@ theorem binarySearch_correct (array : Array Int) (target : Int) (hsize : 2 * arr
       (0 ≤ r → array[r.toNat]? = some target) ∧ (Sorted array → r = -1 → target ∉ array)
 ```
 
-Its proof is 22 lines on a 65-line library and checks in 1.5 s. What the library still has to provide, from this proof: verification conditions whose variables carry the TypeScript names instead of projections of the loop state; a loop rule that treats an early `return` as returning, so invariants do not mention the encoding; specifications whose side conditions become separate goals; and data-structure predicates (sortedness, permutations, heap order) with lemmas registered for the automation.
+What the proof library has to provide: verification conditions whose variables carry the TypeScript names instead of projections of the loop state; a loop rule that treats an early `return` as returning, so invariants do not mention the encoding; specifications whose side conditions become separate goals; and data-structure predicates (sortedness, permutations, heap order) with lemmas registered for the automation.
 
 ### In the stack
 
@@ -103,7 +101,7 @@ A TypeScript-like syntax for all of Lean: dependent types, propositions and proo
 
 ### Alternatives considered
 
-- Per-program link proofs: translate TypeScript into a model shaped by the translation and generate, for each program, a proof against the JavaScript semantics. Built far enough to verify binary heaps, Dijkstra's algorithm and quick sort end to end, it reached 27 of 1,107 functions of three real libraries. Every kind of value added clauses to one representation relation, between model values and JavaScript values, that all other features' lemmas had to respect; proofs about the models re-ran symbolic execution per obligation (two minutes for a two-function file); and the models were not functions a Lean user would write.
+- Per-program link proofs: translate TypeScript into a model shaped by the translation and generate, for each program, a proof against the JavaScript semantics. It scales badly: every kind of value added clauses to one representation relation, between model values and JavaScript values, that all other features' lemmas had to respect; proofs about the models re-ran symbolic execution per obligation (two minutes for a two-function file); and the models were not functions a Lean user would write.
 - A sound type system for a TypeScript subset, proved against the JavaScript semantics: needed only when JavaScript is the source language.
 - A program logic directly over the JavaScript semantics and its heap of objects (separation logic, as in JaVerT): handles aliasing, but every proof then works on JavaScript objects instead of Lean values. It remains the model for shared mutable state, applied to Lean values.
 - A trusted translation, as Aeneas is for Rust: the least work, and no machine-checked link between the Lean function and the code.
@@ -114,13 +112,13 @@ A TypeScript-like syntax for all of Lean: dependent types, propositions and proo
 
 ## Open questions
 
-- **How much real code fits values and linearly used arrays and records?** Cheapest experiment: a classifier over the survey corpora ([`typescript/survey`](../typescript/survey/README.md)) that counts functions whose mutable objects are never aliased (reachable through two names at once), and the most common reason for the rest.
+- **How much real code fits values and linearly used arrays and records?** Cheapest experiment: a classifier over a corpus of real TypeScript libraries that counts functions whose mutable objects are never aliased (reachable through two names at once), and the most common reason for the rest.
 - **Shared mutable state.** A store in `M` with typed references, the implements relation extended to stores, and proofs in separation style: a specification names the objects a function touches, and all others are unchanged. Shared state whose cells are known statically (a module-level variable, a variable captured by closures) can be a named component of the state without references. Which discipline keeps most functions free of the store, and how do functions with and without it call each other? Effect-style runtimes and class-heavy code depend on it.
 - **Recursion in the correctness statement.** The statement gives a program meaning through call depth; a Lean function defined by `partial_fixpoint` must be linked to it through its fixed-point induction, which needs `denote` monotone in the functions it calls. Cheapest experiment: merge sort.
 - **Checked arithmetic.** `(← chk (lo + hi)) / 2` is the price of soundness for integers. Can the elaborator insert the checks and the display hide them, with range conditions that follow from array bounds discharged automatically? Division is only faithful for positive literal divisors.
 - **Polymorphism and closures in the supported subset.** The implements relation at type variables and function types, and whether numbers as data are better lifted to an abstract ordered type where the code only compares them.
-- **Round-trip fidelity.** How much of the source's syntactic variety do hints and the normalizer need to cover before most functions of the survey round-trip without a change to the source?
-  - Gregor's hunch: Lean allows a lot of syntactic variety as well and this could become a hint by itself.
+- **Round-trip fidelity.** How much of the source's syntactic variety do hints and the normalizer need to cover before most functions of real libraries round-trip without a change to the source?
+  - Lean allows a lot of syntactic variety as well, and this could become a hint by itself.
 - **Our own elaboration of `do` for `M`.** Stock `do` encodes an early `return` as a flag in the loop state and packs a loop's variables into anonymous tuples. The hardest clean-up pass exists only to undo the first, and both show up in proof goals. The stack elaborates `do` itself, so for `M` it can target combinators that correspond to JavaScript's control flow (`return`, `break`, `continue`) and keep the variables' names, with the syntax trees mirroring that term. How far can this go before the term stops being ordinary Lean that `Std.Do` and other tools work on?
 - **Reading elaborated terms.** The syntax trees mirror what `do` elaboration produces. How stable is that across Lean versions, and which definitions does the reifier meet in idiomatic code that the supported subset should not grow to cover?
 - **The Rust compiler's proof.** The specification works on syntax trees as Lean data and the Rust code on the stack's terms; the refinement needs a reading of stored terms as trees, as the kernel proof has. How much of that proof's machinery carries over?
@@ -128,4 +126,4 @@ A TypeScript-like syntax for all of Lean: dependent types, propositions and proo
 - **Strings and the standard library.** Which parts of `String`, `Array`, `Map`, `Set` and `JSON` need Lean models and implements lemmas before typical code imports?
 - **The lifter.** For which share of functions do its rules give the function one would write by hand, and what does it need to see (types from `tsc`, usage of each variable) to choose integers, immutability and ownership well? Proofs depend on the shape of its output, so a change to the lifter can break them.
 - **DypeScript's syntax.** Can TypeScript's syntax take binders for dependent types, implicit arguments, universe levels and tactic blocks without ambiguity, so that DypeScript without proofs is exactly TypeScript?
-  - Gregor's hunch: Probably that should not even be a goal, TS's type-level syntax is awkward and a replacement of it might actually make DS more attractive.
+  - Perhaps that should not even be a goal: TypeScript's type-level syntax is awkward, and replacing it might make DypeScript more attractive.

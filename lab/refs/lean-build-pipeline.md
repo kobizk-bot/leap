@@ -13,7 +13,7 @@ How stock Lean builds and checks code, and where upstream is taking it. Sources:
 
 ### From `.lean` to `.olean`
 
-What one `lean` process does for one module, in Lean 4.35 (`src/lean/Lean/Elab/Frontend.lean`, `Lean/Elab/PreDefinition`, `Lean/AddDecl.lean`, `Lean/Environment.lean`); the names in parentheses are the categories of Lean's profiler, as in [kernel share](../bench/kernel-share.md) and [edit loop](../bench/edit-loop.md).
+What one `lean` process does for one module, in Lean 4.35 (`src/lean/Lean/Elab/Frontend.lean`, `Lean/Elab/PreDefinition`, `Lean/AddDecl.lean`, `Lean/Environment.lean`); the names in parentheses are the categories of Lean's profiler.
 
 1. **Header and import** (`import`). Read the `import` lines, map the `.olean` files of the whole import closure, insert all their constants into the environment's maps and replay every environment extension's entries into its state ([`.olean` format](olean.md)).
 2. **Parse one command** (`parsing`). The parser is extensible: the tables of syntax, notation and macros come from the imported environment and from earlier commands in the file, so parsing and elaboration alternate command by command.
@@ -60,4 +60,4 @@ The boundary is the set of `@[extern]` declarations without a Lean `@[export]` i
 
 ## Relevance
 
-Goals 1 and 4: the baseline every leap speed claim must beat, and the direction upstream is already moving (content-addressed caching, rebuild avoidance, persistent incremental state). Our [kernel share](../bench/kernel-share.md) measurement puts import at 38 to 54% of per-file CPU, which the module system's private data and a persistent process holding the imported environment both attack. Upstream's incrementality stops at "everything above the change"; declaration-level content addressing ([content-addressed store](../ideas/content-addressed-store.md)) would also reuse work below it when it does not depend on the change.
+Goals 1 and 4: the baseline every leap speed claim must beat, and the direction upstream is already moving (content-addressed caching, rebuild avoidance, persistent incremental state). Our measurement puts import at 38 to 54% of per-file CPU, which the module system's private data and a persistent process holding the imported environment both attack. Upstream's incrementality stops at "everything above the change"; declaration-level content addressing ([content-addressed store](../ideas/content-addressed-store.md)) would also reuse work below it when it does not depend on the change.

@@ -1,36 +1,34 @@
 # Ideas
 
-One page per idea, named `<short-name>.md`. Each page has:
+Design documents for parts of leap, and directions we mean to pursue.
 
-- **Goals**: which of the six goals in the top-level README it serves.
-- **Sketch**: how it could work.
-- **Builds on**: references and other ideas.
-- **Open questions**: what must be answered before it is worth building, and the cheapest experiment that answers each.
+## Design
 
-## Index
+- [A Lean stack in Rust](rust-stack.md): the long-run design, an elaborator around one engine shared with leap-kernel, with metaprogramming kept in Lean.
+- [Native module artifacts](module-artifacts.md): the memory-mapped, content-addressed file each built module is stored as.
+- [Info's imported view and the module's overlay](info-view-overlays.md): how elaboration data splits into the imports' view and the module's own changes.
+- [Parallel elaboration within a module](intra-module-parallelism.md): theorem proofs on task workers beside the command thread.
+- [How leap counts heartbeats](heartbeats.md): the heartbeat metric, its rules and its checks.
 
-- [Faster `decide`](faster-decide.md)
-- [Faster compilation and the development loop](faster-compilation.md)
-- [Disable local kernel type checking during iteration](skip-local-type-checking.md)
-- [Evaluate a custom kernel for zk verification and fast native checking](custom-kernel.md)
-- [Content-addressed declaration store](content-addressed-store.md)
-- [Checking without a small kernel](beyond-the-kernel.md)
-- [zk proofs of kernel checking](zk-kernel.md)
-- [TypeScript as a Lean frontend](typescript-frontend.md)
-- [A Lean stack in Rust](rust-stack.md)
-- [Native module artifacts](module-artifacts.md)
-- [Memory architecture](memory-architecture.md)
-- [`leap build`: building Lake projects on the stack](leap-build.md)
-- [A Lean language server on leap](language-server.md)
-- [Metatheory of nested inductives](kernel-soundness/nested-inductive-metatheory.md)
-- [The calculus boundary for a value-based Lean kernel](kernel-soundness/calculus-boundary.md)
-- [A derivation contract for the value-based kernel](kernel-soundness/kernel-contract.md)
-- [A set model for nested inductive blocks](kernel-soundness/nested-inductive-consistency.md)
-- [An entry-point contract for the incremental kernel](kernel-soundness/kernel-entry-points.md)
-- [Admission of inductive blocks and quotients](kernel-soundness/inductive-admission.md)
-- [The kernel's end statement in leap's terms](kernel-soundness/kernel-end-statement-leap.md)
-- [The signed statement `KernelSound` and the definitions of `EndStatement/`](kernel-soundness/kernel-end-statement.md)
-- [Refinement of the Rust kernel](kernel-soundness/kernel-refinement.md)
-- [Macro-scope parity](macro-scope-parity.md)
+## Kernel soundness
 
-Questions, counterproposals and experiment coordination live in [`discussion/`](../discussion/README.md), with a thread linked from each new design.
+- [What Leap's kernel guarantee covers](kernel-soundness/production-applicability.md): the scope of the kernel's soundness theorems, call alphabet, and release-coverage checklist.
+- [The kernel's end statement in leap's terms](kernel-soundness/kernel-end-statement-leap.md): the single-session (`kernel_sound`) and multi-process (`kernel_sound_dag`) soundness theorems stated in terms of Leap's calls and metalean's typing rules.
+- [Kernel soundness: trusted base and assumptions](kernel-soundness/stateful-layer-premises.md): what remains trusted outside the proof and the conditions required to apply the theorems.
+- [A derivation contract for the value-based kernel](kernel-soundness/kernel-contract.md): how safe declaration checking yields derivations while keeping closures, numeral computation, and sharing.
+- [The calculus boundary for a value-based Lean kernel](kernel-soundness/calculus-boundary.md): how native arithmetic, projections, and partially applied recursors cross into metalean's typing derivations.
+- [Admission of inductive blocks and quotients](kernel-soundness/inductive-admission.md): rules for admitting inductive blocks and quotient declarations on submitted terms.
+- [Metatheory of nested inductives](kernel-soundness/nested-inductive-metatheory.md): unique typing and subject reduction for nested inductive blocks.
+- [A set model for nested inductive blocks](kernel-soundness/nested-inductive-consistency.md): set-model consistency for supported positive nested positional inductive blocks.
+- [Native arithmetic by checked equations](kernel-soundness/native-equations.md): equation-schema checks that justify native big-integer arithmetic on `Nat` numerals.
+
+## Directions
+
+- [Faster `decide`](faster-decide.md): proof by computation as a workload of its own.
+- [Faster compilation and the development loop](faster-compilation.md): the time from an edit to usable feedback.
+- [Disable local kernel type checking during iteration](skip-local-type-checking.md): deferred or offloaded checking, kept apart from checked artifacts.
+- [Evaluate a custom kernel for zk verification and fast native checking](custom-kernel.md): a Lean-compatible checker built for proving its execution.
+- [Content-addressed declaration store](content-addressed-store.md): facts about declarations keyed by address.
+- [Checking without a small kernel](beyond-the-kernel.md): the alternatives to the de Bruijn criterion and what each gives up.
+- [zk proofs of kernel checking](zk-kernel.md): succinct proofs that a kernel accepted an environment.
+- [TypeScript as a Lean frontend](typescript-frontend.md): importing `.ts` modules as ordinary Lean functions, tied to the code by a verified compiler back to JavaScript.

@@ -1,13 +1,36 @@
 # Agents
 
-Leap main's workers work under `agents/WORKER-RULES.md` (in the main checkout `~/code/leap`, kept at origin/main): read it at the start of every task and again after every context compaction.
+Notes for coding agents, and people, working on leap. [CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests and their checks.
 
-Never compile or run `cargo build`, `leap-elab`, `lean` or `lake` on the host: workers build on their own Boat VM, and the automated lanes (validation, the dependency run) use `bench-internal/remote/remote-run` (see `bench-internal/remote/README.md`).
+## Build
 
-## Pull requests
+leap runs on Linux x86-64 with AVX2. The Rust toolchain is pinned in `leap/rust-toolchain.toml` (rustup picks it up), and the Lean toolchain in `leap/lean-meta/lean-toolchain` (elan picks it up).
 
-Every push to an open pull request runs the PR checks on our VMs, which costs money. Push to a PR branch only work you believe is complete and have tested on the modules it touches; keep intermediate commits local until then.
+```sh
+cd leap
+cargo build --release                       # leap-elab, the elaborator, CLI and language server
+(cd lean-meta && lake build)                # the Lean meta layer leap-elab runs
+./native.sh target/release/leap-elab        # its native library
+```
 
-## Pitfalls
+Build on a machine with enough cores and memory: a release build of `leap-elab` takes several minutes, and many tests build Lean projects.
 
-Never `git checkout`/`git apply` or otherwise rewrite sources inside a remote-run job: what the job writes under `/home/agent` is copied back over the local tree.
+## Test
+
+- Unit tests: `cargo test --release --lib --bins` in `leap/` and in `leap/lean-rt/` (`bench/gate/unit-tests.sh` runs both).
+- A feature's fixture against stock Lean: the `leap/*-regress.sh` scripts.
+- Lean's own test suite: `bench/lean-tests/run.py`.
+- A failed CI item again, as the CI ran it: the `bench/gate/rerun.sh` command the failing check names.
+
+The CI's jobs (`bench/ci/job.sh`) also build Lean core and project modules over prebuilt dependency data that only the CI's machines have. Test what you changed locally, and leave the full runs to the CI.
+
+## Conventions
+
+- Match stock Lean's observable behaviour: results, errors and messages, names and types. How leap computes them is its own.
+- Port a Lean component whole, from Lean's source: every branch, option and error path. No special cases that only make one test pass.
+- Keep `main` merged into your branch: merge, never rebase or force-push.
+- A change that undoes a file's later change on `main` needs a `Reverts: COMMIT` trailer naming that commit, or the revert check stops it.
+- `unsafe` Rust and heartbeat accounting are ratcheted: a change that adds `unsafe` sites beyond a file's row in `bench/gate/unsafe-budget.tsv`, or heartbeat sites outside `bench/gate/heartbeats.tsv`, fails its checks. Use the typed object layer instead of raw objects: `Obj` and `Ref` (`leap/lean-rt/src/obj.rs`) and the `prim!` macro (`leap/lean-rt/src/typed.rs`).
+- Each push to an open pull request runs the checks on paid machines: push work you have finished and tested.
+
+zkSecurity's own agents follow the rules in zksecurity/leap-internal's `agents/WORKER-RULES.md`.

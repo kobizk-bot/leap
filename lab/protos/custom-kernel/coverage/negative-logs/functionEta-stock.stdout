@@ -1,5 +1,0 @@
-Lean default kernel rejects the solution: while replaying declaration 'Coverage.functionEta':
-(kernel) declaration type mismatch, 'Coverage.functionEta' has type
-  Type 1
-but it is expected to have type
-  ∀ (f : Bool → Bool), Eq (fun x => f x) f

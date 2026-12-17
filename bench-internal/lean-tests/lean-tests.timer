@@ -1,9 +1,0 @@
-[Unit]
-Description=leap: Lean's own test suite, daily
-
-[Timer]
-OnCalendar=*-*-* 01:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target

@@ -18,6 +18,8 @@ CASES = [
 
 
 def main():
+    if ARENA is None:
+        sys.exit("ARENA must point to the lean-kernel-arena checkout")
     exports = ARENA / "_build/tests"
     failed = False
     for name, expected in CASES:

@@ -1,9 +1,0 @@
-[Unit]
-Description=leap nightly check of next
-
-[Timer]
-OnCalendar=*-*-* 03:00
-Persistent=true
-
-[Install]
-WantedBy=timers.target

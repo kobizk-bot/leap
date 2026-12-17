@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Audit one checked-out commit on a Boat proof VM. Usage: run.sh OUT PREV
+# Audit one checked-out commit. Usage: run.sh OUT PREV
 set -uo pipefail
 
 [[ $# == 2 && -n $1 ]] || exit 2

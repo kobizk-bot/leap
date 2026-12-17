@@ -19,7 +19,7 @@ import regress
 
 THREADS = [3, 16]
 NO_VERDICT = {"timeout", "out-of-memory"}
-INIT = (None, "arena/init.ndjson", regress.ARENA / "_build/tests/init.ndjson", 300)
+INIT = [(None, "arena/init.ndjson", regress.ARENA / "_build/tests/init.ndjson", 300)] if regress.ARENA is not None else []
 
 
 def normalized(detail):
@@ -40,7 +40,7 @@ def run(case):
 
 
 def main():
-    selected = [c for c in [*regress.cases(), INIT] if len(sys.argv) == 1 or any(f in c[1] for f in sys.argv[1:])]
+    selected = [c for c in [*regress.cases(), *INIT] if len(sys.argv) == 1 or any(f in c[1] for f in sys.argv[1:])]
     with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get("REGRESS_JOBS", "4"))) as pool:
         results = list(pool.map(run, selected))
     for kind, name, outcomes in results:

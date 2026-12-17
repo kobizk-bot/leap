@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# vm-wake ID: resume VM ID when stop_idle stopped it, and return once it runs with its disk local (5 to 10 minutes);
-# run it before working on a kernel team VM over ssh. For a VM that runs, it derives the VM's ssh_config again, as a
-# restore can move the VM to another machine (another host key), and returns.
-set -euo pipefail
-source "$(dirname "$(readlink -f "$0")")/lib.sh"
-if [ -e "$R/stopped/$1" ]; then vm_resume "$1"; else vm_ssh_config "$1" > /dev/null; fi

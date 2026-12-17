@@ -1,5 +1,0 @@
-Lean default kernel rejects the solution: while replaying declaration 'Coverage.chainIndex':
-(kernel) declaration type mismatch, 'Coverage.chainIndex' has type
-  Type 1
-but it is expected to have type
-  ∀ (b : Bool), Coverage.Chain b → Or (Eq b Bool.false) (Eq b Bool.true)

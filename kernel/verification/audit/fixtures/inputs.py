@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Every file check-image.py, check-closure-stamp.py and the host graph controls read lies under an entry of inputs.txt.
 
-inputs.txt keys the cached audit (bench/remote/kernel-audit.sh), so a checked input outside it could change without
+inputs.txt keys cached audit runs, so a checked input outside it could change without
 invalidating a cached verdict. An edit to root-exclusions.tsv changes that key: the tree entries of inputs.txt's paths.
 """
 from pathlib import Path
@@ -43,7 +43,7 @@ if outside:
 print(f"{len(paths)} checked inputs, all under inputs.txt")
 
 
-# kernel-audit.sh's fingerprint hashes inputs.txt and the `ls-tree -r` of its entries. The edited tree's objects go to a
+# The cached-audit fingerprint hashes inputs.txt and the `ls-tree -r` of its entries. The edited tree's objects go to a
 # temporary object directory, with the repository's as an alternate, so the edit is a complete tree that leaves the
 # repository untouched.
 objects = subprocess.check_output(["git", "-C", top, "rev-parse", "--path-format=absolute", "--git-path", "objects"],

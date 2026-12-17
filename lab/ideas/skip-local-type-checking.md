@@ -2,7 +2,7 @@
 
 ## Goals
 
-1 (fast building and checking), 4 (tooling). Status: [first CLI experiment measured](../protos/skip-local-type-checking/README.md); editor, build isolation and remote checking remain proposed work. [Discussion](../discussion/skip-local-type-checking.md).
+1 (fast building and checking), 4 (tooling).
 
 ## Sketch
 
@@ -15,15 +15,15 @@ Two workflows are worth comparing:
 - **Defer checking:** iterate locally without kernel checking, then run a fully checked clean build or independent replay at a checkpoint.
 - **Offload checking:** send candidate declarations and their dependency closure to a remote checker, potentially backed by dean, while local work continues. Associate each verdict with the exact submitted content, toolchain and policy; an edit invalidates a verdict for the previous content.
 
-Show local success as “elaborated, kernel check pending.” Keep unchecked outputs in a separate build/cache namespace so ordinary builds cannot silently import them as checked artifacts. Stock Lean trusts imported `.olean` files, so merely restoring checking for the final module is insufficient: final validation must rebuild the affected unchecked dependency closure in a clean checked environment or independently replay it. Only fully validated results can enter dean's verified store or satisfy a verification gate.
+Show local success as “elaborated, kernel check pending.” Keep unchecked outputs in a separate build/cache namespace so ordinary builds cannot silently import them as checked artifacts. Stock Lean trusts imported `.olean` files, so merely restoring checking for the final module is insufficient: final validation must rebuild the affected unchecked dependency closure in a clean checked environment or independently replay it. Only fully validated results can enter a store of verified results or satisfy a verification gate.
 
-This is a scheduling and workflow proposal. The expected local saving is bounded by the kernel work actually removed; our [existing sample](../bench/kernel-share.md) suggests modest savings for ordinary files and potentially larger ones for evaluation-heavy declarations. Offloading can improve local responsiveness without reducing total CPU or time to a verified result.
+This is a scheduling and workflow proposal. The expected local saving is bounded by the kernel work actually removed; the kernel's share of ordinary files suggests modest savings there and potentially larger ones for evaluation-heavy declarations. Offloading can improve local responsiveness without reducing total CPU or time to a verified result.
 
 ## Builds on
 
 [A custom kernel](custom-kernel.md) is an alternative to postponing validation: evaluate a faster checker locally or remotely, and retain explicit provenance for its results.
 
-[Faster compilation](faster-compilation.md), [faster decide](faster-decide.md), dean lookup, [Lean build pipeline](../refs/lean-build-pipeline.md), and [turbo-lean](../refs/turbo-lean.md).
+[Faster compilation](faster-compilation.md), [faster decide](faster-decide.md), [Lean build pipeline](../refs/lean-build-pipeline.md), and [turbo-lean](../refs/turbo-lean.md).
 
 ## Open questions
 
@@ -34,4 +34,4 @@ This is a scheduling and workflow proposal. The expected local saving is bounded
 | Can unchecked outputs contaminate validation? | Build an unchecked dependency, then validate its importer. Verify that the final workflow rebuilds or replays the dependency rather than trusting its `.olean`. |
 | Does remote checking keep up? | Submit a sequence of edits and measure queueing, transport, stale-result handling, feedback latency and time to the final checked revision. |
 
-The [first prototype](../protos/skip-local-type-checking/README.md) measures normal versus skipped CLI checking on synthetic workloads. Ordinary theorem latency barely changed; computation-heavy cases improved substantially. It also confirms that `decide +kernel` can accept a false goal when checking is skipped, and a normal importer can trust an unchecked false proof. A normal source recheck rejects the invalid candidate. Deferred/remote workflows and isolation of a real project's build artifacts still need experiments.
+With checking skipped, `decide +kernel` can accept a false goal, and a normal importer then trusts the unchecked false proof; a normal source recheck rejects it. Any workflow here has to keep that candidate out of checked artifacts.

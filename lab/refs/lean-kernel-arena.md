@@ -14,7 +14,7 @@ Lean 4.35 bundles lean4lean, nanoda, con-leche and con-ron with the toolchain; `
 
 ## Claims
 
-From the Arena site (round in progress, read 2026-11-03), Mathlib virtual time and peak memory:
+From the Arena site (read 2026-11-03), Mathlib virtual time and peak memory:
 
 | checker | Mathlib | memory | must-reject tests wrongly accepted |
 | --- | ---: | ---: | --- |
@@ -40,14 +40,12 @@ On a 562 MB, 10.2M-line export of `Std` (and `Init`) made with Lean 4.35.0's bun
 
 All four accepted. nano-lean's lead holds in instructions, not just in parallelism: 12x fewer than the official kernel. nanoda (Lean 4.35.0's `nanoda_bin`, our own configuration) was stopped at 35 GB resident; the Arena runs it at 0.7 GB on `std`, so the configuration rather than the checker is the likely cause.
 
-**Our own checkers.** langbench had coding agents write independent checkers in seven languages; the Rust one reached 0.08x the official kernel on Mathlib at 4 threads. Its continuation by Claude Opus (`~/bench/runs/rust-opus` on the agent server), with no restrictions on reading other checkers, reports 980 G user instructions on Mathlib with profile-guided optimization at 4 threads and 9.2 GB peak (`efd76e6`, falling further in ongoing work), against 553 G for sokonanoda on the same host; parts of its term store and universe handling are verified in Verus, its evaluator and conversion are not. On an 828-case regression suite (Arena tests, con-leche's end-to-end fixtures, and witnesses of soundness bugs found in the langbench checkers) it passes 804, while sokonanoda with the Arena's flags passes 714 and accepts 81 inputs that must be rejected, among them recursors with wrong K flags or rules and large elimination from a nested `Prop` inductive. The Arena's 80 must-reject tests do not catch these.
+### Full pinned Mathlib replay
 
-### Full pinned Mathlib replay in leap
-
-Our [Mathlib baseline](../protos/mathlib-kernel/README.md) audits and exports all 770,558 safe, total constants from Mathlib `85e3a25` on Lean 4.34.0-rc2. Bundled con-ron 4.35.0 accepts the original export in verified mode, completing all pending checks, with about 139 s reported internally on four workers. Nano-lean `0682747` accepts all constants in 25.08 s after omitting 106 kernel-irrelevant grouping fields; the raw export fails its importer. These are different measurement methods and not a controlled speedup ratio.
+We audited and exported all 770,558 safe, total constants from Mathlib `85e3a25` on Lean 4.34.0-rc2. Bundled con-ron 4.35.0 accepts the original export in verified mode, completing all pending checks, with about 139 s reported internally on four workers. Nano-lean `0682747` accepts all constants in 25.08 s after omitting 106 kernel-irrelevant grouping fields; the raw export fails its importer. These are different measurement methods and not a controlled speedup ratio.
 
 On 132 available con-leche must-reject e2e fixtures, con-ron rejects all; that nano-lean build accepts 20. Stock Lean 4.35.0 rejects 13 of those 20 and accepts seven, separating actual stock-kernel disagreements from stricter con-ron expectations. This is evidence about the pinned builds and cases, not an exhaustive soundness audit.
 
 ## Relevance
 
-Goals 1 and 5. External checkers are already 20 to 25x faster than the official kernel on Mathlib, and one checker with a consistency proof is 1.5 to 2.7x faster; the kernel is not where Lean's speed has to come from, except for independent re-checking, which is exactly the job of hosted verifiers, `lake check` and dean (see the [kernel share](../bench/kernel-share.md)). The Arena's soundness suite is small; a shared, larger corpus of must-reject inputs, like the one built for langbench, is a cheap contribution with outsized value.
+Goals 1 and 5. External checkers are already 20 to 25x faster than the official kernel on Mathlib, and one checker with a consistency proof is 1.5 to 2.7x faster; the kernel is not where Lean's speed has to come from, except for independent re-checking, which is exactly the job of hosted verifiers and `lake check`. The Arena's soundness suite is small; a shared, larger corpus of must-reject inputs is a cheap contribution with outsized value.

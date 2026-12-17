@@ -3,7 +3,7 @@
 # commit with Charon and the Aeneas revision `refinement/lakefile.toml` pins, and record its identity in
 # `Generated.stamp`.
 #
-# Run on a Boat VM (never on the host). Requires ~7 GB RAM (run one aeneas at a time). Charon runs cargo
+# Requires ~7 GB RAM (run one aeneas at a time). Charon runs cargo
 # through rustup with the toolchain it pins (`nightly-2026-09-17`, see REPRODUCE.md); the script clears
 # `CHARON_TOOLCHAIN_IS_IN_PATH` so the caller's environment cannot substitute another one.
 #

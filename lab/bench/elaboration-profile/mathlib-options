@@ -1,1 +1,0 @@
--Dpp.unicode.fun=true -DautoImplicit=false -DmaxSynthPendingDepth=3 -Dweak.linter.unreachableTactic=false -Dweak.linter.unnecessarySeqFocus=false -Dweak.linter.mathlibStandardSet=true -Dweak.linter.style.header=true -Dweak.linter.checkInitImports=true -Dweak.linter.allScriptsDocumented=true -Dweak.linter.style.longFile=1500
