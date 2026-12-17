@@ -17,7 +17,7 @@ modules() {
 if [[ ${1:-} == stage ]]; then
   out=$2
   shift 2
-  bin=$PWD/elab/target/release/leap-elab
+  bin=$PWD/leap/target/release/leap-elab
   exporter=$PWD/bench/term-elab/export
   cd "$exporter"
   lean=$(elan which lean)

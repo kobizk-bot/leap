@@ -23,7 +23,7 @@ rsync -a --exclude .lake/build --exclude .lake/config --exclude build/ "$project
 cd "$work"
 unset LEAN_PATH LEAP_LEAN_PATH
 start=$(date +%s)
-(exec -a leap "$repo/elab/target/release/leap-elab" build) > build.out 2>&1
+(exec -a leap "$repo/leap/target/release/leap-elab" build) > build.out 2>&1
 echo "leap build: exit $?, $(( $(date +%s) - start )) s"
 tail -5 build.out
 cat .lake/leap/dependencies/status.jsonl .lake/leap/build/status.jsonl 2>/dev/null | python3 -c '

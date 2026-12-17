@@ -289,10 +289,14 @@ def milestone_regressions(before, after, measures):
 
 
 def lean_version(revision):
-    """The Lean version leap's REVISION targets (elab/lean-meta/lean-toolchain)."""
-    toolchain = subprocess.run(['git', '-C', str(Path(__file__).resolve().parents[2]), 'show', f'{revision}:elab/lean-meta/lean-toolchain'],
-                               capture_output=True, text=True).stdout.strip()
-    return toolchain.removeprefix('leanprover/lean4:v')
+    """The Lean version leap's REVISION targets (leap/lean-meta/lean-toolchain)."""
+    repo = str(Path(__file__).resolve().parents[2])
+    r = subprocess.run(['git', '-C', repo, 'show', f'{revision}:leap/lean-meta/lean-toolchain'],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        r = subprocess.run(['git', '-C', repo, 'show', f'{revision}:elab/lean-meta/lean-toolchain'],
+                           capture_output=True, text=True)
+    return r.stdout.strip().removeprefix('leanprover/lean4:v')
 
 
 def earlier_milestone(out, name, mathlib, lean, matches, lean_of=lean_version):

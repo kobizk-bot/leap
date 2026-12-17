@@ -114,7 +114,7 @@ mathlib_ws_info() {
 # Compute expected leap-stock parser cache key for shared Mathlib (same formula as mathlib-compare.sh).
 mathlib_parser_key() {
   local tc elan pin ref_path
-  tc=$(git -C "$REPO" show "$sha:elab/lean-meta/lean-toolchain" 2>/dev/null || cat "$REPO/elab/lean-meta/lean-toolchain")
+  tc=$(git -C "$REPO" show "$sha:leap/lean-meta/lean-toolchain" 2>/dev/null || cat "$REPO/leap/lean-meta/lean-toolchain")
   elan=leanprover--lean4---v${tc#leanprover/lean4:v}
   pin=$(git -C "$src/projects/CompPoly/.lake/packages/mathlib" rev-parse HEAD)
   ref_path=$(cat "$src/verif-elab/comppoly-env/lean-path.txt")
@@ -240,12 +240,12 @@ run_once() {
     [ "$profile" != cli ] || depth=2
     git -C "$tmp_repo" fetch --quiet --depth="$depth" "file://$REPO" "$sha"
     git -C "$tmp_repo" checkout --quiet --detach FETCH_HEAD
-    tar -C "$tmp_repo" -cf - . | zstd -T4 -1 -q | vm_ssh_stream "$vm" 'rm -rf /home/agent/land.new && mkdir -p /home/agent/land.new && zstd -d -T4 | tar -xf - -C /home/agent/land.new && mv /home/agent/land/elab/target /home/agent/land.new/elab/target 2>/dev/null || true; rm -rf /home/agent/land && mv /home/agent/land.new /home/agent/land'
+    tar -C "$tmp_repo" -cf - . | zstd -T4 -1 -q | vm_ssh_stream "$vm" 'rm -rf /home/agent/land.new && mkdir -p /home/agent/land.new && zstd -d -T4 | tar -xf - -C /home/agent/land.new && mv /home/agent/land/leap/target /home/agent/land.new/leap/target 2>/dev/null || true; rm -rf /home/agent/land && mv /home/agent/land.new /home/agent/land'
     rm -rf "$tmp_repo"
   else
     vm_ssh "$vm" 'set -euo pipefail
       git -C /home/agent/land checkout -q --detach -f refs/ci/head
-      git -C /home/agent/land clean -fdq -e elab/target -e elab/lean-meta/.lake -e bench/term-elab/export/.lake
+      git -C /home/agent/land clean -fdq -e leap/target -e leap/lean-meta/.lake -e bench/term-elab/export/.lake
     '
   fi
   if [ -n "$overlay" ] && [ -d "$overlay" ]; then
@@ -284,7 +284,7 @@ run_once() {
     local tb0=$(now_ms)
     vm_ssh "$vm" "set -euo pipefail
       . /home/agent/.remote-env
-      cd /home/agent/land/elab
+      cd /home/agent/land/leap
       t0=\$SECONDS
       $cargo_cmd
       t1=\$SECONDS
@@ -433,14 +433,14 @@ run_once() {
     core-tests)
       vm_ssh "$vm" "set -euo pipefail
         . /home/agent/.remote-env
-        cd /home/agent/land/elab
+        cd /home/agent/land/leap
         ./native.sh $bin_rel
       "
       ;;
     checks)
       vm_ssh "$vm" "set -euo pipefail
         . /home/agent/.remote-env
-        cd /home/agent/land/elab
+        cd /home/agent/land/leap
         ./native.sh $bin_rel
         LEAP_TOOLCHAIN=/home/agent/code/leap-scratch/deps/leap/$lmkey ./native.sh $bin_rel
       "
@@ -448,7 +448,7 @@ run_once() {
     cli|projects|mathlib|mathlib:*)
       vm_ssh "$vm" "set -euo pipefail
         . /home/agent/.remote-env
-        cd /home/agent/land/elab
+        cd /home/agent/land/leap
         LEAP_TOOLCHAIN=/home/agent/code/leap-scratch/deps/leap/$lmkey ./native.sh $bin_rel
       "
       ;;

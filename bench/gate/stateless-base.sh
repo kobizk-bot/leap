@@ -19,9 +19,9 @@ mkdir -p "$STATE"
 base_key() {
   {
     echo "v1"
-    cat "$REPO/elab/lean-meta/lean-toolchain"
+    cat "$REPO/leap/lean-meta/lean-toolchain"
     bash -c 'source "$1" && echo "$LEAN_TOOLCHAINS"' _ "$HERE/../remote/lib.sh"
-    for f in elab/Cargo.lock elab/Cargo.toml elab/lean-rt/Cargo.toml elab/lean-native/Cargo.toml elab/leap-sys/Cargo.toml kernel/Cargo.toml; do
+    for f in leap/Cargo.lock leap/Cargo.toml leap/lean-rt/Cargo.toml leap/lean-native/Cargo.toml leap/leap-sys/Cargo.toml kernel/Cargo.toml; do
       [ ! -f "$REPO/$f" ] || cat "$REPO/$f"
     done
     cat "$HERE/stateless-base.sh"
@@ -55,7 +55,7 @@ if [ "$force" = 0 ] && [ "$(cat "$STATE/base.key" 2>/dev/null || true)" = "$want
   exit 0
 fi
 
-LEAN_TOOLCHAIN=$(cat "$REPO/elab/lean-meta/lean-toolchain")
+LEAN_TOOLCHAIN=$(cat "$REPO/leap/lean-meta/lean-toolchain")
 LEAN_ELAN=leanprover--lean4---v${LEAN_TOOLCHAIN#leanprover/lean4:v}
 LEAN_TOOLCHAINS=$(bash -c 'source "$1" && echo "$LEAN_TOOLCHAINS"' _ "$HERE/../remote/lib.sh")
 HEAD_SHA=$(git -C "$REPO" rev-parse origin/main 2>/dev/null || git -C "$REPO" rev-parse HEAD)
@@ -107,7 +107,7 @@ vm_ssh "$vm" "set -euo pipefail
 echo "stateless-base: precompiling release Cargo deps, lean-meta, and leapexport"
 vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
-  cd /home/agent/land/elab
+  cd /home/agent/land/leap
   CARGO_INCREMENTAL=0 cargo build --release -q
   (cd lean-meta && lake build -q)
   (cd ../bench/term-elab/export && lake build -q)
@@ -122,7 +122,7 @@ vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
   mkdir -p /home/agent/.cache/leap/native/objects
   touch /tmp/native-marker
-  cd /home/agent/land/elab
+  cd /home/agent/land/leap
   ./native.sh target/release/leap-elab
   rm -rf target/release/native target/release/incremental
 '
@@ -142,7 +142,7 @@ vm_ssh "$vm" 'set -euo pipefail
   . /home/agent/.remote-env
   rustup component remove rust-docs 2>/dev/null || true
   rm -rf /home/agent/.cache/leap /tmp/native-marker
-  du -sh /home/agent /home/agent/land/elab/target
+  du -sh /home/agent /home/agent/land/leap/target
   echo "total files in /home/agent: $(find /home/agent -type f | wc -l)"
 '
 

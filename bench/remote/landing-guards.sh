@@ -9,7 +9,7 @@ python3 -B "$remote/reverts.py" "$checked" "$head" || exit 1
 python3 -B "$remote/../gate/calls-check.py" "$head" >&2 ||
   { echo "land: after the merge, calls.rs does not match calls.list (above): regenerate it on your VM, commit, push and run land again" >&2; exit 1; }
 # The heartbeat ratchet: every place leap charges, counts, sets or reads heartbeats is in bench/gate/heartbeats.tsv,
-# whose changes carry a reason naming ideas/heartbeats.md and go through the orchestrator.
+# whose changes carry a reason naming lab/ideas/heartbeats.md and go through the orchestrator.
 python3 -B "$remote/../gate/heartbeat-check.py" check "$checked" "$head" >&2 ||
   { echo "land: the heartbeat sites changed (above): heartbeat differences are fixed by the proper metric, never by tuning a charge for a case; ask the orchestrator" >&2; exit 1; }
 # The unsafe ratchet: no Rust file of the elaborator's crates has more `unsafe` sites or raw-object idioms than main's

@@ -18,12 +18,13 @@ if [ "$reference" != none ]; then
   head_bin=$(mktemp -d)
   # The reference builds in this checkout's target directory (its dependencies compiled already), from this checkout's
   # LeapMeta build, which lake brings up to the reference's; this checkout's binaries are kept aside for its repeat.
-  cp -a "$here/elab/target/measure/leap-elab" "$here/elab/target/measure/leap-launch" "$head_bin/"
+  cp -a "$here/leap/target/measure/leap-elab" "$here/leap/target/measure/leap-launch" "$head_bin/"
+  ref_crate=$([ -f "$ref/leap/Cargo.toml" ] && echo leap || echo elab)
   if [ "$(git -C "$ref" rev-parse HEAD 2> "$log")" = "$reference" ] &&
-     cp -a "$here/elab/lean-meta/.lake" "$ref/elab/lean-meta/" &&
-     bash bench/measure-build.sh "$ref" "$here/elab/target" >> "$log" 2>&1 &&
-     mkdir -p "$ref/elab/target/measure" &&
-     cp -a "$here/elab/target/measure/leap-elab" "$here/elab/target/measure/leap-launch" "$ref/elab/target/measure/"; then
+     cp -a "$here/leap/lean-meta/.lake" "$ref/$ref_crate/lean-meta/" &&
+     bash bench/measure-build.sh "$ref" "$here/leap/target" >> "$log" 2>&1 &&
+     mkdir -p "$ref/$ref_crate/target/measure" &&
+     cp -a "$here/leap/target/measure/leap-elab" "$here/leap/target/measure/leap-launch" "$ref/$ref_crate/target/measure/"; then
     for side in reference reference-2; do
       (cd "$ref" && bash "$here/bench/memory-milestone/run.sh" leap "$shape" "$out/$side") >> "$log" 2>&1 ||
         echo "shard-milestone.sh: the reference's measurement into $side exited $?" >> "$log"
@@ -31,7 +32,7 @@ if [ "$reference" != none ]; then
   else
     echo "shard-milestone.sh: no measured build of the reference $reference" >> "$log"
   fi
-  cp -a "$head_bin/leap-elab" "$head_bin/leap-launch" "$here/elab/target/measure/"
+  cp -a "$head_bin/leap-elab" "$head_bin/leap-launch" "$here/leap/target/measure/"
   bash bench/memory-milestone/run.sh leap "$shape" "$out/repeat" >> "$log" 2>&1 ||
     echo "shard-milestone.sh: the head's repeat exited $?" >> "$log"
 fi

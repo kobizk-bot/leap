@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""calls-check.py REV: whether commit REV's generated call stubs (elab/lean-rt/src/calls.rs) match their list (calls.list),
+"""calls-check.py REV: whether commit REV's generated call stubs (leap/lean-rt/src/calls.rs) match their list (calls.list),
 read from the repository of the working directory:
 stub K of each function is row K, with the row's Lean name and Rust name, and every row has one stub. A text merge of
 two branches that each added calls keeps both blocks with their old indices, so stubs point at other rows: it compiles,
 and fails at run time. Exits 1, naming the mismatches, when they differ (regenerate calls.rs with `lake exe leap-views
-calls ../lean-rt/src/views.list ../lean-rt/src/calls.list` in elab/lean-meta)."""
+calls ../lean-rt/src/views.list ../lean-rt/src/calls.list` in leap/lean-meta)."""
 import re
 import subprocess
 import sys
 
 rev = sys.argv[1]
-show = lambda path: subprocess.run(['git', 'show', f'{rev}:elab/lean-rt/src/{path}'], capture_output=True, text=True,
+show = lambda path: subprocess.run(['git', 'show', f'{rev}:leap/lean-rt/src/{path}'], capture_output=True, text=True,
                                    check=True).stdout
 rows = []
 for line in show('calls.list').splitlines():
@@ -35,6 +35,6 @@ for k in sorted(set(range(len(rows))) - seen):
     bad.append(f'row {k}, {rows[k][0]}, has no stub')
 if bad:
     print('calls.rs does not match calls.list (regenerate it with `lake exe leap-views calls ../lean-rt/src/views.list '
-          '../lean-rt/src/calls.list > ../lean-rt/src/calls.rs` in elab/lean-meta):')
+          '../lean-rt/src/calls.list > ../lean-rt/src/calls.rs` in leap/lean-meta):')
     print('\n'.join(f'  {b}' for b in bad[:20]))
     sys.exit(1)

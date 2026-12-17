@@ -32,7 +32,7 @@ out=$(realpath -m "$1")
 repo=$(pwd)
 source "$repo/bench/lean-version.sh"
 S=$HOME/code/leap-scratch
-BIN=$repo/elab/target/release/leap-elab
+BIN=$repo/leap/target/release/leap-elab
 TC=$HOME/.elan/toolchains/$LEAN_ELAN/bin
 set=$S/deps/leap/$(python3 -B bench/remote/leapmeta-key.py dir HEAD)
 w=/tmp/gate-stock-olean
@@ -433,7 +433,7 @@ rm -rf "$w/lsp-always" "$w/home-lsp-always"
 make_path_olean_ws() {
   local d=$1 fresh=$2
   mkdir -p "$d/PathOlean"
-  cp "$repo/elab/lean-meta/lean-toolchain" "$d/lean-toolchain"
+  cp "$repo/leap/lean-meta/lean-toolchain" "$d/lean-toolchain"
   cat > "$d/lakefile.toml" <<'TOML'
 name = "PathOlean"
 defaultTargets = ["PathOlean"]
@@ -519,8 +519,8 @@ cp "$w/po-sym-checkout-2/.lake/leap/build/status.jsonl" "$out/po-sym-2.status.js
 # Settled dependency-set memo + editor (`ws_imports_up_to_date`) invalidation when a converted dependency's stock
 # `.trace` log changes without touching `.lean` sources:
 mkdir -p "$w/po-dep/base" "$w/po-dep/top"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/po-dep/base/lean-toolchain"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/po-dep/top/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/po-dep/base/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/po-dep/top/lean-toolchain"
 cat > "$w/po-dep/base/lakefile.toml" <<'TOML'
 name = "Base"
 defaultTargets = ["Base"]
@@ -721,7 +721,7 @@ rm -rf "$w/po-A" "$w/po-checkout-B" "$w/po-clean-B" "$w/po-sym-shared" "$w/po-sy
 make_path_src_ws() {
   local d=$1
   mkdir -p "$d/PathSrc"
-  cp "$repo/elab/lean-meta/lean-toolchain" "$d/lean-toolchain"
+  cp "$repo/leap/lean-meta/lean-toolchain" "$d/lean-toolchain"
   cat > "$d/lakefile.toml" <<'TOML'
 name = "PathSrc"
 defaultTargets = ["PathSrc"]
@@ -868,7 +868,7 @@ cp "$w/psym-targets/v1.lean" "$w/psym-targets/longer-v2.lean"
 make_psym_ws() {
   local d=$1 data_text=$2 use_links=$3
   mkdir -p "$d/SymPkg"
-  cp "$repo/elab/lean-meta/lean-toolchain" "$d/lean-toolchain"
+  cp "$repo/leap/lean-meta/lean-toolchain" "$d/lean-toolchain"
   cat > "$d/lakefile.toml" <<'TOML'
 name = "SymPkg"
 defaultTargets = ["SymPkg"]
@@ -937,7 +937,7 @@ cp "$w/psym-ws-1/.lake/leap/build/status.jsonl" "$out/psym-ws1-warm.status.jsonl
 
 # 3. Retargeting both `.lean` source symlink (identical bytes!) and adjacent `data.txt` symlink while old targets remain on disk.
 mkdir -p "$w/psym-ret/SymPkg"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-ret/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/psym-ret/lean-toolchain"
 cat > "$w/psym-ret/lakefile.toml" <<'TOML'
 name = "SymPkg"
 defaultTargets = ["SymPkg"]
@@ -1043,7 +1043,7 @@ c_sym_lsp=$?
 # 5. Release dependency `leap cache pack` isolation on symlinked dependency modules (portable IncludeOnly kept,
 # path-dependent EmbedLen + transitive UsesEmbed omitted).
 mkdir -p "$w/psym-pack/dep-repo/SymDep" "$w/psym-pack/app/App" "$w/psym-pack/out"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-pack/dep-repo/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/psym-pack/dep-repo/lean-toolchain"
 cat > "$w/psym-pack/dep-repo/lakefile.toml" <<'TOML'
 name = "SymDep"
 defaultTargets = ["SymDep"]
@@ -1073,7 +1073,7 @@ import SymDep.UsesEmbed
 LEAN
 (cd "$w/psym-pack/dep-repo" && git init -q && git config user.email t@t && git config user.name t && git add -A && git commit -qm init)
 dep_rev=$(git -C "$w/psym-pack/dep-repo" rev-parse HEAD)
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-pack/app/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/psym-pack/app/lean-toolchain"
 cat > "$w/psym-pack/app/lakefile.toml" <<TOML
 name = "App"
 defaultTargets = ["App"]
@@ -1099,8 +1099,8 @@ HOME="$w/home-psym-pack" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
 # both directly and as a dependency (verifying `dependency-set.json` stamps `ws/data.txt`, not `external/data.txt`),
 # plus portable reuse from a real directory into a symlinked directory.
 mkdir -p "$w/psym-cwd/ext/CwdPkg" "$w/psym-cwd/ws-sym" "$w/psym-cwd/ws-real/CwdPkg"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/ws-sym/lean-toolchain"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/ws-real/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/psym-cwd/ws-sym/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/psym-cwd/ws-real/lean-toolchain"
 cat > "$w/psym-cwd/ext/CwdPkg/ReadCwd.lean" <<'LEAN'
 import Lean
 namespace CwdPkg
@@ -1139,8 +1139,8 @@ cp "$w/psym-cwd/ws-sym/.lake/leap/build/status.jsonl" "$out/psym-cwd-sym2.status
 # Also verify `dependency-set.json` memo stamps `ws/data.txt` (not `ext/data.txt`) for a dependency whose
 # package directory is a symlink (`ws-dep-app/dep-pkg/CwdPkg -> ext/CwdPkg`):
 mkdir -p "$w/psym-cwd/dep-pkg" "$w/psym-cwd/app"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/dep-pkg/lean-toolchain"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cwd/app/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/psym-cwd/dep-pkg/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/psym-cwd/app/lean-toolchain"
 cat > "$w/psym-cwd/dep-pkg/lakefile.toml" <<'TOML'
 name = "CwdPkg"
 defaultTargets = ["CwdPkg"]
@@ -1181,7 +1181,7 @@ HOME_NAME=psym-cwd-dep build psym-cwd-app3 "$w/psym-cwd/app" --no-olean; c_sym_c
 # shared file with distinct adjacent data: cold vs warm-after-A `leap lean srcB/LibB/M.lean` and `leap serve` MUST
 # choose `LibB` (`from-B`), never hijacking to cached default `LibA` (`from-A`).
 mkdir -p "$w/psym-nd/shared" "$w/psym-nd/ws/srcA/LibA" "$w/psym-nd/ws/srcB/LibB"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-nd/ws/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/psym-nd/ws/lean-toolchain"
 cat > "$w/psym-nd/ws/lakefile.toml" <<'TOML'
 name = "NonDef"
 defaultTargets = ["LibA"]
@@ -1301,7 +1301,7 @@ c_sym_ndl=$?
 # workspace root: must decline caching so editing/creating the actual `sub/...` file after warmup is never masked
 # by the decoy at `ws/...`.
 mkdir -p "$w/psym-cd/ws/CdPkg" "$w/psym-cd/ws/sub"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/psym-cd/ws/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/psym-cd/ws/lean-toolchain"
 cat > "$w/psym-cd/ws/lakefile.toml" <<'TOML'
 name = "CdPkg"
 defaultTargets = ["CdPkg"]
@@ -2093,12 +2093,12 @@ rm -rf "$w/conc" "$w/home-conc"
 # (per-package/library/exe scope, precedence, setup and source overrides, dependency isolation, warm option-change
 # cache invalidation including 20k heartbeats, and malformed/unknown/cross-module option diagnostics).
 mkdir -p "$w/la-dep" "$w/la-ws/Exe" "$w/la-weak" "$w/la-hb" "$w/la-diag" "$w/la-scratch" "$w/la-standalone"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-dep/lean-toolchain"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-ws/lean-toolchain"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-weak/lean-toolchain"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-hb/lean-toolchain"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-diag/lean-toolchain"
-cp "$repo/elab/lean-meta/lean-toolchain" "$w/la-scratch/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/la-dep/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/la-ws/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/la-weak/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/la-hb/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/la-diag/lean-toolchain"
+cp "$repo/leap/lean-meta/lean-toolchain" "$w/la-scratch/lean-toolchain"
 
 # 1. Multi-package/library/exe precedence, setup/source overrides, library-registered option, and dependency isolation.
 cat > "$w/la-dep/lakefile.toml" <<'TOML'

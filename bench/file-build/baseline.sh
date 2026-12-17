@@ -17,7 +17,7 @@ export project out lean LEAN_NUM_THREADS=1
 (cd "$project" && git ls-files '*.lean' | grep -v -E '^(\.lake|lakefile)' | while read -r f; do
   m=${f%.lean}; if [ -f ".lake/build/lib/lean/$m.olean" ]; then echo "$f"; fi; done) > "$out/files.txt"
 sed -e 's/\.lean$//' -e 's#/#.#g' "$out/files.txt" > "$out/modules.txt"
-resolver=$here/../../elab/lean-meta/.lake/build/bin/leap-lake-options
+resolver=$here/../../leap/lean-meta/.lake/build/bin/leap-lake-options
 # The resolver runs with a Leap githash (LakeOptions refuses any other): its own, from its binary, so that the Lake
 # configuration caches it writes are its own too.
 (cd "$project" && LEAN_GITHASH=leap-$(sha256sum "$resolver" | cut -c1-16) "$resolver" options "$out/modules.txt" "$("$lean" --print-prefix)") > "$out/lake-options.json"

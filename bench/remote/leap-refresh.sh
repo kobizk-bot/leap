@@ -30,7 +30,7 @@ ln -s "$previous/artifacts" "$core/artifacts"
 # The producer: its own worktree and target directory, kept across refreshes on the VM.
 git -C "$tree" worktree remove --force "$p" 2> /dev/null || true
 git -C "$tree" worktree add --detach "$p" "$producer"
-(cd "$p/elab" && CARGO_TARGET_DIR=/tmp/leap-producer-target cargo build --release && (cd lean-meta && lake build) \
+(cd "$p/leap" && CARGO_TARGET_DIR=/tmp/leap-producer-target cargo build --release && (cd lean-meta && lake build) \
   && LEAP_TOOLCHAIN=$previous ./native.sh /tmp/leap-producer-target/release/leap-elab) > "$out/producer.log" 2>&1
 LEAP_TOOLCHAIN=$previous python3 -B "$tree/bench/file-build/dependencies.py" --producer /tmp/leap-producer-target/release/leap-elab \
   --deps "$core" "$out/leapmeta" leapmeta > "$out/leapmeta.log" 2>&1
@@ -48,4 +48,4 @@ python3 -B "$tree/bench/remote/leapmeta-key.py" rev HEAD > "$out/leapmeta/set/le
 bash "$tree/bench/remote/cadical.sh" "$out/leapmeta/set" "$previous" > "$out/cadical.log" 2>&1
 git -C "$tree" rev-parse HEAD > "$out/leapmeta/set/leapmeta-revision"
 cp "$out/leapmeta/set/leapmeta-revision" "$out/leapmeta/set/producer-revision"
-(cd "$tree/elab" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1
+(cd "$tree/leap" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1

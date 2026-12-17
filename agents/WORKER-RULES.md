@@ -1,6 +1,6 @@
 # Rules for leap workers
 
-leap (`~/code/leap`, zksecurity/leap, push to `main`) is a fast Lean 4.35 stack in Rust: parser, elaborator, the Lean meta layer (lean-rt runs Lean code from `.ir`) and leap-kernel. It builds all of Mathlib and our projects end to end from source, compatible with stock Lean. The long-run design is `ideas/rust-stack.md`.
+leap (`~/code/leap`, zksecurity/leap, push to `main`) is a fast Lean 4.35 stack in Rust: parser, elaborator, the Lean meta layer (lean-rt runs Lean code from `.ir`) and leap-kernel. It builds all of Mathlib and our projects end to end from source, compatible with stock Lean. The long-run design is `lab/ideas/rust-stack.md`.
 
 ## Goals
 
@@ -75,5 +75,5 @@ Message another worker with `t3_thread_send` to its thread below. Send with `mod
 
 ## Checked by land
 
-- **Unsafe Rust:** `land` refuses a landing that gives a file under `elab/` more `unsafe` sites or raw-object idioms than its row in `bench/gate/unsafe-budget.tsv`. A new file starts at 0. Lowering is automatic; ask the orchestrator for a raise. A file at 0 takes `#![forbid(unsafe_code)]`.
+- **Unsafe Rust:** `land` refuses a landing that gives a file under `leap/` more `unsafe` sites or raw-object idioms than its row in `bench/gate/unsafe-budget.tsv`. A new file starts at 0. Lowering is automatic; ask the orchestrator for a raise. A file at 0 takes `#![forbid(unsafe_code)]`.
 - **Heartbeat sites:** `land` refuses a landing whose heartbeat sites differ from `bench/gate/heartbeats.tsv`. Changing the table needs a `# reason:` line and the orchestrator's OK.

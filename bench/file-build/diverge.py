@@ -14,7 +14,7 @@ from dependencies import CORE_PACKAGES, PACKAGES
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-COMPARATOR = ROOT / 'elab/target/release/leap-elab'
+COMPARATOR = ROOT / 'leap/target/release/leap-elab'
 SCRATCH = Path.home() / 'code/leap-scratch'
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import lean_version  # noqa: E402
@@ -34,7 +34,7 @@ def dependency_set(project, metadata, out):
     with the environment's builtin entries (`metadata`'s head.jsonl) and builtin parser state (its parser export's)."""
     if project in ('init', 'std'):
         deps = out / 'deps'
-        subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'deps-empty', str(metadata / 'head.jsonl'),
+        subprocess.run([str(ROOT / 'leap/target/release/leap-elab'), 'deps-empty', str(metadata / 'head.jsonl'),
                         str(out / 'environment/parse.jsonl'), str(deps)], check=True)
         return deps
     if project in ('lean', 'lake'):
@@ -307,7 +307,7 @@ def cleanup_prefix_cache(native):
 def run(args):
     binary = args.bin.resolve()
     if not binary.is_file():
-        raise RuntimeError(f'build the elaborator first: cargo build --release --manifest-path {ROOT}/elab/Cargo.toml')
+        raise RuntimeError(f'build the elaborator first: cargo build --release --manifest-path {ROOT}/leap/Cargo.toml')
     # The selected binary and its Lean image must come from the same checkout.
     image = binary.parent.parent.parent / 'lean-meta/.lake/build/lib/lean'
     if not (image / 'LeapMeta.olean').is_file():
@@ -449,7 +449,7 @@ def main():
     parser.add_argument('project', choices=[*PROJECTS])
     parser.add_argument('module', help='project module')
     parser.add_argument('selector', help='declaration or line')
-    parser.add_argument('--bin', type=Path, default=ROOT / 'elab/target/release/leap-elab', help='instrumented leap-elab binary, with its matching checkout Lean image')
+    parser.add_argument('--bin', type=Path, default=ROOT / 'leap/target/release/leap-elab', help='instrumented leap-elab binary, with its matching checkout Lean image')
     parser.add_argument('--trace', action='append', default=[], metavar='CLASS', help='enable a Lean trace class on both sides (repeatable)')
     parser.add_argument('--out', type=Path, help='empty output directory (default: scratch/diverge-*)')
     args = parser.parse_args()

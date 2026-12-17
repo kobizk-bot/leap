@@ -79,9 +79,9 @@ run_on() {
 # validate-part.sh runs the elaborator (target/release), as validation's part VMs have it. A probe whose build failed
 # is a commit the bisection cannot judge.
 build() {
-  run_on 2400 "$1" "$1/elab/target" < "$repo/bench/measure-build.sh" &&
+  run_on 2400 "$1" "$1/leap/target" < "$repo/bench/measure-build.sh" &&
     run_on 60 "$1" <<'EOF'
-cd "$1/elab" && mkdir -p target/release && cp -a target/measure/leap-elab target/measure/native target/release/ &&
+cd "$1/leap" && mkdir -p target/release && cp -a target/measure/leap-elab target/measure/native target/release/ &&
   { [ ! -e target/measure/leap-launch ] || cp -a target/measure/leap-launch target/release/; }
 EOF
 }

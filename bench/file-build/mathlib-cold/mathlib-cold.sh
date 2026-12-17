@@ -75,7 +75,7 @@ if [ -s "$state/set/modules.txt" ]; then
   mv -T "$state/set" "$retained/set"
   printf '%s\n' "$retained/set" > "$out/artifact-set.txt"
 fi
-# Under LEAP_HEARTBEAT_SYNC (the nightly's project shards), the heartbeat report's synchronous pass (ideas/heartbeats.md,
+# Under LEAP_HEARTBEAT_SYNC (the nightly's project shards), the heartbeat report's synchronous pass (lab/ideas/heartbeats.md,
 # G2), once everything above has what it reads of the build: the root package's modules again with `Elab.async` false
 # (LEAP_ELAB_SYNC), each command's proofs and linters inside it as on stock's side of the report, over the dependencies
 # the build made; its per-command rows (OUT/heartbeats-sync.tsv) and its exit and wall time (OUT/sync-pass.json).

@@ -59,7 +59,10 @@ rev = (out / 'revision').read_text().strip()
 def git(*a):
     return subprocess.run(['git', '-C', repo, *a], capture_output=True, text=True)
 def toolchain(r):
-    return git('show', f'{r}:elab/lean-meta/lean-toolchain').stdout.strip()
+    res = git('show', f'{r}:leap/lean-meta/lean-toolchain')
+    if res.returncode != 0:
+        res = git('show', f'{r}:elab/lean-meta/lean-toolchain')
+    return res.stdout.strip()
 lean = toolchain(rev)
 def depth(p):
     r = (p / 'revision').read_text().strip()

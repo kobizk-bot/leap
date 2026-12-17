@@ -22,9 +22,9 @@ else
   cwd=$(pwd -P)
   top=$(git -C "$cwd" rev-parse --show-toplevel) repo_top=$top
 fi
-# The build before CMD: the release build CMD runs (default; elab/Cargo.toml's development profile, the binary at
-# elab/target/release), with REMOTE_BUILD=measure the build whose speed is measured (the `measure` profile, fat LTO,
-# at elab/target/measure), or with REMOTE_BUILD=check only the check that the tree compiles (cargo check of every
+# The build before CMD: the release build CMD runs (default; leap/Cargo.toml's development profile, the binary at
+# leap/target/release), with REMOTE_BUILD=measure the build whose speed is measured (the `measure` profile, fat LTO,
+# at leap/target/measure), or with REMOTE_BUILD=check only the check that the tree compiles (cargo check of every
 # target, the tests included, and lean-meta's lake build), on the caller's own VM (REMOTE_VM; role `check`, which
 # reads no shared data); a kernel session's checkout (under ~/code/leap-kernel-worktrees/) checks on its VM, and a commit's check
 # (REMOTE_COMMIT, `land`'s: role `commit`) on REMOTE_VM.
@@ -313,7 +313,7 @@ flock 9
 # A release build's link takes several GB: beside another slot's job it starts once 8 GB are available (at most 20
 # minutes later), so that neither is killed at the VM's memory cap.
 for i in \$(seq 120); do [ \$(awk '/^MemAvailable/ {print int(\$2 / 1048576)}' /proc/meminfo) -ge 8 ] && break; sleep 10; done
-cd '$top/elab' && { $cargo && (cd lean-meta && lake build -q) && { [ -z '$bin' ] || [ ! -e native.sh ] || ./native.sh $bin; }; } > $B/log 2>&1 || { cat $B/log >&2; false; }
+cd '$top/leap' && { $cargo && (cd lean-meta && lake build -q) && { [ -z '$bin' ] || [ ! -e native.sh ] || ./native.sh $bin; }; } > $B/log 2>&1 || { cat $B/log >&2; false; }
 echo \$? > $B/status.tmp && mv $B/status.tmp $B/status
 EOF
   trap 'before_command="cancelled before running the command"; vm_ssh "$id" "kill -- -\$(cat $B/pgid)" 2>/dev/null || true; exit 130' INT TERM HUP

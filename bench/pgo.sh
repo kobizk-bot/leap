@@ -14,7 +14,7 @@ raw=$HOME/scratch/pgo-raw
 rm -rf "$raw"
 mkdir -p "$raw"
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
-(cd "$repo/elab" && RUSTFLAGS="-Ctarget-cpu=x86-64-v3 -Cprofile-generate=$raw" cargo build --profile measure -q --bin leap-elab --bin leap-launch &&
+(cd "$repo/leap" && RUSTFLAGS="-Ctarget-cpu=x86-64-v3 -Cprofile-generate=$raw" cargo build --profile measure -q --bin leap-elab --bin leap-launch &&
   cd lean-meta && lake build -q)
 # run.sh runs from the checkout's top, as remote-run runs it.
 (cd "$repo" && bench/memory-milestone/run.sh leap slice "$out/train")

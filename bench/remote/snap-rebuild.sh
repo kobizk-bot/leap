@@ -16,7 +16,7 @@ stateless=$HOME/code/leap/bench/gate/stateless-run.sh
 "$stateless" --name snap-rebuild --profile snap-rebuild --sha "$rev" --out "$out" -- \
   bash -euc '
     root=/home/agent/code/leap-scratch out=$1
-    bin=$PWD/elab/target/release/leap-elab
+    bin=$PWD/leap/target/release/leap-elab
     rm -rf "$out/snap/comppoly"
     mkdir -p "$out/snap"
     "$bin" build-env "$root/verif-elab/comppoly-env/modules" "$root/verif-elab/comppoly-env/meta" "$out/snap/comppoly"' _ "$out"

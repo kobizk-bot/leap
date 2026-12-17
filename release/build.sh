@@ -33,8 +33,8 @@ tag=$1
 repo=$(realpath "$2")
 set=$(realpath "$3")
 out=$(realpath -m "$4")
-# The Lean version the release builds (REPO's elab/lean-meta/lean-toolchain, the version's one source).
-lean_toolchain=$(cat "$repo/elab/lean-meta/lean-toolchain")
+# The Lean version the release builds (REPO's leap/lean-meta/lean-toolchain, the version's one source).
+lean_toolchain=$(cat "$repo/leap/lean-meta/lean-toolchain")
 toolchain=leanprover--lean4---v${lean_toolchain#leanprover/lean4:v}
 name=leap-$tag-linux-x86_64
 for f in format modules.txt leapmeta-key bin/cadical; do
@@ -43,7 +43,7 @@ done
 [ ! -e "$out" ] || { echo "release/build.sh: $out exists" >&2; exit 1; }
 revision=$(git -C "$repo" rev-parse HEAD)
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || { echo "release/build.sh: the checkout has changes" >&2; exit 1; }
-[ ! -e "$repo/elab/target/measure" ] || { echo "release/build.sh: $repo/elab/target/measure exists: the build's record needs every crate compiled" >&2; exit 1; }
+[ ! -e "$repo/leap/target/measure" ] || { echo "release/build.sh: $repo/leap/target/measure exists: the build's record needs every crate compiled" >&2; exit 1; }
 
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
@@ -53,10 +53,10 @@ cargo_args=(build --profile measure -v --bin leap-elab --bin leap-launch)
 # binaries are the same bytes in every build of TAG with the recorded toolchain.
 build_env=(LEAP_VERSION="$tag" LEAP_COMMIT="${revision:0:10}" RUSTFLAGS=-Ctarget-cpu=x86-64-v3
   SOURCE_DATE_EPOCH="$(git -C "$repo" log -1 --format=%ct "$revision")")
-(cd "$repo/elab" && env "${build_env[@]}" cargo "${cargo_args[@]}") 2> "$stage/cargo-build.log" || { tail -40 "$stage/cargo-build.log" >&2; exit 1; }
+(cd "$repo/leap" && env "${build_env[@]}" cargo "${cargo_args[@]}") 2> "$stage/cargo-build.log" || { tail -40 "$stage/cargo-build.log" >&2; exit 1; }
 root=$stage/$name
 mkdir -p "$root/bin" "$root/libexec" "$root/elan/toolchains/$toolchain"
-cp "$repo/elab/target/measure/leap-elab" "$repo/elab/target/measure/leap-launch" "$root/bin/"
+cp "$repo/leap/target/measure/leap-elab" "$repo/leap/target/measure/leap-launch" "$root/bin/"
 cp -a "$set" "$root/toolchain"
 # The native library is keyed by the binary's content and the toolchain's images: built for the copied binary.
 LEAP_TOOLCHAIN=$root/toolchain "$root/bin/leap-elab" native-env
@@ -132,9 +132,9 @@ Path(out).write_text(json.dumps({
 META
 
 # The build's record: the binaries as the tarball has them, and what made them.
-(cd "$repo/elab" && rustc -vV > "$stage/rustc-vV" && cargo -V > "$stage/cargo-V" &&
+(cd "$repo/leap" && rustc -vV > "$stage/rustc-vV" && cargo -V > "$stage/cargo-V" &&
   rustup component list --installed > "$stage/rustup-components")
-env "${build_env[@]}" python3 - "$stage/build.json" "$repo/elab" "$root/bin" "$stage" "${cargo_args[@]}" <<'RECORD'
+env "${build_env[@]}" python3 - "$stage/build.json" "$repo/leap" "$root/bin" "$stage" "${cargo_args[@]}" <<'RECORD'
 import hashlib, json, os, re, subprocess, sys, tomllib
 from pathlib import Path
 out, elab, bin_, stage, *cargo_args = sys.argv[1:]

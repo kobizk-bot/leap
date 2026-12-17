@@ -11,16 +11,16 @@ toolchain=$(bench/leap-toolchain.sh .)
   exit 1
 }
 export LEAP_TOOLCHAIN="$toolchain"
-RUSTUP_TOOLCHAIN=$(cd elab && rustup show active-toolchain | cut -d' ' -f1)
+RUSTUP_TOOLCHAIN=$(cd leap && rustup show active-toolchain | cut -d' ' -f1)
 export RUSTUP_TOOLCHAIN
+base_crate=$([ -f "$tmp/base/leap/Cargo.toml" ] && echo leap || echo elab)
 (
-  cd "$tmp/base/elab"
+  cd "$tmp/base/$base_crate"
   cargo build --locked --release -q
   ./native.sh
 )
-for tree in "$tmp/base" "$PWD"; do
-  ln -sf leap-elab "$tree/elab/target/release/leap"
-done
+ln -sf leap-elab "$tmp/base/$base_crate/target/release/leap"
+ln -sf leap-elab "$PWD/leap/target/release/leap"
 # Record CLI smoke and early-cutoff results independently so a failure still gives the contributor measurements.
 smoke_ok=0
 if bash bench/leap-build/smoke.sh; then

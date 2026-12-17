@@ -137,7 +137,9 @@ def run(tmp, out):
                 "/usr/bin/env", f"HOME={work}/home", f"ELAN_HOME={Path.home()}/.elan",
                 f"RUSTUP_HOME={Path.home()}/.rustup", f"CARGO_HOME={Path.home()}/.cargo",
                 *(f"{k}={os.environ[k]}" for k in ("PATH", "RUSTUP_TOOLCHAIN", "LEAP_TOOLCHAIN")),
-                sys.executable, Path(__file__).resolve(), "trial", trees[arm] / "elab/target/release/leap", str(number), result,
+                sys.executable, Path(__file__).resolve(), "trial",
+                trees[arm] / ("leap" if (trees[arm] / "leap/Cargo.toml").is_file() else "elab") / "target/release/leap",
+                str(number), result,
             ], check=True)
             row[arm] = json.loads(result.read_text())
         results.append(row)

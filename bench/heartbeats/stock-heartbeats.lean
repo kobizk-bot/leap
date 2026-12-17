@@ -3,7 +3,7 @@ open Lean Elab Frontend
 
 /-!
 `lake env lean --run stock-heartbeats.lean FILE MODULE [OPTION=VALUE...]`: stock's side of the per-command heartbeat
-comparison (ideas/heartbeats.md). It elaborates FILE as MODULE command by command, synchronously (`Elab.async false`, so
+comparison (lab/ideas/heartbeats.md). It elaborates FILE as MODULE command by command, synchronously (`Elab.async false`, so
 a theorem's proof and the linters run inside the command), with the options given (the package's `leanOptions`). For
 each command it prints a JSON line: `k`, its index in the module; `line`, the line of its first token; `kind`;
 `heartbeats`, the `IO.getNumHeartbeats` delta across `elabCommandTopLevel` (the parse not included); and `end`, how it

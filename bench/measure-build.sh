@@ -8,7 +8,7 @@
 set -u
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 tree=$(cd "$1" && pwd) target=$2
-cd "$tree/elab"
+cd "$tree/leap"
 step() {
   local name=$1 status=0 start=$SECONDS
   shift

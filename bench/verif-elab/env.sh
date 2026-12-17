@@ -3,7 +3,7 @@
 # tracked source file with a built .olean, as a module name). Writes OUT/modules (each module's records in binary,
 # from ../term-elab/export, with binder names and infos kept), OUT/meta (the elaboration data of
 # ../term-elab/TermElab.lean `meta`, per module) and OUT/lean-path.txt (the project's LEAN_PATH, where leap-elab's meta
-# layer finds the IR, elab/META.md).
+# layer finds the IR, leap/META.md).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 harness=$(cd "$here/../term-elab" && pwd)

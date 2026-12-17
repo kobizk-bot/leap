@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """artifact-format.py changed A B: exits 0 when the module artifacts' format differs between commits A and B, 1
-otherwise. A revision's format is the toolchain identity its elab/src/artifact.rs makes of it: `FORMAT_DIGEST` (the
+otherwise. A revision's format is the toolchain identity its leap/src/artifact.rs makes of it: `FORMAT_DIGEST` (the
 digest of the Lean version, the container version and `FORMAT`, the hashes of the bytes each encoding writes for its
 fixtures, which the elaborator's tests check), or `BASELINE`'s identity for its digest; a revision from before the
 format was its fixtures' carries the baseline's. A change means every published dependency set is unreadable to B's
@@ -22,7 +22,7 @@ def git(*args):
 
 
 def identity(rev):
-    source = git('show', f'{rev}:elab/src/artifact.rs')
+    source = git('show', f'{rev}:leap/src/artifact.rs')
     baseline = re.search(r'const BASELINE: \(&str, &str\) = \("([0-9a-f]+)", "([0-9a-f]+)"\);', source)
     digest = re.search(r'pub const FORMAT_DIGEST: &str = "([0-9a-f]+)";', source)
     if digest is None:

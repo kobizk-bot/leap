@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # release/footprint.sh SITE TAG: what release TAG published at SITE takes on a user's machine, as JSON on stdout:
-# the release installed by SITE's install.sh into a HOME of its own, then the mathlib workspace of release/cache-workspaces
+# the release installed by install.sh against SITE into a HOME of its own, then the mathlib workspace of release/cache-workspaces
 # (a project importing all of Mathlib) built with it, so that its dependencies come from the release's binary cache. It
 # reports the tag, the installed release's size (installBytes), the size of `~/.cache/leap` after that first build
 # (cacheBytes) and the archive of the workspace's cache key that the build downloaded (cacheArchive, FORMAT/KEY.tar.zst
@@ -12,7 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export HOME=$work/home ELAN_HOME=$work/home/.elan
 mkdir -p "$HOME"
-curl -fsSL "$site/install.sh" | LEAP_RELEASE_URL=$site sh -s -- "$tag" > "$work/install.log" 2>&1 ||
+LEAP_RELEASE_URL=$site sh "$here/../install.sh" "$tag" > "$work/install.log" 2>&1 ||
   { cat "$work/install.log" >&2; exit 1; }
 leap=$HOME/.leap/bin/leap
 cp -r "$here/cache-workspaces/mathlib" "$work/mathlib"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""report.py OUT: the nightly's heartbeat report (ideas/heartbeats.md's G2 and G3), a report rather than a gate, from the
+"""report.py OUT: the nightly's heartbeat report (lab/ideas/heartbeats.md's G2 and G3), a report rather than a gate, from the
 nightly OUT's project shards (OUT/mathlib-NAME, whose cold leap build ran under LEAP_PROFILE_BUILD, then its synchronous
 pass: build/heartbeats-sync.tsv, leap-rows.py's) against stock's rows of the same project (stock-rows.sh's, cached under
 ~/code/leap-scratch/hb-stock/NAME/KEY, KEY stock_key.py's). Run in the nightly's tree, after its shards.
@@ -77,7 +77,7 @@ def uncovered(profiled, usable, modules):
 def main():
     out = Path(sys.argv[1])
     report = ['# Heartbeats: leap against stock, per command', '',
-              'A report, not a gate (ideas/heartbeats.md, G2 and G3). Rows are keyed by module and command index; both sides '
+              'A report, not a gate (lab/ideas/heartbeats.md, G2 and G3). Rows are keyed by module and command index; both sides '
               f'count raw heartbeats. Task policy: {POLICY} ({SCOPE}).', '']
     pending = []
     summary = {'taskPolicy': POLICY, 'scope': SCOPE, 'complete': True, 'projects': {}, 'g3': None}

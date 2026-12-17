@@ -63,7 +63,7 @@ fi
 reference=$work/reference
 python3 -B "$here/stock-reference.py" "$build" "$shared" "$mathlib_parser" "$format" "$reference"
 LEAP_BUILD_CACHE="$work/cache" /usr/bin/time -f 'wall=%e user=%U sys=%S maxrss_kib=%M' -o "$out/time.txt" \
-  "$repo/elab/target/release/leap-elab" compare-artifacts "$set" "$build/status.jsonl" \
+  "$repo/leap/target/release/leap-elab" compare-artifacts "$set" "$build/status.jsonl" \
     "$reference/modules" "$reference/meta" "$reference/parser.jsonl" "$work/comparison" \
     > "$out/compare.log" 2>&1
 cp "$work/comparison/status.jsonl" "$out/status.jsonl"

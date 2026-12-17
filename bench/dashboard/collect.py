@@ -390,8 +390,11 @@ def _lean_version(revision):
     if not revision:
         return ''
     if revision not in _LEAN_VERSION_CACHE:
-        r = subprocess.run(['git', '-C', str(REPO), 'show', f'{revision}:elab/lean-meta/lean-toolchain'],
+        r = subprocess.run(['git', '-C', str(REPO), 'show', f'{revision}:leap/lean-meta/lean-toolchain'],
                            capture_output=True, text=True)
+        if r.returncode != 0:
+            r = subprocess.run(['git', '-C', str(REPO), 'show', f'{revision}:elab/lean-meta/lean-toolchain'],
+                               capture_output=True, text=True)
         _LEAN_VERSION_CACHE[revision] = r.stdout.strip().removeprefix('leanprover/lean4:v')
     return _LEAN_VERSION_CACHE[revision]
 

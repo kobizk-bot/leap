@@ -39,7 +39,7 @@ if [ "${#rest[@]}" -gt 0 ]; then
     { echo "mathlib-check: no artifact toolchain set deps/leap/$leap for this checkout" >&2; exit 1; }
   # It runs on that set too (LEAP_TOOLCHAIN), whose Lean core its modules import, with this checkout's native library for it.
   export LEAP_TOOLCHAIN=$HOME/code/leap-scratch/deps/leap/$leap
-  (cd elab && ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1 || { echo "mathlib-check: the native library did not build from $LEAP_TOOLCHAIN" >&2; exit 1; }
+  (cd leap && ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1 || { echo "mathlib-check: the native library did not build from $LEAP_TOOLCHAIN" >&2; exit 1; }
   build mathlib mathlib --deps "$LEAP_TOOLCHAIN" "${rest[@]}"
 fi
 cat "$out"/core/status.jsonl "$out"/mathlib/status.jsonl 2> /dev/null > "$out/status.jsonl"

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """session.py [--width 8|16] [--suite-only] [--force-lanes] OUT A B: a qualified speed session (plan §9.1) on this VM,
-which is exclusive to it: arms A and B, each `stock` or a leap checkout whose measured build (elab/target/measure) is
+which is exclusive to it: arms A and B, each `stock` or a leap checkout whose measured build (leap/target/measure) is
 made, compared in balanced rounds (AB, BA, ...) on both yardsticks at width W (8 or 16 cores, equal CPU affinity
 0-(W-1) for both arms): the verification suite's five full builds (validation's files-P build for a leap arm,
 stock-wall.py's build of the same modules for stock), from cold and then from warm page cache, and the Mathlib user
@@ -60,8 +60,8 @@ def build_leap(tree):
     main's), where validate-part.sh runs the elaborator (target/release)."""
     log = out / f'build-{Path(tree).name}.log'
     script = '''set -e
-"$1/bench/measure-build.sh" "$1" "$1/elab/target"
-cd "$1/elab"
+"$1/bench/measure-build.sh" "$1" "$1/leap/target"
+cd "$1/leap"
 mkdir -p target/release
 cp -a target/measure/leap-elab target/measure/native target/release/
 [ ! -e target/measure/leap-launch ] || cp -a target/measure/leap-launch target/release/'''
@@ -77,7 +77,7 @@ def manifest():
                  'compstark': S / 'projects/CompStark', 'strata': S / 'projects/Strata', 'veil': S / 'projects/veil'}
     return {
         'arms': {a: a if a == 'stock' else {'tree': a, 'revision': text('git', '-C', a, 'rev-parse', 'HEAD'),
-                                            'toolchain': Path(a, 'elab/lean-meta/lean-toolchain').read_text().strip()}
+                                            'toolchain': Path(a, 'leap/lean-meta/lean-toolchain').read_text().strip()}
                  for a in arms},
         'projects': {p: {'lakeManifest': sha(c / 'lake-manifest.json'), 'toolchain': (c / 'lean-toolchain').read_text().strip(),
                          'modules': sha(S / f'baseline-run/out/{p}/files.txt')} for p, c in checkouts.items()},

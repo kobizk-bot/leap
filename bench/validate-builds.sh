@@ -17,11 +17,11 @@ declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/Com
 # zygote, these count each page once and miss no short peak of a child.
 # The projects' dependency sets are built over our own Lean core: a file build runs on the complete artifact toolchain set
 # of this checkout's LeapMeta (deps/leap/DIR, LEAP_TOOLCHAIN), which carries that core, with BIN's native library for it.
-# The checkout is the source tree elab/lean-meta is in: the performance parts' tree holds only binaries and a link to it.
+# The checkout is the source tree leap/lean-meta is in: the performance parts' tree holds only binaries and a link to it.
 file_build() {
   local bin=$1 p=$2 d=$3 name src
   shift 3
-  src=$(readlink -f "$tree/elab/lean-meta/../..")
+  src=$(readlink -f "$tree/leap/lean-meta/../..")
   name=$(python3 -B "$src/bench/remote/leapmeta-key.py" dir "$(git -C "$src" rev-parse HEAD)")
   [[ $name =~ ^[0-9a-f]{64}$ ]] && [ -s "$s/deps/leap/$name/format" ] ||
     { echo "build failed: no artifact toolchain set deps/leap/$name for this checkout" > "$d.log"; return 0; }
@@ -30,7 +30,7 @@ file_build() {
   local deps
   deps=$(SCRATCH=$s "$(dirname "${BASH_SOURCE[0]}")/project-set.sh" "$src" "$p" 2> "$d.log") ||
     { echo "build failed: no dependency set of $p over this checkout's Lean core" >> "$d.log"; return 0; }
-  LEAP_TOOLCHAIN=$s/deps/leap/$name "$src/elab/native.sh" "$bin" > "$d.native.log" 2>&1 ||
+  LEAP_TOOLCHAIN=$s/deps/leap/$name "$src/leap/native.sh" "$bin" > "$d.native.log" 2>&1 ||
     { { echo "build failed: the native library did not build from deps/leap/$name"; cat "$d.native.log"; } > "$d.log"; return 0; }
   # The modules Lake precompiles are compiled to native code in the build that first imports them, as stock's build
   # compiles their shared libraries; a library kept from an earlier build on this VM would spare the build that work.

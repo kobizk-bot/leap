@@ -10,7 +10,7 @@
 #   full-memory-P   build all of P after its startup alone, for a paired probe of its peak memory and span.
 #   perf-P          repeat the given guard closure for project P after a warm-up build of it:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
-#   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
+#   rc-check        the elaborator built with lean-rt's `rc-check` feature (leap/target/rc), file-building for each
 #                   project the modules of rc_modules below and the project modules they import, with native code
 #                   (compiled checked, as rc-check's runtime is) and each function's ownership discipline checked
 #                   before it first runs interpreted (LEAP_CHECK_OWNERSHIP): OUT/rc-check/P, rc-check/P.log, and
@@ -18,7 +18,7 @@
 #                   segmentation fault in the meta layer or a stack overflow (each ends the build), with its stack; a
 #                   failed build of that elaborator is every project's report.
 #   rc-check-interp the same with LEAP_NATIVE=off (the interpreter): OUT/rc-check-interp/...
-#   heap-check      the same modules by the elaborator built with lean-rt's `heap-check` feature (elab/target/heap: the
+#   heap-check      the same modules by the elaborator built with lean-rt's `heap-check` feature (leap/target/heap: the
 #                   free lists' integrity checked where cells are freed and taken, native code's inline allocation
 #                   included): OUT/heap-check/P, heap-check/P.log, and heap-check/P.report when the run reported a double
 #                   free or a write to a freed cell (it aborts the build) or a segmentation fault in the meta layer
@@ -32,7 +32,7 @@
 #   interp          the interpreter as the reference tier: the file build of Aeneas's CoInd and its imports, with
 #                   native code (the default) and with LEAP_NATIVE=off on the same VM: OUT/interp/{native,off}/files,
 #                   and OUT/interp/files.report listing the outputs that differ between the two, measurements aside.
-#   fixtures        the elaborator's fixture suite (elab/tests/checkpoints.rs) and its unit tests (`--lib --bins`), or
+#   fixtures        the elaborator's fixture suite (leap/tests/checkpoints.rs) and its unit tests (`--lib --bins`), or
 #                   with MODULEs the tests of them so named: OUT/fixtures/results.jsonl (a row per test run, and whether it passed), OUT/fixtures/TEST.report
 #                   (a failed test's output), fixtures.log, and OUT/fixtures/build.report when the suite did not build.
 set -euo pipefail
@@ -43,8 +43,8 @@ out=$(cd "$2" && pwd)
 part=$3
 shift 3
 s=${SCRATCH:-$HOME/code/leap-scratch}
-bin=$tree/elab/target/release/leap-elab
-image=$tree/elab/lean-meta/.lake/build/lib/lean
+bin=$tree/leap/target/release/leap-elab
+image=$tree/leap/lean-meta/.lake/build/lib/lean
 # The modules the rc-check part builds: Aeneas's ITreeWP tests, and per project the five modules whose meta layer ran
 # the largest share of their instructions in IR (metaRuns.irRuntime of a full file build under LEAP_PROFILE_BUILD)
 # among those whose builds with their imports are short.
@@ -89,10 +89,10 @@ case $part in
     mkdir -p "$d"
     if [ "$part" = rc-check-interp ]; then export LEAP_NATIVE=off; fi
     if [ "$part" = heap-check ]; then feature=heap-check target=heap; else feature=rc-check target=rc; export LEAP_CHECK_OWNERSHIP=1; fi
-    if (cd "$tree/elab" && cargo build --release -q --features "lean-rt/$feature" --target-dir "target/$target") > "$d/build.log" 2>&1; then
+    if (cd "$tree/leap" && cargo build --release -q --features "lean-rt/$feature" --target-dir "target/$target") > "$d/build.log" 2>&1; then
       for p in aeneas comppoly compstark; do
         # shellcheck disable=SC2086
-        file_build "$tree/elab/target/$target/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
+        file_build "$tree/leap/target/$target/release/leap-elab" "$p" "$d/$p" ${rc_modules[$p]}
         sed -nE '/^(rc-check: |heap-check: |ownership: |Stack overflow detected|\[segv\] )/,$p' "$d/$p.log" | head -80 > "$d/$p.report"
         [ -s "$d/$p.report" ] || rm "$d/$p.report"
       done
@@ -154,7 +154,7 @@ case $part in
       exit 0
     fi
     export LEAP_TOOLCHAIN=$set
-    if ! (cd "$tree/elab" && ./native.sh "$bin") > "$d/native.log" 2>&1; then
+    if ! (cd "$tree/leap" && ./native.sh "$bin") > "$d/native.log" 2>&1; then
       echo "the native library did not build from the set (native.log)" > "$d/report"
       exit 0
     fi
@@ -178,7 +178,7 @@ case $part in
     # A target directory of its own: cargo's release build of leap-elab for the tests would replace the measured one in
     # target/release.
     # lean-rt's own unit tests (its verified .olean reader's among them) run with the suite.
-    if (cd "$tree/elab" && cargo test --release -q --test checkpoints --lib --bins --no-run --target-dir target/fixtures &&
+    if (cd "$tree/leap" && cargo test --release -q --test checkpoints --lib --bins --no-run --target-dir target/fixtures &&
         cargo test --release -q --manifest-path lean-rt/Cargo.toml --no-run --target-dir target/fixtures &&
         ./native.sh target/fixtures/release/leap-elab) > "$d/build.log" 2>&1; then
       # The suite's temporary files (its fixture projects, and its run cache of a dependency snapshot per fixture module
@@ -186,7 +186,7 @@ case $part in
       # before it starts after a part that was killed outright.
       # The tests this revision has (the fixture suite's and the unit tests'): a test the previous run had and this
       # one lacks was removed, not lost (validate-board.sh).
-      (cd "$tree/elab" && cargo test --release -q --test checkpoints --lib --bins --target-dir target/fixtures -- --list &&
+      (cd "$tree/leap" && cargo test --release -q --test checkpoints --lib --bins --target-dir target/fixtures -- --list &&
         cargo test --release -q --manifest-path lean-rt/Cargo.toml --target-dir target/fixtures -- --list) 2> /dev/null |
         sed -n 's/: test$//p' | sort -u > "$d/tests.txt"
       tmp=/tmp/leap-fixtures-part
@@ -198,7 +198,7 @@ case $part in
       fixture_leftovers() {
         local e
         for e in /proc/[0-9]*/exe; do
-          case $(readlink "$e" 2> /dev/null) in "$tree/elab/target/fixtures/"*) e=${e#/proc/}; kill -9 "${e%/exe}" 2> /dev/null ;; esac
+          case $(readlink "$e" 2> /dev/null) in "$tree/leap/target/fixtures/"*) e=${e#/proc/}; kill -9 "${e%/exe}" 2> /dev/null ;; esac
         done
       }
       trap 'fixture_leftovers; rm -rf "$tmp"' EXIT
@@ -211,13 +211,13 @@ case $part in
       : > "$out/fixtures.log"
       : > "$requests"
       suite() {
-        (cd "$tree/elab" && LEAP_FIXTURE_STOCK_REQUESTS=$requests TMPDIR=$tmp cargo test --release --no-fail-fast --test checkpoints \
+        (cd "$tree/leap" && LEAP_FIXTURE_STOCK_REQUESTS=$requests TMPDIR=$tmp cargo test --release --no-fail-fast --test checkpoints \
           --target-dir target/fixtures -- "$@") >> "$out/fixtures.log" 2>&1 || true
       }
       # Every test binary runs whatever another one's tests did (--no-fail-fast): a failing binary stops none after it.
       suite ${1:+--exact} "$@"
-      (cd "$tree/elab" && cargo test --release --no-fail-fast --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
-      (cd "$tree/elab" && cargo test --release --no-fail-fast --manifest-path lean-rt/Cargo.toml --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
+      (cd "$tree/leap" && cargo test --release --no-fail-fast --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
+      (cd "$tree/leap" && cargo test --release --no-fail-fast --manifest-path lean-rt/Cargo.toml --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
       # A test stops at its first missing export, so a fixture of N modules asks for one more each round: the rounds go
       # on while a round asks for an export not tried yet. One that asks only for exports already tried (stock could not
       # make them) ends them, and those tests' failures stand.

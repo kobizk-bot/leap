@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # peaks.sh P ROUNDS: P's peak Pss and wall time, ours (the full build in 8 lanes with this checkout's measured build,
-# elab/target/measure) and stock's (its cold lake build, as stock.sh runs it), alternating over ROUNDS rounds on this VM,
+# leap/target/measure) and stock's (its cold lake build, as stock.sh runs it), alternating over ROUNDS rounds on this VM,
 # each sampled by peak.py every 0.5 s. Prints a line per build and the medians; writes
 # ~/code/leap-scratch/memory-census/peaks-P-REV.jsonl.
 set -euo pipefail
@@ -11,10 +11,10 @@ declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/Com
 out=$s/memory-census/peaks-$p-$(git -C "$tree" rev-parse --short=9 HEAD).jsonl
 mkdir -p "$(dirname "$out")"; : > "$out"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-export LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$tree/elab/lean-meta/.lake/build/lib/lean"
+export LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$tree/leap/lean-meta/.lake/build/lib/lean"
 LEAP_TOOLCHAIN=$("$tree/bench/leap-toolchain.sh" "$tree")
 export LEAP_TOOLCHAIN
-ours=(taskset -c 0-7 "$tree/elab/target/measure/leap-elab" build "${checkout[$p]}" "$s/deps/$p" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl")
+ours=(taskset -c 0-7 "$tree/leap/target/measure/leap-elab" build "${checkout[$p]}" "$s/deps/$p" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl")
 first=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
 LEAP_BUILD_LANES=1 "${ours[@]}" "$work/warm" "$first" > /dev/null 2>&1
 measure() {

@@ -7,14 +7,21 @@
 # leases.log.
 R=${REMOTE_STATE:-$HOME/code/leap-scratch/remote}
 REMOTE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# The Lean version the pool's VMs carry: main's (the host's main checkout's elab/lean-meta/lean-toolchain, the version's
+# Crate directory for a checkout or commit (`leap` after the rename, `elab` before).
+crate_dir_rev() {
+  if git -C "$1" cat-file -e "$2:leap/Cargo.toml" 2>/dev/null; then echo leap; else echo elab; fi
+}
+crate_dir_tree() {
+  if [ -f "$1/leap/Cargo.toml" ]; then echo leap; else echo elab; fi
+}
+# The Lean version the pool's VMs carry: main's (the host's main checkout's lean-meta/lean-toolchain, the version's
 # one source), as LEAN_TOOLCHAIN (leanprover/lean4:vX.Y.Z) and LEAN_ELAN (elan's directory name of the toolchain).
-LEAN_TOOLCHAIN=$(cat "$HOME/code/leap/elab/lean-meta/lean-toolchain")
+LEAN_TOOLCHAIN=$(cat "$HOME/code/leap/$(crate_dir_tree "$HOME/code/leap")/lean-meta/lean-toolchain")
 LEAN_ELAN=leanprover--lean4---v${LEAN_TOOLCHAIN#leanprover/lean4:v}
 # The Lean toolchains the VMs carry, space-separated: main's, then each version branch's (the lean-toolchain at the head
 # of origin/next and origin/lean-*), so that a job on such a branch runs its own (vm-setup.sh installs them all).
 LEAN_TOOLCHAINS=$( { echo "$LEAN_TOOLCHAIN"; git -C "$HOME/code/leap" for-each-ref --format='%(refname)' refs/remotes/origin/next 'refs/remotes/origin/lean-*' |
-  while read -r ref; do git -C "$HOME/code/leap" show "$ref:elab/lean-meta/lean-toolchain"; done; } | awk '!seen[$0]++' | paste -sd' ')
+  while read -r ref; do git -C "$HOME/code/leap" show "$ref:$(crate_dir_rev "$HOME/code/leap" "$ref")/lean-meta/lean-toolchain"; done; } | awk '!seen[$0]++' | paste -sd' ')
 mkdir -p "$R/lock" "$R/ssh" "$R/shared" "$R/affinity"
 
 # Leases are refused once the compute credit left (the plan's included compute plus purchased credit packs) falls
@@ -221,7 +228,7 @@ vm_up() {
   # for the running kernel (the build windows' counters: validation, probes, qualified sessions).
   local perf=
   [ -z "$(ready_paths "$role")" ] || perf='perf stat -e instructions:u true > /dev/null 2>&1 || echo "perf for kernel $(uname -r)"'
-  missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/elab/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
+  missing=$(vm_ssh "$id" ". /home/agent/.remote-env && cd /home/agent/code/leap/\$([ -f /home/agent/code/leap/leap/Cargo.toml ] && echo leap || echo elab)/lean-meta && for c in lake lean cargo rustc; do \$c --version > /dev/null 2>&1 || echo \$c; done
     $perf
     for f in $(ready_paths "$role" | of_roots "$id" | of_series "$id" | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") || { say "$id: no ssh for the check after setup"; return 1; }
   [ -z "$missing" ] || { say "$id is not ready after setup: $(echo $missing)"; return 1; }
@@ -1083,7 +1090,7 @@ SH
 }
 
 # vm_tree ID REPO SHA TREE TARGET: commit SHA of REPO checked out at TREE on the VM (a worktree of its clone, cleaned),
-# with elab/target a link to TARGET, where the builds' artifacts persist across checkouts. Fails unless TREE ends at
+# with leap/target a link to TARGET, where the builds' artifacts persist across checkouts. Fails unless TREE ends at
 # SHA (a push that failed would leave the clone's ref at an older revision).
 vm_tree() {
   local id=$1 repo=$2 sha=$3 tree=$4 target=$5 ref
@@ -1105,7 +1112,8 @@ git -C "$tree" clean -fdq
 head=$(git -C "$tree" rev-parse HEAD)
 [ "$head" = "$sha" ] || { echo "vm_tree: $tree is at $head, not $sha" >&2; exit 1; }
 mkdir -p "$target"
-ln -sfn "$target" "$tree/elab/target"
+crate=elab; [ -f "$tree/leap/Cargo.toml" ] && crate=leap
+ln -sfn "$target" "$tree/$crate/target"
 SH
 }
 
@@ -1144,19 +1152,19 @@ sync_kernel_data() {
 shared_root() {
   local old=$HOME/code/leap-scratch-$(sed -n 's/.*:v\([0-9]*\.[0-9]*\)\..*/\1/p' <<< "$1")
   if [ "$1" = "$LEAN_TOOLCHAIN" ]; then echo "$HOME/code/leap-scratch"
-  elif [ "$1" = "$(git -C "$HOME/code/leap" show origin/next:elab/lean-meta/lean-toolchain 2> /dev/null)" ]; then echo "$HOME/code/leap-scratch-next"
+  elif [ "$1" = "$(git -C "$HOME/code/leap" show "origin/next:$(crate_dir_rev "$HOME/code/leap" origin/next)/lean-meta/lean-toolchain" 2> /dev/null)" ]; then echo "$HOME/code/leap-scratch-next"
   elif [ -d "$old" ]; then echo "$old"
   else say "no shared-data series for Lean toolchain '$1' (main's is $LEAN_TOOLCHAIN)"; return 1
   fi
 }
 
-# shared_series REPO REV: select the series commit REV of repository REPO reads, by its elab/lean-meta/lean-toolchain
+# shared_series REPO REV: select the series commit REV of repository REPO reads, by its lean-meta/lean-toolchain
 # (shared_root): SHARED (its working copy), SR (its state: shared-generation, pins/, generations.lock, generations.log,
 # shared-write.lock, deps-pending/, stateless/), GENERATIONS, and SHARED_REV (REV's commit).
 shared_series() {
   local root
   SHARED_REV=$(git -C "$1" rev-parse --verify "$2^{commit}") &&
-    root=$(shared_root "$(git -C "$1" show "$SHARED_REV:elab/lean-meta/lean-toolchain")") || return 1
+    root=$(shared_root "$(git -C "$1" show "$SHARED_REV:$(crate_dir_rev "$1" "$SHARED_REV")/lean-meta/lean-toolchain")") || return 1
   SHARED=$root SR=$root/remote GENERATIONS=$root/generations
   mkdir -p "$SR"
 }

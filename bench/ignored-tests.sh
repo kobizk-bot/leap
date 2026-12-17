@@ -4,7 +4,7 @@
 # of its own (the images and imports it loads are the process's), by its test executable from its package's directory as
 # cargo runs it, over CompPoly: its shared snapshot as the imported environment, its packages' and the toolchain's
 # libraries with TREE's LeapMeta build (RealizeTests built for the realization tests) as the Lean path, and Batteries'
-# Lake build as the tree lean-rt's verifier reads. The test executables are cargo's release test builds of TREE/elab's
+# Lake build as the tree lean-rt's verifier reads. The test executables are cargo's release test builds of TREE/leap's
 # leap-elab (library and binaries) and lean-rt, in cargo's target directory (CARGO_TARGET_DIR when set). Into OUT:
 # ignored.txt (a line `DIR EXECUTABLE TEST` per test), ignored/TEST.log (each test's output in libtest's form: a test
 # whose process ended without its result line, a crash or the 30-minute limit, failed) and ignored.jsonl (a row per
@@ -15,14 +15,14 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 shift 2
 s=${SCRATCH:-$HOME/code/leap-scratch}
-image=$tree/elab/lean-meta/.lake/build/lib/lean
+image=$tree/leap/lean-meta/.lake/build/lib/lean
 lib=$(cat "$s/verif-elab/comppoly-env/lean-path.txt")
 tmp=$(mktemp -d /tmp/leap-ignored.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
-(cd "$tree/elab/lean-meta" && lake build RealizeTests) > "$out/realize-tests.log" 2>&1 || true
+(cd "$tree/leap/lean-meta" && lake build RealizeTests) > "$out/realize-tests.log" 2>&1 || true
 rm -rf "$out/ignored"
 mkdir -p "$out/ignored"
-(cd "$tree/elab" && { cargo test --release -q --lib --bins --no-run --message-format=json &&
+(cd "$tree/leap" && { cargo test --release -q --lib --bins --no-run --message-format=json &&
   cargo test --release -q --manifest-path lean-rt/Cargo.toml --no-run --message-format=json; } |
   jq -r 'select(.executable != null and .profile.test) | (.manifest_path | rtrimstr("/Cargo.toml")) + " " + .executable') 2> "$out/ignored-build.log" |
   while read -r dir exe; do
@@ -35,7 +35,7 @@ snap=$s/snap/comppoly
 want=$(python3 -B "$tree/bench/remote/snap-schema.py" tree "$tree")
 have=$(python3 -B "$tree/bench/remote/snap-schema.py" published "$s")
 if [ "$have" != "$want" ]; then
-  bin=$(cd "$tree/elab" && cargo build --release -q --bin leap-elab --message-format=json 2>> "$out/ignored-build.log" |
+  bin=$(cd "$tree/leap" && cargo build --release -q --bin leap-elab --message-format=json 2>> "$out/ignored-build.log" |
     jq -r 'select(.executable != null and .target.name == "leap-elab" and .profile.test == false) | .executable' | tail -n 1)
   mkdir -p "$tmp/snap"
   if [ -n "$bin" ] && "$bin" build-env "$s/verif-elab/comppoly-env/modules" "$s/verif-elab/comppoly-env/meta" "$tmp/snap/comppoly" > "$out/snap-rebuild.log" 2>&1; then

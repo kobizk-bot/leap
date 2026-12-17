@@ -20,11 +20,11 @@ def show(rev, path):
 def parts_from(source):
     """(path, rotation) for each source SCHEMA reads, from its definition in info.rs."""
     line = next(l for l in source.splitlines() if l.startswith('const SCHEMA'))
-    return [(f'elab/src/{p}', int(r or 0)) for p, r in re.findall(r'fnv\(include_bytes!\("([^"]+)"\)\)(?:\.rotate_left\((\d+)\))?', line)]
+    return [(f'leap/src/{p}', int(r or 0)) for p, r in re.findall(r'fnv\(include_bytes!\("([^"]+)"\)\)(?:\.rotate_left\((\d+)\))?', line)]
 
 
 def parts(rev):
-    return parts_from(show(rev, 'elab/src/info.rs').decode())
+    return parts_from(show(rev, 'leap/src/info.rs').decode())
 
 
 def fnv(b):
@@ -45,7 +45,7 @@ def schema(rev):
 def tree_schema(root):
     root = Path(root)
     s = 0
-    for path, r in parts_from((root / 'elab/src/info.rs').read_text()):
+    for path, r in parts_from((root / 'leap/src/info.rs').read_text()):
         h = fnv((root / path).read_bytes())
         s ^= ((h << r) & MASK) | (h >> (64 - r)) if r else h
     return f'{s:016x}'

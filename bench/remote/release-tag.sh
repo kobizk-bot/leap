@@ -11,7 +11,7 @@ git -C "$repo" fetch -q origin refs/heads/main:refs/remotes/origin/main "refs/ta
 revision=$(git -C "$repo" rev-parse --verify "refs/tags/$tag^{commit}")
 git -C "$repo" merge-base --is-ancestor "$revision" origin/main ||
   { echo "release-tag.sh: $tag ($revision) is outside origin/main" >&2; exit 1; }
-lean_of() { git -C "$repo" show "$1:elab/lean-meta/lean-toolchain" | sed -n 's/.*:v\([0-9]*\.[0-9]*\)\..*/\1/p'; }
+lean_of() { git -C "$repo" show "$1:leap/lean-meta/lean-toolchain" | sed -n 's/.*:v\([0-9]*\.[0-9]*\)\..*/\1/p'; }
 lean=$(lean_of "$revision")
 [ "${tag%%-*}" = "$lean" ] || { echo "release-tag.sh: $tag is on Lean $lean, not ${tag%%-*}" >&2; exit 1; }
 key=$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$revision")
@@ -31,11 +31,11 @@ done
 notes=$HOME/scratch/release-notes-$tag
 git -C "$repo" worktree add -q --detach "$notes" origin/main
 trap 'git -C "$repo" worktree remove --force "$notes"' EXIT
-if ! grep -qx "## $tag" "$notes/release/CHANGELOG.md"; then
-  grep -qx '## Unreleased' "$notes/release/CHANGELOG.md" ||
-    { echo "release-tag.sh: release/CHANGELOG.md on main has no ## Unreleased section: write what changed for users there first" >&2; exit 1; }
-  sed -i "s/^## Unreleased\$/## $tag/" "$notes/release/CHANGELOG.md"
-  git -C "$notes" commit -q -m "release/CHANGELOG.md: $tag" release/CHANGELOG.md
+if ! grep -qx "## $tag" "$notes/CHANGELOG.md"; then
+  grep -qx '## Unreleased' "$notes/CHANGELOG.md" ||
+    { echo "release-tag.sh: CHANGELOG.md on main has no ## Unreleased section: write what changed for users there first" >&2; exit 1; }
+  sed -i "s/^## Unreleased\$/## $tag/" "$notes/CHANGELOG.md"
+  git -C "$notes" commit -q -m "CHANGELOG.md: $tag" CHANGELOG.md
   git -C "$notes" push -q origin HEAD:main
 fi
 tree=$HOME/scratch/release-$tag

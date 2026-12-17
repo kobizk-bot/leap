@@ -26,7 +26,7 @@ The 88 first-parent commits between the pin and the next toolchain bump, applied
 - 79 commits do not touch the slice; Lake's no-op check costs about 1.9 G instructions each.
 - 7 commits rebuild 4 to 46 modules, at 43 to 357 G instructions. Four of them are edits to `Mathlib.Tactic.Translate.Core` (the `to_additive` and `to_dual` implementation), each rebuilding the same 46 modules: a change to a metaprogram reruns every module that uses it. One is the refactor making `Set` a structure (255 files, 39 modules rebuilt).
 
-The replay costs almost twice the cold build and is dominated by one pattern, so it serves as a periodic check rather than a third hill-climbing number. Full Mathlib and the [CompPoly edit loop](edit-loop.md) serve as held-out workloads, to catch overfitting to the slices.
+The replay costs almost twice the cold build and is dominated by one pattern, so it serves as a periodic check rather than a third hill-climbing number. Full Mathlib and the [CompPoly edit loop](../lab/bench/edit-loop.md) serve as held-out workloads, to catch overfitting to the slices.
 
 ## Setup
 

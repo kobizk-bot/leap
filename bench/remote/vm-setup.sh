@@ -108,7 +108,7 @@ if [ -L $H/.cache/leap ]; then
   fi
 fi
 mkdir -p $H/.cache/leap
-# The measured builds' cargo targets (validation's and the bisection probes' trees link elab/target to
+# The measured builds' cargo targets (validation's and the bisection probes' trees link leap/target to
 # ~/.cache/cargo-target/{validate,probe}, lib.sh's vm_tree) stay in ~/.cache for the same reason: a capture would
 # read a new binary or native library while a build is measured. Their directories in ~/code/leap-scratch go likewise.
 mkdir -p $H/.cache/cargo-target
@@ -296,8 +296,8 @@ for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('workt
         used = max(os.lstat(f'{gitdir}/{f}').st_mtime for f in ('HEAD', 'index') if os.path.exists(f'{gitdir}/{f}'))
     except (OSError, IndexError, ValueError):
         continue
-    # A tree whose elab/target links into ~/.cache/cargo-target (validation's, the probes') builds there.
-    link = f'{wt}/elab/target'
+    # A tree whose leap/target links into ~/.cache/cargo-target (validation's, the probes') builds there.
+    link = f'{wt}/leap/target'
     if os.path.islink(link) and os.path.realpath(link).startswith(TARGETS + '/'):
         cands.append((used, os.path.realpath(link)))
         builds[os.path.realpath(link)] = wt

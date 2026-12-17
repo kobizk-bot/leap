@@ -103,8 +103,9 @@ if [ "${#failed[@]}" -gt 0 ]; then
   if ! git cat-file -e "$base^{commit}" 2>/dev/null; then git fetch -q origin "$base"; fi
   git worktree add -q --detach "$work/base" "$base"
   mkdir -p "$HOME/.cache/leap/guard-target"
-  ln -s "$HOME/.cache/leap/guard-target" "$work/base/elab/target"
+  base_crate=$([ -f "$work/base/leap/Cargo.toml" ] && echo leap || echo elab)
+  ln -s "$HOME/.cache/leap/guard-target" "$work/base/$base_crate/target"
   echo "guards: ${#failed[@]} sampled tests failed; running them on main ${base:0:12} ($(date +%T))"
-  (cd "$work/base/elab" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }) > "$out/reference-build.log" 2>&1
+  (cd "$work/base/$base_crate" && cargo build --release -q && (cd lean-meta && lake build -q) && { [ ! -e native.sh ] || ./native.sh; }) > "$out/reference-build.log" 2>&1
   python3 -B "$work/base/bench/lean-tests/run.py" build "$out/reference/lean-tests" 0/1 "${failed[@]}" > "$out/reference-tests.log" 2>&1 || true
 fi

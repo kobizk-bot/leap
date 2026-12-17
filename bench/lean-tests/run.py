@@ -645,7 +645,7 @@ def build_shard(work, targets, checkpoints, results):
     shutil.copy(PREP / 'header/LeanTestsAll.lean', src / 'LeanTestsAll.lean')
     (src / 'lakefile.toml').write_text(lakefile())
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
-               LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "elab/lean-meta/.lake/build/lib/lean"}')
+               LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "leap/lean-meta/.lake/build/lib/lean"}')
     # LEAP_BUILD_CHECKPOINTS is the shard's own result store (remote-run's), not a dependency run's: a build that sees
     # it runs as one of a dependency run's lanes.
     env.pop('LEAP_BUILD_CHECKPOINTS', None)
@@ -703,7 +703,7 @@ def build_shard(work, targets, checkpoints, results):
     # deps/leap/NAME, NAME what `leapmeta-key.py dir` names for the checkout's head.
     shim = work / 'lake'
     shim.mkdir()
-    (shim / 'lake').write_text(f'#!/usr/bin/env bash\nexec -a leap {ROOT / "elab/target/release/leap-elab"} "$@"\n')
+    (shim / 'lake').write_text(f'#!/usr/bin/env bash\nexec -a leap {ROOT / "leap/target/release/leap-elab"} "$@"\n')
     (shim / 'lake').chmod(0o755)
     name = subprocess.run([sys.executable, '-B', ROOT / 'bench/remote/leapmeta-key.py', 'dir', 'HEAD'], cwd=ROOT,
                           check=True, capture_output=True, text=True).stdout.strip()
@@ -719,7 +719,7 @@ def build_shard(work, targets, checkpoints, results):
     # The tests' Lake options, resolved at once: each test's file build resolves its module's, and finds them kept.
     modules = list(dict.fromkeys(t.partition('@')[0] for t in targets if not PILES[t.split('.')[0]].packages))
     if modules:
-        subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'lake-options', str(src), *modules], env=env, cwd=src,
+        subprocess.run([str(ROOT / 'leap/target/release/leap-elab'), 'lake-options', str(src), *modules], env=env, cwd=src,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
 
     def package_row(d, name):
@@ -791,7 +791,7 @@ def build_shard(work, targets, checkpoints, results):
         with logfile.open('w') as log:
             status = run_build(
                 # The tests import Lean core alone: the published set of Lean core's Init, Std, Lean and Lake.
-                [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
+                [str(ROOT / 'leap/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
                  # A test's reference is its import header (prepare).
                  str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), '--header-references', q,
                  *(['--run-main', *run_args] if runs else [])], log,
@@ -834,7 +834,7 @@ def build_shard(work, targets, checkpoints, results):
         timeout = min(600, max(300, max(test_timeout(stock[d, module]) for _, _, module in items)))
         with logfile.open('w') as log:
             run_build(
-                [str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
+                [str(ROOT / 'leap/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'), str(inputs / 'modules'),
                  str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(build), '--header-references', *(q for _, q, _ in items)],
                 log, pile_dir(d), {}, timeout)
         by_mod = {}
@@ -885,7 +885,7 @@ def build_shard(work, targets, checkpoints, results):
     warm = [targets[i].partition('@')[0] for i in single if not PILES[targets[i].split('.')[0]].packages]
     if len(warm) > 1:
         with (work / 'warm.log').open('w') as log:
-            warmed = run_build([str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'),
+            warmed = run_build([str(ROOT / 'leap/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'),
                        str(inputs / 'modules'), str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(work / 'warm'),
                        '--header-references', warm[0], '--startup-only'], log, pile_dir(warm[0].split('.')[0]), {}, 1800)
         if warmed != 0:

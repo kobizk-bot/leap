@@ -21,8 +21,8 @@ use() {
 build() {
   local deps
   deps=$("$tree/bench/project-set.sh" "$1" "$p") || exit 1
-  LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$1/elab/lean-meta/.lake/build/lib/lean" LEAP_BUILD_LANES=8 exec taskset -c 0-7 \
-    "$1/elab/target/measure/leap-elab" build "${checkout[$p]}" "$deps" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" "$work/b"
+  LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$1/leap/lean-meta/.lake/build/lib/lean" LEAP_BUILD_LANES=8 exec taskset -c 0-7 \
+    "$1/leap/target/measure/leap-elab" build "${checkout[$p]}" "$deps" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" "$work/b"
 }
 # complete WHAT: stop the A/B when $work/b's build (WHAT names it) left a module unbuilt: a build that skips a module does
 # less work than the other side's, and a warm-up that does leaves the caches the rounds read different too.

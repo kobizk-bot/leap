@@ -9,19 +9,16 @@ Candidate workloads:
 - Proximity Prize submissions on Lean 4.34 ([zksecurity/dean-agents](https://github.com/zksecurity/dean-agents)), the workload dean's production numbers come from.
 - better.codes submissions, where verification takes hours.
 - Mathlib slices of increasing size.
-- Aegis verification tasks from [EasyProver](../refs/easyprover.md): Rust translated to Lean with Aeneas.
+- Aegis verification tasks from [EasyProver](../lab/refs/easyprover.md): Rust translated to Lean with Aeneas.
 
 Measurements:
 
-- [Kernel share](kernel-share.md): the kernel is about 5% of CPU time on a random sample of Mathlib and CompPoly files and roughly 10 to 20% of a full Mathlib build; import and elaboration dominate.
-- [Certificate size](certificate-size.md): a Mathlib check by rust-opus is about 770 M judgments plus 500 M cache hits, at about 1,350 instructions per judgment; at most 2% lies in failed search.
-- [Edit loop](edit-loop.md): on CompPoly, single-file feedback takes 2 to 5 s and the kernel is irrelevant to it; editing a widely imported module rebuilds 77 to 262 modules (1 to 5 minutes), because `import all` defeats Lake's early cutoff and a new public declaration invalidates every importer.
 - [Mathlib slices](mathlib-slices.md): the hill-climbing numbers for a faster build stack, `check` (16 files re-elaborated, 315 G instructions) and `build` (cold 240-module slice, 1,109 G instructions); cold builds are bound by the import chain, not total work.
-- [Elaboration profile](elaboration-profile.md): on Mathlib files, import is 19% of CPU, the term core (`isDefEq`, `whnf`, `inferType`, `instantiateMVars`) 28%, interpreted metaprograms 14%, the kernel 4%; a stack that keeps Lean's metaprogramming API gains about 3×, at most 5×, unless it does less work. On software-verification projects instance search shrinks to 8 to 19% and the term core, much of it under `simp`, grows.
-- [Elaborator sensitivity](elaborator-sensitivity.md): flipping one unification heuristic breaks 13 of 96 random Mathlib files, and 15 break under at least one of eight such options; a Mathlib fork on a different elaborator needs proof repairs, not only new metaprograms.
 - [Stock exports](term-elab.md): the module exports and elaboration metadata leap reads, made from built `.olean` files with stock Lean.
 - [Verification projects' exports](verif-elab.md): CompPoly, CompStark and the Aeneas Lean library, pinned, with their environments exported.
 - [File builds](file-build.md): the end-to-end milestone; our stack builds every module of CompPoly, CompStark and the Aeneas Lean library from source (own parser, every command, leap-kernel, own module outputs, no fallback to stock), measured by modules built, equivalence to stock and instructions against stock `lean`.
+
+One-off exploratory measurement write-ups (`kernel-share`, `certificate-size`, `edit-loop`, `elaboration-profile`, `elaborator-sensitivity`) live in [`lab/bench/`](../lab/bench).
 
 Large runs (file builds, boards, the validation's suites, the kernel's proof builds) run on Boat VMs through [remote-run](remote/README.md), the remote counterpart of the host's `heavy-run`.
 

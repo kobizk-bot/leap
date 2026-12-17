@@ -61,7 +61,7 @@ case $part in strata-deps|veil-deps) bash bench/stock-deps.sh "${part%-deps}" > 
 [ -z "$bootstrap" ] || args+=(--parser-bootstrap "$bootstrap")
 if [ -n "$toolchain" ]; then
   export LEAP_TOOLCHAIN=$toolchain
-  if ! (cd elab && ./native.sh) > "$out/$part/native.log" 2>&1; then
+  if ! (cd leap && ./native.sh) > "$out/$part/native.log" 2>&1; then
     echo "deps-part.sh: the native library did not build from $toolchain ($out/$part/native.log)" >&2
     exit 1
   fi
@@ -91,7 +91,7 @@ wait "$build" || status=$?
 # Only a whole set: one has its module list and its format.
 if [ -s "$w/set/modules.txt" ] && [ -s "$w/set/format" ]; then
   [ -z "$toolchain" ] || printf '%s\n' "$toolchain" > "$w/set/toolchain"
-  # The Lean core it is built over (elab/src/build/deps.rs's core_id), which a build over the set checks.
+  # The Lean core it is built over (leap/src/build/deps.rs's core_id), which a build over the set checks.
   [ -z "$toolchain" ] || grep -v '^LeapMeta' "$toolchain/modules.txt" | sha256sum | cut -c1-64 > "$w/set/core-id"
   cp -a "$w/set" "$out/$part/set"
 fi

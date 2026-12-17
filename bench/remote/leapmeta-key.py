@@ -2,8 +2,8 @@
 """leapmeta-key.py rev REV | dir REV | core REV: REV's LeapMeta source key, the name of the complete artifact toolchain set
 it reads (~/code/leap-scratch/deps/leap/DIR), or its core key. The source key, which leap-elab's build computes from the same files and
 compares with a set's leapmeta-key before it runs on the set, is the lowercase hex SHA-256 over
-elab/lean-meta/LeapMeta.lean and every elab/lean-meta/LeapMeta/**/*.lean in REV's tree, in the order of their paths
-relative to elab/lean-meta ('/'-separated, sorted by UTF-8 bytes), each framed as its path, a NUL, its length in decimal
+leap/lean-meta/LeapMeta.lean and every leap/lean-meta/LeapMeta/**/*.lean in REV's tree, in the order of their paths
+relative to leap/lean-meta ('/'-separated, sorted by UTF-8 bytes), each framed as its path, a NUL, its length in decimal
 ASCII, a NUL and its bytes. The set's name is the SHA-256 of the source key, a NUL, REV's artifact format key
 (artifact-format.py), a NUL and REV's set layout key, so that a set of another artifact format or layout is another
 directory. The layout key is the SHA-256 of REV's bench/remote/cadical.sh, which makes the set's bin/ (the solver
@@ -20,9 +20,9 @@ from pathlib import Path
 # A submitted job runs a copy of bench/remote (remote-job's JOB/remote), whose checkout's repository JOB/repo names.
 _here = Path(__file__).resolve().parent
 REPO = Path((_here.parent / 'repo').read_text().strip()) if (_here.parent / 'repo').is_file() else _here.parent.parent
-ROOT = b'elab/lean-meta/'
-CORE_INPUTS = ['elab/src', 'elab/lean-meta', 'elab/lean-rt', 'elab/lean-native', 'elab/leap-sys', 'elab/lean-sysroot',
-               'elab/build.rs', 'elab/Cargo.toml', 'elab/Cargo.lock', 'elab/rust-toolchain.toml', 'elab/native.sh',
+ROOT = b'leap/lean-meta/'
+CORE_INPUTS = ['leap/src', 'leap/lean-meta', 'leap/lean-rt', 'leap/lean-native', 'leap/leap-sys', 'leap/lean-sysroot',
+               'leap/build.rs', 'leap/Cargo.toml', 'leap/Cargo.lock', 'leap/rust-toolchain.toml', 'leap/native.sh',
                'kernel/src', 'kernel/build.rs', 'kernel/Cargo.toml', 'kernel/Cargo.lock', 'bench/file-build/dependencies.py']
 
 
@@ -31,7 +31,7 @@ def git(*a):
 
 
 def source_key(rev):
-    names = git('ls-tree', '-r', '-z', '--name-only', rev, '--', 'elab/lean-meta/LeapMeta.lean', 'elab/lean-meta/LeapMeta').split(b'\0')
+    names = git('ls-tree', '-r', '-z', '--name-only', rev, '--', 'leap/lean-meta/LeapMeta.lean', 'leap/lean-meta/LeapMeta').split(b'\0')
     digest = hashlib.sha256()
     for path in sorted(n[len(ROOT):] for n in names if n.endswith(b'.lean')):
         data = git('cat-file', 'blob', f'{rev}:'.encode() + ROOT + path)

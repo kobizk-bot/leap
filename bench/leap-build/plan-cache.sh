@@ -7,7 +7,7 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-leap=$repo/elab/target/release/leap-elab
+leap=$repo/leap/target/release/leap-elab
 bash "$here/smoke.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

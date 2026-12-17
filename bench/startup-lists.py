@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""startup-lists.py snapshot DIR | use BEFORE AFTER: which learned startup list a build used (elab/src/build/startup_files.rs:
+"""startup-lists.py snapshot DIR | use BEFORE AFTER: which learned startup list a build used (leap/src/build/startup_files.rs:
 the leap cache's startup-files/, a list per executable, build inputs and toolchain). `snapshot` prints DIR's lists as JSON
 (name: [inode, mtime in ns]); `use` reads two snapshots taken around one build and prints `learned` when the build read
 an existing list (its prefetch marks the list used, in place), `recorded` when it wrote one (its startup ran cold with

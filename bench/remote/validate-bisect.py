@@ -333,13 +333,13 @@ def branch(c):
 
 # The paths of a probed commit's tree that a performance probe builds or reads (probe.sh, bench/measure-build.sh,
 # validate-part.sh's perf and full-memory parts): leap-elab's and the kernel's sources, build scripts, Cargo files,
-# toolchain files (elab/rust-toolchain.toml, elab/lean-meta/lean-toolchain) and LeapMeta with its lake configuration; the
-# files the sources embed outside them (elab/src/cli.rs's bench/term-elab/TermElab.lean); the scripts that name the
+# toolchain files (leap/rust-toolchain.toml, leap/lean-meta/lean-toolchain) and LeapMeta with its lake configuration; the
+# files the sources embed outside them (leap/src/cli.rs's bench/term-elab/TermElab.lean); the scripts that name the
 # artifact toolchain set the build reads (leapmeta-key.py, with artifact-format.py and cadical.sh); and the helpers
 # validate-part.sh runs from the tree. The harness itself is the bisection's checkout at both endpoints.
-PROBE_INPUTS = ['elab', 'kernel', 'bench/term-elab', 'bench/file-build', 'bench/lean-tests/run.py', 'bench/ignored-tests.sh',
+PROBE_INPUTS = ['leap', 'kernel', 'bench/term-elab', 'bench/file-build', 'bench/lean-tests/run.py', 'bench/ignored-tests.sh',
                 'bench/remote/leapmeta-key.py', 'bench/remote/artifact-format.py', 'bench/remote/cadical.sh']
-# Cargo's and rustup's configuration in the directories above elab/, which the build reads when present.
+# Cargo's and rustup's configuration in the directories above leap/, which the build reads when present.
 ABOVE_ELAB = ['.cargo', 'rust-toolchain', 'rust-toolchain.toml']
 EMBED = re.compile(r'include_(?:str|bytes)!\s*\(\s*(?:"([^"\\]*)")?')
 OUTSIDE = re.compile(r'"((?:\.\./)+[^"\\]*)"')
@@ -350,12 +350,12 @@ def probed_inputs_covered(rev):
     script names is under PROBE_INPUTS; False for an embedding whose path is not a plain literal."""
     def covered(path):
         return any(path == q or path.startswith(q + '/') for q in PROBE_INPUTS)
-    for name in git('grep', '-l', '-E', 'include_(str|bytes)!', rev, '--', 'elab/*.rs', 'kernel/*.rs').splitlines():
+    for name in git('grep', '-l', '-E', 'include_(str|bytes)!', rev, '--', 'leap/*.rs', 'kernel/*.rs').splitlines():
         path = name.split(':', 1)[1]
         for literal in EMBED.findall(git('show', name)):
             if not literal or not covered(os.path.normpath(os.path.join(os.path.dirname(path), literal))):
                 return False
-    for path in git('ls-tree', '-r', '--name-only', rev, '--', 'elab', 'kernel').splitlines():
+    for path in git('ls-tree', '-r', '--name-only', rev, '--', 'leap', 'kernel').splitlines():
         if os.path.basename(path) == 'build.rs':
             for literal in OUTSIDE.findall(git('show', f'{rev}:{path}')):
                 if not covered(os.path.normpath(os.path.join(os.path.dirname(path), literal))):
@@ -366,7 +366,7 @@ def probed_inputs_covered(rev):
 def same_probed_inputs(a, b):
     """Whether commits a and b have the same PROBE_INPUTS and ABOVE_ELAB (git's trees), every PROBE_INPUTS path present
     at both and all their embedded and build-script inputs among them: a performance probe of either builds and reads
-    the same sources (the version and commit elab/build.rs embeds differ). False when git cannot tell."""
+    the same sources (the version and commit leap/build.rs embeds differ). False when git cannot tell."""
     try:
         for rev in (a, b):
             if sorted(git('ls-tree', '--name-only', rev, '--', *PROBE_INPUTS).splitlines()) != sorted(PROBE_INPUTS):
@@ -492,7 +492,7 @@ for c, parent, g in unattributed:
 if unprobed:
     lines.append(f'not bisected, no probes run: the sources the performance probes build and read ({", ".join(PROBE_INPUTS)}, '
                  f'with the files they embed) are the same at the previous run\'s revision {prev[:12]} and at {head[:12]} '
-                 '(their builds differ in the version and commit elab/build.rs embeds); the validation\'s flags stand:')
+                 '(their builds differ in the version and commit leap/build.rs embeds); the validation\'s flags stand:')
     lines += [f'  {i}' for i in unprobed]
     print(f'{len(unprobed)} performance items of {out.name} not bisected: {prev[:12]}..{head[:12]} changes no probed input')
 if behind:

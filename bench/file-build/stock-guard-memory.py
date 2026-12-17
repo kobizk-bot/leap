@@ -21,7 +21,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SAMPLER = HERE.parent / 'cgroup-anon-peak.py'
-LEAP = HERE.parent.parent / 'elab'
+LEAP = HERE.parent.parent / 'leap'
 S = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 CHECKOUT = {'comppoly': S / 'projects/CompPoly', 'compstark': S / 'projects/CompStark', 'aeneas': S / 'aeneas-lib/backends/lean'}
 

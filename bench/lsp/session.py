@@ -2,7 +2,7 @@
 """session.py OUT: a language-server session on this checkout's leap, the CI's check that the server survives an edit.
 
 In a copy of the fixture project (bench/lsp/fixture: Fixture.lean, which imports the project's Fixture/Dep.lean), it runs
-leap's server as vscode-lean4 runs `lake serve` (elab/target/release/leap-elab under the name `lake`, in the environment
+leap's server as vscode-lean4 runs `lake serve` (leap/target/release/leap-elab under the name `lake`, in the environment
 it is given: LEAP_TOOLCHAIN or the installed toolchain set), opens Fixture.lean and waits until it is processed, then
 edits its first definition, which rolls the session back to before it and elaborates the rest again, and waits until
 the new version is processed, then opens Fixture/Dep.lean, a module of the open file's closure, and waits until it is
@@ -16,7 +16,7 @@ import json, os, queue, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BIN = HERE.parent.parent / 'elab/target/release/leap-elab'
+BIN = HERE.parent.parent / 'leap/target/release/leap-elab'
 LIMIT = 240
 
 

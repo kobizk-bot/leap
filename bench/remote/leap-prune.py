@@ -29,7 +29,7 @@ KEEP_MAIN = '3 days'
 KEEP_NEW = 24 * 3600
 ENDED = {'done', 'failed', 'cancelled'}
 # The inputs of a set's name (leapmeta-key.py dir): LeapMeta's sources, the artifact format and the set layout.
-NAME_INPUTS = ['elab/lean-meta/LeapMeta.lean', 'elab/lean-meta/LeapMeta', 'elab/src/artifact.rs', 'bench/remote/cadical.sh']
+NAME_INPUTS = ['leap/lean-meta/LeapMeta.lean', 'leap/lean-meta/LeapMeta', 'leap/src/artifact.rs', 'bench/remote/cadical.sh']
 NAME = re.compile(r'[0-9a-f]{64}')
 
 
@@ -81,7 +81,7 @@ def job_sets():
 
 
 def core_id(toolchain):
-    """The Lean core of a toolchain set (elab/src/build/deps.rs's core_id): the SHA-256 of its manifest's lines
+    """The Lean core of a toolchain set (leap/src/build/deps.rs's core_id): the SHA-256 of its manifest's lines
     outside LeapMeta."""
     lines = (l for l in (toolchain / 'modules.txt').read_text().splitlines() if not l.startswith('LeapMeta'))
     return hashlib.sha256(''.join(f'{l}\n' for l in lines).encode()).hexdigest()

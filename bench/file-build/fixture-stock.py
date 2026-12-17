@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fixture-stock.py REQUESTS OUT: stock Lean 4.35's exports of checkpoint fixture modules (elab/tests/checkpoints.rs),
+"""fixture-stock.py REQUESTS OUT: stock Lean 4.35's exports of checkpoint fixture modules (leap/tests/checkpoints.rs),
 the references fixture builds are compared with. REQUESTS holds the JSON lines the suite writes with
 LEAP_FIXTURE_STOCK_REQUESTS set (a key, the pinned project, the fixture modules in import order with their sources);
 each key not yet in OUT is made into OUT/KEY, written whole or not at all. A key's modules are compiled by stock Lean in

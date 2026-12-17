@@ -129,9 +129,9 @@ case $side in
     set_dir=$shared/deps/leap/$(python3 -B "$repo/bench/remote/leapmeta-key.py" dir "$revision")
     mkdir -p "$work/bin" "$work/home/.cache/leap/toolchains" "$work/elan/toolchains/$toolchain" "$work/tmp"
     ln -s "$set_dir" "$work/home/.cache/leap/toolchains/$toolchain"
-    cp "$repo/elab/target/measure/leap-elab" "$repo/elab/target/measure/leap-launch" "$work/bin/"
+    cp "$repo/leap/target/measure/leap-elab" "$repo/leap/target/measure/leap-launch" "$work/bin/"
     ln -s leap-elab "$work/bin/leap"
-    HOME="$work/home" LEAP_TOOLCHAIN="$set_dir" "$repo/elab/native.sh" "$work/bin/leap-elab" > "$out/native.log" 2>&1
+    HOME="$work/home" LEAP_TOOLCHAIN="$set_dir" "$repo/leap/native.sh" "$work/bin/leap-elab" > "$out/native.log" 2>&1
     # The helper programs a release bundles beside its binary (release/build.sh's `bundle-programs`), built with a home of
     # their own, so that the build reads them as a user's first build does and its cache starts empty.
     mkdir -p "$work/bundle-home"

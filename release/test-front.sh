@@ -13,7 +13,7 @@ site=$tmp/site
 export HOME=$tmp/home LEAP_RELEASE_URL=file://$site LEAP_TEST_ELAB=$elab PATH=/usr/local/bin:/usr/bin:/bin
 unset LEAP_HOME ELAN_HOME
 mkdir -p "$site" "$HOME"
-cp "$here/install.sh" "$here/front.sh" "$site/"
+cp "$here/../install.sh" "$here/front.sh" "$site/"
 
 fail() { echo "release/test-front.sh: $*" >&2; exit 1; }
 expect() { [ "$1" = "$2" ] || fail "$3: got '$1', expected '$2'"; }

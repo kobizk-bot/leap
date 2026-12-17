@@ -41,7 +41,7 @@ worktrees = subprocess.check_output(['git', '-C', str(repo), 'worktree', 'list',
 for item in worktrees.split(b'\0'):
     if item.startswith(b'worktree '):
         worktree = Path(os.fsdecode(item.removeprefix(b'worktree ')))
-        target = worktree/'elab/target'
+        target = worktree/'leap/target'
         debug = target/'debug'
         if 'heldout' not in str(worktree) and not target.is_symlink() and not debug.is_symlink() and (debug/'.cargo-lock').is_file():
             cands.append(debug)

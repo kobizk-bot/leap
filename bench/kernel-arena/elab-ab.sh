@@ -37,7 +37,7 @@ tree=$(git rev-parse --show-toplevel)
 base=$(git -C "$tree" rev-parse "${3:-$(git -C "$tree" merge-base HEAD origin/main)}")
 cand=$(git -C "$tree" rev-parse HEAD)
 s=${SCRATCH:-$HOME/code/leap-scratch}
-image=$tree/elab/lean-meta/.lake/build/lib/lean
+image=$tree/leap/lean-meta/.lake/build/lib/lean
 
 source "$tree/bench/lean-version.sh"
 LEAN="$HOME/.elan/toolchains/$LEAN_ELAN/bin/lean"
@@ -72,12 +72,13 @@ rm -rf "$work"
 mkdir -p "$work/bin" "$work/base-src" "$work/base-target"
 
 # Build candidate (ensure up-to-date)
-(cd "$tree/elab" && cargo build --release -q) > "$out/build-cand.log" 2>&1
-cp "$tree/elab/target/release/leap-elab" "$work/bin/cand"
+(cd "$tree/leap" && cargo build --release -q) > "$out/build-cand.log" 2>&1
+cp "$tree/leap/target/release/leap-elab" "$work/bin/cand"
 
 # Build base from scratch with identical release profile in /var/tmp
 git -C "$tree" archive "$base" | tar -x -C "$work/base-src"
-(cd "$work/base-src/elab" && CARGO_TARGET_DIR="$work/base-target" cargo build --release -q) > "$out/build-base.log" 2>&1
+base_crate=$([ -f "$work/base-src/leap/Cargo.toml" ] && echo leap || echo elab)
+(cd "$work/base-src/$base_crate" && CARGO_TARGET_DIR="$work/base-target" cargo build --release -q) > "$out/build-base.log" 2>&1
 cp "$work/base-target/release/leap-elab" "$work/bin/base"
 rm -rf "$work/base-src" "$work/base-target"
 sha256sum "$work/bin/base" "$work/bin/cand" > "$out/binaries.sha256"
@@ -190,7 +191,7 @@ run_one() {
 for side in base cand; do
   mkdir -p "$work/cache-$side" "$work/home-$side/.cache"
   [ -d "$HOME/.elan" ] && ln -sfn "$HOME/.elan" "$work/home-$side/.elan"
-  LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" "$tree/elab/native.sh" "$work/bin/$side" > "$out/native-$side.log" 2>&1
+  LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" "$tree/leap/native.sh" "$work/bin/$side" > "$out/native-$side.log" 2>&1
 done
 mkdir -p "$work/home-prep/.cache"
 [ -d "$HOME/.elan" ] && ln -sfn "$HOME/.elan" "$work/home-prep/.elan"

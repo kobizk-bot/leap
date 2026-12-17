@@ -565,7 +565,7 @@ function render() {
     el('div', { class: 'empty' }, c, 'No run with recorded instructions yet.');
   }
 
-  // Heartbeats: the nightly's per-command report against stock (G2 of ideas/heartbeats.md), and its determinism check (G3).
+  // Heartbeats: the nightly's per-command report against stock (G2 of lab/ideas/heartbeats.md), and its determinism check (G3).
   const hbg = document.getElementById('heartbeats-grid'); hbg.replaceChildren();
   c = card(hbg, 'Heartbeats, leap ÷ stock', 'The nightly\'s heartbeat report: leap\'s heartbeats over stock\'s, summed over every command both sides completed, and the commands where leap counts more than stock (the debt list). Both sides elaborate with Elab.async false, so a command includes its proofs and linters; tasks user code spawns count on their own and are in neither side. A report, not a gate, until the metric work is done.', true);
   if (S.hb.length) {

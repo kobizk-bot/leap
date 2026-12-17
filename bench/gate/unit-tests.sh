@@ -10,11 +10,11 @@ out=$(realpath -m "$1")
 repo=$(pwd)
 rm -rf "$out"
 mkdir -p "$out"
-for crate in elab elab/lean-rt; do
+for crate in leap leap/lean-rt; do
   log=$out/unit-${crate##*/}.log
   status=0
   extra=()
-  [ "$crate" = elab/lean-rt ] && extra=(--tests)
+  [ "$crate" = leap/lean-rt ] && extra=(--tests)
   (cd "$repo" && cargo test --release --no-fail-fast --manifest-path "$crate/Cargo.toml" --lib --bins "${extra[@]}") > "$log" 2>&1 || status=$?
   python3 - "$crate" "$status" "$log" >> "$out/result.jsonl" <<'PY'
 # cargo's output: `Running unittests SRC (PATH)` starts a binary; libtest prints `test NAME ... ok|FAILED|ignored` per

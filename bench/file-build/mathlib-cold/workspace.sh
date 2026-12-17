@@ -152,11 +152,11 @@ printf '%s\n' "$project" > "$out/workspace.txt"
 mkdir -p "$work/cache/toolchains" "$work/empty" "$work/tmp" "$work/bin" "$work/elan/toolchains/$toolchain"
 ln -s "$base" "$work/cache/toolchains/$toolchain"
 # leap, and the launcher it writes executables from (`launch::write_executable`: `leap-launch` beside it).
-cp --reflink=auto "$repo/elab/target/release/leap-elab" "$repo/elab/target/release/leap-launch" "$work/bin/"
+cp --reflink=auto "$repo/leap/target/release/leap-elab" "$repo/leap/target/release/leap-launch" "$work/bin/"
 ln -s leap-elab "$work/bin/leap"
 # The toolchain's native library ships with leap, as stock's libleanshared ships with its toolchain: built for this
 # binary from the toolchain set before the build, next to the binary, where the build loads it.
-LEAP_TOOLCHAIN=$base "$repo/elab/native.sh" "$work/bin/leap-elab" > "$out/native.log" 2>&1
+LEAP_TOOLCHAIN=$base "$repo/leap/native.sh" "$work/bin/leap-elab" > "$out/native.log" 2>&1
 cache=$(readlink -m "$HOME/.cache/leap")
 mkdir -p "$cache"
 stock_elan=${ELAN_HOME:-$HOME/.elan}

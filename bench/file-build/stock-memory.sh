@@ -39,7 +39,7 @@ for i in $(seq "$rounds"); do
     taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
-    "$here/../../elab/target/release/leap-elab" measure-memory "$round" "$HOME/.elan/bin/lake" --old --no-cache build) > "$round/memory.log" 2>&1
+    "$here/../../leap/target/release/leap-elab" measure-memory "$round" "$HOME/.elan/bin/lake" --old --no-cache build) > "$round/memory.log" 2>&1
   read -r cgroup cgroup_millis memory memory_millis memory_anon memory_file private shmem mapped < "$round/.peak"
   jq --argjson c "$cgroup" --argjson cm "$cgroup_millis" --argjson m "$memory" --argjson mm "$memory_millis" \
     --argjson ma "$memory_anon" --argjson mf "$memory_file" --argjson cp "$private" --argjson cs "$shmem" --argjson cmf "$mapped" \

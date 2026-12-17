@@ -28,4 +28,4 @@ git -C "$tree" rev-parse HEAD > "$out/leapmeta/set/leapmeta-revision"
 cp "$out/leapmeta/set/leapmeta-revision" "$out/leapmeta/set/producer-revision"
 # No set of the format to copy cadical from: it is built from source.
 bash "$tree/bench/remote/cadical.sh" "$out/leapmeta/set" /nonexistent > "$out/cadical.log" 2>&1
-(cd "$tree/elab" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1
+(cd "$tree/leap" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1

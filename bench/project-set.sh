@@ -2,7 +2,7 @@
 # project-set.sh TREE P: the dependency set of project P (comppoly, compstark, aeneas) that a build by the checkout TREE
 # reads: the one built over the Lean core of TREE's artifact toolchain set (bench/leap-toolchain.sh). That is the
 # published deps/P when it records that core (its core-id: `grep -v '^LeapMeta' SET/modules.txt | sha256sum` of the
-# toolchain set it was built over, elab/src/build/deps.rs's core_id) or records none, else the set over that core the
+# toolchain set it was built over, leap/src/build/deps.rs's core_id) or records none, else the set over that core the
 # shared data keeps beside it (deps/by-core/CORE/P, bench/remote/deps-publish.sh). Exits nonzero, saying why, when no
 # set over that core is kept: a build over a set of another core cannot load its artifacts.
 set -euo pipefail

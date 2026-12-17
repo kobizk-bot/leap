@@ -1,7 +1,7 @@
 """bench/gate/unsafe-budget.py check BASE HEAD | lower BASE HEAD | seed: the ratchet on Rust `unsafe` in the elaborator's
 crates (BASE and HEAD commits of the working directory's repository).
 
-bench/gate/unsafe-budget.tsv holds, per Rust file under elab/ (but the generated elab/lean-rt/src/views.rs), the
+bench/gate/unsafe-budget.tsv holds, per Rust file under leap/ (but the generated leap/lean-rt/src/views.rs), the
 number of its `unsafe` sites and of its raw-object idioms (`inc(`, `dec(`, `as O`, `.raw()`, `from_raw(`, `ctor_get(`),
 in code (comments do not count): FILE, UNSAFE, IDIOMS, tab-separated. A file not in it has a budget of 0 and 0; a file at
 0 and 0 leaves it. The budget is BASE's table (main's, which only the orchestrator edits, on main): a branch's own edits
@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 TABLE = 'bench/gate/unsafe-budget.tsv'
-EXEMPT = {'elab/lean-rt/src/views.rs'}
+EXEMPT = {'leap/lean-rt/src/views.rs'}
 UNSAFE = re.compile(r'\bunsafe\b')
 IDIOMS = re.compile(r'(?<!>::)\binc\(|(?<!>::)\bdec\(|\bas O\b|\.raw\(\)|\bfrom_raw\(|\bctor_get\(')
 
@@ -50,14 +50,14 @@ def tally(sources):
 
 def counts():
     """The working tree's counts."""
-    files = subprocess.run(['git', 'ls-files', '-z', 'elab/**.rs', 'elab/*.rs'], capture_output=True, text=True,
+    files = subprocess.run(['git', 'ls-files', '-z', 'leap/**.rs', 'leap/*.rs'], capture_output=True, text=True,
                            check=True).stdout.split('\0')
     return tally((f, Path(f).read_text(errors='replace')) for f in sorted(set(files)) if f and Path(f).is_file())
 
 
 def counts_at(rev):
     """REV's counts."""
-    files = [f for f in subprocess.run(['git', 'ls-tree', '-r', '-z', '--name-only', rev, '--', 'elab'], capture_output=True,
+    files = [f for f in subprocess.run(['git', 'ls-tree', '-r', '-z', '--name-only', rev, '--', 'leap'], capture_output=True,
                                        text=True, check=True).stdout.split('\0') if f.endswith('.rs')]
     batch = subprocess.run(['git', 'cat-file', '--batch'], input=''.join(f'{rev}:{f}\n' for f in files).encode(),
                            capture_output=True, check=True).stdout

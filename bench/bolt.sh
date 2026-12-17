@@ -19,8 +19,8 @@ case $variant in
   pgo) flags+=" -Cprofile-use=/home/agent/code/leap-scratch/pgo/leap.profdata -Cllvm-args=-no-pgo-warn-mismatch" ;;
   *) echo "bolt.sh OUT plain|pgo" >&2; exit 2 ;;
 esac
-(cd "$repo/elab" && RUSTFLAGS=$flags cargo build --profile measure -q --bin leap-elab --bin leap-launch && cd lean-meta && lake build -q)
-bin=$repo/elab/target/measure/leap-elab
+(cd "$repo/leap" && RUSTFLAGS=$flags cargo build --profile measure -q --bin leap-elab --bin leap-launch && cd lean-meta && lake build -q)
+bin=$repo/leap/target/measure/leap-elab
 # run.sh runs from the checkout's top, as remote-run runs it, and copies the binary it measures from target/measure.
 (cd "$repo" && perf record -q -e cycles:u -F 1999 -o "$out/perf.data" -- bench/memory-milestone/run.sh leap slice "$out/train")
 # run.sh's copy of the binary is gone when perf records its build ids at the end: the samples match by its name.

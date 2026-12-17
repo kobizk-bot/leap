@@ -34,8 +34,8 @@ PROJECTS = {'comppoly': SCRATCH / 'projects/CompPoly', 'compstark': SCRATCH / 'p
 # Strata's and Veil's (no Mathlib among them) over our own Lean core's toolchain set.
 OWN_PACKAGES = ('compstark', 'strata', 'veil')
 PACKAGES = {p: PROJECTS['comppoly'] / '.lake/packages' / p for p in LIBRARIES}
-# Leap's meta layer, the LeapMeta library of elab/lean-meta: the toolchain's last part, over our own Lean core.
-LEAPMETA = ROOT / 'elab/lean-meta'
+# Leap's meta layer, the LeapMeta library of leap/lean-meta: the toolchain's last part, over our own Lean core.
+LEAPMETA = ROOT / 'leap/lean-meta'
 SOURCES = {**PACKAGES, **PROJECTS, 'leapmeta': LEAPMETA}
 
 
@@ -199,7 +199,7 @@ def main():
     parser.add_argument('modules', nargs='*', help='focused modules; mathlib defaults to the three projects\' union import closure')
     parser.add_argument('--deps', type=Path, help='the dependency set the build imports (a part\'s OUT/set); toolchain and core take none')
     parser.add_argument('--parser-bootstrap', type=Path, help='the bootstrap dependency set for building Lean core')
-    parser.add_argument('--producer', type=Path, default=ROOT / 'elab/target/release/leap-elab',
+    parser.add_argument('--producer', type=Path, default=ROOT / 'leap/target/release/leap-elab',
                         help='the leap-elab that builds: a refresh of the toolchain set LEAP_TOOLCHAIN names runs the build of the '
                              'revision that set\'s LeapMeta is of, whose runtime calls that LeapMeta (deps/leap\'s leapmeta-revision)')
     parser.add_argument('--measure', type=Path,
@@ -314,7 +314,7 @@ def main():
     (inputs / 'expected-modules.txt').write_text(''.join(m + '\n' for m in names if m in owners))
     (inputs / 'lean-path.txt').write_text(env['LEAN_PATH'] + '\n')
     run([LEAN, '--run', HERE / 'ParseExport.lean', inputs / 'parse.jsonl', *targets], env)
-    env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'elab/lean-meta/.lake/build/lib/lean')
+    env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'leap/lean-meta/.lake/build/lib/lean')
     build = out / 'build'
     if args.deps is None:
         # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries and parser state.
@@ -327,7 +327,7 @@ def main():
     if parser_bootstrap is not None:
         build_cmd.extend(['--parser-bootstrap', parser_bootstrap])
     if not is_core and args.project != 'leapmeta':
-        # LeapMeta has no custom Lake options (elab/lean-meta/lakefile.toml) and leap-seed.sh builds it before
+        # LeapMeta has no custom Lake options (leap/lean-meta/lakefile.toml) and leap-seed.sh builds it before
         # LeapMeta exists in LEAP_TOOLCHAIN, so resolving LakeOptions would be circular.
         workspace = PROJECTS.get(args.project.removesuffix('-deps'), PROJECTS['comppoly'])
         build_cmd.extend(['--lake-workspace', workspace])

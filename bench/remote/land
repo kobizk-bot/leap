@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # REMOTE_VM=VM land BRANCH: land branch BRANCH, pushed to origin (with or without `origin/`), on origin/main (or on
-# origin/next for a candidate on next's Lean version: its elab/lean-meta/lean-toolchain is origin/next's, not main's),
+# origin/next for a candidate on next's Lean version: its leap/lean-meta/lean-toolchain is origin/next's, not main's),
 # building and testing on VM, the caller's own Boat VM, with no checkout of it on the host: the merge of that branch into
 # it is made in the shared checkout's repository (~/code/leap) without a working tree (git merge-tree), and every step that builds or
 # reads its tree runs on a VM at that commit (remote-run's REMOTE_COMMIT: the compile check on VM, the CI on fresh
@@ -9,7 +9,7 @@
 # or artifacts' format runs the compatibility guard, guards.sh, instead), and pushes the merge to main. What
 # needs building once per main head (the full suites: all of Mathlib and Lean core, every Lean test, the elaborator's
 # unit tests) comes from the central lanes, the nightly and validation of each main head, not from a landing: validation runs the fixture suite
-# (elab/tests/checkpoints.rs) and the unit tests on each validated head. If main moves, merges again and repeats the
+# (leap/tests/checkpoints.rs) and the unit tests on each validated head. If main moves, merges again and repeats the
 # compile check (every target, the tests included) when the new commits change source or build files; the first merge
 # gets it too. Speed and memory are not landing checks: validation
 # measures each batch of landings, and its bisector names the commit behind a regression.
@@ -60,10 +60,10 @@ candidate=$(git rev-parse --verify -q "refs/remotes/origin/$branch^{commit}") ||
 # at series_rev): its working copy, whose data land reads and regenerates, and in a subshell (series) its generations'
 # functions.
 series() { source "$remote/lib.sh" && shared_series "$HOME/code/leap" "$series_rev"; }
-# The branch the candidate lands on: next (the next Lean version's port) when its elab/lean-meta/lean-toolchain is
+# The branch the candidate lands on: next (the next Lean version's port) when its leap/lean-meta/lean-toolchain is
 # origin/next's and not origin/main's, main otherwise. Branch next itself lands on main: that is a Lean version's
 # cutover.
-toolchain() { git show "$1:elab/lean-meta/lean-toolchain"; }
+toolchain() { git show "$1:leap/lean-meta/lean-toolchain" 2>/dev/null || git show "$1:elab/lean-meta/lean-toolchain"; }
 target=main
 if [ "$branch" != next ] && git rev-parse -q --verify origin/next > /dev/null &&
     [ "$(toolchain "$candidate")" = "$(toolchain origin/next)" ] && [ "$(toolchain "$candidate")" != "$(toolchain origin/main)" ]; then
