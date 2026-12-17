@@ -657,7 +657,8 @@ impl<C: Core> Elab<C> {
         for (k, decl, kind) in out.macros {
             // Lean's `[macro k]` entry, which Lean code and the importers' macro expansion read, once `decl` is compiled.
             let inst = self.attr_instance("macro", k, kind);
-            self.defer_attribute(decl, &inst);
+            let deprecated = self.deprecated_syntax_of(k)?.is_some();
+            self.with_deprecation_context(deprecated, |me| me.defer_attribute(decl, &inst));
             let scope = match kind {
                 Kind::Global => None,
                 Kind::Scoped(ns) => Some(ns),
@@ -668,10 +669,13 @@ impl<C: Core> Elab<C> {
             self.effects.entries.push(rec);
         }
         // `@[app_unexpander c] decl`, Lean's entry the pretty printer reads, once `decl` is compiled.
-        for (c, decl, kind) in out.unexpanders {
-            let inst = self.attr_instance("app_unexpander", c, kind);
-            self.defer_attribute(decl, &inst);
-        }
+        // Lean 4.37 `elabNotation`: `delabDecl` (including its `@[app_unexpander]` attribute) runs under `withoutCheckDeprecated`.
+        self.with_deprecation_context(true, |me| {
+            for (c, decl, kind) in out.unexpanders {
+                let inst = me.attr_instance("app_unexpander", c, kind);
+                me.defer_attribute(decl, &inst);
+            }
+        });
         for (name, range, selection) in other_ranges {
             self.after_compile.push(crate::elab::AfterCompilation::DeclarationRange(name, range, selection));
         }
