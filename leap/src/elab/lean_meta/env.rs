@@ -11260,7 +11260,7 @@ lean_rt::prim! {
         let s = state_from_array(rt, ext.field(0), exts)?;
         let imported_entries = s.ref_handle().field(0);
         if let Some(idx) = m.is_scalar().then(|| m.unbox())
-            && idx < imported_entries.array_len()
+            && idx < imported_entries.array_size()
         {
             return Ok(imported_entries.array_get(idx).to_owned());
         }
@@ -11299,7 +11299,7 @@ lean_rt::prim! {
         let s = state_from_array(rt, ext.field(0), ir_exts)?;
         let imported_entries = s.ref_handle().field(0);
         if let Some(idx) = m.is_scalar().then(|| m.unbox())
-            && idx < imported_entries.array_len()
+            && idx < imported_entries.array_size()
         {
             return Ok(imported_entries.array_get(idx).to_owned());
         }
