@@ -504,15 +504,17 @@ impl<C: Core> Elab<C> {
         let mut after_attrs = Vec::new();
         for (decl, attrs) in out.attrs {
             let attrs = self.command_syntax(&attrs)?;
-            for inst in self.elab_attr_instances(attrs.arg(1).args())? {
+            let insts = self.elab_attr_instances(attrs.arg(1).args())?;
+            let deprecated = insts.iter().any(|a| self.attr_named(a, "deprecated"));
+            for inst in insts {
                 let attr = self.attr_inst_name(&inst);
                 let name = self.m.st().names.str(Name::ANON, &attr);
                 if self.lean_attr_time(name) == crate::elab::lean_meta::AttrTime::BeforeElaboration {
                     let before = self.aux_decls.len();
-                    self.with_aux_name_base(decl, |me| me.apply_attr(decl, &inst))?;
+                    self.with_deprecation_context(deprecated, |me| me.with_aux_name_base(decl, |me| me.apply_attr(decl, &inst)))?;
                     self.commit_aux_since(before)?;
                 } else {
-                    after_attrs.push((decl, inst));
+                    after_attrs.push((decl, inst, deprecated));
                 }
             }
         }
@@ -589,23 +591,31 @@ impl<C: Core> Elab<C> {
             self.lean_meta_parser_entries(&entries)?;
         }
         // The doc comments, as the elaboration of the definitions the command expands to adds them.
-        for (decl, doc) in out.docs {
-            let doc = self.command_syntax(&doc)?;
+        // Compile before Verso docstrings (`addAndCompileNonRec` compiles before `addPreDefDocs`).
+        let docs: Vec<(Name, Syntax)> = out.docs.into_iter().map(|(decl, doc)| Ok((decl, self.command_syntax(&doc)?))).collect::<crate::meta::R<_>>()?;
+        let verso = self.m.n("Lean.Parser.Command.versoCommentBody");
+        if !registered && docs.iter().any(|(_, doc)| doc.arg(1).kind() == verso) {
+            let saved_aux = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone(), self.command_aux_name_idx);
+            let r = self.compile_queued(self.compile_queue.len());
+            (self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.command_aux_name_idx) = saved_aux;
+            r?;
+        }
+        for (decl, doc) in docs {
             // A syntax declaration's comment documents no parameters.
             let binders = Syntax::node(self.k.null, Vec::new());
             self.add_doc_comment(decl, doc, binders)?;
         }
         // The declarations' other attributes after type checking, before the parser attributes (applied after
         // compilation) register the parsers and their kinds.
-        for (decl, inst) in after_attrs {
-            self.with_aux_name_base(decl, |me| {
+        for (decl, inst, deprecated) in after_attrs {
+            self.with_deprecation_context(deprecated, |me| me.with_aux_name_base(decl, |me| {
                 if me.attr_after_compilation(&inst) {
                     me.defer_attribute(decl, &inst);
                     Ok(())
                 } else {
                     me.apply_attr(decl, &inst)
                 }
-            })?;
+            }))?;
         }
         // Otherwise Lean's parser extension takes up a parser and the node kinds it adds once the parser's
         // declaration is compiled: the parser attribute applies after compilation, and adds them.

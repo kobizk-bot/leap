@@ -294,6 +294,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn elab_nested_declaration(&mut self, stx: &Stx, reference: &Syntax) -> R<()> {
         self.m.reset_command_caches();
         self.section_fvars.clear();
+        let outer_work = self.take_command_work();
         self.commands_running += 1;
         let r = self.with_nested_command_handlers(|me| me.with_ref(reference, |me| {
             let result = me.with_declaration_syntax(stx, |me, c| {
@@ -307,6 +308,7 @@ impl<C: Core> Elab<C> {
         if r.is_err() {
             self.clear_command_work();
         }
+        self.restore_command_work(outer_work);
         r
     }
 
@@ -396,6 +398,7 @@ impl<C: Core> Elab<C> {
         let reference = s.clone();
         let outer_traces = std::mem::take(&mut self.traces);
         let outer_floor = std::mem::replace(&mut self.trace_floor, 0);
+        let outer_work = self.take_command_work();
         let tasks = self.task_logs.len();
         self.commands_running += 1;
         let nested = self.commands_running > 1;
@@ -439,13 +442,39 @@ impl<C: Core> Elab<C> {
         if r.is_err() {
             self.clear_command_work();
         }
+        self.restore_command_work(outer_work);
         r
+    }
+
+    fn take_command_work(&mut self) -> super::SavedCommandWork {
+        super::SavedCommandWork {
+            compile_queue: std::mem::take(&mut self.compile_queue),
+            after_compile: std::mem::take(&mut self.after_compile),
+            after_compile_ranges: std::mem::take(&mut self.after_compile_ranges),
+            decl_quotation: self.decl_quotation.take(),
+            class_def_checks: std::mem::take(&mut self.class_def_checks),
+            inline_marks: std::mem::take(&mut self.inline_marks),
+            extern_decls: std::mem::take(&mut self.extern_decls),
+            implemented_by: std::mem::take(&mut self.implemented_by),
+        }
+    }
+
+    fn restore_command_work(&mut self, work: super::SavedCommandWork) {
+        self.compile_queue = work.compile_queue;
+        self.after_compile = work.after_compile;
+        self.after_compile_ranges = work.after_compile_ranges;
+        self.decl_quotation = work.decl_quotation;
+        self.class_def_checks = work.class_def_checks;
+        self.inline_marks = work.inline_marks;
+        self.extern_decls = work.extern_decls;
+        self.implemented_by = work.implemented_by;
     }
 
     fn clear_command_work(&mut self) {
         self.compile_queue.clear();
         self.after_compile.clear();
         self.after_compile_ranges.clear();
+        self.decl_quotation = None;
         self.class_def_checks.clear();
         self.inline_marks.clear();
         self.extern_decls.clear();
@@ -506,9 +535,9 @@ impl<C: Core> Elab<C> {
                 Some((b, p, i)) if *b == ctx.aux_name_base && *p == ctx.aux_name_parents => (*i).max(ctx.aux_name_idx),
                 _ => ctx.aux_name_idx,
             };
-            let saved = (self.decl_attrs, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents));
-            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
-                (ctx.decl_attrs, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
+            let saved = (self.decl_attrs, self.check_deprecated, self.aux_name_base, self.aux_name_idx, std::mem::take(&mut self.aux_name_parents));
+            (self.decl_attrs, self.check_deprecated, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) =
+                (ctx.decl_attrs, ctx.check_deprecated, ctx.aux_name_base, idx, ctx.aux_name_parents.clone());
             let before = self.aux_decls.len();
             let moved = ctx.ns != self.scope.ns || *ctx.active != *self.scope.active;
             let outer = moved.then(|| {
@@ -522,7 +551,7 @@ impl<C: Core> Elab<C> {
                 self.scope.sync(&mut self.m);
             }
             last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
-            (self.decl_attrs, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
+            (self.decl_attrs, self.check_deprecated, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
             r?;
             self.publish_pending_entries();
         }
@@ -1579,14 +1608,16 @@ impl<C: Core> Elab<C> {
                     return err("Coinductive predicates are not allowed inside of macro scopes");
                 }
                 let mut later = Vec::new();
-                for stx in std::mem::take(a) {
+                let taken = std::mem::take(a);
+                let deprecated = taken.iter().any(|stx| stx.atom_val().is_none() && self.attr_named(stx, "deprecated"));
+                for stx in taken {
                     if stx.atom_val().is_some() { continue; }
                     let inst = stx;
                     let attr = self.attr_inst_name(&inst);
                     let attr = self.m.n(&attr);
                     if self.lean_attr_time(attr) == super::lean_meta::AttrTime::BeforeElaboration {
                         let before = self.aux_decls.len();
-                        self.with_aux_name_base(user, |me| me.apply_attr(user, &inst))?;
+                        self.with_deprecation_context(deprecated, |me| me.with_aux_name_base(user, |me| me.apply_attr(user, &inst)))?;
                         self.commit_aux_since(before)?;
                         self.publish_pending_entries();
                     } else {
@@ -2553,8 +2584,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `applyAttributesAt` for one application time: the attributes of `attrs` applied after compilation
     /// when `after_compilation`, else those applied after type checking, in order.
     pub(super) fn apply_decl_attrs_at(&mut self, decl: Name, attrs: &[Syntax], after_compilation: bool) -> R<()> {
-        // `applyAttributesCore` under `withDeclName`.
-        self.with_aux_name_base(decl, |me| {
+        // `applyAttributesCore` under `withoutCheckDeprecated` (when deprecated) and `withDeclName`.
+        self.with_deprecation_attrs(attrs, |me| me.with_aux_name_base(decl, |me| {
             for a in attrs {
                 if me.attr_after_compilation(a) == after_compilation {
                     if after_compilation {
@@ -2570,7 +2601,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             Ok(())
-        })
+        }))
     }
 
     /// Lean's attribute application in a file: `inst`, an `attrInstance`, applied to the constant `decl`, its

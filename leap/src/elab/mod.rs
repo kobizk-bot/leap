@@ -351,6 +351,7 @@ enum ImplicitLambda {
 #[derive(Clone)]
 pub struct AttrCtx {
     pub decl_attrs: bool,
+    pub check_deprecated: bool,
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
@@ -365,6 +366,18 @@ enum AfterCompilation {
     Attribute(Name, Syntax, AttrCtx),
     ParserEntries(Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>),
     DeclarationRange(Name, Syntax, Syntax),
+}
+
+/// Per-command pending work isolated across nested `elab_command` / `elab_nested_declaration` calls.
+struct SavedCommandWork {
+    compile_queue: Vec<CompileGroup>,
+    after_compile: Vec<AfterCompilation>,
+    after_compile_ranges: smallvec::SmallVec<[(Name, Syntax); 1]>,
+    decl_quotation: Option<hygiene::HandlerQuotation>,
+    class_def_checks: Vec<(Name, Syntax)>,
+    inline_marks: Vec<(Name, u8, bool)>,
+    extern_decls: rustc_hash::FxHashSet<Name>,
+    implemented_by: Vec<(Name, Name)>,
 }
 
 /// A staged auxiliary registration. When its layer is suspended, the registration's value stays with the

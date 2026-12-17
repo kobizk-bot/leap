@@ -68,6 +68,21 @@ pub(super) fn collect<C: Core>(rt: &mut Rt<MetaHost<C>>, reduction: Ref<'_, lean
 }
 
 impl<C: Core> Elab<C> {
+    /// Whether `name` is marked deprecated in Lean's `deprecatedAttr` extension (`Lean.Linter.isDeprecated`).
+    pub(in crate::elab) fn is_deprecated_decl(&mut self, name: Name) -> R<bool> {
+        let module = self.module;
+        let Some(mut meta) = Meta::enter(self) else { return Ok(false); };
+        let rt = &mut meta.rt;
+        let result = (|| -> R<bool> {
+            let env = env::environment(rt, module).map_err(crate::meta::Ex::trap)?;
+            let name = syntax::lean_name_owned(&mut rt.host, name);
+            let lookup = fun(rt, "Leap.isDeprecatedDecl");
+            Ok(rt.call_values_scalar(lookup, vec![lean_rt::typed::Value::Obj(env.into_obj()), lean_rt::typed::Value::Obj(name.erase())]).map_err(crate::meta::Ex::trap)? != 0)
+        })();
+        drop(meta);
+        result
+    }
+
     /// Check only the resolution being elaborated, so speculative application branches own their messages.
     pub(in crate::elab) fn check_term_deprecation(&mut self, reference: &Stx, e: Expr, component: Option<IdentComponent>, allow_suggestion: bool) -> R<()> {
         if !self.check_deprecated { return Ok(()); }
