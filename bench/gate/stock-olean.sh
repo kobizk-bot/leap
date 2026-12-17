@@ -31,7 +31,7 @@ set -uo pipefail
 out=$(realpath -m "$1")
 repo=$(pwd)
 source "$repo/bench/lean-version.sh"
-S=$HOME/code/leap-scratch
+S=${SCRATCH:-$HOME/code/leap-scratch}
 BIN=$repo/leap/target/release/leap-elab
 TC=$HOME/.elan/toolchains/$LEAN_ELAN/bin
 set=$S/deps/leap/$(python3 -B bench/leapmeta-key.py dir HEAD)
