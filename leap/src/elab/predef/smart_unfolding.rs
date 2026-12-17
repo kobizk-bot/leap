@@ -16,19 +16,19 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `addSmartUnfoldingDefAux`: the `_sunfold` pre-definition of `p`.
-    pub(super) fn smart_unfolding_pre_def(&mut self, p: &PreDef, rec_arg_pos: usize) -> R<PreDef> {
+    pub(super) fn smart_unfolding_pre_def(&mut self, p: &PreDef, rec_fns: &[(Name, usize)]) -> R<PreDef> {
         let name = self.m.st().names.str(p.name, "_sunfold");
-        let value = self.sunfold_visit(p.name, rec_arg_pos, p.value)?;
+        let value = self.sunfold_visit(rec_fns, p.value)?;
         Ok(PreDef { name, value, modifiers: super::Modifiers::default(), ..p.clone() })
     }
 
-    fn sunfold_visit(&mut self, f: Name, pos: usize, e: Expr) -> R<Expr> {
+    fn sunfold_visit(&mut self, rec_fns: &[(Name, usize)], e: Expr) -> R<Expr> {
         match self.m.st_ref().get(e) {
             E::Lam(..) => {
                 let saved = self.m.lctx();
                 let r = (|| {
                     let (xs, b) = self.lambda_telescope(e);
-                    let b = self.sunfold_visit(f, pos, b)?;
+                    let b = self.sunfold_visit(rec_fns, b)?;
                     self.m.mk_lambda(&xs, b)
                 })();
                 self.m.set_lctx(saved);
@@ -38,35 +38,35 @@ impl<C: Core> Elab<C> {
                 let saved = self.m.lctx();
                 let r = (|| {
                     let (xs, b) = self.m.forall_telescope(e);
-                    let b = self.sunfold_visit(f, pos, b)?;
+                    let b = self.sunfold_visit(rec_fns, b)?;
                     self.m.mk_forall(&xs, b)
                 })();
                 self.m.set_lctx(saved);
                 r
             }
             E::Let(x, t, v, b, nd) => {
-                let v = self.sunfold_visit(f, pos, v)?;
+                let v = self.sunfold_visit(rec_fns, v)?;
                 let saved = self.m.lctx();
                 let r = (|| {
                     let y = self.m.push_local(x, t, Some(v), crate::expr::BI::Default, nd);
                     let b = self.m.st().instantiate1(b, y);
-                    let b = self.sunfold_visit(f, pos, b)?;
+                    let b = self.sunfold_visit(rec_fns, b)?;
                     self.let_close(y, b, true)
                 })();
                 self.m.set_lctx(saved);
                 r
             }
             E::MData(kv, b) => {
-                let b = self.sunfold_visit(f, pos, b)?;
+                let b = self.sunfold_visit(rec_fns, b)?;
                 Ok(self.m.st().mdata(kv, b))
             }
             E::Proj(s, i, b) => {
-                let b = self.sunfold_visit(f, pos, b)?;
+                let b = self.sunfold_visit(rec_fns, b)?;
                 Ok(self.m.st().mk(E::Proj(s, i, b)))
             }
             E::App(..) => {
                 if let Some(mut ma) = self.match_matcher_app(e, false)
-                    && self.rec_arg_has_loose_bvars_at(f, pos, e)
+                    && rec_fns.iter().any(|&(f, pos)| self.rec_arg_has_loose_bvars_at(f, pos, e))
                 {
                     for k in 0..ma.alts.len() {
                         let n = ma.alt_num_params[k];
@@ -76,7 +76,7 @@ impl<C: Core> Elab<C> {
                             if xs.len() != n {
                                 return err("unexpected matcher application alternative");
                             }
-                            let body = self.sunfold_visit(f, pos, body)?;
+                            let body = self.sunfold_visit(rec_fns, body)?;
                             let body = if self.has_annotation(body, "sunfoldMatch") { body } else { self.annotate("sunfoldMatchAlt", body) };
                             self.m.mk_lambda(&xs, body)
                         })();
@@ -87,10 +87,10 @@ impl<C: Core> Elab<C> {
                     return Ok(self.annotate("sunfoldMatch", m));
                 }
                 let (g, args) = self.m.st_ref().app_args(e);
-                let g = self.sunfold_visit(f, pos, g)?;
+                let g = self.sunfold_visit(rec_fns, g)?;
                 let mut out = Vec::new();
                 for &a in args.iter() {
-                    out.push(self.sunfold_visit(f, pos, a)?);
+                    out.push(self.sunfold_visit(rec_fns, a)?);
                 }
                 Ok(self.m.st().apps(g, &out))
             }

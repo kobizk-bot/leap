@@ -541,6 +541,7 @@ impl Cache {
         rt.init_origins = dir.init_origins;
         rt.reduced_original = dir.reduced;
         rt.exported_original = dir.exported;
+        rt.export_symbols = std::sync::Arc::new(dir.exports.iter().cloned().collect());
         Ok(Some(PrefixRestore {
             modules: dir.modules.len(),
             fns: n,

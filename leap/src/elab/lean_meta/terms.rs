@@ -2202,7 +2202,10 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
     }
     if let Some(x) = known_expr(&mut rt.host, e)? {
         let r = rt.elab().m.instantiate_mvars(x);
-        return Ok(expr(&mut rt.host, r));
+        if r == x {
+            return Ok(e.to_owned());
+        }
+        return Ok(rt.host.hs.conv_rev_expr(r).unwrap_or_else(|| expr(&mut rt.host, r)));
     }
     replace_at_any_depth(rt, e, &mut |rt, m, _| {
         if (expr_flags(rt, m)? >> 41) & 3 == 0 {
@@ -2210,7 +2213,10 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
         }
         if let Some(x) = known_expr(&mut rt.host, m)? {
             let r = rt.elab().m.instantiate_mvars(x);
-            return Ok(Step::Replace(expr(&mut rt.host, r)));
+            if r == x {
+                return keep(m);
+            }
+            return Ok(Step::Replace(rt.host.hs.conv_rev_expr(r).unwrap_or_else(|| expr(&mut rt.host, r))));
         }
         // An application of a metavariable the engine assigned, over terms of Lean code's own: the value applied to
         // the instantiated arguments, beta-reduced (`instantiateMVars`' `betaRev`).

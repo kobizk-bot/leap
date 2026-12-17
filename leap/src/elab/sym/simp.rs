@@ -105,6 +105,10 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `Sym.Simp.simp` (`simpImpl`).
     pub(in crate::elab) fn sym_simp(&mut self, cx: &mut SimpCx<'_, C>, e1: Expr) -> R<SymRes> {
+        self.with_inc_rec_depth(|me| me.sym_simp_impl(cx, e1))
+    }
+
+    fn sym_simp_impl(&mut self, cx: &mut SimpCx<'_, C>, e1: Expr) -> R<SymRes> {
         if !self.m.tick() {
             return Err(self.m.limit_error("simp"));
         }

@@ -1908,7 +1908,11 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
             None => match handles::known_expr(&mut rt.host, term.borrow().erase())? {
                 Some(x) => {
                     let r = rt.elab().m.instantiate_mvars(x);
-                    lean_expr(&mut rt.host, r)
+                    if r == x {
+                        term
+                    } else {
+                        rt.host.hs.conv_rev_expr(r).unwrap_or_else(|| lean_expr(&mut rt.host, r))
+                    }
                 }
                 None => terms::instantiate_mvars_in(rt, mctx, term.borrow())?,
             },
@@ -3576,7 +3580,9 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
     entered_try!(rt, old, decl_ngen_from_core(&mut rt.host, m.csref));
     let exporting = m.csref.with_value(rt, |st| super::env::Env::lean(st.env()).exporting());
     // Marked in the caller's environment, after what it went back from left (`for_core_state`).
-    let (r, before) = entered_try!(rt, old, for_core_state(rt, m.csref, |rt| {
+    // Enter the caller's message log so `warn_if_uses_sorry` sees errors logged in `m.csref`.
+    let saved_msgs = super::messages::enter(rt, super::messages::Caller::Core(m.csref.to_owned()));
+    let aux_res = for_core_state(rt, m.csref, |rt| {
         let e = rt.elab();
         let before = e.aux_decls.len();
         // The caller's flag, which `mkAuxLemma` reads (`isExporting`) for its cache key and the lemma's visibility; its
@@ -3586,7 +3592,9 @@ fn mk_aux_theorem_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, value:
         let r = e.mk_aux_theorem_kind(ty, value, zeta, &kind, base, cache);
         e.set_exporting(exporting);
         (r, before)
-    }));
+    });
+    let leave_msgs = super::messages::leave(rt, saved_msgs);
+    let (r, before) = entered_try!(rt, old, leave_msgs.and(aux_res));
     let names: Vec<crate::name::Name> = rt.elab().aux_decls[before..].iter().map(|d| d.name).collect();
     decl_ngen_to_core(rt, m.csref)?;
     super::env::added_constants(rt, &names, m.csref)?;

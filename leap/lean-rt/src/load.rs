@@ -134,6 +134,7 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         rt.init_order.push(d);
         rt.init_origins.push((image, true));
     }
+    rt.export_symbols = std::sync::Arc::new(exports.clone());
     let exports_vec: Vec<(String, u32)> = exports.into_iter().collect();
     let mapped = match cache {
         Some(cache) => cache.save_and_map(&mut rt, &im, prefix.as_ref(), exports_vec)?,

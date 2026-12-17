@@ -994,6 +994,12 @@ impl<C: Core> Elab<C> {
         if !kernel {
             let t = if self.m.transparency() == T::All { T::All } else { T::Default };
             let r = self.m.with_transparency(t, |m| m.whnf(d))?;
+            if self.m.take_rec_depth_exceeded() {
+                return Err(crate::meta::Runtime::limit(
+                    crate::meta::RuntimeLimit::RecDepth,
+                    crate::meta::MAX_REC_DEPTH_MESSAGE,
+                ).raise());
+            }
             if r != tru {
                 // `doElab`'s lazily diagnosed failure.
                 let goal = self.m.st().mvar(g);

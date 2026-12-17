@@ -454,9 +454,52 @@ impl Meta {
         }
     }
 
+    /// Lean's `isPropFormerType`: whether `ty` reduces to `∀ ..., Sort 0`.
+    fn is_prop_former_type(&mut self, mut ty: Expr) -> R<bool> {
+        let saved = self.lctx;
+        let res = (|| {
+            loop {
+                ty = self.whnf(ty)?;
+                match self.st.get(ty) {
+                    E::Sort(l) => return Ok(self.st.lv.is_zero(l)),
+                    E::Pi(x, bi, d, b) => {
+                        let fv = self.push_local(x, d, None, bi, false);
+                        ty = self.st.instantiate1(b, fv);
+                    }
+                    _ => return Ok(false),
+                }
+            }
+        })();
+        self.lctx = saved;
+        res
+    }
+
+    /// Lean's `isMajorProof`: checks whether a recursor major premise is a proof without unfolding it.
+    fn is_major_proof(&mut self, induct: Option<Name>, us: crate::level::Levels, major: Expr) -> R<bool> {
+        match self.is_proof_quick(major) {
+            super::infer::LB3::True => Ok(true),
+            super::infer::LB3::False => Ok(false),
+            super::infer::LB3::Undef => {
+                let Some(ind) = induct else { return Ok(false) };
+                let Some(ci) = self.find(ind) else { return Ok(false) };
+                let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+                if ci.lparams.len() == usv.len() {
+                    return Ok(true);
+                }
+                if usv.is_empty() {
+                    return Ok(false);
+                }
+                let (lparams, ty) = (ci.lparams.clone(), ci.ty);
+                let inst_ty = self.st.instantiate_lparams(ty, &lparams, &usv[1..]);
+                self.is_prop_former_type(inst_ty)
+            }
+        }
+    }
+
     pub(super) fn reduce_rec<const BETA: bool>(&mut self, rec: Name, us: crate::level::Levels, args: &[Expr]) -> R<Option<Expr>> {
         let ci = crate::or_none!(self.find(rec));
-        let Kind::Rec { nparams, nindices, nmotives, nminors, k, .. } = ci.kind else { return Ok(None) };
+        let Kind::Rec { ref all, nparams, nindices, nmotives, nminors, k, .. } = ci.kind else { return Ok(None) };
+        let first_induct = all.first().copied();
         let nlp = ci.lparams.len();
         let major_idx = (nparams + nmotives + nminors + nindices) as usize;
         if major_idx >= args.len() || self.st.lv.list_get(us).len() != nlp {
@@ -467,8 +510,10 @@ impl Meta {
         let wf = rec == self.k.acc_rec || rec == self.k.wf_rec;
         major = if wf && self.transparency == T::Default {
             self.with_transparency(T::All, |m| m.whnf(major))?
-        } else {
+        } else if !self.is_major_proof(induct, us, major)? {
             self.whnf(major)?
+        } else {
+            major
         };
         if k {
             let own_ctor = self.st.head_const(major).is_some_and(|c| {
@@ -483,7 +528,7 @@ impl Meta {
         if let Some(ind) = induct
             && self.use_eta_struct(ind)
         {
-            major = self.to_ctor_when_structure(ind, major)?;
+            major = self.to_ctor_when_structure(first_induct, nlp, ind, major)?;
         }
         let (mf, margs) = self.st.app_args(major);
         let E::Const(ctor, _) = self.st.get(mf) else { return Ok(None) };
@@ -668,9 +713,15 @@ impl Meta {
         }
     }
 
-    fn to_ctor_when_structure(&mut self, ind: Name, major: Expr) -> R<Expr> {
+    fn to_ctor_when_structure(&mut self, first_induct: Option<Name>, rec_nlp: usize, ind: Name, major: Expr) -> R<Expr> {
         let Some((ctor, nparams, nfields)) = self.is_structure_like(ind) else { return Ok(major) };
         if self.is_constructor_app(major).is_some() {
+            return Ok(major);
+        }
+        if let Some(non_nested) = first_induct
+            && let Some(ci) = self.find(non_nested)
+            && rec_nlp == ci.lparams.len()
+        {
             return Ok(major);
         }
         let t = self.infer(major)?;
@@ -679,13 +730,6 @@ impl Meta {
         let (tf, targs) = self.st.app_args(t);
         let E::Const(d, us) = self.st.get(tf) else { return Ok(major) };
         if d != ind {
-            return Ok(major);
-        }
-        let tt = self.infer(t)?;
-        let tt = self.with_transparency(T::Default, |m| m.whnf(tt))?;
-        if let E::Sort(l) = self.st.get(tt)
-            && l == Level(0)
-        {
             return Ok(major);
         }
         let c = self.st.cnst_l(ctor, us);

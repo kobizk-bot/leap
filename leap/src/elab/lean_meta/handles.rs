@@ -271,6 +271,7 @@ pub struct Handles {
     /// persistent ones included, so that a restore of the bindings drops exactly their entries; the others in
     /// `conv_held`, persistent ones excepted.
     conv: FxHashMap<usize, (Expr, bool)>,
+    conv_rev: FxHashMap<Expr, Obj<lean_rt::views::Expr>>,
     conv_held: Vec<Obj>,
     conv_volatile: Vec<Obj>,
     /// Whether the conversion walked so far reached what the bindings of metavariable names decide.
@@ -659,6 +660,7 @@ impl Handles {
         self.conv_held.clear();
         self.conv_volatile.clear();
         self.conv.clear();
+        self.conv_rev.clear();
         self.conv_collected = 0;
         self.alpha_shared.clear();
     }
@@ -670,8 +672,17 @@ impl Handles {
         for o in self.conv_volatile.drain(..) {
             self.conv.remove(&o.borrow().addr());
         }
+        self.conv_rev.clear();
         self.conv_collected = self.conv_collected.min(self.conv_held.len());
         self.alpha_shared.clear();
+    }
+    /// The most recent shared Lean `Expr` converted to native store term `e` (or its alpha-shared form),
+    /// preserving pointer identity for `Sym`'s maximal sharing when exporting metavariable assignments.
+    pub(super) fn conv_rev_expr(&self, e: Expr) -> Option<Obj<lean_rt::views::Expr>> {
+        if !self.fvar_alts.is_empty() {
+            return None;
+        }
+        self.conv_rev.get(&e).cloned()
     }
     /// The alpha-shared form recorded for term handle `handle`.
     pub(super) fn alpha_shared<T>(&self, handle: Ref<'_, T>) -> Option<Ref<'_, lean_rt::views::Expr>> {
@@ -679,11 +690,15 @@ impl Handles {
     }
     /// Record `form` as the alpha-shared form of term handle `handle`.
     pub(super) fn set_alpha_shared(&mut self, handle: Obj, form: Obj<lean_rt::views::Expr>) {
+        if let Some((k, _)) = handle.borrow().external_word() && k & 0xff == K_EXPR && self.fvar_alts.is_empty() {
+            self.conv_rev.insert(Expr((k >> 32) as u32), form.clone());
+        }
         self.alpha_shared.insert(handle.borrow().addr(), (handle, form));
     }
     /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also
     /// exposes children owned only by the memo, without traversing or rebuilding a live expression graph.
     fn collect_conversions(&mut self) {
+        self.conv_rev.clear();
         let conv = &mut self.conv;
         let mut sweep = |held: Vec<Obj>| {
             let mut kept = Vec::with_capacity(held.len());
@@ -2596,6 +2611,9 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             h.hs.conv_held.push(o.to_owned());
         }
         h.hs.conv.insert(o.addr(), (e, volatile));
+        if h.hs.fvar_alts.is_empty() && let Ok(typed) = o.downcast::<lean_rt::views::Expr>() {
+            h.hs.conv_rev.insert(e, typed.to_owned());
+        }
     }
     Ok(e)
 }

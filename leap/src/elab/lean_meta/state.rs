@@ -2851,7 +2851,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
         }
         if let Some(v) = rt.elab().m.assignment(i) {
             let name = mvar_name(&mut rt.host, i);
-            let v = super::boundary::lean_expr(&mut rt.host, v);
+            let v = rt.host.hs.conv_rev_expr(v)
+                .unwrap_or_else(|| super::boundary::lean_expr(&mut rt.host, v));
             m = assign_expr(m, name.borrow(), v);
         }
     }

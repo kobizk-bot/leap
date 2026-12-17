@@ -2512,7 +2512,7 @@ impl Meta {
         {
             return Ok(false);
         }
-        if (nparams + nfields) as usize != bargs.len() {
+        if bargs.len() > (nparams + nfields) as usize {
             return Ok(false);
         }
         if self.is_structure_like(induct).is_none() {
@@ -2525,17 +2525,37 @@ impl Meta {
             return Ok(false);
         }
         self.checkpoint_defeq(true, |me| {
-            for i in nparams as usize..bargs.len() {
-                let j = (i - nparams as usize) as u32;
-                let proj = me.mk_proj_fn(induct, us, &bargs[..nparams as usize], j, a);
-                if me.is_proof(proj)? && !me.is_abstracted_unassigned_mvar(bargs[i]) {
-                    continue;
-                }
-                if !me.is_def_eq(proj, bargs[i])? {
+            let check_fields = |me: &mut Self, a: Expr, bargs: &[Expr]| -> R<bool> {
+                if (nparams + nfields) as usize != bargs.len() {
                     return Ok(false);
                 }
+                for i in nparams as usize..bargs.len() {
+                    let j = (i - nparams as usize) as u32;
+                    let proj = me.mk_proj_fn(induct, us, &bargs[..nparams as usize], j, a);
+                    if me.is_proof(proj)? && !me.is_abstracted_unassigned_mvar(bargs[i]) {
+                        continue;
+                    }
+                    if !me.is_def_eq(proj, bargs[i])? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            };
+            if (nparams + nfields) as usize == bargs.len() {
+                check_fields(me, a, &bargs)
+            } else {
+                // `expandIfNeeded`: `b` is a partially applied structure constructor; compare eta-expanded `a` and `b`.
+                let saved = me.lctx;
+                let res = (|| {
+                    let (xs, _) = me.forall_telescope(bt);
+                    let a2 = me.st.apps(a, &xs);
+                    let b2 = me.st.apps(b, &xs);
+                    let (_, b2args) = me.st.app_args(b2);
+                    check_fields(me, a2, &b2args)
+                })();
+                me.lctx = saved;
+                res
             }
-            Ok(true)
         })
     }
 

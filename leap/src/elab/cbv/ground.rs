@@ -15,6 +15,14 @@ use std::cmp::Ordering;
 /// Lean's `EvalStepConfig.maxExponent`.
 const MAX_EXPONENT: u64 = 255;
 
+/// Lean's `EvalStepConfig.maxShiftLeft`.
+const MAX_SHIFT_LEFT: u64 = 65536;
+
+/// Lean's `isSafeShiftLeft a n maxShift`.
+fn is_safe_shift_left(a: &BigUint, n: &BigUint) -> bool {
+    a.is_zero() || (n <= &BigUint::from(MAX_SHIFT_LEFT) && n.to_u32().is_some())
+}
+
 /// A builtin type `evalGround` dispatches on, as `match_expr` on the type sees it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ty {
@@ -663,14 +671,25 @@ impl<C: Core> Elab<C> {
             let (Some(x), Some(y)) = (self.read(cx, ta, a), self.read(cx, ta, b)) else { return Ok(SymRes::RFL) };
             let r = match (&x, &y) {
                 (Val::Nat(x), Val::Nat(y)) => {
-                    let Some(k) = y.to_usize() else { return Ok(SymRes::RFL) };
-                    Val::Nat(if left { x << k } else { x >> k })
+                    if left {
+                        if !is_safe_shift_left(x, y) { return Ok(SymRes::RFL); }
+                        Val::Nat(if x.is_zero() { BigUint::zero() } else { x << y.to_usize().expect("safe shift fits usize") })
+                    } else {
+                        Val::Nat(y.to_usize().map_or_else(BigUint::zero, |k| x >> k))
+                    }
                 }
                 (Val::Fin(n, x), Val::Fin(m, y)) if n == m => {
-                    let Some(k) = y.to_usize() else { return Ok(SymRes::RFL) };
-                    Val::Fin(n.clone(), if left { (x << k) % n } else { (x >> k) % n })
+                    if left {
+                        if !is_safe_shift_left(x, y) { return Ok(SymRes::RFL); }
+                        let v = if x.is_zero() { BigUint::zero() } else { (x << y.to_usize().expect("safe shift fits usize")) % n };
+                        Val::Fin(n.clone(), v)
+                    } else {
+                        let v = y.to_usize().map_or_else(BigUint::zero, |k| (x >> k) % n);
+                        Val::Fin(n.clone(), v)
+                    }
                 }
                 (Val::BitVec(w, x), Val::BitVec(v, y)) if w == v => {
+                    if left && !is_safe_shift_left(x, y) { return Ok(SymRes::RFL); }
                     Val::BitVec(*w, if left { bv_shl(*w, x, y) } else { bv_lshr(x, y) })
                 }
                 (Val::UInt(w, x), Val::UInt(v, y)) if w == v => {
@@ -695,17 +714,27 @@ impl<C: Core> Elab<C> {
         match (tb, ta) {
             (Ty::Nat, Ty::Int) => {
                 let (Some(x), Some(y)) = (self.sym_int_value(cx.sym, a), self.sym_nat_value(cx.sym, b)) else { return Ok(SymRes::RFL) };
-                let Some(k) = y.to_usize() else { return Ok(SymRes::RFL) };
-                let r = Val::Int(if left { x << k } else { x >> k });
+                let r = if left {
+                    if !is_safe_shift_left(x.magnitude(), &y) { return Ok(SymRes::RFL); }
+                    Val::Int(if x.is_zero() { BigInt::zero() } else { x << y.to_usize().expect("safe shift fits usize") })
+                } else {
+                    let v = match y.to_usize() {
+                        Some(k) => x >> k,
+                        None => if x.is_negative() { BigInt::from(-1) } else { BigInt::zero() },
+                    };
+                    Val::Int(v)
+                };
                 self.ground_val(cx, Some(alpha), &r)
             }
             (Ty::Nat, Ty::BitVec) => {
                 let (Some((w, x)), Some(y)) = (self.read_bitvec(cx, a), self.sym_nat_value(cx.sym, b)) else { return Ok(SymRes::RFL) };
+                if left && !is_safe_shift_left(&x, &y) { return Ok(SymRes::RFL); }
                 let r = Val::BitVec(w, if left { bv_shl(w, &x, &y) } else { bv_lshr(&x, &y) });
                 self.ground_val(cx, Some(alpha), &r)
             }
             (Ty::BitVec, Ty::BitVec) => {
                 let (Some((w, x)), Some((_, y))) = (self.read_bitvec(cx, a), self.read_bitvec(cx, b)) else { return Ok(SymRes::RFL) };
+                if left && !is_safe_shift_left(&x, &y) { return Ok(SymRes::RFL); }
                 let r = Val::BitVec(w, if left { bv_shl(w, &x, &y) } else { bv_lshr(&x, &y) });
                 self.ground_val(cx, Some(alpha), &r)
             }
@@ -985,10 +1014,14 @@ impl<C: Core> Elab<C> {
         Some(match (name, n) {
             ("BitVec.append", 4) => {
                 let ((wa, a), (wb, b)) = (bv!(args[2]), bv!(args[3]));
-                self.ground_bitvec(cx, wa + wb, (a << wb) | b)
+                let Some(w) = wa.checked_add(wb) else { return rfl() };
+                self.ground_bitvec(cx, w, (a << wb) | b)
             }
             ("BitVec.shiftLeft" | "BitVec.ushiftRight" | "BitVec.sshiftRight" | "BitVec.rotateLeft" | "BitVec.rotateRight", 3) => {
                 let ((w, a), i) = (bv!(args[1]), nat!(args[2]));
+                if name == "BitVec.shiftLeft" && !is_safe_shift_left(&a, &i) {
+                    return rfl();
+                }
                 let r = match name {
                     "BitVec.shiftLeft" => bv_shl(w, &a, &i),
                     "BitVec.ushiftRight" => bv_lshr(&a, &i),
@@ -1074,8 +1107,11 @@ impl<C: Core> Elab<C> {
             }
             ("BitVec.shiftLeftZeroExtend", 3) => {
                 let (w, a) = bv!(args[1]);
-                let m = eval_nat!(args[2]);
-                self.ground_bitvec(cx, w + m, a << m)
+                let Some(m) = self.m.eval_nat(args[2]) else { return rfl() };
+                if !is_safe_shift_left(&a, &m) { return rfl(); }
+                let Some(m) = m.to_u32() else { return rfl() };
+                let Some(nw) = w.checked_add(m) else { return rfl() };
+                self.ground_bitvec(cx, nw, if a.is_zero() { BigUint::zero() } else { a << m })
             }
             ("BitVec.extractLsb'", 4) => {
                 let (_, a) = bv!(args[3]);
@@ -1085,11 +1121,12 @@ impl<C: Core> Elab<C> {
             ("BitVec.replicate", 3) => {
                 let (w, a) = bv!(args[2]);
                 let i = eval_nat!(args[1]);
+                let Some(nw) = w.checked_mul(i) else { return rfl() };
                 let mut r = BigUint::zero();
                 for _ in 0..i {
                     r = (r << w) | &a;
                 }
-                self.ground_bitvec(cx, w * i, r)
+                self.ground_bitvec(cx, nw, r)
             }
             ("BitVec.allOnes", 1) => {
                 let w = eval_nat!(args[0]);
@@ -1380,7 +1417,8 @@ impl<C: Core> Elab<C> {
                     return Ok(SymRes::RFL);
                 }
                 let (Some((wa, a)), Some((wb, b))) = (self.read_bitvec(cx, args[4]), self.read_bitvec(cx, args[5])) else { return Ok(SymRes::RFL) };
-                self.ground_bitvec(cx, wa + wb, (a << wb) | b)
+                let Some(w) = wa.checked_add(wb) else { return Ok(SymRes::RFL) };
+                self.ground_bitvec(cx, w, (a << wb) | b)
             }
             ("GetElem.getElem", 8) => {
                 if self.ground_type(args[0]) != Some(Ty::BitVec) {
