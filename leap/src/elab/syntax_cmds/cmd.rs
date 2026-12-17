@@ -179,7 +179,7 @@ fn syntax_deprecation<H: Host>(h: &H, attrs: &Stx) -> R<Option<(Option<Stx>, Opt
             continue;
         }
         let attr = arg(inst, 1);
-        if !kind_is(h, &attr, "Lean.Parser.Attr.deprecated") {
+        if !kind_is(h, &attr, "Lean.deprecated") {
             continue;
         }
         let id = arg(&attr, 1);
