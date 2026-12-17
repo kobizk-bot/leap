@@ -1068,14 +1068,19 @@ fn alloc_external_fields(kind: usize, data: usize, tag: usize) -> O {
 }
 
 /// A big number (`Nat` beyond `2^63 - 1`, `Int` beyond 32 bits).
-fn alloc_mpz(v: BigInt) -> O {
-    count_object();
-    let p = raw_alloc(std::mem::size_of::<MpzOurHeader>()) as *mut MpzOurHeader;
+fn alloc_mpz(v: BigInt, permanent: bool) -> O {
+    let sz = std::mem::size_of::<MpzOurHeader>();
+    let p = if permanent { permanent_alloc(sz) } else { count_object(); raw_alloc(sz) } as *mut MpzOurHeader;
     // SAFETY: `p` is a fresh exclusive cell of `size_of::<MpzOurHeader>()` bytes.
     unsafe {
-        p.write(MpzOurHeader { header: Header::new(1, 0, MPZ_OURS, MPZ), value: v });
+        p.write(MpzOurHeader { header: Header::new(if permanent { 0 } else { 1 }, 0, MPZ_OURS, MPZ), value: v });
     }
     p.cast()
+}
+
+/// A persistent big-number object (`MPZ`) for runtime caches, allocated without charging heartbeats.
+pub fn cached_big_int(v: BigInt) -> Ref<'static> {
+    Ref(alloc_mpz(v, true), std::marker::PhantomData)
 }
 
 
@@ -1197,7 +1202,7 @@ impl Obj {
     /// A big-number object (`MPZ`) holding `v`.
     #[inline(always)]
     pub fn big_int(v: BigInt) -> Obj {
-        Obj(alloc_mpz(v), std::marker::PhantomData)
+        Obj(alloc_mpz(v, false), std::marker::PhantomData)
     }
     /// An array of `items`, which it takes over.
     pub fn array(items: impl ExactSizeIterator<Item = Obj>) -> Obj {

@@ -22,7 +22,7 @@ pub const CHECKED: bool = cfg!(feature = "rc-check");
 pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 23;
+pub const VERSION: u64 = 24;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -109,6 +109,8 @@ pub struct NativeCtx {
     /// inline string operations set when they inspect it.
     pub file_name_ptr: std::cell::Cell<u64>,
     pub file_name_observed: std::cell::Cell<u64>,
+    /// `init_table(ctx, desc)`: initialize the module's per-thread table on first use and return its pointer.
+    pub init_table: unsafe extern "C" fn(*mut NativeCtx, *const Desc) -> *mut u64,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -128,38 +130,41 @@ impl NativeFn {
 
 pub type Adapter = unsafe extern "C" fn(*mut NativeCtx, *const (), *const u64) -> u64;
 
-/// A library's index of module descriptors.
+/// A library's index of module descriptors and deduplicated inline-primitive rules,
+/// using self-relative offsets so loading relocates nothing.
 #[repr(C)]
 pub struct Index {
     pub version: u64,
     pub n: u64,
-    pub modules: *const *const Desc,
+    /// Self-relative offset to `[i64; n]`, where each element is a self-relative offset to a [`Desc`].
+    pub modules: i64,
+    /// Deduplicated inline-primitive assumptions across the library, checked once at load.
+    pub nprims: u64,
+    /// Self-relative offset to `[PrimDesc; nprims]`.
+    pub prims: i64,
 }
 
-/// A module's native code. Its arrays refer to code and data by self-relative offsets ([`rel`]), so that loading the
-/// library relocates nothing in them.
+/// A module's native code. Every field and array refers to code and data by self-relative offsets ([`rel`]),
+/// so loading the library performs zero dynamic relocations and keeps descriptor pages read-only.
 #[repr(C)]
 pub struct Desc {
-    /// The module's index in the process, which its code reads (written by the first loader).
-    pub index: *mut u64,
-    /// The module's name ([`encode_name`]) and the hash of its IR image ([`super::image_hash`]), whose objects its
-    /// literals are; zero for a module compiled from its declarations, whose library is chosen by the LLVM IR they
-    /// compile to.
-    pub name: *const u8,
-    pub image_hash: *const [u8; 32],
+    /// Self-relative offset to the module's process-wide index (`@modidx` in `.bss`, written lazily on first use).
+    pub index: i64,
+    /// Self-relative offsets to the module's name ([`encode_name`]) and the hash of its IR image
+    /// ([`super::image_hash`]).
+    pub name: i64,
+    pub image_hash: i64,
     pub nfuns: u64,
-    pub funs: *const FunDesc,
+    /// Self-relative offset to `[FunDesc; nfuns]` (sorted by `decl` for `Source::Image`).
+    pub funs: i64,
     pub nslots: u64,
-    /// Each slot's stub (none for a slot only applied partially or read as a constant).
-    pub slot_stubs: *const i64,
+    /// Self-relative offset to `[i64; nslots]` (each slot's stub, or 0 for a slot only applied partially / as constant).
+    pub slot_stubs: i64,
     pub nlits: u64,
-    pub lits: *const LitDesc,
-    /// The functions whose common case the code runs inline on objects: they must take their arguments as the rule
-    /// says.
-    pub nprims: u64,
-    pub prims: *const PrimDesc,
-    /// In a profiling build, a byte per function that its code sets when it runs; null otherwise.
-    pub hits: *const u8,
+    /// Self-relative offset to `[LitDesc; nlits]`.
+    pub lits: i64,
+    /// In a profiling build, self-relative offset to `[u8; nfuns]` in `.bss`; 0 otherwise.
+    pub hits: i64,
 }
 
 #[repr(C)]
@@ -176,13 +181,22 @@ pub struct FunDesc {
 }
 
 /// The address the self-relative offset `*p` refers to (null for offset 0).
+/// Uses exposed provenance because self-relative offsets span separate ELF globals/sections.
 fn rel(p: &i64) -> *const u8 {
-    if *p == 0 { std::ptr::null() } else { (p as *const i64 as *const u8).wrapping_offset(*p as isize) }
+    if *p == 0 {
+        std::ptr::null()
+    } else {
+        std::ptr::with_exposed_provenance((p as *const i64 as usize).wrapping_add_signed(*p as isize))
+    }
 }
 
 /// [`rel`] of a 32-bit offset.
 fn rel32(p: &i32) -> *const u8 {
-    if *p == 0 { std::ptr::null() } else { (p as *const i32 as *const u8).wrapping_offset(*p as isize) }
+    if *p == 0 {
+        std::ptr::null()
+    } else {
+        std::ptr::with_exposed_provenance((p as *const i32 as usize).wrapping_add_signed(*p as isize))
+    }
 }
 
 /// A function native code runs inline in its common case, and how it must take its arguments: by argument, `b`
@@ -366,20 +380,22 @@ pub(crate) unsafe fn encoded_at(p: *const u8) -> &'static [u8] {
 /// a library's code, scattered over it, and read-around would bring most of the file into the page cache.
 fn read_on_touch(addr: *const u8) {
     unsafe extern "C" fn each(info: *mut libc::dl_phdr_info, _: usize, addr: *mut libc::c_void) -> libc::c_int {
-        // SAFETY: `dl_iterate_phdr` passes a loaded object's program headers, valid during the call.
-        let (info, phdrs) = unsafe { (&*info, std::slice::from_raw_parts((*info).dlpi_phdr, (*info).dlpi_phnum as usize)) };
-        let at = addr as usize;
-        let loads = || phdrs.iter().filter(|h| h.p_type == libc::PT_LOAD);
-        if !loads().any(|h| (info.dlpi_addr as usize + h.p_vaddr as usize..info.dlpi_addr as usize + (h.p_vaddr + h.p_memsz) as usize).contains(&at)) {
-            return 0;
+        // SAFETY: `dl_iterate_phdr` passes a loaded object's program headers, valid during the call,
+        // and `madvise` only advises on the object's own mapped segments without changing contents.
+        unsafe {
+            let (info, phdrs) = (&*info, std::slice::from_raw_parts((*info).dlpi_phdr, (*info).dlpi_phnum as usize));
+            let at = addr as usize;
+            let loads = || phdrs.iter().filter(|h| h.p_type == libc::PT_LOAD);
+            if !loads().any(|h| (info.dlpi_addr as usize + h.p_vaddr as usize..info.dlpi_addr as usize + (h.p_vaddr + h.p_memsz) as usize).contains(&at)) {
+                return 0;
+            }
+            for h in loads() {
+                let begin = (info.dlpi_addr as usize + h.p_vaddr as usize) & !4095;
+                let end = info.dlpi_addr as usize + (h.p_vaddr + h.p_memsz) as usize;
+                libc::madvise(begin as *mut libc::c_void, end - begin, libc::MADV_RANDOM);
+            }
+            1
         }
-        for h in loads() {
-            let begin = (info.dlpi_addr as usize + h.p_vaddr as usize) & !4095;
-            let end = info.dlpi_addr as usize + (h.p_vaddr + h.p_memsz) as usize;
-            // SAFETY: advice on the object's own mapped segments, which changes no contents.
-            unsafe { libc::madvise(begin as *mut libc::c_void, end - begin, libc::MADV_RANDOM) };
-        }
-        1
     }
     // SAFETY: `each` reads the headers it is passed and stops at the object holding `addr`.
     unsafe { libc::dl_iterate_phdr(Some(each), addr as *mut libc::c_void) };
@@ -395,7 +411,6 @@ pub(crate) struct LoadedDesc {
     funs: &'static [FunDesc],
     slot_stubs: &'static [i64],
     lits: &'static [LitDesc],
-    prims: &'static [PrimDesc],
     hits: Option<&'static [std::sync::atomic::AtomicU8]>,
 }
 
@@ -406,11 +421,11 @@ impl LoadedDesc {
     pub(crate) fn set_index(&self, index: u64) {
         self.index.store(index, std::sync::atomic::Ordering::Relaxed);
     }
+    pub(crate) fn nfuns(&self) -> usize { self.funs.len() }
     pub(crate) fn funs(&self) -> &'static [FunDesc] { self.funs }
     pub(crate) fn nslots(&self) -> usize { self.slot_stubs.len() }
     pub(crate) fn slot_stub(&self, k: usize) -> u64 { rel(&self.slot_stubs[k]) as u64 }
     pub(crate) fn lits(&self) -> &'static [LitDesc] { self.lits }
-    pub(crate) fn prims(&self) -> &'static [PrimDesc] { self.prims }
     pub(crate) fn ran(&self, k: usize) -> Option<bool> {
         Some(self.hits?[k].load(std::sync::atomic::Ordering::Relaxed) != 0)
     }
@@ -418,8 +433,8 @@ impl LoadedDesc {
 
 impl Index {
     /// Load the native library at `lib` for good (a library is never unloaded), verify its [`VERSION`],
-    /// and decode all module descriptors into safe slice-backed [`LoadedDesc`] views.
-    pub(crate) fn load(lib: &std::path::Path) -> Result<Vec<LoadedDesc>, String> {
+    /// and decode all module descriptors and library-wide inline-primitive rules into safe slice-backed views.
+    pub(crate) fn load(lib: &std::path::Path) -> Result<(Vec<LoadedDesc>, &'static [PrimDesc]), String> {
         let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
         let sym = std::ffi::CString::new(INDEX_SYMBOL).unwrap();
         // SAFETY: `lib` is a native library leap compiled; its `INDEX_SYMBOL` points to an `Index`
@@ -439,29 +454,60 @@ impl Index {
             if index.version != VERSION {
                 return Err(format!("{} is of native version {}, not {VERSION}", lib.display(), index.version));
             }
-            let raw_mods = std::slice::from_raw_parts(index.modules, index.n as usize);
-            let mut out = Vec::with_capacity(raw_mods.len());
-            for &dp in raw_mods {
+            let nprims = index.nprims as usize;
+            let prims: &'static [PrimDesc] = if nprims == 0 || index.prims == 0 {
+                &[]
+            } else {
+                let prims_ptr: *const PrimDesc = std::ptr::with_exposed_provenance(
+                    (p as usize + std::mem::offset_of!(Index, prims)).wrapping_add_signed(index.prims as isize),
+                );
+                std::slice::from_raw_parts(prims_ptr, nprims)
+            };
+            let nmods = index.n as usize;
+            if nmods == 0 {
+                return Ok((Vec::new(), prims));
+            }
+            let mods_ptr: *const i64 = std::ptr::with_exposed_provenance(
+                (p as usize + std::mem::offset_of!(Index, modules)).wrapping_add_signed(index.modules as isize),
+            );
+            let mut out = Vec::with_capacity(nmods);
+            for i in 0..nmods {
+                let slot = mods_ptr.add(i);
+                let dp: *const Desc = std::ptr::with_exposed_provenance(
+                    (slot as usize).wrapping_add_signed(*slot as isize),
+                );
                 let d = &*dp;
+                let raw_rel = |field_off: usize, rel_off: i64| -> *const u8 {
+                    if rel_off == 0 {
+                        std::ptr::null()
+                    } else {
+                        std::ptr::with_exposed_provenance((dp as usize + field_off).wrapping_add_signed(rel_off as isize))
+                    }
+                };
+                let index_ptr = raw_rel(std::mem::offset_of!(Desc, index), d.index) as *const std::sync::atomic::AtomicU64;
+                let name_ptr = raw_rel(std::mem::offset_of!(Desc, name), d.name);
+                let hash_ptr = raw_rel(std::mem::offset_of!(Desc, image_hash), d.image_hash) as *const [u8; 32];
+                let funs_ptr = raw_rel(std::mem::offset_of!(Desc, funs), d.funs) as *const FunDesc;
+                let stubs_ptr = raw_rel(std::mem::offset_of!(Desc, slot_stubs), d.slot_stubs) as *const i64;
+                let lits_ptr = raw_rel(std::mem::offset_of!(Desc, lits), d.lits) as *const LitDesc;
+                let hits_ptr = raw_rel(std::mem::offset_of!(Desc, hits), d.hits) as *const std::sync::atomic::AtomicU8;
                 let nfuns = d.nfuns as usize;
                 let nslots = d.nslots as usize;
                 let nlits = d.nlits as usize;
-                let nprims = d.nprims as usize;
                 out.push(LoadedDesc {
                     raw_addr: dp as usize,
-                    index: &*(d.index as *const std::sync::atomic::AtomicU64),
-                    name: encoded_at(d.name),
-                    image_hash: d.image_hash.as_ref(),
-                    funs: if nfuns == 0 { &[] } else { std::slice::from_raw_parts(d.funs, nfuns) },
-                    slot_stubs: if nslots == 0 { &[] } else { std::slice::from_raw_parts(d.slot_stubs, nslots) },
-                    lits: if nlits == 0 { &[] } else { std::slice::from_raw_parts(d.lits, nlits) },
-                    prims: if nprims == 0 { &[] } else { std::slice::from_raw_parts(d.prims, nprims) },
-                    hits: (!d.hits.is_null()).then(|| {
-                        if nfuns == 0 { &[] } else { std::slice::from_raw_parts(d.hits as *const std::sync::atomic::AtomicU8, nfuns) }
+                    index: &*index_ptr,
+                    name: encoded_at(name_ptr),
+                    image_hash: hash_ptr.as_ref(),
+                    funs: if nfuns == 0 { &[] } else { std::slice::from_raw_parts(funs_ptr, nfuns) },
+                    slot_stubs: if nslots == 0 { &[] } else { std::slice::from_raw_parts(stubs_ptr, nslots) },
+                    lits: if nlits == 0 { &[] } else { std::slice::from_raw_parts(lits_ptr, nlits) },
+                    hits: (!hits_ptr.is_null()).then(|| {
+                        if nfuns == 0 { &[] } else { std::slice::from_raw_parts(hits_ptr, nfuns) }
                     }),
                 });
             }
-            Ok(out)
+            Ok((out, prims))
         }
     }
 }
@@ -508,24 +554,12 @@ impl Module {
     }
 }
 
-/// A slot's callee name as native code passes it ([`encode_slot_name`], [`encode_image_slot_name`]).
+/// A slot's callee name as native code passes it ([`encode_slot_name_of`], [`encode_image_slot_name`]).
 pub(crate) enum SlotName {
     /// The object at an offset of the module's IR image.
     Image(usize),
     /// A name, its Lean hash and its encoding.
     Named(u64, &'static [u8]),
-}
-
-impl SlotName {
-    /// # Safety
-    /// `p` is the name native code passes for a slot, in its library's data.
-    unsafe fn at(p: *const u8) -> SlotName {
-        // SAFETY: the caller's: a tag byte, then an offset or a hash, then for a hash an encoding.
-        unsafe {
-            let word = |p: *const u8| u64::from_le(p.cast::<u64>().read_unaligned());
-            if *p == 0 { SlotName::Image(word(p.add(1)) as usize) } else { SlotName::Named(word(p.add(1)), encoded_at(p.add(9))) }
-        }
-    }
 }
 
 /// The runtime of the native code running with `ctx`.
@@ -646,14 +680,26 @@ pub(super) unsafe extern "C" fn n_first<H: Host>(ctx: *mut NativeCtx, slot: *mut
 /// # Safety
 /// `slot` and `name` are a slot of a loaded module's table and its callee name.
 unsafe fn slot_fun<H: Host>(rt: &mut Rt<H>, slot: *mut u64, name: *const u8) -> u32 {
-    // SAFETY: the caller's: the slot's function word and callee name.
+    // SAFETY: the caller's: the slot's function word and callee name (tag byte, then offset or hash + encoding).
     unsafe {
         let w = *slot.add(1);
         if w != 0 {
             return ((w & 0xffff_ffff) - 1) as u32;
         }
-        rt.resolve_slot(slot as usize, SlotName::at(name))
+        let word = |p: *const u8| u64::from_le(p.cast::<u64>().read_unaligned());
+        let slot_name = if *name == 0 {
+            SlotName::Image(word(name.add(1)) as usize)
+        } else {
+            SlotName::Named(word(name.add(1)), encoded_at(name.add(9)))
+        };
+        rt.resolve_slot(slot as usize, slot_name)
     }
+}
+
+pub(super) unsafe extern "C" fn n_init_table<H: Host>(ctx: *mut NativeCtx, desc: *const Desc) -> *mut u64 {
+    // SAFETY: native code's context and its module's permanent `Desc` pointer.
+    let rt = unsafe { rt::<H>(ctx) };
+    rt.ensure_table(desc as usize)
 }
 
 pub(super) unsafe extern "C" fn n_alloc_ctor(tag: u64, objs: u64, scalars: u64) -> Obj {

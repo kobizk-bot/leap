@@ -397,7 +397,7 @@ impl<C: Core> Elab<C> {
         let only = stx.arg(3).nargs() > 0;
         let push = self.m.n("push_cast");
         let mut ctx = self.mk_simp_context(&stx.arg(1), only, &stx.arg(4), super::simp_args::SimpKind::Simp, push, goals)?.ctx;
-        ctx.disch = Self::discharger(&stx.arg(2));
+        ctx.disch = self.discharger(&stx.arg(2));
         ctx.cfg.fail_if_unchanged = false;
         self.simp_location(&mut ctx, &stx.arg(5), goals)?;
         Ok(())

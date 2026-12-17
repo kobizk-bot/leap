@@ -213,7 +213,7 @@ impl Meta {
                 let has_mvar = self.st.ex.has_any_mvar(e);
                 let has_fvar = self.st.ex.has_fvar(e);
                 let cache_closed = !has_mvar && !has_fvar;
-                let cache_fvar = !has_mvar && has_fvar && self.can_unfold_custom.is_none() && self.zeta_delta_set.is_empty();
+                let cache_fvar = !has_mvar && has_fvar && self.zeta_delta_set.is_empty();
                 // Keyed by the configuration `withInferTypeConfig` puts in force, as Lean's `mkExprConfigCacheKey`:
                 // its transparency is at least `default`, so `all` is what tells the results apart.
                 let all = self.transparency == super::Transparency::All;

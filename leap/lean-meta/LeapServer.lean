@@ -793,18 +793,24 @@ private def serializeRefEntry (ident : Lsp.RefIdent) (info : Lsp.RefInfo) : Json
     ("usages", Json.arr (info.usages.map serializeRefLoc))
   ]
 
-def collectModuleRefs (doc : EditableDocument) : IO String := do
-  let mut trees : Array Elab.InfoTree := #[]
-  if let some t := doc.initSnap.metaSnap.get.infoTree? then
-    trees := trees.push t
-  let mut cur? := doc.initSnap.result?.bind fun r =>
-    r.processedSnap.get.result?.map fun pr => pr.firstCmdSnap.get
-  while let some snap := cur? do
-    if let some t := snap.elabSnap.infoTreeSnap.get.infoTree? then
-      trees := trees.push t
-    cur? := snap.nextCmdSnap?.map (·.get)
-  let (references, decls) ← findModuleRefs doc.meta.text trees (localVars := true) |>.toLspModuleRefs
-  let directImports := collectImports ⟨doc.initSnap.stx⟩
+def collectSnapRefs (text : FileMap) (snap : SnapInput) : IO (Lsp.ModuleRefs × Lsp.Decls) := do
+  let tree := combineInfoTrees text snap.env snap.stx snap.infoTrees
+  findModuleRefs text #[tree] (localVars := true) |>.toLspModuleRefs
+
+def encodeModuleRefs (version : Nat) (modName : String) (header : SnapInput)
+    (parts : Array (Lsp.ModuleRefs × Lsp.Decls)) : IO String := do
+  let mut mergedRefs : Lsp.ModuleRefs := ∅
+  let mut mergedDecls : Lsp.Decls := ∅
+  for (refs, decls) in parts do
+    for (ident, info) in refs do
+      mergedRefs := mergedRefs.alter ident fun
+        | some existing => some {
+            definition? := existing.definition?.orElse fun _ => info.definition?
+            usages := existing.usages ++ info.usages
+          }
+        | none => some info
+    mergedDecls := mergedDecls.insertMany decls
+  let directImports := collectImports ⟨header.stx⟩
   let importsJson := directImports.map fun i =>
     Json.mkObj [
       ("module", toJson i.module),
@@ -813,15 +819,15 @@ def collectModuleRefs (doc : EditableDocument) : IO String := do
       ("isMeta", toJson i.isMeta)
     ]
   let mut refEntries : Array Json := #[]
-  for (ident, info) in references do
+  for (ident, info) in mergedRefs do
     refEntries := refEntries.push (serializeRefEntry ident info)
   let payload := Json.mkObj [
-    ("version", toJson doc.meta.version),
-    ("module", toJson doc.meta.mod.toString),
+    ("version", toJson version),
+    ("module", toJson modName),
     ("isSetupFailure", toJson false),
     ("directImports", Json.arr importsJson),
     ("references", Json.arr refEntries),
-    ("decls", toJson decls)
+    ("decls", toJson mergedDecls)
   ]
   return payload.compress
 

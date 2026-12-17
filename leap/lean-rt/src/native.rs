@@ -138,7 +138,8 @@ static MODULES: std::sync::Mutex<rustc_hash::FxHashMap<usize, u64>> =
 
 fn module_index(d: LoadedDesc) -> u64 {
     let mut modules = MODULES.lock().unwrap();
-    let next = modules.len();
+    // Reserve index 0 as the uninitialized sentinel (`State::tables[0]` is always null).
+    let next = modules.len() + 1;
     *modules.entry(d.addr()).or_insert_with(|| {
         assert!(next < MAX_MODULES, "too many native modules");
         let index = next as u64;
@@ -147,22 +148,34 @@ fn module_index(d: LoadedDesc) -> u64 {
     })
 }
 
-/// A loaded module: its descriptor, where its IR image is mapped, its table (made when the module loads, so native code
-/// reads it without a check), and its library and position in the library's index.
+/// A loaded module: its descriptor, where its IR image is mapped, its per-thread call/literal table
+/// (allocated lazily when the module's native code first runs), and its library and position in the
+/// library's index.
 struct Module {
     desc: LoadedDesc,
     begin: usize,
-    table: Box<[u64]>,
+    table: Option<Box<[u64]>>,
     library: usize,
     position: usize,
 }
 
+/// A mapped IR image range owned by one loaded native module, kept sorted by `begin` for O(log M)
+/// lazy `FunDesc` lookup on first call/resolve.
+#[derive(Clone, Copy)]
+struct ImageRange {
+    begin: usize,
+    end: usize,
+    module: usize,
+}
+
 /// A loaded native library and the slot count of each of its modules, by module position. Previously resolved slots
-/// are read from disk at load time to seed each module's call table and merged back on [`Rt::save_resolved_slots`].
+/// are read lazily from disk on the library's first module table init and merged back on [`Rt::save_resolved_slots`].
 struct Library {
     path: std::path::PathBuf,
     /// The number of slots of each of its modules, by position.
     nslots: Vec<usize>,
+    resolved_slots: Option<Vec<Box<[u32]>>>,
+    resolved_loaded: bool,
 }
 
 /// Where the slots of library `lib` resolved under function directory `key` are kept.
@@ -186,21 +199,22 @@ fn read_resolved(path: &std::path::Path, nslots: &[usize]) -> Option<Vec<Box<[u3
 pub struct State {
     pub ctx: std::rc::Rc<NativeCtx>,
     tables: std::rc::Rc<[std::cell::Cell<*mut u64>]>,
-    /// The loaded libraries and modules, and the modules' position by module index.
+    /// The loaded libraries and modules, and module position by descriptor address.
     libraries: Vec<Library>,
     modules: Vec<Module>,
-    by_index: rustc_hash::FxHashMap<u64, usize>,
-    /// The modules by the address of their table, for the module of a slot.
+    by_desc: rustc_hash::FxHashMap<usize, usize>,
+    /// Sorted non-overlapping IR image address ranges of loaded image modules, for lazy `FunDesc` lookup.
+    image_ranges: Vec<ImageRange>,
+    /// The modules by the address of their initialized table, for the module of a slot.
     by_table: std::collections::BTreeMap<usize, usize>,
+    /// Distinct `(prim_name, rule)` pairs already validated for this runtime.
+    checked_prims: rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>,
     pub trap: Option<Trap>,
-    /// Native code of declarations the runtime has not added yet (a build module's, added on their first call), by
-    /// the declaration's address: installed when `Rt::add_decl` adds it.
-    pending: rustc_hash::FxHashMap<usize, (NativeFn, bool)>,
     /// The native code of a module compiled from its declarations whose function has no declaration yet, by function.
     pending_named: rustc_hash::FxHashMap<u32, (NativeFn, bool)>,
-    /// Slots resolved during this process (`(slot_address, fn_id + 1)`), so `save_resolved_slots`
-    /// only inspects newly resolved slots instead of scanning every loaded module's table.
-    newly_resolved: Vec<(usize, u32)>,
+    /// Slots resolved during this process (`(desc_addr, slot_k, fn_id + 1)`), so `save_resolved_slots`
+    /// and `learned_slots`/`absorb_slots` work cleanly even when a child lazily initializes tables after `fork`.
+    newly_resolved: Vec<(usize, u32, u32)>,
 }
 
 impl State {
@@ -237,15 +251,29 @@ impl State {
             impure: crate::obj::impure_epoch_cell(),
             file_name_ptr: std::cell::Cell::new(0),
             file_name_observed: std::cell::Cell::new(0),
+            init_table: n_init_table::<H>,
         });
-        Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), by_table: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), newly_resolved: Vec::new() })
+        Box::new(State {
+            ctx,
+            tables,
+            libraries: Vec::new(),
+            modules: Vec::new(),
+            by_desc: Default::default(),
+            image_ranges: Vec::new(),
+            by_table: Default::default(),
+            checked_prims: Default::default(),
+            trap: None,
+            pending_named: Default::default(),
+            newly_resolved: Vec::new(),
+        })
     }
 }
 
-/// A module's IR image as the runtime loaded it: the hash of its files ([`image_hash`]) and where it is mapped.
+/// A module's IR image as the runtime loaded it: the hash of its files ([`image_hash`]) and its mapped address range.
 pub struct Image {
     pub hash: [u8; 32],
     pub begin: usize,
+    pub size: usize,
 }
 
 /// Where a library's module comes from, as the host knows it: an IR image (its native code matched by the image's
@@ -281,6 +309,7 @@ pub fn mapped_resident(lib: &std::path::Path) -> usize {
 #[derive(Debug, Default)]
 pub struct Loaded {
     pub modules: usize,
+    /// Functions exposed by matched modules (indexed lazily for image-backed modules; installed eagerly for precompiled modules).
     pub functions: usize,
     /// Resident bytes the process gained mapping the library, before installing its code.
     pub resident_open: usize,
@@ -288,16 +317,16 @@ pub struct Loaded {
     pub stale: Vec<String>,
 }
 
-fn cached_big_int(s: &str) -> u64 {
+/// The table of a module of descriptor `d` mapped at `begin`, its slots starting at their stubs or at the callees an
+/// earlier run under the same function directory resolved them to (`resolved`).
+fn cached_big_int_lit(s: &str) -> u64 {
     static BIG_INTS: std::sync::OnceLock<std::sync::Mutex<rustc_hash::FxHashMap<Box<str>, u64>>> =
         std::sync::OnceLock::new();
     let cache = BIG_INTS.get_or_init(Default::default);
     if let Some(&raw) = cache.lock().unwrap().get(s) {
         return raw;
     }
-    let o = Obj::big_int(s.parse().expect("a numeral"));
-    o.mark_persistent();
-    let raw = o.into_raw() as u64;
+    let raw = crate::obj::cached_big_int(s.parse().expect("a numeral")).addr() as u64;
     let mut guard = cache.lock().unwrap();
     *guard.entry(s.into()).or_insert(raw)
 }
@@ -314,18 +343,21 @@ fn cached_static_string(s: &'static str) -> u64 {
     *guard.entry(s).or_insert(raw)
 }
 
-/// The table of a module of descriptor `d` mapped at `begin`, its slots starting at their stubs or at the callees an
-/// earlier run under the same function directory resolved them to (`resolved`).
-fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
+fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usize, position: usize) -> Box<[u64]> {
     let ns = d.nslots();
     let lits = d.lits();
     let mut table = vec![0u64; SLOT_WORDS * ns + lits.len()].into_boxed_slice();
     for k in 0..ns {
         let stub = d.slot_stub(k);
         table[SLOT_WORDS * k] = stub;
+        // Borrow persisted resolved slots without mutating inherited buffers (preserves COW pages in forked lanes).
         // Resolved as on its first use, which still marks a primitive's slot (`n_first`) when it reaches the stub.
-        if let Some(&w) = resolved.and_then(|r| r.get(k)) && w != 0 {
-            table[SLOT_WORDS * k] = rt.fns.quick_native(w as usize - 1).map_or(stub, NativeFn::direct);
+        let w = rt.native.as_ref().unwrap().libraries[lib_idx]
+            .resolved_slots.as_ref()
+            .and_then(|v| v[position].get(k).copied())
+            .unwrap_or(0);
+        if w != 0 {
+            table[SLOT_WORDS * k] = rt.resolve_slot_native(w - 1).map_or(stub, NativeFn::direct);
             table[SLOT_WORDS * k + 1] = w as u64;
         }
     }
@@ -337,7 +369,7 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
             if l.kind == 0 {
                 cached_static_string(s)
             } else {
-                cached_big_int(s)
+                cached_big_int_lit(s)
             }
         };
     }
@@ -345,8 +377,10 @@ fn make_table<H: Host>(rt: &Rt<H>, d: LoadedDesc, begin: usize, resolved: Option
 }
 
 impl<H: Host> Rt<H> {
-    /// Load the native code of the library at `lib` for the functions of modules whose IR image `image` gives as the
-    /// one compiled. Call after the IR is added and the host's replacements are registered.
+    /// Load the native code of the library at `lib` for the functions of modules whose IR image `source` gives as the
+    /// one compiled. Library-wide inline-primitive assumptions are validated up front before admitting any module.
+    /// Image-backed modules are indexed by their IR address range without touching `lean_funs` or `lean_lazy` pages;
+    /// each module's call/literal table is initialized lazily on first use.
     pub fn load_native(&mut self, lib: &std::path::Path, source: &mut dyn FnMut(Ref<'_, crate::views::Name>) -> Option<ModuleSource>) -> Result<Loaded, String> {
         if self.native.is_none() {
             let st = State::new::<H>();
@@ -355,7 +389,7 @@ impl<H: Host> Rt<H> {
             self.native = Some(st);
         }
         let before = resident();
-        let modules = Index::load(lib)?;
+        let (modules, lib_prims) = Index::load(lib)?;
         let mut loaded = Loaded { resident_open: resident().saturating_sub(before), ..Loaded::default() };
         let mut found = Vec::new();
         for (i, &d) in modules.iter().enumerate() {
@@ -366,111 +400,196 @@ impl<H: Host> Rt<H> {
                 _ => loaded.stale.push(crate::name::to_string(name)),
             }
         }
+        if !found.is_empty() {
+            let mut checked = std::mem::take(&mut self.native.as_mut().unwrap().checked_prims);
+            let res = self.check_prims(lib_prims, &mut checked);
+            self.native.as_mut().unwrap().checked_prims = checked;
+            res?;
+        }
         let library = self.native.as_ref().unwrap().libraries.len();
         let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
-        let resolved_slots = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots)).unwrap_or_default();
-        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots });
-        let mut checked_prims = rustc_hash::FxHashSet::default();
-        let expected_image_funs: usize = found
-            .iter()
-            .filter(|(_, im, _)| im.is_some())
-            .map(|(d, _, _)| d.funs().len())
-            .sum();
-        let mut wanted: rustc_hash::FxHashMap<usize, (NativeFn, bool)> =
-            rustc_hash::FxHashMap::with_capacity_and_hasher(expected_image_funs, Default::default());
-        let mut min_decl = usize::MAX;
-        let mut max_decl = 0usize;
-        for &(d, ref im, _) in &found {
-            self.check_prims(d, &mut checked_prims)?;
-            for fd in d.funs() {
-                let n = fd.native();
-                let Some(im) = im else {
-                    // A module compiled from its declarations: its functions by name, now or when they are added.
+        self.native.as_mut().unwrap().libraries.push(Library {
+            path: lib.to_path_buf(),
+            nslots,
+            resolved_slots: None,
+            resolved_loaded: false,
+        });
+        let mut added_ranges = false;
+        let mut decl_installed = 0usize;
+        for (d, im, position) in found {
+            if let Some(im) = im {
+                let st = self.native.as_mut().unwrap();
+                if !st.by_desc.contains_key(&d.addr()) {
+                    let m_idx = st.modules.len();
+                    st.by_desc.insert(d.addr(), m_idx);
+                    st.modules.push(Module {
+                        desc: d,
+                        begin: im.begin,
+                        table: None,
+                        library,
+                        position,
+                    });
+                    if im.size > 0 && d.nfuns() > 0 {
+                        st.image_ranges.push(ImageRange {
+                            begin: im.begin,
+                            end: im.begin.saturating_add(im.size),
+                            module: m_idx,
+                        });
+                        added_ranges = true;
+                    }
+                }
+                loaded.functions += d.nfuns();
+                loaded.modules += 1;
+            } else {
+                // Precompiled module matched by function name: small, eager by name.
+                for fd in d.funs() {
+                    let n = fd.native();
                     let f = self.fun_id_encoded(fd.name().expect("a function's name"));
                     let fun = &self.fns[f as usize];
                     if fun.head.is_some() && matches!(fun.kind, Kind::Ir) && !fun.host {
                         self.set_native(f, n, fd.nparams > 0);
                         loaded.functions += 1;
+                        decl_installed += 1;
                     } else if fun.head.is_some() && (fun.host || matches!(fun.kind, Kind::Expand(_))) {
                         self.set_fallback_native(f, n);
                     } else {
                         self.native.as_mut().unwrap().pending_named.insert(f, (n, fd.nparams > 0));
                     }
-                    continue;
-                };
-                let decl = im.begin + fd.decl as usize;
-                min_decl = min_decl.min(decl);
-                max_decl = max_decl.max(decl);
-                wanted.insert(decl, (n, fd.nparams > 0));
-            }
-        }
-        if !wanted.is_empty() {
-            for f in (0..self.fns.len()).rev() {
-                let Some(decl) = self.fns.quick_decl_addr(f) else { continue };
-                if decl < min_decl || decl > max_decl || !wanted.contains_key(&decl) {
-                    continue;
                 }
-                if self.fns.quick_native(f).is_some() || self.fallback_native.contains_key(&(f as u32)) {
-                    continue;
-                }
-                if self.fns.quick_is_pure_ir(f) == Some(true) {
-                    if let Some((n, has_params)) = wanted.remove(&decl) {
-                        self.set_native(f as u32, n, has_params);
-                        loaded.functions += 1;
-                        if wanted.is_empty() {
-                            break;
-                        }
-                    }
-                    continue;
-                }
-                let fun = &self.fns[f];
-                if !(matches!(fun.kind, Kind::Ir) || fun.host || matches!(fun.kind, Kind::Expand(_))) {
-                    continue;
-                }
-                if let Some((n, has_params)) = wanted.remove(&decl) {
-                    if matches!(fun.kind, Kind::Ir) && !fun.host {
-                        self.set_native(f as u32, n, has_params);
-                        loaded.functions += 1;
-                    } else {
-                        self.set_fallback_native(f as u32, n);
-                    }
-                    if wanted.is_empty() {
-                        break;
-                    }
-                }
-            }
-            if !wanted.is_empty() {
-                self.native.as_mut().unwrap().pending.extend(wanted);
-            }
-        }
-        for (d, im, position) in found {
-            let mi = module_index(d);
-            if !self.native.as_ref().unwrap().by_index.contains_key(&mi) {
-                let begin = im.as_ref().map_or(0, |im| im.begin);
-                let resolved = resolved_slots.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
-                let mut table = make_table(self, d, begin, resolved);
                 let st = self.native.as_mut().unwrap();
-                st.tables[mi as usize].set(table.as_mut_ptr());
-                st.by_table.insert(table.as_ptr() as usize, st.modules.len());
-                st.by_index.insert(mi, st.modules.len());
-                st.modules.push(Module { desc: d, begin, table, library, position });
+                if !st.by_desc.contains_key(&d.addr()) {
+                    let m_idx = st.modules.len();
+                    st.by_desc.insert(d.addr(), m_idx);
+                    st.modules.push(Module {
+                        desc: d,
+                        begin: 0,
+                        table: None,
+                        library,
+                        position,
+                    });
+                }
+                loaded.modules += 1;
             }
-            loaded.modules += 1;
         }
-        drop(resolved_slots);
+        if added_ranges {
+            self.native.as_mut().unwrap().image_ranges.sort_unstable_by_key(|r| r.begin);
+        }
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
-        if loaded.functions > 0 {
+        if decl_installed > 0 {
             self.link_native();
         }
         Ok(loaded)
     }
 
-    /// Install the native code of `f`, whose declaration `d` was just added, if a library has some for it.
-    pub(crate) fn native_for_added(&mut self, f: u32, d_addr: usize) {
+    /// Look up the native function for an IR declaration address `decl_addr` in a loaded image module.
+    #[inline]
+    pub(crate) fn lookup_image_native_at(&self, decl_addr: usize) -> Option<(usize, NativeFn, bool)> {
+        let st = self.native.as_ref()?;
+        if st.image_ranges.is_empty() {
+            return None;
+        }
+        let i = st.image_ranges.partition_point(|r| r.end <= decl_addr);
+        let r = st.image_ranges.get(i)?;
+        if decl_addr < r.begin {
+            return None;
+        }
+        let off = u32::try_from(decl_addr - r.begin).ok()?;
+        let funs = st.modules[r.module].desc.funs();
+        let j = funs.binary_search_by_key(&off, |fd| fd.decl).ok()?;
+        let fd = &funs[j];
+        Some((r.module, fd.native(), fd.nparams > 0))
+    }
+
+    /// Lazily initialize the per-thread call/literal table for the module described by `desc_addr` on first use.
+    pub(crate) fn ensure_table(&mut self, desc_addr: usize) -> *mut u64 {
+        let m_idx = *self.native.as_ref().expect("native state").by_desc.get(&desc_addr)
+            .expect("a loaded native module descriptor");
+        if let Some(table) = self.native.as_mut().unwrap().modules[m_idx].table.as_mut() {
+            let ptr = table.as_mut_ptr();
+            let mi = module_index(self.native.as_ref().unwrap().modules[m_idx].desc);
+            self.native.as_ref().unwrap().tables[mi as usize].set(ptr);
+            return ptr;
+        }
+        let (d, begin, lib_idx, position) = {
+            let m = &self.native.as_ref().unwrap().modules[m_idx];
+            (m.desc, m.begin, m.library, m.position)
+        };
+        if !self.native.as_ref().unwrap().libraries[lib_idx].resolved_loaded {
+            let key = self.directory_key;
+            let st = self.native.as_mut().unwrap();
+            let lib = &mut st.libraries[lib_idx];
+            lib.resolved_loaded = true;
+            lib.resolved_slots = key.as_ref().and_then(|k| read_resolved(&resolved_path(&lib.path, k), &lib.nslots));
+        }
+        let mut table = make_table(self, d, begin, lib_idx, position);
+        let ptr = table.as_mut_ptr();
+        let mi = module_index(d);
+        let st = self.native.as_mut().unwrap();
+        st.tables[mi as usize].set(ptr);
+        st.by_table.insert(ptr as usize, m_idx);
+        st.modules[m_idx].table = Some(table);
+        ptr
+    }
+
+    /// Resolve native code for a pure-IR function `f` from loaded image modules.
+    pub(crate) fn resolve_image_native(&mut self, f: u32) -> Option<(NativeFn, bool)> {
+        let decl_addr = self.fns.quick_decl_addr(f as usize)?;
+        let (_, n, has_params) = self.lookup_image_native_at(decl_addr)?;
+        Some((n, has_params))
+    }
+
+    /// Resolve fallback native code for a host-replaced or expanded function `f` on first `call_ir`.
+    pub(crate) fn resolve_fallback_native(&mut self, f: u32) -> Option<NativeFn> {
+        if let Some(&n) = self.fallback_native.get(&f) {
+            return Some(n);
+        }
+        let decl_addr = self.fns.quick_decl_addr(f as usize)?;
+        let (_, n, _) = self.lookup_image_native_at(decl_addr)?;
+        self.set_fallback_native(f, n);
+        Some(n)
+    }
+
+    /// Whether `f` (assumed `Kind::Ir` and `!host`) has native code in a loaded image module.
+    #[inline]
+    pub(crate) fn has_image_native(&self, f: u32) -> bool {
+        let Some(decl_addr) = self.fns.quick_decl_addr(f as usize) else { return false };
+        self.lookup_image_native_at(decl_addr).is_some()
+    }
+
+    /// Resolve native code for a call slot or closure entry targeting `f` (caching `Entry::Native` when parameterized).
+    pub(crate) fn resolve_slot_native(&mut self, f: u32) -> Option<NativeFn> {
+        if let Some(n) = self.entry_native(f) {
+            return Some(n);
+        }
+        if let Some(n) = self.fns.quick_native(f as usize) {
+            return Some(n);
+        }
+        let is_ir = match self.fns.quick_is_pure_ir(f as usize) {
+            Some(b) => b,
+            None => {
+                let fun = &self.fns[f as usize];
+                matches!(fun.kind, Kind::Ir) && !fun.host
+            }
+        };
+        if !is_ir {
+            return None;
+        }
+        let (n, has_params) = self.resolve_image_native(f)?;
+        if has_params {
+            self.cache_entry_native(f, n);
+        }
+        Some(n)
+    }
+
+    /// Install the native code of `f`, whose declaration was just added, if a precompiled module registered it by name.
+    pub(crate) fn native_for_added(&mut self, f: u32, _d_addr: usize) {
         let Some(st) = self.native.as_mut() else { return };
+        if st.pending_named.is_empty() {
+            return;
+        }
         let fun = &self.fns[f as usize];
         if fun.host || matches!(fun.kind, Kind::Expand(_)) {
-            if let Some((n, _)) = st.pending_named.remove(&f).or_else(|| st.pending.remove(&d_addr)) {
+            if let Some((n, _)) = st.pending_named.remove(&f) {
                 self.set_fallback_native(f, n);
             }
             return;
@@ -480,13 +599,7 @@ impl<H: Host> Rt<H> {
         }
         if let Some((n, params)) = st.pending_named.remove(&f) {
             self.set_native(f, n, params);
-            return;
         }
-        let Some((n, params)) = st.pending.remove(&d_addr) else {
-            return;
-        };
-        // Slots resolved to `f` before keep calling it through their stubs, which reach its native code too.
-        self.set_native(f, n, params);
     }
 
     /// The functions with an IR declaration that the runtime does not run from it (primitives, host replacements,
@@ -516,17 +629,20 @@ impl<H: Host> Rt<H> {
     /// The functions that ran from their IR in this run (the interpreter prepared their code), by name, with the address
     /// of their declaration and whether they have native code now (installed after they ran).
     pub fn ran_from_ir(&self) -> Vec<(String, usize, bool)> {
-        self.fns.iter().filter(|f| f.code.is_some() && matches!(f.kind, Kind::Ir) && !f.host)
-            .map(|f| (f.name().to_string(), f.head.as_ref().map_or(0, |h| h.source_addr()), f.native.is_some())).collect()
+        self.fns.iter().enumerate()
+            .filter(|(_, f)| f.code.is_some() && matches!(f.kind, Kind::Ir) && !f.host)
+            .map(|(id, f)| (f.name().to_string(), f.head.as_ref().map_or(0, |h| h.source_addr()), f.native.is_some() || self.has_image_native(id as u32)))
+            .collect()
     }
 
 
-    /// The module and slot of the table word at `slot`.
+    /// The module and slot word offset of the table word at `slot`.
     fn slot_at(&mut self, slot: usize) -> (&mut Module, usize) {
         let st = self.native.as_mut().expect("native state");
         let (&at, &m) = st.by_table.range(..=slot).next_back().expect("a slot of a module's table");
         let offset = slot - at;
-        debug_assert!(offset % (8 * SLOT_WORDS) == 0 && offset < 8 * st.modules[m].table.len());
+        let table = st.modules[m].table.as_ref().expect("initialized module table");
+        debug_assert!(offset % (8 * SLOT_WORDS) == 0 && offset < 8 * table.len());
         (&mut st.modules[m], offset / 8)
     }
 
@@ -552,13 +668,16 @@ impl<H: Host> Rt<H> {
                     .unwrap_or_else(|| self.fun_id_of(decode_name(encoded)))
             }
         };
-        let native = self.fns.quick_native(f as usize);
+        let native = self.resolve_slot_native(f);
         let (m, i) = self.slot_at(slot);
-        m.table[i + 1] = f as u64 + 1;
+        let desc_addr = m.desc.addr();
+        let slot_k = (i / SLOT_WORDS) as u32;
+        let table = m.table.as_mut().expect("initialized module table");
+        table[i + 1] = f as u64 + 1;
         if let Some(n) = native {
-            m.table[i] = n.direct();
+            table[i] = n.direct();
         }
-        self.native.as_mut().expect("native state").newly_resolved.push((slot, f + 1));
+        self.native.as_mut().expect("native state").newly_resolved.push((desc_addr, slot_k, f + 1));
         f
     }
 
@@ -593,16 +712,18 @@ impl<H: Host> Rt<H> {
     /// Cache the constant value `v` of the slot at `slot`'s function.
     pub(crate) fn cache_constant(&mut self, slot: usize, v: u64) {
         let (m, i) = self.slot_at(slot);
-        m.table[i + 2] = v;
-        m.table[i + 3] = 1;
+        let table = m.table.as_mut().expect("initialized module table");
+        table[i + 2] = v;
+        table[i + 3] = 1;
     }
 
     /// Cache the callee's arity in bits 32..47 of `slot[1]` for inline `Pap`.
     pub(crate) fn cache_pap_arity(&mut self, slot: usize, arity: usize) {
         if arity > 0 && arity <= 0xffff {
             let (m, i) = self.slot_at(slot);
-            if ((m.table[i + 1] >> 32) & 0xffff) == 0 {
-                m.table[i + 1] |= (arity as u64) << 32;
+            let table = m.table.as_mut().expect("initialized module table");
+            if ((table[i + 1] >> 32) & 0xffff) == 0 {
+                table[i + 1] |= (arity as u64) << 32;
             }
         }
     }
@@ -610,15 +731,16 @@ impl<H: Host> Rt<H> {
     /// Mark the slot at `slot` as calling a primitive ([`PRIM_BIT`]).
     pub(crate) fn mark_prim_slot(&mut self, slot: usize) {
         let (m, i) = self.slot_at(slot);
-        m.table[i + 1] |= PRIM_BIT;
+        let table = m.table.as_mut().expect("initialized module table");
+        table[i + 1] |= PRIM_BIT;
     }
 
-    /// Check each distinct name and inline rule once per library load. Installing native code
-    /// leaves the linked function's kind and signature unchanged.
-    fn check_prims(&self, d: LoadedDesc, checked: &mut rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>) -> Result<(), String> {
-        for p in d.prims() {
+    /// Validate library-wide inline primitive assumptions before admitting any native code.
+    /// Only rules that resolve and pass verification are recorded in `checked`.
+    fn check_prims(&self, prims: &'static [PrimDesc], checked: &mut rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>) -> Result<(), String> {
+        for p in prims {
             let (name, rule) = p.name_and_rule();
-            if !checked.insert((name, rule)) {
+            if checked.contains(&(name, rule)) {
                 continue;
             }
             let Some(f) = self.find_encoded(name) else { continue };
@@ -627,6 +749,7 @@ impl<H: Host> Rt<H> {
                 if self.builtin(f).map(|b| format!("{b:?}")).as_deref().map(str::as_bytes) != Some(form) {
                     return Err(format!("native code runs {} as {}, which this runtime does not", self.name_of(f), String::from_utf8_lossy(form)));
                 }
+                checked.insert((name, rule));
                 continue;
             }
             // How the primitive takes its arguments: its typed signature, or, for one not typed yet, its declaration's.
@@ -650,8 +773,14 @@ impl<H: Host> Rt<H> {
             if !ok {
                 return Err(format!("native code runs {} inline, which here does not take its arguments as {}", self.name_of(f), String::from_utf8_lossy(rule)));
             }
+            checked.insert((name, rule));
         }
         Ok(())
+    }
+
+    /// Number of loaded native modules whose per-thread call/literal table has been initialized.
+    pub fn initialized_native_tables(&self) -> usize {
+        self.native.as_ref().map_or(0, |st| st.modules.iter().filter(|m| m.table.is_some()).count())
     }
 
     /// The functions of a profiling build's library that ran, by name.
@@ -678,11 +807,11 @@ impl<H: Host> Rt<H> {
         let imported = self.fns.imported_len() as u64;
         // By library: each slot resolved anew, as its module's position, the slot and its function plus one.
         let mut anew: Vec<Vec<(usize, usize, u32)>> = vec![Vec::new(); st.libraries.len()];
-        for &(slot_addr, w) in &st.newly_resolved {
+        for &(desc_addr, k, w) in &st.newly_resolved {
             if w == 0 || (w as u64) > imported { continue; }
-            let Some((&at, &m_idx)) = st.by_table.range(..=slot_addr).next_back() else { continue };
+            let Some(&m_idx) = st.by_desc.get(&desc_addr) else { continue };
             let m = &st.modules[m_idx];
-            let k = (slot_addr - at) / (8 * SLOT_WORDS);
+            let k = k as usize;
             let lib = &st.libraries[m.library];
             if k >= lib.nslots[m.position] { continue; }
             anew[m.library].push((m.position, k, w));
@@ -711,59 +840,84 @@ impl<H: Host> Rt<H> {
         self.native.as_ref().map_or(0, |st| st.newly_resolved.len())
     }
 
-    /// The slots this process resolved to imported functions since [`Rt::begin_learning`], for the process it was
-    /// forked from ([`Rt::absorb_slots`]): an imported function has the same id in both.
-    pub fn learned_slots(&self) -> Vec<(usize, u32)> {
+    /// Number of native modules loaded so far in this process, snapshotted at [`Rt::begin_learning`]
+    /// so post-fork `dlopen`s never export uninherited descriptor addresses to the parent.
+    pub(crate) fn loaded_modules_count(&self) -> usize {
+        self.native.as_ref().map_or(0, |st| st.modules.len())
+    }
+
+    /// The slots this process resolved to imported functions since [`Rt::begin_learning`] in modules already
+    /// loaded before the fork, for the process it was forked from ([`Rt::absorb_slots`]): an imported function
+    /// has the same id in both, and a library loaded before `fork` keeps each module's descriptor address even
+    /// when its call table is initialized lazily after `fork`.
+    pub fn learned_slots(&self) -> Vec<(usize, u32, u32)> {
         let (Some(st), Some(l)) = (self.native.as_ref(), self.learning.as_ref()) else { return Vec::new() };
         let imported = self.fns.imported_len() as u64;
-        st.newly_resolved[l.slots_at_fork..].iter().copied().filter(|&(_, w)| w != 0 && (w as u64) <= imported).collect()
+        st.newly_resolved[l.slots_at_fork..]
+            .iter()
+            .copied()
+            .filter(|&(desc_addr, _, w)| {
+                w != 0
+                    && (w as u64) <= imported
+                    && st.by_desc.get(&desc_addr).is_some_and(|&m_idx| m_idx < l.modules_at_fork)
+            })
+            .collect()
     }
 
     /// Resolve in this process's tables the slots that processes forked from it resolved ([`Rt::learned_slots`]), so
     /// that the processes forked next inherit them, and keep them for [`Rt::save_resolved_slots`]. A slot outside the
-    /// tables this process loaded, or resolved here already, is left. Returns the slots resolved.
-    pub fn absorb_slots(&mut self, slots: &[(usize, u32)]) -> usize {
-        let Some(st) = self.native.as_mut() else { return 0 };
+    /// libraries this process loaded, or resolved here already, is left. Returns the slots resolved.
+    pub fn absorb_slots(&mut self, slots: &[(usize, u32, u32)]) -> usize {
+        if self.native.is_none() { return 0; }
         let imported = self.fns.imported_len() as u64;
         let mut resolved = 0;
-        let mut cached: Option<(usize, usize, usize, usize)> = None;
-        for &(slot_addr, w) in slots {
+        for &(desc_addr, k_u32, w) in slots {
             if w == 0 || (w as u64) > imported { continue; }
-            let (at, m_idx, nslots) = match cached {
-                Some((c_at, c_end, c_idx, c_nslots)) if slot_addr >= c_at && slot_addr < c_end => (c_at, c_idx, c_nslots),
-                _ => {
-                    let Some((&at, &m_idx)) = st.by_table.range(..=slot_addr).next_back() else { continue };
-                    let m = &st.modules[m_idx];
-                    let nslots = st.libraries[m.library].nslots[m.position];
-                    let end = at + nslots * (8 * SLOT_WORDS);
-                    cached = Some((at, end, m_idx, nslots));
-                    (at, m_idx, nslots)
-                }
+            let (m_idx, nslots, initialized) = {
+                let st = self.native.as_ref().unwrap();
+                let Some(&m_idx) = st.by_desc.get(&desc_addr) else { continue };
+                let m = &st.modules[m_idx];
+                (m_idx, st.libraries[m.library].nslots[m.position], m.table.is_some())
             };
-            let offset = slot_addr - at;
-            let k = offset / (8 * SLOT_WORDS);
-            if offset % (8 * SLOT_WORDS) != 0 || k >= nslots { continue; }
-            let m = &mut st.modules[m_idx];
-            if m.table[SLOT_WORDS * k + 1] != 0 { continue; }
-            m.table[SLOT_WORDS * k + 1] = w as u64;
-            if let Some(n) = self.fns.quick_native(w as usize - 1) {
-                m.table[SLOT_WORDS * k] = n.direct();
+            let k = k_u32 as usize;
+            if k >= nslots { continue; }
+            if !initialized {
+                self.ensure_table(desc_addr);
             }
-            st.newly_resolved.push((slot_addr, w));
+            let already = self.native.as_ref().unwrap().modules[m_idx]
+                .table.as_ref().unwrap()[SLOT_WORDS * k + 1] != 0;
+            if already { continue; }
+            let native = self.resolve_slot_native(w - 1);
+            let st = self.native.as_mut().unwrap();
+            let table = st.modules[m_idx].table.as_mut().unwrap();
+            table[SLOT_WORDS * k + 1] = w as u64;
+            if let Some(n) = native {
+                table[SLOT_WORDS * k] = n.direct();
+            }
+            st.newly_resolved.push((desc_addr, k_u32, w));
             resolved += 1;
         }
         resolved
     }
 
-    /// Point every resolved slot at its callee's native code, or at the slot's stub.
+    /// Point every resolved slot in initialized module tables at its callee's native code, or at the slot's stub.
     pub(crate) fn link_native(&mut self) {
-        let Some(st) = self.native.as_mut() else { return };
-        for m in &mut st.modules {
-            let (d, table) = (m.desc, &mut m.table);
-            for k in 0..d.nslots() {
-                let w = table[SLOT_WORDS * k + 1] & 0xffff_ffff;
+        let Some(nmods) = self.native.as_ref().map(|st| st.modules.len()) else { return };
+        for m_idx in 0..nmods {
+            let (d, nslots) = {
+                let m = &self.native.as_ref().unwrap().modules[m_idx];
+                if m.table.is_none() {
+                    continue;
+                }
+                (m.desc, m.desc.nslots())
+            };
+            for k in 0..nslots {
+                let w = self.native.as_ref().unwrap().modules[m_idx]
+                    .table.as_ref().unwrap()[SLOT_WORDS * k + 1] & 0xffff_ffff;
                 if w == 0 { continue; }
-                table[SLOT_WORDS * k] = self.fns.quick_native(w as usize - 1).map_or(d.slot_stub(k), NativeFn::direct);
+                let target = self.resolve_slot_native(w as u32 - 1).map_or(d.slot_stub(k), NativeFn::direct);
+                self.native.as_mut().unwrap().modules[m_idx]
+                    .table.as_mut().unwrap()[SLOT_WORDS * k] = target;
             }
         }
     }

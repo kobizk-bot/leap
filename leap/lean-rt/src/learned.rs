@@ -27,6 +27,8 @@ pub(crate) struct Learning {
     decls: Vec<(u32, usize)>,
     /// The slots resolved before the fork: those after are its own ([`Rt::learned_slots`]).
     pub(crate) slots_at_fork: usize,
+    /// The native modules loaded before the fork: only descriptors in this prefix are inherited.
+    pub(crate) modules_at_fork: usize,
 }
 
 /// Whether this process is learning ([`Rt::begin_learning`]): signatures decoded since are recorded in [`DECODED`].
@@ -53,7 +55,11 @@ impl<H: Host> Rt<H> {
     /// Start recording what this process learns: call right after the fork.
     pub fn begin_learning(&mut self) {
         self.inherit_names();
-        self.learning = Some(Box::new(Learning { slots_at_fork: self.resolved_count(), ..Learning::default() }));
+        self.learning = Some(Box::new(Learning {
+            slots_at_fork: self.resolved_count(),
+            modules_at_fork: self.loaded_modules_count(),
+            ..Learning::default()
+        }));
         DECODED.lock().unwrap().clear();
         LEARNING.store(true, Ordering::Relaxed);
     }
@@ -105,7 +111,7 @@ impl<H: Host> Rt<H> {
     /// A function whose code [`Rt::absorb`] prepares: one run from its IR declaration.
     fn preparable(&self, f: u32) -> bool {
         let fun = &self.fns[f as usize];
-        matches!(fun.kind, Kind::Ir) && !fun.host && fun.native.is_none() && fun.head.is_some()
+        matches!(fun.kind, Kind::Ir) && !fun.host && fun.native.is_none() && !self.has_image_native(f) && fun.head.is_some()
     }
 
     /// Take what forked processes learned: add each declaration at the address a process kept (in an image or build

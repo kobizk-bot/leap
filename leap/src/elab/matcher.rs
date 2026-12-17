@@ -1346,6 +1346,9 @@ impl<C: Core> Elab<C> {
             _ => return err("not an equality"),
         };
         let E::FVar(bx) = self.m.st_ref().get(b) else { return err("equality rhs not a free variable") };
+        if self.m.fdecl(bx).val.is_some() {
+            return err("equality rhs is a let-declaration");
+        }
         let (reverted, g2) = self.revert(g, &[bx], false)?;
         if reverted.len() != 1 {
             return err("variable has forward dependencies");

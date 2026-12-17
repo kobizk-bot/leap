@@ -1561,3 +1561,229 @@ fn uncached_importer_after_rebuild_settles_cached_sibling_import() {
         "wt2 build failed:\nstdout:\n{stdout2}\nstderr:\n{stderr2}\nlog:\n{log2}",
     );
 }
+
+/// When two sibling modules privately imported into a `module` file independently realize the same
+/// equation theorems (e.g. `eq_def` / catch-all `eq_N` whose proofs mention module-private
+/// `_sparseCasesOn` auxiliaries), a downstream `module` that adopts those realizations from its
+/// imports must not re-submit the adopted constants to the kernel worker as new declarations.
+#[test]
+fn diamond_private_realizations_reuse_imported_equations() {
+    use std::fs;
+    let fixture = Project::temporary("diamond-private-realize");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+    let lakefile = "import Lake\nopen Lake DSL\n\npackage app\n\n@[default_target]\nlean_lib App\n";
+
+    let ws = root.join("ws");
+    fs::create_dir_all(ws.join("App")).unwrap();
+    fs::write(ws.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(ws.join("lakefile.lean"), lakefile).unwrap();
+
+    fs::write(
+        ws.join("App/Base.lean"),
+        r#"module
+
+public inductive T where
+  | c0 (x : T)
+  | c1 (x : T)
+  | c2
+  | c3
+  | c4
+  | c5
+  | c6
+  | c7
+  | c8
+  | c9
+
+@[expose] public def peel : T → Nat
+  | .c0 x => peel x + 1
+  | .c1 x => peel x + 2
+  | _ => 0
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        ws.join("App/PrivA.lean"),
+        r#"module
+public import App.Base
+
+theorem privA_eq_def (t : T) : peel t = match t with
+  | .c0 x => peel x + 1
+  | .c1 x => peel x + 2
+  | _ => 0 := peel.eq_def t
+
+theorem privA_catch (t : T) (h : ∀ x, t ≠ T.c0 x) (h2 : ∀ x, t ≠ T.c1 x) : peel t = 0 :=
+  peel.eq_3 t h h2
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        ws.join("App/PrivB.lean"),
+        r#"module
+public import App.Base
+
+theorem privB_eq_def (t : T) : peel t = match t with
+  | .c0 x => peel x + 1
+  | .c1 x => peel x + 2
+  | _ => 0 := peel.eq_def t
+
+theorem privB_catch (t : T) (h : ∀ x, t ≠ T.c0 x) (h2 : ∀ x, t ≠ T.c1 x) : peel t = 0 :=
+  peel.eq_3 t h h2
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        ws.join("App/Mid.lean"),
+        r#"module
+public import App.Base
+import App.PrivA
+import App.PrivB
+
+public def midTag : Nat := 1
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        ws.join("App/User.lean"),
+        r#"module
+public import App.Mid
+
+public theorem user_eq_def (t : T) : peel t = match t with
+  | .c0 x => peel x + 1
+  | .c1 x => peel x + 2
+  | _ => 0 := peel.eq_def t
+
+public theorem user_catch (t : T) (h : ∀ x, t ≠ T.c0 x) (h2 : ∀ x, t ≠ T.c1 x) : peel t = 0 :=
+  peel.eq_3 t h h2
+"#,
+    )
+    .unwrap();
+
+    fs::write(
+        ws.join("App/Downstream.lean"),
+        r#"module
+public import App.User
+
+public theorem downstream_uses_both (t : T) (h : ∀ x, t ≠ T.c0 x) (h2 : ∀ x, t ≠ T.c1 x) : peel t = 0 := by
+  have _ := user_eq_def t
+  exact peel.eq_3 t h h2
+"#,
+    )
+    .unwrap();
+
+    let run_build = || {
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_NATIVE", "off")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(&ws)
+            .args(["build", "App.Downstream"]);
+        run_fixture_command(&mut command)
+    };
+
+    let out1 = run_build();
+    let stdout1 = String::from_utf8_lossy(&out1.stdout);
+    let stderr1 = String::from_utf8_lossy(&out1.stderr);
+    assert!(
+        out1.status.success(),
+        "initial diamond private realization build failed:\nstdout:\n{stdout1}\nstderr:\n{stderr1}",
+    );
+
+    // Edit Downstream so User is restored from cache with its adopted realizations.
+    fs::write(
+        ws.join("App/Downstream.lean"),
+        r#"module
+public import App.User
+
+public theorem downstream_uses_both (t : T) (h : ∀ x, t ≠ T.c0 x) (h2 : ∀ x, t ≠ T.c1 x) : peel t = 0 := by
+  have _ := user_eq_def t
+  have _ := user_catch t h h2
+  exact peel.eq_3 t h h2
+"#,
+    )
+    .unwrap();
+
+    let out2 = run_build();
+    let stdout2 = String::from_utf8_lossy(&out2.stdout);
+    let stderr2 = String::from_utf8_lossy(&out2.stderr);
+    assert!(
+        out2.status.success(),
+        "warm diamond private realization build failed:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
+    );
+}
+
+/// `subst_core` / `intro_subst_eq` must reject `let`-bound motives (matching Lean's `mkEqNDRec`/`mkEqRec`
+/// binder-arity checks) so `unifyEq?` and `nomatch` fall back cleanly on equalities over `let`-declarations.
+#[test]
+fn nomatch_on_let_bound_equality_rejects_let_motive() {
+    use std::fs;
+    let fixture = Project::temporary("nomatch-let-eq");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+    let lakefile = "import Lake\nopen Lake DSL\n\npackage app\n\n@[default_target]\nlean_lib App\n";
+
+    let ws = root.join("ws");
+    fs::create_dir_all(ws.join("App")).unwrap();
+    fs::write(ws.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(ws.join("lakefile.lean"), lakefile).unwrap();
+    fs::write(
+        ws.join("App/NomatchLet.lean"),
+        r#"inductive Tag where
+  | ind (n : Nat)
+  | ctor (n : Nat) (m : Nat)
+  | recInfo (a b c : Nat)
+
+def consumer (x : Tag)
+    (_h1 : ∀ a b c, x = Tag.recInfo a b c → False)
+    (_h2 : ∀ n m, x = Tag.ctor n m → False) : Nat :=
+  match x with
+  | .ind n => n
+  | .ctor n m => False.elim (_h2 n m rfl)
+  | .recInfo a b c => False.elim (_h1 a b c rfl)
+
+def let_bound_nomatch (n : Nat) : Nat :=
+  let c0 : Tag := .ind n
+  consumer c0 (fun _ _ _ h => nomatch h) (fun _ _ h => nomatch h)
+
+theorem let_bound_nomatch_with_dep (n : Nat) : True := by
+  let c0 : Tag := .ind n
+  have hdep : c0 = .ind n := rfl
+  let _ := hdep
+  have _ : ∀ a b c, c0 = Tag.recInfo a b c → False := fun _ _ _ h => nomatch h
+  exact trivial
+"#,
+    )
+    .unwrap();
+
+    let mut command = Command::new(&leap);
+    command
+        .env("HOME", &leap_home)
+        .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+        .env("ELAN_HOME", &elan)
+        .env("LEAP_BUILD_CACHE", run_cache())
+        .env("LAKE_NO_CACHE", "1")
+        .env("LEAP_NATIVE", "off")
+        .env_remove("LEAN_PATH")
+        .env_remove("LEAP_LEAN_PATH")
+        .current_dir(&ws)
+        .args(["build", "App.NomatchLet"]);
+    let out = run_fixture_command(&mut command);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "nomatch_on_let_bound_equality_rejects_let_motive failed:\nstdout:\n{stdout}\nstderr:\n{stderr}",
+    );
+}

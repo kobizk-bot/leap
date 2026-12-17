@@ -491,17 +491,24 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
         let (core_ctx, csref) = (m.cctx.to_owned(), m.csref.to_owned());
         let el = rt.elab();
         let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
-        // The elaborators the predicate's calls hold the lending engine's data in, one per nested call.
-        let held: std::cell::RefCell<Vec<Box<crate::elab::Elab<C>>>> = Default::default();
+        // The elaborators the predicate's calls hold the lending engine's data in, pooled on `MetaHost` across calls.
+        let held = std::rc::Rc::clone(&rt.host.can_unfold_elabs);
         std::rc::Rc::new(move |engine: &mut crate::meta::Meta, n: crate::name::Name| {
             // The engine lends itself to the predicate, whose Lean code runs on an elaborator of its own holding the
             // engine's data for the call.
-            let mut el = held.borrow_mut().pop().unwrap_or_else(|| {
-                let mut el = Box::new(crate::elab::Elab::with_kinds(C::vacant(engine), kinds.clone()));
-                el.module = module;
-                el.module_file = module_file;
-                el
-            });
+            let mut el = match held.borrow_mut().pop() {
+                Some(mut el) => {
+                    el.module = module;
+                    el.module_file = module_file;
+                    el
+                }
+                None => {
+                    let mut el = Box::new(crate::elab::Elab::with_kinds(C::vacant(engine), kinds.clone()));
+                    el.module = module;
+                    el.module_file = module_file;
+                    el
+                }
+            };
             // Lean passes the predicate the configuration in force, whose transparency the engine changes as Lean's
             // `withTransparency` does (an instance projection reduced at `.instances` under `.reducible`).
             let transparency = crate::core::Core::transparency(&*engine).lean_code();
@@ -883,12 +890,11 @@ fn whnf_head<'a, C: Core>(rt: &mut Rt<H<C>>, term: Ref<'a, lean::Expr>) -> R<(bo
 /// Fast path for `whnf` when the head is guaranteed not to reduce at transparency `mode`, avoiding
 /// `m.enter` / `sync_context` / `to_expr` / `leave` while still enforcing recursion depth and heartbeats.
 fn whnf_unchanged<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: MetaRefs<'_>, mode: u8) -> R<Option<Obj<IoResult<lean::Expr>>>> {
-    if super::options::core_diag(m.cctx)
-        || m.ctx.custom_can_unfold_predicate().get().is_some()
-        || m.ctx.keyed_config().config().can_unfold_predicate_config() != 0
-    {
+    if super::options::core_diag(m.cctx) {
         return Ok(None);
     }
+    let custom_unfold = m.ctx.custom_can_unfold_predicate().get().is_some()
+        || m.ctx.keyed_config().config().can_unfold_predicate_config() != 0;
     let (is_app, head) = whnf_head(rt, term)?;
     let (native_hint, name_owned, name_ref);
     let unchanged = match head {
@@ -921,7 +927,7 @@ fn whnf_unchanged<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: Meta
                 V::CtorInfo(_) => !is_app || !is_nat_const(name),
                 V::RecInfo(_) | V::QuotInfo(_) => !is_app,
                 V::DefnInfo(_) => {
-                    if mode == 0 || (is_app && is_nat_const(name)) {
+                    if custom_unfold || mode == 0 || (is_app && is_nat_const(name)) {
                         false
                     } else {
                         let native = native_hint.unwrap_or_else(|| super::syntax::native_name_ref(&mut rt.host, name));
@@ -1236,11 +1242,8 @@ pub(super) fn discr_step_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::
     match e.view(rt)? {
         ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => Ok(true),
         ExprView::Const(_) | ExprView::App(_) if !super::options::core_diag(m.core_ctx) => {
-            if m.ctx.custom_can_unfold_predicate().get().is_some()
-                || m.ctx.keyed_config().config().can_unfold_predicate_config() != 0
-            {
-                return Ok(false);
-            }
+            let custom_unfold = m.ctx.custom_can_unfold_predicate().get().is_some()
+                || m.ctx.keyed_config().config().can_unfold_predicate_config() != 0;
             let mode = m.ctx.keyed_config().config().transparency();
             if !matches!(mode, 1 | 2 | 4) {
                 return Ok(false);
@@ -1257,6 +1260,9 @@ pub(super) fn discr_step_unchanged<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::
             match info.borrow().view() {
                 V::InductInfo(_) | V::CtorInfo(_) | V::ThmInfo(_) | V::OpaqueInfo(_) | V::AxiomInfo(_) => Ok(true),
                 V::DefnInfo(_) => {
+                    if custom_unfold {
+                        return Ok(false);
+                    }
                     let native = super::syntax::native_name_ref(&mut rt.host, name.borrow());
                     let meta = &rt.elab().m;
                     let imported = meta.env().index_of(native).is_some_and(|i| i < meta.env().imported_len());

@@ -21,7 +21,7 @@ impl<C: Core> Elab<C> {
         self.enter_goal(g);
         let result = (|| {
             let mut ctx = self.simp_ctx(rest.arg(2).nargs() != 0, &rest.arg(0), &args, super::simp_args::SimpKind::Simp, goals)?;
-            ctx.disch = Self::discharger(&rest.arg(1));
+            ctx.disch = self.discharger(&rest.arg(1));
             ctx.cfg.auto_unfold |= stx.arg(2).nargs() != 0;
             ctx.cfg.fail_if_unchanged = false;
             self.simpa_goal(stx, &initial, &mut ctx, g, using.as_ref(), reducible, goals)

@@ -193,6 +193,20 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     restore_artifact_from(cx, &store, k, module, hash, verify, true)
 }
 
+/// Install a prefetched workspace import into a single-file LSP worker (`warm_zygote = false`, skipping per-import
+/// view/meta/parser warming that only benefits processes which will fork further lanes, and pipelining kernel
+/// section imports via `import_section_async`; the caller flushes imports after the loop).
+pub(super) fn restore_lsp_prefetched(
+    cx: &mut Cx,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+    prefetched: PrefetchedArtifact,
+    mut timings: Option<&mut RestoreTimings>,
+) -> Option<[u64; 3]> {
+    install_prefetched_artifact_timed(cx, k, module, hash, prefetched, true, false, false, false, false, true, timings.as_deref_mut()).map(|(c, _)| c)
+}
+
 /// Like [`restore_artifact`], reading the artifact from `store` and optionally skipping section verification or
 /// `lean_meta::install_module_entries` when `module` is already mapped as a dependency image in `lean-rt`.
 pub(super) fn restore_artifact_from(
@@ -225,7 +239,15 @@ pub(super) struct PrefetchedArtifact {
     records: Vec<u8>,
 }
 
-fn prefetch_artifact(store: &Path, module: &str, hash: &crate::artifact::Hash, verify: Verify<'_>) -> PrefetchedArtifact {
+#[derive(Default, Clone, Copy)]
+pub(super) struct RestoreTimings {
+    pub(super) entries_ns: u128,
+    pub(super) consts_ns: u128,
+    pub(super) kernel_ns: u128,
+    pub(super) records_ns: u128,
+}
+
+pub(super) fn prefetch_artifact(store: &Path, module: &str, hash: &crate::artifact::Hash, verify: Verify<'_>) -> PrefetchedArtifact {
     let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
     let manifest = match verify {
         Verify::Skip => None,
@@ -292,6 +314,24 @@ fn install_prefetched_artifact(
     warm_zygote: bool,
     allow_repack: bool,
 ) -> Option<([u64; 3], Option<crate::artifact::Hash>)> {
+    install_prefetched_artifact_timed(cx, k, module, hash, prefetched, load_entries, from_user_cache, defer_kernel, warm_zygote, allow_repack, false, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn install_prefetched_artifact_timed(
+    cx: &mut Cx,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+    prefetched: PrefetchedArtifact,
+    load_entries: bool,
+    from_user_cache: bool,
+    defer_kernel: bool,
+    warm_zygote: bool,
+    allow_repack: bool,
+    pipeline_kernel: bool,
+    mut timings: Option<&mut RestoreTimings>,
+) -> Option<([u64; 3], Option<crate::artifact::Hash>)> {
     let PrefetchedArtifact { artifact, manifest, mut output, records } = prefetched;
     let verified_manifest = manifest.is_some();
     let mut needs_repack = false;
@@ -329,6 +369,7 @@ fn install_prefetched_artifact(
     } else {
         super::driver::enter_module(cx, module);
     }
+    let t_step0 = timings.is_some().then(std::time::Instant::now);
     let defer_commit_side_effects = needs_repack || (!is_zygote && from_user_cache);
     if load_entries && !defer_commit_side_effects {
         crate::elab::lean_meta::install_module_entries(
@@ -337,6 +378,10 @@ fn install_prefetched_artifact(
             output.ir_immutable, output.ir_exts.take(), output.ir_decls.take(),
         ).expect("read module entries");
     }
+    if let (Some(t), Some(t0)) = (timings.as_deref_mut(), t_step0) {
+        t.entries_ns += t0.elapsed().as_nanos();
+    }
+    let t_step1 = timings.is_some().then(std::time::Instant::now);
     let meta = &mut cx.e.m;
     let first_env = meta.env.len();
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
@@ -423,6 +468,10 @@ fn install_prefetched_artifact(
             meta.add_lazy_const(name, (mapped_mod, const_idx), lparams, form);
         }
     }
+    if let (Some(t), Some(t1_w)) = (timings.as_deref_mut(), t_step1) {
+        t.consts_ns += t1_w.elapsed().as_nanos();
+    }
+    let t_step2 = timings.is_some().then(std::time::Instant::now);
     let t1 = crate::instr::count_with_workers();
     let mut final_hash = *hash;
     let mut repacked_hash = None;
@@ -536,7 +585,7 @@ fn install_prefetched_artifact(
             meta.kernel_deferred.push((native.clone(), at.clone(), from_user_cache));
         } else {
             let import_res = meta.with_live_kernel(|kernel| {
-                match (is_zygote, from_user_cache) {
+                match (is_zygote || pipeline_kernel, from_user_cache) {
                     (true, false) => kernel.import_section_async(native.clone(), at.clone()),
                     (false, false) => kernel.import_section(native.clone(), at.clone()),
                     (true, true) => kernel.import_cached_section_async(native.clone(), at.clone()),
@@ -585,6 +634,10 @@ fn install_prefetched_artifact(
             ).expect("read module entries");
         }
     }
+    if let (Some(t), Some(t2_w)) = (timings.as_deref_mut(), t_step2) {
+        t.kernel_ns += t2_w.elapsed().as_nanos();
+    }
+    let t_step3 = timings.is_some().then(std::time::Instant::now);
     let meta = &mut cx.e.m;
     meta.kernel_pending.clear();
     let t2 = crate::instr::count_with_workers();
@@ -611,6 +664,9 @@ fn install_prefetched_artifact(
     let is_module = output.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
     let self_d = output.self_digests.unwrap_or_else(|| super::interface::SelfDigests::opaque(final_hash));
     cx.artifacts.set_digests(k, is_module, self_d);
+    if let (Some(t), Some(t3_w)) = (timings.as_deref_mut(), t_step3) {
+        t.records_ns += t3_w.elapsed().as_nanos();
+    }
     if load_entries && !super::recovery::in_lane() {
         if warm_zygote {
             let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
@@ -869,7 +925,7 @@ pub(super) struct DepKernelCache {
 }
 
 pub(super) const WS_MANIFEST_FILE: &str = "ws-manifest.bin";
-pub(super) const WS_MANIFEST_VERSION: u32 = 1;
+pub(super) const WS_MANIFEST_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct WsKernelManifestEntry {
@@ -896,8 +952,8 @@ pub(super) struct PreselectedWsKernel {
 }
 
 impl PreselectedWsKernel {
-    pub(super) fn manifest_names(&self) -> Vec<String> {
-        self.manifest.modules.iter().map(|e| e.name.clone()).collect()
+    pub(super) fn manifest_entries(&self) -> Vec<(u32, String)> {
+        self.manifest.modules.iter().map(|e| (e.index, e.name.clone())).collect()
     }
 }
 
@@ -3151,10 +3207,14 @@ impl<'a> Zygote<'a> {
     /// asynchronously write the prefix's `kernel.image` + `ws-manifest.bin` on a worker thread so subsequent builds
     /// and sibling targets map it directly.
     fn try_capture_ws_kernel_image(&mut self) {
+        self.try_capture_ws_kernel_image_inner(false);
+    }
+
+    fn try_capture_ws_kernel_image_inner(&mut self, at_shutdown: bool) {
         if self.cx.e.m.kernel.is_none() || self.any_restage_in_flight() {
             return;
         }
-        if self.dep_kernel_cache.is_some() && !self.dep_kernel_boundary_done {
+        if !at_shutdown && self.dep_kernel_cache.is_some() && !self.dep_kernel_boundary_done {
             return;
         }
         if self.cx.e.m.kernel.as_mut().is_some_and(|k| k.has_retired_alive()) {
@@ -3164,60 +3224,70 @@ impl<'a> Zygote<'a> {
         if capture.started {
             return;
         }
-        if !capture.target_indices.iter().all(|&k| self.settled[k]) {
+        if !at_shutdown && !capture.target_indices.iter().all(|&k| self.settled[k]) {
             return;
         }
         let dep_end = self.layout.dep_end;
         let replayed = self.cx.e.m.kernel.as_ref().unwrap().replayed_since_image();
         let from_ws_image = capture.from_ws_image;
         let cache_source = capture.cache_source.clone();
-        let target_indices = capture.target_indices.clone();
         let base_entries = capture.base_entries.clone();
-        self.ws_kernel_capture.as_mut().unwrap().started = true;
-        // When extending an already-mapped workspace kernel image, only write a new ~1 GiB image when the replayed
-        // delta itself is substantial (avoiding a long write for small sibling deltas that replay in ~1s).
+        // Only write a ~0.5–1 GiB workspace kernel image when the replayed delta itself is substantial
+        // (avoiding multi-second writes for small 16–64-module incremental prefixes like LSP dep builds).
         if from_ws_image && replayed < (32 << 20) {
+            self.ws_kernel_capture.as_mut().unwrap().started = true;
             return;
-        }
-        let mut prefix_artifacts = Vec::with_capacity(target_indices.len());
-        for &k in &target_indices {
-            let Some(art_hash) = self.baseline_overrides[k].or_else(|| self.published_artifact(k)) else {
-                return;
-            };
-            prefix_artifacts.push((k, art_hash));
         }
         let installed: Vec<(u32, crate::artifact::Hash)> =
             self.cx.e.m.kernel.as_ref().unwrap().installed_sections().to_vec();
-        if installed.len() < dep_end {
+        if installed.len() < dep_end + MIN_WS_KERNEL_IMAGE_MODULES {
+            return;
+        }
+        let ws_len = installed.len() - dep_end;
+        if (at_shutdown && self.exact_set) || ws_len < 128 || (!from_ws_image && replayed < (32 << 20)) {
+            self.ws_kernel_capture.as_mut().unwrap().started = true;
             return;
         }
         let dep_sections = &installed[..dep_end];
+        if !validate_dep_sections_with(dep_sections, dep_end, |i| self.cx.artifacts.kernel_hash(i)) {
+            return;
+        }
         let mut by_idx: rustc_hash::FxHashMap<u32, WsKernelManifestEntry> =
-            rustc_hash::FxHashMap::with_capacity_and_hasher(installed.len() - dep_end, Default::default());
+            rustc_hash::FxHashMap::with_capacity_and_hasher(ws_len, Default::default());
         for e in base_entries {
             by_idx.insert(e.index, e);
         }
-        for &(k, art_hash) in &prefix_artifacts {
-            let Some(k_hash) = self.cx.artifacts.kernel_hash(k) else { return };
-            by_idx.insert(k as u32, WsKernelManifestEntry {
-                index: k as u32,
+        let mut prefix_artifacts = Vec::with_capacity(ws_len);
+        for &(idx, k_hash) in &installed[dep_end..] {
+            let k = idx as usize;
+            if let Some(existing) = by_idx.get(&idx) {
+                if existing.kernel_hash != k_hash {
+                    return;
+                }
+                continue;
+            }
+            if k < dep_end || k >= self.layout.names.len() {
+                return;
+            }
+            let Some(art_hash) = self.baseline_overrides[k].or_else(|| self.published_artifact(k)) else {
+                return;
+            };
+            if self.cx.artifacts.kernel_hash(k) != Some(k_hash) {
+                return;
+            }
+            prefix_artifacts.push((k, art_hash));
+            by_idx.insert(idx, WsKernelManifestEntry {
+                index: idx,
                 name: self.layout.names[k].clone(),
                 artifact: art_hash,
                 kernel_hash: k_hash,
             });
         }
-        let ws_len = installed.len() - dep_end;
         if by_idx.len() != ws_len {
             return;
         }
-        let mut manifest_modules = Vec::with_capacity(ws_len);
-        for offset in 0..ws_len {
-            let idx = (dep_end + offset) as u32;
-            let Some(entry) = by_idx.remove(&idx) else {
-                return;
-            };
-            manifest_modules.push(entry);
-        }
+        let mut manifest_modules: Vec<WsKernelManifestEntry> = by_idx.into_values().collect();
+        manifest_modules.sort_unstable_by_key(|e| e.index);
         let manifest = WsKernelManifest {
             version: WS_MANIFEST_VERSION,
             dep_count: dep_end,
@@ -3227,6 +3297,7 @@ impl<'a> Zygote<'a> {
         if !validate_ws_sections_for_capture(&installed, dep_end, &prefix_artifacts, &manifest, &self.cx.artifacts) {
             return;
         }
+        self.ws_kernel_capture.as_mut().unwrap().started = true;
         let key_items: Vec<(usize, &str, crate::artifact::Hash)> = manifest.modules.iter()
             .map(|e| (e.index as usize, e.name.as_str(), e.artifact))
             .collect();
@@ -3283,9 +3354,12 @@ impl<'a> Zygote<'a> {
         true
     }
 
-    /// Wait for an in-flight workspace-prefix `StartWriteImage` at build shutdown (independent of target exit code,
-    /// since the cached prefix modules were already verified) and publish it.
+    /// Wait for an in-flight workspace-prefix `StartWriteImage` at build shutdown (or start one if enough
+    /// workspace modules settled without an earlier trigger) and publish it.
     pub(super) fn finish_pending_ws_kernel_restage(&mut self) {
+        if self.pending_kernel_restage.is_none() {
+            self.try_capture_ws_kernel_image_inner(true);
+        }
         if !self.pending_kernel_restage.as_ref().is_some_and(|p| matches!(p.cache_target, Some(KernelCacheTarget::Workspace { .. }))) {
             return;
         }
@@ -4492,17 +4566,20 @@ fn validate_ws_manifest_against_sections(
     let dep_count = dep_sections.len();
     let ws_len = manifest.modules.len();
     for (i, e) in manifest.modules.iter().enumerate() {
-        if e.index != (dep_count + i) as u32 {
+        if (e.index as usize) < dep_count {
+            return false;
+        }
+        if i > 0 && e.index <= manifest.modules[i - 1].index {
             return false;
         }
     }
     let mut seen = vec![false; ws_len];
     for &(idx, k_hash) in &sections[dep_count..] {
-        let Some(offset) = (idx as usize).checked_sub(dep_count) else { return false };
-        if offset >= ws_len || seen[offset] || manifest.modules[offset].kernel_hash != k_hash {
+        let Ok(pos) = manifest.modules.binary_search_by_key(&idx, |e| e.index) else { return false };
+        if seen[pos] || manifest.modules[pos].kernel_hash != k_hash {
             return false;
         }
-        seen[offset] = true;
+        seen[pos] = true;
     }
     true
 }
@@ -4521,8 +4598,8 @@ fn validate_ws_sections_for_capture(
         return false;
     }
     for &(k, art_hash) in prefix_artifacts {
-        let Some(offset) = k.checked_sub(dep_end) else { return false };
-        let Some(entry) = manifest.modules.get(offset) else { return false };
+        let Ok(pos) = manifest.modules.binary_search_by_key(&(k as u32), |e| e.index) else { return false };
+        let entry = &manifest.modules[pos];
         if entry.artifact != art_hash
             || artifacts.artifact(k) != Some(art_hash)
             || artifacts.kernel_hash(k) != Some(entry.kernel_hash)
@@ -4911,6 +4988,82 @@ pub(super) fn find_ws_kernel(
             }
         }
         if !eligible || matched < min_matches {
+            continue;
+        }
+        let Ok(sec_bytes) = fs::read(dir.join(super::driver::KERNEL_SECTIONS_FILE)) else { continue };
+        let Some(sections) = super::driver::decode_kernel_sections(&sec_bytes) else { continue };
+        if !validate_ws_manifest_against_sections(&manifest, &sections, dep_sections) {
+            continue;
+        }
+        let mtime = lease_file.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        let score = (matched, std::cmp::Reverse(manifest.modules.len()), mtime);
+        let replace = best.as_ref().is_none_or(|(bm, bl, bt, _)| score > (*bm, *bl, *bt));
+        if replace {
+            best = Some((matched, std::cmp::Reverse(manifest.modules.len()), mtime, PreselectedWsKernel {
+                cache_key: key,
+                dir,
+                lease_file,
+                sections,
+                manifest,
+            }));
+        }
+    }
+    best.map(|(_, _, _, pre)| pre)
+}
+
+/// Select the best cached workspace-prefix kernel image in `cache_source` for an LSP session with
+/// transitive workspace imports `extra` over dependency sections `dep_sections`.
+/// Eligible images must match `dep_sections` and match the exact artifact hash of every module in `extra`
+/// that appears in the image manifest. Images that also contain the target module remain eligible because
+/// `LspSession::enter` leaves that old image slot unselected (invisible to the live target's imports) and
+/// registers the live target slot under a distinct synthetic kernel module name.
+pub(super) fn select_reusable_ws_kernel_for_lsp(
+    cache_source: &Path,
+    dep_sections: &[(u32, crate::artifact::Hash)],
+    extra: &[super::deps::Module],
+) -> Option<PreselectedWsKernel> {
+    if extra.len() < MIN_WS_KERNEL_IMAGE_MODULES {
+        return None;
+    }
+    let ws_root = super::cache::ws_kernel_root(cache_source);
+    let rd = fs::read_dir(&ws_root).ok()?;
+    let dep_hash = hash_dep_sections(dep_sections);
+    let extra_by_name: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = extra
+        .iter()
+        .map(|m| (m.header.module.as_str(), m.hash))
+        .collect();
+    let mut best: Option<(usize, std::cmp::Reverse<usize>, std::time::SystemTime, PreselectedWsKernel)> = None;
+    for entry in rd.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let Some(key) = entry.file_name().to_str().filter(|n| n.starts_with("ws-")).map(str::to_owned) else {
+            continue;
+        };
+        let Some((dir, lease_file)) = super::cache::try_lease_existing(&ws_root, &key) else {
+            continue;
+        };
+        let Ok(manifest_bytes) = fs::read(dir.join(WS_MANIFEST_FILE)) else { continue };
+        let Ok(manifest) = bincode::deserialize::<WsKernelManifest>(&manifest_bytes) else { continue };
+        if manifest.version != WS_MANIFEST_VERSION
+            || manifest.dep_count != dep_sections.len()
+            || manifest.dep_sections_hash != dep_hash
+        {
+            continue;
+        }
+        let mut matched = 0usize;
+        let mut eligible = true;
+        for m in &manifest.modules {
+            if let Some(&want_art) = extra_by_name.get(m.name.as_str()) {
+                if want_art == m.artifact {
+                    matched += 1;
+                } else {
+                    eligible = false;
+                    break;
+                }
+            }
+        }
+        if !eligible || matched < MIN_WS_KERNEL_IMAGE_MODULES {
             continue;
         }
         let Ok(sec_bytes) = fs::read(dir.join(super::driver::KERNEL_SECTIONS_FILE)) else { continue };

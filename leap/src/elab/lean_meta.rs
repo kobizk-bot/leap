@@ -184,6 +184,8 @@ pub struct MetaHost<C: Core> {
     boxed_fn_cache: FxHashMap<u32, u32>,
     /// The info tree conversion running, if any.
     info_conv: Option<Box<info::Conv>>,
+    /// Reusable scratch elaborators for `custom_can_unfold` callbacks (one per nesting depth).
+    can_unfold_elabs: std::rc::Rc<std::cell::RefCell<Vec<Box<Elab<C>>>>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
     frozen_mctxs: info::FrozenContexts,
     /// The declaration's last tactic context handed to Lean code's info trees and its projection history, which the
@@ -2076,6 +2078,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         info_elaborators: FxHashMap::default(),
         boxed_fn_cache: FxHashMap::default(),
         info_conv: None,
+        can_unfold_elabs: Default::default(),
         frozen_mctxs: Default::default(),
         info_projection: None,
         info_history: Default::default(),
@@ -2297,13 +2300,13 @@ impl<C: Core> Meta<C> {
             let lib = crate::instr::uncharged(|| toolchain_library(path, &mut hashes, mode == NativeMode::Profile));
             hashes.save();
             let images: NameMap<lean_rt::native::Image> = im.modules().iter().zip(&prepared).map(|(m, p)| {
-                (NameKey::of(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin })
+                (NameKey::of(m.name), lean_rt::native::Image { hash: p.hash, begin: p.begin, size: p.size })
             }).collect();
-            let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameRef(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin }));
+            let mut image = |n: Ref<lean_rt::views::Name>| images.get(&NameRef(n)).map(|p| lean_rt::native::ModuleSource::Image(lean_rt::native::Image { hash: p.hash, begin: p.begin, size: p.size }));
             let before = lean_rt::native::resident();
             let loaded = rt.load_native(&lib, &mut image).unwrap_or_else(|e| panic!("native code: {e}"));
             if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
-                eprintln!("[native] {} modules, {} functions, resident +{} MB at load (+{} MB mapping the library); {} stale: {}", loaded.modules, loaded.functions,
+                eprintln!("[native] {} modules, {} functions indexed, resident +{} MB at load (+{} MB mapping the library); {} stale: {}", loaded.modules, loaded.functions,
                     lean_rt::native::resident().saturating_sub(before) >> 20, loaded.resident_open >> 20, loaded.stale.len(), loaded.stale.join(" "));
             }
             rt.host.native_lib = Some(lib);
@@ -3339,7 +3342,7 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
 }
 
 /// What a forked process learned ([`save_learned`]): its functions, and the slots of native code it resolved.
-pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32)>);
+pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32, u32)>);
 
 /// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations, prepared code
 /// and resolved slots the processes forked next inherit. Returns the declarations added, the functions prepared and the
@@ -3347,7 +3350,7 @@ pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32)>);
 /// ([`note_inherited_images`]), which is mapped here at the same address: the zygote never unmaps either, as images and
 /// build regions are only released with `MADV_DONTNEED`. A row whose address is in none of this process's images and
 /// build regions is another process tree's (a learned file left from an earlier build): it is taken by its name alone.
-pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned], slots: &[(usize, u32)]) -> (usize, usize, usize) {
+pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned], slots: &[(usize, u32, u32)]) -> (usize, usize, usize) {
     let Some(mut meta) = Meta::enter(e) else { return (0, 0, 0) };
     let regions: Vec<(usize, usize)> = meta.rt.host.exts.mapped_build_regions().iter().map(|r| (r.begin, r.size)).collect();
     let ranges = inherited_ranges(meta.rt.host.im.modules(), &regions);
@@ -3722,6 +3725,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
     rt.host.boxed_fn_cache.clear();
+    rt.host.can_unfold_elabs.borrow_mut().clear();
     rt.host.section_vars = None;
     rt.host.open_decls_cache = None;
     rt.host.outer_scopes.clear();
@@ -3774,6 +3778,7 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
     rt.host.boxed_fn_cache.clear();
+    rt.host.can_unfold_elabs.borrow_mut().clear();
     rt.host.section_vars = None;
     rt.host.open_decls_cache = None;
     rt.host.outer_scopes.clear();
@@ -5401,6 +5406,23 @@ impl<C: Core> Meta<C> {
 }
 
 impl<C: Core> Elab<C> {
+    /// `Term.withoutModifyingElabMetaStateWithInfo`: discard temporary metavariables and term state
+    /// on either outcome, keeping core effects such as messages, info trees and auxiliary declarations.
+    pub(super) fn without_modifying_elab_meta_state_with_info<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let meta = self.m.save();
+        let term = boundary::NativeTermState::capture(self);
+        let levels = self.level_names.len();
+        let next = self.next_param_idx;
+        let recs = self.let_recs_to_lift.len();
+        let result = f(self);
+        term.swap(self);
+        self.level_names.truncate(levels);
+        self.next_param_idx = next;
+        self.let_recs_to_lift.truncate(recs);
+        self.m.restore(meta);
+        result
+    }
+
     /// At the end of a command, before its records are the module's: the record layers its frames selected
     /// (`layers::restore_frame_selection`).
     pub(super) fn restore_frame_selection(&mut self) {
@@ -5884,11 +5906,28 @@ impl<C: Core> Elab<C> {
         lsp_server::handle_json_request(&mut meta.rt, fn_name, doc, init_params, params_json)
     }
 
-    pub(crate) fn lean_meta_lsp_collect_module_refs(&mut self, doc: Ref<'_>) -> Result<String, String> {
+    pub(crate) fn lean_meta_lsp_collect_snap_refs(
+        &mut self,
+        file_map: Ref<'_>,
+        snap: Ref<'_>,
+    ) -> Result<lean_rt::obj::Obj, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
-        lsp_server::collect_module_refs(&mut meta.rt, doc)
+        lsp_server::collect_snap_refs(&mut meta.rt, file_map, snap)
+    }
+
+    pub(crate) fn lean_meta_lsp_encode_module_refs(
+        &mut self,
+        version: i64,
+        mod_name: &str,
+        header: Ref<'_>,
+        parts: &[Ref<'_>],
+    ) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::encode_module_refs(&mut meta.rt, version, mod_name, header, parts)
     }
 
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes

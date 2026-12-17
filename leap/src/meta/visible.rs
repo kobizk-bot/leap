@@ -676,6 +676,14 @@ impl Meta {
     pub(crate) fn loads_module_data(&self, m: u32) -> bool {
         self.loaded.as_ref().is_none_or(|l| l.contains(m))
     }
+    /// Whether `name` is currently installed as a declaration owned by the current module (as opposed to an
+    /// imported constant adopted via [`Meta::adopt_const`] or [`Meta::adopt_stand_in_realization`]).
+    pub(crate) fn is_own_const(&self, name: Name) -> bool {
+        let Some(ms) = self.modules.as_ref() else { return true };
+        let Some(cur) = ms.current else { return true };
+        let Some(i) = self.env.index_of(name) else { return true };
+        ms.of_const(i) == cur
+    }
     /// Whether the current module's environment loads the environment's `i`-th constant (its module is in the
     /// module's import closure, or it is the module's own).
     pub(crate) fn loads_const(&self, i: usize) -> bool {

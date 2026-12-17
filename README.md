@@ -34,6 +34,8 @@ Full Mathlib from-source build (Lean 4.36.0, Mathlib v4.36.0, 8 cores on an AMD 
 | Mathlib from source (project dependency) | Wall time | 46m 55s | 20m 20s | 2.31× faster |
 | Mathlib from source (project dependency) | Peak memory (anon / PSS) | 3.26 / 7.35 GiB | 3.28 / 4.57 GiB | 1.01× / 0.62× |
 
+See the [project build comparison](bench/projects/README.md) for pinned revisions, diagnostic compatibility, build times and peak memory across Lean projects.
+
 ## Layout
 
 | Path | Contents |

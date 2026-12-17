@@ -1701,10 +1701,7 @@ impl<C: Core> Elab<C> {
 
     fn run_saved_tactic(&mut self, id: u32, stx: &Syntax, context: &SavedTermContext, kind: tactic::TacticKind) -> R<()> {
         self.with_saved_term_context(context, id, |me| {
-            let auto_bound = me.auto_bound.take();
-            let r = me.with_ref(stx, |me| me.with_info_hole(id, |me| me.run_tactic(id, stx, kind)));
-            me.auto_bound = auto_bound;
-            r
+            me.with_ref(stx, |me| me.with_info_hole(id, |me| me.run_tactic(id, stx, kind, true)))
         })
     }
 

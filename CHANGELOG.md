@@ -11,6 +11,8 @@
 - Large kernel-verification modules elaborate faster: term instantiation and abstraction use constant-time lookups and native fast paths, info trees are frozen once per command instead of repeatedly, and command scopes, open declarations and section variables are cached across frames.
 - Cache path-dependence classification fails closed on any unexempted `getFileName` observation (including derived non-path values such as `utf8ByteSize`), limiting portable cross-worktree exceptions to static relative `include_str` expressions, Mathlib's `Mathlib.Linter.Style.Header.headerLinter`, and `Aeneas.Extract.Extract`'s five `mkAttribute` attributes (`rustType`, `rustTraitDecl`, `rustFun`, `rustTraitImpl`, `rustConst`) on canonical `Aeneas.*` modules.
 - Tactic subgoal tag suffixes (`split` `isTrue`/`isFalse`, `refine`/`calc`/`change`/`show` numbered tags, `match` `match_i`, `calc.step`, and `conv` `congr` tags) append before hygienic macro scopes matching Lean's `Name.append`/`appendTag`, fixing `Case tag not found` errors after hygienic tactics such as `by_cases`.
+- Module finalization and LSP rollback submit only constants owned by the current module to the kernel worker, reusing adopted realizations already merged in the module's kernel imports instead of re-submitting them as conflicting duplicate declarations.
+- `subst_core` and `intro_subst_eq` enforce `Eq.ndrec`/`Eq.rec`'s 1-/2-binder motive arity (matching Lean's `mkEqNDRec`/`mkEqRec`), rejecting `let`-bound motives so `unifyEq?` and `nomatch` fall back cleanly on equalities over `let`-declarations.
 
 ## 4.36-0.8
 

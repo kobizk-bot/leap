@@ -55,6 +55,7 @@ const LIVE: u32 = std::mem::offset_of!(NativeCtx, live) as u32;
 const POP_CHECK: u32 = std::mem::offset_of!(NativeCtx, pop_check) as u32;
 const FILE_NAME_PTR: u32 = std::mem::offset_of!(NativeCtx, file_name_ptr) as u32;
 const FILE_NAME_OBSERVED: u32 = std::mem::offset_of!(NativeCtx, file_name_observed) as u32;
+const INIT_TABLE: u32 = std::mem::offset_of!(NativeCtx, init_table) as u32;
 
 /// Code for a runtime that checks reference counts (`rc-check`, [`lean_rt::native::CHECKED`]): the same code, inline
 /// forms, counting and allocation included, with an object's liveness checked before native code changes its count,
@@ -351,6 +352,8 @@ struct Fun<'a> {
     plain: Vec<u32>,
     /// Whether a call's null object result reaches the `nullres` block: a trap's result, or one that is no object.
     null: bool,
+    /// Whether the function accesses its module's slot/literal table (loaded once in `entry:`).
+    used_table: bool,
 }
 
 impl Fun<'_> {
@@ -451,12 +454,11 @@ impl Fun<'_> {
         self.line(&format!("br i1 {c}, label %trap, label %{ok}, !prof !0"));
         self.begin(&ok);
     }
-    /// The word `i` of the module's table.
+    /// The word `i` of the module's table (loaded once per function in `entry:`).
     fn table(&mut self, i: usize) -> String {
-        let tab = self.t();
-        self.line(&format!("{tab} = call ptr @lean_table(ptr %ctx)"));
+        self.used_table = true;
         let p = self.t();
-        self.line(&format!("{p} = getelementptr i64, ptr {tab}, i64 {i}"));
+        self.line(&format!("{p} = getelementptr i64, ptr %mod.tab, i64 {i}"));
         p
     }
     /// A call of the runtime's function `name` (one of [`COLD`]) on `args`, through its thunk.
@@ -2054,7 +2056,7 @@ impl Fun<'_> {
 
     /// A host form (`Bi::for_host`) on argument words `vs`, as the interpreter runs it; external objects go to the
     /// replacement through slot `k`.
-    fn inline_host(&mut self, bi: Bi, k: u32, vs: &[String]) -> String {
+    fn inline_host(&mut self, bi: Bi, _k: u32, vs: &[String]) -> String {
         let helper = |me: &mut Self, off: u32, args: &[&str]| {
             let f = me.rt_fn(off);
             let r = me.t();
@@ -2777,7 +2779,7 @@ fn scalar_ty(t: &Ty) -> &'static str {
 
 /// The runtime's functions called through thunks ([`Fun::cold`]): name, offset in the context, result and parameters
 /// after the context (`alloc_ctor` takes none).
-const COLD: [(&str, u32, &str, &[&str]); 8] = [
+const COLD: [(&str, u32, &str, &[&str]); 9] = [
     ("ext_tag", EXT_TAG, "i64", &["i64"]),
     ("ext_proj", EXT_PROJ, "i64", &["i64", "i64"]),
     ("ext_sproj", EXT_SPROJ, "i64", &["i64", "i64", "i64"]),
@@ -2786,6 +2788,7 @@ const COLD: [(&str, u32, &str, &[&str]); 8] = [
     ("alloc_ctor", ALLOC_CTOR, "i64", &["i64", "i64", "i64"]),
     ("free_cell", FREE_CELL, "void", &["i64"]),
     ("free", FREE, "void", &["i64"]),
+    ("init_table", INIT_TABLE, "ptr", &["ptr"]),
 ];
 
 /// Native code never unwinds: the runtime's functions it calls are `extern "C"`, which abort on a panic, so every
@@ -2901,7 +2904,14 @@ pub fn exported(modules: &[(Vec<Ref<'_, IrDecl>>, (usize, usize))], indirect: &F
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
 }
 
-pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> String {
+/// Output of [`emit_module`]: the module's LLVM IR and the inline-primitive assumptions it relies on,
+/// deduplicated at link time into the library's [`lean_rt::native::Index`].
+pub struct EmittedModule {
+    pub ll: String,
+    pub prims: Vec<(String, String)>,
+}
+
+pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], source: Source, decls: &[Ref<'_, IrDecl>], symbol: &str, layout: &Layout) -> EmittedModule {
     // A module compiled from its declarations has no image: every declaration given is the module's, and literals are
     // made from their bytes.
     let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
@@ -3231,12 +3241,18 @@ done:
         )
     };
     out.push_str(&PRELUDE.replace("FREE_CALL", &free_call).replace("FREE_SMALL_DEF", &free_small_def));
-    out.push_str("@modidx = internal global i64 0\n\n");
+    out.push_str("@modidx = internal global i64 0, align 8\n\n");
     for (sym, arity) in &externs {
         let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{})", ", i64".repeat(*arity));
     }
-    // The module's table: made before its code runs and never moved, so its loads are invariant.
-    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline nounwind {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load i64, ptr @modidx, !invariant.load !3\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p, !invariant.load !3\n  ret ptr %tab\n}}\n");
+    // The module's table: allocated lazily on first use in each runtime thread (`@modidx == 0` hits null slot 0).
+    // Kept out-of-line with `preserve_mostcc` so callers emit a single 5-byte call in `entry:` with no extra blocks.
+    let table_sec = if !layout.hot.is_empty() && codes.iter().any(|(h, _, _, _)| layout.hot.contains(&name_string(h.name()))) {
+        " section \"lean_hot\""
+    } else {
+        ""
+    };
+    let _ = writeln!(out, "define internal preserve_mostcc ptr @lean_table(ptr %ctx) noinline nounwind{table_sec} {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load atomic i64, ptr @modidx monotonic, align 8\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %ready = icmp ne ptr %tab, null\n  br i1 %ready, label %ok, label %init, !prof !2\ninit:\n  %tab2 = call preserve_mostcc ptr @cold.init_table(ptr %ctx, ptr @{symbol})\n  ret ptr %tab2\nok:\n  ret ptr %tab\n}}\n");
     // The runtime's functions native code calls only off its fast paths, through deduplicated thunks that keep every
     // register but the result: the fast path around such a call keeps its values in registers it need not save.
     for (name, off, ret, params) in COLD {
@@ -3304,6 +3320,10 @@ ask:
         let _ = writeln!(out, "define linkonce_odr hidden preserve_mostcc {ret} @cold.{name}(ptr %ctx{}{}) cold noinline nounwind {{\n  %fp = getelementptr i8, ptr %ctx, i64 {off}\n  %f = load ptr, ptr %fp\n  {bind}call {ret} %f({})\n  ret {ret}{value}\n}}\n",
             if ps.is_empty() { "" } else { ", " }, ps.join(", "), args.join(", "));
     }
+    if matches!(source, Source::Image(..)) {
+        // Keep `@funs` sorted by image offset so the runtime binary-searches declarations lazily.
+        codes.sort_by_key(|(_, _, _, decl)| decls[*decl].addr().checked_sub(image.0).unwrap_or(usize::MAX));
+    }
     let mut funs = Vec::new();
     let mut seen = FxHashSet::default();
     for (head, code, me, decl) in &codes {
@@ -3319,7 +3339,7 @@ ask:
         // rest are compiled for size.
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else if layout.hot.is_empty() { "" } else { " optsize" };
         let always_plain = collect_plain(code);
-        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, always_plain, plain: Vec::new(), null: false };
+        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, always_plain, plain: Vec::new(), null: false, used_table: false };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
             f.begin(&format!("jp{j}"));
@@ -3371,6 +3391,9 @@ ask:
                 }
             }
         }
+        if f.used_table {
+            let _ = writeln!(out, "  %mod.tab = call preserve_mostcc ptr @lean_table(ptr %ctx)");
+        }
         let _ = writeln!(out, "  br label %start");
         out.push_str(&body);
         out.push_str("trap:\n  ret i64 0\n}\n");
@@ -3402,12 +3425,14 @@ ask:
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
-        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 %k\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr %name)\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, 4294967295\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n");
+        let _ = writeln!(out, "  %tab = call preserve_mostcc ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 %k\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr %name)\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, 4294967295\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n");
     }
     // The descriptor.
-    // The descriptor's data is grouped by when the runtime reads it, so that each group fills its own pages across
-    // the library's modules: at load (`lean_load`), when a module's code first runs (`lean_lazy`), and the
-    // descriptors themselves, the only data the dynamic linker relocates (`lean_desc`).
+    // The descriptor's data is grouped by when the runtime reads it so each group fills its own pages across
+    // the library's modules: module identity at load (`lean_load`), function tables on first lookup (`lean_funs`),
+    // and slots/literals when a module's code first runs (`lean_lazy`). Inline-primitive rules are deduplicated
+    // across the library in `emit_index` (`lean_load`). Every reference is a self-relative offset so loading
+    // performs zero dynamic relocations.
     let cstr = |out: &mut String, id: &str, bytes: &[u8], section: &str| {
         let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\", align 1", bytes.len(), bytes_lit(bytes));
     };
@@ -3422,64 +3447,103 @@ ask:
     for (j, (kind, s)) in lits.items.iter().enumerate() {
         if *kind != 2 { cstr(&mut out, &format!("lit.{j}"), s.as_bytes(), "lean_lazy"); }
     }
-    for (i, (p, rule)) in prims.iter().enumerate() {
-        cstr(&mut out, &format!("prim.{i}"), &encode_name(Obj::<lean_rt::views::Name>::of_str(p).borrow()), "lean_load");
-        cstr(&mut out, &format!("prim.rule.{i}"), format!("{rule}\0").as_bytes(), "lean_load");
-    }
     // Arrays of self-relative offsets (`lean_rt::native::rel`): the offset of a field is its target's address minus its own.
     let rel = |target: &str, at: String| format!("i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64))");
     let nf = funs.len();
     if matches!(source, Source::Declarations) {
         for (i, f) in funs.iter().enumerate() {
-            cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4.borrow()), "lean_load");
+            cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4.borrow()), "lean_funs");
         }
     }
     let rel32 = |target: &str, at: String| format!("i32 trunc (i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64)) to i32)");
     let fty = "{ i32, i32, i32, i32, i32 }";
-    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (_, sym, decl, nparams, _))| {
-        let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
-        let fname = match source { Source::Image(..) => "i32 0".to_string(), Source::Declarations => rel32(&format!("@fun.name.{i}"), at(4)) };
-        let decl = u32::try_from(*decl).expect("a declaration within 4 GiB of its image's start");
-        format!("{fty} {{ i32 {decl}, i32 {nparams}, {}, {}, {fname} }}", rel32(sym, at(2)), rel32(&format!("@entry.{nparams}"), at(3)))
-    }).collect();
-    let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
-    let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {
-        rel(&symbol_of(&name_string(s.name.borrow()), "#stub"), format!("getelementptr ([{nslots} x i64], ptr @slot.stubs, i64 0, i64 {k})"))
-    } else { "i64 0".into() }).collect();
-    let _ = writeln!(out, "@slot.stubs = private constant [{nslots} x i64] [{}], section \"lean_lazy\"", stubs.join(", "));
+    if nf > 0 {
+        let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (_, sym, decl, nparams, _))| {
+            let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
+            let fname = match source { Source::Image(..) => "i32 0".to_string(), Source::Declarations => rel32(&format!("@fun.name.{i}"), at(4)) };
+            let decl = u32::try_from(*decl).expect("a declaration within 4 GiB of its image's start");
+            format!("{fty} {{ i32 {decl}, i32 {nparams}, {}, {}, {fname} }}", rel32(sym, at(2)), rel32(&format!("@entry.{nparams}"), at(3)))
+        }).collect();
+        let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_funs\"", fun_entries.join(", "));
+    }
+    if nslots > 0 {
+        let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {
+            rel(&symbol_of(&name_string(s.name.borrow()), "#stub"), format!("getelementptr ([{nslots} x i64], ptr @slot.stubs, i64 0, i64 {k})"))
+        } else { "i64 0".into() }).collect();
+        let _ = writeln!(out, "@slot.stubs = private constant [{nslots} x i64] [{}], section \"lean_lazy\"", stubs.join(", "));
+    }
     let nl = lits.items.len();
     let lty = "{ i64, i64, i64 }";
-    let lit_entries: Vec<String> = lits.items.iter().enumerate().map(|(j, (kind, s))| {
-        let len = if *kind == 2 { s.clone() } else { s.len().to_string() };
-        let bytes = if *kind == 2 { "i64 0".to_string() } else { rel(&format!("@lit.{j}"), format!("getelementptr ([{nl} x {lty}], ptr @lits, i64 0, i64 {j}, i32 1)")) };
-        format!("{lty} {{ i64 {kind}, {bytes}, i64 {len} }}")
-    }).collect();
-    let _ = writeln!(out, "@lits = private constant [{nl} x {lty}] [{}], section \"lean_lazy\"", lit_entries.join(", "));
-    let np = prims.len();
-    let pty = "{ i64, i64 }";
-    let prim_entries: Vec<String> = (0..np).map(|i| {
-        let at = |f: u32| format!("getelementptr ([{np} x {pty}], ptr @prims, i64 0, i64 {i}, i32 {f})");
-        format!("{pty} {{ {}, {} }}", rel(&format!("@prim.{i}"), at(0)), rel(&format!("@prim.rule.{i}"), at(1)))
-    }).collect();
-    let _ = writeln!(out, "@prims = private constant [{np} x {pty}] [{}], section \"lean_load\"", prim_entries.join(", "));
-    let hits = if layout.profile {
+    if nl > 0 {
+        let lit_entries: Vec<String> = lits.items.iter().enumerate().map(|(j, (kind, s))| {
+            let len = if *kind == 2 { s.clone() } else { s.len().to_string() };
+            let bytes = if *kind == 2 { "i64 0".to_string() } else { rel(&format!("@lit.{j}"), format!("getelementptr ([{nl} x {lty}], ptr @lits, i64 0, i64 {j}, i32 1)")) };
+            format!("{lty} {{ i64 {kind}, {bytes}, i64 {len} }}")
+        }).collect();
+        let _ = writeln!(out, "@lits = private constant [{nl} x {lty}] [{}], section \"lean_lazy\"", lit_entries.join(", "));
+    }
+    if layout.profile && nf > 0 {
         let _ = writeln!(out, "@hits = internal global [{nf} x i8] zeroinitializer");
-        "ptr @hits"
-    } else { "ptr null" };
-    let _ = writeln!(out, "@{symbol} = constant {{ ptr, ptr, ptr, i64, ptr, i64, ptr, i64, ptr, i64, ptr, ptr }} {{ ptr @modidx, ptr @mod.name, ptr @mod.hash, i64 {}, ptr @funs, i64 {nslots}, ptr @slot.stubs, i64 {}, ptr @lits, i64 {}, ptr @prims, {hits} }}, section \"lean_desc\"",
-        funs.len(), lits.items.len(), prims.len());
-    out
+    }
+    let dty = "{ i64, i64, i64, i64, i64, i64, i64, i64, i64, i64 }";
+    let at_desc = |f: u32| format!("getelementptr ({dty}, ptr @{symbol}, i32 0, i32 {f})");
+    let f_index = rel("@modidx", at_desc(0));
+    let f_name = rel("@mod.name", at_desc(1));
+    let f_hash = rel("@mod.hash", at_desc(2));
+    let f_funs = if nf > 0 { rel("@funs", at_desc(4)) } else { "i64 0".into() };
+    let f_stubs = if nslots > 0 { rel("@slot.stubs", at_desc(6)) } else { "i64 0".into() };
+    let f_lits = if nl > 0 { rel("@lits", at_desc(8)) } else { "i64 0".into() };
+    let f_hits = if layout.profile && nf > 0 { rel("@hits", at_desc(9)) } else { "i64 0".into() };
+    let _ = writeln!(
+        out,
+        "@{symbol} = hidden constant {dty} {{ {f_index}, {f_name}, {f_hash}, i64 {nf}, {f_funs}, i64 {nslots}, {f_stubs}, i64 {nl}, {f_lits}, {f_hits} }}, section \"lean_load\""
+    );
+    EmittedModule { ll: out, prims }
 }
 
-/// The LLVM IR of a library's index of the module descriptors `symbols`.
-pub fn emit_index(symbols: &[String]) -> String {
+/// The LLVM IR of a library's index of the module descriptors `symbols` and deduplicated inline-primitive rules `prims`.
+pub fn emit_index(symbols: &[String], prims: &[(String, String)]) -> String {
     let mut out = String::from("target triple = \"x86_64-unknown-linux-gnu\"\n");
     for s in symbols {
-        let _ = writeln!(out, "@{s} = external constant i8");
+        let _ = writeln!(out, "@{s} = external hidden constant i8");
     }
-    let entries: Vec<String> = symbols.iter().map(|s| format!("ptr @{s}")).collect();
-    let _ = writeln!(out, "@modules = private constant [{} x ptr] [{}]", symbols.len(), entries.join(", "));
-    let _ = writeln!(out, "@{} = constant {{ i64, i64, ptr }} {{ i64 {}, i64 {}, ptr @modules }}", lean_rt::native::INDEX_SYMBOL, lean_rt::native::VERSION, symbols.len());
+    let cstr = |out: &mut String, id: &str, bytes: &[u8]| {
+        let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"lean_load\", align 1", bytes.len(), bytes_lit(bytes));
+    };
+    let n = symbols.len();
+    let rel = |target: &str, at: String| format!("i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64))");
+    let ity = "{ i64, i64, i64, i64, i64 }";
+    let mods_rel = if n > 0 {
+        let entries: Vec<String> = symbols.iter().enumerate().map(|(i, s)| {
+            rel(&format!("@{s}"), format!("getelementptr ([{n} x i64], ptr @modules, i64 0, i64 {i})"))
+        }).collect();
+        let _ = writeln!(out, "@modules = private constant [{n} x i64] [{}], section \"lean_load\"", entries.join(", "));
+        rel("@modules", format!("getelementptr ({ity}, ptr @{}, i32 0, i32 2)", lean_rt::native::INDEX_SYMBOL))
+    } else {
+        "i64 0".into()
+    };
+    let np = prims.len();
+    let pty = "{ i64, i64 }";
+    let prims_rel = if np > 0 {
+        for (i, (p, rule)) in prims.iter().enumerate() {
+            cstr(&mut out, &format!("prim.{i}"), &encode_name(Obj::<lean_rt::views::Name>::of_str(p).borrow()));
+            cstr(&mut out, &format!("prim.rule.{i}"), format!("{rule}\0").as_bytes());
+        }
+        let prim_entries: Vec<String> = (0..np).map(|i| {
+            let at = |f: u32| format!("getelementptr ([{np} x {pty}], ptr @prims, i64 0, i64 {i}, i32 {f})");
+            format!("{pty} {{ {}, {} }}", rel(&format!("@prim.{i}"), at(0)), rel(&format!("@prim.rule.{i}"), at(1)))
+        }).collect();
+        let _ = writeln!(out, "@prims = private constant [{np} x {pty}] [{}], section \"lean_load\"", prim_entries.join(", "));
+        rel("@prims", format!("getelementptr ({ity}, ptr @{}, i32 0, i32 4)", lean_rt::native::INDEX_SYMBOL))
+    } else {
+        "i64 0".into()
+    };
+    let _ = writeln!(
+        out,
+        "@{} = constant {ity} {{ i64 {}, i64 {n}, {mods_rel}, i64 {np}, {prims_rel} }}, section \"lean_load\"",
+        lean_rt::native::INDEX_SYMBOL,
+        lean_rt::native::VERSION
+    );
     out
 }
 

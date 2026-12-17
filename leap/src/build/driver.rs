@@ -369,8 +369,8 @@ fn build_with(
                 &precomputed,
             )
         {
-            let ws_names = pre.manifest_names();
-            if let Some(old_to_new) = layout.align_to_ws_kernel(&ws_names, &mut selected) {
+            let ws_entries = pre.manifest_entries();
+            if let Some(old_to_new) = layout.align_to_ws_kernel(&ws_entries, &mut selected) {
                 precomputed.remap(&old_to_new, layout.names.len());
                 if let Some(l) = lanes.as_deref_mut() {
                     l.names = layout.names.clone();
@@ -2655,10 +2655,13 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
         // The kernel checks while the caller writes the module's persistent-extension entries.
+        // Constants adopted from imported modules (realizations merged from imports) are already checked in the
+        // kernel's import view and must not be re-submitted as new declarations of this module.
         let i0 = crate::instr::count_with_workers();
         let m = &mut cx.e.m;
+        let own_refs: Vec<&crate::env::Const> = refs.iter().copied().filter(|c| m.is_own_const(c.name)).collect();
         let r = match (&mut m.kernel, &cx.unloaded) {
-            (Some(k), _) => k.submit(&m.st, &m.env, &refs),
+            (Some(k), _) => k.submit(&m.st, &m.env, &own_refs),
             (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
         };
         stages.check += crate::instr::count_with_workers() - i0;

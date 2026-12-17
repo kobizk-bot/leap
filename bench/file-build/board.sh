@@ -3,14 +3,10 @@
 # project (comppoly, compstark and aeneas when none is named) into OUT/PROJECT, and prints board.py's table against
 # stock's per-module baseline. Reads, from the scratch directory: the pinned projects, their environment exports
 # (verif-elab/P-env, env.sh's), stock's parser export (parse/stock/P, parse.sh's) and the baseline (baseline-run/out,
-# baseline.sh's).
+# baseline.sh's). Run it where those are, in the checkout whose elaborator it builds.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 leap=$(cd "$here/../../leap" && pwd)
-if [[ -z ${REMOTE_SHARED_GENERATION:-} ]]; then
-  cd "$here/../.."
-  exec "$HOME/code/leap-internal/bench-internal/remote/remote-run" "$here/board.sh" "$@"
-fi
 s=${SCRATCH:-$HOME/code/leap-scratch}
 mkdir -p "$1"
 out=$(cd "$1" && pwd)

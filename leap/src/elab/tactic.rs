@@ -96,20 +96,22 @@ impl<C: Core> Elab<C> {
         Ok(value)
     }
 
-    /// Lean's `runTactic` (reporting): run the `by` block `by` on the goal `mvar`. Goals it leaves are reported
-    /// (`reportUnsolvedGoals`) and admitted; under `errToSorry` its failure is logged and the goal's metavariables
-    /// admitted. A proof leaves a module's exporting context: the tactics run on a fresh goal, whose proof becomes an
+    /// Lean's `runTactic`: run the `by` block on the goal `mvar`. With `report`, report and admit remaining
+    /// goals and recover from errors under `errToSorry`. Otherwise propagate failure to the caller.
+    /// A proof leaves a module's exporting context: the tactics run on a fresh goal, whose proof becomes an
     /// auxiliary theorem made back in the exporting context, so that the exported term mentions no private
     /// declaration.
-    pub(super) fn run_tactic(&mut self, mvar: u32, by: &Syntax, kind: TacticKind) -> R<()> {
+    pub(super) fn run_tactic(&mut self, mvar: u32, by: &Syntax, kind: TacticKind, report: bool) -> R<()> {
+        let auto_bound = self.auto_bound.take();
         let incremental = self.incremental_by.as_ref().is_some_and(|b| std::rc::Rc::ptr_eq(&b.0, &by.0));
         let saved = std::mem::replace(&mut self.tac_incremental, incremental);
-        let r = self.run_tactic_core(mvar, by, kind);
+        let r = self.run_tactic_core(mvar, by, kind, report);
         self.tac_incremental = saved;
+        self.auto_bound = auto_bound;
         r
     }
 
-    fn run_tactic_core(&mut self, mvar: u32, by: &Syntax, kind: TacticKind) -> R<()> {
+    fn run_tactic_core(&mut self, mvar: u32, by: &Syntax, kind: TacticKind, report: bool) -> R<()> {
         let d = self.m.mdecl(mvar).clone();
         let saved_lctx = self.m.lctx();
         self.m.set_lctx(d.lctx);
@@ -134,6 +136,9 @@ impl<C: Core> Elab<C> {
         let r: R<()> = (|| {
             let remaining = self.tactic_run(goal, by, kind)?;
             if !remaining.is_empty() {
+                if !report {
+                    return err("unsolved goals");
+                }
                 self.log_tactic_kind_error(by, kind)?;
                 self.report_unsolved_goals(&remaining)?;
             }
@@ -160,7 +165,7 @@ impl<C: Core> Elab<C> {
         })();
         let r = match r {
             // `tryCatchRuntimeEx`; the native stack guard's failure is not Lean's.
-            Err(ex) if !crate::stack::exceeded() => (|| {
+            Err(ex) if report && !crate::stack::exceeded() => (|| {
                 let handled = ex.catch_runtime()?;
                 self.log_tactic_kind_error(by, kind)?;
                 if !self.err_to_sorry {
@@ -854,13 +859,10 @@ impl<C: Core> Elab<C> {
             return self.tac_ac_rfl(goals);
         }
         if k == kk.tactic_repeat {
-            // Lean's `evalRepeat`: `t` until it fails, without recovery.
+            // `evalRepeat` attempts the body even on an empty goal list. Linters see that final attempt.
             return self.without_recover(|me| {
                 for _ in 0..100_000 {
                     if me.backtracking(goals, |me, gs| me.eval_tactic(&stx.arg(1), gs))?.is_err() {
-                        break;
-                    }
-                    if me.main_goal(goals).is_err() {
                         break;
                     }
                 }

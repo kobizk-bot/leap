@@ -2214,7 +2214,12 @@ fn freeze_info_tree_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, MetavarC
             }
         }
         TV::Hole(h) => {
-            let new_m = freeze_var_in::<true, C>(rt, h.mvar_id())?;
+            // A postponed term's hole indexes the info assignment made by its original elaboration.
+            // A later Lean context can rebind the same name to a different engine metavariable.
+            let new_m = match rt.host.hs.generated_mvar_id(h.mvar_id()) {
+                Some(i) => with_conv(rt, |c, rt| Ok(c.mvar(rt, i)))?,
+                None => freeze_var_in::<true, C>(rt, h.mvar_id())?,
+            };
             if new_m.borrow().same(h.mvar_id()) { Ok(t.to_owned()) } else { Ok(Obj::<lean::InfoTree>::hole(new_m)) }
         }
     }

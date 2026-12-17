@@ -1140,12 +1140,13 @@ impl BuildKernel {
     /// the kernel worker replays the section in parallel with the zygote's metadata/parser restore work,
     /// draining pending replies before any barrier (`finish`, `flush_imports`, `fork`, `restage`, `write_image`).
     pub fn import_section_async(&mut self, module: NativeModule, section: SectionAt) -> Result<(), String> {
-        const MAX_IN_FLIGHT_IMPORTS: usize = 16;
+        const MAX_IN_FLIGHT_IMPORTS: usize = 256;
         match self {
             Self::Background(w) => {
                 if w.pending.is_some() || w.deferred_failure.is_some() || w.import_failure.is_some() {
                     w.finish()?;
                 }
+                w.drain_ready()?;
                 if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
                     w.drain_one_import()?;
                 }
@@ -1208,6 +1209,19 @@ impl BuildKernel {
             Self::Background(w) => w.drain_imports(),
             #[cfg(test)]
             Self::Local(_) => Ok(()),
+        }
+    }
+
+    /// Drain already-ready replies for pipelined imports / `begin_module_async` without blocking.
+    /// Returns `Ok(true)` once every queued import/begin request has been acknowledged.
+    pub fn try_flush_imports(&mut self) -> Result<bool, String> {
+        match self {
+            Self::Background(w) => {
+                w.drain_ready()?;
+                Ok(w.pending_imports == 0)
+            }
+            #[cfg(test)]
+            Self::Local(_) => Ok(true),
         }
     }
 
@@ -1514,6 +1528,31 @@ impl BuildKernel {
         }
     }
 
+    /// Pipelined [`Self::begin_module`]: queues `Request::BeginModule` immediately behind any
+    /// in-flight `import_section_async` requests so header setup and initial command elaboration
+    /// overlap with workspace kernel import replay.
+    pub fn begin_module_async(&mut self, module: NativeModule) -> Result<(), String> {
+        match self {
+            Self::Background(w) => {
+                if w.pending.is_some() || w.deferred_failure.is_some() || w.import_failure.is_some() {
+                    w.finish()?;
+                }
+                w.drain_ready()?;
+                let idx = module.index;
+                w.request(&Request::BeginModule(module));
+                w.pending_imports += 1;
+                w.active_module = Some(idx);
+                w.kept.begin_module();
+                w.absent.clear();
+                w.branch = None;
+                w.revision = None;
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
     /// Commit the entered module: its kernel section's BLAKE3 and bytes. The module's last submission selected its
     /// environment, which has every declaration the kernel holds (`Worker::absent` is empty): a section never holds a
     /// declaration the module's environment does not have.
@@ -1585,6 +1624,83 @@ impl BuildKernel {
         }
     }
 
+    /// Current number of committed tentative layers recorded on the client side (excludes any in-flight async batch).
+    pub fn tentative_depth(&self) -> usize {
+        match self {
+            Self::Background(w) => w.kept.tentative.len(),
+            #[cfg(test)]
+            Self::Local(_) => 0,
+        }
+    }
+
+    /// Capture an O(1) checkpoint of the open module's tentative kernel layers and client bookkeeping at a command
+    /// boundary so incremental edits can roll back via `Request::Retract` without re-checking the reused prefix.
+    pub fn command_checkpoint(&mut self, env_len: usize) -> Result<KernelCommandCheckpoint, String> {
+        match self {
+            Self::Background(w) => {
+                w.finish()?;
+                let depth = w.kept.tentative.len();
+                let prefix_hash = w.kept.tentative.last().map_or(0, |l| l.prefix_hash);
+                Ok(KernelCommandCheckpoint {
+                    depth,
+                    prefix_hash,
+                    env_len,
+                    unresolved: w.kept.unresolved.clone(),
+                    held: w.kept.held.clone(),
+                    fallbacks: w.kept.fallbacks.clone(),
+                    preliminary_only: w.kept.preliminary_only.clone(),
+                    parked: w.kept.parked.clone(),
+                    absent: w.absent.clone(),
+                    refused_before: w.refused_before.clone(),
+                    branch: w.branch.clone(),
+                    revision: w.revision,
+                })
+            }
+            #[cfg(test)]
+            Self::Local(_) => Ok(KernelCommandCheckpoint::empty(env_len)),
+        }
+    }
+
+    /// Roll back the open module's kernel state to `cp` in O(1) by retracting tentative layers above `cp.depth`.
+    /// Returns `Ok(true)` if the prefix layers were untouched and fast rollback succeeded, or `Ok(false)` if an
+    /// earlier layer was retracted or mutated (caller falls back to `rollback_module` + prefix resubmit).
+    pub fn rollback_to_command(&mut self, cp: &KernelCommandCheckpoint) -> Result<bool, String> {
+        match self {
+            Self::Background(w) => {
+                if !w.kept.in_module() {
+                    return Ok(false);
+                }
+                let _ = w.finish();
+                w.deferred_failure = None;
+                w.refused.clear();
+                w.report = None;
+                let same_prefix = w.kept.tentative.len() >= cp.depth
+                    && (cp.depth == 0 || w.kept.tentative[cp.depth - 1].prefix_hash == cp.prefix_hash);
+                if !same_prefix {
+                    return Ok(false);
+                }
+                if w.kept.tentative.len() > cp.depth {
+                    w.request(&Request::Retract(cp.depth as u32));
+                    w.done()?;
+                    w.kept.retract_discard(cp.depth);
+                }
+                w.kept.unresolved = cp.unresolved.clone();
+                w.kept.held = cp.held.clone();
+                w.kept.fallbacks = cp.fallbacks.clone();
+                w.kept.preliminary_only = cp.preliminary_only.clone();
+                w.kept.parked = cp.parked.clone();
+                w.absent = cp.absent.clone();
+                w.refused_before = cp.refused_before.clone();
+                w.limits.retain(|&idx, _| idx < cp.env_len);
+                w.branch = cp.branch.clone();
+                w.revision = cp.revision;
+                Ok(true)
+            }
+            #[cfg(test)]
+            Self::Local(_) => Ok(true),
+        }
+    }
+
     pub fn declared(&mut self, st: &Store, n: Name) -> bool {
         match self {
             Self::Background(w) => {
@@ -1623,7 +1739,7 @@ impl BuildKernel {
                     }
                 }
                 // A layer, confirmed by position once the caller has added them.
-                w.kept.tentative.push(Layer { names: out.iter().map(|c| c.name).collect(), keys: Vec::new() });
+                w.kept.push_layer(out.iter().map(|c| c.name).collect(), Vec::new());
                 w.kept.unresolved.extend(out.iter().map(|c| (c.name, None)));
                 Ok(out)
             }
@@ -2100,9 +2216,10 @@ impl Worker {
         };
         let refused: Vec<Refusal> = if bytes.is_empty() { Vec::new() } else { bincode::deserialize(&bytes).map_err(|e| format!("kernel refusals: {e}"))? };
         // The batch is a layer. A refused declaration without a replacement leaves the kernel nothing of its name.
-        let mut layer = Layer { names: Vec::with_capacity(names.len()), keys: Vec::new() };
+        let mut layer_names = Vec::with_capacity(names.len());
+        let mut layer_keys = Vec::new();
         for (n, k, wire) in names {
-            layer.names.push(n);
+            layer_names.push(n);
             if let Some(k) = k {
                 let fallback = refused.iter().find(|r| r.name == wire).map(|r| r.fallback);
                 if let Some(fallback) = fallback
@@ -2111,11 +2228,11 @@ impl Worker {
                     self.kept.fallbacks.insert(i, fallback);
                 }
                 if fallback == Some(Fallback::None) || self.kept.confirm(k) {
-                    layer.keys.push(k);
+                    layer_keys.push(k);
                 }
             }
         }
-        self.kept.tentative.push(layer);
+        self.kept.push_layer(layer_names, layer_keys);
         // Lean checks a definition or theorem's type before inspecting its
         // value. If that times out, the value's term fault was never reached.
         self.refused.extend(preliminary.into_iter().filter(|p| {
@@ -2126,6 +2243,46 @@ impl Worker {
         self.refused.extend(refused);
         Ok(())
     }
+}
+
+/// O(1) checkpoint of the open module's kernel tentative stack and client-side bookkeeping at a command boundary.
+#[derive(Clone)]
+pub struct KernelCommandCheckpoint {
+    depth: usize,
+    prefix_hash: u64,
+    env_len: usize,
+    unresolved: Vec<(Name, Option<usize>)>,
+    held: rustc_hash::FxHashMap<usize, Const>,
+    fallbacks: FxHashMap<usize, Fallback>,
+    preliminary_only: FxHashSet<usize>,
+    parked: FxHashSet<Installation>,
+    absent: FxHashSet<Name>,
+    refused_before: rustc_hash::FxHashMap<Name, (String, Fallback, Option<Const>)>,
+    branch: Option<crate::meta::BranchView>,
+    revision: Option<usize>,
+}
+
+impl KernelCommandCheckpoint {
+    pub(crate) fn empty(env_len: usize) -> Self {
+        Self {
+            depth: 0,
+            prefix_hash: 0,
+            env_len,
+            unresolved: Vec::new(),
+            held: Default::default(),
+            fallbacks: Default::default(),
+            preliminary_only: Default::default(),
+            parked: Default::default(),
+            absent: Default::default(),
+            refused_before: Default::default(),
+            branch: None,
+            revision: None,
+        }
+    }
+}
+
+fn mix_layer_hash(prev: u64, id: u64) -> u64 {
+    (prev.rotate_left(17) ^ id.wrapping_mul(0x9e37_79b9_7f4a_7c15)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
 }
 
 /// The declarations the worker's kernel holds, as the elaborator's side knows them.
@@ -2146,12 +2303,16 @@ struct Kept {
     module: Option<Vec<Confirmed>>,
     /// The open tentative layers, oldest first.
     tentative: Vec<Layer>,
+    /// Monotonic identifier for tentative layers and layer mutations.
+    next_layer_id: u64,
     /// Retracted or deferred declarations, waiting for a view that selects their installation.
     parked: FxHashSet<Installation>,
 }
 
-/// A tentative layer: its declarations' names, and what it confirmed (by position as they reach the environment).
+/// A tentative layer: its declarations' names, what it confirmed, and its prefix hash over `0..=self`.
 struct Layer {
+    id: u64,
+    prefix_hash: u64,
     names: Vec<Name>,
     keys: Vec<Confirmed>,
 }
@@ -2185,10 +2346,35 @@ impl Kept {
             None
         }
     }
+    fn alloc_layer_id(&mut self) -> u64 {
+        self.next_layer_id += 1;
+        self.next_layer_id
+    }
+
+    fn push_layer(&mut self, names: Vec<Name>, keys: Vec<Confirmed>) {
+        let id = self.alloc_layer_id();
+        let prev = self.tentative.last().map_or(0, |l| l.prefix_hash);
+        let prefix_hash = mix_layer_hash(prev, id);
+        self.tentative.push(Layer { id, prefix_hash, names, keys });
+    }
+
+    fn recompute_prefix_hashes(&mut self, from: usize) {
+        let mut prev = if from == 0 { 0 } else { self.tentative[from - 1].prefix_hash };
+        for layer in &mut self.tentative[from..] {
+            layer.prefix_hash = mix_layer_hash(prev, layer.id);
+            prev = layer.prefix_hash;
+        }
+    }
+
     /// Confirm `k` as part of the open layer that holds `n`.
     fn confirm_in_layer(&mut self, n: Name, k: Confirmed) {
-        if self.confirm(k) && let Some(layer) = self.tentative.iter_mut().find(|l| l.names.contains(&n)) {
-            layer.keys.push(k);
+        if self.confirm(k)
+            && let Some(idx) = self.tentative.iter().position(|l| l.names.contains(&n))
+        {
+            self.tentative[idx].keys.push(k);
+            let new_id = self.alloc_layer_id();
+            self.tentative[idx].id = new_id;
+            self.recompute_prefix_hashes(idx);
         }
     }
     /// Confirm by position what the kernel has that the environment has added since it was checked: the published
@@ -2277,7 +2463,7 @@ impl Kept {
     /// rest once it is published.
     fn add_layer<'a>(&mut self, st: &'a Store, env: impl Into<Declarations<'a>>, batch: &[&Const]) {
         let env = env.into();
-        self.tentative.push(Layer { names: batch.iter().map(|c| c.name).collect(), keys: Vec::new() });
+        self.push_layer(batch.iter().map(|c| c.name).collect(), Vec::new());
         for &c in batch {
             match self.key(st, env, c) {
                 Some(Confirmed::Named(_)) | None => self.unresolved.push((c.name, env.index_of(c.name))),
@@ -2312,6 +2498,23 @@ impl Kept {
         }
         if let Some(module) = &mut self.module { module.retain(|k| !keys.contains(k)); }
         installations
+    }
+    /// Roll back the layers from `depth` on, discarding their installations (caller restores `env` and bookkeeping).
+    fn retract_discard(&mut self, depth: usize) {
+        let mut keys = FxHashSet::default();
+        let mut names = FxHashSet::default();
+        for layer in self.tentative.drain(depth..) {
+            names.extend(layer.names);
+            keys.extend(layer.keys);
+        }
+        self.unresolved.retain(|(n, _)| !names.contains(n));
+        for key in &keys {
+            self.confirmed.remove(key);
+            if let Confirmed::At(index) | Confirmed::Held(index) = *key {
+                self.fallbacks.remove(&index);
+            }
+        }
+        if let Some(module) = &mut self.module { module.retain(|k| !keys.contains(k)); }
     }
     /// The open layers are part of the module now.
     fn settle(&mut self) {
@@ -5792,6 +5995,103 @@ mod tests {
         assert!(!section.is_empty());
         assert!(bk.declared(&st, deep_n));
 
+        drop(bk);
+        server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn command_checkpoint_and_rollback_retracts_layers_without_resubmit() {
+        use std::os::unix::net::UnixStream;
+        let (client_rw, server_rw) = UnixStream::pair().unwrap();
+        let client_r = client_rw.try_clone().unwrap();
+        let server_r = server_rw.try_clone().unwrap();
+        let client_fd = std::os::fd::AsRawFd::as_raw_fd(&client_r);
+        let server_thread = std::thread::spawn(move || {
+            let mut ep = Endpoint::local();
+            let mut out = BufWriter::new(server_rw);
+            let mut inp = BufReader::new(server_r);
+            send(&mut out, &ep.response(Ok(ep.id.bytes().to_vec()), None, false)).unwrap();
+            let trust = std::sync::Mutex::new(TrustState::new());
+            let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
+        });
+        let mut bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+
+        let mut st = Store::empty();
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        let nat_n = st.names.of("CpNat");
+        let zero_n = st.names.of("CpNat.zero");
+        let val_n = st.names.of("Cp.val");
+        let nat_e = st.cnst(nat_n, &[]);
+        let zero_e = st.cnst(zero_n, &[]);
+        let c_nat = Const { name: nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false };
+        let c_zero = Const { name: zero_n, lparams: vec![], ty: nat_e, kind: Kind::Axiom, unsafe_: false };
+        let c_bad = Const {
+            name: val_n,
+            lparams: vec![],
+            ty: type0, // wrong type: `zero_e : CpNat`, not `Type`
+            kind: Kind::Def { value: zero_e, hints: Hints::Regular(0), all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_good = Const {
+            name: val_n,
+            lparams: vec![],
+            ty: nat_e,
+            kind: Kind::Def { value: zero_e, hints: Hints::Regular(0), all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+
+        let native = NativeModule { index: 0, name: "CpMod".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        bk.register_module(0, "CpMod").unwrap();
+        bk.begin_module(native).unwrap();
+        let cp0 = bk.command_checkpoint(0).unwrap();
+
+        let env1 = Env::new(vec![c_nat.clone()]);
+        bk.submit(&st, &env1, &[&c_nat]).unwrap();
+        bk.finish().unwrap();
+        assert!(bk.take_refusals().is_empty());
+        let cp1 = bk.command_checkpoint(env1.len()).unwrap();
+
+        let env2 = Env::new(vec![c_nat.clone(), c_zero.clone()]);
+        bk.submit(&st, &env2, &[&c_zero]).unwrap();
+        bk.finish().unwrap();
+        assert!(bk.take_refusals().is_empty());
+        let cp2 = bk.command_checkpoint(env2.len()).unwrap();
+
+        // Submit an erroneous command after cp2: kernel refuses `c_bad`.
+        let env_bad = Env::new(vec![c_nat.clone(), c_zero.clone(), c_bad.clone()]);
+        bk.submit(&st, &env_bad, &[&c_bad]).unwrap();
+        bk.finish().unwrap();
+        assert_eq!(bk.take_refusals().len(), 1);
+
+        // O(1) rollback to cp2 keeps `CpNat` & `CpNat.zero`, drops `Cp.val` and its fallback/refusal state.
+        assert!(bk.rollback_to_command(&cp2).unwrap());
+        assert!(bk.declared(&st, nat_n));
+        assert!(bk.declared(&st, zero_n));
+        assert!(!bk.declared(&st, val_n));
+
+        // Re-submitting valid `Cp.val` succeeds cleanly without re-checking the prefix.
+        let env_good = Env::new(vec![c_nat.clone(), c_zero.clone(), c_good.clone()]);
+        bk.submit(&st, &env_good, &[&c_good]).unwrap();
+        bk.finish().unwrap();
+        assert!(bk.take_refusals().is_empty());
+        assert!(bk.declared(&st, val_n));
+
+        // Roll back further to cp1: keeps `CpNat`, drops `CpNat.zero` and `Cp.val`.
+        assert!(bk.rollback_to_command(&cp1).unwrap());
+        assert!(bk.declared(&st, nat_n));
+        assert!(!bk.declared(&st, zero_n));
+        assert!(!bk.declared(&st, val_n));
+
+        // Roll back to cp0: drops everything in the module.
+        assert!(bk.rollback_to_command(&cp0).unwrap());
+        assert!(!bk.declared(&st, nat_n));
+        assert!(!bk.declared(&st, zero_n));
+
+        // A checkpoint taken before a retracted prefix layer safely rejects fast rollback (`Ok(false)`).
+        assert!(!bk.rollback_to_command(&cp2).unwrap());
+
+        bk.rollback_module().unwrap();
         drop(bk);
         server_thread.join().unwrap();
     }

@@ -181,8 +181,22 @@ pub(crate) fn handle_json_request<C: Core>(
     Ok(out.borrow().str().to_owned())
 }
 
-pub(crate) fn collect_module_refs<C: Core>(rt: &mut Rt<H<C>>, doc: Ref<'_>) -> Result<String, String> {
-    let out = call_io(rt, "LeapServer.collectModuleRefs", vec![held(doc)])?;
+pub(crate) fn collect_snap_refs<C: Core>(rt: &mut Rt<H<C>>, file_map: Ref<'_>, snap: Ref<'_>) -> Result<Obj, String> {
+    call_io(rt, "LeapServer.collectSnapRefs", vec![held(file_map), held(snap)])
+}
+
+pub(crate) fn encode_module_refs<C: Core>(
+    rt: &mut Rt<H<C>>,
+    version: i64,
+    mod_name: &str,
+    header: Ref<'_>,
+    parts: &[Ref<'_>],
+) -> Result<String, String> {
+    let out = call_io(
+        rt,
+        "LeapServer.encodeModuleRefs",
+        vec![nat(version.max(0) as usize), string(mod_name), held(header), array(parts)],
+    )?;
     Ok(out.borrow().str().to_owned())
 }
 

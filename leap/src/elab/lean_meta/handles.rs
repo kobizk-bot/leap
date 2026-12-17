@@ -1242,6 +1242,13 @@ impl Handles {
         self.generated_names[1].get(&i).is_some_and(|&o| lean_rt::name::eq(o, name))
     }
 
+    /// The engine metavariable that supplied this name, independent of the current context's binding.
+    pub(super) fn generated_mvar_id(&self, name: Ref<'_, lean_rt::views::Name>) -> Option<u32> {
+        let lean_rt::views::NameView::Num(n) = name.view() else { return None };
+        let i = n.i().to_machine::<u32>()?;
+        self.generated_mvar_name(i, name).then_some(i)
+    }
+
     /// Name a metavariable created by Lean's `MkBinding` from its caller's name generator.
     pub(super) fn binding_mvar_name(&mut self, i: u32, name: Obj<lean_rt::views::Name>) {
         assert!(!self.mvar_name.contains_key(&i));

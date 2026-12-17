@@ -519,7 +519,7 @@ impl<C: Core> Elab<C> {
         let ng = self.new_goal_of(g, new_ty);
         let u1 = self.m.get_level(alpha)?;
         let mt = self.m.infer(motive)?;
-        let u2 = self.motive_level(mt)?;
+        let u2 = self.motive_level(mt, if dep { 2 } else { 1 })?;
         let rec = if dep { "Eq.rec" } else { "Eq.ndrec" };
         let rc = self.m.n(rec);
         let rc = self.m.st().cnst(rc, &[u2, u1]);
@@ -663,20 +663,27 @@ impl<C: Core> Elab<C> {
     }
 
     /// The universe of the sort a motive `∀ xs, Sort u` returns.
-    fn motive_level(&mut self, mt: Expr) -> R<crate::level::Level> {
-        let mut t = mt;
+    /// Peel exactly `arity` leading `Pi` binders from `mt` and return the resulting `Sort` level,
+    /// matching Lean's `mkEqNDRec` (1 binder) and `mkEqRec` (2 binders). Rejects `let`-bound motives
+    /// whose inferred type is a `Sort` directly rather than a function into `Sort`.
+    fn motive_level(&mut self, mt: Expr, arity: usize) -> R<crate::level::Level> {
         let saved = self.m.lctx();
-        let r = loop {
-            t = self.m.whnf(t)?;
-            match self.m.st_ref().get(t) {
-                E::Pi(n, bi, d, b) => {
-                    let x = self.m.push_local(n, d, None, bi, false);
-                    t = self.m.st().instantiate1(b, x);
-                }
-                E::Sort(l) => break Ok(l),
-                _ => break err("motive: sort expected"),
+        let r = (|| {
+            let mut t = mt;
+            for _ in 0..arity {
+                let w = self.m.whnf(t)?;
+                let E::Pi(n, bi, d, b) = self.m.st_ref().get(w) else {
+                    return err("invalid motive");
+                };
+                let x = self.m.push_local(n, d, None, bi, false);
+                t = self.m.st().instantiate1(b, x);
             }
-        };
+            let w = self.m.whnf(t)?;
+            match self.m.st_ref().get(w) {
+                E::Sort(l) => Ok(l),
+                _ => err("invalid motive"),
+            }
+        })();
         self.m.set_lctx(saved);
         r
     }

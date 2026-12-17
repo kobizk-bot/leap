@@ -297,7 +297,7 @@ impl<C: Core> Elab<C> {
             let g = self.main_goal(goals)?;
             let only = stx.arg(3).nargs() > 0;
             let mut ctx = self.simp_ctx(only, &stx.arg(1), &stx.arg(4), super::simp_args::SimpKind::Simp, goals)?;
-            ctx.disch = Self::discharger(&stx.arg(2));
+            ctx.disch = self.discharger(&stx.arg(2));
             let (lhs, _) = self.conv_sides(g)?;
             let r = self.simp_main(&mut ctx, lhs)?;
             return self.conv_apply_simp(r, goals);
