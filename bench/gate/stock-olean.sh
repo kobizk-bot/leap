@@ -5345,9 +5345,14 @@ rm -rf "$adn_dir" "$adn_home"
 
 # Two concurrent `lake-options` processes on a fresh `frontend-options.json` must both succeed via unique temp files.
 foc_dir=$(mktemp -d "${TMPDIR:-/tmp}/leap-foc-XXXXXX")
+foc_home=$w/home-foc
+mkdir -p "$foc_home/.cache/leap/toolchains"
+ln -sfn "$set" "$foc_home/.cache/leap/toolchains/$LEAN_ELAN"
 foc_detail=$(
   set -euo pipefail
+  export HOME="$foc_home"
   mkdir -p "$foc_dir/ws" "$foc_dir/out"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$foc_dir/ws/lean-toolchain"
   cat > "$foc_dir/ws/lakefile.lean" <<'LEAN'
 import Lake
 open Lake DSL
@@ -5357,14 +5362,14 @@ lean_lib Foc where
 LEAN
   printf 'def x := 1\n' > "$foc_dir/ws/Foc.lean"
   # Warm the resolver set once, then remove frontend-options.json and race two concurrent lake-options writers.
-  "$LEAP_ELAB" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/warm.json"
+  "$BIN" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/warm.json"
   for rdir in "$HOME/.cache/leap/resolver"/*; do
     rm -f "$rdir/frontend-options.json" "$rdir"/frontend-options.json.tmp*
   done
   rm -rf "$HOME/.cache/leap/options"
-  "$LEAP_ELAB" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/p1.json" 2> "$foc_dir/out/p1.err" &
+  "$BIN" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/p1.json" 2> "$foc_dir/out/p1.err" &
   pid1=$!
-  "$LEAP_ELAB" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/p2.json" 2> "$foc_dir/out/p2.err" &
+  "$BIN" lake-options "$foc_dir/ws" Foc > "$foc_dir/out/p2.json" 2> "$foc_dir/out/p2.err" &
   pid2=$!
   rc1=0; rc2=0
   wait "$pid1" || rc1=$?
@@ -5388,4 +5393,4 @@ LEAN
 ) 2>&1
 foc_rc=$?
 row frontend-options-concurrent-write $(( foc_rc == 0 )) "$foc_detail"
-rm -rf "$foc_dir"
+rm -rf "$foc_dir" "$foc_home"

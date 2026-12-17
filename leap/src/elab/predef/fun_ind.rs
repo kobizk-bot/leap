@@ -2043,12 +2043,12 @@ mod reserved_tests {
         e.m.info.matchers.insert(matcher, info.clone());
         for s in ["congr_eq_1", "congr_eq_0", "congr_eq_01"] {
             let n = e.m.st.names.str(matcher, s);
-            assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m)) if m == matcher));
+            assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m, _)) if m == matcher));
         }
         let n = e.m.st.names.str(private, "congr_eq_1");
         assert!(e.reserved_name(n).is_none());
         e.m.info.matchers.insert(private, info);
-        assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m)) if m == private));
+        assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m, _)) if m == private));
         for s in ["congr_eq_", "congr_eq_-1", "congr_eq_1x"] {
             let n = e.m.st.names.str(matcher, s);
             assert!(e.reserved_name(n).is_none());

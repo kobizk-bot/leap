@@ -361,14 +361,15 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// A matcher's equation `name : ty` (`∀ xs, hs → m … = alt …`): in a file build a constant of the module proved as
-    /// `proveCondEqThm` proves it, otherwise realized as its statement.
-    pub(in crate::elab) fn add_match_eqn(&mut self, for_const: Name, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
+    /// A matcher's equation `name : ty` (`∀ xs, hs → m … = alt …`): in a file build proved by `proveEqThm`
+    /// (`rfl`, else via `m.congr_eq_{alt_idx+1}`), otherwise realized as its statement.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::elab) fn add_match_eqn(&mut self, for_const: Name, alt_idx: usize, num_discrs: usize, num_overlaps: usize, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
         if !self.in_file {
             self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
             return Ok(());
         }
-        let value = self.prove_cond_eq_thm(for_const, ty, 0, 0)?;
+        let value = self.prove_match_eqn(for_const, alt_idx, num_discrs, num_overlaps, ty)?;
         self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         self.fork_on_add(super::decl::AuxKind::Thm, false);
         Ok(())
@@ -766,7 +767,7 @@ pub(in crate::elab) enum Reserved {
     UnfoldEqn(Name),
     ConstUnfoldEqn(Name),
     MatchEqn(Name),
-    MatchCongrEq(Name),
+    MatchCongrEq(Name, usize),
     FunInd(Name, bool),
     FunCases(Name, bool),
     /// A lattice-theoretic fixpoint's (co)induction principle: its function, whether the clique's, whether strong.
@@ -831,8 +832,12 @@ impl<C: Core> Elab<C> {
         if s == "else_eq" {
             return self.m.info().sparse_cases_on.contains_key(&p).then_some(Reserved::SparseCasesOnEq(p));
         }
-        if s.strip_prefix("congr_eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())) {
-            return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p));
+        if let Some(k) = s.strip_prefix("congr_eq_")
+            && !k.is_empty()
+            && k.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(idx) = k.parse::<usize>()
+        {
+            return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p, idx));
         }
         let eqn = s.strip_prefix("eq_").is_some_and(|idx| !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()));
         if !eqn && !matches!(s.as_str(), "eq_def" | "eq_unfold" | "splitter") {
@@ -891,8 +896,10 @@ impl<C: Core> Elab<C> {
             Some(Reserved::MatchEqn(m)) => {
                 self.match_eqns(m)?;
             }
-            Some(Reserved::MatchCongrEq(m)) => {
-                self.match_congr_eqns(m)?;
+            Some(Reserved::MatchCongrEq(m, idx)) => {
+                if let Some(alt_idx) = idx.checked_sub(1) {
+                    self.match_congr_eqn(m, alt_idx)?;
+                }
             }
             Some(Reserved::FunInd(d, unfolding)) => {
                 self.derive_induction(unfolding, d)?;

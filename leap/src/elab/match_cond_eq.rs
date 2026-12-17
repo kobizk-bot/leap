@@ -8,6 +8,95 @@ use crate::meta::{Ctx, MKind, R, err, msg_data::MsgData};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
+    /// Lean 4.37 `MatchEqs.proveEqThm`: prove a match equation by `rfl`, or by instantiating `m.congr_eq_{alt_idx+1}`.
+    pub(super) fn prove_match_eqn(&mut self, matcher: Name, alt_idx: usize, num_discrs: usize, num_overlaps: usize, ty: Expr) -> R<Expr> {
+        let saved = self.m.lctx();
+        self.m.set_lctx(Ctx::default());
+        let result = (|| {
+            let ty = self.m.instantiate_mvars(ty);
+            let root = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+            let (fvars, goal) = self.intros_fvars(self.mvar_id(root))?;
+            let overlap_hyps = &fvars[fvars.len().saturating_sub(num_overlaps)..];
+            self.refl_or_prove(
+                |me| {
+                    let mut gs = vec![goal];
+                    Ok(me.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs))?.is_ok())
+                },
+                |me| {
+                    let saved_ctx = me.m.lctx();
+                    me.m.set_lctx(me.m.mdecl(goal).lctx);
+                    let r = (|| {
+                        let target = me.goal_type(goal);
+                        let Some((_, lhs, _)) = me.match_eq(target)? else {
+                            return err("equality expected");
+                        };
+                        let congr_eqn = me.match_congr_eqn(matcher, alt_idx)?;
+                        let (f, lhs_args) = me.m.st_ref().app_args(lhs);
+                        let lhs_args = lhs_args.to_vec();
+                        let E::Const(_, ls) = me.m.st_ref().get(f) else {
+                            return err("matcher application expected");
+                        };
+                        let ls = me.m.st_ref().levels(ls).to_vec();
+                        let h = me.cnst(congr_eqn, &ls);
+                        let h = me.m.st().apps(h, &lhs_args);
+                        let h_ty = me.m.infer(h)?;
+                        let (args, _) = me.forall_meta_telescope(h_ty);
+                        if args.len() < num_discrs + num_overlaps {
+                            return err("failed to prove match equation using congr_eq, unexpected arity");
+                        }
+                        let num_alt_vars = args.len() - num_discrs - num_overlaps;
+                        let heq = me.m.n("HEq");
+                        for &arg in &args[num_alt_vars..num_alt_vars + num_discrs] {
+                            let arg_ty = me.m.instantiate_mvars(me.m.infer(arg)?);
+                            if let Some(ha) = me.match_app(arg_ty, heq, 4) {
+                                if !me.m.is_def_eq(ha[0], ha[2])? || !me.m.is_def_eq(ha[1], ha[3])? {
+                                    return err("failed to prove match equation using congr_eq");
+                                }
+                                let u = me.m.get_level(ha[0])?;
+                                let p = me.mk_const_app("HEq.refl", &[u], &[ha[0], ha[1]]);
+                                me.m.assign(me.mvar_id(arg), p);
+                            } else if let Some((a_ty, a, b)) = me.match_eq(arg_ty)? {
+                                if !me.m.is_def_eq(a, b)? {
+                                    return err("failed to prove match equation using congr_eq");
+                                }
+                                let u = me.m.get_level(a_ty)?;
+                                let p = me.mk_const_app("Eq.refl", &[u], &[a_ty, a]);
+                                me.m.assign(me.mvar_id(arg), p);
+                            } else {
+                                return err("failed to prove match equation using congr_eq");
+                            }
+                        }
+                        for (&arg, &ov_id) in args[num_alt_vars + num_discrs..].iter().zip(overlap_hyps) {
+                            let ov = me.m.st().fvar(ov_id);
+                            if !me.m.is_def_eq(arg, ov)? {
+                                return err("failed to prove match equation using congr_eq, overlap hypothesis mismatch");
+                            }
+                        }
+                        let proof = me.m.instantiate_mvars(me.m.st().apps(h, &args));
+                        let proof_ty = me.m.instantiate_mvars(me.m.infer(proof)?);
+                        let proof = if let Some(ha) = me.match_app(proof_ty, heq, 4) {
+                            let u = me.m.get_level(ha[0])?;
+                            me.mk_const_app("eq_of_heq", &[u], &[ha[0], ha[1], ha[3], proof])
+                        } else {
+                            proof
+                        };
+                        let proof_ty = me.m.infer(proof)?;
+                        if !me.m.is_def_eq(target, proof_ty)? {
+                            return err("failed to prove match equation using congr_eq");
+                        }
+                        me.m.assign(goal, proof);
+                        Ok(())
+                    })();
+                    me.m.set_lctx(saved_ctx);
+                    r
+                },
+            )?;
+            Ok(self.m.instantiate_mvars(root))
+        })();
+        self.m.set_lctx(saved);
+        result
+    }
+
     pub(super) fn prove_cond_eq_thm(&mut self, matcher: Name, ty: Expr, heq_pos: usize, heq_num: usize) -> R<Expr> {
         let saved = self.m.lctx();
         self.m.set_lctx(Ctx::default());
