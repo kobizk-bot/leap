@@ -986,12 +986,15 @@ pub fn resolve<H: Host>(rt: &mut Rt<H>, p: Ref<'_, Promise>, v: Obj) -> R<()> {
 }
 crate::prim! {
     pub(crate) fn promise_new(rt, _t: Erased, _h: Erased, _w: Erased) -> Obj<Promise> {
-        Ok(new_promise(rt))
+        let p = new_promise(rt);
+        rt.note_ref_created(p.borrow().addr());
+        Ok(p)
     }
 }
 crate::prim! {
     /// `IO.Promise.resolve (v) (p : @&) (world)`: the first resolution wins.
     pub(crate) fn promise_resolve(rt, _t: Erased, v: Obj, p: Ref<Promise>, _w: Erased) -> Obj {
+        rt.note_promise_resolve(p.erase());
         resolve(rt, p, v)?;
         Ok(Obj::scalar(0))
     }

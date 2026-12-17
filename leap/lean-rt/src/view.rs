@@ -448,7 +448,9 @@ impl<T> Obj<StRef<T>> {
 impl<H: Host> Rt<H> {
     /// A new cell holding `v`, in the host's current cell context (`ST.Ref.mk`).
     pub fn new_ref<T>(&mut self, v: Obj<T>) -> Obj<StRef<T>> {
-        Obj::st_ref_in(v, *H::cell_context(self))
+        let obj = Obj::st_ref_in(v, *H::cell_context(self));
+        self.note_ref_created(obj.borrow().addr());
+        obj
     }
 }
 

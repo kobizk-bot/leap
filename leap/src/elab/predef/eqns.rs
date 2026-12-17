@@ -646,10 +646,6 @@ impl<C: Core> Elab<C> {
         if let Some(result) = self.registered_eqns(c) {
             return result;
         }
-        // Declaration replay uses exported equation overrides from the snapshot.
-        if let Some(thms) = self.m.info().eqns.get(&c) {
-            return Ok(Some(thms.clone()));
-        }
         self.generate_eqns(c)
     }
 

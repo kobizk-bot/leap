@@ -68,7 +68,6 @@ fn fork_child_lazy_table_init_and_parent_slot_absorption() {
 
     let layout = emit::Layout {
         profile: false,
-        hot: Default::default(),
         indirect: Default::default(),
         exported: Default::default(),
     };

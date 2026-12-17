@@ -100,6 +100,13 @@ pub(crate) fn advance_next_scope(n: u64) {
     });
 }
 
+/// Restore the thread-local macro-scope counter to a saved checkpoint.
+pub(crate) fn set_next_scope(n: u64) {
+    QUOT.with(|q| {
+        q.borrow_mut().next = n;
+    });
+}
+
 /// Lean's `Name.hash`.
 pub fn name_hash(names: &Names, n: Name) -> u64 {
     names.lean_hash(n)

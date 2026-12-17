@@ -315,6 +315,7 @@ def main():
     (inputs / 'lean-path.txt').write_text(env['LEAN_PATH'] + '\n')
     run([LEAN, '--run', HERE / 'ParseExport.lean', inputs / 'parse.jsonl', *targets], env)
     env['LEAP_LEAN_PATH'] = env['LEAN_PATH'] + ':' + str(ROOT / 'leap/lean-meta/.lake/build/lib/lean')
+    env['LEAP_EQUIV_STOCK_VARIANTS'] = str(HERE / 'stock_variants')
     build = out / 'build'
     if args.deps is None:
         # Lean core's first modules import nothing: the empty set, with the toolchain's builtin entries and parser state.

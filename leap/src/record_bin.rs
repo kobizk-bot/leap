@@ -256,7 +256,6 @@ impl<'a> Encoder<'a> {
                 self.body.push(30); self.name(*module); self.body.push(u8::from(*exported) | (u8::from(*meta) << 1));
             }
             Record::IndirectModUse { name, kind } => { self.body.push(31); self.name(*name); self.string(kind); }
-            Record::Eqns { name, thms } => { self.body.push(32); self.name(*name); self.names(thms); }
             Record::DeprecatedArg { name, old_arg, new_arg } => {
                 self.body.push(33); self.name(*name); self.name(*old_arg); self.opt_name(*new_arg);
             }
@@ -497,7 +496,6 @@ impl<'a> Decoder<'a> {
                 Record::ExtraModUse { module, exported: flags & 1 != 0, meta: flags & 2 != 0 }
             }
             31 => Record::IndirectModUse { name: self.name()?, kind: self.string()? },
-            32 => Record::Eqns { name: self.name()?, thms: self.names()? },
             33 => Record::DeprecatedArg { name: self.name()?, old_arg: self.name()?, new_arg: self.opt_name()? },
             34 => Record::GrindSymbolPrio { name: self.name()?, prio: self.u32()?, scope: self.opt_name()? },
             35 => Record::GrindEmatch {

@@ -1742,8 +1742,6 @@ pub enum Added {
     Coe { name: Name, kind: CoeKind, num_args: u32, coercee: u32 },
     Alias(Name, Name),
     Namespace(Name),
-    /// Mathlib's `@[eqns]` override of a declaration's equation theorems.
-    Eqns(Box<(Name, Vec<Name>)>),
     UnificationHint(Box<UnificationHintEntry>),
 }
 
@@ -1944,9 +1942,6 @@ pub struct Info {
     /// Theorems with Lean's `@[backward_defeq]` tag (definitional equations at default transparency, a superset of
     /// `defeq`), which `dsimp` uses under `backward.defeqAttrib.useBackward`.
     pub backward_defeq: InfoNameSet,
-    /// Mathlib's `@[eqns]` overrides: a declaration's equation theorems, which `getEqnsFor?`
-    /// returns before Lean's own.
-    pub eqns: SharedMap<Name, Vec<Name>>,
     /// Definitions by well-founded recursion and by `partial_fixpoint`, `inductive_fixpoint` or
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
     pub wf_rec: InfoNameSet,
@@ -2047,7 +2042,6 @@ struct View {
     coes: SharedMap<Name, CoeInfo>,
     aliases: SharedMap<Name, Vec<(Name, u32)>>,
     namespaces: crate::name::NameSet,
-    eqns: SharedMap<Name, Vec<Name>>,
     scoped_instances: SharedMap<Name, im::Vector<u32>>,
 }
 
@@ -2573,7 +2567,6 @@ impl Info {
             coes: self.coes.clone(),
             aliases: self.aliases.clone(),
             namespaces: self.namespaces.clone(),
-            eqns: self.eqns.clone(),
             scoped_instances: self.scoped_instances.clone(),
         }
     }
@@ -2590,7 +2583,6 @@ impl Info {
         self.coes = view.coes.clone();
         self.aliases = view.aliases.clone();
         self.namespaces = view.namespaces.clone();
-        self.eqns = view.eqns.clone();
         self.scoped_instances = view.scoped_instances.clone();
     }
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts

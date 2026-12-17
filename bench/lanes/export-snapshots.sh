@@ -34,7 +34,7 @@ for p in "$@"; do
   LEAN_PATH="$lp" LEAN_NUM_THREADS=2 "$exporter/.lake/build/bin/leapexport" "--modules=$dir/modules" "${roots[@]}"
   LEAN_PATH="$lp" LEAN_NUM_THREADS=2 "$lean" --run "$exporter/../TermElab.lean" meta "$dir/meta" "${roots[@]}"
   # Stamped with this checkout's metadata format (export-format.py), as the exporter stamps the module binaries.
-  python3 "$HOME/code/leap/bench/export-format.py" meta HEAD > "$dir/meta/export-format"
+  python3 "$here/../export-format.py" meta HEAD > "$dir/meta/export-format"
   cmp "$dir/meta/modules.txt" "$dir/modules/modules.txt"
   cmp "$(modules "$p")/imports.txt" "$dir/modules/imports.txt"
   [[ $p != comppoly ]] || "$bin" build-env "$dir/modules" "$dir/meta" "$dir/snap"

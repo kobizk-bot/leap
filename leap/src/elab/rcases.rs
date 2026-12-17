@@ -1,4 +1,4 @@
-//! `rcases`, `obtain`, `rintro` (Lean's `Elab/Tactic/RCases.lean`) and Batteries' `by_contra`, on Lean's `MVarId.cases`
+//! `rcases`, `obtain`, and `rintro` (Lean's `Elab/Tactic/RCases.lean`), on Lean's `MVarId.cases`
 //! (`Meta/Tactic/Cases.lean` and the `casesOn` instance of `MVarId.induction`).
 use crate::meta::kabstract::Occurrences;
 use super::Elab;

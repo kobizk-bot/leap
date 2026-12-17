@@ -38,7 +38,7 @@ pub const FORMAT: [(&str, &str); 6] = [
     ("container", "2198efe3c37cc84c3ee29080156c2e90f800a5f98217ed125e0933029e080d7c"),
     ("entries", "692eb6a08cca431fedec3a2d0e613a7d7b75abd0a7479a25718345bc86784192"),
     ("constants", "e7308e45322134fd0d0abaa24f05c8ce169a811ac3c9c531e708da1ec3d12542"),
-    ("records", "ffb7390c127c18fdf44a7eff25bc9d7059ac4dda8b9b30297d0c25b2ca6c0fbe"),
+    ("records", "d4377d902f193d10bcb1fb22283106832c110e1d690b5602104ce7e09019c11b"),
     ("module", "ef773ea0d975e4f35e3d6f1e4966c662c4589a7a18b37389994b9e0d5d015f7e"),
     ("kernel", "389a12c32fa3478993641e9f211e2392efef3d4accb12577918bf8c8fa28f113"),
 ];
@@ -58,7 +58,7 @@ fn format_digest() -> blake3::Hash {
 
 /// `bench/artifact-format.py` reads this digest to compare revisions without running BLAKE3.
 /// A test checks it against [`format_digest`].
-pub const FORMAT_DIGEST: &str = "ef0bcac5d333770ea1140f0b55e030d5eab84ddc388adcf45490e00a79db6071";
+pub const FORMAT_DIGEST: &str = "1c6f5a8f74e4af5ce80b1adb8ea301c3a66369983492dc97c974a66a60f1a835";
 
 /// The toolchain identity every kernel section of the build names and every dependency set records: its format's
 /// digest.

@@ -37,13 +37,12 @@ struct Position {
 pub(super) enum Cause {
     Panic(String),
     Signal(i32),
-    Timeout,
     OutOfMemory,
 }
 
 impl Cause {
     pub fn stage(&self) -> &'static str {
-        match self { Self::Panic(_) => "panic", Self::Signal(_) => "crash", Self::Timeout => "timeout", Self::OutOfMemory => "oom" }
+        match self { Self::Panic(_) => "panic", Self::Signal(_) => "crash", Self::OutOfMemory => "oom" }
     }
 
     pub fn reason(&self) -> String {
@@ -51,7 +50,6 @@ impl Cause {
             Self::Panic(message) => message.clone(),
             Self::Signal(sig) => format!("build worker terminated by {}", leap_sys::process::wait_status(*sig)),
             Self::OutOfMemory => "build worker ran out of memory".into(),
-            Self::Timeout => format!("module exceeded {} CPU seconds", MODULE_CPU_LIMIT.as_secs()),
         }
     }
 }
@@ -120,60 +118,6 @@ impl Drop for WorkDir {
             eprintln!("remove build recovery directory {}: {err}", self.0.display());
         }
     }
-}
-
-/// The CPU time the worker may spend between two module boundaries (entering or leaving a module's build, restore or
-/// stand-in), over its whole process tree: its threads and the kernel process it owns. About twice the heaviest module
-/// of the dependency lane (Mathlib's `Tactic.Inclusion.Extension.Interval`, 3 T instructions). Waiting for another
-/// lane's checkpoint takes no CPU time; a worker that computes without reaching a boundary is stopped wherever it is.
-const MODULE_CPU_LIMIT: Duration = Duration::from_secs(1800);
-
-/// Wait for the worker; whether it was stopped for exceeding [`MODULE_CPU_LIMIT`].
-fn wait_for_worker(worker: &mut Command, active: &Path) -> std::io::Result<(ExitStatus, bool)> {
-    let mut child = worker.spawn()?;
-    let mut previous = None;
-    let mut since = tree_cpu(child.id());
-    let mut last_check = std::time::Instant::now();
-    loop {
-        if let Some(status) = child.try_wait()? { return Ok((status, false)); }
-        if last_check.elapsed() >= Duration::from_secs(1) {
-            last_check = std::time::Instant::now();
-            let position = fs::read(active).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
-            let cpu = tree_cpu(child.id());
-            if position != previous || cpu < since {
-                // A process of the tree that exits takes its time out of the sum.
-                previous = position;
-                since = cpu;
-            } else if cpu - since >= MODULE_CPU_LIMIT {
-                child.kill()?;
-                return Ok((child.wait()?, true));
-            }
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// The CPU time (user and system) of process `pid` and its descendants.
-fn tree_cpu(pid: u32) -> Duration {
-    let ticks = leap_sys::process::clock_ticks_per_sec();
-    let mut total = 0u64;
-    let mut todo = vec![pid];
-    while let Some(p) = todo.pop() {
-        // `utime` and `stime`: fields 14 and 15 of `stat`, the 12th and 13th after the parenthesized command name.
-        if let Some(stat) = fs::read_to_string(format!("/proc/{p}/stat")).ok()
-            && let Some((_, rest)) = stat.rsplit_once(')')
-        {
-            let fields: Vec<&str> = rest.split_whitespace().collect();
-            total += fields.get(11).and_then(|f| f.parse::<u64>().ok()).unwrap_or(0)
-                + fields.get(12).and_then(|f| f.parse::<u64>().ok()).unwrap_or(0);
-        }
-        for task in fs::read_dir(format!("/proc/{p}/task")).into_iter().flatten().flatten() {
-            if let Ok(children) = fs::read_to_string(task.path().join("children")) {
-                todo.extend(children.split_whitespace().filter_map(|c| c.parse::<u32>().ok()));
-            }
-        }
-    }
-    Duration::from_millis(total * 1000 / ticks)
 }
 
 fn parse_oom_kill_counter(text: &str) -> Option<u64> {
@@ -345,12 +289,11 @@ fn run_worker_loop(worker: &mut Command, out: &Path, work: &Path, striped: bool)
         let status_len = striped.then(|| file_len_if_present(&out.join("status.jsonl")));
         let trace_len = striped.then(|| file_len_if_present(&out.join("trace.jsonl")));
         let oom_at_spawn = oom_tracker.as_mut().and_then(|t| { t.sync_idle(); t.snapshot() });
-        let (result, timed_out) = wait_for_worker(worker, &active_file)?;
-        let oom_evidence = !timed_out
-            && result.signal() == Some(libc::SIGKILL)
+        let result = worker.status()?;
+        let oom_evidence = result.signal() == Some(libc::SIGKILL)
             && oom_tracker.as_mut().is_some_and(|t| t.consume_since(oom_at_spawn));
         if let Some(exit) = replay_after(
-            result, timed_out, oom_evidence, &panic_file, &active_file, &mut failures, &mut outside_kernel_losses, out,
+            result, oom_evidence, &panic_file, &active_file, &mut failures, &mut outside_kernel_losses, out,
         )? {
             return Ok(exit);
         }
@@ -445,11 +388,11 @@ fn finalize_terminal_lane_exit(
 /// faulted in is recorded and the build replays without it. `outside_kernel_losses` bounds replays when the kernel is
 /// lost while `active_file` is absent so persistent startup/reconstruction loss exits finitely instead of looping.
 #[allow(clippy::too_many_arguments)]
-fn replay_after(result: ExitStatus, timed_out: bool, oom_evidence: bool, panic_file: &Path, active_file: &Path,
+fn replay_after(result: ExitStatus, oom_evidence: bool, panic_file: &Path, active_file: &Path,
     failures: &mut Failures, outside_kernel_losses: &mut u32, out: &Path) -> std::io::Result<Option<WorkerExit>> {
     let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
     // A cancellation or an external kill still terminates the entire build.
-    let cause = if timed_out { Cause::Timeout } else if oom_evidence { Cause::OutOfMemory } else { match (result.signal(), result.code()) {
+    let cause = if oom_evidence { Cause::OutOfMemory } else { match (result.signal(), result.code()) {
         (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(panic_file)?),
         (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
         _ => {
@@ -490,14 +433,8 @@ fn replay_after(result: ExitStatus, timed_out: bool, oom_evidence: bool, panic_f
             return Ok(Some(WorkerExit { code, detail: Some(detail) }));
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            let detail = if timed_out {
-                eprintln!("file build worker exceeded {} CPU seconds outside a module", MODULE_CPU_LIMIT.as_secs());
-                cause.reason()
-            } else {
-                eprintln!("file build worker crashed outside an active module: {}", cause.reason());
-                cause.reason()
-            };
-            return Ok(Some(WorkerExit { code, detail: Some(detail) }));
+            eprintln!("file build worker crashed outside an active module: {}", cause.reason());
+            return Ok(Some(WorkerExit { code, detail: Some(cause.reason()) }));
         }
         Err(err) => return Err(err),
     };
@@ -541,16 +478,10 @@ pub(super) struct Lanes {
     pub names: Vec<String>,
 }
 
-/// What the lanes' parent watches of a lane (see [`fork_lanes`]).
+/// What the lanes' parent tracks of a lane (see [`fork_lanes`]).
 #[derive(Default)]
 struct Watch {
-    /// The lane's module position.
-    position: Option<Position>,
-    /// Its process tree's CPU time at its last module boundary.
-    since: Duration,
-    /// Whether it was stopped for exceeding [`MODULE_CPU_LIMIT`].
-    stopped: bool,
-    /// The kernel session the zygote's kernel opened for it, whose time counts with the lane's.
+    /// The kernel session the zygote's kernel opened for it.
     kernel: Option<crate::kernel::worker::EndpointId>,
 }
 
@@ -559,11 +490,6 @@ impl Watch {
     /// it would wait for that connection forever and keep its kernel process from retiring.
     fn kill_kernel(&self) {
         if let Some(kernel) = &self.kernel { kernel.cancel(); }
-    }
-
-    /// The CPU time of the lane's kernel session.
-    fn kernel_cpu(&self) -> Duration {
-        self.kernel.map_or(Duration::ZERO, |kernel| Duration::from_nanos(kernel.cpu_times().iter().sum()))
     }
 }
 
@@ -1031,7 +957,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             }
             *dirty = false;
         }
-        *watch = Watch { kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
+        *watch = Watch { kernel: kernel.as_ref().map(|k| k.1) };
         let lane_dir = lanes.root.join(i.to_string());
         let status_len = file_len_if_present(&lane_dir.join("status.jsonl"));
         let trace_len = file_len_if_present(&lane_dir.join("trace.jsonl"));
@@ -1118,9 +1044,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         any
     };
     let mut held_back = false;
-    const WATCH_INTERVAL: Duration = Duration::from_secs(5);
     let mut next_sample = std::time::Instant::now();
-    let mut next_watch = next_sample + WATCH_INTERVAL;
     let (census, mut installs) = (super::census::file(), 0usize);
     loop {
         // Between processes: take what the ended lanes learned, reap any exiting lanes that finished, and fork a lane
@@ -1358,27 +1282,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             next_sample = now + super::memory::SAMPLE_INTERVAL;
             recorder.sample(main);
         }
-        if now >= next_watch {
-            next_watch = now + WATCH_INTERVAL;
-            // A lane that computes past the limit between two module boundaries is stopped and replays without the
-            // module it was in.
-            for (&pid, process) in &running {
-                let i = process.lane;
-                let active = fs::read(works[i].join("active.json")).ok().and_then(|bytes| serde_json::from_slice::<Position>(&bytes).ok());
-                let w = &mut watch[i];
-                let cpu = tree_cpu(pid as u32) + w.kernel_cpu();
-                if active != w.position || cpu < w.since {
-                    // A process of the tree or a checking thread of the session that exits takes its time out of the sum.
-                    w.position = active;
-                    w.since = cpu;
-                } else if !w.stopped && cpu - w.since >= MODULE_CPU_LIMIT {
-                    let _ = leap_sys::process::kill(pid, false);
-                    w.kill_kernel();
-                    w.stopped = true;
-                }
-            }
-        }
-        // Wait for a lane to publish or end, or for the next sample/watchdog tick, whichever comes first.
+        // Wait for a lane to publish or end, or for the next sample tick, whichever comes first.
         use std::os::fd::AsRawFd;
         let dones: Vec<libc::pid_t> = running.iter().filter(|(_, p)| p.done.is_some()).map(|(&pid, _)| pid).collect();
         let mut fds: Vec<libc::pollfd> = std::iter::once(zygote.watch())
@@ -1387,12 +1291,11 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             .chain(zygote.restage_pidfds().into_iter().flatten())
             .chain(zygote.repack_fds())
             .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
-        let next_wake = match (recorder.is_some(), held_back) {
-            (true, _) => next_sample.min(next_watch),
-            (false, true) => (now + super::memory::SAMPLE_INTERVAL).min(next_watch),
-            (false, false) => next_watch,
+        let timeout = match (recorder.is_some(), held_back) {
+            (true, _) => next_sample.saturating_duration_since(std::time::Instant::now()).as_millis() as libc::c_int,
+            (false, true) => super::memory::SAMPLE_INTERVAL.as_millis() as libc::c_int,
+            (false, false) => -1,
         };
-        let timeout = next_wake.saturating_duration_since(std::time::Instant::now()).as_millis() as libc::c_int;
         if let Err(err) = leap_sys::process::poll_fds(&mut fds, timeout) {
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "wait for the lanes: {err}");
         }
@@ -1446,8 +1349,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 }
             }
             let result = leap_sys::process::wait_status(status);
-            let oom_evidence = !watch[i].stopped
-                && result.signal() == Some(libc::SIGKILL)
+            let oom_evidence = result.signal() == Some(libc::SIGKILL)
                 && oom_tracker.consume_since(process.oom_at_fork);
             if unpublished.is_empty() {
                 zygote.lane_ended(i);
@@ -1499,7 +1401,6 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             let outside = outside_kernel_losses.entry(k).or_insert(0);
             let replay = replay_after(
                 result,
-                watch[i].stopped,
                 oom_evidence,
                 &works[i].join("panic.txt"),
                 &works[i].join("active.json"),
@@ -2144,32 +2045,32 @@ mod tests {
         let mut failures = Failures::new();
         let mut outside = 0u32;
         let sigkill = leap_sys::process::wait_status(libc::SIGKILL);
-        let ext_kill = replay_after(sigkill, false, false, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap().unwrap();
+        let ext_kill = replay_after(sigkill, false, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap().unwrap();
         assert_eq!(ext_kill.code, 128 + libc::SIGKILL);
         assert!(ext_kill.detail.as_deref().unwrap().contains("signal"), "{ext_kill:?}");
         assert!(failures.is_empty());
 
         // External SIGTERM cancellation terminates with no retry.
         let sigterm = leap_sys::process::wait_status(libc::SIGTERM);
-        let ext_term = replay_after(sigterm, false, false, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap().unwrap();
+        let ext_term = replay_after(sigterm, false, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap().unwrap();
         assert_eq!(ext_term.code, 128 + libc::SIGTERM);
         assert!(failures.is_empty());
 
         // SIGKILL with OOM counter evidence and partial outputs records Cause::OutOfMemory once and cleans partial outputs.
         fs::write(out.join("M.bin"), b"partial").unwrap();
-        assert_eq!(replay_after(sigkill, false, true, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap(), None);
+        assert_eq!(replay_after(sigkill, true, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap(), None);
         assert!(matches!(failures.get("M").and_then(|f| f.build.as_ref()), Some(Cause::OutOfMemory)));
         assert!(!out.join("M.bin").exists());
 
         // A repeated OOM fault in the same phase terminates (never loops).
-        let oom_rep = replay_after(sigkill, false, true, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap().unwrap();
+        let oom_rep = replay_after(sigkill, true, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap().unwrap();
         assert_eq!(oom_rep.code, 128 + libc::SIGKILL);
         assert!(oom_rep.detail.as_deref().unwrap().contains("out of memory"), "{oom_rep:?}");
 
         // SIGKILL with OOM counter evidence outside any active module terminates (never loops).
         let _ = fs::remove_file(&active_file);
         let mut fresh = Failures::new();
-        let oom_out = replay_after(sigkill, false, true, &panic_file, &active_file, &mut fresh, &mut outside, &out).unwrap().unwrap();
+        let oom_out = replay_after(sigkill, true, &panic_file, &active_file, &mut fresh, &mut outside, &out).unwrap().unwrap();
         assert_eq!(oom_out.code, 128 + libc::SIGKILL);
         assert!(oom_out.detail.as_deref().unwrap().contains("out of memory"), "{oom_out:?}");
 
@@ -2178,10 +2079,10 @@ mod tests {
         let mut kfail = Failures::new();
         fs::write(&panic_file, format!("worker failed: {LOST_IN_REQUEST}")).unwrap();
         let abort_status = leap_sys::process::wait_status(libc::SIGABRT);
-        assert_eq!(replay_after(abort_status, false, false, &panic_file, &active_file, &mut kfail, &mut outside, &out).unwrap(), None);
+        assert_eq!(replay_after(abort_status, false, &panic_file, &active_file, &mut kfail, &mut outside, &out).unwrap(), None);
         assert!(kfail["M"].kernel_lost && kfail["M"].build.is_none());
         // Second LOST_IN_REQUEST with own kernel becomes permanent build failure (not infinite retry).
-        assert_eq!(replay_after(abort_status, false, false, &panic_file, &active_file, &mut kfail, &mut outside, &out).unwrap(), None);
+        assert_eq!(replay_after(abort_status, false, &panic_file, &active_file, &mut kfail, &mut outside, &out).unwrap(), None);
         assert!(kfail["M"].build.is_some());
 
         let _ = fs::remove_dir_all(&dir);
@@ -2208,21 +2109,21 @@ mod tests {
         for expected in 1..=KERNEL_LOSSES {
             let count = outside_by_module.entry(0).or_insert(0);
             assert_eq!(
-                replay_after(abort_status, false, false, &panic_file, &active_file, &mut failures, count, &out).unwrap(),
+                replay_after(abort_status, false, &panic_file, &active_file, &mut failures, count, &out).unwrap(),
                 None,
             );
             assert_eq!(*count, expected);
         }
         let count0 = outside_by_module.entry(0).or_insert(0);
         assert_eq!(
-            replay_after(abort_status, false, false, &panic_file, &active_file, &mut failures, count0, &out).unwrap().map(|e| e.code),
+            replay_after(abort_status, false, &panic_file, &active_file, &mut failures, count0, &out).unwrap().map(|e| e.code),
             Some(128 + libc::SIGABRT),
         );
         // Unrelated module 1 inheriting the lane gets a fresh budget independent of module 0.
         let count1 = outside_by_module.entry(1).or_insert(0);
         assert_eq!(*count1, 0);
         assert_eq!(
-            replay_after(abort_status, false, false, &panic_file, &active_file, &mut failures, count1, &out).unwrap(),
+            replay_after(abort_status, false, &panic_file, &active_file, &mut failures, count1, &out).unwrap(),
             None,
         );
         assert_eq!(*count1, 1);
@@ -2232,13 +2133,13 @@ mod tests {
         fs::write(&panic_file, format!("worker lost: {LOST_IDLE}")).unwrap();
         for expected in 1..=KERNEL_LOSSES {
             assert_eq!(
-                replay_after(abort_status, false, false, &panic_file, &active_file, &mut failures, &mut outside_idle, &out).unwrap(),
+                replay_after(abort_status, false, &panic_file, &active_file, &mut failures, &mut outside_idle, &out).unwrap(),
                 None,
             );
             assert_eq!(outside_idle, expected);
         }
         assert_eq!(
-            replay_after(abort_status, false, false, &panic_file, &active_file, &mut failures, &mut outside_idle, &out).unwrap().map(|e| e.code),
+            replay_after(abort_status, false, &panic_file, &active_file, &mut failures, &mut outside_idle, &out).unwrap().map(|e| e.code),
             Some(128 + libc::SIGABRT),
         );
 
@@ -2249,19 +2150,19 @@ mod tests {
         let mut active_failures = Failures::new();
         let mut active_outside = 0u32;
         assert_eq!(
-            replay_after(abort_status, false, false, &panic_file, &active_file, &mut active_failures, &mut active_outside, &out).unwrap(),
+            replay_after(abort_status, false, &panic_file, &active_file, &mut active_failures, &mut active_outside, &out).unwrap(),
             None,
         );
         assert_eq!(active_outside, 0);
         assert!(active_failures["M"].kernel_lost && active_failures["M"].build.is_none());
         fs::write(&panic_file, format!("M: a kernel process of its own: {LOST_IN_REQUEST}")).unwrap();
         assert_eq!(
-            replay_after(abort_status, false, false, &panic_file, &active_file, &mut active_failures, &mut active_outside, &out).unwrap(),
+            replay_after(abort_status, false, &panic_file, &active_file, &mut active_failures, &mut active_outside, &out).unwrap(),
             None,
         );
         assert!(active_failures["M"].build.is_some());
         assert_eq!(
-            replay_after(abort_status, false, false, &panic_file, &active_file, &mut active_failures, &mut active_outside, &out).unwrap().map(|e| e.code),
+            replay_after(abort_status, false, &panic_file, &active_file, &mut active_failures, &mut active_outside, &out).unwrap().map(|e| e.code),
             Some(128 + libc::SIGABRT),
         );
 

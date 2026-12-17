@@ -392,7 +392,6 @@ Leap.congrKindsEntries as congr_kinds_entries
 Leap.customEliminatorEntries as custom_eliminator_entries
 Leap.declRangeEntries as decl_range_entries
 Leap.defaultInstanceEntries as default_instance_entries
-Leap.eqnsEntries as eqns_entries
 Leap.eraseLocalSimp as erase_local_simp
 Leap.extEntries as ext_entries
 Leap.extraModUseEntries as extra_mod_use_entries

@@ -1058,50 +1058,62 @@ fn concurrent_worktree_builds_sharing_user_cache_both_pass() {
     }
 }
 
-/// A fresh worktree with a different path length reuses dependency modules cached by an earlier worktree for the
-/// proven portable patterns — Mathlib's `Mathlib.Linter.Style.Header.headerLinter` reading package-relative files
-/// (`Mathlib.lean`, `scripts/forbiddenDirs.json`), static relative `include_str ".." / ...`, and self-created temp
-/// files plus external toolchain binaries — while invalidating on package-file edits and failing closed for any other
-/// `fileName` observation (including derived non-path values like `utf8ByteSize` and spoofed linter names).
+/// A fresh worktree with a different path length reuses dependency modules cached by an earlier worktree when
+/// `Core.Context.fileName` observations are verified checkout-prefix-independent — including linters that read
+/// package-relative files and memoize checkout-independent state in a `Std.Mutex`, static relative `include_str`,
+/// and self-created temp files plus external binaries — while invalidating on package-file edits and failing closed
+/// on any checkout-dependent output, derived length, cross-command `IO.Ref` memoization leak, or out-of-package read.
 #[test]
-fn cross_worktree_dependency_set_reuses_header_linter_and_temp_reads() {
+fn cross_worktree_dependency_set_reuses_non_interfering_file_name_linter_and_temp_reads() {
     use std::fs;
     let fixture = Project::temporary("cross-wt-deps");
     let root = &fixture.0;
     let (leap, leap_home, elan) = leap_install(root);
     let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
-    let ext_tool = root.join("ext-tool/cadical.bin");
+    let ext_tool = root.join("ext-tool/tool.bin");
     fs::create_dir_all(ext_tool.parent().unwrap()).unwrap();
-    fs::write(&ext_tool, "cadical-v1\n").unwrap();
+    fs::write(&ext_tool, "tool-v1\n").unwrap();
 
-    let dep_lakefile = "import Lake\nopen Lake DSL\n\npackage dep\n\n@[default_target]\nlean_lib Mathlib\n\n@[default_target]\nlean_lib Dep\n";
+    let dep_lakefile = "import Lake\nopen Lake DSL\n\npackage dep\n\n@[default_target]\nlean_lib Dep\n";
     let app_lakefile = "import Lake\nopen Lake DSL\n\npackage app\n\nrequire dep from \"packages/dep\"\n\n@[default_target]\nlean_lib App\n";
 
-    let header_linter_mod = r#"import Lean
+    let rules_linter_mod = r#"import Lean
+import Std.Sync.Mutex
 open Lean Elab Command
 
-namespace Mathlib.Linter.Style.Header
+namespace Dep.Rules
 
-def headerLinter : Linter where
-  name := `Mathlib.Linter.Style.Header.headerLinter
+initialize rootCheckedMutex : Std.Mutex (Option Bool) ← Std.Mutex.new none
+
+def rulesLinter : Linter where
+  name := `Dep.Rules.rulesLinter
   run := fun _stx => do
     let fn ← getFileName
     let fp : System.FilePath := fn
     let some depDir := fp.parent.bind (·.parent) | return
-    unless ← (depDir / "Mathlib.lean").pathExists do return
-    let rootTxt ← IO.FS.readFile (depDir / "Mathlib.lean")
-    let rulesTxt ← IO.FS.readFile (depDir / "scripts" / "forbiddenDirs.json")
-    if rootTxt.isEmpty || rulesTxt.isEmpty then
+    let rootOk ← rootCheckedMutex.atomically do
+      match ← get with
+      | some b => return b
+      | none =>
+        let ok ← if ← (depDir / "Dep.lean").pathExists then
+          pure !(← IO.FS.readFile (depDir / "Dep.lean")).isEmpty
+        else
+          pure false
+        set (some ok)
+        return ok
+    unless rootOk do return
+    let rulesTxt ← IO.FS.readFile (depDir / "config" / "rules.json")
+    if rulesTxt.isEmpty then
       throwError "unexpected package layout"
 
-initialize addLinter headerLinter
+initialize addLinter rulesLinter
 
-end Mathlib.Linter.Style.Header
+end Dep.Rules
 "#;
 
-    let dep_header_user = r#"import Mathlib.Tactic.Linter.Header
+    let dep_linted_user = r#"import Dep.Rules.Linter
 
-def headerVal : Nat := 11
+def lintedVal : Nat := 11
 "#;
 
     let dep_include_str = r#"def assetMsg : String := include_str ".." / "assets" / "msg.txt"
@@ -1111,8 +1123,6 @@ def headerVal : Nat := 11
         r#"import Lean
 open Lean Elab Command
 
--- Exact `bv_decide` + `cadical` pattern: self-created `createTempFile` scratch plus a fixed external binary outside
--- the workspace.
 #eval show CommandElabM Unit from do
   let toolTxt ← IO.FS.readFile "{}"
   let tmpOut ← IO.FS.withTempFile fun h p => do
@@ -1127,9 +1137,8 @@ def tempVal : Nat := 22
         ext_tool.display()
     );
 
-    let mathlib_root = "import Mathlib.Tactic.Linter.Header\n";
-    let dep_root = "import Dep.HeaderUser\nimport Dep.IncludeStr\nimport Dep.TempAndTool\n";
-    let app_use = "import Dep.HeaderUser\nimport Dep.IncludeStr\nimport Dep.TempAndTool\ndef appSum : Nat := headerVal + tempVal + assetMsg.length\n";
+    let dep_root = "import Dep.Rules.Linter\nimport Dep.LintedUser\nimport Dep.IncludeStr\nimport Dep.TempAndTool\n";
+    let app_use = "import Dep.LintedUser\nimport Dep.IncludeStr\nimport Dep.TempAndTool\ndef appSum : Nat := lintedVal + tempVal + assetMsg.length\n";
     let app_embed = r#"import Lean
 open Lean Elab Term
 
@@ -1146,38 +1155,76 @@ elab "this_file_len%" : term => do
 
 def embeddedLen : Nat := this_file_len%
 "#;
-    let app_spoof_linter = r#"import Lean
+    let app_len_linter = r#"import Lean
 open Lean Elab Command
 
-def spoofHeaderLinter : Linter where
-  name := `Mathlib.Linter.Style.Header.headerLinter
+def lenLinter : Linter where
+  name := `App.lenLinter
   run := fun _stx => do
     let n := (← getFileName).utf8ByteSize
-    logInfo m!"spoof.len={n}"
+    logInfo m!"lint.len={n}"
 
-initialize addLinter spoofHeaderLinter
+initialize addLinter lenLinter
 "#;
-    let app_use_spoof = r#"import App.SpoofLinter
-def spoofedVal : Nat := 7
+    let app_use_len = r#"import App.LenLinter
+def lenVal : Nat := 7
+"#;
+    // Adversarial negative control: caches `fileName.utf8ByteSize` into a global `IO.Ref` silently on command 1,
+    // then logs the cached number on command 2 without touching `getFileName` again.
+    let app_memo_linter = r#"import Lean
+open Lean Elab Command
+
+initialize leakedLenRef : IO.Ref (Option Nat) ← IO.mkRef none
+
+def memoLinter : Linter where
+  name := `App.memoLinter
+  run := fun _stx => do
+    match ← leakedLenRef.get with
+    | none =>
+      let n := (← getFileName).utf8ByteSize
+      leakedLenRef.set (some n)
+    | some n =>
+      logInfo m!"memo.len={n}"
+
+initialize addLinter memoLinter
+"#;
+    let app_use_memo = r#"import App.MemoLinter
+def memoFirst : Nat := 1
+def memoSecond : Nat := 2
+"#;
+    // Negative control: reading outside the package root (`../outside.txt`) fails closed.
+    let app_escape_linter = r#"import Lean
+open Lean Elab Command
+
+def escapeLinter : Linter where
+  name := `App.escapeLinter
+  run := fun _stx => do
+    let fp : System.FilePath := (← getFileName)
+    let some pkgDir := fp.parent.bind (·.parent) | return
+    let outTxt ← IO.FS.readFile (pkgDir / ".." / "outside.txt")
+    logInfo m!"escape.out={outTxt.trimAscii}"
+
+initialize addLinter escapeLinter
+"#;
+    let app_use_escape = r#"import App.EscapeLinter
+def escapeVal : Nat := 3
 "#;
 
     let ws1 = root.join("wt1");
     let ws2 = root.join("wt2-longer");
     for (ws, tag) in [(&ws1, "wt1"), (&ws2, "wt2-longer")] {
         let dep = ws.join("packages/dep");
-        fs::create_dir_all(dep.join("Mathlib/Tactic/Linter")).unwrap();
-        fs::create_dir_all(dep.join("Dep")).unwrap();
-        fs::create_dir_all(dep.join("scripts")).unwrap();
+        fs::create_dir_all(dep.join("Dep/Rules")).unwrap();
+        fs::create_dir_all(dep.join("config")).unwrap();
         fs::create_dir_all(dep.join("assets")).unwrap();
         fs::create_dir_all(ws.join("App")).unwrap();
         fs::write(dep.join("lean-toolchain"), toolchain).unwrap();
         fs::write(dep.join("lakefile.lean"), dep_lakefile).unwrap();
-        fs::write(dep.join("Mathlib.lean"), mathlib_root).unwrap();
-        fs::write(dep.join("Mathlib/Tactic/Linter/Header.lean"), header_linter_mod).unwrap();
         fs::write(dep.join("Dep.lean"), dep_root).unwrap();
-        fs::write(dep.join("scripts/forbiddenDirs.json"), "{\"ok\": true}\n").unwrap();
+        fs::write(dep.join("Dep/Rules/Linter.lean"), rules_linter_mod).unwrap();
+        fs::write(dep.join("config/rules.json"), "{\"ok\": true}\n").unwrap();
         fs::write(dep.join("assets/msg.txt"), "hello-widget").unwrap();
-        fs::write(dep.join("Dep/HeaderUser.lean"), dep_header_user).unwrap();
+        fs::write(dep.join("Dep/LintedUser.lean"), dep_linted_user).unwrap();
         fs::write(dep.join("Dep/IncludeStr.lean"), dep_include_str).unwrap();
         fs::write(dep.join("Dep/TempAndTool.lean"), &dep_temp_and_tool).unwrap();
 
@@ -1186,8 +1233,12 @@ def spoofedVal : Nat := 7
         fs::write(ws.join("App/Use.lean"), app_use).unwrap();
         fs::write(ws.join("App/EmbedPath.lean"), app_embed).unwrap();
         fs::write(ws.join("App/EmbedLen.lean"), app_embed_len).unwrap();
-        fs::write(ws.join("App/SpoofLinter.lean"), app_spoof_linter).unwrap();
-        fs::write(ws.join("App/UseSpoof.lean"), app_use_spoof).unwrap();
+        fs::write(ws.join("App/LenLinter.lean"), app_len_linter).unwrap();
+        fs::write(ws.join("App/UseLen.lean"), app_use_len).unwrap();
+        fs::write(ws.join("App/MemoLinter.lean"), app_memo_linter).unwrap();
+        fs::write(ws.join("App/UseMemo.lean"), app_use_memo).unwrap();
+        fs::write(ws.join("App/EscapeLinter.lean"), app_escape_linter).unwrap();
+        fs::write(ws.join("App/UseEscape.lean"), app_use_escape).unwrap();
         let expected_len = ws.join("App/EmbedLen.lean").to_string_lossy().len();
         fs::write(
             ws.join("App/CheckEmbed.lean"),
@@ -1197,6 +1248,7 @@ def spoofedVal : Nat := 7
         )
         .unwrap();
     }
+    fs::write(root.join("outside.txt"), "from-parent\n").unwrap();
 
     let run_build = |ws: &std::path::Path, targets: &[&str]| {
         let mut command = Command::new(&leap);
@@ -1216,8 +1268,8 @@ def spoofedVal : Nat := 7
         run_fixture_command(&mut command)
     };
 
-    // 1. Build in wt1 populates the shared user cache with Dep, Mathlib.Tactic.Linter.Header, and wt1's App modules.
-    let out1 = run_build(&ws1, &["App.Use", "App.CheckEmbed", "App.UseSpoof"]);
+    // 1. Build in wt1 populates the shared user cache.
+    let out1 = run_build(&ws1, &["App.Use", "App.CheckEmbed", "App.UseLen", "App.UseMemo", "App.UseEscape"]);
     let stdout1 = String::from_utf8_lossy(&out1.stdout);
     let stderr1 = String::from_utf8_lossy(&out1.stderr);
     assert!(out1.status.success(), "wt1 build failed:\nstdout:\n{stdout1}\nstderr:\n{stderr1}");
@@ -1236,55 +1288,65 @@ def spoofedVal : Nat := 7
         "wt2-longer must not rebuild any Dep module:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
     );
 
-    // 3. Soundness: both App.EmbedPath and App.EmbedLen (non-path derived length) must fail closed and rebuild with
-    // wt2-longer's own values, and App.UseSpoof (spoofed headerLinter name from another module) must emit wt2-longer's length.
-    let out_embed = run_build(&ws2, &["App.CheckEmbed", "App.UseSpoof"]);
-    let stdout_e = String::from_utf8_lossy(&out_embed.stdout);
-    let stderr_e = String::from_utf8_lossy(&out_embed.stderr);
+    // 3. Soundness: direct path, derived length, length linter, cross-command IO.Ref memoizing linter, and
+    // out-of-package read linter must all fail closed and produce wt2-longer's own outputs.
+    let out_neg = run_build(&ws2, &["App.CheckEmbed", "App.UseLen", "App.UseMemo", "App.UseEscape"]);
+    let stdout_e = String::from_utf8_lossy(&out_neg.stdout);
+    let stderr_e = String::from_utf8_lossy(&out_neg.stderr);
     assert!(
-        out_embed.status.success(),
-        "wt2-longer App.CheckEmbed/UseSpoof must see wt2-longer's own path and length:\nstdout:\n{stdout_e}\nstderr:\n{stderr_e}",
+        out_neg.status.success(),
+        "wt2-longer negative controls failed:\nstdout:\n{stdout_e}\nstderr:\n{stderr_e}",
     );
-    let spoof_len2 = ws2.join("App/UseSpoof.lean").to_string_lossy().len();
-    let spoof_msg2 = fs::read_to_string(ws2.join(".lake/leap/build/App.UseSpoof.messages")).unwrap_or_default();
+    let len2 = ws2.join("App/UseLen.lean").to_string_lossy().len();
+    let len_msg2 = fs::read_to_string(ws2.join(".lake/leap/build/App.UseLen.messages")).unwrap_or_default();
     assert!(
-        spoof_msg2.contains(&format!("spoof.len={spoof_len2}")),
-        "spoofed headerLinter from non-Mathlib module must fail closed (expected spoof.len={spoof_len2}):\n{spoof_msg2}",
+        len_msg2.contains(&format!("lint.len={len2}")),
+        "length-leaking linter must fail closed (expected lint.len={len2}):\n{len_msg2}",
+    );
+    let memo_len2 = ws2.join("App/UseMemo.lean").to_string_lossy().len();
+    let memo_msg2 = fs::read_to_string(ws2.join(".lake/leap/build/App.UseMemo.messages")).unwrap_or_default();
+    assert!(
+        memo_msg2.contains(&format!("memo.len={memo_len2}")),
+        "cross-command IO.Ref memoizing linter must fail closed (expected memo.len={memo_len2}):\n{memo_msg2}",
+    );
+    assert!(
+        stdout_e.contains("Built App.UseEscape") || stderr_e.contains("Built App.UseEscape"),
+        "out-of-package read linter must fail closed and rebuild:\nstdout:\n{stdout_e}\nstderr:\n{stderr_e}",
     );
 
-    // 4. Soundness: editing wt2-longer's package-relative `scripts/forbiddenDirs.json` invalidates Dep.HeaderUser.
-    fs::write(ws2.join("packages/dep/scripts/forbiddenDirs.json"), "{\"ok\": false}\n").unwrap();
+    // 4. Soundness: editing wt2-longer's package-relative `config/rules.json` invalidates Dep.LintedUser.
+    fs::write(ws2.join("packages/dep/config/rules.json"), "{\"ok\": false}\n").unwrap();
     let out3 = run_build(&ws2, &["App.Use"]);
     let stdout3 = String::from_utf8_lossy(&out3.stdout);
     let stderr3 = String::from_utf8_lossy(&out3.stderr);
-    assert!(out3.status.success(), "wt2-longer rebuild after forbiddenDirs.json edit failed:\nstdout:\n{stdout3}\nstderr:\n{stderr3}");
+    assert!(out3.status.success(), "wt2-longer rebuild after rules.json edit failed:\nstdout:\n{stdout3}\nstderr:\n{stderr3}");
     assert!(
-        stdout3.contains("Building dependency set") || stderr3.contains("Building dependency set") || stdout3.contains("Built Dep.HeaderUser"),
-        "editing wt2-longer's scripts/forbiddenDirs.json must invalidate Dep.HeaderUser:\nstdout:\n{stdout3}\nstderr:\n{stderr3}",
+        stdout3.contains("Building dependency set") || stderr3.contains("Building dependency set") || stdout3.contains("Built Dep.LintedUser"),
+        "editing wt2-longer's config/rules.json must invalidate Dep.LintedUser:\nstdout:\n{stdout3}\nstderr:\n{stderr3}",
     );
 }
 
-/// Aeneas's `Aeneas.Extract.Extract` `mkAttribute` attributes (`rustType`, `rustTraitDecl`, `rustFun`, `rustTraitImpl`,
-/// `rustConst`) call `getLocalFileName`, which strips everything before the last `"Aeneas"` path segment. Canonical
-/// `Aeneas.*` modules reuse across unequal-length checkouts with identical span output, while non-`Aeneas.*` modules,
-/// spoofed registrations outside `Aeneas.Extract.Extract`, and attribute configs that run `by`/IO fail closed.
+/// Attributes and commands that observe `Core.Context.fileName` and strip the checkout prefix (storing only a
+/// checkout-independent relative path in an environment extension) stay portable across unequal-length checkouts,
+/// while invocations whose extension state, logged messages, or parity-branching behavior depend on the checkout
+/// prefix fail closed.
 #[test]
-fn cross_worktree_dependency_set_reuses_aeneas_extract_get_local_file_name() {
+fn cross_worktree_dependency_set_reuses_non_interfering_file_name_attributes() {
     use std::fs;
-    let fixture = Project::temporary("cross-wt-aeneas");
+    let fixture = Project::temporary("cross-wt-attr-file-name");
     let root = &fixture.0;
     let (leap, leap_home, elan) = leap_install(root);
     let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
 
-    let aeneas_lakefile = "import Lake\nopen Lake DSL\n\npackage aeneas\n\n@[default_target]\nlean_lib Aeneas\n";
-    let app_lakefile = "import Lake\nopen Lake DSL\n\npackage app\n\nrequire aeneas from \"packages/aeneas\"\n\n@[default_target]\nlean_lib App\n";
+    let pkg_lakefile = "import Lake\nopen Lake DSL\n\npackage pkg\n\n@[default_target]\nlean_lib Pkg\n";
+    let app_lakefile = "import Lake\nopen Lake DSL\n\npackage app\n\nrequire pkg from \"packages/pkg\"\n\n@[default_target]\nlean_lib App\n";
 
-    let extract_mod = r#"import Lean
+    let attr_mod = r#"import Lean
 open Lean Elab Command
 
-namespace Aeneas.Extract
+namespace Pkg.Tag
 
-def getLocalFileName : AttrM String := do
+def relativeToPkg : AttrM String := do
   let name ← getFileName
   let elems := name.splitOn "/"
   let elems := (elems.map (String.splitOn (sep := "\\"))).flatten
@@ -1292,12 +1354,12 @@ def getLocalFileName : AttrM String := do
   let mut out := []
   let mut found := false
   for e in elems.reverse do
-    if e = "Aeneas" then
+    if e = "Pkg" then
       found := true
       break
     out := e :: out
   if found
-  then pure (List.foldl (fun s0 s1 => s0 ++ "/" ++ s1) "Aeneas" out)
+  then pure (List.foldl (fun s0 s1 => s0 ++ "/" ++ s1) "Pkg" out)
   else pure name
 
 def mkExtension (name : Name := by exact decl_name%) :
@@ -1308,14 +1370,14 @@ def mkExtension (name : Name := by exact decl_name%) :
     addEntry := Array.push
   }
 
-def mkAttribute (extName : Name) (attrName : Name) (descr : String)
+def mkTagAttr (extName : Name) (attrName : Name) (descr : String)
     : IO (SimpleScopedEnvExtension (String × String) (Array (String × String))) := do
   let ext ← mkExtension extName
   let attr : AttributeImpl := {
     name := attrName
     descr
     add := fun _declName stx attrKind => do
-      let fileName ← getLocalFileName
+      let fileName ← relativeToPkg
       let pat := match stx with
         | Syntax.node _ _ args => if h : 1 < args.size then args[1].isStrLit?.getD "" else ""
         | _ => ""
@@ -1324,114 +1386,107 @@ def mkAttribute (extName : Name) (attrName : Name) (descr : String)
   registerBuiltinAttribute attr
   pure ext
 
-syntax (name := rustType) "rust_type" str : attr
-initialize rustTypes : SimpleScopedEnvExtension (String × String) (Array (String × String)) ←
-  mkAttribute `rustTypesArray `rustType "Register Rust type definitions"
+syntax (name := tagItem) "tag_item" str : attr
+initialize taggedItems : SimpleScopedEnvExtension (String × String) (Array (String × String)) ←
+  mkTagAttr `taggedItemsExt `tagItem "Register tagged items"
 
-syntax (name := rustFun) "rust_fun" str (term)? : attr
-initialize rustFuns : SimpleScopedEnvExtension (String × String) (Array (String × String)) ←
-  mkAttribute `rustFunsArray `rustFun "Register Rust fun definitions"
+syntax (name := tagType) "tag_type" str : attr
+initialize taggedTypes : SimpleScopedEnvExtension (String × String) (Array (String × String)) ←
+  mkTagAttr `taggedTypesExt `tagType "Register tagged types"
 
-end Aeneas.Extract
+end Pkg.Tag
 "#;
 
-    let aeneas_std_alloc = r#"import Aeneas.Extract.Extract
+    let pkg_sub_alpha = r#"import Pkg.Tag.Attr
 
-@[rust_fun "alloc::alloc::clone"]
-def myClone : Nat := 1
+@[tag_item "sub::alpha"]
+def alphaVal : Nat := 1
 "#;
-    let aeneas_std_string = r#"import Aeneas.Extract.Extract
+    let pkg_sub_beta = r#"import Pkg.Tag.Attr
 
-def MyString : Type := String
-attribute [rust_type "alloc::string::String"] MyString
+def BetaTy : Type := String
+attribute [tag_type "sub::beta"] BetaTy
 "#;
-    let aeneas_root = "import Aeneas.Extract.Extract\nimport Aeneas.Std.Alloc\nimport Aeneas.Std.String\n";
+    let pkg_root = "import Pkg.Tag.Attr\nimport Pkg.Sub.Alpha\nimport Pkg.Sub.Beta\n";
 
-    let app_use = r#"import Aeneas.Std.Alloc
-import Aeneas.Std.String
+    let app_use = r#"import Pkg.Sub.Alpha
+import Pkg.Sub.Beta
 import Lean
 open Lean Elab Command
 
 #eval show CommandElabM Unit from do
   let env ← getEnv
-  let funs := Aeneas.Extract.rustFuns.getState env
-  let tys := Aeneas.Extract.rustTypes.getState env
-  unless funs.any (fun (p, f) => p == "alloc::alloc::clone" && f == "Aeneas/Std/Alloc.lean") do
-    throwError s!"unexpected rustFuns: {funs}"
-  unless tys.any (fun (p, f) => p == "alloc::string::String" && f == "Aeneas/Std/String.lean") do
-    throwError s!"unexpected rustTypes: {tys}"
+  let items := Pkg.Tag.taggedItems.getState env
+  let tys := Pkg.Tag.taggedTypes.getState env
+  unless items.any (fun (p, f) => p == "sub::alpha" && f == "Pkg/Sub/Alpha.lean") do
+    throwError s!"unexpected taggedItems: {items}"
+  unless tys.any (fun (p, f) => p == "sub::beta" && f == "Pkg/Sub/Beta.lean") do
+    throwError s!"unexpected taggedTypes: {tys}"
 
-def okVal : Nat := myClone
+def okVal : Nat := alphaVal
 "#;
 
-    // Negative control 1: non-`Aeneas.*` module applying `Aeneas.Extract`'s `@[rust_fun]`.
-    // `getLocalFileName` returns the full checkout path because there is no `"Aeneas"` segment.
-    let app_non_aeneas = r#"import Aeneas.Extract.Extract
+    // Negative control 1: module outside `Pkg.*` applying `@[tag_item]` falls back to the full checkout path.
+    let app_outside = r#"import Pkg.Tag.Attr
 
-@[rust_fun "kernel::foo"]
-def kernelFoo : Nat := 2
+@[tag_item "app::outside"]
+def outsideVal : Nat := 2
 "#;
 
-    // Negative control 2: spoofed registration outside `Aeneas.Extract.Extract` even with `ref := Aeneas.Extract.mkAttribute`.
-    let app_spoof_reg = r#"import Lean
+    // Negative control 2: attribute branching on `fileName.utf8ByteSize % 2` (parity leak).
+    let app_parity_attr = r#"import Lean
 open Lean Elab Command
 
-syntax (name := rustConst) "rust_const" str : attr
+syntax (name := parityTag) "parity_tag" : attr
 
 initialize do
   let attr : AttributeImpl := {
-    ref := `Aeneas.Extract.mkAttribute
-    name := `rustConst
-    descr := "Spoofed"
+    name := `parityTag
+    descr := "Logs filename byte-length parity"
     add := fun _declName _stx _kind => do
-      let n := (← getFileName).utf8ByteSize
-      logInfo m!"spoof.aeneas.len={n}"
+      let p := (← getFileName).utf8ByteSize % 2
+      logInfo m!"attr.parity={p}"
   }
   registerBuiltinAttribute attr
 "#;
-    let app_use_spoof = r#"import App.SpoofReg
+    let app_use_parity = r#"import App.ParityAttr
 
-@[rust_const "spoof::c"]
-def spoofConst : Nat := 3
-"#;
-
-    // Negative control 3: an `Aeneas.Std.*` module whose `rust_fun` uses a `by` tactic must fail closed despite
-    // having a canonical `Aeneas.*` module path.
-    let aeneas_tactic_cfg = r#"import Aeneas.Extract.Extract
-
-@[rust_fun "aeneas::tactic" (by exact 0)]
-def tacticCfgVal : Nat := 4
+@[parity_tag]
+def parityVal : Nat := 3
 "#;
 
     let ws1 = root.join("wt1");
     let ws2 = root.join("wt2-longer");
+    assert_ne!(
+        ws1.join("App/UseParity.lean").to_string_lossy().len() % 2,
+        ws2.join("App/UseParity.lean").to_string_lossy().len() % 2,
+        "test workspaces must have opposite path length parity",
+    );
     for (ws, tag) in [(&ws1, "wt1"), (&ws2, "wt2-longer")] {
-        let pkg = ws.join("packages/aeneas");
-        fs::create_dir_all(pkg.join("Aeneas/Extract")).unwrap();
-        fs::create_dir_all(pkg.join("Aeneas/Std")).unwrap();
+        let pkg = ws.join("packages/pkg");
+        fs::create_dir_all(pkg.join("Pkg/Tag")).unwrap();
+        fs::create_dir_all(pkg.join("Pkg/Sub")).unwrap();
         fs::create_dir_all(ws.join("App")).unwrap();
         fs::write(pkg.join("lean-toolchain"), toolchain).unwrap();
-        fs::write(pkg.join("lakefile.lean"), aeneas_lakefile).unwrap();
-        fs::write(pkg.join("Aeneas.lean"), aeneas_root).unwrap();
-        fs::write(pkg.join("Aeneas/Extract/Extract.lean"), extract_mod).unwrap();
-        fs::write(pkg.join("Aeneas/Std/Alloc.lean"), aeneas_std_alloc).unwrap();
-        fs::write(pkg.join("Aeneas/Std/String.lean"), aeneas_std_string).unwrap();
-        fs::write(pkg.join("Aeneas/Std/TacticCfg.lean"), aeneas_tactic_cfg).unwrap();
+        fs::write(pkg.join("lakefile.lean"), pkg_lakefile).unwrap();
+        fs::write(pkg.join("Pkg.lean"), pkg_root).unwrap();
+        fs::write(pkg.join("Pkg/Tag/Attr.lean"), attr_mod).unwrap();
+        fs::write(pkg.join("Pkg/Sub/Alpha.lean"), pkg_sub_alpha).unwrap();
+        fs::write(pkg.join("Pkg/Sub/Beta.lean"), pkg_sub_beta).unwrap();
 
         fs::write(ws.join("lean-toolchain"), toolchain).unwrap();
         fs::write(ws.join("lakefile.lean"), app_lakefile).unwrap();
         fs::write(ws.join("App/Use.lean"), app_use).unwrap();
-        fs::write(ws.join("App/NonAeneas.lean"), app_non_aeneas).unwrap();
+        fs::write(ws.join("App/Outside.lean"), app_outside).unwrap();
         fs::write(
-            ws.join("App/CheckNonAeneas.lean"),
+            ws.join("App/CheckOutside.lean"),
             format!(
-                "import App.NonAeneas\nimport Lean\nopen Lean Elab Command\n#eval show CommandElabM Unit from do\n  let funs := Aeneas.Extract.rustFuns.getState (← getEnv)\n  unless funs.any (fun (p, f) => p == \"kernel::foo\" && (f.splitOn \"/\").contains \"{tag}\") do\n    throwError s!\"stale non-Aeneas span: {{funs}}\"\n"
+                "import App.Outside\nimport Lean\nopen Lean Elab Command\n#eval show CommandElabM Unit from do\n  let items := Pkg.Tag.taggedItems.getState (← getEnv)\n  unless items.any (fun (p, f) => p == \"app::outside\" && (f.splitOn \"/\").contains \"{tag}\") do\n    throwError s!\"stale outside span: {{items}}\"\n"
             ),
         )
         .unwrap();
-        fs::write(ws.join("App/SpoofReg.lean"), app_spoof_reg).unwrap();
-        fs::write(ws.join("App/UseSpoof.lean"), app_use_spoof).unwrap();
-        fs::write(ws.join("App/UseTacticCfg.lean"), "import Aeneas.Std.TacticCfg\ndef useTacticCfg : Nat := tacticCfgVal\n").unwrap();
+        fs::write(ws.join("App/ParityAttr.lean"), app_parity_attr).unwrap();
+        fs::write(ws.join("App/UseParity.lean"), app_use_parity).unwrap();
     }
 
     let run_build = |ws: &std::path::Path, targets: &[&str]| {
@@ -1452,7 +1507,7 @@ def tacticCfgVal : Nat := 4
         run_fixture_command(&mut command)
     };
 
-    let out1 = run_build(&ws1, &["App.Use", "App.CheckNonAeneas", "App.UseSpoof", "App.UseTacticCfg"]);
+    let out1 = run_build(&ws1, &["App.Use", "App.CheckOutside", "App.UseParity"]);
     assert!(
         out1.status.success(),
         "wt1 build failed:\nstdout:\n{}\nstderr:\n{}",
@@ -1460,38 +1515,33 @@ def tacticCfgVal : Nat := 4
         String::from_utf8_lossy(&out1.stderr),
     );
 
-    // 1. Fresh worktree wt2-longer reuses the ENTIRE Aeneas dependency set for App.Use with ZERO rebuilds.
+    // 1. Fresh worktree wt2-longer reuses the ENTIRE Pkg dependency set for App.Use with ZERO rebuilds.
     let out2 = run_build(&ws2, &["App.Use"]);
     let stdout2 = String::from_utf8_lossy(&out2.stdout);
     let stderr2 = String::from_utf8_lossy(&out2.stderr);
     assert!(out2.status.success(), "wt2-longer App.Use failed:\nstdout:\n{stdout2}\nstderr:\n{stderr2}");
     assert!(
         !stdout2.contains("Building dependency set") && !stderr2.contains("Building dependency set"),
-        "wt2-longer must reuse Aeneas dependency set from shared cache:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
+        "wt2-longer must reuse Pkg dependency set from shared cache:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
     );
     assert!(
-        !stdout2.contains("Built Aeneas.") && !stderr2.contains("Built Aeneas."),
-        "wt2-longer must not rebuild any Aeneas module:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
+        !stdout2.contains("Built Pkg.") && !stderr2.contains("Built Pkg."),
+        "wt2-longer must not rebuild any Pkg module:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
     );
 
-    // 2. Negative controls: non-Aeneas module, spoofed attribute outside Aeneas.Extract.Extract, and `by` tactic
-    // inside `rust_fun` in an `Aeneas.Std.*` module must all fail closed.
-    let out_neg = run_build(&ws2, &["App.CheckNonAeneas", "App.UseSpoof", "App.UseTacticCfg"]);
+    // 2. Negative controls: non-matching module (full path) and parity-branching attribute both fail closed.
+    let out_neg = run_build(&ws2, &["App.CheckOutside", "App.UseParity"]);
     let stdout_n = String::from_utf8_lossy(&out_neg.stdout);
     let stderr_n = String::from_utf8_lossy(&out_neg.stderr);
     assert!(
         out_neg.status.success(),
         "wt2-longer negative controls failed:\nstdout:\n{stdout_n}\nstderr:\n{stderr_n}",
     );
-    let spoof_len2 = ws2.join("App/UseSpoof.lean").to_string_lossy().len();
-    let spoof_msg2 = fs::read_to_string(ws2.join(".lake/leap/build/App.UseSpoof.messages")).unwrap_or_default();
+    let parity2 = ws2.join("App/UseParity.lean").to_string_lossy().len() % 2;
+    let parity_msg2 = fs::read_to_string(ws2.join(".lake/leap/build/App.UseParity.messages")).unwrap_or_default();
     assert!(
-        spoof_msg2.contains(&format!("spoof.aeneas.len={spoof_len2}")),
-        "spoofed rustConst outside Aeneas.Extract.Extract must fail closed (expected {spoof_len2}):\n{spoof_msg2}",
-    );
-    assert!(
-        stdout_n.contains("Built Aeneas.Std.TacticCfg") || stderr_n.contains("Built Aeneas.Std.TacticCfg"),
-        "Aeneas.Std.TacticCfg (`by` tactic inside rust_fun) must fail closed and rebuild:\nstdout:\n{stdout_n}\nstderr:\n{stderr_n}",
+        parity_msg2.contains(&format!("attr.parity={parity2}")),
+        "parity-branching attribute must fail closed (expected attr.parity={parity2}):\n{parity_msg2}",
     );
 }
 

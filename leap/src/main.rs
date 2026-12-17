@@ -23,7 +23,6 @@ mod parse;
 mod core;
 mod pp;
 mod pretty;
-mod probe;
 mod tactic_dump;
 mod record;
 mod record_bin;
@@ -270,10 +269,6 @@ fn command() {
         Some("syntax-check") => {
             // syntax-check STOCK P=ROOT=ENV...: the syntax-extending commands' constants and parser entries against stock's.
             elab::syntax_cmds::check::main(&args[2..]);
-        }
-        Some("probe") => {
-            let mut m = load(&args[2]);
-            probe::run(&mut m);
         }
         _ => {
             eprintln!("usage: leap-elab build-env MODULES META DIR");

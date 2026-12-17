@@ -37,6 +37,7 @@ Toolchain, update, and cache commands:
 
 - `leap update` (alias `leap self-update`): installs the newest release for each installed Lean version and for the latest release's Lean version, reporting each change. Flags: `--check` (check without installing), `--prune` (remove older releases from `~/.leap/toolchains`), or `leap update <TAG>` (install a specific release).
 - `leap toolchain list|install <VERSION>|remove <VERSION>`: lists installed and published toolchains, installs a toolchain for a Lean version (for example `leap toolchain install 4.36.0`), or removes one.
+- `leap cache get`: fetches Leap's prebuilt dependency cache for the workspace (in Mathlib projects, use `leap cache get` for Leap's cache; `leap exe cache get` and `lake exe cache get` run Mathlib's own cache executable for stock `.olean` files).
 - `leap cache status` / `leap cache clean`: inspects or clears cached build data under `~/.cache/leap` while keeping installed toolchains.
 - Each release records its artifact format in `metadata.json` beside its tarball; artifacts built under a different format rebuild automatically on first use.
 - **Uninstall:** remove `~/.leap`, `~/.cache/leap`, and the `PATH` line added to your shell profile.

@@ -174,6 +174,9 @@ fn raw_st_ref_field0_owned(cell: Ref<'_>) -> Obj {
 
 fn raw_st_ref_set_field0<C: Core>(rt: &mut Rt<H<C>>, cell: Ref<'_>, new_field0: Obj) -> R<()> {
     let mut st = lean_rt::prims::sys::swap_ref(rt, cell, Obj::scalar(0))?;
+    if st.borrow().is_shared() {
+        st = st.borrow().copy_ctor();
+    }
     st.set(0, new_field0);
     lean_rt::prims::sys::ref_set(rt, cell, st)
 }

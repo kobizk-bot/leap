@@ -21,7 +21,6 @@
 {"declRanges":["Lex"],"range":[46,0,0,48,3,3],"selection":[47,4,4,47,7,7]}
 {"defeq":["id_eq"]}
 {"elabAsElim":["Lex","rec"]}
-{"eqns":["FreeAlgebra","ι"],"thms":[["FreeAlgebra","ι_def"]]}
 {"grind":["grind"],"ext":["Std","ExtHashMap","ext_getKey_getElem?"],"scope":null}
 {"ext":["Fin","ext"],"priority":1000,"keys":["const:Fin:1","*"],"scope":null}
 {"structure":["STWorld"],"fieldNames":[],"fields":[],"parents":[],"resolutionOrder":[["STWorld"]]}

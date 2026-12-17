@@ -405,7 +405,7 @@ pub(in crate::elab) struct LeanMessageLog(Obj<lean::MessageLog>);
 /// The snapshot tasks Lean code logged (`Core.State.snapshotTasks`, `logSnapshotTask`), reported after the messages of
 /// the log they were logged in, in the order logged (`report_task_logs`), as stock's frontend reports them.
 #[derive(Clone)]
-pub(in crate::elab) struct LeanSnapshotTasks(Obj<Tasks>);
+pub(in crate::elab) struct LeanSnapshotTasks(pub(super) Obj<Tasks>);
 
 /// The suspended Lean caller owns the state reference for the duration of the native call.
 #[derive(Clone)]

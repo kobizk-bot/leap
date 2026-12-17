@@ -79,7 +79,7 @@ pub(super) mod compiler;
 mod epochs;
 pub(super) mod lifetimes;
 mod maps;
-pub(super) use realize::{K_MODULES, cell_context, check_global_constant, owned as retain_value, published as publish_value, retain_cell_value};
+pub(super) use realize::{BOOTSTRAP_CONTEXT, K_MODULES, cell_context, check_global_constant, enter_cell_invocation, leave_cell_invocation, owned as retain_value, published as publish_value, retain_cell_value};
 
 pub(super) use async_consts::{K_ASYNC_CONSTS, view_field as async_consts_field};
 
@@ -7090,6 +7090,97 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: 
     Ok(out)
 }
 
+/// Whether two candidate environments `env1` and `env2` (both evolved from `env0` with no native constants added)
+/// have structurally identical kernel fields and extension states (both persistent and plain, including completed
+/// async checked extensions). Fails closed (`false`) if constants changed or extension versions are non-ordinary.
+pub(super) fn environments_equivalent<C: Core>(
+    rt: &mut Rt<H<C>>, env0: Ref<'_>, env1: Env<'_>, env2: Env<'_>,
+) -> R<bool> {
+    let c1 = completed_environment(rt, env0, env1)?;
+    let c2 = completed_environment(rt, env0, env2)?;
+    let e0 = Env::of(env0)?;
+    let e1 = Env::of(c1.borrow())?;
+    let e2 = Env::of(c2.borrow())?;
+    let same_engine_consts = |e: Env<'_>| {
+        if e.constants().same(e0.constants()) {
+            return true;
+        }
+        if !e.engine() || !e0.engine() || e.scope() != e0.scope() {
+            return false;
+        }
+        let epochs = &rt.host.exts.epochs;
+        if e.epoch() != e0.epoch() {
+            let bindings_unchanged = rt.host.exts.added_at.iter().all(|(_, b)| {
+                match (b.seen_by(epochs, e0.epoch()), b.seen_by(epochs, e.epoch())) {
+                    (None, None) => true,
+                    (Some(a), Some(c)) => a.epoch == c.epoch && a.installation == c.installation,
+                    _ => false,
+                }
+            });
+            if !bindings_unchanged {
+                return false;
+            }
+            let new_layers_visible = rt.host.exts.record_layers.bound.iter().any(|b| {
+                b.epoch > e0.epoch() && epochs.sees(e.epoch(), b.epoch)
+            });
+            if new_layers_visible {
+                return false;
+            }
+        }
+        true
+    };
+    let extra_eq = |a: &Option<ExtraConsts>, b: &Option<ExtraConsts>| match (a, b) {
+        (None, None) => true,
+        (Some(ea), Some(eb)) => ea.len() == eb.len() && ea.iter().all(|(k, va)| {
+            eb.get(k).is_some_and(|vb| match (&va.0, &vb.0) {
+                (None, None) => true,
+                (Some(oa), Some(ob)) => oa.borrow().structurally_equal(ob.borrow()),
+                _ => false,
+            })
+        }),
+        _ => false,
+    };
+    if !same_engine_consts(e1)
+        || !same_engine_consts(e2)
+        || (e1.engine()
+            && e2.engine()
+            && !extra_eq(&constants_ref(e1.constants()).extra, &constants_ref(e2.constants()).extra))
+    {
+        return Ok(false);
+    }
+    for f in 1..8 {
+        if f == 3 {
+            continue;
+        }
+        if !e1.kernel.field(f).structurally_equal(e2.kernel.field(f)) {
+            return Ok(false);
+        }
+    }
+    let (v1, v2) = (exts_version(e1.exts())?, exts_version(e2.exts())?);
+    if v1 == v2 {
+        return Ok(true);
+    }
+    if v1 == 0 || v2 == 0 || (v1 & (1 << 63)) != 0 || (v2 & (1 << 63)) != 0 {
+        return Ok(false);
+    }
+    sync_version(rt, v1)?;
+    sync_version(rt, v2)?;
+    let mut keys: Vec<usize> = rt.host.exts.versions[v1 - 1].keys().copied().collect();
+    for &k in rt.host.exts.versions[v2 - 1].keys() {
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    for k in keys {
+        match (realize::version_state(rt, v1, k), realize::version_state(rt, v2, k)) {
+            (None, None) => {}
+            (Some(s1), Some(s2)) if s1.ref_handle().structurally_equal(s2.ref_handle()) => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
 /// The index of Lean's `auxLemmasExt`.
 fn aux_lemmas_ext_index<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
     let ext = lean_rt::calls::aux_lemmas_ext(rt)?;
@@ -8927,7 +9018,7 @@ pub(in crate::elab) fn may_have_verso_module_docs<C: Core>(rt: &mut Rt<H<C>>) ->
     }
     let carried: Vec<usize> = rt.host.exts.carried.iter().copied().collect();
     for idx in carried {
-        if persistent_ext_name(rt, idx)?.is_some_and(|name| name.contains("versoModuleDocExt")) {
+        if persistent_ext_name(rt, idx)?.as_deref() == Some("_private.Lean.DocString.Extension.0.Lean.versoModuleDocExt") {
             return Ok(true);
         }
     }
@@ -12405,37 +12496,18 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
                 continue;
             }
             let m = modules.get(k).ok_or_else(|| Trap("missing effective import".into()))?;
-            let mod_name = name_text(m.to_import().module().erase());
-            let linters_before = if mod_name == "Mathlib.Tactic.Linter.Header" {
-                Some(linters_count(rt)?)
-            } else {
-                None
-            };
-            let prev_aeneas_init = rt.host.in_aeneas_extract_init;
-            if mod_name == "Aeneas.Extract.Extract" {
-                rt.host.in_aeneas_extract_init = true;
-            }
             if let Src::Image(i) = src {
                 let res = run_image_initializers(rt, *i as usize, env_root.ref_handle(), opts, m);
-                rt.host.in_aeneas_extract_init = prev_aeneas_init;
                 if let Err(e) = res? {
                     return Ok(Err(e));
-                }
-                if let Some(before) = linters_before {
-                    wrap_header_linter(rt, before)?;
                 }
                 continue;
             }
             let idx = Obj::<lean_rt::view::Nat>::small(k);
-            let out = lean_rt::calls::run_module_inits(rt, env_root.clone().into_obj(), opts, m, idx.borrow(), Erased);
-            rt.host.in_aeneas_extract_init = prev_aeneas_init;
-            let out = out?;
+            let out = lean_rt::calls::run_module_inits(rt, env_root.clone().into_obj(), opts, m, idx.borrow(), Erased)?;
             // `EST.Out.ok ()` or `EST.Out.error e`.
             if out.borrow().obj_tag() != 0 {
                 return Ok(Err(out.borrow().erase().field(0).to_owned().into_raw()));
-            }
-            if let Some(before) = linters_before {
-                wrap_header_linter(rt, before)?;
             }
             // Only record full completion when `mod.irPhases != .runtime`, so a later `meta` or `inServer`
             // import of the same build module still runs any runtime-phase initializers skipped here.
@@ -12468,52 +12540,6 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
     r
-}
-
-/// How many command linters are currently registered in `Lean.Elab.Command.lintersRef`.
-fn linters_count<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
-    let f = rt.host.fns.linters_ref;
-    let r = rt.call_objs(f, Vec::new())?;
-    let arr = r.borrow().read_ref_cell(false);
-    Ok(arr.borrow().array_size())
-}
-
-/// Wrap `Mathlib.Linter.Style.Header.headerLinter` entries added to `Lean.Elab.Command.lintersRef` at or after
-/// `before_len` (when initializing `Mathlib.Tactic.Linter.Header`) in `leap.macro.scopedHeaderLinter`.
-pub(super) fn wrap_header_linter<C: Core>(rt: &mut Rt<H<C>>, before_len: usize) -> R<()> {
-    let f = rt.host.fns.linters_ref;
-    let scoped = rt.host.fns.scoped_header_linter;
-    let r = rt.call_objs(f, Vec::new())?;
-    let arr = r.borrow().read_ref_cell(false);
-    let len = arr.borrow().array_size();
-    let start = before_len.min(len);
-    let mut changed = false;
-    let mut entries: Vec<Obj> = Vec::with_capacity(len);
-    for i in 0..len {
-        let entry = arr.borrow().array_get(i);
-        let is_header_linter = i >= start
-            && !entry.is_scalar()
-            && matches!(
-                name_text(entry.field(1)).as_str(),
-                "Mathlib.Linter.Style.Header.headerLinter"
-                    | "_private.Mathlib.Tactic.Linter.Header.0.Mathlib.Linter.Style.Header.headerLinter"
-            );
-        if is_header_linter
-            && let orig = entry.field(0)
-            && orig.closure_info().is_some_and(|(fun, _, _)| fun != scoped)
-        {
-            let wrapped = Obj::closure_of(scoped, 5, vec![orig.to_owned()]);
-            entries.push(Obj::ctor(0, [wrapped, entry.field(1).to_owned()], 0));
-            changed = true;
-        } else {
-            entries.push(entry.to_owned());
-        }
-    }
-    if changed {
-        let next = Obj::<lean_rt::view::Array<Any>>::array_of(entries.into_iter()).erase();
-        drop(lean_rt::prims::sys::swap_ref(rt, r.borrow(), next)?);
-    }
-    Ok(())
 }
 
 /// First non-empty extension name in a stock `.olean`'s private `ModuleData.entries` that is not yet registered in

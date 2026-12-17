@@ -154,8 +154,7 @@ const TAGS: [Tag; 15] = [Tag::Meta, Tag::Noncomputable, Tag::AuxRecursor, Tag::C
     Tag::CompletionBlackList];
 
 
-/// Fixed non-simp, non-grind decoded extensions (after stripping any `_private.<mod>.0.` prefix)
-/// whose entries come exclusively from one known `Record` variant.
+/// Fixed non-simp, non-grind decoded extensions whose entries come exclusively from one known `Record` variant.
 const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
     "Lean.declRangeExt",
     "Lean.Meta.instanceExtension",
@@ -163,14 +162,13 @@ const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
     "reducibilityExtra",
     "Lean.Meta.Ext.extExtension",
     "Lean.Meta.coeExt",
-    "Lean.Meta.Grind.symbolPrioExt",
-    "eqnsAttribute",
+    "_private.Lean.Meta.Tactic.Grind.EMatchTheorem.0.Lean.Meta.Grind.symbolPrioExt",
     "Lean.Meta.Rfl.reflExt",
     "Lean.Meta.Monotonicity.monotoneExt",
     "Lean.Meta.congrExtension",
     "Lean.Meta.defaultInstanceExtension",
     "Lean.aliasExtension",
-    "Lean.extraModUses",
+    "_private.Lean.ExtraModUses.0.Lean.extraModUses",
     "Lean.indirectModUseExt",
     "Lean.Elab.Structural.eqnInfoExt",
     "Lean.Elab.WF.eqnInfoExt",
@@ -178,23 +176,23 @@ const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
     "Lean.Meta.customEliminatorExt",
     "Lean.Meta.unificationHintExtension",
     "Lean.noConfusionExt",
-    "Lean.sparseCasesOnExt",
-    "Lean.Meta.sparseCasesOnInfoExt",
+    "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt",
+    "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt",
     "Lean.Meta.congrKindsExt",
     "Lean.Meta.funIndInfoExt",
-    "Lean.structureExt",
+    "_private.Lean.Structure.0.Lean.structureExt",
     "Lean.Meta.Match.Extension.extension",
     "Lean.classExtension",
     "Lean.auxParentProjInfoExt",
     "Lean.projectionFnInfoExt",
-    "Lean.metaExt",
+    "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt",
     "Lean.noncomputableExt",
     "Lean.auxRecExt",
     "Lean.Meta.matcherLikeExt",
     "Lean.defeqAttr",
     "Lean.backwardDefeqAttr",
     "Lean.protectedExt",
-    "Lean.namespacesExt",
+    "_private.Lean.Namespace.0.Lean.namespacesExt",
     "Lean.Elab.Term.elabAsElim",
     "Lean.matchPatternAttr",
     "Lean.Elab.Term.elabWithoutExpectedTypeAttr",
@@ -204,12 +202,11 @@ const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
 ];
 
 /// Number of record target buckets: one per `FIXED_NON_DYNAMIC_EXTS` entry plus one dynamic simp/grind bucket.
-pub(super) const RECORD_BUCKET_COUNT: usize = 45;
-const DYNAMIC_RECORD_BUCKET: u8 = 44;
+pub(super) const RECORD_BUCKET_COUNT: usize = 44;
+const DYNAMIC_RECORD_BUCKET: u8 = 43;
 
-/// Map a persistent extension name to its record target bucket (`0..44` for fixed extensions, `44` for dynamic simp/grind).
+/// Map a persistent extension name to its record target bucket (`0..43` for fixed extensions, `43` for dynamic simp/grind).
 pub(super) fn ext_record_bucket(ext: &str) -> u8 {
-    let ext = ext.rsplit_once(".0.").map_or(ext, |(_, tail)| tail);
     match FIXED_NON_DYNAMIC_EXTS.iter().position(|&e| e == ext) {
         Some(idx) => idx as u8,
         None => DYNAMIC_RECORD_BUCKET,
@@ -225,44 +222,43 @@ pub(super) fn record_bucket_mask(r: &Record) -> u64 {
         Record::Ext { .. } => 1u64 << 4,
         Record::Coe { .. } => 1u64 << 5,
         Record::GrindSymbolPrio { .. } => 1u64 << 6,
-        Record::Eqns { .. } => 1u64 << 7,
-        Record::Refl { .. } => 1u64 << 8,
-        Record::PartialFixpointMonotone { .. } => 1u64 << 9,
-        Record::Congr { .. } => 1u64 << 10,
-        Record::DefaultInstance { .. } => 1u64 << 11,
-        Record::Alias { .. } => 1u64 << 12,
-        Record::ExtraModUse { .. } => 1u64 << 13,
-        Record::IndirectModUse { .. } => 1u64 << 14,
-        Record::StructuralRec { .. } => 1u64 << 15,
-        Record::CustomEliminator { .. } => 1u64 << 18,
-        Record::UnificationHint { .. } => 1u64 << 19,
-        Record::NoConfusion { .. } => 1u64 << 20,
-        Record::SparseCasesOn { .. } => (1u64 << 21) | (1u64 << 22),
-        Record::CongrKinds { .. } => 1u64 << 23,
-        Record::FunIndInfo { .. } => 1u64 << 24,
-        Record::Structure { .. } => 1u64 << 25,
-        Record::Matcher { .. } => 1u64 << 26,
-        Record::Class { .. } => 1u64 << 27,
-        Record::AuxParentProjection { .. } => 1u64 << 28,
-        Record::Projection { .. } => 1u64 << 29,
+        Record::Refl { .. } => 1u64 << 7,
+        Record::PartialFixpointMonotone { .. } => 1u64 << 8,
+        Record::Congr { .. } => 1u64 << 9,
+        Record::DefaultInstance { .. } => 1u64 << 10,
+        Record::Alias { .. } => 1u64 << 11,
+        Record::ExtraModUse { .. } => 1u64 << 12,
+        Record::IndirectModUse { .. } => 1u64 << 13,
+        Record::StructuralRec { .. } => 1u64 << 14,
+        Record::CustomEliminator { .. } => 1u64 << 17,
+        Record::UnificationHint { .. } => 1u64 << 18,
+        Record::NoConfusion { .. } => 1u64 << 19,
+        Record::SparseCasesOn { .. } => (1u64 << 20) | (1u64 << 21),
+        Record::CongrKinds { .. } => 1u64 << 22,
+        Record::FunIndInfo { .. } => 1u64 << 23,
+        Record::Structure { .. } => 1u64 << 24,
+        Record::Matcher { .. } => 1u64 << 25,
+        Record::Class { .. } => 1u64 << 26,
+        Record::AuxParentProjection { .. } => 1u64 << 27,
+        Record::Projection { .. } => 1u64 << 28,
         Record::Tag(tag, _) => match tag {
-            Tag::Meta => 1u64 << 30,
-            Tag::Noncomputable => 1u64 << 31,
-            Tag::AuxRecursor => 1u64 << 32,
-            Tag::CtorElim => 1u64 << 21,
-            Tag::MatcherLike => 1u64 << 33,
-            Tag::Defeq => 1u64 << 34,
-            Tag::BackwardDefeq => 1u64 << 35,
-            Tag::Protected => 1u64 << 36,
-            Tag::Namespace => 1u64 << 37,
-            Tag::ElabAsElim => 1u64 << 38,
-            Tag::MatchPattern => 1u64 << 39,
-            Tag::ElabWithoutExpectedType => 1u64 << 40,
-            Tag::Recursive => 1u64 << 41,
-            Tag::CoeDecl => 1u64 << 42,
-            Tag::CompletionBlackList => 1u64 << 43,
-            Tag::WfRec => 1u64 << 16,
-            Tag::PartialFixpoint => 1u64 << 17,
+            Tag::Meta => 1u64 << 29,
+            Tag::Noncomputable => 1u64 << 30,
+            Tag::AuxRecursor => 1u64 << 31,
+            Tag::CtorElim => 1u64 << 20,
+            Tag::MatcherLike => 1u64 << 32,
+            Tag::Defeq => 1u64 << 33,
+            Tag::BackwardDefeq => 1u64 << 34,
+            Tag::Protected => 1u64 << 35,
+            Tag::Namespace => 1u64 << 36,
+            Tag::ElabAsElim => 1u64 << 37,
+            Tag::MatchPattern => 1u64 << 38,
+            Tag::ElabWithoutExpectedType => 1u64 << 39,
+            Tag::Recursive => 1u64 << 40,
+            Tag::CoeDecl => 1u64 << 41,
+            Tag::CompletionBlackList => 1u64 << 42,
+            Tag::WfRec => 1u64 << 15,
+            Tag::PartialFixpoint => 1u64 << 16,
             _ => 0,
         },
         Record::NoIndex { .. } | Record::Macro { .. } | Record::TermElab { .. } | Record::DeprecatedArg { .. } => 0,
@@ -460,11 +456,6 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
             let (name, ctor) = (nm(rt, *name), nm(rt, *ctor));
             let out = calls::projection_entries(rt, name, ctor, nat(*nparams), nat(*i), *from_class, Erased);
             entries(rt, out, "Leap.projectionEntries")?
-        }
-        Record::Eqns { name, thms } => {
-            let (name, thms) = (nm(rt, *name), names(rt, thms));
-            let out = calls::eqns_entries(rt, name, thms, Erased);
-            entries(rt, out, "Leap.eqnsEntries")?
         }
         Record::Refl { name, keys: ks, scope } => {
             let (name, ks, scope) = (nm(rt, *name), keys(rt, ks)?, opt(rt, *scope));

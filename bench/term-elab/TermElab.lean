@@ -965,23 +965,8 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
           o.emit [("noIndex", j), ("inv", toJson inv),
             ("keys", Json.arr (thms.map fun t => toJson (t.keys.map keyToString)))]
 
-/-- A module's entries of Mathlib's `@[eqns]` overrides (`eqnsAttribute`, a name map extension
-the exporter does not link): declarations with their equation theorems. -/
-unsafe def eqnsEntriesUnsafe (env : Environment) (i : ModuleIdx) : Array (Name × Array Name) := Id.run do
-  let mut out := #[]
-  for (n, es) in env.header.moduleData[i]!.entries do
-    if n == `eqnsAttribute then
-      for e in es do
-        out := out.push (unsafeCast e : Name × Array Name)
-  return out
-
-@[implemented_by eqnsEntriesUnsafe]
-opaque eqnsEntries (env : Environment) (i : ModuleIdx) : Array (Name × Array Name)
-
 /-- Entries that a module adds to extensions, in the order the module adds them. -/
 def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do
-  for (decl, thms) in eqnsEntries env i do
-    o.emit [("eqns", nameToJson decl), ("thms", Json.arr (thms.map nameToJson))]
   -- The module's additional import dependencies (`extraModUses`), which its private data level holds.
   for e in getExtraModUses env i do
     o.emit [("extraModUse", nameToJson e.module), ("exported", toJson e.isExported), ("meta", toJson e.isMeta)]

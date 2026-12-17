@@ -465,7 +465,13 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             // SAFETY: builtin arguments are valid Lean objects for the call.
             unsafe {
                 match bi {
-                    Bi::RefGet | Bi::RefTake => Some(Ref::from_word(a[2]).read_ref_cell(bi == Bi::RefTake).into_raw() as u64),
+                    Bi::RefGet => Some(Ref::from_word(a[2]).read_ref_cell(false).into_raw() as u64),
+                    Bi::RefTake => {
+                        if crate::interp::ref_undo_watching() {
+                            return None;
+                        }
+                        Some(Ref::from_word(a[2]).read_ref_cell(true).into_raw() as u64)
+                    }
                     Bi::StrGet { .. } => {
                         if a[1] & 1 == 0 { return None; }
                         let s: Ref<'_, crate::view::Str> = Ref::from_word(a[0]).cast();

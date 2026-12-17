@@ -91,6 +91,73 @@ impl ModuleMessages {
     fn take(&mut self) -> Vec<String> {
         std::mem::take(self).lines
     }
+
+    pub(super) fn mark(&self) -> ModuleMessagesMark {
+        ModuleMessagesMark {
+            lines_len: self.lines.len(),
+            last_len: self.lines.last().map_or(0, String::len),
+            kernel_mark: self.kernel_mark,
+            open: self.open,
+        }
+    }
+
+    pub(super) fn diff_since(&self, mark: ModuleMessagesMark) -> ModuleMessagesDiff {
+        let mut appended_prefix = String::new();
+        let mut extra_lines = Vec::new();
+        if mark.lines_len > 0 && mark.lines_len <= self.lines.len() {
+            if let Some(prev_last) = self.lines.get(mark.lines_len - 1)
+                && prev_last.len() > mark.last_len
+            {
+                appended_prefix = prev_last[mark.last_len..].to_owned();
+            }
+        }
+        if self.lines.len() > mark.lines_len {
+            extra_lines = self.lines[mark.lines_len..].to_vec();
+        }
+        ModuleMessagesDiff {
+            appended_prefix,
+            extra_lines,
+            open: self.open,
+        }
+    }
+
+    pub(super) fn restore(&mut self, mark: ModuleMessagesMark) {
+        self.lines.truncate(mark.lines_len);
+        if mark.lines_len > 0
+            && let Some(last) = self.lines.last_mut()
+        {
+            last.truncate(mark.last_len);
+        }
+        self.kernel_mark = mark.kernel_mark;
+        self.open = mark.open;
+    }
+
+    pub(super) fn apply_diff(&mut self, mark: ModuleMessagesMark, diff: &ModuleMessagesDiff) {
+        self.restore(mark);
+        if !diff.appended_prefix.is_empty()
+            && mark.lines_len > 0
+            && let Some(last) = self.lines.last_mut()
+        {
+            last.push_str(&diff.appended_prefix);
+        }
+        self.lines.extend(diff.extra_lines.iter().cloned());
+        self.open = diff.open;
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ModuleMessagesMark {
+    lines_len: usize,
+    last_len: usize,
+    kernel_mark: usize,
+    open: bool,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ModuleMessagesDiff {
+    appended_prefix: String,
+    extra_lines: Vec<String>,
+    open: bool,
 }
 
 /// Saving a branch shares the log. A later restore can revisit either branch. The command's snapshot tasks go with

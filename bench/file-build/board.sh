@@ -18,6 +18,7 @@ projects=${*:-comppoly compstark aeneas}
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 for p in $projects; do
   export LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$leap/lean-meta/.lake/build/lib/lean"
+  export LEAP_EQUIV_STOCK_VARIANTS="$here/stock_variants"
   LEAP_TOOLCHAIN=$("$here/../leap-toolchain.sh" "$leap/..")
   export LEAP_TOOLCHAIN
   "$leap/target/release/leap-elab" build "${checkout[$p]}" "$s/deps/$p" \

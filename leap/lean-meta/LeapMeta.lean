@@ -2680,12 +2680,6 @@ them: each declaration's axioms by `Name.lt`, the declarations by `Name.quickLt`
 def exportedAxiomsEntries (es : Array (Name × Array Name)) : Array (Name × Array Name) :=
   (es.map fun (n, axs) => (n, axs.qsort Name.lt)).qsort fun a b => Name.quickLt a.1 b.1
 
-unsafe def eqnsEntryUnsafe (e : EnvExtensionEntry) : Name × Array Name := unsafeCast e
-
-/-- An entry of Mathlib's `eqnsAttribute` (a declaration and its equation theorems). -/
-@[implemented_by eqnsEntryUnsafe]
-opaque eqnsEntry (e : EnvExtensionEntry) : Name × Array Name
-
 /-- The current module's entries of the persistent extension named `n` in `env₀` and `env`. -/
 def persistentEntries (env₀ env : Environment) (n : Name) :
     IO (ModuleEntries EnvExtensionEntry × ModuleEntries EnvExtensionEntry) := do
@@ -2896,6 +2890,9 @@ def namespacesExtName : Name :=
 def sparseCasesOnInfoExtName : Name :=
   Name.mkNum `_private.Lean.Meta.Constructions.SparseCasesOn 0 ++ `Lean.Meta.sparseCasesOnInfoExt
 
+def specCacheExtName : Name :=
+  Name.mkNum `_private.Lean.Compiler.LCNF.Specialize 0 ++ `Lean.Compiler.LCNF.Specialize.specCacheExt
+
 /-- The extensions whose module states take the current module's records (`env::catch_up`) and whose entries the
 module exports from them. -/
 def decodedExtensions : IO (Array Name) := do
@@ -2908,7 +2905,7 @@ def decodedExtensions : IO (Array Name) := do
       classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
-      unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
+      unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
       aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, WF.eqnInfoExt.name,
       PartialFixpoint.eqnInfoExt.name, declRangeExt.name, extraModUses.name, indirectModUseExt.name, Meta.coeDeclAttr.ext.name]
@@ -3028,10 +3025,6 @@ unsafe def addLocalExtEntry (env : Environment) (entries : Array RecordEntry) : 
   let .global e := (unsafeCast r.entry : ScopedEnvExtension.Entry Ext.ExtTheorem)
     | throw <| IO.userError "unexpected namespace on a local ext entry"
   return (Ext.extExtension.addLocalEntry env e, Ext.extExtension.ext.toEnvExtension.idx)
-
-/-- Declaration `n`'s equation theorems `thms` (Mathlib's `@[eqns]`). -/
-unsafe def eqnsEntries (n : Name) (thms : Array Name) : IO (Array RecordEntry) :=
-  return #[recordEntry `eqnsAttribute (n, thms)]
 
 /-- Reflexivity lemma `n` (`@[refl]`) with discrimination keys `keys`, global when `scope` is anonymous. -/
 unsafe def reflEntries (n : Name) (keys : Array DiscrTree.Key) (scope : Name) : IO (Array RecordEntry) :=
@@ -3344,7 +3337,7 @@ def recordExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
       reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
-      namespacesExtName, `eqnsAttribute, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
+      namespacesExtName, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       sparseCasesOnInfoExtName,
@@ -3575,14 +3568,6 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
       if old.find? n != some status && !(status matches .semireducible && getReducibilityStatusCore env₀ n matches .semireducible) then
         out := out.push (record [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", Json.null)],
           #[recordEntry reducibilityCoreExt.name (n, status)])
-  if changed.contains `eqnsAttribute then
-    if let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == `eqnsAttribute) then
-      -- The declarations `env` gives equations beyond `env₀` (the extension exports its state as a whole).
-      let old : NameSet := (moduleEntries env₀ ext).foldl (fun s e => s.insert (eqnsEntry e).1) {}
-      for e in moduleEntries env ext do
-        let (n, thms) := eqnsEntry e
-        unless old.contains n do
-          out := out.push (record [("eqns", nameToJson n), ("thms", Json.arr (thms.map nameToJson))], #[⟨`eqnsAttribute, e⟩])
   for (attr, ext) in ← grindExtensions do
     unless changed.contains ext.ext.name do continue
     out := out ++ (← scopedRecords ext fun es => return es.toArray.map fun entry =>
@@ -5330,10 +5315,9 @@ def optName : Option Name → Json
   | some n => nameToJson n
   | none => Json.null
 
-/-- Extension `ext`'s entries in module data `d`, the extension found by its name or, a private extension, by its
-user name. -/
+/-- Extension `ext`'s entries in module data `d`, matching `ext`'s exact registered name. -/
 unsafe def stockEntries (α : Type) (d : ModuleData) (ext : Name) : Array α :=
-  match d.entries.find? fun (n, _) => n == ext || privateToUserName n == ext with
+  match d.entries.find? fun (n, _) => n == ext with
   | some (_, es) => es.map fun e => unsafeCast e
   | none => #[]
 
@@ -5357,22 +5341,22 @@ declarations). `d` is its private part's data. -/
 unsafe def stockCompilerUses (d : ModuleData) : Array Name × Array Name := Id.run do
   let mut uses : NameSet := {}
   let mut keys : NameSet := {}
-  for ext in [`Lean.Compiler.LCNF.baseExt, `Lean.Compiler.LCNF.monoExt] do
+  for ext in [Compiler.LCNF.baseExt.name, Compiler.LCNF.monoExt.name] do
     for decl in stockEntries (Compiler.LCNF.Decl .pure) d ext do
       if let .code c := decl.value then uses := lcnfUses c uses
-  for e in stockEntries Compiler.LCNF.Specialize.CacheEntry d `Lean.Compiler.LCNF.Specialize.specCacheExt do
+  for e in stockEntries Compiler.LCNF.Specialize.CacheEntry d specCacheExtName do
     uses := uses.insert e.declName
     keys := e.key.getUsedConstants.foldl (·.insert ·) keys
   return (uses.toArray, keys.toArray)
 
 /-- The names of the IR declarations of a stock module's IR data `d` (`declMapExt`'s entries). -/
 unsafe def irNames (d : ModuleData) : Array Name :=
-  (stockEntries IR.Decl d `Lean.IR.declMapExt).map (·.name)
+  (stockEntries IR.Decl d IR.declMapExt.name).map (·.name)
 
 /-- Of each function of `names`, the interface ([`irSig`]) and reduced-arity positions ([`irVia`]) of its declaration
 in a stock module's IR data `d`, whose `declMapExt` entries are sorted by name; none when it has none. -/
 unsafe def irHeadsAt (d : ModuleData) (names : Array Name) : Array (Option (String × Option String)) :=
-  let decls := stockEntries IR.Decl d `Lean.IR.declMapExt
+  let decls := stockEntries IR.Decl d IR.declMapExt.name
   names.map fun n =>
     (decls.binSearch (IR.Decl.extern n #[] default default) (fun a b => Name.quickLt a.name b.name)).map fun d =>
       (irSig d, irVia d)
@@ -5398,7 +5382,7 @@ unsafe def find? {α} [Inhabited α] (m : StockModule) (ext n : Name) : Option �
 
 /-- `getStructureInfo?`: the module's structure, or one of its imports'. -/
 unsafe def structureInfo? (m : StockModule) (n : Name) : Option StructureInfo :=
-  (stockEntries StructureInfo m.data `Lean.structureExt).binSearch { structName := n } StructureInfo.lt
+  (stockEntries StructureInfo m.data structureExtName).binSearch { structName := n } StructureInfo.lt
     <|> getStructureInfo? m.env n
 
 /-- Whether the module or its imports have the constant `n`. -/
@@ -5462,7 +5446,7 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
   let status := (m.find? (α := ReducibilityStatus) reducibilityCoreExt.name n).getD .semireducible
   if status != .semireducible then
     emit [("reducibility", j), ("status", reducibilityToString status), ("scope", Json.null)]
-  if let some info := (stockEntries StructureInfo m.data `Lean.structureExt).binSearch { structName := n } StructureInfo.lt then
+  if let some info := (stockEntries StructureInfo m.data structureExtName).binSearch { structName := n } StructureInfo.lt then
     let default? f := m.fnForField? mkDefaultFnOfProjFn n f
     let fields := info.fieldNames.filterMap fun f =>
       info.fieldInfo.binSearch { fieldName := f, projFn := default, subobject? := none, binderInfo := default }
@@ -5495,10 +5479,10 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
       ("uElimPos", toJson m.uElimPos?),
       ("discrInfos", Json.arr (m.discrInfos.map fun d => Json.mkObj [("hName", optName d.hName?)])),
       ("overlaps", Json.arr overlaps)]
-  if let some s := m.find? (α := SparseCasesOnInfo) `Lean.Meta.sparseCasesOnInfoExt n then
+  if let some s := m.find? (α := SparseCasesOnInfo) sparseCasesOnInfoExtName n then
     emit [("sparseCasesOn", j), ("indName", nameToJson s.indName), ("majorPos", s.majorPos),
       ("arity", s.arity), ("ctors", Json.arr (s.insterestingCtors.map nameToJson))]
-  else if m.tagged `Lean.sparseCasesOnExt n then emit [("ctorElim", j)]
+  else if m.tagged sparseCasesOnExtName n then emit [("ctorElim", j)]
   if m.tagged Elab.Term.elabAsElim.ext.name n then emit [("elabAsElim", j)]
   if m.tagged Elab.Term.elabWithoutExpectedTypeAttr.ext.name n then emit [("elabWithoutExpectedType", j)]
   if m.tagged Meta.coeDeclAttr.ext.name n then emit [("coeDecl", j)]
@@ -5509,7 +5493,7 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
     emit [("auxRecursor", j)]
   if m.tagged Meta.matcherLikeExt.name n then emit [("matcherLike", j)]
   if m.tagged Meta.completionBlackListExt.name n then emit [("completionBlackList", j)]
-  if m.tagged `Lean.metaExt n then emit [("meta", j)]
+  if m.tagged metaExtName n then emit [("meta", j)]
   if m.tagged noncomputableExt.name n then emit [("noncomputable", j)]
   if m.tagged matchPatternAttr.ext.name n then emit [("matchPattern", j)]
   if let some info := m.find? (α := NoConfusionInfo) noConfusionExt.name n then
@@ -5556,8 +5540,6 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
     emit [("stockRecordsTrace", Json.str s!"{mod}: entries of {d.entries.toList.filterMap fun (n, es) => if es.isEmpty then none else some n}")]
   let scopedIn (α : Type) (ext : Name) : Array (ScopedEnvExtension.Entry α) := stockEntries _ d ext
   -- `emitModuleEntries`.
-  for (decl, thms) in stockEntries (Name × Array Name) d `eqnsAttribute do
-    emit [("eqns", nameToJson decl), ("thms", Json.arr (thms.map nameToJson))]
   for e in stockEntries ExtraModUse d extraModUses.name do
     emit [("extraModUse", nameToJson e.module), ("exported", toJson e.isExported), ("meta", toJson e.isMeta)]
   for e in stockEntries IndirectModUse d indirectModUseExt.name do
@@ -5685,7 +5667,7 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
           ("patterns", Json.arr (t.patterns.toArray.map exprJson)), ("symbols", Json.arr (t.symbols.toArray.map headJson)),
           ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("cnstrs", Json.arr (t.cnstrs.toArray.map cnstrJson)),
           ("scope", scope)]
-  for e in scopedIn Grind.SymbolPriorityEntry `Lean.Meta.Grind.symbolPrioExt do
+  for e in scopedIn Grind.SymbolPriorityEntry grindSymbolPrioExtName do
     let (scope, e) := scopeOf e
     emit [("grindSymbolPrio", nameToJson e.declName), ("prio", e.prio), ("scope", scope)]
   -- `emitConstant` of each constant, then the aliases and namespaces.
@@ -5693,7 +5675,7 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
   discard <| constants.toIO { fileName := "<stock records>", fileMap := default, options := {}, maxHeartbeats := 0 } { env }
   for (a, t) in stockEntries AliasEntry d aliasExtension.name do
     emit [("alias", nameToJson a), ("target", nameToJson t)]
-  for n in stockEntries Name d `Lean.namespacesExt do
+  for n in stockEntries Name d namespacesExtName do
     unless n.isAnonymous do
       emit [("namespace", nameToJson n)]
   out.get

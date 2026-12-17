@@ -2867,12 +2867,10 @@ pub enum Source {
 
 /// The LLVM IR of a module, `decls` its IR declarations, `name` and `image_hash` its identity, `source` what they are
 /// read from, `symbol` its descriptor's symbol.
-/// Where a module's functions go in the library: whether each function marks that it ran (a profiling build, for the
-/// runtime's report of the functions that ran), and the functions that ran in profiled workloads, placed together
-/// (`lean_hot`) so that a run's code fills few pages.
+/// Where a module's functions go in the library: whether each function keeps frame pointers and internal symbols
+/// (a profiling build, for perf call graphs through native code).
 pub struct Layout {
     pub profile: bool,
-    pub hot: rustc_hash::FxHashSet<String>,
     /// The functions the runtime does not run from their IR (primitives, host replacements, expansions): calls of
     /// them go through the module's table even when the module declares them.
     pub indirect: rustc_hash::FxHashSet<String>,
@@ -3242,12 +3240,7 @@ done:
     }
     // The module's table: allocated lazily on first use in each runtime thread (`@modidx == 0` hits null slot 0).
     // Kept out-of-line with `preserve_mostcc` so callers emit a single 5-byte call in `entry:` with no extra blocks.
-    let table_sec = if !layout.hot.is_empty() && codes.iter().any(|(h, _, _, _)| layout.hot.contains(&name_string(h.name()))) {
-        " section \"lean_hot\""
-    } else {
-        ""
-    };
-    let _ = writeln!(out, "define internal preserve_mostcc ptr @lean_table(ptr %ctx) noinline nounwind{table_sec} {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load atomic i64, ptr @modidx monotonic, align 8\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %ready = icmp ne ptr %tab, null\n  br i1 %ready, label %ok, label %init, !prof !2\ninit:\n  %tab2 = call preserve_mostcc ptr @cold.init_table(ptr %ctx, ptr @{symbol})\n  ret ptr %tab2\nok:\n  ret ptr %tab\n}}\n");
+    let _ = writeln!(out, "define internal preserve_mostcc ptr @lean_table(ptr %ctx) noinline nounwind {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load atomic i64, ptr @modidx monotonic, align 8\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %ready = icmp ne ptr %tab, null\n  br i1 %ready, label %ok, label %init, !prof !2\ninit:\n  %tab2 = call preserve_mostcc ptr @cold.init_table(ptr %ctx, ptr @{symbol})\n  ret ptr %tab2\nok:\n  ret ptr %tab\n}}\n");
     // The runtime's functions native code calls only off its fast paths, through deduplicated thunks that keep every
     // register but the result: the fast path around such a call keeps its values in registers it need not save.
     for (name, off, ret, params) in COLD {
@@ -3330,9 +3323,6 @@ ask:
         };
         let fi = funs.len();
         let fname = name_string(head.name());
-        // In a library with a hot list, the functions that ran in the measured workloads are laid out together, and the
-        // rest are compiled for size.
-        let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else if layout.hot.is_empty() { "" } else { " optsize" };
         let always_plain = collect_plain(code);
         let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, always_plain, plain: Vec::new(), null: false, used_table: false };
         f.block(&code.body);
@@ -3365,7 +3355,7 @@ ask:
         let sym = if exported { direct_symbol(&fname, layout) } else { symbol_of(&sym_name, "") };
         // A function only its module calls has no symbol, but in a profiling library, whose symbols name it for perf.
         let linkage = if exported { "hidden" } else if layout.profile { "internal" } else { "private" };
-        let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}) nounwind{section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
+        let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}) nounwind {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
         if layout.profile {
             let _ = writeln!(out, "  %hit = getelementptr i8, ptr @hits, i64 {fi}\n  store i8 1, ptr %hit");
         }

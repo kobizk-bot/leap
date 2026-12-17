@@ -50,7 +50,6 @@
 {"termElab":["Qq","termQl(_)"],"decl":["Qq","_aux_Qq_Macro___elabRules_Qq_termQl(_)_1"],"scope":null}
 {"simproc":["ExistsAndEq","existsAndEq"],"set":["simprocAttr"],"post":false,"keys":["const:Exists:2","*","*"],"scope":null}
 {"elabWithoutExpectedType":["asymm_of"]}
-{"eqns":["Aeneas","Std","UScalar","max"],"thms":[["Aeneas","Std","UScalar","max_def"]]}
 {"simp":["simp"],"thm":["Set","image_smul"],"proof":["Set","image_smul"],"levelParams":[],"inv":false,"keys":["const:Set.image:4","*","*","const:HSMul.hSMul:5","*","*","*","*","*","*"],"priority":1000,"post":true,"perm":false,"rfl":true,"scope":["Pointwise"]}
 {"partialFixpointMonotone":["Lean","Order","MonadTail","monotone_bind_right"],"keys":["const:Bind.bind:6","*","*","*","*","*","*"],"scope":["Lean","Order","MonadTail"]}
 {"deprecatedArg":["ExceptCpsT","runK"],"oldArg":["s"],"newArg":null}

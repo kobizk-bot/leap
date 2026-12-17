@@ -751,7 +751,6 @@ impl LspBase {
             info.coes = Default::default();
             info.aliases = Default::default();
             info.namespaces = Default::default();
-            info.eqns = Default::default();
             info.scoped_instances = Default::default();
             info.inst_view = Default::default();
             info.entry_rank = Default::default();

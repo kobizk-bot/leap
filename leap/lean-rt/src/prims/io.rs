@@ -89,13 +89,17 @@ pub struct Io {
 }
 
 /// One file read observed during elaboration: the raw path Lean passed to `IO.FS.Handle.mk`, its cwd-anchored
-/// lexical absolute path, and whether it originated from builtin static-relative `include_str`.
+/// lexical absolute path, whether it originated from a package-relative read (`include_str` or verified
+/// non-interfering `fileName`-relative read), and (when redirected through `path_redirect`) its pre-redirect
+/// lexical absolute path.
 #[derive(Default, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct ObservedRead {
     pub raw: std::path::PathBuf,
     pub abs: std::path::PathBuf,
     #[serde(default)]
     pub source_relative: bool,
+    #[serde(skip)]
+    pub redirected_from: Option<std::path::PathBuf>,
 }
 
 /// What Lean code observed of the world outside the process, through the primitives that read it: each path made
@@ -130,6 +134,9 @@ pub struct Observed {
     /// Unique temporary directories created (`IO.FS.createTempDir`) during this observation window.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub created_temp_dirs: std::collections::BTreeSet<std::path::PathBuf>,
+    /// Whether Lean code opened/modified/removed a filesystem path outside its own created temporary files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrote_non_temp: bool,
 }
 
 /// A process Lean code started: its program, arguments, absolute working directory and the variables it set or unset
@@ -185,11 +192,29 @@ impl Observed {
         self.listed.extend(other.listed);
         self.stat.extend(other.stat);
         self.lstat.extend(other.lstat);
+        self.stat_untracked |= other.stat_untracked;
         self.real.extend(other.real);
         self.env.extend(other.env);
         self.spawned.extend(other.spawned);
         self.created_temps.extend(other.created_temps);
         self.created_temp_dirs.extend(other.created_temp_dirs);
+        self.wrote_non_temp |= other.wrote_non_temp;
+    }
+
+    /// Whether this observation bucket has no recorded events at all.
+    pub fn is_empty(&self) -> bool {
+        self.read.is_empty()
+            && self.read_details.is_empty()
+            && self.listed.is_empty()
+            && self.stat.is_empty()
+            && self.lstat.is_empty()
+            && !self.stat_untracked
+            && self.real.is_empty()
+            && self.env.is_empty()
+            && self.spawned.is_empty()
+            && self.created_temps.is_empty()
+            && self.created_temp_dirs.is_empty()
+            && !self.wrote_non_temp
     }
 
     /// Whether `path` refers to a unique temporary file or directory created by this observation window itself.
@@ -273,6 +298,14 @@ impl Io {
     }
     fn is_observing(&self) -> bool {
         (!self.observed_frozen && self.observed.is_some()) || self.observed_after.is_some()
+    }
+    /// Whether filesystem/world observations are currently being recorded.
+    pub fn is_observing_active(&self) -> bool {
+        !self.observed_frozen && self.observed.is_some()
+    }
+    /// Temporarily replace the primary observation bucket, returning the previous one.
+    pub fn swap_observed(&mut self, next: Option<Observed>) -> Option<Observed> {
+        std::mem::replace(&mut self.observed, next)
     }
     fn note_rename(&mut self, dst: &std::path::Path) {
         let abs = absolute_path(dst);
@@ -583,9 +616,18 @@ crate::prim! {
             let raw = if redirected { resolved.clone() } else { std::path::PathBuf::from(path.str()) };
             let abs = absolute_path(&resolved);
             let source_relative = rt.io.source_relative_read;
+            let redirected_from = redirected.then(|| lexical_abs(std::path::Path::new(path.str())));
             observe(rt, |o| {
                 o.read.insert(abs.clone());
-                o.read_details.insert(ObservedRead { raw, abs, source_relative });
+                o.read_details.insert(ObservedRead { raw, abs, source_relative, redirected_from });
+            });
+        }
+        if mode != 0 {
+            let abs = lexical_abs(&resolved);
+            observe(rt, |o| {
+                if !o.is_created_temp(&abs) {
+                    o.wrote_non_temp = true;
+                }
             });
         }
         // Opening a regular file, or creating one, does not wait for another process (a FIFO's open does).
@@ -887,8 +929,9 @@ fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
                     // invalidates on deletion, edit, or replacement by a directory while preserving warm hits.
                     let raw = if redirected { p.clone() } else { std::path::PathBuf::from(path.str()) };
                     let source_relative = rt.io.source_relative_read;
+                    let redirected_from = redirected.then(|| lexical_abs(std::path::Path::new(path.str())));
                     observe(rt, |o| {
-                        o.read_details.insert(ObservedRead { raw, abs, source_relative });
+                        o.read_details.insert(ObservedRead { raw, abs, source_relative, redirected_from });
                     });
                 } else {
                     observe(rt, |o| {
@@ -909,8 +952,9 @@ fn metadata_of<H: Host>(rt: &mut Rt<H>, path: Ref, follow: bool) -> R<Obj> {
                     // symlink replacing an absent path is never conflated with `ENOENT`.
                     let raw = if redirected { p.clone() } else { std::path::PathBuf::from(path.str()) };
                     let source_relative = rt.io.source_relative_read;
+                    let redirected_from = redirected.then(|| lexical_abs(std::path::Path::new(path.str())));
                     observe(rt, |o| {
-                        o.read_details.insert(ObservedRead { raw, abs, source_relative });
+                        o.read_details.insert(ObservedRead { raw, abs, source_relative, redirected_from });
                     });
                 } else {
                     observe(rt, |o| {
@@ -955,12 +999,16 @@ crate::prim! {
                 let _ = std::fs::create_dir_all(parent);
             }
         }
+        let abs = lexical_abs(&p);
+        observe(rt, |o| { if !o.is_created_temp(&abs) { o.wrote_non_temp = true; } });
         io_status(std::fs::create_dir(&p), Some(path))
     }
 }
 crate::prim! {
     pub(crate) fn remove_dir(rt, path: Ref, _w: Erased) -> Obj {
         let (p, _) = fs_path!(rt, path);
+        let abs = lexical_abs(&p);
+        observe(rt, |o| { if !o.is_created_temp(&abs) { o.wrote_non_temp = true; } });
         io_status(std::fs::remove_dir(&p), Some(path))
     }
 }
@@ -969,6 +1017,12 @@ crate::prim! {
     pub(crate) fn rename(rt, from: Ref, to: Ref, _w: Erased) -> Obj {
         let (from_p, _) = fs_path!(rt, from);
         let (to_p, _) = fs_path!(rt, to);
+        let (from_abs, to_abs) = (lexical_abs(&from_p), lexical_abs(&to_p));
+        observe(rt, |o| {
+            if !o.is_created_temp(&from_abs) || !o.is_created_temp(&to_abs) {
+                o.wrote_non_temp = true;
+            }
+        });
         let Err(e) = std::fs::rename(&from_p, &to_p) else {
             rt.io.note_rename(&to_p);
             return unit();
@@ -1095,12 +1149,16 @@ crate::prim! {
     pub(crate) fn hard_link(rt, orig: Ref, link: Ref, _w: Erased) -> Obj {
         let (orig_p, _) = fs_path!(rt, orig);
         let (link_p, _) = fs_path!(rt, link);
+        let link_abs = lexical_abs(&link_p);
+        observe(rt, |o| { if !o.is_created_temp(&link_abs) { o.wrote_non_temp = true; } });
         uv_status(std::fs::hard_link(&orig_p, &link_p), Some(orig))
     }
 }
 crate::prim! {
     pub(crate) fn remove_file(rt, path: Ref, _w: Erased) -> Obj {
         let (p, _) = fs_path!(rt, path);
+        let abs = lexical_abs(&p);
+        observe(rt, |o| { if !o.is_created_temp(&abs) { o.wrote_non_temp = true; } });
         uv_status(std::fs::remove_file(&p), Some(path))
     }
 }

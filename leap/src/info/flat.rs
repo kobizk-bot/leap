@@ -379,7 +379,6 @@ struct InfoTail {
     monotone_lemmas: im::Vector<(Name, Vec<Key>, u32)>,
     unification_hints: UnificationHints,
     congr_thms: SharedMap<Name, Vec<(CongrThm, u32)>>,
-    eqns: SharedMap<Name, Vec<Name>>,
 }
 
 #[inline(always)]
@@ -2809,7 +2808,6 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
             monotone_lemmas: info.monotone_lemmas.clone(),
             unification_hints: info.unification_hints.clone(),
             congr_thms: info.congr_thms.clone(),
-            eqns: info.eqns.clone(),
         };
         let tail_bytes = bincode::serialize(&tail).map_err(std::io::Error::other)?;
         drop(tail);
@@ -3093,7 +3091,6 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
         no_index_keys: NoIndexMap::from_mapped(flat.clone()),
         defeq: InfoNameSet::from_mapped(flat.clone(), SET_DEFEQ),
         backward_defeq: InfoNameSet::from_mapped(flat.clone(), SET_BACKWARD_DEFEQ),
-        eqns: tail.eqns,
         wf_rec: InfoNameSet::from_mapped(flat.clone(), SET_WF_REC),
         partial_fixpoint: InfoNameSet::from_mapped(flat.clone(), SET_PARTIAL_FIXPOINT),
         views: super::Views::from_flat(flat, inst_indexed).into(),
@@ -3195,7 +3192,6 @@ mod tests {
         info.added.push((1, Added::Congr(Box::new((Name(307), CongrThm { name: Name(308), hyps: vec![0], prio: 100 })))));
         info.added.push((1, Added::Refl(Box::new((Name(309), vec![Key::Other])))));
         info.added.push((1, Added::Monotone(Box::new((Name(310), vec![Key::Arrow])))));
-        info.added.push((1, Added::Eqns(Box::new((Name(311), vec![Name(312)])))));
         info.added.push((1, Added::UnificationHint(Box::new(UnificationHintEntry {
             name: Name(313), scope: None, keys: vec![Key::Lit(7)], module: 1,
         }))));

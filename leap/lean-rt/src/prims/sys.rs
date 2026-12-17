@@ -54,7 +54,9 @@ fn retain_stored<H: Host>(rt: &mut Rt<H>, value: Obj, previous: usize) -> R<Obj>
 // `ST.Ref`: `(σ α : erased) (r : @& Ref) ... (world)`.
 crate::prim! {
     pub(crate) fn ref_mk(rt, _s: Erased, _t: Erased, v: Obj, _w: Erased) -> Obj {
-        Ok(cell(rt, REF, v, Obj::scalar(0)))
+        let obj = cell(rt, REF, v, Obj::scalar(0));
+        rt.note_ref_created(obj.borrow().addr());
+        Ok(obj)
     }
 }
 crate::prim! {
@@ -71,6 +73,7 @@ crate::prim! {
 
 /// Store an owned value with the same escaped-cell handling as `ST.Prim.Ref.put`.
 pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<()> {
+    rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
         let previous = rt.taken.remove(&reference.addr()).unwrap_or(bx(0) as usize);
         let value = retain_stored(rt, value, previous)?;
@@ -83,6 +86,7 @@ pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<()>
 }
 /// Replace a cell's value, transferring its previous reference to the caller.
 pub fn swap_ref<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<Obj> {
+    rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
         let previous = reference.read_ref_cell(false);
         let value = retain_stored(rt, value, previous.borrow().addr())?;
@@ -99,6 +103,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
+        rt.note_ref_before_write(r);
         let value = r.read_ref_cell(true);
         // A converted cell's next write replaces what this takes (`Ref.modify` takes, then puts).
         if r.is_shared_cell() || r.cell_context() == ESCAPED_CONTEXT {

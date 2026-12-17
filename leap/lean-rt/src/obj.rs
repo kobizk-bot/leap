@@ -3984,6 +3984,75 @@ impl<'a> Ref<'a> {
             }
         }
     }
+
+    /// Conservative structural equality of two Lean values up to a bounded recursion depth.
+    /// Returns `false` (fail-closed) on mutable cells (`Ref`, `Promise`), unevaluated `Thunk`s,
+    /// incomplete `Task`s, non-identical `External` objects, or graphs deeper than the depth bound.
+    pub fn structurally_equal(self, other: Ref<'_>) -> bool {
+        fn go(a: Ref<'_>, b: Ref<'_>, depth: usize) -> bool {
+            if a.same(b) {
+                return true;
+            }
+            if depth == 0 || a.is_scalar() || b.is_scalar() {
+                return false;
+            }
+            let (Some(ha), Some(hb)) = (a.header(), b.header()) else {
+                return false;
+            };
+            if ha.tag != hb.tag {
+                return false;
+            }
+            let next = depth - 1;
+            if ha.tag <= MAX_CTOR_TAG {
+                let (Some((_, oa, sa)), Some((_, ob, sb))) = (a.ctor_parts(), b.ctor_parts()) else {
+                    return false;
+                };
+                return oa.len() == ob.len()
+                    && sa == sb
+                    && oa.iter().zip(ob.iter()).all(|(&x, &y)| go(x, y, next));
+            }
+            match ha.tag {
+                ARRAY => {
+                    let (Some((_, ea)), Some((_, eb))) = (a.array_parts(), b.array_parts()) else {
+                        return false;
+                    };
+                    ea.len() == eb.len() && ea.iter().zip(eb.iter()).all(|(&x, &y)| go(x, y, next))
+                }
+                SCALAR_ARRAY => {
+                    let (Some((_, ela, ba)), Some((_, elb, bb))) = (a.sarray_parts(), b.sarray_parts()) else {
+                        return false;
+                    };
+                    ela == elb && ba == bb
+                }
+                STRING => {
+                    let (Some((_, sa)), Some((_, sb))) = (a.string_parts(), b.string_parts()) else {
+                        return false;
+                    };
+                    sa == sb
+                }
+                MPZ => a.big_number().is_some_and(|va| b.big_number().is_some_and(|vb| va == vb)),
+                CLOSURE => {
+                    let (Some((ca, aa)), Some((cb, ab))) = (a.closure_parts(), b.closure_parts()) else {
+                        return false;
+                    };
+                    ca.fun == cb.fun
+                        && ca.arity == cb.arity
+                        && aa.len() == ab.len()
+                        && aa.iter().zip(ab.iter()).all(|(&x, &y)| go(x, y, next))
+                }
+                THUNK => match (a.thunk_value_ref(), b.thunk_value_ref()) {
+                    (Some(va), Some(vb)) => go(va, vb, next),
+                    _ => false,
+                },
+                TASK => match (a.task_result(), b.task_result()) {
+                    (Some(va), Some(vb)) => go(va, vb, next),
+                    _ => false,
+                },
+                _ => false,
+            }
+        }
+        go(self, other, 256)
+    }
     /// Read the whole value of a nonnegative, one-word big number without allocating.
     #[cold]
     pub(crate) fn mpz_to_u64(self) -> Option<u64> {

@@ -200,8 +200,7 @@ fn with_mode<C: Core, T>(rt: &mut Rt<H<C>>, env: Obj, mode: Mode, f: impl FnOnce
 /// Extensions that `Leap.envOverlay` / `overlay::additions` read and that have an effect in `Meta::apply_entry` or
 /// scoped views (excluding simp sets, which `compare` handles, and dynamic simproc sets, which `simproc_idx_set` tracks).
 fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
-    let name = name.rsplit_once(".0.").map_or(name, |(_, tail)| tail);
-    if file_build && name == "Lean.extraModUses" {
+    if file_build && name == "_private.Lean.ExtraModUses.0.Lean.extraModUses" {
         return false;
     }
     matches!(name,
@@ -214,7 +213,7 @@ fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
         | "Lean.Elab.WF.eqnInfoExt"
         | "Lean.Elab.PartialFixpoint.eqnInfoExt"
         | "Lean.aliasExtension"
-        | "Lean.extraModUses"
+        | "_private.Lean.ExtraModUses.0.Lean.extraModUses"
         | "Lean.indirectModUseExt"
         | "Lean.Meta.instanceExtension"
         | "Lean.Meta.customEliminatorExt"
@@ -223,8 +222,7 @@ fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
         | "Lean.Elab.Term.termElabAttribute"
         | "reducibilityExtra"
         | "reducibilityCore"
-        | "eqnsAttribute"
-        | "Lean.namespacesExt"
+        | "_private.Lean.Namespace.0.Lean.namespacesExt"
         | "Lean.protectedExt"
         | "Lean.Meta.congrKindsExt"
         | "Lean.defeqAttr"
@@ -232,7 +230,7 @@ fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
         | "Lean.Meta.coeExt"
         | "Lean.matchPatternAttr"
         | "Lean.Meta.Match.Extension.extension"
-        | "Lean.Meta.sparseCasesOnInfoExt"
+        | "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt"
         | "Lean.Elab.Term.elabAsElim"
         | "Lean.Elab.Term.elabWithoutExpectedTypeAttr"
         | "Lean.Meta.coeDeclAttr"

@@ -11,12 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use lean_rt::native::hex;
 
-/// The functions placed together in an environment's library (`lean_hot`), so that a run's code fills few pages: those
-/// that ran in the workloads leap is measured on, as `LEAP_NATIVE=profile` reports them (`profile-env.sh`).
-pub const HOT: &str = include_str!("../hot.txt");
-
-/// The key of the toolchain's library for one binary (`binary`, the hash of its content, which includes this compiler,
-/// the hot functions and the functions the runtime does not run from their IR), the modules `modules` (names and image
+/// The key of the toolchain's library for one binary (`binary`, the hash of its content, which includes this compiler
+/// and the functions the runtime does not run from their IR), the modules `modules` (names and image
 /// hashes) and whether the library profiles.
 pub fn toolchain_key<S: AsRef<str>>(binary: &[u8], modules: impl IntoIterator<Item = (S, [u8; 32])>, profile: bool) -> String {
     let mut h = blake3::Hasher::new();
@@ -31,7 +27,7 @@ pub fn toolchain_key<S: AsRef<str>>(binary: &[u8], modules: impl IntoIterator<It
 }
 
 /// Compile the IR of the modules of `images` to the library `lib`, each function marking that it ran with `profile`
-/// (`Rt::native_ran`), the hot functions ([`HOT`]) placed together otherwise, the modules' calls of one another's
+/// (`Rt::native_ran`), the modules' calls of one another's
 /// functions direct (`emit::exported`). Each module's object file is kept in `dir/objects` by the hash of this compiler
 /// and of its LLVM IR, so a module is compiled again only when what it compiles to changes. Says on stderr what it
 /// compiled. `image_hash` names each module's image (its name and file) as the runtime loading the library does.
@@ -49,7 +45,7 @@ pub fn build_env(images: &Images, image_hash: &dyn Fn(&str, &Path) -> Result<[u8
         (!decls.is_empty()).then(|| (lean_rt::name::to_string(name), name, m.path.clone(), (m.ir.begin, m.ir.size), decls))
     }).collect();
     let exported = emit::exported(&modules.iter().map(|m| (m.4.clone(), m.3)).collect::<Vec<_>>(), &indirect);
-    let layout = emit::Layout { profile, hot: if profile { Default::default() } else { HOT.lines().map(String::from).collect() }, indirect, exported };
+    let layout = emit::Layout { profile, indirect, exported };
     let t = std::time::Instant::now();
     let mut objects = Vec::new();
     let mut symbols = Vec::new();
@@ -114,7 +110,7 @@ pub struct ModuleCode {
 /// (`indirect`) called through its table.
 pub fn module_code(name: Ref<'_, lean_rt::views::Name>, decls: &[Ref<'_, IrDecl>], indirect: rustc_hash::FxHashSet<String>) -> ModuleCode {
     let symbol = format!("leap_desc_{}", hex(&blake3::hash(lean_rt::name::to_string(name).as_bytes()).as_bytes()[..16]));
-    let layout = emit::Layout { profile: false, hot: Default::default(), indirect, exported: Default::default() };
+    let layout = emit::Layout { profile: false, indirect, exported: Default::default() };
     let emitted = emit::emit_module(name, &[0; 32], emit::Source::Declarations, decls, &symbol, &layout);
     let mut h = blake3::Hasher::new();
     h.update(&compiler_id());
@@ -369,7 +365,6 @@ mod tests {
 
         let layout = emit::Layout {
             profile: false,
-            hot: Default::default(),
             indirect: Default::default(),
             exported: Default::default(),
         };
@@ -536,7 +531,6 @@ mod tests {
         assert!(exported.contains_key("ModB.hash_it"), "ModB.hash_it must be exported for direct tailcc");
         let layout = emit::Layout {
             profile: false,
-            hot: Default::default(),
             indirect: Default::default(),
             exported,
         };
@@ -624,7 +618,6 @@ mod tests {
 
         let layout = emit::Layout {
             profile: false,
-            hot: Default::default(),
             indirect: Default::default(),
             exported: Default::default(),
         };

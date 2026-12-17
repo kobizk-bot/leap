@@ -119,6 +119,10 @@ pub(super) struct CommandFrame {
 }
 
 impl CommandFrame {
+    pub(super) fn is_unchanged(&self) -> bool {
+        self.original.is_none()
+    }
+
     /// The stack at the frame's entry, with the local entries the stack holds now at each depth: they are the
     /// environment's (`crate::elab::local_entries`), and leave with the layers Lean code drops.
     pub(super) fn restore<C: Core>(self, elab: &mut Elab<C>) {
