@@ -6,7 +6,7 @@ use crate::info::Red;
 use crate::level::Level;
 use crate::name::Name;
 use num_bigint::BigUint;
-use num_traits::ToPrimitive;
+use num_traits::{ToPrimitive, Zero};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
@@ -1702,8 +1702,17 @@ impl Meta {
             ("land", [a, x]) => a & x,
             ("lor", [a, x]) => a | x,
             ("xor", [a, x]) => a ^ x,
-            ("shiftLeft", [a, x]) => a << crate::or_none!(x.to_usize()),
-            ("shiftRight", [a, x]) => a >> crate::or_none!(x.to_usize()),
+            ("shiftLeft", [a, x]) => {
+                if !self.check_shift_left(a, x, true) {
+                    return Ok(None);
+                }
+                if a.is_zero() {
+                    BigUint::from(0u32)
+                } else {
+                    a << crate::or_none!(x.to_usize())
+                }
+            }
+            ("shiftRight", [a, x]) => x.to_usize().map_or_else(|| BigUint::from(0u32), |s| a >> s),
             _ => return Ok(None),
         };
         Ok(Some(self.mk_nat_big(r)))

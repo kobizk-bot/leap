@@ -6439,9 +6439,16 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("exponent warnings require the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let result = refused.into_iter().try_for_each(|n| {
-            let n = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(n));
-            messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_exponent_warning(rt, spec, n, lean_rt::typed::Erased)).map(drop)
+        let result = refused.into_iter().try_for_each(|w| match w {
+            crate::meta::SafeOpWarning::Exponent(n) => {
+                let n = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(n));
+                messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_exponent_warning(rt, spec, n, lean_rt::typed::Erased)).map(drop)
+            }
+            crate::meta::SafeOpWarning::ShiftLeft(a, n) => {
+                let a = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(a));
+                let n = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(n));
+                messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_shift_left_warning(rt, spec, a, n, lean_rt::typed::Erased)).map(drop)
+            }
         });
         drop(meta);
         result

@@ -3297,6 +3297,18 @@ pub fn mk_string_lit_to_ctor_exception<H: Host>(rt: &mut Rt<H>, field0: Obj<Any>
     rt.call_stub(547, (field0, ))
 }
 
+/// `Leap.warnShiftLeft : Nat → Nat → Lean.Core.CoreM Unit`
+#[inline(always)]
+pub fn warn_shift_left<H: Host>(rt: &mut Rt<H>, a: Ref<'_, Nat>, n: Obj<Nat>, a2: Ref<'_, CoreContext>, a3: Ref<'_, StRef<CoreState>>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(548, (a, n, a2, a3, field4, ))
+}
+
+/// `Leap.nativeShiftLeftWarning : Leap.FrameSpec → Nat → Nat → IO (Leap.Out Unit)`
+#[inline(always)]
+pub fn native_shift_left_warning<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, a: Obj<Nat>, n: Obj<Nat>, field3: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Any>>>> {
+    rt.call_stub(549, (s, a, n, field3, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3847,4 +3859,6 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Language.Lean.setOption", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Options>> as Param>::PASS }),
     ("String.toName", Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Name> as Param>::PASS }),
     ("Leap.mkStringLitToCtorException", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.warnShiftLeft", Sig { params: &[<Ref<'static, Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.nativeShiftLeftWarning", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
 ];

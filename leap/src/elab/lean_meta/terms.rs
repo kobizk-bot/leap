@@ -1141,7 +1141,12 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
     binders: bool,
     mut remaining: usize,
 ) -> R<u8> {
-    let mut todo: smallvec::SmallVec<[(E<'a>, E<'b>, bool); 16]> = smallvec::smallvec![(a, b, true)];
+    enum Work<'a, 'b> {
+        Pair(E<'a>, E<'b>, bool),
+        AppSpine(E<'a>, E<'b>),
+        MData(Ref<'a, lean::KVMap>, Ref<'b, lean::KVMap>),
+    }
+    let mut todo: smallvec::SmallVec<[Work<'a, 'b>; 16]> = smallvec::smallvec![Work::Pair(a, b, true)];
     let mut seen: Option<FxHashSet<(usize, usize)>> = None;
     let consume_n = |rem: &mut usize, n: usize| -> bool {
         if *rem < n {
@@ -1152,7 +1157,128 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
             true
         }
     };
-    while let Some((a, b, root)) = todo.pop() {
+    let charge_payload = |root: Ref<'_>, rem: &mut usize| -> bool {
+        let mut stack: smallvec::SmallVec<[Ref<'_>; 16]> = smallvec::smallvec![root];
+        while let Some(o) = stack.pop() {
+            if o.is_scalar() {
+                continue;
+            }
+            match o.obj_tag() as u8 {
+                0..=lean_rt::obj::MAX_CTOR_TAG => {
+                    let n = o.num_objs();
+                    if !consume_n(rem, n) {
+                        return false;
+                    }
+                    for i in (0..n).rev() {
+                        stack.push(o.field(i));
+                    }
+                }
+                lean_rt::obj::ARRAY => {
+                    let n = o.array_size();
+                    if !consume_n(rem, n) {
+                        return false;
+                    }
+                    for i in (0..n).rev() {
+                        stack.push(o.array_get(i));
+                    }
+                }
+                lean_rt::obj::STRING => {
+                    if !consume_n(rem, o.bytes().len() + 1) {
+                        return false;
+                    }
+                }
+                lean_rt::obj::MPZ => {
+                    let bytes = o.big_number().map_or(1, |n| (n.bits() as usize).div_ceil(8).max(1));
+                    if !consume_n(rem, bytes) {
+                        return false;
+                    }
+                }
+                _ => {
+                    *rem = 0;
+                    return false;
+                }
+            }
+        }
+        true
+    };
+    while let Some(item) = todo.pop() {
+        let (a, b, root) = match item {
+            Work::Pair(a, b, root) => (a, b, root),
+            Work::AppSpine(ca, cb) => {
+                if let ExprView::App(xa) = ca.view(rt)? {
+                    let ExprView::App(xb) = cb.view(rt)? else {
+                        return Ok(0);
+                    };
+                    if !consume_n(&mut remaining, 1) {
+                        return Ok(2);
+                    }
+                    todo.push(Work::AppSpine(xa.fn_(rt)?, xb.fn_(rt)?));
+                    todo.push(Work::Pair(xa.arg(rt)?, xb.arg(rt)?, false));
+                } else {
+                    todo.push(Work::Pair(ca, cb, false));
+                }
+                continue;
+            }
+            Work::MData(mut ia, mut ib) => {
+                while let (Some((pa, ta)), Some((pb, tb))) = (ia.uncons(), ib.uncons()) {
+                    if ia.same(ib) {
+                        break;
+                    }
+                    if !consume_n(&mut remaining, 1) {
+                        return Ok(2);
+                    }
+                    if !name_eq(pa.fst(), pb.fst()) {
+                        return Ok(0);
+                    }
+                    let (da, db) = (pa.snd().erase(), pb.snd().erase());
+                    if !da.same(db) {
+                        if da.obj_tag() != db.obj_tag() {
+                            return Ok(0);
+                        }
+                        match da.obj_tag() {
+                            0 => {
+                                let (sa, sb) = (da.field(0), db.field(0));
+                                if !sa.same(sb) {
+                                    let (bx, by) = (sa.bytes(), sb.bytes());
+                                    if bx.len() != by.len() {
+                                        return Ok(0);
+                                    }
+                                    if !consume_n(&mut remaining, bx.len()) {
+                                        return Ok(2);
+                                    }
+                                    if bx != by {
+                                        return Ok(0);
+                                    }
+                                }
+                            }
+                            5 => {
+                                if !charge_payload(da, &mut remaining) || !charge_payload(db, &mut remaining) {
+                                    return Ok(2);
+                                }
+                                let ka = Obj::<lean::KVMap>::list_of(std::iter::once(pa.to_owned()));
+                                let kb = Obj::<lean::KVMap>::list_of(std::iter::once(pb.to_owned()));
+                                if !kvmap_eq(rt, ka.borrow(), kb.borrow())? {
+                                    return Ok(0);
+                                }
+                            }
+                            _ => {
+                                let ka = Obj::<lean::KVMap>::list_of(std::iter::once(pa.to_owned()));
+                                let kb = Obj::<lean::KVMap>::list_of(std::iter::once(pb.to_owned()));
+                                if !kvmap_eq(rt, ka.borrow(), kb.borrow())? {
+                                    return Ok(0);
+                                }
+                            }
+                        }
+                    }
+                    ia = ta;
+                    ib = tb;
+                }
+                if ia.is_scalar() != ib.is_scalar() {
+                    return Ok(0);
+                }
+                continue;
+            }
+        };
         if a.same(b) {
             continue;
         }
@@ -1184,15 +1310,18 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                         }
                     }
                     (lean::LiteralView::StrVal(sx), lean::LiteralView::StrVal(sy)) => {
-                        let (bx, by) = (sx.val().bytes(), sy.val().bytes());
-                        if bx.len() != by.len() {
-                            return Ok(0);
-                        }
-                        if !consume_n(&mut remaining, (bx.len() + 7) / 8) {
-                            return Ok(2);
-                        }
-                        if bx != by {
-                            return Ok(0);
+                        let (sa, sb) = (sx.val(), sy.val());
+                        if !sa.same(sb) {
+                            let (bx, by) = (sa.bytes(), sb.bytes());
+                            if bx.len() != by.len() {
+                                return Ok(0);
+                            }
+                            if !consume_n(&mut remaining, bx.len()) {
+                                return Ok(2);
+                            }
+                            if bx != by {
+                                return Ok(0);
+                            }
                         }
                     }
                     _ => return Ok(0),
@@ -1240,10 +1369,8 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                 }
             }
             (ExprView::App(x), ExprView::App(y)) => {
-                let (fa, fb) = (x.fn_(rt)?, y.fn_(rt)?);
-                let (aa, ab) = (x.arg(rt)?, y.arg(rt)?);
-                if !fa.same(fb) { todo.push((fa, fb, false)); }
-                if !aa.same(ab) { todo.push((aa, ab, false)); }
+                todo.push(Work::AppSpine(x.fn_(rt)?, y.fn_(rt)?));
+                todo.push(Work::Pair(x.arg(rt)?, y.arg(rt)?, false));
             }
             (ExprView::Lam(x), ExprView::Lam(y)) => {
                 if binders && (x.binder_info(rt)? != y.binder_info(rt)?
@@ -1253,8 +1380,8 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                 }
                 let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
                 let (ba, bb) = (x.body(rt)?, y.body(rt)?);
-                if !ba.same(bb) { todo.push((ba, bb, false)); }
-                if !ta.same(tb) { todo.push((ta, tb, false)); }
+                if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
+                if !ta.same(tb) { todo.push(Work::Pair(ta, tb, false)); }
             }
             (ExprView::ForallE(x), ExprView::ForallE(y)) => {
                 if binders && (x.binder_info(rt)? != y.binder_info(rt)?
@@ -1264,8 +1391,8 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                 }
                 let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
                 let (ba, bb) = (x.body(rt)?, y.body(rt)?);
-                if !ba.same(bb) { todo.push((ba, bb, false)); }
-                if !ta.same(tb) { todo.push((ta, tb, false)); }
+                if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
+                if !ta.same(tb) { todo.push(Work::Pair(ta, tb, false)); }
             }
             (ExprView::LetE(x), ExprView::LetE(y)) => {
                 if x.nondep(rt)? != y.nondep(rt)?
@@ -1276,44 +1403,21 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                 let (ta, tb) = (x.type_(rt)?, y.type_(rt)?);
                 let (va, vb) = (x.value(rt)?, y.value(rt)?);
                 let (ba, bb) = (x.body(rt)?, y.body(rt)?);
-                if !ba.same(bb) { todo.push((ba, bb, false)); }
-                if !va.same(vb) { todo.push((va, vb, false)); }
-                if !ta.same(tb) { todo.push((ta, tb, false)); }
+                if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
+                if !va.same(vb) { todo.push(Work::Pair(va, vb, false)); }
+                if !ta.same(tb) { todo.push(Work::Pair(ta, tb, false)); }
             }
             (ExprView::Mdata(x), ExprView::Mdata(y)) => {
-                let (mut ia, mut ib) = (x.data(rt)?, y.data(rt)?);
-                while let (Some((pa, ta)), Some((pb, tb))) = (ia.uncons(), ib.uncons()) {
-                    if ia.same(ib) {
-                        break;
-                    }
-                    if !consume_n(&mut remaining, 1) {
-                        return Ok(2);
-                    }
-                    if !name_eq(pa.fst(), pb.fst()) {
-                        return Ok(0);
-                    }
-                    if !pa.snd().same(pb.snd()) {
-                        let ka = Obj::<lean::KVMap>::list_of(std::iter::once(pa.to_owned()));
-                        let kb = Obj::<lean::KVMap>::list_of(std::iter::once(pb.to_owned()));
-                        if !kvmap_eq(rt, ka.borrow(), kb.borrow())? {
-                            return Ok(0);
-                        }
-                    }
-                    ia = ta;
-                    ib = tb;
-                }
-                if ia.is_scalar() != ib.is_scalar() {
-                    return Ok(0);
-                }
+                todo.push(Work::MData(x.data(rt)?, y.data(rt)?));
                 let (ba, bb) = (x.expr(rt)?, y.expr(rt)?);
-                if !ba.same(bb) { todo.push((ba, bb, false)); }
+                if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
             }
             (ExprView::Proj(x), ExprView::Proj(y)) => {
                 if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.eq(y.idx(rt)?) {
                     return Ok(0);
                 }
                 let (ba, bb) = (x.struct_(rt)?, y.struct_(rt)?);
-                if !ba.same(bb) { todo.push((ba, bb, false)); }
+                if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
             }
             _ => return Ok(0),
         }

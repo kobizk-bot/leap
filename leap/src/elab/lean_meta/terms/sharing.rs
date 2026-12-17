@@ -192,7 +192,7 @@ fn alpha_hash_of<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
             6 | 7 => mix_hash(ch_ref(rt, r.field(1))?, ch_ref(rt, r.field(2))?),
             8 => {
                 let nd = r.scalar_field::<u8>(4, 8) != 0;
-                mix_hash(if nd { 17 } else { 19 }, mix_hash(ch_ref(rt, r.field(2))?, ch_ref(rt, r.field(3))?))
+                mix_hash(if nd { 17 } else { 19 }, mix_hash(ch_ref(rt, r.field(1))?, mix_hash(ch_ref(rt, r.field(2))?, ch_ref(rt, r.field(3))?)))
             }
             10 => mix_hash(13, ch_ref(rt, r.field(1))?),
             11 => {
@@ -222,7 +222,7 @@ fn alpha_hash_of<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
         ExprView::App(v) => mix_hash(hash!(v.fn_(rt)), hash!(v.arg(rt))),
         ExprView::Lam(v) => mix_hash(hash!(v.binder_type(rt)), hash!(v.body(rt))),
         ExprView::ForallE(v) => mix_hash(hash!(v.binder_type(rt)), hash!(v.body(rt))),
-        ExprView::LetE(v) => mix_hash(if v.nondep(rt)? { 17 } else { 19 }, mix_hash(hash!(v.value(rt)), hash!(v.body(rt)))),
+        ExprView::LetE(v) => mix_hash(if v.nondep(rt)? { 17 } else { 19 }, mix_hash(hash!(v.type_(rt)), mix_hash(hash!(v.value(rt)), hash!(v.body(rt))))),
         ExprView::Mdata(v) => mix_hash(13, hash!(v.expr(rt))),
         ExprView::Proj(v) => {
             if let Some(idx) = v.idx(rt)?.to_machine::<u64>() {
@@ -376,8 +376,9 @@ fn visit<C: Core, S: ShareState>(
                 (!hs.has_projected_field(r, d, 1) && !hs.has_expr_handle(t))
                     || (!hs.has_projected_field(r, d, 2) && !hs.has_expr_handle(b))
             }
-            crate::expr::E::Let(_, _, v, b, _) => {
-                (!hs.has_projected_field(r, d, 2) && !hs.has_expr_handle(v))
+            crate::expr::E::Let(_, t, v, b, _) => {
+                (!hs.has_projected_field(r, d, 1) && !hs.has_expr_handle(t))
+                    || (!hs.has_projected_field(r, d, 2) && !hs.has_expr_handle(v))
                     || (!hs.has_projected_field(r, d, 3) && !hs.has_expr_handle(b))
             }
             crate::expr::E::MData(_, b) => !hs.has_projected_field(r, d, 1) && !hs.has_expr_handle(b),

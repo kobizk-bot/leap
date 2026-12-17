@@ -1106,7 +1106,13 @@ impl<C: Core> Elab<C> {
                 None => self.int_var(e, atoms),
             },
             ("Int.neg", 1) => IExpr::Neg(Box::new(self.int_to_linear(args[0], atoms)?)),
-            ("Neg.neg", 3) if self.is_int_inst(args[1], IntInst::Neg) => IExpr::Neg(Box::new(self.int_to_linear(args[2], atoms)?)),
+            ("Neg.neg", 3) if self.is_int_inst(args[1], IntInst::Neg) => {
+                if let Some(n) = self.lin_int_value(e)? {
+                    IExpr::Num(n)
+                } else {
+                    IExpr::Neg(Box::new(self.int_to_linear(args[2], atoms)?))
+                }
+            }
             ("Int.add", 2) => {
                 let (a, b) = bin(self, args[0], args[1], atoms)?;
                 IExpr::Add(a, b)

@@ -637,8 +637,10 @@ pub trait Core: 'static {
     fn resume_can_unfold(&mut self, saved: Option<crate::meta::CanUnfoldSaved>);
     /// Lean's `checkExponent` (`Meta::check_exponent`).
     fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool;
-    /// The exponents refused with a warning since the last call, for the caller's message log.
-    fn take_refused_exponents(&mut self) -> Vec<BigUint>;
+    /// Lean's `checkShiftLeft` (`Meta::check_shift_left`).
+    fn check_shift_left(&mut self, a: &BigUint, n: &BigUint, warning: bool) -> bool;
+    /// The exponents/shifts refused with a warning since the last call, for the caller's message log.
+    fn take_refused_exponents(&mut self) -> Vec<crate::meta::SafeOpWarning>;
     /// Whether `whnf` reached `maxRecDepth` (`Timeout::RecDepth`), which then no longer fails `tick`.
     fn take_rec_depth_exceeded(&mut self) -> bool;
     /// Lean's `synthPending` on metavariable `m` at `synthPendingDepth` `depth`: synthesize an instance
@@ -2068,7 +2070,10 @@ impl Core for Meta {
     fn check_exponent(&mut self, n: &BigUint, warning: bool) -> bool {
         Meta::check_exponent(self, n, warning)
     }
-    fn take_refused_exponents(&mut self) -> Vec<BigUint> {
+    fn check_shift_left(&mut self, a: &BigUint, n: &BigUint, warning: bool) -> bool {
+        Meta::check_shift_left(self, a, n, warning)
+    }
+    fn take_refused_exponents(&mut self) -> Vec<crate::meta::SafeOpWarning> {
         Meta::take_refused_exponents(self)
     }
     fn take_rec_depth_exceeded(&mut self) -> bool {

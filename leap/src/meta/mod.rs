@@ -47,7 +47,15 @@ use crate::expr::{Expr, BI, E};
 use crate::info::Info;
 use crate::level::{LNode, Level};
 use crate::name::Name;
+use num_traits::{ToPrimitive, Zero};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+/// A safe-evaluation warning queued by `check_exponent` or `check_shift_left` for the caller to log.
+#[derive(Clone, Debug)]
+pub enum SafeOpWarning {
+    Exponent(num_bigint::BigUint),
+    ShiftLeft(num_bigint::BigUint, num_bigint::BigUint),
+}
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, bytemuck::Zeroable)]
@@ -890,6 +898,7 @@ pub struct Opts {
     pub simprocs: bool,
     pub dsimp_instances: bool,
     pub exponentiation_threshold: u64,
+    pub shift_left_threshold: u64,
     /// `debug.moduleNameAtTimeout`: a timeout message names where it struck.
     pub module_name_at_timeout: bool,
     /// `diagnostics`
@@ -976,6 +985,7 @@ impl Default for Opts {
             simprocs: true,
             dsimp_instances: false,
             exponentiation_threshold: 256,
+            shift_left_threshold: 65536,
             module_name_at_timeout: true,
             diagnostics: false,
             linter_unused_simp_args: None,
@@ -1028,6 +1038,7 @@ impl Opts {
             "backward.dsimp.instances" => self.dsimp_instances = on,
             "backward.split" => self.backward_split = on,
             "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
+            "shiftLeft.threshold" => self.shift_left_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
             "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
@@ -1829,9 +1840,9 @@ pub struct Meta {
     pub hb: Heartbeats,
     pub synth: Box<synth::State>,
     pub(crate) trace_journal: trace::Journal,
-    /// The exponents `check_exponent` refused with a warning, in order, for the caller to log as Lean's
-    /// `checkExponent` does (`take_refused_exponents`).
-    refused_exponents: Vec<num_bigint::BigUint>,
+    /// The exponents/shifts `check_exponent`/`check_shift_left` refused with a warning, in order, for the caller to log
+    /// as Lean's `checkExponent`/`checkShiftLeft` do (`take_refused_exponents`).
+    refused_exponents: Vec<SafeOpWarning>,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
     pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
@@ -3667,14 +3678,28 @@ impl Meta {
         Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.postponed.clone(), undo: self.undo_epoch,
             mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: Some(self.refused_exponents.len()) }
     }
-    /// Lean's `checkExponent`: whether `n` is within `exponentiation.threshold`. A refused exponent with `warning`
-    /// waits in `refused_exponents` for its warning.
+    /// Lean's `checkExponent`: whether `n` is within `exponentiation.threshold` and fits in 32 bits. A refused
+    /// exponent with `warning` waits in `refused_exponents` for its warning.
     pub fn check_exponent(&mut self, n: &num_bigint::BigUint, warning: bool) -> bool {
-        if *n <= num_bigint::BigUint::from(self.opts.exponentiation_threshold) { return true; }
-        if warning { self.refused_exponents.push(n.clone()); }
+        if *n <= num_bigint::BigUint::from(self.opts.exponentiation_threshold) && n.to_u32().is_some() {
+            return true;
+        }
+        if warning { self.refused_exponents.push(SafeOpWarning::Exponent(n.clone())); }
         false
     }
-    pub fn take_refused_exponents(&mut self) -> Vec<num_bigint::BigUint> {
+    /// Lean's `checkShiftLeft`: whether `a == 0` or (`n` is within `shiftLeft.threshold` and fits in 32 bits). A
+    /// refused shift with `warning` waits in `refused_exponents` for its warning.
+    pub fn check_shift_left(&mut self, a: &num_bigint::BigUint, n: &num_bigint::BigUint, warning: bool) -> bool {
+        if a.is_zero() {
+            return true;
+        }
+        if *n <= num_bigint::BigUint::from(self.opts.shift_left_threshold) && n.to_u32().is_some() {
+            return true;
+        }
+        if warning { self.refused_exponents.push(SafeOpWarning::ShiftLeft(a.clone(), n.clone())); }
+        false
+    }
+    pub fn take_refused_exponents(&mut self) -> Vec<SafeOpWarning> {
         std::mem::take(&mut self.refused_exponents)
     }
     /// The metavariables the trail assigns or delay-assigns past the lowest point it went down to since `s` was

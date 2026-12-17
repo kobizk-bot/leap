@@ -737,13 +737,22 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     add_zeta_delta_fvar_ids(rt, m.sref, Obj::array_of(ids.into_iter()))
 }
 
-/// The warnings of Lean's `checkExponent` for the exponents a call refused (`Leap.warnExponent`), in the caller's Core
+/// The warnings of Lean's `checkExponent`/`checkShiftLeft` for operations a call refused, in the caller's Core
 /// context and state (borrowed): its reference, and its message log's kinds logged once.
-fn log_refused_exponents<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>, refused: Vec<num_bigint::BigUint>) -> R<()> {
-    for n in refused {
-        let n = Obj::<Nat>::of_big(num_bigint::BigInt::from(n));
-        let r = lean_rt::calls::warn_exponent(rt, n, m.cctx, m.csref, Erased)?;
-        if r.borrow().tag() != 0 { return trap("logging an exponent warning threw an exception"); }
+fn log_refused_exponents<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>, refused: Vec<crate::meta::SafeOpWarning>) -> R<()> {
+    for w in refused {
+        let r = match w {
+            crate::meta::SafeOpWarning::Exponent(n) => {
+                let n = Obj::<Nat>::of_big(num_bigint::BigInt::from(n));
+                lean_rt::calls::warn_exponent(rt, n, m.cctx, m.csref, Erased)?
+            }
+            crate::meta::SafeOpWarning::ShiftLeft(a, n) => {
+                let a = Obj::<Nat>::of_big(num_bigint::BigInt::from(a));
+                let n = Obj::<Nat>::of_big(num_bigint::BigInt::from(n));
+                lean_rt::calls::warn_shift_left(rt, a.borrow(), n, m.cctx, m.csref, Erased)?
+            }
+        };
+        if r.borrow().tag() != 0 { return trap("logging an exponent/shift warning threw an exception"); }
     }
     Ok(())
 }

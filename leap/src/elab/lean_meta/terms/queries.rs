@@ -732,6 +732,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
             5 => return Ok(rx.field(0).same(ry.field(0)) && rx.field(1).same(ry.field(1))),
             6 | 7 => return Ok(rx.field(1).same(ry.field(1)) && rx.field(2).same(ry.field(2))),
             8 => return Ok(rx.scalar_field::<u8>(4, 8) == ry.scalar_field::<u8>(4, 8)
+                && rx.field(1).same(ry.field(1))
                 && rx.field(2).same(ry.field(2))
                 && rx.field(3).same(ry.field(3))),
             _ => {}
@@ -741,6 +742,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
             (ExprView::Lam(a), ExprView::Lam(b)) => Ok(a.binder_type(rt)?.same(b.binder_type(rt)?) && a.body(rt)?.same(b.body(rt)?)),
             (ExprView::ForallE(a), ExprView::ForallE(b)) => Ok(a.binder_type(rt)?.same(b.binder_type(rt)?) && a.body(rt)?.same(b.body(rt)?)),
             (ExprView::LetE(a), ExprView::LetE(b)) => Ok(a.nondep(rt)? == b.nondep(rt)?
+                && a.type_(rt)?.same(b.type_(rt)?)
                 && a.value(rt)?.same(b.value(rt)?)
                 && a.body(rt)?.same(b.body(rt)?)),
             (ExprView::Mdata(a), ExprView::Mdata(b)) => {
@@ -811,7 +813,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
             let matches_ids = match rt.elab().m.st_ref().get(eh) {
                 crate::expr::E::App(f, a) => same_child_id(f, p_ref.field(0)) && same_child_id(a, p_ref.field(1)),
                 crate::expr::E::Lam(_, _, t, b) | crate::expr::E::Pi(_, _, t, b) => same_child_id(t, p_ref.field(1)) && same_child_id(b, p_ref.field(2)),
-                crate::expr::E::Let(_, _, v, b, nd) => nd == (p_ref.scalar_field::<u8>(4, 8) != 0) && same_child_id(v, p_ref.field(2)) && same_child_id(b, p_ref.field(3)),
+                crate::expr::E::Let(_, t, v, b, nd) => nd == (p_ref.scalar_field::<u8>(4, 8) != 0) && same_child_id(t, p_ref.field(1)) && same_child_id(v, p_ref.field(2)) && same_child_id(b, p_ref.field(3)),
                 crate::expr::E::MData(_, b) => same_child_id(b, p_ref.field(1)),
                 crate::expr::E::Proj(_, _, b) => same_child_id(b, p_ref.field(2)),
                 _ => false,
@@ -842,7 +844,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
                 (crate::expr::E::App(fx, ax), crate::expr::E::App(fy, ay)) => fx == fy && ax == ay,
                 (crate::expr::E::Lam(_, _, tx, bx), crate::expr::E::Lam(_, _, ty, by))
                 | (crate::expr::E::Pi(_, _, tx, bx), crate::expr::E::Pi(_, _, ty, by)) => tx == ty && bx == by,
-                (crate::expr::E::Let(_, _, vx, bx, ndx), crate::expr::E::Let(_, _, vy, by, ndy)) => ndx == ndy && vx == vy && bx == by,
+                (crate::expr::E::Let(_, tx, vx, bx, ndx), crate::expr::E::Let(_, ty, vy, by, ndy)) => ndx == ndy && tx == ty && vx == vy && bx == by,
                 (crate::expr::E::MData(_, bx), crate::expr::E::MData(_, by)) => bx == by,
                 (crate::expr::E::Proj(sx, ix, bx), crate::expr::E::Proj(sy, iy, by)) => sx == sy && ix == iy && bx == by,
                 _ => false,
@@ -857,7 +859,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
         (ExprView::App(a), ExprView::App(b)) => a.fn_(rt)?.same(b.fn_(rt)?) && a.arg(rt)?.same(b.arg(rt)?),
         (ExprView::Lam(a), ExprView::Lam(b)) => a.binder_type(rt)?.same(b.binder_type(rt)?) && a.body(rt)?.same(b.body(rt)?),
         (ExprView::ForallE(a), ExprView::ForallE(b)) => a.binder_type(rt)?.same(b.binder_type(rt)?) && a.body(rt)?.same(b.body(rt)?),
-        (ExprView::LetE(a), ExprView::LetE(b)) => a.nondep(rt)? == b.nondep(rt)? && a.value(rt)?.same(b.value(rt)?) && a.body(rt)?.same(b.body(rt)?),
+        (ExprView::LetE(a), ExprView::LetE(b)) => a.nondep(rt)? == b.nondep(rt)? && a.type_(rt)?.same(b.type_(rt)?) && a.value(rt)?.same(b.value(rt)?) && a.body(rt)?.same(b.body(rt)?),
         (ExprView::Proj(a), ExprView::Proj(b)) => a.type_name(rt)?.eq(b.type_name(rt)?)
             && a.idx(rt)?.eq(b.idx(rt)?)
             && a.struct_(rt)?.same(b.struct_(rt)?),

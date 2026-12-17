@@ -1601,14 +1601,9 @@ impl Fun<'_> {
                 self.line(&format!("{dmax} = select i1 {dcmp}, i64 {dt}, i64 {db}"));
                 let depth = self.t();
                 self.line(&format!("{depth} = add i64 {dmax}, 1"));
-                let th = self.t();
-                self.line(&format!("{th} = and i64 {td}, 4294967295"));
-                let bh = self.t();
-                self.line(&format!("{bh} = and i64 {bd}, 4294967295"));
-                let h1 = self.mix_hash(&th, &bh);
-                let h2 = self.mix_hash(&depth, &h1);
-                let h = self.t();
-                self.line(&format!("{h} = and i64 {h2}, 4294967295"));
+                let seed = if tag == 6 { "29" } else { "31" };
+                let h1 = self.mix_hash32(seed, &td);
+                let h = self.mix_hash32(&h1, &bd);
                 let dcap = self.t();
                 self.line(&format!("{dcap} = icmp ugt i64 {depth}, 255"));
                 let dclamped = self.t();

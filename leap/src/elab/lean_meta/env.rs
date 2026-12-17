@@ -14382,12 +14382,12 @@ pub(super) fn handle_field<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>, i: usize,
         // The constants map (`ConstMap`): `map₁` (`ImportedConsts ConstantInfo`), and `map₂` (current module's `PHashMap`).
         K_CONSTS if i == 0 => imported_consts_handle(rt, o),
         K_CONSTS if i == 1 => module_constant_map(rt, o),
-        // `ImportedConsts ConstantInfo`: field 0 is `tree` (materialized lazily), field 1 is `cache?` (`none`).
-        K_IMPORTED_CONSTS if i == 0 => Ok(imported_consts_materialize(rt, o)?.field(0)),
-        K_IMPORTED_CONSTS if i == 1 => Ok(Ref::scalar(0)),
-        // `Environment.importedExtraConsts` (`ImportedConsts Unit`): field 0 is `tree`, field 1 is `cache?` (`none`).
-        K_MODULES if i == 0 => Ok(realize::handle_const2modidx(rt, o)?.field(0)),
-        K_MODULES if i == 1 => Ok(Ref::scalar(0)),
+        // `ImportedConsts ConstantInfo`: field 0 is `cache?` (`none`), field 1 is `tree` (materialized lazily).
+        K_IMPORTED_CONSTS if i == 0 => Ok(Ref::scalar(0)),
+        K_IMPORTED_CONSTS if i == 1 => Ok(imported_consts_materialize(rt, o)?.field(1)),
+        // `Environment.importedExtraConsts` (`ImportedConsts Unit`): field 0 is `cache?` (`none`), field 1 is `tree`.
+        K_MODULES if i == 0 => Ok(Ref::scalar(0)),
+        K_MODULES if i == 1 => Ok(realize::handle_const2modidx(rt, o)?.field(1)),
         // An artifact image's `ModuleData`.
         K_MODULE_DATA => module_data_field(rt, o, i),
         // A collection of `Environment.asyncConstsMap`.

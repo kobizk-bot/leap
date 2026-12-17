@@ -73,8 +73,8 @@ nat2!(nat_land, |x, y| Some(x & y), |x, y| x & y);
 nat2!(nat_lor, |x, y| Some(x | y), |x, y| x | y);
 nat2!(nat_xor, |x, y| Some(x ^ y), |x, y| x ^ y);
 nat2!(nat_shiftr, |x, y| Some(if y >= 64 { 0 } else { x >> y }), |x, y| x >> y.to_usize().unwrap_or(usize::MAX));
-nat2!(nat_shiftl, |x, y| if y < 64 && (x << y) >> y == x { Some(x << y) } else { None }, |x, y| x << y.to_usize().expect("shift too large"));
-nat2!(nat_pow, |x, y| if y <= u32::MAX as u64 { x.checked_pow(y as u32) } else { None }, |x, y| num_traits::pow(x, y.to_usize().expect("exponent too large")));
+nat2!(nat_shiftl, |x, y| if x == 0 { Some(0) } else if y < 64 && (x << y) >> y == x { Some(x << y) } else { None }, |x, y| if x.is_zero() { BigInt::zero() } else { x << y.to_usize().expect("shift too large") });
+nat2!(nat_pow, |x, y| if x == 1 || y == 0 { Some(1) } else if x == 0 { Some(0) } else if y <= u32::MAX as u64 { x.checked_pow(y as u32) } else { None }, |x, y| if x.is_one() || y.is_zero() { BigInt::one() } else if x.is_zero() { BigInt::zero() } else { num_traits::pow(x, y.to_usize().expect("exponent too large")) });
 crate::prim! {
     /// `Nat.powMod (b e m : @& Nat)`: `b ^ e % m`, which is `b ^ e` when `m = 0`.
     pub(crate) fn nat_powmod(rt, b: Ref<Nat>, e: Ref<Nat>, m: Ref<Nat>) -> Obj<Nat> {
