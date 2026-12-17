@@ -2836,6 +2836,7 @@ enum CommandEntry {
 fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cctx: Ref<'_, lean::CommandContext>, csref: Ref<'_, StRef<lean::CommandState>>, entry: CommandEntry) -> R<Obj<IoResult<Any>>> {
     let stx = super::parser::stx_of(&mut rt.host, syntax)?;
     let suppress = cctx.suppress_elab_errors();
+    let check_deprecated = cctx.check_deprecated() != 2;
     csref.with_value(rt, |st| super::advance_macro_scope(st.next_macro_scope()))?;
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
@@ -2851,8 +2852,9 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     };
     let outer_indices = state::replace_projection_counters(rt, (0, 0));
     let command = std::mem::replace(&mut rt.host.command, false);
-    // The caller's `suppressElabErrors` (`Command.Context`) is the command's.
+    // The caller's `suppressElabErrors` and `checkDeprecated` (`Command.Context`) are the command's.
     let outer_suppress = std::mem::replace(&mut rt.elab().suppress_elab_errors, suppress);
+    let outer_check_deprecated = std::mem::replace(&mut rt.elab().check_deprecated, check_deprecated);
     let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
     let forward_depth = rt.host.forward_depth;
     rt.host.forward_depth += 1;
@@ -2874,6 +2876,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.host.forward_depth = forward_depth;
     rt.host.command = command;
     rt.elab().suppress_elab_errors = outer_suppress;
+    rt.elab().check_deprecated = outer_check_deprecated;
     state::replace_projection_counters(rt, outer_indices);
     rt.elab().m.replace_core_budget(outer_budget);
     rt.host.sync.resume_command(outer);
