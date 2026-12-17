@@ -61,8 +61,32 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// Lean's `Split.refineMatch`: apply a matcher's splitter, generalizing only non-fvar or let-bound
+    /// discriminants via `generalizeTargetsEq`, and discard branches closed by contradiction (`genDiseq := true`).
+    pub(super) fn refine_match(&mut self, g: u32, matcher: Name, us: &[crate::level::Level], params: &[Expr], discrs: &[Expr]) -> R<Goals> {
+        let gs = match self.apply_match_splitter_core(g, matcher, us, params, discrs, true) {
+            Ok(gs) => gs,
+            Err(SplitMatchError::DiscrGeneralization) => return Err(Ex::error("refineMatch: failed to generalize discriminants")),
+            Err(SplitMatchError::Elaboration(ex)) => return Err(ex),
+        };
+        let mut kept = Vec::with_capacity(gs.len());
+        for g in gs {
+            if !self.contradiction_with_opts(g, false, false, true)? {
+                kept.push(g);
+            }
+        }
+        Ok(kept)
+    }
+
     /// Lean's `applyMatchSplitter`.
     fn apply_match_splitter(&mut self, g: u32, matcher: Name, us: &[crate::level::Level], params: &[Expr], discrs: &[Expr]) -> Result<Goals, SplitMatchError> {
+        self.apply_match_splitter_core(g, matcher, us, params, discrs, false)
+    }
+
+    /// Lean's `applyMatchSplitterCore`: when `refine` is true (`refineMatch`), generalizes non-fvar or let-bound
+    /// discriminants directly with `generalizeTargetsEq`; otherwise runs `generalizeMatchPropDiscrs` and
+    /// `generalizeMatchDiscrs`.
+    fn apply_match_splitter_core(&mut self, g: u32, matcher: Name, us: &[crate::level::Level], params: &[Expr], discrs: &[Expr], refine: bool) -> Result<Goals, SplitMatchError> {
         let Some(info) = self.m.info().matchers.get(&matcher).map(|m| m.to_owned()) else {
             return Err(self.split_internal_error(crate::md![
                 "Internal error in `split` tactic: `", MsgData::Name(matcher),
@@ -82,11 +106,26 @@ impl<C: Core> Elab<C> {
         if debug {
             self.capture_trace("split.debug", &[TracePart::Text("applyMatchSplitter\n"), TracePart::Goal(g)])?;
         }
-        let (discrs, g) = self.generalize_match_prop_discrs(g, discrs)?;
-        if debug {
-            self.capture_trace("split.debug", &[TracePart::Text("after generalizeMatchPropDiscrs\n"), TracePart::Goal(g)])?;
-        }
-        let (discr_ids, discr_eqs, g) = self.generalize_match_discrs(g, matcher, motive_type, &discrs)?;
+        let (discr_ids, discr_eqs, g) = if refine {
+            let all_non_let_fvar = discrs.iter().all(|&d| match self.m.st_ref().get(d) {
+                E::FVar(id) => self.m.fdecl(id).val.is_none(),
+                _ => false,
+            });
+            if all_non_let_fvar {
+                (discrs.iter().map(|&d| self.m.fvar_id(d)).collect(), Vec::new(), g)
+            } else {
+                let g = self.generalize_targets_eq(g, motive_type, discrs)?;
+                let (discr_ids, g) = self.intro_n(g, discrs.len(), &[], false, false)?;
+                let (discr_eqs, g) = self.intro_n(g, discrs.len(), &[], false, false)?;
+                (discr_ids, discr_eqs, g)
+            }
+        } else {
+            let (discrs, g) = self.generalize_match_prop_discrs(g, discrs)?;
+            if debug {
+                self.capture_trace("split.debug", &[TracePart::Text("after generalizeMatchPropDiscrs\n"), TracePart::Goal(g)])?;
+            }
+            self.generalize_match_discrs(g, matcher, motive_type, &discrs)?
+        };
         if debug {
             self.capture_trace("split.debug", &[TracePart::Text("after generalizeMatchDiscrs\n"), TracePart::Goal(g)])?;
         }

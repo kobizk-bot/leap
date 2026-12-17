@@ -1,46 +1,40 @@
 //! Equation statements from the definition's unfolding equality (Lean's `mkEqnTypes`).
 //! Each alternative has the local context produced by the matcher's splitter.
 use super::super::Elab;
+use super::super::simp::{SRes, SimpCfg, SimpCtx, Step, UnfoldPre};
 use crate::core::Core;
-use crate::expr::{E, Expr};
+use crate::expr::{BI, E, Expr};
+use crate::level::Level;
 use crate::meta::{MKind, R, Transparency, err};
 use crate::name::Name;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct MatchToSplit {
+    decl_name: Name,
+    levels: Vec<Level>,
+    params: Vec<Expr>,
+    discrs: Vec<Expr>,
+}
+
+struct EqnTelescopeRes {
+    expr: Expr,
+    ty: Expr,
+    proof: Option<Expr>,
+}
+
 impl<C: Core> Elab<C> {
+    /// Lean 4.37 `Eqns.mkEqnTypes`: normalizes the initial goal, recursively splits eligible matchers,
+    /// and saves terminal goals while preserving RHS `let`/`have` bindings.
     pub(super) fn mk_eqn_types(&mut self, decl_names: &[Name], target: Expr) -> R<Vec<Expr>> {
         let root = self.m.new_mvar(target, MKind::SyntheticOpaque);
-        let mut pending = vec![self.mvar_id(root)];
+        let first = self.normalize_eqn(self.mvar_id(root))?;
+        let mut pending = vec![first];
         let mut out = Vec::new();
         while let Some(g) = pending.pop() {
             if !self.m.tick() { return Err(self.m.limit_error("mkEqnTypes")); }
-            let target = self.goal_type(g);
-            if let Some((_, lhs, rhs)) = self.match_eq(target)? {
-                let mut r = rhs;
-                loop {
-                    match self.m.st_ref().get(r) {
-                        E::Let(_, _, v, b, _) => r = self.m.st().instantiate1(b, v),
-                        E::MData(_, b) => r = b,
-                        _ => break,
-                    }
-                }
-                if r != rhs {
-                    let ty = self.mk_eq(lhs, r)?;
-                    let next = self.new_goal_of(g, ty);
-                    self.m.assign(g, next);
-                    pending.push(self.mvar_id(next));
-                    continue;
-                }
-            }
-            if self.should_use_simp_match(target) {
-                let next = self.simp_match_target(g)?;
-                if next != g {
-                    pending.push(next);
-                    continue;
-                }
-            }
-            if let Some(gs) = self.split_equation_match(g, target, decl_names) {
+            if let Some(gs) = self.split_equation_match(g, decl_names)? {
                 pending.extend(gs.into_iter().rev());
                 continue;
             }
@@ -49,30 +43,321 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    /// Lean's `shouldUseSimpMatch`: a matcher application with a constructor application as a discriminant.
-    fn should_use_simp_match(&mut self, e: Expr) -> bool {
-        let mut stack = vec![e];
-        let mut seen = rustc_hash::FxHashSet::default();
-        while let Some(x) = stack.pop() {
-            if !seen.insert(x) {
+    /// Lean 4.37 `Eqns.resolveLetVar`: follows a chain of local `let`/`have` aliases until reaching
+    /// an ordinary variable or a non-variable value.
+    fn resolve_let_var(&mut self, mut e: Expr) -> Expr {
+        loop {
+            let stripped = self.m.st().strip_mdata(e);
+            if let E::FVar(id) = self.m.st_ref().get(stripped)
+                && let Some(val) = self.m.fdecl(id).val
+            {
+                e = val;
                 continue;
             }
-            if let Some(ma) = self.match_matcher_app(x, false) {
-                for &d in &ma.discrs {
-                    if self.m.is_constructor_app(d).is_some() {
-                        return true;
+            return e;
+        }
+    }
+
+    /// Lean 4.37 `Eqns.zetaUnused`: eliminates unused leading `let`/`have` bindings in `e`.
+    fn zeta_unused(&mut self, e: Expr) -> R<Expr> {
+        if !matches!(self.m.st_ref().get(e), E::Let(..)) {
+            return Ok(e);
+        }
+        let saved = self.m.lctx();
+        let res = (|| {
+            let mut xs = Vec::new();
+            let mut x_ids = Vec::new();
+            let mut cur = e;
+            while let E::Let(n, t, v, b, nondep) = self.m.st_ref().get(cur) {
+                let t = self.m.st().instantiate_rev(t, &xs);
+                let v = self.m.st().instantiate_rev(v, &xs);
+                let x = self.m.push_local(n, t, Some(v), BI::Default, nondep);
+                x_ids.push(self.m.fvar_id(x));
+                xs.push(x);
+                cur = b;
+            }
+            let body = self.m.st().instantiate_rev(cur, &xs);
+            let mut used: FxHashSet<u32> = self.fvars_of(body).into_iter().collect();
+            let mut kept = Vec::new();
+            for &id in x_ids.iter().rev() {
+                if used.contains(&id) {
+                    let d = self.m.fdecl(id);
+                    let (ty, val) = (d.ty, d.val);
+                    used.extend(self.fvars_of(ty));
+                    if let Some(v) = val {
+                        used.extend(self.fvars_of(v));
+                    }
+                    kept.push(id);
+                }
+            }
+            if kept.len() == x_ids.len() {
+                return Ok(e);
+            }
+            kept.reverse();
+            self.m.mk_let_fvars(&kept, body, false)
+        })();
+        self.m.set_lctx(saved);
+        res
+    }
+
+    /// Lean 4.37 `Eqns.getEqnTelescopeInfo` + `computeFixedUsed false`: returns
+    /// `(fixed, used, levels_per_binding, body_ty_abstracted, body_level)` for a leading `let`/`have` telescope.
+    fn eqn_telescope_meta(&mut self, e: Expr) -> R<(Vec<bool>, Vec<bool>, Vec<Level>, Expr, Level)> {
+        let saved = self.m.lctx();
+        let res = (|| {
+            let mut xs = Vec::new();
+            let mut x_ids = Vec::new();
+            let mut decls = Vec::new();
+            let mut levels = Vec::new();
+            let mut nondeps = Vec::new();
+            let mut cur = e;
+            while let E::Let(n, t, v, b, nondep) = self.m.st_ref().get(cur) {
+                let t = self.m.st().instantiate_rev(t, &xs);
+                let v = self.m.st().instantiate_rev(v, &xs);
+                let lvl = self.m.get_level(t)?;
+                let x = self.m.push_local(n, t, Some(v), BI::Default, nondep);
+                x_ids.push(self.m.fvar_id(x));
+                xs.push(x);
+                decls.push((t, v));
+                levels.push(lvl);
+                nondeps.push(nondep);
+                cur = b;
+            }
+            let body = self.m.st().instantiate_rev(cur, &xs);
+            let body_ty = self.m.infer(body)?;
+            let body_lvl = self.m.get_level(body_ty)?;
+            let indices: FxHashMap<u32, usize> = x_ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+            let mut fixed = vec![false; x_ids.len()];
+            for id in self.fvars_of(body_ty) {
+                if let Some(&i) = indices.get(&id) {
+                    fixed[i] = true;
+                }
+            }
+            for (i, &nd) in nondeps.iter().enumerate() {
+                if !nd {
+                    fixed[i] = true;
+                }
+            }
+            let mut used = vec![false; x_ids.len()];
+            for id in self.fvars_of(body) {
+                if let Some(&i) = indices.get(&id) {
+                    used[i] = true;
+                }
+            }
+            for i in (0..x_ids.len()).rev() {
+                let (is_fixed, is_used) = (fixed[i], used[i]);
+                if is_fixed || is_used {
+                    let (t, v) = decls[i];
+                    for id in self.fvars_of(t).into_iter().chain(self.fvars_of(v)) {
+                        if let Some(&j) = indices.get(&id) {
+                            fixed[j] |= is_fixed;
+                            used[j] |= is_used;
+                        }
                     }
                 }
             }
-            match self.m.st_ref().get(x) {
-                E::App(f, a) => stack.extend([f, a]),
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([t, b]),
-                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
-                E::Proj(_, _, y) | E::MData(_, y) => stack.push(y),
-                _ => {}
+            let body_ty_abs = self.m.st().abstract_fvars(body_ty, &x_ids);
+            Ok((fixed, used, levels, body_ty_abs, body_lvl))
+        })();
+        self.m.set_lctx(saved);
+        res
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn simp_eqn_telescope_aux(
+        &mut self,
+        ctx: &mut SimpCtx,
+        fixed: &[bool],
+        used: &[bool],
+        levels: &[Level],
+        body_ty_abs: Expr,
+        body_lvl: Level,
+        e: Expr,
+        i: usize,
+        xs: &mut Vec<Expr>,
+        x_ids: &mut Vec<u32>,
+    ) -> R<EqnTelescopeRes> {
+        if i < fixed.len() {
+            let E::Let(n, t, v, b, nondep) = self.m.st_ref().get(e) else {
+                unreachable!("eqn telescope length mismatch");
+            };
+            let t_inst = self.m.st().instantiate_rev(t, xs);
+            let v_inst = self.m.st().instantiate_rev(v, xs);
+            let rv = if !used[i] {
+                SRes::same(v_inst)
+            } else if fixed[i] {
+                SRes::same(self.dsimp(ctx, v_inst)?)
+            } else {
+                self.simp(ctx, v_inst)?
+            };
+            let v_new = if rv.expr == v_inst { v } else { self.m.st().abstract_fvars(rv.expr, x_ids) };
+            let hv = rv.proof.map(|h| self.m.st().abstract_fvars(h, x_ids));
+            let saved = self.m.lctx();
+            let x = self.m.push_local(n, t_inst, Some(rv.expr), BI::Default, false);
+            let id = self.m.fvar_id(x);
+            xs.push(x);
+            x_ids.push(id);
+            let rb = self.with_new_lemmas(ctx, &[x], |me, ctx| {
+                me.simp_eqn_telescope_aux(ctx, fixed, used, levels, body_ty_abs, body_lvl, b, i + 1, xs, x_ids)
+            });
+            xs.pop();
+            x_ids.pop();
+            self.m.set_lctx(saved);
+            let rb = rb?;
+            let ty = if fixed[i] {
+                self.m.st().mk(E::Let(n, t, v_new, rb.ty, false))
+            } else {
+                self.m.st().lower_loose(rb.ty, 1, 1)
+            };
+            let expr = self.m.st().mk(E::Let(n, t, v_new, rb.expr, nondep && rb.expr == b));
+            let hb = rb.proof.map(|h| self.m.st().mk(E::Let(n, t, v_new, h, false)));
+            let hv = hv.map(|h| {
+                let lam = self.m.st().lam(n, BI::Default, t, b);
+                self.mk_const_app("congrArg", &[levels[i], body_lvl], &[t, ty, v, v_new, lam, h])
+            });
+            let proof = match (hv, hb) {
+                (None, hb) => hb,
+                (hv, None) => hv,
+                (Some(hv), Some(hb)) => {
+                    let mid = self.m.st().mk(E::Let(n, t, v_new, b, nondep));
+                    Some(self.mk_const_app("Eq.trans", &[body_lvl], &[ty, e, mid, expr, hv, hb]))
+                }
+            };
+            Ok(EqnTelescopeRes { expr, ty, proof })
+        } else {
+            let body_inst = self.m.st().instantiate_rev(e, xs);
+            let rb = self.simp(ctx, body_inst)?;
+            let expr = if rb.expr == body_inst { e } else { self.m.st().abstract_fvars(rb.expr, x_ids) };
+            let proof = rb.proof.map(|h| self.m.st().abstract_fvars(h, x_ids));
+            Ok(EqnTelescopeRes { expr, ty: body_ty_abs, proof })
+        }
+    }
+
+    /// Lean 4.37 `Eqns.simpEqn`: pre-simproc for equation RHS normalization.
+    pub(in crate::elab) fn simp_eqn_pre(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+        if matches!(self.m.st_ref().get(e), E::Let(..)) {
+            let (fixed, used, levels, body_ty_abs, body_lvl) = self.eqn_telescope_meta(e)?;
+            let mut xs = Vec::with_capacity(fixed.len());
+            let mut x_ids = Vec::with_capacity(fixed.len());
+            let r = self.simp_eqn_telescope_aux(ctx, &fixed, &used, &levels, body_ty_abs, body_lvl, e, 0, &mut xs, &mut x_ids)?;
+            let expr = self.zeta_unused(r.expr)?;
+            if expr == e {
+                return Ok(Step::Done(SRes::new(expr, r.proof)));
+            }
+            let expr = self.m.let_to_have(expr)?;
+            return Ok(Step::Visit(SRes::new(expr, r.proof)));
+        }
+        if self.match_matcher_app(e, false).is_some() {
+            if let Some(e2) = self.m.reduce_rec_matcher(e)? {
+                return Ok(Step::Visit(SRes::same(e2)));
+            }
+            if let Some(r) = self.rw_matcher_app(e)? {
+                return Ok(Step::Visit(SRes::new(r.expr, r.proof)));
             }
         }
-        false
+        Ok(Step::Continue(None))
+    }
+
+    fn dsimp_eqn_telescope_aux(
+        &mut self,
+        ctx: &mut SimpCtx,
+        used: &[bool],
+        e: Expr,
+        i: usize,
+        xs: &mut Vec<Expr>,
+        x_ids: &mut Vec<u32>,
+    ) -> R<Expr> {
+        if i < used.len() {
+            let E::Let(n, t, v, b, nondep) = self.m.st_ref().get(e) else {
+                unreachable!("eqn telescope length mismatch");
+            };
+            let t_inst = self.m.st().instantiate_rev(t, xs);
+            let v_inst = self.m.st().instantiate_rev(v, xs);
+            let value_new = if used[i] { self.dsimp(ctx, v_inst)? } else { v_inst };
+            let v_new = if value_new == v_inst { v } else { self.m.st().abstract_fvars(value_new, x_ids) };
+            let saved = self.m.lctx();
+            let x = self.m.push_local(n, t_inst, Some(value_new), BI::Default, false);
+            let id = self.m.fvar_id(x);
+            xs.push(x);
+            x_ids.push(id);
+            let b_new = self.dsimp_eqn_telescope_aux(ctx, used, b, i + 1, xs, x_ids);
+            xs.pop();
+            x_ids.pop();
+            self.m.set_lctx(saved);
+            let b_new = b_new?;
+            Ok(self.m.st().mk(E::Let(n, t, v_new, b_new, nondep && b_new == b)))
+        } else {
+            let body_inst = self.m.st().instantiate_rev(e, xs);
+            let body_new = self.dsimp(ctx, body_inst)?;
+            Ok(if body_new == body_inst { e } else { self.m.st().abstract_fvars(body_new, x_ids) })
+        }
+    }
+
+    /// Lean 4.37 `Eqns.dsimpEqn`: pre-dsimproc for equation RHS normalization.
+    pub(in crate::elab) fn dsimp_eqn_pre(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
+        if matches!(self.m.st_ref().get(e), E::Let(..)) {
+            let (_, used, _, _, _) = self.eqn_telescope_meta(e)?;
+            let mut xs = Vec::with_capacity(used.len());
+            let mut x_ids = Vec::with_capacity(used.len());
+            let saved_cache = std::mem::take(&mut ctx.dsimp_cache);
+            let r = self.dsimp_eqn_telescope_aux(ctx, &used, e, 0, &mut xs, &mut x_ids);
+            ctx.dsimp_cache = saved_cache;
+            let r = self.zeta_unused(r?)?;
+            if r == e {
+                return Ok(Step::Done(SRes::same(r)));
+            }
+            let r = self.m.let_to_have(r)?;
+            return Ok(Step::Visit(SRes::same(r)));
+        }
+        if self.match_matcher_app(e, false).is_some()
+            && let Some(e2) = self.m.reduce_rec_matcher(e)?
+        {
+            return Ok(Step::Visit(SRes::same(e2)));
+        }
+        Ok(Step::Continue(None))
+    }
+
+    /// Lean 4.37 `Eqns.normalizeEqn`: normalizes the RHS of an equality goal using `simpEqn`/`dsimpEqn`,
+    /// preserving shared bindings. Returns `g` unchanged if the RHS did not change.
+    fn normalize_eqn(&mut self, g: u32) -> R<u32> {
+        let target = self.goal_type(g);
+        let Some((_, lhs, rhs)) = self.match_eq(target)? else { return Ok(g) };
+        let lctx = self.m.lctx();
+        let cfg = SimpCfg {
+            dsimp: true,
+            eta_struct: 2,
+            congr_consts: false,
+            fail_if_unchanged: false,
+            ..SimpCfg::neutral()
+        };
+        let mut ctx = SimpCtx::new(Vec::new(), cfg);
+        ctx.simprocs = false;
+        ctx.user_congr = false;
+        ctx.unfold_pre = Some(UnfoldPre::Eqn);
+        ctx.split_disch = Some((self.m.ctx_fvars(lctx), false));
+        ctx.split_disch_discharges = true;
+        ctx.lean_well_behaved_discharge = false;
+        let eta = self.m.enter_eta_struct(false);
+        let r = self.simp_main(&mut ctx, rhs);
+        self.m.exit_eta_struct(eta);
+        let r = r?;
+        if r.expr == rhs {
+            return Ok(g);
+        }
+        let target_new = self.mk_eq(lhs, r.expr)?;
+        let ng = self.new_goal_of(g, target_new);
+        let v = if let Some(proof) = r.proof {
+            let E::App(eq_fn, _) = self.m.st_ref().get(target) else {
+                return err("normalizeEqn: expected equality application");
+            };
+            let h = self.mk_congr_arg(eq_fn, proof)?;
+            self.eq_mpr_hinted(target, target_new, h, ng)?
+        } else {
+            let u = self.m.get_level(target)?;
+            self.mk_const_app("id", &[u], &[target, ng])
+        };
+        self.m.assign(g, v);
+        Ok(self.mvar_id(ng))
     }
 
     /// Lean's `reduceMatcher?`: the matcher applied to locals for its alternatives is reduced; when the result
@@ -104,50 +389,147 @@ impl<C: Core> Elab<C> {
         Ok(Some(self.m.st().head_beta(res)))
     }
 
-    /// Lean's `findMatchToSplit?`: a matcher application with a local discriminant, not under a binder it
-    /// depends on, not inside a `.brecOn` or `WellFounded.fix`.
-    fn find_match_to_split(&mut self, e: Expr, decl_names: &[Name], bad: &rustc_hash::FxHashSet<Expr>) -> Option<Expr> {
+    /// Lean 4.37 `Eqns.findMatchToSplit?`: finds the first eligible matcher in `rhs` whose splitter
+    /// invocation is not in `exceptions`, enclosing RHS `let`/`have` bindings over splitter arguments.
+    fn find_match_to_split(&mut self, rhs: Expr, decl_names: &[Name], exceptions: &FxHashSet<MatchToSplit>) -> R<Option<MatchToSplit>> {
+        let outer: FxHashSet<u32> = self.m.ctx_fvars(self.m.lctx()).into_iter().collect();
+        let deep = self.m.opts().deep_recursive_split;
         let fix = self.m.n("WellFounded.fix");
-        let split_all = decl_names.is_empty() || self.m.opts().deep_recursive_split;
-        let mut stack = vec![e];
-        let mut seen = rustc_hash::FxHashSet::default();
-        while let Some(x) = stack.pop() {
-            if !seen.insert(x) {
-                continue;
-            }
-            let visit = self.m.st_ref().ex.lbr(x) > 0 || bad.contains(&x);
-            if !visit {
-                if let Some(ma) = self.match_matcher_app(x, false) {
-                    if ma.discrs.iter().any(|&d| matches!(self.m.st_ref().get(d), E::FVar(_)))
-                        && (split_all
-                            || ma.alts.iter().any(|&alt| self.has_bound_recursive_app(alt, decl_names)))
+        let mut lets = Vec::new();
+        self.find_match_to_split_visit(&outer, deep, fix, &mut lets, rhs, decl_names, exceptions)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn find_match_to_split_visit(
+        &mut self,
+        outer: &FxHashSet<u32>,
+        deep: bool,
+        fix: Name,
+        lets: &mut Vec<u32>,
+        e: Expr,
+        decl_names: &[Name],
+        exceptions: &FxHashSet<MatchToSplit>,
+    ) -> R<Option<MatchToSplit>> {
+        if !self.m.tick() {
+            return Err(self.m.limit_error("findMatchToSplit"));
+        }
+        if let Some(ma) = self.match_matcher_app(e, false) {
+            let eligible = decl_names.is_empty()
+                || deep
+                || ma.alts.iter().any(|&alt| self.has_bound_recursive_app(alt, decl_names));
+            if eligible {
+                let mut has_var = false;
+                for &d in &ma.discrs {
+                    let resolved = self.resolve_let_var(d);
+                    if let E::FVar(id) = self.m.st_ref().get(resolved)
+                        && outer.contains(&id)
                     {
-                        return Some(x);
+                        has_var = true;
+                        break;
                     }
-                } else if let Some(c) = self.m.st_ref().const_name(self.m.st_ref().app_fn(x))
-                    && (c == fix || self.is_brec_on_recursor(c))
-                {
-                    continue;
                 }
-            }
-            // Lean's `findExt?` visits the head and arguments of an application,
-            // without visiting partial applications in between.
-            match self.m.st_ref().get(x) {
-                E::App(mut head, argument) => {
-                    stack.push(argument);
-                    while let E::App(f, a) = self.m.st_ref().get(head) {
-                        stack.push(a);
-                        head = f;
+                if has_var {
+                    let closed = self.m.mk_let_fvars(lets, e, true)?;
+                    if !self.fvars_of(closed).into_iter().any(|x| !outer.contains(&x)) {
+                        let mut params = Vec::with_capacity(ma.params.len());
+                        let mut ok = true;
+                        for &p in &ma.params {
+                            let cp = self.m.mk_let_fvars(lets, p, true)?;
+                            if self.fvars_of(cp).into_iter().any(|x| !outer.contains(&x)) {
+                                ok = false;
+                                break;
+                            }
+                            params.push(cp);
+                        }
+                        if ok {
+                            let mut discrs = Vec::with_capacity(ma.discrs.len());
+                            for &d in &ma.discrs {
+                                let resolved = self.resolve_let_var(d);
+                                let cd = self.m.mk_let_fvars(lets, resolved, true)?;
+                                if self.fvars_of(cd).into_iter().any(|x| !outer.contains(&x)) {
+                                    ok = false;
+                                    break;
+                                }
+                                discrs.push(cd);
+                            }
+                            if ok {
+                                let candidate = MatchToSplit {
+                                    decl_name: ma.matcher_name,
+                                    levels: ma.matcher_levels,
+                                    params,
+                                    discrs,
+                                };
+                                if !exceptions.contains(&candidate) {
+                                    return Ok(Some(candidate));
+                                }
+                            }
+                        }
                     }
-                    stack.push(head);
                 }
-                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => stack.extend([b, t]),
-                E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
-                E::Proj(_, _, y) | E::MData(_, y) => stack.push(y),
-                _ => {}
             }
         }
-        None
+        if let Some(c) = self.m.st_ref().const_name(self.m.st_ref().app_fn(e))
+            && (c == fix || self.is_brec_on_recursor(c))
+        {
+            return Ok(None);
+        }
+        match self.m.st_ref().get(e) {
+            E::Let(..) => {
+                let saved = self.m.lctx();
+                let saved_lets = lets.len();
+                let r = (|| {
+                    let mut xs = Vec::new();
+                    let mut x_ids = Vec::new();
+                    let mut cur = e;
+                    while let E::Let(n, t, v, b, nondep) = self.m.st_ref().get(cur) {
+                        let t = self.m.st().instantiate_rev(t, &xs);
+                        let v = self.m.st().instantiate_rev(v, &xs);
+                        let x = self.m.push_local(n, t, Some(v), BI::Default, nondep);
+                        x_ids.push(self.m.fvar_id(x));
+                        xs.push(x);
+                        cur = b;
+                    }
+                    let body = self.m.st().instantiate_rev(cur, &xs);
+                    for &id in &x_ids {
+                        let val = self.m.fdecl(id).val.expect("let binding value");
+                        if let Some(cand) = self.find_match_to_split_visit(outer, deep, fix, lets, val, decl_names, exceptions)? {
+                            return Ok(Some(cand));
+                        }
+                        lets.push(id);
+                    }
+                    self.find_match_to_split_visit(outer, deep, fix, lets, body, decl_names, exceptions)
+                })();
+                lets.truncate(saved_lets);
+                self.m.set_lctx(saved);
+                r
+            }
+            E::Lam(n, bi, t, b) | E::Pi(n, bi, t, b) => {
+                let saved = self.m.lctx();
+                let x = self.m.push_local(n, t, None, bi, false);
+                let b = self.m.st().instantiate1(b, x);
+                let r = self.find_match_to_split_visit(outer, deep, fix, lets, b, decl_names, exceptions);
+                self.m.set_lctx(saved);
+                r
+            }
+            E::App(..) => {
+                let (f, args) = self.m.st_ref().app_args(e);
+                if !matches!(self.m.st_ref().get(f), E::Const(..))
+                    && let Some(cand) = self.find_match_to_split_visit(outer, deep, fix, lets, f, decl_names, exceptions)?
+                {
+                    return Ok(Some(cand));
+                }
+                for a in args {
+                    if let Some(cand) = self.find_match_to_split_visit(outer, deep, fix, lets, a, decl_names, exceptions)? {
+                        return Ok(Some(cand));
+                    }
+                }
+                Ok(None)
+            }
+            E::MData(_, b) | E::Proj(_, _, b) => {
+                self.find_match_to_split_visit(outer, deep, fix, lets, b, decl_names, exceptions)
+            }
+            _ => Ok(None),
+        }
     }
 
     fn has_bound_recursive_app(&self, alt: Expr, names: &[Name]) -> bool {
@@ -170,21 +552,37 @@ impl<C: Core> Elab<C> {
         false
     }
 
-    /// Try each closed matcher with a variable discriminant, keeping only a successful split.
-    fn split_equation_match(&mut self, g: u32, target: Expr, decl_names: &[Name]) -> Option<Vec<u32>> {
-        let mut bad = rustc_hash::FxHashSet::default();
-        while let Some(e) = self.find_match_to_split(target, decl_names, &bad) {
+    /// Lean 4.37 `Eqns.splitMatch?`: tries eligible RHS matchers until a splitter produces branches
+    /// whose RHSs all change under normalization.
+    fn split_equation_match(&mut self, g: u32, decl_names: &[Name]) -> R<Option<Vec<u32>>> {
+        let target = self.goal_type(g);
+        let Some((_, _, rhs)) = self.match_eq(target)? else { return Ok(None) };
+        let mut exceptions = FxHashSet::default();
+        while let Some(cand) = self.find_match_to_split(rhs, decl_names, &exceptions)? {
             let saved = self.save_elab();
-            match self.split_match(g, e) {
-                Ok(gs) => return Some(gs),
+            let attempt = (|| -> R<Vec<u32>> {
+                let branches = self.refine_match(g, cand.decl_name, &cand.levels, &cand.params, &cand.discrs)?;
+                let mut normalized = Vec::with_capacity(branches.len());
+                for branch in branches {
+                    let norm = self.normalize_eqn(branch)?;
+                    if norm == branch {
+                        return err("case split did not reduce the right-hand side");
+                    }
+                    normalized.push(norm);
+                }
+                Ok(normalized)
+            })();
+            match attempt {
+                Ok(gs) => return Ok(Some(gs)),
+                Err(ex) if ex.is_runtime() => return Err(ex),
                 Err(_) => {
                     self.restore_elab(&saved);
                     self.goal_type(g);
-                    bad.insert(e);
+                    exceptions.insert(cand);
                 }
             }
         }
-        None
+        Ok(None)
     }
 
     /// Lean's `saveEqn`: the goal closed over the locals its target mentions, their dependencies, and the

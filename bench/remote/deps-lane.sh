@@ -79,8 +79,16 @@ python3 -B "$board" "$out"
   -E PATH="$PATH" -E HOME="$HOME" python3 -I -B "$REMOTE_DIR/mathlib-check-lane.py" deps "$out" || true
 # Only sets of the format main's head writes, checked under the write lock: a run whose revision a format landing has
 # overtaken publishes none (its sets would replace that landing's).
-target_ref=origin/main
-[ "$SHARED" = "$HOME/code/leap-scratch" ] || target_ref=origin/next
+target_ref=${DEPS_TARGET_REF:-}
+if [ -z "$target_ref" ]; then
+  if [ "$SHARED" = "$HOME/code/leap-scratch" ]; then
+    target_ref=origin/main
+  elif git -C "$HOME/code/leap" rev-parse --verify -q "origin/lean-${SHARED##*-}" > /dev/null 2>&1; then
+    target_ref="origin/lean-${SHARED##*-}"
+  else
+    target_ref=origin/next
+  fi
+fi
 ! deps_stale || (cd "$tree" && "$REMOTE_DIR/shared-write" bash -c 'cd "$HOME/code/leap" && git fetch -q origin
   if [ "$(python3 -B "$1/artifact-format.py" key "$2")" != "$(python3 -B "$1/artifact-format.py" key "$4")" ]; then
     echo "deps-lane.sh: $4 writes another artifact format than ${2:0:12}; not publishing the run sets" >&2

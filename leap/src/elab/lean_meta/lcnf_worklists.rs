@@ -1987,6 +1987,20 @@ impl<'a> BorrowCtx<'a> {
                 self.fvs.seed(result, true);
                 self.mark_args(val.field(1), false)?;
             }
+            0 => {
+                // Lit(val): Lean 4.37 `LitValue.isPossibleRef` (`.str` or `.nat n` with `n > 2^31 - 1`).
+                let lit = val.field(0);
+                if !lit.is_scalar() {
+                    let is_ref = match lit.tag() {
+                        1 => true, // Str
+                        0 => raw_nat_u64(lit.field(0)).map_or(true, |v| v > (1u64 << 31) - 1),
+                        _ => false,
+                    };
+                    if is_ref {
+                        self.fvs.seed(result, true);
+                    }
+                }
+            }
             _ => {}
         }
         Ok(true)

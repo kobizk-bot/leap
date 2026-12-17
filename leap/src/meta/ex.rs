@@ -17,6 +17,8 @@ pub enum Caught {
     Postpone,
     /// Unification is stuck on an unassigned metavariable (`isDefEqStuck`).
     Stuck,
+    /// Reduction needed the constructor of a `String` literal with `stringLitToCtor := false`.
+    StringLitToCtor,
     /// An unbound identifier to bind as an implicit argument (Lean's `autoBoundImplicitLocal`).
     AutoBound(crate::name::Name),
     /// The command stopped after logging its errors (Lean's `throwAbortCommand`), which fail it at its end.
@@ -298,6 +300,7 @@ impl Ex {
     pub fn error(msg: impl Into<ErrMsg>) -> Ex { Ex(Repr::Caught(Caught::Error(msg.into()))) }
     pub fn postpone() -> Ex { Ex(Repr::Caught(Caught::Postpone)) }
     pub fn stuck() -> Ex { Ex(Repr::Caught(Caught::Stuck)) }
+    pub fn string_lit_to_ctor() -> Ex { Ex(Repr::Caught(Caught::StringLitToCtor)) }
     pub fn auto_bound(n: crate::name::Name) -> Ex { Ex(Repr::Caught(Caught::AutoBound(n))) }
     pub fn abort() -> Ex { Ex(Repr::Caught(Caught::Abort)) }
     pub fn abort_term() -> Ex { Ex(Repr::Caught(Caught::AbortTerm)) }
@@ -399,6 +402,7 @@ impl Ex {
     pub fn is_error(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Error(_))) }
     pub fn is_postpone(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Postpone)) }
     pub fn is_stuck(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Stuck)) }
+    pub fn is_string_lit_to_ctor(&self) -> bool { matches!(self.0, Repr::Caught(Caught::StringLitToCtor)) }
     pub fn is_abort(&self) -> bool { matches!(self.0, Repr::Caught(Caught::Abort)) }
     pub fn is_abort_term(&self) -> bool { matches!(self.0, Repr::Caught(Caught::AbortTerm)) }
     pub fn is_abort_tactic(&self) -> bool { matches!(self.0, Repr::Caught(Caught::AbortTactic)) }

@@ -20,6 +20,7 @@ public import Lean.Meta.Tactic.Cbv.CbvSimproc
 import all Lean.Meta.Tactic.Cbv.Main
 import all Lean.Meta.Eqns
 import all Lean.Meta.Tactic.Simp.SimpTheorems
+import Lean.Meta.Match.DiteTree
 public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
@@ -915,7 +916,7 @@ def metaConfigOfKey (key : UInt64) : Meta.Config :=
     iota := b 12, beta := b 13, zeta := b 14, zetaDelta := b 15, univApprox := b 16,
     etaStruct := match (key >>> 17) &&& 3 with | 0 => .all | 1 => .notClasses | _ => .none
     proj := match (key >>> 19) &&& 3 with | 0 => .no | 1 => .yes | 2 => .yesWithDelta | _ => .yesWithDeltaI
-    zetaHave := b 21, zetaUnused := b 22, canUnfoldPredicateConfig := ⟨b 23⟩ }
+    zetaHave := b 21, zetaUnused := b 22, canUnfoldPredicateConfig := ⟨b 23⟩, stringLitToCtor := b 24 }
 
 /-- What the native elaborator has where it runs Lean code, from which the run's contexts and states are made. -/
 structure FrameSpec where
@@ -1255,6 +1256,7 @@ def exceptionInfo (e : Exception) : IO (Nat × String) := do
     if id == interruptExceptionId then return (10, s!"internal exception {← id.getName}")
     if id == postponeExceptionId then return (1, "")
     if id == isDefEqStuckExceptionId then return (2, "")
+    if id == Meta.stringLitToCtorExceptionId then return (11, "")
     if id == unsupportedSyntaxExceptionId then return (3, "")
     if id == abortTacticExceptionId then return (6, "")
     if id == abortTermExceptionId then return (7, "")
@@ -1696,8 +1698,11 @@ def throwStuckMatch (s : FrameSpec) (p : Meta.Match.Problem) : IO (Out Unit) :=
     let problem ← p.toMessageData
     throwError "Failed to compile pattern matching: Stuck at{indentD problem}"
 
-/-- The conditional-equation prover's two SplitIf operations, using the goal's decidable instance. -/
+/-- The conditional-equation prover's `splitDiteTree` and two SplitIf operations, using the goal's decidable instance. -/
 def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic fun g => do
+  try
+    return (← Lean.Meta.Match.splitDiteTree g).toList
+  catch _ => pure ()
   let newGoal ← simpIfTarget g (useDecide := true) (useNewSemantics := true)
   if newGoal != g then return [newGoal]
   let some (pos, neg) ← splitIfTarget? g (useNewSemantics := true) | failure
@@ -2129,6 +2134,10 @@ def kernelError (ex : Kernel.Exception) (opts : Options) : Exception :=
 /-- The internal exception caught when instance search waits for unresolved metavariables. -/
 def mkStuckException (_ : Unit) : Exception :=
   .internal isDefEqStuckExceptionId
+
+/-- The internal exception caught when `stringLitToCtor := false` rejects expanding a `String` literal. -/
+def mkStringLitToCtorException (_ : Unit) : Exception :=
+  .internal Meta.stringLitToCtorExceptionId
 
 /-- The internal exception an elaborator throws to postpone (`tryPostpone`). -/
 def mkPostponeException (_ : Unit) : Exception :=
@@ -3077,6 +3086,7 @@ unsafe def indirectModUseEntries (declName : Name) (kind : String) : IO (Array R
 /-- The `extraModUses` entries `recordExtraModUseFromDecl declName isMeta` makes in `env` under `isExporting`, as module
 name, exported and meta flags: none for a declaration of the current module. -/
 def extraModUsesOfDecl (env : Environment) (declName : Name) (isMeta isExporting : Bool) : Array (Name × Bool × Bool) := Id.run do
+  let env := env.setExporting isExporting
   let some mod := env.getModuleIdxFor? declName |>.bind (env.header.modules[·]?) | return #[]
   let isMeta := isMeta && !isMarkedMeta env declName
   let mut out := #[(mod.module, isExporting, isMeta)]

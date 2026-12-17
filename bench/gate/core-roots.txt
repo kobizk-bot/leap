@@ -423,7 +423,6 @@ Init.Grind.Module.Envelope
 Init.Grind.Module.NatModuleNorm
 Init.Grind.Module.OfNatModule
 Init.Grind.Norm
-Init.Grind.Offset
 Init.Grind.Order
 Init.Grind.Ordered
 Init.Grind.Ordered.Field
@@ -567,7 +566,6 @@ Std.Sync.Channel
 Std.Sync.Mutex
 Std.Sync.Semaphore
 Std.Tactic.BVDecide.Bitblast.BVExpr.Basic
-Std.Tactic.BVDecide.Bitblast.BoolExpr.Basic
 Std.Tactic.Do.ProofMode
 Std.Tactic.Do.Syntax
 Std.Time.Internal.Bounded

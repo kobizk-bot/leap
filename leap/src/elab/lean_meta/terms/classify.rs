@@ -593,11 +593,6 @@ fn quick_app_ref<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, cursor: E, arity
     quick_app_ref_in::<C, PROOF>(rt, cursor, arity, ctx, &mut None)
 }
 
-fn quick_app<C: Core, const PROOF: bool>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Obj<Nat>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
-    let Some(arity) = n.borrow().small() else { return rt.fallback_fn((e, n).meta(ctx)); };
-    quick_app_ref::<C, PROOF>(rt, e.borrow(), arity, ctx)
-}
-
 fn always_zero<C: Core>(rt: &mut Rt<H<C>>, level: Ref<lean::Level>) -> R<bool> {
     Ok(match level.view(rt)? {
         LevelView::Zero => true,
@@ -629,10 +624,10 @@ fn arrow_prop_ref_in<C: Core>(
                     return Ok(io_ok(if always_zero(rt, level)? { Obj::<LBool>::true_() } else { Obj::<LBool>::false_() }));
                 }
                 exit_session(rt, session)?;
-                if in_entry {
-                    return rt.fallback_fn((cursor.to_owned(), Obj::small(0)).meta(ctx));
-                }
                 let empty_subst = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0)], 0);
+                if in_entry {
+                    return rt.fallback_fn((empty_subst, cursor.to_owned(), Obj::small(0)).meta(ctx));
+                }
                 return meta_call!(rt, calls::is_arrow_prop, ctx, empty_subst, cursor.to_owned(), Obj::small(0));
             }
             ExprView::ForallE(_) if arity == 0 => return Ok(io_ok(Obj::<LBool>::false_())),
@@ -646,11 +641,6 @@ fn arrow_prop_ref_in<C: Core>(
 
 fn arrow_prop_ref<C: Core>(rt: &mut Rt<H<C>>, cursor: E, arity: usize, ctx: MetaArgs<'_>, in_entry: bool) -> R<Io<lean::LBool>> {
     arrow_prop_ref_in(rt, cursor, arity, ctx, in_entry, &mut None)
-}
-
-fn arrow_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Obj<Nat>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
-    let Some(arity) = n.borrow().small() else { return rt.fallback_fn((e, n).meta(ctx)); };
-    arrow_prop_ref(rt, e.borrow(), arity, ctx, true)
 }
 
 fn never_zero<C: Core>(rt: &mut Rt<H<C>>, level: Ref<lean::Level>) -> R<bool> {
@@ -729,12 +719,6 @@ fn arrow_proposition_ref_in<C: Core>(
 
 fn arrow_proposition_ref<C: Core>(rt: &mut Rt<H<C>>, cursor: E, arity: usize, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
     arrow_proposition_ref_in(rt, cursor, arity, ctx, &mut None)
-}
-
-/// `isArrowProposition'` resolves a result bound variable through the peeled binders' types.
-fn arrow_proposition<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, n: Ref<Nat>, ctx: MetaArgs<'_>) -> R<Io<lean::LBool>> {
-    let Some(arity) = n.small() else { return rt.fallback_fn((e, n).meta(ctx)); };
-    arrow_proposition_ref(rt, e.borrow(), arity, ctx)
 }
 
 fn is_prop<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: MetaArgs<'_>) -> R<Io<Any>> {
@@ -1201,13 +1185,19 @@ lean_rt::prim! {
         if !sigma.borrow().field(0).is_scalar() {
             return rt.fallback_fn((sigma, e, n, mctx, ms, cctx, cs, w));
         }
-        quick_app::<C, false>(rt, e, n, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
+        let Some(arity) = n.borrow().small() else {
+            return rt.fallback_fn((sigma, e, n, mctx, ms, cctx, cs, w));
+        };
+        quick_app_ref::<C, false>(rt, e.borrow(), arity, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
 lean_rt::prim! {
     fn proof_quick_app[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsProofQuickApp => (e, n, mctx, ms, cctx, cs, w) -> Io<lean::LBool> {
-        quick_app::<C, true>(rt, e, n, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
+        let Some(arity) = n.borrow().small() else {
+            return rt.fallback_fn((e, n, mctx, ms, cctx, cs, w));
+        };
+        quick_app_ref::<C, true>(rt, e.borrow(), arity, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 
@@ -1216,7 +1206,10 @@ lean_rt::prim! {
         if !sigma.borrow().field(0).is_scalar() {
             return rt.fallback_fn((sigma, e, n, mctx, ms, cctx, cs, w));
         }
-        arrow_prop(rt, e, n, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
+        let Some(arity) = n.borrow().small() else {
+            return rt.fallback_fn((sigma, e, n, mctx, ms, cctx, cs, w));
+        };
+        arrow_prop_ref(rt, e.borrow(), arity, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs }, true)
     }
 }
 
@@ -1225,7 +1218,10 @@ lean_rt::prim! {
         if !sigma.borrow().field(0).is_scalar() {
             return rt.fallback_fn((sigma, e, n, mctx, ms, cctx, cs, w));
         }
-        arrow_proposition(rt, e, n, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
+        let Some(arity) = n.small() else {
+            return rt.fallback_fn((sigma, e, n, mctx, ms, cctx, cs, w));
+        };
+        arrow_proposition_ref(rt, e.borrow(), arity, MetaArgs { ctx: mctx, state: ms, core_ctx: cctx, core_state: cs })
     }
 }
 

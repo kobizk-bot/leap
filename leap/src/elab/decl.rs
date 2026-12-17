@@ -607,11 +607,15 @@ impl<C: Core> Elab<C> {
         // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
         // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
         let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
-        // `realizeAndReport` runs in a fresh `Core.State`; its info trees never merge into the caller's command.
+        // `realizeAndReport` runs in a fresh `Core.State` and `Meta.Context` (`Transparency::Default`); its info
+        // trees never merge into the caller's command.
         let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+        let saved_transparency = self.m.transparency();
+        self.m.set_transparency(crate::meta::Transparency::Default);
         let hb = self.m.enter_realization_heartbeats();
         let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
         self.m.leave_realization_heartbeats(hb);
+        self.m.set_transparency(saved_transparency);
         self.info.enabled = info_enabled;
         self.in_imported_realization = prev_imp;
         if imported_owner {

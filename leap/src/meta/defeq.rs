@@ -57,15 +57,17 @@ pub struct Cfg {
     pub eta_not_classes: bool,
     /// `unificationHints := false`.
     pub no_unification_hints: bool,
+    /// `stringLitToCtor := false`: reject converting a `String` literal to its constructor form.
+    pub no_string_lit_to_ctor: bool,
 }
 
 impl Cfg {
-    fn flags(&self) -> [bool; 20] {
+    fn flags(&self) -> [bool; 21] {
         [
             self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx,
             self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none, self.no_iota, self.no_beta, self.no_zeta,
             self.no_zeta_have, self.no_zeta_unused, self.no_proof_irrel, self.no_offset, self.proj_yes, self.eta_not_classes,
-            self.no_unification_hints,
+            self.no_unification_hints, self.no_string_lit_to_ctor,
         ]
     }
     pub fn bits(&self) -> u32 {
@@ -94,12 +96,13 @@ impl Cfg {
             proj_yes: b(17),
             eta_not_classes: b(18),
             no_unification_hints: b(19),
+            no_string_lit_to_ctor: b(20),
         }
     }
     /// The flags whnf results depend on, 0 for the default configuration: with the transparency, the whnf caches' part
     /// of Lean's `configKey` (structure eta and `zetaDelta` choose the cache set).
     pub fn whnf_bits(&self) -> u32 {
-        [self.proj_none, self.proj_i, self.proj_yes, self.no_iota, self.no_beta, self.no_zeta, self.no_zeta_have, self.no_zeta_unused, self.eta_not_classes, self.no_unification_hints]
+        [self.proj_none, self.proj_i, self.proj_yes, self.no_iota, self.no_beta, self.no_zeta, self.no_zeta_have, self.no_zeta_unused, self.eta_not_classes, self.no_unification_hints, self.no_string_lit_to_ctor]
             .iter().enumerate().fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
     }
     /// The configuration with Lean's `withImplicitConfig`, `withExactInstancesConfig` and `withInferTypeConfig`
@@ -132,6 +135,7 @@ impl Default for Cfg {
             proj_yes: false,
             eta_not_classes: false,
             no_unification_hints: false,
+            no_string_lit_to_ctor: false,
         }
     }
 }

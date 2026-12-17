@@ -11,6 +11,7 @@ repo=$(cd "$REMOTE_DIR/../.." && pwd)
 sha=$(git -C "$repo" rev-parse --verify "$1^{commit}")
 [ ! -e "$2" ] || { echo "validate.sh: $2 exists" >&2; exit 1; }
 # Pin before creating a run. Incompatible inputs do not consume a validation attempt.
+shared_series "$repo" "$sha"
 shared_pin
 trap shared_unpin EXIT
 shared_validation_check "$sha"
@@ -57,10 +58,10 @@ up() {
 # Stock's wall time for a full build of each project, the baseline of the files parts' wall times, changes only with
 # its inputs (stock_key: the toolchain, the project's manifest and the measuring script) and the machine: it is measured once per CPU
 # (cpu-id.sh) and VM type (a files part with STOCK_WALL=1, on the VM it runs on) and kept in $stock_store/MACHINE/P.json.
-stock_store=$HOME/code/leap-scratch/stock-wall
-declare -A stock_project=([comppoly]=$HOME/code/leap-scratch/projects/CompPoly [compstark]=$HOME/code/leap-scratch/projects/CompStark
-  [aeneas]=$HOME/code/leap-scratch/aeneas-lib/backends/lean [strata]=$HOME/code/leap-scratch/projects/Strata
-  [veil]=$HOME/code/leap-scratch/projects/veil)
+stock_store=$SHARED/stock-wall
+declare -A stock_project=([comppoly]=$SHARED/projects/CompPoly [compstark]=$SHARED/projects/CompStark
+  [aeneas]=$SHARED/aeneas-lib/backends/lean [strata]=$SHARED/projects/Strata
+  [veil]=$SHARED/projects/veil)
 stock_key() { cat "${stock_project[$1]}/lean-toolchain" "${stock_project[$1]}/lake-manifest.json" "$repo/bench/stock-wall.py" | sha256sum | cut -c1-16; }
 # machine ID: VM ID's CPU (cpu-id.sh) and type, as a directory name.
 machine() {
@@ -414,11 +415,11 @@ wait "${pids[0]}" || true
 for p in "${pids[@]:1}"; do wait "$p" || true; done
 echo "total: $(elapsed $start)" >> "$out/timing.txt"
 [ -e "$products/built" ] || { say "the build failed; see $out/build.log"; exit 1; }
-"$repo/bench/validate-board.sh" "$out"
+SCRATCH="$SHARED" "$repo/bench/validate-board.sh" "$out"
 # The stock exports of fixture modules the fixtures part made (fixture-stock.py) join the shared data of the validated
 # revision's series (shared-write's, by the checkout it runs in), so that the next runs and every VM have them.
 if [ -n "$(ls -A "$out/fixture-stock" 2> /dev/null)" ]; then
-  (cd "$repo" && "$REMOTE_DIR/shared-write" bash -c 'mkdir -p "$HOME/code/leap-scratch/fixture-stock" && cp -a --update=none "$1"/. "$HOME/code/leap-scratch/fixture-stock/"' \
-    _ "$out/fixture-stock") || say "publishing the fixtures' stock exports ($out/fixture-stock) failed"
+  (cd "$repo" && "$REMOTE_DIR/shared-write" bash -c 'mkdir -p "$2/fixture-stock" && cp -a --update=none "$1"/. "$2/fixture-stock/"' \
+    _ "$out/fixture-stock" "$SHARED") || say "publishing the fixtures' stock exports ($out/fixture-stock) failed"
 fi
 python3 -B "$HOME/code/leap/bench/dashboard/collect.py" || true

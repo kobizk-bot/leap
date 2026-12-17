@@ -343,6 +343,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
         4 => Ex::abort(),
         6 => Ex::abort_tactic(),
         7 => Ex::abort_term(),
+        11 => Ex::string_lit_to_ctor(),
         _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
             None => Ex::internal(super::InternalException { value: super::env::retain_value(rt, ex)?, name: text() }),
             Some(n) => Ex::auto_bound(syntax::native_name_ref(&mut rt.host, n)),

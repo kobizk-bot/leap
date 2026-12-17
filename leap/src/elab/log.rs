@@ -280,6 +280,7 @@ impl<C: Core> Elab<C> {
             },
             Caught::Postpone => "internal exception: postpone".into(),
             Caught::Stuck => "internal exception: isDefEqStuck".into(),
+            Caught::StringLitToCtor => "internal exception: stringLitToCtor".into(),
             c @ (Caught::Internal(_) | Caught::UnsupportedSyntax) => return Err(c.raise()),
             Caught::AutoBound(_) => "internal exception: autoBoundImplicit".into(),
         };
@@ -293,6 +294,7 @@ impl<C: Core> Elab<C> {
             Caught::Error(s) => self.error_text(&s).to_owned(),
             Caught::Postpone => "postponed".to_string(),
             Caught::Stuck => "stuck".to_string(),
+            Caught::StringLitToCtor => "stringLitToCtor".to_string(),
             Caught::Internal(ex) => ex.name,
             Caught::UnsupportedSyntax => "unsupported syntax".to_string(),
             Caught::AutoBound(n) => format!("Unknown identifier `{}`", self.m.st().names.display(n)),

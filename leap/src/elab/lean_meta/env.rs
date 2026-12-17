@@ -2102,6 +2102,8 @@ pub(super) struct Imported {
     header: State,
     /// Each module and its main olean level, or `None` when only its IR is imported.
     srcs: Vec<(Src, Option<OLeanLevel>)>,
+    /// Whether each imported module has its `.ir` part loaded (so its `extraConstNames` includes all IR decls).
+    ir_loaded: Vec<bool>,
     /// The position of each image among `srcs`.
     image_pos: FxHashMap<usize, usize>,
     /// The position of each build module among `srcs`.
@@ -2176,6 +2178,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     };
     let (mut modules, mut module_names, mut all, mut data) = (Vec::with_capacity(cap), Vec::with_capacity(cap), Vec::new(), Vec::with_capacity(cap));
     let mut srcs: Vec<(Src, Option<OLeanLevel>)> = Vec::with_capacity(cap);
+    let mut ir_loaded: Vec<bool> = Vec::with_capacity(cap);
     let resolved_imgs: Vec<Option<usize>> = match &known {
         Some(h) => h.modules.iter().map(|(name, _)| {
             match rt.host.exts.image_by_name.get(name) {
@@ -2228,6 +2231,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 module_names.push(imp.field(0).field(0).to_owned());
                 modules.push(imp.to_owned());
                 srcs.push((src, e.has_data.then(|| OLeanLevel::declaration(e.import_all))));
+                ir_loaded.push(e.import_all || e.is_meta || !e.has_data);
                 if !e.has_data {
                     match src {
                         Src::Image(_) => images_without_data.push(k),
@@ -2268,6 +2272,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 module_names.push(imp.field(0).field(0).to_owned());
                 modules.push(imp.to_owned());
                 srcs.push((src, Some(OLeanLevel::declaration(true))));
+                ir_loaded.push(true);
                 image_pos.insert(i, i);
                 let parts = rt.host.im.olean(i).map_err(|err| lean_rt::interp::Trap(format!("{err}")))?;
                 let root = parts[2].root();
@@ -2283,7 +2288,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     let mut h = Obj::ctor(0, [main, array(imports), array(Vec::new()), array(modules), array(module_names), opaque(1).to_owned(), array(all), array(data)], 5);
     h.set_scalar_field::<u32>(8, 0, 1);
     h.set_scalar_field::<u8>(8, 4, is_module as u8);
-    Ok(Imported { header: State::from(h), srcs, image_pos, build_pos, images_without_data, builds_without_data, by_native_module, ir_unknown_checked_len: 0 })
+    Ok(Imported { header: State::from(h), srcs, ir_loaded, image_pos, build_pos, images_without_data, builds_without_data, by_native_module, ir_unknown_checked_len: 0 })
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private or exported): its imports, constants and the
@@ -5389,21 +5394,48 @@ lean_rt::prim! {
             return rt.fallback_fn((env, decl_name));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
+        let exporting = checked.exporting() && checked.is_module();
+        let lookup = |rt: &mut Rt<H<C>>| -> R<Option<usize>> {
+            let Some(k) = lean_module_idx(rt, decl_name)? else { return Ok(None) };
+            if exporting {
+                let c = super::syntax::native_name_ref(&mut rt.host, decl_name);
+                // Lean 4.37: `getModuleIdxFor?` reads `env.base.get env`. When exporting in a `module`
+                // file, `base.public.constants.map₁` holds only publicly imported constants, while
+                // `base.public.importedExtraConsts` holds `irData.extraConstNames` (all IR decls for
+                // modules whose `.ir` is loaded, plus private/auxiliary compiled IR decls from `.olean`).
+                let viewing = rt.host.elab_held().m.suspend_branch_view();
+                let in_consts = rt.host.elab_ref().m.module_of(c).is_some();
+                let is_pub = !in_consts || rt.host.elab_ref().m.contains_public(c);
+                rt.host.elab_held().m.resume_branch_view(viewing);
+                if !is_pub {
+                    let module = rt.elab().module;
+                    let ir_loaded = rt.host.exts.headers.get(&module.0)
+                        .and_then(|h| h.ir_loaded.get(k).copied())
+                        .unwrap_or(false);
+                    let in_extra = (ir_loaded || rt.elab().m.st_ref().names.is_private(c))
+                        && (extra_owner(rt, decl_name).is_some() || build_ir_owner(rt, module, decl_name).is_some());
+                    if !in_extra {
+                        return Ok(None);
+                    }
+                }
+            }
+            Ok(Some(k))
+        };
         let id = checked.scope();
         if id == 0 || rt.host.exts.realizations.active() == id {
-            return Ok(match lean_module_idx(rt, decl_name)? {
+            return Ok(match lookup(rt)? {
                 Some(k) => some_obj(Obj::scalar(k)),
                 None => Obj::scalar(0),
             });
         }
         // In another branch of the module being elaborated, an imported constant's module is the module's answer.
         if realize::context_module(rt, id) == rt.elab().module {
-            if let Some(k) = lean_module_idx(rt, decl_name)? {
+            if let Some(k) = lookup(rt)? {
                 return Ok(some_obj(Obj::scalar(k)));
             }
         }
         realize::with_environment(rt, checked, |rt| {
-            Ok(match lean_module_idx(rt, decl_name)? {
+            Ok(match lookup(rt)? {
                 Some(k) => some_obj(Obj::scalar(k)),
                 None => Obj::scalar(0),
             })
@@ -8079,7 +8111,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let beta = est_value_obj(rt, out, "scoped imported entry")?;
                 state = super::parser_ext::add_parser_entry_direct(rt, &add, state, beta.borrow(), seen)?;
-                if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
+                pure = false;
                 continue;
             }
             if global && simple_decode {

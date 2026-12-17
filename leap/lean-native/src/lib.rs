@@ -226,6 +226,11 @@ pub fn compiler_id() -> [u8; 32] {
     h.update(include_bytes!("../../lean-rt/src/prog.rs"));
     h.update(&lean_rt::native::VERSION.to_le_bytes());
     h.update(&[lean_rt::native::CHECKED as u8, lean_rt::native::HEAP_CHECK as u8]);
+    let (max_objs, max_scalar_words, max_ssize, has_usize) = emit::HOST_EXTERNAL_BOUNDS;
+    h.update(&max_objs.to_le_bytes());
+    h.update(&max_scalar_words.to_le_bytes());
+    h.update(&max_ssize.to_le_bytes());
+    h.update(&[has_usize as u8]);
     h.update(OPT.join(" ").as_bytes());
     *h.finalize().as_bytes()
 }

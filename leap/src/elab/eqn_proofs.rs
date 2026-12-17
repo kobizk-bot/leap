@@ -150,6 +150,17 @@ impl<C: Core> Elab<C> {
     /// module's environment has where available.
     pub(super) fn publish_realized_const(&mut self, c: Const, exported: Exported) -> R<()> {
         let name = c.name;
+        // A realization already committed on the current module's main branch keeps its main-branch
+        // export view (`asyncConstsMap.public` shadows `allRealizations` in Lean).
+        let existing_main_export = if self.async_proof && !self.dropped_realized.contains(&name) && !self.async_realized.contains(&name) {
+            self.m.loaded_copy(name).and_then(|i| {
+                let modules = self.m.engine().modules.as_ref()?;
+                modules.exported_form(modules.current?, i)
+            })
+        } else {
+            None
+        };
+        let exported = existing_main_export.unwrap_or(exported);
         // Our own modules' realizations are identical; a stock stand-in's is taken when ours equals it up to
         // binder names (a measurement on stand-ins).
         if self.m.branch_hides(name) || self.m.loaded_copy(name).is_none() {
@@ -225,7 +236,15 @@ impl<C: Core> Elab<C> {
         let mut proof_only = false;
         self.branch_realized.insert(n);
         if self.async_proof {
-            self.async_realized.insert(n);
+            let on_main = !self.dropped_realized.contains(&n)
+                && !self.async_realized.contains(&n)
+                && self.m.loaded_copy(n).and_then(|i| {
+                    let modules = self.m.engine().modules.as_ref()?;
+                    modules.exported_form(modules.current?, i)
+                }).is_some();
+            if !on_main {
+                self.async_realized.insert(n);
+            }
             self.async_log.push(n);
         } else if !self.in_example && self.async_realized.remove(&n) {
             proof_only = self.branch_only_realized.remove(&n);

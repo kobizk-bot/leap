@@ -1890,7 +1890,7 @@ impl Core for Meta {
         t | b(c.fo_approx, 3) | b(c.ctx_approx, 4) | b(c.quasi_pattern_approx, 5) | b(c.const_approx, 6) | b(c.stuck_ex, 7)
             | b(!c.no_unification_hints, 8) | b(!c.no_proof_irrel, 9) | b(c.assign_synthetic_opaque, 10) | b(!c.no_offset, 11) | b(!c.no_iota, 12)
             | b(!c.no_beta, 13) | b(!c.no_zeta, 14) | b(self.zeta_delta, 15) | b(true, 16) | eta << 17 | proj << 19
-            | b(!c.no_zeta_have, 21) | b(!c.no_zeta_unused, 22) | b(self.at_matcher, 23)
+            | b(!c.no_zeta_have, 21) | b(!c.no_zeta_unused, 22) | b(self.at_matcher, 23) | b(!c.no_string_lit_to_ctor, 24)
     }
     fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool, track_zeta: bool, can_unfold: Option<crate::meta::CanUnfold>) -> MetaConfigSaved {
         let b = |i: u32| key >> i & 1 == 1;
@@ -1910,6 +1910,7 @@ impl Core for Meta {
             univ_approx, assign_synthetic_opaque: b(10), in_tc, proj_i: proj == 3, proj_none: proj == 0, no_iota: !b(12),
             no_beta: !b(13), no_zeta: !b(14), no_zeta_have: !b(21), no_zeta_unused: !b(22), no_proof_irrel: !b(9),
             no_offset: !b(11), proj_yes: proj == 1, eta_not_classes: eta == 1, no_unification_hints: !b(8),
+            no_string_lit_to_ctor: !b(24),
         };
         let eta_on = eta != 2;
         let zeta_on = b(15);

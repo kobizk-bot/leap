@@ -414,6 +414,9 @@ impl Meta {
             }
             // `String.ofList [Char.ofNat c, …]` in weak head normal form.
             E::Str(i) => {
+                if self.cfg.no_string_lit_to_ctor {
+                    return Err(Ex::string_lit_to_ctor());
+                }
                 let cs: Vec<u32> = self.st.ex.strs[i as usize].chars().map(|c| c as u32).collect();
                 let z = crate::level::LevelStore::ZERO;
                 let [nc, nof, ncons, nnil, nlist] = ["Char", "Char.ofNat", "List.cons", "List.nil", "String.ofList"].map(|n| self.st.names.of(n));

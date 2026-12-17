@@ -70,24 +70,6 @@ impl<C: Core> Elab<C> {
         self.in_equation_view(owner, |me| me.infer_defeq_attr_ext(name, ty, value, validated_rfl))
     }
 
-    /// Equation statement and proof construction run in their own realization branch. Nested reserved helpers use that
-    /// branch, while the equation itself retains the caller's export context.
-    /// Lean 4.36 `realizeValue declName key (realizeEqnTypes key)`: computes equation statements in an isolated
-    /// non-exporting environment under `c`'s equation options and discards environment mutations (e.g. `congr_simp`).
-    fn realize_eqn_types(&mut self, c: Name) -> R<Vec<Expr>> {
-        let saved_branch = std::mem::take(&mut self.branch_realized);
-        let (types, _) = self.with_fresh_aux_name_base(Name::ANON, |me| {
-            me.without_modifying_env(|me| me.with_equation_options(c, |me| {
-                let view = me.m.enter_view(false);
-                let r = me.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)));
-                me.m.leave_view(view);
-                r
-            }))
-        });
-        self.branch_realized = saved_branch;
-        types
-    }
-
     fn eqn_realization_value<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let saved = std::mem::replace(&mut self.async_branch, true);
         let r = f(self);
@@ -138,11 +120,17 @@ impl<C: Core> Elab<C> {
         let replay = realizes && self.m.find(name).is_some();
         let start = self.realization_start();
         let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+        let saved_transparency = self.m.transparency();
+        self.m.set_transparency(Transparency::Default);
         let hb = self.m.enter_realization_heartbeats();
         let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
-            me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
+            let view = me.m.enter_view(false);
+            let r = me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec));
+            me.m.leave_view(view);
+            r
         }));
         self.m.leave_realization_heartbeats(hb);
+        self.m.set_transparency(saved_transparency);
         self.info.enabled = info_enabled;
         let r = r?;
         if realizes && r.is_some() {
@@ -178,7 +166,7 @@ impl<C: Core> Elab<C> {
             self.warn_if_realization_uses_sorry(&decl)?;
             Ok(Some(name))
         } else {
-            self.unfold_eqn_for(owner, false)
+            self.unfold_eqn_for(owner, true)
         }
     }
 
@@ -206,7 +194,7 @@ impl<C: Core> Elab<C> {
                     }
                     let rhs = me.m.mk_lambda(&xs, rhs)?;
                     let ty = me.mk_eq(f, rhs)?;
-                    let value = if me.try_urefl(f, rhs) {
+                    let value = if me.try_urefl(f, rhs).unwrap_or(false) {
                         me.mk_eq_refl(f)?
                     } else {
                         let us = info.lparams.iter().map(|&n| me.m.st().lv.param(n)).collect::<Vec<_>>();
@@ -386,9 +374,49 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `withoutStringLitToCtor`: run `f` with `Config.stringLitToCtor := false`.
+    pub(in crate::elab) fn without_string_lit_to_ctor<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let old = self.m.cfg_mut().no_string_lit_to_ctor;
+        self.m.cfg_mut().no_string_lit_to_ctor = true;
+        let r = f(self);
+        self.m.cfg_mut().no_string_lit_to_ctor = old;
+        r
+    }
+
+    /// Lean 4.37 `Meta.reflOrProve`: try `rfl` with `stringLitToCtor := false`; if that fails,
+    /// run `prove`, falling back to unrestricted `rfl` if `prove` fails. Returns `Ok(true)` if
+    /// closed by `rfl`, `Ok(false)` if closed by `prove`.
+    pub(in crate::elab) fn refl_or_prove(
+        &mut self,
+        mut try_rfl: impl FnMut(&mut Self) -> R<bool>,
+        prove: impl FnOnce(&mut Self) -> R<()>,
+    ) -> R<bool> {
+        let s = self.save_elab();
+        match self.without_string_lit_to_ctor(|me| try_rfl(me)) {
+            Ok(true) => return Ok(true),
+            Ok(false) => { self.restore_elab(&s); }
+            Err(ex) if !ex.is_runtime() => { self.restore_elab(&s); }
+            Err(ex) => { self.restore_elab(&s); return Err(ex); }
+        }
+        let s = self.save_elab();
+        match prove(self) {
+            Ok(()) => Ok(false),
+            Err(ex) if ex.is_runtime() => Err(ex),
+            Err(ex) => {
+                self.restore_elab(&s);
+                match try_rfl(self) {
+                    Ok(true) => Ok(true),
+                    Ok(false) => Err(ex),
+                    Err(ex2) if ex2.is_runtime() => Err(ex2),
+                    Err(_) => Err(ex),
+                }
+            }
+        }
+    }
+
     /// Lean's `tryURefl`: `Eq.refl` proves `l = r`, with smart unfolding off.
-    fn try_urefl(&mut self, l: Expr, r: Expr) -> bool {
-        self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r))).unwrap_or(false)
+    fn try_urefl(&mut self, l: Expr, r: Expr) -> R<bool> {
+        self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r)))
     }
 
     /// `∀ xs, c xs = body` for the value `fun xs => body` (with `letToHave` left out: realized statements keep
@@ -401,7 +429,7 @@ impl<C: Core> Elab<C> {
             let f = self.cnst(c, &us);
             let lhs = self.m.st().apps(f, &xs);
             let eq = self.mk_eq(lhs, body)?;
-            let rfl = self.try_urefl(lhs, body);
+            let rfl = self.try_urefl(lhs, body).unwrap_or(false);
             Ok((self.m.mk_forall(&xs, eq)?, rfl))
         })();
         self.m.set_lctx(saved);
@@ -515,74 +543,11 @@ impl<C: Core> Elab<C> {
         self.without_tactic_hygiene(|me| me.eqn_statements_core(c))
     }
 
-    /// Compute the type of `c.eq_def` (Lean 4.36's `realizeEqnTypes` inside `realizeValue`) without realizing
-    /// `c.eq_def` into the module environment.
-    fn unfold_thm_type_only(&mut self, c: Name) -> R<Option<Expr>> {
-        self.in_empty_lctx(|me| me.with_exporting(false, |me| me.without_tactic_hygiene(|me| {
-            let name = me.eq_like_name(c, "eq_def");
-            if let Some(k) = me.m.find(name) {
-                if me.contains_on_branch(name) || me.is_recursive_definition(c) {
-                    return Ok(Some(k.ty));
-                }
-                return Ok(None);
-            }
-            if !me.should_generate_eqn_thms(c)? || !me.is_recursive_definition(c) {
-                return Ok(None);
-            }
-            if let Some(info) = me.m.structural_info(c).cloned() {
-                let v = me.m.st().strip_mdata(info.value);
-                let (ty, _) = me.with_equation_options(c, |me| me.unfold_eq_type(c, &info.lparams, v, false))?;
-                let ty = me.m.let_to_have(ty)?;
-                if me.has_sorry(ty) {
-                    let c_stub = Const { name, lparams: info.lparams, ty, kind: Kind::Axiom, unsafe_: false };
-                    me.warn_if_realization_uses_sorry(&c_stub)?;
-                }
-                return Ok(Some(ty));
-            }
-            if let Some(module) = me.m.module_of(c) {
-                let user = me.private_to_user(c);
-                let user_eq = me.m.st().names.str(user, "eq_def");
-                let p = me.m.k().private_prefix;
-                let p = me.m.st().names.append(p, module);
-                let p = me.m.st().names.num(p, 0);
-                let theirs = me.m.st().names.append(p, user_eq);
-                if let Some(k) = me.m.find(theirs) && matches!(k.kind, Kind::Thm { .. }) {
-                    return Ok(Some(k.ty));
-                }
-            }
-            if let Some(info) = me.pf_eqn_info(c) {
-                let idx = info.decl_names.iter().position(|&d| d == c).expect("a clique function");
-                let value = me.m.st().strip_mdata(info.values[idx]);
-                let saved = me.m.lctx();
-                let r = (|| {
-                    let (xs, body) = me.lambda_telescope(value);
-                    let us: Vec<crate::level::Level> = info.lparams.iter().map(|&p| me.m.st().lv.param(p)).collect();
-                    let f = me.cnst(c, &us);
-                    let lhs = me.m.st().apps(f, &xs);
-                    let eq = me.mk_eq(lhs, body)?;
-                    let ty = me.m.mk_forall(&xs, eq)?;
-                    me.m.let_to_have(ty)
-                })();
-                me.m.set_lctx(saved);
-                let ty = r?;
-                let non_rec_val = if info.fix_eq.is_none() { me.m.find(info.non_rec).and_then(|k| me.m.const_value(k)) } else { None };
-                if me.has_sorry(ty) || non_rec_val.is_some_and(|v| me.has_sorry(v)) {
-                    let kind = match non_rec_val {
-                        Some(v) => Kind::Thm { value: v.into(), all: Block::Alone },
-                        None => Kind::Axiom,
-                    };
-                    let c_stub = Const { name, lparams: info.lparams.clone(), ty, kind, unsafe_: false };
-                    me.warn_if_realization_uses_sorry(&c_stub)?;
-                }
-                return Ok(Some(ty));
-            }
-            Ok(None)
-        })))
-    }
-
     fn eqn_statements_core(&mut self, c: Name) -> R<Vec<Expr>> {
-        let target = match self.unfold_thm_type_only(c)? {
-            Some(ty) => ty,
+        let target = match self.unfold_eqn_for(c, false)? {
+            Some(unfold_thm) => {
+                self.m.find(unfold_thm).ok_or_else(|| crate::meta::Ex::error("missing unfolding theorem"))?.ty
+            }
             None => {
                 let k = self.m.find(c).cloned().unwrap();
                 let v = self.m.const_value(&k).unwrap();
@@ -611,9 +576,13 @@ impl<C: Core> Elab<C> {
             };
             let old = me.m.transparency();
             me.m.set_transparency(Transparency::Reducible);
+            let view = me.m.enter_view(false);
             let types = me.mk_eqn_types(&names, goal);
+            me.m.leave_view(view);
             me.m.set_transparency(old);
-            types
+            let types = types?;
+            // Splitting leaves no goals if the body eliminates an empty type.
+            Ok(if types.is_empty() { vec![target] } else { types })
         });
         self.m.set_lctx(saved);
         types
@@ -648,33 +617,27 @@ impl<C: Core> Elab<C> {
                 eqs.push(n);
             }
             if self.realizes(eq1) {
-                // A proof branch that realizes the equations again receives the first realization's diagnostics.
-                // Its memo includes nested realizations such as the unfolding equation.
-                let info_enabled = std::mem::replace(&mut self.info.enabled, false);
-                let hb = self.m.enter_realization_heartbeats();
-                let r = self.realize_eqn_types(c);
-                self.m.leave_realization_heartbeats(hb);
-                self.info.enabled = info_enabled;
-                r?;
-                for &eq in &eqs {
-                    if let Some(made) = self.realization_of(eq) {
-                        for &n in made.iter() {
-                            if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
-                                self.warn_if_realization_uses_sorry(&c)?;
-                            }
-                            self.note_realized(n);
-                            self.replayed.push(n);
+                // Lean 4.37 `mkEqns` realizes all equations in a single `realizeConst declName eq1`.
+                // A proof branch that realizes them again receives the first realization's diagnostics
+                // and replays its memo (including `c.eq_def`, matchers, and `eq_1..eq_n`).
+                if let Some(made) = self.realization_of(eq1) {
+                    for &n in made.iter() {
+                        if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
+                            self.warn_if_realization_uses_sorry(&c)?;
                         }
+                        self.note_realized(n);
+                        self.replayed.push(n);
                     }
-                    self.note_realized(eq);
-                    self.aux_name_idx += 1;
                 }
-            } else {
                 for &eq in &eqs {
-                    // Each numbered equation has its own memo, including any nested realizations.
-                    if eq != eq1 && !self.held_realizations.is_empty() {
-                        self.replay_realization_of(eq);
-                    }
+                    self.note_realized(eq);
+                }
+                self.aux_name_idx += 1;
+            } else {
+                if !self.held_realizations.is_empty() {
+                    self.replay_realization_of(eq1);
+                }
+                for &eq in &eqs {
                     self.note_replay(eq);
                 }
             }
@@ -723,19 +686,26 @@ impl<C: Core> Elab<C> {
             self.finish_generated_eqn(eq1, start);
             return Ok(Some(vec![eq1]));
         }
-        // `mkEqns`: the statements in the caller's environment, under the options `getEqnsFor?` runs with, the
-        // caller's under `withEqnOptions`; each equation's proof in its `realizeConst`, under `c`'s declaration options
-        // and in the realization's environment: for a public declaration of the module its exported view, whatever
-        // scope asks, where `tryURefl` does not see what the module imports privately.
-        let types = self.realize_eqn_types(c)?;
+        // Lean 4.37 `mkEqns`: a single `realizeConst declName eq1 (realizeEqns declName declNames)`.
+        // Inside `realizeEqns`, `unfoldThmType` realizes `c.eq_def` (for recursive definitions),
+        // `mkEqnTypes` computes equation statements under `withoutExporting`, and all `eq_1..eq_n`
+        // are proved and added in the same realization.
+        self.check_realization_owner(c, None)?;
+        let start = self.realizes(eq1).then(|| self.realization_start());
+        let exporting = self.realization_exporting(c, eq1);
+        let saved_branch = std::mem::take(&mut self.branch_realized);
         let mut names = Vec::new();
-        for (i, ty) in types.into_iter().enumerate() {
-            self.check_realization_owner(c, None)?;
-            let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
-            let start = self.realizes(n).then(|| self.realization_start());
-            let exporting = self.realization_exporting(c, n);
-            let saved_branch = std::mem::take(&mut self.branch_realized);
-            let r = self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
+        let r = self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
+            let base = if me.m.st_ref().names.is_private(eq1) { me.mk_private_name(eq1) } else { eq1 };
+            let types = me.eqn_realization_value(|me| {
+                me.with_fresh_aux_name_base(base, |me| {
+                    me.in_equation_view(c, |me| {
+                        me.as_realization_of(c, |me| me.eqn_statements_core(c))
+                    })
+                })
+            })?;
+            for (i, ty) in types.into_iter().enumerate() {
+                let n = me.eq_like_name(c, &format!("eq_{}", i + 1));
                 let (value, direct_rfl) = me.eqn_realization_value(|me| {
                     me.with_aux_name_base(n, |me| {
                         me.in_equation_view(c, |me| {
@@ -748,13 +718,14 @@ impl<C: Core> Elab<C> {
                 })?;
                 let (ty, value) = me.finish_eqn_proof(ty, value)?;
                 let validated_rfl = direct_rfl && (exporting || me.m.st_ref().names.is_private(n));
-                me.publish_equation_ext(c, n, lparams.clone(), ty, value, validated_rfl)
-            })));
-            self.branch_realized = saved_branch;
-            r?;
-            self.finish_generated_eqn(n, start);
-            names.push(n);
-        }
+                me.publish_equation_ext(c, n, lparams.clone(), ty, value, validated_rfl)?;
+                names.push(n);
+            }
+            Ok(())
+        })));
+        self.branch_realized = saved_branch;
+        r?;
+        self.finish_generated_eqn(eq1, start);
         Ok(Some(names))
     }
 
@@ -765,34 +736,37 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             let main = self.m.new_mvar(ty, crate::meta::MKind::SyntheticOpaque);
             let g = self.intros(self.mvar_id(main))?;
-            let direct_rfl = self.eqn_goal_refl(g)?;
-            if !direct_rfl {
-                let target = self.goal_type(g);
-                let Some((_, lhs, rhs)) = self.match_eq(target)? else { return err("unfoldLHS: expected an equality") };
-                let (head, args) = self.m.st_ref().app_args(lhs);
-                let E::Const(c, us) = self.m.st_ref().get(head) else { return err("unfoldLHS: expected a constant on the left") };
-                if c != owner { return err("unfoldLHS: unexpected left-hand side"); }
-                let next = if let Some(unfold) = self.unfold_eqn_for_proof(c)? {
-                    let thm = self.m.st().cnst_l(unfold, us);
-                    let h = self.m.st().apps(thm, &args);
-                    let ht = self.m.infer(h)?;
-                    let Some((_, _, body)) = self.match_eq(ht)? else { return err("unfoldLHS: expected an unfolding equality") };
-                    let new_target = self.mk_eq(body, rhs)?;
-                    let next = self.new_goal_of(g, new_target);
-                    let proof = self.mk_eq_trans(h, next)?;
-                    self.m.assign(g, proof);
-                    self.mvar_id(next)
-                } else {
-                    let Some(v) = self.m.instantiate_value(c, us) else { return err("deltaLHS: failed to delta reduce lhs") };
-                    let body = self.m.st().beta(v, &args);
-                    self.replace_equation_target(g, body, rhs)?
-                };
-                if let Some(failed) = self.eqn_proof_go(next, None)? {
-                    return self.throw_msg(crate::md![
-                        "failed to generate equational theorem for `", MsgData::ConstName(c), "`\n", MsgData::Goal(failed),
-                    ]);
-                }
-            }
+            let direct_rfl = self.refl_or_prove(
+                |me| me.eqn_goal_refl(g, &[owner]),
+                |me| {
+                    let target = me.goal_type(g);
+                    let Some((_, lhs, rhs)) = me.match_eq(target)? else { return err("unfoldLHS: expected an equality") };
+                    let (head, args) = me.m.st_ref().app_args(lhs);
+                    let E::Const(c, us) = me.m.st_ref().get(head) else { return err("unfoldLHS: expected a constant on the left") };
+                    if c != owner { return err("unfoldLHS: unexpected left-hand side"); }
+                    let next = if let Some(unfold) = me.unfold_eqn_for_proof(c)? {
+                        let thm = me.m.st().cnst_l(unfold, us);
+                        let h = me.m.st().apps(thm, &args);
+                        let ht = me.m.infer(h)?;
+                        let Some((_, _, body)) = me.match_eq(ht)? else { return err("unfoldLHS: expected an unfolding equality") };
+                        let new_target = me.mk_eq(body, rhs)?;
+                        let next = me.new_goal_of(g, new_target);
+                        let proof = me.mk_eq_trans(h, next)?;
+                        me.m.assign(g, proof);
+                        me.mvar_id(next)
+                    } else {
+                        let Some(v) = me.m.instantiate_value(c, us) else { return err("deltaLHS: failed to delta reduce lhs") };
+                        let body = me.m.st().beta(v, &args);
+                        me.replace_equation_target(g, body, rhs)?
+                    };
+                    if let Some(failed) = me.eqn_proof_go(next, None)? {
+                        return me.throw_msg(crate::md![
+                            "failed to generate equational theorem for `", MsgData::ConstName(c), "`\n", MsgData::Goal(failed),
+                        ]);
+                    }
+                    Ok(())
+                },
+            )?;
             Ok((self.m.instantiate_mvars(main), direct_rfl))
         })();
         self.m.set_lctx(lctx);
@@ -817,14 +791,29 @@ impl<C: Core> Elab<C> {
     }
 
     /// `tryURefl`: the goal's sides definitionally equal, closed by `Eq.refl`.
-    fn eqn_goal_refl(&mut self, g: u32) -> R<bool> {
+    /// When both sides are applications of a function in `decl_names`, uses `Eq.refl` of `lhs`
+    /// delta-unfolded once so the kernel does not compare recursive arguments first.
+    fn eqn_goal_refl(&mut self, g: u32, decl_names: &[Name]) -> R<bool> {
         let target = self.goal_type(g);
         let Some((alpha, l, r)) = self.match_eq(target)? else { return Ok(false) };
-        if !self.try_urefl(l, r) {
+        let l = self.m.instantiate_mvars(l);
+        let r = self.m.instantiate_mvars(r);
+        if !self.try_urefl(l, r)? {
             return Ok(false);
         }
+        let refl_arg = if !decl_names.is_empty()
+            && let (l_fn, l_args) = self.m.st_ref().app_args(l)
+            && let E::Const(decl_name, us) = self.m.st_ref().get(l_fn)
+            && decl_names.contains(&decl_name)
+            && self.m.st_ref().const_name(self.m.st_ref().app_fn(r)) == Some(decl_name)
+            && let Some(val) = self.m.instantiate_value(decl_name, us)
+        {
+            self.m.st().beta(val, &l_args)
+        } else {
+            l
+        };
         let u = self.m.get_level(alpha)?;
-        let p = self.mk_const_app("Eq.refl", &[u], &[alpha, l]);
+        let p = self.mk_const_app("Eq.refl", &[u], &[alpha, refl_arg]);
         self.m.assign(g, p);
         Ok(true)
     }
@@ -835,7 +824,18 @@ impl<C: Core> Elab<C> {
         let mut pending = vec![root];
         while let Some(g) = pending.pop() {
             if !self.m.tick() { return Err(self.m.limit_error("mkEqnProof")); }
-            if self.eqn_goal_refl(g)? { continue; }
+            let rfl_ok = if structural.is_none() {
+                let s = self.save_elab();
+                match self.without_string_lit_to_ctor(|me| me.eqn_goal_refl(g, &[])) {
+                    Ok(true) => true,
+                    Ok(false) => { self.restore_elab(&s); false }
+                    Err(ex) if !ex.is_runtime() => { self.restore_elab(&s); false }
+                    Err(ex) => { self.restore_elab(&s); return Err(ex); }
+                }
+            } else {
+                self.eqn_goal_refl(g, &[])?
+            };
+            if rfl_ok { continue; }
             if self.contradiction_with_gen_diseq(g, true)? { continue; }
             if structural.is_some() && let Some(next) = self.whnf_equation_goal(g)? {
                 pending.push(next);
@@ -901,11 +901,32 @@ impl<C: Core> Elab<C> {
             }
             if let Some(gs) = self.split_target_with(g, true)? {
                 pending.extend(gs.into_iter().rev());
+            } else if let Some(next) = self.rw_matcher_lhs(g)? {
+                pending.push(next);
+            } else if structural.is_none() && self.eqn_goal_refl(g, &[])? {
+                continue;
             } else {
                 return Ok(Some(g));
             }
         }
         Ok(None)
+    }
+
+    /// Lean 4.37 `Eqns.rwMatcherLHS?`: rewrites a matcher application on the LHS of an equality goal
+    /// using `rwMatcherApp?`, proving equations whose discriminants are not constructor applications.
+    fn rw_matcher_lhs(&mut self, g: u32) -> R<Option<u32>> {
+        let target = self.goal_type(g);
+        let Some((_, lhs, rhs)) = self.match_eq(target)? else { return Ok(None) };
+        let Some(r) = self.rw_matcher_app(lhs)? else { return Ok(None) };
+        let target_new = self.mk_eq(r.expr, rhs)?;
+        if let Some(proof) = r.proof {
+            let next = self.new_goal_of(g, target_new);
+            let full = self.mk_eq_trans(proof, next)?;
+            self.m.assign(g, full);
+            Ok(Some(self.mvar_id(next)))
+        } else {
+            self.replace_equation_target(g, r.expr, rhs).map(Some)
+        }
     }
 
     fn whnf_equation_goal(&mut self, g: u32) -> R<Option<u32>> {

@@ -4772,9 +4772,13 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     let imports = Obj::array(d.header.direct.iter().map(|i| env::import_obj(Obj::<lean_rt::views::Name>::of_str(&i.module).erase(), i.all, i.public, i.meta)).collect::<Vec<_>>().into_iter()).persist();
     let empty = Obj::array(std::iter::empty()).persist();
     let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| {
-        // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
-        let mut data = Obj::ctor(0, [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_owned()], 1);
-        data.set_scalar_field::<u8>(5, 0, d.is_module as u8);
+        // `ModuleData`: imports, constNames, constants, extraConstNames, entries, constTrie?, extraConstTrie?; isModule.
+        let mut data = Obj::ctor(
+            0,
+            [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_owned(), Obj::scalar(0), Obj::scalar(0)],
+            1,
+        );
+        data.set_scalar_field::<u8>(7, 0, d.is_module as u8);
         reg.with_root(data.persist())
     };
     let part = |reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usize| {
@@ -7841,6 +7845,7 @@ impl<C: Core> Elab<C> {
                 "Lean.Parser.Term.trailing_parser" => Some("Lean.Elab.Term.elabTrailingParserMacro"),
                 "Lean.Parser.Term.contractEPosts" => Some("Lean.Elab.Tactic.Do.elabContractEPosts"),
                 "Lean.Html.Syntax.html%" => Some("Lean.Elab.Html._aux_Lean_Data_Html_Elab___elabRules_Lean_Html_Syntax_html%_1"),
+                "listTreeLit" => Some("Lean.Elab.Term.elabListLitAux"),
                 _ => None,
             };
             builtin.and_then(|name| meta.rt.find_str(name)).into_iter().collect()

@@ -545,3 +545,4 @@ Lean.Name.append as append_name
 Lean.Compiler.LCNF.checkWithPtrEqType as lcnf_check_ptr_eq_type
 Lean.Language.Lean.setOption as language_set_option
 String.toName as string_to_name
+Leap.mkStringLitToCtorException as mk_string_lit_to_ctor_exception
