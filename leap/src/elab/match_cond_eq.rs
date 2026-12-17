@@ -47,7 +47,8 @@ impl<C: Core> Elab<C> {
                         let num_alt_vars = args.len() - num_discrs - num_overlaps;
                         let heq = me.m.n("HEq");
                         for &arg in &args[num_alt_vars..num_alt_vars + num_discrs] {
-                            let arg_ty = me.m.instantiate_mvars(me.m.infer(arg)?);
+                            let arg_ty = me.m.infer(arg)?;
+                            let arg_ty = me.m.instantiate_mvars(arg_ty);
                             if let Some(ha) = me.match_app(arg_ty, heq, 4) {
                                 if !me.m.is_def_eq(ha[0], ha[2])? || !me.m.is_def_eq(ha[1], ha[3])? {
                                     return err("failed to prove match equation using congr_eq");
@@ -72,8 +73,10 @@ impl<C: Core> Elab<C> {
                                 return err("failed to prove match equation using congr_eq, overlap hypothesis mismatch");
                             }
                         }
-                        let proof = me.m.instantiate_mvars(me.m.st().apps(h, &args));
-                        let proof_ty = me.m.instantiate_mvars(me.m.infer(proof)?);
+                        let proof = me.m.st().apps(h, &args);
+                        let proof = me.m.instantiate_mvars(proof);
+                        let proof_ty = me.m.infer(proof)?;
+                        let proof_ty = me.m.instantiate_mvars(proof_ty);
                         let proof = if let Some(ha) = me.match_app(proof_ty, heq, 4) {
                             let u = me.m.get_level(ha[0])?;
                             me.mk_const_app("eq_of_heq", &[u], &[ha[0], ha[1], ha[3], proof])
