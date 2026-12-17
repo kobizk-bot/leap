@@ -10871,7 +10871,7 @@ fn get_state_unsafe_reported<C: Core>(
     let in_base = if checked_env.engine() {
         let n = super::syntax::native_name_ref(&mut rt.host, async_decl.borrow());
         realize::with_environment(rt, checked_env, |rt| {
-            Ok(rt.elab().m.env().find(n).is_some() && !hidden(rt, checked_env, n))
+            Ok(rt.elab().m.find(n).is_some() && !hidden(rt, checked_env, n))
         })?
     } else {
         let f = super::fun(rt, "Lean.ConstMap.contains");
