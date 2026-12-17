@@ -595,6 +595,7 @@ mod tests {
                 Obj::<DataTrie<Str>>::leaf(Obj::none()),
                 empty_phm(),
                 empty_phm(),
+                Obj::<lean::TreeImpl<Name, Any>>::leaf(),
             );
             let mk_parser = |ft: Obj<lean::FirstTokens>| -> Obj {
                 let info = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0), ft.erase()], 0);

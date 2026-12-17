@@ -420,7 +420,7 @@ impl Conv {
                 Obj::<lean::Expr>::lit_impl(data, l)
             }
             E::BigNat(i) => {
-                let k = rt.elab().m.st_ref().ex.bignats[i as usize].iter_u64_digits().next().unwrap_or(0);
+                let k = super::terms::constructors::bignat_hash(&rt.elab().m.st_ref().ex.bignats[i as usize]);
                 let l = typed(handles::literal(&mut rt.host, e, n))?;
                 let data = lean_rt::name::mix_hash(3, k) as u32 as u64;
                 Obj::<lean::Expr>::lit_impl(data, l)
@@ -505,7 +505,7 @@ impl Conv {
                         Some(Obj::<lean::Expr>::lit_impl(data, l))
                     }
                     E::BigNat(i) => {
-                        let k = rt.elab().m.st_ref().ex.bignats[i as usize].iter_u64_digits().next().unwrap_or(0);
+                        let k = super::terms::constructors::bignat_hash(&rt.elab().m.st_ref().ex.bignats[i as usize]);
                         let l = typed(handles::literal(&mut rt.host, x, n))?;
                         let data = lean_rt::name::mix_hash(3, k) as u32 as u64;
                         Some(Obj::<lean::Expr>::lit_impl(data, l))
@@ -2397,7 +2397,7 @@ mod tests {
         use super::super::metam::testing::empty_map;
         let context = || Obj::<MetavarContext>::new(
             Obj::small(0), Obj::small(0), Obj::small(0), Obj::small(0),
-            empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), Obj::none(),
+            empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(),
         );
         let mut contexts = FrozenContexts::default();
         let saved = context();

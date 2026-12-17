@@ -187,7 +187,7 @@ pub fn mk_bvar<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Obj<lean::Expr>> {
 pub(super) fn mk_mdata<C: Core>(rt: &mut Rt<H<C>>, d: Obj<lean::KVMap>, e: Obj<lean::Expr>) -> R<Obj<lean::Expr>> {
     let ed = expr_data(rt, e.borrow())?;
     let depth = ((ed >> 32) & 255) + 1;
-    let hash = lean_rt::name::mix_hash(depth, ed as u32 as u64) as u32 as u64;
+    let hash = lean_rt::name::mix_hash32(19, ed as u32) as u64;
     let data = hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff));
     Ok(Obj::<lean::Expr>::mdata_impl(data, d, e))
 }
@@ -196,7 +196,7 @@ pub(super) fn mk_proj<C: Core>(rt: &mut Rt<H<C>>, s: Obj<lean::Name>, i: Obj<Nat
     if let Some(idx) = i.borrow().to_machine::<u64>() {
         let ed = expr_data(rt, e.borrow())?;
         let depth = ((ed >> 32) & 255) + 1;
-        let hash = lean_rt::name::mix_hash(depth, lean_rt::name::mix_hash(s.borrow().hash(), lean_rt::name::mix_hash(idx, ed as u32 as u64))) as u32 as u64;
+        let hash = lean_rt::name::mix_hash32(lean_rt::name::mix_hash(23, lean_rt::name::mix_hash(s.borrow().hash(), idx)) as u32, ed as u32) as u64;
         let data = hash | (depth.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff));
         return Ok(Obj::<lean::Expr>::proj_impl(data, s, i, e));
     }
@@ -1130,6 +1130,195 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
         }
     }
     Ok(true)
+}
+
+/// Budgeted structural equality of terms (`Expr.eqvBudgeted` / `Expr.equalBudgeted`).
+/// Returns `Lean.LBool` tag: `0` = false, `1` = true, `2` = undef (budget exhausted).
+pub(super) fn eq_budgeted<'a, 'b, C: Core>(
+    rt: &mut Rt<H<C>>,
+    a: E<'a>,
+    b: E<'b>,
+    binders: bool,
+    mut remaining: usize,
+) -> R<u8> {
+    let mut todo: smallvec::SmallVec<[(E<'a>, E<'b>, bool); 16]> = smallvec::smallvec![(a, b, true)];
+    let mut seen: Option<FxHashSet<(usize, usize)>> = None;
+    let consume_n = |rem: &mut usize, n: usize| -> bool {
+        if *rem < n {
+            *rem = 0;
+            false
+        } else {
+            *rem -= n;
+            true
+        }
+    };
+    while let Some((a, b, root)) = todo.pop() {
+        if a.same(b) {
+            continue;
+        }
+        let (ra, rb) = (a.erase(), b.erase());
+        if let (Some((ka, _)), Some((kb, _))) = (ra.external_word(), rb.external_word())
+            && ka & 0xff == super::handles::K_EXPR
+            && kb & 0xff == super::handles::K_EXPR
+            && (ka >> 32) == (kb >> 32)
+        {
+            continue;
+        }
+        if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
+            return Ok(0);
+        }
+        let (va, vb) = (a.view(rt)?, b.view(rt)?);
+        match (va, vb) {
+            (ExprView::Bvar(x), ExprView::Bvar(y)) => {
+                let (ix, iy) = (x.de_bruijn_index(rt)?, y.de_bruijn_index(rt)?);
+                if !ix.same(iy) && !ix.eq(iy) {
+                    return Ok(0);
+                }
+                continue;
+            }
+            (ExprView::Lit(x), ExprView::Lit(y)) => {
+                match (x.field0(rt)?.view(), y.field0(rt)?.view()) {
+                    (lean::LiteralView::NatVal(nx), lean::LiteralView::NatVal(ny)) => {
+                        if !nx.val().eq(ny.val()) {
+                            return Ok(0);
+                        }
+                    }
+                    (lean::LiteralView::StrVal(sx), lean::LiteralView::StrVal(sy)) => {
+                        let (bx, by) = (sx.val().bytes(), sy.val().bytes());
+                        if bx.len() != by.len() {
+                            return Ok(0);
+                        }
+                        if !consume_n(&mut remaining, (bx.len() + 7) / 8) {
+                            return Ok(2);
+                        }
+                        if bx != by {
+                            return Ok(0);
+                        }
+                    }
+                    _ => return Ok(0),
+                }
+                continue;
+            }
+            (ExprView::Fvar(x), ExprView::Fvar(y)) => {
+                if !name_eq(x.fvar_id(rt)?, y.fvar_id(rt)?) {
+                    return Ok(0);
+                }
+                continue;
+            }
+            (ExprView::Mvar(x), ExprView::Mvar(y)) => {
+                if !name_eq(x.mvar_id(rt)?, y.mvar_id(rt)?) {
+                    return Ok(0);
+                }
+                continue;
+            }
+            (ExprView::Sort(x), ExprView::Sort(y)) => {
+                let (lx, ly) = (x.u(rt)?, y.u(rt)?);
+                if !level_eq(rt, lx, ly)? {
+                    return Ok(0);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if !root && ra.is_shared() && rb.is_shared() {
+            let set = seen.get_or_insert_with(FxHashSet::default);
+            if !set.insert((ra.addr(), rb.addr())) {
+                continue;
+            }
+        }
+        if !consume_n(&mut remaining, 1) {
+            return Ok(2);
+        }
+        match (va, vb) {
+            (ExprView::Const(x), ExprView::Const(y)) => {
+                if !name_eq(x.decl_name(rt)?, y.decl_name(rt)?) {
+                    return Ok(0);
+                }
+                let (ux, uy) = (x.us(rt)?, y.us(rt)?);
+                if !ux.same(uy) && !levels_eq(rt, ux, uy)? {
+                    return Ok(0);
+                }
+            }
+            (ExprView::App(x), ExprView::App(y)) => {
+                let (fa, fb) = (x.fn_(rt)?, y.fn_(rt)?);
+                let (aa, ab) = (x.arg(rt)?, y.arg(rt)?);
+                if !fa.same(fb) { todo.push((fa, fb, false)); }
+                if !aa.same(ab) { todo.push((aa, ab, false)); }
+            }
+            (ExprView::Lam(x), ExprView::Lam(y)) => {
+                if binders && (x.binder_info(rt)? != y.binder_info(rt)?
+                    || !name_eq(x.binder_name(rt)?, y.binder_name(rt)?))
+                {
+                    return Ok(0);
+                }
+                let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
+                let (ba, bb) = (x.body(rt)?, y.body(rt)?);
+                if !ba.same(bb) { todo.push((ba, bb, false)); }
+                if !ta.same(tb) { todo.push((ta, tb, false)); }
+            }
+            (ExprView::ForallE(x), ExprView::ForallE(y)) => {
+                if binders && (x.binder_info(rt)? != y.binder_info(rt)?
+                    || !name_eq(x.binder_name(rt)?, y.binder_name(rt)?))
+                {
+                    return Ok(0);
+                }
+                let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
+                let (ba, bb) = (x.body(rt)?, y.body(rt)?);
+                if !ba.same(bb) { todo.push((ba, bb, false)); }
+                if !ta.same(tb) { todo.push((ta, tb, false)); }
+            }
+            (ExprView::LetE(x), ExprView::LetE(y)) => {
+                if x.nondep(rt)? != y.nondep(rt)?
+                    || (binders && !name_eq(x.decl_name(rt)?, y.decl_name(rt)?))
+                {
+                    return Ok(0);
+                }
+                let (ta, tb) = (x.type_(rt)?, y.type_(rt)?);
+                let (va, vb) = (x.value(rt)?, y.value(rt)?);
+                let (ba, bb) = (x.body(rt)?, y.body(rt)?);
+                if !ba.same(bb) { todo.push((ba, bb, false)); }
+                if !va.same(vb) { todo.push((va, vb, false)); }
+                if !ta.same(tb) { todo.push((ta, tb, false)); }
+            }
+            (ExprView::Mdata(x), ExprView::Mdata(y)) => {
+                let (mut ia, mut ib) = (x.data(rt)?, y.data(rt)?);
+                while let (Some((pa, ta)), Some((pb, tb))) = (ia.uncons(), ib.uncons()) {
+                    if ia.same(ib) {
+                        break;
+                    }
+                    if !consume_n(&mut remaining, 1) {
+                        return Ok(2);
+                    }
+                    if !name_eq(pa.fst(), pb.fst()) {
+                        return Ok(0);
+                    }
+                    if !pa.snd().same(pb.snd()) {
+                        let ka = Obj::<lean::KVMap>::list_of(std::iter::once(pa.to_owned()));
+                        let kb = Obj::<lean::KVMap>::list_of(std::iter::once(pb.to_owned()));
+                        if !kvmap_eq(rt, ka.borrow(), kb.borrow())? {
+                            return Ok(0);
+                        }
+                    }
+                    ia = ta;
+                    ib = tb;
+                }
+                if ia.is_scalar() != ib.is_scalar() {
+                    return Ok(0);
+                }
+                let (ba, bb) = (x.expr(rt)?, y.expr(rt)?);
+                if !ba.same(bb) { todo.push((ba, bb, false)); }
+            }
+            (ExprView::Proj(x), ExprView::Proj(y)) => {
+                if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.eq(y.idx(rt)?) {
+                    return Ok(0);
+                }
+                let (ba, bb) = (x.struct_(rt)?, y.struct_(rt)?);
+                if !ba.same(bb) { todo.push((ba, bb, false)); }
+            }
+            _ => return Ok(0),
+        }
+    }
+    Ok(1)
 }
 
 /// Structural comparison of a native `Level` against a Lean `Level` without allocating handles.

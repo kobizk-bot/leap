@@ -5925,7 +5925,13 @@ impl<C: Core> Elab<C> {
                 Entry::Category { cat, decl, behavior } =>
                     Obj::<ParserOLeanEntry>::category(syntax::lean_name_owned(h, *cat), syntax::lean_name_owned(h, *decl), *behavior as u8),
                 Entry::Parser { cat, decl, prio } =>
-                    Obj::<ParserOLeanEntry>::parser(syntax::lean_name_owned(h, *cat), syntax::lean_name_owned(h, *decl), Obj::<lean_rt::view::Nat>::small(*prio as usize)),
+                    Obj::<ParserOLeanEntry>::parser(
+                        syntax::lean_name_owned(h, *cat),
+                        syntax::lean_name_owned(h, *decl),
+                        false,
+                        Obj::<lean_rt::views::FirstTokens>::unknown(),
+                        Obj::<lean_rt::view::Nat>::small(*prio as usize),
+                    ),
             };
             let (k, ns) = match scope {
                 Kind::Global => (0, Obj::<LeanName>::anonymous_impl()),

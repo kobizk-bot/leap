@@ -85,10 +85,133 @@ impl MapKey for OriginKey {
     }
 }
 
-/// Whether a simp set's `lemmaNames` holds `origin`, as `PHashSet.contains` finds it.
+/// Whether a simp set's `erased` PHashSet holds `origin`, as `PHashSet.contains` finds it.
 pub(in crate::elab::lean_meta) fn origin_in(names: Ref<lean::PersistentHashMap<lean::SimpOrigin, Any>>, origin: Ref<lean::SimpOrigin>) -> bool {
     phm::phm_find(names, OriginKey::hash_key(origin), |k| Ok::<_, Infallible>(OriginKey::eq_key(k, origin)))
         .unwrap_or_else(|never| match never {}).is_some()
+}
+
+fn origin_quick_cmp(a: Ref<lean::SimpOrigin>, b: Ref<lean::SimpOrigin>) -> std::cmp::Ordering {
+    match (a.view(), b.view()) {
+        (SimpOriginView::Decl(a), SimpOriginView::Decl(b)) => {
+            name_quick_cmp(a.decl_name(), b.decl_name()).then_with(|| a.inv().cmp(&b.inv()))
+        }
+        (SimpOriginView::Decl(_), _) => std::cmp::Ordering::Less,
+        (_, SimpOriginView::Decl(_)) => std::cmp::Ordering::Greater,
+        _ => name_quick_cmp(OriginKey::name(a), OriginKey::name(b)),
+    }
+}
+
+/// Whether `DeclKeyedMap` `m` (`SimpLemmaNames`) contains `origin`, checking `added`, `removed`, then `imported`.
+pub(in crate::elab::lean_meta) fn decl_keyed_origin_contains<C: Core>(
+    rt: &mut Rt<H<C>>,
+    m: Ref<lean::SimpLemmaNames>,
+    origin: Ref<lean::SimpOrigin>,
+) -> R<bool> {
+    let h = OriginKey::hash_key(origin);
+    if phm::phm_find(m.added(), h, |k| Ok::<_, Infallible>(OriginKey::eq_key(k, origin)))
+        .unwrap_or_else(|never| match never {})
+        .is_some()
+    {
+        return Ok(true);
+    }
+    if phm::phm_find(m.removed(), h, |k| Ok::<_, Infallible>(OriginKey::eq_key(k, origin)))
+        .unwrap_or_else(|never| match never {})
+        .is_some()
+    {
+        return Ok(false);
+    }
+    let imp = m.imported();
+    if phm::phm_find(imp.foreign(), h, |k| Ok::<_, Infallible>(OriginKey::eq_key(k, origin)))
+        .unwrap_or_else(|never| match never {})
+        .is_some()
+    {
+        return Ok(true);
+    }
+    let owned = imp.owned_keys();
+    if owned.is_empty() {
+        return Ok(false);
+    }
+    let Some(i) = super::super::super::env::imported_consts_mod_idx_of(rt, imp.consts(), OriginKey::name(origin))? else {
+        return Ok(false);
+    };
+    let Some(ks) = owned.get(i) else { return Ok(false) };
+    let n = ks.len();
+    if n == 0 {
+        return Ok(false);
+    }
+    Ok(ks.bin_search(0, n - 1, |k| origin_quick_cmp(k, origin)).is_some())
+}
+
+/// Whether `DeclKeyedMap Name InstanceEntry` `m` contains `name`.
+pub(in crate::elab::lean_meta) fn decl_keyed_name_contains<C: Core>(
+    rt: &mut Rt<H<C>>,
+    m: Ref<lean::DeclKeyedMap<lean::Name, lean::MetaInstanceEntry>>,
+    name: Ref<lean::Name>,
+) -> R<bool> {
+    let h = NameKey::hash_key(name);
+    if phm::phm_find(m.added(), h, |k| Ok::<_, Infallible>(NameKey::eq_key(k, name)))
+        .unwrap_or_else(|never| match never {})
+        .is_some()
+    {
+        return Ok(true);
+    }
+    if phm::phm_find(m.removed(), h, |k| Ok::<_, Infallible>(NameKey::eq_key(k, name)))
+        .unwrap_or_else(|never| match never {})
+        .is_some()
+    {
+        return Ok(false);
+    }
+    let imp = m.imported();
+    if phm::phm_find(imp.foreign(), h, |k| Ok::<_, Infallible>(NameKey::eq_key(k, name)))
+        .unwrap_or_else(|never| match never {})
+        .is_some()
+    {
+        return Ok(true);
+    }
+    let owned = imp.owned_keys();
+    if owned.is_empty() {
+        return Ok(false);
+    }
+    let Some(i) = super::super::super::env::imported_consts_mod_idx_of(rt, imp.consts(), name)? else {
+        return Ok(false);
+    };
+    let Some(ks) = owned.get(i) else { return Ok(false) };
+    let n = ks.len();
+    if n == 0 {
+        return Ok(false);
+    }
+    Ok(ks.bin_search(0, n - 1, |k| name_quick_cmp(k, name)).is_some())
+}
+
+#[inline]
+fn phm_slot_nonempty<K, V>(node: Ref<PhmNode<K, V>>, hash: u64) -> bool {
+    match node.view() {
+        PhmNodeView::Entries(e) => !matches!(e.es().get((hash & 31) as usize).expect("32 entries").view(), PhmEntryView::Null),
+        PhmNodeView::Collision(c) => !c.ks().is_empty(),
+    }
+}
+
+fn decl_keyed_insert<M: MapKey, V>(
+    mut key_ops: M,
+    m: Obj<lean::DeclKeyedMap<M::Key, V>>,
+    hash: u64,
+    key: Obj<M::Key>,
+    val: Obj<V>,
+) -> Obj<lean::DeclKeyedMap<M::Key, V>> {
+    let mut m = m.into_mut();
+    let may_removed = phm_slot_nonempty(m.get().removed(), hash);
+    m.update_added(|added| {
+        phm::phm_insert(&mut key_ops, added, hash, 1, key.clone(), val)
+            .unwrap_or_else(|never| match never {})
+    });
+    if may_removed {
+        m.update_removed(|removed| {
+            phm::phm_erase(&mut key_ops, removed, hash, key.borrow())
+                .unwrap_or_else(|never| match never {})
+        });
+    }
+    m.into_obj()
 }
 
 /// Whether two discrimination keys are equal, as the root map compares them.
@@ -201,7 +324,7 @@ macro_rules! alter_prim {
         lean_rt::prim! {
             /// `PersistentHashMap.alterAux`, specialized to this trie value type.
             fn $name[C: Core](rt: H<C>) for lean_rt::overrides::$sig => (keys, value, node, hash, depth, key) -> Obj<lean::DiscrTree<$value>> {
-                alter::<C, $marker>(rt, keys, value.borrow(), node, hash as u64, depth as u64, key.borrow())
+                alter::<C, $marker>(rt, keys.borrow(), value.borrow(), node, hash as u64, depth as u64, key.borrow())
             }
         }
     };
@@ -249,15 +372,11 @@ fn add_theorem_ref<C: Core>(
             _ => true,
         };
         if need_lookup {
-            let conv_hash = lean_rt::name::mix_hash(name_hash, if inv == 0 { 11 } else { 13 });
-            let found_conv = phm::phm_find(state.borrow().lemma_names(), conv_hash, |k| {
-                Ok::<_, Infallible>(matches!(k.view(), SimpOriginView::Decl(d) if d.inv() != inv && d.decl_name().eq(name)))
-            }).unwrap_or_else(|never| match never {}).is_some();
-            if found_conv {
-                let converse = origin.to_owned().into_mut();
-                let SimpOriginMut::Decl(mut converse) = converse else { unreachable!("a declaration origin") };
-                converse.set_inv(inv ^ 1);
-                let converse = converse.into_obj();
+            let converse = origin.to_owned().into_mut();
+            let SimpOriginMut::Decl(mut converse) = converse else { unreachable!("a declaration origin") };
+            converse.set_inv(inv ^ 1);
+            let converse = converse.into_obj();
+            if decl_keyed_origin_contains(rt, state.borrow().lemma_names(), converse.borrow())? {
                 let f = rt.typed_fn(rt.find_str("Lean.Meta.SimpTheorems.eraseCore").expect("simp erasure"));
                 state = rt.call_fn(f, (state, converse))?;
             }
@@ -279,8 +398,7 @@ fn add_theorem_ref<C: Core>(
         Ok(empty())
     };
     state = if which { state.try_update_post(add)? } else { state.try_update_pre(add)? };
-    state.update_lemma_names(|names| phm::phm_insert(&mut OriginKey, names, origin_hash, 1, origin.to_owned(), Obj::scalar(0))
-        .unwrap_or_else(|never| match never {}));
+    state.update_lemma_names(|names| decl_keyed_insert(OriginKey, names, origin_hash, origin.to_owned(), Obj::scalar(0)));
     Ok(state.into_obj())
 }
 
@@ -313,8 +431,8 @@ pub(in crate::elab::lean_meta) fn add_simp_entry_ref<C: Core>(
     }
 }
 
-/// Direct Rust entry point for `Lean.Meta.addInstanceEntry`, borrowing `entry`.
-pub(in crate::elab::lean_meta) fn add_instance_entry_ref<C: Core>(
+/// Direct Rust entry point for `Lean.Meta.addImportedInstanceEntry`, borrowing `entry`.
+pub(in crate::elab::lean_meta) fn add_imported_instance_entry_ref<C: Core>(
     rt: &mut Rt<H<C>>,
     state: Obj<lean::MetaInstances>,
     entry: Ref<'_, lean::MetaInstanceEntry>,
@@ -329,18 +447,45 @@ pub(in crate::elab::lean_meta) fn add_instance_entry_ref<C: Core>(
     })?;
     if let Some(name) = entry.global_name().get() {
         let hash = name.hash();
-        state.update_instance_names(|names| phm::phm_insert(&mut NameKey, names, hash, 1, name.to_owned(), entry.to_owned())
-            .unwrap_or_else(|never| match never {}));
-        let may_erased = match state.get().erased().view() {
-            PhmNodeView::Entries(e) => !matches!(e.es().get((hash & 31) as usize).expect("32 entries").view(), PhmEntryView::Null),
-            PhmNodeView::Collision(c) => !c.ks().is_empty(),
-        };
-        if may_erased {
+        state.update_instance_names(|names| decl_keyed_insert(NameKey, names, hash, name.to_owned(), entry.to_owned()));
+        if phm_slot_nonempty(state.get().erased(), hash) {
             state.update_erased(|erased| phm::phm_erase(&mut NameKey, erased, hash, name)
                 .unwrap_or_else(|never| match never {}));
         }
     }
     Ok(state.into_obj())
+}
+
+/// Direct Rust entry point for `Lean.Meta.addInstanceEntry` (logs `classChanges`, then adds entry).
+pub(in crate::elab::lean_meta) fn add_instance_entry_ref<C: Core>(
+    rt: &mut Rt<H<C>>,
+    state: Obj<lean::MetaInstances>,
+    entry: Ref<'_, lean::MetaInstanceEntry>,
+) -> R<Obj<lean::MetaInstances>> {
+    let state = if let Some(first) = entry.keys().get(0)
+        && let lean_rt::views::DiscrKeyView::Const(c) = first.view()
+    {
+        let cls = c.field0();
+        let cls_hash = cls.hash();
+        let change = Obj::<lean::InstanceChange>::add(
+            entry.val().to_owned(),
+            entry.priority().to_owned(),
+            entry.synth_order().to_owned(),
+        );
+        let mut st = state.into_mut();
+        let prev = phm::phm_find(st.get().class_changes(), cls_hash, |k| Ok::<_, Infallible>(k.eq(cls)))
+            .unwrap_or_else(|never| match never {})
+            .map(|(_, v)| v.to_owned())
+            .unwrap_or_else(|| Obj::<lean_rt::view::List<lean::InstanceChange>>::list_of(std::iter::empty()));
+        let next_list = Obj::<lean_rt::view::List<lean::InstanceChange>>::cons(change, prev);
+        st.update_class_changes(|m| phm::phm_insert(&mut NameKey, m, cls_hash, 1, cls.to_owned(), next_list)
+            .unwrap_or_else(|never| match never {}));
+        st.into_obj()
+    } else {
+        eprintln!("PANIC: instance key not rooted at a constant, which `addInstance` rejects");
+        state
+    };
+    add_imported_instance_entry_ref(rt, state, entry)
 }
 
 pub(in crate::elab::lean_meta) fn add_simp_entry_direct<C: Core>(
@@ -357,7 +502,7 @@ pub(in crate::elab::lean_meta) fn add_simp_entry_direct<C: Core>(
 pub(in crate::elab::lean_meta) fn add_instance_entry_direct<C: Core>(rt: &mut Rt<H<C>>, state: Obj, entry: Ref) -> R<Obj> {
     let state = state.downcast::<lean::MetaInstances>().map_err(lean_rt::interp::Trap)?;
     let entry = entry.downcast::<lean::MetaInstanceEntry>().map_err(lean_rt::interp::Trap)?;
-    add_instance_entry_ref(rt, state, entry).map(Obj::erase)
+    add_imported_instance_entry_ref(rt, state, entry).map(Obj::erase)
 }
 
 lean_rt::prim! {
@@ -375,14 +520,22 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// Insert the instance in the trie and register and unerase a global name.
+    /// Insert the instance in the trie, log classChanges, and register and unerase a global name.
     fn add_instance[C: Core](rt: H<C>) for lean_rt::overrides::AddInstanceEntry => (state, entry) -> Obj<lean::MetaInstances> {
         add_instance_entry_ref(rt, state, entry.borrow())
     }
 }
 
+lean_rt::prim! {
+    /// Insert an imported instance in the trie and register and unerase a global name (no classChanges).
+    fn add_imported_instance[C: Core](rt: H<C>) for lean_rt::overrides::AddImportedInstanceEntry => (state, entry) -> Obj<lean::MetaInstances> {
+        add_imported_instance_entry_ref(rt, state, entry.borrow())
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(add_instance::<C>());
+    rt.over_sig(add_imported_instance::<C>());
     rt.over_sig(add_simproc::<C>());
     rt.over_sig(alter_instance::<C>());
     rt.over_sig(alter_theorem::<C>());

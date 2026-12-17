@@ -1469,7 +1469,7 @@ impl<T> Obj<T> {
     }
     /// Exclusive mutable access to a constructor's `(header, object_fields, scalar_bytes)`.
     #[inline(always)]
-    fn ctor_parts_mut(&mut self) -> Option<(&mut Header, &mut [O], &mut [u8])> {
+    pub(crate) fn ctor_parts_mut(&mut self) -> Option<(&mut Header, &mut [O], &mut [u8])> {
         if !self.is_exclusive() { return None; }
         check_live(self.0, "ctor_parts_mut");
         let base = self.0 as *mut u8;
@@ -2088,7 +2088,7 @@ impl<'a> Ref<'a> {
     }
     /// Checked constructor layout: `(header, object_fields, scalar_bytes)`.
     #[inline(always)]
-    fn ctor_parts(self) -> Option<(&'a Header, &'a [Ref<'a>], &'a [u8])> {
+    pub(crate) fn ctor_parts(self) -> Option<(&'a Header, &'a [Ref<'a>], &'a [u8])> {
         let (h, objs) = self.ctor_header_and_fields()?;
         let scalar_off = layout::HEADER as usize + 8 * objs.len();
         let scalar_len = (h.cs_sz as usize).saturating_sub(scalar_off);

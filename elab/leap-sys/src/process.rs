@@ -227,11 +227,20 @@ pub fn poll_fds(fds: &mut [libc::pollfd], timeout_ms: i32) -> io::Result<usize> 
     if rc < 0 { Err(io::Error::last_os_error()) } else { Ok(rc as usize) }
 }
 
+fn kill_signal(pid: i32, group: bool, sig: libc::c_int) -> Result<(), i32> {
+    // SAFETY: signals to a process id, no memory involved.
+    let r = unsafe { if group { libc::killpg(pid, sig) } else { libc::kill(pid, sig) } };
+    if r == -1 { Err(errno()) } else { Ok(()) }
+}
+
 /// `SIGKILL` to process `pid`, or to the process group it leads with `group`: `errno` when that fails.
 pub fn kill(pid: i32, group: bool) -> Result<(), i32> {
-    // SAFETY: signals to a process id, no memory involved.
-    let r = unsafe { if group { libc::killpg(pid, libc::SIGKILL) } else { libc::kill(pid, libc::SIGKILL) } };
-    if r == -1 { Err(errno()) } else { Ok(()) }
+    kill_signal(pid, group, libc::SIGKILL)
+}
+
+/// `SIGKILL` (when `force`) or `SIGTERM` to process `pid`, or to its process group with `group`.
+pub fn kill_force(pid: i32, group: bool, force: bool) -> Result<(), i32> {
+    kill_signal(pid, group, if force { libc::SIGKILL } else { libc::SIGTERM })
 }
 
 /// End child `pid` and reap it.

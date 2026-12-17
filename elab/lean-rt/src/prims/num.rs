@@ -142,6 +142,73 @@ crate::prim! {
         Ok(Obj::small(if v.is_zero() { 0 } else { v.bits() as usize - 1 }))
     }
 }
+/// `lean_nat_hash`: hash of `x` depending on all its bits (`x` itself when `< 2^64`).
+pub fn nat_hash_val(x: Ref<Nat>) -> u64 {
+    if let Some(s) = x.small() {
+        return s as u64;
+    }
+    let digits = x.big().magnitude().to_u64_digits();
+    let mut h = 0u64;
+    for (i, &w) in digits.iter().enumerate() {
+        h = if i == 0 { w } else { crate::name::mix_hash(h, w) };
+    }
+    h
+}
+crate::prim! {
+    pub(crate) fn nat_hash(rt, x: Ref<Nat>) -> u64 {
+        Ok(nat_hash_val(x))
+    }
+}
+crate::prim! {
+    pub(crate) fn nat_trailing_zeros(rt, x: Ref<Nat>) -> Obj<Nat> {
+        if let Some(s) = x.small() {
+            return Ok(Obj::small(if s == 0 { 0 } else { s.trailing_zeros() as usize }));
+        }
+        Ok(Obj::<Nat>::of_u64(x.big().trailing_zeros().unwrap_or(0)))
+    }
+}
+crate::prim! {
+    pub(crate) fn int_trailing_zeros(rt, x: Ref<Int>) -> Obj<Nat> {
+        if let Some(s) = x.small() {
+            return Ok(Obj::small(if s == 0 { 0 } else { s.trailing_zeros() as usize }));
+        }
+        Ok(Obj::<Nat>::of_u64(x.big().trailing_zeros().unwrap_or(0)))
+    }
+}
+crate::prim! {
+    /// `Nat.extendedGcd (a b : @& Nat) : Nat.ExtendedGcdResult`.
+    pub(crate) fn nat_extended_gcd(rt, a: Ref<Nat>, b: Ref<Nat>) -> Obj {
+        if let (Some(a), Some(b)) = (a.small(), b.small()) {
+            let (mut r, mut s, mut t) = (a as u128, 1i128, 0i128);
+            let (mut r2, mut s2, mut t2) = (b as u128, 0i128, 1i128);
+            while r != 0 {
+                let q = (r2 / r) as i128;
+                let rem = r2 % r;
+                let ns = s2 - q * s;
+                let nt = t2 - q * t;
+                r2 = r; s2 = s; t2 = t;
+                r = rem; s = ns; t = nt;
+            }
+            let g = Obj::<Nat>::of_u64(r2 as u64).erase();
+            let ca = Obj::<Int>::of_int(BigInt::from(s2)).erase();
+            let cb = Obj::<Int>::of_int(BigInt::from(t2)).erase();
+            return Ok(Obj::ctor(0, [g, ca, cb], 0));
+        }
+        let (mut r, mut s, mut t) = (a.big(), BigInt::from(1), BigInt::zero());
+        let (mut r2, mut s2, mut t2) = (b.big(), BigInt::zero(), BigInt::from(1));
+        while !r.is_zero() {
+            let (q, rem) = r2.div_rem(&r);
+            let ns = s2 - &q * &s;
+            let nt = t2 - &q * &t;
+            r2 = r; s2 = s; t2 = t;
+            r = rem; s = ns; t = nt;
+        }
+        let g = Obj::<Nat>::of_big(r2).erase();
+        let ca = Obj::<Int>::of_int(s2).erase();
+        let cb = Obj::<Int>::of_int(t2).erase();
+        Ok(Obj::ctor(0, [g, ca, cb], 0))
+    }
+}
 
 /// A binary `Int` operation: `fast` on two small values when it does not overflow, else `slow` on big ones.
 #[inline(always)]
@@ -487,6 +554,23 @@ crate::prim! {
 crate::prim! {
     pub(crate) fn mix_hash(rt, x: u64, y: u64) -> u64 {
         Ok(crate::name::mix_hash(x, y))
+    }
+}
+crate::prim! {
+    pub(crate) fn mix_hash32(rt, x: u32, y: u32) -> u32 {
+        Ok(crate::name::mix_hash32(x, y))
+    }
+}
+crate::prim! {
+    /// `UInt64.mulMod (a b modulus : UInt64) : UInt64`.
+    pub(crate) fn u64_mul_mod(rt, a: u64, b: u64, modulus: u64) -> u64 {
+        Ok(if modulus == 0 {
+            a.wrapping_mul(b)
+        } else if modulus == 1 {
+            0
+        } else {
+            (((a as u128) * (b as u128)) % (modulus as u128)) as u64
+        })
     }
 }
 

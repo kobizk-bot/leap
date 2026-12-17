@@ -1890,11 +1890,40 @@ impl Fun<'_> {
         h2
     }
 
+    /// `lean_uint32_mix_hash((uint32_t)h, (uint32_t)k)`, zero-extended to `i64`.
+    fn mix_hash32(&mut self, h: &str, k: &str) -> String {
+        let h32 = self.t();
+        self.line(&format!("{h32} = trunc i64 {h} to i32"));
+        let k32 = self.t();
+        self.line(&format!("{k32} = trunc i64 {k} to i32"));
+        let k1 = self.t();
+        self.line(&format!("{k1} = mul i32 {k32}, {}", 0xcc9e_2d51u32 as i32));
+        let k2 = self.t();
+        self.line(&format!("{k2} = lshr i32 {k1}, 15"));
+        let k3 = self.t();
+        self.line(&format!("{k3} = xor i32 {k1}, {k2}"));
+        let k4 = self.t();
+        self.line(&format!("{k4} = mul i32 {k3}, {}", 0x1b87_3593u32 as i32));
+        let h1 = self.t();
+        self.line(&format!("{h1} = xor i32 {h32}, {k4}"));
+        let r1 = self.t();
+        self.line(&format!("{r1} = shl i32 {h1}, 13"));
+        let r2 = self.t();
+        self.line(&format!("{r2} = lshr i32 {h1}, 19"));
+        let h2 = self.t();
+        self.line(&format!("{h2} = or i32 {r1}, {r2}"));
+        let h3 = self.t();
+        self.line(&format!("{h3} = mul i32 {h2}, 5"));
+        let h4 = self.t();
+        self.line(&format!("{h4} = add i32 {h3}, {}", 0xe654_6b64u32 as i32));
+        let hz = self.t();
+        self.line(&format!("{hz} = zext i32 {h4} to i64"));
+        hz
+    }
+
     /// Inline `lean_expr_mk_app_data` (`prog::expr_app_data`).
     fn expr_mk_app_data(&mut self, f: &str, a: &str) -> String {
-        let h2 = self.mix_hash(f, a);
-        let h = self.t();
-        self.line(&format!("{h} = and i64 {h2}, 4294967295"));
+        let h = self.mix_hash32(f, a);
 
         let df1 = self.t();
         self.line(&format!("{df1} = lshr i64 {f}, 32"));

@@ -370,9 +370,9 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `isExclusiveUnsafe (a : @& α)`: whether `a` is an object with a single reference.
+    /// `isExclusiveUnsafe (a : @& α)`: whether `a` is a scalar or an object with a single reference (Lean 4.37 `lean.h`).
     pub(crate) fn is_exclusive_obj(rt, _t: Erased, a: Ref) -> bool {
-        Ok(!a.is_scalar() && !a.is_shared())
+        Ok(a.is_scalar() || !a.is_shared())
     }
 }
 crate::prim! {
@@ -515,15 +515,19 @@ crate::prim! {
     /// `Lean.Compiler.FFI.getBuiltinLinkerFlags (linkStatic)`.
     pub(crate) fn linker_flags(rt, link_static: u8) -> Obj {
         Ok(Obj::string(if link_static != 0 {
-            "  -Wl,--start-group -lleancpp -lLean -Wl,--end-group -lStd -Wl,--start-group -lInit -lleanrt -Wl,--end-group -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -lLake -lLeanExport -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
+            "  -Wl,--start-group -lleancpp -lLean -Wl,--end-group -lStd -Wl,--start-group -lInit -lleanrt -Wl,--end-group -lcadical -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -lLake -lLeanExport -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
         } else {
-            "  -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -Wl,--as-needed -lLake_shared -Wl,--no-as-needed -Wl,-Bsymbolic -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
+            "  -lcadical -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -Wl,--as-needed -lLake_shared -Wl,--no-as-needed -Wl,-Bsymbolic -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
         }))
     }
 }
 konst!(
-    /// `Lean.openSSLVersionFn`: OpenSSL 3.6.0's `OPENSSL_VERSION_NUMBER`.
-    openssl_version, 0x3060_0000
+    /// `Lean.openSSLVersionFn`: OpenSSL 4.1.0's `OPENSSL_VERSION_NUMBER`.
+    openssl_version, 0x4010_0000
+);
+konst!(
+    /// `Lean.openSSLLinkedVersionFn`: OpenSSL 4.1.0's `OpenSSL_version_num()`.
+    openssl_linked_version, 0x4010_0000
 );
 
 // `Lean.Dynlib`: shared libraries, loaded with `RTLD_GLOBAL` as stock loads them.

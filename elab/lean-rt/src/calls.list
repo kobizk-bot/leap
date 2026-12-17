@@ -440,7 +440,7 @@ Leap.exportEntriesUnsafe as export_entries_unsafe
 Leap.freshMetaContext as fresh_meta_context
 Leap.grindVisibleState as grind_visible_state
 Leap.importedAxiomsUnsafe as imported_axioms_unsafe
-Leap.importedConst2ModIdx as imported_const2_mod_idx
+Leap.importedExtraConsts as imported_extra_consts
 Leap.importedConstantMap as imported_constant_map
 Leap.initsToRun as inits_to_run
 Leap.mainReturnsUInt32 as main_returns_uint32

@@ -307,13 +307,37 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `memcmpStr (x y : @& String) (l r n : @& Pos.Raw) (h₁) (h₂)`.
+    /// `memcmpStr (x y : @& String) (l r : @& Pos.Raw) (n : @& Nat) (h₁) (h₂)`.
     pub(crate) fn s_memcmp(rt, x: Ref<Str>, y: Ref<Str>, l: Ref, r: Ref, n: Ref, _h1: Erased, _h2: Erased) -> bool {
         rt.observe_str(x.addr());
         rt.observe_str(y.addr());
         let (x, y) = (x.bytes(), y.bytes());
         let (l, r, n) = (l.unbox(), r.unbox(), n.unbox());
         Ok(x[l..l + n] == y[r..r + n])
+    }
+}
+crate::prim! {
+    /// `memcmpStrLt (x y : @& String) (l r : @& Pos.Raw) (n : @& Nat) (h₁) (h₂)`.
+    pub(crate) fn s_memcmp_lt(rt, x: Ref<Str>, y: Ref<Str>, l: Ref, r: Ref, n: Ref, _h1: Erased, _h2: Erased) -> bool {
+        rt.observe_str(x.addr());
+        rt.observe_str(y.addr());
+        let (x, y) = (x.bytes(), y.bytes());
+        let (l, r, n) = (l.unbox(), r.unbox(), n.unbox());
+        Ok(x[l..l + n] < y[r..r + n])
+    }
+}
+crate::prim! {
+    /// `memcmpStrCompare (x y : @& String) (l r : @& Pos.Raw) (n : @& Nat) (h₁) (h₂) : Ordering`.
+    pub(crate) fn s_memcmp_compare(rt, x: Ref<Str>, y: Ref<Str>, l: Ref, r: Ref, n: Ref, _h1: Erased, _h2: Erased) -> u8 {
+        rt.observe_str(x.addr());
+        rt.observe_str(y.addr());
+        let (x, y) = (x.bytes(), y.bytes());
+        let (l, r, n) = (l.unbox(), r.unbox(), n.unbox());
+        Ok(match x[l..l + n].cmp(&y[r..r + n]) {
+            std::cmp::Ordering::Less => 0,
+            std::cmp::Ordering::Equal => 1,
+            std::cmp::Ordering::Greater => 2,
+        })
     }
 }
 /// The string of the characters `l` lists, which it consumes.
@@ -519,14 +543,6 @@ crate::prim! {
     pub(crate) fn slice_hash(rt, s: Ref) -> u64 {
         rt.observe_str(s.field(0).addr());
         Ok(string_hash(slice_bytes(s)))
-    }
-}
-crate::prim! {
-    /// `String.Slice.instDecidableLt (s t : @& Slice)`: lexicographic order of the bytes.
-    pub(crate) fn slice_lt(rt, s: Ref, t: Ref) -> bool {
-        rt.observe_str(s.field(0).addr());
-        rt.observe_str(t.field(0).addr());
-        Ok(slice_bytes(s) < slice_bytes(t))
     }
 }
 

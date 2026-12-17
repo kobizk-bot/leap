@@ -252,3 +252,13 @@ Lean.Compiler.LCNF.CtorLayout as LcnfCtorLayout
 Lean.Compiler.LCNF.SpecParamInfo as LcnfSpecParamInfo
 Lean.Compiler.LCNF.SpecEntry as LcnfSpecEntry
 Lean.Compiler.LCNF.CacheAuxDeclResult as LcnfCacheAuxDeclResult
+Lean.ImportedDeclKeyedMap as ImportedDeclKeyedMap
+Lean.DeclKeyedMap as DeclKeyedMap
+Lean.Meta.SimpLemmaNames as SimpLemmaNames
+Lean.InstanceChange as InstanceChange
+Lean.ConstMap as ConstMap
+Lean.ImportedConsts as ImportedConsts
+Lean.ImportedTree as ImportedTree
+Lean.ConstTrie as ConstTrie
+Lean.Core.DeprecationCheck as DeprecationCheck
+Lean.Linter.DeprecationHint as DeprecationHint

@@ -13,10 +13,12 @@
 use crate::obj::{ARRAY, MAX_CTOR_TAG, MPZ, Ref, SCALAR_ARRAY, STRING, THUNK};
 use std::path::Path;
 
-/// A header's size, then the root's word.
+/// A header's size (`olean_header` = 88 bytes), followed by `data_size` (8 bytes) and the root's word.
 const HEADER: usize = 88;
+/// Byte offset where compacted data begins (after `olean_header` and `data_size: u64`).
+const DATA_OFFSET: usize = HEADER + 8;
 /// The format version of the images stock Lean writes and reads.
-const VERSION: u8 = 2;
+const VERSION: u8 = 4;
 /// The header's flags: Lean's big numbers are GMP's.
 const GMP: u8 = 1;
 
@@ -124,7 +126,7 @@ impl Image {
 /// The bytes `bytes` of a part, after the verified parts `earlier`: checked for `toolchain`, as a part with its root.
 fn verify(bytes: Vec<u8>, toolchain: &Toolchain, earlier: &[Part]) -> Result<Part, String> {
     let len = bytes.len();
-    if len < HEADER + 8 || len % 8 != 0 {
+    if len < DATA_OFFSET + 16 || len % 8 != 0 {
         return Err(format!("{len} bytes, not an image"));
     }
     if &bytes[0..5] != b"olean" { return Err("not an image (no `olean` magic)".into()); }
@@ -140,23 +142,35 @@ fn verify(bytes: Vec<u8>, toolchain: &Toolchain, earlier: &[Part]) -> Result<Par
     }
     let word = |off: usize| u64::from_le_bytes(bytes[off..off + 8].try_into().expect("8 bytes")) as usize;
     let base = word(80);
-    if base % 8 != 0 || base.checked_add(len).is_none() {
+    let data_size = word(HEADER);
+    if data_size < 8 || data_size % 8 != 0 {
+        return Err(format!("data_size {data_size:#x}"));
+    }
+    let Some(data_end) = DATA_OFFSET.checked_add(data_size).filter(|&end| end + 8 == len) else {
+        return Err(format!("data_size {data_size:#x} does not match image length {len:#x}"));
+    };
+    let num_closures = u32::from_le_bytes(bytes[data_end..data_end + 4].try_into().expect("4 bytes"));
+    let num_libs = u32::from_le_bytes(bytes[data_end + 4..data_end + 8].try_into().expect("4 bytes"));
+    if num_closures != 0 || num_libs != 0 {
+        return Err(format!("image trailer has {num_closures} closures and {num_libs} libs"));
+    }
+    if base % 8 != 0 || base.checked_add(data_end).is_none() {
         return Err(format!("base address {base:#x}"));
     }
-    if let Some(p) = earlier.iter().find(|p| base < p.base + p.len && p.base < base + len) {
+    if let Some(p) = earlier.iter().find(|p| base < p.base + p.len && p.base < base + data_end) {
         return Err(format!("base address {base:#x} overlaps an earlier part's at {:#x}", p.base));
     }
-    let mut starts = vec![0u64; len / 8 / 64 + 1];
+    let mut starts = vec![0u64; data_end / 8 / 64 + 1];
     let start = |starts: &mut [u64], off: usize| starts[off / 8 / 64] |= 1 << (off / 8 % 64);
     let is_start = |starts: &[u64], off: usize| starts[off / 8 / 64] & (1 << (off / 8 % 64)) != 0;
-    if len > u32::MAX as usize { return Err(format!("{len} bytes, more than a part holds")); }
+    if data_end > u32::MAX as usize { return Err(format!("{data_end} bytes, more than a part holds")); }
     let mut pointers: Vec<u32> = Vec::new();
     // A pointer field of the object at `holder`: a boxed scalar, or an object before it in this part or an earlier one.
     let pointer = |starts: &[u64], pointers: &mut Vec<u32>, holder: usize, field: usize| -> Result<(), String> {
         let p = word(field);
         if p & 1 == 1 { return Ok(()); }
         pointers.push(field as u32);
-        if p >= base && p < base + len {
+        if p >= base && p < base + data_end {
             let off = p - base;
             if off < holder && is_start(starts, off) { return Ok(()); }
             return Err(format!("object at {holder:#x}: field at {field:#x} points to {off:#x}, not an object before it"));
@@ -164,9 +178,9 @@ fn verify(bytes: Vec<u8>, toolchain: &Toolchain, earlier: &[Part]) -> Result<Par
         if earlier.iter().any(|e| p >= e.base && p < e.base + e.len && e.starts(p - e.base)) { return Ok(()); }
         Err(format!("object at {holder:#x}: field at {field:#x} points to {p:#x}, outside the image"))
     };
-    let mut off = HEADER + 8;
-    while off < len {
-        let rest = len - off;
+    let mut off = DATA_OFFSET + 8;
+    while off < data_end {
+        let rest = data_end - off;
         if rest < 8 { return Err(format!("object at {off:#x}: truncated")); }
         let rc = i32::from_le_bytes(bytes[off..off + 4].try_into().expect("4 bytes"));
         let cs_sz = u16::from_le_bytes(bytes[off + 4..off + 6].try_into().expect("2 bytes")) as usize;
@@ -238,18 +252,18 @@ fn verify(bytes: Vec<u8>, toolchain: &Toolchain, earlier: &[Part]) -> Result<Par
         start(&mut starts, off);
         off += size.next_multiple_of(8);
     }
-    if off != len { return Err(format!("the last object ends at {off:#x}, past the end")); }
+    if off != data_end { return Err(format!("the last object ends at {off:#x}, past the end")); }
     // The root: an object of the part, or of an earlier one when the compactor found it there.
-    let root = word(HEADER);
-    if !(root >= base && root < base + len && is_start(&starts, root - base))
+    let root = word(DATA_OFFSET);
+    if !(root >= base && root < base + data_end && is_start(&starts, root - base))
         && !earlier.iter().any(|e| root >= e.base && root < e.base + e.len && e.starts(root - e.base)) {
         return Err(format!("root {root:#x}: not an object of the image"));
     }
-    let words: Box<[std::sync::atomic::AtomicPtr<()>]> = bytes
+    let words: Box<[std::sync::atomic::AtomicPtr<()>]> = bytes[..data_end]
         .chunks_exact(8)
         .map(|b| std::sync::atomic::AtomicPtr::new(std::ptr::without_provenance_mut(u64::from_le_bytes(b.try_into().expect("8 bytes")) as usize)))
         .collect();
-    Ok(Part { words, len, base, root, starts, pointers })
+    Ok(Part { words, len: data_end, base, root, starts, pointers })
 }
 
 /// Rewrite the pointers of `part`, verified after `earlier`, to where the objects they point to now are.
@@ -511,7 +525,7 @@ mod tests {
     fn every_header_byte_matters() {
         let dir = scratch("header");
         let bytes = image();
-        for i in 0..HEADER + 8 {
+        for i in 0..DATA_OFFSET + 8 {
             let mut b = bytes.clone();
             b[i] ^= 0x41;
             assert!(read(&dir, &b, lake_hash(&b)).is_err(), "header byte {i} changed and taken");
@@ -542,7 +556,7 @@ mod tests {
         for _ in 0..4000 {
             let mut b = bytes.clone();
             for _ in 0..1 + next() % 4 {
-                let i = HEADER + 8 + (next() as usize) % (b.len() - HEADER - 8);
+                let i = DATA_OFFSET + 8 + (next() as usize) % (b.len() - DATA_OFFSET - 16);
                 b[i] = next() as u8;
             }
             if let Ok(image) = read(&dir, &b, lake_hash(&b)) {

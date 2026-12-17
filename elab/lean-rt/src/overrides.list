@@ -4,6 +4,16 @@ Lean.Level.beq as LevelBeq
 Lean.Expr.data as ExprData
 Lean.Expr.equal as ExprEqual
 Lean.Expr.eqv as ExprEqv
+Lean.Expr.eqvBudgeted as ExprEqvBudgeted
+Lean.Expr.equalBudgeted as ExprEqualBudgeted
+_private.Lean.Util.InstantiateLevelParams.0.Lean.Expr.instantiateLevelParamsImpl as ExprInstantiateLevelParamsImpl
+_private.Lean.Compiler.InitAttr.0.Lean.markNonNativeModule as MarkNonNativeModule
+Lean.LookupCache.new as ImportedConstsCacheNew
+_private.Lean.ConstMap.0.Lean.ImportedConsts.findConstEntryCachedImpl as ImportedConstsFindEntryCached
+_private.Lean.ConstMap.0.Lean.ImportedConsts.findConstModIdxCachedImpl as ImportedConstsFindModIdxCached
+_private.Lean.ConstTrie.0.Lean.ImportedConsts.findExtraEntryCachedImpl as ImportedExtraConstsFindEntryCached
+_private.Lean.ConstTrie.0.Lean.ImportedConsts.findExtraModIdxCachedImpl as ImportedExtraConstsFindModIdxCached
+Lean.Meta.addImportedInstanceEntry as AddImportedInstanceEntry
 Lean.Expr.hasLooseBVar as ExprHasLooseBVar
 Lean.Expr.instantiate as ExprInstantiate
 Lean.Expr.instantiate1 as ExprInstantiate1
@@ -161,10 +171,9 @@ _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProo
 _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.isProofOrDecidable as GrindIsProofOrDecidable
 Lean.Expr.instantiateLevelParams as ExprInstantiateLevelParams
 Lean.Expr.instantiateLevelParamsNoCache as ExprInstantiateLevelParamsNoCache
-Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_0 as InstantiateLevelParamsNoCacheReplace
+Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_1 as InstantiateLevelParamsNoCacheReplace
 Lean.ConstantInfo.instantiateTypeLevelParams as ConstantInfoInstantiateTypeLevelParams
 Lean.Expr.instantiateLevelParamsArray as ExprInstantiateLevelParamsArray
-Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0 as InstantiateLevelParamsCoreList
 Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0 as InstantiateLevelParamsCoreArray
 _private.Lean.Expr.0.Lean.Expr.getAppArgsAux as ExprGetAppArgsAux
 _private.Lean.Expr.0.Lean.Expr.getBoundedAppArgsAux as ExprGetBoundedAppArgsAux
@@ -191,7 +200,6 @@ _private.Lean.Meta.FunInfo.0.Lean.Meta.collectDeps as FunInfoCollectDeps
 Lean.Expr.containsFVar as ExprContainsFVar
 _private.Lean.Expr.0.Lean.Expr.hasAnyFVar.visit._at_.Lean.Expr.containsFVar.spec_0 as ExprExprHasAnyFVarVisitAtSpec0
 Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0 as GetConstInfoAtSpec0
-Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg as ArrayBinSearchAuxAtredArg
 Lean.Name.quickLt as NameQuickLt
 _private.Lean.Data.Name.0.Lean.Name.quickCmpImpl as DataNameNameQuickCmpImpl
 _private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized as SymUtilSymLevelsAlreadyNormalized
@@ -202,7 +210,7 @@ Lean.PersistentHashMap.findKeyDAux._at_._private.Lean.Meta.Sym.AlphaShareCommon.
 Lean.PersistentHashMap.findEntryAux._at_.Lean.PersistentHashMap.findEntry?._at_._private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go.spec_0.spec_0._redArg as PersistentHashMapFindEntryAuxAtredArg
 Lean.Core.instantiateTypeLevelParams._redArg as CoreInstantiateTypeLevelParamsredArg
 Lean.Core.instantiateTypeLevelParams as CoreInstantiateTypeLevelParams
-Std.DHashMap.Internal.AssocList.get?._at_.Std.DHashMap.Internal.Raw₀.Const.get?._at_._private.Lean.Meta.Transform.0.Lean.Core.transform.visit._at_.Lean.Core.transform._at_.Lean.Meta.Sym.normalizeLevels.spec_1.spec_1.spec_4.spec_5._redArg as DHashMapAssocListGetAtredArg
+Std.DHashMap.Internal.AssocList.get?._at_.Std.DHashMap.Internal.Raw₀.Const.get?._at_._private.Lean.Meta.Transform.0.Lean.Core.transform.visit._at_.Lean.Core.transform._at_.Lean.Meta.Sym.normalizeLevels.spec_1.spec_1.spec_2.spec_3._redArg as DHashMapAssocListGetAtredArg
 Std.DHashMap.Internal.AssocList.get?._at_.Std.DHashMap.Internal.Raw₀.Const.get?._at_._private.Lean.Meta.Transform.0.Lean.Meta.transformWithCache.visit._at_.Lean.Meta.transform._at_.Lean.Meta.Sym.unfoldReducible.spec_0.spec_0.spec_4.spec_5._redArg as DHashMapAssocListGetAtredArg2
 _private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaHash as SymAlphaShareCommonSymAlphaHash
 Std.DHashMap.Internal.Raw₀.Const.get?._at_._private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.go.spec_1._redArg as DHashMapRawConstGetAtredArg
@@ -215,7 +223,7 @@ _private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.saveInc as SymAlphaShare
 Lean.PersistentHashMap.insert._at_._private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.save.spec_2._redArg as PersistentHashMapInsertAtredArg
 _private.Lean.Meta.Transform.0.Lean.Meta.transformWithCache.visit._at_.Lean.Meta.transform._at_.Lean.Meta.Sym.unfoldReducible.spec_0.spec_0 as TransformTransformWithCacheVisitAtSpec0
 _private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.markNestedSubsingletons.visit as TacticGrindMarkNestedSubsingletonsGrindMarkNestedSubsingleto
-Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg as ArrayBinSearchAuxAtredArg2
+Array.binSearchAux._at_.Lean.Meta.DiscrTree.Trie.getMatchLoop._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0.spec_0._redArg as ArrayBinSearchAuxAtredArg2
 Lean.Meta.DiscrTree.Key.lt as DiscrTreeKeyLt
 Lean.Meta.addInstanceEntry as AddInstanceEntry
 Lean.Meta.Simp.Simprocs.addCore as SimpSimprocsAddCore
@@ -259,10 +267,10 @@ _private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getKeyArgs as DiscrTreeG
 _private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey as DiscrTreeReduceUntilBadKey
 _private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.reduceUntilBadKey.step as DiscrTreeReduceUntilBadKeyStep
 _private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop as DiscrTreeGetMatchLoop
-_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.addInstanceEntry.spec_0.spec_0 as DiscrTreeInsertAuxInstance
+_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.addImportedInstanceEntry.spec_0.spec_0 as DiscrTreeInsertAuxInstance
 _private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.SimpTheorems.addSimpTheorem.spec_0.spec_0 as DiscrTreeInsertAuxSimpTheorem
 _private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.insertAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_0 as DiscrTreeInsertAuxSimproc
-Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.addInstanceEntry.spec_0.spec_1 as DiscrTreeAlterInstance
+Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.addImportedInstanceEntry.spec_0.spec_1 as DiscrTreeAlterInstance
 Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.SimpTheorems.addSimpTheorem.spec_0.spec_1 as DiscrTreeAlterSimpTheorem
 Lean.PersistentHashMap.alterAux._at_.Lean.Meta.DiscrTree.insertKeyValue._at_.Lean.Meta.Simp.Simprocs.addCore.spec_0.spec_1 as DiscrTreeAlterSimproc
 _private.Init.Data.Array.Basic.0.Array.forIn'Unsafe.loop._at_.Lean.Compiler.LCNF.FixedParams.evalApp.spec_5 as LcnfFixedParamsEvalAppLoop

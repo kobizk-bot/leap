@@ -47,13 +47,17 @@ pub(crate) trait UvState: Sized + 'static {
     const KIND: usize;
     /// The libuv handle, closed when the state is released.
     fn handle(&self) -> UvHandle;
+    /// Whether the handle was already explicitly closed.
+    fn is_closed(&self) -> bool { false }
 }
 
 /// A handle's state as its Lean object owns it: dropping it closes the libuv handle.
 pub(crate) struct Uv<T: UvState>(T);
 impl<T: UvState> Drop for Uv<T> {
     fn drop(&mut self) {
-        self.0.handle().close();
+        if !self.0.is_closed() {
+            self.0.handle().close();
+        }
     }
 }
 impl<T: UvState> ExternalKind for Uv<T> {

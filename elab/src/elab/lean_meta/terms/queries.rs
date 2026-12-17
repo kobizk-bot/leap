@@ -953,15 +953,6 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Array.binSearchAux` on a module's reducibility entries, by name.
-    fn reducibility_search[C: Core](rt: H<C>) for lean_rt::overrides::ArrayBinSearchAuxAtredArg => (entries, key, lo, hi) -> Obj<Opt<Prod<lean::Name, lean::ReducibilityStatus>>> {
-        let (Some(l), Some(h)) = (lo.borrow().small(), hi.borrow().small()) else { return rt.fallback_fn((entries, key, lo, hi)) };
-        let name = key.fst();
-        Ok(entries.bin_search(l, h, |entry| entry.fst().quick_cmp(name)).map_or_else(Obj::none, |entry| Obj::some(entry.to_owned())))
-    }
-}
-
-lean_rt::prim! {
     /// The constant `name` of the environment, through the environment's own lookup.
     fn grind_const_info[C: Core](rt: H<C>) for lean_rt::overrides::GetConstInfoAtSpec0 => (name, mctx, ms, cctx, cs, w) -> Obj<IoResult<lean::ConstantInfo>> {
         let env = cs.get(rt).env().to_owned();
@@ -1168,7 +1159,6 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(contains_fvar::<C>());
     rt.over_sig(contains_fvar_visit::<C>());
     rt.over_sig(grind_const_info::<C>());
-    rt.over_sig(reducibility_search::<C>());
     rt.over_sig(name_quick_lt::<C>());
     rt.over_sig(name_quick_cmp::<C>());
     rt.over_sig(levels_normalized_in::<C>());

@@ -194,24 +194,51 @@ fn find_child<'a>(
     Some(found.snd())
 }
 
-fn instance_leaf_changes_concrete<'a, C: Core>(
+fn instance_leaf_changes_concrete<C: Core>(
     rt: &mut Rt<H<C>>,
-    keys: &mut Vec<Ref<'a, DiscrKey>>,
-    before: Option<Ref<'a, InstanceTrie>>,
-    after: Option<Ref<'a, InstanceTrie>>,
+    keys: &mut Vec<Obj<DiscrKey>>,
+    before: Option<Ref<'_, InstanceTrie>>,
+    after: Option<Ref<'_, InstanceTrie>>,
     leaves: &mut Vec<crate::info::InstanceLeafChange>,
 ) -> R<()> {
     if let (Some(b), Some(a)) = (before, after) && b.same(a) {
         return Ok(());
     }
-    let before = match before {
-        Some(b) => Some(super::simp::trie::lazy::resolved_instance(rt, b)?),
-        None => None,
-    };
-    let after = match after {
-        Some(a) => Some(super::simp::trie::lazy::resolved_instance(rt, a)?),
-        None => None,
-    };
+    fn unpack_instance_step<C: Core>(
+        rt: &mut Rt<H<C>>,
+        t: Option<Ref<'_, InstanceTrie>>,
+    ) -> R<Option<Obj<InstanceTrie>>> {
+        let Some(t) = t else { return Ok(None) };
+        let mut node = super::simp::trie::lazy::resolved_instance(rt, t)?.to_owned();
+        loop {
+            let r = super::simp::trie::lazy::resolved_instance(rt, node.borrow())?;
+            match r.try_concrete().expect("resolved instance trie") {
+                lean_rt::containers::ConcreteDiscrTrie::Chain { .. }
+                | lean_rt::containers::ConcreteDiscrTrie::Node { .. } => return Ok(Some(r.to_owned())),
+                lean_rt::containers::ConcreteDiscrTrie::Lazy { t: thunk } => {
+                    node = lean_rt::prims::sys::thunk_force(rt, thunk)?
+                        .downcast::<InstanceTrie>()
+                        .map_err(lean_rt::interp::Trap)?;
+                }
+                lean_rt::containers::ConcreteDiscrTrie::Suffix { keys, i, v } => {
+                    let idx = i.to_machine::<usize>().unwrap_or(usize::MAX);
+                    return Ok(Some(if idx < keys.len() {
+                        let k = keys.get(idx).unwrap().to_owned();
+                        let rest = Obj::<InstanceTrie>::suffix(
+                            keys.to_owned(),
+                            Obj::<lean_rt::view::Nat>::of_u64((idx + 1) as u64),
+                            v.to_owned(),
+                        );
+                        Obj::<InstanceTrie>::chain(k, rest)
+                    } else {
+                        Obj::<InstanceTrie>::node(Obj::array_of([v.to_owned()].into_iter()), Obj::empty())
+                    }));
+                }
+            }
+        }
+    }
+    let before = unpack_instance_step(rt, before)?;
+    let after = unpack_instance_step(rt, after)?;
     enum Children<'a> {
         Empty,
         Chain(Ref<'a, DiscrKey>, Ref<'a, InstanceTrie>),
@@ -222,10 +249,13 @@ fn instance_leaf_changes_concrete<'a, C: Core>(
             None => (None, Children::Empty),
             Some(lean_rt::containers::ConcreteDiscrTrie::Chain { key, child }) => (None, Children::Chain(key, child)),
             Some(lean_rt::containers::ConcreteDiscrTrie::Node { vs, children }) => (Some(vs), Children::Many(children)),
+            Some(lean_rt::containers::ConcreteDiscrTrie::Lazy { .. } | lean_rt::containers::ConcreteDiscrTrie::Suffix { .. }) => {
+                unreachable!("unpack_instance_step yields chain or node")
+            }
         }
     }
-    let (old_vs, old_cs) = unpack(before);
-    let (new_vs, new_cs) = unpack(after);
+    let (old_vs, old_cs) = unpack(before.as_ref().map(Obj::borrow));
+    let (new_vs, new_cs) = unpack(after.as_ref().map(Obj::borrow));
     let old_empty = old_vs.is_none_or(|v| v.is_empty());
     let new_empty = new_vs.is_none_or(|v| v.is_empty());
     let same_vs = match (old_vs, new_vs) {
@@ -234,7 +264,7 @@ fn instance_leaf_changes_concrete<'a, C: Core>(
         _ => false,
     };
     if (!old_empty || !new_empty) && !same_vs {
-        let key_strs = keys.iter().map(|&k| key_to_string(k)).collect();
+        let key_strs = keys.iter().map(|k| key_to_string(k.borrow())).collect();
         let values = match new_vs {
             Some(vs) => decode_entry_values(rt, vs.iter())?,
             None => Vec::new(),
@@ -251,14 +281,14 @@ fn instance_leaf_changes_concrete<'a, C: Core>(
     match new_cs {
         Children::Empty => {}
         Children::Chain(k, c) => {
-            keys.push(k);
+            keys.push(k.to_owned());
             instance_leaf_changes_concrete(rt, keys, lookup_in(&old_cs, k), Some(c), leaves)?;
             keys.pop();
         }
         Children::Many(arr) => {
             for pair in arr.iter() {
                 let (k, c) = (pair.fst(), pair.snd());
-                keys.push(k);
+                keys.push(k.to_owned());
                 instance_leaf_changes_concrete(rt, keys, lookup_in(&old_cs, k), Some(c), leaves)?;
                 keys.pop();
             }
@@ -268,7 +298,7 @@ fn instance_leaf_changes_concrete<'a, C: Core>(
         Children::Empty => {}
         Children::Chain(k, c) => {
             if lookup_in(&new_cs, k).is_none() {
-                keys.push(k);
+                keys.push(k.to_owned());
                 instance_leaf_changes_concrete(rt, keys, Some(c), None, leaves)?;
                 keys.pop();
             }
@@ -277,7 +307,7 @@ fn instance_leaf_changes_concrete<'a, C: Core>(
             for pair in arr.iter() {
                 let (k, c) = (pair.fst(), pair.snd());
                 if lookup_in(&new_cs, k).is_none() {
-                    keys.push(k);
+                    keys.push(k.to_owned());
                     instance_leaf_changes_concrete(rt, keys, Some(c), None, leaves)?;
                     keys.pop();
                 }
@@ -336,7 +366,7 @@ fn changed_instance_view<C: Core>(
                     leaves.push(crate::info::InstanceLeafChange { keys: key_strs, values });
                 }
             } else {
-                let mut path = vec![key];
+                let mut path = vec![key.to_owned()];
                 instance_leaf_changes_concrete(rt, &mut path, old_trie, Some(new_trie), &mut leaves)?;
             }
         }
@@ -346,7 +376,7 @@ fn changed_instance_view<C: Core>(
             super::phm::phm_diff(Some(new_root), old_root, &super::simp::trie::map::same_key, &mut rem_ch, &mut dummy);
             for (key, old_trie, in_new) in rem_ch {
                 if in_new.is_none() {
-                    let mut path = vec![key];
+                    let mut path = vec![key.to_owned()];
                     instance_leaf_changes_concrete(rt, &mut path, Some(old_trie), None, &mut leaves)?;
                 }
             }

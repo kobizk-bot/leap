@@ -126,7 +126,7 @@ struct Scheduler {
 /// The task manager's state.
 #[derive(Default)]
 pub struct Tasks {
-    id: usize,
+    pub(crate) id: usize,
     /// The tasks (owned) waiting on each pending task, by its address (with the source task kept alive).
     dependents: rustc_hash::FxHashMap<usize, (Obj, Vec<Obj>)>,
     /// Tasks that can start, owned by the scheduler.

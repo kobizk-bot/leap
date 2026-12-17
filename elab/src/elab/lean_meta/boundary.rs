@@ -3730,6 +3730,20 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `Expr.eqvBudgeted`.
+    pub(super) fn eqv_budgeted[C: Core](rt: H<C>) for lean_rt::overrides::ExprEqvBudgeted => (x, y, budget, _w) -> u8 {
+        terms::eq_budgeted(rt, x, y, false, budget)
+    }
+}
+
+lean_rt::prim! {
+    /// `Expr.equalBudgeted`.
+    pub(super) fn equal_budgeted[C: Core](rt: H<C>) for lean_rt::overrides::ExprEqualBudgeted => (x, y, budget, _w) -> u8 {
+        terms::eq_budgeted(rt, x, y, true, budget)
+    }
+}
+
+lean_rt::prim! {
     /// `Expr.findExtImpl? (p : @&) (e : @&)`.
     pub(super) fn find_ext[C: Core](rt: H<C>) for lean_rt::overrides::ExprFindExtImpl => (p, e) -> Obj<Opt<lean::Expr>> {
         find_of(rt, p, e, true)

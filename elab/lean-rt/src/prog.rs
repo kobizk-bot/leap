@@ -258,7 +258,7 @@ const MAX_SMALL_NAT: u64 = (usize::MAX >> 1) as u64;
 pub fn expr_app_data(f: u64, a: u64) -> u64 {
     let depth = (((f >> 32) & 255).max((a >> 32) & 255) + 1).min(255);
     let range = (f >> 44).max(a >> 44);
-    let h = crate::name::mix_hash(f, a) as u32 as u64;
+    let h = crate::name::mix_hash32(f as u32, a as u32) as u64;
     ((f | a) & (15 << 40)) | h | (depth << 32) | (range << 44)
 }
 

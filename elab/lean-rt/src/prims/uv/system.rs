@@ -151,9 +151,12 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `System.osGetGroup (gid)`: `GroupInfo` { groupname, members; gid : UInt64 }, if the group exists.
-    pub(crate) fn os_get_group(rt, gid: u64, _w: Erased) -> Obj {
-        match ffi::group(gid) {
+    /// `System.osGetGroup (gid : @& Nat)`: `GroupInfo` { groupname, members; gid : UInt64 }, if the group exists.
+    pub(crate) fn os_get_group(rt, gid: Ref<crate::view::Nat>, _w: Erased) -> Obj {
+        let Some(gid) = gid.to_machine::<libc::gid_t>() else {
+            return uv_fail(-libc::EINVAL);
+        };
+        match ffi::group(gid as u64) {
             Ok(Some(g)) => {
                 let members = array(g.members.iter().map(|m| string(m)).collect::<Vec<_>>().into_iter());
                 let mut info = Obj::ctor(0, [string(&g.name), members], 8);

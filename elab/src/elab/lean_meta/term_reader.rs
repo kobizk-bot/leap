@@ -78,7 +78,7 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: Ref<'_, le
     let reader = TermReader::from_lean(rest.fst(), fixed_and_flags.fst());
     let flags = fixed_and_flags.snd().downcast::<lean_rt::view::Nat>().map_err(lean_rt::interp::Trap)?.to_machine::<u8>()
         .ok_or_else(|| lean_rt::interp::Trap("term reader flags out of range".into()))?;
-    let check = lean_rt::calls::term_checks_deprecation(rt, term)?;
+    let check = lean_rt::calls::term_checks_deprecation(rt, core)?;
     // `Core.Context.currNamespace`: the caller's names resolve in its namespace, as its `openDecls` do.
     let ns = lean_rt::calls::core_namespace(rt, core)?;
     let ns = syntax::native_name_ref(&mut rt.host, ns.borrow());

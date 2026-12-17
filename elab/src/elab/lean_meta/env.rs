@@ -91,6 +91,27 @@ pub const K_OPAQUE: usize = 12;
 pub const K_IR_EXTS: usize = 14;
 /// The imported entries available to tooling through `Environment.serverBaseExts`.
 const K_SERVER_EXTS: usize = 16;
+/// External objects standing for `ConstMap.map₁ : ImportedConsts ConstantInfo`.
+pub const K_IMPORTED_CONSTS: usize = 22;
+/// External objects standing for `Lean.LookupCache`.
+pub const K_LOOKUP_CACHE: usize = 23;
+
+struct ImportedConstsHandle {
+    scope: usize,
+    materialized: std::cell::OnceCell<Obj>,
+}
+
+impl lean_rt::containers::ExternalKind for ImportedConstsHandle {
+    const KIND: usize = K_IMPORTED_CONSTS;
+}
+
+struct LookupCacheTable {
+    entries: std::cell::RefCell<FxHashMap<(usize, NameKey), Obj>>,
+}
+
+impl lean_rt::containers::ExternalKind for LookupCacheTable {
+    const KIND: usize = K_LOOKUP_CACHE;
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum OLeanLevel { Exported, Server, Private }
@@ -1140,6 +1161,8 @@ pub struct Exts {
     imported_constant_map: Option<(u32, State)>,
     /// `Environment.const2ModIdx` of a module's imports, materialized (`imported_const2modidx`).
     imported_const2modidx: Option<(u32, State)>,
+    /// Process-global cache for non-engine `ImportedConsts` lookups (pinning the root so freed addresses cannot collide).
+    imported_consts_cache: FxHashMap<(usize, NameKey), (Obj, Obj)>,
     /// The views of `Environment.asyncConstsMap`'s collections Lean code can reach (`async_consts`).
     async_views: Vec<State>,
     /// The private and public collection of `asyncConstsMap` materialized last.
@@ -2273,9 +2296,9 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     }
     let is_module = rt.elab().m.module_is_module(m).expect("a build module's isModule flag");
     let empty = || empty_array().to_owned();
-    // `ModuleData`: imports, constNames, constants, extraConstNames, entries (all materialized lazily); isModule.
-    let mut root = Obj::ctor(0, [empty(), empty(), empty(), empty(), empty()], 1);
-    root.set_scalar_field::<u8>(5, 0, is_module as u8);
+    // `ModuleData`: imports, constNames, constants, extraConstNames, entries, constTrie?, extraConstTrie? (materialized lazily); isModule.
+    let mut root = Obj::ctor(0, [empty(), empty(), empty(), empty(), empty(), Obj::scalar(0), Obj::scalar(0)], 1);
+    root.set_scalar_field::<u8>(7, 0, is_module as u8);
     let d = State::of(module_data_external(rt, ModuleDataSource::Build(m), private, root.persist()));
     rt.host.exts.build_data.insert((m.0, private), d.clone());
     // A module Lake precompiles runs from its native code in its importers; skip loading Section::Ir otherwise.
@@ -4250,30 +4273,43 @@ fn module_constant_map_in<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'a>) -> R<
     Ok(kept)
 }
 
-/// `SMap.map₁` of the constants map `consts` (borrowed; the map it returns is borrowed from it): the module's imported
-/// constants as Lean's `finalizeImport` maps them at the private level (`Leap.importedConstantMap` of its header's
-/// `moduleData`), which the engine's environments have for both levels, as they have one constants map.
-pub(super) fn imported_constant_map<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'a>) -> R<Ref<'a>> {
+/// `ConstMap.map₁` handle (`K_IMPORTED_CONSTS`) of `consts` (borrowed from `consts`), avoiding eager materialization.
+fn imported_consts_handle<'a, C: Core>(_rt: &mut Rt<H<C>>, consts: Ref<'a>) -> R<Ref<'a>> {
     let constants = constants_ref(consts);
     if let Some(existing) = constants.cache.get(constants.imported.get()) { return Ok(existing); }
-    let module = rt.elab().module;
-    let map = match &rt.host.exts.imported_constant_map {
-        Some((m, map)) if *m == module.0 => map.clone(),
-        _ => {
-            // Import work, as Lean's `finalizeImport` builds the map.
-            let map = import_work(rt, |rt| -> R<State> {
-                let header = header(rt, module)?;
-                // `EnvironmentHeader.moduleData`, its eighth field.
-                let data = header.ref_handle().field(7).downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
-                Ok(State::from(lean_rt::calls::imported_constant_map(rt, data)?.erase()))
-            })?;
-            rt.host.exts.imported_constant_map = Some((module.0, map.clone()));
-            map
-        }
-    };
-    let kept = constants.cache.keep(map.into_obj());
+    let scope = realize::scope_of(constants.epoch_scope);
+    let handle = Obj::<lean_rt::containers::External<ImportedConstsHandle>>::new(ImportedConstsHandle {
+        scope,
+        materialized: std::cell::OnceCell::new(),
+    }).erase();
+    let kept = constants.cache.keep(handle);
     constants.imported.set(kept.addr());
     Ok(kept)
+}
+
+/// Lazily materialize an `ImportedConsts ConstantInfo` for a `K_IMPORTED_CONSTS` handle when Lean inspects `.tree`.
+fn imported_consts_materialize<'a, C: Core>(rt: &mut Rt<H<C>>, handle: Ref<'a>) -> R<Ref<'a>> {
+    let h = handle.external::<ImportedConstsHandle>().expect("an ImportedConsts handle").get();
+    if let Some(existing) = h.materialized.get() {
+        return Ok(existing.borrow());
+    }
+    let map = realize::with_scope(rt, h.scope, |rt| {
+        let module = rt.elab().module;
+        match &rt.host.exts.imported_constant_map {
+            Some((m, map)) if *m == module.0 => Ok(map.clone()),
+            _ => {
+                let map = import_work(rt, |rt| -> R<State> {
+                    let header = header(rt, module)?;
+                    let data = header.ref_handle().field(7).downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
+                    Ok(State::from(lean_rt::calls::imported_constant_map(rt, data.to_owned())?.erase()))
+                })?;
+                rt.host.exts.imported_constant_map = Some((module.0, map.clone()));
+                Ok(map)
+            }
+        }
+    })?;
+    let _ = h.materialized.set(map.into_obj());
+    Ok(h.materialized.get().expect("materialized ImportedConsts").borrow())
 }
 
 /// Names `contains` found: persistent ones by address, those Lean code built by their structure (retained), and the
@@ -4849,7 +4885,7 @@ pub(super) fn is_instance_in_env<C: Core>(
     let checked = async_mode.unbox() == 0;
     let v = if checked { checked_exts_version(rt, checked_env.get())? } else { exts_version(checked_env.exts())? };
     let ext_base = pext.field(0);
-    let check_state = |st: Ref<'_>| -> R<bool> {
+    let check_state = |rt: &mut Rt<H<C>>, st: Ref<'_>| -> R<bool> {
         let stack = st.field(0);
         if stack.is_scalar() {
             return Ok(false);
@@ -4858,15 +4894,12 @@ pub(super) fn is_instance_in_env<C: Core>(
             .field(0)
             .field(0)
             .field(1)
-            .downcast::<lean::PhmNode<lean::Name, Any>>()
+            .downcast::<lean::DeclKeyedMap<lean::Name, lean::MetaInstanceEntry>>()
             .map_err(Trap)?;
-        Ok(super::phm::name_value(instance_names, name).is_some())
+        super::simp::trie::map::decl_keyed_name_contains(rt, instance_names, name)
     };
-    if let Some(res) = with_persistent_state_fast(rt, ext_base, v, checked_env, false, check_state) {
-        return Ok(Some(res?));
-    }
     let s = env_state(rt, ext_base, v, checked_env)?;
-    Ok(Some(check_state(s.ref_handle().field(1))?))
+    Ok(Some(check_state(rt, s.ref_handle().field(1))?))
 }
 
 /// If `name` is a constructor in `env`, returns `Some(Some(ctor_val))`;
@@ -5471,6 +5504,173 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> R<Option<usize>> {
     Ok(r)
 }
 
+/// The module index of an imported regular constant (in `constants.map₁`), or `None` if local or absent.
+fn imported_const_mod_idx<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> R<Option<usize>> {
+    let module = rt.elab().module;
+    imported(rt, module)?;
+    let c = super::syntax::native_name_ref(&mut rt.host, n);
+    let positions = &rt.host.exts.headers[&module.0].by_native_module;
+    Ok(rt.host.elab_ref().m.module_holder_pos(c, module, positions).flatten())
+}
+
+/// The module index of an imported auxiliary IR constant (in `importedExtraConsts`), or `None`.
+fn imported_extra_mod_idx<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> R<Option<usize>> {
+    let module = rt.elab().module;
+    imported(rt, module)?;
+    match extra_owner(rt, n) {
+        Some(i) => Ok(rt.host.exts.headers[&module.0].image_pos.get(&i).copied()),
+        None => Ok(build_ir_owner(rt, module, n)),
+    }
+}
+
+/// Lookup an entry in a real (non-engine) `ImportedConsts`, using `cache?` (or the host global cache) and
+/// calling `Lean.ImportedConsts.findEntry?._redArg` inside `import_work` on a miss.
+fn cached_imported_lookup<C: Core>(
+    rt: &mut Rt<H<C>>,
+    cache_opt: Ref<'_, lean_rt::view::Opt<Any>>,
+    root: Ref<'_>,
+    name: Ref<'_, lean::Name>,
+) -> R<Obj> {
+    let key = (root.addr(), NameKey::of(name));
+    if let Some(cache_obj) = cache_opt.get()
+        && let Some(cache) = cache_obj.external::<LookupCacheTable>()
+    {
+        if let Some(hit) = cache.get().entries.borrow().get(&key) {
+            return Ok(hit.clone());
+        }
+        let val = import_work(rt, |rt| {
+            let f = rt.find_str("Lean.ImportedConsts.findEntry?._redArg")
+                .ok_or_else(|| Trap("Lean.ImportedConsts.findEntry?._redArg not found".into()))?;
+            rt.call_objs(f, vec![root.to_owned(), name.to_owned().erase()])
+        })?;
+        cache.get().entries.borrow_mut().insert(key, val.clone());
+        return Ok(val);
+    }
+    if let Some((_, hit)) = rt.host.exts.imported_consts_cache.get(&key) {
+        return Ok(hit.clone());
+    }
+    let val = import_work(rt, |rt| {
+        let f = rt.find_str("Lean.ImportedConsts.findEntry?._redArg")
+            .ok_or_else(|| Trap("Lean.ImportedConsts.findEntry?._redArg not found".into()))?;
+        rt.call_objs(f, vec![root.to_owned(), name.to_owned().erase()])
+    })?;
+    rt.host.exts.imported_consts_cache.insert(key, (root.to_owned(), val.clone()));
+    Ok(val)
+}
+
+/// Public helper for `ImportedDeclKeyedMap.findOwned?`: module index of `name` in `consts`.
+pub(super) fn imported_consts_mod_idx_of<C: Core>(
+    rt: &mut Rt<H<C>>,
+    consts: Ref<'_, lean::ImportedConsts<lean::ConstantInfo>>,
+    name: Ref<'_, lean::Name>,
+) -> R<Option<usize>> {
+    if let Some(h) = consts.erase().external::<ImportedConstsHandle>() {
+        return realize::with_scope(rt, h.get().scope, |rt| imported_const_mod_idx(rt, name.erase()));
+    }
+    let cache_opt = consts.cache();
+    let res = cached_imported_lookup(rt, cache_opt, consts.erase(), name)?;
+    let r = res.borrow();
+    if r.is_scalar() {
+        return Ok(None);
+    }
+    let pair = r.field(0);
+    let idx = pair.field(1).downcast::<lean_rt::view::Nat>().map_err(Trap)?;
+    Ok(idx.to_machine::<usize>())
+}
+
+lean_rt::prim! {
+    /// `@[extern "lean_mark_non_native_module"]`: no-op in Leap (all modules run through Leap's interpreter/JIT).
+    pub(super) fn mark_non_native_module[C: Core](rt: H<C>) for lean_rt::overrides::MarkNonNativeModule => (_mod, _w) -> Obj<Any> {
+        Ok(Obj::scalar(0))
+    }
+}
+
+lean_rt::prim! {
+    /// `@[extern "lean_imported_consts_cache_new"]`: allocate an owned `LookupCache`.
+    pub(super) fn imported_consts_cache_new[C: Core](rt: H<C>) for lean_rt::overrides::ImportedConstsCacheNew => (_w) -> Obj<Any> {
+        Ok(Obj::<lean_rt::containers::External<LookupCacheTable>>::new(LookupCacheTable {
+            entries: std::cell::RefCell::new(FxHashMap::default()),
+        }).erase())
+    }
+}
+
+lean_rt::prim! {
+    /// `@[extern "lean_imported_consts_find_entry_cached"]`
+    pub(super) fn imported_consts_find_entry_cached[C: Core](rt: H<C>) for lean_rt::overrides::ImportedConstsFindEntryCached => (cache_opt, root, name) -> Obj<lean_rt::view::Opt<lean_rt::view::Prod<lean::ConstantInfo, lean_rt::view::Nat>>> {
+        if let Some(h) = root.erase().external::<ImportedConstsHandle>() {
+            let _meter = super::meters::enter(super::meters::Kind::Environment);
+            return realize::with_scope(rt, h.get().scope, |rt| {
+                let Some(pos) = imported_const_mod_idx(rt, name.erase())? else {
+                    return Ok(Obj::none());
+                };
+                let c = super::syntax::native_name_ref(&mut rt.host, name.erase());
+                let Some(ci) = constant_info_in::<C, true>(&mut rt.host, c) else {
+                    return Ok(Obj::none());
+                };
+                let ci = Constant::from(ci).into_info();
+                Ok(Obj::some(Obj::pair(ci, Obj::<lean_rt::view::Nat>::of_u64(pos as u64))))
+            });
+        }
+        let val = cached_imported_lookup(rt, cache_opt, root.erase(), name)?;
+        val.downcast().map_err(Trap)
+    }
+}
+
+lean_rt::prim! {
+    /// `@[extern "lean_imported_consts_find_mod_idx_cached"]`
+    pub(super) fn imported_consts_find_mod_idx_cached[C: Core](rt: H<C>) for lean_rt::overrides::ImportedConstsFindModIdxCached => (cache_opt, root, name) -> Obj<lean_rt::view::Nat> {
+        if let Some(h) = root.erase().external::<ImportedConstsHandle>() {
+            let _meter = super::meters::enter(super::meters::Kind::Environment);
+            let idx = realize::with_scope(rt, h.get().scope, |rt| imported_const_mod_idx(rt, name.erase()))?;
+            return Ok(Obj::<lean_rt::view::Nat>::of_u64(idx.map_or(0, |p| (p as u64) + 1)));
+        }
+        let val = cached_imported_lookup(rt, cache_opt, root.erase(), name)?;
+        let r = val.borrow();
+        if r.is_scalar() {
+            return Ok(Obj::<lean_rt::view::Nat>::of_u64(0));
+        }
+        let idx = r.field(0).field(1).downcast::<lean_rt::view::Nat>().map_err(Trap)?;
+        let n = idx.to_machine::<u64>().unwrap_or(0).saturating_add(1);
+        Ok(Obj::<lean_rt::view::Nat>::of_u64(n))
+    }
+}
+
+lean_rt::prim! {
+    /// `@[extern "lean_imported_extra_consts_find_entry_cached"]`
+    pub(super) fn imported_extra_consts_find_entry_cached[C: Core](rt: H<C>) for lean_rt::overrides::ImportedExtraConstsFindEntryCached => (cache_opt, root, name) -> Obj<lean_rt::view::Opt<lean_rt::view::Prod<Any, lean_rt::view::Nat>>> {
+        if let Some(r) = root.erase().external::<realize::Root>() {
+            let _meter = super::meters::enter(super::meters::Kind::Environment);
+            return realize::with_scope(rt, r.get().id, |rt| {
+                let Some(pos) = imported_extra_mod_idx(rt, name.erase())? else {
+                    return Ok(Obj::none());
+                };
+                Ok(Obj::some(Obj::pair(Obj::scalar(0), Obj::<lean_rt::view::Nat>::of_u64(pos as u64))))
+            });
+        }
+        let val = cached_imported_lookup(rt, cache_opt, root.erase(), name)?;
+        val.downcast().map_err(Trap)
+    }
+}
+
+lean_rt::prim! {
+    /// `@[extern "lean_imported_extra_consts_find_mod_idx_cached"]`
+    pub(super) fn imported_extra_consts_find_mod_idx_cached[C: Core](rt: H<C>) for lean_rt::overrides::ImportedExtraConstsFindModIdxCached => (cache_opt, root, name) -> Obj<lean_rt::view::Nat> {
+        if let Some(r) = root.erase().external::<realize::Root>() {
+            let _meter = super::meters::enter(super::meters::Kind::Environment);
+            let idx = realize::with_scope(rt, r.get().id, |rt| imported_extra_mod_idx(rt, name.erase()))?;
+            return Ok(Obj::<lean_rt::view::Nat>::of_u64(idx.map_or(0, |p| (p as u64) + 1)));
+        }
+        let val = cached_imported_lookup(rt, cache_opt, root.erase(), name)?;
+        let r = val.borrow();
+        if r.is_scalar() {
+            return Ok(Obj::<lean_rt::view::Nat>::of_u64(0));
+        }
+        let idx = r.field(0).field(1).downcast::<lean_rt::view::Nat>().map_err(Trap)?;
+        let n = idx.to_machine::<u64>().unwrap_or(0).saturating_add(1);
+        Ok(Obj::<lean_rt::view::Nat>::of_u64(n))
+    }
+}
+
 fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name) -> R<Option<usize>> {
     imported(rt, module)?;
     // A constant: the position of the first of the module's imports, in its import order, that holds it
@@ -5799,7 +5999,7 @@ struct ModuleDataView {
     source: ModuleDataSource,
     private: bool,
     root: Ref<'static>,
-    fields: [Option<Ref<'static>>; 5],
+    fields: [Option<Ref<'static>>; 7],
 }
 
 /// Where a `ModuleData`'s module comes from: an artifact image, by its index, or the build, by the module's name.
@@ -5819,7 +6019,7 @@ fn artifact_module_data<C: Core>(rt: &mut Rt<H<C>>, i: usize, private: bool, roo
 /// A persistent `ModuleData` external object of `source` at level `private`, `root` its part.
 fn module_data_external<C: Core>(rt: &mut Rt<H<C>>, source: ModuleDataSource, private: bool, root: Ref<'static>) -> Ref<'static> {
     let k = rt.host.exts.module_data_views.len();
-    rt.host.exts.module_data_views.push(ModuleDataView { source, private, root, fields: [None; 5] });
+    rt.host.exts.module_data_views.push(ModuleDataView { source, private, root, fields: [None; 7] });
     Obj::external_fields(K_MODULE_DATA, k, 0).persist()
 }
 
@@ -5871,10 +6071,14 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, i: usize
                     }
                     Obj::array(entries.into_iter()).persist()
                 }
+            lean_rt::region::module_data::CONST_TRIE | lean_rt::region::module_data::EXTRA_CONST_TRIE => Ref::scalar(0),
             _ => return Err(Trap(format!("ModuleData field {i}"))),
         },
         ModuleDataSource::Image(image) => match i {
-            lean_rt::region::module_data::IMPORTS | lean_rt::region::module_data::ENTRIES => root.field(i),
+            lean_rt::region::module_data::IMPORTS
+            | lean_rt::region::module_data::ENTRIES
+            | lean_rt::region::module_data::CONST_TRIE
+            | lean_rt::region::module_data::EXTRA_CONST_TRIE => root.field(i),
             lean_rt::region::module_data::CONST_NAMES => {
                 let module = image_module(rt, image);
                 part_constant_names(rt, module, private)?.persist()
@@ -5946,7 +6150,7 @@ pub(super) fn indexed_constant_obj<C: Core>(h: &mut H<C>, i: usize, axiom: bool)
 /// `ModuleData.isModule` of the `ModuleData` external `o` (borrowed; [`artifact_module_data`]): its part's.
 pub(super) fn module_data_is_module<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>) -> u64 {
     let Some((_, k)) = o.external_word() else { return 0 };
-    rt.host.exts.module_data_views[k].root.scalar_field::<u8>(5, 0) as u64
+    rt.host.exts.module_data_views[k].root.scalar_field::<u8>(7, 0) as u64
 }
 
 /// The image whose IR declares `n` (a Lean name, borrowed), an auxiliary declaration of the compiler, when it is not
@@ -6010,13 +6214,10 @@ pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
     Ok(map)
 }
 
-/// `Environment.const2ModIdx` of the current module's imports, as Lean's `finalizeImport` builds it.
+/// `Environment.importedExtraConsts` of the current module's imports, as Lean's `finalizeImport` builds it.
 pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
     let module = rt.elab().module;
     import_work(rt, |rt| -> R<State> {
-        let header = header(rt, module)?;
-        // `EnvironmentHeader.moduleData`, its eighth field.
-        let data = header.ref_handle().field(7).downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
         // Each module's `extraConstNames`, at its position.
         let srcs: Vec<Src> = imported(rt, module)?.srcs.iter().map(|s| s.0).collect();
         let extra: Vec<Obj> = srcs.into_iter().map(|src| {
@@ -6033,7 +6234,7 @@ pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
         }).collect();
         let extra = Obj::array(extra.into_iter());
         let extra = extra.borrow().downcast::<lean_rt::view::Array<lean_rt::view::Array<lean::Name>>>().map_err(Trap)?;
-        Ok(State::from(lean_rt::calls::imported_const2_mod_idx(rt, data, extra)?.erase()))
+        Ok(State::from(lean_rt::calls::imported_extra_consts(rt, extra.to_owned())?.erase()))
     })
 }
 
@@ -7621,16 +7822,16 @@ fn ensure_scoped_descrs<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
                 let ext_name = lean_rt::name::to_string(ext_name);
                 if ext_name == "Lean.Meta.instanceExtension" {
                     inst_decode = Some(descr.field(2).addr());
-                    rt.host.exts.inst_add_fn = Some(descr.field(4).addr());
+                    rt.host.exts.inst_add_fn = Some(descr.field(5).addr());
                 } else if ext_name == "Lean.Meta.simpExtension" {
                     simp_decode = Some(descr.field(2).addr());
-                    rt.host.exts.simp_add_fn = Some(descr.field(4).addr());
+                    rt.host.exts.simp_add_fn = Some(descr.field(5).addr());
                 } else if ext_name == "Lean.Elab.macroAttribute" {
                     macro_decode = descr.field(2).closure_info().map(|(f, _, _)| f);
-                    macro_add = descr.field(4).closure_info().and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then_some(f));
+                    macro_add = descr.field(5).closure_info().and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then_some(f));
                 } else if ext_name == "Lean.Elab.Tactic.tacticElabAttribute" {
                     tactic_decode = descr.field(2).closure_info().map(|(f, _, _)| f);
-                    tactic_add = descr.field(4).closure_info().and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then_some(f));
+                    tactic_add = descr.field(5).closure_info().and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then_some(f));
                 }
             }
             descrs.insert(ext_idx(ext.field(0)), (State::of(descr), State::of(scoped)));
@@ -7675,7 +7876,8 @@ fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr
         && realize::is_immutable_graph(rt, scoped.ref_handle())
         && realize::is_immutable_graph(rt, active.ref_handle())
         && realize::is_immutable_graph(rt, descr.field(4))
-        && realize::is_immutable_graph(rt, descr.field(5));
+        && realize::is_immutable_graph(rt, descr.field(5))
+        && realize::is_immutable_graph(rt, descr.field(6));
     let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
     let mut states = FxHashMap::default();
     states.insert(0, (state, scoped));
@@ -7795,7 +7997,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     let (mut state, mut scoped) = (state.clone().into_obj(), scoped.clone().into_obj());
     let (descr, template, insert, pure_closures) = (imports.descr.clone(), imports.template.clone(), imports.insert, imports.pure_closures);
     let decode = descr.ref_handle().field(2).to_owned();
-    let add = descr.ref_handle().field(4).to_owned();
+    let add = descr.ref_handle().field(5).to_owned();
     let add_addr = add.borrow().addr();
     let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
     let is_keyed_decode = decode.borrow().closure_info()
@@ -7811,7 +8013,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             Some((fun_id, 2, 0)) => {
                 if Some(fun_id) == rt.find_str("Lean.Meta.SimpTheorems.addSimpEntry") {
                     FastAdd::Simp
-                } else if Some(fun_id) == rt.find_str("Lean.Meta.addInstanceEntry") {
+                } else if Some(fun_id) == rt.find_str("Lean.Meta.addImportedInstanceEntry") {
                     FastAdd::Instance
                 } else if Some(fun_id) == rt.host.exts.keyed_decls_add_fn {
                     FastAdd::KeyedDecls
@@ -7998,7 +8200,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     // Pass owned `(state, scoped)` directly into `finalize` (exclusive in lanes so `finalize` can update in place
     // without retaining the unfinalized accumulator).
     super::simp::trie::lazy::seal(rt)?;
-    let finalize = descr.ref_handle().field(5).to_owned();
+    let finalize = descr.ref_handle().field(6).to_owned();
     let active = template.ref_handle().field(0).field(0).field(1).downcast::<lean::TreeImpl<lean::Name, Any>>().map_err(Trap)?.to_owned();
     let finalized: Obj = rt.apply_obj(finalize, [state])?;
     if pure && (lean_rt::obj::impure_epoch() != epoch || lean_rt::obj::global_has_impure()) {
@@ -9862,8 +10064,8 @@ fn prepopulate_build_header_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, id
         let empty = || empty_array().to_owned();
         for private in [false, true] {
             if rt.host.exts.build_data.get(&(native.0, private)).is_none() {
-                let mut root = Obj::ctor(0, [empty(), empty(), empty(), empty(), empty()], 1);
-                root.set_scalar_field::<u8>(5, 0, is_module as u8);
+                let mut root = Obj::ctor(0, [empty(), empty(), empty(), empty(), empty(), Obj::scalar(0), Obj::scalar(0)], 1);
+                root.set_scalar_field::<u8>(7, 0, is_module as u8);
                 let d = State::of(module_data_external(rt, ModuleDataSource::Build(native), private, root.persist()));
                 rt.host.exts.build_data.insert((native.0, private), d);
             }
@@ -11353,10 +11555,10 @@ pub(super) fn map_decl_ext_find<C: Core>(
 }
 
 lean_rt::prim! {
-    /// `MapDeclarationExtension.find?._redArg (inst) (ext : @&) (env) (declName) (asyncMode : @&) (level)`.
-    fn map_declaration_find[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj, async_mode: Ref, level: u8) -> Obj {
+    /// `MapDeclarationExtension.find?._redArg (ext : @&) (env) (declName) (asyncMode : @&) (level)`.
+    fn map_declaration_find[C: Core](rt: H<C>, ext: Ref, env: Obj, name: Obj, async_mode: Ref, level: u8) -> Obj {
         let checked_env = Env::resolve(rt, env.borrow())?;
-        let (inst, env, name) = (inst.borrow(), env.borrow(), name.borrow());
+        let (env, name) = (env.borrow(), name.borrow());
         kept_query(rt, checked_env, 0, ext, name, level as u64, 0,
             |rt| imported_value(rt, ext, checked_env, name, level as u64, DeclarationKeys::SortedPairs), |rt| {
             match declaration_entry(rt, ext, checked_env, name, level as u64, DeclarationKeys::SortedPairs)? {
@@ -11364,9 +11566,9 @@ lean_rt::prim! {
                 Lookup::Imported(None) => Ok(Obj::scalar(0)),
                 Lookup::Local => match local_find(rt, ext, checked_env, name, async_mode, |s| s)? {
                     Some(r) => Ok(r),
-                    None => rt.fallback_lent((inst, ext, env, name, async_mode, level)),
+                    None => rt.fallback_lent((ext, env, name, async_mode, level)),
                 },
-                Lookup::Lean => rt.fallback_lent((inst, ext, env, name, async_mode, level)),
+                Lookup::Lean => rt.fallback_lent((ext, env, name, async_mode, level)),
             }
         })
     }
@@ -11395,12 +11597,12 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `MapDeclarationExtension.contains._redArg (inst) (ext : @&) (env) (declName) (asyncMode : @&)`.
-    fn map_declaration_contains[C: Core](rt: H<C>, inst: Obj, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {
+    /// `MapDeclarationExtension.contains._redArg (ext : @&) (env) (declName) (asyncMode : @&)`.
+    fn map_declaration_contains[C: Core](rt: H<C>, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {
         let checked_env = Env::resolve(rt, env.borrow())?;
         let checked = checked_env;
         let (env, name) = (env.borrow(), name.borrow());
-        let a = lean_rt::typed::Args::words((inst.borrow(), ext, env, name, async_mode));
+        let a = lean_rt::typed::Args::words((ext, env, name, async_mode));
         Ok(kept_query::<_, u64>(rt, checked_env, 1, ext, name, 0, 0,
             |rt| imported_contains(rt, ext, checked_env, name, DeclarationKeys::SortedPairs), |rt| {
             match declaration_entry(rt, ext, checked_env, name, 0, DeclarationKeys::SortedPairs)? {
@@ -13319,12 +13521,19 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     for n in ["Lean.ParametricAttribute.getParamFromExt?", "Lean.ParametricAttribute.getParamFromExt?._redArg"] {
         rt.over(n, parametric_attribute_get, Own::Borrow);
     }
-    let specialized: &[(&str, Prim<H<C>>)] =
-        &[("Lean.Environment.realizeValue", realize::value), ("Lean.SMap.find?", smap_find), ("Lean.SMap.find?'", smap_find), ("Lean.SMap.contains", smap_contains)];
+    let specialized: &[(&str, Prim<H<C>>)] = &[
+        ("Lean.Environment.realizeValue", realize::value),
+        ("Lean.ConstMap.find?", smap_find),
+        ("Lean.ConstMap.find?'", smap_find),
+        ("Lean.ConstMap.contains", smap_contains),
+        ("Lean.SMap.find?", smap_find),
+        ("Lean.SMap.find?'", smap_find),
+        ("Lean.SMap.contains", smap_contains),
+    ];
     for (n, f) in specialized {
         rt.over_specialized(n, *f, Own::Borrow);
     }
-    for n in ["Lean.SMap.insert", "Lean.SMap.insert'"] {
+    for n in ["Lean.ConstMap.insert", "Lean.SMap.insert", "Lean.SMap.insert'"] {
         rt.over_specialized(n, smap_insert, Own::Decl);
     }
     maps::register(rt);
@@ -13495,9 +13704,8 @@ mod import_tests {
                                 use lean_rt::typed::Value;
                                 let (e0, e1, e2) = (Value::Obj(ext.clone()), Value::Obj(env.to_owned()), Value::Obj(name.clone().erase()));
                                 let z = Value::Obj(Obj::scalar(0));
-                                if !pair { vec![e0, e1, e2, z] }
-                                else if boolean { vec![Value::Obj(Obj::scalar(0)), e0, e1, e2, z] }
-                                else { vec![Value::Obj(Obj::scalar(0)), e0, e1, e2, z, Value::Scalar(level)] }
+                                if !pair || boolean { vec![e0, e1, e2, z] }
+                                else { vec![e0, e1, e2, z, Value::Scalar(level)] }
                             };
                             for level in 0..3 {
                                 assert_eq!(rt.arity(f), Some(mk_args(level).len()));
@@ -13920,12 +14128,15 @@ mod import_tests {
 /// borrowed as long as it.
 pub(super) fn handle_field<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>, i: usize, k: usize) -> R<Ref<'a>> {
     match k {
-        // The constants map (`SMap`): `map₁`, the imported constants, and `map₂`, the current module's.
-        K_CONSTS if i == 0 => imported_constant_map(rt, o),
+        // The constants map (`ConstMap`): `map₁` (`ImportedConsts ConstantInfo`), and `map₂` (current module's `PHashMap`).
+        K_CONSTS if i == 0 => imported_consts_handle(rt, o),
         K_CONSTS if i == 1 => module_constant_map(rt, o),
-        // `Environment.const2ModIdx` (a `Std.HashMap`, its `Raw` at run time: `size` and `buckets`) of the handle's
-        // context.
-        K_MODULES => Ok(realize::handle_const2modidx(rt, o)?.field(i)),
+        // `ImportedConsts ConstantInfo`: field 0 is `tree` (materialized lazily), field 1 is `cache?` (`none`).
+        K_IMPORTED_CONSTS if i == 0 => Ok(imported_consts_materialize(rt, o)?.field(0)),
+        K_IMPORTED_CONSTS if i == 1 => Ok(Ref::scalar(0)),
+        // `Environment.importedExtraConsts` (`ImportedConsts Unit`): field 0 is `tree`, field 1 is `cache?` (`none`).
+        K_MODULES if i == 0 => Ok(realize::handle_const2modidx(rt, o)?.field(0)),
+        K_MODULES if i == 1 => Ok(Ref::scalar(0)),
         // An artifact image's `ModuleData`.
         K_MODULE_DATA => module_data_field(rt, o, i),
         // A collection of `Environment.asyncConstsMap`.
@@ -13937,8 +14148,6 @@ pub(super) fn handle_field<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>, i: usize,
 /// The scalar field at offset 0 of the environment's external object `o` of kind `k`, when it has one.
 pub(super) fn handle_scalar<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, k: usize) -> Option<u64> {
     match k {
-        // `SMap.stage₁`: false, as for every environment after its imports.
-        K_CONSTS => Some(0),
         K_MODULE_DATA => Some(module_data_is_module(rt, o)),
         _ => None,
     }
