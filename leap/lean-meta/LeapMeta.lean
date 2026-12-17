@@ -2612,7 +2612,8 @@ private def emptyAsyncConsts : AsyncConsts := default
 private def addAsyncConsts (aconsts : AsyncConsts) (entries : Array (ConstantInfo × Array ConstantInfo)) : AsyncConsts :=
   entries.foldl (init := aconsts) fun aconsts (info, branch) =>
     if (aconsts.find? info.name).isSome then aconsts
-    else aconsts.add <| asyncConst info <| branch.foldl (init := default) fun nested c => nested.add (asyncConst c default)
+    else aconsts.add <| asyncConst info <| branch.foldl (init := default) fun nested c =>
+      if (nested.find? c.name).isSome then nested else nested.add (asyncConst c default)
 where
   asyncConst (info : ConstantInfo) (nested : AsyncConsts) : AsyncConst :=
     { constInfo := .ofConstantInfo info, exts? := none, aconstsImpl := .pure <| .mk nested }
@@ -4107,6 +4108,29 @@ binders, and save it in the current module's documentation extension. The sectio
 `addPreDefDocs`' local context. -/
 def versoDocCommand : Command.CommandElab := fun stx =>
   Command.runTermElabM fun _ => addVersoDocString stx[0].getId stx[2] ⟨stx[1]⟩
+
+/-- Elaborate the Verso comment of a native declaration (`addVersoDocString`) in the local context
+captured before `addDecl` (`s.lctx`, `s.localInstances`, `s.mctx`, `s.sectionFVars`) when non-empty,
+matching `addPreDefDocs docCtx` without re-elaborating section variables after `addDecl`. -/
+def runVersoDoc (s : FrameSpec) (stx : Syntax) :
+    IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) :=
+  runCommand s (fun stx => do
+    if s.lctx.isEmpty then
+      Command.runTermElabM fun _ => addVersoDocString stx[0].getId stx[2] ⟨stx[1]⟩
+    else
+      let tctx := s.termContext
+      Command.liftTermElabM do
+        Meta.setMCtx s.mctx
+        Meta.withLCtx s.lctx s.localInstances do
+          withReader (fun ctx => { ctx with sectionVars := tctx.sectionVars, sectionFVars := tctx.sectionFVars }) do
+            addVersoDocString stx[0].getId stx[2] ⟨stx[1]⟩) stx
+
+/-- Register a deprecated syntax node kind (`elabSyntax`'s `deprecatedSyntaxExt.addEntry`). -/
+def addDeprecatedSyntaxCommand : Command.CommandElab := fun stx => do
+  let kind := stx[0].getId
+  let text? := if stx[1].isNone then none else stx[1][0].isStrLit?
+  let since? := if stx[2].isNone then none else stx[2][0].isStrLit?
+  modifyEnv (deprecatedSyntaxExt.addEntry · { kind, text?, since? })
 
 /-- Lean's delta deriving for the definition `declName` (`elabMutualDef`'s `processDeriving`): each class of its
 `deriving` clause (`classes`, `derivingClass` syntax), as a command. -/

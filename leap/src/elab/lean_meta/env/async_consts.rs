@@ -223,7 +223,12 @@ fn async_entries<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, public: bool) -> V
         }
         if top != n && async_constant(rt, consts, n, public).is_none() { continue; }
         placed.insert(top);
-        let branch = branches[&top].iter().copied().filter(|&b| async_constant(rt, consts, b, public).is_some()).collect();
+        let mut seen = FxHashSet::default();
+        let branch = branches[&top]
+            .iter()
+            .copied()
+            .filter(|&b| seen.insert(b) && async_constant(rt, consts, b, public).is_some())
+            .collect();
         out.push((top, branch));
     }
     out

@@ -378,6 +378,7 @@ struct SavedCommandWork {
     inline_marks: Vec<(Name, u8, bool)>,
     extern_decls: rustc_hash::FxHashSet<Name>,
     implemented_by: Vec<(Name, Name)>,
+    decl_doc_lctx: Option<(crate::meta::Ctx, u64)>,
 }
 
 /// A staged auxiliary registration. When its layer is suspended, the registration's value stays with the
@@ -519,6 +520,9 @@ pub struct Elab<C: Core> {
     pub parser_frontend: Option<Box<dyn ParserFrontend<C>>>,
     /// Lean's `sectionFVars`: the section variables' unique names (`varUIds`) with their locals in the declaration.
     pub section_fvars: Vec<(Name, Expr)>,
+    /// The section-variable local context (paired with `reset_generation`) captured before `addDecl`, for Verso
+    /// docstrings (`addPreDefDocs docCtx`).
+    pub(super) decl_doc_lctx: Option<(crate::meta::Ctx, u64)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
     pub let_recs_to_lift: Vec<Vec<let_rec::LetRecToLift>>,
     /// Lean's `defHeightOverrideExt`: the heights `getMaxHeight` takes for the structural `_f` helpers, abbreviations.
@@ -974,6 +978,7 @@ impl<C: Core> Elab<C> {
             syntax_ranges: Default::default(),
             parser_frontend: None,
             section_fvars: Vec::new(),
+            decl_doc_lctx: None,
             let_recs_to_lift: Vec::new(),
             height_overrides: rustc_hash::FxHashMap::default(),
             target_height: None,
@@ -1284,6 +1289,7 @@ impl<C: Core> Elab<C> {
         // (Command.runTermElabM). The enclosing macro expansion unwinds when its command returns.
         self.term_reader.fixed = Default::default();
         self.section_fvars.clear();
+        self.decl_doc_lctx = None;
         self.let_recs_to_lift.clear();
         self.auto_bound = None;
         self.auto_bound_forbidden.clear();

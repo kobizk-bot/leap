@@ -172,6 +172,18 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn alias(&self, n: Name) -> Option<AliasInfo> {
         self.view.aliases.get(&n).copied()
     }
+    fn with_deprecation_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let prev = self.e.check_deprecated;
+        if deprecated {
+            self.e.check_deprecated = false;
+        }
+        let r = f(self);
+        self.e.check_deprecated = prev;
+        r
+    }
+    fn is_deprecated_syntax(&mut self, kind: Name) -> bool {
+        self.e.deprecated_syntax_of(kind).ok().flatten().is_some()
+    }
 }
 
 impl<C: Core> Elab<C> {
@@ -662,6 +674,18 @@ impl<C: Core> Elab<C> {
         }
         for (name, range, selection) in other_ranges {
             self.after_compile.push(crate::elab::AfterCompilation::DeclarationRange(name, range, selection));
+        }
+        if !out.deprecated_syntaxes.is_empty() && crate::elab::lean_meta::in_file_build() {
+            let null = self.k.null;
+            for (kind, text, since) in out.deprecated_syntaxes {
+                let opt_str = |s: Option<Stx>| match s {
+                    Some(stx) => Syntax::node(null, vec![stx.to_syntax()]),
+                    None => Syntax::node(null, Vec::new()),
+                };
+                let args = Syntax::node(null, vec![Syntax::ident(kind), opt_str(text), opt_str(since)]);
+                self.lean_builtin_command("Leap.addDeprecatedSyntaxCommand", "deprecatedSyntax", false, &Stx::of_syntax(&args))?;
+            }
+            self.forget_deprecated_syntax();
         }
         // What the command made stays, after the errors Lean logs, each at its syntax.
         for e in out.errors {

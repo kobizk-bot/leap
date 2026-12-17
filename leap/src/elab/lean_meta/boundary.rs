@@ -2855,7 +2855,6 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     // The caller's `suppressElabErrors` and `checkDeprecated` (`Command.Context`) are the command's.
     let outer_suppress = std::mem::replace(&mut rt.elab().suppress_elab_errors, suppress);
     let outer_check_deprecated = std::mem::replace(&mut rt.elab().check_deprecated, check_deprecated);
-    let outer_parser_entries = std::mem::take(&mut rt.host.forwarded_parser_entries);
     let forward_depth = rt.host.forward_depth;
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(csref.to_owned()));
@@ -2880,11 +2879,6 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     state::replace_projection_counters(rt, outer_indices);
     rt.elab().m.replace_core_budget(outer_budget);
     rt.host.sync.resume_command(outer);
-    // The parser entries of the command: also those of a command Lean code runs this one in.
-    let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
-    if forward_depth > 0 {
-        rt.host.forwarded_parser_entries.extend(entries);
-    }
     // The scopes the elaborator leaves are the caller's.
     let scopes = super::scopes::all(rt);
     let (scopes, set) = match scopes {
@@ -3006,18 +3000,6 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, 
     let epoch = super::env::forwarded_effects(rt, before, &added, states, csref)?;
     if let Some(layer) = layer {
         super::env::bind_record_layer_at(rt, layer, epoch);
-    }
-    if !rt.host.forwarded_parser_entries.is_empty() {
-        let arr = Obj::array_of(rt.host.forwarded_parser_entries.iter().cloned());
-        // Lean's parser attribute hooks (the formatter's and parenthesizer's compilers) run MetaM code from an empty
-        // metavariable context: it extends a base of its own, as in the frame of a Lean command the engine runs.
-        drop(super::state::record_base(rt)?);
-        let out = lean_rt::calls::forwarded_parser_entries_command(rt, arr.borrow(), syntax, cctx, csref, Erased);
-        super::state::restore_base(rt);
-        rt.host.sync.clear();
-        if out?.borrow().tag() != 0 {
-            return trap("Leap.parserEntriesCommand failed in Lean code's command state");
-        }
     }
     Ok(r)
 }

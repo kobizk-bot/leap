@@ -167,13 +167,47 @@ pub fn elab_syntax_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<Name> 
     elab_syntax(h, &cmd, out)
 }
 
+/// `getSyntaxDeprecation?`: the `(text?, since?)` of `@[deprecated]` on a syntax declaration, or an error if it
+/// specifies a replacement declaration identifier.
+fn syntax_deprecation<H: Host>(h: &H, attrs: &Stx) -> R<Option<(Option<Stx>, Option<Stx>)>> {
+    if is_none(h, attrs) {
+        return Ok(None);
+    }
+    let a = arg(attrs, 0);
+    for inst in arg(&a, 1).args() {
+        if !kind_is(h, inst, "Lean.Parser.Term.attrInstance") {
+            continue;
+        }
+        let attr = arg(inst, 1);
+        if !kind_is(h, &attr, "Lean.Parser.Attr.deprecated") {
+            continue;
+        }
+        let id = arg(&attr, 1);
+        if !is_none(h, &id) {
+            return Err(super::Error::at(
+                &arg(&id, 0),
+                "`[deprecated]` on syntax cannot specify a replacement declaration; describe the replacement in the deprecation message instead",
+            ));
+        }
+        let text = (!is_none(h, &arg(&attr, 2))).then(|| arg(&arg(&attr, 2), 0));
+        let since = (!is_none(h, &arg(&attr, 4))).then(|| arg(&arg(&attr, 4), 3));
+        return Ok(Some((text, since)));
+    }
+    Ok(None)
+}
+
 /// The node kind and declaration of a `syntax` command (`elabSyntax`), stock's names exactly.
 pub fn elab_syntax<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> {
+    let deprecation = syntax_deprecation(h, &c.attrs)?;
     // `withExporting (isExporting := !isLocalAttrKind attrKind)`.
     let outer = h.set_exporting(!matches!(c.kind, Some(Kind::Local)));
     let r = elab_syntax_exporting(h, c, out);
     h.set_exporting(outer);
-    r
+    let node_kind = r?;
+    if let Some((text, since)) = deprecation {
+        out.deprecated_syntaxes.push((node_kind, text, since));
+    }
+    Ok(node_kind)
 }
 
 fn elab_syntax_exporting<H: Host>(h: &mut H, c: &SyntaxCmd, out: &mut Out) -> R<Name> {

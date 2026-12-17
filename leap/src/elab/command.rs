@@ -456,6 +456,7 @@ impl<C: Core> Elab<C> {
             inline_marks: std::mem::take(&mut self.inline_marks),
             extern_decls: std::mem::take(&mut self.extern_decls),
             implemented_by: std::mem::take(&mut self.implemented_by),
+            decl_doc_lctx: self.decl_doc_lctx.take(),
         }
     }
 
@@ -468,6 +469,7 @@ impl<C: Core> Elab<C> {
         self.inline_marks = work.inline_marks;
         self.extern_decls = work.extern_decls;
         self.implemented_by = work.implemented_by;
+        self.decl_doc_lctx = work.decl_doc_lctx;
     }
 
     fn clear_command_work(&mut self) {
@@ -479,6 +481,7 @@ impl<C: Core> Elab<C> {
         self.inline_marks.clear();
         self.extern_decls.clear();
         self.implemented_by.clear();
+        self.decl_doc_lctx = None;
     }
 
     /// What a command leaves for its end, done in the scope it was elaborated in: the namespaces and records it
@@ -1199,7 +1202,8 @@ impl<C: Core> Elab<C> {
         if let Some(start) = self.proof_branch_starts.remove(&name) && self.branch_decls.contains(&name) {
             let published = self.effects.consts.get(start..).unwrap_or_default().iter().map(|c| c.name);
             let made = consts.iter().map(|(c, _, _, _)| c.name).filter(|&n| n == name || self.branch_decls.contains(&n));
-            self.proof_branches.insert(name, published.chain(made).collect());
+            let mut seen = rustc_hash::FxHashSet::default();
+            self.proof_branches.insert(name, published.chain(made).filter(|&n| seen.insert(n)).collect());
         }
         self.commit_aux_info();
         // `addDecl` under `withRef preDef.ref`: each declaration's identifier.
@@ -1373,7 +1377,11 @@ impl<C: Core> Elab<C> {
         let body = doc.arg(1);
         if body.kind() == self.m.n("Lean.Parser.Command.versoCommentBody") {
             let args = Syntax::node(self.k.null, vec![Syntax::ident(name), doc, binders]);
-            return self.lean_builtin_command("Leap.versoDocCommand", "addVersoDocString", false, &Stx::of_syntax(&args));
+            let lctx = self
+                .decl_doc_lctx
+                .filter(|&(_, g)| g == self.reset_generation)
+                .map_or(crate::meta::Ctx(0), |(c, _)| c);
+            return self.lean_verso_doc(lctx, &Stx::of_syntax(&args));
         }
         let has_text = (body.kind() == self.m.n("Lean.Parser.Command.commentBody") && body.arg(0).atom_val().is_some())
             || body.atom_val().is_some();

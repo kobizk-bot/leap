@@ -93,7 +93,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         crate::name::Name::ANON => Obj::none(),
         n => Obj::some(syntax::lean_name_owned(&mut rt.host, n)),
     };
-    let names = if input.command { rt.elab().scope.univs.clone() } else { rt.elab().level_names.clone() };
+    let names = if input.command && input.lctx == crate::meta::Ctx(0) { rt.elab().scope.univs.clone() } else { rt.elab().level_names.clone() };
     let levels = encode_levels(rt, &names);
     let autos = match rt.elab().auto_bound.clone() {
         None => Obj::none(),

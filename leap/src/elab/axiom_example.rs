@@ -85,6 +85,7 @@ impl<C: Core> Elab<C> {
             Ok(xs)
         })?;
         let var_fvars = self.add_auto_bound_inferring_names(var_autos, var_fvars, &mut [])?;
+        self.decl_doc_lctx = Some((self.m.lctx(), self.reset_generation));
         // `scopeLevelNames`: those of the scope and the section variables, not the axiom's own.
         let explicit = &user_univs[self.scope.univs.len()..];
         let scope_univs: Vec<Name> = self.level_names.iter().copied().filter(|u| !explicit.contains(u)).collect();

@@ -192,6 +192,7 @@ impl<C: Core> Elab<C> {
         self.decl_short = Name::ANON;
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
+        self.decl_doc_lctx = None;
         self.let_recs_to_lift.clear();
         self.target_height = None;
         let user_univs = self.scope.univs.clone();
@@ -222,6 +223,7 @@ impl<C: Core> Elab<C> {
 
     fn elab_mutual_with_section_vars(&mut self, views: &mut [MutualView], vars: &[Var], var_fvars: Vec<Expr>) -> R<Elaborated> {
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
+        self.decl_doc_lctx = Some((self.m.lctx(), self.reset_generation));
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         // Headers (`elabHeaders`), each under its own name generator and from the scope's universe names, its binders'
         // locals gone after; every header must end with the same universe names (`checkLevelNames`).

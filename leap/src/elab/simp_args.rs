@@ -272,11 +272,17 @@ impl<C: Core> Elab<C> {
             Ok(cs) if cs.len() == 1 && cs[0].1.is_empty() => {
                 let e = cs[0].0;
                 self.add_term_info(term, e, None, None, super::info_tree::Elaborator::Anonymous, false);
-                self.check_term_deprecation(term, e, None, true)?;
-                if let Some(c) = self.m.st_ref().const_name(e)
-                    && self.is_simproc_decl(c)?
-                {
-                    return Ok(ResolveSimpId::Simproc(c));
+                if let Some(c) = self.m.st_ref().const_name(e) {
+                    if self.is_simproc_decl(c)? {
+                        self.check_term_deprecation(term, e, None, true)?;
+                        return Ok(ResolveSimpId::Simproc(c));
+                    }
+                    // Lean 4.37 `resolveSimpIdTheorem?`: unfolding a definition by name does not emit a deprecation warning.
+                    if !matches!(self.m.find(c).map(|ci| &ci.kind), Some(crate::env::Kind::Def { .. })) {
+                        self.check_term_deprecation(term, e, None, true)?;
+                    }
+                } else {
+                    self.check_term_deprecation(term, e, None, true)?;
                 }
                 return Ok(ResolveSimpId::Expr(e));
             }

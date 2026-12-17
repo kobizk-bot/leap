@@ -160,6 +160,18 @@ impl Host for Checker<'_> {
     fn alias(&self, n: Name) -> Option<AliasInfo> {
         self.aliases.get(&n).copied()
     }
+    fn with_deprecation_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let prev = self.e.check_deprecated;
+        if deprecated {
+            self.e.check_deprecated = false;
+        }
+        let r = f(self);
+        self.e.check_deprecated = prev;
+        r
+    }
+    fn is_deprecated_syntax(&mut self, kind: Name) -> bool {
+        self.e.deprecated_syntax_of(kind).ok().flatten().is_some()
+    }
 }
 
 #[derive(Default)]

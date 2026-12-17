@@ -151,6 +151,10 @@ pub trait Host {
     fn has_cdot(&self, stx: &Stx) -> bool;
     /// `Term.expandCDot? e info`: `e`'s `·`s of the hygiene info `info` as a function, `None` when it has none.
     fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>>;
+    /// Run `f` with deprecation checks suppressed when `deprecated` is true (`withoutCheckDeprecated`).
+    fn with_deprecation_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// Whether `kind` is a deprecated syntax node kind (`isDeprecatedSyntax`).
+    fn is_deprecated_syntax(&mut self, kind: Name) -> bool;
 }
 
 /// What a command adds: constants in order, parser entries with how they are in force, and for the
@@ -179,6 +183,8 @@ pub struct Out {
     pub metas: Vec<Name>,
     /// A generated declaration whose range is determined by its group of alternatives.
     pub ranges: Vec<(Name, Syntax, Syntax)>,
+    /// Syntax node kinds deprecated by `@[deprecated]` on `syntax`/`notation`/`macro`/`elab` (`deprecatedSyntaxExt`).
+    pub deprecated_syntaxes: Vec<(Name, Option<Stx>, Option<Stx>)>,
 }
 
 impl Out {

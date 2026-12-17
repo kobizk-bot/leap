@@ -2699,7 +2699,8 @@ impl<C: Core> Elab<C> {
         // `h₁.substr`.
         if self.m.is_prop(d)? {
             let rd = self.simp(ctx, d)?;
-            if let Some(h1) = rd.proof {
+            // Lean 4.37 `simpForall`: drop a proof of `p₁ = p₁` so `Eq.substr h₁ a` does not loop in `visitPostContinue`.
+            if rd.expr != d && let Some(h1) = rd.proof {
                 let (p1, p2) = (d, rd.expr);
                 let q1 = self.m.st().lam(x, bi, p1, b);
                 let saved = self.m.lctx();

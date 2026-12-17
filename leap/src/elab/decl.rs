@@ -1565,6 +1565,7 @@ impl<C: Core> Elab<C> {
         self.decl_short = Name::ANON;
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
+        self.decl_doc_lctx = None;
         self.let_recs_to_lift.clear();
         self.target_height = None;
         let d = stx.arg(1);
@@ -1883,6 +1884,7 @@ impl<C: Core> Elab<C> {
         self.scope_level_names = self.level_names.clone();
         self.add_decl_univs(decl_id)?;
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
+        self.decl_doc_lctx = Some((self.m.lctx(), self.reset_generation));
         // Header (Lean's `elabHeaders`).
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_spec = sig.arg(1);

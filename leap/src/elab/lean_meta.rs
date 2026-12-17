@@ -318,9 +318,6 @@ pub struct MetaHost<C: Core> {
     /// How many commands Lean code has the native elaborator running (`elabCommand`): their runs' messages are their
     /// Lean callers', whose errors do not fail the native command.
     forward_depth: usize,
-    /// The parser entries the commands Lean code has the engine elaborate registered (`ParserExtension` entries with
-    /// their scopes, owned), which Lean code's command state takes up when the command returns.
-    forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
     applied_parser_effects: Vec<(crate::parse::state::Entry, crate::parse::module::Kind)>,
     /// The commands Lean code is running, nested (a Lean elaborator's `elabCommand` of a command another Lean
     /// elaborator runs): `applied_parser_effects` stays until the outermost one has taken up its environment.
@@ -457,7 +454,6 @@ struct TaskCalls<C: Core> {
     fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     forward_depth: usize,
-    forwarded_parser_entries: Vec<Obj<ForwardedParserEntry>>,
 }
 
 impl<C: Core> TaskContext<C> {
@@ -503,7 +499,6 @@ impl<C: Core> TaskContext<C> {
                 fresh_marks: Vec::new(),
                 message_scope: None,
                 forward_depth: 0,
-                forwarded_parser_entries: Vec::new(),
             },
         }
     }
@@ -555,7 +550,7 @@ impl<C: Core> TaskContext<C> {
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
         fields!(tasks, const_inits, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
-            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, forwarded_parser_entries);
+            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth);
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.replace_core_state(c.core_state.take());
         // The engine's view of the module's constants is the running native call's.
@@ -2146,7 +2141,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         has_tag_depth: 0,
         thrown_environment: None,
         forward_depth: 0,
-        forwarded_parser_entries: Vec::new(),
         applied_parser_effects: Vec::new(),
         lean_commands: 0,
         forwarding_parser_entries: false,
@@ -2785,6 +2779,10 @@ impl<C: Core> Meta<C> {
     /// `lead` after the frame, on the syntax `ref_stx` (consumed): what `run_command` gives. The errors it logged stay
     /// in the command's messages, as Lean's command loop leaves them, and fail the command at its end.
     fn run_lean_command(&mut self, ref_stx: Obj<lean_rt::views::Syntax>, run: impl FnOnce(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<CommandOut>>>) -> Result<Option<Vec<LeanRecord>>, String> {
+        self.run_lean_command_in(crate::meta::Ctx(0), ref_stx, run)
+    }
+
+    fn run_lean_command_in(&mut self, frame_lctx: crate::meta::Ctx, ref_stx: Obj<lean_rt::views::Syntax>, run: impl FnOnce(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<CommandOut>>>) -> Result<Option<Vec<LeanRecord>>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
         let module_n = rt.elab().module;
@@ -2793,7 +2791,7 @@ impl<C: Core> Meta<C> {
         let xcache_stored0 = rt.elab().m.engine().xcache_stored();
         let forwarded0 = env::forwarded_mark(rt);
         let mark0 = rt.elab().realized_undo.len();
-        // A command starts in an empty local context. If it does not run a native declaration that
+        // A command starts in `frame_lctx`. If it does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.elab().m.lctx();
         let generation = rt.elab().reset_generation;
@@ -2801,7 +2799,7 @@ impl<C: Core> Meta<C> {
         // (`Scope::sync`): an `open … in` before it has changed them.
         let e = rt.elab();
         e.scope.sync(&mut e.m);
-        let spec = frame::spec(rt, frame::FrameIn { lctx: crate::meta::Ctx(0), roots: &[], ref_stx, command: true }).map_err(tr)?;
+        let spec = frame::spec(rt, frame::FrameIn { lctx: frame_lctx, roots: &[], ref_stx, command: true }).map_err(tr)?;
         rt.host.command = true;
         let queued = rt.elab().aux_decls.len();
         let commits_before = rt.elab().command_aux_commits.len();
@@ -5983,9 +5981,6 @@ impl<C: Core> Elab<C> {
             };
             Obj::pair(Obj::<lean_rt::view::Nat>::small(k), Obj::pair(ns, entry))
         }).collect();
-        if h.forward_depth > 0 {
-            h.forwarded_parser_entries.extend(arr.iter().cloned());
-        }
         let arr = Obj::array_of(arr.into_iter());
         let cmd = partial(&meta.rt, meta.rt.host.fns.parser_entries_command, vec![arr.erase()]);
         let prev_fwd = std::mem::replace(&mut meta.rt.host.forwarding_parser_entries, true);
@@ -6085,6 +6080,28 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Elaborate a declaration's Verso doc comment (`Leap.runVersoDoc`) in the local context `lctx` captured before
+    /// `addDecl`, matching Lean's `addPreDefDocs docCtx`.
+    pub(super) fn lean_verso_doc(&mut self, lctx: crate::meta::Ctx, stx: &crate::parse::stx::Stx) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return err("addVersoDocString needs the meta layer") };
+        let Some(f) = meta.rt.find_str("Leap.runVersoDoc") else {
+            return err("meta layer: no IR for Leap.runVersoDoc");
+        };
+        let out = meta.core_run(false, "addVersoDocString", |meta| {
+            let l = syntax::to_lean_cached(&mut meta.rt.host, stx);
+            meta.run_lean_command_in(lctx, l.clone(), |rt, spec| {
+                let out = rt.call_objs(f, vec![spec.erase(), l.erase(), Obj::scalar(0)])?;
+                out.downcast::<lean_rt::view::IoResult<CommandOut>>().map_err(lean_rt::interp::Trap)
+            })
+        });
+        drop(meta);
+        match out {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => err("unexpected syntax addVersoDocString"),
+            Err(msg) => err(msg),
+        }
+    }
+
     /// Fast path for plain Markdown `moduleDoc` commands (`/-! ... -/`): adds the `ModuleDoc` directly to
     /// `moduleDocExt` without building a `Command.State` frame. Returns `Ok(false)` if Verso module docs are
     /// present so the caller falls back to `Lean.Elab.Command.elabModuleDoc` for its error path.
@@ -6149,6 +6166,28 @@ impl<C: Core> Elab<C> {
         match out {
             Ok(Some(recs)) => self.take_records(recs),
             Ok(None) => err(format!("unexpected syntax {label}")),
+            Err(msg) => err(msg),
+        }
+    }
+
+    /// Elaborate a declaration's Verso doc comment (`Leap.runVersoDoc`) in the local context `lctx` captured before
+    /// `addDecl`, matching Lean's `addPreDefDocs docCtx`.
+    pub(super) fn lean_verso_doc(&mut self, lctx: crate::meta::Ctx, stx: &crate::parse::stx::Stx) -> R<()> {
+        let Some(mut meta) = Meta::enter(self) else { return err("addVersoDocString needs the meta layer") };
+        let Some(f) = meta.rt.find_str("Leap.runVersoDoc") else {
+            return err("meta layer: no IR for Leap.runVersoDoc");
+        };
+        let out = meta.core_run(false, "addVersoDocString", |meta| {
+            let l = syntax::to_lean_cached(&mut meta.rt.host, stx);
+            meta.run_lean_command_in(lctx, l.clone(), |rt, spec| {
+                let out = rt.call_objs(f, vec![spec.erase(), l.erase(), Obj::scalar(0)])?;
+                out.downcast::<lean_rt::view::IoResult<CommandOut>>().map_err(lean_rt::interp::Trap)
+            })
+        });
+        drop(meta);
+        match out {
+            Ok(Some(recs)) => self.take_records(recs),
+            Ok(None) => err("unexpected syntax addVersoDocString"),
             Err(msg) => err(msg),
         }
     }
