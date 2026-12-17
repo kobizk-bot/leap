@@ -36,8 +36,8 @@ impl<C: Core> Elab<C> {
                         let E::Const(_, ls) = me.m.st_ref().get(f) else {
                             return err("matcher application expected");
                         };
-                        let ls = me.m.st_ref().levels(ls).to_vec();
-                        let h = me.cnst(congr_eqn, &ls);
+                        let ls = me.m.st_ref().lv.list_get(ls).to_vec();
+                        let h = me.m.st().cnst(congr_eqn, &ls);
                         let h = me.m.st().apps(h, &lhs_args);
                         let h_ty = me.m.infer(h)?;
                         let (args, _) = me.forall_meta_telescope(h_ty);
