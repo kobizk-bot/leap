@@ -2883,6 +2883,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     let enabled = rt.elab().info.enabled;
     let outer_info = std::mem::take(&mut rt.elab().info);
     rt.elab().info.enabled = enabled;
+    let outer_scope_options = rt.elab().scope.options.clone();
     let r = forwarded_command(rt, syntax, cctx, csref, &stx, entry);
     rt.elab().info = outer_info;
     rt.elab().m.engine().restore_command_settings(outer_meta_settings);
@@ -2897,6 +2898,9 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.host.sync.resume_command(outer);
     // The scopes the elaborator leaves are the caller's.
     let scopes = super::scopes::all(rt);
+    // `forwarded_command`'s `with_native_from` restored `m.opts()` to the outer command's; restore
+    // `scope.options` so `options::caller(rt)` stays in sync with `m.opts()`.
+    rt.elab().scope.options = outer_scope_options;
     let (scopes, set) = match scopes {
         Ok(l) => (Ok(()), Some(l)),
         Err(e) => (Err(e), None),

@@ -440,7 +440,7 @@ impl Meta {
         };
         let xhit = match xhit {
             Some(c) => Some(c),
-            None if xk.as_ref().is_some_and(|k| k.alpha) => {
+            None if xcache_allowed && alpha_ok => {
                 self.xcache_get_relevant(key_ty, own_insts.as_deref().unwrap_or(&key.1))?
             }
             None => None,
@@ -553,13 +553,13 @@ impl Meta {
                     });
                 }
             }
-            if let Some(k) = xk
-                && !searched_hidden
-                && (k.alpha || !nested)
-            {
-                let store_relevant = k.alpha;
-                self.xcache_put_sized(k, &v, summary.size, sc_classes, &deps);
-                if store_relevant {
+            if !searched_hidden {
+                if let Some(k) = xk
+                    && (k.alpha || !nested)
+                {
+                    self.xcache_put_sized(k, &v, summary.size, sc_classes, &deps);
+                }
+                if xcache_allowed && alpha_ok {
                     self.xcache_put_relevant(key_ty, own_insts.as_deref().unwrap_or(&key.1), &v, summary.size, sc_classes, &deps)?;
                 }
             }
