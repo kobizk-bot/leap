@@ -1439,8 +1439,8 @@ fn convert_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>
     };
     let named: Vec<(u32, crate::name::Name)> = known.iter().copied().zip(names.iter().copied()).collect();
     let rebinds = known.iter().zip(&bis).any(|(&x, &bi)| rt.elab().m.local_bi(c, x) != bi);
-    if rebinds || rt.elab().m.ctx_named(c) != named {
-        // Another order, other engine contexts, or variables Lean code renamed or rebound: a context of their own.
+    if rebinds || rt.elab().m.is_custom_inst_ctx(c) || rt.elab().m.ctx_named(c) != named {
+        // Another order, other engine contexts, filtered-instance contexts, or variables Lean code renamed or rebound: a context of their own.
         c = Ctx(0);
         for (&(x, n), &bi) in named.iter().zip(&bis) {
             c = rt.elab().m.ctx_push_bi(c, x, n, bi);
@@ -1465,7 +1465,7 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
             let bi = parts.bi;
             let m = &mut rt.elab().m;
             let home = m.fdecl(x).home;
-            c = if m.ctx_tail(home) == Some((c, x)) && m.local_name(home, x) == n && m.local_bi(home, x) == bi {
+            c = if !m.is_custom_inst_ctx(home) && m.ctx_tail(home) == Some((c, x)) && m.local_name(home, x) == n && m.local_bi(home, x) == bi {
                 home
             } else {
                 m.ctx_push_bi(c, x, n, bi)

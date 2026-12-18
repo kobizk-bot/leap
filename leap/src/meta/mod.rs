@@ -3437,12 +3437,21 @@ impl Meta {
         // A prefix older than every erased variable cannot contain any of them.
         while n.0 != 0 && n.0 >= first {
             let node = self.ctx_nodes[n.0 as usize];
-            if if aliased { roots.contains(&self.st.fvar_root(node.fvar)) } else { xs.contains(&node.fvar) } { changed = true; }
-            else { suffix.push((node.fvar, node.name)); }
+            if if aliased { roots.contains(&self.st.fvar_root(node.fvar)) } else { xs.contains(&node.fvar) } {
+                changed = true;
+            } else {
+                let bi_override = if self.ctx_bis.is_empty() { None } else { self.ctx_bis.get(&n.0).copied() };
+                suffix.push((node.fvar, node.name, node.last_inst == n, bi_override));
+            }
             n = node.prev;
         }
         if !changed { return c; }
-        for (x, name) in suffix.into_iter().rev() { n = self.push_named(n, x, name); }
+        for (x, name, was_inst, bi_override) in suffix.into_iter().rev() {
+            n = self.push_named_inst(n, x, name, was_inst);
+            if let Some(bi) = bi_override {
+                self.ctx_bis.insert(n.0, bi);
+            }
+        }
         n
     }
 

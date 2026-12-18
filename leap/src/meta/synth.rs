@@ -2754,7 +2754,8 @@ mod tests {
         let a_n = m.n("α");
         let b0 = m.st.bvar(0);
         let dep_a_b0 = m.st.app(dep_a_e, b0);
-        let wrap_ty = m.st.pi(a_n, BI::Default, type0, m.st.pi(Name::ANON, BI::Default, dep_a_b0, type0));
+        let wrap_inner = m.st.pi(Name::ANON, BI::Default, dep_a_b0, type0);
+        let wrap_ty = m.st.pi(a_n, BI::Default, type0, wrap_inner);
         m.env.push(Const { name: wrap, lparams: vec![], ty: wrap_ty, kind: Kind::Axiom, unsafe_: false });
         let wrap_e = m.st.cnst(wrap, &[]);
 
@@ -2769,7 +2770,8 @@ mod tests {
         let b1 = m.st.bvar(1);
         let wrap_b1_b0 = m.st.apps(wrap_e, &[b1, b0]);
         let top_wrap = m.st.app(top_e, wrap_b1_b0);
-        let inst_ty = m.st.pi(a_n, BI::Implicit, type0, m.st.pi(h_n, BI::Implicit, dep_a_b0, top_wrap));
+        let inst_inner = m.st.pi(h_n, BI::Implicit, dep_a_b0, top_wrap);
+        let inst_ty = m.st.pi(a_n, BI::Implicit, type0, inst_inner);
         let inst_top = add_test_inst(
             &mut m, "instTopWrap", top, inst_ty, 1000, vec![],
             vec!["const:Top:1".into(), "const:Wrap:2".into(), "*".into(), "*".into()],
@@ -2777,11 +2779,13 @@ mod tests {
         m.prepare_instance_indexes();
 
         // Build lctx: (α : Type) [instA : DepA α] [instB : DepB α]
+        let inst_a_n = m.n("instA");
+        let inst_b_n = m.n("instB");
         let fv_a = m.push_local(a_n, type0, None, BI::Default, false);
         let ty_inst_a = m.st.app(dep_a_e, fv_a);
-        let fv_inst_a = m.push_local(m.n("instA"), ty_inst_a, None, BI::Inst, false);
+        let fv_inst_a = m.push_local(inst_a_n, ty_inst_a, None, BI::Inst, false);
         let ty_inst_b = m.st.app(dep_b_e, fv_a);
-        let fv_inst_b = m.push_local(m.n("instB"), ty_inst_b, None, BI::Inst, false);
+        let fv_inst_b = m.push_local(inst_b_n, ty_inst_b, None, BI::Inst, false);
         let id_a = m.fvar_id(fv_a);
         let id_inst_a = m.fvar_id(fv_inst_a);
         let id_inst_b = m.fvar_id(fv_inst_b);
@@ -2797,7 +2801,8 @@ mod tests {
         assert!(m.ctx_contains(empty_inst_ctx, id_inst_b));
         assert!(m.ctx_insts(empty_inst_ctx).is_empty());
 
-        let goal_top = m.st.app(top_e, m.st.apps(wrap_e, &[fv_a, fv_inst_a]));
+        let wrap_a_ia = m.st.apps(wrap_e, &[fv_a, fv_inst_a]);
+        let goal_top = m.st.app(top_e, wrap_a_ia);
         let expected_top = m.st.apps(inst_top, &[fv_a, fv_inst_a]);
         let goal_b = m.st.app(dep_b_e, fv_a);
 
@@ -2812,6 +2817,18 @@ mod tests {
         m.lctx = full_ctx;
         assert_eq!(m.synth_instance(goal_top).unwrap(), Some(expected_top));
         assert_eq!(m.synth_instance(goal_b).unwrap(), Some(fv_inst_b));
-    }
+
+        // Erasing an earlier fvar from a filtered context must keep later omitted instances omitted
+        // and preserve per-context binder-info overrides.
+        let base_a = m.push_named(crate::meta::Ctx(0), id_a, a_n);
+        let base_ia = m.push_named(base_a, id_inst_a, inst_a_n);
+        let base_ib = m.push_named_bi(base_ia, id_inst_b, inst_b_n, BI::Implicit);
+        let filtered_bi = m.ctx_filter_insts(base_ib, &[]);
+        assert!(m.ctx_insts(filtered_bi).is_empty());
+        assert_eq!(m.local_bi(filtered_bi, id_inst_b), BI::Implicit);
+        let erased = m.ctx_erase(filtered_bi, &[id_inst_a]);
+        assert!(m.is_custom_inst_ctx(erased));
+        assert!(m.ctx_insts(erased).is_empty());
+        assert_eq!(m.local_bi(erased, id_inst_b), BI::Implicit);
     }
 }
