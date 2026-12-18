@@ -448,6 +448,12 @@ pub enum BuildKernel {
 }
 
 impl BuildKernel {
+    #[cfg(test)]
+    pub(crate) fn local_test() -> Self {
+        Endpoint::local();
+        Self::Local(Kernel::empty(std::num::NonZeroUsize::MIN))
+    }
+
     pub fn start() -> Result<Self, String> {
         // This process's own binary, which a worker started mid-build (a restage's) runs even if the file at its path was
         // replaced since the build began: the worker and the build always agree on the kernel and the format.

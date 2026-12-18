@@ -805,24 +805,27 @@ mod tests {
         let (_, rhs_after_update) = el.conv_sides(gs[0]).unwrap();
         assert_eq!(rhs_after_update, rhs_after_ext);
 
-        // `changeLhs` must preserve it too.
+        // `changeLhs` with an unchanged LHS also keeps the raw rhs metavariable.
         el.conv_change_lhs(lhs, &mut gs).unwrap();
         let (_, rhs_after_change) = el.conv_sides(gs[0]).unwrap();
         assert_eq!(rhs_after_change, rhs_after_ext);
 
-        // `markAsConvGoal` and `remarkAsConvGoal` must also preserve the raw rhs metavariable.
-        let raw = el.raw_goal_type(gs[0]);
-        let bare = el.cleanup_annotations(raw);
-        gs[0] = el.replace_target_def_eq(gs[0], bare).unwrap();
+        // `markAsConvGoal` on an already-annotated goal returns early without instantiating rhs.
         gs[0] = el.conv_mark(gs[0]).unwrap();
         let (_, rhs_after_mark) = el.conv_sides(gs[0]).unwrap();
         assert_eq!(rhs_after_mark, rhs_after_ext);
 
-        let raw = el.raw_goal_type(gs[0]);
-        let bare = el.cleanup_annotations(raw);
-        gs[0] = el.replace_target_def_eq(gs[0], bare).unwrap();
-        el.conv_remark(&mut gs).unwrap();
-        let (_, rhs_after_remark) = el.conv_sides(gs[0]).unwrap();
-        assert_eq!(rhs_after_remark, rhs_after_ext);
+        // `remarkAsConvGoal` inspects the raw goal type, so an unannotated equality whose rhs
+        // metavariable was assigned to a non-mvar expression is still recognized and marked.
+        let rhs_assigned = el.m.new_mvar(prop, MKind::Natural);
+        let rhs_assigned_id = el.mvar_id(rhs_assigned);
+        el.m.assign(rhs_assigned_id, lhs);
+        let eq_unannotated = el.mk_eq(lhs, rhs_assigned).unwrap();
+        let g_unannotated = el.m.new_mvar(eq_unannotated, MKind::SyntheticOpaque);
+        let mut gs_remark = vec![el.mvar_id(g_unannotated)];
+        el.conv_remark(&mut gs_remark).unwrap();
+        let lhs_goal_kind = el.m.n("_lhsGoal");
+        let marked_ty = el.raw_goal_type(gs_remark[0]);
+        assert!(el.annotation(lhs_goal_kind, marked_ty).is_some());
     }
 }

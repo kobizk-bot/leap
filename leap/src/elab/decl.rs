@@ -278,9 +278,7 @@ mod branch_body_tests {
     #[test]
     fn check_staged_aux_probes_candidate_with_staged_dependency_and_rolls_back() {
         let mut m = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
-        m.kernel = Some(crate::kernel::worker::BuildKernel::Local(
-            crate::kernel::Kernel::empty(std::num::NonZeroUsize::MIN),
-        ));
+        m.kernel = Some(crate::kernel::worker::BuildKernel::local_test());
         let mut el = Elab::new(m);
 
         let prop = el.m.st().prop();
