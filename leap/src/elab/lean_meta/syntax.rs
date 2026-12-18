@@ -252,7 +252,7 @@ fn info_in<C: Core>(h: &MetaHost<C>, i: Ref<'_, lean::SourceInfo>) -> R<Info> {
     if let SourceInfoView::Original(x) = i.view() {
         let text = x.leading().str();
         let source = h.source.borrow();
-        if text.raw() != source.raw() && text.as_str() != source.as_str() {
+        if !text.same(source) && text.as_str() != source.as_str() {
             return Ok(Info::Synth { pos: synth_pos_of_lean(x.pos().erase())?, end: synth_pos_of_lean(x.end_pos().erase())?, canonical: true });
         }
     }
