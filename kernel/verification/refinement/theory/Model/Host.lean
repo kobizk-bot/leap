@@ -5,7 +5,7 @@ public import Model.Pred
 /-!
 # Host-parametric checks: spelled/fixed names, dependency cones, and renamings
 
-Milestone 1a §5: `spelledNames`, `fixedNames`, `Term.mentions`, `Decl.mentions`, `Row.refs`,
+`spelledNames`, `fixedNames`, `Term.mentions`, `Decl.mentions`, `Row.refs`,
 `cone`, `Renaming`, `Term/Row/Decl.rename`, `RecStable`, `Hosts`, `rename_id`, and `cone_sublist`.
 -/
 

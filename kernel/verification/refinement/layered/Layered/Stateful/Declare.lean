@@ -40,7 +40,7 @@ import LeapRefinement.Statement.ConsistencyBridge
 # Milestone 3 declaration building blocks (`declaration.rs`, `quotient.rs`, `parse.rs`)
 
 Defines the shared declaration denotation predicates, `IndFailCore`, and per-component simulation
-lemmas for non-inductive declarations matching `stateful-layer-plan.md` §3.4 and `fd7185ea7f`:
+lemmas for non-inductive declarations:
 - Denotation of submitted raw `declaration.Declaration` into `Model.Decl` (`DenotesDeclaration`,
   `DenotesInductiveBlock`, `DenotesDeclSig`, `DenotesMutualDef`, `DenotesInstallInput`);
 - `IndFailCore` (physical failed core before `transaction_result`, shared by `Inductive`,
@@ -336,7 +336,7 @@ theorem into_decl_denotes {s : parse.Input} {rows : U32 → Option env.Decl}
       d.identity = none :=
   into_decl_denotes_of_arenas hp.denotationArenas hcall
 
-/-! ### Shared failed-core invariant (`IndFailCore`, `stateful-layer-m3-inductive.md` §1.1) -/
+/-! ### Shared failed-core invariant (`IndFailCore`) -/
 
 /-- Physical core preserved by every mutation inside `declare_inner` / `inductive::add_typed` /
 `check_queued_with_order` on `Err`, before `transaction_result` flips `transaction_failed` to
@@ -6492,7 +6492,7 @@ theorem quotientEqPhysical {rows : U32 → Option env.Decl}
         unfold eqReflRaw
         qclose
 
-/-- Quotient helper 1 (`quotient.check_eq`, `quotient.rs:255-282`; `stateful-layer-m1a.md` §6.4):
+/-- Quotient helper 1 (`quotient.check_eq`, `quotient.rs:255-282`):
 verifies by structural α-equality (`Terms::same_structure`) that `eqInfo` and `eqCtor` match the
 canonical `Eq` schema at universe `eu`, preserving `EnginePhysOK` and `TermsPrefix`. When
 `eqCtor.params` is the single parameter `p` whose `.Param p` level is `eu`,
@@ -7350,8 +7350,7 @@ theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows 
     rw [params]
     cases qk <;> rfl
 
-/-- Quotient helper 3 (`quotient.check_primitive`, `quotient.rs:163-244`;
-`stateful-layer-m1a.md` §6.4, `stateful-layer-m6.md` §2.3): verifies universe arity, prerequisite
+/-- Quotient helper 3 (`quotient.check_primitive` in `quotient.rs`): verifies universe arity, prerequisite
 `Quot`/`Quot.mk` kinds, canonical `Eq` shape (via `quotient_check_eq_sim`, using `hinv : Model.Inv k`
 to align the safe inductive former/constructor universe parameters so `instantiate_levels` takes its
 identity fast path), and `d.ty` (via `quotient_check_quotient_type_sim`) on a local default store at

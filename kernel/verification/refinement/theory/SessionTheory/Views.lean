@@ -3,12 +3,9 @@ module
 public import Metalean.Export.Flags
 
 /-!
-# Pure cell views, submissions, cuts and placements
+# Pure cell views and placements
 
-The finite cell readings of a scope over a slot type `H`, the submitted and installed
-declaration views, history cuts, row placements and the catalogue lookups
-(`session-interface.md`, "Pure cell views", "Submissions and installed rows", "Cuts, names and
-the observer").
+Finite cell views (`LevelView`, `NodeView`, `KindView`, `IdentityView`, `KeyView`) and row placements (`Placement`).
 -/
 
 @[expose] public section
@@ -39,14 +36,6 @@ inductive KeyView (H : Type) where
   | root
   | str (parent : H) (component : String)
   | num (parent : H) (component : Nat)
-
-structure Cells (H : Type) where
-  nameCount : Nat
-  levelCount : Nat
-  nodeCount : Nat
-  key : Nat → Option (KeyView H)
-  level : Nat → Option (LevelView H)
-  node : Nat → Option (NodeView H)
 
 structure SignatureView (H : Type) where
   name : H
@@ -82,78 +71,10 @@ structure RowView (H : Type) extends SignatureView H where
   partialFlag : Bool
   identity : Option (IdentityView H)
 
-structure SubmittedCtor (H : Type) where
-  sig : SignatureView H
-  fields : Nat
-  unsafeFlag : Bool
-
-structure SubmittedFormer (H : Type) where
-  sig : SignatureView H
-  indices : Nat
-  constructors : List (SubmittedCtor H)
-  unsafeFlag : Bool
-
-structure SubmittedDef (H : Type) where
-  sig : SignatureView H
-  value : H
-  hints : Metalean.Export.Hints
-
-inductive DeclView (H : Type) where
-  | axiomRow (sig : SignatureView H) (unsafeFlag : Bool)
-  | definition (d : SubmittedDef H) (safety : Metalean.Export.Safety)
-  | theoremRow (sig : SignatureView H) (value : H)
-  | opaqueRow (sig : SignatureView H) (value : H) (unsafeFlag : Bool)
-  | block (params : Nat) (types : List (SubmittedFormer H))
-  | quotient (sig : SignatureView H) (kind : Metalean.Export.QuotKind)
-  | mutualDefs (defs : List (SubmittedDef H)) (safety : Metalean.Export.Safety)
-
-structure RecordView (H : Type) where
-  epoch : Nat
-  eventIdx : Nat
-  submitted : DeclView H
-  before : Cells H
-  expectedNames : List H
-  submittedSafe : Bool
-  rows : List (H × RowView H)
-  removed : List H
-  after : Cells H
-
-inductive Cut (H : Type) where
-  | fresh (epoch : Nat)
-  | snoc (pred : Cut H) (q : RecordView H)
-
 structure Placement where
   epoch : Nat
   eventIdx : Nat
   rowInBlock : Nat
   deriving DecidableEq
-
-structure NamedPlacement where
-  name : Lean.Name
-  occurrence : Placement
-  safe : Bool
-
-def atName (rows : List NamedPlacement) (n : Lean.Name) : Option Placement :=
-  (rows.find? (fun r => r.name == n)).map NamedPlacement.occurrence
-
-def resolveAt {H : Type} (rows : List NamedPlacement) (decode : H → Option Lean.Name)
-    (slot : H) : Option Placement :=
-  (decode slot).bind (atName rows)
-
-def supportAt (rows : List NamedPlacement) (spellings : List Lean.Name)
-    (n : Lean.Name) : Option Placement :=
-  if n ∈ spellings then atName rows n else none
-
-def onCoordinates {α : Type} (coord : Placement → Option α)
-    (o : Option Placement) : Option Placement :=
-  o.bind fun p => if (coord p).isSome then some p else none
-
-theorem onCoordinates_bind {α : Type} (coord : Placement → Option α)
-    (o : Option Placement) :
-    (onCoordinates coord o).bind coord = o.bind coord := by
-  cases o with
-  | none => rfl
-  | some p =>
-    cases h : coord p <;> simp [onCoordinates, h]
 
 end Leap.SessionTheory

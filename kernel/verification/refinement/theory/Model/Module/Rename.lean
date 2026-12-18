@@ -3,7 +3,7 @@ module
 public import Model.Module.Cone
 
 /-!
-# Renaming algebra, Lemma M2 (`checks_rename`), and Lemma M3 (`rowsOf_rename`) (milestone 6a §2.4)
+# Renaming algebra, Lemma M2 (`checks_rename`), and Lemma M3 (`rowsOf_rename`)
 
 Composition of `Renaming`s (`Renaming.comp`, functoriality of `*.rename`, `RecStable.comp`,
 `Hosts.comp`), **Lemma M2 (`checks_rename`)**, `inv_safe_reserved_prereqs` (discharging `hSafeRes`
@@ -68,7 +68,7 @@ theorem Decl.rename_comp (ν φ : Renaming) (d : Decl) :
   cases d <;> simp [Decl.rename, Signature.rename_comp, Term.rename_comp, IndDecl.rename_comp,
     MutualDef.rename_comp, List.map_map, Function.comp_def]
 
-/-- `RecStable` composes along `Renaming.comp` (§2.4).
+/-- `RecStable` composes along `Renaming.comp`.
 Proof idea: a recursor row `r ∈ rs` with `r.name = .str base s` has `(r.rename φ).name = .str (φ.f base) s`
 by `hφ`, and `r.rename φ` is a recursor row in `rs.map (·.rename φ)`, so `hν` gives
 `ν.f (φ.f r.name) = .str (ν.f (φ.f base)) s`. -/
@@ -93,7 +93,7 @@ theorem Hosts.comp {P : Pred} {ν φ : Renaming} {C C' : List Row}
   have := hν _ (hsub r hr)
   rwa [Row.rename_comp] at this
 
-/-! ### Lemma M2 (`checks_rename`, §2.4) -/
+/-! ### Lemma M2 (`checks_rename`) -/
 
 /-- **Lemma M2 (`checks_rename`).** Host-parametric `Checks` is preserved under any recursor-stable
 `Renaming` `φ` sending the declaration's cone into the target cone and pulling referenced row names
@@ -942,7 +942,7 @@ theorem blockRows_rename {sp : List Name} {before before' : List Entry}
     BlockRows (logical before') (flaggedNames before') (b.rename φ) (rs.map (·.rename φ)) := by
   exact BlockRows.rename hrows hcone hrec hfresh
 
-/-- **Lemma M3 (`rowsOf_rename`, §2.4).** `RowsOf` is preserved under a recursor-stable `Renaming`
+/-- **Lemma M3 (`rowsOf_rename`).** `RowsOf` is preserved under a recursor-stable `Renaming`
 `φ` sending the cone into `logical before'`, given freshness of renamed row names in `before'`,
 safety of reserved prerequisite rows in `before` (discharged from `Inv` via
 `inv_safe_reserved_prereqs`), and receiver per-family quotient uniqueness.

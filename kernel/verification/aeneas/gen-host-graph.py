@@ -733,7 +733,7 @@ def emit_instructions(bodies, sites):
     replies.append("  | .decodedBytes _ => Std.Usize")
     calls.append("  | .decodedBytes k, page => k.record.decoded_bytes page")
 
-    # The std synchronization cells of the page cache and the claim queues (host-interface.md, the generic rows).
+    # The std synchronization cells of the page cache and the claim queues.
     once = "std.sync.once_lock.OnceLock"
     mutex = "std.sync.poison.mutex"
     for ctor, arg, reply, call in (
@@ -1733,7 +1733,7 @@ module
 
 public import LeapRefinement.Statement.PureHost
 
-/-! The cut of the shared body (stateful-layer-plan §4.1): its keys are the pure host's sites, so `cutSignature` and
+/-! The cut of the shared body: its keys are the pure host's sites, so `cutSignature` and
 `cutSource` are `Statement/PureHost.lean`'s signature and source call. Each fine or simple host interprets a key by its
 own body (`Twin.fineOp`, `Twin.pureOp`). -/
 
@@ -1946,7 +1946,7 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
             rows.append((ctor, combo, [t for _, t in kind_binders], pattern, call))
     sources = header + ["public import LeapRefinement.Statement.PureHost", "",
         "/-! Monomorphic wrappers of each cut key's source call, one per key and kind, so that each has a `Generated`",
-        "derivation: the key's fine interpretation (stateful-layer-plan §4.1). -/", "",
+        "derivation: the key's fine interpretation. -/", "",
         "@[expose] public section", "noncomputable section",
         "open Aeneas Aeneas.Std Result Kernel Leap.Statement Leap.Host.Generated", "namespace TwinLower"]
     arms_fine, arms_rec, names = [], [], []
@@ -1998,7 +1998,7 @@ def emit_twin_lowering(binders, arg_types, arms, refused):
     ops = header + ["public import LeapRefinement.Host.Generated.Recovers.TwinLower",
                     "public import LeapRefinement.Host.BodyExpand", "public import LeapRefinement.Host.Recorded",
                     "public import LeapRefinement.Host.Twin.Rules", "",
-                    "/-! The two interpretations of a cut key (stateful-layer-plan §4.1): the fine host runs the key's",
+                    "/-! The two interpretations of a cut key: the fine host runs the key's",
                     "`Generated` body, the simple host reads the key itself. -/", "",
                     "@[expose] public section", "noncomputable section",
                     "open Aeneas Aeneas.Std Result Kernel Leap.Statement Leap.Host.Occurrence", "namespace Leap.Host.Twin", "",
@@ -2219,7 +2219,7 @@ end Leap.Statement
 
 
 def emit_fine_programs(text, path, source_modules, names):
-    """The fine host's entries and closures from the simple program `text` (stateful-layer-plan §4.1): each entry
+    """The fine host's entries and closures from the simple program `text`: each entry
     named in `names` runs the same twin body expanded by `Twin.fineOp`, a lifted entry the same lifted call."""
     blocks = [b for b in text.split("\n\n") if any(f"def {n} " in b for n in names)]
     body = "\n\n".join(blocks)

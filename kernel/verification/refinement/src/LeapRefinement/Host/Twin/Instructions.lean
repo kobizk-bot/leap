@@ -3,7 +3,7 @@ module
 
 public import LeapRefinement.Statement.PureHost
 
-/-! The cut of the shared body (stateful-layer-plan §4.1): its keys are the pure host's sites, so `cutSignature` and
+/-! The cut of the shared body: its keys are the pure host's sites, so `cutSignature` and
 `cutSource` are `Statement/PureHost.lean`'s signature and source call. Each fine or simple host interprets a key by its
 own body (`Twin.fineOp`, `Twin.pureOp`). -/
 

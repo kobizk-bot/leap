@@ -7,7 +7,7 @@ import all Init.Data.Nat.Bitwise.Basic
 /-!
 # `gcd`, bitwise operations (`land`, `lor`, `xor`), `Verified`, and `native_row_sound`
 
-Milestone 1b §§5.3–5.5 & §1.3: `EuclidHeads`, `EuclidSch`/`EuclidSchC`, `euclid_body_eval`,
+`EuclidHeads`, `EuclidSch`/`EuclidSchC`, `euclid_body_eval`,
 `gcd_eval`, `BitsHeads`, `BitsSch`/`BitsSchC`, `bits_decide_eq_nat`, `bits_decide_odd_eval`,
 `bits_add_eval`, `bits_body_eval`, `bitwise_eval`, `land_eval`, `lor_eval`, `xor_eval`,
 `Verified`, `VerifiedClosed`, `verified_of_closed`, `verified_eq`, `native_row_sound`.
@@ -19,7 +19,7 @@ namespace Model.Native
 
 open Metalean
 
-/-! ### `gcd` (`EuclidHeads`, `EuclidSch`, `euclid_body_eval`, `gcd_eval` — §5.3) -/
+/-! ### `gcd` (`EuclidHeads`, `EuclidSch`, `euclid_body_eval`, `gcd_eval`) -/
 
 namespace EuclidHeads
 variable {ζ : Sigs} {E : Env ζ} (P : Peano E) (L : LogicHeads E) (F : FuelHeads E)
@@ -151,7 +151,7 @@ theorem gcd_eval {ζ : Sigs} {E : Env ζ} {P : Peano E} {Bl : Bools E} {L : Logi
   fix_eval hFuel hFix (decEqBool_reduces hDite hDecBool) hbeq hUnf
     (euclid_body_eval hFix hEuc (decEqNat_reduces hDite hDecEq hbeq) hmod)
 
-/-! ### Bitwise (`BitsHeads`, `BitsSch`, `bits_body_eval`, `land`/`lor`/`xor` — §5.4) -/
+/-! ### Bitwise (`BitsHeads`, `BitsSch`, `bits_body_eval`, `land`/`lor`/`xor`) -/
 
 /-- Five extra closed heads of `Nat.bitwise` (`native.rs:408-417, 1983-1992`). -/
 structure BitsHeads {ζ : Sigs} (E : Env ζ) where

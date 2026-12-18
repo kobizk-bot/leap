@@ -1,10 +1,10 @@
 import Layered.Nbe.Sound.BinderAndFullRules
 
 /-!
-# Item 4 Batch 2 Group B: Flat Spines & Bidirectional `checkValue`
+# Group B: Flat Spines & Bidirectional `checkValue`
 
-Proves per-rule `SoundnessMotive` preservation theorems against the signed-off `Judgments.lean`
-and `Motives.lean` (D1, D2, M1–M3):
+Proves per-rule `SoundnessMotive` preservation theorems against `Judgments.lean`
+and `Motives.lean`:
 - `sound_neutralApp` (`Derives.neutralApp` → `MotiveApply`, flat spine via `applyArgs`)
 - `sound_spinesProof` (`Derives.spinesProof` → `MotiveSpines`, proof irrelevance on `applyArgs`)
 - `sound_spinesAbsent` (`Derives.spinesAbsent` → `MotiveSpines`, `LamsTo`/`PisTo`/`Avoids` + `Defeq.delta`)

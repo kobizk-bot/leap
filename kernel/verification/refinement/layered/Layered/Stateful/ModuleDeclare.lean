@@ -4386,7 +4386,7 @@ section InductiveRunM6
 open Leap.Statement Leap.Host Leap.Host.PureRun
 
 /-- A packed module input supplies the view-neutral checked-block input `BlockInputNeutral` at its
-effective model rows (`stateful-layer-m6.md` §5.2). -/
+effective model rows. -/
 theorem BlockInputNeutral.of_repM {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) :
     BlockInputNeutral s k.toK g k.effectiveRows := by
@@ -9809,7 +9809,7 @@ private theorem declare_flagged_inner_run {s s₁ : parse.Input}
   | Theorem _ _ | Inductive _ | Quotient _ _ | MutualDefinitions _ _ => cases hflag
 
 /-! ### Unflagged single-constant generated declaration arms (`Axiom false`, `Definition Safe`,
-`Theorem`, `Opaque false`) under `RepM` (`stateful-layer-m6.md` §5.2) -/
+`Theorem`, `Opaque false`) under `RepM` -/
 
 /-- `check_universe_scope` preserves `root_view`. -/
 private theorem check_universe_scope_root_view {s s' : parse.Input}

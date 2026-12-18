@@ -1,11 +1,19 @@
-import Layered.Stateful.DagSim
-import Layered.Stateful.KernelSound
+import KernelModel
+import Kernel
+import SessionTheory
+import Model
+import ModuleTheory
+import LeapRefinement
+import TransferProofs
+import Layered
+import ReleaseAudit
+import Metalean
 
 /-!
 The end theorems' dependency walk: every declaration `kernel_sound_assembled` and `kernel_sound_dag` reach through
-types and values (theorem proofs included), the axioms among them, and the sorried frontier: reached declarations whose
-own type or value contains `sorryAx`. Also counts the sorried declarations of the project's libraries that neither end
-theorem reaches.
+types, values (theorem proofs included), inductive constructors and recursor rules, the axioms among them, and the
+sorried frontier: reached declarations whose own type, value or recursor rules contain `sorryAx`. Also counts the
+sorried declarations across all project libraries (`defaultTargets` and `Metalean`) that neither end theorem reaches.
 
 Output (TSV on stdout): `ASSEMBLED_VISITED n SORRIES k`, `DAG_VISITED n SORRIES k`, then `AXIOM which module name`,
 `SORRY which module name` (`which` is `assembled`, `dag` or `both`), `FRONTIER module count` per module of the reached
@@ -18,11 +26,17 @@ open Lean
 
 def roots : List Name := [`Layered.Stateful.kernel_sound_assembled, `Layered.Stateful.kernel_sound_dag]
 
-def projectRoots : List Name := [`Kernel, `KernelModel, `SessionTheory, `LeapRefinement, `Layered]
+def projectRoots : List Name :=
+  [`KernelModel, `Kernel, `SessionTheory, `Model, `ModuleTheory,
+   `LeapRefinement, `TransferProofs, `Layered, `Metalean, `ReleaseAudit]
 
 def ownConstants (ci : ConstantInfo) : Array Name :=
   let v := (ci.value? (allowOpaque := true)).map Expr.getUsedConstants |>.getD #[]
-  ci.type.getUsedConstants ++ v
+  let extra := match ci with
+    | .inductInfo iv => (iv.all ++ iv.ctors).toArray
+    | .recInfo rv => rv.rules.foldl (fun acc r => acc ++ r.rhs.getUsedConstants) #[]
+    | _ => #[]
+  ci.type.getUsedConstants ++ v ++ extra
 
 def directSorry (ci : ConstantInfo) : Bool :=
   (ownConstants ci).contains ``sorryAx

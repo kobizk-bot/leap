@@ -5,7 +5,7 @@ public import Model.Inductive.Hosts
 public import SessionTheory.ListLemmas
 
 /-!
-# Exported facts about a block's rows (milestone 1c §1.2)
+# Exported facts about a block's rows
 
 `BlockShape` is the common shape of the rows of either layout (`BlockLayoutPos`,
 `BlockUnsafeLayout`): the formers at the first positions, the constructors in `Forall₂` with the

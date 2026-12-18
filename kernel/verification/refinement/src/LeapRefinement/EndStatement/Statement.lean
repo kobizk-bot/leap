@@ -3,10 +3,11 @@ module
 public import LeapRefinement.EndStatement.Realizes
 
 /-!
-# End Statement §§4–7: `WorldFamily`, `Coherent`, `QueryPost`, `PhysicalAt`, `ExactAt`, `KernelSound`, Premises, and `KernelConsistentStmt`
+# End Statement: `WorldFamily`, `Coherent`, `QueryPost`, `PhysicalAt`, `ExactAt`, `KernelSound`, Premises, and `KernelConsistentStmt`
 
-Lean 4.36.0-rc2 transcription of `ideas/kernel-end-statement.md` §§4–7 for the M1–M3 alphabets
-(`Allowed 1`, `Allowed 2`, `Allowed 3`). M4 constructs enter when M4 roots are extracted.
+World families, coherence, query postconditions, physical and semantic accounting, premises,
+and consistency for the M1–M3 alphabets (`Allowed 1`, `Allowed 2`, `Allowed 3`). M4 constructs
+are outside this M1–M3 statement.
 -/
 
 @[expose] public section
@@ -15,9 +16,9 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Metalean Metalean.Checker.Value CategoryTheory
 
-/-! ### §4.1 Support cuts, `CutPred`, `Selection`, `requiredCompletedCuts`, `WorldFamily`, `Coherent` -/
+/-! ### Support cuts, `CutPred`, `Selection`, `requiredCompletedCuts`, `WorldFamily`, `Coherent` -/
 
-/-- Support history cuts required by an M1–M3 compulsory observation `o` (§4.1). -/
+/-- Support history cuts required by an M1–M3 compulsory observation `o`. -/
 def obsSupportCuts : Obs → List HistoryCut
   | .boundary _ _ => []
   | .currentState _ _ H _ _ _ _ => [H]
@@ -35,24 +36,24 @@ inductive CutPred : HistoryCut → HistoryCut → Prop where
   | snoc {h₁ h₂ : HistoryCut} {ev : SubmittedRecord} :
       CutPred h₁ h₂ → CutPred h₁ (.snoc h₂ ev)
 
-/-- Finite selection of compulsory observations from `observations p` (§4.2). -/
+/-- Finite selection of compulsory observations from `observations p`. -/
 abbrev Selection (p : RustPrefix) := List (Fin (observations p).length)
 
-/-- `requiredCompletedCuts J` (`ideas/kernel-end-statement.md` §4.1) for M1–M3:
+/-- `requiredCompletedCuts J` for M1–M3:
 the predecessor closure of the selected observations' settled cuts. For a pending `freshReceipt`,
 includes its settled base `H`, not its provisional predecessors. -/
 def requiredCompletedCuts {p : RustPrefix} (J : Selection p) (h : HistoryCut) : Prop :=
   ∃ (j : Fin (observations p).length), j ∈ J ∧
     ∃ hRoot ∈ obsSupportCuts (observations p)[j], CutPred h hRoot
 
-/-- Logical world family `WorldFamily p J` (§4.1) for M1–M3:
+/-- Logical world family `WorldFamily p J` for M1–M3:
 assigns a `World` to every required completed cut and its predecessors via a `Diagram`, with
 no witness-chosen `baseWorld`/`replayRel` predicates. -/
 structure WorldFamily (p : RustPrefix) (J : Selection p) where
   diagram : Diagram
   coversReq : ∀ h, requiredCompletedCuts J h → diagram.inDom h
 
-/-- Coherent world family predicate `Coherent D` (§4.1) for M1–M3:
+/-- Coherent world family predicate `Coherent D` for M1–M3:
 every cut in `D.diagram` has scope-invariant `coord` AND `indDecor` maps across all `ReadScope`s,
 and agrees with `ScopeResolveEq` at every completed scope. -/
 def Coherent {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) : Prop :=
@@ -63,7 +64,7 @@ def Coherent {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) : Prop :=
       (W.atScope sc₁).indDecor η = (W.atScope sc₂).indDecor η) ∧
     ScopeResolveEq h W
 
-/-! ### §4.1 Query syntax peeling, safe scoping, and `QueryPost` (M3) -/
+/-! ### Query syntax peeling, safe scoping, and `QueryPost` (M3) -/
 
 /-- Peel the first `n` written `Lam`/`Let` binders of expression handle `e` in `nodes`. -/
 def peelWrittenBinders (nodes : Nat → Option Kernel.expr_ast.Node) :
@@ -97,7 +98,7 @@ def peelWrittenLams (nodes : Nat → Option Kernel.expr_ast.Node) :
       (peelWrittenLams nodes n b).map fun (doms, body) => (t :: doms, body)
     | _ => none
 
-/-- Safe scoped query universe test (§4.1). -/
+/-- Safe scoped query universe test. -/
 inductive SafeScopedUniv (levels : Nat → Option Kernel.level_ast.Univ) (ps : List U32) :
     U32 → Prop where
   | zero {l} : levels l.val = some .Zero → SafeScopedUniv levels ps l
@@ -108,7 +109,7 @@ inductive SafeScopedUniv (levels : Nat → Option Kernel.level_ast.Univ) (ps : L
   | imax {l a b} : levels l.val = some (.IMax a b) →
       SafeScopedUniv levels ps a → SafeScopedUniv levels ps b → SafeScopedUniv levels ps l
 
-/-- Safe scoped query expression test (§4.1): requires only actually-used implicit literal
+/-- Safe scoped query expression test: requires only actually-used implicit literal
 support names (`N(0)` needs `Nat.zero` only, not `Nat.succ`; `L([])` needs `List.nil` and
 `Char` only, not `List.cons`/`Char.ofNat`). -/
 inductive SafeScopedExpr {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
@@ -151,7 +152,7 @@ inductive SafeScopedExpr {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
           ∃ o rc, B.support `Nat.succ = some o ∧ B.coord o = some rc)) →
       SafeScopedExpr B arenas ps d e
 
-/-- Reading of a list of peeled written λ/let binders into a `LocalTele` (§4.1). -/
+/-- Reading of a list of peeled written λ/let binders into a `LocalTele`. -/
 inductive PeelTeleDenotes {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) (arenas : CapturedArenas) (ps : List U32) (hnodup : ps.Nodup) :
     List (U32 ⊕ (U32 × U32)) → {n m : Nat} → LocalTele ζ ps.length n m → Prop where
@@ -167,7 +168,7 @@ inductive PeelTeleDenotes {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
       PeelTeleDenotes E B arenas ps hnodup (bs ++ [.inr (t, v)]) (Ξ.snocLet A V)
 
 /-- Exact domain-by-domain comparison of the `n` returned Π/λ binder domains `doms` (in
-`postArenas`) against the `n` peeled source binders of `Ξ` (`ideas/kernel-end-statement.md` §4.1).
+`postArenas`) against the `n` peeled source binders of `Ξ`.
 Each returned domain `d` is read in `postArenas`
 under its preceding source prefix telescope `Ξ'` and required to be `TypedRead`-coherent and
 definitionally equal (after prior let substitutions `Ξ'.letSubst`) to that binder's source domain
@@ -193,7 +194,7 @@ inductive ReturnedDomainsMatch {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E
       E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ A.subst Ξ.letSubst : .sort u →
       ReturnedDomainsMatch E BPost postArenas ps hnodup (Ξ.snocLet A v) (doms ++ [d])
 
-/-- Query semantic postcondition `QueryPost` (`ideas/kernel-end-statement.md` §4.1):
+/-- Query semantic postcondition `QueryPost`:
 reads input handles in `preArenas` and returned result in `postArenas`, compares every
 returned Π/λ domain (including let-introduced locals) in its preceding source prefix telescope
 after `letSubst` via `ReturnedDomainsMatch`, and requires `TypedRead` on every returned body. -/
@@ -247,7 +248,7 @@ def QueryPost (W : World) (epoch eventIdx : Nat)
         | .defEq, .flag false => True
         | _, _ => False
 
-/-! ### Physical equations of the M4 inspections and view naming (§1.3) -/
+/-! ### Physical equations of the M4 inspections and view naming -/
 
 /-- Physical lookup of key `n` in a `U32`-keyed storage map through the extracted lookup. -/
 noncomputable def lookupU32Key {V : Type} [MapRecord (U32 × V)] (m : Kernel.storage.Map U32 V) (n : U32) :
@@ -308,10 +309,10 @@ def InspectSpec (inp : Kernel.parse.Input) : (op : InspectOp) → op.Ret → Pro
       ∃ c, lookupU32Key inp.views.«local» n = Result.ok (some c)
   | .viewGeneration, g => g = inp.views.generation
 
-/-! ### §4.1 Unconditional physical accounting `PhysicalAt` and semantic `ExactAt` (Block 6) -/
+/-! ### Unconditional physical accounting `PhysicalAt` and semantic `ExactAt` (Block 6) -/
 
-/-- Exact bidirectional row-level equality `map(inp) ≐ entries` (`ideas/kernel-end-statement.md`
-line 466): `entries` has duplicate-free keys, every `(key, decl)` in `entries` equals
+/-- Exact bidirectional row-level equality `map(inp) ≐ entries`: `entries` has duplicate-free
+keys, every `(key, decl)` in `entries` equals
 `lookupDeclInMap inp.env.decls key`, and every entry in `inp.env.decls` appears in `entries` with
 the exact same `Decl` (catching missing rows, extra rows, AND replaced rows at the same key!). -/
 def PhysicalCatalogueEq (inp : Kernel.parse.Input) (entries : List InstalledEntry) : Prop :=
@@ -321,7 +322,7 @@ def PhysicalCatalogueEq (inp : Kernel.parse.Input) (entries : List InstalledEntr
     lookupDeclInMap inp.env.decls k = Result.ok (some d) →
     ∃ e ∈ entries, e.key = k ∧ e.decl = d)
 
-/-- Retained-prefix inclusion `entries ⊑ map(inp)` (`ideas/kernel-end-statement.md` line 466):
+/-- Retained-prefix inclusion `entries ⊑ map(inp)`:
 used on poisoned/failed inputs and `retainedPrefix`, where working debris may remain in `inp`. -/
 def PhysicalCatalogueSub (inp : Kernel.parse.Input) (entries : List InstalledEntry) : Prop :=
   (entries.map InstalledEntry.key).Nodup ∧
@@ -331,7 +332,7 @@ def PhysicalCatalogueSub (inp : Kernel.parse.Input) (entries : List InstalledEnt
 def cutInstalledEntries (h : HistoryCut) : List InstalledEntry :=
   (cutNamedRows h).map fun (k, o, d, _) => { key := k, occ := o, settled := true, decl := d }
 
-/-! ### Independent 128-bit structural fingerprint specification (`ideas/kernel-end-statement.md` §3.1) -/
+/-! ### Independent 128-bit structural fingerprint specification -/
 
 def specFpSeed : Nat := 0x243f6a8885a308d313198a2e03707344
 
@@ -434,7 +435,7 @@ def SpecFpConstId (preInp : Kernel.parse.Input) (n : U32) (h : Nat) : Prop :=
   h = specFpAbsorb (specFpAbsorb (specFpAbsorb specFpSeed 41) 0) (UInt64.ofNat n.val)
 
 /-- Independent 128-bit structural fingerprint of an expression `e` in `preInp`
-(`ideas/kernel-end-statement.md` line 373 & `declaration/identical.rs:273-331`).
+ (`declaration/identical.rs:273-331`).
 Stated directly as the specified structural fold rather than re-invoking the extracted
 `Fingerprints.expr` implementation. -/
 inductive SpecFpExpr (preInp : Kernel.parse.Input) : U32 → Nat → Prop where
@@ -493,13 +494,11 @@ inductive SpecFpExpr (preInp : Kernel.parse.Input) : U32 → Nat → Prop where
       termCell preInp.t.scope e.val = some (.Str s) →
       SpecFpExpr preInp e (specFpAbsorbBytes (specFpAbsorb specFpSeed 20) s.toUTF8.toList)
 
-/-- Independent 128-bit structural fingerprint relation `fingerprint(preInp, v) = some f`
-(`ideas/kernel-end-statement.md` line 361 & 373). -/
+/-- Independent 128-bit structural fingerprint relation `fingerprint(preInp, v) = some f`. -/
 def preInputFingerprint (preInp : Kernel.parse.Input) (v : U32) (f : U128) : Prop :=
   SpecFpExpr preInp v f.val
 
-/-- Unconditional physical/structural accounting `PhysicalAt p o`
-(`ideas/kernel-end-statement.md` §4.1):
+/-- Unconditional physical/structural accounting `PhysicalAt p o`:
 - Anchors **every** observation at its own event `p[idx]?` (never `endState p`), so historical
   observations survive later rollbacks and input drops, and buggy earlier rows are caught
   immediately even if the input is later rolled back or dropped.
@@ -648,7 +647,7 @@ def PhysicalAt (p : RustPrefix) : Obs → Prop
       (∀ i u, preArenas.levels i = some u → postArenas.levels i = some u) ∧
       (∀ i k, preArenas.keys i = some k → postArenas.keys i = some k)
 
-/-- Per-observation semantic exactness `ExactAtCore fullInd D o` (§4.1). -/
+/-- Per-observation semantic exactness `ExactAtCore fullInd D o`. -/
 def ExactAtCore (fullInd : Bool) {p : RustPrefix} {J : Selection p}
     (D : WorldFamily p J) : Obs → Prop
   | .boundary _ _ => True
@@ -673,11 +672,11 @@ def ExactAtCore (fullInd : Bool) {p : RustPrefix} {J : Selection p}
       QueryPost (D.diagram.world H hh) iid eventIdx kind params arg1 arg2 n result preArenas postArenas
   | .discrepancy _ _ => False
 
-/-- Full per-observation exactness `ExactAt` (§4.1). -/
+/-- Full per-observation exactness `ExactAt`. -/
 def ExactAt {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) (o : Obs) : Prop :=
   ExactAtCore true D o
 
-/-- Joint family satisfaction `FamilyOKCore` / `FamilyOK` (§4.2). -/
+/-- Joint family satisfaction `FamilyOKCore` / `FamilyOK`. -/
 def FamilyOKCore (fullInd : Bool) {p : RustPrefix} {J : Selection p}
     (D : WorldFamily p J) : Prop :=
   Coherent D ∧
@@ -687,9 +686,9 @@ def FamilyOKCore (fullInd : Bool) {p : RustPrefix} {J : Selection p}
 def FamilyOK {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) : Prop :=
   FamilyOKCore true D
 
-/-! ### §6 Concrete M1 non-vacuity witnesses (`GoodTranscript`, `BadTranscript`, `M1Witnesses`) -/
+/-! ### Concrete M1 non-vacuity witnesses (`GoodTranscript`, `BadTranscript`, `M1Witnesses`) -/
 
-/-- Exact 7-call positive M1 transcript (`ideas/kernel-end-statement.md` §6 line 438):
+/-- Exact 7-call positive M1 transcript:
 `new(1)`, `str_name(0, "D")`, `level(Succ(0)) = one`, `node(Sort(0)) = p`, `node(Sort(one)) = t`,
 `declare(Definition ⟨D, [], t⟩ p Abbrev Safe) = Ok ()`, `flush = Ok ()`, with uncancelled host
 limits, fresh receipt at `e5`, and one-step settled cut at `e6`. -/
@@ -717,7 +716,7 @@ def GoodTranscript (p : RustPrefix) : Prop :=
     (∃ sub, Obs.freshReceipt 5 iid (.fresh iid) (.fresh iid) sub ∈ observations p) ∧
     (∃ sub arenas, Obs.settledState 6 iid (.snoc (.fresh iid) sub) arenas ∈ observations p)
 
-/-- Exact 7-call negative M1 transcript (`ideas/kernel-end-statement.md` §6 line 551):
+/-- Exact 7-call negative M1 transcript:
 same builders, `declare(Definition ⟨D, [], p⟩ p Abbrev Safe) = Ok ()`, `flush = Err (.Invalid diag)`,
 with uncancelled host limits, retained empty seed cut at `e6`, and exact diagnostic
 `diag.exception = .DeclTypeMismatch rejected given` where `rejected` decodes in `e6.post`'s arenas
@@ -764,26 +763,26 @@ def BadTranscript (p : RustPrefix) : Prop :=
     ExprTreeEq a6 a6 given tNode ∧
     (∃ arenas, Obs.retainedPrefix 6 iid (.fresh iid) arenas ∈ observations p)
 
-/-- Closed non-vacuity conjunct included in every milestone (`ideas/kernel-end-statement.md` §6). -/
+/-- Closed non-vacuity conjunct included in every milestone. -/
 def M1Witnesses (b : BuildIdentity) : Prop :=
   (∃ p, ExecPinned b p ∧ Live p ∧ GoodTranscript p) ∧
   (∃ p, ExecPinned b p ∧ Live p ∧ BadTranscript p)
 
-/-! ### §4.2 Headline theorem predicate (`KernelSound`) and named weaker variant (M1–M3) -/
+/-! ### Headline theorem predicate (`KernelSound`) and named weaker variant (M1–M3) -/
 
-/-- Exact M1–M3 end-statement soundness proposition `KernelSound A` (§4.2, M4 deferred). -/
+/-- Exact M1–M3 end-statement soundness proposition `KernelSound A`. -/
 def KernelSound (b : BuildIdentity) (A : Call → Prop) : Prop :=
   M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
     (∀ o ∈ observations p, PhysicalAt p o) ∧
     ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOK D
 
-/-- Named weaker positional-only variant `PositionalInductiveOnlySound A` (§3.2 line 345). -/
+/-- Named weaker positional-only variant `PositionalInductiveOnlySound A`. -/
 def PositionalInductiveOnlySound (b : BuildIdentity) (A : Call → Prop) : Prop :=
   M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
     (∀ o ∈ observations p, PhysicalAt p o) ∧
     ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOKCore false D
 
-/-! ### §5 Premises: `ExtractionAndHostPremises` -/
+/-! ### Premises: `ExtractionAndHostPremises` -/
 
 /-- Lawfulness of a Rust `PartialEq` instance against Lean's `DecidableEq`, scoping
 `hashMapLaws`, `hashSetLaws`, and `Option.eq` to structural comparators. -/
@@ -841,7 +840,7 @@ def SortUnstableByLaw : Prop :=
     _root_.core.slice.Slice.sort_unstable_by fnInst s f = Result.ok out →
     out.val.Perm s.val ∧ out.val.Pairwise (fun a b => cmp a b ≠ .gt)
 
-/-- The standard-library and target laws (`ideas/kernel-end-statement.md` §5): the operational laws of
+/-- The standard-library and target laws: the operational laws of
 the Rust standard library and the 64-bit target that the fixed Aeneas translation calls into.
 Host non-vacuity uses the target size law, and mapped bootstrap uses library laws.
 The pure session soundness theorem takes a run of the simple generated session program.
@@ -957,19 +956,18 @@ structure StdLibraryLaws : Prop where
   sortUnstableByLaw : SortUnstableByLaw
 
 /-- Premises of both soundness theorems: the Rust standard-library laws (`StdLibraryLaws`) plus equality between `b.kernel` and `extractedImage`.
-Closed set of premises for the fixed Aeneas translation and Rust/host primitive implementations
-(`ideas/kernel-end-statement.md` §5): the kernel of build `b` is the extracted image, and the
+Closed set of premises for the fixed Aeneas translation and Rust/host primitive implementations: the kernel of build `b` is the extracted image, and the
 standard-library laws hold. -/
 structure ExtractionAndHostPremises (b : BuildIdentity) : Prop extends StdLibraryLaws where
   /-- Assumes the kernel of build `b` is the image `Kernel.Funs` was extracted from. -/
   kernelImage : b.kernel = extractedImage
 
-/-! ### §7 Consistency corollary (`Support`, `Extend`, `ModeledPrefix`, `KernelConsistentStmt`) -/
+/-! ### Consistency corollary (`Support`, `Extend`, `ModeledPrefix`, `KernelConsistentStmt`) -/
 
-/-- Entry-level model support predicate at declaring predecessor `E` (`ideas/kernel-end-statement.md` §7). -/
+/-- Entry-level model support predicate at declaring predecessor `E`. -/
 abbrev Support := ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop
 
-/-- Single-step non-axiom model extension preserving old atoms (`ideas/kernel-end-statement.md` §7). -/
+/-- Single-step non-axiom model extension preserving old atoms. -/
 abbrev Extend (S : Support) :=
   ∀ {ζ sig} {E : Env ζ} {e : Entry ζ sig}, EnvWF E → EntryWF E e →
     ¬ IsAxiom e → S E e → (m : Env.Model.{0} E) →
@@ -977,7 +975,7 @@ abbrev Extend (S : Support) :=
       AtomsMap ((Env.Prefix.step Env.Prefix.refl : Env.Prefix E (E.snoc e)).sigs) m.atoms m'.atoms}
 
 /-- Model fold indexed by the exact realized prefix `Env.Prefix E₀ E` and its endpoint model,
-requiring a predecessor-model witness at every retained axiom (`ideas/kernel-end-statement.md` §7). -/
+requiring a predecessor-model witness at every retained axiom. -/
 inductive ModeledPrefix (S : Support) (ext : Extend S)
     {ζ₀ : Sigs} {E₀ : Env ζ₀} (m₀ : Env.Model.{0} E₀) :
     {ζ : Sigs} → {E : Env ζ} → Env.Prefix E₀ E → Env.Model.{0} E → Type 1 where
@@ -993,20 +991,20 @@ inductive ModeledPrefix (S : Support) (ext : Extend S)
 
 /-! ### Exact M1–M3 target theorem statements (types only — no proofs, no `sorry`) -/
 
-/-- Exact statement type of `kernel_entry_points_sound_interim` for an M1–M3 alphabet `A` (§5). -/
+/-- Exact statement type of `kernel_entry_points_sound_interim` for an M1–M3 alphabet `A`. -/
 def KernelEntryPointsSoundInterimStmt (b : BuildIdentity) (A : Call → Prop) : Prop :=
   (host : ExtractionAndHostPremises b) → KernelSound b A
 
-/-- Exact statement type of `kernel_entry_points_sound` (§4.2) over the consumer alphabet of `b`:
+/-- Exact statement type of `kernel_entry_points_sound` over the consumer alphabet of `b`:
 every entry the two inventories name is modeled by a call, and the build is sound on them. -/
 def KernelEntryPointsSoundStmt (b : BuildIdentity) : Prop :=
   (host : ExtractionAndHostPremises b) → InventoryModeled b ∧ KernelSound b (LeapAlphabet b)
 
-/-- Exact statement type of `kernel_consistent` (`ideas/kernel-end-statement.md` §7 lines 489–495):
+/-- Exact statement type of `kernel_consistent`:
 applies to any selected required cut `h` of `D` whose retained axioms all carry a predecessor-model
 witness in `ModeledPrefix` (a cut containing an unmodeled axiom such as `sorryAx` does not
 satisfy the `ModeledPrefix` antecedent; restriction to an axiom-free sub-catalogue is a separate
-open target noted in §7). -/
+open target). -/
 def KernelConsistentStmt : Prop :=
   ∀ {p : RustPrefix} {J : Selection p} {D : WorldFamily p J}
     (_hD : FamilyOK D)

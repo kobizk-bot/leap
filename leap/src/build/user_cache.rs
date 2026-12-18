@@ -1,4 +1,4 @@
-//! The user's cache of module artifacts across `leap build`s (ideas/leap-build.md, "Caching by content"):
+//! The user's cache of module artifacts across `leap build`s:
 //! `~/.cache/leap/artifacts/`, a store as a build's is (files named by their artifact hash), and `~/.cache/leap/index/`,
 //! one file per key, which names the artifact built for the key, the module's messages, which a build that takes
 //! the artifact reports again, and the files its elaboration read (`include_str` and the like) with their BLAKE3, which

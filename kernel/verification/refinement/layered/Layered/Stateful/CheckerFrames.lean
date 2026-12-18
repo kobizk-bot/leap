@@ -11,8 +11,7 @@ A checker step keeps the full engine invariant, extends the term store and keeps
 (`CkStep`). The step lemmas cover the checker's evaluator entries (`reduce`, `whnf`, `infer`,
 `infer_sort`, `defeq`, `certify`, `pi`), its local context (`local`, `checked_local`, `bind`), the
 generic telescope walk with a callback invariant, and the term-level helpers of the inductive
-checks (`ind_app`, `param_levels`). The checker stages of `stateful-layer-m3-inductive.md` §2.2
-compose them.
+checks (`ind_app`, `param_levels`). The inductive block checker stages compose them.
 -/
 
 set_option autoImplicit false

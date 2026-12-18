@@ -5,9 +5,8 @@ import Aeneas.Std.Array.Core
 /-!
 # Open-Addressing Table Membership (`TableHas`) and Core Vector / Table Lemmas
 
-Lifted from `origin/kernel-proof@163810d336:Proof/Nbe/Cache.lean:530-540`,
-`Proof/Nbe/Extend.lean:15-405`, and `Proof/Terms/UniversePublic.lean:90-105`, with zero
-`ConLeche` dependency and targeting `LeapRefinement.Fixpoint` (route-independent).
+Open-addressing table membership (`memoKeyWords`, `TableHas`) and core vector and table
+lemmas over `LeapRefinement.Fixpoint`.
 -/
 
 set_option autoImplicit false
@@ -74,7 +73,7 @@ theorem vec_index_mut_countP {α : Type} {s : alloc.vec.Vec α} {i : Usize} {x y
 
 /-! ### 3. Open-Addressing Table Packing, Key Equality, Probe, Grow, and Insert-At -/
 
-/-- Elementwise `U32` equality over equal-length zipped lists (`Proof/Terms/UniversePublic.lean:90`). -/
+/-- Elementwise `U32` equality over equal-length zipped lists. -/
 theorem u32_list_zip_eq : ∀ (a b : List U32), a.length = b.length →
     List.allM (fun (x, y) => core.cmp.PartialEqU32.eq x y) (a.zip b) = ok (decide (a = b))
   | [], [], _ => rfl

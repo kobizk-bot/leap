@@ -1,7 +1,7 @@
 import Layered.Nbe.Sound.MetaleanHelpers
 
 /-!
-# Item 4 Per-Rule Preservation Proofs: Rescoped Checks & Bidirectional Checker
+# Per-Rule Preservation Proofs: Rescoped Checks & Bidirectional Checker
 
 Per-rule preservation proofs against the frozen `Judgments.lean` and `Motives.lean` at
 `db1a7b6e21`:

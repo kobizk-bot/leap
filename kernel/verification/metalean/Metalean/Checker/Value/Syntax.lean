@@ -967,7 +967,7 @@ instance : Inhabited KAuxSort := ⟨⟨0, 0, 0, #[], #[], #[]⟩⟩
 /-- Pure kernel inductive block supporting both primary and nested auxiliary sorts.
 `isRec` carries the §9 derived syntactic recursiveness bit from the source front end
 (default `false` for direct positional blocks) and gates source-visible structure shortcuts
-(`isStructure`) without restricting primitive projections (`ideas/kernel-soundness/inductive-admission.md` §9). -/
+(`isStructure`) without restricting primitive projections (`lab/ideas/kernel-soundness/inductive-admission.md` §9). -/
 structure KInductive where
   nlevels : Nat
   params : Array KExpr
@@ -1004,7 +1004,7 @@ def minorIdx (I : KInductive) : Sum Nat Nat → Nat → Nat
   | .inr a, c => I.auxMinorOffset a + c
 
 /-- Pure decidable check of `Inductive.IsStructure` (including `no_nested`, `projectable`,
-and `!I.isRec` per `ideas/kernel-soundness/inductive-admission.md` §9). -/
+and `!I.isRec` per `lab/ideas/kernel-soundness/inductive-admission.md` §9). -/
 def isStructure (I : KInductive) : Bool :=
   if h0 : I.isRec = false then
     if h1 : I.ctors.size = 1 then

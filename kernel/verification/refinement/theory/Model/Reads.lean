@@ -539,7 +539,7 @@ theorem TypedReads.of_noProj {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre 
   rw [← Reads.det_noProj hnp hr hr']
   simpa [LocalTele.toCtx, hσ] using hty
 
-/-! ### Oriented recursor rule RHS syntax (`stateful-layer-m1c/provenance.md` §3) -/
+/-! ### Oriented recursor rule RHS syntax -/
 
 /-- Peel the first `n` leading `.lam` binders of a tree. -/
 def peelLams : Nat → Term → Option (List Term × Term)

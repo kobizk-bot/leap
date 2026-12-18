@@ -94,7 +94,7 @@ private theorem updateValue_found {K V : Type _} (m : KernelModel.FiniteMap K V)
     simp
   · simp [hk]
 
-/-- Core branch-confluence lemma (provable now on `model-wave2`): on any `storage.Map K V` with
+/-- Core branch-confluence lemma: on any `storage.Map K V` with
 `flat = none` and `undo = none` (and lawful `Eq` and identity `Borrow` on `K`), `entry`-based
 `insert_if_absent` agrees identically with `contains_key` followed by `insert`. -/
 private theorem map_entry_insert_if_absent_eq_contains_insert

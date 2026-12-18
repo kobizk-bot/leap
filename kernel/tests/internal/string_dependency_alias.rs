@@ -19,7 +19,6 @@ fn define(input: &mut Input, name: u32, params: Vec<u32>, ty: u32, value: u32) {
 struct StringAliasPrefix {
     input: Input,
     unit: u32,
-    star: u32,
     string: u32,
     type_: u32,
 }
@@ -102,15 +101,14 @@ fn string_alias_prefix(extra_constructor_universe: bool) -> StringAliasPrefix {
     StringAliasPrefix {
         input,
         unit: unit_type,
-        star: star_value,
         string,
         type_,
     }
 }
 
 const CANONICAL: &str = "string literal requires the canonical String package";
-const NONCANONICAL_FIXTURE: &str = include_str!("../malformed-input/string-literal-noncanonical-package.ndjson");
-const CANONICAL_FIXTURE: &str = include_str!("../../verification/counterexamples/string-ordinary.ndjson");
+fn noncanonical_fixture() -> &'static str { crate::fixtures::text!("tests/malformed-input/string-literal-noncanonical-package") }
+fn canonical_fixture() -> &'static str { crate::fixtures::text!("verification/counterexamples/string-ordinary") }
 
 /// The regression's prefix: `String.ofList : U → U` installed and flushed
 /// before `String := U`, whose signature may hide an excluded axiom.
@@ -197,11 +195,11 @@ fn fixture_prefix(source: &str) -> &str {
 fn ndjson_literal_over_a_noncanonical_package_is_rejected() {
     for threads in [1, 2, 4] {
         let error = Input::new(NonZeroUsize::new(threads).unwrap())
-            .read(NONCANONICAL_FIXTURE.as_bytes(), None)
+            .read(noncanonical_fixture().as_bytes(), None)
             .expect_err("literal over a noncanonical String package");
         assert!(error.to_string().contains(CANONICAL), "{error}");
         Input::new(NonZeroUsize::new(threads).unwrap())
-            .read(fixture_prefix(NONCANONICAL_FIXTURE).as_bytes(), None)
+            .read(fixture_prefix(noncanonical_fixture()).as_bytes(), None)
             .unwrap();
     }
 }
@@ -224,24 +222,24 @@ fn typed_literal(package: &str, text: &str) -> crate::check::Result<()> {
 
 #[test]
 fn typed_literal_over_the_noncanonical_fixture_is_rejected() {
-    let error = typed_literal(fixture_prefix(NONCANONICAL_FIXTURE), "").expect_err("noncanonical package");
+    let error = typed_literal(fixture_prefix(noncanonical_fixture()), "").expect_err("noncanonical package");
     assert!(error.to_string().contains(CANONICAL), "{error}");
 }
 
 #[test]
 fn canonical_package_accepts_string_literals_on_both_paths() {
     for threads in [1, 2, 4] {
-        Input::new(NonZeroUsize::new(threads).unwrap()).read(CANONICAL_FIXTURE.as_bytes(), None).unwrap();
+        Input::new(NonZeroUsize::new(threads).unwrap()).read(canonical_fixture().as_bytes(), None).unwrap();
     }
     for text in ["", "abc", "\u{3bb}\u{1f980}"] {
-        typed_literal(CANONICAL_FIXTURE, text).unwrap();
+        typed_literal(canonical_fixture(), text).unwrap();
     }
 }
 
 /// The canonical fixture through its first literal, with `Char.ofNat`
 /// declared unsafe at its canonical signature.
 fn unsafe_char_of_nat_fixture() -> String {
-    let source = &CANONICAL_FIXTURE[..CANONICAL_FIXTURE.find("{\"ie\":1000000000020,").unwrap()];
+    let source = &canonical_fixture()[..canonical_fixture().find("{\"ie\":1000000000020,").unwrap()];
     let line = source.lines().find(|l| l.starts_with("{\"def\":{\"name\":1000000000011,")).unwrap();
     let unsafe_line = line.replace("\"safety\":\"safe\"", "\"safety\":\"unsafe\"");
     assert_ne!(line, unsafe_line);
@@ -269,8 +267,8 @@ fn literal_over_an_unsafe_char_of_nat_is_rejected_on_both_paths() {
 fn rollback_restores_the_package_verdict() {
     let mut input = Input::new(NonZeroUsize::MIN);
     let checkpoint = input.checkpoint().unwrap();
-    input.read(CANONICAL_FIXTURE.as_bytes(), None).unwrap();
+    input.read(canonical_fixture().as_bytes(), None).unwrap();
     input.rollback(checkpoint).unwrap();
-    let error = input.read(NONCANONICAL_FIXTURE.as_bytes(), None).expect_err("verdict of a rolled-back package");
+    let error = input.read(noncanonical_fixture().as_bytes(), None).expect_err("verdict of a rolled-back package");
     assert!(error.to_string().contains(CANONICAL), "{error}");
 }

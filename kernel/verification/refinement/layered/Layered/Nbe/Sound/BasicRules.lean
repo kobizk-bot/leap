@@ -1,7 +1,7 @@
 import Layered.Nbe.Sound.MetaleanHelpers
 
 /-!
-# Item 4 Part 2: Per-Rule Soundness Preservation (Basic, Pruned-Env, Absence, Safety-IO)
+# Per-Rule Soundness Preservation (Basic, Pruned-Env, Absence, Safety-IO)
 
 Proves per-rule `SoundnessMotive` preservation theorems against `Layered.Nbe.Judgments`
 and `Layered.Nbe.Motives`:

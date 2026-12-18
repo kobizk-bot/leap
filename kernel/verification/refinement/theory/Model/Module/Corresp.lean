@@ -3,7 +3,7 @@ module
 public import Model.Module.Cone
 
 /-!
-# Artifact closure correspondence and partial-bijection extension: Lemmas D and D′ (milestone 6a §4.2)
+# Artifact closure correspondence and partial-bijection extension: Lemmas D and D′
 
 - **Lemma D′ (`renaming_of_partial`):** Any finite partial bijection `pairs : List (Name × Name)`
   that fixes `dom ∩ fixedNames` and maps no non-fixed name into `fixedNames` extends constructively
@@ -323,7 +323,7 @@ theorem extendPartialFn_fixed {pairs : List (Name × Name)} (hp : PartialBij pai
     | some y => exact absurd hn (mem_pbROnly.mp (zipLookup_some hp hz).2.1).2.1
     | none => rfl
 
-/-- **Lemma D′ (`renaming_of_partial`, §4.2).** Every finite partial bijection `pairs` preserving
+/-- **Lemma D′ (`renaming_of_partial`).** Every finite partial bijection `pairs` preserving
 `fixedNames` extends to a total injective `φ : Renaming`, and satisfies `RecStable φ rs` whenever
 every recursor row of `rs` and its generating base name lie in `pairs` with matching suffix.
 Proof idea: build `φ := ⟨extendPartialFn pairs, extendPartialFn_inj hp, extendPartialFn_fixed hp⟩`;
@@ -1108,7 +1108,7 @@ theorem deps_recParents {kW kR : KM} {M_W M_R : ModuleArg} {σ_M : ASection}
   · rw [← hpb]
     exact mem_correspPairs_own (kR := kR) (ν_R := ν_R) hSec hiP
 
-/-- **Lemma D (`deps_correspond`, §4.2).** Under `KM.Inv` on writer `kW` and receiver `kR`,
+/-- **Lemma D (`deps_correspond`).** Under `KM.Inv` on writer `kW` and receiver `kR`,
 certified installed artifacts via `secOfHash`, `SectionOf kW M_W σ_M`, `RefsInstalled kR M_R σ_M`,
 and `Realized kR M_R σ_M ν_R new_R`, the concrete list `pairs := correspPairs kW kR M_W σ_M ν_R`:
 1. is a valid `PartialBij pairs` (injective, fixes `fixedNames`, maps no non-fixed name into
@@ -1173,7 +1173,7 @@ theorem deps_correspond {secOfHash : Digest → Option ASection} {kW kR : KM}
     fun j hj => mem_correspPairs_dep hmemW hmW hby hj (hl ▸ hj)⟩
 
 /-- Combined corollary of Lemma D and Lemma D′: obtains the total injective `φ : Renaming` used
-at `importModule` (`importRen ⟨k, i⟩ := φ` in §4.2).
+at `importModule` (`importRen ⟨k, i⟩ := φ`).
 Proof idea: compose `deps_correspond` with `renaming_of_partial`. -/
 theorem import_renaming_exists {secOfHash : Digest → Option ASection} {kW kR : KM}
     {M_W M_R : ModuleArg} {σ_M : ASection} {ν_R : Nat → Name} {new_R : List MEntry}

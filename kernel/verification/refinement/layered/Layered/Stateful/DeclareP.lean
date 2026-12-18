@@ -145,8 +145,8 @@ theorem declare_dispatch_runP
     rcases back with ⟨flag, returnedNames, input, returnedDecl⟩
     exact post
 
-/-- m3-inductive §1.2. The public wrapper either refuses before mutation or reaches the inner
-declaration on a cursor suffix. Idle views reduce its final action to transaction_result. -/
+/-- The public declaration wrapper either refuses before mutation or reaches the inner
+declaration on a cursor suffix. Idle views reduce its final action to `transaction_result`. -/
 theorem declare_wrapperP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {q : Cursor pureSignature} {raw : declaration.Declaration} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : Rep s k g ctr)

@@ -312,6 +312,26 @@ impl OptVal {
     }
 }
 
+/// Recursively sort every JSON object's keys in UTF-8 lexicographical order to match
+/// Lean's `Lean.Json.compress` (`Std.TreeMap String Json`), even when `serde_json`'s
+/// `preserve_order` feature is enabled.
+pub(crate) fn canonical_lean_json(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(canonical_lean_json).collect())
+        }
+        serde_json::Value::Object(map) => {
+            let mut entries: Vec<(String, serde_json::Value)> = map
+                .into_iter()
+                .map(|(k, v)| (k, canonical_lean_json(v)))
+                .collect();
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            serde_json::Value::Object(entries.into_iter().collect())
+        }
+        other => other,
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 struct LeanOptionsMap {
     entries: Vec<(LeanName, OptVal)>,
@@ -349,18 +369,20 @@ impl LeanOptionsMap {
         let frontend = frontend?;
         let mut sorted = self.entries.clone();
         sorted.sort_by(|(a, _), (b, _)| a.quick_cmp(b));
-        let arr: Vec<serde_json::Value> = sorted
-            .into_iter()
-            .map(|(k, v)| {
-                let stripped = k.strip_weak_prefix().to_string_escaped();
-                let is_fe = frontend.contains(&stripped);
-                serde_json::json!({
-                    "name": k.to_string_escaped(),
-                    "value": v.to_json(),
-                    "frontend": is_fe,
+        let arr = canonical_lean_json(serde_json::Value::Array(
+            sorted
+                .into_iter()
+                .map(|(k, v)| {
+                    let stripped = k.strip_weak_prefix().to_string_escaped();
+                    let is_fe = frontend.contains(&stripped);
+                    serde_json::json!({
+                        "name": k.to_string_escaped(),
+                        "value": v.to_json(),
+                        "frontend": is_fe,
+                    })
                 })
-            })
-            .collect();
+                .collect(),
+        ));
         let json = serde_json::to_string(&arr).expect("serialize LeanOptions");
         Some(RawValue::from_string(json).expect("valid RawValue"))
     }
@@ -2548,5 +2570,54 @@ root = "MyLib.Main"
         let res = resolve_workspace(&root, Path::new("/opt/lean"), "leap-test", "tc-test", None);
         assert!(matches!(res, NativeTomlResult::Fallback));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn canonical_lean_json_sorts_arbitrary_nested_objects() {
+        let raw = serde_json::json!({
+            "z": 1,
+            "a": { "zebra": true, "alpha": [{ "y": 2, "b": 3 }] },
+            "m": "ok"
+        });
+        let canon = canonical_lean_json(raw);
+        assert_eq!(
+            serde_json::to_string(&canon).unwrap(),
+            r#"{"a":{"alpha":[{"b":3,"y":2}],"zebra":true},"m":"ok","z":1}"#
+        );
+    }
+
+    #[test]
+    fn lean_options_json_matches_lake_options_canonical_bytes() {
+        let mut fe = FxHashSet::default();
+        fe.insert(String::from("linter.missingDocs"));
+        fe.insert(String::from("autoImplicit"));
+        fe.insert(String::from("maxSynthPendingDepth"));
+        fe.insert(String::from("pp.unicode.fun"));
+
+        // Exact output of Lean's `LakeOptions.leanOptionsJ` (`Lean.Json.mkObj` + `Json.compress`,
+        // which sorts object keys alphabetically as `Std.TreeMap String Json`).
+        let mut batteries = LeanOptionsMap::default();
+        batteries.insert(LeanName::parse("linter.missingDocs").unwrap(), OptVal::Bool(true));
+        let batteries_raw = batteries.to_raw_json(Some(&fe)).unwrap();
+        assert_eq!(
+            batteries_raw.get(),
+            r#"[{"frontend":true,"name":"linter.missingDocs","value":true}]"#
+        );
+
+        let mut multi = LeanOptionsMap::default();
+        multi.insert(LeanName::parse("pp.unicode.fun").unwrap(), OptVal::Bool(true));
+        multi.insert(LeanName::parse("autoImplicit").unwrap(), OptVal::Bool(false));
+        multi.insert(LeanName::parse("maxSynthPendingDepth").unwrap(), OptVal::Nat(3));
+        multi.insert(LeanName::parse("weak.linter.mathlibStandardSet").unwrap(), OptVal::Bool(true));
+        let multi_raw = multi.to_raw_json(Some(&fe)).unwrap();
+        assert_eq!(
+            multi_raw.get(),
+            concat!(
+                r#"[{"frontend":true,"name":"maxSynthPendingDepth","value":3},"#,
+                r#"{"frontend":false,"name":"weak.linter.mathlibStandardSet","value":true},"#,
+                r#"{"frontend":true,"name":"pp.unicode.fun","value":true},"#,
+                r#"{"frontend":true,"name":"autoImplicit","value":false}]"#
+            )
+        );
     }
 }

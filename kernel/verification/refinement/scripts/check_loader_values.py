@@ -7,9 +7,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
+from external_values.stamped import build_stamp, stamped_kernel
 
-from check_external_templates import GEN, MODELS, ROOT, parse_defined_names
+from check_external_templates import MODELS, ROOT, parse_defined_names
 
 LOADER = Path(__file__).parent / "loader"
 CASTS = {
@@ -133,20 +133,12 @@ def write_coverage(counts, contract_cases):
 
 
 def main():
-    stamp = dict(line.split(" ", 1) for line in (GEN / "Generated.stamp").read_text().splitlines())
-    if stamp["patches"] != "none" or stamp["mode"] != "whole":
-        raise ValueError("the loader contract requires an unpatched whole extraction")
+    stamp = build_stamp()
     subprocess.run(["lake", "build", "Kernel"], cwd=ROOT, check=True)
     for check in ("CastUses.lean", "UnusedExternals.lean"):
         subprocess.run(["lake", "env", "lean", "-DmaxHeartbeats=20000", str(LOADER / check)], cwd=ROOT, check=True)
-    with tempfile.TemporaryDirectory() as workspace:
-        temp = Path(workspace)
-        archive = temp / "kernel.tar"
-        with archive.open("wb") as stream:
-            subprocess.run(["git", "archive", stamp["commit"], "kernel"], cwd=ROOT.parents[2], stdout=stream, check=True)
-        subprocess.run(["tar", "-xf", str(archive)], cwd=temp, check=True)
-        kernel = temp / "kernel"
-        (kernel / "examples").mkdir(exist_ok=True)
+    with stamped_kernel() as kernel:
+        temp = kernel.parent
         example = kernel / "examples/loader_values"
         shutil.copytree(kernel / "src", example)
         shutil.copyfile(LOADER / "values.rs", example / "main.rs")
@@ -173,7 +165,7 @@ def main():
         if not match:
             raise ValueError(f"invalid build-script fingerprint: {abi_line}")
         fingerprint = 0xcbf29ce484222325
-        inputs = sorted((p for p in (kernel / "src").rglob("*") if p.suffix in {".rs", ".ndjson"}),
+        inputs = sorted((p for p in (kernel / "src").rglob("*") if p.suffix == ".rs"),
                         key=lambda p: p.parts)
         for source in inputs:
             for byte in source.read_bytes():
@@ -287,11 +279,10 @@ def main():
         print(checked.stdout, end="")
         checked.check_returncode()
         receipts = re.findall(r"^LoaderCaseReference (\S+) (\S+)$", checked.stdout, re.M)
-        references = {target for theorem, target in receipts if theorem.startswith("LoaderHostRows.")}
+        references = {(target, theorem) for theorem, target in receipts if theorem.startswith("LoaderHostRows.")}
         rejection = "Kernel.flat.Rejection.into_io"
         if sum(name == rejection and theorem.startswith("LoaderValueCase.") for theorem, name in receipts) != len(rejections):
             raise ValueError("the rejection arms lack a checked reference to into_io")
-        references.add(rejection)
         # A perturbed Rust display must fail the same equation as the positive observation.
         control = temp / "RejectionMessageControl.lean"
         control.write_text("import Kernel\nopen Aeneas Aeneas.Std Result Kernel\n"
@@ -308,7 +299,7 @@ def main():
         print(f"Checked fingerprint {match[1]}, {len(rejections)} rejections, {len(refusals)} thaw refusals, "
               f"{len(dense_ranges)} dense ranges, {len(seen)} casts, "
               f"{2 * library_cases['slice-array']} slice/array comparisons and {library_cases['range-clone']} "
-              f"range clones at {stamp['commit']}.")
+              f"range clones at {stamp['sources']}.")
 
         return direct, set(contract_cases), references
 

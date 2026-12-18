@@ -2780,7 +2780,7 @@ theorem witness_empty_drops_unwind_write_bootstrap (src : std.path.PathBuf) :
 end WriteBootstrapWitnesses
 
 
-/-! ### Witness A: Refined `NoReuseAfterUnwind` on `sessionDiscipline` (Astra #1 / Fable)
+/-! ### Witness A: Refined `NoReuseAfterUnwind` on `sessionDiscipline`
 
 After an unwound `commitCp 0 (0, 0)`:
 1. Dropping the live shared `Checkpoint` token (`dropPublic (.token (0, 0))`) — and dropping the
@@ -2965,7 +2965,7 @@ theorem rollbackCp_unwind_keeps_moved_token_unusable
 
 end SessionDisciplineCallerWitnesses
 
-/-! ### Witness B: Nested `.onceLockGetOrInit` unwind via `leaveUnwoundSite` (Astra #2 / Fable)
+/-! ### Witness B: Nested `.onceLockGetOrInit` unwind via `leaveUnwoundSite`
 
 1. `nested_site_unwind_after_guard_pop`: inside a nested `.site (.onceLockGetOrInit ...)` frame
    holding a mutex guard, `unwindMutex` sets `uChild = true` and pops the guard, and then

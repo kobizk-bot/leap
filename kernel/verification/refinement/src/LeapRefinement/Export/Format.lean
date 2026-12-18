@@ -5,7 +5,7 @@ public import LeapRefinement.Export.Json
 /-!
 # The trusted export format
 
-`decode` of `ideas/kernel-end-statement.md` §4.1 for the trusted export format: the NDJSON export format of
+The `decode` specification for the trusted export format: the NDJSON export format of
 lean4export, written against its format document for version 3.1.0 (`format_ndjson.md` and the writer
 `Export.lean` of `leanprover/lean4export@5a9a355dc6c5fd82b69058d433e2ae2e8dfbf8fe`).
 

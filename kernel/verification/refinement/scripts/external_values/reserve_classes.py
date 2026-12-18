@@ -23,7 +23,7 @@ PRELUDE = "import Kernel.FunsExternal\nopen Aeneas Aeneas.Std Result Kernel\n"
 RELEASE_ENV = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": "-Cdebug-assertions=no\x1f-Coverflow-checks=no"}
 
 def measure(output):
-    """Probe the real local tables in an isolated archive of the stamped source."""
+    """Probe the real local tables in an isolated copy of the stamped source."""
     from external_values.stamped import stamped_kernel
     here = Path(__file__).parent
     with stamped_kernel() as kernel:

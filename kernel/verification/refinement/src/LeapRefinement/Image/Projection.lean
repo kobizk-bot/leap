@@ -5,7 +5,7 @@ public import LeapRefinement.Image.Bootstrap
 /-!
 # The decoded projection of an image
 
-`image-interface.md`, "Image representation and observations": the independent traversal of a
+The independent traversal of a
 whole image. After the directory checks it decodes every record of the name, level, literal
 (`NATS`, `STRS`), packed-node (node and metadata) and declaration sections in order, validates the
 sorted `FREE_BOUNDS` table, and decodes the bootstrap registry with its own cursor (an export base

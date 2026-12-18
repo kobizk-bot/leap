@@ -9,17 +9,16 @@ meta import Model.ProofParts
 /-!
 # Container constructor validity (`Model.Inductive.CtorValid`, N4 and N5′)
 
-Milestone 1c §5 (`ctor-valid.md`):
-- §1: `wr`, `wrRec`, `auxIsChild`, `defAuxOrdCtx`, `defAuxOrdCtx_to_ctorOrdCtx`, `auxEntry_not_seed`,
+- `wr`, `wrRec`, `auxIsChild`, `defAuxOrdCtx`, `defAuxOrdCtx_to_ctorOrdCtx`, `auxEntry_not_seed`,
   `nonChildBefore`, `ordBefore_ordCut`, `ordToDefAuxRen`, `ordBefore_wrRec`,
   `ordToDefAuxRen_avoids`, `ordCtx_ren_wf`.
-- §2: `aux_ord_walk_setup`, Subcase A / Subcase B walk comparison, `pi_tele_levels_noRec`,
+- `aux_ord_walk_setup`, Subcase A / Subcase B walk comparison, `pi_tele_levels_noRec`,
   `aux_ordChild_teleSmall`, `evPos`, `aux_ordNonChild_defAux`, `aux_ordNonChild`, `aux_ordChild`,
   `aux_targetNoHere`.
-- §3: `SpecOrigin`, `abstractParam_copyLevels_instTerms`, `specOrigin_hitData`, `specOrigin_init`,
+- `SpecOrigin`, `abstractParam_copyLevels_instTerms`, `specOrigin_hitData`, `specOrigin_init`,
   `SpecOrigin.{substOne, step, peel, head_occ, head_priv}`, `auxRecTargetKeyMatch`,
   `aux_recField_isRec`, `aux_recField_valid`, `auxRecTargetIdx`, `auxRecTargetMatch`.
-- §4: `nestedCtorValid`, `cert_child_exit`, `cert_rec_exit`, `cert_rec_key_sibling`,
+- `nestedCtorValid`, `cert_child_exit`, `cert_rec_exit`, `cert_rec_key_sibling`,
   `cert_rec_key_aux_spec`.
 -/
 
@@ -605,13 +604,6 @@ theorem SpecOrigin.apps {f f' : OpenTerm} {xs xs' : List OpenTerm}
   | nil => exact hf
   | cons ha _ ih => exact ih (.app hf ha)
 
-private theorem openTerm_mapVars_apps_cv (f : Nat → Nat → OpenTerm) (g : Nat → Nat → OpenTerm)
-    (d : Nat) (h : OpenTerm) (xs : List OpenTerm) :
-    (h.apps xs).mapVars f g d = (h.mapVars f g d).apps (xs.map (OpenTermH.mapVars f g d)) := by
-  induction xs generalizing h with
-  | nil => rfl
-  | cons x xs ih => exact ih (.app h x)
-
 private theorem openTerm_mapVars_id_closed_cv {f : Nat → Nat → OpenTerm} {g : Nat → Nat → OpenTerm}
     (hf : ∀ d i, i < d → f d i = .bound i)
     (hg : ∀ d y, g d y = .free y) :
@@ -649,7 +641,7 @@ private theorem openTerm_closedAt_mono_cv {t : OpenTerm} {d₁ d₂ : Nat} (hle 
 
 private theorem openTerm_substOne_apps_cv (v : OpenTerm) (d : Nat) (f : OpenTerm) (xs : List OpenTerm) :
     (f.apps xs).substOne v d = (f.substOne v d).apps (xs.map (OpenTermH.substOne · v d)) :=
-  openTerm_mapVars_apps_cv _ _ d f xs
+  OpenTermH.mapVars_apps _ _ d f xs
 
 private theorem openTerm_substOne_of_closedAt_cv {t : OpenTerm} (hcl : t.ClosedAt 0) (v : OpenTerm) (d : Nat) :
     t.substOne v d = t :=
@@ -693,7 +685,7 @@ private theorem specOrigin_shift_aux
       (x'.mapVars (fun d' i => .bound (if i < d' then i else i + n)) (fun _ y => .free y) d) := by
   match h with
   | @SpecOrigin.occ _ _ _ _ _ _ _ _ _ _ _ nm rest rest' hn hrest =>
-    rw [openTerm_mapVars_apps_cv, openTerm_mapVars_apps_cv, List.map_append, List.map_append]
+    rw [OpenTermH.mapVars_apps, OpenTermH.mapVars_apps, List.map_append, List.map_append]
     have h1 : (P_K.map (OpenTermH.free (Hd := SessionHead))).map
         (OpenTermH.mapVars (fun d' i => .bound (if i < d' then i else i + n)) (fun _ y => .free y) d) =
         P_K.map (OpenTermH.free (Hd := SessionHead)) := by
@@ -720,7 +712,7 @@ private theorem specOrigin_shift_aux
           (ih fun y hy => hsz y (List.mem_cons_of_mem _ hy))
     exact .occ hn (hfa hrest fun y hy => sizeOf_lt_apps_cv (List.mem_append_right _ hy))
   | @SpecOrigin.priv _ _ _ _ _ _ _ _ _ _ _ a₁ lsK rest rest' hrest =>
-    rw [openTerm_mapVars_apps_cv, openTerm_mapVars_apps_cv, List.map_append, List.map_append]
+    rw [OpenTermH.mapVars_apps, OpenTermH.mapVars_apps, List.map_append, List.map_append]
     have h1 : (P_K.map (OpenTermH.free (Hd := SessionHead))).map
         (OpenTermH.mapVars (fun d' i => .bound (if i < d' then i else i + n)) (fun _ y => .free y) d) =
         P_K.map (OpenTermH.free (Hd := SessionHead)) := by
@@ -2008,7 +2000,8 @@ private theorem dexpr_copyLevels_piDomainAt {Hd : Type} {ps : List Name} {ls : L
   | .proj _ _ _, _, _, _, _, hdom | .natLit _, _, _, _, _, hdom | .strLit _, _, _, _, _, hdom => by
     simp [DExpr.piDomainAt] at hdom
 
-private theorem dexpr_copyLevels_peelPis {Hd : Type} {ps : List Name} {ls : List RawUniv} :
+/-- Copying levels commutes with peeling a prefix of Pi binders. -/
+theorem dexpr_copyLevels_peelPis {Hd : Type} {ps : List Name} {ls : List RawUniv} :
     ∀ (k : Nat) {e copied body : DExpr Hd},
       DExpr.copyLevels ps ls e = some copied → DExpr.peelPis k e = some body →
       ∃ body', DExpr.peelPis k copied = some body' ∧ DExpr.copyLevels ps ls body = some body'
@@ -2093,7 +2086,7 @@ private theorem partialRepl_openAtDepth_aux {P : List OpenBinderT} {lsB : List U
   match h with
   | @PartialRepl.hit _ _ _ a rest_s rest_b hrest =>
     have happs : ∀ f rs, openAtDepth cb xs (f.apps rs) = (openAtDepth cb xs f).apps (rs.map (openAtDepth cb xs)) :=
-      fun f rs => openTerm_mapVars_apps_cv _ _ 0 f rs
+      fun f rs => OpenTermH.mapVars_apps _ _ 0 f rs
     rw [happs, happs, List.map_append, List.map_append]
     have hps : (reg[a].key.abstractedParams.map (dexprOpenAt P)).map (openAtDepth cb xs) =
         reg[a].key.abstractedParams.map (dexprOpenAt P) := by
@@ -2239,7 +2232,8 @@ private theorem replaceCtorsAt_queue_sync {Hd Pl : Type} {containers primary pri
     obtain ⟨e2, h2, q2⟩ := ih
     exact ⟨e1 ++ e2, by rw [h2, h1, List.append_assoc], by rw [q2, q1, List.map_append, List.append_assoc]⟩
 
-private theorem replaceCtorsAt_getElem {Hd Pl : Type} {containers primary privAt litSupport np lsB}
+/-- Elementwise projection of `ReplaceCtorsAt` to each constructor body replacement. -/
+theorem replaceCtorsAt_getElem {Hd Pl : Type} {containers primary privAt litSupport np lsB}
     {cs outs σ τ}
     (hrc : ReplaceCtorsAt (Hd := Hd) (Pl := Pl) containers primary privAt litSupport np lsB cs σ outs τ) :
     outs.length = cs.length ∧
@@ -2533,7 +2527,7 @@ theorem blockLayoutPos_regAllocInv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
   exact replaceQueueAt_catalogue_regAllocInv P.denotes.nodup
     hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.1 hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
-/-- Every registry entry of a `BlockLayoutPos` over `P` has a distinct key (`zero-graph.md` §2). -/
+/-- Every registry entry of a `BlockLayoutPos` over `P` has a distinct key. -/
 theorem registry_keys_nodup {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) :
     (syn.registry.map (·.key)).Nodup :=
@@ -2771,7 +2765,7 @@ theorem entry_installed_ctor_link {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
           ((syn.registry[a.val]'a.isLt).specializedCtorBodies[c_K.val]'(Nat.lt_of_lt_of_eq c_K.isLt hspecLen.symm)) σ₁ out_b τ₁ :=
   entry_installed_ctor_link_aux hlay a (bev.entry a).sort (bev.reads.2.2.2.2.2.1 a).1 inst
 
-/-! ### 6. Canonical walks (`CanonWalk`), `partial-replacement.md` §4, and walk typing -/
+/-! ### 6. Canonical walks (`CanonWalk`) and walk typing -/
 
 /-- Canonicalized field walk: `ExposeStepCanon` + `UnannotatesT` on `.pi` domains. -/
 inductive CanonWalk (rows₀ : List Row) (unary binary : List Name) :
@@ -2840,7 +2834,7 @@ theorem canonWalk_mono_rows {rows₁ rows₂ : List Row} {unary binary : List Na
     · exact Or.inr (Or.inr ⟨n, us, rest, r, v, h, hsp, hsub r hr, rest2⟩)
   | peel hu _ ih => exact .peel hu ih
 
-/-- Backward `PartialRepl` pullback of a `CanonWalk` (`partial-replacement.md` §4):
+/-- Backward `PartialRepl` pullback of a `CanonWalk`:
 every canonical walk on a replaced body pulls back to a canonical walk on the public source
 with `PartialRepl`-related peeled domains and exit. -/
 theorem canonWalk_partialRepl_bwd {P : List OpenBinderT} {lsB : List ULevel} {reg : Registry}
@@ -3665,7 +3659,8 @@ where
 
 /-! ### 7. `abstractParam_copyLevels_instTerms`, `DExprUniformOccs`, `specOrigin_init`, and `aux_recField_isRec` -/
 
-private theorem openAtDepth_lift_closed (xs : List Nat) (amount : Nat) :
+/-- Lifting a `DExpr` closed at `cutoff + xs.length` by `amount` cancels shifting `openAtDepth`'s cutoff by `amount`. -/
+theorem openAtDepth_lift_closed (xs : List Nat) (amount : Nat) :
     ∀ (d : DExpr SessionHead) (cutoff : Nat),
       (dexprToOpen d).ClosedAt (cutoff + xs.length) →
       openAtDepth (cutoff + amount) xs (dexprToOpen (DExpr.lift amount cutoff d)) =
@@ -3872,7 +3867,7 @@ private theorem abstractParam_copyLevels_instTerms_gen
 
 /-- `DExpr.abstractParam` commutes with `DExpr.copyLevels` and `DExpr.instTerms`:
 specializing an argument at depth `cb` then opening `P` at depth `cb` equals specializing the
-abstracted parameter at depth `0` then opening `P` at depth `0` (`ctor-valid.md` §3.1). -/
+abstracted parameter at depth `0` then opening `P` at depth `0`. -/
 theorem abstractParam_copyLevels_instTerms
     {kLevels : List Name} {ls : List RawUniv}
     {np_c cb : Nat} {absParams : List (DExpr SessionHead)} {P : List OpenBinderT}
@@ -4905,34 +4900,6 @@ private theorem dexpr_closedAt_abstractParam (np : Nat) :
     intro y h; simp only [DExpr.abstractParam, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at h
     obtain ⟨sy, hsy, rfl⟩ := h; exact ihs inner0 sy hsy
 
-private theorem dexpr_closedAt_copyLevels {ps : List Name} {ls : List RawUniv} :
-    ∀ {d d' : DExpr SessionHead} {n : Nat},
-      (dexprToOpen d).ClosedAt n → DExpr.copyLevels ps ls d = some d' → (dexprToOpen d').ClosedAt n := by
-  intro d; induction d with
-  | bound _ | natLit _ | strLit _ =>
-    intro _ _ hcl hc; simp only [DExpr.copyLevels, Option.some.injEq] at hc; subst hc; exact hcl
-  | sort _ =>
-    intro _ _ _ hc; simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc; obtain ⟨_, _, rfl⟩ := hc; trivial
-  | const _ _ =>
-    intro _ _ _ hc; simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc; obtain ⟨_, _, rfl⟩ := hc; trivial
-  | app _ _ ih1 ih2 =>
-    intro _ _ ⟨h1, h2⟩ hc
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc; exact ⟨ih1 h1 hc1, ih2 h2 hc2⟩
-  | lam _ _ ih1 ih2 | pi _ _ ih1 ih2 =>
-    intro _ _ ⟨h1, h2⟩ hc
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc; exact ⟨ih1 h1 hc1, ih2 h2 hc2⟩
-  | letE _ _ _ ih1 ih2 ih3 =>
-    intro _ _ ⟨h1, h2, h3⟩ hc
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, _, hc3, rfl⟩ := hc; exact ⟨ih1 h1 hc1, ih2 h2 hc2, ih3 h3 hc3⟩
-  | proj _ _ _ ih =>
-    intro _ _ h1 hc
-    simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc
-    obtain ⟨w, hc1, rfl⟩ := hc
-    exact ih (d' := w) h1 hc1
-
 private theorem dexpr_closedAt_lift {k : Nat} :
     ∀ {e : DExpr SessionHead} {n c : Nat},
       (dexprToOpen e).ClosedAt n → (dexprToOpen (DExpr.lift k c e)).ClosedAt (n + k) := by
@@ -5378,7 +5345,8 @@ private theorem specOrigin_of_replaceBodyAt
 
 /-! #### Field extraction helpers & `specOrigin_init` -/
 
-private theorem dexpr_peelPis_closedAt :
+/-- Peeling `k` products increases the available binder depth by `k`. -/
+theorem dexpr_peelPis_closedAt :
     ∀ (k : Nat) {n : Nat} {d d' : DExpr SessionHead},
       (dexprToOpen d).ClosedAt n → DExpr.peelPis k d = some d' →
       (dexprToOpen d').ClosedAt (n + k)
@@ -5417,7 +5385,8 @@ private theorem foldl_app_ne_pi {Hd : Type} {f A B : DExpr Hd} {xs : List (DExpr
   | nil => exact hf A B
   | cons x rest ih => exact ih fun _ _ h => by cases h
 
-private theorem privApp_ne_pi {Hd : Type} (privAt : Nat → Hd) (np : Nat) (lsB : List RawUniv)
+/-- A private auxiliary application `privApp` is never a `Π`-type. -/
+theorem privApp_ne_pi {Hd : Type} (privAt : Nat → Hd) (np : Nat) (lsB : List RawUniv)
     (cb a : Nat) (args : List (DExpr Hd)) (A B : DExpr Hd) :
     privApp privAt np lsB cb a args ≠ .pi A B :=
   foldl_app_ne_pi fun _ _ h => by cases h
@@ -5938,7 +5907,7 @@ private theorem specOrigin_init_unpacked
     SpecOriginInitField bev a sig_eq layoutK rows_subK head_eqK rolesK c g θ fl :=
   specOrigin_init_unpacked_parts hlay bev a sig_eq layoutK rows_subK head_eqK rolesK c g θ fl
 
-/-- Entry from `inst.syn` (`ctor-valid.md` §3.1): the opened field `g` of `inst.syn.outss[e.sort][c]`
+/-- Entry from `inst.syn`: the opened field `g` of `inst.syn.outss[e.sort][c]`
 is `SpecOrigin`-related to `s_0` (from `syn.registry[a].specializedCtorBodies[c]`), and `s_0` is
 `PartialRepl`-related to the written field `syn.fields (Fin.natAdd p a) c_aux [g]`. -/
 theorem specOrigin_init {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
@@ -6288,7 +6257,7 @@ theorem specOrigin_init_ret {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : 
   exact specOrigin_init_ret_unpacked hlay bev a sig_eq layoutK rows_subK head_eqK rolesK c θ fl
     (fun q => hθP q.val q.isLt _) hθex (fun j => hflex j.val j.isLt _)
 
-/-! ### 7. `aux_recField_isRec` and unparameterized §1 prefix alignment -/
+/-! ### 7. `aux_recField_isRec` and unparameterized prefix alignment -/
 
 /-- No constant node `.const nm _` in `t` has `nm ∈ N` (weaker than `OpenTerm.mentions = false`
 because it does not restrict `.natLit`/`.strLit`). -/
@@ -7688,7 +7657,8 @@ private theorem partialRepl_spine_constName {P : List OpenBinderT} {lsB : List U
 
 /-! #### Bridging `DExpr.Mentions`, `OpenTerm.mentions`, `ClosedAt`, and `AllPrivGood` -/
 
-private theorem openTerm_mentions_mono {a₁ a₂ : List SessionHead}
+/-- `OpenTerm.mentions` is monotone in the tracked head list. -/
+theorem openTerm_mentions_mono {a₁ a₂ : List SessionHead}
     (hsub : ∀ x ∈ a₁, x ∈ a₂) :
     ∀ {t : OpenTerm}, OpenTerm.mentions a₁ t = true → OpenTerm.mentions a₂ t = true := by
   intro t; induction t with
@@ -7714,7 +7684,8 @@ private theorem openTerm_mentions_mono {a₁ a₂ : List SessionHead}
     · exact Or.inl (Or.inr (ih2 h2))
     · exact Or.inr (ih3 h3)
 
-private theorem openTerm_mentions_lvlMapEq {active : List SessionHead} :
+/-- `OpenTerm.mentions` is invariant under level-only rewrites (`OpenTermH.LvlMapEq`). -/
+theorem openTerm_mentions_lvlMapEq {active : List SessionHead} :
     ∀ {t₁ t₂ : OpenTerm}, OpenTermH.LvlMapEq t₁ t₂ →
       OpenTerm.mentions active t₁ = OpenTerm.mentions active t₂ := by
   intro t₁ t₂ h
@@ -9178,7 +9149,7 @@ finish_proof aux_recField_isRec_unpacked := by
       ⟨r_tk, hr_tk_mem, hnm_tk, by rw [hkind_tk]; rfl⟩
       hbmSp1 hprZ hmentZ hcwB2 htailB_lvl hexitAtB
 
-/-- Purely syntactic prerequisite (`ctor-valid.md` §1): every native recursive field `r_f` of
+/-- Purely syntactic prerequisite: every native recursive field `r_f` of
 container constructor `(a, c)` exits recursively in the block's expanded walk at `wrRec bev a c r_f`
 with a target entry `k'` satisfying `auxRecTargetKeyMatch`. -/
 theorem aux_recField_isRec {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
@@ -9193,7 +9164,7 @@ theorem aux_recField_isRec {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : L
   rcases inst with ⟨P₀, bK, synK, rsK, bevK, extK, sig_eq, layoutK, rows_subK, head_eqK, rolesK⟩
   exact aux_recField_isRec_unpacked hlay bev hprov a c r_f sig_eq layoutK rows_subK head_eqK rolesK
 
-/-! #### Unparameterized §1 prefix alignment (`ordBefore_ordCut`, `ordToDefAuxRen`, `ordBefore_wrRec`, `ordToDefAuxRen_avoids`) -/
+/-! #### Unparameterized prefix alignment (`ordBefore_ordCut`, `ordToDefAuxRen`, `ordBefore_wrRec`, `ordToDefAuxRen_avoids`) -/
 
 private theorem aux_recField_exits_rec {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
@@ -9206,7 +9177,7 @@ private theorem aux_recField_exits_rec {P : Pred} {b : BlockDecl} {syn : BlockSy
   exact ⟨k', idx_b, hex⟩
 
 /-- The ordinary-exit written fields before `ordCut k` are the non-child ordinary fields before `k`,
-in order (`ctor-valid.md` §1). -/
+in order. -/
 theorem ordBefore_ordCut {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
@@ -9217,7 +9188,7 @@ theorem ordBefore_ordCut {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : Lis
   obtain ⟨inst⟩ := hprov (bev.entry a).η (auxEntry_not_seed P b syn bev a)
   exact ordBefore_ordCut_of_rec bev a c inst (aux_recField_exits_rec hlay bev hprov a c) k hk
 
-/-- Monotone renaming `ordCtx P ev (ordCut k hk) _ ↪ defAuxOrdCtx a c k hk` (`ctor-valid.md` §1). -/
+/-- Monotone renaming `ordCtx P ev (ordCut k hk) _ ↪ defAuxOrdCtx a c k hk`. -/
 def ordToDefAuxRen {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
@@ -9233,7 +9204,7 @@ def ordToDefAuxRen {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     ⟨bev.fe.np + ((nonChildBefore bev a c k hk)[v.val - bev.fe.np]'(by omega)).val, by omega⟩
 
 /-- At the written position of a native recursive field, the ordinary-only context is the one at an
-ordinary cut (`ctor-valid.md` §1). -/
+ordinary cut. -/
 theorem ordBefore_wrRec {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
@@ -9246,7 +9217,7 @@ theorem ordBefore_wrRec {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List
   obtain ⟨inst⟩ := hprov (bev.entry a).η (auxEntry_not_seed P b syn bev a)
   exact ordBefore_wrRec_of_rec bev a c inst (aux_recField_exits_rec hlay bev hprov a c) r_f
 
-/-- `ordToDefAuxRen` misses every position marked `true` by `childAvoidMask` (`ctor-valid.md` §1). -/
+/-- `ordToDefAuxRen` misses every position marked `true` by `childAvoidMask`. -/
 theorem ordToDefAuxRen_avoids {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))

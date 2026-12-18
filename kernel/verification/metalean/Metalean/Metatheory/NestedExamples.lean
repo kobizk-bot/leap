@@ -24,7 +24,7 @@ and `IsStructure.projectable`:
 3. `forestEnv`: `List`, parameterized nested `PTree (A : Type) : Type`, and `Forest` nested
    through the nested container `PTree` (with two mutually recursive auxiliary views
    `PTree Forest` and `List (PTree Forest)`).
-4. Edge examples from `ideas/kernel-soundness/nested-inductive-metatheory.md`:
+4. Edge examples from `lab/ideas/kernel-soundness/nested-inductive-metatheory.md`:
    - `bigIxEnv`: `BigIx : Type 1 → Type` (unrestricted index universe `(M2)`);
    - `rgTreeEnv`: `RGBox.{u}` and `RGTree.{u}` with `node : (Prop → RGBox.{u} RGTree) → RGTree`
      (unrestricted recursive-field binder universe `(M4)`);

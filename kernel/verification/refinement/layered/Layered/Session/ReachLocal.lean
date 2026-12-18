@@ -6,9 +6,7 @@ import Layered.Check.PooledNameRows
 import Layered.Check.PoolRelease
 
 /-!
-# Calls that leave an input's reading alone
-
-Releasing checking memory replaces the pooled stores by released copies that keep their verdicts (`PoolReleased.mem`), and a view call on idle views keeps them idle (`ViewCallOp.run_idle`).
+# View calls preserving idle views
 -/
 
 set_option autoImplicit false
@@ -16,28 +14,6 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 
 namespace Layered.Session
-
-section Release
-
-open Layered.Check
-
-variable {inp : parse.Input} {b : Bool}
-
-end Release
-
-section Stores
-
-open Layered.Check
-
-variable {inp : parse.Input} {v : alloc.vec.Vec nbe.Store}
-
-theorem PoolReleased.mem (h : PoolReleased inp.stores v) {s : nbe.Store} (hs : s ∈ v.val) :
-    ∃ old ∈ inp.stores.val, nbe.Store.release_values old = Result.ok s := by
-  obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hs
-  obtain ⟨old, hold, hrel⟩ := h.2 k _ (List.getElem?_eq_getElem hk)
-  exact ⟨old, List.mem_of_getElem? hold, hrel⟩
-
-end Stores
 
 section Naming
 

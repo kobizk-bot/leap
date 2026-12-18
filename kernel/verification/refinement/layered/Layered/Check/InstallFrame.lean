@@ -35,7 +35,7 @@ theorem InputOuterEq.trans {a b c : parse.Input}
   exact ⟨a1.trans b1, a2.trans b2, a3.trans b3, a4.trans b4, a5.trans b5, a6.trans b6, a7.trans b7,
     a8.trans b8, a9.trans b9, a10.trans b10⟩
 
-/-- m3-inductive §2.4: the fields of the input a block check may change between its entry `s` and a stage `cur`: the
+/-- The fields of the input a block check may change between its entry `s` and a stage `cur`: the
 terms, the environment, the cached context and its generation counter, the package verdicts, the string-package flag,
 the dependency, level-parameter and parameter-mask memos with their work lists and undo log, and the transaction flag.
 Every other field (the jobs, the store pool, the fingerprints, the views, the parser maps, the base verdicts, the

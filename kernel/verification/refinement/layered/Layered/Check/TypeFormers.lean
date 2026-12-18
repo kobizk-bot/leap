@@ -339,7 +339,7 @@ private theorem former_ensure_sort {G : Ghost} {Δ : Ctx} {ck ck' : check.Checke
   cases answer with
   | Err err => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok w =>
-    obtain ⟨G1, hq, hck, hlt, hwc, hclean, _⟩ := checker_whnf_ok hinv ho he hw
+    obtain ⟨G1, hq, hck, hlt, hwc, hclean, -, -⟩ := checker_whnf_ok hinv ho he hw
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     peel h as ⟨nv, hview⟩
     cases nv with
@@ -961,7 +961,7 @@ private theorem former_binder_ok {ck : check.Checker} {np count : Usize} {first 
     | Err _ =>
       cases Result.ok_injective hE
     | Ok l =>
-      obtain ⟨G1, hqI, hckI, τ, u, hlv, -, -⟩ := infer_sort_post hinv ho hinf
+      obtain ⟨G1, hqI, hckI, τ, u, hlv, -, -, -⟩ := infer_sort_post hinv ho hinf
       have hgI' : ckI.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hckI).trans rfl
       obtain ⟨⟨ckM, i1⟩, hmx, hE1⟩ := bind_eq_ok hE
       obtain ⟨⟨a1, ckU⟩, hun, hE2⟩ := bind_eq_ok hE1
@@ -1193,7 +1193,7 @@ theorem former_tele_loop_ok :
         have hty2 : ty2.val < termLen t1.scope := by
           obtain ⟨n0, hc0⟩ := rtd_cell hr2
           exact termCell_some_lt hq2.outer.store.terms.store.packed hc0
-        obtain ⟨G2, hq3, hck2, hlt2, hcert, hclw, hlitw⟩ := checker_whnf_ok
+        obtain ⟨G2, hq3, hck2, hlt2, hcert, hclw, hlitw, -⟩ := checker_whnf_ok
           (ck := { ck1 with en := { ck1.en with t := t1 } }) (ck' := ck2) (e := ty2) (w := val)
           hq2.inv hq2.outer hty2 hwh
         have hgad2 : ck2.gadgets = ck1.gadgets := (congrArg check.Checker.gadgets hck2).trans rfl
@@ -1543,7 +1543,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     have := (Prod.mk.inj (Result.ok_injective hA)).1
     cases this
   | Ok w =>
-    obtain ⟨G1, hq1, hck1, hlt, hc, hclw, hlitw⟩ := checker_whnf_ok hinv ho hty hw
+    obtain ⟨G1, hq1, hck1, hlt, hc, hclw, hlitw, -⟩ := checker_whnf_ok hinv ho hty hw
     have hg1 : ck1.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hck1).trans rfl
     obtain ⟨s, hs, hB⟩ := bind_eq_ok hA
     have hrec := former_tele_loop_ok ck1 ty np first params w 0#usize none s hs G1 Δ hq1.inv hq1.outer
@@ -1839,7 +1839,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
       cases Result.ok_injective hB
       cases hout
     | Ok _ =>
-      obtain ⟨G1, hq1, hck1, τ, u, -, hre1, hre2⟩ := infer_sort_post hinv ho hinf
+      obtain ⟨G1, hq1, hck1, τ, u, -, hre1, hre2, -⟩ := infer_sort_post hinv ho hinf
       have hg1 : ck1.gadgets = ck.gadgets := (congrArg check.Checker.gadgets hck1).trans rfl
       obtain ⟨⟨r1, ck2, params1⟩, htel, hC⟩ := bind_eq_ok hB
       cases r1 with

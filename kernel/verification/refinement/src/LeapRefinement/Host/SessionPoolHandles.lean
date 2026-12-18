@@ -15,9 +15,7 @@ Every pool read of a session entry lies inside `Kernel.parse.Input.check_queued_
 (`dispatch_batch` → `dispatch` ×2 → `dispatch_loop` ×2 + `join_abandoned`, then `settle_batch` →
 `settle_batch_loop`). The six session calls that reach it (`flush`, `checkpoint`, `commitCp`,
 `whnfUnder`, `inferUnder`, `defEqUnder`) are closed compositionally; the remaining twenty-two
-session calls read neither `.checkersRun` nor `.handleWait` (`reads_within`).
-
-Paper reference: `ideas/kernel-soundness/stateful-layer-plan.md` §4.1, row 5. -/
+session calls read neither `.checkersRun` nor `.handleWait` (`reads_within`). -/
 
 @[expose] public section
 noncomputable section

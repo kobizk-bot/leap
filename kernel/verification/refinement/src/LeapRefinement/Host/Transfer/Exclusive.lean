@@ -28,7 +28,7 @@ def arcGetMutModel {T : Type _} (_A : Type _) (a : alloc.sync.Arc T) :
     Result ((Option T) × (Option T → alloc.sync.Arc T)) :=
   ok (some a, fun o => o.getD a)
 
-/-- Per-site reply contract for `.exclusive k` (`host-interface.md:211`):
+/-- Per-site reply contract for `.exclusive k`:
 `o = some x → x = a ∧ ∀ y, back (some y) = y`, and `o = none → back none = a`. -/
 def ArcReplyOK {T : Type _} (a : alloc.sync.Arc T)
     (reply : (Option T) × (Option T → alloc.sync.Arc T)) : Prop :=
@@ -55,14 +55,14 @@ def ArcGetMutIsModel : Prop :=
 theorem arcGetMutIsModel : ArcGetMutIsModel := fun A a => by
   rw [alloc.sync.Arc.get_mut.eq_source]; rfl
 
-/-- Per-site reply contract for one cursor entry (`host-interface.md:211`): `.exclusive` entries obey `ArcReplyOK`;
+/-- Per-site reply contract for one cursor entry: `.exclusive` entries obey `ArcReplyOK`;
 the other sites' replies are constrained by their cell rows (`ResourceReplay`). -/
 def ReplyContractOK (r : ReplyAt signature) : Prop :=
   match r with
   | ⟨.exclusive _, arg, val, _⟩ => ArcReplyOK arg val
   | _ => True
 
-/-- Every reply in cursor `q` obeys its site contract (`host-interface.md:211`). -/
+/-- Every reply in cursor `q` obeys its site contract. -/
 def CursorContractsOK (q : Cursor signature) : Prop :=
   ∀ r ∈ q, ReplyContractOK r
 

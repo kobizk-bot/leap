@@ -4,7 +4,7 @@ import Layered.Check.NameScoping
 import Model.Inductive.Collapse
 
 /-!
-# Stage worlds of a checked inductive block (M3 §2.5)
+# Stage worlds of a checked inductive block
 
 A stage of the checked block runs in the physical world after the block's formers are declared.
 Its engine results are read in a family-axiom world: the host's environment extended by one axiom

@@ -5,11 +5,11 @@ public import LeapRefinement.Decode
 public import LeapRefinement.Statement.KernelAPI
 
 /-!
-# End Statement §1: Build Identity, Concrete M1–M3 Call Alphabet, Host State, `StepPinned`, `ExecPinned`, and `Live`
+# End Statement: Build Identity, Concrete M1–M3 Call Alphabet, Host State, `StepPinned`, `ExecPinned`, and `Live`
 
-Lean 4.36.0 transcription of `ideas/kernel-end-statement.md` §§1.1–1.2 and §6 for the
-M1–M3 alphabets (`tier ≤ 3`). M4 calls (views, artifacts, snapshots, inspections, memory
-release) remain specified on the page and are omitted from Lean until M4 roots are extracted.
+Build identity, concrete M1–M3 call alphabet (`tier ≤ 3`), host state, and pinned execution.
+M4 calls (views, artifacts, snapshots, inspections, memory release) are outside this M1–M3
+alphabet.
 
 `StepGraph` is the M1–M3 transition graph over the extracted functions in `Kernel.Funs`;
 `StepPinned b` / `ExecPinned b` restrict it to a build `b` whose kernel is that extracted image.
@@ -42,7 +42,7 @@ noncomputable def ViewCallOp.run (inp : Kernel.parse.Input) : ViewCallOp → Res
   | .declarationName n => Kernel.parse.views.Input.declaration_name inp n
   | .displayName n => Kernel.parse.views.Input.display_name inp n
 
-/-! ### Host state, host observations, call events, and finite prefixes (§1.1) -/
+/-! ### Host state, host observations, call events, and finite prefixes -/
 
 /-- Thread-local resource limit configuration active before a call (`limits.rs:26-45`). -/
 structure ThreadLimits where
@@ -50,7 +50,7 @@ structure ThreadLimits where
   cancel : Bool
   deriving DecidableEq
 
-/-- Process-wide host state across normally returning M1–M3 call boundaries (§1.1):
+/-- Process-wide host state across normally returning M1–M3 call boundaries:
 live inputs, owned checkpoint tokens, process-wide value checkpoint owner IDs (the target
 M2 value-ID model, not erased `Arc<()>`), and active thread limits. -/
 structure HostState where
@@ -62,7 +62,7 @@ structure HostState where
   tokenOwnerIds : TokenId → Option Nat
   limits : ThreadLimits
 
-/-- Initial empty host state before any call (§1.1). -/
+/-- Initial empty host state before any call. -/
 def HostState.empty : HostState where
   inputs := fun _ => none
   nextInputId := 0
@@ -102,7 +102,7 @@ def endState (p : RustPrefix) : HostState :=
   | none => HostState.empty
   | some ev => ev.post
 
-/-- Drained predicate on an `Input` (`ideas/kernel-end-statement.md` §1.2):
+/-- Drained predicate on an `Input`:
 neither poisoned nor holding queued jobs. -/
 def drained (r : Kernel.parse.Input) : Prop :=
   r.transaction_failed = false ∧ r.jobs.val.isEmpty = true
@@ -136,26 +136,26 @@ noncomputable def lookupDeclInMap (m : Kernel.storage.Map U32 (alloc.sync.Arc Ke
 def indTotalCtors (blk : Kernel.declaration.InductiveBlock) : Nat :=
   blk.types.val.foldl (fun acc ty => acc + ty.constructors.val.length) 0
 
-/-- §3.2 public role ordinal of primary family `s` (`0 ≤ s < m`): `s`. -/
+/-- Public role ordinal of primary family `s` (`0 ≤ s < m`): `s`. -/
 def indFormerOrd (s : Nat) : Nat := s
 
-/-- §3.2 public role ordinal of constructor `c` of primary family `s`:
+/-- Public role ordinal of constructor `c` of primary family `s`:
 `m + Σ_{j < s} c_j + c`. -/
 def indCtorOrd (blk : Kernel.declaration.InductiveBlock) (s c : Nat) : Nat :=
   blk.types.val.length +
     ((blk.types.val.take s).foldl (fun acc ty => acc + ty.constructors.val.length) 0) + c
 
-/-- §3.2 public role ordinal of primary recursor `T_s.rec`: `m + C + s`. -/
+/-- Public role ordinal of primary recursor `T_s.rec`: `m + C + s`. -/
 def indRecrOrd (blk : Kernel.declaration.InductiveBlock) (s : Nat) : Nat :=
   blk.types.val.length + indTotalCtors blk + s
 
-/-- §3.2 public role ordinal of auxiliary recursor `T_0.rec_(a+1)`: `m + C + m + a`. -/
+/-- Public role ordinal of auxiliary recursor `T_0.rec_(a+1)`: `m + C + m + a`. -/
 def indAuxRecrOrd (blk : Kernel.declaration.InductiveBlock) (a : Nat) : Nat :=
   blk.types.val.length + indTotalCtors blk + blk.types.val.length + a
 
-/-- §3.2 canonical primary role key order for a submitted declaration:
+/-- Canonical primary role key order for a submitted declaration:
 - for `.Inductive blk`: all primary formers `T_0, ..., T_{m-1}` followed by all constructors
-  `T_0.c_0, ..., T_{m-1}.c_{k-1}` (matching §3.2 ordinals `0..m-1` and `m..m+C-1`, distinct from
+  `T_0.c_0, ..., T_{m-1}.c_{k-1}` (matching ordinals `0..m-1` and `m..m+C-1`, distinct from
   `Declaration::names` used for duplicate checks);
 - for all other declarations: the submitted member names in declaration order. -/
 def canonicalPrimaryRoleKeys : Kernel.declaration.Declaration → List U32
@@ -170,7 +170,7 @@ def canonicalPrimaryRoleKeys : Kernel.declaration.Declaration → List U32
   | .MutualDefinitions defs _ =>
     defs.val.map fun d => d.signature.«name»
 
-/-- Strictly increasing by raw `U32.val` (canonical order for diagnostic/unmatched keys, §1.3). -/
+/-- Strictly increasing by raw `U32.val` (canonical order for diagnostic/unmatched keys). -/
 def StrictlySortedU32 : List U32 → Prop
   | [] => True
   | [_] => True
@@ -201,7 +201,7 @@ def isAuxRecRow (preKeys postKeys : Nat → Option Kernel.env.NameKey)
     NameKeyDenotes preKeys ind0.signature.«name» fam0Name ∧
     NameKeyDenotes postKeys r.1 (.str fam0Name s!"rec_{a + 1}")
 
-/-- Unique canonical delta enumeration order (§1.3 & §3.2):
+/-- Unique canonical delta enumeration order:
 never filters executions (any finite set of changed rows admits a unique canonical enumeration),
 while rejecting any permuted host witness (including swapping two primary recursors `A.rec`/`B.rec`
 or two auxiliary recursors `T.rec_1`/`T.rec_2`):
@@ -300,7 +300,7 @@ def FrameUpdateInput (pre post : HostState) (iid : InputId) (inp' : Kernel.parse
 def OwnsActiveCheckpoint (st : HostState) (iid : InputId) (tid : TokenId) : Prop :=
   ∃ oid rest, st.tokenOwnerIds tid = some oid ∧ st.activeOwnerIds iid = oid :: rest
 
-/-- Single-step M1–M3 transition `StepGraph st ev` of the extracted image (`ideas/kernel-end-statement.md` §1.1):
+/-- Single-step M1–M3 transition `StepGraph st ev` of the extracted image:
 1. `ev.pre` arises from `st` via `HostFrameBetween st ev.hostObs ev.pre`.
 2. `(ev.ret, ev.post)` satisfies the exact graph equation of the fixed Aeneas-extracted function
    in `Kernel.Funs`, framing untouched inputs/tokens, applying by-value moves (`rollbackCp`
@@ -516,7 +516,7 @@ def inputArenaSizes (inp : Kernel.parse.Input) : ArenaSizes where
   levelCount := arenaLen inp.t.u.levels
   nodeCount := arenaLen inp.t.scope.packed
 
-/-- Per-event argument liveness & borrow discipline (`ideas/kernel-end-statement.md` §1.1):
+/-- Per-event argument liveness & borrow discipline:
 own-arena live argument slots, ABI byte/vector length bounds, canonical `UniverseArgs`, and
 actual caller possession of tokens. Does NOT require closed terms, matching top tokens, or
 successful checks. -/
@@ -586,13 +586,13 @@ def LiveEvent (ev : CallEvent) : Prop :=
   | .takeRelease iid =>
     ∃ inp, ev.pre.inputs iid = some inp
 
-/-- Prefix-wide liveness predicate `Live p` (§1.1). -/
+/-- Prefix-wide liveness predicate `Live p`. -/
 def Live (p : RustPrefix) : Prop :=
   ∀ ev ∈ p, LiveEvent ev
 
-/-! ### Milestone tiers (`tier`, `Allowed`, `UsesTransactions`, §6) -/
+/-! ### Milestone tiers (`tier`, `Allowed`, `UsesTransactions`) -/
 
-/-- Milestone tier of each call (`ideas/kernel-end-statement.md` §6):
+/-- Milestone tier of each call:
 1 for creation/builders/declare/flush (M1), 2 for transactions (M2), 3 for queries (M3), 4 for the
 M4 calls. -/
 def tier : Call → Nat
@@ -625,11 +625,10 @@ def UsesTransactions (A : Call → Prop) : Prop :=
   (∃ iid tid, A (.commitCp iid tid)) ∨
   (∃ iid tid, A (.rollbackCp iid tid))
 
-/-! ### Build identity, ABI entries and the consumer alphabet (§§1.1, 5) -/
+/-! ### Build identity, ABI entries and the consumer alphabet -/
 
 /-- Identity of the extracted kernel image: the digests and tools `Generated.stamp` records. -/
 structure KernelImage where
-  commit : String
   sourceDigest : String
   generatedDigest : String
   charon : String
@@ -640,15 +639,14 @@ structure KernelImage where
 
 /-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
 def extractedImage : KernelImage where
-  commit := "2b47e6351d2e1f9e96cd180055bf497a4a991adc"
-  sourceDigest := "313d87f0e338113305f6be96e301b56d91c33f1ff81e6930bb3d2c0de9a08bf3"
-  generatedDigest := "bf4f75308d1b979b7de76cbbf54a6c9d4e2aeacee12976227bab886eef2e52b9"
+  sourceDigest := "6545f6c4fb2b64e33599b8d626a42c1f346c0e44cae6772e20d17b4ab9a4ceb7"
+  generatedDigest := "c64f63426f9b73b412fc439fe091bd97013a2a2f3d33520b98d903f9a6cccaa0"
   charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
   aeneas := "9197b3f6"
   lean := "leanprover/lean4:v4.36.0"
   overflowChecks := false
 
-/-- Identity of a deployed executable and its build (§5): source pin, executable digest, Cargo
+/-- Identity of a deployed executable and its build: source pin, executable digest, Cargo
 manifest and lock, profile, exact build command and environment, compiler and target, panic,
 overflow and debug-assertion settings, LTO and codegen units, and the runtime Lean version. -/
 structure ExecutableIdentity where
@@ -667,7 +665,7 @@ structure ExecutableIdentity where
   runtimeLean : String
   deriving DecidableEq
 
-/-- A kernel ABI operation, one per public Rust entry point a consumer can call (§1.1). -/
+/-- A kernel ABI operation, one per public Rust entry point a consumer can call. -/
 inductive AbiEntry where
   | inputNew | strName | numName | level | node | declare | flush
   | checkpoint | commitCheckpoint | rollback
@@ -692,7 +690,7 @@ structure ConsumerBuild where
   inventory : List AbiEntry
 
 /-- Identity of a Leap build pairing its kernel image with its elaborator and CLI consumer builds (whose inventories are read by the coverage predicates `InventoryModeled` and `InventoryModeledM6`).
-A deployed build (§§1, 5): its kernel image and its two consumers, the elaborator with its
+A deployed build: its kernel image and its two consumers, the elaborator with its
 worker and the `leap` CLI. The two may share an executable. -/
 structure BuildIdentity where
   kernel : KernelImage
@@ -730,7 +728,7 @@ def Call.entry : Call → AbiEntry
   | .releaseMem _ => .releaseCheckingMemory
   | .takeRelease _ => .takeLargeCheckingRelease
 
-/-- `LeapAlphabet b`: the calls of an entry either consumer of `b` calls (§1.1). -/
+/-- `LeapAlphabet b`: the calls of an entry either consumer of `b` calls. -/
 def LeapAlphabet (b : BuildIdentity) (c : Call) : Prop :=
   c.entry ∈ b.elaborator.inventory ∨ c.entry ∈ b.cli.inventory
 
@@ -744,7 +742,7 @@ def StepPinned (b : BuildIdentity) (st : HostState) (ev : CallEvent) : Prop :=
   b.kernel = extractedImage ∧ StepGraph st ev
 
 /-- `ExecPinned b p` holds iff `p` is generated inductively from the empty host state by
-`StepPinned b` (§1.1). -/
+`StepPinned b`. -/
 inductive ExecPinned (b : BuildIdentity) : RustPrefix → Prop where
   | nil : ExecPinned b []
   | snoc {p ev} : ExecPinned b p → StepPinned b (endState p) ev → ExecPinned b (p ++ [ev])

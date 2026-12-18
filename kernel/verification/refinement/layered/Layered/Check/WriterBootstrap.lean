@@ -1,7 +1,7 @@
 import Layered.Check.WriterDecodes
 
 /-!
-# Bootstrap Registry Decomposition for Row 16 (`EncodeBootstrapRegistrySpec`)
+# Bootstrap Registry Decomposition (`EncodeBootstrapRegistrySpec`)
 
 Decomposes `EncodeBootstrapRegistrySpec` (`Layered.Check.WriterDecodes`) along the layout
 `encode_bootstrap_registry` (`artifact/io/bootstrap.rs:13-71`) writes: the header (magic, toolchain,

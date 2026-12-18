@@ -45,11 +45,6 @@ theorem headRules_formation (x : Slot ι ℓ) :
     · exact .inl hk
     · exact .inr (.inl hk)
 
-theorem headRules_quotRegular (x : Slot ι ℓ) : (headRules (ζ₀ := ζ₀) x).QuotRegular := by
-  intro η _
-  cases η with
-  | there _ => cases x <;> trivial
-
 theorem permitted_headRules_rank {x y : Slot ι ℓ} (h : Permitted (headRules (ζ₀ := ζ₀) x) I y) :
     y.rank < x.rank := by
   cases x <;> cases y <;> simp_all [Permitted, headRules, olderRules, HeadRuleSet.noRec, stageCRules, Slot.rank]

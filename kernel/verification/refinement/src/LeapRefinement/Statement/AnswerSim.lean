@@ -3,7 +3,7 @@ module
 public import LeapRefinement.Statement.TraceSim
 
 /-!
-# Bridging `Model.Answers` and `RowReadsT` to `QueryAnswerHolds` / `InspectAnswerHolds` (`stateful-layer-end.md` §2.4)
+# Bridging `Model.Answers` and `RowReadsT` to `QueryAnswerHolds` / `InspectAnswerHolds`
 
 Covers both halves of the split clause 3 and assembles the pure M5 trace theorem:
 - **Queries (`inferUnder`, `whnfUnder`, `defEqUnder`) at their own post-state `j + 1`:**

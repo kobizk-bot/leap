@@ -7,7 +7,7 @@ import Layered.Stateful.PureSim
 
 `kernel_sound_assembled` composes `non_vacuous_of_host` (`Statement/NonVacuous.lean`), Layer (B)
 `kernel_refines_simple` (`Host/SessionRefinement.lean`), and Layer (A) `pure_kernel_sound`
-(`Layered.Stateful.PureSim`) (`stateful-layer-end.md` §1.3).
+(`Layered.Stateful.PureSim`).
 -/
 
 namespace Layered.Stateful

@@ -215,8 +215,6 @@ fn build_with(
         tail.extend(only.iter().cloned());
         (head, tail)
     }) };
-    // The files the last startup of this build mapped, read at once from a cold page cache (`startup_files`).
-    let started_list = super::startup_files::prefetch(inputs);
     let mut startup = crate::instr::count_with_workers();
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
@@ -338,6 +336,9 @@ fn build_with(
     // The toolchain's set the build lies over, which its artifacts and cache keys name, whatever of the rest the
     // dependency set holds.
     let base = set.toolchain_key();
+    let selected_build_count = selected[full_deps..].iter().filter(|&&build| build).count();
+    // The bundled working set also applies to a program split off its toolchain above.
+    let started_list = super::startup_files::prefetch(inputs, &set, &base, selected_build_count);
     let mut precomputed_user_cache = None;
     let mut preselected_ws_kernel = None;
     if lanes.is_some()
@@ -459,8 +460,8 @@ fn build_with(
             },
         ));
     }
-    let selected_build_count = (full_deps..layout.names.len()).filter(|&k| selected[k]).count();
-    crate::elab::lean_meta::set_multi_module_build(selected_build_count >= 16);
+    let bundled = matches!(started_list, super::startup_files::Started::Bundled);
+    crate::elab::lean_meta::set_multi_module_build(selected_build_count >= 16 && !bundled);
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
@@ -707,7 +708,9 @@ fn build_with(
     let bootstrap_lease = bootstrap_lease_early.or_else(|| kernel_prep.map(|prep| prep.finish()));
     startup_phase("dependencies' kernel image", &mut phase);
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
-    if lanes.is_none() { super::startup_files::record(inputs, &started_list); }
+    // For release packaging include the lazy reads during helper elaboration.
+    let capture = matches!(started_list, super::startup_files::Started::Capture(_));
+    if lanes.is_none() && !capture { super::startup_files::record(inputs, &started_list); }
     cx.unloaded = match kernel_worker {
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
         Err(reason) => Some(reason),
@@ -789,7 +792,6 @@ fn build_with(
             crate::elab::lean_meta::freeze_import_layers();
         }
         super::startup_files::record(inputs, &started_list);
-        drop(started_list);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
             drop(zygote);
@@ -1425,6 +1427,7 @@ fn build_with(
     }
     status.flush().expect("write status");
     drop(status);
+    if capture { super::startup_files::record(inputs, &started_list); }
     if save_lane_learning && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
         crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
         super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));

@@ -2,23 +2,21 @@ import Layered.Nbe.Code
 import LeapRefinement.Decode
 
 /-!
-# Layered Cache-Free Operational Relation `Derives` (Pin `9f5a5d8b4d` + Item 1 Edits)
+# Layered Cache-Free Operational Relation `Derives`
 
-Lifted from `origin/kernel-proof@163810d336:Proof/Nbe/Judgments.lean` with zero `ConLeche` imports,
-restated for pin `9f5a5d8b4d` (flat spines `List CVal`, `CHead.proj`, and bidirectional `checkValue`)
-and the coordinator-mandated Item 1 edits from `route-attack-neon.md`:
-1. `(unsafe_ : Bool, partial_ : Bool)` added to `Ctx` (`Ctx.rescope` updated); `inferConst` and
-   `headConst` (`.full`) gated on `Δ.unsafe_ = false → d.Safe` (`nbe.rs:4039-4044`).
-2. Safety (`d.Safe`) added to `World.StringTypeSchema` (`nbe/string_schema.rs:141-146`) and
-   `World.ReservedSafe` added for `Nat` (`builtins.rs:68-77`) on `inferNat`, `vNat`, `NatCtor`.
-3. Forward-replay guards deleted: `WhnfEnd`, `DefinitionDeclines`, and `EtaDeclines` removed
-   (`whnfRefl` drops `WhnfEnd`; `convEta` / `convEtaR` drop `EtaDeclines`).
+Cache-free operational relation for the NbE evaluator with flat spines (`List CVal`),
+`CHead.proj`, and bidirectional `checkValue`:
+1. `Ctx` carries `(unsafe_ : Bool, partial_ : Bool)` (propagated by `Ctx.rescope`); `inferConst`
+   and `headConst` (`.full`) gate on `Δ.unsafe_ = false → d.Safe` (`nbe.rs`).
+2. `World.StringTypeSchema` requires `d.Safe` (`nbe/string_schema.rs`) and `World.ReservedSafe`
+   checks `Nat` (`builtins.rs`) on `inferNat`, `vNat`, `NatCtor`.
+3. `whnfRefl`, `convEta`, and `convEtaR` carry no forward-replay decline guards.
 
-Explicitly unchanged beyond Item 1 (held for the logical experiment):
+Additional shape properties:
 - rescoped `.rescope` premises in `structEta`, `bodiesTyped`, `convEta`, `convEtaR`,
   `ctorProjChecked`, `ioOfFull`, `checkFamily`, `quotFamily`;
 - `projType` checks owner `n` safety when `g = .full` (`Δ.unsafe_ = false → d.Safe`) matching
-  `nbe.rs:4209-4234`, and `ctorProjChecked` rescopes both `vtype .full` and `projType .full`;
+  `nbe.rs`, and `ctorProjChecked` rescopes both `vtype .full` and `projType .full`;
 -/
 
 set_option autoImplicit false
@@ -29,7 +27,7 @@ namespace Layered.Nbe
 
 /-! ### 1. Physical Declaration World (`DeclInfo`, `World`) -/
 
-/-- A physical declaration row as the evaluator rules read it (`Proof/Nbe/Judgments.lean:25`). -/
+/-- A physical declaration row as the evaluator rules read it. -/
 structure DeclInfo where
   params : List Std.U32
   ty : Std.U32
@@ -52,7 +50,7 @@ def classOf : Option DeclInfo → nbe.Class
     | _ => .Opaque
   | none => .Opaque
 
-/-- Physical declaration world (`Proof/Nbe/Judgments.lean:54`): frozen term/level tables, physical
+/-- Physical declaration world: frozen term/level tables, physical
 row lookup `decl`, generation's `known` builtins, `natOp`, and native authorization gate. -/
 structure World where
   node : Std.U32 → Option expr_ast.Node
@@ -92,7 +90,7 @@ def args (W : World) (us : expr_ast.universe_args.UniverseArgs) : Option (List L
 def Known (W : World) (k : Option Std.U32) (n : Std.U32) : Prop :=
   k = some n ∧ (W.decl n).isSome
 
-/-- Reserved-name safety (`builtins.rs:68-77`; Item 1 edit): `k` resolves to `n` and `W.decl n`
+/-- Reserved-name safety (`builtins.rs:68-77`): `k` resolves to `n` and `W.decl n`
 is a safe, non-partial row. -/
 def ReservedSafe (W : World) (k : Option Std.U32) (n : Std.U32) : Prop :=
   k = some n ∧ ∃ d, W.decl n = some d ∧ d.Safe
@@ -120,7 +118,7 @@ def SchemaListType (W : World) (listName : Std.U32) (e : Std.U32) (u : Std.U32) 
 
 /-- Physical string-expansion schema check (`nbe/string_schema.rs:13-36,108-208`), combining
 safety (`d.Safe`) on all ten bindings with the exact seven syntactic type/shape checks of
-`matches_schema` (Item 1 #2 + `item2-motives-review-neon.md` §4 #2). -/
+`matches_schema`. -/
 def StringTypeSchema (W : World) (e : Std.U32) : Prop :=
   (∃ s, W.node e = some (.Str s)) ∧
   ∃ nStr nOfList nChar nOfNat nList nNil nCons nNat nZero nSucc
@@ -181,7 +179,7 @@ end World
 
 /-! ### 2. Term Variable Occurrence, Agreement, and Helper Predicates -/
 
-/-- Whether de Bruijn index `i` is absent from term `e` (`Proof/Nbe/Judgments.lean:516`). -/
+/-- Whether de Bruijn index `i` is absent from term `e`. -/
 inductive Avoids (W : World) : Std.U32 → Nat → Prop where
   | bound {e j i} : W.node e = some (.Bound j) → j.val ≠ i → Avoids W e i
   | free {e fv i} : W.node e = some (.Free fv) → Avoids W e i
@@ -206,19 +204,18 @@ def PiAvoids (W : World) : CVal → Prop
   | .lamType _ _ b => Avoids W b 0
   | _ => False
 
-/-- Term `e` is `k` nested lambdas around `b` (`163810d336:Judgments.lean:533-535`). -/
+/-- Term `e` is `k` nested lambdas around `b`. -/
 inductive LamsTo (W : World) : Std.U32 → Nat → Std.U32 → Prop where
   | zero {e} : LamsTo W e 0 e
   | succ {e d b k r} : W.node e = some (.Lam d b) → LamsTo W b k r → LamsTo W e (k + 1) r
 
-/-- Term `e` is `k` nested Π types around `b` (`163810d336:Judgments.lean:538-540`). -/
+/-- Term `e` is `k` nested Π types around `b`. -/
 inductive PisTo (W : World) : Std.U32 → Nat → Std.U32 → Prop where
   | zero {e} : PisTo W e 0 e
   | succ {e d b k r} : W.node e = some (.Pi d b) → PisTo W b k r → PisTo W e (k + 1) r
 
 /-- Argument `i` of safe definition `n` is absent: its unfolding's lambda body and the rest of its
-type after that argument never mention it (`nbe.rs:5219-5251`, `163810d336:Judgments.lean:544-547`,
-`item2-motives-review-neon.md` §4 #4). -/
+type after that argument never mention it (`nbe.rs`). -/
 def AbsentArg (W : World) (n : Std.U32) (i : Nat) : Prop :=
   ∃ d value hints k body t dom rest, W.decl n = some d ∧ d.kind = .Definition value hints ∧
     d.Safe ∧ LamsTo W value k body ∧ i < k ∧ Avoids W body (k - 1 - i) ∧ PisTo W d.ty i t ∧
@@ -268,7 +265,7 @@ def ProjectionOwnerSort (W : World) (n : Std.U32) (isProp : Bool) : Prop :=
     W.level res = some u ∧ (u (fun _ => 1) = 0 ↔ isProp = true)
 
 /-- Natural numeral constructor form (`Nat.zero` or `Nat.succ n`), with reserved-safe `Nat`
-(`builtins.rs:68-77`; Item 1 edit). -/
+(`builtins.rs:68-77`). -/
 def NatCtor (W : World) : Nat → CVal → Prop
   | 0, c => ∃ z, W.ReservedSafe W.known.nat_zero z ∧ W.Named z [] c
   | k + 1, c => ∃ s, W.ReservedSafe W.known.nat_succ s ∧
@@ -340,7 +337,7 @@ def NativeResult (W : World) (op : native.Op) (x y : Nat) (r : CVal) : Prop :=
       if x ≤ y then ∃ b, W.ReservedSafe W.known.bool_true b ∧ W.Named b [] r
       else ∃ b, W.ReservedSafe W.known.bool_false b ∧ W.Named b [] r
 
-/-! ### 3. Checking Frame `Ctx` (with `unsafe_` and `partial_` per Item 1) -/
+/-! ### 3. Checking Frame `Ctx` (with `unsafe_` and `partial_`) -/
 
 /-- A materialized local: its `Free` index, closed type and optional value. `Ctx.locals` and
 `Ghost.locals` key it by its store slot `lid`. -/
@@ -352,7 +349,7 @@ structure LocalCode where
 def LocalCode.code (l : LocalCode) (lid : Nat) : CVal :=
   .neutral (.loc lid l.index l.ty l.value) []
 
-/-- Checking frame `Ctx` (`Proof/Nbe/Judgments.lean:421` + Item 1 `(unsafe_, partial_)`). -/
+/-- Checking frame `Ctx`. -/
 structure Ctx where
   depth : Nat
   params : List Std.U32
@@ -426,7 +423,7 @@ inductive Form where
   | projFields (s : CVal) (n : Std.U32) (prop : Bool) (f i : Nat) (T R : CVal)
   | checkValue (allSame : Bool) (σ : CEnv) (v t : Std.U32)
 
-/-- Cache-free operational relation `Derives W Δ form` (pin `9f5a5d8b4d` + Item 1 edits). -/
+/-- Cache-free operational relation `Derives W Δ form`. -/
 inductive Derives (W : World) : Ctx → Form → Prop
   /- Evaluation -/
   | bound {Δ σ e i v} : W.node e = some (.Bound i) → σ.cell i.val = some v →
@@ -499,7 +496,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
       W.ReservedSafe W.known.nat_zero z → Derives W Δ (.asNat v 0)
   | asNatSucc {Δ v s us c a k} : Derives W Δ (.whnf v (.neutral (.const s us c) [a])) →
       W.ReservedSafe W.known.nat_succ s → Derives W Δ (.asNat a k) → Derives W Δ (.asNat v (k + 1))
-  /- Weak head reduction (`WhnfEnd` and `DefinitionDeclines` deleted per Item 1) -/
+  /- Weak head reduction -/
   | whnfRefl {Δ v} : Derives W Δ (.whnf v v)
   | whnfStep {Δ v v' r} : Derives W Δ (.step v v') → Derives W Δ (.whnf v' r) →
       Derives W Δ (.whnf v r)
@@ -641,7 +638,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | convArgsCons {Δ x y xs ys dir} :
       (dir = true → Derives W Δ (.conv x y)) → (dir = false → Derives W Δ (.conv y x)) →
       Derives W Δ (.convArgs xs ys) → Derives W Δ (.convArgs (x :: xs) (y :: ys))
-  /- Conversion (`EtaDeclines` deleted from `convEta` / `convEtaR` per Item 1) -/
+  /- Conversion -/
   | convRefl {Δ x} : Derives W Δ (.conv x x)
   | convCong {Δ x y} : Derives W Δ (.cong x y) → Derives W Δ (.conv x y)
   | convStepL {Δ x x' y dir} : Derives W Δ (.step x x') →
@@ -833,7 +830,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | constType {Δ n us d σ₀ T} : W.decl n = some d → d.params.length = us.length →
       σ₀.IsRoot d.params us →
       Derives W Δ (.eval σ₀ d.ty T) → Derives W Δ (.constType n us T)
-  /- Head typing (Item 1: `headConst` `.full` gated on `Δ.unsafe_ = false → d.Safe`; `headProj` for `CHead.proj`) -/
+  /- Head typing (`headConst` `.full` gated on `Δ.unsafe_ = false → d.Safe`; `headProj` for `CHead.proj`) -/
   | headRigid {Δ g k ty} : Derives W Δ (.headTy g (.rigid k ty) ty)
   | headLoc {Δ g lid i ty v} : Derives W Δ (.headTy g (.loc lid i ty v) ty)
   | headConst {Δ g n us c d T} : W.decl n = some d → d.params.length = us.length →

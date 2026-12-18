@@ -6,7 +6,7 @@ import Layered.Check.Iter
 
 `inductive::ind_app` (`inductive.rs:206-232`) reads a written application as one of the block's
 types at the block's levels, applied to the given parameters and then to indices free of the block's
-types (ideas/inductive-admission.md §4).
+types (lab/ideas/kernel-soundness/inductive-admission.md §4).
 -/
 
 set_option autoImplicit false

@@ -6,7 +6,7 @@ public import LeapRefinement.Statement.PureHost
 /-!
 # The simple host's view of a host state
 
-`stateful-layer-end.md` §1.3: the public handles of a `HostState`, the state at which layer (A) (one simple-host step
+The public handles of a `HostState`, the state at which layer (A) (one simple-host step
 simulates one model step) meets layer (B) (a run of the kernel refines a run of the simple host).
 -/
 

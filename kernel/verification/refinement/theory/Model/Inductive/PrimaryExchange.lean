@@ -3,7 +3,7 @@ module
 public import Model.Inductive.FieldExchange
 
 /-!
-# Primary and auxiliary `RowFieldExchange` (IT §8 X) and `blockOf_pubCtor_typeEq`
+# Primary and auxiliary `RowFieldExchange` and `blockOf_pubCtor_typeEq`
 
 Provides:
 - `ClosedAt` propagation through `Reads`, `ExposeStepT`, `UnannotatesT`, `FieldWalkT`, `bindRaw`,
@@ -3385,7 +3385,7 @@ private theorem prim_ihFieldPos_strictMono (P : Pred) (b : BlockDecl) (syn : Blo
   dsimp only; rw [hkey q₁, hkey q₂]
   exact list_filter_finRange_strictMono ev.nf ev.isRec q₁.isLt q₂.isLt hlt
 
-/-- **Primary `RowFieldExchange` (`blockOf_primary_rowFieldExchange`):** IT §8 X for primary
+/-- **Primary `RowFieldExchange` (`blockOf_primary_rowFieldExchange`):** X for primary
 constructors `(.inl s, c)`, assembling Phase 3 from `prim_ordPhase` and `prim_recPhase`. -/
 theorem blockOf_primary_rowFieldExchange (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     (bev : BlockEv P b syn) {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)

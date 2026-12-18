@@ -3109,7 +3109,7 @@ end
 end Layered.Nbe.Physical
 
 
-/-! Sub-run trial (plan row 5): `eval_app_step` replayed on the twin's pure member of `Engine::eval_app`, with the
+/-! Sub-run trial: `eval_app_step` replayed on the twin's pure member of `Engine::eval_app`, with the
 callees' contracts at a fixed legal cursor as hypotheses and the three sub-bodies' source equations as frontier
 hypotheses. -/
 

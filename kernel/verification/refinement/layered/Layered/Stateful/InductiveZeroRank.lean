@@ -4,10 +4,10 @@ import Layered.Stateful.PackedRewind
 import Layered.Stateful.PackedNestedFrames
 
 /-!
-# Milestone 3 Row N4: `check_zero_rank` and `check_zero_rank_inner` helper split (`inductive.rs`, `fd7185ea7f`)
+# Milestone 3 Row N4: `check_zero_rank` and `check_zero_rank_inner` helper split (`inductive.rs`)
 
-Complete statement decomposition for Row N4 of `stateful-layer-m3-inductive.md` (§§2.2, 2.4) against
-the `fd7185ea7f` extraction (`inductive.rs:2376-2663, 3350-3567`):
+Complete statement decomposition for Row N4 (`check_zero_rank` and `check_zero_rank_inner` in
+`inductive.rs`):
 - Handle/name well-formedness bundles for `inductive.Ind`, `inductive.Ctor`, and `inductive.Nested`
   (`IndHandlesIn`, `IndNamesIn`, `CtorHandlesIn`, `CtorNamesIn`, name-blind `NestedTermsWF`, and
   full `NestedWF`);
@@ -2927,15 +2927,6 @@ private theorem termsMeta_of_backings {t t' : term.Terms}
   exact ⟨packed, extra, args, masks, nats, strs, bounds, levels, levelMap, hints, base,
     pL, eL, aL, wL, nL, sL, fL, heads, prev, vL, mL, hintKeep⟩
 
-private theorem hashMapDefaultEntries {V : Type} {memo : std.collections.hash.map.HashMap U32 V
-    rustc_hash.FxBuildHasher alloc.alloc.Global}
-    (h : std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 V
-      rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok memo) : memo.contents.entries = [] := by
-  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  rfl
-
 private theorem unannotated_terms_phys_frame {ck ck' : check.Checker} {ty ty' : U32}
     (hp : EngineTermsPhysOK ck.en) (hty : ty.val < termLen ck.en.t.scope)
     (hcall : inductive.unannotated ck ty = .ok (ty', ck')) :
@@ -3235,7 +3226,7 @@ theorem nested_new_template_terms_frame {s s' : parse.Input} {checks checks' : n
       sliceCloneFromEq (fun _ _ h => cloneIndEq h) hToVecInds
     have ctorEq : v3.val = ctors.val :=
       sliceCloneFromEq (fun _ _ h => cloneCtorEq h) hToVecCtors
-    have memoEq : memo.contents.entries = [] := hashMapDefaultEntries memoRun
+    have memoEq : memo.contents.entries = [] := newHashEmpty memoRun
     have indsWF : ∀ ind ∈ v1.val, IndHandlesIn last.en.t ind := by
       intro ind hmem
       rw [indsEq] at hmem
@@ -3380,7 +3371,8 @@ private theorem declHandlesIn_of_termsPrefix {t t' : term.Terms} {d : env.Decl}
   envHandlesIn_mono_terms (rows := fun _ => some d) ht.store.terms.store ht'.store.terms.store
     ht.levels.mem ht'.levels.mem (fun _ _ hd => by cases hd; exact h) hpre 0#u32 d rfl
 
-private theorem nestedTermsWF_grow {nst : inductive.Nested} {t t' : term.Terms}
+/-- A term prefix preserves all term and level bounds of a nested pass. -/
+theorem nestedTermsWF_grow {nst : inductive.Nested} {t t' : term.Terms}
     (h : NestedTermsWF nst t) (ht : TermsPhysOK t) (ht' : TermsPhysOK t')
     (hpre : TermsPrefix t t') : NestedTermsWF nst t' := by
   have termsLe := termLen_le_of_termsPrefix ht ht' hpre
@@ -3428,7 +3420,8 @@ private theorem terms_level_meta_frame {t t' : term.Terms} {u : level_ast.Univ} 
      mapKeep⟩
   exact ⟨phys, pre, termsMeta_of_backings backing bases, bound⟩
 
-private theorem terms_constant_terms_frame {t t' : term.Terms} {n : U32} {args : Slice U32}
+/-- Building a constant preserves the term metadata and bounds its handle without a name bound. -/
+theorem terms_constant_terms_frame {t t' : term.Terms} {n : U32} {args : Slice U32}
     {out : U32} (ht : TermsPhysOK t) (hcall : term.Terms.constant t n args = .ok (out, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧ out.val < termLen t'.scope := by
   unfold term.Terms.constant at hcall
@@ -3459,7 +3452,8 @@ private theorem terms_apps_loop_terms_frame :
     obtain ⟨ht2, pre2, meta2, bound2⟩ := ih _ _ _ _ hcall ht1
     exact ⟨ht2, pre1.trans pre2, meta1.trans meta2, fun _ => bound2 bound1⟩
 
-private theorem terms_apps_terms_frame {t t' : term.Terms} {f e : U32} {args : Slice U32}
+/-- Building applications preserves the metadata without name bounds. The result needs a bounded head for the empty spine. -/
+theorem terms_apps_terms_frame {t t' : term.Terms} {f e : U32} {args : Slice U32}
     (ht : TermsPhysOK t) (hcall : term.Terms.apps t f args = .ok (e, t')) :
     TermsPhysOK t' ∧ TermsPrefix t t' ∧ TermsMetaKept t t' ∧
       (f.val < termLen t.scope → e.val < termLen t'.scope) := by
@@ -4001,7 +3995,7 @@ theorem copy_levels_terms_frame {t t' : term.Terms} {e : U32} {ps ls : Slice U32
       obtain ⟨⟨i2, t1, copy1, memo1⟩, goCall, hcall⟩ := bind_eq_ok hcall
       have hmemo0 : CopyGoMemoOK t memo := by
         intro k v mem
-        rw [hashMapDefaultEntries memoCall] at mem
+        rw [newHashEmpty memoCall] at mem
         cases mem
       obtain ⟨h1, h2⟩ := Prod.mk.inj (Result.ok_injective hcall)
       have hr : r = core.result.Result.Ok i2 := h1.symm
@@ -5104,7 +5098,8 @@ private theorem nestedReplaceTermsNeutral :
   rw [inductive.Nested.replace.eq_def] at hcall
   exact replaceTermsCacheStep nestedReplaceUncachedTermsNeutral nst s e out rows hcall her heh ht hwf hloc bound
 
-private theorem nested_replace_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
+/-- Name-blind frame for a template replacement with locally numbered auxiliary families. -/
+theorem nested_replace_terms_frame {nst nst' : inductive.Nested} {s s' : parse.Input}
     {rows : U32 → Option env.Decl} {e : U32}
     {r : core.result.Result U32 (error_ast.Error error.Diagnostic)}
     (ht : TermsPhysOK s.t) (her : EnvRows s.env rows) (heh : EnvHandlesIn s.t rows)
@@ -5453,25 +5448,26 @@ structure ZeroRankTemplateWitness (nst : inductive.Nested) (s : parse.Input)
       kCtors.val
   tmpl0 : inductive.Nested
   tmpl : inductive.Nested
+  r1End : term.Terms
   r1Run : ∃ checks0 checks1 s1 s2 skipVec,
     nbe.Store.Insts.CoreDefaultDefault.default = .ok checks0 ∧
     skipVec.val = k_all.val ∧
     inductive.Nested.new_template s checks0 (alloc.vec.Vec.deref kInds)
       (alloc.vec.Vec.deref kCtors) skipVec = .ok (.Ok tmpl0, s1, checks1) ∧
     inductive.Nested.replace_ctors tmpl0 s1 = .ok (.Ok (), tmpl, s2) ∧
-    TermsPrefix s2.t t'
+    s2.t = r1End ∧ TermsPrefix s.t r1End ∧ TermsPrefix r1End t'
   tmplWF : NestedTermsWF tmpl t'
   tmplLocal : tmpl.local_names.isSome
   tmplSkip : tmpl.skip_containers.val = k_all.val
   foundPairs : List (U32 × U32)
-  pairsLen : foundPairs.length = tmpl.mapping.val.length
+  pairsFst : foundPairs.map Prod.fst = tmpl.mapping.val.map Prod.fst
   r2Match : ∀ (i : Nat) t_aux t_occ b_aux,
     tmpl.mapping.val[i]? = some (t_aux, t_occ) →
     foundPairs[i]? = some (t_aux, b_aux) →
     tmap t_aux = some b_aux ∧
     ∃ inst closed inst_occ t0 t1 s1 s2, ∃ (pPrefix : Slice U32),
       pPrefix.val = p_args.val.take k_np.val ∧
-      TermsPhysOK t0 ∧ TermsPrefix s.t t0 ∧ TermsPrefix t0 t' ∧ TermsPrefix s2.t t' ∧
+      TermsPhysOK t0 ∧ TermsPrefix r1End t0 ∧ TermsPrefix t0 t' ∧ TermsPrefix s2.t t' ∧
       inductive.copy_levels t0 t_occ (alloc.vec.Vec.deref tmpl.ps) us = .ok (.Ok inst, t1) ∧
       inductive.Nested.bind tmpl { s with t := t1 } inst false = .ok (closed, s1) ∧
       inductive.Nested.instantiate_params nst s1 closed pPrefix = .ok (.Ok inst_occ, s2) ∧
@@ -5929,11 +5925,11 @@ private theorem templateMapOK_replace_uncached :
             cases Result.ok_injective hcall
             exact ⟨rfl, hok⟩
 
-private theorem templateMapOK_replace_ctors {nst nst' : inductive.Nested} {s s' : parse.Input}
+private theorem templateMapOK_replace_ctors_env {nst nst' : inductive.Nested} {s s' : parse.Input}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)} {skip : alloc.vec.Vec U32}
     (hok : TemplateMapOK s.env.names skip nst)
     (hcall : inductive.Nested.replace_ctors nst s = .ok (r, nst', s')) :
-    TemplateMapOK s.env.names skip nst' := by
+    s'.env = s.env ∧ TemplateMapOK s.env.names skip nst' := by
   have hrep : RepMapOKProp inductive.Nested.replace := by
     intro n i e out sk hc ho
     rw [inductive.Nested.replace.eq_def] at hc
@@ -5977,7 +5973,36 @@ private theorem templateMapOK_replace_ctors {nst nst' : inductive.Nested} {s s' 
             exact ⟨heR.trans he3, by rwa [he3] at hmR⟩
     · cases Result.ok_injective hc; exact ⟨rfl, ho⟩
   unfold inductive.Nested.replace_ctors at hcall
-  exact (hloop nst s 0#usize (r, nst', s') hcall hok).2
+  exact hloop nst s 0#usize (r, nst', s') hcall hok
+
+/-- A template discovery run preserves `s.env`, assigns distinct synthetic auxiliary handles, and
+places each handle at or above `arenaLen s.env.names` when `arenaLen s.env.names ≤ Usize.max`. -/
+theorem nested_template_mapping_ok {s s1 s2 : parse.Input} {checks0 checks1 : nbe.Store}
+    {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32}
+    {tmpl0 tmpl : inductive.Nested}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hnew : inductive.Nested.new_template s checks0 inds ctors skip = .ok (.Ok tmpl0, s1, checks1))
+    (hrep : inductive.Nested.replace_ctors tmpl0 s1 = .ok (r, tmpl, s2)) :
+    s1.env = s.env ∧ s2.env = s.env ∧ (tmpl.mapping.val.map Prod.fst).Nodup ∧
+    ∀ p ∈ tmpl.mapping.val,
+      arenaLen s.env.names ≤ Usize.max → arenaLen s.env.names ≤ p.1.val := by
+  have hinit : s1.env = s.env ∧ tmpl0.mapping.val = [] ∧
+      tmpl0.local_names = some core.num.U32.MAX ∧ tmpl0.skip_containers = skip := by
+    unfold inductive.Nested.new_template inductive.Nested.new_inner at hnew
+    unwind hnew
+    all_goals
+      obtain ⟨h1, h2⟩ := Prod.mk.inj (Result.ok_injective hnew)
+      cases h1
+    cases (Prod.mk.inj h2).1
+    exact ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨hs1Env, hmap0, hloc0, hskip0⟩ := hinit
+  have htok0 : TemplateMapOK s1.env.names skip tmpl0 := by
+    refine ⟨hskip0, core.num.U32.MAX, hloc0, ?_, ?_⟩
+    · intro p hp; rw [hmap0] at hp; cases hp
+    · rw [hmap0]; exact List.nodup_nil
+  obtain ⟨hs2Env, _, _, _, hmem, hnd⟩ := templateMapOK_replace_ctors_env htok0 hrep
+  rw [hs1Env] at hs2Env hmem
+  exact ⟨hs1Env, hs2Env, hnd, fun p hp hbd => (hmem p hp).1 hbd⟩
 
 private theorem nested_new_template_mapping_empty {s s' : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32}
@@ -6113,10 +6138,10 @@ private theorem zr_aux_family_loop (self tmpl : inductive.Nested) (t : term.Term
 
 private def R2StepWitness (nst : inductive.Nested) (s : parse.Input)
     (k_np : Usize) (us p_args : Slice U32) (tmpl : inductive.Nested)
-    (t' : term.Terms) (t_occ b_aux : U32) : Prop :=
+    (r1End t' : term.Terms) (t_occ b_aux : U32) : Prop :=
   ∃ inst closed inst_occ t0 t1 s1 s2, ∃ (pPrefix : Slice U32),
     pPrefix.val = p_args.val.take k_np.val ∧
-    TermsPhysOK t0 ∧ TermsPrefix s.t t0 ∧ TermsPrefix t0 t' ∧ TermsPrefix s2.t t' ∧
+    TermsPhysOK t0 ∧ TermsPrefix r1End t0 ∧ TermsPrefix t0 t' ∧ TermsPrefix s2.t t' ∧
     inductive.copy_levels t0 t_occ (alloc.vec.Vec.deref tmpl.ps) us = .ok (.Ok inst, t1) ∧
     inductive.Nested.bind tmpl { s with t := t1 } inst false = .ok (closed, s1) ∧
     inductive.Nested.instantiate_params nst s1 closed pPrefix = .ok (.Ok inst_occ, s2) ∧
@@ -6124,10 +6149,10 @@ private def R2StepWitness (nst : inductive.Nested) (s : parse.Input)
 
 private theorem r2StepWitness_mono {nst : inductive.Nested} {s : parse.Input}
     {k_np : Usize} {us p_args : Slice U32} {tmpl : inductive.Nested}
-    {t₁ t₂ : term.Terms} {t_occ b_aux : U32}
-    (h : R2StepWitness nst s k_np us p_args tmpl t₁ t_occ b_aux)
+    {r1End t₁ t₂ : term.Terms} {t_occ b_aux : U32}
+    (h : R2StepWitness nst s k_np us p_args tmpl r1End t₁ t_occ b_aux)
     (hpre : TermsPrefix t₁ t₂) :
-    R2StepWitness nst s k_np us p_args tmpl t₂ t_occ b_aux := by
+    R2StepWitness nst s k_np us p_args tmpl r1End t₂ t_occ b_aux := by
   obtain ⟨inst, closed, inst_occ, t0, t1, s1, s2, pPrefix, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := h
   exact ⟨inst, closed, inst_occ, t0, t1, s1, s2, pPrefix, h1, h2, h3, h4.trans hpre, h5.trans hpre, h6, h7, h8, h9⟩
 
@@ -6189,7 +6214,8 @@ private theorem zr_r2_loop (k_all g_auxs us p_args : Slice U32) (nst tmpl : indu
     (s0 : parse.Input) (k_np : Usize) (k_inds : alloc.vec.Vec inductive.Ind)
     (k_ctors : alloc.vec.Vec inductive.Ctor) (tmpl_checks : nbe.Store)
     (tmap0 : U32 → Option U32)
-    (ht0 : TermsPhysOK s0.t)
+    (r1End : term.Terms)
+    (ht0 : TermsPhysOK s0.t) (hpre0R1 : TermsPrefix s0.t r1End)
     (hndMap : (tmpl.mapping.val.map Prod.fst).Nodup)
     (hpargs : ∀ p ∈ p_args.val, p.val < termLen s0.t.scope) :
     ∀ (it : core.slice.iter.Iter (U32 × U32)) (inp : parse.Input)
@@ -6201,14 +6227,14 @@ private theorem zr_r2_loop (k_all g_auxs us p_args : Slice U32) (nst tmpl : indu
       found.val.length = it.i →
       it.i ≤ tmpl.mapping.val.length →
       inp = { s0 with t := inp.t } →
-      TermsPhysOK inp.t → TermsPrefix s0.t inp.t →
+      TermsPhysOK inp.t → TermsPrefix r1End inp.t →
       NestedTermsWF nst inp.t → NestedTermsWF tmpl inp.t →
       (∀ k, tmap.contents.lookup k =
         (found.val.foldl (fun m (p : U32 × U32) => Function.update m p.1 (some p.2)) tmap0) k) →
       (∀ (i : Nat) t_aux t_occ b_aux,
         tmpl.mapping.val[i]? = some (t_aux, t_occ) →
         found.val[i]? = some (t_aux, b_aux) →
-        R2StepWitness nst s0 k_np us p_args tmpl inp.t t_occ b_aux) →
+        R2StepWitness nst s0 k_np us p_args tmpl r1End inp.t t_occ b_aux) →
       (∀ (i : Nat) (hi : i < found.val.length),
         ∃ t_occ, tmpl.mapping.val[i]? = some ((found.val[i]'hi).1, t_occ)) →
       r2LoopInput out = { s0 with t := (r2LoopInput out).t } ∧
@@ -6217,7 +6243,7 @@ private theorem zr_r2_loop (k_all g_auxs us p_args : Slice U32) (nst tmpl : indu
       (∀ family inp' tmap', out = .inl (family, inp', tmap') →
         ZeroRankFamilyHandlesIn inp'.t family.val ∧
         ∃ finalPairs : List (U32 × U32),
-          finalPairs.length = tmpl.mapping.val.length ∧
+          finalPairs.map Prod.fst = tmpl.mapping.val.map Prod.fst ∧
           (∀ p ∈ finalPairs, ∃ t_occ, (p.1, t_occ) ∈ tmpl.mapping.val) ∧
           (∀ k, tmap'.contents.lookup k =
             (finalPairs.foldl (fun m (p : U32 × U32) => Function.update m p.1 (some p.2)) tmap0) k) ∧
@@ -6225,7 +6251,7 @@ private theorem zr_r2_loop (k_all g_auxs us p_args : Slice U32) (nst tmpl : indu
             tmpl.mapping.val[i]? = some (t_aux, t_occ) →
             finalPairs[i]? = some (t_aux, b_aux) →
             tmap'.contents.lookup t_aux = some b_aux ∧
-            R2StepWitness nst s0 k_np us p_args tmpl inp'.t t_occ b_aux) ∧
+            R2StepWitness nst s0 k_np us p_args tmpl r1End inp'.t t_occ b_aux) ∧
           family.val.length = k_all.val.length + finalPairs.length ∧
           (∀ (pos : Nat) j b_aux entry,
             k_all.val[pos]? = some j → g_auxs.val[pos]? = some b_aux → family.val[pos]? = some entry →
@@ -6266,7 +6292,13 @@ private theorem zr_r2_loop (k_all g_auxs us p_args : Slice U32) (nst tmpl : indu
     refine ⟨hinpEq, ht, Layered.Check.TermsPrefix.refl _, TermsMetaKept.refl _, ?_, by simp⟩
     intro fam' inp' tmap' hEq
     cases hEq
-    refine ⟨hfam2WF, found.val, by omega, ?_, htmap, ?_, ?_, ?_, ?_⟩
+    refine ⟨hfam2WF, found.val, ?_, ?_, htmap, ?_, ?_, ?_, ?_⟩
+    · refine List.ext_getElem (by simp; omega) (fun idx h1 h2 => ?_)
+      simp only [List.length_map] at h1 h2
+      obtain ⟨t_occ', hget⟩ := hfpMatch idx h1
+      rw [List.getElem?_eq_getElem h2] at hget
+      simp only [List.getElem_map]
+      exact (congrArg Prod.fst (Option.some.inj hget)).symm
     · intro p hp
       obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hp
       obtain ⟨t_occ', hget⟩ := hfpMatch idx hidx
@@ -6331,7 +6363,7 @@ private theorem zr_r2_loop (k_all g_auxs us p_args : Slice U32) (nst tmpl : indu
         intro p hp
         have hpm : p ∈ p_args.val := List.mem_of_mem_take (hpPrefVal ▸ hp)
         have hlenLe := termLen_le_of_termsPrefix ht ht2 (hpre1.trans hpre2)
-        have hlenLe0 := termLen_le_of_termsPrefix ht0 ht hpreS
+        have hlenLe0 := termLen_le_of_termsPrefix ht0 ht (hpre0R1.trans hpreS)
         exact (hpargs p hpm).trans_le (hlenLe0.trans hlenLe)
       obtain ⟨⟨rInst, inp2⟩, hinstP, hs1Sum⟩ := bind_eq_ok hs1Sum
       obtain ⟨hinp2Shape, ht3, hpre3, hmeta3, hinstOccIn⟩ :=
@@ -6373,7 +6405,7 @@ private theorem zr_r2_loop (k_all g_auxs us p_args : Slice U32) (nst tmpl : indu
             by_cases hk : k = t_aux
             · subst hk; simp [hinsSame, Function.update]
             · simp [hinsOther k hk, Function.update, hk, htmap k]
-          have hstepWit : R2StepWitness nst s0 k_np us p_args tmpl inp2.t t_occ b_aux := by
+          have hstepWit : R2StepWitness nst s0 k_np us p_args tmpl r1End inp2.t t_occ b_aux := by
             refine ⟨inst, closed, inst_occ, inp.t, t1, inp1, inp2, pPrefix, hpPrefVal,
               ht, hpreS, hpre13, Layered.Check.TermsPrefix.refl _, hcopy, ?_, hinstP, hfind⟩
             have : ({ inp with t := t1 } : parse.Input) = { s0 with t := t1 } := by rw [hinpEq]
@@ -6381,7 +6413,7 @@ private theorem zr_r2_loop (k_all g_auxs us p_args : Slice U32) (nst tmpl : indu
           have hr2Next : ∀ (i : Nat) ta tocc ba,
               tmpl.mapping.val[i]? = some (ta, tocc) →
               found1.val[i]? = some (ta, ba) →
-              R2StepWitness nst s0 k_np us p_args tmpl inp2.t tocc ba := by
+              R2StepWitness nst s0 k_np us p_args tmpl r1End inp2.t tocc ba := by
             intro i ta tocc ba hmapI hfpI
             rw [hfound1Val] at hfpI
             by_cases hold : i < found.val.length
@@ -6626,7 +6658,7 @@ private theorem zr_loop0
         nested_replace_ctors_terms_frame ht1 her1 heh1 htmpl0WF (by rw [hloc0]; rfl) hrepC
       have hs2Eq0 : s2 = { s0 with t := s2.t } := by rw [hs2Eq, hs1Eq]
       have htok2 : TemplateMapOK s0.env.names skipVec tmpl := by
-        have h := templateMapOK_replace_ctors htok0 hrepC
+        have h := (templateMapOK_replace_ctors_env htok0 hrepC).2
         have hs1Env : s1.env = s0.env := by rw [hs1Eq]
         rwa [hs1Env] at h
       cases rRep with
@@ -6642,9 +6674,9 @@ private theorem zr_loop0
         obtain ⟨hskipTmpl, nextTmpl, _, hmapBounds, hndTmpl⟩ := htok2
         obtain ⟨shR2, htR2, hpreR2, hmetaR2, hokR2, hnoOkR2⟩ :=
           zr_r2_loop k_all g_auxs us p_args nst tmpl s0 k_np k_inds k_ctors checks1
-            tmap0.contents.lookup ht0 hndTmpl hpargs _ s2 tmap0 _ _ hr2Run
+            tmap0.contents.lookup s2.t ht0 (hpre1.trans hpre2) hndTmpl hpargs _ s2 tmap0 _ _ hr2Run
             rfl (by simp [alloc.vec.Vec.with_capacity])
-            (Nat.zero_le _) hs2Eq0 ht2 (hpre1.trans hpre2)
+            (Nat.zero_le _) hs2Eq0 ht2 (Layered.Check.TermsPrefix.refl _)
             (nestedTermsWF_grow hnst ht0 ht2 (hpre1.trans hpre2)) htmplWF
             (by intro k; simp [alloc.vec.Vec.with_capacity])
             (by intro i _ _ _ _ h; simp [alloc.vec.Vec.with_capacity] at h)
@@ -6658,7 +6690,7 @@ private theorem zr_loop0
         | inl tOk =>
           obtain ⟨fam, inp3, tm3⟩ := tOk
           cases Result.ok_injective hcall
-          obtain ⟨hfamWF, finalPairs, hfpLen, hfpMem, htmFold, hr2Final, hfamLen, hprimE, hauxE⟩ :=
+          obtain ⟨hfamWF, finalPairs, hfpFst, hfpMem, htmFold, hr2Final, hfamLen, hprimE, hauxE⟩ :=
             hokR2 fam s' tmap' rfl
           refine ⟨shR2, htR2, (hpre1.trans hpre2).trans hpreR2, (hmeta1.trans hmeta2).trans hmetaR2, ?_⟩
           intro fam' hfamEq
@@ -6671,12 +6703,13 @@ private theorem zr_loop0
             kCtorsExact := hctExact
             tmpl0 := tmpl0
             tmpl := tmpl
-            r1Run := ⟨checks0, checks1, s1, s2, skipVec, hdef, hskipVal, hnewT, hrepC, hpreR2⟩
+            r1End := s2.t
+            r1Run := ⟨checks0, checks1, s1, s2, skipVec, hdef, hskipVal, hnewT, hrepC, rfl, hpre1.trans hpre2, hpreR2⟩
             tmplWF := nestedTermsWF_grow htmplWF ht2 htR2 hpreR2
             tmplLocal := htmplLoc
             tmplSkip := by rw [hskipTmpl, hskipVal]
             foundPairs := finalPairs
-            pairsLen := hfpLen
+            pairsFst := hfpFst
             r2Match := hr2Final
             familyLen := hfamLen
             primaryEntries := hprimE
@@ -7716,7 +7749,7 @@ private theorem innerLoop1Spec (nst : inductive.Nested) (s0 : parse.Input) (rows
               change ¬ (p_args.val.length < k_np.val) at hnotLt; omega
             obtain ⟨tmap0, htmap0, hcall⟩ := bind_eq_ok hcall
             have htmap0Empty : ∀ q, tmap0.contents.lookup q = none :=
-              fun q => by rw [FiniteMap.lookup, hashMapDefaultEntries htmap0]; rfl
+              fun q => by rw [FiniteMap.lookup, newHashEmpty htmap0]; rfl
             obtain ⟨⟨g_auxs1, tmap1⟩, hloop10, hcall⟩ := bind_eq_ok hcall
             have hgiBound : gi.val + 0 ≤ Usize.max := by
               have h1 := hnst0.groups gi (List.mem_of_getElem? hgiAt)
@@ -7932,7 +7965,7 @@ theorem check_zero_rank_inner_terms_frame {nst : inductive.Nested} {s s' : parse
   refine ⟨sh, ht', hpre, hmeta, fun hrOk hbd hord => ?_⟩
   have hgMap0 : GroupMapFirst nst 0 group_of0 := by
     intro aux gU
-    rw [FiniteMap.lookup, hashMapDefaultEntries hg0]
+    rw [FiniteMap.lookup, newHashEmpty hg0]
     simp
   have hboundG : ∀ grp : Fin nst.groups.val.length,
       (nst.groups.val[grp.val]'grp.isLt).val ≤ nst.mapping.val.length :=

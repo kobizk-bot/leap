@@ -755,6 +755,122 @@ fn lake_options_reads_cached_script_named_update() {
     );
 }
 
+/// Native `toml_workspace` must serialize module `settings` byte-identically to `LakeOptions` (alphabetical object
+/// keys matching `Lean.Json.compress`) so a `lakefile.toml` workspace reuses `UserCache` artifacts produced by a
+/// `lakefile.lean` workspace without rebuilding modules that declare `leanOptions`.
+#[test]
+fn toml_workspace_settings_match_lake_options_and_reuse_user_cache() {
+    use std::fs;
+    let fixture = Project::temporary("toml_settings_parity");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+
+    let ws_lean = root.join("ws_lean");
+    let ws_toml = root.join("ws_toml");
+    fs::create_dir_all(&ws_lean).unwrap();
+    fs::create_dir_all(&ws_toml).unwrap();
+    let src = "def x : Nat := 1\n";
+    let tc = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+    fs::write(ws_lean.join("lean-toolchain"), tc).unwrap();
+    fs::write(
+        ws_lean.join("lakefile.lean"),
+        concat!(
+            "import Lake\nopen Lake DSL\n\n",
+            "package testpkg where\n",
+            "  leanOptions := #[\n",
+            "    ⟨`pp.unicode.fun, true⟩,\n",
+            "    ⟨`autoImplicit, false⟩,\n",
+            "    ⟨`maxSynthPendingDepth, 3⟩,\n",
+            "    ⟨`weak.linter.mathlibStandardSet, true⟩\n",
+            "  ]\n\n",
+            "@[default_target]\n",
+            "lean_lib TestLib\n",
+        ),
+    )
+    .unwrap();
+    fs::write(ws_lean.join("TestLib.lean"), src).unwrap();
+
+    fs::write(ws_toml.join("lean-toolchain"), tc).unwrap();
+    fs::write(
+        ws_toml.join("lakefile.toml"),
+        concat!(
+            "name = \"testpkg\"\n",
+            "defaultTargets = [\"TestLib\"]\n\n",
+            "[leanOptions]\n",
+            "pp.unicode.fun = true\n",
+            "autoImplicit = false\n",
+            "maxSynthPendingDepth = 3\n",
+            "weak.linter.mathlibStandardSet = true\n\n",
+            "[[lean_lib]]\n",
+            "name = \"TestLib\"\n",
+        ),
+    )
+    .unwrap();
+    fs::write(ws_toml.join("TestLib.lean"), src).unwrap();
+
+    let run_build_in = |ws: &std::path::Path, label: &str| {
+        let mut command = Command::new(&leap);
+        command
+            .current_dir(ws)
+            .args(["build", "TestLib"])
+            .env("HOME", &leap_home)
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_BUILD_LANES", "1")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH");
+        let output = run_fixture_command(&mut command);
+        assert!(
+            output.status.success(),
+            "{label}:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+
+    let extract_settings = |ws: &std::path::Path| -> String {
+        #[derive(serde::Deserialize)]
+        struct PlanMod {
+            name: String,
+            settings: Box<serde_json::value::RawValue>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Plan {
+            modules: Vec<PlanMod>,
+        }
+        let bytes = fs::read(ws.join(".lake/leap/plan.json")).expect("plan.json");
+        let plan: Plan = serde_json::from_slice(&bytes).expect("parse plan.json");
+        plan.modules
+            .into_iter()
+            .find(|m| m.name == "TestLib")
+            .expect("TestLib in plan.json")
+            .settings
+            .get()
+            .to_owned()
+    };
+
+    let lean_out = run_build_in(&ws_lean, "lakefile.lean build");
+    assert!(lean_out.contains("Built TestLib"), "expected cold build in ws_lean:\n{lean_out}");
+    let lean_settings = extract_settings(&ws_lean);
+
+    let toml_out = run_build_in(&ws_toml, "lakefile.toml build");
+    let toml_settings = extract_settings(&ws_toml);
+    assert_eq!(
+        toml_settings, lean_settings,
+        "toml_workspace and LakeOptions must emit byte-identical settings JSON"
+    );
+    assert!(
+        !toml_out.contains("Built TestLib") && toml_out.contains("1 module cached"),
+        "expected lakefile.toml workspace to hit UserCache from lakefile.lean build:\n{toml_out}"
+    );
+    assert!(
+        !ws_toml.join(".lake/leap/config").exists(),
+        "expected ws_toml to resolve via native toml_workspace without LakeOptions"
+    );
+}
+
 #[test]
 fn empty_environment_is_the_engines() {
     check_project(&[("AeneasMeta", include_str!("../fixtures/empty_environment.lean"))]);

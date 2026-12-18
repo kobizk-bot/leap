@@ -2,7 +2,9 @@
 
 A fast Lean 4 kernel in Rust. It type-checks declarations in parallel and checks all of Mathlib. It is designed around normalization by evaluation instead of the official kernel's substitution, with hash-consed values and memoized evaluation and conversion. It has no `unsafe` code.
 
-The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject and 2 to decline. Unsafe and partial definition records whose `all` list names several constants form one mutual block, declared like a typed `Declaration::MutualDefinitions`; their records follow each other among the declaration records, in `all` order. Safe definition records sharing an `all` list are separate declarations, as in Lean.
+The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject, 2 to decline and 3 for startup errors or panics. Unsafe and partial definition records whose `all` list names several constants form one mutual block, declared like a typed `Declaration::MutualDefinitions`; their records follow each other among the declaration records, in `all` order. Safe definition records sharing an `all` list are separate declarations, as in Lean.
+
+The tests require Python 3.10+ and the stock Lean toolchain installed by `elan toolchain install "$(cat verification/refinement/lean-toolchain)"`. The bundled `leanexport` writes declaration closures for the Lean sources under `tests/`. Python builds malformed records and mutations. Both `cargo test` and the regression oracle generate their inputs under `target/fixtures/`, keyed by the generator and source contents. The PGO build uses the same toolchain to export `Init.Prelude`. An ordinary `cargo build` needs only Rust.
 
 ```sh
 ./build.sh                                          # profile-guided release build
@@ -15,10 +17,9 @@ python3 tests/threads.py                            # same output with one check
 | path | what |
 | --- | --- |
 | [`src/`](src) | the checker: ingest (`parse.rs`, `ingest.rs`), term store (`arena.rs`, `term.rs`, `scope_*.rs`), evaluation and conversion (`nbe.rs`), inductive types and quotients (`inductive.rs`, `quotient.rs`), parallel checking (`check.rs`) |
-| [`verification/`](verification) | in-progress formal soundness proof in Lean (`metalean/`, `refinement/`, `aeneas/`) and hand-written test inputs the unit tests embed |
+| [`verification/`](verification) | Lean 4.36.0 soundness proof for the Rust checking engine behind Leap's typed kernel interface, with no admitted proof steps (`metalean/`, `refinement/`, `aeneas/`) |
 | [`verification/metalean/`](verification/metalean) | [metalean](https://github.com/intgrah/metalean) (Apache-2.0), copied at `8b370d94471efbf806ea2027ccc08d4e5271d47d` and developed here: Lean's idealised type theory formalised in Lean, with definitional inversion, unique typing and subject reduction proved, extended to nested inductives; see [`verification/README.md`](verification/README.md) |
 | [`tests/`](tests) | the regression oracle: Arena tests, con-leche fixtures and known soundness-bug witnesses, with deliberate deviations from con-leche listed in `deviations.tsv`, and the check that their verdicts and errors do not depend on the thread count |
-| [`pgo/`](pgo) | the Lean prelude export that trains the profile-guided build |
 
 The kernel does not have to match Lean's kernel exactly: the goal is a kernel that is sound, complete and practically as powerful as Lean's. Being stricter than Lean on inputs no elaborator produces is fine; rejecting anything real code needs is not.
 
@@ -28,7 +29,7 @@ The `leap_kernel::snapshot` library module provides `write_bootstrap` and `load_
 
 The format contains fixed-width little-endian arrays, offset-based pools, a dense declaration index and precomputed open-addressing tables using the kernel-defined `leap-splitmix32-v1` hash. Loading checks the header, section ranges, widths, counts, table capacities and bootstrap replay registry, then reads aligned slices through safe `bytemuck` APIs over the caller's mapping. It requires a little-endian host and performs no per-object decoding or rehashing at load time.
 
-`storage::Base` and `storage::Map` form the storage boundary for translation and proofs. A base denotes an immutable sequence, indexed references remain valid for its lifetime, and decoding a page preserves that sequence. Arenas append above the base; forks share it and have independent mutable suffixes. Maps validate complete keys after probing; mutable entries and deletions shadow the base. Pages decode on first access, including names, declarations and literal payloads. Bulk I/O, page initialization and base lookup are opaque storage operations whose refinement to this contract is a proof obligation; the existing in-memory storage proofs do not establish that refinement.
+`storage::Base` and `storage::Map` form the storage boundary for translation and proofs. A base denotes an immutable sequence, indexed references remain valid for its lifetime, and decoding a page preserves that sequence. Arenas append above the base; forks share it and have independent mutable suffixes. Maps validate complete keys after probing; mutable entries and deletions shadow the base. Pages decode on first access, including names, declarations and literal payloads. The soundness proofs cover how the kernel uses storage and its snapshot load and write code under the documented file, mapping, host, and artifact-provenance rules (undisturbed staging files, byte-stable mapped backing, and matching bytes from an earlier successful write or commit, as detailed in [base assumptions](../lab/ideas/kernel-soundness/stateful-layer-premises.md)).
 
 The evaluator borrows contiguous slices for ordinary frozen terms. Arena lookup checks the ordinary vector and its private suffix directly; packed records are reached on a miss. `Base::get_with_tail` indexes the concatenation of the frozen sequence and the supplied suffix, returning `None` exactly outside its length.
 

@@ -38,8 +38,6 @@ import LeapRefinement.Host.Transfer.Initialization
 /-!
 # Shared flush, worker, and query simulation
 
-`stateful-layer-rep.md` §4, `stateful-layer-frame.md` §4 and `stateful-layer-plan.md` §4 rows 4–6.
-
 A body that reaches cancellation, pages, borrow, memory, or range claims runs on a legal
 cursor (`bodyAt`, `AllReplies (LegalReply …)`). Pool, catch, and draw sites use the connected
 reply derivation over the consumed cursor (`SimpleReplies`, `BodyRun`). The reply rules use
@@ -1613,7 +1611,7 @@ private theorem workerTermClosed_lt_termLen {t : term.Terms} {e : U32}
 
 /-! ### Job checking on a legal cursor -/
 
-/-- frame §4, plan §4 row 5: A legal declaration-checking run gives the model checks for an accepted declaration. -/
+/-- A legal declaration-checking run gives the model checks for an accepted declaration. -/
 theorem check_declaration_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s : parse.Input}
@@ -1731,7 +1729,7 @@ theorem check_declaration_soundP
     hrep.jobs hsafe.sound (hsafe.prefix idx) (hsafe.cone idx e)
     hinv hj hidx he hsnapE hcertS
 
-/-- rep §4, plan §4 row 5: A legal run of a queued check job establishes its model checks. -/
+/-- A legal run of a queued check job establishes its model checks. -/
 theorem check_job_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s : parse.Input}
@@ -2049,7 +2047,7 @@ private theorem workerDeclarationLoop_full_postP
       outFlat, outHints, outStorePhys, outChecked, fun utf8 => outStrings (stepStrings utf8),
       fun err he => ⟨(outErr err he).1, fun utf8 => (outErr err he).2 (stepStrings utf8)⟩⟩
 
-/-- frame §4, plan §4 row 5: Physical and store invariants for the job check on a legal cursor. -/
+/-- Physical and store invariants for the job check on a legal cursor. -/
 theorem check_job_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -2148,7 +2146,7 @@ theorem check_job_phys_frameP
     outStorePhys, outChecked, fun err he => (errPost err he).1, outStrings,
     fun utf8 err he => (errPost err he).2 utf8⟩
 
-/-- frame §4, plan §4 row 5: Physical invariants for a single worker check, with `JobCheckedOKP` on success. -/
+/-- Physical invariants for a single worker check, with `JobCheckedOKP` on success. -/
 theorem check_one_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -2356,7 +2354,7 @@ private theorem index_slice {α : Type} {s : Slice α} {i : Usize} {x : α}
     cases Result.ok_injective h
     exact hy
 
-/-- frame §4, plan §4 row 5: Physical and coverage invariants for the worker position loop. -/
+/-- Physical and coverage invariants for the worker position loop. -/
 theorem check_positions_phys_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -2486,7 +2484,7 @@ theorem check_positions_phys_soundP
     cases Result.ok_injective hval
     exact ⟨termsOK, namesOK, fork.reverse_prefix, storePhys_at_source storeOK (fork.trans htEq),
       storePool, hcovered, (fun _ => ⟨fork, hcp⟩), by simp, hintOK, by simp⟩
-/-- rep §4, plan §4 row 5: Derive the model checks from the recorded legal job run. -/
+/-- Derive the model checks from the recorded legal job run. -/
 theorem check_job_sound_of_checkedOKP {o : Option InputId} {s : parse.Input} {k : Model.K} {g : RepGhost}
     {ev : env.Environment} {j idx : Nat} {job : parse.Job} {e : Model.Entry}
     (hrep : FlushInput s k g) (hsafe : SafeRowsFor s k g) (hinv : Model.Inv k)
@@ -2633,7 +2631,7 @@ private theorem workerLoop_frame {R : Type}
       exact ⟨hs, hpool, hcov', herr,
         fun utf8 => strings (TermStringsUtf8.of_arenas hrep.phys.terms termsOK fork.2.1 utf8)⟩
 
-/-- frame §4, plan §4 row 5: Physical and coverage invariants for the cursor worker closure supplied by `ReplyOK.catchOk`. -/
+/-- Physical and coverage invariants for the cursor worker closure supplied by `ReplyOK.catchOk`. -/
 theorem worker_catch_cursor_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -2687,7 +2685,7 @@ theorem worker_catch_cursor_soundP
   intro calls rs start out tail hnext
   exact ⟨[], by simpa using (MBody.evalWith_lift_ok hnext).2.symm⟩
 
-/-- frame §4, plan §4 row 5: Physical and coverage invariants for the shared worker closure supplied by `ReplyOK.catchOk`. -/
+/-- Physical and coverage invariants for the shared worker closure supplied by `ReplyOK.catchOk`. -/
 theorem worker_catch_shared_soundP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -2761,7 +2759,7 @@ private theorem worker_panic_outcome {o : Option InputId} {s₀ : parse.Input}
     cases eq
     simp [plain]
 
-/-- rep §4, frame §4, plan §4 row 5: the work `dispatch_batch` hands out runs to a checked outcome on every legal run
+/-- The work `dispatch_batch` hands out runs to a checked outcome on every legal run
 (the generated `Work.run` enters `worker_entry`, whose caught run is the worker closure's, `worker_catch_*_soundP`). -/
 theorem work_run_soundP {o : Option InputId} {s₀ : parse.Input} {k : Model.K} {g : RepGhost}
     {batch : parse.Batch} {work : parse.Work}
@@ -3195,7 +3193,7 @@ private theorem catchRun_sites {k : CatchKind} {a : k.Arg} {q : Cursor pureSigna
     rw [hq, List.append_nil]
     exact hsites
 
-/-- frame §4: a run of a generated catch closure (the two workers' and `recheck_run`'s) records and consumes no
+/-- A run of a generated catch closure (the two workers' and `recheck_run`'s) records and consumes no
 handle: those closures reach no dispatch or wait. A settlement step uses it across a `catchOk` reply. -/
 theorem catchRun_handles {o : Option InputId} {k : CatchKind} {a : k.Arg} {q : Cursor pureSignature}
     {σ σ' : ReplyState} {res : k.OkVal} {out' : parse.Progress}
@@ -3205,7 +3203,7 @@ theorem catchRun_handles {o : Option InputId} {k : CatchKind} {a : k.Arg} {q : C
   congrArg ReplyState.handles
     (simpleReplies_catchCoarse_frame (hs := σ.handles) (catchRun_sites hrun) hq).1
 
-/-- frame §4, plan §4 row 5: Physical invariants for the cold recheck closure on a legal cursor. -/
+/-- Physical invariants for the cold recheck closure on a legal cursor. -/
 theorem recheck_run_phys_frameP
     {o : Option InputId} {q : Cursor pureSignature}
     {s₀ : parse.Input}
@@ -4037,7 +4035,7 @@ private theorem settleErrors_phys {entry : term.Terms} {names : verified_arena.A
       cases Result.ok_injective hout
       exact ⟨he, keep_earliest_ok hp (hf idx err rfl) hnew⟩
 
-/-- frame §4, plan §4 row 5: A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
+/-- A recheck consumes connected replies, including the closure run supplied by `ReplyOK.catchOk`. -/
 theorem recheck_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -4054,7 +4052,7 @@ theorem recheck_phys_frameP
     (∀ err, oerr = some err → SettlementErrorOK s₀.t batch.env.names err) :=
   recheck_phys_frame_proof hact hq hrun
 
-/-- frame §4, plan §4 row 5: Joining abandoned work preserves the frame using the outcomes of its recorded handles. -/
+/-- Joining abandoned work preserves the frame using the outcomes of its recorded handles. -/
 theorem join_abandoned_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -4140,7 +4138,7 @@ theorem join_abandoned_frameP
         apply next _ _ htail hact'
         intro worker hw work hwork
         exact hreg worker (hcons ▸ List.mem_cons_of_mem _ hw) work (hsub _ hwork)
-/-- rep §4, frame §4, plan §4 row 5: The settlement loop preserves the physical frame and coverage as `ReplyOK.waitOk` supplies recorded worker outcomes. -/
+/-- The settlement loop preserves the physical frame and coverage as `ReplyOK.waitOk` supplies recorded worker outcomes. -/
 theorem settle_batch_loop_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s s' : parse.Input}
@@ -4859,7 +4857,7 @@ private theorem settleMapError_frameP
     cases Result.ok_injective out
     exact ⟨settlement_import_frameP frame (errors err rfl) legal importRun, fun impossible => nomatch impossible⟩
 
-/-- rep §4: Settlement consumes the registered workers while the outer guard remains active. -/
+/-- Settlement consumes the registered workers while the outer guard remains active. -/
 theorem settle_batchP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s out : parse.Input} {k : Model.K} {g : RepGhost}
@@ -7186,7 +7184,7 @@ private theorem dispatch_loop3_phys_frameP
             (fun d hd w hw => (hreg d hd).2 w (hHandles1 ▸ hw)) hqJoin hJoinRun
           exact ⟨(fun _ he => by cases he), fun _ _ => hAct0⟩
 
-/-- rep §4, frame §4: Dispatch records the live owner and the work of each registered handle. -/
+/-- Dispatch records the live owner and the work of each registered handle. -/
 theorem dispatch_batch_phys_frameP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s₀ s' : parse.Input} {k : Model.K} {g : RepGhost}
@@ -7358,7 +7356,7 @@ theorem check_queued_with_order_simP
     intro idx e atIdx unchecked
     exact (Bool.noConfusion (unchecked.symm.trans (checked e (List.mem_of_getElem? atIdx))))
 
-/-- rep §4, plan §4 rows 4 and 6: Ordered flush establishes the shared frame and records the poisoned result. -/
+/-- Ordered flush establishes the shared frame and records the poisoned result. -/
 theorem flush_with_order_simP
     {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s out : parse.Input} {k : Model.K} {g : RepGhost} {useNsLex : Bool}
@@ -7475,7 +7473,7 @@ private theorem environment_begin_src {o : Option InputId} {ev : env.Environment
       rw [Leap.Host.Accessors.arc_exclusive_mut_transfer .nameMap legal borrowNameMap, bind_ok]
       exact (body_lift_ok run).1
 
-/-- rep §2, plan §4 row 5: `rep_checkpoint_ok` for the body run of `checkpoint_after_flush` on a legal cursor (it reaches capacity sites, so it has no source equation). -/
+/-- `rep_checkpoint_ok` for the body run of `checkpoint_after_flush` on a legal cursor (it reaches capacity sites, so it has no source equation). -/
 theorem rep_checkpoint_okP
     {o : Option InputId} {q : Cursor pureSignature}
     {s s' : parse.Input}
@@ -7568,7 +7566,7 @@ private theorem begin_transaction_readyP {s : parse.Input} {ev : env.Environment
   iterate 3 obtain ⟨_, _, tail⟩ := bind_eq_ok tail
   cases (Prod.mk.inj (Result.ok_injective tail)).1
 
-/-- rep §2, plan §4 row 5: a refused `checkpoint_after_flush` leaves a represented,
+/-- A refused `checkpoint_after_flush` leaves a represented,
 quiescent input unchanged. The environment has no map holders, so the journal-start checks
 cannot refuse after the identity draw succeeds. -/
 theorem rep_checkpoint_after_flush_errP
@@ -7719,7 +7717,7 @@ private theorem rollback_idle_views_src {q rest : Cursor pureSignature}
   rw [ite_eq_right noView]
   exact (body_lift_ok ((body_dite_neg noView).symm.trans run)).1
 
-/-- rep §2, plan §4 row 5: `rep_rollback_owned` for the rollback body run on a legal cursor (it reaches capacity sites). -/
+/-- `rep_rollback_owned` for the rollback body run on a legal cursor (it reaches capacity sites). -/
 theorem rep_rollback_ownedP
     {o : Option InputId} {q : Cursor pureSignature}
     {s s' : parse.Input}
@@ -7844,7 +7842,7 @@ theorem rep_rollback_ownedP
       exact done
     exact rep_rollback_owned hp hm hc source
 
-/-- rep §2, plan §4 row 5: `rep_rollback_wrong_owner` for the rollback body run on a legal cursor. -/
+/-- `rep_rollback_wrong_owner` for the rollback body run on a legal cursor. -/
 theorem rep_rollback_wrong_ownerP
     {q : Cursor pureSignature}
     {s s' : parse.Input}
@@ -8349,7 +8347,7 @@ theorem release_checking_memory_runP {o : Option InputId} {q : Cursor pureSignat
       obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       exact .inl (Prod.mk.inj (Result.ok_injective h)).2.symm
 
-/-- rep §2, rep §4, end §1.3 (A): `release_checking_memory` on a represented or failed input, run on a legal cursor
+/-- `release_checking_memory` on a represented or failed input, run on a legal cursor
 (it reaches page reads and the page-cache trim, so it has no source equation). A refusal returns the input; a
 successful run releases the pooled stores' values and trims decoded pages, keeping the model state, the ghost and the
 arenas both ways. -/
@@ -8749,7 +8747,7 @@ private theorem queryLoopPost_of_step {s out : parse.Input} {t1 : term.Terms}
       · exact ⟨hqDen.1, hqDen.2.1.mono hgrow1, hqDen.2.2.1.mono hgrow1, hqDen.2.2.2⟩
     exact hnext.answer a ha mq ma hqDen1 haDen
 
-/-- m1a §6.5, plan §4 row 5: the query loop's body run on a legal cursor. -/
+/-- The query loop's body run on a legal cursor. -/
 theorem query_loop_simP
     {o : Option InputId} {qc : Cursor pureSignature}
     {s s' : parse.Input}
@@ -9120,7 +9118,7 @@ theorem query_loop_simP
       exact hutf8 i str hcell1
     exact queryLoopPost_of_step hrep.phys.terms hp3 hgrow2 hbk12 hmap12 hpk12 hstr12 hnext
 
-/-- m1a §6.5: what a `query` run from `s` to `s'` with result `r` establishes: on an answer, the parameters and the
+/-- What a `query` run from `s` to `s'` with result `r` establishes: on an answer, the parameters and the
 query's operands denote a model query whose answer the result denotes, and the model steps to it; on a refusal, the
 model refuses, poisoned or not. The saved marks are unchanged. -/
 def QuerySimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32)
@@ -10024,7 +10022,7 @@ finish_proof query_simP_proof := by
     hqBound3 hnoFree3 hlegLoop (bodyAt_of (body_truncate _ (hloopTail ▸ hloopBody)))
   exact query_post_of_loop hfr13 hflushOK hrep3 hps3 hnd hqBound3 qlp
 
-/-- m1a §6.5, rep §4, plan §4 row 5: a query on a represented input, run on replies that obey the simple host's rules.
+/-- A query on a represented input, run on replies that obey the simple host's rules.
 The body validates the parameters and operands, flushes (`flush_with_order_simP` through the nested run),
 checks the parameters for duplicates and runs the query loop (`query_loop_simP`). -/
 theorem query_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}

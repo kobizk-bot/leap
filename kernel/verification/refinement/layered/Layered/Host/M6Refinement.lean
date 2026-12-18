@@ -19,7 +19,7 @@ import LeapRefinement.Host.WriteBootstrapPublication
 /-!
 # Multi-process host refinement (`Layered.Host.M6Refinement`)
 
-Layer (B) refinement for the multi-process M6 call surface (`stateful-layer-m6.md` §8):
+Layer (B) refinement for the multi-process M6 call surface:
 connects `RunsM6 b relied tr` to `SimpleHost.RunsM6Of pureM6Program relied tr`
 (`runsM6_to_simpleHost`, consumed by `DagSim.runsM6_to_simpleSystem` → `kernel_sound_dag`).
 
@@ -39,8 +39,8 @@ Components:
 - Per-subsystem reply and balance obligations: handle balance (`m6_coarseEntry_handlesBalanced`),
   `catch_worker` (`m6_catchWorker_replyOK`), `handleWait` (`m6_handleWait_replyOK`), checkpoint
   draws (`m6_writeBootstrap_noDraws`, `m6_fineDraws_cursorFor`, `m6_callDraws_fresh`), page-cache
-  reads (`m6_pagesGet_replyOK`, §8.1), and relied bootstrap publication
-  (`m6_writeBootstrap_relied_replies`, §4.1).
+  reads (`m6_pagesGet_replyOK`), and relied bootstrap publication
+  (`m6_writeBootstrap_relied_replies`).
 -/
 
 set_option autoImplicit false
@@ -338,7 +338,7 @@ private theorem m6CoarseBody_pure_commitModuleArtifact_source (iid : InputId) (c
   rcases out with ⟨inp', raw⟩
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
     m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
-    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+    Layered.Stateful.abiProvenance] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_commitModuleArtifact_standIn (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
@@ -353,7 +353,7 @@ private theorem m6CoarseBody_pure_commitModuleArtifact_standIn (iid : InputId) (
   rcases out with ⟨inp', raw⟩
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
     m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
-    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+    Layered.Stateful.abiProvenance] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_commitModuleArtifact_stockBootstrap (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
@@ -368,7 +368,7 @@ private theorem m6CoarseBody_pure_commitModuleArtifact_stockBootstrap (iid : Inp
   rcases out with ⟨inp', raw⟩
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
     m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
-    Layered.Stateful.abiProvenance, Leap.EndStatement.abiProvenance] at h ⊢
+    Layered.Stateful.abiProvenance] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_commitModuleArtifact (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg) (prov : Model.Provenance)
@@ -1603,7 +1603,7 @@ private noncomputable def m6PagesABI (p : Nat) :
       cases Option.some.inj hd
       exact m6Drop_ok P hs
 
-/-- M6 §8.1 page-cache reply rule (`stateful-layer-m6.md` §8.1): at any realized `.pagesGet k` step
+/-- Page-cache reply rule: at any realized `.pagesGet k` step
 along any activation `owner` (ABI, caught closure, or worker thread) at log prefix
 `σ.log.take p_start .. σ.log.take p_end`, the returned value satisfies
 `ReplyOK pureM6Program.closures own s ⟨.pagesGet k, arg, reply, tk⟩ s`. -/
@@ -1700,7 +1700,7 @@ private theorem bytesOfU8List_map_u8OfUInt8 (bs : List U8) :
     have hb : b.val < 256 := b.hBounds
     simp only [u8OfUInt8, UScalar.ofNatCore_val_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hb]
 
-/-- M6 §4.1 relied `writeBootstrap` publication (`stateful-layer-m6.md` §4.1):
+/-- Relied `writeBootstrap` publication:
 given the coarse evaluation `hcs`, fine realization `hreal`, and
 `RenamedContentM6` for a relied `.Ok bytes` `writeBootstrap` call, its coarse cursor obeys
 `SimpleReplies` from `⟨draws, [], none, none⟩` to a state with `published = some (bytes.map u8OfUInt8)`. -/
@@ -3847,7 +3847,7 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
       intro m o hm
       exact m6_callDraws_fresh σ hj hjk.symm hl hti hm
 
-/-- Top-level M6 Layer (B) refinement (`stateful-layer-m6.md` §8):
+/-- Top-level M6 Layer (B) refinement:
 every concurrent M6 execution `ExecToConcurrentM6 b relied pref σ` refines a simple-host run of
 `pureM6Program` (`SimpleHost.RunsM6Of pureM6Program relied (pref.map fun ev => ⟨ev.call, ev.ret⟩)`). -/
 theorem execToConcurrentM6_to_simpleHost {b : BuildIdentity} {relied : Nat → Prop}

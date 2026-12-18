@@ -5,7 +5,7 @@ public import Model.Native.FuelRec
 /-!
 # Well-founded recursion (`WellFounded.Nat.fix`)
 
-Milestone 1b §4.3: `FixHeads`, `FixSch`/`FixSchC`, `UnfoldSch`/`UnfoldSchC`, `BodyEval`,
+`FixHeads`, `FixSch`/`FixSchC`, `UnfoldSch`/`UnfoldSchC`, `BodyEval`,
 `fix_cdite_reduce`, `fix_ifTrue_eval`, `fix_go_succ`, `fix_go_eval`, `fix_eager_lit`, `fix_eval`.
 -/
 
@@ -295,7 +295,7 @@ def BodyEval {ζ : Sigs} {E : Env ζ} (P : Peano E) (F : FuelHeads E) (X : FixHe
       E[(.nil : Ctx ζ 0 0 0)] ⊢ ap R ([y, hy]) ≡ P.lit (f a' b') : P.nat) →
     E[(.nil : Ctx ζ 0 0 0)] ⊢ ap body ([P.lit a, P.lit b, R]) ≡ P.lit (f a b) : P.nat
 
-/-! ### Evaluation lemmas of §4.3 -/
+/-! ### Evaluation lemmas -/
 
 theorem fix_cdite_reduce {ζ : Sigs} {E : Env ζ} {P : Peano E} {Bl : Bools E} {L : LogicHeads E}
     {F : FuelHeads E} {X : FixHeads E}

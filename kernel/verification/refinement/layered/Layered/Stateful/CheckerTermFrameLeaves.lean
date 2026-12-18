@@ -6,7 +6,7 @@ import LeapRefinement.Transfer.Twin.TermLevels
 import LeapRefinement.Host.Twin.Bodies.L014_0
 
 /-!
-# Leaves for the quotient-replay `CheckerTermFrame` (plan §4 step 4(c))
+# Leaves for the quotient-replay `CheckerTermFrame`
 
 `CheckerTermFrame keeps` bundles the four terms-store writes used during readback and diagnostics
 (`node`, `level`, `instantiate_levels`, `subst_many`) together with reflexivity on unchanged stores

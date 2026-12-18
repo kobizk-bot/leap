@@ -6,8 +6,8 @@ import Metalean.Semantics.Inversion
 /-!
 # Soundness Preservation — Group C: Projections, Structure η, and Telescope Helpers
 
-Proves `SoundnessMotive` preservation for the provable Group C rules against the exact
-`Judgments.lean` + `Motives.lean` (with Neon's signed-off D1/D2/M1–M3):
+Proves `SoundnessMotive` preservation for the provable Group C rules against the definitions in
+`Judgments.lean` and `Motives.lean`:
 - `repC_unique_defeq` & `cHeadRep_unique_defeq` (uniqueness of `RepC`/`CHeadRep` up to `Defeq`)
 - `sound_ctorProj` (constructor projections under both owner rules)
 - `sound_inferProj` (`Derives.inferProj` at both `.io` and `.full` → `MotiveInferIO` / `MotiveInferFull`)

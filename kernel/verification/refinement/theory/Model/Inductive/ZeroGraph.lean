@@ -5,7 +5,7 @@ public import Model.Inductive.RecRules
 public import Model.Inductive.ReplaceAgree
 
 /-!
-# The zero graph and the assembly of nested support (milestone 1c §5, `zero-graph.md`)
+# The zero graph and the assembly of nested support
 
 Facts about the registry and its groups (`group_of_entry`), the sibling map of a group
 (`sibEntry`), the rank of a group (`groupRank`), and the head the zero check treats as matched

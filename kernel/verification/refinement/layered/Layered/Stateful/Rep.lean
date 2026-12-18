@@ -9,7 +9,7 @@ import Layered.Check.PackageContext
 import Layered.Check.EnvTransaction
 
 /-!
-# Simulation relations `Rep` and `RepFailed` (Milestone 2, `stateful-layer-rep.md` §§1–5)
+# Simulation relations `Rep` and `RepFailed`
 
 Wires physical Part 1 (`Layered.Stateful.Phys`, `Layered.Stateful.EngineFrame`) directly to the
 model-coupling clauses in `Layered.Sim.RepModel` (`SavedMark`, `RepGhost`, `RepRows`,
@@ -32,7 +32,7 @@ open Layered.Terms Layered.Check Layered.Session Layered.Sim
 
 namespace Layered.Stateful
 
-/-! ### Part 2: transactions and checkpoint tokens (`stateful-layer-rep.md` §2) -/
+/-! ### Part 2: transactions and checkpoint tokens -/
 
 /-- All ten `Model.strLitNames` resolve by spelling in `s`'s current view to safe declarations
 (`parse.rs:2509-2520`, `nbe/string_schema.rs:141-145`), certified when `s.string_package = true`. -/
@@ -193,7 +193,7 @@ theorem RepMarks.savedIdle {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr :
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hm
   exact (h.mark i m hi).viewsMark
 
-/-! ### Part 3: caches (`stateful-layer-rep.md` §3) -/
+/-! ### Part 3: caches -/
 
 /-- Part 3: spelling context, package verdicts, worker store pool, dependency marks,
 literal admission, and structural fingerprints. -/
@@ -232,7 +232,7 @@ theorem declsClosed_of_agree {t t' : term.Terms} {e e' : env.Environment}
     hspell nm (h.str m d ((hdecls m).symm.trans hd) root hr e₀ x
       (by rwa [hcells] at hb) (by rwa [hcells] at hc') nm hnm)
 
-/-! ### Part 4: pending jobs (`stateful-layer-rep.md` §4) -/
+/-! ### Part 4: pending jobs -/
 
 /-- Non-journal invariants of a queued `parse.Job` (`Session/Reach.lean` `JobOf` stripped of journal fields). -/
 structure JobOK (s : parse.Input) (rows : U32 → Option env.Decl) (job : parse.Job) : Prop where
@@ -257,14 +257,14 @@ theorem RepJobs.of_empty {s : parse.Input} {k : Model.K} {g : RepGhost}
     (empty : s.jobs.val = []) (model : RepJobsModel s k g) : RepJobs s k g := by
   refine ⟨?_, ?_, ?_, model⟩ <;> simp [empty]
 
-/-! ### Part 5: failed input caches (`stateful-layer-rep.md` §5) -/
+/-! ### Part 5: failed input caches -/
 
 /-- Failed-input caches. -/
 structure RepCachesFailed (s : parse.Input) : Prop where
   baseHolder : HolderOK s.t s.env s.base_verdicts.1 s.base_verdicts.2
   constant : s.recording_deps = false ∧ s.env.written = none
 
-/-! ### Assembled `Rep` and `RepFailed` (`stateful-layer-rep.md` §1) -/
+/-! ### Assembled `Rep` and `RepFailed` -/
 
 /-- Full simulation relation for an unpoisoned input. -/
 def Rep (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) : Prop :=

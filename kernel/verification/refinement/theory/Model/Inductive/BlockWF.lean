@@ -7,7 +7,7 @@ module
 public import Model.Inductive.ReplaceTheory
 
 /-!
-# Block Well-Formedness (`InductiveBlockWF` & `RecAllowed`, IT §7.2–7.3)
+# Block Well-Formedness (`InductiveBlockWF` & `RecAllowed`)
 
 Establishes `InductiveBlockWF P.E (blockOf P b syn bev)`, `EnvWF (P.E.snoc (.inductive (blockOf P b syn bev)))`,
 and `(blockOf P b syn bev).RecAllowed ls l` from `BlockEv P b syn` and `BlockLayoutPos P.rows b syn rs`.
@@ -937,7 +937,7 @@ theorem blockOf_auxSortWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : B
 
 /-! ### Top-Level Block Well-Formedness (`blockOf_wf` & `blockOf_envWF`) -/
 
-/-- **IT §7.2–7.3 (`blockOf_wf`):** The constructed block `blockOf P b syn bev` satisfies
+/-- **`blockOf_wf`:** The constructed block `blockOf P b syn bev` satisfies
 `InductiveBlockWF P.E`. -/
 theorem blockOf_wf (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) :
@@ -953,7 +953,7 @@ theorem blockOf_envWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Block
     EnvWF (P.E.snoc (.inductive (blockOf P b syn bev))) :=
   .snoc P.wf (.inductive (blockOf_wf P b syn bev hlay))
 
-/-! ### Elimination Permission (`blockOf_recAllowed`, IT §7.2) -/
+/-! ### Elimination Permission (`blockOf_recAllowed`) -/
 
 private theorem level_eq_zero_of_pi_sort_zero {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {ℓ a : Nat} :
     ∀ {b : Nat} {Γ : Ctx ζ ℓ 0 a} (Δ : Ctx ζ ℓ a b) {B : Expr ζ ℓ b} {uB : Level ℓ},
@@ -1240,7 +1240,7 @@ private theorem blockOf_recAllowed_subsingleton_rec (P : Pred) (b : BlockDecl) (
   rw [← hLvlEq]
   exact level_eq_zero_of_pi_sort_zero (bev.fe.teleEnv_envWF P.wf) (ev.recTele f) hΓexp_wf hΔtele hBody hPi0
 
-/-- **IT §7.2 (`blockOf_recAllowed`):** Every recursor level assignment permitted by `syn.onlyProp`
+/-- **`blockOf_recAllowed`:** Every recursor level assignment permitted by `syn.onlyProp`
 satisfies `(blockOf P b syn bev).RecAllowed ls l`. -/
 theorem blockOf_recAllowed (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)

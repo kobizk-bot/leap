@@ -464,7 +464,7 @@ private theorem computationWhnfFields :
       unwind run
       cases (Prod.mk.inj (Result.ok_injective run)).1
     | Ok whnfBody =>
-      obtain ⟨G2, p2, _, present, _, _, _⟩ := checker_whnf_ok p1.inv p1.outer
+      obtain ⟨G2, p2, _, present, _, _, _, _⟩ := checker_whnf_ok p1.inv p1.outer
         (rawTermDenotes_lt p1.outer.store.terms.store hr) whnf
       have post := p1.trans p2
       have present' := p2.outer.store.terms.decodes _ present
@@ -800,7 +800,7 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
   cases status with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
   | Ok _ =>
-    obtain ⟨G2, p2, _, _, _, _, tyReplay, _⟩ :=
+    obtain ⟨G2, p2, _, _, _, _, tyReplay, _, _⟩ :=
       infer_sort_post (ck := { ck with en := { ck.en with t } }) p1.inv p1.outer infer
     have tyHeads : Δ.unsafe_ = false → SafeHeads (termCell ck.en.t.scope) rows d.ty := fun safe =>
       (tyReplay.safeHeads p2.outer.env.table safe).shrink (p1.trans p2).xN.cells
@@ -826,7 +826,7 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
       | Err _ => cases (Prod.mk.inj (Result.ok_injective run)).1
       | Ok pi =>
         obtain ⟨arrow, majorTy, _⟩ := pi
-        obtain ⟨G4, p4, _, cell, _, _⟩ := checker_pi_ok p3.inv p3.outer
+        obtain ⟨G4, p4, _, cell, _, _, _, _⟩ := checker_pi_ok p3.inv p3.outer
           (rawTermDenotes_lt p3.outer.store.terms.store hrest) piRun
         have post := ((p1.trans p2).trans p3).trans p4
         have hArrow := termCell_some_lt p4.outer.store.terms.store.packed cell

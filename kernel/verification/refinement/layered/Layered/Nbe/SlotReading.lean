@@ -4,13 +4,11 @@ import LeapRefinement.Decode
 /-!
 # Store Value, Spine, and Environment Reading (`SlotReading`)
 
-Lifted from `origin/kernel-proof@163810d336:Proof/Nbe/SlotReading.lean` (197 old lines),
-updated for extraction pin `9f5a5d8b4d` and zero `ConLeche` dependency:
-- Flat spines (`nbe.Spine` + `s.spine_args`) replace linked `nbe.SpineNode` / `nbe.Elim` / `CElim`;
-- `nbe.Head.Proj` / `CHead.proj` replaces `nbe.Head.Str` / `CHead.str` and `CElim.proj`;
-- `EnvCore` decodes each node’s tagged `link` into the frame word `frameWord` (`NONE` for cons/root, `DENSE_FRAME_MASK ||| start` for dense, `start` for sparse) and its `base`, and `Reads` adds `dense` for dense-collapsed frames (`nbe.is_dense_frame`);
+Store value, spine, and environment reading over flat spines (`nbe.Spine` + `s.spine_args`),
+`nbe.Head.Proj` / `CHead.proj`, and tagged environment frames:
+- `EnvCore` decodes each node’s tagged `link` into the frame word `frameWord` (`NONE` for cons/root, `DENSE_FRAME_MASK ||| start` for dense, `start` for sparse) and its `base`, and `Reads` includes `dense` for dense-collapsed frames (`nbe.is_dense_frame`);
 - `LvlReads`, `SubstReads`, and `NatAt` read directly from `arenaCell s.u.levels`, `Std.U32`
-  parameter IDs, and `BigUint.val` without `ConLeche`.
+  parameter IDs, and `BigUint.val`.
 -/
 
 set_option autoImplicit false
@@ -45,7 +43,7 @@ def DENSE_FRAME_MASK : U32 := 2147483648#u32
 def isDenseFrameWord (fs : U32) : Bool :=
   fs != nbe.NONE && (fs &&& DENSE_FRAME_MASK) != 0#u32
 
-/-- The store and declaration environment whose contents are read (no `ConLeche` name arena needed). -/
+/-- The store and declaration environment whose contents are read. -/
 structure Rd where
   s : nbe.Store
   environment : env.Environment
@@ -69,7 +67,7 @@ def frameWord (link : U32) : U32 :=
 def FrameRegion.ofNode (node : nbe.EnvNode) : FrameRegion :=
   ⟨node.presence, frameWord node.link, node.value⟩
 
-/-- Direct semantic evaluation of a `level_ast.Univ` arena cell to `Lvl` (no `ConLeche`). -/
+/-- Direct semantic evaluation of a `level_ast.Univ` arena cell to `Lvl`. -/
 inductive LvlEval (levels : Nat → Option level_ast.Univ) : Std.U32 → Lvl → Prop where
   | zero {l} : levels l.val = some .Zero → LvlEval levels l Lvl.zero
   | param {l p} : levels l.val = some (.Param p) → LvlEval levels l (Lvl.param p)

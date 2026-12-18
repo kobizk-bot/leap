@@ -3,7 +3,7 @@ module
 public import LeapRefinement.Statement.ConsistencyBridge
 
 /-!
-# Trace-level model-to-statement simulation (`stateful-layer-end.md` §2.2)
+# Trace-level model-to-statement simulation
 
 Factors the pure model-to-`Transcript` lockstep proof out of M5 so that M2–M4 need only supply
 per-call `Model.Step` simulation (`ModelEventSim`):
@@ -1254,7 +1254,7 @@ theorem acceptedState_succ {tr : Transcript} {ms : Nat → InputId → Meaning} 
   rw [htake, List.zipIdx_append, List.foldl_append, hlen]
   simp
 
-/-- Core trace simulation (`stateful-layer-end.md` §2.2): given a per-event model trace satisfying
+/-- Core trace simulation: given a per-event model trace satisfying
 `ModelEventSim` from `K.init`, produces `chain` satisfying `TraceInv` at every prefix `i ≤ tr.length`,
 together with no-rollback monotonicity of `chain` and prefix preservation of settled entries.
 Proof idea: build `chain` inductively on `i ≤ tr.length` via `Classical.choose` on `traceInv_step`

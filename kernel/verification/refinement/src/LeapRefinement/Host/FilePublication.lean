@@ -6,7 +6,7 @@ public import LeapRefinement.Host.Twin.Bodies.L006_4
 public import LeapRefinement.Host.Twin.Ops
 public import LeapRefinement.Host.ReadsWithin
 
-/-! Relied `writeBootstrap` publication bridge (`stateful-layer-m6.md` §4.1):
+/-! Relied `writeBootstrap` publication bridge:
 connects fine `FileState` + `FileEffect` + `EnvFilePreservesStaging` + `STAGING_LOCK`
 exclusion to the simple host's `SimpleReplies` (`Sink` / `ReplyOK`) for `write_bootstrap`. -/
 

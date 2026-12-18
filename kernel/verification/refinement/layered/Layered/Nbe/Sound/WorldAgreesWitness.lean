@@ -14,7 +14,7 @@ trace:
 
 and proves `witness_worldAgreesC : WorldAgreesC witnessWorld witnessGen witnessKeys witnessLogicalWorld`
 (plus `witness_D_defeq_P : env3[.nil] ⊢ D ≡ P : Prop`) with zero `sorry` and zero
-custom axioms, discharging Fable's non-vacuity requirement on `WorldAgreesC`.
+custom axioms, discharging the non-vacuity requirement on `WorldAgreesC`.
 -/
 
 set_option autoImplicit false

@@ -5,7 +5,7 @@ public import LeapRefinement.Transfer.Twin.EnvInstallM4
 public import LeapRefinement.Transfer.Twin.NbeStore
 public import LeapRefinement.Transfer.Twin.Storage
 
-/-! Source equations for the metadata install of an inductive block (m3-inductive §1.7, S7). -/
+/-! Source equations for the metadata install of an inductive block. -/
 
 @[expose] public section
 

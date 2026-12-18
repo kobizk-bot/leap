@@ -6,7 +6,7 @@ public import LeapRefinement.Host.BodyExpand
 public import LeapRefinement.Host.Recorded
 public import LeapRefinement.Host.Twin.Rules
 
-/-! The two interpretations of a cut key (stateful-layer-plan §4.1): the fine host runs the key's
+/-! The two interpretations of a cut key: the fine host runs the key's
 `Generated` body, the simple host reads the key itself. -/
 
 @[expose] public section

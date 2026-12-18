@@ -158,7 +158,7 @@ fn ndjson_rejects_the_same_hidden_negative_block() {
     let mut input = Input::new(NonZeroUsize::MIN);
     let error = input
         .read(
-            include_bytes!("../inductive-literal-negative.ndjson").as_slice(),
+            crate::fixtures::text!("tests/inductive-literal-negative").as_bytes(),
             None,
         )
         .unwrap_err();

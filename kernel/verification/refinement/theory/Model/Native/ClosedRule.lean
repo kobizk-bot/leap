@@ -7,7 +7,7 @@ public import Metalean.Checker.Value.PartialHead
 /-!
 # Closed checks to open rules, Peano typing, and substitution instantiation helpers
 
-Milestone 1b §§2 & 3.2: `pi_wkClosed_apps_congr`, `rule_of_closed`, `inst_of_closed`,
+`pi_wkClosed_apps_congr`, `rule_of_closed`, `inst_of_closed`,
 `peano_of_typing`, `ReservedNatBool.peano`/`bools`, `opEq_lift_nat`/`bool`, and `inst0`..`inst6`.
 -/
 

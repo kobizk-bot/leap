@@ -5849,7 +5849,7 @@ axiom parse.artifact.io.section_hash
   : Slice Std.U8 → Result (Array Std.U8 32#usize)
 
 /-- [leap_kernel::parse::catch_worker]:
-    Source: 'src/parse.rs', lines 3523:0-3525:1 -/
+    Source: 'src/parse.rs', lines 3481:0-3483:1 -/
 axiom parse.catch_worker
   {S : Type _} {O : Type _} {R : Type _} {F : Type _}
   (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
@@ -5857,11 +5857,11 @@ axiom parse.catch_worker
   S → O → F → Result ((core.result.Result R Unit) × O)
 
 /-- [leap_kernel::flat::bad]:
-    Source: 'src/flat.rs', lines 109:0-111:1 -/
+    Source: 'src/flat.rs', lines 100:0-102:1 -/
 axiom flat.bad : Str → Result core.io.error.Error
 
 /-- [leap_kernel::flat::fingerprint]:
-    Source: 'src/flat.rs', lines 112:0-114:1 -/
+    Source: 'src/flat.rs', lines 103:0-105:1 -/
 axiom flat.fingerprint : Result Std.U64
 
 /-- [leap_kernel::flat::mapped::{leap_kernel::flat::mapped::Mapped}::new]:
@@ -6015,14 +6015,14 @@ axiom main : Result Unit
 axiom snapshot.thaw.refused : Str → Result core.io.error.Error
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_lines_block]:
-    Source: 'src/parse.rs', lines 1075:4-1138:5 -/
+    Source: 'src/parse.rs', lines 1064:4-1127:5 -/
 axiom parse.Input.fast_lines_block
   :
   parse.Input → Slice Std.U8 → Std.U64 → Bool → Bool → String → Result (Bool ×
     parse.Input × (Slice Std.U8) × Std.U64 × String)
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::fast_line_other]:
-    Source: 'src/parse.rs', lines 1242:4-1448:5 -/
+    Source: 'src/parse.rs', lines 1211:4-1417:5 -/
 axiom parse.Input.fast_line_other
   :
   parse.Input → Slice Std.U8 → Bool → Bool → String → Result ((Option ((Slice

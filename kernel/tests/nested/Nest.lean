@@ -129,18 +129,6 @@ def caseFile (arg : Expr) : String :=
   let (_, o) := w.run {}
   "\n".intercalate (#["{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}"] ++ o.lines).toList ++ "\n"
 
-def decl (arg : Expr) : Declaration :=
-  .inductDecl [] 0 [{ name := `T, type := ty1, ctors := [{ name := `T.mk, type := .forallE `a (phantom arg) tT .default }] }] false
-
-#eval show CoreM Unit from do
-  let dir := "."
-  for (name, arg) in cases do
-    IO.FS.writeFile s!"{dir}/{name}.ndjson" (caseFile arg)
-    let env ← getEnv
-    match Kernel.Environment.addDecl env.toKernelEnv {} (decl arg) none with
-    | .ok _ => IO.println s!"{name}: Lean accepts"
-    | .error e => IO.println s!"{name}: Lean rejects: {← (e.toMessageData {}).toString}"
-
 /-- `T` has a nested field `C T f`, whose second parameter is phantom. -/
 def constructorCase (f : Expr) : InductiveType :=
   { name := `T, type := ty1, ctors := [
@@ -148,20 +136,26 @@ def constructorCase (f : Expr) : InductiveType :=
     { name := `T.s, type := .forallE `t tT tT .default },
     { name := `T.mk, type := .forallE `a (mkAppN (mkConst ``C) #[tT, f]) tT .default }] }
 
-#eval show CoreM Unit from do
-  let c ← getConstInfo ``C
-  let nil ← getConstInfo ``C.nil
+def arrowBinder : Name :=
+  .num (.str (.str (.str (.str .anonymous "a") "_@") "_internal") "_hyg") 0
+
+def cType : Expr :=
+  .forallE `α ty1 (.forallE `f (.forallE arrowBinder (.bvar 0) (.bvar 1) .default) ty1 .default) .default
+
+def cNilType : Expr :=
+  .forallE `α ty1 (.forallE `f (.forallE arrowBinder (.bvar 0) (.bvar 1) .default)
+    (mkAppN (mkConst ``C) #[.bvar 1, .bvar 0]) .implicit) .implicit
+
+def main : IO Unit := do
+  for (name, arg) in cases do
+    IO.FS.writeFile s!"{name}.ndjson" (caseFile arg)
   for (name, f) in [
       ("nested-phantom-mentions-constructor", mkConst `T.s),
       ("nested-phantom-identity", Expr.lam `t tT (.bvar 0) .default)] do
     let t := constructorCase f
     let w : W Unit := do
-      block [] 2 [(``C, c.type, [(``C.nil, nil.type, 0)])] 0 false
+      block [] 2 [(``C, cType, [(``C.nil, cNilType, 0)])] 0 false
       block [] 0 [(t.name, t.type, t.ctors.map fun c => (c.name, c.type, if c.name == `T.z then 0 else 1))] 1 true
     let (_, o) := w.run {}
     IO.FS.writeFile s!"{name}.ndjson"
       ("\n".intercalate (#["{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}"] ++ o.lines).toList ++ "\n")
-    let env ← getEnv
-    match Kernel.Environment.addDecl env.toKernelEnv {} (.inductDecl [] 0 [t] false) none with
-    | .ok _ => IO.println s!"{name}: Lean accepts"
-    | .error e => IO.println s!"{name}: Lean rejects: {← (e.toMessageData {}).toString}"

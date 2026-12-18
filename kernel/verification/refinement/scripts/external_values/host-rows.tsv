@@ -1,0 +1,16 @@
+core.sync.atomic.AtomicU64Align8U64.new	LoaderHostRows.atomicU64New
+flat.bad	LoaderHostRows.bad
+flat.mapped.Mapped.Insts.CoreCloneClone.clone	LoaderHostRows.mappedClone
+flat.mapped.Mapped.read	LoaderHostRows.mappedRead
+limits.CancelToken.never	LoaderHostRows.cancelTokenNever
+limits.DECLARING	LoaderHostRows.limitsDeclaringKey
+limits.Limits.declaring	LoaderHostRows.limitsDeclaring
+limits.NEVER	LoaderHostRows.limitsNever
+parse.artifact.io.section_hash	LoaderHostRows.sectionHash
+snapshot.thaw.refused	LoaderHostRows.refused
+std.fs.OpenOptions.create_new	LoaderHostRows.openOptionsCreateNew
+std.fs.OpenOptions.new	LoaderHostRows.openOptionsNew
+std.fs.OpenOptions.write	LoaderHostRows.openOptionsWrite
+std.thread.builder.Builder.name	LoaderHostRows.builderName
+std.thread.builder.Builder.new	LoaderHostRows.builderNew
+std.thread.builder.Builder.stack_size	LoaderHostRows.builderStackSize

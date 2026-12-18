@@ -4,13 +4,7 @@ public import SessionTheory.Reading
 public import SessionTheory.SigsEmb
 
 /-!
-# Row readings and the projection-motive invariant
-
-The logical world a row or check reads in, the reading `RowReads` of an installed row
-(`session-interface.md` §1.4: the common reading and typing, definition, quotient and recursor
-clauses, the former's completed field exchange `RowFieldExchange` and the written constructor
-telescope), and the projection-motive invariant indexed by the block decoration,
-`PropProjMotiveOKStable`.
+# Raw cell trees, projection motives and row field exchange
 -/
 
 @[expose] public section
@@ -20,21 +14,6 @@ namespace Leap.SessionTheory
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement Layered.Check
 
 variable {H : Type} (index : H → Nat)
-
-/-- A logical world over slots `H`: environment, seed prefix, binding table, cells, ambient
-universe parameters and the job's safety flags. -/
-structure LogicalWorld (H : Type) where
-  ζ : Sigs
-  E : Env ζ
-  hE : EnvWF E
-  pre : punitEnv.as ⟶ E.as
-  B : BindingTable H E pre
-  nodes : Nat → Option (NodeView H)
-  srcLevels : Nat → Option (LevelView H)
-  ps : List H
-  hnodup : ps.Nodup
-  unsafe_ : Bool
-  partial_ : Bool
 
 /-! ### Raw cell trees -/
 
@@ -83,29 +62,6 @@ inductive RawSupport (nodes : Nat → Option (NodeView H)) (t : H) (np : Nat) (g
       ¬ NodesAvoids index nodes d (g - 1 - j) → RawSupport nodes t np g j
   | trans {j j' d} : RawSupport nodes t np g j' → j < j' → PiDomainAt index nodes t (np + j') d →
       ¬ NodesAvoids index nodes d (j' - 1 - j) → RawSupport nodes t np g j
-
-/-! ### Semantic levels -/
-
-/-- A universe level by its value at every assignment of naturals to parameter slots. -/
-abbrev Lvl (H : Type) := (H → Nat) → Nat
-
-/-- Direct semantic evaluation of a level cell. -/
-inductive RawUnivEval (srcLevels : Nat → Option (LevelView H)) : H → Lvl H → Prop where
-  | zero {l} : srcLevels (index l) = some .zero → RawUnivEval srcLevels l (fun _ => 0)
-  | param {l p} : srcLevels (index l) = some (.param p) → RawUnivEval srcLevels l (fun φ => φ p)
-  | succ {l a u} : srcLevels (index l) = some (.succ a) → RawUnivEval srcLevels a u →
-      RawUnivEval srcLevels l (fun φ => u φ + 1)
-  | max {l a b u v} : srcLevels (index l) = some (.max a b) →
-      RawUnivEval srcLevels a u → RawUnivEval srcLevels b v →
-      RawUnivEval srcLevels l (fun φ => Nat.max (u φ) (v φ))
-  | imax {l a b u v} : srcLevels (index l) = some (.imax a b) →
-      RawUnivEval srcLevels a u → RawUnivEval srcLevels b v →
-      RawUnivEval srcLevels l (fun φ => if v φ = 0 then 0 else Nat.max (u φ) (v φ))
-
-/-- `u` denotes `lv` under the parameter list `ps`. -/
-def LvlDenotes (ps : List H) (u : Lvl H) (lv : Level ps.length) : Prop :=
-  ∀ (ν : Param ps.length → Nat) (φ : H → Nat), (∀ i : Param ps.length, φ ps[i] = ν i) →
-    u φ = lv.eval ν
 
 /-! ### Contexts -/
 
@@ -254,159 +210,6 @@ def WrittenCtorTele {pre : punitEnv.as ⟶ E.as} (B : BindingTable H E pre)
         (dec.ctorPerm (.inl sSort) c) (ι.allCtorNfields (.inl sSort) c) g
 
 end Ctor
-
-/-! ### Row readings -/
-
-/-- Structural reads of an installed row. A replay uses the capture of the
-corresponding field at its selected source. -/
-inductive RowReadSite (H : Type) where
-  | signature
-  | value
-  | formerCtor (position : Nat)
-  | formerLevel
-  | owner
-  | ruleCtor (rule : RuleView H)
-  | ruleRhs (rule : RuleView H)
-
-structure RowFieldWorld (L : LogicalWorld H) where
-  table : BindingTable H L.E L.pre
-  nodes : Nat → Option (NodeView H)
-  levels : Nat → Option (LevelView H)
-
-/-- The reading of an installed row `d` at placement `occ` in `L`: type, definition body,
-former, constructor, recursor and quotient coordinates. -/
-def RowReadsWith (L : LogicalWorld H) (field : RowReadSite H → RowFieldWorld L)
-    (d : RowView H) (occ : Placement) : Prop :=
-  let sig := field .signature
-  ∃ (rc : RoleCoord (ζ := L.ζ)) (hnd : d.params.Nodup)
-    (ty₀ : Expr L.ζ d.params.length 0) (u : Level d.params.length),
-    L.B.coord occ = some rc ∧
-    ExprDenotes index L.E .all sig.table sig.nodes sig.levels d.params hnd .nil (fun _ => none) d.ty ty₀ ∧
-    ProjTeleOK index L.E sig.table sig.nodes d.ty ty₀ ∧
-    (L.E[.nil] ⊢ ty₀ : .sort u) ∧
-    (∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = d.params.length),
-      let lsFun : Param d.params.length → Level ℓ := fun i => ls[i.val]'(by omega)
-      ∃ t : Expr L.ζ ℓ 0,
-        denoteCoord L.E sig.table rc ls = some t ∧ (L.E[.nil] ⊢ t : ty₀{lsFun})) ∧
-    (∀ val hints, d.kind = .definition val hints → d.unsafeFlag = false → d.partialFlag = false →
-      let body := field .value
-      ∃ v₀ : Expr L.ζ d.params.length 0,
-        ExprDenotes index L.E .all body.table body.nodes body.levels d.params hnd .nil (fun _ => none) val v₀ ∧
-        ProjTeleOK index L.E body.table body.nodes val v₀ ∧
-        (L.E[.nil] ⊢ v₀ : ty₀) ∧
-        ∀ {ℓ : Nat} (ls : List (Level ℓ)) (hlen : ls.length = d.params.length)
-          (t : Expr L.ζ ℓ 0),
-          let lsFun : Param d.params.length → Level ℓ := fun i => ls[i.val]'(by omega)
-          denoteCoord L.E sig.table rc ls = some t → (L.E[.nil] ⊢ t ≡ v₀{lsFun} : ty₀{lsFun})) ∧
-    (∀ np ni ctors rec refl nst all res idx,
-      d.kind = .former np ni ctors rec refl nst all res idx →
-      ∃ (ι : IndSig) (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
-        (dec : IndBlockDecor L.E η),
-        rc = .ind η sSort ∧ L.B.indDecor η = some dec ∧
-        np = ι.nparams ∧ ni = ι.nindices sSort ∧
-        all.length = ι.nsorts ∧
-        (∃ hct : ctors.length = ι.nctors sSort,
-          ∀ (j : Nat) (hj : j < ctors.length),
-            ∃ occC, (field (.formerCtor j)).table.resolve (ctors[j]'hj) = some occC ∧
-              L.B.coord occC = some (.ctor η sSort ⟨j, hct ▸ hj⟩)) ∧
-        (rec = false →
-          ι.nnested = 0 ∧
-          ∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')), (ι.ctors s' c).nrecFields = 0) ∧
-        (∀ c : Fin (ι.nctors sSort), RowFieldExchange L.E η dec (.inl sSort) c) ∧
-        ((L.E.get η).block.level ≠ .zero →
-          (∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')) (f : Fin (ι.ctors s' c).nfields),
-            (((L.E.get η).block.ctors s' c).ordinary f).level ≤ (L.E.get η).block.level) ∧
-          (∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')) (r : Fin (ι.ctors s' c).nrecFields),
-            ∃ u_r : Level ι.nlevels,
-              (L.E[(L.E.get η).block.params ++ ((L.E.get η).block.ctors s' c).ordinaryTele] ⊢
-                recFieldBaseType L.E η s' c r : .sort u_r) ∧
-              u_r ≤ (L.E.get η).block.level)) ∧
-        (∃ (u_res : Lvl H) (hEq : ι.nlevels = d.params.length),
-          RawUnivEval index (field .formerLevel).levels res u_res ∧
-          LvlDenotes d.params u_res (hEq ▸ (L.E.get η).block.level))) ∧
-    (∀ ind np nf, d.kind = .ctor ind np nf →
-      ∃ (ι : IndSig) (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
-        (c : Fin (ι.nctors sSort)) (occInd : Placement),
-        rc = .ctor η sSort c ∧ (field .owner).table.resolve ind = some occInd ∧
-        L.B.coord occInd = some (.ind η sSort) ∧
-        np = ι.nparams ∧ nf = ι.allCtorArity (.inl sSort) c ∧
-        ((L.E.get η).block.level = .zero →
-          (∀ c' : Fin (ι.nctors sSort), c' = c) →
-          (hi : IsEmpty (Fin (ι.nindices sSort))) →
-          ∀ dec, L.B.indDecor η = some dec →
-            ∃ (hEq : ι.nlevels = d.params.length),
-              WrittenCtorTele index L.E η sig.table sig.nodes d.ty sSort c hi dec (hEq ▸ ty₀))) ∧
-    (∀ np ni nm nmin rules k ind, d.kind = .recursor np ni nm nmin rules k ind →
-      ∃ (ι : IndSig) (η : Head L.ζ (.inductive ι)) (sSort : ι.SortIdx)
-        (dec : IndBlockDecor L.E η) (occInd : Placement)
-        (hpsLen : d.params.length = (if dec.onlyProp then ι.nlevels else ι.nlevels + 1)),
-        rc = .recr η sSort ∧ L.B.indDecor η = some dec ∧
-        (field .owner).table.resolve ind = some occInd ∧
-        (match sSort with
-         | .inl s => L.B.coord occInd = some (.ind η s)
-         | .inr a =>
-           let aux := (L.E.get η).block.auxSorts a
-           L.B.coord occInd = some (.ind aux.head aux.sort)) ∧
-        np = ι.nparams ∧ ni = ι.allNindices sSort ∧
-        nm = ι.nsorts + ι.nnested ∧
-        nmin = Fin.sum ι.nctors + Fin.sum ι.auxNctors ∧
-        (k = true →
-          (∀ ν, (L.E.get η).block.level.eval ν = 0) ∧
-          ι.nsorts = 1 ∧ ι.nnested = 0 ∧
-          ∃ (h0 : 0 < ι.nsorts), ι.nctors ⟨0, h0⟩ = 1 ∧
-            ∃ (hc0 : 0 < ι.nctors ⟨0, h0⟩), ι.allCtorArity (.inl ⟨0, h0⟩) ⟨0, hc0⟩ = 0) ∧
-        let ls : Fin ι.nlevels → Level d.params.length := fun j =>
-          if hop : dec.onlyProp then
-            .param ⟨j.val, by have := j.isLt; simp [hop] at hpsLen; omega⟩
-          else
-            .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hpsLen; omega⟩
-        let l : Level d.params.length :=
-          if hop : dec.onlyProp then .zero
-          else .param ⟨0, by simp [hop] at hpsLen; omega⟩
-        ∀ r ∈ rules,
-          ∃ (c : Fin (ι.allNctors sSort)) (occC : Placement)
-            (rhs₀ : Expr L.ζ d.params.length 0),
-            r.nfields = ι.allCtorArity sSort c ∧
-            (field (.ruleCtor r)).table.resolve r.ctor = some occC ∧
-            (match sSort, c with
-             | .inl s, c => L.B.coord occC = some (.ctor η s c)
-             | .inr a, c =>
-               let aux := (L.E.get η).block.auxSorts a
-               let c_aux := c.cast aux.nctors_eq.symm
-               L.B.coord occC = some (.ctor aux.head aux.sort c_aux) ∧
-               ∀ dec_aux, L.B.indDecor aux.head = some dec_aux →
-                 (∀ (j : Fin (ι.allCtorArity (.inr a) c)),
-                   ((dec.ctorPerm (.inr a) c).toMeta j).val =
-                     ((dec_aux.ctorPerm (.inl aux.sort) c_aux).toMeta ⟨j.val, by
-                       have hj := j.isLt; have h := aux.ctorArity_eq c
-                       dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, c_aux] at hj h ⊢
-                       omega⟩).val) ∧
-                 (dec.srcFields (.inr a) c =
-                   (Ctx.substN ((L.E.get η).block.auxParams η a Level.param .var)
-                     (aux.containerSig.allCtorArity (.inl aux.sort) c_aux)
-                     ((dec_aux.srcFields (.inl aux.sort) c_aux){(L.E.get η).block.auxLevels a Level.param})).castEnd
-                     (by
-                       have h := aux.ctorArity_eq c
-                       dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, c_aux] at h ⊢
-                       omega))) ∧
-            (let rhs := field (.ruleRhs r)
-             ExprDenotes index L.E .all rhs.table rhs.nodes rhs.levels d.params hnd .nil
-               (fun _ => none) r.rhs rhs₀) ∧
-            (let rhs := field (.ruleRhs r)
-             ProjTeleOK index L.E rhs.table rhs.nodes r.rhs rhs₀) ∧
-            (L.E[.nil] ⊢ rhs₀ : publicRuleRedexPiType L.E η ls l dec sSort c) ∧
-            (L.E[publicRuleRedexCtx L.E η ls l dec sSort c] ⊢
-              rhs₀.wkClosed.apps (fun v => .var v) ≡
-                publicRuleSaturatedRedex L.E η ls l dec sSort c :
-              publicRuleRedexRet L.E η ls dec sSort c)) ∧
-    (∀ q, d.kind = .quotient q →
-      ∃ (η : Head L.ζ .quot),
-        (q = "type" → rc = .quotTy η) ∧ (q = "ctor" → rc = .quotMk η) ∧
-        (q = "lift" → rc = .quotLift η) ∧ (q = "ind" → rc = .quotInd η))
-
-/-- Session rows read every installed field with the same cells and table. -/
-def RowReads (L : LogicalWorld H) (d : RowView H) (occ : Placement) : Prop :=
-  RowReadsWith index L (fun _ => ⟨L.B, L.nodes, L.srcLevels⟩) d occ
 
 /-! ### Projection motives indexed by the block decoration -/
 

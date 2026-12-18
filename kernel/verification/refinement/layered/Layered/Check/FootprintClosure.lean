@@ -6,7 +6,7 @@ import Layered.Nbe.Motives
 # Pre-Erasure Footprint Closure & Conditional Strengthening
 
 Provides the operational strengthening and closure foundation for Part II of the M4 / Footprint
-theorem (`ideas/m4-entry-points-and-footprint.md` §4.2):
+theorem:
 
 - `maskWorld W S_drop`, `maskKnown W S_drop`, `dropNatKnownWorld W S_drop`;
 - `preErasureClosed_worldSubClosed`: establishes all twelve fields of
@@ -89,8 +89,7 @@ theorem cRowEdge_maskWorld_imp {W : World} {S_drop : U32 → Bool} {n m : U32}
   | indCtor hd hk hc => exact .indCtor (hdecl hd) hk hc
   | indAll hd hk hm => exact .indAll (hdecl hd) hk hm
 
-/-- **Pre-erasure closure yields all twelve fields of `WorldSubClosed (maskWorld W S_drop) W S_drop`**
-(`ideas/m4-entry-points-and-footprint.md` §4.2). -/
+/-- **Pre-erasure closure yields all twelve fields of `WorldSubClosed (maskWorld W S_drop) W S_drop`**. -/
 theorem preErasureClosed_worldSubClosed {W : World} {S_drop : U32 → Bool}
     (hRow : ∀ n d m, W.decl n = some d → S_drop n = false → CRowEdge W n m → S_drop m = false)
     (hTy : ∀ n d, W.decl n = some d → S_drop n = false → CleanTerm W S_drop (fun _ => False) d.ty)

@@ -10,10 +10,10 @@ import Metalean.Semantics.Interpretation
 import Metalean.Semantics.Domain.Decoder.Stages
 
 /-!
-# Shared Metalean & Logical-World Helpers for Item 4
+# Shared Metalean & Logical-World Helpers
 
 Shared lemmas over `WorldAgreesC`, `Below`, `LvlDenotes`, `CEnvRepOn`, `RepC`, `ExprDenotes`,
-and `Metalean.Defeq` / `TypeEq` used by the Item 4 per-rule soundness proofs.
+and `Metalean.Defeq` / `TypeEq` used by the per-rule soundness proofs.
 -/
 
 set_option autoImplicit false

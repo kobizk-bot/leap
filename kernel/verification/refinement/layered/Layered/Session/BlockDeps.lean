@@ -22,9 +22,6 @@ def UndoAgainst (s : SavedFrame) (m : node_memo.NodeMemo Bool) (u : alloc.vec.Ve
   s.cp.dependency_undo.val ≤ u.val.length ∧
   ∀ j : Nat, memoFlag s.inpC.dependencies j = (memoFlag m j && !(u.val.drop s.cp.dependency_undo.val).any (fun e => e.val == j))
 
-theorem depUndoOK_iff {inp : parse.Input} {s : SavedFrame} :
-    DepUndoOK inp s ↔ UndoAgainst s inp.dependencies inp.dependency_undo := Iff.rfl
-
 /-- Setting a node's flag, and logging it when it was unset, keeps the undo invariant. -/
 theorem undo_mark {s : SavedFrame} {deps after : node_memo.NodeMemo Bool} {c : U32} {old : Bool}
     (hm : node_memo.NodeMemo.replace core.marker.CopyBool Bool.Insts.CoreDefaultDefault
@@ -275,17 +272,5 @@ theorem check_dependencies_undo {self self' : parse.Input} {e : U32}
     have h3 : UndoStep self2 { self1 with dep_todo := v1 } := check_dependencies_loop_undo hl
     have h4 : UndoStep { self2 with dep_todo := todo3 } self2 := UndoStep.todo self2 todo3
     exact ((h1.trans h2).trans h3).trans h4
-
-/-- A dependency step keeps the frame. -/
-theorem UndoStep.step {C : parse.Input → Prop} {U : U32 → Prop} (hC : CacheCongr C) {a b : parse.Input}
-    (h : UndoStep b a) : StepFrame C C U b a := fun rows _ hc => by
-  obtain ⟨m, u, t, sp, rfl⟩ := h.shape
-  exact ⟨⟨rows, hc.congr rfl rfl rfl rfl rfl⟩,
-    ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl,
-    ⟨le_refl _, .inl rfl⟩, hC rfl rfl rfl rfl,
-    ⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, List.prefix_refl _,
-     List.prefix_refl _, List.prefix_refl _, List.prefix_refl _⟩,
-    ⟨List.prefix_refl _, List.prefix_refl _⟩,
-    fun _ _ hd _ => hd, fun _ hj => hj, h.undo⟩
 
 end Layered.Session

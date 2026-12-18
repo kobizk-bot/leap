@@ -16,12 +16,13 @@ repo = audit.parents[2]
 digest = checker["generated_digest"](lambda path: (repo / path).read_bytes())
 translate = (repo / checker["TRANSLATE"]).read_bytes()
 selection = (repo / checker["SELECTION"]).read_bytes()
-commit = check(stamp, calls, digest, translate, selection)
+files = checker["kernel_files"]("HEAD", repo)
+check(stamp, calls, digest, translate, selection, files)
 
 
 def reject(stamp_text, generated, reason, script=translate, chosen=selection):
     try:
-        check(stamp_text, calls, generated, script, chosen)
+        check(stamp_text, calls, generated, script, chosen, files)
     except ValueError as error:
         if reason not in str(error):
             raise
@@ -45,12 +46,12 @@ for name in ("Types.lean", "Funs.lean", "Monotonicity.lean"):
     reject(stamp, checker["generated_digest"](changed), "differs from the committed")
 
 linked = (refinement / "generated/Kernel/FunsExternal.lean").read_text()
-checker["check_fingerprint"](commit, linked)
+checker["check_fingerprint"](files, linked)
 mutant, count = re.subn(r"(?m)^(def flat\.fingerprint .*?0x)([0-9a-f]{16})(#u64)$",
                         lambda m: f"{m[1]}{int(m[2], 16) ^ 1:016x}{m[3]}", linked)
 assert count == 1
 try:
-    checker["check_fingerprint"](commit, mutant)
+    checker["check_fingerprint"](files, mutant)
 except ValueError as error:
     if "flat.fingerprint mismatch" not in str(error):
         raise
@@ -58,7 +59,7 @@ except ValueError as error:
 else:
     raise SystemExit("accepted a changed ABI fingerprint")
 
-checker["check_kernel_tree"]("HEAD", commit, top=str(repo))
+reject("commit obsolete\n" + stamp, digest, "unexpected fields")
 with tempfile.TemporaryDirectory() as scratch:
     def sgit(*args):
         return subprocess.check_output(["git", "-C", scratch, *args], text=True).strip()
@@ -77,21 +78,24 @@ with tempfile.TemporaryDirectory() as scratch:
         p.write_text(body)
     sgit("add", ".")
     sgit("commit", "-q", "-m", "base")
-    base = sgit("rev-parse", "HEAD")
-    checker["check_kernel_tree"]("HEAD", base, top=scratch)
+    def identity():
+        inputs = checker["kernel_files"]("HEAD", scratch)
+        return checker["sources_digest"](inputs, translate, selection)
+
+    base = identity()
+    test = Path(scratch) / "kernel/tests/unit.rs"
+    test.parent.mkdir()
+    test.write_text("#[test] fn example() {}\n")
+    sgit("add", ".")
+    sgit("commit", "-q", "-m", "test only")
+    if identity() != base:
+        raise SystemExit("test file changed the kernel digest")
     for rel in checker["KERNEL_PATHS"]:
         target = Path(scratch) / ("kernel/src/lib.rs" if rel == "kernel/src" else rel)
         orig = target.read_text()
         target.write_text(orig + " ")
         sgit("commit", "-q", "-am", f"mutate {rel}")
-        mutated = sgit("rev-parse", "HEAD")
-        try:
-            checker["check_kernel_tree"](mutated, base, top=scratch)
-        except ValueError as error:
-            if f"{rel} at {mutated}" not in str(error) or "differs from stamped commit" not in str(error):
-                raise
-            print(error)
-        else:
+        if identity() == base:
             raise SystemExit(f"accepted a one-byte mutation in {rel}")
         target.write_text(orig)
         sgit("commit", "-q", "-am", f"restore {rel}")

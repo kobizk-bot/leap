@@ -1,24 +1,21 @@
 #!/usr/bin/env python3
-"""Compare the end statement's kernel identity with the extraction at one Git revision: the stamp's sources digest is
-recomputed from the stamped kernel tree and the revision's translation recipe, its generated digest from the committed
-image."""
+"""Check the kernel sources, extraction recipe, generated image and linked ABI at one revision."""
 import hashlib
-import io
 import json
 import re
 import subprocess
 import sys
-import tarfile
 
 ROOT = "kernel/verification/refinement"
 STAMP = ROOT + "/generated/Kernel/Generated.stamp"
 TRANSLATE = "kernel/verification/aeneas/translate.sh"
 SELECTION = "kernel/verification/aeneas/selection.txt"
 CALLS = ROOT + "/src/LeapRefinement/EndStatement/Calls.lean"
-FIELDS = {"commit": "commit", "sourceDigest": "sources", "generatedDigest": "generated",
+FIELDS = {"sourceDigest": "sources", "generatedDigest": "generated",
           "charon": "charon", "aeneas": "aeneas", "lean": "lean"}
 HEADER = "def extractedImage : KernelImage where"
-KERNEL_PATHS = ("kernel/src", "kernel/Cargo.toml", "kernel/Cargo.lock", "kernel/build.rs")
+BUILD_FILES = ("Cargo.toml", "Cargo.lock", "build.rs")
+KERNEL_PATHS = ("kernel/src", *("kernel/" + name for name in BUILD_FILES))
 
 
 def generated_digest(read):
@@ -30,66 +27,50 @@ def generated_digest(read):
     return manifest.hexdigest()
 
 
-def sources_digest(commit, translate, selection):
-    """extract-refinement.sh hashes the sha256sum lines of every file under the kernel's src (sorted bytewise), its
-    Cargo files and build.rs at the stamped commit, then translate.sh and selection.txt."""
-    top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
-    data = subprocess.check_output(["git", "-C", top, "archive", commit, "kernel/src", "kernel/Cargo.toml",
-                                    "kernel/Cargo.lock", "kernel/build.rs"])
-    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-        files = {entry.name.removeprefix("kernel/"): archive.extractfile(entry).read()
-                 for entry in archive if entry.isfile()}
-    lines = [f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n"
-             for name in sorted((n for n in files if n.startswith("src/")), key=lambda n: n.encode())]
-    lines += [f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n" for name in ("Cargo.toml", "Cargo.lock", "build.rs")]
-    lines += [f"{hashlib.sha256(translate).hexdigest()}  translate.sh\n",
-              f"{hashlib.sha256(selection).hexdigest()}  selection.txt\n"]
+def sources_digest(files, translate, selection):
+    """Independently reproduce the extraction's sha256sum manifest."""
+    names = sorted((name for name in files if name.startswith("src/")), key=str.encode)
+    lines = [f"{hashlib.sha256(files[name]).hexdigest()}  {name}\n" for name in [*names, *BUILD_FILES]]
+    lines.append(f"{hashlib.sha256(translate).hexdigest()}  translate.sh\n")
+    lines.append(f"{hashlib.sha256(selection).hexdigest()}  selection.txt\n")
     return hashlib.sha256("".join(lines).encode()).hexdigest()
 
 
-def check_fingerprint(commit, source):
-    """Match the linked ABI tag to the sorted directory walk in the stamped kernel/build.rs."""
-    if not re.fullmatch(r"[a-f0-9]{40}", commit):
-        raise ValueError("expected a full Rust commit for the linked fingerprint")
-    top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
-    data = subprocess.check_output(["git", "-C", top, "archive", commit, "kernel/src"])
+def kernel_files(revision, top):
+    """Read the exact blobs of the audited tree, independent of Git archive attributes."""
+    git = ["git", "-C", top]
+    entries = subprocess.check_output([*git, "ls-tree", "-rz", "--full-tree", revision, "--", *KERNEL_PATHS])
+    files = {}
+    for entry in entries.decode().split("\0")[:-1]:
+        info, path = entry.split("\t", 1)
+        mode, kind, oid = info.split()
+        name = path.removeprefix("kernel/")
+        if mode not in {"100644", "100755"} or kind != "blob" or not (
+                name in BUILD_FILES or (name.startswith("src/") and name.endswith(".rs"))):
+            raise ValueError(f"unsupported kernel input: {path}")
+        files[name] = subprocess.check_output([*git, "cat-file", "blob", oid])
+    return files
+
+
+def check_fingerprint(files, source):
+    """Match the linked ABI tag to the sorted directory walk in kernel/build.rs."""
     fingerprint = 0xcbf29ce484222325
-    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
-        files = sorted((entry for entry in archive if not entry.isdir()),
-                       key=lambda entry: entry.name.split("/"))
-        for entry in files:
-            if not entry.isfile():
-                raise ValueError(f"unsupported ABI input in kernel/src: {entry.name}")
-            if entry.name.endswith((".rs", ".ndjson")):
-                for byte in archive.extractfile(entry).read():
-                    fingerprint = ((fingerprint ^ byte) * 0x100000001b3) & 0xffffffffffffffff
+    for name in sorted(files, key=lambda n: n.split("/")):
+        if name.startswith("src/"):
+            for byte in files[name]:
+                fingerprint = ((fingerprint ^ byte) * 0x100000001b3) & 0xffffffffffffffff
     expected = f"def flat.fingerprint : Result Std.U64 := ok 0x{fingerprint:016x}#u64"
     if re.findall(r"^def flat\.fingerprint\b.*$", source, re.M) != [expected]:
-        raise ValueError(f"flat.fingerprint mismatch: expected 0x{fingerprint:016x} for {commit}")
+        raise ValueError(f"flat.fingerprint mismatch: expected 0x{fingerprint:016x}")
 
 
-def check_kernel_tree(revision, commit, top=None):
-    """Verify the proof revision's kernel sources equal the stamped Rust commit's tree."""
-    if top is None:
-        top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
-    for path in KERNEL_PATHS:
-        actual = subprocess.check_output(
-            ["git", "-C", top, "rev-parse", "--verify", f"{revision}:{path}"], text=True
-        ).strip()
-        expected = subprocess.check_output(
-            ["git", "-C", top, "rev-parse", "--verify", f"{commit}:{path}"], text=True
-        ).strip()
-        if actual != expected:
-            raise ValueError(
-                f"{path} at {revision} ({actual[:12]}) differs from stamped commit {commit} ({expected[:12]})"
-            )
-
-
-def check(stamp, source, digest, translate, selection):
+def check(stamp, source, digest, translate, selection, files):
     entries = [line.split(" ", 1) for line in stamp.splitlines()]
     values = dict(entries)
     if len(values) != len(entries):
         raise ValueError("duplicate key in Generated.stamp")
+    if set(values) != set(FIELDS.values()) | {"patches", "mode", "translate"}:
+        raise ValueError("unexpected fields in Generated.stamp")
     for field, required in (("patches", "none"), ("mode", "whole")):
         if values[field] != required:
             raise ValueError(f"expected {field} {required} in Generated.stamp")
@@ -109,9 +90,8 @@ def check(stamp, source, digest, translate, selection):
         raise ValueError("Generated.stamp differs from the committed Types.lean, Funs.lean and Monotonicity.lean")
     if values["translate"] != hashlib.sha256(translate).hexdigest():
         raise ValueError("Generated.stamp's translate.sh differs from the committed translate.sh")
-    if values["sources"] != sources_digest(values["commit"], translate, selection):
+    if values["sources"] != sources_digest(files, translate, selection):
         raise ValueError("Generated.stamp's sources differ from the stamped kernel tree and translation recipe")
-    return values["commit"]
 
 
 if __name__ == "__main__":
@@ -121,10 +101,11 @@ if __name__ == "__main__":
         return subprocess.check_output(["git", "show", f"{revision}:{path}"])
 
     try:
-        commit = check(read(STAMP).decode(), read(CALLS).decode(), generated_digest(read), read(TRANSLATE),
-                       read(SELECTION))
-        check_fingerprint(commit, read(ROOT + "/generated/Kernel/FunsExternal.lean").decode())
-        check_kernel_tree(revision, commit)
+        top = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()
+        files = kernel_files(revision, top)
+        check(read(STAMP).decode(), read(CALLS).decode(), generated_digest(read), read(TRANSLATE),
+              read(SELECTION), files)
+        check_fingerprint(files, read(ROOT + "/generated/Kernel/FunsExternal.lean").decode())
     except (KeyError, ValueError) as error:
         sys.exit(str(error))
     print("End-statement identity, sources, generated files, translate.sh, kernel tree and linked ABI fingerprint match "

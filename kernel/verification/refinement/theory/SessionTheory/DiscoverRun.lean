@@ -84,7 +84,6 @@ def univCopy (ps : List Lean.Name) (ls : List RawUniv) : RawUniv → Option (Raw
   | .imax a b => (univCopy ps ls a).bind fun (a', ra) => (univCopy ps ls b).map fun (b', rb) =>
       if ra || rb then (univMkImax a' b', true) else (.imax a b, false)
 
-
 /-! ### Tree operations -/
 
 namespace DExpr
@@ -330,31 +329,6 @@ theorem ReplaceCtorsAt.length_prefix {cs σ outs τ}
   | nil => exact ⟨rfl, List.prefix_refl _⟩
   | cons hb _ ih => exact ⟨by simp [ih.1], hb.queue_prefix.trans ih.2⟩
 
-/-- The output list of a queue run has, at every position of its initial queue, the length of that
-work item. -/
-theorem ReplaceQueueAt.lengths {reg q outss regF}
-    (h : ReplaceQueueAt containers primary privAt litSupport np lsB reg q outss regF) :
-    ∀ j (hj : j < q.length), ∃ outs, outss[j]? = some outs ∧ outs.length = (q[j]'hj).length := by
-  induction h with
-  | done => intro j hj; simp at hj
-  | @step item rest outs outss reg₀ reg₁ q₁ regF hc _ ih =>
-    obtain ⟨hlen, hpre⟩ := hc.length_prefix
-    intro j hj
-    cases j with
-    | zero => exact ⟨outs, rfl, hlen⟩
-    | succ j =>
-      have hj' : j < rest.length := by simpa using hj
-      obtain ⟨tl, htl⟩ := hpre
-      have hjq : j < q₁.length := by
-        simp only at htl; rw [← htl, List.length_append]; omega
-      obtain ⟨o, ho, hol⟩ := ih j hjq
-      refine ⟨o, by simpa using ho, ?_⟩
-      rw [hol]
-      simp only at htl
-      simp only [List.getElem_cons_succ]
-      congr 1
-      simp [← htl, List.getElem_append_left hj']
-
 /-- Replacement only appends to the registry. -/
 theorem ReplaceBodyAt.reg_le {cb e σ out τ}
     (h : ReplaceBodyAt containers primary privAt litSupport np lsB cb e σ out τ) : σ.1.length ≤ τ.1.length := by
@@ -402,7 +376,6 @@ def stringLiteralNames : List Lean.Name :=
 def sessionLitSupport : Bool → SessionHead → Prop
   | true, hd => ∃ k ∈ natLiteralNames, hd = .name k
   | false, hd => ∃ k ∈ stringLiteralNames, hd = .name k
-
 
 /-! ### The source presentation -/
 
@@ -542,6 +515,5 @@ def SourceFieldPresentations {Hd : Type} (T : HeadTests Hd) (np : Nat) (blockLev
             ((argss[(sel[q]).val]?.getD List.nil)[i])) ∧
         pres.indices j c q = is.map
           (closeToRule (nf j c) (sel[q]).val nM nm (argss[(sel[q]).val]?.getD List.nil).length)
-
 
 end Leap.SessionTheory

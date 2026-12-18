@@ -1,11 +1,11 @@
 module
 
-public import SessionTheory.Extend
+public import SessionTheory.Tables
 
 /-!
 # The projection-motive invariant across steps
 
-Theory paper T12: the decorated motive invariant holds at the seed (no decorated head), moves
+The decorated motive invariant holds at the seed (no decorated head), moves
 across a step that adds an undecorated head (`TWorld.snoc`), and is unchanged by a step that
 keeps the environment and decorations.
 -/
@@ -41,32 +41,5 @@ theorem propProj_none {ζ : Sigs} (E : Env ζ) (pre : punitEnv.as ⟶ E.as)
   have h2 : indDecor η = some dec := hd
   rw [hnone η] at h2
   cases h2
-
-/-- T12 at a step adding one undecorated head. -/
-theorem propProj_snoc (W₀ : TWorld) {sig : Sig} (entry : Entry W₀.ζ sig) (occ : Placement)
-    (rc : RoleCoord (ζ := W₀.ζ.snoc sig)) (hidx : rc.entryIndex = W₀.ζ.length)
-    (h₀ : PropProjMotiveOKStable W₀.E W₀.pre W₀.indDecor) :
-    let W₁ := W₀.snoc entry occ rc hidx
-    PropProjMotiveOKStable W₁.E W₁.pre W₁.indDecor := by
-  intro W₁ ι η dec hdec
-  cases η with
-  | here => simp [W₁, TWorld.snoc] at hdec
-  | there η₀ =>
-    change (W₀.snoc entry occ rc hidx).indDecor (.there η₀) = some dec at hdec
-    rw [TWorld.snoc_indDecor_there] at hdec
-    obtain ⟨d₀, hd₀, rfl⟩ := Option.map_eq_some_iff.mp hdec
-    intro ζ₂ E₂ hE₂ pre₂ r hM hseed
-    have hM' : EnvMap W₀.E E₂ (r.comp (Sigs.Prefix.step (sig := sig) .refl).toHeadRen) :=
-      hM.comp (envMap_step W₀.E entry)
-    have hseed' : (r.comp (Sigs.Prefix.step (sig := sig) .refl).toHeadRen).apply
-        (Head.here.map W₀.pre.sigs) = Head.here.map pre₂.sigs := by
-      refine Eq.trans ?_ hseed
-      exact congrArg r.apply ((head_map_trans _ _ _).trans
-        (congrArg (fun p => Head.map p Head.here) (sigsPrefix_eq _ _)))
-    have := h₀ η₀ d₀ hd₀ hE₂ pre₂ _ hM' hseed'
-    convert this using 2
-    all_goals first
-      | rfl
-      | exact heq_of_eq (decor_map_mapHead (Env.Prefix.step (E₁ := W₀.E) (entry := entry) .refl) r d₀)
 
 end Leap.SessionTheory

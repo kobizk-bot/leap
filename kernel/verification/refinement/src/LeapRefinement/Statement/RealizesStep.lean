@@ -4,7 +4,7 @@ public import LeapRefinement.Statement.Weakening
 public import Model.Restrict
 
 /-!
-# Extending `Realizes` along `Model.extendPred` (`stateful-layer-end.md` §2.3)
+# Extending `Realizes` along `Model.extendPred`
 
 Establishes `EnvExtends` and `Realizes` preservation for every declaration arm of `Model.extendPred`:
 - `primaryNames_nonempty_of_rowsOf`, `primaryNames_subset_rowsOf`, and `fresh_outside_of_inv`
@@ -977,7 +977,7 @@ theorem extendBlock_realizes (P : Pred) {es : List Entry}
         have hsd : Decl.safe (.inductive b.params b.types) = true := hsafe
         rw [hsd] at hs'; cases hs'
 
-/-- Single-step `Realizes` extension along `extendPred` (`stateful-layer-end.md` §2.3).
+/-- Single-step `Realizes` extension along `extendPred`.
 Proof idea: dispatch by `d` to `Realizes.snoc_flagged` (using `FreshName` + `P.denotes.dom`),
 `realizes_step_safe_const`, `realizes_step_quot`, and `extendBlock_realizes`. -/
 theorem realizes_step (P : Pred) {es : List Entry}

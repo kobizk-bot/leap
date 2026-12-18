@@ -7,7 +7,7 @@ public import SessionTheory.ListLemmas
 meta import Model.ProofParts
 
 /-!
-# The role map and recursor rules of an installed block (milestone 1c §1.2, provenance.md §4)
+# The role map and recursor rules of an installed block
 
 `blockRoles_safe_shape` is the safe-step shape of co-signed Flag 2a-5 for the role map
 `blockRoles` of a safe block.

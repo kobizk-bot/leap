@@ -7,7 +7,7 @@ import Layered.Check.EnvInsert
 
 `inductive::reserve_names` (`inductive.rs:726-748`) walks the names of a block's types,
 constructors and supplied recursors, refusing any that the environment has taken or that occurs
-twice (ideas/inductive-admission.md §1). An accepted walk returns the set of exactly those names,
+twice (lab/ideas/kernel-soundness/inductive-admission.md §1). An accepted walk returns the set of exactly those names,
 each fresh and none repeated.
 -/
 

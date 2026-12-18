@@ -16,7 +16,7 @@ import Layered.Check.QueryRetry
 import Layered.Check.EnvNewLive
 
 /-!
-# Milestone 2 transaction, builder, and cache physical frames (`stateful-layer-rep.md`, `stateful-layer-frame.md`)
+# Milestone 2 transaction, builder, and cache physical frames
 
 Decomposes the physical M2 proof obligations into routine per-component lemmas:
 - `IndexIdle` preservation across `IndexMap.{begin, commit, rollback}`;
@@ -887,7 +887,7 @@ theorem term_growth_caches_jobs {s : parse.Input} {t' : term.Terms}
       @DenotesTerm.mono, @DenotesLevel.mono, @DenotesName.mono, @ExprFp.mono, @List.Forall₂.imp,
       @RawTermDenotes.mono, @hNM, @hLv] with [hext, hFpa, hcells']
 
-/-- Non-poisoning refused query physical frame (`stateful-layer-frame.md` §3.2 payoff 1):
+/-- Non-poisoning refused query physical frame:
 updating `s.t` to `t'` satisfying `TermsPhysOK t' ∧ TermNamesIn t' s.env.names ∧ TermsPrefix s.t t'`
 (and unpacked/unleased/freshBase) preserves `RepPhys`, `RepMarks`, `RepCaches`, and `RepJobs`
 without rewinding. -/

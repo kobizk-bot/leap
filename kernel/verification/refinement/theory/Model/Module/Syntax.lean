@@ -3,7 +3,7 @@ module
 public import Model.Step
 
 /-!
-# Module-layer model state, visibility, closures, and masking (milestone 6a §2.1)
+# Module-layer model state, visibility, closures, and masking
 
 Abstract module state `KM` extending `Model.K`, accessors (`toK`, `flushed`, `ownerOf`,
 `artifactOf`, `nativeNameOf`, `nativeIdxOf`, `artifactByName`), transitive import closures
@@ -29,7 +29,7 @@ abbrev Digest := Vector UInt8 32
 
 /-- Abstract module argument at the model level.
 `partialAxioms` carries `(ownerModIdx, actualRowName)` because display-name routing (`copies`,
-`local`) lives in `RepViews` (§5.1) rather than `KM`. -/
+`local`) lives in `RepViews` rather than `KM`. -/
 structure ModuleArg where
   index : ModIdx
   name : String
@@ -86,7 +86,7 @@ structure MEntry extends Entry where
   imported : Bool
   deriving DecidableEq
 
-/-- Minimal abstract module-layer kernel state (`stateful-layer-m6.md` §2.1). -/
+/-- Minimal abstract module-layer kernel state. -/
 structure KM where
   entries : List MEntry
   marks : List Mark
@@ -319,7 +319,7 @@ def maskRow (masked : List MaskedDef) (r : Row) : Row :=
     r
 
 /-- Rows as observed by `getDecl`: masked partial defs appear as unsafe axioms while `view` is
-open (`stateful-layer-m6.md` §2.1). -/
+open. -/
 def KM.effectiveRows (k : KM) : List Row :=
   (allRows k.toK.entries).map (maskRow k.masked)
 
@@ -392,7 +392,7 @@ theorem maskRow_eq_of_safe {masked : List MaskedDef} {r : Row}
     simp [Row.safe, hp] at hsafe
   · rfl
 
-/-- Partial-axiom masking leaves safe rows and `logical k.toK.entries` invariant (§2.2 item 2).
+/-- Partial-axiom masking leaves safe rows and `logical k.toK.entries` invariant.
 Proof idea: `List.filter_map` on `allRows k.toK.entries`, then `List.filter_congr` with
 `maskRow_safe_eq_of_partial` and `List.map_congr_left` with `maskRow_eq_of_safe`. -/
 theorem effectiveRows_safe_eq {k : KM}

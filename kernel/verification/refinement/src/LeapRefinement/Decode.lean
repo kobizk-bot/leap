@@ -134,7 +134,7 @@ UTF-8 byte sequences rather than lossily substituting U+FFFD. -/
 def strToUTF8? (s : Str) : Option String :=
   String.fromUTF8? (ByteArray.mk (s.val.toArray.map fun b => b.val.toUInt8))
 
-/-- Structural decoding of a Rust `NameKey` arena slot into `Lean.Name` (§2.1):
+/-- Structural decoding of a Rust `NameKey` arena slot into `Lean.Name`:
 requires valid UTF-8 (`strToUTF8? s = some str`) and exact nonnegative `BigUint` value. -/
 inductive NameKeyDenotes (keys : Nat → Option Kernel.env.NameKey) : U32 → Lean.Name → Prop where
   | root {n} :

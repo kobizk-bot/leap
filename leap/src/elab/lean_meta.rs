@@ -1859,11 +1859,8 @@ fn write_startup_pack_if_missing(mut raw: Vec<([u8; 32], std::path::PathBuf, usi
     Some((key, pack_path, idx_path))
 }
 
-/// Pre-build the startup region pack on disk for a toolchain dependency set while the resolver runs.
-pub fn prewarm_startup_pack_from_set(set: &crate::build::deps::DependencySet) {
-    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() || set.modules.len() < 32 {
-        return;
-    }
+/// The sections packed together for the entire toolchain.
+fn toolchain_sections(set: &crate::build::deps::DependencySet) -> Vec<([u8; 32], std::path::PathBuf, usize, usize)> {
     let mut raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)> = Vec::new();
     let mut seen_hashes = rustc_hash::FxHashSet::default();
     for m in &set.modules {
@@ -1877,6 +1874,25 @@ pub fn prewarm_startup_pack_from_set(set: &crate::build::deps::DependencySet) {
             }
         }
     }
+    raw
+}
+
+/// A toolchain pack takes the place of the individual artifact mappings. Don't read the
+/// latter into the page cache when the build is about to map the pack instead.
+pub(crate) fn has_startup_pack(set: &crate::build::deps::DependencySet) -> bool {
+    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() || !cache_dir().join("region-packs").is_dir() {
+        return false;
+    }
+    let (_, pack, index, _) = startup_pack_location(&mut toolchain_sections(set));
+    pack.is_file() && index.is_file()
+}
+
+/// Pre-build the startup region pack on disk for a toolchain dependency set while the resolver runs.
+pub fn prewarm_startup_pack_from_set(set: &crate::build::deps::DependencySet) {
+    if std::env::var_os("LEAP_NO_REGION_PACK").is_some() || set.modules.len() < 32 {
+        return;
+    }
+    let raw = toolchain_sections(set);
     if raw.is_empty() { return; }
     let _ = write_startup_pack_if_missing(raw, 4);
 }

@@ -9,7 +9,7 @@ public import LeapRefinement.Transfer.Twin.ProjectionReplay
 public meta import Lean
 meta import LeapRefinement.Transfer.Derive
 
-/-! Source equations for the front checks of an inductive block (m3-inductive §1.7, S0). -/
+/-! Source equations for the front checks of an inductive block. -/
 
 @[expose] public section
 

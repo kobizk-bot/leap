@@ -3,7 +3,7 @@ module
 public import Model.Inductive.RecSpec
 
 /-!
-# Recursor generation and restoration soundness (milestone 1c §3 / IT §9, G1–G5)
+# Recursor generation and restoration soundness
 
 Reading and restoration lemmas for generated recursor rows (`GenerateViewsT` + `RestoreViewsT`):
 - Section 1: Recursor universe parameters (`recLs`, `recL`) and `Reads` lifting (`reads_instL_rec`).
@@ -119,11 +119,14 @@ theorem recL_denotes {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) :
     have hget : u = syn.recUniverses[0]'hlt := by simp [hruEq]
     rw [hget]; exact .param ⟨0, hlt⟩
 
-theorem ulevel_denotes_instL_rec {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
-    {u : ULevel} {l : Level syn.universes.length}
-    (hd : ULevel.Denotes syn.universes u l) :
-    ULevel.Denotes syn.recUniverses u l{recLs P b syn bev hlay} := by
-  let ls := recLs P b syn bev hlay
+/-- Lift `ULevel.Denotes` along any universe-parameter substitution `ls` whose images denote the
+source parameters in `recUs`. -/
+private theorem ulevel_denotes_instL {ps recUs : List Name}
+    {ls : Param ps.length → Level recUs.length}
+    (hls : ∀ a : Fin ps.length, ULevel.Denotes recUs (.param ps[a]) (ls a))
+    {u : ULevel} {l : Level ps.length}
+    (hd : ULevel.Denotes ps u l) :
+    ULevel.Denotes recUs u l{ls} := by
   induction hd with
   | zero => exact .zero
   | @succ l' u' _ ih =>
@@ -136,7 +139,13 @@ theorem ulevel_denotes_instL_rec {rs : List Row} (hlay : BlockLayoutPos P.rows b
   | @imax a' b' u' v' _ _ ih1 ih2 =>
     have hEq : (Level.imax u' v'){ls} = Level.imax (u'{ls}) (v'{ls}) := Level.inst_imax ls u' v'
     rw [hEq]; exact .imax ih1 ih2
-  | param i => exact recLs_denotes P b syn bev hlay i
+  | param i => exact hls i
+
+theorem ulevel_denotes_instL_rec {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    {u : ULevel} {l : Level syn.universes.length}
+    (hd : ULevel.Denotes syn.universes u l) :
+    ULevel.Denotes syn.recUniverses u l{recLs P b syn bev hlay} :=
+  ulevel_denotes_instL (recLs_denotes P b syn bev hlay) hd
 
 theorem blockLevels_denotes {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) :
     List.Forall₂ (ULevel.Denotes syn.recUniverses)
@@ -155,26 +164,27 @@ theorem recLevels_denotes :
   have hlt : i < syn.recUniverses.length := by simpa using h1
   exact .param ⟨i, hlt⟩
 
-/-- Lift `Reads` from `syn.universes` to `syn.recUniverses` via `recLs`. -/
-theorem reads_instL_rec {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre}
-    {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
-    {n m : Nat} {Ξ : LocalTele ζ syn.universes.length n m} {φ : Nat → Option (Var n)}
-    {t : Term} {e : Expr ζ syn.universes.length n}
-    (hrd : Reads E .all ρ syn.universes bev.universes_nodup Ξ φ t e) :
-    Reads E .all ρ syn.recUniverses (recUniverses_nodup P b syn hlay)
-      (localTeleInstL (recLs P b syn bev hlay) Ξ) φ t e{recLs P b syn bev hlay} := by
-  let ls := recLs P b syn bev hlay
+/-- Lift `Reads` along any universe-parameter substitution `ls` whose images denote the source
+parameters in `recUs`. -/
+theorem reads_instL {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre}
+    {ps recUs : List Name} {hps : ps.Nodup} {hndRec : recUs.Nodup}
+    {ls : Param ps.length → Level recUs.length}
+    (hls : ∀ a : Fin ps.length, ULevel.Denotes recUs (.param ps[a]) (ls a))
+    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {t : Term} {e : Expr ζ ps.length n}
+    (hrd : Reads E .all ρ ps hps Ξ φ t e) :
+    Reads E .all ρ recUs hndRec (localTeleInstL ls Ξ) φ t e{ls} := by
   induction hrd with
   | bound hlt => exact .bound hlt
   | free hφ => exact .free hφ
-  | sort hu => exact .sort (ulevel_denotes_instL_rec P b syn bev hlay hu)
-  | @const _ _ _ _ _ us ls_rd _ hls hhd =>
+  | sort hu => exact .sort (ulevel_denotes_instL hls hu)
+  | @const _ _ _ _ _ us ls_rd _ hls' hhd =>
     rw [Expr.instL_wkClosed]
-    have hls' : List.Forall₂ (ULevel.Denotes syn.recUniverses) us (ls_rd.map (·{ls})) := by
-      clear hhd; induction hls with
+    have hls'' : List.Forall₂ (ULevel.Denotes recUs) us (ls_rd.map (·{ls})) := by
+      clear hhd; induction hls' with
       | nil => exact .nil
-      | cons h _ ih => exact .cons (ulevel_denotes_instL_rec P b syn bev hlay h) ih
-    exact .const hls' (roles_head_instL ρ ls hhd)
+      | cons h _ ih => exact .cons (ulevel_denotes_instL hls h) ih
+    exact .const hls'' (roles_head_instL ρ ls hhd)
   | app _ _ ihf iha => exact .app ihf iha
   | lam _ _ ihd ihb => exact .lam ihd ihb
   | pi _ _ ihd ihb => exact .pi ihd ihb
@@ -201,6 +211,16 @@ theorem reads_instL_rec {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {�
       · funext j; exact hi.elim j
     rw [hsubEq, hpsEq] at hsty'
     exact .proj hco hdec huniq hlt hfi ihs hsty' (fun _ => trivial) (hgp.instL ls)
+
+/-- Lift `Reads` from `syn.universes` to `syn.recUniverses` via `recLs`. -/
+theorem reads_instL_rec {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre}
+    {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
+    {n m : Nat} {Ξ : LocalTele ζ syn.universes.length n m} {φ : Nat → Option (Var n)}
+    {t : Term} {e : Expr ζ syn.universes.length n}
+    (hrd : Reads E .all ρ syn.universes bev.universes_nodup Ξ φ t e) :
+    Reads E .all ρ syn.recUniverses (recUniverses_nodup P b syn hlay)
+      (localTeleInstL (recLs P b syn bev hlay) Ξ) φ t e{recLs P b syn bev hlay} :=
+  reads_instL (recLs_denotes P b syn bev hlay) hrd
 
 end RecUniverses
 
@@ -3039,7 +3059,8 @@ private theorem genTerm_apps_spine_args (f : GenTerm) (xs : List GenTerm) (hf : 
       simp [OpenTermH.spine, List.append_assoc]
   rw [hgo, hf, List.nil_append]
 
-private theorem openTerm_toGen_freeIn (e : OpenTerm) (z : Nat) :
+/-- Embedding an `OpenTerm` into `GenTerm` via `OpenTerm.toGen` preserves free-variable occurrences. -/
+theorem openTerm_toGen_freeIn (e : OpenTerm) (z : Nat) :
     (OpenTerm.toGen e).freeIn z = e.freeIn z := by
   unfold OpenTerm.toGen
   induction e with

@@ -1,7 +1,7 @@
 import Layered.Builtins.Validate
 import Layered.Check.InstallFrame
 import Layered.Session.Spelling
-import Layered.Session.Views
+import SessionTheory.World
 
 /-!
 # Reserved names of constant records
@@ -15,10 +15,6 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.SessionTheory
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Layered.Terms Layered.Check
 
 namespace Layered.Session
-
-/-- The names a constant record may not take. -/
-def constReservedNames : List Lean.Name :=
-  [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.true, `Bool.false, `Eq, `Quot, `Quot.mk, `Quot.lift, `Quot.ind]
 
 /-- Their spellings. -/
 def constReservedStrings : List String :=
@@ -46,65 +42,8 @@ theorem constReserved_ascii : ∀ s ∈ constReservedStrings, ∀ c ∈ s.toList
   simp only [asciiB, List.all_eq_true, decide_eq_true_eq] at h
   exact h c hc
 
-/-- Captured names read in a view are the names the captured keys denote. -/
-theorem nameKeyDenotes_of_view {a : CapturedArenas} {n : U32} {nm : Lean.Name}
-    (h : NameDenotes index (av a).key n nm) : NameKeyDenotes a.keys n nm := by
-  induction h with
-  | root hk =>
-    simp only [av, index, Option.bind_eq_some_iff] at hk
-    obtain ⟨k, hk, hv⟩ := hk
-    cases k <;> simp [keyV] at hv
-    exact .root hk
-  | str hk _ ih =>
-    simp only [av, index, Option.bind_eq_some_iff] at hk
-    obtain ⟨k, hk, hv⟩ := hk
-    cases k with
-    | Str p' s' =>
-      simp only [keyV, Option.map_eq_some_iff] at hv
-      obtain ⟨str, hstr, he⟩ := hv
-      cases he
-      exact .str hk hstr ih
-    | _ => simp [keyV] at hv
-  | num hk _ ih =>
-    simp only [av, index, Option.bind_eq_some_iff] at hk
-    obtain ⟨k, hk, hv⟩ := hk
-    cases k with
-    | Num p' k' =>
-      simp only [keyV, Option.some.injEq, KeyView.num.injEq] at hv
-      obtain ⟨rfl, rfl⟩ := hv
-      exact .num hk ih
-    | _ => simp [keyV] at hv
-
 theorem bv_inj {x y : Str} (h : bv x = bv y) : x = y := by
   apply Slice.ext
   exact List.map_injective_iff.mpr (fun _ _ hv => UScalar.eq_of_val_eq hv) h
-
-theorem constReserved_plain : constReservedNames.all plainNameB = true := by decide
-
-/-- The text of a slot denoting one of the eleven names is its spelling. -/
-theorem constReserved_text {ev : env.Environment} (hnt : NameTablesOK ev) {n : U32} {sp : Lean.Name}
-    (hd : NameKeyDenotes (arenaCell ev.name_keys) n sp) (hsp : sp ∈ constReservedNames) {q : Str}
-    (hq : arenaCell ev.names n.val = some q) : ∃ s ∈ constReservedStrings, q = toStr s := by
-  obtain ⟨hpl, hne⟩ := plainName_of (List.all_eq_true.mp constReserved_plain sp hsp)
-  obtain ⟨q', hq', hb⟩ := denotes_display hnt hd hpl hne
-  rw [hq] at hq'
-  cases Option.some.inj hq'
-  have key : ∀ s ∈ constReservedStrings, joinBytes sp = s.toList.map Char.toNat → ∃ s ∈ constReservedStrings, q = toStr s :=
-    fun s hs he => ⟨s, hs, bv_inj (by
-      rw [hb, he, bv]
-      exact (toStr_ascii (lit_fits s (constReserved_short s hs)) (constReserved_ascii s hs)).symm)⟩
-  simp only [constReservedNames, List.mem_cons, List.not_mem_nil, or_false] at hsp
-  rcases hsp with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · exact key "Nat" (by decide) (by decide)
-  · exact key "Nat.zero" (by decide) (by decide)
-  · exact key "Nat.succ" (by decide) (by decide)
-  · exact key "Bool" (by decide) (by decide)
-  · exact key "Bool.true" (by decide) (by decide)
-  · exact key "Bool.false" (by decide) (by decide)
-  · exact key "Eq" (by decide) (by decide)
-  · exact key "Quot" (by decide) (by decide)
-  · exact key "Quot.mk" (by decide) (by decide)
-  · exact key "Quot.lift" (by decide) (by decide)
-  · exact key "Quot.ind" (by decide) (by decide)
 
 end Layered.Session

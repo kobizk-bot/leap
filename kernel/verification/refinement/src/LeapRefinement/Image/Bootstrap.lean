@@ -21,9 +21,8 @@ and a mismatch is refused; a returning load therefore has them equal to the expe
 not mention the expectation. An entry of a row table that is out of range, or a level byte above `1`, makes the
 reader's accessor fail where it is used; the format does not exclude them.
 
-This file defines the format that the end statement's external-bytes premise reads (`decode` of
-`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface
-change and needs both reviewers' signatures.
+This file defines the bootstrap format that the end statement's external-bytes premise reads.
+It is statement text: a change to it is an interface change and needs both reviewers' signatures.
 -/
 
 @[expose] public section

@@ -4,7 +4,7 @@ public import Model.Host
 public import Model.Inductive.Layout
 
 /-!
-# Host transport for `BlockLayoutPos` and `BlockUnsafeLayout` (milestone 1c §1.2)
+# Host transport for `BlockLayoutPos` and `BlockUnsafeLayout`
 
 Defines `BlockSyn.keep` (pruning `unaryGadgets`, `binaryGadgets`, and `containers` to the
 dependency cone without changing any dependent field of `BlockSyn`), proves dependency-cone

@@ -15,7 +15,11 @@ pub mod json;
 mod level_ast;
 pub mod limits;
 #[cfg(test)]
+#[path = "../tests/unit/model_tests.rs"]
 mod model_tests;
+#[cfg(test)]
+#[path = "../tests/fixtures/mod.rs"]
+mod fixtures;
 mod native;
 mod nbe;
 mod nested_key;

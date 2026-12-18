@@ -551,7 +551,7 @@ def LocalIdsOK (G : Ghost) (R : Rd) : Prop :=
       G.locals ctx.val lid.val = some ⟨idx.val, T, val⟩ ∧
       G.handles.val v = .dependent ctx.val
 
-/-- Neon N2: every live entry in `G.locals` is backed by the entry in `s.locals` at its slot,
+/-- Every live entry in `G.locals` is backed by the entry in `s.locals` at its slot,
 so preserving `s.locals.len()` across a scoped reduction implies `G1.locals = G.locals`. -/
 def LocalsBackedOK (G : Ghost) (R : Rd) : Prop :=
   ∀ (c lid : Nat) (l : LocalCode), G.locals c lid = some l →
@@ -656,7 +656,7 @@ theorem ScopeStoreOK.of_eq {G G' : Ghost} {s s' : nbe.Store} (h : ScopeStoreOK G
   lastScopeValid hne := by rw [hls] at hne ⊢; rw [hGsc]; exact h.lastScopeValid hne
   localsContextBound c i hc := by rw [hctx] at hc; rw [hGl]; exact h.localsContextBound c i hc
 
-/-- Bundled Batch C+ store/engine invariants (Neon N2 locals-backing, `local_ids`, `local_values`,
+/-- Bundled store/engine invariants (locals-backing, `local_ids`, `local_values`,
 M1/M2 empty `en.locals`, `native`, `rules`, `valsStr`, cached `string_expansion_supported`,
 Batch D `local_infer`, `const_infer`, `closed`, and Batch E `signatures`). -/
 structure LocalsAndExtraOK (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
@@ -751,7 +751,7 @@ theorem LocalsAndExtraOK.mono {W G G' Δ} {en en' : nbe.Engine}
     exact ⟨fun i hi hb => Evidence.mono_locals hg.locals (hp i hi hb), ha⟩
   scopeStore := h.scopeStore.of_eq hscopes hlastScope hctxS hGsc hgloc
 
-/-- Neon N2: if `s.locals.len()` did not grow across an extension, `G1.locals = G0.locals`. -/
+/-- If `s.locals.len()` did not grow across an extension, `G1.locals = G0.locals`. -/
 theorem locals_eq_of_same_len {G0 G1 : Ghost} {R0 R1 : Rd}
     (hlh0 : LocalHeadOK G0 R0) (hlb1 : LocalsBackedOK G1 R1)
     (hx : StoreExtends R0 R1) (hg : GhostExtends G0 G1 R0)

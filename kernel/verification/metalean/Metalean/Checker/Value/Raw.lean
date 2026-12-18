@@ -58,7 +58,7 @@ inductive KBinding where
   | ctor (pos sort ctorIdx : Nat) (metaOrder : Array Nat)
   | recr (pos : Nat) (sort : Sum Nat Nat) (metaOrders : Array (Array (Array Nat)))
   | quot (pos : Nat) (kind : KQuotKind)
-  /-- Reserved generated recursor name omitted on export (`ideas/kernel-soundness/inductive-admission.md` §1):
+  /-- Reserved generated recursor name omitted on export (`lab/ideas/kernel-soundness/inductive-admission.md` §1):
   blocks future redeclaration of the name while resolving to no term binding. -/
   | reserved
   deriving Inhabited
@@ -69,7 +69,7 @@ def KInductive.largeElim (kI : KInductive) : Bool :=
   kLevelLe kI.nlevels (.succ .zero) kI.level || (kI.nsorts == 1 && kI.isSubsingleton)
 
 /-- Retained installed public source syntax of an admitted inductive block
-(`ideas/kernel-soundness/inductive-admission.md` §6), used to specialize nested container copies from public
+(`lab/ideas/kernel-soundness/inductive-admission.md` §6), used to specialize nested container copies from public
 source constructors rather than internal positional representations. -/
 structure StoredIndSource where
   levelParams : List Name
@@ -92,7 +92,7 @@ structure RawState where
   /-- Retained installed public source syntax per admitted inductive block position (`§6`). -/
   indSources : Std.HashMap Nat StoredIndSource := ∅
   /-- Retained source bodies `(levelParams, value)` of safe checked predecessor `.def` declarations
-  for source-level head δ-exposure in Step 5 (`ideas/kernel-soundness/inductive-admission.md` §5). -/
+  for source-level head δ-exposure in Step 5 (`lab/ideas/kernel-soundness/inductive-admission.md` §5). -/
   defBodies : Std.HashMap Name (List Name × Export.Expr) := ∅
   /-- Public declaration name at each `kE` position (for `kExprToExport` on hidden tails). -/
   posNames : Array Name := #[`_punit]
@@ -609,13 +609,13 @@ def mentionsAnyName (names : List Name) : Export.Expr → Bool
   | .letE t v b => mentionsAnyName names t || mentionsAnyName names v || mentionsAnyName names b
   | .proj _ _ s => mentionsAnyName names s
 
-/-- Literal dependency support names for `Nat` and `String` literals (`ideas/kernel-soundness/inductive-admission.md` §3). -/
+/-- Literal dependency support names for `Nat` and `String` literals (`lab/ideas/kernel-soundness/inductive-admission.md` §3). -/
 def natLitNames : List Name := [`Nat, `Nat.zero, `Nat.succ]
 
 def strLitNames : List Name :=
   [`Nat, `Nat.zero, `Nat.succ, `String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons]
 
-/-- Syntactic occurrence predicate (`ideas/kernel-soundness/inductive-admission.md` §5): checks constants,
+/-- Syntactic occurrence predicate (`lab/ideas/kernel-soundness/inductive-admission.md` §5): checks constants,
 projection owners, and literal support names. -/
 def hasOcc (names : List Name) : Export.Expr → Bool
   | .bvar _ | .sort _ => false
@@ -635,11 +635,11 @@ def genRecNames (types : List Export.InductiveType) (numNested : Nat) : List Nam
     ((List.range numNested).map fun a => Name.str first.name s!"rec_{a + 1}")
 
 /-- All public names reserved by an inductive block: families, constructors, and all generated
-recursor names including omitted ones (`ideas/kernel-soundness/inductive-admission.md` §1). -/
+recursor names including omitted ones (`lab/ideas/kernel-soundness/inductive-admission.md` §1). -/
 def allIndBlockNames (types : List Export.InductiveType) (numNested : Nat) : List Name :=
   (types.map (·.name)) ++ (types.flatMap (·.ctors)) ++ genRecNames types numNested
 
-/-- Verified canonical annotation gadgets in predecessor `E` (`ideas/kernel-soundness/inductive-admission.md` §2,
+/-- Verified canonical annotation gadgets in predecessor `E` (`lab/ideas/kernel-soundness/inductive-admission.md` §2,
 `kernel/src/inductive.rs:299-362`): safe 1-level definitions with body `fun (α : Sort u) => α`
 (`outParam`, `semiOutParam`) or `fun (α : Sort u) (_ : _) => α` (`optParam`, `autoParam`). -/
 structure KGadgets where
@@ -704,7 +704,7 @@ def paramArgsMatch (nparams offset : Nat) (args : List Export.Expr) : Bool :=
   (List.range nparams).all fun p => args[p]? == some (.bvar (nparams + offset - 1 - p))
 
 /-- Exact syntactic uniformity walk on raw constructor types BEFORE any reduction
-(`ideas/kernel-soundness/inductive-admission.md` §3, `kernel/src/inductive.rs:139-194`): visits parameter domains,
+(`lab/ideas/kernel-soundness/inductive-admission.md` §3, `kernel/src/inductive.rs:139-194`): visits parameter domains,
 dead `let`s, `.lam`, `.forallE`, `.app`, `.proj`, rejects own projections, and enforces `Nat`/
 `String` literal dependency checks. -/
 def checkUniform (blockNames lps : List Name) (np : Nat) : Nat → Export.Expr → Bool
@@ -785,13 +785,13 @@ termination_by _ e => sizeOf e
 /-! ### Level substitution (§11), source specialization (§6), and raw auxiliary keys (§7) -/
 
 /-- Structural component-prefix test on Lean `Name`s (`stock src/util/name.cpp:363-375`),
-used to verify owner-prefix constructors on copied nested siblings (`ideas/kernel-soundness/inductive-admission.md` §6). -/
+used to verify owner-prefix constructors on copied nested siblings (`lab/ideas/kernel-soundness/inductive-admission.md` §6). -/
 def nameHasPrefix (pref : Name) : Name → Bool
   | .anonymous => pref == .anonymous
   | nm@(.str p _) => pref == nm || nameHasPrefix pref p
   | nm@(.num p _) => pref == nm || nameHasPrefix pref p
 
-/-- Syntactic `is_not_zero` on raw `Export.Level` (`ideas/kernel-soundness/inductive-admission.md` §§8, 11). -/
+/-- Syntactic `is_not_zero` on raw `Export.Level` (`lab/ideas/kernel-soundness/inductive-admission.md` §§8, 11). -/
 def isNotZeroExportLevel : Export.Level → Bool
   | .zero | .param _ => false
   | .succ _ => true
@@ -804,7 +804,7 @@ def stripSuccExport : Export.Level → Export.Level × Nat
     (b, n + 1)
   | l => (l, 0)
 
-/-- Smart `max` constructor for level substitution (`ideas/kernel-soundness/inductive-admission.md` §11). -/
+/-- Smart `max` constructor for level substitution (`lab/ideas/kernel-soundness/inductive-admission.md` §11). -/
 def mkMaxExport (a b : Export.Level) : Export.Level :=
   if a == b then a
   else if a == .zero then b
@@ -831,7 +831,7 @@ def mkMaxExport (a b : Export.Level) : Export.Level :=
         let (bb, ob) := stripSuccExport b
         if ba == bb then (if oa ≥ ob then a else b) else .max a b
 
-/-- Smart `imax` constructor for level substitution (`ideas/kernel-soundness/inductive-admission.md` §11). -/
+/-- Smart `imax` constructor for level substitution (`lab/ideas/kernel-soundness/inductive-admission.md` §11). -/
 def mkIMaxExport (a b : Export.Level) : Export.Level :=
   if isNotZeroExportLevel b then mkMaxExport a b
   else if b == .zero then .zero
@@ -855,7 +855,7 @@ def levelEqPositional (srcLps dstLps : List Name) : Export.Level → Export.Leve
   | _, _ => false
 
 /-- Simultaneous level substitution preserving positionally unchanged `succ`/`max`/`imax` nodes
-(`ideas/kernel-soundness/inductive-admission.md` §11). -/
+(`lab/ideas/kernel-soundness/inductive-admission.md` §11). -/
 def instExportLevel (srcLps dstLps : List Name) (σ : Name → Export.Level) : Export.Level → Export.Level
   | .zero => .zero
   | .param p => σ p
@@ -890,7 +890,7 @@ def instExportExprLevels (srcLps dstLps : List Name) (ls : List Export.Level) : 
     | .stringLit s => .stringLit s
   go
 
-/-- Structural `Export.Expr` equality resolving universe parameters by position (`ideas/kernel-soundness/inductive-admission.md` §§10–11).
+/-- Structural `Export.Expr` equality resolving universe parameters by position (`lab/ideas/kernel-soundness/inductive-admission.md` §§10–11).
 `Export.Expr` already erases binder names, binder infos, `MData`, and `let.nonDep`. -/
 def eqProjExpr (lps1 lps2 : List Name) : Export.Expr → Export.Expr → Bool
   | .bvar i, .bvar j => i == j
@@ -908,7 +908,7 @@ def eqProjExpr (lps1 lps2 : List Name) : Export.Expr → Export.Expr → Bool
   | .stringLit s1, .stringLit s2 => s1 == s2
   | _, _ => false
 
-/-- Standard universe valuation on raw `Export.Level` (`ideas/kernel-soundness/inductive-admission.md` §§8, 11). -/
+/-- Standard universe valuation on raw `Export.Level` (`lab/ideas/kernel-soundness/inductive-admission.md` §§8, 11). -/
 def evalExportLevel (ν : Name → Nat) : Export.Level → Nat
   | .zero => 0
   | .param p => ν p
@@ -929,7 +929,7 @@ def exportMentionsRoot (root : String) : Export.Expr → Bool
     exportMentionsRoot root t || exportMentionsRoot root v || exportMentionsRoot root b
 
 /-- Strip outer verified canonical annotation gadgets (`outParam`, `semiOutParam`, `optParam`,
-`autoParam`) from an `Export.Expr` (`ideas/kernel-soundness/inductive-admission.md` §§2, 10). -/
+`autoParam`) from an `Export.Expr` (`lab/ideas/kernel-soundness/inductive-admission.md` §§2, 10). -/
 def unannotatedExport (st : RawState) (kg : KGadgets) : Export.Expr → Export.Expr
   | e@(.app f a) =>
     match f with
@@ -1130,17 +1130,17 @@ def kExprListToExport (st : RawState) (lps : List Name) (p0 : Nat) (sortNames : 
   | x :: xs => return (← kExprToExport st lps p0 sortNames x) :: (← kExprListToExport st lps p0 sortNames xs)
 end
 
-/-! ### Step 13: Reserved builtin manifest (`ideas/kernel-soundness/inductive-admission.md` §13) -/
+/-! ### Step 13: Reserved builtin manifest (`lab/ideas/kernel-soundness/inductive-admission.md` §13) -/
 
 /-- Prescribed role and canonical signature of a reserved builtin declaration
-(`ideas/kernel-soundness/inductive-admission.md` §13, matching `kernel/src/builtins.rs:62-275`). -/
+(`lab/ideas/kernel-soundness/inductive-admission.md` §13, matching `kernel/src/builtins.rs:62-275`). -/
 inductive ReservedRole where
   | quot (kind : Export.QuotKind) (nlevels : Nat)
   | ind (nlevels numParams numIndices : Nat) (ctors : List Name) (mkType : List Name → Export.Expr)
   | ctor (induct : Name) (nlevels numParams numFields : Nat) (mkType : List Name → Export.Expr)
   | ax (nlevels : Nat) (mkType : List Name → Export.Expr)
 
-/-- Single-source 23-name reserved builtin manifest (`ideas/kernel-soundness/inductive-admission.md` §13,
+/-- Single-source 23-name reserved builtin manifest (`lab/ideas/kernel-soundness/inductive-admission.md` §13,
 `kernel/src/builtins.rs:62-275`). Policy changes edit this table alone. -/
 def reservedBuiltinManifest : List (Name × ReservedRole) :=
   let eProp : Export.Expr := .sort .zero
@@ -1210,7 +1210,7 @@ def reservedBuiltinManifest : List (Name × ReservedRole) :=
   (`Lean.trustCompiler, .ax 0 fun _ => .const `True List.nil) ::
   List.nil
 
-/-- Enforce `reservedBuiltinManifest` on any candidate declaration (`ideas/kernel-soundness/inductive-admission.md` §13). -/
+/-- Enforce `reservedBuiltinManifest` on any candidate declaration (`lab/ideas/kernel-soundness/inductive-admission.md` §13). -/
 def checkReservedDecl : Export.Decl → Except Failure Unit
   | .«axiom» c isUnsafe =>
     match reservedBuiltinManifest.lookup c.name with
@@ -1259,7 +1259,7 @@ def checkReservedRecNames (names : List Name) : Except Failure Unit := do
   if names.any fun nm => (reservedBuiltinManifest.lookup nm).isSome then
     throw (.reject .shape)
 
-/-- Step 12 (`ideas/kernel-soundness/inductive-admission.md` §12): verify the earlier `Eq` block's stored original
+/-- Step 12 (`lab/ideas/kernel-soundness/inductive-admission.md` §12): verify the earlier `Eq` block's stored original
 source signatures structurally against the canonical `Eq` and `Eq.refl` entries in
 `reservedBuiltinManifest`, alongside the positional `KEq.isEq` check. -/
 def checkEqSourceForQuot (st : RawState) (eqPos : Nat) : Except Failure Unit := do
@@ -1334,14 +1334,14 @@ def substContainerParams (ds : Array Export.Expr) : Nat → Export.Expr → Expo
   | _, .stringLit s => .stringLit s
 
 /-- Specialize an installed public container constructor type `origCtorTy` at raw levels `ls`
-(targeting `dstLps`) and raw parameter trees `ds` over outer `P` (`ideas/kernel-soundness/inductive-admission.md` §6). -/
+(targeting `dstLps`) and raw parameter trees `ds` over outer `P` (`lab/ideas/kernel-soundness/inductive-admission.md` §6). -/
 def specializeContainerCtor (dstLps : List Name) (src : StoredIndSource) (ls : List Export.Level)
     (ds : List Export.Expr) (origCtorTy : Export.Expr) : Except Failure Export.Expr := do
   let ty1 := instExportExprLevels src.levelParams dstLps ls origCtorTy
   let (_, body) ← takeForallsDirect src.numParams ty1
   pure (substContainerParams ds.toArray 0 body)
 
-/-- Raw source auxiliary member key (`ideas/kernel-soundness/inductive-admission.md` §7):
+/-- Raw source auxiliary member key (`lab/ideas/kernel-soundness/inductive-admission.md` §7):
 `(block_id(C), member_ord(C), raw_ls, raw_ds_over_P)`, compared strictly by structural equality
 on raw `Export.Level` and `Export.Expr` trees (never semantic level eq, never defeq). -/
 structure RawAuxKey where
@@ -1351,7 +1351,7 @@ structure RawAuxKey where
   params : List Export.Expr
   deriving DecidableEq
 
-/-- One contiguously allocated sibling group in nested discovery (`ideas/kernel-soundness/inductive-admission.md` §7). -/
+/-- One contiguously allocated sibling group in nested discovery (`lab/ideas/kernel-soundness/inductive-admission.md` §7). -/
 structure AuxGroup where
   base : Nat
   size : Nat
@@ -1371,7 +1371,7 @@ def mentionsActive (sortNames : List Name) : Export.Expr → Bool
   | .proj _ _ s => mentionsActive sortNames s
 
 /-- `hasOcc` over active families (primary `sortNames` + `_nested.<k>` placeholders + projection
-owners + §3 literal support names, `ideas/kernel-soundness/inductive-admission.md` §5). -/
+owners + §3 literal support names, `lab/ideas/kernel-soundness/inductive-admission.md` §5). -/
 def hasOccActive (sortNames : List Name) : Export.Expr → Bool
   | .bvar _ | .sort _ => false
   | .const n _ => sortNames.contains n || (parseAuxPlaceholder? n).isSome
@@ -1382,7 +1382,7 @@ def hasOccActive (sortNames : List Name) : Export.Expr → Bool
   | .stringLit _ => sortNames.any strLitNames.contains
 
 /-- Whether `e` (under `d` internal binders at constructor field `leanPos`) is syntactically
-independent of all earlier recursive field positions in `earlierRec` (`ideas/kernel-soundness/inductive-admission.md` §5). -/
+independent of all earlier recursive field positions in `earlierRec` (`lab/ideas/kernel-soundness/inductive-admission.md` §5). -/
 def independentRec (leanPos : Nat) (earlierRec : List Nat) : Nat → Export.Expr → Bool
   | d, .bvar i =>
     if i < d then true
@@ -1464,7 +1464,7 @@ def tryReplaceNestedHead (st : RawState) (lps sortNames : List Name) (nparams sh
     | _ => pure none
   | _ => pure none
 
-/-- Pure syntactic nested-occurrence discovery and replacement walk (`ideas/kernel-soundness/inductive-admission.md` §6):
+/-- Pure syntactic nested-occurrence discovery and replacement walk (`lab/ideas/kernel-soundness/inductive-admission.md` §6):
 runs on post-parameter source bodies (at `shift` binders past `nparams`), stops at the outermost
 prior-inductive container hit whose parameter arguments mention an active family, requires those
 parameters to be closed over outer `P`, allocates all siblings contiguously via `RawAuxKey`, and
@@ -1499,7 +1499,7 @@ def replaceNestedBody (st : RawState) (lps sortNames : List Name) (nparams : Nat
         pure (.proj nm idx s', q1, g1)
       | _ => pure (e, queue, groups)
 
-/-- Maximum auxiliary views processed before resource decline (`ideas/kernel-soundness/inductive-admission.md` §7). -/
+/-- Maximum auxiliary views processed before resource decline (`lab/ideas/kernel-soundness/inductive-admission.md` §7). -/
 abbrev maxNestedViews : Nat := 256
 
 /-- Result of §§6–7 syntactic source nested discovery: ordered raw auxiliary keys, allocated
@@ -1563,7 +1563,7 @@ def drainAuxQueue (st : RawState) (lps sortNames : List Name) (nparams : Nat) :
       pure (queue, groups, auxRepl)
 
 /-- Run FIFO syntactic source nested discovery over primary families and allocated container
-siblings (`ideas/kernel-soundness/inductive-admission.md` §§6–7). Opens each primary constructor's `np` literal
+siblings (`lab/ideas/kernel-soundness/inductive-admission.md` §§6–7). Opens each primary constructor's `np` literal
 parameters before scanning its body (never scanning parameter domains), specializes each queued
 container sibling from its retained installed public source constructors using §11 `instExportLevel`,
 and enforces the 256-view resource cap (`.decline .nestedLimit`). -/
@@ -1649,7 +1649,7 @@ def ordinaryGroupsAcyclic (groups : Array AuxGroup) (auxReplaced : Array (Array 
       else kahn fuel (resolved ++ newlyReady)
   (kahn ng List.nil).length == ordCount
 
-/-- Step 7 conservative unsupported-fragment declines (`ideas/kernel-soundness/inductive-admission.md` §7):
+/-- Step 7 conservative unsupported-fragment declines (`lab/ideas/kernel-soundness/inductive-admission.md` §7):
 declines with `.decline .nested` (never reject, never accept) if any ordinary group triggers
 `has_own_prefix` or if distinct ordinary groups form a directed dependency cycle. -/
 def checkStep7NestedGuards (groups : Array AuxGroup) (auxReplaced : Array (Array Export.Expr)) :
@@ -2071,7 +2071,7 @@ def pushAuxFormersFTemp (st stFPrimary : RawState) (lps : List Name) (selfSorts 
 
 /-- Push the `m` primary family formers and `N` specialized auxiliary family formers as opaque
 `KEntry.axiom` declarations extending predecessor `st.kE`, creating the certified family-only
-world `F_temp` (`ideas/kernel-soundness/inductive-admission.md` §§5–6) with zero new constructors, recursors,
+world `F_temp` (`lab/ideas/kernel-soundness/inductive-admission.md` §§5–6) with zero new constructors, recursors,
 projections, K, or structure-η. Also checks every dropped container parameter `ds` against the
 earlier container's instantiated parameter telescope in `F`. -/
 def buildFTempEnv (st : RawState) (first : Export.InductiveType)
@@ -2096,7 +2096,7 @@ def buildFTempEnv (st : RawState) (first : Export.InductiveType)
       pCtxF pVsF 0 auxQueue.toList kEF tabF fSt #[]
   pure (stFPrimary, stFtemp, auxKSpecs)
 
-/-- Single-step head exposure on source `Export.Expr` (`ideas/kernel-soundness/inductive-admission.md` §5):
+/-- Single-step head exposure on source `Export.Expr` (`lab/ideas/kernel-soundness/inductive-admission.md` §5):
 contracts at most one of β (head `λ` with ≥1 arg), ζ (head `let`), or δ (head safe checked
 predecessor `.def` with matching level arity, instantiated via §11 `instExportExprLevels`),
 reapplying untouched trailing arguments. Disjoint head shapes; never reduces inside arguments,
@@ -2121,7 +2121,7 @@ def exposeHead (defBodies : Std.HashMap Name (List Name × Export.Expr)) (dstLps
   | _ => none
 
 /-- Whether the spine head of `e` is an earlier recursor, primitive projection, or quotient
-eliminator (`ideas/kernel-soundness/inductive-admission.md` §5 rule 5: declined as unsupported without evaluating
+eliminator (`lab/ideas/kernel-soundness/inductive-admission.md` §5 rule 5: declined as unsupported without evaluating
 a major or operand). -/
 def isUnsupportedPosHead (table : Std.HashMap Name KBinding) (e : Export.Expr) : Bool :=
   let (hd, _) := spineOfExport e
@@ -2133,7 +2133,7 @@ def isUnsupportedPosHead (table : Std.HashMap Name KBinding) (e : Export.Expr) :
     | _ => false
   | _ => false
 
-/-- Pure source-level result of Step 5 field classification (`ideas/kernel-soundness/inductive-admission.md` §5). -/
+/-- Pure source-level result of Step 5 field classification (`lab/ideas/kernel-soundness/inductive-admission.md` §5). -/
 inductive SourceFieldClass where
   /-- Clean ordinary presentation `Π Δ, eLeaf` (in `Export.Expr`). -/
   | ordinary (eClean : Export.Expr)
@@ -2141,7 +2141,7 @@ inductive SourceFieldClass where
   | recursive (xsExp : Array Export.Expr) (target : Sum Nat Nat) (idxsExp : Array Export.Expr)
   deriving DecidableEq
 
-/-- Pure source-level Step 5 positivity loop (`ideas/kernel-soundness/inductive-admission.md` §5):
+/-- Pure source-level Step 5 positivity loop (`lab/ideas/kernel-soundness/inductive-admission.md` §5):
 1. Clean (`!hasOccActive && independentRec`) → `.ordinary (Π Δ, e)`;
 2. `exposeHead` contracts β/ζ/δ → recurse on contractum;
 3. `Π x : dom, body` → check `clean(dom)` BEFORE annotation stripping, push `unannotated(dom)` to `Δ`, recurse on `body`;
@@ -2237,7 +2237,7 @@ def resolveRecTarget (p0 numPrim : Nat) (primNindices auxNindices : Array Nat) :
     | some ni => pure (p0 + numPrim + a, ni)
     | none => throw .internal
 
-/-- Result of classifying a single constructor field in `F_temp` (`ideas/kernel-soundness/inductive-admission.md` §5). -/
+/-- Result of classifying a single constructor field in `F_temp` (`lab/ideas/kernel-soundness/inductive-admission.md` §5). -/
 inductive FieldClass where
   /-- Syntactically active-free and rec-independent ordinary field (fast path §5.1). -/
   | ordinaryFast
@@ -2326,7 +2326,7 @@ def translateParamsInE (st : RawState) (lps : List Name) (strip? : Option KGadge
     pure (ke' :: ks)
 
 /-- Direct recursor target dependencies of member `sNat` in the generated oriented rules of `kI`
-(`ideas/kernel-soundness/inductive-admission.md` §§1, 10): every recursive field target of `sNat`'s constructors. -/
+(`lab/ideas/kernel-soundness/inductive-admission.md` §§1, 10): every recursive field target of `sNat`'s constructors. -/
 def KInductive.recDirectDeps (kI : KInductive) : Sum Nat Nat → List (Sum Nat Nat)
   | .inl s =>
     match kI.ctors[s]? with
@@ -2343,7 +2343,7 @@ def recTargetName (first : Export.InductiveType) (sortNames : List Name) :
   | .inl s => (sortNames[s]?).map fun nm => Name.str nm "rec"
   | .inr a => some (Name.str first.name s!"rec_{a + 1}")
 
-/-- Step 1 pre-analysis checks (`ideas/kernel-soundness/inductive-admission.md` §1): nonempty block, uniform safety
+/-- Step 1 pre-analysis checks (`lab/ideas/kernel-soundness/inductive-admission.md` §1): nonempty block, uniform safety
 (rejecting mixed safety, declining uniformly unsafe blocks), duplicate-free shared universe
 parameters, constructor list bijection, and duplicate-free supplied recursor names.
 The `_nested` condition on submitted terms is enforced by the `TableOK` invariant (no `_nested`
@@ -2386,7 +2386,7 @@ def checkStep1IndPre (types : List Export.InductiveType) (ctors : List Export.Co
     throw (.reject .duplicateName)
   pure first
 
-/-- Step 1 post-discovery name checks (`ideas/kernel-soundness/inductive-admission.md` §1): pairwise distinctness,
+/-- Step 1 post-discovery name checks (`lab/ideas/kernel-soundness/inductive-admission.md` §1): pairwise distinctness,
 freshness in `E`, and `_nested`/quotient reservation for ALL primary families, constructors, and
 generated recursors (including omitted `I.rec` and `first.rec_1..N`), plus supplied-recursor
 closure against omitted recursor names on BOTH the generated oriented rules (`kI.recDirectDeps`)
@@ -2415,7 +2415,7 @@ def checkStep1IndPost (table : Std.HashMap Name KBinding) (first : Export.Induct
         | none => false) do
     throw (.reject .shape)
 
-/-- Step 2.1 (`ideas/kernel-soundness/inductive-admission.md` §2): peel the first former's `np` shared parameter
+/-- Step 2.1 (`lab/ideas/kernel-soundness/inductive-admission.md` §2): peel the first former's `np` shared parameter
 binders syntactically (no WHNF), verify their raw domains do not mention active block families,
 translate in predecessor `E`, strip verified canonical annotation gadgets (`KGadgets`), and verify
 the resulting parameter telescope is well-formed in `E`. -/
@@ -2431,7 +2431,7 @@ def extractFirstParams (st : RawState) (sortNames : List Name) (first : Export.I
     (checkKClosedTypeRes st.fuel st.kE st.ka first.levelParams.length (kPiTele kParams (.sort .zero)))
   pure kParams
 
-/-- Step 2.4 (`ideas/kernel-soundness/inductive-admission.md` §2): every original constructor begins with `np`
+/-- Step 2.4 (`lab/ideas/kernel-soundness/inductive-admission.md` §2): every original constructor begins with `np`
 literal `Π`s whose written parameter domains do not mention active block families, resolve,
 inhabit sorts, and convert to the shared parameter telescope `P` in predecessor `E` (never `F`). -/
 def checkStep2CtorParams (st : RawState) (sortNames lps : List Name) (nparams : Nat)
@@ -2450,7 +2450,7 @@ def checkStep2CtorParams (st : RawState) (sortNames lps : List Name) (nparams : 
       let _ ← liftStore (.reject .shape) (checkKTypeEqRes st.fuel st.kE st.ka lps.length kCTele kPTele)
     checkStep2CtorParams st sortNames lps nparams kParams rest
 
-/-- Step 3 (`ideas/kernel-soundness/inductive-admission.md` §3): run exact syntactic uniformity (`checkUniform`,
+/-- Step 3 (`lab/ideas/kernel-soundness/inductive-admission.md` §3): run exact syntactic uniformity (`checkUniform`,
 including own-projection and `Nat`/`String` literal dependency checks) on every original
 constructor type before any reduction. -/
 def checkStep3Uniformity (sortNames lps : List Name) (nparams : Nat)
@@ -2458,7 +2458,7 @@ def checkStep3Uniformity (sortNames lps : List Name) (nparams : Nat)
   unless ctors.all (fun c => checkUniform sortNames lps nparams 0 c.type) do
     throw (.reject .positivity)
 
-/-- Step 4 (`ideas/kernel-soundness/inductive-admission.md` §4): verify every original constructor's literal outer
+/-- Step 4 (`lab/ideas/kernel-soundness/inductive-admission.md` §4): verify every original constructor's literal outer
 `Π` arity (`np + c.numFields`) and written codomain spine `owner.{ps} P indices` with target
 indices free of active primary families. -/
 def checkStep4CtorShape (sortNames lps : List Name) (nparams : Nat)
@@ -2537,7 +2537,7 @@ def whnfPeelFormer (st : RawState) (kg : KGadgets) (ℓ nparams : Nat)
   peelIndices st.fuel curCtx vCur #[] sCur
 
 /-- Build the retained installed public source syntax (`StoredIndSource`) for an admitted
-inductive block (`ideas/kernel-soundness/inductive-admission.md` §6). -/
+inductive block (`lab/ideas/kernel-soundness/inductive-admission.md` §6). -/
 def buildStoredIndSource (first : Export.InductiveType) (numNested : Nat)
     (types : List Export.InductiveType) (ctors : List Export.Constructor) : StoredIndSource :=
   let formerTypes := (types.map (·.type)).toArray
@@ -2553,7 +2553,7 @@ def buildStoredIndSource (first : Export.InductiveType) (numNested : Nat)
     formerTypes
     ctors := ctorArrs }
 
-/-- Step 2.2–2.3 (`ideas/kernel-soundness/inductive-admission.md` §2): evaluate shared `kParams` in predecessor `E`,
+/-- Step 2.2–2.3 (`lab/ideas/kernel-soundness/inductive-admission.md` §2): evaluate shared `kParams` in predecessor `E`,
 check each former `ty.type` is a closed type in `E`, peel its `nparams` shared params and index
 telescope via full kernel WHNF (`whnfPeelFormer`), verify index counts and common result level. -/
 def peelAllFormersInE (st : RawState) (first : Export.InductiveType) (kParams : Array KExpr)
@@ -2844,7 +2844,7 @@ def checkAuxSortsInFTemp (st stFtemp : RawState) (kg : KGadgets)
         ctors := auxCtors
       }) fSt'
 
-/-- Step 5 positivity & field exchange (`ideas/kernel-soundness/inductive-admission.md` §5):
+/-- Step 5 positivity & field exchange (`lab/ideas/kernel-soundness/inductive-admission.md` §5):
 classifies every field of every primary and auxiliary constructor using certified full kernel
 WHNF in family-only world `stFtemp` (`F_temp`), checks target index rec-independence, and produces
 thinned `KCtor`s, `metaOrders`, and `KAuxSort`s. -/
@@ -2874,7 +2874,7 @@ def checkStep5Positivity (st stFtemp : RawState) (first : Export.InductiveType)
   pure (kCtors, metaOrders, auxSorts)
 
 /-- Compute `(isRec, isReflexive)` over one constructor's post-parameter written field domains
-before positivity WHNF (`ideas/kernel-soundness/inductive-admission.md` §9). -/
+before positivity WHNF (`lab/ideas/kernel-soundness/inductive-admission.md` §9). -/
 def fieldsFlags (sortNames : List Name) (fields : Array Export.Expr) : Bool × Bool :=
   fields.foldl (fun (isR, isRefl) dom =>
     if mentionsActive sortNames dom then
@@ -2883,7 +2883,7 @@ def fieldsFlags (sortNames : List Name) (fields : Array Export.Expr) : Bool × B
     else (isR, isRefl)) (false, false)
 
 /-- Pure declarative §9 computation of `(isRec, isReflexive)` over all expanded primary and
-copied auxiliary constructors before positivity WHNF (`ideas/kernel-soundness/inductive-admission.md` §9). -/
+copied auxiliary constructors before positivity WHNF (`lab/ideas/kernel-soundness/inductive-admission.md` §9). -/
 def computeIndFlags (sortNames : List Name)
     (primReplaced auxReplaced : Array (Array Export.Expr)) : Bool × Bool :=
   let stepArr (acc : Bool × Bool) (arr : Array (Array Export.Expr)) : Bool × Bool :=
@@ -2952,7 +2952,7 @@ def checkStep8RecElimFlags (kI : KInductive) : List Export.Recursor → Except F
       throw (.reject .shape)
     checkStep8RecElimFlags kI rest
 
-/-- Step 8 universe, stored-body, and elimination verification (`ideas/kernel-soundness/inductive-admission.md` §8):
+/-- Step 8 universe, stored-body, and elimination verification (`lab/ideas/kernel-soundness/inductive-admission.md` §8):
 1. Common semantic result level `L` across all primary formers (checked in Step 2) and all
    auxiliary views (including 0-constructor views).
 2. Global field-sort disjunction `L ≡ 0 ∨ b ≤ L` in genuine family-only world `F_temp` across
@@ -3589,7 +3589,7 @@ def checkRecsInC (stC : RawState) (kE' : KEnv)
       (checkKTypeEqRes stC.fuel stC.kE stC.ka expectedNl krtyC expRecTyC)
     checkRecsInC stC kE' ctorOrders pos numPrim ctorFlatPos kI metaOrders rest
 
-/-! ### Step 10: Canonical recursor generator, restoration & `R₀` check (`ideas/kernel-soundness/inductive-admission.md` §10) -/
+/-! ### Step 10: Canonical recursor generator, restoration & `R₀` check (`lab/ideas/kernel-soundness/inductive-admission.md` §10) -/
 
 /-- Private temporary constructor placeholder name for copied auxiliary sort `a`, constructor `cA`.
 Disjoint from `auxPlaceholderName a` (depth 2 vs depth 3) and all user names (`_nested` root). -/
@@ -3667,7 +3667,7 @@ structure GenRecRule where
   rhs : Export.Expr
   symRedex : Export.Expr
 
-/-- One generated restored recursor specification (`ideas/kernel-soundness/inductive-admission.md` §10). -/
+/-- One generated restored recursor specification (`lab/ideas/kernel-soundness/inductive-admission.md` §10). -/
 structure GenRecSpec where
   name : Name
   type : Export.Expr
@@ -3680,7 +3680,7 @@ structure GenRecPackage where
 
 mutual
 /-- Capture-avoiding restoration of private nested family and constructor placeholders
-(`_nested.a` and `_nested.a.cA`) back to the earlier public container heads (`ideas/kernel-soundness/inductive-admission.md` §10).
+(`_nested.a` and `_nested.a.cA`) back to the earlier public container heads (`lab/ideas/kernel-soundness/inductive-admission.md` §10).
 Recurses structurally on `e` and only decrements `auxFuel` when substituting `key.params` at a hit. -/
 def restoreExportExpr (st : RawState) (auxQueue : Array RawAuxKey) (nparams : Nat)
     (auxFuel : Nat) (e : Export.Expr) : Except Failure Export.Expr :=
@@ -3774,7 +3774,7 @@ def ensureNoNestedRoot (e : Export.Expr) : Except Failure Export.Expr := do
 
 /-- Generate and restore the complete canonical recursor package (every member's recursor type,
 every constructor's oriented computation-rule RHS, and its symbolic redex) on the expanded block,
-and check restoration of every primary constructor body (`ideas/kernel-soundness/inductive-admission.md` §10). -/
+and check restoration of every primary constructor body (`lab/ideas/kernel-soundness/inductive-admission.md` §10). -/
 def generateBlockRecs (st : RawState) (first : Export.InductiveType)
     (kI : KInductive) (metaOrders : Array (Array (Array Nat)))
     (types : List Export.InductiveType) (ctors : List Export.Constructor)
@@ -4056,7 +4056,7 @@ def checkGenRulesInR0 (stR0 : RawState) (elimLvls : List Name) :
     checkGenRulesInR0 stR0 elimLvls rest s3
 
 /-- Check all generated recursors in `C` and all generated rule RHSs against their symbolic redexes
-in `R₀` (`ideas/kernel-soundness/inductive-admission.md` §10). -/
+in `R₀` (`lab/ideas/kernel-soundness/inductive-admission.md` §10). -/
 def checkGenRecsInCR0 (stC : RawState) (expectedNl expectedRecs : Nat) (genPkg : GenRecPackage) :
     Except Failure RawState := do
   checkGenPkgClean expectedNl expectedRecs genPkg

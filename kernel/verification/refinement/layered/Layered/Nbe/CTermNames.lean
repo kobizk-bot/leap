@@ -13,7 +13,7 @@ open Aeneas Aeneas.Std Kernel
 namespace Layered.Nbe
 
 /-- All declaration names in a term DAG: every `Node::Const` and every `Node::Proj` owner
-(`ideas/kernel-refinement.md:48`, `expr_ast.rs:11-23`). -/
+ (`expr_ast.rs:11-23`). -/
 inductive CTermNames (node : Std.U32 → Option expr_ast.Node) : Std.U32 → Std.U32 → Prop where
   | const {e cname us} : node e = some (.Const cname us) → CTermNames node e cname
   | projOwner {e owner idx recv} : node e = some (.Proj owner idx recv) → CTermNames node e owner
@@ -29,7 +29,7 @@ inductive CTermNames (node : Std.U32 → Option expr_ast.Node) : Std.U32 → Std
   | letVal {e t v b c} : node e = some (.Let t v b) → CTermNames node v c → CTermNames node e c
   | letBody {e t v b c} : node e = some (.Let t v b) → CTermNames node b c → CTermNames node e c
 
-/-- Physical row dependency edge `n ⟶ m` (`ideas/kernel-refinement.md:48`):
+/-- Physical row dependency edge `n ⟶ m`:
 `d.ty`; `Kind.Definition.value` **only** when `d.Safe`; `Kind.Recursor.rules` (`ctor` and `rhs`);
 and inductive/constructor/recursor block metadata (`induct`, `ctors`, `all`). -/
 inductive CRowEdge (W : World) : Std.U32 → Std.U32 → Prop where

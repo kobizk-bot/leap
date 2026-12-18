@@ -113,7 +113,7 @@ theorem SimpleState.AfterDrops.trans {a b c : SimpleState} (hab : SimpleState.Af
     fun t cp h => hab.2.2.2 t cp (hbc.2.2.2 t cp h)⟩
 
 
-/-! ### Positions of a run's calls (end §1.3 (B), signed) -/
+/-! ### Positions of a run's calls -/
 
 variable {b : BuildIdentity} {H : Host sessionABI}
 

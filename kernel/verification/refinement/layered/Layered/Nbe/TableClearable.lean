@@ -4,9 +4,8 @@ import LeapRefinement.Models.Host
 /-!
 # Table Clearability, Length Preservation, and `match_capacity` (`TableClearable`)
 
-Lifted from `origin/kernel-proof@163810d336:Proof/Nbe/TableClearable.lean` (198 old lines),
-adapted for pin `9f5a5d8b4d`'s fused `table.Table.insert_loop`. Route-independent, zero
-`ConLeche` dependency.
+Clearability, length preservation, and `match_capacity` lemmas for `table.Table` and its
+fused `table.Table.insert_loop`.
 -/
 
 set_option autoImplicit false

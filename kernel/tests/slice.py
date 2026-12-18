@@ -5,7 +5,7 @@ theorem proved by `decide` or `omega`.
 
 Usage: slice.py THEOREM < EXPORT > SLICE
 
-The slices in tests/slices/ come from closure exports of leapexport (leap's bench/term-elab/export,
+Example slices can be made from closure exports of leapexport (leap's bench/term-elab/export,
 `leapexport MODULE -- THEOREM` under the project's LEAN_PATH): CompPoly fd569e6's
 `KoalaBear.sextic_trace_chain` (module CompPoly.Fields.KoalaBear.Ext6.SexticIrreducible) and
 `Montgomery.Native64x4.subLimbs_borrow_eq_one_iff` (CompPoly.Fields.Montgomery.Native64x4Inv).

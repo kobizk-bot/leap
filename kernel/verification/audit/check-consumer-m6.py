@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail-closed M6 consumer-inventory release checker (stateful-layer-m6.md §1).
+"""Fail-closed M6 consumer-inventory release checker.
 
 Who runs this and on what: this script (and `--self-test`) is a **release check run on a
 compiler-inventory capture** (e.g. `<tag>-compiler-inventory.tar.zst` + `release-record/` +
@@ -22,7 +22,7 @@ Design:
   2. Kernel image & `KERNEL_BASE_ABI` authentication:
      - Runs `kernel/verification/audit/check-image.py HEAD` and verifies all four kernel
        build inputs (`kernel/src`, `kernel/Cargo.toml`, `kernel/Cargo.lock`, `kernel/build.rs`)
-       at `sourceCommit` match `extractedImage` (`Calls.lean`) + `build.kernelTree`.
+       at `sourceCommit` match `HEAD` (authenticated against `extractedImage`) + `build.kernelTree`.
      - Compares `capture/leap-kernel/build-env.json` `KERNEL_BASE_ABI` directly against
        authenticated `generated/Kernel/FunsExternal.lean` `flat.fingerprint`.
      - Verifies `capture/leap-kernel/argv.json` and `target.cfg` assumptions.
@@ -408,17 +408,6 @@ def build_extraction_join(
     return op_to_abi, errors
 
 
-def parse_extracted_image_commit(repo: Path) -> str | None:
-    calls_lean = repo / "kernel/verification/refinement/src/LeapRefinement/EndStatement/Calls.lean"
-    if not calls_lean.exists():
-        return None
-    text = calls_lean.read_text()
-    idx = text.find("def extractedImage")
-    chunk = text[idx:idx + 400] if idx >= 0 else text
-    m = re.search(r'commit\s*:=\s*"([0-9a-f]{40})"', chunk)
-    return m.group(1) if m else None
-
-
 def parse_funs_external_fingerprint(repo: Path) -> str | None:
     fext = repo / "kernel/verification/refinement/generated/Kernel/FunsExternal.lean"
     if not fext.exists():
@@ -560,9 +549,8 @@ def check_archive_and_build_identity(
             ew = json.loads(ew_path.read_text())
             src_commit = ew.get("sourceCommit") or build_meta.get("sourceCommit")
             kernel_tree = ew.get("build", {}).get("kernelTree") or build_meta.get("kernelTree")
-            ext_commit = parse_extracted_image_commit(repo)
-            if not src_commit or not ext_commit:
-                build_errs.append("missing sourceCommit or Calls.lean extractedImage commit")
+            if not src_commit:
+                build_errs.append("missing sourceCommit")
             else:
                 check_image_py = repo / "kernel/verification/audit/check-image.py"
                 if not check_image_py.exists():
@@ -578,15 +566,15 @@ def check_archive_and_build_identity(
                 for p in ("kernel/src", "kernel/Cargo.toml", "kernel/Cargo.lock", "kernel/build.rs"):
                     try:
                         obj_rel = git_rev_parse(repo, f"{src_commit}:{p}")
-                        obj_ext = git_rev_parse(repo, f"{ext_commit}:{p}")
+                        obj_head = git_rev_parse(repo, f"HEAD:{p}")
                     except subprocess.CalledProcessError as exc:
                         build_errs.append(f"git object lookup failed for {p}: {exc}")
                         continue
                     if p == "kernel/src":
                         src_tree = obj_rel
                         kernel_src_files = git_ls_tree_files(repo, obj_rel)
-                    if obj_rel != obj_ext:
-                        build_errs.append(f"kernel input mismatch on {p}: release={obj_rel[:10]} != extraction={obj_ext[:10]}")
+                    if obj_rel != obj_head:
+                        build_errs.append(f"kernel input mismatch on {p}: release={obj_rel[:10]} != HEAD={obj_head[:10]}")
                 if not kernel_tree or not src_tree or kernel_tree != src_tree:
                     build_errs.append(f"build.kernelTree {kernel_tree} != git {src_commit[:10]}:kernel/src {src_tree}")
 
@@ -1684,7 +1672,7 @@ def analyze_worker_and_client_processes(
     cross_dir: Path | None = None,
     kernel_tree: str | None = None,
 ) -> dict:
-    """Per-process worker verdict assessment (stateful-layer-m6.md §1).
+    """Per-process worker verdict assessment.
 
     Evaluates the five blocking obligations for the separate `kernel-worker` process
     (`main.rs:64` -> `kernel::worker::serve`, started as `/proc/self/exe kernel-worker`;
@@ -2933,9 +2921,22 @@ def run_self_test(repo: Path) -> int:
         check_archive_and_build_identity(root, repo, root / "release-record", arch, None, None, c, b)
         assert any("archive sha256 mismatch" in x for x in b)
         assert any("files.json sha256 mismatch" in x for x in b)
+        assert any("missing sourceCommit" in x for x in b)
         assert any("KERNEL_BASE_ABI" in x for x in b)
         assert any("reviewed non-ABI table pin" in x for x in b)
         assert all(comp["status"] != "RAN_PASSED" for comp in c)
+
+        # 5b. With sourceCommit=HEAD and wrong build.kernelTree, compares against HEAD without
+        # reading a stamped commit from Calls.lean and flags the build.kernelTree mismatch.
+        head_commit = git_rev_parse(repo, "HEAD")
+        ew_with_commit = copy.deepcopy(base_manifest)
+        ew_with_commit["sourceCommit"] = head_commit
+        (root / "summary/elaborator-worker.json").write_text(json.dumps(ew_with_commit))
+        c2, b2 = [], []
+        check_archive_and_build_identity(root, repo, root / "release-record", arch, None, None, c2, b2)
+        assert not any("missing sourceCommit" in x for x in b2)
+        assert any(f"build.kernelTree 1111 != git {head_commit[:10]}:kernel/src" in x for x in b2)
+        assert not any("kernel input mismatch" in x for x in b2)
 
         # 6. Missing indirect.jsonl, unresolved call_native, unaudited ::eq, missing mono.tsv ALL fail closed
         (root / "summary/leap-elab/indirect.jsonl").write_text(
@@ -3255,7 +3256,7 @@ def main() -> int:
         print(f"  per-crate Arc/Weak:       {ar.get('arc_weak_by_crate')}")
         print(f"  remaining_heartbeats:     consumer_hits={len(ar.get('remaining_heartbeats_consumer_hits') or [])}, kernel_internal={len(ar.get('remaining_heartbeats_kernel_internal') or [])}")
         pa = result["process_assessment"]
-        print("\nPer-process worker verdict obligations (5 blocking lines; stateful-layer-m6.md §1):")
+        print("\nPer-process worker verdict obligations (5 blocking lines):")
         for ob in pa["worker_obligations"]:
             print(f"  [{ob['status']}] {ob['detail']}")
         print(

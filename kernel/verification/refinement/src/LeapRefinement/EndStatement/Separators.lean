@@ -9,8 +9,8 @@ import Metalean.Metatheory.Unique
 /-!
 # End Statement Separators & Positive Controls (Complete M1–M3 Suite)
 
-Named concrete finite Lean separator theorems proving that the repaired definitions (aligned to
-`ideas/kernel-end-statement.md` at `ad1ac10906`) exclude every M1–M3 separating counterexample
+Named concrete finite Lean separator theorems proving that the M1–M3 statement definitions
+exclude every M1–M3 separating counterexample
 across the M1–M3 statement predicates and still admit every required positive control (no
 over-strengthening). None requires an `ExecPinned` proof.
 -/
@@ -793,9 +793,9 @@ theorem sep_H11_queryOnlyNoTransactions :
   intro queryOnly htx
   rcases htx with ⟨_, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> exact h
 
-/-! ### §2/§7 (`Syntax.lean` exact decoders & `ModeledPrefix` endpoint check) -/
+/-! ### (`Syntax.lean` exact decoders & `ModeledPrefix` endpoint check) -/
 
-/-- Positive sanity check (§2 — exact `NameKey` decoding):
+/-- Positive sanity check (exact `NameKey` decoding):
 `publicIhOrder` preserves exact length `ι.allCtorNIhs s c` with zero fallbacks. -/
 theorem sep_12_publicIhOrder_length {ζ : Sigs} {E : Env ζ} {ι : IndSig}
     {η : Head ζ (.«inductive» ι)} (d : IndBlockDecor E η)
@@ -803,7 +803,7 @@ theorem sep_12_publicIhOrder_length {ζ : Sigs} {E : Env ζ} {ι : IndSig}
     (publicIhOrder d s c).length = ι.allCtorNIhs s c :=
   publicIhOrder_length d s c
 
-/-- Positive §7 regression check:
+/-- Positive regression check:
 `ModeledPrefix` is strictly indexed by its exact endpoint prefix (`punitSigs ≠ punitSigs.snoc _`),
 so a model of the fresh `punitEnv` cut cannot inhabit a `ModeledPrefix` for an extended cut
 containing an unmodeled axiom. -/
@@ -815,7 +815,7 @@ theorem sep_7_modeledPrefixWrongCut (S : Support) (ext : Extend S) (m₀ : Env.M
   cases h
 
 /-! ============================================================================================
-    Batch C Separators & Positive Controls: Items 7, 8 (remaining), 9, §6 BadTranscript
+    Batch C Separators & Positive Controls: Items 7, 8 (remaining), 9, BadTranscript
     ============================================================================================ -/
 
 /-! ### Metalean semantic helpers (`Sort l ≢ ∀ x : t, t'` and `Sort 0 ≢ Sort 1`) -/
@@ -3589,9 +3589,9 @@ theorem sep_B3_rollbackScan_pos (inp0 inp1 inp2 inp3 inp4 : Kernel.parse.Input)
     refine ⟨sub2, ?_, rfl⟩
     simp [sub2, decl2, declSubmittedSafe]
 
-/-! ### §6 Strengthened `BadTranscript` separator (page line 551) -/
+/-! ### Strengthened `BadTranscript` separator -/
 
-/-- Negative separator (§6 line 551 — strengthened `BadTranscript`):
+/-- Negative separator (strengthened `BadTranscript`):
 a 7-event prefix whose `e6` flush returns `.Err (.Unsupported diag)` (timeout / cancellation)
 or `.Err (.Invalid { diag with exception := .Other "worker panic" })` refutes `BadTranscript`. -/
 theorem sep_6_badTranscriptExcludesNonMismatch

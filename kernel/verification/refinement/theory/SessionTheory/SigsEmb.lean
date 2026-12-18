@@ -21,7 +21,7 @@ Key results:
 - `EnvMap E₁ E₂ r`, `HeadRuleSet.MapsToHeadRen K₁ r K₂`, `DefeqR.mapHead`, `Defeq.mapHead`,
   `DefeqNoRec.mapHead`, `TypeEqR.mapHead`, `TeleWFR.mapHead`, `InductiveBlockWF.mapHead`,
   `EntryWF.mapHead`;
-- `SigsEmb ζ' ζ`, `SigsEmb.toHeadRen`, `SigsEmb.toHeadRen_inj`, `EnvSub E' E ι`,
+- `SigsEmb ζ' ζ`, `SigsEmb.toHeadRen`, `EnvSub E' E ι`,
   `EnvSub.toEnvMap`.
 -/
 
@@ -220,11 +220,6 @@ def auxCtorMapHead {a : Fin ι.nnested} {asig : AuxCtorSig ι.nsorts ι.nnested}
     auxCtorMapHead r₂ (auxCtorMapHead r₁ ac) = auxCtorMapHead (r₂.comp r₁) ac := by
   cases ac; simp [auxCtorMapHead, HeadRen.liftSelf_comp]
 
-theorem auxCtor_map_eq_mapHead {a : Fin ι.nnested} {asig : AuxCtorSig ι.nsorts ι.nnested}
-    (pre : ζ₁ ⟶ ζ₂) (ac : AuxCtor ζ₁ ι a asig) :
-    ac.map pre = auxCtorMapHead pre.toHeadRen ac := by
-  cases ac; rfl
-
 /-- Head-renaming action on `AuxSort`. -/
 def auxSortMapHead {a : Fin ι.nnested} (r : HeadRen ζ₁ ζ₂) (aux : AuxSort ζ₁ ι a) :
     AuxSort ζ₂ ι a where
@@ -387,19 +382,6 @@ theorem snoc {sig : Sig} {e₁ : Entry ζ₁ sig} {e₂ : Entry ζ₂ sig} {r : 
   | there η₀ =>
     simp only [HeadRen.liftSelf_there, Env.get, entry_map_eq_mapHead, h η₀, entryMapHead_comp, hcomm]
 
-theorem snoc_left {sig : Sig} {e : Entry ζ₁ sig} {r : HeadRen ζ₁ ζ₂}
-    (h : EnvMap E₁ E₂ r) (η : Head ζ₂ sig) (he : E₂.get η = entryMapHead r e) :
-    EnvMap (E₁.snoc e) E₂ (r.install η) := by
-  have hcomp : (r.install η).comp (Sigs.Prefix.step (sig := sig) .refl).toHeadRen = r := by
-    ext
-    rfl
-  intro s q
-  cases q with
-  | here =>
-    simpa only [HeadRen.install_here, Env.get, entry_map_eq_mapHead, entryMapHead_comp, hcomp] using he
-  | there q =>
-    simpa only [HeadRen.install_there, Env.get, entry_map_eq_mapHead, entryMapHead_comp, hcomp] using h q
-
 theorem get_constType {kind : ConstKind} {nlevels : Nat} {r : HeadRen ζ₁ ζ₂}
     (h : EnvMap E₁ E₂ r) (η : Head ζ₁ (.const kind nlevels)) :
     (E₂.get (r.apply η)).constType = (E₁.get η).constType.mapHead r := by
@@ -482,49 +464,6 @@ def toHeadRen {ζ' ζ : Sigs} (ι : SigsEmb ζ' ζ) : HeadRen ζ' ζ :=
     (ι.keep (sig := sig)).toHeadRen = ι.toHeadRen.liftSelf sig := by
   ext _ η; cases η <;> rfl
 
-theorem toHeadRen_id {ζ : Sigs} : (SigsEmb.id (ζ := ζ)).toHeadRen = HeadRen.id := by
-  induction ζ with
-  | nil => exact toHeadRen_nil
-  | snoc ζ sig ih => simp [SigsEmb.id, ih]
-
-theorem applyHead_comp {ζ₁ ζ₂ ζ₃ : Sigs} (ι₂ : SigsEmb ζ₂ ζ₃) (ι₁ : SigsEmb ζ₁ ζ₂)
-    {sig : Sig} (η : Head ζ₁ sig) :
-    (ι₂.comp ι₁).applyHead η = ι₂.applyHead (ι₁.applyHead η) := by
-  induction ι₂ generalizing ζ₁ with
-  | nil => cases ι₁; exact nomatch η
-  | skip ι₂ ih => exact congrArg Head.there (ih ι₁ η)
-  | keep ι₂ ih =>
-    cases ι₁ with
-    | skip ι₁ => exact congrArg Head.there (ih ι₁ η)
-    | keep ι₁ =>
-      cases η with
-      | here => rfl
-      | there η => exact congrArg Head.there (ih ι₁ η)
-
-theorem toHeadRen_comp {ζ₁ ζ₂ ζ₃ : Sigs} (ι₂ : SigsEmb ζ₂ ζ₃) (ι₁ : SigsEmb ζ₁ ζ₂) :
-    (ι₂.comp ι₁).toHeadRen = ι₂.toHeadRen.comp ι₁.toHeadRen := by
-  ext sig η
-  exact applyHead_comp ι₂ ι₁ η
-
-theorem toHeadRen_inj {ζ' ζ : Sigs} (ι : SigsEmb ζ' ζ) :
-    ∀ {sig : Sig} {η₁ η₂ : Head ζ' sig}, ι.toHeadRen.apply η₁ = ι.toHeadRen.apply η₂ → η₁ = η₂ := by
-  induction ι with
-  | nil => intro _ η₁; exact nomatch η₁
-  | skip ι ih =>
-    intro sig η₁ η₂ h
-    exact ih (Head.there.inj h)
-  | keep ι ih =>
-    intro sig η₁ η₂ h
-    cases η₁ with
-    | here =>
-      cases η₂ with
-      | here => rfl
-      | there _ => cases h
-    | there η₁ =>
-      cases η₂ with
-      | here => cases h
-      | there η₂ => exact congrArg Head.there (ih (Head.there.inj h))
-
 end SigsEmb
 
 /-- `E'` is the order-preserving sub-environment of `E` selected by `ι : SigsEmb ζ' ζ`. -/
@@ -547,11 +486,6 @@ theorem EnvSub.toEnvMap {ζ' ζ : Sigs} {E' : Env ζ'} {E : Env ζ} {ι : SigsEm
   | keep _ he ih =>
     rw [SigsEmb.toHeadRen_keep]
     exact ih.snoc he
-
-theorem EnvSub.refl {ζ : Sigs} (E : Env ζ) : EnvSub E E SigsEmb.id := by
-  induction E with
-  | nil => exact .nil
-  | snoc E e ih => exact .keep ih (by rw [SigsEmb.toHeadRen_id, entryMapHead_id])
 
 /-! ### 3. `mapHead` Commutativity for Inductive, Recursor, Iota, and Structure Syntax -/
 
@@ -605,10 +539,6 @@ variable {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
       (inductiveMapHead r I).indexTele ls s (fun p => (ps p).mapHead r) := by
   simp only [Inductive.indexTele, inductiveMapHead]
   rw [Ctx.mapHead_substN, Ctx.mapHead_instL]
-
-@[simp] theorem inductive_auxLevels_mapHead (I : Inductive ζ₁ ι) (r : HeadRen ζ₁ ζ₂)
-    (a : Fin ι.nnested) (ls : Fin ι.nlevels → Level ℓ) :
-    (inductiveMapHead r I).auxLevels a ls = I.auxLevels a ls := rfl
 
 @[simp] theorem inductive_auxParams_mapHead (I : Inductive ζ₁ ι) (r : HeadRen ζ₁ ζ₂)
     (η : Head ζ₁ (.inductive ι)) (a : Fin ι.nnested)
@@ -841,13 +771,6 @@ variable {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
       (inductiveMapHead r I).motiveTele (r.apply η) ls (fun p => (ps p).mapHead r) s := by
   simp [Inductive.motiveTele]
 
-@[simp] theorem inductive_motiveType_mapHead (I : Inductive ζ₁ ι) (r : HeadRen ζ₁ ζ₂)
-    (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ)
-    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (l : Level ℓ) (s : Fin ι.nsorts) :
-    (I.motiveType η ls ps l s).mapHead r =
-      (inductiveMapHead r I).motiveType (r.apply η) ls (fun p => (ps p).mapHead r) l s := by
-  simp [Inductive.motiveType]
-
 @[simp] theorem inductive_caseTele_mapHead (I : Inductive ζ₁ ι) (r : HeadRen ζ₁ ζ₂)
     (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ)
     (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (ms : ι.SortIdx → Expr ζ₁ ℓ n)
@@ -876,15 +799,6 @@ variable {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     · funext p; simp [CtorSig.caseParams, CtorSig.fieldParams]
     · funext f; simp [CtorSig.caseOrdinary, CtorSig.fieldOrdinary]
     · funext f; simp [CtorSig.caseRecursive, CtorSig.fieldRecursive]
-
-@[simp] theorem inductive_caseFnType_mapHead (I : Inductive ζ₁ ι) (r : HeadRen ζ₁ ζ₂)
-    (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ)
-    (ps : Fin ι.nparams → Expr ζ₁ ℓ n) (ms : ι.SortIdx → Expr ζ₁ ℓ n)
-    (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
-    (I.caseFnType η ls ps ms s c).mapHead r =
-      (inductiveMapHead r I).caseFnType (r.apply η) ls (fun p => (ps p).mapHead r)
-        (fun t => (ms t).mapHead r) s c := by
-  simp [Inductive.caseFnType]
 
 @[simp] theorem inductive_auxCtorTerm_mapHead (I : Inductive ζ₁ ι) (r : HeadRen ζ₁ ζ₂)
     (η : Head ζ₁ (.inductive ι)) (ls : Fin ι.nlevels → Level ℓ)
@@ -1663,7 +1577,6 @@ theorem typeEqR_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r) (hK 
     exact .single ⟨u, by simpa using defeqR_mapHead hE hK h⟩
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
-
 theorem typeEq_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r) {t₁ t₂ : Expr ζ₁ ℓ n} :
     E₁[Γ] ⊢ t₁ ≡ t₂ typ →
     E₂[Γ.mapHead r] ⊢ t₁.mapHead r ≡ t₂.mapHead r typ :=
@@ -1833,26 +1746,6 @@ theorem eq_block_mapHead (r : HeadRen ζ₁ ζ₂) :
   simp only [Eq.ctorDecl, ctorMapHead, Ctor.mk.injEq]
   exact ⟨funext fun f => Fin.elim0 f, funext fun f => Fin.elim0 f, funext fun i => rfl⟩
 
-theorem entryWF_mapHead {sig : Sig} {e : Entry ζ₁ sig}
-    {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r) (he : EntryWF E₁ e) :
-    EntryWF E₂ (entryMapHead r e) := by
-  cases he with
-  | «axiom» ht =>
-    obtain ⟨u, hty⟩ := ht
-    exact .«axiom» ⟨u, by simpa using defeq_mapHead hE hty⟩
-  | «opaque» he ht =>
-    obtain ⟨u, hty⟩ := ht
-    exact .«opaque» (defeq_mapHead hE he) ⟨u, by simpa using defeq_mapHead hE hty⟩
-  | «def» ht he =>
-    obtain ⟨u, hty⟩ := ht
-    exact .«def» ⟨u, by simpa using defeq_mapHead hE hty⟩ (defeq_mapHead hE he)
-  | quot heq =>
-    apply EntryWF.quot
-    rw [hE.get_block, heq, eq_block_mapHead]
-  | «inductive» hI =>
-    exact .«inductive» (inductiveBlockWF_mapHead hE hI)
-
 end TypingMapHead
-
 
 end Layered.Check

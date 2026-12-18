@@ -4,7 +4,7 @@ public import Model.Inductive.Generate
 public import Model.Reserved
 
 /-!
-# Inductive block freshness, positive layout, support checks, and `BlockRows` (milestone 1c §1.2)
+# Inductive block freshness, positive layout, support checks, and `BlockRows`
 
 `BlockFresh`, `blockFresh_of_freshName`, `reservedOK_inductive_rows_indep`, `GadgetsOK`,
 `ContainerCatalogueT`, `FieldWalkT`, `ScopedT`, `BinderScopeT`, `ExitAtT`, `recIdsBeforeT`,
@@ -331,7 +331,7 @@ def DExpr.MentionsOutsidePeeledHead (matchedHead : Option SessionHead) (target :
        | _ => hd.Mentions (fun h => h = target) (fun _ _ => False)) ∨
       ∃ a ∈ args, a.Mentions (fun h => h = target) (fun _ _ => False)
 
-/-- Confined zero check R1–R4 (§0.3, N7b, N8) with direct row-lookup trigger. Equivalent to
+/-- Confined zero check R1–R4 (N7b, N8) with direct row-lookup trigger. Equivalent to
 `ZeroCheckNestedOK` under `(rows₀.map (·.name)).Nodup` and `GroupOrderOK`. -/
 def ZeroCheckNestedOKTrig (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
   (syn.registry ≠ [] ∧ (∃ φ, syn.resultLevel.eval φ = 0) ∧
@@ -397,7 +397,7 @@ def ZeroCheckNestedOKTrig (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b
                   DExpr.MentionsOutsidePeeledHead matchedHead (.priv a'.val) bDom →
                   pos (gp.groupOf a') < pos g
 
-/-- Confined zero check R1–R4 (§0.3, N7b, N8), strictly positive in `rows₀` by reading nested
+/-- Confined zero check R1–R4 (N7b, N8), strictly positive in `rows₀` by reading nested
 counts from the group partition `gp`. -/
 def ZeroCheckNestedOK (rows₀ : List Row) (b : BlockDecl) (syn : BlockSyn b) : Prop :=
   ∃ (gp : GroupPartition rows₀ syn.registry) (pos : Fin gp.ngroups → Nat),

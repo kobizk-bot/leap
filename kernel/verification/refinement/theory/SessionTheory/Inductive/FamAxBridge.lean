@@ -17,8 +17,6 @@ parameters are checked after the `m` primary type formers `T_0, ..., T_{m-1}` ha
 This module formalizes that staged family-only axiom extension:
 - `famAxSigs ζ₀ ℓ₀ k` and `famAxEnv E₀ params indices level`: extends a well-formed environment
   `E₀` with `k ≤ nsorts` opaque axioms `T_s : Π params, Π (indices s), Sort level`.
-- `famAxEnv_envWF`: `EnvWF E₀` plus telescope well-formedness of `params` and `indices` gives
-  `EnvWF (famAxEnv E₀ params indices level)`.
 - `substFamAxM`: structural translation from `famAxSigs ζ₀ ι.nlevels ι.nsorts` into
   `ζ₀.snoc (.inductive ι)`, sending every predecessor head `η₀` to `.there η₀` and every family
   axiom `s` at levels `ls` to `(indHeadSpec (E₀.snoc (.inductive I)) .here s ls).term.wkClosed`.
@@ -134,49 +132,6 @@ abbrev famAxEnv {ζ₀ : Sigs} {ℓ₀ np nsorts : Nat} {ni : Fin nsorts → Nat
     (indices : (s : Fin nsorts) → Ctx ζ₀ ℓ₀ np (np + ni s))
     (level : Level ℓ₀) : Env (famAxSigs ζ₀ ℓ₀ nsorts) :=
   famAxEnvAux E₀ params indices level nsorts (Nat.le_refl nsorts)
-
-/-- Every family former type `Π params, Π (indices s), Sort level` is a well-formed type in `E₀`. -/
-theorem famFormerType_isType {ζ₀ : Sigs} {ℓ₀ np nsorts : Nat} {ni : Fin nsorts → Nat}
-    {E₀ : Env ζ₀} {params : Ctx ζ₀ ℓ₀ 0 np}
-    {indices : (s : Fin nsorts) → Ctx ζ₀ ℓ₀ np (np + ni s)} {level : Level ℓ₀}
-    (hp : TeleWF E₀ (fun _ => True) .nil params)
-    (hi : ∀ s, TeleWF E₀ (fun _ => True) params (indices s)) (s : Fin nsorts) :
-    E₀[.nil] ⊢ famFormerType params indices level s typ := by
-  unfold famFormerType
-  have hpi : TeleWF E₀ (fun _ => True) .nil (params ++ indices s) :=
-    hp.append (by simpa using hi s)
-  have hctx : E₀[(.nil : Ctx ζ₀ ℓ₀ 0 0) ++ (params ++ indices s)] ⊢ ok :=
-    hpi.appendCtxWF .nil
-  have hsort : E₀[(.nil : Ctx ζ₀ ℓ₀ 0 0) ++ (params ++ indices s)] ⊢ .sort level : .sort (.succ level) :=
-    .sortDF
-  exact Ctx.pi_isType (Γ := .nil) (Δ := params ++ indices s) hctx hsort
-
-/-- `famAxEnvAux` preserves `EnvWF`. -/
-theorem famAxEnvAux_envWF {ζ₀ : Sigs} {ℓ₀ np nsorts : Nat} {ni : Fin nsorts → Nat}
-    {E₀ : Env ζ₀} {params : Ctx ζ₀ ℓ₀ 0 np}
-    {indices : (s : Fin nsorts) → Ctx ζ₀ ℓ₀ np (np + ni s)} {level : Level ℓ₀}
-    (hE₀ : EnvWF E₀)
-    (hp : TeleWF E₀ (fun _ => True) .nil params)
-    (hi : ∀ s, TeleWF E₀ (fun _ => True) params (indices s)) :
-    ∀ (k : Nat) (hk : k ≤ nsorts), EnvWF (famAxEnvAux E₀ params indices level k hk)
-  | 0, _ => hE₀
-  | k + 1, hk => by
-    have hprev := famAxEnvAux_envWF (level := level) hE₀ hp hi k (Nat.le_of_succ_le hk)
-    obtain ⟨u, hty⟩ := famFormerType_isType (level := level) hp hi ⟨k, hk⟩
-    have hmap := Defeq.map (famAxEnvPrefix E₀ params indices level k (Nat.le_of_succ_le hk)) hty
-    rw [famAxEnvPrefix_sigs] at hmap
-    exact .snoc hprev (.«axiom» ⟨u, by simpa using hmap⟩)
-
-/-- `famAxEnv` is well-formed whenever `E₀` is well-formed and `params`, `indices` are well-formed
-telescopes in `E₀`. -/
-theorem famAxEnv_envWF {ζ₀ : Sigs} {ℓ₀ np nsorts : Nat} {ni : Fin nsorts → Nat}
-    {E₀ : Env ζ₀} {params : Ctx ζ₀ ℓ₀ 0 np}
-    {indices : (s : Fin nsorts) → Ctx ζ₀ ℓ₀ np (np + ni s)} {level : Level ℓ₀}
-    (hE₀ : EnvWF E₀)
-    (hp : TeleWF E₀ (fun _ => True) .nil params)
-    (hi : ∀ s, TeleWF E₀ (fun _ => True) params (indices s)) :
-    EnvWF (famAxEnv E₀ params indices level) :=
-  famAxEnvAux_envWF (level := level) hE₀ hp hi nsorts (Nat.le_refl nsorts)
 
 /-- Looking up a predecessor head in `famAxEnvAux` returns its lifted `E₀` entry. -/
 theorem famAxEnvAux_get_base {ζ₀ : Sigs} {ℓ₀ np nsorts : Nat} {ni : Fin nsorts → Nat}
@@ -447,19 +402,6 @@ theorem head_map_famAxPrefix_inj {ζ₀ : Sigs} {ℓ₀ : Nat} :
   | 0, _, _, _, h => h
   | k + 1, _, _, _, h => head_map_famAxPrefix_inj k (Head.there.inj h)
 
-/-- A predecessor head is never equal to a family axiom head `famAxHeadOf`. -/
-theorem head_map_famAxPrefix_ne_fam {ζ₀ : Sigs} {ℓ₀ : Nat} :
-    ∀ (k : Nat) (η₀ : Head ζ₀ (.const .axiom ℓ₀)) (s : Fin k),
-      η₀.map (famAxPrefix ζ₀ ℓ₀ k) ≠ famAxHeadOf ζ₀ ℓ₀ k s
-  | 0, _, s => s.elim0
-  | k + 1, η₀, s => by
-    by_cases h : s.val = k
-    · simp only [famAxHeadOf, h, ↓reduceDIte]
-      intro hc; cases hc
-    · simp only [famAxHeadOf, h, ↓reduceDIte]
-      intro heq
-      exact head_map_famAxPrefix_ne_fam k η₀ ⟨s.val, by omega⟩ (Head.there.inj heq)
-
 /-- `classifyFamAxHead` on a lifted predecessor head returns `.base η₀`. -/
 theorem classifyFamAxHead_base {ζ₀ : Sigs} {ℓ₀ : Nat} :
     ∀ (k : Nat) {sig : Sig} (η₀ : Head ζ₀ sig),
@@ -500,11 +442,6 @@ theorem substFamAxM_rename {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : 
     {ℓ n : Nat} (e : Expr (famAxSigs ζ₀ ι.nlevels k) ℓ n) :
     substFamAxM M e.wk = (substFamAxM M e).wk :=
   substFamAxM_wkFrom M n e
-
-@[simp] theorem substFamAxM_wkN {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
-    {ℓ n : Nat} (e : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n) (k : Nat) :
-    substFamAxM M (e.wkN k) = (substFamAxM M e).wkN k := by
-  simp only [Expr.wkN_eq_rename, ← substFamAxM_rename]
 
 theorem substFamAxM_apps {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
     {ℓ n k : Nat} (f : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
@@ -643,83 +580,6 @@ theorem substFamAxCtx_of_prefix {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) 
     {ℓ a b : Nat} (Δ : Ctx ζ₀ ℓ a b) :
     substFamAxCtx E₀ I (Δ.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = Δ.map (.step .refl) :=
   substFamAxCtxM_of_prefix (famMapPrimary E₀ I) Δ
-
-theorem substFamAxCtx_append {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ a b c : Nat} (Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ a b)
-    (Δ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ b c) :
-    substFamAxCtx E₀ I (Γ ++ Δ) = substFamAxCtx E₀ I Γ ++ substFamAxCtx E₀ I Δ :=
-  substFamAxCtxM_append (famMapPrimary E₀ I) Γ Δ
-
-/-- `famIndTerm` contains no `.ctor .here` or `.recr .here` occurrences. -/
-theorem famIndTerm_noSelfCtorRecr {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ : Nat} (s : Fin ι.nsorts) (ls : Fin ι.nlevels → Level ℓ) :
-    (famIndTerm E₀ I s ls).NoSelfCtorRecr := by
-  have hctx : ∀ {a b : Nat} (Δ : Ctx ζ₀ ℓ a b) (body : Expr (ζ₀.snoc (.inductive ι)) ℓ b),
-      body.NoSelfCtorRecr → ((Δ.map (.step .refl)).lam body).NoSelfCtorRecr := by
-    intro a b Δ
-    induction Δ with
-    | nil => intro body hb; exact hb
-    | snoc Δ t ih =>
-      intro body hb
-      exact ih (.lam (t.map (.step .refl)) body) ⟨Expr.NoSelfCtorRecr.of_step, hb⟩
-  unfold famIndTerm HeadSpec.term indHeadSpec
-  have htele : (((E₀.snoc (.inductive I)).get .here).block.argTele s){ls} =
-      ((I.argTele s){ls}).map (.step .refl) := by
-    change ((I.map (.step .refl)).argTele s){ls} = _
-    simp [Inductive.argTele, Inductive.map, Ctx.map_append, Ctx.map_instL]
-  rw [htele]
-  exact hctx _ _ ⟨fun _ => trivial, fun _ => trivial⟩
-
-/-- Every translated expression `substFamAx E₀ I e` satisfies `NoSelfCtorRecr`. -/
-theorem substFamAx_noSelfCtorRecr {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ n : Nat} :
-    ∀ (e : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n),
-      (substFamAx E₀ I e).NoSelfCtorRecr
-  | .var _ => trivial
-  | .sort _ => trivial
-  | .const η ls => by
-    cases hc : classifyFamAxHead ζ₀ ι.nlevels ι.nsorts η with
-    | base _ => simp [substFamAx, substFamAxM_const, hc, Expr.NoSelfCtorRecr]
-    | fam s =>
-      simp only [substFamAx, substFamAxM_const, famMapPrimary, hc]
-      rw [Expr.wkClosed_eq_rename]
-      exact (famIndTerm_noSelfCtorRecr E₀ I s ls).rename _
-  | .ind η s ls ps is => by
-    simp only [substFamAx, substFamAxM_ind,
-      Expr.NoSelfCtorRecr]
-    exact ⟨fun p => substFamAx_noSelfCtorRecr E₀ I (ps p),
-      fun i => substFamAx_noSelfCtorRecr E₀ I (is i)⟩
-  | .ctor η s c ls ps fds recFds => by
-    simp only [substFamAx, substFamAxM_ctor, Expr.NoSelfCtorRecr]
-    exact ⟨fun p => substFamAx_noSelfCtorRecr E₀ I (ps p),
-      fun f => substFamAx_noSelfCtorRecr E₀ I (fds f),
-      fun r => substFamAx_noSelfCtorRecr E₀ I (recFds r)⟩
-  | .recr η s ls l ps ms mins is maj => by
-    simp only [substFamAx, substFamAxM_recr, Expr.NoSelfCtorRecr]
-    exact ⟨fun p => substFamAx_noSelfCtorRecr E₀ I (ps p),
-      fun t => substFamAx_noSelfCtorRecr E₀ I (ms t),
-      fun t c => substFamAx_noSelfCtorRecr E₀ I (mins t c),
-      fun i => substFamAx_noSelfCtorRecr E₀ I (is i),
-      substFamAx_noSelfCtorRecr E₀ I maj⟩
-  | .quot _ _ α ρ =>
-    ⟨substFamAx_noSelfCtorRecr E₀ I α, substFamAx_noSelfCtorRecr E₀ I ρ⟩
-  | .quotMk _ _ α ρ a =>
-    ⟨substFamAx_noSelfCtorRecr E₀ I α, substFamAx_noSelfCtorRecr E₀ I ρ,
-      substFamAx_noSelfCtorRecr E₀ I a⟩
-  | .quotLift _ _ _ α ρ β f h a =>
-    ⟨substFamAx_noSelfCtorRecr E₀ I α, substFamAx_noSelfCtorRecr E₀ I ρ,
-      substFamAx_noSelfCtorRecr E₀ I β, substFamAx_noSelfCtorRecr E₀ I f,
-      substFamAx_noSelfCtorRecr E₀ I h, substFamAx_noSelfCtorRecr E₀ I a⟩
-  | .quotInd _ _ α ρ β f a =>
-    ⟨substFamAx_noSelfCtorRecr E₀ I α, substFamAx_noSelfCtorRecr E₀ I ρ,
-      substFamAx_noSelfCtorRecr E₀ I β, substFamAx_noSelfCtorRecr E₀ I f,
-      substFamAx_noSelfCtorRecr E₀ I a⟩
-  | .app f a => ⟨substFamAx_noSelfCtorRecr E₀ I f, substFamAx_noSelfCtorRecr E₀ I a⟩
-  | .lam t b => ⟨substFamAx_noSelfCtorRecr E₀ I t, substFamAx_noSelfCtorRecr E₀ I b⟩
-  | .forallE t b => ⟨substFamAx_noSelfCtorRecr E₀ I t, substFamAx_noSelfCtorRecr E₀ I b⟩
-  | .letE t v b =>
-    ⟨substFamAx_noSelfCtorRecr E₀ I t, substFamAx_noSelfCtorRecr E₀ I v,
-      substFamAx_noSelfCtorRecr E₀ I b⟩
 
 /-! ### 3. Typing `famIndTerm` in `DefeqNoRec E₀ I` -/
 
@@ -2382,7 +2242,6 @@ theorem famAxTarget_to_teleWFNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ�
     rw [substFamAxCtxM_append] at h1
     exact h1
 
-
 /-- Primary (`k = ι.nsorts`) typed family target (`World 2`). -/
 def famTargetPrimary {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
     (hp : TeleWF E₀ (fun _ => True) .nil I.params)
@@ -2401,8 +2260,6 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
     DefeqNoRec E₀ I (substFamAxCtx E₀ I Γ)
       (substFamAx E₀ I e₁) (substFamAx E₀ I e₂) (substFamAx E₀ I t) :=
   famAxTarget_to_noRec (famTargetPrimary hp hi) h
-
-
 
 /-! ### 5. β-Saturation of `famIndTerm` and `CtxEquivNoRec` / `TeleEquivNoRec` Transport -/
 
@@ -3322,6 +3179,5 @@ def famTargetExtended {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Induc
         dsimp [famMapExtended]; exact Fin.addCases_right a
       rw [ht, hpi]
       exact famAuxTerm_noRec_typed auxIndices hp a (hauxIdx a) (hauxParams a) (hauxIdxEq a) (hlevelEq a) Γ ls
-
 
 end Layered.Check

@@ -5,7 +5,7 @@ public import Model.Native.ClosedRule
 /-!
 # Primitive-recursive native `Nat` operations
 
-Milestone 1b §§5.1–5.3: `AddSch`, `SubSch`, `BeqSch`, `BleSch`, `PowerSch`, `ShlSch`, `ShrSch`
+`AddSch`, `SubSch`, `BeqSch`, `BleSch`, `PowerSch`, `ShlSch`, `ShrSch`
 (and their `ClosedCheck` counterparts) and evaluation lemmas `add_eval`, `pred_eval`, `sub_eval`,
 `beq_eval`, `ble_eval`, `power_eval`, `mul_eval`, `pow_eval`, `shl_eval`, `shr_eval`.
 -/

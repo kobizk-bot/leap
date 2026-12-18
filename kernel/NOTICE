@@ -4,9 +4,5 @@ algorithms are copyright Microsoft Corporation and the Lean contributors, and ar
 licensed under Apache License 2.0. No Lean runtime or independent checker is linked
 or invoked by this program.
 
-The test fixture tests/nat-init-4.35.0.ndjson is an export of Lean 4.35's Init
-definitions of the binary Nat operations (Apache License 2.0) produced by
-lean4export.
-
-The profile-guided build trains on pgo/init-prelude.ndjson.gz, an export of Lean 4's
-prelude declarations (Apache License 2.0) produced by lean4export.
+The tests and profile-guided build use exports from the pinned Lean toolchain's Init modules
+(Apache License 2.0) produced by the lean4export writer bundled with Lean.

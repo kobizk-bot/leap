@@ -23,17 +23,8 @@ fn primitive_name(kind: &str) -> Result<&'static str> {
         _ => return Err("unknown quotient kind".into()),
     })
 }
-#[cfg(test)]
-thread_local! {
-    /// Whether declaration and replay apply the quotient-member rule: off only for tests that build an input breaking
-    /// it.
-    pub(crate) static MEMBER_RULE: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
-}
-/// Whether the quotient-member rule applies: always, but in tests that build an input breaking it.
+#[cfg(not(test))]
 fn member_rule() -> bool {
-    #[cfg(test)]
-    return MEMBER_RULE.with(std::cell::Cell::get);
-    #[cfg(not(test))]
     true
 }
 /// Declare quotient primitive `d` of kind `kind`. An import root's input reads the primitive's name and its
@@ -345,3 +336,6 @@ fn check_quotient_type(
     ck.infer_sort(d.ty, true)?;
     Ok(())
 }
+
+#[cfg(test)]
+include!("../tests/unit/quotient.rs");

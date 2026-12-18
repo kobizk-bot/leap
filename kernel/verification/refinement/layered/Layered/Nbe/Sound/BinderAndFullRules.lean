@@ -2,10 +2,10 @@ import Layered.Nbe.Sound.MetaleanHelpers
 import Layered.Nbe.Sound.BuiltinAndConvRules
 
 /-!
-# Item 4 Batch 2 Group A: Binders (`lam`, `pi`, `lamFull`), Full `inferSort`/`inferConst`
+# Group A: Binders (`lam`, `pi`, `lamFull`), Full `inferSort`/`inferConst`
 
-Proves per-rule `SoundnessMotive` preservation theorems against the signed-off `Judgments.lean`
-and `Motives.lean` (D1, D2, M1–M3):
+Proves per-rule `SoundnessMotive` preservation theorems against `Judgments.lean`
+and `Motives.lean`:
 - `sound_lam` (`Derives.lam` → `MotiveEval`, pruned env under actual `Ξ`)
 - `sound_pi` (`Derives.pi` → `MotiveEval`, pruned env under actual `Ξ`)
 - `sound_lamFull` (`Derives.lamFull` → `MotiveInferFull`, both `.io` and `.full`, preserving

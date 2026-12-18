@@ -360,7 +360,7 @@ theorem recursive_argument_loop_scope (rows : U32 → Option env.Decl)
     cases Result.ok_injective h
     cases hro
   | Ok val =>
-    obtain ⟨G1, hq1, hck, hlt, -, hclean, -⟩ := checker_whnf_ok hinv ho he hwh
+    obtain ⟨G1, hq1, hck, hlt, -, hclean, -, -⟩ := checker_whnf_ok hinv ho he hwh
     have hwf1 := hq1.outer.store.terms.store
     have hle : c.en.locals.val.length ≤ ck.en.locals.val.length := by
       obtain ⟨added, hadded⟩ := hq1.locals

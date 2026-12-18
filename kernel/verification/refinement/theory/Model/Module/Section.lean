@@ -4,7 +4,7 @@ public import Model.Module.Syntax
 public import LeapRefinement.EndStatement.ModuleWire
 
 /-!
-# Abstract module sections, wire decoding, and realization (milestone 6a §3.1)
+# Abstract module sections, wire decoding, and realization
 
 Section syntax (`DRef`, `STerm`, `SRule`, `SKind`, `SIdentity`, `SRow`, `ASection`), deterministic
 decoding from `Leap.EndStatement.ModuleWire.SectionRecords` (`decodeASection`, `Encodes`,
@@ -18,7 +18,7 @@ namespace Model
 
 open Leap.EndStatement
 
-/-! ### Abstract section trees and rows (§3.1) -/
+/-! ### Abstract section trees and rows -/
 
 /-- A declaration reference inside an abstract section: either an own row of the section or a row
 of a sparse referenced dependency slot (`artifact/wire.rs`). -/
@@ -71,7 +71,7 @@ inductive SIdentity where
   | ctor (parent : DRef) (params fields : Nat) (unsafeFlag : Bool)
   deriving DecidableEq, Repr
 
-/-- One declaration row inside an abstract section (`stateful-layer-m6.md` §3.1). -/
+/-- One declaration row inside an abstract section. -/
 structure SRow where
   display : Name
   parent : Option Nat
@@ -275,7 +275,7 @@ def decodeASection (recs : ModuleWire.SectionRecords) : Option ASection := do
   }
 
 /-- `bytes` is a wire encoding of writer-shaped abstract section `σ` via the pure decoder
-`ModuleWire.decodeSection` composed with `decodeASection` (§3.1). -/
+`ModuleWire.decodeSection` composed with `decodeASection`. -/
 def Encodes (σ : ASection) (bytes : List UInt8) : Prop :=
   (ModuleWire.decodeSection bytes).bind decodeASection = some σ
 
@@ -323,7 +323,7 @@ def SKind.inst (own : Nat → Name) (deps : Nat → Nat → Name) : SKind → Ki
 def SRow.inst (own : Nat → Name) (deps : Nat → Nat → Name) (idx : Nat) (r : SRow) : Row :=
   ⟨own idx, r.params, r.type.inst own deps, r.kind.inst own deps, r.unsafeFlag, r.partialFlag⟩
 
-/-- Instantiate all rows of `σ` in flat section order (§3.1). -/
+/-- Instantiate all rows of `σ` in flat section order. -/
 def ASection.inst (σ : ASection) (own : Nat → Name) (deps : Nat → Nat → Name) : List Row :=
   (List.finRange σ.rowCount).map fun i => (σ.flatRows[i.val]).inst own deps i.val
 

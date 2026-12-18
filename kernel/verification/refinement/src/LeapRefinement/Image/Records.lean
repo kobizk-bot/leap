@@ -29,9 +29,8 @@ word pairs into `WORDS`, or `(lo, hi, length)` triples into `BYTES` at byte offs
 A decoder is partial: it fails on an index outside its section, an unknown tag, an invalid escape or flag word,
 or bytes that are not UTF-8. The correspondence with the kernel's decoder is the agreement lemma's.
 
-This file defines the format that the end statement's external-bytes premise reads (`decode` of
-`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface
-change and needs both reviewers' signatures.
+This file defines the record format that the end statement's external-bytes premise reads.
+It is statement text: a change to it is an interface change and needs both reviewers' signatures.
 -/
 
 @[expose] public section

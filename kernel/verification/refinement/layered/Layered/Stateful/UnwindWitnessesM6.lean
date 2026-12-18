@@ -1927,7 +1927,7 @@ theorem witness_prod_writeBootstrap_unwind_then_resumed_call
     by simp [cellsUnl2, m6FsAfterRemove],
     hBanReuse⟩
 
-/-! ### Private checker-pool handle lifetime properties (7 cases, `stateful-layer-m6.md` §1) -/
+/-! ### Private checker-pool handle lifetime properties (7 cases) -/
 
 section PoolHandleLifetimeCases
 

@@ -255,7 +255,7 @@ private theorem CValNames_of_nativeResult {W : World} {g : GenContextC} (hkm : G
          cases CValNames.of_named hnamed hc
          exact ⟨`Bool.false, fixed_mem_bool_false, hkm.bool_false ▸ hb⟩)
 
-/-- **Item 4 Pre-Lemma 1 (`FootprintClosedProp`):** pure induction on `Derives`, requiring only
+/-- **Pre-Lemma 1 (`FootprintClosedProp`):** pure induction on `Derives`, requiring only
 `GenKnownMatch W g` so the 14 `W.known` slots match `g`'s resolved fixed spellings. -/
 theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) :
     FootprintClosedProp W g := by
@@ -995,7 +995,7 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
 
 /-! ### 2. Pure `ANY_SCOPE` Scope-Independence (`ScopeIndependentInferProp`) -/
 
-/-- **Item 4 Pre-Lemma 2 (`ScopeIndependentInferProp`):** pure `ANY_SCOPE` scope-independence
+/-- **Pre-Lemma 2 (`ScopeIndependentInferProp`):** pure `ANY_SCOPE` scope-independence
 on `Derives` (follows immediately from `derives_rescope_aux` in `Layered.Nbe.Rescope`). -/
 theorem scopeIndependentInfer {W : World} : ScopeIndependentInferProp W := by
   intro Δ σ e τ ps sc u p hu _ _ hmono hd
@@ -1139,7 +1139,7 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
           simp [hget] at hc; subst hc
           exact hcells _ (List.mem_of_getElem? hget)
 
-/-- **Item 4 Pre-Lemma 3 (`RepCFrameProp`):** reading a `CVal` with `v.Below d` depends on `ρ.rigid`
+/-- **Pre-Lemma 3 (`RepCFrameProp`):** reading a `CVal` with `v.Below d` depends on `ρ.rigid`
 only at levels `< d` (with `ρ.loc` fixed). -/
 theorem repC_frame {W : World} : RepCFrameProp W :=
   fun _ _ _ _ _ _ _ _ hb hloc hagree hr => (CHeadRep_frame_and_RepC_frame hloc hagree).2 hr hb
@@ -1192,7 +1192,7 @@ private theorem applyArgs_wk {ζ : Sigs} {ℓ n : Nat} (h : Expr ζ ℓ n) (args
     change (applyArgs (.app h a) args).wk = applyArgs (Expr.app h a).wk (args.map Expr.wk)
     exact h1
 
-/-- **Item 4 Pre-Lemma 4 (`RepCWkProp`):** extending `Γ` to `Γ.snoc D` and lifting `ρ` preserves
+/-- **Pre-Lemma 4 (`RepCWkProp`):** extending `Γ` to `Γ.snoc D` and lifting `ρ` preserves
 `RepC`. -/
 theorem repC_wk {W : World} : RepCWkProp W := by
   intro L n Γ D ρ v e hr

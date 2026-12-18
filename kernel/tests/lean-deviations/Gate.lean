@@ -1,5 +1,6 @@
-/- The gate of Lean 4.35's `tests/elab/kernel_is_prop_issue.lean`, which Lean's kernel accepts and leap-kernel rejects (`Issue.gateT`). The elaborator abstracts the major premises of `gateB` and `gateC` into theorems; `GateP` and `GateQ` convert only by unfolding the theorem `Issue.gateB._proof_1` to `Acc.intro …` for iota, and theorems are opaque to reduction in leap-kernel. `opaque-theorem-major.ndjson.gz` is the closure export of `Issue.gateT`: `lean -o Gate.olean Gate.lean` with Lean 4.35.0, then `LEAN_PATH=. leapexport Gate -- Issue.gateT` (leap's `bench/term-elab/export`). -/
+/- The gate of Lean 4.35's `tests/elab/kernel_is_prop_issue.lean`, which Lean's kernel accepts and leap-kernel rejects (`Issue.gateT`). The elaborator abstracts the major premises of `gateB` and `gateC` into theorems; `GateP` and `GateQ` convert only by unfolding the theorem `Issue.gateB._proof_1` to `Acc.intro …` for iota, and theorems are opaque to reduction in leap-kernel. -/
 import Lean
+set_option maxHeartbeats 20000
 open Lean
 
 namespace Issue

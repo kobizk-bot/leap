@@ -2,12 +2,11 @@
 # Dispositions: D=linked transparent def, H=host/runtime/opaque axiom or choice, I=in-house pool delivery/catch boundary, O=open (closure-reachable behind unproved dead guard), U=mechanically unreachable from M1-M3 roots (or proved unreachable)
 
 [generated_stamp]
-commit 2b47e6351d2e1f9e96cd180055bf497a4a991adc
 patches none
 mode whole
-sources 313d87f0e338113305f6be96e301b56d91c33f1ff81e6930bb3d2c0de9a08bf3
+sources 6545f6c4fb2b64e33599b8d626a42c1f346c0e44cae6772e20d17b4ab9a4ceb7
 translate f84fa51c626f659242298fe108f05ca4b9df1686727a66d3194772742743a297
-generated bf4f75308d1b979b7de76cbbf54a6c9d4e2aeacee12976227bab886eef2e52b9
+generated c64f63426f9b73b412fc439fe091bd97013a2a2f3d33520b98d903f9a6cccaa0
 charon 0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)
 aeneas 9197b3f6
 lean leanprover/lean4:v4.36.0
@@ -39,12 +38,12 @@ closure.m1_m3_callbacks:
   lib_opaque    reachable= 51  D= 12  H= 37  I=  0  O=  2  U=  0
 
 [sha256]
-9594daabf65e6bc0ee9ee416c630352607e122fc75ad06537655b0967e9fd5ee  generated/Kernel/Funs.lean
-49073ba05f337ab8f993d6b5c98007ba28b4edc24a39ff3b160e50dfad4af359  generated/Kernel/FunsExternal.lean
-8b6d8481d8de05f3bc21869afea874127b04cd719d8a009f488b1e0dc0b9aae0  generated/Kernel/FunsExternal_Template.lean
-309154b7ed6b965264b58d73c6c0287af439b55af8073ee593d64a58790f3bfa  generated/Kernel/Generated.stamp
+266a3a32548b4fa52aa95ee7118a791f00ab8612bed9d0faa269247365e8d933  generated/Kernel/Funs.lean
+db2062f05ec74d29640a274be10177a5ba72ccbe35f3f121a5d24c3d8de8aa09  generated/Kernel/FunsExternal.lean
+777f99511a3ab5a645eefe14ca2c61a9558ec27773328605ce0b85d7362bea9b  generated/Kernel/FunsExternal_Template.lean
+11ea8c5a98907825121f44f3f962515264500fa4da593eac6a850e96e2f07e34  generated/Kernel/Generated.stamp
 dfe12bcb2e966db7a5d5dd135560ecd5a0abaa4227070281a328c9add7c17845  generated/Kernel/Monotonicity.lean
-738c7b86add2b605e35693ee091c0e5e7532c16978aa60af295293f9310472ef  generated/Kernel/Types.lean
+4982e52442ce2c962c004f84896990e16cebd2159f2e94da0adbb52a459f8c69  generated/Kernel/Types.lean
 273d92de5844099e3420595078d5a0e317afee69067ad5dfa0a5026b087a9c5e  generated/Kernel/TypesExternal.lean
 218ccf55222fd61dbaf46d7a1e3ad3473225dbcd20a54f9007f9ecbfdee6b212  generated/Kernel/TypesExternal_Template.lean
 06bee6ec51cae9d217082667ad5710f3bd5e7234380cfa3811af456930a07ed2  inventory/m1-callsites.tsv
@@ -61,3 +60,4 @@ a5dd9a2e701e890c01cd212bf50b1f46d10e170bc840c790e44caf87fd1c1cc9  models/KernelM
 040e9fe42e1725a5a52008b50783d5d1a08d7f37191356db88f7647e7dbbfa0a  models/KernelModel/StdExtra.lean
 73ee905c49fd4511fa89a1724e8552bc0ad7e10ec9008640cd0f5e3e9097a437  models/KernelModel/StdTypes.lean
 9f1eb3c22f0765a78a63acf06c8a8b86745b5114d74afeeac875ac862ccee98c  models/KernelModel.lean
+d86a893ac8d9291057c9a0517b246433a69cbf43c79e789335c479ce9857abd1  scripts/external_values/host-rows.tsv

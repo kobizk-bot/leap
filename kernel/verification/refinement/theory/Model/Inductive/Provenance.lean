@@ -6,7 +6,7 @@ public import Model.Inductive.Layout
 /-!
 # Block provenance (`Model.Inductive.Provenance`)
 
-Milestone 1c §5 (`provenance.md`): records the installing inductive step (`InstalledBlock P η`) for
+records the installing inductive step (`InstalledBlock P η`) for
 every non-seed inductive head of a reachable predecessor `P` (`Pred.Provenance`), its preservation
 under environment extensions (`provenance_seed`, `provenance_ext`), and derived container facts
 D1–D3 (`InstalledBlock.nested_count`, `InstalledBlock.sibling_coords`, `InstalledBlock.perm_ord_mono`).

@@ -5,7 +5,7 @@ import Layered.Stateful.Rep
 import LeapRefinement.Host.Accessors
 
 /-!
-# The storage reads of the checked inductive block (m3-inductive §1.8)
+# The storage reads of the checked inductive block
 
 `RepStoreCore` collects the physical facts the block check reads that hold in both storage representations:
 the unpacked bases of a session input (`RepPhys`) and the flat and packed bases of a module input (`RepPacked`,
@@ -20,7 +20,7 @@ open Layered.Terms Layered.Check Layered.Sim Layered.Session Leap.Host.Accessors
 
 namespace Layered.Stateful
 
-/-- m3-inductive §1.8: the physical facts the checked block reads, in either storage representation. -/
+/-- The physical facts the checked block reads, in either storage representation. -/
 structure RepStoreCore (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
   envRows : EnvRows s.env rows
   keys : NameKeysOK s.env
@@ -62,7 +62,7 @@ theorem RepPhysFailed.storeCore {s : parse.Input} {rows : U32 → Option env.Dec
       nameIntern := fun fm flat => by rw [internFlat] at flat; cases flat
       levelMap := fun fm flat => by rw [levelMapFlat] at flat; cases flat }
 
-/-- m3-inductive §1.8: the reads of the common core in either lease mode, `RepStoreCore` without `unleased`. -/
+/-- The reads of the common core in either lease mode, `RepStoreCore` without `unleased`. -/
 structure RepStoreReads (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
   envRows : EnvRows s.env rows
   keys : NameKeysOK s.env
@@ -110,18 +110,18 @@ def HintIndexOK (h : scope_backend.TermHints) (sc : scope_backend.Storage)
     hi.names.val ≤ arenaLen names ∧
     hi.image.sections.val.length = 20
 
-/-- m3-inductive §1.8: UTF-8 validity of every string literal cell, as in `PackedTermsPhysOK.strsUtf8`. -/
+/-- UTF-8 validity of every string literal cell, as in `PackedTermsPhysOK.strsUtf8`. -/
 def StrsUtf8 (t : term.Terms) : Prop :=
   ∀ (i : Nat) (str : alloc.sync.Arc String), arenaCell t.scope.strs i = some str →
     ∃ bs v, alloc.string.String.as_bytes str = .ok bs ∧
       alloc.slice.Slice.to_vec core.clone.CloneU8 bs = .ok v ∧
       alloc.string.String.from_utf8 v = .ok (.Ok str)
 
-/-- m3-inductive §1.8: UTF-8 validity of every display cell, as in `PackedNameKeysOK.displayUtf8`. -/
+/-- UTF-8 validity of every display cell, as in `PackedNameKeysOK.displayUtf8`. -/
 def DisplaysUtf8 (ev : env.Environment) : Prop :=
   ∀ (i : Nat) (nm : alloc.sync.Arc Str), arenaCell ev.names i = some nm → (strToUTF8? nm).isSome
 
-/-- m3-inductive §1.8: what the block keeps of packed storage from the entry `s` to `s'`, on both exits. The flat
+/-- What the block keeps of packed storage from the entry `s` to `s'`, on both exits. The flat
 bases and maps are unchanged, the term store keeps its representation, and the packed-only facts of `RepPacked` carry
 over, so the module caller rebuilds `RepPacked` and `RepMarksM` without a second walk over the run. -/
 structure BlockPackedFrame (s s' : parse.Input) : Prop where
@@ -147,14 +147,14 @@ structure BlockPackedFrame (s s' : parse.Input) : Prop where
   hintChains : Layered.Check.HintChainsOK s.t.scope → Layered.Check.HintChainsOK s'.t.scope
   extending : ∀ img, Layered.Check.ExtendingBaseOK s img → Layered.Check.ExtendingBaseOK s' img
 
-/-- m3-inductive §1.8: an input keeps its own packed storage. -/
+/-- An input keeps its own packed storage. -/
 theorem BlockPackedFrame.refl (s : parse.Input) : BlockPackedFrame s s := by
   refine ⟨?_, ?_, ?_, id, id, id, id, fun _ => id⟩
   · simp [TermsBackingKept]
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-/-- m3-inductive §1.8: the packed-storage frames of consecutive steps compose. -/
+/-- The packed-storage frames of consecutive steps compose. -/
 theorem BlockPackedFrame.trans {s₁ s₂ s₃ : parse.Input} (h₁ : BlockPackedFrame s₁ s₂)
     (h₂ : BlockPackedFrame s₂ s₃) : BlockPackedFrame s₁ s₃ := by
   have k₁ := h₁.terms
@@ -178,7 +178,7 @@ theorem BlockPackedFrame.trans {s₁ s₂ s₃ : parse.Input} (h₁ : BlockPacke
     b16.trans a16, b17.trans a17, b18.trans a18, b19.trans a19, b20.trans a20, b21.trans a21, b22.trans a22,
     b23 ∘ a23⟩
 
-/-- m3-inductive §1.8: unpacked storage is kept by the packed-storage frame, so a session input's failed physical
+/-- Unpacked storage is kept by the packed-storage frame, so a session input's failed physical
 facts follow from the common core at the output. -/
 theorem RepPhysFailed.of_core_frame {s s' : parse.Input} {rows rows' : U32 → Option env.Decl}
     (h : RepPhysFailed s rows) (core : RepStoreCore s' rows') (frame : BlockPackedFrame s s') :
@@ -198,13 +198,13 @@ theorem RepPhysFailed.of_core_frame {s s' : parse.Input} {rows rows' : U32 → O
       compactNone := core.compactNone, unleased := core.unleased, depsTail := core.depsTail,
       hintBasesUnpacked := core.hintBasesUnpacked }
 
-/-- m3-inductive §1.8: the reads the block makes of the views. The S0 literal check and the S7 dependency walks read the
+/-- The reads the block makes of the views. The S0 literal check and the S7 dependency walks read the
 closure table when a view is current. -/
 structure BlockViewReads (s : parse.Input) : Prop where
   closures : ∀ current, s.views.current = some current →
     FlatBaseOK GetKind.VecU64.kind.record s.views.closures
 
-/-- m3-inductive §1.8: the reads of the marks that the block makes. -/
+/-- The reads of the marks that the block makes. -/
 structure BlockMarksReads (s : parse.Input) (g : RepGhost) : Prop where
   holders : s.env.decls_ledger.holders.val = []
   savedUndo : s.env.saved_decls_undo = 0#usize
@@ -216,12 +216,12 @@ structure BlockMarksReads (s : parse.Input) (g : RepGhost) : Prop where
   depUndo : ∀ m ∈ g.marks, DepUndoAt s m
   outermost : g.marks = [] → s.dependency_undo.val = []
 
-/-- m3-inductive §1.8: the input fields the block does not write. -/
+/-- The input fields the block does not write. -/
 def BlockFrame (s s' : parse.Input) : Prop :=
   s'.views = s.views ∧ s'.root = s.root ∧ s'.root_view = s.root_view ∧ s'.transaction = s.transaction ∧
     s'.fingerprints = s.fingerprints
 
-/-- m3-inductive §1.8: the mark constants kept from the entry `s` to `s'`. -/
+/-- The mark constants kept from the entry `s` to `s'`. -/
 def BlockMarksKept (s s' : parse.Input) : Prop :=
   s'.base_verdicts = s.base_verdicts ∧ s'.threads = s.threads
 

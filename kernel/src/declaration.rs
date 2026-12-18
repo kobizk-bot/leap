@@ -338,10 +338,10 @@ impl Input {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 #[path = "declaration/identical.rs"]
 mod identical;
 pub(crate) use identical::fingerprint_of;
 pub(crate) use identical::Fingerprints;
+
+#[cfg(test)]
+include!("../tests/unit/declaration.rs");

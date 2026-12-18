@@ -1,5 +1,4 @@
 import Layered.Session.Names
-import Layered.Session.TermBuilders
 import Layered.Check.Transaction
 import LeapRefinement.Image.Install
 
@@ -34,34 +33,6 @@ theorem NameKeysOK.agree {before after : env.Environment} (keys : NameKeysOK bef
     rw [nameGet_agree environment]
     exact keys.spelling sp fixed n q (by simpa only [sameKeys] using denoted)
       (by simpa only [sameNames] using named)
-
-/-- The core reads an environment only through what agreeing environments share, and the name arenas'
-backing (in memory or mapped). -/
-theorem InputCore.envAgree {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat} {ev' : env.Environment}
-    (hc : InputCore inp rows k) (hE : EnvAgrees ev' inp.env)
-    (hcc : ev'.checking_cache = none ∨ ev'.checking_cache = inp.env.checking_cache)
-    (hwN : ArenaWF ev'.names) (hwK : ArenaWF ev'.name_keys)
-    (hflat : ev'.names.base.flat.isNone = inp.env.names.base.flat.isNone ∧
-      ev'.name_keys.base.flat.isNone = inp.env.name_keys.base.flat.isNone)
-    (hcomp : ev'.compact_name_intern = inp.env.compact_name_intern) :
-    InputCore { inp with env := ev' } rows k := by
-  have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
-    intro β o o' he ho
-    subst ho
-    simpa using he
-  obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
-  have hv : ViewsIdle { inp with env := ev' } k := hc.views.congr rfl rfl
-  have hkeys : NameKeysOK ev' := NameKeysOK.agree hc.keys hE hwN hwK
-  have hcellK : ∀ i, arenaCell ev'.name_keys i = arenaCell inp.env.name_keys i := fun i => by
-    rw [arenaCell_eq_vals hwK, arenaCell_eq_vals hc.keys.tables.2.1, hE.2.2.2.2.2.2.2]
-  exact ⟨hc.rows.agree hE hcc,
-    fun n d hd => hc.partialShape n d ((lookupDeclInMap_agree hE n).symm.trans hd),
-    hkeys, by rw [hcomp]; exact hc.compactNone, hc.store, hc.levels, hc.inst,
-    ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, keep hflat.1 u10, keep hflat.2 u11,
-      (by rw [hE.2.2.2.1]; exact u12), (by rw [hE.2.2.2.2.2.1]; exact u13), (by rw [hE.2.1]; exact u14)⟩,
-    hv,
-    hc.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun i x hx => (by rw [hcellK]; exact hx),
-      fun n d hd => ⟨d, (lookupDeclInMap_agree hE n).trans hd⟩⟩ rfl hv⟩
 
 /-! ### Freezing the term arenas -/
 
@@ -449,31 +420,11 @@ theorem terms_freeze_backing {t t' : term.Terms} (h : term.Terms.freeze t = Resu
   exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18,
     hlL, hlF, hmL, hmF, h19⟩
 
-
 end Layered.Stateful
 
 namespace Layered.Session
 
 open Layered.Stateful
-
-/-- Freezing the term arenas keeps the core. -/
-theorem InputCore.freeze {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
-    {t' : term.Terms} (hc : InputCore inp rows k) (h : term.Terms.freeze inp.t = Result.ok t') :
-    InputCore { inp with t := t' } rows k := by
-  obtain ⟨hok, hlw, hinst, hcellN, hcellL, -, -, -, -, -⟩ := terms_freeze_ok hc.store hc.levels hc.inst h
-  obtain ⟨-, -, -, -, -, -, -, f1, f2, f3, f4, f5, f6, f7, -, -, -, -, -, fL, -, fM, -⟩ := terms_freeze_backing h
-  have keep : ∀ {β : Type} {o o' : Option β}, o'.isNone = o.isNone → o = none → o' = none := by
-    intro β o o' he ho
-    subst ho
-    simpa using he
-  obtain ⟨u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14⟩ := hc.unpacked
-  have hv : ViewsIdle { inp with t := t' } k := hc.views.congr rfl rfl
-  exact ⟨hc.rows, hc.partialShape, hc.keys, hc.compactNone, hok, hlw, hinst,
-    ⟨keep f1 u1, keep f2 u2, keep f3 u3, keep f4 u4, keep f5 u5, keep f6 u6, keep f7 u7, keep fL u8,
-      keep fM u9, u10, u11, u12, u13, u14⟩,
-    hv,
-    hc.fingerprintsTo ⟨fun i x hx => (by rw [hcellN]; exact hx), fun i x hx => (by rw [hcellL]; exact hx),
-      fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl hv⟩
 
 /-! ### Journaling the module views -/
 
@@ -623,98 +574,6 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
     simp [alloc.vec.Vec.len, he]
     rfl
 
-/-- New idle views replace the views of the core. -/
-theorem InputCore.withViews {inp : parse.Input} {rows : U32 → Option env.Decl} {k k' : Nat}
-    {mv : parse.views.ModuleViews} (hc : InputCore inp rows k) (hv : ViewsIdle { inp with views := mv } k') :
-    InputCore { inp with views := mv } rows k' :=
-  { rows := hc.rows, partialShape := hc.partialShape, keys := hc.keys, compactNone := hc.compactNone,
-    store := hc.store, levels := hc.levels, inst := hc.inst, unpacked := hc.unpacked, views := hv,
-    fingerprints := hc.fingerprintsTo ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩ rfl hv
-      }
-
-/-- A refused journal start only clears the checking cache. -/
-theorem begin_transaction_err {ev ev' : env.Environment} {e : error_ast.Error error.Diagnostic}
-    (h : env.Environment.begin_transaction ev = Result.ok (.Err e, ev')) :
-    ev' = { ev with checking_cache := none } := by
-  unfold env.Environment.begin_transaction at h
-  dsimp only at h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨b1, -, h⟩ := bind_eq_ok h
-  split at h
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
-  obtain ⟨b2, -, h⟩ := bind_eq_ok h
-  split at h
-  · obtain ⟨_, -, h⟩ := bind_eq_ok h
-    exact (Prod.mk.inj (Result.ok_injective h)).2.symm
-  iterate 10 obtain ⟨_, -, h⟩ := bind_eq_ok h
-  simp at h
-
-theorem envAgrees_cache (ev : env.Environment) : EnvAgrees { ev with checking_cache := none } ev :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-
-/-- Opening a checkpoint after its flush keeps the core, with one more open frame on success. -/
-theorem InputCore.checkpointAfterFlush {inp inp' : parse.Input} {rows : U32 → Option env.Decl}
-    {k : Nat} {snaps : List env.Environment} {owner : Option U64}
-    {r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)}
-    (hc : InputCore inp rows k) (hj : EnvJournaled inp.env snaps)
-    (h : parse.transaction.Input.checkpoint_after_flush inp owner = Result.ok (r, inp')) :
-    InputCore inp' rows (match r with | .Ok _ => k + 1 | .Err _ => k) := by
-  unfold parse.transaction.Input.checkpoint_after_flush at h
-  obtain ⟨r0, -, h⟩ := bind_eq_ok h
-  cases r0 with
-  | Err e =>
-    simp only at h
-    obtain ⟨e1, -, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact hc
-  | Ok o =>
-    simp only at h
-    obtain ⟨t, ht, h⟩ := bind_eq_ok h
-    have hf := hc.freeze ht
-    obtain ⟨⟨r1, e⟩, hbeg, h⟩ := bind_eq_ok h
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
-    cases r1 with
-    | Err e1 =>
-      simp only at h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have he := begin_transaction_err hbeg
-      subst he
-      exact hf.envAgree (envAgrees_cache _) (.inl rfl) hc.keys.tables.1 hc.keys.tables.2.1 ⟨rfl, rfl⟩ rfl
-    | Ok n =>
-      simp only at h
-      obtain ⟨im, -, h⟩ := bind_eq_ok h
-      obtain ⟨im1, -, h⟩ := bind_eq_ok h
-      obtain ⟨im2, -, h⟩ := bind_eq_ok h
-      obtain ⟨⟨mark, mv⟩, hmv, h⟩ := bind_eq_ok h
-      simp only [Aeneas.Std.uncurry_apply_pair] at h
-      obtain ⟨⟨parent, o'⟩, -, h⟩ := bind_eq_ok h
-      simp only [Aeneas.Std.uncurry_apply_pair] at h
-      obtain ⟨tc, -, h⟩ := bind_eq_ok h
-      obtain ⟨deps, -, h⟩ := bind_eq_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨-, hag, -, hwN, hwK, hcc⟩ := env_begin_journaled hj hc.keys.tables.1 hc.keys.tables.2.1 hbeg
-      obtain ⟨-, -, -, -, hfN, hfK⟩ :=
-        Layered.Stateful.env_begin_agrees hbeg hc.keys.tables.1 hc.keys.tables.2.1
-      have hcomp : e.compact_name_intern = inp.env.compact_name_intern := by
-        unfold env.Environment.begin_transaction at hbeg
-        dsimp only at hbeg
-        obtain ⟨_, -, hbeg⟩ := bind_eq_ok hbeg
-        obtain ⟨b1, -, hbeg⟩ := bind_eq_ok hbeg
-        split at hbeg
-        · obtain ⟨_, -, hbeg⟩ := bind_eq_ok hbeg
-          cases (Prod.mk.inj (Result.ok_injective hbeg)).1
-        obtain ⟨b2, -, hbeg⟩ := bind_eq_ok hbeg
-        split at hbeg
-        · obtain ⟨_, -, hbeg⟩ := bind_eq_ok hbeg
-          cases (Prod.mk.inj (Result.ok_injective hbeg)).1
-        iterate 10 obtain ⟨_, -, hbeg⟩ := bind_eq_ok hbeg
-        cases (Prod.mk.inj (Result.ok_injective hbeg)).2
-        rfl
-      have he := hf.envAgree hag (.inl hcc) hwN hwK ⟨hfN, hfK⟩ hcomp
-      have hw := he.withViews (ViewsIdle.begin he.views hmv)
-      exact hw.congr rfl rfl rfl rfl rfl
-
 /-! ### Committing the innermost checkpoint -/
 
 theorem map_commit_frame {K V : Type} {H : core.hash.Hash K} {E : core.cmp.Eq K} {S : storage.StableHash K}
@@ -803,18 +662,5 @@ theorem ViewsIdle.commit {inp : parse.Input} {k : Nat} {mark : parse.views.Views
     simpa using hnil
   · rw [hsome]
     exact ⟨Nat.pos_of_ne_zero fun h0 => hne (by rw [h0]; rfl), he, hv⟩
-
-/-- Committing the environment journal keeps the core. -/
-theorem InputCore.envCommit {inp : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
-    {snaps : List env.Environment} {e0 ev' : env.Environment} (hc : InputCore inp rows k)
-    (hj : EnvJournaled inp.env (snaps ++ [e0])) (h : env.Environment.commit_transaction inp.env = Result.ok ev') :
-    InputCore { inp with env := ev' } rows k := by
-  obtain ⟨-, hag, hn, hk, hcc⟩ := env_commit_journaled hj h
-  have hcomp : ev'.compact_name_intern = inp.env.compact_name_intern := by
-    unfold env.Environment.commit_transaction at h
-    iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    rfl
-  exact hc.envAgree hag (.inr hcc) (hn ▸ hc.keys.tables.1) (hk ▸ hc.keys.tables.2.1) ⟨by rw [hn], by rw [hk]⟩ hcomp
 
 end Layered.Session

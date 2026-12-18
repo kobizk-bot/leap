@@ -58,7 +58,7 @@ DELEGATIONS = {
     "limits.DECLARING.limitsCopy": "declaring_limits_copy",
     "alloc.io.buffered.IntoInnerError.into_error": "into_inner_error_into_error",
 }
-# Each key names its row in host-refinement.md. The loader gate checks the linked
+# Each key names its row in host-rows.tsv. The loader gate checks the linked
 # equation and the observable Rust delegation under the indicated interpretation.
 HOST_ROWS = {
     "flat.mapped.Mapped.Insts.CoreCloneClone.clone": "carrier identity; Stable backing across the original and its clones",
@@ -143,7 +143,7 @@ def classes():
     for n, thm in DELEGATIONS.items():
         rows[n] = ("boundary delegation", f"BoundaryDelegations.{thm}")
     for n, why in HOST_ROWS.items():
-        rows[n] = ("signed host row", f"host-refinement.md: {n}; {why}")
+        rows[n] = ("signed host row", f"host-rows.tsv: {n}; {why}")
     for n, why in CONTRACTS.items():
         rows[n] = ("contract row", why)
     for n, (direct, why) in SPECIFIED.items():
@@ -354,23 +354,25 @@ def refusal_premise(output):
             errors.append(f"refusal control {label} was accepted: {proc.stdout[-500:]}")
     return errors
 
-def missing_host_evidence(names, checked, plan_rows):
-    return set(names) - (checked & plan_rows)
+def missing_host_evidence(required, checked, host_rows):
+    return set(required) - {name for name, theorem in host_rows if (name, theorem) in checked}
 
 
-def check(output, inventory, direct, templates, fixtures, delegations, host, typefields, references, plan):
+def check(output, inventory, direct, templates, fixtures, delegations, host, typefields, references, host_rows):
     """The classes' premises on the stamped image: `fixtures` are the comparison fixtures, `delegations`,
     `host` and `typefields` the texts of `BoundaryDelegations.lean`, the host models and `TypeFields.lean`."""
     errors = []
     rows = classes()
-    plan_rows = set(re.findall(r"^\| `([^`]+)` \|", plan, re.M))
-    if missing := missing_host_evidence(HOST_ROWS, references, plan_rows):
-        errors.append(f"signed host rows missing a checked equation or stamped plan row: {sorted(missing)}")
+    required = set(HOST_ROWS)
+    if len(host_rows) != len(required) or {name for name, _ in host_rows} != required:
+        errors.append("host-rows.tsv must list each signed host symbol exactly once")
+    if missing := missing_host_evidence(required, references, host_rows):
+        errors.append(f"signed host rows missing a checked equation: {sorted(missing)}")
     # Removing either side of the relation must make a real row fail.
-    control = "flat.bad"
-    for checks, plan_names in ((references - {control}, plan_rows), (references, plan_rows - {control})):
-        if control not in missing_host_evidence(HOST_ROWS, checks, plan_names):
-            errors.append(f"host-row control accepted {control} without its equation or plan entry")
+    control = ("flat.bad", "LoaderHostRows.bad")
+    for checks, rows_in_table in ((references - {control}, host_rows), (references, set(host_rows) - {control})):
+        if control[0] not in missing_host_evidence(required, checks, rows_in_table):
+            errors.append("host-row control accepted flat.bad without its equation or table entry")
     if stale := sorted((set(rows) | FIXTURE_FIELDS | set(OBSERVED)) - set(inventory)):
         errors.append(f"classed rows that are not linked values: {stale}")
     if compared := sorted((set(rows) | FIXTURE_FIELDS | set(OBSERVED)) & direct):

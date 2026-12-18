@@ -1,6 +1,6 @@
 import Layered.Stateful.ModuleImport
 
-/-! Module flush and query simulations, using the shared returning-run frames (M6 §5.2). -/
+/-! Module flush and query simulations, using the shared returning-run frames. -/
 
 set_option autoImplicit false
 

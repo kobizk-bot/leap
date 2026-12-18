@@ -7,7 +7,7 @@ import Layered.Stateful.ModuleCheckpoint
 # Module artifact begin simulation (`begin_module_artifact_sim`)
 
 Twin-to-source rollback and active-view entry transfers and the simulation proof for
-`parse.artifact.Input.begin_module_artifact` (`stateful-layer-m6.md` §5.2).
+`parse.artifact.Input.begin_module_artifact`.
 -/
 
 namespace Layered.Stateful
@@ -6261,7 +6261,7 @@ private theorem enter_module_view_twin_sim
                     exact ⟨forward, backward, fun _ => entered, fun _ h => by cases h⟩
 
 /-- Packed Twin simulation for `parse.views.Input.enter_root_view` on both healthy (`RepM`) and
-poisoned (`RepMFailed`) inputs (`stateful-layer-m6.md` §5.2). -/
+poisoned (`RepMFailed`) inputs. -/
 theorem enter_root_view_twin_sim {blake3 : List UInt8 → Model.Digest}
     {own : Option InputId} {q rest : Cursor pureSignature}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -7000,8 +7000,8 @@ theorem open_module_artifact_checked
                   (fun _ _ => ⟨rfl, .inl rfl, .inr (.inr ⟨hFlushOK, rfl⟩),
                     by rw [show k.flushed.failed = false from hrep.notFailed.2]; exact hrep4Low⟩)⟩
 
-/-- Simulation of `begin_module_artifact` over `BodyRun` and `SimpleReplies` (`stateful-layer-m6.md`
-§5.2): flushes pending jobs, opens the paired `(modOuter, modInner)` checkpoints with fresh drawn
+/-- Simulation of `begin_module_artifact` over `BodyRun` and `SimpleReplies`: flushes pending
+jobs, opens the paired `(modOuter, modInner)` checkpoints with fresh drawn
 owners (`publication` then `module`), enters `M`'s view, exposes exact `g'.marks` and bidirectional
 arena preservation for the two newly opened marks, and simulates `KM.Step.beginModule` /
 `beginModuleRefused*`. -/

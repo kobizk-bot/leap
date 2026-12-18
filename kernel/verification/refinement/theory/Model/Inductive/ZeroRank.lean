@@ -5,7 +5,7 @@ public import Model.Inductive.CtorValidProof
 public import SessionTheory.ListLemmas
 
 /-!
-# The rank of the zero graph (milestone 1c §5, `zero-graph.md` §§3–7)
+# The rank of the zero graph
 
 Recursive targets of the certificate (`recTarget_sib`, `recTarget_aux`), the rank of an
 all-ordinary or nested registry, the IH slots of the block (`zero_ihChild`), and the assembly of

@@ -37,10 +37,6 @@ def Slot.rank {ℓ : Nat} : Slot ι ℓ → Nat
   | .ctor .. => 1
   | .recr .. => 2
 
-@[simp] theorem Slot.rank_instL {ℓ' ℓ : Nat} (lv : Param ℓ' → Level ℓ) (x : Slot ι ℓ') :
-    (x.instL lv).rank = x.rank := by
-  cases x <;> rfl
-
 end Leap.SessionTheory
 
 namespace Metalean
@@ -110,43 +106,6 @@ theorem mono (hPQ : ∀ x, P x → Q x) {n : Nat} {e : Expr (ζ₀.snoc (.induct
   | app _ _ ih₁ ih₂ | lam _ _ ih₁ ih₂ | forallE _ _ ih₁ ih₂ => exact ⟨ih₁ h.1, ih₂ h.2⟩
   | letE _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁ h.1, ih₂ h.2.1, ih₃ h.2.2⟩
 
-theorem and {n : Nat} {e : Expr (ζ₀.snoc (.inductive ι)) ℓ n} (hP : e.SlotsIn P) (hQ : e.SlotsIn Q) :
-    e.SlotsIn fun x => P x ∧ Q x := by
-  induction e with
-  | var | sort | const => trivial
-  | ind η _ _ _ _ ihps ihis =>
-    cases η with
-    | here => exact ⟨⟨hP.1, hQ.1⟩, fun i => ihps i (hP.2.1 i) (hQ.2.1 i), fun i => ihis i (hP.2.2 i) (hQ.2.2 i)⟩
-    | there _ => exact ⟨fun i => ihps i (hP.1 i) (hQ.1 i), fun i => ihis i (hP.2 i) (hQ.2 i)⟩
-  | ctor η _ _ _ _ _ _ ihps ihf ihr =>
-    cases η with
-    | here =>
-      exact ⟨⟨hP.1, hQ.1⟩, fun i => ihps i (hP.2.1 i) (hQ.2.1 i), fun i => ihf i (hP.2.2.1 i) (hQ.2.2.1 i),
-        fun i => ihr i (hP.2.2.2 i) (hQ.2.2.2 i)⟩
-    | there _ =>
-      exact ⟨fun i => ihps i (hP.1 i) (hQ.1 i), fun i => ihf i (hP.2.1 i) (hQ.2.1 i),
-        fun i => ihr i (hP.2.2 i) (hQ.2.2 i)⟩
-  | recr η _ _ _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
-    cases η with
-    | here =>
-      exact ⟨⟨hP.1, hQ.1⟩, fun i => ihps i (hP.2.1 i) (hQ.2.1 i), fun t => ihms t (hP.2.2.1 t) (hQ.2.2.1 t),
-        fun t c => ihmins t c (hP.2.2.2.1 t c) (hQ.2.2.2.1 t c), fun i => ihis i (hP.2.2.2.2.1 i) (hQ.2.2.2.2.1 i),
-        ihmaj hP.2.2.2.2.2 hQ.2.2.2.2.2⟩
-    | there _ =>
-      exact ⟨fun i => ihps i (hP.1 i) (hQ.1 i), fun t => ihms t (hP.2.1 t) (hQ.2.1 t),
-        fun t c => ihmins t c (hP.2.2.1 t c) (hQ.2.2.1 t c), fun i => ihis i (hP.2.2.2.1 i) (hQ.2.2.2.1 i),
-        ihmaj hP.2.2.2.2 hQ.2.2.2.2⟩
-  | quot _ _ _ _ ihα ihr => exact ⟨ihα hP.1 hQ.1, ihr hP.2 hQ.2⟩
-  | quotMk _ _ _ _ _ ihα ihr iha => exact ⟨ihα hP.1 hQ.1, ihr hP.2.1 hQ.2.1, iha hP.2.2 hQ.2.2⟩
-  | quotLift _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
-    exact ⟨ihα hP.1 hQ.1, ihr hP.2.1 hQ.2.1, ihβ hP.2.2.1 hQ.2.2.1, ihf hP.2.2.2.1 hQ.2.2.2.1,
-      ihh hP.2.2.2.2.1 hQ.2.2.2.2.1, iha hP.2.2.2.2.2 hQ.2.2.2.2.2⟩
-  | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
-    exact ⟨ihα hP.1 hQ.1, ihr hP.2.1 hQ.2.1, ihβ hP.2.2.1 hQ.2.2.1, ihf hP.2.2.2.1 hQ.2.2.2.1,
-      iha hP.2.2.2.2 hQ.2.2.2.2⟩
-  | app _ _ ih₁ ih₂ | lam _ _ ih₁ ih₂ | forallE _ _ ih₁ ih₂ => exact ⟨ih₁ hP.1 hQ.1, ih₂ hP.2 hQ.2⟩
-  | letE _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁ hP.1 hQ.1, ih₂ hP.2.1 hQ.2.1, ih₃ hP.2.2 hQ.2.2⟩
-
 theorem rename {m n : Nat} (ρ : Ren m n) {e : Expr (ζ₀.snoc (.inductive ι)) ℓ m} (h : e.SlotsIn P) :
     (e.rename ρ).SlotsIn P := by
   induction e generalizing n with
@@ -179,16 +138,6 @@ theorem rename {m n : Nat} (ρ : Ren m n) {e : Expr (ζ₀.snoc (.inductive ι))
 
 theorem wk {n : Nat} {e : Expr (ζ₀.snoc (.inductive ι)) ℓ n} (h : e.SlotsIn P) : e.wk.SlotsIn P :=
   h.rename _
-
-theorem wkN {n : Nat} {e : Expr (ζ₀.snoc (.inductive ι)) ℓ n} (h : e.SlotsIn P) (k : Nat) :
-    (e.wkN k).SlotsIn P := by
-  rw [Expr.wkN_eq_rename]; exact h.rename _
-
-theorem wkClosed {n : Nat} {e : Expr (ζ₀.snoc (.inductive ι)) ℓ 0} (h : e.SlotsIn P) :
-    (e.wkClosed (n := n)).SlotsIn P := by
-  induction n with
-  | zero => exact h
-  | succ n ih => exact ih.wk
 
 theorem subst {m n : Nat} {σ : Subst (ζ₀.snoc (.inductive ι)) ℓ m n} (hσ : ∀ v, (σ v).SlotsIn P)
     {e : Expr (ζ₀.snoc (.inductive ι)) ℓ m} (h : e.SlotsIn P) : (e.subst σ).SlotsIn P := by
@@ -258,50 +207,6 @@ theorem of_subst {m n : Nat} {σ : Subst (ζ₀.snoc (.inductive ι)) ℓ m n}
     exact ⟨ihα h.1, ihr h.2.1, ihβ h.2.2.1, ihf h.2.2.2.1, iha h.2.2.2.2⟩
   | app _ _ ih₁ ih₂ => exact ⟨ih₁ h.1, ih₂ h.2⟩
   | lam _ _ ih₁ ih₂ | forallE _ _ ih₁ ih₂ => exact ⟨ih₁ h.1, ih₂ h.2⟩
-  | letE _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁ h.1, ih₂ h.2.1, ih₃ h.2.2⟩
-
-theorem inst {n : Nat} {e : Expr (ζ₀.snoc (.inductive ι)) ℓ (n + 1)} {a : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
-    (he : e.SlotsIn P) (ha : a.SlotsIn P) : (e.inst a).SlotsIn P := by
-  refine he.subst fun v => ?_
-  refine Fin.lastCases ?_ (fun w => ?_) v
-  · simpa [Subst.extend_last] using ha
-  · simp only [Subst.extend_castSucc, Subst.id]; trivial
-
-theorem apps {n k : Nat} {f : Expr (ζ₀.snoc (.inductive ι)) ℓ n} {xs : Fin k → Expr (ζ₀.snoc (.inductive ι)) ℓ n}
-    (hf : f.SlotsIn P) (hxs : ∀ i, (xs i).SlotsIn P) : (f.apps xs).SlotsIn P := by
-  induction k with
-  | zero => simpa using hf
-  | succ k ih =>
-    rw [Expr.apps_last]
-    exact ⟨ih (fun i => hxs i.castSucc), hxs _⟩
-
-theorem instL {ℓ' : Nat} (lv : Param ℓ' → Level ℓ) {P : Slot ι ℓ → Prop} {n : Nat}
-    {e : Expr (ζ₀.snoc (.inductive ι)) ℓ' n} (h : e.SlotsIn fun x => P (x.instL lv)) : (e{lv}).SlotsIn P := by
-  induction e with
-  | var | sort | const => trivial
-  | ind η _ _ _ _ ihps ihis =>
-    cases η with
-    | here => exact ⟨h.1, fun i => ihps i (h.2.1 i), fun i => ihis i (h.2.2 i)⟩
-    | there _ => exact ⟨fun i => ihps i (h.1 i), fun i => ihis i (h.2 i)⟩
-  | ctor η _ _ _ _ _ _ ihps ihf ihr =>
-    cases η with
-    | here => exact ⟨h.1, fun i => ihps i (h.2.1 i), fun i => ihf i (h.2.2.1 i), fun i => ihr i (h.2.2.2 i)⟩
-    | there _ => exact ⟨fun i => ihps i (h.1 i), fun i => ihf i (h.2.1 i), fun i => ihr i (h.2.2 i)⟩
-  | recr η _ _ _ _ _ _ _ _ ihps ihms ihmins ihis ihmaj =>
-    cases η with
-    | here =>
-      exact ⟨h.1, fun i => ihps i (h.2.1 i), fun t => ihms t (h.2.2.1 t),
-        fun t c => ihmins t c (h.2.2.2.1 t c), fun i => ihis i (h.2.2.2.2.1 i), ihmaj h.2.2.2.2.2⟩
-    | there _ =>
-      exact ⟨fun i => ihps i (h.1 i), fun t => ihms t (h.2.1 t),
-        fun t c => ihmins t c (h.2.2.1 t c), fun i => ihis i (h.2.2.2.1 i), ihmaj h.2.2.2.2⟩
-  | quot _ _ _ _ ihα ihr => exact ⟨ihα h.1, ihr h.2⟩
-  | quotMk _ _ _ _ _ ihα ihr iha => exact ⟨ihα h.1, ihr h.2.1, iha h.2.2⟩
-  | quotLift _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
-    exact ⟨ihα h.1, ihr h.2.1, ihβ h.2.2.1, ihf h.2.2.2.1, ihh h.2.2.2.2.1, iha h.2.2.2.2.2⟩
-  | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
-    exact ⟨ihα h.1, ihr h.2.1, ihβ h.2.2.1, ihf h.2.2.2.1, iha h.2.2.2.2⟩
-  | app _ _ ih₁ ih₂ | lam _ _ ih₁ ih₂ | forallE _ _ ih₁ ih₂ => exact ⟨ih₁ h.1, ih₂ h.2⟩
   | letE _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁ h.1, ih₂ h.2.1, ih₃ h.2.2⟩
 
 /-- An expression mapped from the predecessor has no node at the new head. -/

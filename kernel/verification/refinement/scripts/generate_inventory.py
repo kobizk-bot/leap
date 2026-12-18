@@ -41,7 +41,7 @@ def sha256(p: pathlib.Path) -> str:
 
 def closure_digest_names(models: list[str]) -> list[str]:
     """The files whose SHA-256 digests `inventory/m1-closure.stamp` records, relative to the refinement root: the
-    generated kernel and its stamp, both external templates and the reviewed external declarations, the model root,
+    generated kernel and its stamp, both external templates, the reviewed declarations and host rows, the model root,
     the two inventory tables, every model file in `models`, and the Lake manifest, whose pinned Aeneas library is the
     backend the closure is elaborated against."""
     return [
@@ -53,6 +53,7 @@ def closure_digest_names(models: list[str]) -> list[str]:
         "generated/Kernel/FunsExternal_Template.lean",
         "generated/Kernel/TypesExternal.lean",
         "generated/Kernel/FunsExternal.lean",
+        "scripts/external_values/host-rows.tsv",
         "models/KernelModel.lean",
         "inventory/m1-closure.tsv",
         "inventory/m1-callsites.tsv",

@@ -5,7 +5,7 @@ public import Model.Pred
 /-!
 # Queries and their postconditions
 
-Milestone 1a §6.6: `Query`, `QueryAnswer`, `peelBinders`, `peelPis`, `peelLams`, `PeelTeleReads`,
+`Query`, `QueryAnswer`, `peelBinders`, `peelPis`, `peelLams`, `PeelTeleReads`,
 `LocalTeleWF`, `ReturnedDomainsMatch`, and `Answers`.
 -/
 

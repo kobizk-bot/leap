@@ -77,7 +77,7 @@ private theorem stage_store_run_generation {self : parse.Input} {st : nbe.Store}
     cases Result.ok_injective hv
     exact g
 
-/-- §1.4 S0 on the generated run: the store `take_package_store` records is selected at the context's generation
+/-- S0 on the generated run: the store `take_package_store` records is selected at the context's generation
 (`stage_store` runs `nbe.Store.for_context`, and `native::record` changes only the native verdicts), and the
 recorded input keeps the context. -/
 theorem package_store_tagP {s₁ s : parse.Input} {checks : nbe.Store}
@@ -500,7 +500,7 @@ theorem check_block_literals_src {inp s' : parse.Input} {rows : U32 → Option e
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h1)
     rfl
 
-/-- §1.7, S0 literal check on the generated run (`inductive.rs:838-853`, `.Generated`): a run on a legal cursor is
+/-- S0 literal check on the generated run (`inductive.rs:838-853`, `.Generated`): a run on a legal cursor is
 the source call for the same result and input (so it changes only the string-package flag,
 `check_block_literals_spk`), and an accepting run keeps the literal admission of its input. The common core and the
 view reads supply the guarded backing of the row T transfer of `check_string_literals`; on a false-to-true flag change the

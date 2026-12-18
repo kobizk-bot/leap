@@ -900,16 +900,16 @@ private theorem allowedLeaf_of_env_eq {en₁ en₂ : nbe.Engine} {K : U32 → Pr
     AllowedLeaf (engineWorld en₁) K AllowNat AllowStr x ↔ AllowedLeaf (engineWorld en₂) K AllowNat AllowStr x :=
   allowedLeaf_of_decl_eq (engineWorld_decl_eq_of_env h)
 
-private theorem goodVal_mono_free_aux {W : World} {K : U32 → Prop} {AllowNat AllowStr : Prop}
+private theorem goodVal_mono_free_aux {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop}
     {F₁ F₂ : Nat → Prop} (hF : ∀ i, F₁ i → F₂ i) :
     ∀ n : Nat,
-      (∀ h : CHead, sizeOf h < n → GoodHead W K AllowNat AllowStr F₁ h → GoodHead W K AllowNat AllowStr F₂ h) ∧
-      (∀ v : CVal, sizeOf v < n → GoodVal W K AllowNat AllowStr F₁ v → GoodVal W K AllowNat AllowStr F₂ v) ∧
-      (∀ args : List CVal, sizeOf args < n → GoodSpine W K AllowNat AllowStr F₁ args → GoodSpine W K AllowNat AllowStr F₂ args) ∧
+      (∀ h : CHead, sizeOf h < n → GoodHead W K P_proj AllowNat AllowStr F₁ h → GoodHead W K P_proj AllowNat AllowStr F₂ h) ∧
+      (∀ v : CVal, sizeOf v < n → GoodVal W K P_proj AllowNat AllowStr F₁ v → GoodVal W K P_proj AllowNat AllowStr F₂ v) ∧
+      (∀ args : List CVal, sizeOf args < n → GoodSpine W K P_proj AllowNat AllowStr F₁ args → GoodSpine W K P_proj AllowNat AllowStr F₂ args) ∧
       (∀ (P : Nat → Prop) (j : Nat) (args : List CVal), sizeOf args < n →
-        GoodRecSpine W K AllowNat AllowStr F₁ P j args → GoodRecSpine W K AllowNat AllowStr F₂ P j args) ∧
+        GoodRecSpine W K P_proj AllowNat AllowStr F₁ P j args → GoodRecSpine W K P_proj AllowNat AllowStr F₂ P j args) ∧
       (∀ (P : Nat → Prop) (k : Nat) (cs : List (Option CVal)), sizeOf cs < n →
-        GoodCellsFor W K AllowNat AllowStr F₁ P k cs → GoodCellsFor W K AllowNat AllowStr F₂ P k cs)
+        GoodCellsFor W K P_proj AllowNat AllowStr F₁ P k cs → GoodCellsFor W K P_proj AllowNat AllowStr F₂ P k cs)
   | 0 => ⟨fun _ h => absurd h (Nat.not_lt_zero _),
       fun _ h => absurd h (Nat.not_lt_zero _),
       fun _ h => absurd h (Nat.not_lt_zero _),
@@ -923,9 +923,9 @@ private theorem goodVal_mono_free_aux {W : World} {K : U32 → Prop} {AllowNat A
       | rigid _ ty => exact ihV ty (by simp at hs; omega) hg
       | loc _ _ ty _ =>
         exact ⟨hF _ hg.1, ihV ty (by simp at hs; omega) hg.2.1,
-          fun e he => constAllowed_mono_free hF (hg.2.2 e he)⟩
+          fun e he => ⟨constAllowed_mono_free hF (hg.2.2 e he).1, (hg.2.2 e he).2⟩⟩
       | const _ _ _ => exact hg
-      | proj _ _ recv => exact ihV recv (by simp at hs; omega) hg
+      | proj _ _ recv => exact ⟨hg.1, ihV recv (by simp at hs; omega) hg.2⟩
     · intro v hs hg
       cases v with
       | neutral h args =>
@@ -939,17 +939,17 @@ private theorem goodVal_mono_free_aux {W : World} {K : U32 → Prop} {AllowNat A
         cases σ with
         | mk _ cs =>
           rcases hg with ⟨hd, hb, hcd, hcb⟩ | ⟨k, oa, fv, xa, ht, ho, hf, hc⟩
-          · exact .inl ⟨constAllowed_mono_free hF hd, constAllowed_mono_free hF hb,
+          · exact .inl ⟨⟨constAllowed_mono_free hF hd.1, hd.2⟩, ⟨constAllowed_mono_free hF hb.1, hb.2⟩,
               ihC _ 0 cs (by simp at hs; omega) hcd, ihC _ 0 cs (by simp at hs; omega) hcb⟩
           · exact .inr ⟨k, oa, fv, xa, ht, ho, hf, ihC _ 0 cs (by simp at hs; omega) hc⟩
       | pi _ σ _ =>
         cases σ with
         | mk _ cs =>
-          exact ⟨constAllowed_mono_free hF hg.1, constAllowed_mono_free hF hg.2.1,
+          exact ⟨⟨constAllowed_mono_free hF hg.1.1, hg.1.2⟩, ⟨constAllowed_mono_free hF hg.2.1.1, hg.2.1.2⟩,
             ihC _ 0 cs (by simp at hs; omega) hg.2.2.1, ihC _ 0 cs (by simp at hs; omega) hg.2.2.2⟩
       | lamType _ _ _ => exact hg
       | sort _ => trivial
-      | nat _ => trivial
+      | nat _ => exact hg
       | str _ => exact hg
       | unused => trivial
     · intro args hs hg
@@ -973,9 +973,9 @@ private theorem goodVal_mono_free_aux {W : World} {K : U32 → Prop} {AllowNat A
           exact ⟨fun hp => ihV a (by simp at hs; omega) (hg.1 hp),
             ihC P (k + 1) rest (by simp at hs; omega) hg.2⟩
 
-private theorem goodVal_mono_free {W : World} {K : U32 → Prop} {AllowNat AllowStr : Prop}
+private theorem goodVal_mono_free {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop}
     {F₁ F₂ : Nat → Prop} (hF : ∀ i, F₁ i → F₂ i) (v : CVal) :
-    GoodVal W K AllowNat AllowStr F₁ v → GoodVal W K AllowNat AllowStr F₂ v :=
+    GoodVal W K P_proj AllowNat AllowStr F₁ v → GoodVal W K P_proj AllowNat AllowStr F₂ v :=
   (goodVal_mono_free_aux hF (sizeOf v + 1)).2.1 v (Nat.lt_succ_self _)
 
 /-- `PhysApps` lifts along node-table extension. -/
@@ -1077,13 +1077,12 @@ private theorem cTermConsts_back {n₁ n₂ : U32 → Option expr_ast.Node} {nod
     obtain ⟨_, _, hs⟩ := raw_inv hnd hr
     exact .projRecv ((hn _).trans hnd) (ih hs)
 
-/-- `ConeWorld` is preserved across any `QuotePost` (term/level arena growth with unchanged
-environment, context, and known table). -/
-private theorem ConeWorld.of_quotePost {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx}
-    {en en' : nbe.Engine} {K : U32 → Prop} {AllowNat AllowStr : Prop}
-    (hCW : ConeWorld (engineWorld en) K AllowNat AllowStr) (ho : OuterOK rows en)
-    (hq : QuotePost rows G Δ en en' G') :
-    ConeWorld (engineWorld en') K AllowNat AllowStr := by
+/-- `ConeEvalWorld` is preserved across any `QuotePost` when `P_proj` is preserved pointwise. -/
+private theorem ConeEvalWorld.of_quotePost {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx}
+    {en en' : nbe.Engine} {K P P' : U32 → Prop} {AllowNat AllowStr : Prop}
+    (hCW : ConeEvalWorld (engineWorld en) K P AllowNat AllowStr) (ho : OuterOK rows en)
+    (hq : QuotePost rows G Δ en en' G') (hP : ∀ c, P c → P' c) :
+    ConeEvalWorld (engineWorld en') K P' AllowNat AllowStr := by
   have hdeclEq : (engineWorld en').decl = (engineWorld en).decl :=
     engineWorld_decl_eq_of_env hq.env
   have hknownEq : (engineWorld en').known = (engineWorld en).known := by
@@ -1093,22 +1092,20 @@ private theorem ConeWorld.of_quotePost {rows : U32 → Option env.Decl} {G G' : 
   have hSafeAlEq : ∀ c, SafeAllowed (engineWorld en') K c ↔ SafeAllowed (engineWorld en) K c := by
     intro c; simp only [SafeAllowed, hSafeEq]
   have hCA : ∀ e, TermClosed en.t e →
-      ConstAllowed (engineWorld en) K AllowNat AllowStr (fun _ => False) e →
-      ConstAllowed (engineWorld en') K AllowNat AllowStr (fun _ => False) e := by
-    intro e hcl hca
+      Allowed (engineWorld en) K P AllowNat AllowStr (fun _ => False) e →
+      Allowed (engineWorld en') K P' AllowNat AllowStr (fun _ => False) e := by
+    intro e hcl hal
     obtain ⟨raw, hr, hfb⟩ := hcl
     have hsc := RawScoped.of_closed (F := fun _ => False) ⟨raw, hr, hfb⟩ hq.xN
-    refine ⟨fun c hc => (hSafeAlEq c).mpr (hca.1 c (cTermConsts_back (fun x y h => hq.xN.cells x.val y h) (fun _ => rfl) hc hr)),
+    refine ⟨⟨fun c hc => (hSafeAlEq c).mpr (hal.1.1 c (cTermConsts_back (fun x y h => hq.xN.cells x.val y h) (fun _ => rfl) hc hr)),
       fun i hi => ?_,
-      fun hnat => hca.2.2.1 ((termHasLit_nat_iff_leafIn (fun _ => rfl) hr).mpr ((termHasLit_nat_iff_leafIn (fun _ => rfl) (hr.mono hq.xN.cells)).mp hnat)),
-      fun hstr => hca.2.2.2 ((cTermHasStr_iff_leafIn (fun _ => rfl) hr).mpr ((cTermHasStr_iff_leafIn (fun _ => rfl) (hr.mono hq.xN.cells)).mp hstr))⟩
+      fun hnat => hal.1.2.2.1 ((termHasLit_nat_iff_leafIn (fun _ => rfl) hr).mpr ((termHasLit_nat_iff_leafIn (fun _ => rfl) (hr.mono hq.xN.cells)).mp hnat)),
+      fun hstr => hal.1.2.2.2 ((cTermHasStr_iff_leafIn (fun _ => rfl) hr).mpr ((cTermHasStr_iff_leafIn (fun _ => rfl) (hr.mono hq.xN.cells)).mp hstr))⟩,
+      fun c hc => (hal.2 c (cTermNames_back (fun x y h => hq.xN.cells x.val y h) (fun _ => rfl) hc hr)).imp
+        (hSafeAlEq c).mpr (hP c)⟩
     obtain ⟨v, _, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hi (hr.mono hq.xN.cells)
     exact hsc.of_raw (hr.mono hq.xN.cells) v hv
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hCW.strToNat, ?_, ?_⟩
-  · intro n d hd hs hKn
-    rw [hdeclEq] at hd
-    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some ho.env.table hd
-    exact hCA d'.ty (ho.env.tyClosed n d' hr) (hCW.declTy n _ hd hs hKn)
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, hCW.strToNat, ?_, ?_⟩
   · intro n d val hints hd hs hKn hk
     rw [hdeclEq] at hd
     obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some ho.env.table hd
@@ -1118,6 +1115,9 @@ private theorem ConeWorld.of_quotePost {rows : U32 → Option env.Decl} {G G' : 
     obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some ho.env.table hd
     exact hCA r.rhs (ho.env.rhsClosed n d' np ni nm nmin rules k ind r hr hk hrMem)
       (hCW.recSafeRhs n _ np ni nm nmin rules k ind r hd hs hKn hk hrMem)
+  · intro n d np ni nm nmin rules k ind hd hk
+    rw [hdeclEq] at hd
+    exact hP ind (hCW.recOwner n d np ni nm nmin rules k ind hd hk)
   · intro n d np ni nm nmin rules k ind r hd hns hk hrMem
     rw [hdeclEq] at hd
     obtain ⟨body, mvar, fvars, ihs, mj, hlams, happs, hmvar, hmj, hfvs, hihs⟩ :=
@@ -1155,10 +1155,6 @@ private theorem ConeWorld.of_quotePost {rows : U32 → Option env.Decl} {G G' : 
   · intro n d np ni nm nmin rules ind r hd hk hrMem
     rw [hdeclEq] at hd
     exact hCW.recKZero n d np ni nm nmin rules ind r hd hk hrMem
-  · intro n d np ni ctors rec refl nst all res idx ctor hd hs hKn hk hct
-    rw [hdeclEq] at hd
-    obtain ⟨hsC, hKC⟩ := hCW.indCtorAllowed n d np ni ctors rec refl nst all res idx ctor hd hs hKn hk hct
-    exact ⟨(hSafeEq ctor).mpr hsC, hKC⟩
   · refine ⟨fun n hn => (hSafeAlEq n).mpr (hCW.knownAllowed.1 n (by rwa [hknownEq] at hn)),
       fun n hn => (hSafeAlEq n).mpr (hCW.knownAllowed.2.1 n (by rwa [hknownEq] at hn)),
       fun n hn => (hSafeAlEq n).mpr (hCW.knownAllowed.2.2.1 n (by rwa [hknownEq] at hn)),
@@ -1186,6 +1182,53 @@ private theorem ConeWorld.of_quotePost {rows : U32 → Option env.Decl} {G G' : 
     · exact .inl h
     · exact .inr fun ctor cd cparent cparamsU fields hns hcd hck =>
         h ctor cd cparent cparamsU fields (by rwa [← hknownEq]) (by rwa [← hdeclEq]) hck
+
+/-- `ConeWorld` is preserved across any `QuotePost` (term/level arena growth with unchanged
+environment and known-name table). -/
+private theorem ConeWorld.of_quotePost {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx}
+    {en en' : nbe.Engine} {K : U32 → Prop} {AllowNat AllowStr : Prop}
+    (hCW : ConeWorld (engineWorld en) K AllowNat AllowStr) (ho : OuterOK rows en)
+    (hq : QuotePost rows G Δ en en' G') :
+    ConeWorld (engineWorld en') K AllowNat AllowStr := by
+  have hdeclEq : (engineWorld en').decl = (engineWorld en).decl :=
+    engineWorld_decl_eq_of_env hq.env
+  have hSafeEq : ∀ c, SafeDecl (engineWorld en') c ↔ SafeDecl (engineWorld en) c := by
+    intro c; simp only [SafeDecl, hdeclEq]
+  have hSafeAlEq : ∀ c, SafeAllowed (engineWorld en') K c ↔ SafeAllowed (engineWorld en) K c := by
+    intro c; simp only [SafeAllowed, hSafeEq]
+  refine {
+    toConeEvalWorld := hCW.toConeEvalWorld.of_quotePost ho hq (fun _ h => h),
+    declTy := ?_, indCtorAllowed := ?_ }
+  · intro n d hd hs hKn
+    rw [hdeclEq] at hd
+    obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some ho.env.table hd
+    obtain ⟨raw, hraw, hfb⟩ := ho.env.tyClosed n d' hr
+    have hsc := RawScoped.of_closed (F := fun _ => False) ⟨raw, hraw, hfb⟩ hq.xN
+    have hca := hCW.declTy n _ hd hs hKn
+    refine ⟨fun c hc => (hSafeAlEq c).mpr (hca.1 c (cTermConsts_back (fun x y h => hq.xN.cells x.val y h) (fun _ => rfl) hc hraw)),
+      fun i hi => ?_,
+      fun hnat => hca.2.2.1 ((termHasLit_nat_iff_leafIn (fun _ => rfl) hraw).mpr ((termHasLit_nat_iff_leafIn (fun _ => rfl) (hraw.mono hq.xN.cells)).mp hnat)),
+      fun hstr => hca.2.2.2 ((cTermHasStr_iff_leafIn (fun _ => rfl) hraw).mpr ((cTermHasStr_iff_leafIn (fun _ => rfl) (hraw.mono hq.xN.cells)).mp hstr))⟩
+    obtain ⟨v, _, hv⟩ := freeIn_of_cTermFrees (fun _ => rfl) hi (hraw.mono hq.xN.cells)
+    exact hsc.of_raw (hraw.mono hq.xN.cells) v hv
+  · intro n d np ni ctors rec refl nst all res idx ctor hd hs hKn hk hct
+    rw [hdeclEq] at hd
+    obtain ⟨hsC, hKC⟩ := hCW.indCtorAllowed n d np ni ctors rec refl nst all res idx ctor hd hs hKn hk hct
+    exact ⟨(hSafeEq ctor).mpr hsC, hKC⟩
+
+/-- Either a full typed `ConeWorld` or a direct operational `ConeEvalWorld` with `P_proj := SafeAllowed`. -/
+private abbrev ConeHyp (W : World) (K : U32 → Prop) (AllowNat AllowStr : Prop) : Prop :=
+  ConeWorld W K AllowNat AllowStr ∨ ConeEvalWorld W K (SafeAllowed W K) AllowNat AllowStr
+
+private theorem ConeHyp.of_quotePost {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx}
+    {en en' : nbe.Engine} {K : U32 → Prop} {AllowNat AllowStr : Prop}
+    (hCH : ConeHyp (engineWorld en) K AllowNat AllowStr) (ho : OuterOK rows en)
+    (hq : QuotePost rows G Δ en en' G') :
+    ConeHyp (engineWorld en') K AllowNat AllowStr :=
+  match hCH with
+  | .inl hCW => .inl (hCW.of_quotePost ho hq)
+  | .inr hCE => .inr (hCE.of_quotePost ho hq (fun c hc => by
+      simpa [SafeAllowed, SafeDecl, engineWorld_decl_eq_of_env hq.env] using hc))
 
 /-- A scoped term with `RawLeafIn (AllowedLeaf W K AllowNat AllowStr)` satisfies `TermAllowed`. -/
 private theorem rawLeafIn_to_termAllowed {en : nbe.Engine} {e : U32} {K : U32 → Prop}
@@ -1216,17 +1259,17 @@ private theorem rawLeafIn_of_termAllowed {en : nbe.Engine} {e : U32} {raw : RawT
   | str => exact h.2.2.2 ((cTermHasStr_iff_leafIn hn hr).mpr hx)
 
 /-- Strong-induction bridge from `LocalsScoped` + `LocalsLeafIn` on `en.locals` to
-`LocalsAllowed` on `G.locals` in any `ConeWorld`. -/
+`LocalsAllowedFor` on `G.locals` in any `ConeEvalWorld`. -/
 private theorem localsAllowed_of_rawLeafIn {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
-    {K : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop}
+    {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop}
     (hinv : Inv (engineWorld en) G Δ en)
-    (hCW : ConeWorld (engineWorld en) K AllowNat AllowStr)
+    (hCW : ConeEvalWorld (engineWorld en) K P_proj AllowNat AllowStr)
     (hs : LocalsScoped en.t.scope en.locals.val F)
     (hc : LocalsLeafIn en.t.scope en.locals.val (AllowedLeaf (engineWorld en) K AllowNat AllowStr) F) :
-    LocalsAllowed (engineWorld en) G.locals Δ.context K AllowNat AllowStr F := by
+    LocalsAllowedFor (engineWorld en) G.locals Δ.context K P_proj AllowNat AllowStr F := by
   have hk : ∀ k, ∀ lid l, G.locals Δ.context lid = some l → l.index = k → F k →
-      GoodVal (engineWorld en) K AllowNat AllowStr (fun i => F i ∧ i < k) l.ty ∧
-        ∀ e, l.value = some e → ConstAllowed (engineWorld en) K AllowNat AllowStr (fun i => F i ∧ i < k) e := by
+      GoodVal (engineWorld en) K P_proj AllowNat AllowStr (fun i => F i ∧ i < k) l.ty ∧
+        ∀ e, l.value = some e → Allowed (engineWorld en) K P_proj AllowNat AllowStr (fun i => F i ∧ i < k) e := by
     intro k
     induction k using Nat.strong_induction_on with
     | _ k ih =>
@@ -1235,19 +1278,72 @@ private theorem localsAllowed_of_rawLeafIn {G : Ghost} {Δ : Ctx} {en : nbe.Engi
       rw [hlk] at hget
       obtain ⟨hty, hval⟩ := hs k tyExpr l.value hget hFk
       obtain ⟨cty, cval⟩ := hc k tyExpr l.value hget hFk
-      have hLoc : LocalsAllowed (engineWorld en) G.locals Δ.context K AllowNat AllowStr (fun i => F i ∧ i < k) := by
+      have hLoc : LocalsAllowedFor (engineWorld en) G.locals Δ.context K P_proj AllowNat AllowStr (fun i => F i ∧ i < k) := by
         intro lid' l' hl' hF'
         obtain ⟨h1, h2⟩ := ih l'.index hF'.2 lid' l' hl' rfl hF'.1
         have hm : ∀ i, (F i ∧ i < l'.index) → F i ∧ i < k := fun i hi => ⟨hi.1, by omega⟩
-        exact ⟨goodVal_mono_free hm _ h1, fun e he => constAllowed_mono_free hm (h2 e he)⟩
-      have htyC : ConstAllowed (engineWorld en) K AllowNat AllowStr (fun i => F i ∧ i < k) tyExpr :=
-        termAllowed_to_constAllowed (rawLeafIn_to_termAllowed hty cty)
-      have hgv : GoodVal (engineWorld en) K AllowNat AllowStr (fun i => F i ∧ i < k) l.ty :=
-        (derives_goodVal hCW ((Evidence.replays hev rfl) { Δ with locals := G.locals Δ.context } ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩) (F := fun i => F i ∧ i < k) hLoc).1 htyC (goodEnvFor_empty _ _ _ _ _ _)
-      refine ⟨hgv, fun e he => termAllowed_to_constAllowed (rawLeafIn_to_termAllowed (hval e he) (cval e he))⟩
+        exact ⟨goodVal_mono_free hm _ h1, fun e he => ⟨constAllowed_mono_free hm (h2 e he).1, (h2 e he).2⟩⟩
+      have htyC : Allowed (engineWorld en) K P_proj AllowNat AllowStr (fun i => F i ∧ i < k) tyExpr :=
+        Allowed.of_termAllowed (rawLeafIn_to_termAllowed hty cty)
+      have hgv : GoodVal (engineWorld en) K P_proj AllowNat AllowStr (fun i => F i ∧ i < k) l.ty :=
+        (derives_goodVal hCW ((Evidence.replays hev rfl) { Δ with locals := G.locals Δ.context } ⟨fun _ => rfl, rfl, rfl, rfl, rfl, rfl⟩) (F := fun i => F i ∧ i < k) hLoc).1 htyC (goodEnvFor_empty _ _ _ _ _ _ _)
+      refine ⟨hgv, fun e he => Allowed.of_termAllowed (rawLeafIn_to_termAllowed (hval e he) (cval e he))⟩
   intro lid l hl hF
   obtain ⟨h1, h2⟩ := hk _ lid l hl rfl hF
-  exact ⟨goodVal_mono_free (fun _ hi => hi.1) _ h1, fun e he => constAllowed_mono_free (fun _ hi => hi.1) (h2 e he)⟩
+  exact ⟨goodVal_mono_free (fun _ hi => hi.1) _ h1, fun e he => ⟨constAllowed_mono_free (fun _ (hi : F _ ∧ _ < _) => hi.1) (h2 e he).1, (h2 e he).2⟩⟩
+
+private theorem checker_whnf_cone_of_hyp {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
+    {ck ck' : check.Checker} {e w : U32} {K : U32 → Prop} {AllowNat AllowStr : Prop}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (he : e.val < termLen ck.en.t.scope) (hu : Δ.unsafe_ = false)
+    (hCH : ConeHyp (engineWorld ck.en) K AllowNat AllowStr)
+    (h : check.Checker.whnf ck e = Result.ok (.Ok w, ck')) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+      w.val < termLen ck'.en.t.scope ∧
+      ∀ F, (∀ i, F i → i < ck.en.locals.val.length) →
+        LocalsScoped ck.en.t.scope ck.en.locals.val F →
+        LocalsLeafIn ck.en.t.scope ck.en.locals.val (AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr) F →
+        RawScoped ck.en.t.scope e F →
+        RawLeafIn ck.en.t.scope e (AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr) →
+        TermAllowed (engineWorld ck'.en) K AllowNat AllowStr F w := by
+  have mkArgs : ∀ {G1 : Ghost} (hq : QuotePost rows G Δ ck.en ck'.en G1) {F : Nat → Prop},
+      (∀ i, F i → i < ck.en.locals.val.length) →
+      LocalsScoped ck.en.t.scope ck.en.locals.val F →
+      LocalsLeafIn ck.en.t.scope ck.en.locals.val (AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr) F →
+      RawScoped ck.en.t.scope e F →
+      RawLeafIn ck.en.t.scope e (AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr) →
+      LocalsScoped ck'.en.t.scope ck'.en.locals.val F ∧
+      LocalsLeafIn ck'.en.t.scope ck'.en.locals.val (AllowedLeaf (engineWorld ck'.en) K AllowNat AllowStr) F ∧
+      TermAllowed (engineWorld ck'.en) K AllowNat AllowStr F e := by
+    intro G1 hq F hF hLS hLC hRS hRC
+    have hLS1 := hLS.grow hq.xN hq.locals hF
+    have hLC1 : LocalsLeafIn ck'.en.t.scope ck'.en.locals.val (AllowedLeaf (engineWorld ck'.en) K AllowNat AllowStr) F := by
+      have h1 := hLC.grow hq.xN hq.locals hF
+      intro k ty val hk hFk
+      obtain ⟨⟨rt, hrt, hpt⟩, hv⟩ := h1 k ty val hk hFk
+      exact ⟨⟨rt, hrt, fun c hc => (allowedLeaf_of_env_eq hq.env).mpr (hpt c hc)⟩, fun e0 he0 => by
+        obtain ⟨re, hre, hpe⟩ := hv e0 he0
+        exact ⟨re, hre, fun c hc => (allowedLeaf_of_env_eq hq.env).mpr (hpe c hc)⟩⟩
+    have hRS1 := hRS.mono hq.xN (fun _ hi => hi)
+    have hRC1 : RawLeafIn ck'.en.t.scope e (AllowedLeaf (engineWorld ck'.en) K AllowNat AllowStr) := by
+      obtain ⟨re, hre, hpe⟩ := hRC.mono hq.xN
+      exact ⟨re, hre, fun c hc => (allowedLeaf_of_env_eq hq.env).mpr (hpe c hc)⟩
+    exact ⟨hLS1, hLC1, rawLeafIn_to_termAllowed hRS1 hRC1⟩
+  rcases hCH with hCW | hCE
+  · obtain ⟨G1, hq, hck, hlt, hcone⟩ := checker_whnf_cone hinv ho he hu h
+    refine ⟨G1, hq, hck, hlt, fun F hF hLS hLC hRS hRC => ?_⟩
+    obtain ⟨hLS1, hLC1, hTAe⟩ := mkArgs hq hF hLS hLC hRS hRC
+    have hCW1 := hCW.of_quotePost ho hq
+    exact hcone (WorldExtends.refl _) (fun _ _ _ h => h) hCW1
+      (localsAllowed_of_rawLeafIn hq.inv hCW1.toConeEvalWorld hLS1 hLC1) hTAe
+  · obtain ⟨G1, hq, hck, hlt, hcone⟩ := checker_whnf_cone_eval hinv ho he hu h
+    refine ⟨G1, hq, hck, hlt, fun F hF hLS hLC hRS hRC => ?_⟩
+    obtain ⟨hLS1, hLC1, hTAe⟩ := mkArgs hq hF hLS hLC hRS hRC
+    have hCE1 : ConeEvalWorld (engineWorld ck'.en) K (SafeAllowed (engineWorld ck'.en) K) AllowNat AllowStr :=
+      hCE.of_quotePost ho hq (fun c hc => by
+        simpa [SafeAllowed, SafeDecl, engineWorld_decl_eq_of_env hq.env] using hc)
+    exact hcone (WorldExtends.refl _) (fun _ _ _ h => h) hCE1
+      (localsAllowed_of_rawLeafIn hq.inv hCE1 hLS1 hLC1) hTAe
 
 /-! ### Cone preservation for `Checker::pi`, `binder_locals`, and `motive_infos` -/
 
@@ -1256,7 +1352,7 @@ private theorem checker_pi_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ
     {ck ck' : check.Checker} {e w a b : U32} {K : U32 → Prop} {AllowNat AllowStr : Prop}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (he : e.val < termLen ck.en.t.scope) (hu : Δ.unsafe_ = false)
-    (hCW : ConeWorld (engineWorld ck.en) K AllowNat AllowStr)
+    (hCW : ConeHyp (engineWorld ck.en) K AllowNat AllowStr)
     (h : check.Checker.pi ck e = Result.ok (.Ok (w, a, b), ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
       termCell ck'.en.t.scope w.val = some (.Pi a b) ∧
@@ -1273,7 +1369,7 @@ private theorem checker_pi_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ
   cases r0 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok w0 =>
-    obtain ⟨G1, hq, hck, hlt, hcone⟩ := checker_whnf_cone hinv ho he hu hw
+    obtain ⟨G1, hq, hck, hlt, hcone⟩ := checker_whnf_cone_of_hyp hinv ho he hu hCW hw
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     peel h as ⟨n, hn⟩
     cases n with
@@ -1284,21 +1380,7 @@ private theorem checker_pi_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ
       obtain ⟨rawW, hrawW⟩ := hq.outer.store.terms.decodes _ hlt
       obtain ⟨node, hcell⟩ := rawTermDenotes_cell hrawW
       refine ⟨G1, hq, hck, (view_node_cell hn hcell) ▸ hcell, fun F hF hLS hLC hRS hRC => ?_⟩
-      have hCW1 := hCW.of_quotePost ho hq
-      have hLS1 := hLS.grow hq.xN hq.locals hF
-      have hLC1 : LocalsLeafIn ck1.en.t.scope ck1.en.locals.val (AllowedLeaf (engineWorld ck1.en) K AllowNat AllowStr) F := by
-        have h1 := hLC.grow hq.xN hq.locals hF
-        intro k ty val hk hFk
-        obtain ⟨⟨rt, hrt, hpt⟩, hv⟩ := h1 k ty val hk hFk
-        exact ⟨⟨rt, hrt, fun c hc => (allowedLeaf_of_env_eq hq.env).mpr (hpt c hc)⟩, fun e0 he0 => by
-          obtain ⟨re, hre, hpe⟩ := hv e0 he0
-          exact ⟨re, hre, fun c hc => (allowedLeaf_of_env_eq hq.env).mpr (hpe c hc)⟩⟩
-      have hLoc1 := localsAllowed_of_rawLeafIn hq.inv hCW1 hLS1 hLC1
-      have hRS1 := hRS.mono hq.xN (fun _ hi => hi)
-      have hRC1 : RawLeafIn ck1.en.t.scope e (AllowedLeaf (engineWorld ck1.en) K AllowNat AllowStr) := by
-        obtain ⟨re, hre, hpe⟩ := hRC.mono hq.xN
-        exact ⟨re, hre, fun c hc => (allowedLeaf_of_env_eq hq.env).mpr (hpe c hc)⟩
-      have hTAw := hcone (WorldExtends.refl _) (fun _ _ _ h => h) hCW1 hLoc1 (rawLeafIn_to_termAllowed hRS1 hRC1)
+      have hTAw := hcone F hF hLS hLC hRS hRC
       refine ⟨⟨rawW, hrawW, fun v hv => hTAw.2.1 v.val (cTermFrees_of_freeIn (fun _ => rfl) hrawW hv)⟩,
         rawLeafIn_of_termAllowed hrawW hTAw⟩
     | _ =>
@@ -1326,7 +1408,7 @@ private theorem binder_locals_loop_cone {rows : U32 → Option env.Decl} {K : U3
       ∀ vs ck', out = (.Ok vs, ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en →
         ty.val < termLen c.en.t.scope → Δ.unsafe_ = false →
-        ConeWorld (engineWorld c.en) K AllowNat AllowStr → GadgetsInv c.en.t rows c.gadgets →
+        ConeHyp (engineWorld c.en) K AllowNat AllowStr → GadgetsInv c.en.t rows c.gadgets →
       ∀ qs, OpenedRun c.en.t.scope c.en.locals locals.val qs →
       ∀ F, (∀ i, F i → i < c.en.locals.val.length) →
         LocalsScoped c.en.t.scope c.en.locals.val F →
@@ -1461,7 +1543,7 @@ private theorem instantiate_pis_loop_cone {rows : U32 → Option env.Decl} {K : 
       ∀ ty' ck', out = (.Ok ty', ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en →
         ty.val < termLen c.en.t.scope → Δ.unsafe_ = false →
-        ConeWorld (engineWorld c.en) K AllowNat AllowStr →
+        ConeHyp (engineWorld c.en) K AllowNat AllowStr →
       ∀ ps, List.Forall₂ (VarOK c.en.t.scope c.en.locals) (sliceRest iter) ps →
       ∀ F, (∀ i, F i → i < c.en.locals.val.length) →
         LocalsScoped c.en.t.scope c.en.locals.val F →
@@ -1553,7 +1635,7 @@ private theorem index_locals_loop_cone {rows : U32 → Option env.Decl} {K : U32
       ∀ vs ck', out = (.Ok vs, ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld c.en) G Δ c.en → OuterOK rows c.en →
         ty.val < termLen c.en.t.scope → Δ.unsafe_ = false →
-        ConeWorld (engineWorld c.en) K AllowNat AllowStr → GadgetsInv c.en.t rows c.gadgets →
+        ConeHyp (engineWorld c.en) K AllowNat AllowStr → GadgetsInv c.en.t rows c.gadgets →
       ∀ qs, OpenedRun c.en.t.scope c.en.locals indices.val qs →
       ∀ F, (∀ i, F i → i < c.en.locals.val.length) →
         LocalsScoped c.en.t.scope c.en.locals.val F →
@@ -1576,7 +1658,7 @@ private theorem index_locals_loop_cone {rows : U32 → Option env.Decl} {K : U32
     cases Result.ok_injective hs
     cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok w =>
-    obtain ⟨G1, hq1, hck, hltw, hcone⟩ := checker_whnf_cone hinv ho hty hu hw
+    obtain ⟨G1, hq1, hck, hltw, hcone⟩ := checker_whnf_cone_of_hyp hinv ho hty hu hCW hw
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hs
     obtain ⟨nv, hview, hs⟩ := bind_eq_ok hs
     obtain ⟨rawW, hrawW⟩ := hq1.outer.store.terms.decodes _ hltw
@@ -1586,21 +1668,7 @@ private theorem index_locals_loop_cone {rows : U32 → Option env.Decl} {K : U32
     | Pi a b =>
       subst nd
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell0 hrawW
-      have hCW1 := hCW.of_quotePost ho hq1
-      have hLS1 := hLS.grow hq1.xN hq1.locals hF
-      have hLC1 : LocalsLeafIn ck.en.t.scope ck.en.locals.val (AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr) F := by
-        have h1 := hLC.grow hq1.xN hq1.locals hF
-        intro k ty0 val0 hk hFk
-        obtain ⟨⟨rt, hrt, hpt⟩, hv⟩ := h1 k ty0 val0 hk hFk
-        exact ⟨⟨rt, hrt, fun cn hcn => (allowedLeaf_of_env_eq hq1.env).mpr (hpt cn hcn)⟩, fun e0 he0 => by
-          obtain ⟨re, hre, hpe⟩ := hv e0 he0
-          exact ⟨re, hre, fun cn hcn => (allowedLeaf_of_env_eq hq1.env).mpr (hpe cn hcn)⟩⟩
-      have hLoc1 := localsAllowed_of_rawLeafIn hq1.inv hCW1 hLS1 hLC1
-      have hRS1 := hRS.mono hq1.xN (fun _ hi => hi)
-      have hRC1 : RawLeafIn ck.en.t.scope ty (AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr) := by
-        obtain ⟨re, hre, hpe⟩ := hRC.mono hq1.xN
-        exact ⟨re, hre, fun cn hcn => (allowedLeaf_of_env_eq hq1.env).mpr (hpe cn hcn)⟩
-      have hTAw := hcone (WorldExtends.refl _) (fun _ _ _ h => h) hCW1 hLoc1 (rawLeafIn_to_termAllowed hRS1 hRC1)
+      have hTAw := hcone F hF hLS hLC hRS hRC
       have hpiF : ∀ i, FreeIn i (.pi ra rb) → F i.val := fun i hi => hTAw.2.1 i.val (cTermFrees_of_freeIn (fun _ => rfl) hrawW hi)
       have hpiC : ∀ cn, LeafIn cn (.pi ra rb) → AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr cn :=
         (rawLeafIn_of_termAllowed hrawW hTAw).of_raw hrawW
@@ -1645,6 +1713,14 @@ private theorem index_locals_loop_cone {rows : U32 → Option env.Decl} {K : U32
           rw [hloc2']; rcases hi with hi | rfl
           · have := hFx i hi; simp; omega
           · rw [hxlen']; simp
+        have hLS1 := hLS.grow hq1.xN hq1.locals hF
+        have hLC1 : LocalsLeafIn ck.en.t.scope ck.en.locals.val (AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr) F := by
+          have h1 := hLC.grow hq1.xN hq1.locals hF
+          intro k ty0 val0 hk hFk
+          obtain ⟨⟨rt, hrt, hpt⟩, hv⟩ := h1 k ty0 val0 hk hFk
+          exact ⟨⟨rt, hrt, fun cn hcn => (allowedLeaf_of_env_eq hq1.env).mpr (hpt cn hcn)⟩, fun e0 he0 => by
+            obtain ⟨re, hre, hpe⟩ := hv e0 he0
+            exact ⟨re, hre, fun cn hcn => (allowedLeaf_of_env_eq hq1.env).mpr (hpe cn hcn)⟩⟩
         have hLS2 : LocalsScoped ck2.en.t.scope ck2.en.locals.val (fun i => F i ∨ i = x.val) := by
           have hp := hLS1.push hFx ⟨ra1, hra1, hra1F⟩
           rw [← hxlen', ← hloc2'] at hp
@@ -1701,7 +1777,7 @@ private theorem motive_info_cone {rows : U32 → Option env.Decl} {G : Ghost} {�
     (h : inductive.motive_info ck i params levels elim = Result.ok (.Ok info, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (hty : i.d.ty.val < termLen ck.en.t.scope) (hu : Δ.unsafe_ = false)
-    (hCW : ConeWorld (engineWorld ck.en) K AllowNat AllowStr)
+    (hCW : ConeHyp (engineWorld ck.en) K AllowNat AllowStr)
     (hps : List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs)
     (hL : LocalsScoped ck.en.t.scope ck.en.locals.val (addQs (fun _ => False) pqs))
     (hLC : LocalsLeafIn ck.en.t.scope ck.en.locals.val (AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr) (addQs (fun _ => False) pqs))
@@ -1852,7 +1928,7 @@ private theorem motive_infos_loop_cone {rows : U32 → Option env.Decl} {K : U32
       ∀ infos' ck', out = (.Ok infos', ck') →
       ∀ (G : Ghost) (Δ : Ctx), Inv (engineWorld ck.en) G Δ ck.en → OuterOK rows ck.en →
         (∀ i ∈ sliceRest iter, i.d.ty.val < termLen ck.en.t.scope) → Δ.unsafe_ = false →
-        ConeWorld (engineWorld ck.en) K AllowNat AllowStr →
+        ConeHyp (engineWorld ck.en) K AllowNat AllowStr →
       ∀ pqs, List.Forall₂ (VarOK ck.en.t.scope ck.en.locals) params.val pqs →
       LocalsScoped ck.en.t.scope ck.en.locals.val (addQs (fun _ => False) pqs) →
       LocalsLeafIn ck.en.t.scope ck.en.locals.val (AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr) (addQs (fun _ => False) pqs) →
@@ -2097,7 +2173,7 @@ private theorem recursor_declarations_cone_core {rows : U32 → Option env.Decl}
     {K : U32 → Prop} {AllowNat AllowStr : Prop}
     (h : inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim = Result.ok (.Ok decls, ck'))
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
-    (hu : Δ.unsafe_ = false) (hCW : ConeWorld (engineWorld ck.en) K AllowNat AllowStr)
+    (hu : Δ.unsafe_ = false) (hCW : ConeHyp (engineWorld ck.en) K AllowNat AllowStr)
     (htys : ∀ i ∈ inds.val, i.d.ty.val < termLen ck.en.t.scope)
     (hcls : ∀ i ∈ inds.val, RawScoped ck.en.t.scope i.d.ty (fun _ => False))
     (hcr : List.Forall₂ (CtorRaw ck.en.t.scope) (ctors.val.zip shapes.val) crs)
@@ -2193,7 +2269,7 @@ private theorem recursor_declarations_cone_core {rows : U32 → Option env.Decl}
     lt_of_lt_of_le (htys i hi) (arenaLen_le_of_extends ho.store.terms.store.packed hq1.outer.store.terms.store.packed hq01.xN.packed)
   have hdp : (alloc.vec.Vec.deref params).val = params.val := by simp [alloc.vec.Vec.deref]
   -- Motive infos: both `ok` and `cone`
-  obtain ⟨G2, qsM, hq2, hgI2, hst2, hcertsM, hrunM, hfrM⟩ := motive_infos_ok hmi hq1.inv hq1.outer htys1
+  obtain ⟨G2, qsM, hq2, hgI2, hst2, hcertsM, hrunM, hfrM, -⟩ := motive_infos_ok hmi hq1.inv hq1.outer htys1
     (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len)
     hLP (fun i hi => (hclsT i hi).mono hq1.xN fun _ h0 => h0) hgI1
   have hCW1 := hCW.of_quotePost ho hq01c
@@ -2250,7 +2326,7 @@ private theorem recursor_declarations_cone_core {rows : U32 → Option env.Decl}
     rw [hdm, hmotv, List.forall₂_map_left_iff, List.forall₂_map_right_iff]
     exact hIs.imp fun _ _ h0 => h0.2.2.2
   -- Minor premises and declarations
-  obtain ⟨G3, hq3, hgI3, hst3, hlMA, opens, hlo, hcertsMin, hopw, hopf, Mq, hMq, hMqo, hMqf⟩ := minor_premises_ok hmp hq2.inv hq2.outer hne2
+  obtain ⟨G3, hq3, hgI3, hst3, hlMA, opens, hlo, hcertsMin, hopw, hopf, ⟨Mq, hMq, hMqo, hMqf⟩, -⟩ := minor_premises_ok hmp hq2.inv hq2.outer hne2
     (by rw [hdp]; exact (hrunP.grow hq2.xN hq2.locals).1) hmq (hcr.imp fun _ _ hc => hc.mono hq02.xN) hlen hgI2
   have hq03 := hq02.trans hq3
   have hq13 := hq2.trans hq3
@@ -2347,7 +2423,7 @@ theorem recursor_declarations_leaf {rows : U32 → Option env.Decl} {G : Ghost} 
       (∀ np ni nm nmin rules k' ind, d.kind = .Recursor np ni nm nmin rules k' ind →
         ∀ r ∈ rules.val, ∀ rhsRaw, RawTermDenotes (termCell ck'.en.t.scope) r.rhs rhsRaw →
           ∀ x, LeafIn x rhsRaw → AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr x) :=
-  (recursor_declarations_cone_core h hinv ho hu hCW htys hcls hcr hlen hnames hgI hIndConst).2
+  (recursor_declarations_cone_core h hinv ho hu (.inl hCW) htys hcls hcr hlen hnames hgI hIndConst).2
     hIndName hCtorConst hCtorName hRecName hShapesConst
 
 
@@ -2449,10 +2525,12 @@ implications:
 1. given a safe `ConeWorld`, closed inputs, `K` on `recnames`, and `SafeHeads` on every generated
    recursor type over the rule-cleared environment table, every constant and projection owner
    (`ConstIn`) in `pqs`, `Is` (indices, major, motive), and `Miv` satisfies `K`;
-2. given only `Δ.unsafe_ = false`, a safe `ConeWorld` for `K0`, and `SafeAllowed` on the former
-   types (with no `recnames`, constructor, shape, or `SafeHeads` premises), every constant and
-   projection owner (`ConstIn`) in `pqs` and every sort’s index domains `iq.1` satisfies `K0`.
-The same parameter witnesses carry consecutive local IDs along the literal Π prefix. -/
+2. given only `Δ.unsafe_ = false`, a direct operational `ConeEvalWorld` for `K0` at
+   `P_proj := SafeAllowed (engineWorld ck.en) K0`, and `SafeAllowed` on the former types (with no
+   `recnames`, constructor, shape, or `SafeHeads` premises), every constant and projection owner
+   (`ConstIn`) in `pqs` and every sort’s index domains `iq.1` satisfies `K0`.
+The same parameter witnesses carry consecutive local IDs along the literal Π prefix, and every
+newly appended local is value-free with a full-checking inference replay (`NewLocalsReplayed`). -/
 theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     {ck ck' : check.Checker} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))}
@@ -2470,9 +2548,9 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
       (qsM : List (U32 × RawTerm)) (n0 : Nat) (ms : List U32) (cas : List CtorArgsT)
       (opens : List (List (U32 × RawTerm))) (Miv : List (U32 × RawTerm))
       (Rs : List (inductive.Ctor × List RawTerm × List (U32 × RawTerm) × List RecDec)),
-      QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ (∀ g, ck.gadgets = some g → ck'.gadgets = some g) ∧
+      QuotePost rows G Δ ck.en ck'.en G' ∧ GadgetsInv ck'.en.t rows ck'.gadgets ∧ GadgetsStep ck ck' ∧
       self.names = recnames ∧ self.universes = recps ∧ self.k = k ∧ inds.val[0]? = some i0 ∧
-      List.Forall₂ (LvlEval (arenaCell ck'.en.t.u.levels)) self.levels.val (paramLevels recps.val) ∧
+      List.Forall₂ (fun l p => arenaCell ck'.en.t.u.levels l.val = some (.Param p)) self.levels.val recps.val ∧
       pqs.length = i0.params.val ∧ List.Forall₂ (VarOK ck'.en.t.scope ck'.en.locals) self.params.val pqs ∧
       (∃ e', PiPeel (engineWorld ck'.en) G'.locals Δ (termCell ck'.en.t.scope) ck'.gadgets i0.d.ty pqs e') ∧
       self.motives.val = infos.map (·.motive) ∧
@@ -2514,14 +2592,15 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
         (∀ q ∈ Miv, ∀ c, ConstIn c q.2 → K c)) ∧
       (∀ {K0 : U32 → Prop},
         Δ.unsafe_ = false →
-        ConeWorld (engineWorld ck.en) K0 True True →
+        ConeEvalWorld (engineWorld ck.en) K0 (SafeAllowed (engineWorld ck.en) K0) True True →
         (∀ i ∈ inds.val, RawConstIn ck.en.t.scope i.d.ty (SafeAllowed (engineWorld ck.en) K0)) →
         (∀ q ∈ pqs, ∀ c, ConstIn c q.2 → K0 c) ∧
         (∀ iq ∈ Is, ∀ q ∈ iq.1, ∀ c, ConstIn c q.2 → K0 c)) ∧
-      ∀ r, RawTermDenotes (termCell ck.en.t.scope) i0.d.ty r → LiteralBinderIds r ck.en.locals.val.length pqs := by
+      (∀ r, RawTermDenotes (termCell ck.en.t.scope) i0.d.ty r → LiteralBinderIds r ck.en.locals.val.length pqs) ∧
+      NewLocalsReplayed ck.en ck'.en G' Δ := by
   obtain ⟨G', self, i0, pqs, infos, Is, qsM, n0, ms, cas, opens, Miv, Rs,
     hq, hgI', hgad, hselfN, hselfU, hselfK, hi0, hlv, hpLen, hPv, hPeel, hMotV, hMotC, hIs, hOrd,
-    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, hlit⟩ :=
+    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, hlit, hrep⟩ :=
     recursor_declarations_ok h hinv ho htys hcr hlen hnames hcls hgI
   have hIsLen : Is.length = inds.val.length := hIs.length_eq.symm.trans hMotC.length_eq.symm
   have h0Lt : 0 < inds.val.length := by
@@ -2531,7 +2610,7 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
   have h0Is : 0 < Is.length := hIsLen.symm ▸ h0Lt
   refine ⟨G', self, i0, pqs, infos, Is, qsM, n0, ms, cas, opens, Miv, Rs,
     hq, hgI', hgad, hselfN, hselfU, hselfK, hi0, hlv, hpLen, hPv, hPeel, hMotV, hMotC, hIs, hOrd,
-    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, ?_, ?_, hlit⟩
+    hqsM, hMinV, hMiv, hMivLen, hMivSmall, hn0, hMinC, hRs, hpw, hDecls, hTele, ?_, ?_, hlit, hrep⟩
   · intro K hu hCW hIndConst hIndName hCtorConst hCtorName hRecK hShapesConst hSafeHeads
     have hCone := recursor_declarations_cone h hinv ho hu hCW htys hcls hcr hlen hnames hgI
       hIndConst hIndName hCtorConst hCtorName (fun n hn _ => hRecK n hn) (fun i0' hi0' => by
@@ -2579,7 +2658,7 @@ theorem recursor_inputs_cone {rows : U32 → Option env.Decl} {G : Ghost} {Δ : 
         (constIn_bindRaw.mpr (.inl ⟨q, hq, hc⟩))))))
   · intro K0 hu hCW0 hIndConst0
     obtain ⟨i0', pqs', Is', Miv', hi0', hpLen', hIsLen', hMivLen', hPqs0, hIs0, hRawAt'⟩ :=
-      (recursor_declarations_cone_core (AllowNat := True) (AllowStr := True) h hinv ho hu hCW0 htys hcls hcr hlen hnames hgI
+      (recursor_declarations_cone_core (AllowNat := True) (AllowStr := True) h hinv ho hu (.inr hCW0) htys hcls hcr hlen hnames hgI
         (fun i hi => by
           obtain ⟨r, hr, hp⟩ := hIndConst0 i hi
           exact ⟨r, hr, fun x hx => by cases x with | const c => exact hp c (leafIn_const_iff.mp hx) | nat | str => trivial⟩)).1

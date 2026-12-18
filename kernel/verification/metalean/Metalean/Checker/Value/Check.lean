@@ -588,7 +588,7 @@ Uses the memoised value checker (sharing one `Store` across the block) for prede
 def checkGeneralInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) (ka : KAccel := {}) : Bool :=
   (checkGeneralInductiveRes fuel kE kI ka).isOk
 
-/-! ### Nested inductive consistency admission (`ideas/kernel-soundness/nested-inductive-consistency.md`) -/
+/-! ### Nested inductive consistency admission (`lab/ideas/kernel-soundness/nested-inductive-consistency.md`) -/
 
 mutual
 /-- Check that `pAtom` holds on every node of an expression, tracking binder depth. -/

@@ -2,7 +2,7 @@ module
 
 public import LeapRefinement.Host.BodyComposition
 
-/-! Expansion of a body's reads into operation bodies over another signature (`stateful-layer-plan.md` §4.1): at a read, the caller's continuation is saved, the chosen operation's body runs, and the
+/-! Expansion of a body's reads into operation bodies over another signature: at a read, the caller's continuation is saved, the chosen operation's body runs, and the
 caller resumes with its returned value; intermediate frames and terminal controls are preserved. A returning run of
 the expansion splits into a returning run of the body over a coarse cursor whose replies are the operations'
 returning sub-runs, and recovery composes. -/

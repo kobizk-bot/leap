@@ -25,7 +25,7 @@ def ThreadStarts.set (w : ThreadStarts) (lane : Nat) (v : Option ThreadStart) : 
   ⟨fun l => if l = lane then v else w.pending l⟩
 
 /-- Live cell for a `std::sync::OnceLock<T>`, tracking its value and any active exclusive
-`get_mut` borrow (`host-interface.md:239-242`). -/
+`get_mut` borrow. -/
 structure OnceLockCell (p : Nat) (α : Type) where
   value : Option α
   borrow : Option (Activation p × Bool)
@@ -55,8 +55,7 @@ noncomputable def OnceLockState.alloc {p : Nat} (s : OnceLockState p)
     (k : Generated.PageRecordKind) (l : Generated.OnceLockLevel) : OnceLockState p :=
   { (s.set k l s.nextId (some ⟨none, none⟩)) with nextId := s.nextId + 1 }
 
-/-- Host cell table for `std::sync::Mutex` instances, reusing `Leap.Host.Mutex`
-(`host-interface.md:243-245`). -/
+/-- Host cell table for `std::sync::Mutex` instances, reusing `Leap.Host.Mutex`. -/
 structure StdMutexState (p : Nat) where
   nextId : Nat
   entries : (m : Generated.MutexKind) → Nat → Option (Mutex p m.Value)
@@ -151,8 +150,7 @@ theorem limitsNone_declaringReply {p : Nat} {tls : ThreadLocal p} {l : limits.Li
   rw [hinit]
   exact ⟨rfl, rfl, rfl, rfl⟩
 
-/-- Explicit, wildcard-free replay transition for every `Generated.Site` return
-(`host-interface.md:206-245`). `draws` is checked separately by `DrawAt`. -/
+/-- Explicit, wildcard-free replay transition for every `Generated.Site` return. `draws` is checked separately by `DrawAt`. -/
 def SiteEffect {p : Nat} (owner : Activation p) (tls : ThreadLocal p) (pos : Nat)
     (s : CellState p) (r : ReplyAt Generated.signature)
     (t : CellState p) (preds : List Nat) : Prop :=

@@ -12,7 +12,7 @@ open Leap.Host Leap.Host.PureRun Leap.Host.Transfer
 open Leap.Refinement.Terms
 open Leap.Statement Leap.EndStatement Layered.Sim Layered.Session Layered.Check
 
-/-- m3-inductive §1.8: the marks of a session input stay valid after one more checked entry: the saved cuts are
+/-- The marks of a session input stay valid after one more checked entry: the saved cuts are
 bounded by the old entries, so the prefix each mark records is unchanged. -/
 theorem RepMarks.append_entry {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (h : RepMarks s k g ctr) (e : Model.Entry) : RepMarks s { k with entries := k.entries ++ [e] } g ctr := by
@@ -39,7 +39,7 @@ theorem RepMarks.append_entry {s : parse.Input} {k : Model.K} {g : RepGhost} {ct
     rw [take]
     exact checked
 
-/-- m3-inductive §1.8: on refusal, the neutral failed core of the checked block and the session's physical frame give
+/-- On refusal, the neutral failed core of the checked block and the session's physical frame give
 the session failed core. -/
 theorem IndFailCore.of_neutral_fail {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     (hrep : Rep s k g ctr) (fail : NeutralFailCore s s' g (Model.allRows k.entries))
@@ -50,7 +50,7 @@ theorem IndFailCore.of_neutral_fail {s s' : parse.Input} {k : Model.K} {g : RepG
   exact ⟨fail.unpoisoned, fail.grow, rows', physFailed, forward,
     hrep.2.2.2.2.1.of_block_frame fail.grow fail.frame fail.kept fail.marks rows', fail.caches⟩
 
-/-- m3-inductive §1.8: the row representation of a session input after an accepted checked block. The old rows are kept
+/-- The row representation of a session input after an accepted checked block. The old rows are kept
 in the new table and denote at the output by growth, the block rows denote by the block's row equation, and the
 identity, reference and literal clauses come from the block's conclusions. -/
 theorem RepRows.of_checked_block {s s' : parse.Input} {k : Model.K} {g : RepGhost} {b : Model.BlockDecl}
@@ -109,7 +109,7 @@ theorem RepRows.of_checked_block {s s' : parse.Input} {k : Model.K} {g : RepGhos
       refine List.mem_append_left _ (List.mem_map.mpr ⟨r0, List.mem_filter.mpr ⟨hr0, ?_⟩, nameEq⟩)
       simp [← den0.unsafeEq, ← den0.partialEq, u0, p0]
 
-/-- §1.7: a generated `add_typed` run on a legal cursor either accepts with the checked inductive entry or refuses
+/-- A generated `add_typed` run on a legal cursor either accepts with the checked inductive entry or refuses
 with the failed core, cancellation included. It specializes `inductive_checked_block_runP` to the session input
 through `BlockInputNeutral.of_rep`. -/
 theorem inductive_add_typed_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -142,7 +142,7 @@ theorem inductive_add_typed_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
   · obtain ⟨fail, -, phys⟩ := post.2 err refused
     exact IndFailCore.of_neutral_fail hrep fail phys
 
-/-- m3-inductive §1.1–1.2 step 7 and §1.7: the inductive arm of `declare_inner` on the generated run. A new
+/-- The inductive arm of `declare_inner` on the generated run. A new
 inductive block is checked and installed by `add_typed` (`inductive_add_typed_runP`) and closed by
 `finish_package` (`finish_package_frame`). -/
 theorem declare_inductive_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}

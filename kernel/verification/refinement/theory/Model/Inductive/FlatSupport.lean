@@ -9,7 +9,7 @@ public import Metalean.SetSemantics.Consistency.Extension
 public import Metalean.Metatheory.Unique
 
 /-!
-# Flat Inductive Block Support (§4 of `stateful-layer-m1c.md`)
+# Flat Inductive Block Support
 
 Implements:
 - **F1** (`levelOK_of_bound`): `level = .zero ∨ u ≤ level → Level.imax u level ≤ level`
@@ -30,7 +30,7 @@ open Leap.SessionTheory
 
 /-! ### 1. F1 (`levelOK_of_bound`) and F2 (`levelOK_of_pi`) -/
 
-/-- **F1 (`levelOK_of_bound`, §4):** If `level = 0` or `u ≤ level`, then `imax u level ≤ level`. -/
+/-- **F1 (`levelOK_of_bound`):** If `level = 0` or `u ≤ level`, then `imax u level ≤ level`. -/
 theorem levelOK_of_bound {ℓ : Nat} {level u : Level ℓ}
     (h : level = .zero ∨ u ≤ level) : Level.imax u level ≤ level := by
   rcases h with rfl | hle
@@ -85,7 +85,7 @@ theorem pi_tele_levels {ζ : Sigs} {E : Env ζ} {ℓ a : Nat}
       rw [Level.eval_imax, Nat.imax_eq_max hb] at hle
       exact Nat.le_trans (Nat.le_max_left _ _) hle
 
-/-- **F2 (`levelOK_of_pi`, §4):** If `Δ.pi B : .sort u` and `B : .sort level` in a well-formed
+/-- **F2 (`levelOK_of_pi`):** If `Δ.pi B : .sort u` and `B : .sort level` in a well-formed
 environment/context, and `imax u level ≤ level`, then every binder of `Δ` has `imax v level ≤ level`. -/
 theorem levelOK_of_pi {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
     (hE : EnvWF E) {Γ : Ctx ζ ℓ 0 a} (hΓ : E[Γ] ⊢ ok)
@@ -155,7 +155,7 @@ theorem primary_recursive_teleWF_levelOK (P : Pred) (b : BlockDecl) (syn : Block
 
 /-! ### 3. F3 (`setSmall_of_ev`, `flat_setSupported`) -/
 
-/-- **F3 (`setSmall_of_ev`, §4):** When `syn.registry = []`, `blockOf P b syn bev` is `SetSmall` in `P.E`. -/
+/-- **F3 (`setSmall_of_ev`):** When `syn.registry = []`, `blockOf P b syn bev` is `SetSmall` in `P.E`. -/
 theorem setSmall_of_ev (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (hreg : syn.registry = []) :
     (blockOf P b syn bev).SetSmall P.E := by

@@ -5,7 +5,7 @@ import Lean
 
 open Lean Elab Command Aeneas Aeneas.Std
 
-/-- External axioms classified as unused in the decoder and artifact host-refinement rows. -/
+/-- External axioms classified as unused across the decoder and artifact host models. -/
 private def unusedExternals : List Name := [
   ``alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.fold,
   ``alloc.vec.into_iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.fold,

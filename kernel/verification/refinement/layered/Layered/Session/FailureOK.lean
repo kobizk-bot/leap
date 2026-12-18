@@ -26,10 +26,6 @@ def stateOf (en : nbe.Engine) : nbe.diagnostic.DiagnosticState :=
 def ctl (st : nbe.diagnostic.DiagnosticState) (en : nbe.Engine) : nbe.Engine :=
   { en with eager := st.eager, d := st.d, depth := st.depth, probe := st.probe, aborted := st.aborted }
 
-theorem ctl_ctl (s s' : nbe.diagnostic.DiagnosticState) (en : nbe.Engine) : ctl s (ctl s' en) = ctl s en := rfl
-
-theorem ctl_stateOf (en : nbe.Engine) : ctl (stateOf en) en = en := rfl
-
 theorem restore_eq {en en' : nbe.Engine} {st : nbe.diagnostic.DiagnosticState}
     (h : nbe.diagnostic.Engine.restore_diagnostic_state en st = Result.ok en') : en' = ctl st en := by
   unfold nbe.diagnostic.Engine.restore_diagnostic_state at h
@@ -61,14 +57,6 @@ theorem Inv.atState {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (st : n
     trialEvals := hinv.trialEvals
     spinesPos := hinv.spinesPos
     extra := hinv.extra.mono hx (.refl _ _) }
-theorem OuterOK.atState {rows : U32 → Option env.Decl} {en : nbe.Engine} (st : nbe.diagnostic.DiagnosticState)
-    (ho : OuterOK rows en) : OuterOK rows (ctl st en) :=
-  ⟨ho.store, ho.levels, ho.inst, ho.nodes, ho.declMeta, ho.env, ho.known, ho.nat⟩
-theorem QuotePost.atState {rows : U32 → Option env.Decl} {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
-    (st : nbe.diagnostic.DiagnosticState) (h : QuotePost rows G Δ en en' G') :
-    QuotePost rows G Δ (ctl st en) (ctl st en') G' :=
-  ⟨Inv.atState st h.inv, OuterOK.atState st h.outer, h.ext, h.ghost, h.xN, h.xL, h.env, h.context, h.known,
-    h.locals, rfl, h.wx, h.generation, h.native, h.verdictKnown⟩
 /-- `ty_value` (`TyValueSpec`) in a world, with the receipt on refusal. -/
 theorem ty_value_receipt {W : World} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty} {tc : TyCode}
     {r : core.result.Result nbe.V nbe.Fail}
