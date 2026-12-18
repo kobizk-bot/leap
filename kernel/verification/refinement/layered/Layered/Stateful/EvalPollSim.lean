@@ -31,9 +31,10 @@ four polling `check.Checker.telescope` instantiations.
    `probe`/`aborted`/`wanted`/`native`.
 3. **Token comparison across the 150-member group (`InEqModToken` / `OutEqModToken`):**
    - `limits.CancelToken` sits only at `budget.cancel` within `nbe.Engine` / `check.Checker`, and
-     inside the two `def` closure aliases `conv_pis.closure` and `conv_lambdas.closure`. Explicit `EqModToken` instances on both closure aliases cover all
+     inside the three `def` closure aliases `conv_pis.closure`, `conv_lambdas.closure` and
+     `conv_structure_eta.closure`. Explicit `EqModToken` instances on the closure aliases cover all
      150 member inputs (`InEqModToken`).
-   - For 145 of the 150 member outputs, `OutEqModToken` is structural `EqModToken.rel` synthesized
+   - For 147 of the 150 member outputs, `OutEqModToken` is structural `EqModToken.rel` synthesized
      at each concrete member type, matching `Result`, `Option`, and all 20 `Sum` outputs tagwise
      (including `probe_spines_loop`'s `.inl` engine and `.inr` flattened `limits.Budget`, and the
      6 range-loop identity writebacks).
@@ -174,7 +175,8 @@ theorem CheckerEqModToken.trans {ck₁ ck₂ ck₃ : check.Checker}
   ⟨h₁₂.1.trans h₂₃.1, h₁₂.2.trans h₂₃.2⟩
 
 /-- Structural typeclass lifting equality modulo `budget.cancel` across engines, budgets,
-checkers, the two conversion closures (`conv_pis.closure`, `conv_lambdas.closure`), products,
+checkers, the three conversion closures (`conv_pis.closure`, `conv_lambdas.closure`,
+`conv_structure_eta.closure`), products,
 `Result`, `Option`, and tagwise `Sum`. -/
 class EqModToken (α : Type) where
   rel : α → α → Prop
@@ -225,6 +227,20 @@ instance : EqModToken nbe.Engine.conv_lambdas.closure where
   symm := fun h => ⟨h.1.symm, h.2.1.symm, h.2.2.1.symm, h.2.2.2.symm⟩
   trans := fun h₁ h₂ =>
     ⟨h₁.1.trans h₂.1, h₁.2.1.trans h₂.2.1, h₁.2.2.1.trans h₂.2.2.1, h₁.2.2.2.trans h₂.2.2.2⟩
+
+/-- Explicit `EqModToken` on the `def` closure alias `nbe.Engine.conv_structure_eta.closure`
+(`nbe.V × nbe.V × nbe.V × Usize × Usize × nbe.Engine × U32 × U32 × Usize × Usize`). -/
+instance : EqModToken nbe.Engine.conv_structure_eta.closure where
+  rel := fun c₁ c₂ =>
+    c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ c₁.2.2.1 = c₂.2.2.1 ∧ c₁.2.2.2.1 = c₂.2.2.2.1 ∧
+      c₁.2.2.2.2.1 = c₂.2.2.2.2.1 ∧ EngineEqModToken c₁.2.2.2.2.2.1 c₂.2.2.2.2.2.1 ∧
+      c₁.2.2.2.2.2.2 = c₂.2.2.2.2.2.2
+  refl := fun _ => ⟨rfl, rfl, rfl, rfl, rfl, EngineEqModToken.refl _, rfl⟩
+  symm := fun h => ⟨h.1.symm, h.2.1.symm, h.2.2.1.symm, h.2.2.2.1.symm, h.2.2.2.2.1.symm,
+    h.2.2.2.2.2.1.symm, h.2.2.2.2.2.2.symm⟩
+  trans := fun h₁ h₂ => ⟨h₁.1.trans h₂.1, h₁.2.1.trans h₂.2.1, h₁.2.2.1.trans h₂.2.2.1,
+    h₁.2.2.2.1.trans h₂.2.2.2.1, h₁.2.2.2.2.1.trans h₂.2.2.2.2.1, h₁.2.2.2.2.2.1.trans h₂.2.2.2.2.2.1,
+    h₁.2.2.2.2.2.2.trans h₂.2.2.2.2.2.2⟩
 
 instance {α β : Type} [EqModToken α] [EqModToken β] : EqModToken (α × β) where
   rel := fun a b => EqModToken.rel a.1 b.1 ∧ EqModToken.rel a.2 b.2
@@ -286,6 +302,15 @@ def ConvPisCallMutOutRel
   let (r₂, c₂, _, _, back2₂) := w₂
   r₁ = r₂ ∧ EqModToken.rel (back2₁ c₁) (back2₂ c₂)
 
+/-- The `conv_structure_eta` closure's `call_mut` writeback compares the verdict and the fields of
+`back c`, using `EqModToken` for the closure's engine. -/
+def ConvStructureEtaCallMutOutRel
+    (w₁ w₂ : core.result.Result Bool nbe.Fail × nbe.Engine.conv_structure_eta.closure ×
+      (nbe.Engine.conv_structure_eta.closure → nbe.Engine.conv_structure_eta.closure)) : Prop :=
+  let (r₁, c₁, back₁) := w₁
+  let (r₂, c₂, back₂) := w₂
+  r₁ = r₂ ∧ EqModToken.rel (back₁ c₁) (back₂ c₂)
+
 private abbrev EvaluatorIn := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev EvaluatorOut := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 
@@ -296,8 +321,8 @@ def InEqModToken (i : Fin 150) :
   @EqModToken.rel _ ((key_carrier% EqModToken
     EvaluatorIn) i)
 
-/-- Structural token equality on evaluator outputs, with the `back2` relations
-for the two conversion closure writebacks. -/
+/-- Structural token equality on evaluator outputs, with the writeback relations
+for the three conversion closures. -/
 def OutEqModToken (i : Fin 150) :
     EvaluatorOut i →
     EvaluatorOut i → Prop :=
@@ -305,6 +330,8 @@ def OutEqModToken (i : Fin 150) :
     h.symm ▸ ConvLambdasCallMutOutRel
   else if h : i = Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index then
     h.symm ▸ ConvPisCallMutOutRel
+  else if h : i = Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index then
+    h.symm ▸ ConvStructureEtaCallMutOutRel
   else
     @EqModToken.rel _ ((key_carrier% EqModToken
       EvaluatorOut) i)
@@ -331,6 +358,20 @@ theorem outEqModToken_conv_lambdas_call_mut
 theorem outEqModToken_conv_pis_call_mut
     (w₁ w₂ : Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
     OutEqModToken Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index w₁ w₂ = ConvPisCallMutOutRel w₁ w₂ := rfl
+
+theorem inEqModToken_conv_structure_eta_call_mut
+    (c₁ c₂ : nbe.Engine.conv_structure_eta.closure) (u₁ u₂ : Unit) :
+    InEqModToken Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
+        (c₁, u₁) (c₂, u₂) =
+      ((c₁.1 = c₂.1 ∧ c₁.2.1 = c₂.2.1 ∧ c₁.2.2.1 = c₂.2.2.1 ∧ c₁.2.2.2.1 = c₂.2.2.2.1 ∧
+        c₁.2.2.2.2.1 = c₂.2.2.2.2.1 ∧ EngineEqModToken c₁.2.2.2.2.2.1 c₂.2.2.2.2.2.1 ∧
+        c₁.2.2.2.2.2.2 = c₂.2.2.2.2.2.2) ∧ u₁ = u₂) := rfl
+
+theorem outEqModToken_conv_structure_eta_call_mut
+    (w₁ w₂ : Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
+      Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    OutEqModToken Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index
+      w₁ w₂ = ConvStructureEtaCallMutOutRel w₁ w₂ := rfl
 
 theorem outEqModToken_whnf_walk_loop0_inl
     (e₁ e₂ : nbe.Engine) (v₁ v₂ : nbe.V)

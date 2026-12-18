@@ -133,7 +133,7 @@ run_cmd liftTermElabM do
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ => do
       let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp outC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let kFin := mkConst (owner ++ `index)
         let outTy ← whnf (mkApp outC kFin)
         withLocalDeclD `w outTy fun w => do
@@ -145,6 +145,12 @@ run_cmd liftTermElabM do
             let w222 ← mkAppM ``Prod.snd #[w22]
             let w2222 ← mkAppM ``Prod.snd #[w222]
             let p ← mkAppM ``TEUCFrame.holds #[t₀, env₀, ctx₀, mkApp w2222 w21]
+            mkLambdaFVars #[w] p
+          else if owner == ``Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut then
+            let w2 ← mkAppM ``Prod.snd #[w]
+            let w21 ← mkAppM ``Prod.fst #[w2]
+            let w22 ← mkAppM ``Prod.snd #[w2]
+            let p ← mkAppM ``TEUCFrame.holds #[t₀, env₀, ctx₀, mkApp w22 w21]
             mkLambdaFVars #[w] p
           else
             let p ← mkAppM ``TEUCFrame.holds #[t₀, env₀, ctx₀, w]
@@ -171,7 +177,7 @@ run_cmd liftTermElabM do
     withLocalDeclD `strict (mkConst ``Bool) fun strict => do
       let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp inC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let kFin := mkConst (owner ++ `index)
         let inTy ← whnf (mkApp inC kFin)
         withLocalDeclD `x inTy fun x => do
@@ -199,7 +205,7 @@ run_cmd liftTermElabM do
     withLocalDeclD `strict (mkConst ``Bool) fun strict => do
       let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp outC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let kFin := mkConst (owner ++ `index)
         let outTy ← whnf (mkApp outC kFin)
         withLocalDeclD `w outTy fun w => do
@@ -211,6 +217,12 @@ run_cmd liftTermElabM do
             let w222 ← mkAppM ``Prod.snd #[w22]
             let w2222 ← mkAppM ``Prod.snd #[w222]
             let p ← mkAppM ``RecOutStrict.holds #[strict, mkApp w2222 w21]
+            mkLambdaFVars #[w] p
+          else if owner == ``Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut then
+            let w2 ← mkAppM ``Prod.snd #[w]
+            let w21 ← mkAppM ``Prod.fst #[w2]
+            let w22 ← mkAppM ``Prod.snd #[w2]
+            let p ← mkAppM ``RecOutStrict.holds #[strict, mkApp w22 w21]
             mkLambdaFVars #[w] p
           else
             let p ← mkAppM ``RecOutStrict.holds #[strict, w]
@@ -1825,7 +1837,7 @@ elab "derive_l014_rec " key:ident : command => liftTermElabM do
 elab "derive_l014_teuc " key:ident : command => liftTermElabM do
   deriveL014Frame (← l014MemberOwner key) false none
 
-/-! ### 5. Direct proofs for `conv_lambdas`, `conv_pis` and their closure writebacks -/
+/-! ### 5. Direct proofs for `conv_lambdas`, `conv_pis` and the conversion closure writebacks -/
 
 theorem Rec.Engine.conv_lambdas (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (_ : StaticTransferWF t₀ env₀)
@@ -1932,5 +1944,32 @@ theorem Rec.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFai
     hleg ⟨trivial, trivial, heT, trivial⟩ strict ⟨trivial, trivial, heR, trivial⟩
   cases Result.ok_injective hliftEq
   exact ⟨hteucLoop.2.2.2, hrecLoop.2.2.2⟩
+
+theorem Rec.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
+    (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
+    (ctx₀ : synthetic.Context) (_ : StaticTransferWF t₀ env₀)
+    (x : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    MBodySpec (L014RecSpec own t₀ env₀ ctx₀)
+      (L014RecSpec own t₀ env₀ ctx₀ Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x)
+      (members Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x) := by
+  intro cc hcc q w rest run
+  refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
+  intro hleg hteuc strict hrec
+  rw [show members Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index = Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member from
+    member_eq% Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index] at run
+  rcases x with ⟨⟨vx, vy, vt, i, i1, e, i2, i3, i4, i5⟩, ⟨⟩⟩
+  have heT : TEUCFrame.holds t₀ env₀ ctx₀ e := hteuc.1
+  have heR : HasRecMode strict e := hrec.1
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member at run
+  dsimp only at run
+  obtain ⟨⟨r, e1⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨hliftEq, rfl⟩ := MBody.evalWith_lift_ok hlift
+  have hcall' := MBody.evalWith_call_ok hcall
+  obtain ⟨hteucLoop, hrecLoop⟩ := (hcc Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
+    ({ start := i, «end» := i1 }, e, i2, i3, i4, i5, vx, vy, vt) q (r, e1) rest hcall').2
+    hleg ⟨trivial, heT, trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩ strict
+    ⟨trivial, heR, trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩
+  cases Result.ok_injective hliftEq
+  exact ⟨hteucLoop.2, hrecLoop.2⟩
 
 end Layered.Stateful.EvalPollSim.RecL014

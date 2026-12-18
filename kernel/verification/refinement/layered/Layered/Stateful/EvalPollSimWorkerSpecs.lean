@@ -151,7 +151,7 @@ local elab "worker_table " kind:ident : term => do
   let m ← withLocalDeclD `i fin fun i => do
     mkArrow (mkApp (mkConst ``In) i) (← mkArrow (mkApp (mkConst ``Out) i) (mkSort .zero))
       >>= fun body => mkLambdaFVars #[i] body
-  buildFin147 m fun owner => do
+  buildFin150 m fun owner => do
     let idx := Lean.mkConst (owner ++ `index)
     withLocalDeclD `x (← whnf (mkApp (mkConst ``In) idx)) fun x => do
     withLocalDeclD `out (← whnf (mkApp (mkConst ``Out) idx)) fun out => do
@@ -12549,7 +12549,7 @@ local elab "worker_dispatch " args:ident,+ : tactic => do
     let params ← args.getElems.mapM fun arg => return mkFVar (← getFVarId arg)
     let target ← goal.getType
     let motive := mkLambda `i .default target.bindingDomain! target.bindingBody!
-    let table ← buildFin147 motive fun owner => do
+    let table ← buildFin150 motive fun owner => do
       let workerName := owner.replacePrefix `Leap.Host.Twin.Body.Kernel.nbe `Worker
       let proof ← resolveGlobalConstNoOverload (mkIdent workerName)
       return mkAppN (mkConst proof) params

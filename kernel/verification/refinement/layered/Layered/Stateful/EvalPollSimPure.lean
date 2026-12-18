@@ -46,6 +46,10 @@ instance : HasWithToken nbe.Engine.conv_pis.closure where
 instance : HasWithToken nbe.Engine.conv_lambdas.closure where
   setTok := fun tok c => (c.1, c.2.1, withToken tok c.2.2.1, c.2.2.2)
 
+instance : HasWithToken nbe.Engine.conv_structure_eta.closure where
+  setTok := fun tok c =>
+    (c.1, c.2.1, c.2.2.1, c.2.2.2.1, c.2.2.2.2.1, withToken tok c.2.2.2.2.2.1, c.2.2.2.2.2.2)
+
 instance {α β : Type} [HasWithToken α] [HasWithToken β] : HasWithToken (α × β) where
   setTok := fun tok p => (HasWithToken.setTok tok p.1, HasWithToken.setTok tok p.2)
 
@@ -150,7 +154,8 @@ meta def tokOkThmName (fnName : Name) : Name :=
 meta def mentionsTokenTy (ty : Expr) : Bool :=
   ty.foldConsts false fun c acc =>
     acc || c == ``nbe.Engine || c == ``limits.Budget || c == ``check.Checker ||
-      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure
+      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure ||
+      c == ``nbe.Engine.conv_structure_eta.closure
 
 /-- Replace hypothesis `h` with a defeq type `newTy`, returning the fresh `FVarId` and updated goal. -/
 meta def changeHyp (goal : MVarId) (h : FVarId) (newTy : Expr) : MetaM (FVarId × MVarId) :=

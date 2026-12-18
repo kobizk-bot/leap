@@ -68,7 +68,7 @@ private def finOneCase.{u} {motive : Fin 1 → Sort u} (entry : motive 0) (i : F
   Fin.cases entry (fun impossible => Fin.elim0 impossible) i
 
 /-- Build a balanced dependent dispatch table for the L014 member family. -/
-meta def buildFin147 (motive : Expr) (mkEntry : Name → MetaM Expr) : MetaM Expr := do
+meta def buildFin150 (motive : Expr) (mkEntry : Name → MetaM Expr) : MetaM Expr := do
   let owners ← l014MemberOwners
   let fin (n : Nat) := mkApp (mkConst ``Fin) (mkNatLit n)
   let u ← withLocalDeclD `i (fin 150) fun i => getLevel ((mkApp motive i).headBeta)
@@ -137,7 +137,7 @@ run_cmd liftTermElabM do
   -- 1. `L014Source : (i : Fin 150) → In i → Result (Out i)`
   let srcMotive ← withLocalDeclD `i fin150 fun i => do
     mkLambdaFVars #[i] (← mkArrow (mkApp inC i) (← mkAppM ``Result #[mkApp outC i]))
-  let srcVal ← buildFin147 srcMotive fun owner => do
+  let srcVal ← buildFin150 srcMotive fun owner => do
     let srcName := owner.replacePrefix `Leap.Host.Twin.Body .anonymous
     let srcConst := mkConst srcName
     let arity ← forallTelescope (← inferType srcConst) fun xs _ => pure xs.size
@@ -165,7 +165,7 @@ run_cmd liftTermElabM do
   -- Applies `HasWithToken.setTok` directly per token-bearing argument (avoiding nested tuple `setTok` blowup on 50-tuples).
   let srcTokMotive ← withLocalDeclD `i fin150 fun i => do
     mkLambdaFVars #[i] (← mkArrow (mkConst ``limits.CancelToken) (← mkArrow (mkApp inC i) (← mkAppM ``Result #[mkApp outC i])))
-  let srcTokVal ← buildFin147 srcTokMotive fun owner => do
+  let srcTokVal ← buildFin150 srcTokMotive fun owner => do
     let srcName := owner.replacePrefix `Leap.Host.Twin.Body .anonymous
     let srcConst := mkConst srcName
     let arity ← forallTelescope (← inferType srcConst) fun xs _ => pure xs.size
@@ -206,7 +206,7 @@ run_cmd liftTermElabM do
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ => do
       let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp inC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let inTy ← whnf (mkApp inC (mkConst (owner ++ `index)))
         withLocalDeclD `x inTy fun x => do
           let res ← mkAppM ``TEUCFrame.holds #[t₀, env₀, ctx₀, x]
@@ -241,7 +241,7 @@ run_cmd liftTermElabM do
     withLocalDeclD `tok₀ (mkConst ``limits.CancelToken) fun tok₀ => do
       let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp inC i) (← mkArrow (mkApp outC i) (mkSort Level.zero)))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let kFin := mkConst (owner ++ `index)
         let inTy ← whnf (mkApp inC kFin)
         let outTy ← whnf (mkApp outC kFin)
@@ -274,6 +274,19 @@ run_cmd liftTermElabM do
             let backTokEq ← mkEq (mkApp w2222 w21Tok) (← mkAppM ``HasWithToken.setTok #[tok₀, mkApp w2222 w21])
             let wfAndBack ← mkAppM ``And #[wfPart, backTokEq]
             let res ← mkAppM ``And #[eqPart, wfAndBack]
+            mkLambdaFVars #[x, w] res
+          else if owner == ``Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut then
+            -- The `conv_structure_eta` closure's single writeback copies only engine-free fields of its
+            -- input, so the token run returns it unchanged.
+            let w1 ← mkAppM ``Prod.fst #[w]
+            let w2 ← mkAppM ``Prod.snd #[w]
+            let w21 ← mkAppM ``Prod.fst #[w2]
+            let w22 ← mkAppM ``Prod.snd #[w2]
+            let w21Tok ← mkAppM ``HasWithToken.setTok #[tok₀, w21]
+            let eqPart ← mkEq lhs (← mkAppM ``Result.ok #[← mkAppM ``Prod.mk #[w1, ← mkAppM ``Prod.mk #[w21Tok, w22]]])
+            let wfPart ← mkAppM ``TEUCFrame.holds #[t₀, env₀, ctx₀, mkApp w22 w21]
+            let backTokEq ← mkEq (mkApp w22 w21Tok) (← mkAppM ``HasWithToken.setTok #[tok₀, mkApp w22 w21])
+            let res ← mkAppM ``And #[eqPart, ← mkAppM ``And #[wfPart, backTokEq]]
             mkLambdaFVars #[x, w] res
           else
             let wTok ← mkAppM ``HasWithToken.setTok #[tok₀, w]
@@ -353,6 +366,49 @@ theorem mbody_sim_bind {α β : Type} [HasWithToken α] [HasWithToken β] [TEUCF
     allReplies_suffix (hu₁ ▸ hleg)
   obtain ⟨hm', hteuc_a⟩ := hb a mid hrun1 hfb
   obtain ⟨hk', hteuc_w⟩ := hk a mid hrun1 hleg_mid hfk hteuc_a hrun2
+  exact ⟨by rw [hm', bind_ok]; exact hk', hteuc_w⟩
+
+/-- A call returning a closure and its writeback, whose run with the token returns the same
+writeback: the continuation receives the writeback's frame and its commutation with the token. -/
+theorem mbody_sim_bind_writeback {R C β : Type} [HasWithToken C] [HasWithToken β] [TEUCFrame C]
+    [TEUCFrame β]
+    {b : MBody pureSignature I InF OutF (R × C × (C → C))}
+    {k : R × C × (C → C) → MBody pureSignature I InF OutF β}
+    {m' : Result (R × C × (C → C))} {k' : R × C × (C → C) → Result β}
+    {q rest : Cursor pureSignature} {w : β}
+    (hpre : ∀ i x q w mid, cc i x q = Result.ok (w, mid) → ∃ u, q = u ++ mid)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (b.bind k).evalWith cc (b.bind k).entry q = Result.ok (w, rest))
+    (hb : ∀ a mid, b.evalWith cc b.entry q = Result.ok (a, mid) →
+      (∀ u, q = u ++ mid → AllFalsePolls u) →
+      m' = Result.ok (a.1, HasWithToken.setTok tok₀ a.2.1, a.2.2) ∧
+        TEUCFrame.holds t₀ env₀ ctx₀ (a.2.2 a.2.1) ∧
+        a.2.2 (HasWithToken.setTok tok₀ a.2.1) = HasWithToken.setTok tok₀ (a.2.2 a.2.1))
+    (hk : ∀ a mid, b.evalWith cc b.entry q = Result.ok (a, mid) →
+      AllReplies (LegalReply pureClosures own) mid →
+      (∀ u, mid = u ++ rest → AllFalsePolls u) →
+      TEUCFrame.holds t₀ env₀ ctx₀ (a.2.2 a.2.1) →
+      a.2.2 (HasWithToken.setTok tok₀ a.2.1) = HasWithToken.setTok tok₀ (a.2.2 a.2.1) →
+      (k a).evalWith cc (k a).entry mid = Result.ok (w, rest) →
+      k' (a.1, HasWithToken.setTok tok₀ a.2.1, a.2.2) = Result.ok (HasWithToken.setTok tok₀ w) ∧
+        TEUCFrame.holds t₀ env₀ ctx₀ w) :
+    Aeneas.Std.bind m' k' = Result.ok (HasWithToken.setTok tok₀ w) ∧
+      TEUCFrame.holds t₀ env₀ ctx₀ w := by
+  obtain ⟨a, mid, hrun1, hrun2⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨u₁, hu₁⟩ := member_prefix hpre _ _ hrun1
+  obtain ⟨u₂, hu₂⟩ := member_prefix hpre _ _ hrun2
+  have hall : AllFalsePolls (u₁ ++ u₂) := hfalse (u₁ ++ u₂) (by rw [List.append_assoc, ← hu₂, ← hu₁])
+  have hfb : ∀ u, q = u ++ mid → AllFalsePolls u := fun u hu => by
+    have : u = u₁ := List.append_cancel_right (hu.symm.trans hu₁)
+    subst this; exact allFalsePolls_append_left hall
+  have hfk : ∀ u, mid = u ++ rest → AllFalsePolls u := fun u hu => by
+    have : u = u₂ := List.append_cancel_right (hu.symm.trans hu₂)
+    subst this; exact allFalsePolls_append_right hall
+  have hleg_mid : AllReplies (LegalReply pureClosures own) mid :=
+    allReplies_suffix (hu₁ ▸ hleg)
+  obtain ⟨hm', hteuc_back, hback⟩ := hb a mid hrun1 hfb
+  obtain ⟨hk', hteuc_w⟩ := hk a mid hrun1 hleg_mid hfk hteuc_back hback hrun2
   exact ⟨by rw [hm', bind_ok]; exact hk', hteuc_w⟩
 
 theorem mbody_sim_bind_lift_same {α β : Type} [HasWithToken β] [TEUCFrame β]

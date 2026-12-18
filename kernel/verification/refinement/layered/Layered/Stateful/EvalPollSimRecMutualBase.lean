@@ -35,6 +35,9 @@ instance : RecOutStrict nbe.Engine.conv_pis.closure where
 instance : RecOutStrict nbe.Engine.conv_lambdas.closure where
   holds := fun s c => HasRecMode s c.2.2.1
 
+instance : RecOutStrict nbe.Engine.conv_structure_eta.closure where
+  holds := fun s c => HasRecMode s c.2.2.2.2.2.1
+
 instance {α β : Type} [RecOutStrict α] [RecOutStrict β] : RecOutStrict (α × β) where
   holds := fun s p => RecOutStrict.holds s p.1 ∧ RecOutStrict.holds s p.2
 

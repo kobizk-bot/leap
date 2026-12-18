@@ -299,7 +299,7 @@ private meta def cancelTable (family result : Name) (extract : Name → Expr →
   let family := mkConst family
   let motive ← withLocalDeclD `i iTy fun i => do
     mkLambdaFVars #[i] (← mkArrow (mkApp family i) (mkConst result))
-  buildFin147 motive fun owner => do
+  buildFin150 motive fun owner => do
     let ty ← withTransparency .default (whnf (mkApp family (mkConst (owner ++ `index))))
     withLocalDeclD `x ty fun x => do
       mkLambdaFVars #[x] (← extract owner ty x)
@@ -12529,7 +12529,7 @@ local elab "cancel_dispatch " own:ident " with " entries:(ident " => " ident),+ 
       arms := arms.insert owner (mkApp (mkConst lemmaName) (mkFVar arg))
     let target ← goal.getType
     let motive := mkLambda `i .default target.bindingDomain! target.bindingBody!
-    let table ← buildFin147 motive fun owner => do
+    let table ← buildFin150 motive fun owner => do
       let some arm := arms.find? owner | throwError "missing cancellation proof for {owner}"
       return arm
     goal.assign table

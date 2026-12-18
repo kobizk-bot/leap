@@ -152,6 +152,8 @@ instance : Fits nbe.Engine.conv_lambdas.closure :=
   ⟨fun k c => Fits.fits k c.2.2.1⟩
 instance : Fits nbe.Engine.conv_pis.closure :=
   ⟨fun k c => Fits.fits k c.2.2.1⟩
+instance : Fits nbe.Engine.conv_structure_eta.closure :=
+  ⟨fun k c => Fits.fits k c.2.2.2.2.2.1⟩
 
 private abbrev RewindArenasTail :=
   verified_arena.Arena (Array U32 2#usize) × verified_arena.Arena U32 × verified_arena.Arena U64 ×
