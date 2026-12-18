@@ -2478,6 +2478,17 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
+    // Lean's frontend stops at a header whose parse logged errors: they are the module's messages, and its header is
+    // not processed.
+    if !fe.file.errors.is_empty() {
+        for (pos, end, msg) in std::mem::take(&mut fe.file.errors) {
+            if let Err(x) = e.log_parse_error(pos, end, msg) {
+                return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason: message(e, x) };
+            }
+        }
+        let errors = e.command_logged_errors();
+        return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason: errors.join("\n") };
+    }
     if drop_export_after_start {
         e.m.info.clear_views();
         crate::elab::return_freed_memory();
