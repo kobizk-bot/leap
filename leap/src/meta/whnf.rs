@@ -1543,6 +1543,80 @@ impl Meta {
         Some(r)
     }
 
+    /// Lean's `reduceSmartUnfoldingCond?`: `ite`, `dite`, `cond`, `Bool.and`, and `Bool.or` are
+    /// `match`-expressions in disguise; when the condition reduces to `true` or `false`, return
+    /// the selected branch so smart unfolding does not visit a stuck `match` in the discarded branch.
+    fn reduce_smart_unfolding_cond(&mut self, e: Expr) -> R<Option<Expr>> {
+        let (f, args) = self.st.app_args(e);
+        let Some(c) = self.st.const_name(f) else { return Ok(None) };
+        let bool_and = self.n("Bool.and");
+        let bool_or = self.n("Bool.or");
+        let cond_n = self.n("cond");
+        let ite_n = self.n("ite");
+        let dite_n = self.n("dite");
+        let bool_true = self.n("Bool.true");
+        let bool_false = self.n("Bool.false");
+        if c == bool_and && args.len() == 2 {
+            let cond = self.whnf(args[0])?;
+            if self.st.is_const_of(cond, bool_true) {
+                return Ok(Some(args[1]));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                return Ok(Some(self.st.cnst(bool_false, &[])));
+            }
+        } else if c == bool_or && args.len() == 2 {
+            let cond = self.whnf(args[0])?;
+            if self.st.is_const_of(cond, bool_true) {
+                return Ok(Some(self.st.cnst(bool_true, &[])));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                return Ok(Some(args[1]));
+            }
+        } else if c == cond_n && args.len() == 4 {
+            let cond = self.whnf(args[1])?;
+            if self.st.is_const_of(cond, bool_true) {
+                return Ok(Some(args[2]));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                return Ok(Some(args[3]));
+            }
+        } else if c == ite_n && args.len() == 5 {
+            let dec_n = self.n("Decidable.decide");
+            let dec = self.st.cnst(dec_n, &[]);
+            let d = self.st.apps(dec, &[args[1], args[2]]);
+            let cond = self.whnf(d)?;
+            if self.st.is_const_of(cond, bool_true) {
+                return Ok(Some(args[3]));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                return Ok(Some(args[4]));
+            }
+        } else if c == dite_n && args.len() == 5 {
+            let dec_n = self.n("Decidable.decide");
+            let dec = self.st.cnst(dec_n, &[]);
+            let d = self.st.apps(dec, &[args[1], args[2]]);
+            let cond = self.whnf(d)?;
+            let one = self.st.lv.one();
+            let bool_ty = self.st.cnst(self.n("Bool"), &[]);
+            let eq_refl = self.st.cnst(self.n("Eq.refl"), &[one]);
+            if self.st.is_const_of(cond, bool_true) {
+                let b = self.st.cnst(bool_true, &[]);
+                let refl = self.st.apps(eq_refl, &[bool_ty, b]);
+                let prf_fn = self.st.cnst(self.n("of_decide_eq_true"), &[]);
+                let prf = self.st.apps(prf_fn, &[args[1], args[2], refl]);
+                return Ok(Some(self.st.beta(args[3], &[prf])));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                let b = self.st.cnst(bool_false, &[]);
+                let refl = self.st.apps(eq_refl, &[bool_ty, b]);
+                let prf_fn = self.st.cnst(self.n("of_decide_eq_false"), &[]);
+                let prf = self.st.apps(prf_fn, &[args[1], args[2], refl]);
+                return Ok(Some(self.st.beta(args[4], &[prf])));
+            }
+        }
+        Ok(None)
+    }
+
     /// Lean's `smartUnfoldingReduce?` visits the term under binders and reduces just the matches
     /// marked by the structural recursion compiler.
     fn smart_unfolding_reduce(&mut self, e: Expr) -> R<Option<Expr>> {
@@ -1587,6 +1661,10 @@ impl Meta {
                 Ok(r?.map(|r| (r, false)))
             }
             E::App(..) => {
+                // Do not visit the discarded argument: a marked `match` there may be stuck.
+                if let Some(selected) = self.reduce_smart_unfolding_cond(e)? {
+                    return Ok(self.smart_unfolding_visit(selected, inert)?.map(|(r, _)| (r, false)));
+                }
                 let mut spine = smallvec::SmallVec::<[(Expr, Expr); 8]>::new();
                 let mut head = e;
                 let (mut result, mut pure) = loop {

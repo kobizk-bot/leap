@@ -642,12 +642,16 @@ impl<C: Core> Elab<C> {
             f_args.push(self.mk_brecon_f(infos, &positions, info, values[i], f_types[i])?);
         }
         // The functionals as `_f` helper definitions (abbreviations, reducible, with their body's height).
+        let rec_fn_names: Vec<Name> = preds.iter().map(|p| p.name).collect();
         let us: Vec<Level> = preds[0].lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         for (pred, fa) in preds.iter().zip(&mut f_args) {
             // Lean's `declName ++ `_f`: after the name's base, before its macro scopes.
             let f_name = self.m.st().names.str_scoped(pred.name, "_f");
             let f_value = self.m.mk_lambda(xs, *fa)?;
             let f_value = self.erase_rec_app_syntax(f_value);
+            // With `Elab.async`, a remaining recursive call would fail in the kernel too late to fall back
+            // to well-founded recursion (`ensureNoRecFn`).
+            self.ensure_no_rec_fn(&rec_fn_names, f_value)?;
             let f_type = self.m.infer(f_value)?;
             let f_type = self.m.instantiate_mvars(f_type);
             let f_type = self.m.let_to_have(f_type)?;
@@ -1117,6 +1121,9 @@ impl<C: Core> Elab<C> {
                             self.m.set_lctx(saved);
                             ma.alts[k] = r?;
                         }
+                        for d in &mut ma.discrs {
+                            *d = self.replace_rec_apps(infos, positions, below, *d)?;
+                        }
                         return Ok(self.matcher_app_to_expr(&ma));
                     }
                 }
@@ -1354,5 +1361,49 @@ impl<C: Core> Elab<C> {
         };
         memo.insert(e, r);
         r
+    }
+
+    /// Lean's `PreDefinition.ensureNoRecFn`: fail before `addDecl` if any recursive call to `rec_fns` remains in `e`,
+    /// so structural recursion falls back to well-founded recursion instead of failing asynchronously in the kernel.
+    fn ensure_no_rec_fn(&mut self, rec_fns: &[Name], e: Expr) -> R<()> {
+        let mut seen = FxHashSet::default();
+        self.ensure_no_rec_fn_go(rec_fns, e, &mut seen)
+    }
+
+    fn ensure_no_rec_fn_go(&mut self, rec_fns: &[Name], e: Expr, seen: &mut FxHashSet<Expr>) -> R<()> {
+        if !seen.insert(e) {
+            return Ok(());
+        }
+        let f = self.m.st_ref().app_fn(e);
+        if let Some(c) = self.m.st_ref().const_name(f) && rec_fns.contains(&c) {
+            return self.throw_msg(crate::md!["unexpected occurrence of recursive application", MsgData::Indent(e)]);
+        }
+        match self.m.st_ref().get(e) {
+            E::App(a, b) => {
+                self.ensure_no_rec_fn_go(rec_fns, a, seen)?;
+                self.ensure_no_rec_fn_go(rec_fns, b, seen)
+            }
+            E::Lam(x, bi, t, b) | E::Pi(x, bi, t, b) => {
+                self.ensure_no_rec_fn_go(rec_fns, t, seen)?;
+                let saved = self.m.lctx();
+                let lv = self.m.push_local(x, t, None, bi, false);
+                let b = self.m.st().instantiate1(b, lv);
+                let r = self.ensure_no_rec_fn_go(rec_fns, b, seen);
+                self.m.set_lctx(saved);
+                r
+            }
+            E::Let(x, t, v, b, nd) => {
+                self.ensure_no_rec_fn_go(rec_fns, t, seen)?;
+                self.ensure_no_rec_fn_go(rec_fns, v, seen)?;
+                let saved = self.m.lctx();
+                let lv = self.m.push_local(x, t, Some(v), BI::Default, nd);
+                let b = self.m.st().instantiate1(b, lv);
+                let r = self.ensure_no_rec_fn_go(rec_fns, b, seen);
+                self.m.set_lctx(saved);
+                r
+            }
+            E::MData(_, x) | E::Proj(_, _, x) => self.ensure_no_rec_fn_go(rec_fns, x, seen),
+            _ => Ok(()),
+        }
     }
 }

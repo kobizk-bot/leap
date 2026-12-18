@@ -156,12 +156,13 @@ fn constructor_prime<C: Core, T: CtorResult>(rt: &mut Rt<H<C>>, e: Obj<lean::Exp
     let Some(offset_value) = offset.borrow().ok() else { return Ok(offset.rethrow()); };
     if let Some(offset) = offset_value.get() {
         let k = offset.snd();
-        if k.small() == Some(0) { return Ok(io_ok(Obj::none())); }
-        let f = fns(rt).classify.const_info;
-        let info = rt.call_fn(f, (Obj::<lean::Name>::of_str("Nat.succ"),).meta(ctx))?;
-        let Some(info_value) = info.borrow().ok() else { return Ok(info.rethrow()); };
-        let ConstantInfoView::CtorInfo(info) = info_value.view() else { return Ok(io_ok(Obj::none())); };
-        return Ok(io_ok(Obj::some(T::successor(rt, offset.fst(), k, info.val().to_owned())?)));
+        if k.small() != Some(0) {
+            let f = fns(rt).classify.const_info;
+            let info = rt.call_fn(f, (Obj::<lean::Name>::of_str("Nat.succ"),).meta(ctx))?;
+            let Some(info_value) = info.borrow().ok() else { return Ok(info.rethrow()); };
+            let ConstantInfoView::CtorInfo(info) = info_value.view() else { return Ok(io_ok(Obj::none())); };
+            return Ok(io_ok(Obj::some(T::successor(rt, offset.fst(), k, info.val().to_owned())?)));
+        }
     }
     drop(offset);
     let converted = meta_call!(rt, calls::lit_to_ctor, ctx, e.clone())?;

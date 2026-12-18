@@ -625,10 +625,7 @@ impl<C: Core> Elab<C> {
     /// `Nat.succ (x + (k-1))`, a numeral `n` as `Nat.succ (n-1)` (`litToCtor`), otherwise after `whnf`, where an error
     /// means none.
     pub(in crate::elab) fn ctor_args(&mut self, e: Expr) -> R<Option<(Name, Vec<Expr>)>> {
-        if let Some((base, k)) = self.is_offset(e)? {
-            if k == 0 {
-                return Ok(None);
-            }
+        if let Some((base, k)) = self.is_offset(e)? && k != 0 {
             let arg = if k == 1 { base } else { let kk = self.mk_nat_lit_of(k - 1); self.m.mk_nat_add(base, kk) };
             return Ok(Some((self.m.k().nat_succ, vec![arg])));
         }
