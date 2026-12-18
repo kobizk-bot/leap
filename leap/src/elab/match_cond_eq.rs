@@ -237,22 +237,8 @@ impl<C: Core> Elab<C> {
     /// `MVarId.modifyTargetEqLHS`' `replaceTargetDefEq`: the goal `lhs = rhs` in place of `g`'s target when it differs,
     /// `g` assigned the new goal under `mkExpectedTypeHint` of its own target.
     fn modify_target_eq_lhs(&mut self, g: u32, lhs: Expr, rhs: Expr) -> R<u32> {
-        let target = self.m.mdecl(g).ty;
         let new_target = self.mk_eq(lhs, rhs)?;
-        if new_target == target {
-            return Ok(g);
-        }
-        // Compared again with their metavariables instantiated: a goal with no progress stays the same goal.
-        let target = self.m.instantiate_mvars(target);
-        let new_target = self.m.instantiate_mvars(new_target);
-        if new_target == target {
-            return Ok(g);
-        }
-        let ng = self.new_goal_of(g, new_target);
-        let u = self.m.get_level(target)?;
-        let v = self.mk_const_app("id", &[u], &[target, ng]);
-        self.m.assign(g, v);
-        Ok(self.mvar_id(ng))
+        self.replace_target_def_eq(g, new_target)
     }
 
     fn conditional_equation_step(&mut self, g: u32, matcher: Name, codes: &super::match_str_lits::StrLitCodes) -> R<Goals> {

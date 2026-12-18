@@ -167,7 +167,10 @@ impl<C: Core> Elab<C> {
         loop {
             match self.m.st_ref().get(x) {
                 E::Pi(_, _, d, b) => {
-                    let is_eq = self.match_eq(d)?.is_some() || self.m.st_ref().const_name(self.m.st_ref().app_fn(d)) == Some(heq);
+                    // `d.isEq || d.isHEq`: the application itself, not reduced.
+                    let (f, args) = self.m.st_ref().app_args(d);
+                    let is_eq = (args.len() == 3 && self.m.st_ref().is_const_of(f, self.m.k().eq))
+                        || (args.len() == 4 && self.m.st_ref().is_const_of(f, heq));
                     if !(is_eq || self.m.st_ref().has_loose_bvar(b, 0)) {
                         return Ok(false);
                     }

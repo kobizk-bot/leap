@@ -1431,7 +1431,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(self.m.mdecl(g).lctx);
         let motive = self.m.mk_lambda(&[b], body)?;
         let goal = self.m.st().beta(motive, &[a]);
-        let e = self.m.new_mvar(goal, MKind::SyntheticOpaque);
+        let e = self.m.new_mvar_named(goal, MKind::SyntheticOpaque, self.m.mdecl(g).user_name);
         let u1 = self.m.get_level(goal)?;
         let u2 = self.m.get_level(alpha)?;
         let v = self.mk_const_app(ndrec, &[u1, u2], &[alpha, a, motive, e]);

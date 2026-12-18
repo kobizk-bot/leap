@@ -92,9 +92,7 @@ impl<C: Core> Elab<C> {
     fn realize_matcher_aux(&mut self, for_const: Name, name: Name, build: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         if self.m.find(name).is_some() {
             if !self.contains_on_branch(name) {
-                self.replay_realization_of(name);
-                self.note_realized(name);
-                self.aux_name_idx += 1;
+                self.replay_found_realization(name);
             }
             return Ok(());
         }
@@ -221,8 +219,10 @@ impl<C: Core> Elab<C> {
     }
 
     fn rw_string_lit_dite_in_context(&mut self, codes: &StrLitCodes, g: u32) -> R<Option<u32>> {
-        let target = self.goal_type(g);
-        let Some((_, lhs, rhs)) = self.match_eq(target)? else { return Ok(None) };
+        // `(← mvarId.getType).eq?`, then `let_expr dite@dite α c h t e := lhs` on the cleaned `lhs`.
+        let target = self.m.mdecl(g).ty;
+        let Some((lhs, rhs)) = self.syntactic_eq(target) else { return Ok(None) };
+        let lhs = self.sym_cleanup_annotations(lhs);
         let (f, args) = self.m.st_ref().app_args(lhs);
         let E::Const(dite, us) = self.m.st_ref().get(f) else { return Ok(None) };
         if dite != self.m.k().dite || args.len() != 5 {
@@ -256,6 +256,12 @@ impl<C: Core> Elab<C> {
             self.m.assign(g, v);
             Ok(Some(self.mvar_id(new)))
         }
+    }
+
+    /// `Expr.eq?`: the sides of `@Eq α a b`, without reducing.
+    fn syntactic_eq(&self, e: Expr) -> Option<(Expr, Expr)> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        (args.len() == 3 && self.m.st_ref().is_const_of(f, self.m.k().eq)).then(|| (args[1], args[2]))
     }
 
     /// `contradictionForEqns`: close the goal with a hypothesis `a ≠ b` (or `a = b → False`) of definitionally equal
@@ -427,6 +433,8 @@ impl<C: Core> Elab<C> {
         let (c, inst, t, e) = (d[1], d[2], d[3], d[4]);
         let ca = self.match_app(c, eq, 3).expect("a test of the chain");
         let (alpha, b, a) = (ca[0], ca[1], ca[2]);
+        // `let_expr ndrec@Eq.ndrec_symm _ _ motive m _ := t`: the annotations of `t` cleaned up.
+        let t = self.sym_cleanup_annotations(t);
         let (ndrec, nd) = {
             let (f, args) = self.m.st_ref().app_args(t);
             (f, args.to_vec())
@@ -464,8 +472,14 @@ impl<C: Core> Elab<C> {
 
     fn prove_using_str_lit_chain_in_context(&mut self, m: Name, g: u32) -> R<bool> {
         let Some(chain) = self.str_lit_chain(m)? else { return Ok(false) };
-        let target = self.goal_type(g);
-        let Some((_, lhs, _, rhs)) = self.match_heq(target)? else { return Ok(false) };
+        // `(← mvarId.getType).heq?`.
+        let target = self.m.mdecl(g).ty;
+        let heq = self.m.n("HEq");
+        let (hf, hargs) = self.m.st_ref().app_args(target);
+        if hargs.len() != 4 || !self.m.st_ref().is_const_of(hf, heq) {
+            return Ok(false);
+        }
+        let (lhs, rhs) = (hargs[1], hargs[3]);
         let (f, args) = self.m.st_ref().app_args(lhs);
         let args = args.to_vec();
         if self.m.st_ref().const_name(f) != Some(m) || args.len() != chain.arity {
