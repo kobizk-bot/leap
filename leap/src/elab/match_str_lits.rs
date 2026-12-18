@@ -173,7 +173,7 @@ impl<C: Core> Elab<C> {
         let and = self.m.n("And");
         let mut codes = StrLitCodes::default();
         loop {
-            let Some(args) = self.match_app(ty, and, 2) else { break };
+            let Some(args) = self.let_expr_app(ty, and, 2) else { break };
             let (lit, n) = self.str_lit_code_of_fact(args[0]);
             let p0 = self.str_lit_and_proj(0, proof);
             codes.insert(lit, (n, p0));
@@ -222,15 +222,13 @@ impl<C: Core> Elab<C> {
         // `(← mvarId.getType).eq?`, then `let_expr dite@dite α c h t e := lhs` on the cleaned `lhs`.
         let target = self.m.mdecl(g).ty;
         let Some((lhs, rhs)) = self.syntactic_eq(target) else { return Ok(None) };
-        let lhs = self.sym_cleanup_annotations(lhs);
-        let (f, args) = self.m.st_ref().app_args(lhs);
-        let E::Const(dite, us) = self.m.st_ref().get(f) else { return Ok(None) };
-        if dite != self.m.k().dite || args.len() != 5 {
-            return Ok(None);
-        }
+        let dite = self.m.k().dite;
+        let Some(args) = self.let_expr_app(lhs, dite, 5) else { return Ok(None) };
+        let f = self.let_expr_head(lhs);
+        let E::Const(_, us) = self.m.st_ref().get(f) else { return Ok(None) };
         let (alpha, c, inst, t, e) = (args[0], args[1], args[2], args[3], args[4]);
         let eq = self.m.k().eq;
-        let Some(ca) = self.match_app(c, eq, 3) else { return Ok(None) };
+        let Some(ca) = self.let_expr_app(c, eq, 3) else { return Ok(None) };
         let (a, b) = (ca[1], ca[2]);
         let (Some(s1), Some(s2)) = (self.sym_string_value(a), self.sym_string_value(b)) else { return Ok(None) };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
@@ -256,6 +254,28 @@ impl<C: Core> Elab<C> {
             self.m.assign(g, v);
             Ok(Some(self.mvar_id(new)))
         }
+    }
+
+    /// `let_expr c a₁ … aₙ := e`: the arguments of `e`, an application of constant `c` to `n` arguments once its
+    /// annotations and those of each function prefix are cleaned up (`cleanupAnnotations`, `appFnCleanup`).
+    fn let_expr_app(&mut self, e: Expr, c: Name, n: usize) -> Option<Vec<Expr>> {
+        let mut e = self.sym_cleanup_annotations(e);
+        let mut args = Vec::with_capacity(n);
+        while let E::App(f, a) = self.m.st_ref().get(e) {
+            args.push(a);
+            e = self.sym_cleanup_annotations(f);
+        }
+        args.reverse();
+        (args.len() == n && self.m.st_ref().is_const_of(e, c)).then_some(args)
+    }
+
+    /// The head of `e`'s application spine, its annotations and those of each function prefix cleaned up.
+    fn let_expr_head(&mut self, e: Expr) -> Expr {
+        let mut e = self.sym_cleanup_annotations(e);
+        while let E::App(f, _) = self.m.st_ref().get(e) {
+            e = self.sym_cleanup_annotations(f);
+        }
+        e
     }
 
     /// `Expr.eq?`: the sides of `@Eq α a b`, without reducing.
@@ -338,11 +358,11 @@ impl<C: Core> Elab<C> {
         let mut alt_pos = Vec::new();
         loop {
             let depth = arity + lits.len();
-            let Some(d) = self.match_app(e, dite, 5) else { break };
+            let Some(d) = self.let_expr_app(e, dite, 5) else { break };
             let (alpha, c, inst, t, e2) = (d[0], d[1], d[2], d[3], d[4]);
-            let Some(ca) = self.match_app(c, eq, 3) else { break };
+            let Some(ca) = self.let_expr_app(c, eq, 3) else { break };
             let (x, v) = (ca[1], ca[2]);
-            let Some(nd) = self.match_app(t, ndrec_symm, 5) else { break };
+            let Some(nd) = self.let_expr_app(t, ndrec_symm, 5) else { break };
             let (motive, mm) = (nd[2], nd[3]);
             let Some(lit) = self.sym_string_value(v) else { break };
             let E::Lam(_, _, _, rest) = self.m.st_ref().get(e2) else { break };
@@ -429,19 +449,15 @@ impl<C: Core> Elab<C> {
         let dite = self.m.k().dite;
         let eq = self.m.k().eq;
         let ndrec_symm = self.m.n("Eq.ndrec_symm");
-        let d = self.match_app(tests, dite, 5).expect("a test of the chain");
+        let d = self.let_expr_app(tests, dite, 5).expect("a test of the chain");
         let (c, inst, t, e) = (d[1], d[2], d[3], d[4]);
-        let ca = self.match_app(c, eq, 3).expect("a test of the chain");
+        let ca = self.let_expr_app(c, eq, 3).expect("a test of the chain");
         let (alpha, b, a) = (ca[0], ca[1], ca[2]);
-        // `let_expr ndrec@Eq.ndrec_symm _ _ motive m _ := t`: the annotations of `t` cleaned up.
-        let t = self.sym_cleanup_annotations(t);
-        let (ndrec, nd) = {
-            let (f, args) = self.m.st_ref().app_args(t);
-            (f, args.to_vec())
-        };
+        // `let_expr ndrec@Eq.ndrec_symm _ _ motive m _ := t`: the head constant of `t`'s cleaned spine.
+        let nd = self.let_expr_app(t, ndrec_symm, 5).expect("a test of the chain");
+        let ndrec = self.let_expr_head(t);
         let E::Const(_, ndrec_us) = self.m.st_ref().get(ndrec) else { unreachable!("`Eq.ndrec_symm` in a test of the chain") };
         let ndrec_us = self.m.st_ref().lv.list_get(ndrec_us).to_vec();
-        debug_assert_eq!(self.m.st_ref().const_name(ndrec), Some(ndrec_symm));
         let (motive, mm) = (nd[2], nd[3]);
         let (u1, u2) = (ndrec_us[0], ndrec_us[1]);
         let E::Lam(_, _, _, rest) = self.m.st_ref().get(e) else { unreachable!("the `else` branch of a test of the chain") };
@@ -534,7 +550,7 @@ impl<C: Core> Elab<C> {
         for x in self.m.ctx_fvars(self.m.lctx()) {
             let t = self.m.fdecl(x).ty;
             let E::Pi(_, _, d, b) = self.m.st_ref().get(t) else { continue };
-            let Some(da) = self.match_app(d, eq, 3) else { continue };
+            let Some(da) = self.let_expr_app(d, eq, 3) else { continue };
             let Some(lit) = self.sym_string_value(da[2]) else { continue };
             if da[1] == a && self.m.st_ref().const_name(b) == Some(fls) {
                 hyps.insert(lit, self.m.st().fvar(x));
@@ -572,18 +588,18 @@ impl<C: Core> Elab<C> {
         let Some((lhs, rhs)) = self.syntactic_eq(target) else { return Ok(false) };
         let dite = self.m.k().dite;
         let eq = self.m.k().eq;
-        let Some(d) = self.match_app(lhs, dite, 5) else { return Ok(false) };
-        let Some(ca) = self.match_app(d[1], eq, 3) else { return Ok(false) };
+        let Some(d) = self.let_expr_app(lhs, dite, 5) else { return Ok(false) };
+        let Some(ca) = self.let_expr_app(d[1], eq, 3) else { return Ok(false) };
         let (alpha, x, v) = (ca[0], ca[1], ca[2]);
         let E::FVar(xid) = self.m.st_ref().get(x) else { return Ok(false) };
         // `isValue`.
-        if self.m.st_ref().has_fvar(v) || self.m.st_ref().ex.lbr(v) > 0 || self.m.st_ref().has_mvar(v) {
+        if self.m.st_ref().has_fvar(v) || self.m.st_ref().ex.lbr(v) > 0 || self.m.st_ref().ex.has_any_mvar(v) {
             return Ok(false);
         }
         let ndrec_symm = self.m.n("Eq.ndrec_symm");
-        let Some(nd) = self.match_app(d[3], ndrec_symm, 5) else { return Ok(false) };
+        let Some(nd) = self.let_expr_app(d[3], ndrec_symm, 5) else { return Ok(false) };
         let (v2, motive, x2) = (nd[1], nd[2], nd[4]);
-        if v2 != v || x2 != x {
+        if !self.m.st_ref().expr_eqv(v2, v) || !self.m.st_ref().expr_eqv(x2, x) {
             return Ok(false);
         }
         let body = self.m.st().abstract_fvars(rhs, &[xid]);

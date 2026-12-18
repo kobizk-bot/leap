@@ -176,7 +176,8 @@ impl<C: Core> Elab<C> {
                     }
                     x = b;
                 }
-                _ => return Ok(self.m.st_ref().const_name(x) == Some(fls)),
+                // `Expr.isFalse`: the annotations cleaned up.
+                _ => { let x = self.cleanup_annotations(x); return Ok(self.m.st_ref().const_name(x) == Some(fls)) }
             }
         }
     }

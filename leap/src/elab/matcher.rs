@@ -1316,6 +1316,7 @@ impl<C: Core> Elab<C> {
         for (k, &v) in values.iter().enumerate() {
             let hname = self.m.n(&format!("h_{}", k + 1));
             let (then_g, else_g) = self.case_value(g, x, v, hname)?;
+            self.append_tag_suffix(then_g, &format!("case_{}", k + 1));
             let mut then_g = then_g;
             for &h in hs.iter().rev() {
                 then_g = self.try_clear(then_g, h);
@@ -1331,8 +1332,18 @@ impl<C: Core> Elab<C> {
             };
             g = else_g;
         }
+        self.append_tag_suffix(g, &format!("case_{}", values.len() + 1));
         out.push((g, FVarSubst::default()));
         Ok(out)
+    }
+
+    /// Lean's `appendTagSuffix`: goal `g`'s tag with `suffix` appended to its base name (`appendTag`).
+    fn append_tag_suffix(&mut self, g: u32, suffix: &str) {
+        let d = self.m.mdecl(g);
+        let (ty, lctx, kind, depth, tag) = (d.ty, d.lctx, d.kind, d.depth, d.user_name);
+        let suffix = self.m.n(suffix);
+        let tag = super::hygiene::append_tag(&mut self.m.st().names, tag, suffix);
+        self.m.redeclare_mvar(g, ty, lctx, kind, depth, tag);
     }
 
     /// Lean's `MVarId.intro1_`: the goal `β → α` as `fun h => ?g` with `?g : α` in the goal's context, `h` not
@@ -1368,8 +1379,9 @@ impl<C: Core> Elab<C> {
         let neq = self.mk_const_app("Not", &[], &[eq]);
         let tt = self.m.st().pi(hname, BI::Default, eq, target);
         let et = self.m.st().pi(hname, BI::Default, neq, target);
-        let tm = self.m.new_mvar(tt, MKind::SyntheticOpaque);
-        let em = self.m.new_mvar(et, MKind::SyntheticOpaque);
+        let tag = self.m.mdecl(g).user_name;
+        let tm = self.m.new_mvar_named(tt, MKind::SyntheticOpaque, tag);
+        let em = self.m.new_mvar_named(et, MKind::SyntheticOpaque, tag);
         let u = self.m.get_level(target)?;
         let dec = self.mk_const_app("Decidable", &[], &[eq]);
         let Some(inst) = self.m.synth_instance(dec)? else { return err("caseValue: no decidable equality") };
