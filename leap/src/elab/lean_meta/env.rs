@@ -534,11 +534,13 @@ pub(super) fn freeze_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
 /// The accumulator of `ScopedEnvExtension.addImportedFn`, before `finalizeImport` runs. Keeping the raw
 /// accumulator makes sharing valid even for extensions whose finalization changes the state.
 struct ScopedImports {
-    descr: State,
+    global_decode: State,
+    global_add: State,
     template: State,
     insert: u32,
     pure_closures: bool,
-    /// By entry key.
+    /// By entry key, the global accumulator and the scoped entries in reverse import order.
+    /// Decoding a scoped entry needs the complete global state, which can differ between readers.
     states: FxHashMap<usize, (State, State)>,
     /// Superset of `Name.hash` values of `inv != 0` `SimpOrigin.decl` entries in each checkpoint's `lemmaNames`.
     simp_inv1: FxHashMap<usize, rustc_hash::FxHashSet<u64>>,
@@ -8255,30 +8257,20 @@ fn scoped_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
     Ok(rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors").get(&i).map(|(_, e)| e.clone()))
 }
 
-/// Whether a companion `name.moduleSummary` persistent extension is registered
-/// (`registerSimpleScopedEnvExtensionWithSummaries`, e.g. simp sets and instances).
-fn has_module_summary_ext<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
-    let summary = format!("{name}.moduleSummary");
-    let r = lean_rt::calls::pexts_ref(rt)?;
-    let pexts = r.borrow().get_owned().erase();
-    let pexts = pexts.borrow();
-    for k in 0..pexts.array_size() {
-        let p = pexts.array_get(k);
-        let ei = ext_idx(p.field(0));
-        let matches = match persistent_ext_name(rt, ei)? {
-            Some(n) => n.as_ref() == summary.as_str(),
-            None => name_text(p.field(1)) == summary,
-        };
-        if matches {
-            return Ok(true);
-        }
+/// The partial application of `ScopedEnvExtension.addImportedGlobals`: three erased type arguments,
+/// then its own initializer, decoder and insertion function. Other callbacks, including those for
+/// module summaries, must see the entire ordered array through the registered `addImportedFn`.
+fn scoped_globals<'a, C: Core>(rt: &Rt<H<C>>, descr: Ref<'a>) -> Option<[Ref<'a>; 3]> {
+    let globals = descr.field(9);
+    let (f, 9, 6) = globals.closure_info()? else { return None };
+    if rt.find_str("Lean.ScopedEnvExtension.addImportedGlobals._boxed") != Some(f) {
+        return None;
     }
-    Ok(false)
+    let [_, _, _, initial, decode, add] = globals.children_slice() else { return None };
+    Some([*initial, *decode, *add])
 }
 
-
-/// Scoped extension `i`'s import setup, once per process: its initial state from `mkInitial`, which Lean's
-/// `ScopedEnvExtension.addImportedFn` starts its fold from, and whether its closures are immutable.
+/// A scoped extension's prefix fold starts at the initializer captured by `importGlobals`.
 fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr: Ref<'_>) -> R<()> {
     if rt.host.exts.parser_ext_idx.is_none() && name_text(p.field(1)) == "Lean.Parser.parserExtension" {
         rt.host.exts.parser_ext_idx = Some(i);
@@ -8286,7 +8278,10 @@ fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr
     if rt.host.exts.scoped_imports.contains_key(&i) {
         return Ok(());
     }
-    let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, Erased, Erased, Erased, descr.to_owned(), Erased)?;
+    let [initial, decode, add] = scoped_globals(rt, descr).expect("a scoped global fold");
+    let mut init_descr = descr.copy_ctor();
+    init_descr.set(1, initial.to_owned());
+    let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, Erased, Erased, Erased, init_descr, Erased)?;
     let template = State::from(est_value_obj(rt, out.erase(), "scoped extension initial state")?);
     let t = template.ref_handle();
     let (state, scoped) = (State::of(t.field(0).field(0).field(0)), State::of(t.field(1)));
@@ -8294,15 +8289,17 @@ fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr
     let pure_closures = realize::is_immutable_graph(rt, state.ref_handle())
         && realize::is_immutable_graph(rt, scoped.ref_handle())
         && realize::is_immutable_graph(rt, active.ref_handle())
-        && realize::is_immutable_graph(rt, descr.field(4))
-        && realize::is_immutable_graph(rt, descr.field(5))
+        && realize::is_immutable_graph(rt, add)
         && realize::is_immutable_graph(rt, descr.field(6));
     let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
     let mut states = FxHashMap::default();
-    states.insert(0, (state, scoped));
+    states.insert(0, (state, State::from(Obj::scalar(0))));
     let mut simp_inv1 = FxHashMap::default();
     simp_inv1.insert(0, rustc_hash::FxHashSet::default());
-    rt.host.exts.scoped_imports.insert(i, ScopedImports { descr: State::of(descr), template, insert, pure_closures, states, simp_inv1, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default() });
+    rt.host.exts.scoped_imports.insert(i, ScopedImports {
+        global_decode: State::of(decode), global_add: State::of(add), template, insert, pure_closures,
+        states, simp_inv1, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default(),
+    });
     if !crate::build::recovery::in_lane() {
         lifetimes::plan_scoped(rt, i, p)?;
     }
@@ -8310,8 +8307,8 @@ fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr
     Ok(())
 }
 
-/// Lean's `ScopedEnvExtension.addImportedFn`: decode each entry against the accumulated state, add global
-/// entries, retain scoped entries, and finalize only the completed import view. Both α and β may differ.
+/// Lean's `ScopedEnvExtension.addImportedFn`: fold globals, decode the scoped entries against that
+/// completed accumulator, then finalize. A prefix can share the raw scoped entries across import views.
 fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref<'_>, target: usize, do_finalize: bool, mut image: impl FnMut(&mut Rt<H<C>>, usize, bool) -> R<Ref<'static>>) -> R<(State, bool)> {
     let i = ext_idx(p.field(0));
     if do_finalize && let Some(state) = rt.host.exts.dependency_state_get((target, i)) {
@@ -8407,20 +8404,21 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         prefix = rt.host.exts.entry_source(prefix).0;
     }
     let imports = &rt.host.exts.scoped_imports[&i];
-    let (state, scoped) = if in_lane
+    let (state, deferred) = if in_lane
         && let Some(saved) = rt.host.exts.lane_scoped_states.get(&(i, prefix))
     {
         saved
     } else {
         &imports.states[&prefix]
     };
-    let (mut state, mut scoped) = (state.clone().into_obj(), scoped.clone().into_obj());
-    let (descr, template, insert, pure_closures) = (imports.descr.clone(), imports.template.clone(), imports.insert, imports.pure_closures);
-    let decode = descr.ref_handle().field(2).to_owned();
-    let add = descr.ref_handle().field(5).to_owned();
+    let mut state = state.clone().into_obj();
+    let mut deferred = deferred.clone().into_obj().downcast::<lean_rt::view::List<Any>>().map_err(Trap)?;
+    let (template, insert, pure_closures) = (imports.template.clone(), imports.insert, imports.pure_closures);
+    let decode = imports.global_decode.clone().into_obj();
+    let add = imports.global_add.clone().into_obj();
     let add_addr = add.borrow().addr();
     let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
-    let is_keyed_decode = decode.borrow().closure_info()
+    let is_keyed_decode = decode.borrow().same(descr.field(2)) && decode.borrow().closure_info()
         .is_some_and(|(f, _, _)| Some(f) == rt.host.exts.keyed_decls_decode_fn);
     #[derive(Clone, Copy)]
     enum FastAdd { Simp, Instance, KeyedDecls, Direct(u32), Closure }
@@ -8458,7 +8456,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     let mut pure = !lean_rt::obj::global_has_impure()
         && pure_closures
         && realize::is_certified(rt, state.borrow())
-        && realize::is_certified(rt, scoped.borrow());
+        && realize::is_certified(rt, deferred.borrow().erase());
     let mut epoch = lean_rt::obj::impure_epoch();
     let fast_parser = is_parser
         && matches!(
@@ -8473,9 +8471,12 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         }
         for k in 0..entries.array_size() {
             let entry = entries.array_get(k);
-            let global = entry.obj_tag() == 0;
-            let alpha = entry.field(if global { 0 } else { 1 });
-            if global && let Some(seen) = seen_tokens.as_mut() {
+            if entry.obj_tag() != 0 {
+                deferred = Obj::<lean_rt::view::List<Any>>::cons(entry.to_owned(), deferred);
+                continue;
+            }
+            let alpha = entry.field(0);
+            if let Some(seen) = seen_tokens.as_mut() {
                 if alpha.obj_tag() < 3 {
                     state = super::parser_ext::add_parser_entry_direct(rt, &add, state, alpha, seen)?;
                     continue;
@@ -8502,7 +8503,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 pure = false;
                 continue;
             }
-            if global && simple_decode {
+            if simple_decode {
                 match fast_add {
                     FastAdd::Simp => {
                         rt.host.exts.lazy_tries.folding = true;
@@ -8565,22 +8566,18 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     decoded
                 }
             };
-            if global {
-                // A simp set's theorem tries take the entry as a lazy subtree: the accumulator is the fold's alone
-                // until it is kept below, and `decode` does not read it.
-                rt.host.exts.lazy_tries.folding = true;
-                let added = match fast_add {
-                    FastAdd::Simp => super::simp::trie::map::add_simp_entry_direct(rt, state, beta.borrow(), inv1_hashes.as_mut()),
-                    FastAdd::Instance => super::simp::trie::map::add_instance_entry_direct(rt, state, beta.borrow()),
-                    FastAdd::KeyedDecls => super::keyed_decls::add_entry_direct(rt, &add, state, beta),
-                    FastAdd::Direct(f) => rt.call_objs(f, vec![state, beta]),
-                    FastAdd::Closure => rt.apply_obj(add.clone(), [state, beta]),
-                };
-                rt.host.exts.lazy_tries.folding = false;
-                state = added?;
-            } else {
-                scoped = helper_obj(rt, insert, [scoped, entry.field(0).to_owned(), beta])?;
-            }
+            // A simp set's theorem tries take the entry as a lazy subtree: the accumulator is the fold's alone
+            // until it is kept below, and `decode` does not read it.
+            rt.host.exts.lazy_tries.folding = true;
+            let added = match fast_add {
+                FastAdd::Simp => super::simp::trie::map::add_simp_entry_direct(rt, state, beta.borrow(), inv1_hashes.as_mut()),
+                FastAdd::Instance => super::simp::trie::map::add_instance_entry_direct(rt, state, beta.borrow()),
+                FastAdd::KeyedDecls => super::keyed_decls::add_entry_direct(rt, &add, state, beta),
+                FastAdd::Direct(f) => rt.call_objs(f, vec![state, beta]),
+                FastAdd::Closure => rt.apply_obj(add.clone(), [state, beta]),
+            };
+            rt.host.exts.lazy_tries.folding = false;
+            state = added?;
         }
         if pure && lean_rt::obj::impure_epoch() != epoch {
             pure = false;
@@ -8590,9 +8587,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 super::simp::trie::lazy::seal(rt)?;
                 if pure && !lean_rt::obj::global_has_impure() {
                     realize::certify_pure_root(rt, state.borrow());
-                    realize::certify_pure_root(rt, scoped.borrow());
+                    realize::certify_pure_root(rt, deferred.borrow().erase());
                 }
-                rt.host.exts.lane_scoped_states.insert((i, next), (State::from(state.clone()), State::from(scoped.clone())));
+                rt.host.exts.lane_scoped_states.insert((i, next), (State::from(state.clone()), State::from(deferred.clone().erase())));
                 if let Some(set) = &inv1_hashes {
                     rt.host.exts.lane_simp_inv1.insert((i, next), set.clone());
                 }
@@ -8602,9 +8599,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 super::simp::trie::lazy::seal(rt)?;
                 if pure && !lean_rt::obj::global_has_impure() {
                     realize::certify_pure_root(rt, state.borrow());
-                    realize::certify_pure_root(rt, scoped.borrow());
+                    realize::certify_pure_root(rt, deferred.borrow().erase());
                 }
-                let saved = (State::from(state.clone()), State::from(scoped.clone()));
+                let saved = (State::from(state.clone()), State::from(deferred.clone().erase()));
                 let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
                 imports.states.insert(next, saved);
                 if let Some(set) = &inv1_hashes {
@@ -8618,9 +8615,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             super::simp::trie::lazy::seal(rt)?;
             if pure && !lean_rt::obj::global_has_impure() {
                 realize::certify_pure_root(rt, state.borrow());
-                realize::certify_pure_root(rt, scoped.borrow());
+                realize::certify_pure_root(rt, deferred.borrow().erase());
             }
-            let saved = (State::from(state.clone()), State::from(scoped.clone()));
+            let saved = (State::from(state.clone()), State::from(deferred.clone().erase()));
             let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
             imports.states.insert(next, saved);
             if let Some(set) = &inv1_hashes {
@@ -8631,10 +8628,24 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     if !do_finalize {
         return Ok((State::from(Obj::scalar(0)), pure));
     }
-    // Pass owned `(state, scoped)` directly into `finalize` (exclusive in lanes so `finalize` can update in place
-    // without retaining the unfinalized accumulator).
     super::simp::trie::lazy::seal(rt)?;
-    let finalize = descr.ref_handle().field(6).to_owned();
+    let mut scoped = template.ref_handle().field(1).to_owned();
+    let of_olean = descr.field(2);
+    let identity = rt.host.exts.simple_scoped_decode == Some(of_olean.addr());
+    let entries: Vec<_> = deferred.borrow().iter().collect();
+    for entry in entries.into_iter().rev() {
+        let alpha = entry.field(1);
+        let beta = if identity {
+            alpha.to_owned()
+        } else {
+            let out = rt.apply_obj(of_olean.to_owned(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
+            let decoded = est_value_obj(rt, out, "scoped imported entry")?;
+            if pure && !realize::is_immutable_graph(rt, decoded.borrow()) { pure = false; }
+            decoded
+        };
+        scoped = helper_obj(rt, insert, [scoped, entry.field(0).to_owned(), beta])?;
+    }
+    let finalize = descr.field(6).to_owned();
     let active = template.ref_handle().field(0).field(0).field(1).downcast::<lean::TreeImpl<lean::Name, Any>>().map_err(Trap)?.to_owned();
     let finalized: Obj = rt.apply_obj(finalize, [state])?;
     if pure && (lean_rt::obj::impure_epoch() != epoch || lean_rt::obj::global_has_impure()) {
@@ -8848,12 +8859,12 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         if module_arrays_empty { Vec::new() } else { collect_project_entries(rt, &name) }
     };
     let from_entries = exported && !module_arrays_empty;
-    let use_summaries = scoped.is_some() && has_module_summary_ext(rt, &name)?;
-    let scoped_layer = (scoped.is_some() && !use_summaries).then(|| {
+    let fold = scoped.as_ref().filter(|d| scoped_globals(rt, d.ref_handle()).is_some());
+    let scoped_layer = fold.is_some().then(|| {
         if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer }
     });
     let mut previous_state: Option<State> = None;
-    let (mut st, mut pure) = if let Some(descr) = &scoped && !use_summaries {
+    let (mut st, mut pure) = if let Some(descr) = fold {
         let target = scoped_layer.expect("scoped import layer");
         let empty = Persistent::empty_array().get();
         let (st, pure) = scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.borrow(), target, true, |_, m, private| {

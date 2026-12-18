@@ -128,8 +128,6 @@ pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
     // `Lean.Parser.parserExtension` is excluded in Lean 4.37+: `OLeanEntry.toEntry` is already O(1) lazy
     // (`mkLazyImportedParser`), and its thunks capture `ImportM.Context.env` (which holds unconverted tasks and
     // must not be pinned as persistent state across forks).
-    "Lean.Meta.simpExtension",
-    "Lean.Meta.instanceExtension",
     "Lean.Elab.macroAttribute",
     "Lean.Meta.Grind.grindExt",
     "Lean.Elab.Command.commandElabAttribute",
@@ -155,8 +153,6 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
     // images whose pre-decode failed before pending initializers ran (`unwarmable_*_images`). Reading any
     // uninitialized `[init]` constant is refused by `Rt::uninitialized`, preserving `assert_initializers_pending`.
     const PURE_DATA_SCOPED_EXTENSIONS: &[&str] = &[
-        "Lean.Meta.simpExtension",
-        "Lean.Meta.instanceExtension",
         "Lean.Meta.Grind.grindExt",
     ];
     let mut id_to_image: Vec<Option<usize>> = Vec::new();
@@ -277,6 +273,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     };
     let Some(p) = persistent_ext(rt, i)? else { return Ok(()) };
     let Some(descr) = scoped_descr(rt, i)? else { return Ok(()) };
+    if scoped_globals(rt, descr.ref_handle()).is_none() { return Ok(()); }
     ensure_import_layers(rt);
     let module = rt.elab().module;
     let env = environment(rt, module)?;
@@ -317,7 +314,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     Ok(())
 }
 
-/// Every scoped extension's import setup ([`ensure_scoped_imports`]: its initial state from `mkInitial`), made once in
+/// Each scoped prefix fold's initial state ([`ensure_scoped_imports`]), made once in
 /// the zygote and published for the lanes to share: a lane would otherwise make it again for each module it builds.
 /// An extension whose setup fails here is left to the lanes.
 pub(in crate::elab::lean_meta) fn warm_scoped_setups<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
@@ -330,6 +327,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_setups<C: Core>(rt: &mut Rt<H<C>>)
         }
         let Some(p) = persistent_ext(rt, i)? else { continue };
         let Some(descr) = scoped_descr(rt, i)? else { continue };
+        if scoped_globals(rt, descr.ref_handle()).is_none() { continue; }
         if let Err(Trap(t)) = ensure_scoped_imports(rt, i, p.ref_handle(), descr.ref_handle()) {
             eprintln!("the lanes' setup of scoped extension {}: {t}", name_text(p.ref_handle().field(1)));
             continue;

@@ -2064,3 +2064,14 @@ fn inductive_declaration_terms_are_checked_first() {
 fn inductive_declaration_loose_bound_variables_are_checked_first() {
     check_project(&[("Aeneas", include_str!("../fixtures/inductive_loose_bvar_checks.lean"))]);
 }
+
+/// Global import callbacks run before scoped entries are decoded against their result. Finalization
+/// affects the global accumulator, and opening a scope adds the already decoded entries.
+#[test]
+fn scoped_imports_decode_after_globals_before_finalization() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/scoped_import_definitions.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/scoped_import_entries.lean")),
+        ("CompPoly", include_str!("../fixtures/scoped_import_consumer.lean")),
+    ]);
+}
