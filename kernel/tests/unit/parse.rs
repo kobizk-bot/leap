@@ -1160,11 +1160,11 @@ mod tests {
             r#"{"ie":0,"sort":0}"#, "\n",
             r#"{"ie":1,"const":{"name":1,"us":[]}}"#, "\n",
             r#"{"ie":2,"bvar":0}"#, "\n",
-            r#"{"ie":3,"forall":{"name":1,"type":1,"body":1,"binderInfo":"default"}}"#, "\n",
+            r#"{"ie":3,"forallE":{"name":1,"type":1,"body":1,"binderInfo":"default"}}"#, "\n",
             r#"{"ie":4,"lam":{"name":1,"type":1,"body":2,"binderInfo":"default"}}"#, "\n",
             r#"{"axiom":{"name":1,"levelParams":[],"type":0}}"#, "\n",
-            r#"{"def":{"name":2,"levelParams":[],"type":3,"value":4,"hints":{"regular":1},"all":[2]}}"#, "\n",
-            r#"{"def":{"name":3,"levelParams":[],"type":3,"value":4,"hints":{"regular":1},"all":[3]}}"#, "\n",
+            r#"{"def":{"name":2,"levelParams":[],"type":3,"value":4,"hints":{"regular":1},"safety":"safe","all":[2]}}"#, "\n",
+            r#"{"def":{"name":3,"levelParams":[],"type":3,"value":4,"hints":{"regular":1},"safety":"safe","all":[3]}}"#, "\n",
         );
         for starts in [0, 1] {
             let input = Input::new(std::num::NonZeroUsize::new(2).unwrap());
