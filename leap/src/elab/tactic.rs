@@ -2544,10 +2544,12 @@ impl<C: Core> Elab<C> {
         let ety = self.m.infer(e)?;
         let a_name = self.m.n("_a");
         let motive = self.m.st().lam(a_name, BI::Default, alpha, abst);
-        self.m.with_transparency(T::All, |m| m.check(motive)).map_err(|ex| match ex.into_error() {
-            Ok(msg) => Ex::error(self.with_rewrite_diagnostic(msg, "Leap.throwRewriteMotive", &[goal, motive])),
-            Err(other) => other,
-        })?;
+        if !self.check_rewrite_motive(alpha, abst) {
+            self.m.with_transparency(T::All, |m| m.check(motive)).map_err(|ex| match ex.into_error() {
+                Ok(msg) => Ex::error(self.with_rewrite_diagnostic(msg, "Leap.throwRewriteMotive", &[goal, motive])),
+                Err(other) => other,
+            })?;
+        }
         let saved = self.m.lctx();
         let a = self.m.push_local(a_name, alpha, None, BI::Default, false);
         let body = self.m.st().instantiate1(abst, a);
@@ -2574,6 +2576,155 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok((e_new, prf, new))
+    }
+
+    /// Lean 4.37's `Lean.Meta.Rewrite.checkMotive?`: check whether `fun _a : alpha => e_abst` is type correct
+    /// by checking only subterms containing `_a`. Returns `false` if the check fails or encounters a binder whose
+    /// type or value contains `_a`, restoring the metavariable context so the caller falls back to `Meta.check`.
+    fn check_rewrite_motive(&mut self, alpha: Expr, e_abst: Expr) -> bool {
+        let saved = self.m.save();
+        let saved_lctx = self.m.lctx();
+        let a_name = self.m.n("_a");
+        let r = self.m.with_transparency(T::All, |m| {
+            let a = m.push_local(a_name, alpha, None, BI::Default, false);
+            let mut cache = rustc_hash::FxHashMap::default();
+            Self::check_rewrite_motive_visit(m, a, e_abst, &mut cache).map(|_| ())
+        });
+        self.m.set_lctx(saved_lctx);
+        if r.is_ok() {
+            true
+        } else {
+            self.m.restore(saved);
+            false
+        }
+    }
+
+    fn check_rewrite_motive_visit(
+        m: &mut C,
+        a: Expr,
+        e: Expr,
+        cache: &mut rustc_hash::FxHashMap<Expr, Expr>,
+    ) -> R<Expr> {
+        if m.st_ref().ex.lbr(e) == 0 {
+            return Ok(e);
+        }
+        if let Some(&r) = cache.get(&e) {
+            return Ok(r);
+        }
+        let r = match m.st_ref().get(e) {
+            E::BVar(_) => a,
+            E::App(..) => {
+                let (f, args) = m.st_ref().app_args(e);
+                let f_has_bvars = m.st_ref().ex.lbr(f) > 0;
+                let f_new = Self::check_rewrite_motive_visit(m, a, f, cache)?;
+                let mut args_new = Vec::with_capacity(args.len());
+                let mut f_type = if f_has_bvars { Some(m.infer(f_new)?) } else { None };
+                let mut j = 0usize;
+                for &arg in &args {
+                    let arg_has_bvars = m.st_ref().ex.lbr(arg) > 0;
+                    let arg_new = Self::check_rewrite_motive_visit(m, a, arg, cache)?;
+                    let i = args_new.len();
+                    if f_type.is_none() && arg_has_bvars {
+                        let partial = m.st().apps(f_new, &args_new);
+                        f_type = Some(m.infer(partial)?);
+                        j = i;
+                    }
+                    if let Some(mut ft) = f_type {
+                        if !matches!(m.st_ref().get(ft), E::Pi(..)) {
+                            let inst = m.st().instantiate_rev(ft, &args_new[j..i]);
+                            ft = m.whnf(inst)?;
+                            j = i;
+                        }
+                        let E::Pi(_, _, d, b) = m.st_ref().get(ft) else {
+                            return Err(Ex::error("function expected"));
+                        };
+                        let d_inst = m.st().instantiate_rev(d, &args_new[j..i]);
+                        let arg_ty = m.infer(arg_new)?;
+                        if !m.is_def_eq(d_inst, arg_ty)? {
+                            return Err(Ex::error("application type mismatch"));
+                        }
+                        f_type = Some(b);
+                    }
+                    args_new.push(arg_new);
+                }
+                m.st().apps(f_new, &args_new)
+            }
+            E::MData(d, b) => {
+                let b_new = Self::check_rewrite_motive_visit(m, a, b, cache)?;
+                m.st().mk(E::MData(d, b_new))
+            }
+            E::Proj(s, idx, b) => {
+                let b_new = Self::check_rewrite_motive_visit(m, a, b, cache)?;
+                let xt = m.infer(b_new)?;
+                let xt = m.whnf(xt)?;
+                let r = m.st().mk(E::Proj(s, idx, b_new));
+                let pt = m.infer(r)?;
+                if m.is_prop(xt)? && !m.is_prop(pt)? {
+                    return Err(Ex::error("invalid projection"));
+                }
+                r
+            }
+            E::Lam(..) | E::Pi(..) | E::Let(..) => {
+                let mut xs = Vec::new();
+                Self::check_rewrite_motive_binders(m, a, &mut xs, false, e, cache)?;
+                m.st().instantiate1(e, a)
+            }
+            _ => return Err(Ex::error("unexpected loose bound variable")),
+        };
+        cache.insert(e, r);
+        Ok(r)
+    }
+
+    fn check_rewrite_motive_binders(
+        m: &mut C,
+        a: Expr,
+        xs: &mut Vec<Expr>,
+        is_type: bool,
+        e: Expr,
+        cache: &mut rustc_hash::FxHashMap<Expr, Expr>,
+    ) -> R<()> {
+        match m.st_ref().get(e) {
+            E::Lam(n, bi, d, b) | E::Pi(n, bi, d, b) => {
+                let is_forall = matches!(m.st_ref().get(e), E::Pi(..));
+                let d = m.st().instantiate_rev(d, xs);
+                if m.st_ref().ex.lbr(d) > 0 {
+                    return Err(Ex::error("unsupported binder"));
+                }
+                let saved = m.lctx();
+                let x = m.push_local(n, d, None, bi, false);
+                xs.push(x);
+                let r = Self::check_rewrite_motive_binders(m, a, xs, is_type || is_forall, b, cache);
+                xs.pop();
+                m.set_lctx(saved);
+                r
+            }
+            E::Let(n, t, v, b, nondep) => {
+                let t = m.st().instantiate_rev(t, xs);
+                let v = m.st().instantiate_rev(v, xs);
+                if m.st_ref().ex.lbr(t) > 0 || m.st_ref().ex.lbr(v) > 0 {
+                    return Err(Ex::error("unsupported binder"));
+                }
+                let saved = m.lctx();
+                let x = m.push_local(n, t, Some(v), BI::Default, nondep);
+                xs.push(x);
+                let r = Self::check_rewrite_motive_binders(m, a, xs, is_type, b, cache);
+                xs.pop();
+                m.set_lctx(saved);
+                r
+            }
+            _ => {
+                let inst = m.st().instantiate_rev(e, xs);
+                let b = Self::check_rewrite_motive_visit(m, a, inst, cache)?;
+                if is_type {
+                    let bt = m.infer(b)?;
+                    let bt = m.whnf(bt)?;
+                    if !matches!(m.st_ref().get(bt), E::Sort(_)) {
+                        return Err(Ex::error("type expected"));
+                    }
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Proof side goals become synthetic opaque in place after term synthesis.

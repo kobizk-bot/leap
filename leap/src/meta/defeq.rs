@@ -1287,10 +1287,16 @@ impl Meta {
     }
     /// Type-check `e` (Lean's `Meta.check`, at its default transparency `all`).
     pub fn check(&mut self, e: Expr) -> R<()> {
-        let mut seen = self.take_set();
-        let r = self.with_transparency(super::Transparency::All, |m| m.check_go(e, &mut seen));
-        self.give_set(seen);
-        r
+        self.trace_action(
+            super::trace::Class::Check,
+            |m| {
+                let mut seen = m.take_set();
+                let r = m.with_transparency(super::Transparency::All, |m| m.check_go(e, &mut seen));
+                m.give_set(seen);
+                r
+            },
+            |m, res| (m.instantiate_mvars(e).into(), res.is_ok()),
+        )
     }
     fn check_go(&mut self, e: Expr, seen: &mut super::mpool::ExprSet) -> R<()> {
         if !seen.insert(e) {

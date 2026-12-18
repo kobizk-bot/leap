@@ -34,10 +34,11 @@ pub(crate) enum Class {
     IsDefEqFoApprox,
     IsDefEqOnFailure,
     IsDefEqTransparency,
+    Check,
 }
 
 impl Class {
-    const ALL: [Self; 29] = [
+    const ALL: [Self; 30] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
@@ -45,6 +46,7 @@ impl Class {
         Self::LetToHave, Self::LetToHaveDebug, Self::FixedParams,
         Self::SplitDebug, Self::SplitFailure, Self::SplitIf, Self::MkIffOfInductiveProp,
         Self::IsDefEq, Self::IsDefEqFoApprox, Self::IsDefEqOnFailure, Self::IsDefEqTransparency,
+        Self::Check,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -78,6 +80,7 @@ impl Class {
             Self::IsDefEqFoApprox => "Meta.isDefEq.foApprox",
             Self::IsDefEqOnFailure => "Meta.isDefEq.onFailure",
             Self::IsDefEqTransparency => "Meta.isDefEq.transparency",
+            Self::Check => "Meta.check",
         }
     }
 
