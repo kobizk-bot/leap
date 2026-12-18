@@ -84,7 +84,6 @@ pub(super) struct ScopedPlan {
 }
 
 impl ScopedPlan {
-    pub(super) fn is_planned(&self) -> bool { self.planned }
     pub(super) fn checkpoint(&self, key: usize, depth: usize) -> bool {
         if self.planned { self.checkpoints.contains(&key) } else { depth % 32 == 0 }
     }
@@ -128,8 +127,6 @@ pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
     // `Lean.Parser.parserExtension` is excluded in Lean 4.37+: `OLeanEntry.toEntry` is already O(1) lazy
     // (`mkLazyImportedParser`), and its thunks capture `ImportM.Context.env` (which holds unconverted tasks and
     // must not be pinned as persistent state across forks).
-    "Lean.Meta.simpExtension",
-    "Lean.Meta.instanceExtension",
     "Lean.Elab.macroAttribute",
     "Lean.Meta.Grind.grindExt",
     "Lean.Elab.Command.commandElabAttribute",
@@ -151,12 +148,9 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
         Some((native, image))
     }).collect();
     let modules = e.m.modules.as_ref().expect("the build's modules");
-    // Pure-data scoped extensions never evaluate constants; parser and keyed-decl extensions stop only before
-    // images whose pre-decode failed before pending initializers ran (`unwarmable_*_images`). Reading any
-    // uninitialized `[init]` constant is refused by `Rt::uninitialized`, preserving `assert_initializers_pending`.
+    // Only keyed declarations depend on constant evaluation. Stop before images whose decode
+    // failed while initializers were pending.
     const PURE_DATA_SCOPED_EXTENSIONS: &[&str] = &[
-        "Lean.Meta.simpExtension",
-        "Lean.Meta.instanceExtension",
         "Lean.Meta.Grind.grindExt",
     ];
     let mut id_to_image: Vec<Option<usize>> = Vec::new();
@@ -177,15 +171,6 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
             .map(|(id, private)| (id_to_image[id as usize].expect("image index"), private))
             .collect()
     }).collect();
-    let parser_chains: Vec<Vec<(usize, bool)>> = if rt.host.exts.unwarmable_parser_images.is_empty() {
-        Vec::new()
-    } else {
-        full_chains.iter().map(|chain| {
-            chain.iter().copied()
-                .take_while(|&(image, _)| !rt.host.exts.unwarmable_parser_images.contains(&image))
-                .collect()
-        }).collect()
-    };
     let keyed_chains: Vec<Vec<(usize, bool)>> = if rt.host.exts.unwarmable_keyed_images.is_empty() {
         Vec::new()
     } else {
@@ -209,14 +194,10 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
     }
     let mut out = Vec::new();
     for &ext_name in WARMED_SCOPED_EXTENSIONS {
-        let chains = if PURE_DATA_SCOPED_EXTENSIONS.contains(&ext_name) {
+        let chains = if PURE_DATA_SCOPED_EXTENSIONS.contains(&ext_name) || keyed_chains.is_empty() {
             &full_chains
-        } else if ext_name == "Lean.Parser.parserExtension" && !parser_chains.is_empty() {
-            &parser_chains
-        } else if ext_name != "Lean.Parser.parserExtension" && !keyed_chains.is_empty() {
-            &keyed_chains
         } else {
-            &full_chains
+            &keyed_chains
         };
         let table = image_entry_table(rt, ext_name)?;
         let mut nodes = vec![Node { count: 0, depth: 0, example: 0, children: FxHashMap::default() }];
@@ -277,6 +258,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     };
     let Some(p) = persistent_ext(rt, i)? else { return Ok(()) };
     let Some(descr) = scoped_descr(rt, i)? else { return Ok(()) };
+    if scoped_globals(rt, descr.ref_handle()).is_none() { return Ok(()); }
     ensure_import_layers(rt);
     let module = rt.elab().module;
     let env = environment(rt, module)?;
@@ -286,7 +268,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let before: FxHashSet<usize> = rt.host.exts.scoped_imports.get(&i)
         .map(|im| im.states.keys().copied().collect())
         .unwrap_or_default();
-    let (fin, _) = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, true, |_, m, private| {
+    let (fin, _) = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(Persistent::empty_array).get())
     }))?;
     if let Some(last) = rt.host.exts.import_plan.last_reader(layer) {
@@ -303,7 +285,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let imports = &rt.host.exts.scoped_imports[&i];
     let mut roots: Vec<State> = imports.states.iter()
         .filter(|&(k, _)| !before.contains(k))
-        .flat_map(|(_, (s, scoped))| [s.clone(), scoped.clone()])
+        .flat_map(|(_, prefix)| prefix.roots())
         .collect();
     roots.extend(imports.finalized.values().cloned());
     roots.push(fin);
@@ -317,7 +299,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     Ok(())
 }
 
-/// Every scoped extension's import setup ([`ensure_scoped_imports`]: its initial state from `mkInitial`), made once in
+/// Each scoped prefix fold's initial state ([`ensure_scoped_imports`]), made once in
 /// the zygote and published for the lanes to share: a lane would otherwise make it again for each module it builds.
 /// An extension whose setup fails here is left to the lanes.
 pub(in crate::elab::lean_meta) fn warm_scoped_setups<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
@@ -330,13 +312,14 @@ pub(in crate::elab::lean_meta) fn warm_scoped_setups<C: Core>(rt: &mut Rt<H<C>>)
         }
         let Some(p) = persistent_ext(rt, i)? else { continue };
         let Some(descr) = scoped_descr(rt, i)? else { continue };
+        if scoped_globals(rt, descr.ref_handle()).is_none() { continue; }
         if let Err(Trap(t)) = ensure_scoped_imports(rt, i, p.ref_handle(), descr.ref_handle()) {
             eprintln!("the lanes' setup of scoped extension {}: {t}", name_text(p.ref_handle().field(1)));
             continue;
         }
         let imports = &rt.host.exts.scoped_imports[&i];
         let roots: Vec<State> = std::iter::once(imports.template.clone())
-            .chain(imports.states.values().flat_map(|(s, scoped)| [s.clone(), scoped.clone()]))
+            .chain(imports.states.values().flat_map(ScopedPrefix::roots))
             .collect();
         for o in &roots { o.ref_handle().lasting(); }
         for o in roots {
@@ -378,7 +361,7 @@ pub(in crate::elab::lean_meta) fn warm_source_map_base<C: Core>(rt: &mut Rt<H<C>
 
 /// Select a small covering set of targets from `targets` whose views together cover all dependency images
 /// exporting `Lean.Parser.parserExtension` entries that are imported by at least two targets.
-pub(in crate::elab::lean_meta) fn parser_decode_cover_targets<C: Core>(
+pub(in crate::elab::lean_meta) fn shared_image_cover_targets<C: Core>(
     rt: &mut Rt<H<C>>,
     e: &crate::elab::Elab<crate::meta::Meta>,
     targets: &[u32],
@@ -449,20 +432,9 @@ pub(in crate::elab::lean_meta) fn parser_decode_cover_targets<C: Core>(
     Ok(cover)
 }
 
-/// Pre-decode `Lean.KeyedDeclsAttribute` entries exported by dependency images visible in the current target view
-/// once in the zygote. (`Lean.Parser.parserExtension` `OLeanEntry.parser` is O(1) lazy via `mkLazyImportedParser`
-/// in Lean 4.37+ and captures `env`, so it is not pre-decoded across forks.)
-pub(in crate::elab::lean_meta) fn warm_image_parser_decodes<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
-    if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
-        return Ok(());
-    }
-    warm_image_keyed_decodes(rt)?;
-    Ok(())
-}
-
 /// Pre-decode `Lean.KeyedDeclsAttribute` `OLeanEntry` entries exported by dependency images without pending
 /// initializers once in the zygote so every forked lane reuses them without running `evalConstCheck`.
-fn warm_image_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+pub(in crate::elab::lean_meta) fn warm_image_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
         return Ok(());
     }
@@ -550,61 +522,9 @@ fn warm_image_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     Ok(())
 }
 
-fn ensure_zygote_parser_decode<C: Core>(rt: &mut Rt<H<C>>, ctx: &State) -> R<()> {
-    const PARSER_EXT: &str = "Lean.Parser.parserExtension";
-    if rt.host.exts.zygote_parser_decode.is_some() {
-        return Ok(());
-    }
-    let Some(i) = extension_names(rt)?.into_iter().find_map(|(i, name)| (name == PARSER_EXT).then_some(i)) else {
-        return Ok(());
-    };
-    let Some(descr) = scoped_descr(rt, i)? else { return Ok(()) };
-    let decode_fn = State::of(descr.ref_handle().field(2));
-    let add_fn = State::of(descr.ref_handle().field(4));
-    let mut pstate = if let Some(imports) = rt.host.exts.scoped_imports.get(&i)
-        && let Some((_, (s, _))) = imports.states.iter().max_by_key(|&(&k, _)| k)
-    {
-        s.clone()
-    } else {
-        let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, lean_rt::typed::Erased, lean_rt::typed::Erased, lean_rt::typed::Erased, descr.clone().into_obj(), lean_rt::typed::Erased)?;
-        let template = State::from(est_value_obj(rt, out.erase(), "parser extension initial state")?);
-        State::of(template.ref_handle().field(0).field(0).field(0))
-    };
-    let table = image_entry_table(rt, PARSER_EXT)?;
-    for &m in table.present() {
-        for private in [false, true] {
-            let Some(arr) = table.get(m, private) else { continue };
-            let arr_ref = arr.get();
-            for k in 0..arr_ref.array_size() {
-                let entry = arr_ref.array_get(k);
-                let global = entry.obj_tag() == 0;
-                let alpha = entry.field(if global { 0 } else { 1 });
-                if alpha.obj_tag() == 2 {
-                    let out = rt.apply_obj(decode_fn.clone().into_obj(), [
-                        pstate.clone().into_obj(),
-                        alpha.to_owned(),
-                        ctx.clone().into_obj(),
-                        Obj::scalar(0),
-                    ]);
-                    if let Ok(out) = out && let Ok(beta) = est_value_obj(rt, out, "zygote parser category") {
-                        if let Ok(next) = rt.apply_obj::<Obj>(add_fn.clone().into_obj(), [pstate.clone().into_obj(), beta]) {
-                            pstate = State::from(next);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    rt.host.exts.zygote_parser_decode = Some((i, pstate, decode_fn, add_fn));
-    Ok(())
-}
-
-/// Pre-decode `Lean.KeyedDeclsAttribute` entries exported by restored build module `module` once in the zygote.
-/// (`Lean.Parser.parserExtension` `OLeanEntry.parser` is O(1) lazy via `mkLazyImportedParser` in Lean 4.37+ and
-/// captures `env`, so it is not pre-decoded across forks.)
-pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
-    rt: &mut Rt<H<C>>, module: &str, _has_parser_entries: bool,
-) -> R<bool> {
+/// Pre-decode restored modules' keyed declarations once in the zygote. A lazy imported parser
+/// captures the environment and categories of each reader, so its closure is built in the lane.
+pub(in crate::elab::lean_meta) fn warm_restored_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>, module: &str) -> R<bool> {
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
         return Ok(false);
     }
@@ -827,7 +747,6 @@ impl Exts {
         for imports in self.scoped_imports.values_mut() {
             if !imports.lifetime.planned { continue; }
             imports.states.retain(|key, _| *key == 0 || imports.lifetime.last.get(key).is_some_and(|&last| last >= current));
-            imports.simp_inv1.retain(|key, _| imports.states.contains_key(key));
             imports.finalized.retain(|key, _| imports.lifetime.finalized_last.get(key).is_some_and(|&last| last >= current));
         }
     }
@@ -1032,7 +951,7 @@ mod tests {
                     for &(module, private) in order {
                         target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                     }
-                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, true, |_, m, private| {
+                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, |_, m, private| {
                         Ok(table.get(m, private).expect("test entries").get())
                     }).unwrap();
                     let entries = Obj::array(arrays.iter().map(|p| p.get().to_owned()));

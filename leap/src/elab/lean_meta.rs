@@ -3288,12 +3288,11 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     }
 }
 
-/// Advance the meta layer's import-lifetime plan in the build zygote after restoring `module`,
-/// and clear transient per-module state left behind if parser entries were pre-decoded so forked
-/// lanes do not inherit and CoW-drop it.
-pub fn on_zygote_restore<C: Core>(e: &Elab<C>, module: &str, warmed_parser: bool) {
+/// Advance the import plan after restoring `module` in the zygote. Clear transient state from
+/// decoding keyed declarations so that forked lanes do not inherit it.
+pub fn on_zygote_restore<C: Core>(e: &Elab<C>, module: &str, warmed_keyed: bool) {
     if let Some(mut m) = Meta::<C>::enter_alone() {
-        env::on_zygote_restore(&mut m.rt, module, warmed_parser);
+        env::on_zygote_restore(&mut m.rt, module, warmed_keyed);
     }
 }
 
@@ -3374,16 +3373,18 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
     Some(EqnInfo { decl_names, non_rec, perms, types, fun_types, values, lparams, fix_eq })
 }
 
-/// The planned target and scoped layer through which a zygote folds each hot scoped extension's imported state for its
-/// lanes ([`env::lifetimes::scoped_prefixes`]).
-pub fn parser_decode_cover_targets(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<u32> {
+/// Target views covering shared dependency images with parser entries. The zygote uses these
+/// views to prepare keyed declarations and source maps.
+pub fn shared_image_cover_targets(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<u32> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
-    env::lifetimes::parser_decode_cover_targets(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
-        eprintln!("the lanes' parser decode cover: {t}");
+    env::lifetimes::shared_image_cover_targets(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
+        eprintln!("the lanes' shared image cover: {t}");
         Vec::new()
     })
 }
 
+/// The planned target and scoped layer through which a zygote folds each hot scoped extension's imported state for its
+/// lanes ([`env::lifetimes::scoped_prefixes`]).
 pub fn scoped_prefixes(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<(&'static str, u32, usize)> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
     env::lifetimes::scoped_prefixes(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
@@ -6771,18 +6772,16 @@ impl<C: Core> Elab<C> {
         if let Err(Trap(t)) = r { eprintln!("the lanes' {ext_name} prefix: {t}"); }
     }
 
-    /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of a restored build module once in the
-    /// zygote ([`env::lifetimes::warm_module_parser_decodes`]). Returns true when any entry was warmed.
-    pub(crate) fn lean_meta_warm_module_parser_decodes(&mut self, module: &str, has_parser_entries: bool) -> bool {
+    /// Pre-decode a restored module's keyed declarations once in the zygote.
+    pub(crate) fn lean_meta_warm_module_keyed_decodes(&mut self, module: &str) -> bool {
         let Some(mut meta) = Meta::enter(self) else { return false };
-        env::lifetimes::warm_module_parser_decodes(&mut meta.rt, module, has_parser_entries).unwrap_or(false)
+        env::lifetimes::warm_restored_keyed_decodes(&mut meta.rt, module).unwrap_or(false)
     }
 
-    /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of dependency images visible in the
-    /// current view once in the zygote ([`env::lifetimes::warm_image_parser_decodes`]).
-    pub(crate) fn lean_meta_warm_image_parser_decodes(&mut self) {
+    /// Pre-decode keyed declarations in dependency images visible in the current view.
+    pub(crate) fn lean_meta_warm_image_keyed_decodes(&mut self) {
         let Some(mut meta) = Meta::enter(self) else { return };
-        let _ = env::lifetimes::warm_image_parser_decodes(&mut meta.rt);
+        let _ = env::lifetimes::warm_image_keyed_decodes(&mut meta.rt);
     }
 
     /// Fold hot `source_map` extensions (`Lean.classExtension`, `Lean.Meta.Match.Extension.extension`) over the

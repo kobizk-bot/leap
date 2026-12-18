@@ -45,6 +45,8 @@ fn instance_insertion_matches_lean_with_erasure_collisions_and_saved_versions() 
         layer.rt.with_test_elab(&mut elab, |rt| {
             let f = rt.find_str("Lean.Meta.addInstanceEntry").unwrap();
             force_ir(rt, f);
+            let imported = rt.find_str("Lean.Meta.addImportedInstanceEntry").unwrap();
+            force_ir(rt, imported);
             let init = rt.find_str("Lean.Meta.instInhabitedInstances").unwrap();
             let erase_fn = rt.find_str("Lean.Meta.Instances.eraseCore").unwrap();
 
@@ -54,7 +56,11 @@ fn instance_insertion_matches_lean_with_erasure_collisions_and_saved_versions() 
                 .map(|j| named_with_hash(&format!("InstanceTest.n{j}"), (j < 30).then_some(42)))
                 .collect();
             let keys: Vec<Obj> = (0..35)
-                .map(|j| Obj::array([super::super::tests::test_key(j), Obj::scalar(j % 2)].into_iter()))
+                .map(|j| {
+                    let class = named_with_hash(&format!("InstanceTest.C{}", j % 9), Some(42));
+                    let root = Obj::<lean::DiscrKey>::const_(class.downcast().unwrap(), Obj::small(1));
+                    Obj::array([root.erase(), super::super::tests::test_key(j)].into_iter())
+                })
                 .collect();
             let mut saved = Vec::new();
             for j in 0..500 {
@@ -65,15 +71,17 @@ fn instance_insertion_matches_lean_with_erasure_collisions_and_saved_versions() 
                 }
                 let global = if j % 3 == 0 { Obj::scalar(0) } else { Obj::ctor(1, [name.clone()], 0) };
                 let value = Obj::ctor(4, [names[j % names.len()].clone(), Obj::scalar(0)], 8);
+                // One non-constant root exercises keyClass's panic path and its change log.
+                let path = if j == 499 { Obj::array([Obj::scalar(0)].into_iter()) } else { keys[j % keys.len()].clone() };
                 let mut entry = Obj::ctor(
                     0,
-                    [keys[j % keys.len()].clone(), value, Obj::scalar(j), global, Obj::array([Obj::scalar(j % 2)].into_iter())],
+                    [path, value, Obj::scalar(j), global, Obj::array([Obj::scalar(j % 2)].into_iter())],
                     1,
                 );
                 entry.set_scalar_field::<u8>(5, 0, (j % 3) as u8);
                 expected = rt.call_objs(f, vec![expected, entry.clone()]).unwrap();
                 actual = call_prim_obj(rt, f, add_instance::<Native>().typed(), vec![Value::Obj(actual), Value::Obj(entry)]);
-                assert!(same_obj(expected.borrow(), actual.borrow()));
+                assert!(same_obj(expected.borrow(), actual.borrow()), "insertion {j}");
                 if j % 53 == 0 {
                     saved.push((expected.clone(), actual.clone()));
                 }
@@ -232,16 +240,21 @@ fn simp_theorem_insertion_equals_lean_including_converse_erasure() {
                 let entry = Obj::ctor(0, [theorem], 0);
                 b = call_prim_obj(rt, add_entry_fn, add_entry::<Native>().typed(), vec![Value::Obj(b), Value::Obj(entry)]);
                 assert!(same_obj(a.borrow(), b.borrow()));
-                for field in [2, 4] {
+                let left = a.borrow().downcast::<lean::MetaSimpTheorems>().unwrap();
+                let right = b.borrow().downcast::<lean::MetaSimpTheorems>().unwrap();
+                for (ma, mb) in [
+                    (left.lemma_names().added(), right.lemma_names().added()),
+                    (left.lemma_names().removed(), right.lemma_names().removed()),
+                    (left.erased(), right.erased()),
+                ] {
                     let (mut av, mut bv) = (Vec::new(), Vec::new());
-                    super::super::super::super::phm::phm_all::<Any, Any>(a.borrow().field(field).downcast().unwrap(), &mut av);
-                    super::super::super::super::phm::phm_all::<Any, Any>(b.borrow().field(field).downcast().unwrap(), &mut bv);
+                    phm::phm_all(ma, &mut av);
+                    phm::phm_all(mb, &mut bv);
                     assert_eq!(av.len(), bv.len());
                     for ((a, _), (b, _)) in av.into_iter().zip(bv) {
                         assert_eq!(a.tag(), b.tag());
-                        if a.tag() == 0 {
-                            assert_eq!(a.scalar_field::<u8>(1, 0), b.scalar_field::<u8>(1, 0));
-                            assert_eq!(a.scalar_field::<u8>(1, 1), b.scalar_field::<u8>(1, 1));
+                        if let (SimpOriginView::Decl(a), SimpOriginView::Decl(b)) = (a.view(), b.view()) {
+                            assert_eq!((a.post(), a.inv()), (b.post(), b.inv()));
                         }
                     }
                 }

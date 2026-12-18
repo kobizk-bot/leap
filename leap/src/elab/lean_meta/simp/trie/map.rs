@@ -360,29 +360,19 @@ pub(in crate::elab::lean_meta::simp) fn add_theorem_ref<C: Core>(
     rt: &mut Rt<H<C>>,
     mut state: Obj<lean::MetaSimpTheorems>,
     theorem: Ref<lean::MetaSimpTheorem>,
-    inv1_hashes: Option<&mut rustc_hash::FxHashSet<u64>>,
 ) -> R<Obj<lean::MetaSimpTheorems>> {
     let origin = theorem.origin();
     let origin_hash = if let SimpOriginView::Decl(decl) = origin.view() {
         let name = decl.decl_name();
         let name_hash = name.hash();
         let inv = decl.inv();
-        let need_lookup = match &inv1_hashes {
-            Some(set) if inv == 0 => set.contains(&name_hash),
-            _ => true,
-        };
-        if need_lookup {
-            let converse = origin.to_owned().into_mut();
-            let SimpOriginMut::Decl(mut converse) = converse else { unreachable!("a declaration origin") };
-            converse.set_inv(inv ^ 1);
-            let converse = converse.into_obj();
-            if decl_keyed_origin_contains(rt, state.borrow().lemma_names(), converse.borrow())? {
-                let f = rt.typed_fn(rt.find_str("Lean.Meta.SimpTheorems.eraseCore").expect("simp erasure"));
-                state = rt.call_fn(f, (state, converse))?;
-            }
-        }
-        if inv != 0 && let Some(set) = inv1_hashes {
-            set.insert(name_hash);
+        let converse = origin.to_owned().into_mut();
+        let SimpOriginMut::Decl(mut converse) = converse else { unreachable!("a declaration origin") };
+        converse.set_inv(inv ^ 1);
+        let converse = converse.into_obj();
+        if decl_keyed_origin_contains(rt, state.borrow().lemma_names(), converse.borrow())? {
+            let f = rt.typed_fn(rt.find_str("Lean.Meta.SimpTheorems.eraseCore").expect("simp erasure"));
+            state = rt.call_fn(f, (state, converse))?;
         }
         lean_rt::name::mix_hash(name_hash, if inv == 0 { 13 } else { 11 })
     } else {
@@ -404,14 +394,13 @@ pub(in crate::elab::lean_meta::simp) fn add_theorem_ref<C: Core>(
 
 /// Direct Rust entry point for `Lean.Meta.SimpTheorems.addSimpEntry`, borrowing `entry` so immutable
 /// `Section::Entries` objects are never copied before inspecting their tag.
-pub(in crate::elab::lean_meta) fn add_simp_entry_ref<C: Core>(
+fn add_simp_entry_ref<C: Core>(
     rt: &mut Rt<H<C>>,
     state: Obj<lean::MetaSimpTheorems>,
     entry: Ref<'_, lean::MetaSimpEntry>,
-    inv1_hashes: Option<&mut rustc_hash::FxHashSet<u64>>,
 ) -> R<Obj<lean::MetaSimpTheorems>> {
     match entry.view() {
-        MetaSimpEntryView::Thm(thm) => add_theorem_ref(rt, state, thm.field0(), inv1_hashes),
+        MetaSimpEntryView::Thm(thm) => add_theorem_ref(rt, state, thm.field0()),
         MetaSimpEntryView::ToUnfold(unfold) => {
             let name = unfold.field0();
             let mut s = state.into_mut();
@@ -456,15 +445,28 @@ pub(in crate::elab::lean_meta) fn add_imported_instance_entry_ref<C: Core>(
     Ok(state.into_obj())
 }
 
-/// Direct Rust entry point for `Lean.Meta.addInstanceEntry` (logs `classChanges`, then adds entry).
-pub(in crate::elab::lean_meta) fn add_instance_entry_ref<C: Core>(
-    rt: &mut Rt<H<C>>,
-    state: Obj<lean::MetaInstances>,
-    entry: Ref<'_, lean::MetaInstanceEntry>,
-) -> R<Obj<lean::MetaInstances>> {
-    let state = if let Some(first) = entry.keys().get(0)
-        && let lean_rt::views::DiscrKeyView::Const(c) = first.view()
-    {
+lean_rt::prim! {
+    /// Erase a converse theorem, update its trie, and register its origin.
+    fn add_theorem[C: Core](rt: H<C>) for lean_rt::overrides::SimpTheoremsAddSimpTheorem => (state, theorem) -> Obj<lean::MetaSimpTheorems> {
+        add_theorem_ref(rt, state, theorem.borrow())
+    }
+}
+
+lean_rt::prim! {
+    /// Update the theorem trie, unfold set, or equation-name map.
+    fn add_entry[C: Core](rt: H<C>) for lean_rt::overrides::SimpTheoremsAddSimpEntry => (state, entry) -> Obj<lean::MetaSimpTheorems> {
+        add_simp_entry_ref(rt, state, entry.borrow())
+    }
+}
+
+lean_rt::prim! {
+    /// Insert the instance in the trie, log classChanges, and register and unerase a global name.
+    fn add_instance[C: Core](rt: H<C>) for lean_rt::overrides::AddInstanceEntry => (state, entry) -> Obj<lean::MetaInstances> {
+        let Some(lean::DiscrKeyView::Const(c)) = entry.borrow().keys().get(0).map(|key| key.view()) else {
+            // `InstanceEntry.keyClass` panics on a malformed key. Its result still goes through `logChange`.
+            return rt.fallback_fn((state, entry));
+        };
+        let entry = entry.borrow();
         let cls = c.field0();
         let cls_hash = cls.hash();
         let change = Obj::<lean::InstanceChange>::add(
@@ -480,49 +482,7 @@ pub(in crate::elab::lean_meta) fn add_instance_entry_ref<C: Core>(
         let next_list = Obj::<lean_rt::view::List<lean::InstanceChange>>::cons(change, prev);
         st.update_class_changes(|m| phm::phm_insert(&mut NameKey, m, cls_hash, 1, cls.to_owned(), next_list)
             .unwrap_or_else(|never| match never {}));
-        st.into_obj()
-    } else {
-        eprintln!("PANIC: instance key not rooted at a constant, which `addInstance` rejects");
-        state
-    };
-    add_imported_instance_entry_ref(rt, state, entry)
-}
-
-pub(in crate::elab::lean_meta) fn add_simp_entry_direct<C: Core>(
-    rt: &mut Rt<H<C>>,
-    state: Obj,
-    entry: Ref,
-    inv1_hashes: Option<&mut rustc_hash::FxHashSet<u64>>,
-) -> R<Obj> {
-    let state = state.downcast::<lean::MetaSimpTheorems>().map_err(lean_rt::interp::Trap)?;
-    let entry = entry.downcast::<lean::MetaSimpEntry>().map_err(lean_rt::interp::Trap)?;
-    add_simp_entry_ref(rt, state, entry, inv1_hashes).map(Obj::erase)
-}
-
-pub(in crate::elab::lean_meta) fn add_instance_entry_direct<C: Core>(rt: &mut Rt<H<C>>, state: Obj, entry: Ref) -> R<Obj> {
-    let state = state.downcast::<lean::MetaInstances>().map_err(lean_rt::interp::Trap)?;
-    let entry = entry.downcast::<lean::MetaInstanceEntry>().map_err(lean_rt::interp::Trap)?;
-    add_imported_instance_entry_ref(rt, state, entry).map(Obj::erase)
-}
-
-lean_rt::prim! {
-    /// Erase a converse theorem, update its trie, and register its origin.
-    fn add_theorem[C: Core](rt: H<C>) for lean_rt::overrides::SimpTheoremsAddSimpTheorem => (state, theorem) -> Obj<lean::MetaSimpTheorems> {
-        add_theorem_ref(rt, state, theorem.borrow(), None)
-    }
-}
-
-lean_rt::prim! {
-    /// Update the theorem trie, unfold set, or equation-name map.
-    fn add_entry[C: Core](rt: H<C>) for lean_rt::overrides::SimpTheoremsAddSimpEntry => (state, entry) -> Obj<lean::MetaSimpTheorems> {
-        add_simp_entry_ref(rt, state, entry.borrow(), None)
-    }
-}
-
-lean_rt::prim! {
-    /// Insert the instance in the trie, log classChanges, and register and unerase a global name.
-    fn add_instance[C: Core](rt: H<C>) for lean_rt::overrides::AddInstanceEntry => (state, entry) -> Obj<lean::MetaInstances> {
-        add_instance_entry_ref(rt, state, entry.borrow())
+        add_imported_instance_entry_ref(rt, st.into_obj(), entry)
     }
 }
 

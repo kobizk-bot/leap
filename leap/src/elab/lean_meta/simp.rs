@@ -444,8 +444,12 @@ trait ErasingSet: Sized {
     fn removed_diff_ok(_base: Ref<'_, Self>, _target: Ref<'_, Self>, _removable: &impl Fn(Ref<'_, Self::K>) -> bool, _limit: usize, _changes: &mut usize) -> bool { true }
 }
 
+fn no_imports(s: Ref<'_, lean::SimpLemmaNames>) -> bool {
+    s.imported().owned_keys().is_empty() && phm_empty(s.imported().foreign())
+}
+
 fn simp_lemma_names_empty(s: Ref<'_, lean::SimpLemmaNames>) -> bool {
-    phm_empty(s.added()) && s.imported().owned_keys().is_empty() && phm_empty(s.imported().foreign())
+    phm_empty(s.added()) && no_imports(s)
 }
 
 /// `SimpTheorems`: `lemmaNames` (`DeclKeyedMap`) and `erased`, by origin.
@@ -456,8 +460,10 @@ impl ErasingSet for lean::MetaSimpTheorems {
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { origin_eq(a, b) }
     fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool { trie::map::origin_in(erased, k) }
     fn imported_compatible(base: Ref<'_, Self>, target: Ref<'_, Self>) -> bool {
-        let (bi, ti) = (base.lemma_names().imported(), target.lemma_names().imported());
-        bi.same(ti) || (bi.owned_keys().is_empty() && phm_empty(bi.foreign()))
+        // DeclKeyedMap.insert and erase preserve the imported table. Comparing only the overlays
+        // lets an empty extension tie with the real base and reindex every import as a local theorem.
+        let (b, t) = (base.lemma_names(), target.lemma_names());
+        b.imported().same(t.imported()) || (no_imports(t) && no_imports(b))
     }
     fn removed_diff_ok(base: Ref<'_, Self>, target: Ref<'_, Self>, removable: &impl Fn(Ref<'_, Self::K>) -> bool, limit: usize, changes: &mut usize) -> bool {
         let (br, tr) = (base.lemma_names().removed(), target.lemma_names().removed());
@@ -1783,7 +1789,7 @@ fn contextual_theorems<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, e: &SimpEn
         }
     };
     for thm in callback_theorems(rt, ctx, start, roots)? {
-        first = trie::map::add_theorem_ref(rt, first, thm.borrow(), None)?;
+        first = trie::map::add_theorem_ref(rt, first, thm.borrow())?;
     }
     let mut full = base.clone();
     if full.borrow().is_empty() {
@@ -2422,6 +2428,36 @@ mod tests {
         let bases = [base("0", &a), base("1", &b)];
         assert_eq!(closest(&bases, b.borrow()), Some(1));
         assert_eq!(closest(&bases, t.borrow()), Some(0));
+    }
+
+    #[test]
+    fn simp_base_requires_the_imports_under_the_local_overlay() {
+        fn empty<K, V>() -> Obj<PhmNode<K, V>> {
+            Obj::collision(Obj::empty(), Obj::empty())
+        }
+        let origin = || Obj::<lean::SimpOrigin>::decl(Obj::of_str("theorem"), 1, 0);
+        let names = || Obj::collision(Obj::array_of([origin()].into_iter()), Obj::array_of([Obj::scalar(0)].into_iter()));
+        let mk = |owned: Obj<Array<Array<lean::SimpOrigin>>>, foreign| {
+            let tree = Obj::<lean::ImportedTree<_>>::merged(Obj::anonymous_impl(), Obj::none(), Obj::empty());
+            let consts = Obj::<lean::ImportedConsts<_>>::new(Obj::none(), tree);
+            let values = Obj::array_of(owned.borrow().iter().map(|_| Obj::empty()));
+            let imports = Obj::<lean::ImportedDeclKeyedMap<_, _>>::new(consts, owned, values, foreign);
+            let lemmas = Obj::<lean::SimpLemmaNames>::new(imports, empty(), empty());
+            Obj::<lean::MetaSimpTheorems>::new(empty(), empty(), lemmas, empty(), empty(), empty())
+        };
+        let blank = mk(Obj::empty(), empty());
+        for shared in [
+            mk(Obj::array_of([Obj::array_of([origin()].into_iter())].into_iter()), empty()),
+            mk(Obj::empty(), names()),
+        ] {
+            let bases = [(Obj::of_str("blank"), blank.clone()), (Obj::of_str("imported"), shared.clone())];
+            let mut target = shared.into_mut();
+            target.set_to_unfold(node(&[1]));
+            assert_eq!(closest(&bases, target.get()), Some(1));
+            assert_eq!(closest(&bases[..1], target.get()), None);
+        }
+        let another_blank = mk(Obj::empty(), empty());
+        assert_eq!(closest(&[(Obj::of_str("blank"), blank)], another_blank.borrow()), Some(0));
     }
 
     #[test]

@@ -472,20 +472,22 @@ impl<C: Core> Elab<C> {
         match e {
             SimpEntry::Thm(thm) => {
                 self.note_added_origin(ctx, &thm.origin);
-                // Lean's `DiscrTree.insertVal` with `BEq SimpTheorem` (`e₁.proof == e₂.proof`, issue #2155):
-                // if this leaf already holds a theorem with the same proof, replace it in place rather than
-                // keeping a duplicate entry with a stale origin (e.g. `simp_all [h]` where `[h]` adds `.stx`
-                // and `SimpAll.initEntries` then replaces it with `.fvar h`).
-                let scope_start = ctx.local_scope_start;
-                if let Some(slot) = ctx.local[scope_start..].iter_mut().find(|prev| {
-                    prev.post == thm.post
-                        && self.local_proof_eq(prev.proof, thm.proof)
-                        && prev.keys == thm.keys
-                }) {
-                    *slot = thm;
+                // Lean's `DiscrTree.insertVal` replaces the first equal proof in this leaf, preserving order.
+                // A contextual scope appends its own entries so that popping it restores the outer origins.
+                let trie = if thm.post { &mut ctx.local_post } else { &mut ctx.local_pre };
+                let slot = trie.edit_leaf(&thm.keys, |leaf| {
+                    for &index in leaf.iter() {
+                        let i = index as usize;
+                        if i >= ctx.local_scope_start && self.local_proof_eq(ctx.local[i].proof, thm.proof) {
+                            return Some(i);
+                        }
+                    }
+                    leaf.push(ctx.local.len() as u32);
+                    None
+                });
+                if let Some(i) = slot {
+                    ctx.local[i] = thm;
                 } else {
-                    let i = ctx.local.len() as u32;
-                    if thm.post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
                     ctx.local.push(thm);
                 }
             }
@@ -567,5 +569,36 @@ impl<C: Core> Elab<C> {
             self.log_at(r, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, meta::{Meta, discr::{Key, TrieRead}}};
+
+    #[test]
+    fn local_simp_replaces_equal_proofs_only_in_the_current_leaf_phase_and_scope() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let mut ctx = SimpCtx::new(Vec::new(), Default::default());
+        let mut add = |ctx: &mut SimpCtx, key: Key, post: bool, proof: u32, origin: u32| {
+            el.apply_simp_entry(ctx, SimpEntry::Thm(LocalThm {
+                proof: LocalProof::Const(Name(proof)), post, perm: false, rfl: false, backward_rfl: false,
+                origin: Origin::Fvar(origin), keys: vec![key], prio: 1000,
+            }));
+        };
+        add(&mut ctx, Key::Star, true, 1, 10);
+        add(&mut ctx, Key::Star, true, 2, 20);
+        add(&mut ctx, Key::Other, true, 1, 30);
+        add(&mut ctx, Key::Star, false, 1, 40);
+        add(&mut ctx, Key::Star, true, 1, 11);
+        ctx.local_scope_start = ctx.local.len();
+        add(&mut ctx, Key::Star, true, 1, 50);
+        add(&mut ctx, Key::Star, true, 1, 51);
+        let origins: Vec<_> = ctx.local.iter().map(|t| t.origin.id()).collect();
+        assert_eq!(origins, [11, 20, 30, 40, 51].map(OriginId::Fvar));
+        assert_eq!(ctx.local_post.vals(ctx.local_post.star(0).unwrap()), &[0, 1, 4]);
+        assert_eq!(ctx.local_pre.vals(ctx.local_pre.star(0).unwrap()), &[3]);
+        assert_eq!(ctx.local_post.vals(ctx.local_post.child(0, Key::Other).unwrap()), &[2]);
     }
 }
