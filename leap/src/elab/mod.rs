@@ -1868,7 +1868,7 @@ impl<C: Core> Elab<C> {
                     stack.push(b);
                     stack.push(d);
                 }
-                E::Let(_, _, t, v, b) => {
+                E::Let(_, t, v, b, _) => {
                     stack.push(b);
                     stack.push(v);
                     stack.push(t);
