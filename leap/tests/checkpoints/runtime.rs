@@ -662,7 +662,7 @@ fn dynamic_extern_links_imported_export_symbol() {
     check_project(&[("Aeneas", include_str!("../fixtures/export_extern_link.lean"))]);
 }
 
-/// Shared thunks retain heartbeat isolation through mutable references, tasks and promises.
+/// Shared thunks retain heartbeat isolation through reference writes, task and promise results, and in-place updates.
 #[test]
 fn task_thunk_sharing() {
     check_project(&[
