@@ -24,7 +24,7 @@ def oleanJ : ParserExtension.OLeanEntry → List (String × Json)
   | .token t => [("token", t)]
   | .kind k => [("kind", nameJ k)]
   | .category c d b => [("category", nameJ c), ("decl", nameJ d), ("behavior", behaviorStr b)]
-  | .parser c d p => [("parser", nameJ d), ("cat", nameJ c), ("prio", p)]
+  | .parser c d _ _ p => [("parser", nameJ d), ("cat", nameJ c), ("prio", p)]
 
 def entryJ : ScopedEnvExtension.Entry ParserExtension.OLeanEntry → Json
   | .global e => Json.mkObj (oleanJ e)

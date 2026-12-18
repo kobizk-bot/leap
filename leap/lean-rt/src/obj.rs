@@ -958,6 +958,9 @@ pub(crate) unsafe fn closure_args(o: O) -> *mut O {
 pub const CELL_CONTEXT_MARK: u8 = 0xc7;
 /// A cell whose contents may be read outside the native context that created it.
 pub const ESCAPED_CONTEXT: usize = usize::MAX;
+/// Context of a local `THUNK` captured by a spawned cooperative task: treated as escaped by storage checks
+/// and as shared for Lean 4.37's `lean_thunk_get_core` heartbeat isolation.
+pub const TASK_SHARED_THUNK_CONTEXT: usize = ESCAPED_CONTEXT - 2;
 
 static GLOBAL_HAS_IMPURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1482,7 +1485,7 @@ impl<T> Obj<T> {
     }
     /// Exclusive mutable access to a constructor's `(header, object_fields, scalar_bytes)`.
     #[inline(always)]
-    fn ctor_parts_mut(&mut self) -> Option<(&mut Header, &mut [O], &mut [u8])> {
+    pub(crate) fn ctor_parts_mut(&mut self) -> Option<(&mut Header, &mut [O], &mut [u8])> {
         if !self.is_exclusive() { return None; }
         check_live(self.0, "ctor_parts_mut");
         let base = self.0 as *mut u8;
@@ -2105,7 +2108,7 @@ impl<'a> Ref<'a> {
     }
     /// Checked constructor layout: `(header, object_fields, scalar_bytes)`.
     #[inline(always)]
-    fn ctor_parts(self) -> Option<(&'a Header, &'a [Ref<'a>], &'a [u8])> {
+    pub(crate) fn ctor_parts(self) -> Option<(&'a Header, &'a [Ref<'a>], &'a [u8])> {
         let (h, objs) = self.ctor_header_and_fields()?;
         let scalar_off = layout::HEADER as usize + 8 * objs.len();
         let scalar_len = (h.cs_sz as usize).saturating_sub(scalar_off);
@@ -4877,10 +4880,68 @@ impl<'a> Ref<'a> {
     /// now on (an empty one stays empty).
     pub fn escape_cell(self, value: Option<Obj>, fun: Option<Obj>) {
         assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) && !self.is_shared_cell(), "an unshared cell");
-        self.set_cell_context(ESCAPED_CONTEXT);
+        if self.cell_context() != TASK_SHARED_THUNK_CONTEXT {
+            self.set_cell_context(ESCAPED_CONTEXT);
+        }
         for (slot, new) in [self.local_cell_val(), self.local_cell_fun()].into_iter().zip([value, fun]) {
             let old = slot.replace(new.map_or(std::ptr::null_mut(), Obj::into_raw));
             if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
+        }
+    }
+    /// Whether this local thunk has been captured by a spawned cooperative task (`TASK_SHARED_THUNK_CONTEXT`).
+    #[inline(always)]
+    pub fn is_task_shared_thunk(self) -> bool {
+        self.cell_context() == TASK_SHARED_THUNK_CONTEXT
+    }
+    /// Mark every unshared `Thunk` reachable from `self` as shared across tasks so forcing it does not count
+    /// toward the forcing task's heartbeats (matching Lean 4.37's `alloc_task` -> `mark_mt` on thunks without
+    /// converting cooperative task graphs to atomic refcounts).
+    pub fn mark_task_thunks_shared(self) {
+        if self.is_scalar() { return; }
+        let mut imm = SpanLookup::new();
+        let mut todo: smallvec::SmallVec<[Ref<'_>; 32]> = smallvec::SmallVec::new();
+        let mut small_seen = [0usize; 8];
+        let mut small_len = 0usize;
+        let mut seen: Option<rustc_hash::FxHashSet<usize>> = None;
+        let mut nested: smallvec::SmallVec<[Obj; 4]> = smallvec::SmallVec::new();
+        todo.push(self);
+        while let Some(r) = todo.pop() {
+            if r.is_scalar() { continue; }
+            let addr = r.addr();
+            if imm.is_immutable(addr) || r.ref_count() <= 0 { continue; }
+            if let Some(set) = seen.as_mut() {
+                if !set.insert(addr) { continue; }
+            } else if small_seen[..small_len].contains(&addr) {
+                continue;
+            } else if small_len < small_seen.len() {
+                small_seen[small_len] = addr;
+                small_len += 1;
+            } else {
+                let mut set = rustc_hash::FxHashSet::default();
+                set.extend(small_seen);
+                set.insert(addr);
+                seen = Some(set);
+            }
+            match r.graph_node() {
+                GraphNode::Compound(fields) => {
+                    for &c in fields {
+                        if !c.is_scalar() { todo.push(c); }
+                    }
+                }
+                GraphNode::Thunk => {
+                    if r.cell_context() != TASK_SHARED_THUNK_CONTEXT {
+                        r.set_cell_context(TASK_SHARED_THUNK_CONTEXT);
+                        if let Some((v, f)) = r.cell_contents() {
+                            if let Some(v) = v { nested.push(v); }
+                            if let Some(f) = f { nested.push(f); }
+                        }
+                    }
+                }
+                GraphNode::Promise | GraphNode::Ref | GraphNode::Task | GraphNode::External | GraphNode::Leaf => {}
+            }
+        }
+        for child in nested {
+            child.borrow().mark_task_thunks_shared();
         }
     }
     /// Whether this cell is shared across threads or persistent.

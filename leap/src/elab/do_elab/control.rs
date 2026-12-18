@@ -415,7 +415,7 @@ impl<C: Core> Elab<C> {
     /// `elabDoTry`.
     pub(super) fn elab_do_try(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let catches: Vec<Syntax> = stx.arg(2).args().to_vec();
-        let fin = (stx.arg(3).nargs() > 0).then(|| stx.arg(3).arg(0).arg(1));
+        let fin = (stx.arg(3).nargs() > 0).then(|| (stx.arg(3).arg(0).arg(0), stx.arg(3).arg(0).arg(1)));
         let names: Vec<_> = catches.iter().filter(|c| c.kind() == self.k.do_catch).map(|c| c.arg(1)).filter(Syntax::is_ident).collect();
         self.check_mut_shadowing(ctx, &names)?;
         if catches.is_empty() && fin.is_none() {
@@ -439,20 +439,38 @@ impl<C: Core> Elab<C> {
             };
             body = self.elab_do_catch(ctx, &fw, body, &c)?;
         }
-        if let Some(fin) = fin {
-            let beta = self.fresh_result_type(ctx, "β");
-            self.register_hole_error(beta, &fin);
-            let fail: DoK<C> = Rc::new(|_: &mut Self, _: &DoCtx<C>| err("This `do` block does not support `break`, `continue` or `return`."));
-            let fail2 = fail.clone();
-            let ret = ReturnCont { ty: ctx.ci.ret.ty, k: Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, _: Expr| fail2(me, ctx)) };
-            let fctx = DoCtx { ci: Rc::new(ContInfo { ret, brk: Some(fail.clone()), cont: Some(fail) }), block_ty: beta, ..ctx.clone() };
-            let pc = self.pure_cont(beta);
-            let f = self.elab_do_seq(&fctx, &fin, pc, true)?;
-            let c1 = self.mk_const_app("MonadFinally", &[mi.u, mi.v], &[mi.m]);
-            let i1 = self.mk_inst_mvar(c1)?;
-            let c2 = self.mk_const_app("Functor", &[mi.u, mi.v], &[mi.m]);
-            let i2 = self.mk_inst_mvar(c2)?;
-            body = self.mk_const_app("tryFinally", &[mi.u, mi.v], &[mi.m, fw.lifted_ty, beta, i1, i2, body, f]);
+        if let Some((fin_tk, fin)) = fin {
+            body = self.with_ref(&fin_tk, |me| {
+                let beta = me.fresh_result_type(ctx, "β");
+                me.register_hole_error(beta, &fin);
+                // Lean 4.37's `enterFinally` / `withoutControl`: reject reassignments of in-scope `mut`
+                // variables and `break`/`continue`/`return` inside a `finally` block, at the `finally` token.
+                let fin_info = me.control_info_seq(&fin)?;
+                let reassigned: Vec<String> = ctx.muts.iter()
+                    .filter(|v| fin_info.reassigns.contains(&v.name))
+                    .map(|v| format!("`{}`", me.m.st_ref().names.display(v.name)))
+                    .collect();
+                if !reassigned.is_empty() {
+                    let noun = if reassigned.len() == 1 { "variable" } else { "variables" };
+                    let vars = match reassigned.as_slice() {
+                        [a] => a.clone(),
+                        [init @ .., last] => format!("{} and {}", init.join(", "), last),
+                        [] => unreachable!(),
+                    };
+                    return err(format!("A `finally` block cannot reassign the `mut` {noun} {vars}."));
+                }
+                let fail: DoK<C> = Rc::new(|_: &mut Self, _: &DoCtx<C>| err("A `finally` block does not support `break`, `continue` or `return`."));
+                let fail2 = fail.clone();
+                let ret = ReturnCont { ty: ctx.ci.ret.ty, k: Rc::new(move |me: &mut Self, ctx: &DoCtx<C>, _: Expr| fail2(me, ctx)) };
+                let fctx = DoCtx { ci: Rc::new(ContInfo { ret, brk: Some(fail.clone()), cont: Some(fail) }), block_ty: beta, ..ctx.clone() };
+                let pc = me.pure_cont(beta);
+                let f = me.elab_do_seq(&fctx, &fin, pc, true)?;
+                let c1 = me.mk_const_app("MonadFinally", &[mi.u, mi.v], &[mi.m]);
+                let i1 = me.mk_inst_mvar(c1)?;
+                let c2 = me.mk_const_app("Functor", &[mi.u, mi.v], &[mi.m]);
+                let i2 = me.mk_inst_mvar(c2)?;
+                Ok(me.mk_const_app("tryFinally", &[mi.u, mi.v], &[mi.m, fw.lifted_ty, beta, i1, i2, body, f]))
+            })?;
         }
         let mut rc = self.stack_restore_cont(ctx, &fw.layers, fw.orig.clone())?;
         let k = rc.k;

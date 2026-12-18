@@ -299,11 +299,11 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (types, alt_infos) = r?;
-        for (n, t) in eqn_names.iter().zip(types) {
+        for (i, (n, t)) in eqn_names.iter().zip(types).enumerate() {
             if self.m.find(*n).is_some() {
                 continue;
             }
-            self.add_match_eqn(m, *n, c.lparams.clone(), t)?;
+            self.add_match_eqn(m, i, mi.num_discrs as usize, alt_infos[i].num_overlaps as usize, *n, c.lparams.clone(), t)?;
         }
         // Without overlaps or named patterns the matcher is its own splitter.
         let np = self.m.n("namedPattern");
@@ -326,33 +326,43 @@ impl<C: Core> Elab<C> {
         Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type: c.ty })
     }
 
-    /// Lean's `genMatchCongrEqns`: the generalized equations `m.congr_eq_i : ∀ params motive discrs alts ys heqs,
-    /// hs → m params motive discrs alts ≍ alt_i args`, the discriminants related to the patterns by `heqs`
-    /// (`HEq` across types), with proofs retained for file builds.
-    pub fn match_congr_eqns(&mut self, m: Name) -> R<Vec<Name>> {
+    /// Lean 4.37 `genMatchCongrEqnImpl`: realize the congruence equation `m.congr_eq_{alt_idx+1}` for a single
+    /// alternative `alt_idx`.
+    pub fn match_congr_eqn(&mut self, m: Name, alt_idx: usize) -> R<Name> {
         let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else { return err("not a matcher") };
-        let n_alts = mi.alt_num_params.len();
-        let names: Vec<Name> = (1..=n_alts).map(|i| self.m.st().names.str(m, &format!("congr_eq_{i}"))).collect();
-        if self.m.find(names[0]).is_some() {
-            if !self.contains_on_branch(names[0]) {
-                self.replay_realization_of(names[0]);
-                self.note_realized(names[0]);
+        if alt_idx >= mi.alt_num_params.len() {
+            return err("matcher does not have this alternative");
+        }
+        let thm_name = self.m.st().names.str(m, &format!("congr_eq_{}", alt_idx + 1));
+        if self.m.find(thm_name).is_some() {
+            if !self.contains_on_branch(thm_name) {
+                self.replay_realization_of(thm_name);
+                self.note_realized(thm_name);
                 self.aux_name_idx += 1;
             }
-            return Ok(names);
+            return Ok(thm_name);
         }
-        // `genMatchCongrEqns` works with `etaStruct := .none`, as `getEquationsFor` does: a structure discriminant
-        // stays a variable that `casesOnStuckLHS` splits, not projections of it.
-        self.realize_const(m, names[0], |me| {
+        self.realize_const(m, thm_name, |me| {
             let eta = me.m.enter_eta_struct(false);
-            let r = me.match_congr_eqns_realize(m, mi, names);
+            let r = me.match_congr_eqn_realize(m, mi, alt_idx, thm_name);
             me.m.exit_eta_struct(eta);
             r
         })
     }
 
-    /// `genMatchCongrEqns`'s realization: the equations `names` of the matcher `m`.
-    fn match_congr_eqns_realize(&mut self, m: Name, mi: MatcherInfo, names: Vec<Name>) -> R<Vec<Name>> {
+    /// Lean 4.37 `genMatchCongrEqnsImpl`: realize all congruence equations `m.congr_eq_1 .. m.congr_eq_n`.
+    pub fn match_congr_eqns(&mut self, m: Name) -> R<Vec<Name>> {
+        let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else { return err("not a matcher") };
+        let n_alts = mi.alt_num_params.len();
+        let mut names = Vec::with_capacity(n_alts);
+        for i in 0..n_alts {
+            names.push(self.match_congr_eqn(m, i)?);
+        }
+        Ok(names)
+    }
+
+    /// `realizeMatchCongrEqn`: the congruence equation `thm_name` for alternative `alt_idx` of matcher `m`.
+    fn match_congr_eqn_realize(&mut self, m: Name, mi: MatcherInfo, alt_idx: usize, thm_name: Name) -> R<Name> {
         let n_alts = mi.alt_num_params.len();
         let Some(c) = self.m.find(m).cloned() else { return err("unknown matcher") };
         let num_discr_eqs = mi.discr_hnames.iter().filter(|h| h.is_some()).count();
@@ -366,87 +376,95 @@ impl<C: Core> Elab<C> {
             let motive = xs[np];
             let discrs = xs[np + 1..np + 1 + nd].to_vec();
             let alts = xs[xs.len() - n_alts..].to_vec();
-            let mut types = Vec::new();
-            let mut not_alts: Vec<Expr> = Vec::new();
-            for i in 0..n_alts {
-                let ai = &mi.alt_infos[i];
-                let alt_ty = self.m.fdecl(self.m.fvar_id(alts[i])).ty;
-                let overlapping: Vec<usize> = mi.overlaps.iter().filter(|(k, _)| *k as usize == i).flat_map(|(_, v)| v.iter().map(|&j| j as usize)).collect();
-                let saved2 = self.m.lctx();
-                let r = (|| {
-                    // `forallAltVarsTelescope`: the pattern variables, the discriminant equations left in the type.
-                    let (ys, _, args, alt_result) = self.forall_alt_telescope(alt_ty, ai.num_fields as usize, ai.has_unit_thunk, 0)?;
-                    let saved3 = self.m.lctx();
-                    let (_, res_body) = self.m.forall_telescope(alt_result);
-                    let patterns = self.m.st_ref().app_args(res_body).1.to_vec();
-                    self.m.set_lctx(saved3);
-                    if patterns.len() != nd {
-                        return err("unexpected alternative type");
-                    }
-                    let mut heqs = Vec::new();
-                    for (k, (&d, &p)) in discrs.iter().zip(&patterns).enumerate() {
-                        let t = self.mk_eq_heq(d, p)?;
-                        let n = self.m.st().names.of(&format!("heq_{}", k + 1));
-                        heqs.push(self.m.push_local(n, t, None, BI::Default, false));
-                    }
-                    let rhs = self.m.st().apps(alts[i], &args);
-                    let rhs = self.mk_app_discr_eqs(rhs, &heqs, num_discr_eqs)?;
-                    let mut hs = Vec::new();
-                    for j in overlapping {
-                        let h = self.instantiate_forall(not_alts[j], &patterns)?;
-                        if let Some(h) = self.simp_h(h, patterns.len())? {
-                            hs.push(h);
-                        }
-                    }
-                    let fls = self.m.n("False");
-                    let mut not_alt = self.cnst(fls, &[]);
+            let mk_not_alt = |me: &mut Self, j: usize| -> R<Expr> {
+                let aj = &mi.alt_infos[j];
+                let aj_ty = me.m.fdecl(me.m.fvar_id(alts[j])).ty;
+                let saved_j = me.m.lctx();
+                let res = (|| {
+                    let (ys, _, _, alt_result) = me.forall_alt_telescope(aj_ty, aj.num_fields as usize, aj.has_unit_thunk, 0)?;
+                    let saved3 = me.m.lctx();
+                    let (_, res_body) = me.m.forall_telescope(alt_result);
+                    let patterns = me.m.st_ref().app_args(res_body).1.to_vec();
+                    me.m.set_lctx(saved3);
+                    let fls = me.m.n("False");
+                    let mut not_alt = me.cnst(fls, &[]);
                     for (&d, &p) in discrs.iter().zip(&patterns).rev() {
-                        let e = self.mk_eq_heq(d, p)?;
-                        not_alt = self.mk_arrow(e, not_alt)?;
+                        let e = me.mk_eq_heq(d, p)?;
+                        not_alt = me.mk_arrow(e, not_alt)?;
                     }
                     let mut bs = discrs.clone();
                     bs.extend(ys.iter().copied());
-                    let not_alt = self.m.mk_forall(&bs, not_alt)?;
-                    let f = self.cnst(m, &us);
-                    let mut lhs_args = params.clone();
-                    lhs_args.push(motive);
-                    lhs_args.extend(discrs.iter().copied());
-                    lhs_args.extend(alts.iter().copied());
-                    let lhs = self.m.st().apps(f, &lhs_args);
-                    let (lt, rt) = (self.m.infer(lhs)?, self.m.infer(rhs)?);
-                    let u = self.m.get_level(lt)?;
-                    let mut t = self.mk_const_app("HEq", &[u], &[lt, lhs, rt, rhs]);
-                    for &h in hs.iter().rev() {
-                        t = self.mk_arrow(h, t)?;
-                    }
-                    let mut bs = params.clone();
-                    bs.push(motive);
-                    bs.extend(discrs.iter().copied());
-                    bs.extend(alts.iter().copied());
-                    bs.extend(ys.iter().copied());
-                    let heq_pos = bs.len();
-                    bs.extend(heqs.iter().copied());
-                    let t = self.m.mk_forall(&bs, t)?;
-                    Ok::<_, crate::meta::Ex>(((self.unfold_named_pattern(t), heq_pos), not_alt))
+                    me.m.mk_forall(&bs, not_alt)
                 })();
-                self.m.set_lctx(saved2);
-                let (t, na) = r?;
-                types.push(t);
-                not_alts.push(na);
-            }
-            Ok::<_, crate::meta::Ex>(types)
+                me.m.set_lctx(saved_j);
+                res
+            };
+            let ai = &mi.alt_infos[alt_idx];
+            let alt_ty = self.m.fdecl(self.m.fvar_id(alts[alt_idx])).ty;
+            let overlapping: Vec<usize> = mi.overlaps.iter().filter(|(k, _)| *k as usize == alt_idx).flat_map(|(_, v)| v.iter().map(|&j| j as usize)).collect();
+            let saved2 = self.m.lctx();
+            let r = (|| {
+                // `forallAltVarsTelescope`: the pattern variables, the discriminant equations left in the type.
+                let (ys, _, args, alt_result) = self.forall_alt_telescope(alt_ty, ai.num_fields as usize, ai.has_unit_thunk, 0)?;
+                let saved3 = self.m.lctx();
+                let (_, res_body) = self.m.forall_telescope(alt_result);
+                let patterns = self.m.st_ref().app_args(res_body).1.to_vec();
+                self.m.set_lctx(saved3);
+                if patterns.len() != nd {
+                    return err("unexpected alternative type");
+                }
+                let mut heqs = Vec::new();
+                for (k, (&d, &p)) in discrs.iter().zip(&patterns).enumerate() {
+                    let t = self.mk_eq_heq(d, p)?;
+                    let n = self.m.st().names.of(&format!("heq_{}", k + 1));
+                    heqs.push(self.m.push_local(n, t, None, BI::Default, false));
+                }
+                let rhs = self.m.st().apps(alts[alt_idx], &args);
+                let rhs = self.mk_app_discr_eqs(rhs, &heqs, num_discr_eqs)?;
+                let mut hs = Vec::new();
+                for j in overlapping {
+                    let not_alt = mk_not_alt(self, j)?;
+                    let h = self.instantiate_forall(not_alt, &patterns)?;
+                    if let Some(h) = self.simp_h(h, patterns.len())? {
+                        hs.push(h);
+                    }
+                }
+                let f = self.cnst(m, &us);
+                let mut lhs_args = params.clone();
+                lhs_args.push(motive);
+                lhs_args.extend(discrs.iter().copied());
+                lhs_args.extend(alts.iter().copied());
+                let lhs = self.m.st().apps(f, &lhs_args);
+                let (lt, rt) = (self.m.infer(lhs)?, self.m.infer(rhs)?);
+                let u = self.m.get_level(lt)?;
+                let mut t = self.mk_const_app("HEq", &[u], &[lt, lhs, rt, rhs]);
+                for &h in hs.iter().rev() {
+                    t = self.mk_arrow(h, t)?;
+                }
+                let mut bs = params.clone();
+                bs.push(motive);
+                bs.extend(discrs.iter().copied());
+                bs.extend(alts.iter().copied());
+                bs.extend(ys.iter().copied());
+                let heq_pos = bs.len();
+                bs.extend(heqs.iter().copied());
+                let t = self.m.mk_forall(&bs, t)?;
+                Ok::<_, crate::meta::Ex>((self.unfold_named_pattern(t), heq_pos))
+            })();
+            self.m.set_lctx(saved2);
+            r
         })();
         self.m.set_lctx(saved);
-        for (n, (ty, heq_pos)) in names.iter().zip(r?) {
-            if self.in_file {
-                let value = self.prove_cond_eq_thm(m, ty, heq_pos, mi.num_discrs as usize)?;
-                self.add_realized_const(m, Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
-                self.fork_on_add(super::super::decl::AuxKind::Thm, false);
-            } else {
-                self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
-            }
+        let (ty, heq_pos) = r?;
+        if self.in_file {
+            let priv_name = self.mk_private_name(thm_name);
+            let value = self.with_aux_name_base(priv_name, |me| me.prove_cond_eq_thm(m, ty, heq_pos, mi.num_discrs as usize))?;
+            self.add_realized_const(m, Const { name: thm_name, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
+            self.fork_on_add(super::super::decl::AuxKind::Thm, false);
+        } else {
+            self.add_realized(Const { name: thm_name, lparams: c.lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
         }
-        Ok(names)
+        Ok(thm_name)
     }
 
     /// Lean's `Match.mkAppDiscrEqs`: `alt` applied to its `h : discr = pattern` parameters, each the equation of
@@ -499,6 +517,9 @@ impl<C: Core> Elab<C> {
             if let Some((_, lhs, rhs)) = self.match_eq(t)? {
                 if self.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(lhs, rhs))? {
                     continue;
+                }
+                if self.m.float_lit_values_eq(lhs, rhs)? == Some(false) {
+                    return Ok(None);
                 }
                 if matches!(self.m.st_ref().get(rhs), E::FVar(_)) && xs.iter().any(|&(x, _)| x == rhs) {
                     // `substCore`: the hypotheses that depend on `rhs` are reverted and reintroduced with `lhs` for
@@ -604,10 +625,7 @@ impl<C: Core> Elab<C> {
     /// `Nat.succ (x + (k-1))`, a numeral `n` as `Nat.succ (n-1)` (`litToCtor`), otherwise after `whnf`, where an error
     /// means none.
     pub(in crate::elab) fn ctor_args(&mut self, e: Expr) -> R<Option<(Name, Vec<Expr>)>> {
-        if let Some((base, k)) = self.is_offset(e)? {
-            if k == 0 {
-                return Ok(None);
-            }
+        if let Some((base, k)) = self.is_offset(e)? && k != 0 {
             let arg = if k == 1 { base } else { let kk = self.mk_nat_lit_of(k - 1); self.m.mk_nat_add(base, kk) };
             return Ok(Some((self.m.k().nat_succ, vec![arg])));
         }

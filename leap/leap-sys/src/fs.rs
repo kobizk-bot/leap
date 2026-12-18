@@ -45,3 +45,9 @@ pub fn watch_dir_created(dir: &Path) -> io::Result<File> {
         Ok(file)
     }
 }
+
+/// Atomically rename `from` to `to` only if `to` does not already exist (`renameat2` with `RENAME_NOREPLACE`).
+pub fn rename_if_new(from: &Path, to: &Path) -> Result<(), i32> {
+    rustix::fs::renameat_with(rustix::fs::CWD, from, rustix::fs::CWD, to, rustix::fs::RenameFlags::NOREPLACE)
+        .map_err(|e| e.raw_os_error())
+}

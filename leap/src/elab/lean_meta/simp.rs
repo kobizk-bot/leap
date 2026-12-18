@@ -129,6 +129,9 @@ pub struct ActiveRun {
     sref: usize,
     simp_theorems: usize,
     config: usize,
+    /// Local context when the callback entered Lean; nested `Simp.simp`/`Simp.dsimp` under a changed
+    /// local context (e.g. `withExistingLocalDecls` / `Simp.withNewLemmas`) isolates caches.
+    lctx: crate::meta::Ctx,
     ctx: SimpCtx,
 }
 
@@ -227,39 +230,90 @@ impl Hash for TreeKey<'_> {
 }
 
 
-/// The values a `DiscrTree` trie node `new` has that `old` lacks (by identity), children matched by key.
-fn trie_added<'a, T>(old: Option<Ref<'a, DiscrTrie<T>>>, new: Ref<'a, DiscrTrie<T>>, out: &mut Vec<Ref<'a, T>>) {
-    if old.is_some_and(|o| o.same(new)) {
-        return;
+/// Unpack `DiscrTrie` one step to `Chain` or `Node` (forcing `Lazy` thunks and unfolding one key of `Suffix`).
+fn unpack_trie_step<C: Core, T: lean_rt::verified::Shape + 'static>(
+    mut rt: Option<&mut Rt<H<C>>>,
+    mut node: Obj<DiscrTrie<T>>,
+) -> R<Obj<DiscrTrie<T>>> {
+    loop {
+        match node.borrow().try_concrete().expect("a concrete trie node") {
+            lean_rt::containers::ConcreteDiscrTrie::Chain { .. }
+            | lean_rt::containers::ConcreteDiscrTrie::Node { .. } => return Ok(node),
+            lean_rt::containers::ConcreteDiscrTrie::Lazy { t: thunk } => {
+                let rt = rt.as_deref_mut().expect("runtime to force lazy trie");
+                node = lean_rt::prims::sys::thunk_force(rt, thunk)?
+                    .downcast::<DiscrTrie<T>>()
+                    .map_err(lean_rt::interp::Trap)?;
+            }
+            lean_rt::containers::ConcreteDiscrTrie::Suffix { keys, i, v } => {
+                let idx = i.to_machine::<usize>().unwrap_or(usize::MAX);
+                return Ok(if idx < keys.len() {
+                    let k = keys.get(idx).unwrap().to_owned();
+                    let rest = Obj::<DiscrTrie<T>>::suffix(
+                        keys.to_owned(),
+                        Obj::<Nat>::of_u64((idx + 1) as u64),
+                        v.to_owned(),
+                    );
+                    Obj::<DiscrTrie<T>>::chain(k, rest)
+                } else {
+                    Obj::<DiscrTrie<T>>::node(Obj::array_of([v.to_owned()].into_iter()), Obj::empty())
+                });
+            }
+        }
     }
-    match new.try_concrete().expect("a concrete trie node") {
+}
+
+/// The values a `DiscrTree` trie node `new` has that `old` lacks (by identity), children matched by key.
+fn trie_added<C: Core, T: lean_rt::verified::Shape + 'static>(
+    mut rt: Option<&mut Rt<H<C>>>,
+    old: Option<Obj<DiscrTrie<T>>>,
+    new: Obj<DiscrTrie<T>>,
+    out: &mut Vec<Obj<T>>,
+) -> R<()> {
+    if old.as_ref().is_some_and(|o| o.borrow().same(new.borrow())) {
+        return Ok(());
+    }
+    if old.is_none()
+        && let Some(lean_rt::containers::ConcreteDiscrTrie::Suffix { v, .. }) = new.borrow().try_concrete()
+    {
+        out.push(v.to_owned());
+        return Ok(());
+    }
+    let new = unpack_trie_step(rt.as_deref_mut(), new)?;
+    let old = match old {
+        Some(o) => Some(unpack_trie_step(rt.as_deref_mut(), o)?),
+        None => None,
+    };
+    match new.borrow().try_concrete().expect("an unpacked trie node") {
         lean_rt::containers::ConcreteDiscrTrie::Chain { key: nkey, child: nchild } => {
             let nk = TreeKey(nkey);
-            let old_child = old.and_then(|o| match o.try_concrete().expect("a concrete trie node") {
-                lean_rt::containers::ConcreteDiscrTrie::Chain { key: okey, child: ochild } => (TreeKey(okey) == nk).then_some(ochild),
-                lean_rt::containers::ConcreteDiscrTrie::Node { children: ocs, .. } => ocs.iter().find(|c| TreeKey(c.fst()) == nk).map(|c| c.snd()),
+            let old_child = old.as_ref().and_then(|o| match o.borrow().try_concrete().expect("an unpacked trie node") {
+                lean_rt::containers::ConcreteDiscrTrie::Chain { key: okey, child: ochild } => (TreeKey(okey) == nk).then(|| ochild.to_owned()),
+                lean_rt::containers::ConcreteDiscrTrie::Node { children: ocs, .. } => ocs.iter().find(|c| TreeKey(c.fst()) == nk).map(|c| c.snd().to_owned()),
+                _ => unreachable!("unpack_trie_step yields chain or node"),
             });
-            trie_added(old_child, nchild, out);
+            trie_added(rt.as_deref_mut(), old_child, nchild.to_owned(), out)?;
         }
         lean_rt::containers::ConcreteDiscrTrie::Node { vs, children: cs } => {
-            let ovs = old.and_then(|o| match o.try_concrete().expect("a concrete trie node") {
+            let ovs = old.as_ref().and_then(|o| match o.borrow().try_concrete().expect("an unpacked trie node") {
                 lean_rt::containers::ConcreteDiscrTrie::Node { vs, .. } => Some(vs),
                 lean_rt::containers::ConcreteDiscrTrie::Chain { .. } => None,
+                _ => unreachable!("unpack_trie_step yields chain or node"),
             });
             if !ovs.is_some_and(|o| o.same(vs)) {
                 for v in vs.iter() {
                     if !ovs.is_some_and(|ovs| ovs.iter().any(|w| w.same(v))) {
-                        out.push(v);
+                        out.push(v.to_owned());
                     }
                 }
             }
-            if cs.is_empty() { return; }
-            match old.map(|o| o.try_concrete().expect("a concrete trie node")) {
+            if cs.is_empty() { return Ok(()); }
+            match old.as_ref().map(|o| o.borrow().try_concrete().expect("an unpacked trie node")) {
                 Some(lean_rt::containers::ConcreteDiscrTrie::Chain { key: okey, child: ochild }) => {
                     let ok = TreeKey(okey);
                     for c in cs.iter() {
-                        let oc_match = (TreeKey(c.fst()) == ok).then_some(ochild);
-                        trie_added(oc_match, c.snd(), out);
+                        let oc_match = (TreeKey(c.fst()) == ok).then(|| ochild.to_owned());
+                        trie_added(rt.as_deref_mut(), oc_match, c.snd().to_owned(), out)?;
                     }
                 }
                 Some(lean_rt::containers::ConcreteDiscrTrie::Node { children: ocs, .. }) => {
@@ -268,36 +322,40 @@ fn trie_added<'a, T>(old: Option<Ref<'a, DiscrTrie<T>>>, new: Ref<'a, DiscrTrie<
                         old_children.entry(TreeKey(child.fst())).or_insert(child.snd());
                     }
                     for c in cs.iter() {
-                        trie_added(old_children.get(&TreeKey(c.fst())).copied(), c.snd(), out);
+                        let oc = old_children.get(&TreeKey(c.fst())).map(|x| (*x).to_owned());
+                        trie_added(rt.as_deref_mut(), oc, c.snd().to_owned(), out)?;
                     }
                 }
                 None => {
                     for c in cs.iter() {
-                        trie_added(None, c.snd(), out);
+                        trie_added(rt.as_deref_mut(), None, c.snd().to_owned(), out)?;
                     }
                 }
+                _ => unreachable!("unpack_trie_step yields chain or node"),
             }
         }
+        _ => unreachable!("unpack_trie_step yields chain or node"),
     }
+    Ok(())
 }
 
 /// The values a `DiscrTree` (its root map) has that `old` lacks.
-fn discr_added<'a, C: Core>(rt: &mut Rt<H<C>>, old: Option<Ref<'a, DiscrTree<lean::MetaSimpTheorem>>>, new: Ref<'a, DiscrTree<lean::MetaSimpTheorem>>, out: &mut Vec<Ref<'a, lean::MetaSimpTheorem>>) -> R<()> {
+fn discr_added<C: Core>(rt: &mut Rt<H<C>>, old: Option<Ref<'_, DiscrTree<lean::MetaSimpTheorem>>>, new: Ref<'_, DiscrTree<lean::MetaSimpTheorem>>, out: &mut Vec<Obj<lean::MetaSimpTheorem>>) -> R<()> {
     let mut ch = Vec::new();
     let mut removed = false;
     phm_diff(old, new, &key_eq, &mut ch, &mut removed);
     for (_, t, ot) in ch {
         let fast = trie::lazy::added_by(rt, ot, t)?;
         if let Some(added) = &fast && !trie::lazy::check_mode(rt) {
-            out.extend(added.iter().copied());
+            out.extend(added.iter().map(|v| (*v).to_owned()));
             continue;
         }
-        let t = trie::lazy::resolved(rt, t)?;
-        let ot = match ot { Some(ot) => Some(trie::lazy::resolved(rt, ot)?), None => None };
+        let t = trie::lazy::resolved(rt, t)?.to_owned();
+        let ot = match ot { Some(ot) => Some(trie::lazy::resolved(rt, ot)?.to_owned()), None => None };
         let from = out.len();
-        trie_added(ot, t, out);
+        trie_added(Some(rt), ot, t, out)?;
         if let Some(added) = fast
-            && (added.len() != out.len() - from || added.iter().zip(&out[from..]).any(|(a, b)| !a.same(*b)))
+            && (added.len() != out.len() - from || added.iter().zip(&out[from..]).any(|(a, b)| !a.same(b.borrow())))
         {
             return trap(format!("the lazy subtree diff found {} theorems where the built subtrees give {}", added.len(), out.len() - from));
         }
@@ -382,15 +440,33 @@ trait ErasingSet: Sized {
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>>;
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool;
     fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool;
+    fn imported_compatible(_base: Ref<'_, Self>, _target: Ref<'_, Self>) -> bool { true }
+    fn removed_diff_ok(_base: Ref<'_, Self>, _target: Ref<'_, Self>, _removable: &impl Fn(Ref<'_, Self::K>) -> bool, _limit: usize, _changes: &mut usize) -> bool { true }
 }
 
-/// `SimpTheorems`: `lemmaNames` and `erased`, by origin.
+fn simp_lemma_names_empty(s: Ref<'_, lean::SimpLemmaNames>) -> bool {
+    phm_empty(s.added()) && s.imported().owned_keys().is_empty() && phm_empty(s.imported().foreign())
+}
+
+/// `SimpTheorems`: `lemmaNames` (`DeclKeyedMap`) and `erased`, by origin.
 impl ErasingSet for lean::MetaSimpTheorems {
     type K = lean::SimpOrigin;
-    fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.lemma_names() }
+    fn names(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.lemma_names().added() }
     fn erased(this: Ref<'_, Self>) -> Ref<'_, PhmNode<Self::K, Any>> { this.erased() }
     fn key_eq(a: Ref<'_, Self::K>, b: Ref<'_, Self::K>) -> bool { origin_eq(a, b) }
     fn is_erased(erased: Ref<'_, PhmNode<Self::K, Any>>, k: Ref<'_, Self::K>) -> bool { trie::map::origin_in(erased, k) }
+    fn imported_compatible(base: Ref<'_, Self>, target: Ref<'_, Self>) -> bool {
+        let (bi, ti) = (base.lemma_names().imported(), target.lemma_names().imported());
+        bi.same(ti) || (bi.owned_keys().is_empty() && phm_empty(bi.foreign()))
+    }
+    fn removed_diff_ok(base: Ref<'_, Self>, target: Ref<'_, Self>, removable: &impl Fn(Ref<'_, Self::K>) -> bool, limit: usize, changes: &mut usize) -> bool {
+        let (br, tr) = (base.lemma_names().removed(), target.lemma_names().removed());
+        if br.same(tr) {
+            return true;
+        }
+        // Every newly removed imported key in `tr` not in `br` must be erased in `target`.
+        phm_extension(tr, br, &origin_eq, removable, limit, changes)
+    }
 }
 
 /// `Simprocs`: `simprocNames` and `erased`, by name.
@@ -445,8 +521,10 @@ fn closest<S: ErasingSet>(bases: &[(Obj<lean::Name>, Obj<S>)], t: Ref<'_, S>) ->
             }
         };
         let base = bases[i].1.borrow();
+        if !S::imported_compatible(base, t) { continue; }
         let mut changes = 0;
         if !phm_extension(S::names(base), target, &S::key_eq, &removable, limit, &mut changes) { continue; }
+        if !S::removed_diff_ok(base, t, &removable, limit, &mut changes) { continue; }
         let better = match best {
             None => true,
             Some((best_i, best_changes)) => changes < best_changes || (changes == best_changes && i < best_i),
@@ -793,7 +871,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, cfg: SimpCfg) -> Result<
                         }
                     }
                 }
-            } else if !(phm_empty(state.lemma_names()) && phm_empty(state.to_unfold())) {
+            } else if !(simp_lemma_names_empty(state.lemma_names()) && phm_empty(state.to_unfold())) {
                 return Err(format!("simp set {} with no native index", rt.elab().m.st_ref().names.display(n)));
             }
         }
@@ -804,6 +882,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, cfg: SimpCfg) -> Result<
             return unmapped("theorems added to a later simp set");
         }
         for th in added {
+            let th = th.borrow();
             let (post, origin, lps, proof) = (th.post(), th.origin(), th.level_params(), th.proof());
             let Some(prio) = th.priority().to_machine() else {
                 return unmapped("a theorem priority beyond u32");
@@ -1013,10 +1092,11 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, 
     phm_all(sp.erased(), &mut erased);
     let erased: Vec<Name> = erased.into_iter().map(|(n, _)| native_name_ref(&mut rt.host, n)).collect();
     let mut entries = Vec::new();
-    trie_entries(sp.pre(), &mut entries);
-    trie_entries(sp.post(), &mut entries);
+    trie_entries(rt, sp.pre(), &mut entries).map_err(|e| format!("{e:?}"))?;
+    trie_entries(rt, sp.post(), &mut entries).map_err(|e| format!("{e:?}"))?;
     let (mut natives, mut procs) = (Vec::new(), Vec::new());
     for e in entries {
+        let e = e.borrow();
         let (ole, proc_) = (e.to_simproc_o_lean_entry(), e.proc());
         let name = native_name_ref(&mut rt.host, ole.decl_name());
         let display = rt.elab().m.st_ref().names.display(name);
@@ -1067,19 +1147,31 @@ fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
 }
 
 /// The entries of every node of a `DiscrTree` (its root map).
-fn trie_entries<'a, T>(root: Ref<'a, DiscrTree<T>>, out: &mut Vec<Ref<'a, T>>) {
+fn trie_entries<C: Core, T: lean_rt::verified::Shape + 'static>(
+    rt: &mut Rt<H<C>>,
+    root: Ref<'_, DiscrTree<T>>,
+    out: &mut Vec<Obj<T>>,
+) -> R<()> {
     let mut ts = Vec::new();
     phm_all(root, &mut ts);
-    let mut stack: Vec<Ref<'a, DiscrTrie<T>>> = ts.into_iter().map(|(_, t)| t).collect();
+    let mut stack: Vec<Obj<DiscrTrie<T>>> = ts.into_iter().map(|(_, t)| t.to_owned()).collect();
     while let Some(t) = stack.pop() {
-        match t.try_concrete().expect("a concrete trie node") {
-            lean_rt::containers::ConcreteDiscrTrie::Chain { child, .. } => stack.push(child),
+        match t.borrow().try_concrete().expect("a concrete trie node") {
+            lean_rt::containers::ConcreteDiscrTrie::Chain { child, .. } => stack.push(child.to_owned()),
             lean_rt::containers::ConcreteDiscrTrie::Node { vs, children } => {
-                out.extend(vs.iter());
-                stack.extend(children.iter().map(|c| c.snd()));
+                out.extend(vs.iter().map(Ref::to_owned));
+                stack.extend(children.iter().map(|c| c.snd().to_owned()));
+            }
+            lean_rt::containers::ConcreteDiscrTrie::Suffix { v, .. } => out.push(v.to_owned()),
+            lean_rt::containers::ConcreteDiscrTrie::Lazy { t: thunk } => {
+                let forced = lean_rt::prims::sys::thunk_force(rt, thunk)?
+                    .downcast::<DiscrTrie<T>>()
+                    .map_err(lean_rt::interp::Trap)?;
+                stack.push(forced);
             }
         }
     }
+    Ok(())
 }
 
 type MainOut = Obj<lean::EstOut<Any, Any, Prod<lean::MetaSimpResult, lean::MetaSimpState>>>;
@@ -1784,9 +1876,11 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
             sref: e.sref.borrow().addr(),
             simp_theorems: sctx_obj.borrow().simp_theorems().addr(),
             config: sctx_obj.borrow().config().addr(),
+            lctx: c,
             ctx: std::mem::take(ctx),
         });
         boundary::decl_ngen_to_core(rt, e.cs_ref.borrow())?;
+        boundary::flush_refused_exponents(rt, core_ctx.borrow(), e.cs_ref.borrow())?;
         let args = [arg.erase(), e.methods.clone(), sctx_obj.erase(), e.sref.clone().erase(), meta_ctx_obj.erase(), e.ms_ref.clone().erase(),
             core_ctx.erase(), e.cs_ref.clone().erase(), Obj::scalar(0)];
         let r: R<Obj<lean::EstOut<Any, Any, T>>> = rt.apply_obj(f.clone(), args);
@@ -2203,6 +2297,7 @@ lean_rt::prim! {
         {
             return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         }
+        let outer_lctx = ar.lctx;
         let call_depth = ctx.borrow().discharge_depth();
         let call_in_dsimp = ctx.borrow().in_d_simp();
         let mut delta_used = crate::elab::simp_stats::UsedSimps::default();
@@ -2210,7 +2305,7 @@ lean_rt::prim! {
             let outer_depth = std::mem::replace(&mut rctx.discharge_depth, call_depth);
             let outer_in_dsimp = std::mem::replace(&mut rctx.in_dsimp, call_in_dsimp);
             let saved_used = std::mem::take(&mut rctx.stats.used);
-            let saved_cache = (call_depth > outer_depth).then(|| rctx.take_caches());
+            let saved_cache = (call_depth > outer_depth || m.m.lctx() != outer_lctx).then(|| rctx.take_caches());
             let res = m.simp(rctx, e);
             if let Some(cache) = saved_cache {
                 rctx.set_caches(cache);
@@ -2240,6 +2335,7 @@ lean_rt::prim! {
         {
             return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         }
+        let outer_lctx = ar.lctx;
         let call_depth = ctx.borrow().discharge_depth();
         let call_in_dsimp = ctx.borrow().in_d_simp();
         let mut delta_used = crate::elab::simp_stats::UsedSimps::default();
@@ -2247,7 +2343,11 @@ lean_rt::prim! {
             let outer_depth = std::mem::replace(&mut rctx.discharge_depth, call_depth);
             let outer_in_dsimp = std::mem::replace(&mut rctx.in_dsimp, call_in_dsimp);
             let saved_used = std::mem::take(&mut rctx.stats.used);
+            let saved_dsimp = (m.m.lctx() != outer_lctx).then(|| std::mem::take(&mut rctx.dsimp_cache));
             let res = m.dsimp(rctx, e);
+            if let Some(cache) = saved_dsimp {
+                rctx.dsimp_cache = cache;
+            }
             delta_used = std::mem::replace(&mut rctx.stats.used, saved_used);
             rctx.discharge_depth = outer_depth;
             rctx.in_dsimp = outer_in_dsimp;
@@ -2411,8 +2511,8 @@ mod tests {
             child(key("Example.c"), trie(&[40], vec![])),
         ]);
         let mut added = Vec::new();
-        trie_added(Some(old.borrow()), new.borrow(), &mut added);
-        assert_eq!(added.iter().map(|v| v.small()).collect::<Vec<_>>(), [Some(21), Some(30), Some(40)]);
+        trie_added::<crate::meta::Meta, _>(None, Some(old), new, &mut added).unwrap();
+        assert_eq!(added.iter().map(|v| v.borrow().small()).collect::<Vec<_>>(), [Some(21), Some(30), Some(40)]);
     }
 
 }

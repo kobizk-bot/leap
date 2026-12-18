@@ -562,11 +562,11 @@ impl<C: Core> Elab<C> {
             members.push((0, target));
         } else {
             let wfs: Vec<Name> = self.m.info().wf_rec.to_vec();
-            for g in wfs {
-                if self.dev_wf_head(g) == Some(head) {
-                    let idx = self.dev_wf_index(g)?;
-                    members.push((idx, g));
-                }
+            let group: Vec<Name> = wfs.into_iter().filter(|&g| self.dev_wf_head(g) == Some(head)).collect();
+            let n = group.len();
+            for g in group {
+                let idx = self.dev_wf_index(g, n)?;
+                members.push((idx, g));
             }
             members.sort_by_key(|&(i, _)| i);
         }
@@ -666,8 +666,8 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// The position of a mutual block's function in the packing: the `PSum.inr`s around its argument.
-    fn dev_wf_index(&mut self, c: Name) -> R<usize> {
+    /// The position of a mutual block's function in the balanced `PSum` packing.
+    fn dev_wf_index(&mut self, c: Name, n: usize) -> R<usize> {
         let Some(v) = self.m.find(c).and_then(|k| self.m.const_value(k)) else { return err("no value") };
         let mut b = v;
         while let E::Lam(_, _, _, x) = self.m.st_ref().get(b) {
@@ -675,46 +675,39 @@ impl<C: Core> Elab<C> {
         }
         let (_, args) = self.m.st_ref().app_args(b);
         let Some(&a) = args.last() else { return err("unary call without argument") };
-        let inr = self.m.n("PSum.inr");
-        let mut a = a;
-        let mut i = 0;
-        loop {
-            let (h, xs) = self.m.st_ref().app_args(a);
-            if self.m.st_ref().const_name(h) == Some(inr) && xs.len() == 3 {
-                i += 1;
-                a = xs[2];
-            } else {
-                return Ok(i);
-            }
-        }
+        let Some((idx, _)) = self.mutual_unpack(n, a) else { return err("unexpected PSum packing") };
+        Ok(idx)
     }
 
-    /// Summand `i` of the `PSum` nest `t` of `n` summands.
+    /// Summand `i` of the balanced `PSum` tree `t` of `n` summands.
     fn dev_summand(&mut self, t: Expr, i: usize, n: usize) -> R<Expr> {
-        if n == 1 {
+        if n <= 1 {
             return Ok(t);
         }
         let (_, args) = self.m.st_ref().app_args(t);
         if args.len() != 2 {
             return err("expected PSum");
         }
-        if i == 0 { Ok(args[0]) } else { self.dev_summand(args[1], i - 1, n - 1) }
+        let k = n / 2;
+        if i < k { self.dev_summand(args[0], i, k) } else { self.dev_summand(args[1], i - k, n - k) }
     }
 
-    /// `x` of summand `i` injected into the `PSum` nest `t` of `n` summands.
+    /// `x` of summand `i` injected into the balanced `PSum` tree `t` of `n` summands.
     fn dev_inject(&mut self, t: Expr, i: usize, n: usize, x: Expr) -> R<Expr> {
-        if n == 1 {
+        if n <= 1 {
             return Ok(x);
         }
         let (h, args) = self.m.st_ref().app_args(t);
         let E::Const(_, us) = self.m.st_ref().get(h) else { return err("expected PSum") };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
-        if i == 0 {
+        let k = n / 2;
+        if i < k {
+            let inner = self.dev_inject(args[0], i, k, x)?;
             let c = self.m.n("PSum.inl");
             let c = self.cnst(c, &us);
-            return Ok(self.m.st().apps(c, &[args[0], args[1], x]));
+            return Ok(self.m.st().apps(c, &[args[0], args[1], inner]));
         }
-        let inner = self.dev_inject(args[1], i - 1, n - 1, x)?;
+        let inner = self.dev_inject(args[1], i - k, n - k, x)?;
         let c = self.m.n("PSum.inr");
         let c = self.cnst(c, &us);
         Ok(self.m.st().apps(c, &[args[0], args[1], inner]))

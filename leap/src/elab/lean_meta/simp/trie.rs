@@ -12,7 +12,7 @@ pub(in crate::elab::lean_meta) mod lazy;
 pub(in crate::elab::lean_meta) mod map;
 
 pub(super) trait Value: 'static {
-    type Lean: 'static;
+    type Lean: lean_rt::verified::Shape + 'static;
     /// Whether an import fold defers this trie's root subtrees ([`lazy`]).
     const LAZY: bool = false;
     /// Whether inserting a value under a root value defers ([`lazy::defers`]).
@@ -25,7 +25,6 @@ pub(super) trait Value: 'static {
     /// A root value as insertion takes it: a lazy subtree built.
     fn resolve<C: Core>(_: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { Ok(node) }
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool>;
-    fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean>;
 }
 
 pub(super) struct SimpTheorem;
@@ -41,7 +40,6 @@ impl Value for SimpTheorem {
     }
     fn resolve<C: Core>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { lazy::resolved_owned::<C, Self>(rt, node) }
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool> { super::super::terms::eq(rt, a.proof(), b.proof(), false) }
-    fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean> { &mut paths.theorems }
 }
 
 impl Value for Simproc {
@@ -49,7 +47,6 @@ impl Value for Simproc {
     fn eq<C: Core>(_: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool> {
         Ok(a.to_simproc_o_lean_entry().decl_name().eq(b.to_simproc_o_lean_entry().decl_name()))
     }
-    fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean> { &mut paths.simprocs }
 }
 
 impl Value for InstanceEntry {
@@ -61,7 +58,6 @@ impl Value for InstanceEntry {
     }
     fn resolve<C: Core>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<Self::Lean>>) -> R<Obj<DiscrTrie<Self::Lean>>> { lazy::resolved_owned::<C, Self>(rt, node) }
     fn eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<Self::Lean>, b: Ref<Self::Lean>) -> R<bool> { super::super::terms::eq(rt, a.val(), b.val(), false) }
-    fn paths(paths: &mut ImportedPaths) -> &mut Paths<Self::Lean> { &mut paths.instances }
 }
 
 /// Lean's `DiscrTree.Key.lt`, including the name hash order and literal/arity tie breakers.
@@ -147,92 +143,54 @@ lean_rt::prim! {
     }
 }
 
-/// Single-value paths shared by independent folds of immutable imports. The keys are persistent in normal use, so
-/// owning their identities adds no reference-count traffic; ownership also keeps a non-persistent key sound.
-struct Paths<T> {
-    roots: rustc_hash::FxHashMap<(Identity<Array<DiscrKey>>, Identity<T>), (usize, Obj<DiscrTrie<T>>)>,
-}
-
-impl<T> Default for Paths<T> {
-    fn default() -> Self { Self { roots: rustc_hash::FxHashMap::default() } }
-}
-
-impl<T> Paths<T> {
-    fn release_unused(&mut self) {
-        self.roots.retain(|_, (first, root)| {
-            while root.is_exclusive() {
-                // Other folds may still own a suffix directly.
-                // Release this prefix before testing whether the suffix has another reader.
-                let child = match root.borrow().try_concrete().expect("a concrete trie node") {
-                    lean_rt::containers::ConcreteDiscrTrie::Chain { child, .. } => child.to_owned(),
-                    lean_rt::containers::ConcreteDiscrTrie::Node { .. } => return false,
-                };
-                *root = child;
-                *first += 1;
-            }
-            true
-        });
-    }
-
-    fn create(&mut self, keys: Ref<Array<DiscrKey>>, value: Ref<T>, start: usize) -> Obj<DiscrTrie<T>> {
-        let end = keys.len();
-        let start = start.min(end);
-        let (first, root) = self.roots.entry((Identity::new(keys.to_owned()), Identity::new(value.to_owned())))
-            .or_insert_with(|| (end, leaf(value)));
-        if start < *first {
-            *root = prepend(keys, start, *first, root.clone());
-            *first = start;
-        }
-        let mut child = root.borrow();
-        for _ in *first..start {
-            // A cached path is a chain of singleton nodes down to the leaf value.
-            child = match child.try_concrete().expect("a concrete trie node") {
-                lean_rt::containers::ConcreteDiscrTrie::Chain { child, .. } => child,
-                lean_rt::containers::ConcreteDiscrTrie::Node { .. } => panic!("a chain node"),
-            };
-        }
-        child.to_owned()
-    }
-}
-
 #[derive(Default)]
-pub(in crate::elab::lean_meta) struct ImportedPaths {
-    theorems: Paths<lean::MetaSimpTheorem>,
-    simprocs: Paths<lean::MetaSimpSimprocEntry>,
-    instances: Paths<lean::MetaInstanceEntry>,
-}
+pub(in crate::elab::lean_meta) struct ImportedPaths;
 
 impl ImportedPaths {
-    pub(in crate::elab::lean_meta) fn release_unused(&mut self) {
-        self.theorems.release_unused();
-        self.simprocs.release_unused();
-        self.instances.release_unused();
-    }
+    pub(in crate::elab::lean_meta) fn release_unused(&mut self) {}
 }
 
 fn leaf<T>(value: Ref<T>) -> Obj<DiscrTrie<T>> {
     Obj::<DiscrTrie<T>>::node(Obj::array_of([value.to_owned()].into_iter()), Obj::array_of(std::iter::empty()))
 }
 
-/// Wrap an owned trie in the keys at `start..end` as Lean's `DiscrTree.createNodes` does.
-fn prepend<T>(keys: Ref<Array<DiscrKey>>, start: usize, end: usize, mut child: Obj<DiscrTrie<T>>) -> Obj<DiscrTrie<T>> {
-    for i in (start..end).rev() {
-        child = Obj::<DiscrTrie<T>>::chain(keys.get(i).expect("a key").to_owned(), child);
-    }
-    child
+fn create<C: Core, V: Value>(_rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, value: Ref<V::Lean>, start: usize) -> Obj<DiscrTrie<V::Lean>> {
+    Obj::<DiscrTrie<V::Lean>>::suffix(keys.to_owned(), Obj::<Nat>::of_u64(start as u64), value.to_owned())
 }
 
-fn create<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, value: Ref<V::Lean>, start: usize) -> Obj<DiscrTrie<V::Lean>> {
-    if let Some(paths) = &mut rt.host.exts.imported_paths
-        && keys.is_persistent() && (value.is_scalar() || value.is_persistent())
-    {
-        return V::paths(paths).create(keys, value, start);
+/// Force a `DiscrTrie` to a `chain` or `node`, matching Lean 4.37's `Trie.force`.
+fn force_trie<C: Core, V: Value>(rt: &mut Rt<H<C>>, node: Obj<DiscrTrie<V::Lean>>) -> R<Obj<DiscrTrie<V::Lean>>> {
+    let mut node = V::resolve(rt, node)?;
+    loop {
+        match node.borrow().try_concrete().expect("a concrete trie node") {
+            lean_rt::containers::ConcreteDiscrTrie::Chain { .. }
+            | lean_rt::containers::ConcreteDiscrTrie::Node { .. } => return Ok(node),
+            lean_rt::containers::ConcreteDiscrTrie::Lazy { t } => {
+                let forced = lean_rt::prims::sys::thunk_force(rt, t)?
+                    .downcast::<DiscrTrie<V::Lean>>()
+                    .map_err(lean_rt::interp::Trap)?;
+                node = V::resolve(rt, forced)?;
+            }
+            lean_rt::containers::ConcreteDiscrTrie::Suffix { keys, i, v } => {
+                let idx = i.to_machine::<usize>().unwrap_or(usize::MAX);
+                return Ok(if idx < keys.len() {
+                    let k = keys.get(idx).expect("a suffix key").to_owned();
+                    let rest = Obj::<DiscrTrie<V::Lean>>::suffix(
+                        keys.to_owned(),
+                        Obj::<Nat>::of_u64((idx + 1) as u64),
+                        v.to_owned(),
+                    );
+                    Obj::<DiscrTrie<V::Lean>>::chain(k, rest)
+                } else {
+                    leaf(v)
+                });
+            }
+        }
     }
-    prepend(keys, start, keys.len(), leaf(value))
 }
 
 fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, value: Ref<V::Lean>, i: usize, node: Obj<DiscrTrie<V::Lean>>) -> R<Obj<DiscrTrie<V::Lean>>> {
-    let node = V::resolve(rt, node)?;
+    let node = force_trie::<C, V>(rt, node)?;
     match node.into_mut() {
         lean::DiscrTrieMut::Chain(c) => {
             if i < keys.len() {
@@ -241,7 +199,7 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
                     lean_rt::containers::ConcreteDiscrTrie::Chain { key: ck, .. } => {
                         !key_lt_typed(ck, key) && !key_lt_typed(key, ck)
                     }
-                    lean_rt::containers::ConcreteDiscrTrie::Node { .. } => unreachable!(),
+                    _ => unreachable!(),
                 };
                 if same {
                     let c = c.try_update_child(|child| insert::<C, V>(rt, keys, value, i + 1, child))?;
@@ -249,7 +207,7 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
                 }
                 let (ck, cchild) = match c.get().try_concrete().expect("a concrete chain") {
                     lean_rt::containers::ConcreteDiscrTrie::Chain { key, child } => (key.to_owned(), child.to_owned()),
-                    lean_rt::containers::ConcreteDiscrTrie::Node { .. } => unreachable!(),
+                    _ => unreachable!(),
                 };
                 drop(c);
                 let before = key_lt_typed(key, ck.borrow());
@@ -260,7 +218,7 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
             } else {
                 let (ck, cchild) = match c.get().try_concrete().expect("a concrete chain") {
                     lean_rt::containers::ConcreteDiscrTrie::Chain { key, child } => (key.to_owned(), child.to_owned()),
-                    lean_rt::containers::ConcreteDiscrTrie::Node { .. } => unreachable!(),
+                    _ => unreachable!(),
                 };
                 drop(c);
                 let existing = Obj::<Prod<DiscrKey, DiscrTrie<V::Lean>>>::pair(ck, cchild);
@@ -302,6 +260,7 @@ fn insert<C: Core, V: Value>(rt: &mut Rt<H<C>>, keys: Ref<Array<DiscrKey>>, valu
             }
             Ok(node.into_obj())
         }
+        lean::DiscrTrieMut::Lazy(_) | lean::DiscrTrieMut::Suffix(_) => unreachable!("force_trie yields chain or node"),
     }
 }
 
@@ -310,7 +269,7 @@ macro_rules! insert_prim {
         lean_rt::prim! {
             /// `insertAux (keys) (v) (i) (node)`, specialized to one value type.
             fn $name[C: Core](rt: H<C>) for lean_rt::overrides::$sig => (keys, value, i, node) -> Obj<DiscrTrie<$value>> {
-                insert::<C, $marker>(rt, keys, value.borrow(), i.to_machine::<usize>().unwrap_or(usize::MAX), node)
+                insert::<C, $marker>(rt, keys.borrow(), value.borrow(), i.to_machine::<usize>().unwrap_or(usize::MAX), node)
             }
         }
     };

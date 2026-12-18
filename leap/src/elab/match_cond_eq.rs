@@ -8,6 +8,98 @@ use crate::meta::{Ctx, MKind, R, err, msg_data::MsgData};
 use crate::name::Name;
 
 impl<C: Core> Elab<C> {
+    /// Lean 4.37 `MatchEqs.proveEqThm`: prove a match equation by `rfl`, or by instantiating `m.congr_eq_{alt_idx+1}`.
+    pub(super) fn prove_match_eqn(&mut self, matcher: Name, alt_idx: usize, num_discrs: usize, num_overlaps: usize, ty: Expr) -> R<Expr> {
+        let saved = self.m.lctx();
+        self.m.set_lctx(Ctx::default());
+        let result = (|| {
+            let ty = self.m.instantiate_mvars(ty);
+            let root = self.m.new_mvar(ty, MKind::SyntheticOpaque);
+            let (fvars, goal) = self.intros_fvars(self.mvar_id(root))?;
+            let overlap_hyps = &fvars[fvars.len().saturating_sub(num_overlaps)..];
+            self.refl_or_prove(
+                |me| {
+                    let mut gs = vec![goal];
+                    Ok(me.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs))?.is_ok())
+                },
+                |me| {
+                    let saved_ctx = me.m.lctx();
+                    me.m.set_lctx(me.m.mdecl(goal).lctx);
+                    let r = (|| {
+                        let target = me.goal_type(goal);
+                        let Some((_, lhs, _)) = me.match_eq(target)? else {
+                            return err("equality expected");
+                        };
+                        let congr_eqn = me.match_congr_eqn(matcher, alt_idx)?;
+                        let (f, lhs_args) = me.m.st_ref().app_args(lhs);
+                        let lhs_args = lhs_args.to_vec();
+                        let E::Const(_, ls) = me.m.st_ref().get(f) else {
+                            return err("matcher application expected");
+                        };
+                        let ls = me.m.st_ref().lv.list_get(ls).to_vec();
+                        let h = me.m.st().cnst(congr_eqn, &ls);
+                        let h = me.m.st().apps(h, &lhs_args);
+                        let h_ty = me.m.infer(h)?;
+                        let (args, _) = me.forall_meta_telescope(h_ty);
+                        if args.len() < num_discrs + num_overlaps {
+                            return err("failed to prove match equation using congr_eq, unexpected arity");
+                        }
+                        let num_alt_vars = args.len() - num_discrs - num_overlaps;
+                        let heq = me.m.n("HEq");
+                        for &arg in &args[num_alt_vars..num_alt_vars + num_discrs] {
+                            let arg_ty = me.m.infer(arg)?;
+                            let arg_ty = me.m.instantiate_mvars(arg_ty);
+                            if let Some(ha) = me.match_app(arg_ty, heq, 4) {
+                                if !me.m.is_def_eq(ha[0], ha[2])? || !me.m.is_def_eq(ha[1], ha[3])? {
+                                    return err("failed to prove match equation using congr_eq");
+                                }
+                                let u = me.m.get_level(ha[0])?;
+                                let p = me.mk_const_app("HEq.refl", &[u], &[ha[0], ha[1]]);
+                                me.m.assign(me.mvar_id(arg), p);
+                            } else if let Some((a_ty, a, b)) = me.match_eq(arg_ty)? {
+                                if !me.m.is_def_eq(a, b)? {
+                                    return err("failed to prove match equation using congr_eq");
+                                }
+                                let u = me.m.get_level(a_ty)?;
+                                let p = me.mk_const_app("Eq.refl", &[u], &[a_ty, a]);
+                                me.m.assign(me.mvar_id(arg), p);
+                            } else {
+                                return err("failed to prove match equation using congr_eq");
+                            }
+                        }
+                        for (&arg, &ov_id) in args[num_alt_vars + num_discrs..].iter().zip(overlap_hyps) {
+                            let ov = me.m.st().fvar(ov_id);
+                            if !me.m.is_def_eq(arg, ov)? {
+                                return err("failed to prove match equation using congr_eq, overlap hypothesis mismatch");
+                            }
+                        }
+                        let proof = me.m.st().apps(h, &args);
+                        let proof = me.m.instantiate_mvars(proof);
+                        let proof_ty = me.m.infer(proof)?;
+                        let proof_ty = me.m.instantiate_mvars(proof_ty);
+                        let proof = if let Some(ha) = me.match_app(proof_ty, heq, 4) {
+                            let u = me.m.get_level(ha[0])?;
+                            me.mk_const_app("eq_of_heq", &[u], &[ha[0], ha[1], ha[3], proof])
+                        } else {
+                            proof
+                        };
+                        let proof_ty = me.m.infer(proof)?;
+                        if !me.m.is_def_eq(target, proof_ty)? {
+                            return err("failed to prove match equation using congr_eq");
+                        }
+                        me.m.assign(goal, proof);
+                        Ok(())
+                    })();
+                    me.m.set_lctx(saved_ctx);
+                    r
+                },
+            )?;
+            Ok(self.m.instantiate_mvars(root))
+        })();
+        self.m.set_lctx(saved);
+        result
+    }
+
     pub(super) fn prove_cond_eq_thm(&mut self, matcher: Name, ty: Expr, heq_pos: usize, heq_num: usize) -> R<Expr> {
         let saved = self.m.lctx();
         self.m.set_lctx(Ctx::default());
@@ -22,25 +114,127 @@ impl<C: Core> Elab<C> {
                 }
             }
             let goal = self.intros(goal)?;
-            let mut gs = vec![goal];
-            if self.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs))?.is_err() {
-                let label = self.m.st_ref().names.display(matcher).to_string();
-                self.delta_target(&[matcher], &label, &mut gs)?;
-                let g = self.heq_of_eq(gs[0])?;
-                // An explicit stack visits subgoals in the same order as subgoals.forM.
-                let mut pending = vec![(g, 0u32)];
-                while let Some((g, depth)) = pending.pop() {
-                    let limit = self.m.opts().max_rec_depth;
-                    if limit != 0 && depth >= limit { return err("maximum recursion depth has been reached"); }
-                    if !self.m.tick() { return Err(self.m.limit_error("proveCondEqThm")); }
-                    let next = self.conditional_equation_step(g, matcher)?;
-                    pending.extend(next.into_iter().rev().map(|g| (g, depth + 1)));
-                }
-            }
+            // Lean 4.37 `MatchEqs.proveCondEqThm`: congruence equations have a `HEq` target (`mvarId.hrefl`);
+            // `reflOrProve` tries `rfl`/`hrefl` without `stringLitToCtor` before unfolding.
+            self.refl_or_prove(
+                |me| {
+                    let t = me.goal_type(goal);
+                    let heq = me.m.n("HEq");
+                    if let Some(args) = me.match_app(t, heq, 4) {
+                        if me.m.is_def_eq(args[0], args[2])? && me.m.is_def_eq(args[1], args[3])? {
+                            let u = me.m.get_level(args[0])?;
+                            let p = me.mk_const_app("HEq.refl", &[u], &[args[0], args[1]]);
+                            me.m.assign(goal, p);
+                            Ok(true)
+                        } else {
+                            Ok(false)
+                        }
+                    } else {
+                        let mut gs = vec![goal];
+                        Ok(me.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs))?.is_ok())
+                    }
+                },
+                |me| {
+                    let mut gs = vec![goal];
+                    let label = me.m.st_ref().names.display(matcher).to_string();
+                    me.delta_target(&[matcher], &label, &mut gs)?;
+                    let g = me.heq_of_eq(gs[0])?;
+                    let g = me.strip_discr_eq_proofs(matcher, g)?;
+                    // An explicit stack visits subgoals in the same order as subgoals.forM.
+                    let mut pending = vec![(g, 0u32)];
+                    while let Some((g, depth)) = pending.pop() {
+                        let limit = me.m.opts().max_rec_depth;
+                        if limit != 0 && depth >= limit { return err("maximum recursion depth has been reached"); }
+                        if !me.m.tick() { return Err(me.m.limit_error("proveCondEqThm")); }
+                        let next = me.conditional_equation_step(g, matcher)?;
+                        pending.extend(next.into_iter().rev().map(|g| (g, depth + 1)));
+                    }
+                    Ok(())
+                },
+            )?;
             Ok(self.m.instantiate_mvars(root))
         })();
         self.m.set_lctx(saved);
         result
+    }
+
+    /// Lean 4.37 `MatchEqs.stripDiscrEqProofs`: strip trailing discriminant-equality proof arguments
+    /// (`Eq.refl d`) from both sides of the equality goal so `splitDiteTree` recognizes a `dite` head
+    /// directly instead of falling through to `simpIfTarget`.
+    fn strip_discr_eq_proofs(&mut self, matcher: Name, g: u32) -> R<u32> {
+        let Some(n) = self.m.info().matchers.get(&matcher).map(|mi| mi.num_discr_eqs()) else {
+            return Ok(g);
+        };
+        if n == 0 {
+            return Ok(g);
+        }
+        let target = self.goal_type(g);
+        let Some((_, original_lhs, rhs)) = self.match_eq(target)? else {
+            return Ok(g);
+        };
+        let lhs = self.m.whnf_core(original_lhs)?;
+        let g = if lhs == original_lhs && self.m.mdecl(g).ty == target {
+            g
+        } else {
+            let normalized = self.mk_eq(lhs, rhs)?;
+            let ng = self.new_goal_of(g, normalized);
+            self.m.assign(g, ng);
+            self.mvar_id(ng)
+        };
+        let target = self.goal_type(g);
+        let (eq_fn, eq_args) = self.m.st_ref().app_args(target);
+        let E::Const(eq_name, eq_us_id) = self.m.st_ref().get(eq_fn) else { return Ok(g) };
+        if eq_name != self.m.k().eq || eq_args.len() != 3 {
+            return Ok(g);
+        }
+        let eq_us = self.m.st_ref().lv.list_get(eq_us_id).to_vec();
+        let lhs = eq_args[1];
+        let rhs = eq_args[2];
+        let (lhs_head, lhs_args) = self.m.st_ref().app_args(lhs);
+        let (rhs_head, rhs_args) = self.m.st_ref().app_args(rhs);
+        if lhs_args.len() < n || rhs_args.len() < n {
+            return Ok(g);
+        }
+        let ps = &lhs_args[lhs_args.len() - n..];
+        let qs = &rhs_args[rhs_args.len() - n..];
+        for &p in ps {
+            if !self.m.is_proof(p)? { return Ok(g); }
+        }
+        for &q in qs {
+            if !self.m.is_proof(q)? { return Ok(g); }
+        }
+        let f = self.m.st().apps(lhs_head, &lhs_args[..lhs_args.len() - n]);
+        let g_rhs = self.m.st().apps(rhs_head, &rhs_args[..rhs_args.len() - n]);
+        let f_type = self.m.infer(f)?;
+        let g_type = self.m.infer(g_rhs)?;
+        let saved = self.m.save();
+        if !self.m.is_def_eq(f_type, g_type)? {
+            self.m.restore(saved);
+            return Ok(g);
+        }
+        let new_target = self.m.st().apps(eq_fn, &[f_type, f, g_rhs]);
+        let mvar_new = self.new_goal_of(g, new_target);
+        let mut congr_us = Vec::with_capacity(1 + eq_us.len());
+        congr_us.push(crate::level::Level(0));
+        congr_us.extend_from_slice(&eq_us);
+        let mut proof = mvar_new;
+        let mut cur_f = f;
+        let mut cur_g = g_rhs;
+        let mut cur_ty = f_type;
+        for &p in ps {
+            let w = self.m.whnf_core(cur_ty)?;
+            let E::Pi(x, _, alpha, beta) = self.m.st_ref().get(w) else {
+                self.m.restore(saved);
+                return Ok(g);
+            };
+            let lam = self.m.st().lam(x, crate::expr::BI::Default, alpha, beta);
+            proof = self.mk_const_app("congrFun", &congr_us, &[alpha, lam, cur_f, cur_g, proof, p]);
+            cur_f = self.m.st().app(cur_f, p);
+            cur_g = self.m.st().app(cur_g, p);
+            cur_ty = self.m.st().instantiate1(beta, p);
+        }
+        self.m.assign(g, proof);
+        Ok(self.mvar_id(mvar_new))
     }
 
     fn conditional_equation_step(&mut self, g: u32, matcher: Name) -> R<Goals> {
@@ -48,8 +242,9 @@ impl<C: Core> Elab<C> {
         let Some((_, original_lhs, rhs)) = self.match_eq(target)? else {
             return self.throw_tactic_ex("modifyTargetEqLHS", g, crate::md!["equality expected", crate::meta::msg_data::MsgData::Indent(target)]);
         };
+        let raw_ty = self.m.mdecl(g).ty;
         let lhs = self.m.whnf_core(original_lhs)?;
-        let g = if lhs == original_lhs { g } else {
+        let g = if lhs == original_lhs && raw_ty == target { g } else {
             let normalized = self.mk_eq(lhs, rhs)?;
             let ng = self.new_goal_of(g, normalized);
             self.m.assign(g, ng);

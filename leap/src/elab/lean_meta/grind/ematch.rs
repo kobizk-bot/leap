@@ -141,11 +141,11 @@ fn classify_app_pattern<C: Core>(rt: &mut Rt<H<C>>, mut p: Ref<'_, lean::Expr>) 
     Ok(AppPattern::None)
 }
 
-/// `Grind.Context.ematchDiag`: 10 object fields followed by 4 Bool scalar fields (`cheapCases`, `reportMVarIssue`,
-/// `debug`, `ematchDiag`). Falls back to `true` if layout ever differs.
+/// `Grind.Context.ematchDiag`: 12 object fields followed by 5 Bool scalar fields (`anchors`, `cheapCases`,
+/// `reportMVarIssue`, `debug`, `ematchDiag`). Falls back to `true` if layout ever differs.
 #[inline(always)]
 fn ematch_diag_enabled(grind_ctx: Ref<'_>) -> bool {
-    grind_ctx.num_objs() != 10 || grind_ctx.scalar_field::<u8>(10, 3) != 0
+    grind_ctx.num_objs() != 12 || grind_ctx.scalar_field::<u8>(12, 4) != 0
 }
 
 fn after_source<C: Core>(
@@ -171,11 +171,11 @@ fn after_source<C: Core>(
         ExprView::App(_) => match classify_app_pattern(rt, p)? {
             AppPattern::None => return Ok(constraint(c, None, p, None, e)),
             AppPattern::Offset => {
-                let offset = calls::is_offset_pattern(rt, p.to_owned())?;
+                let offset = calls::is_offset_pattern(rt, p)?;
                 if let Some(pair) = offset.borrow().get() {
                     let (inner, k) = (pair.fst(), pair.snd());
                     let invalid = matches!(classify_app_pattern(rt, inner)?, AppPattern::Offset)
-                        && calls::is_offset_pattern(rt, inner.to_owned())?.borrow().get().is_some();
+                        && calls::is_offset_pattern(rt, inner)?.borrow().get().is_some();
                     if invalid || is_pattern_dont_care_native(rt, inner)? {
                         return rt.fallback_fn(goal_args(original.0.clone(), original.1.clone(), original.2.clone(), context));
                     }
@@ -184,7 +184,7 @@ fn after_source<C: Core>(
                 return Ok(constraint(c, None, p, None, e));
             }
             AppPattern::Gen => {
-                let generated = calls::is_gen_pattern(rt, p.to_owned())?;
+                let generated = calls::is_gen_pattern(rt, p)?;
                 if let Some(pair) = generated.borrow().get() {
                     let (info, p) = (pair.fst(), pair.snd());
                     match p.view(rt)? {
@@ -204,7 +204,7 @@ fn after_source<C: Core>(
                             return Ok(constraint(c, Some(info), p, None, e));
                         }
                         ExprView::App(_) if matches!(classify_app_pattern(rt, p)?, AppPattern::Offset) => {
-                            let offset = calls::is_offset_pattern(rt, p.to_owned())?;
+                            let offset = calls::is_offset_pattern(rt, p)?;
                             if let Some(pair) = offset.borrow().get() {
                                 return Ok(constraint(c, Some(info), pair.fst(), Some(pair.snd()), e));
                             }

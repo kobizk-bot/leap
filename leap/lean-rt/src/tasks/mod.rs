@@ -126,7 +126,7 @@ struct Scheduler {
 /// The task manager's state.
 #[derive(Default)]
 pub struct Tasks {
-    id: usize,
+    pub(crate) id: usize,
     /// The tasks (owned) waiting on each pending task, by its address (with the source task kept alive).
     dependents: rustc_hash::FxHashMap<usize, (Obj, Vec<Obj>)>,
     /// Tasks that can start, owned by the scheduler.
@@ -764,6 +764,9 @@ fn unwatch<H: Host>(rt: &mut Rt<H>, task: Ref<'_>, fiber: usize) {
 fn submit<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, priority: usize) -> R<Obj> {
     let ready = kind & START != 0 || value(rt, source.borrow())?.is_some();
     let wait_source = (!ready).then(|| source.clone());
+    if kind & SYNC == 0 {
+        f.borrow().mark_task_thunks_shared();
+    }
     let action = action(kind, source, f, priority);
     let task = pending_task(rt, action);
     // A scheduled task starts from what its creator has now, whenever it runs; a synchronous continuation runs in

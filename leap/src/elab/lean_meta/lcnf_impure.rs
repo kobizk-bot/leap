@@ -591,7 +591,7 @@ impl<'a, 'e> ToImpureCtx<'a, 'e> {
     ) -> R<Obj<Expr>> {
         match lit.view() {
             LcnfLitValueView::Nat(n) => {
-                if n.val().to_machine::<u64>().is_some_and(|v| v < (1u64 << 32)) {
+                if n.val().to_machine::<u64>().is_some_and(|v| v < (1u64 << 31)) {
                     self.consts.tagged(rt)
                 } else {
                     self.consts.tobject(rt)
@@ -1732,7 +1732,7 @@ lean_rt::prim! {
 // ---------------------------------------------------------------------------
 
 const CLOSURE_MAX_ARGS: usize = 16;
-const MAX_SMALL_NAT: u64 = u64::MAX >> 1;
+const MAX_TAGGED_NAT: u64 = (1u64 << 31) - 1;
 
 #[inline]
 fn types_eqv_for_boxing(a: ImpKind, b: ImpKind) -> bool {
@@ -2000,7 +2000,7 @@ impl<'a> ExplicitBoxingCtx<'a> {
             LcnfLetValueView::Erased => Ok(self.consts.tagged(rt)?),
             LcnfLetValueView::Lit(l) => match l.value().view() {
                 LcnfLitValueView::Nat(n) => {
-                    if n.val().to_machine::<u64>().is_some_and(|v| v <= MAX_SMALL_NAT) {
+                    if n.val().to_machine::<u64>().is_some_and(|v| v <= MAX_TAGGED_NAT) {
                         Ok(self.consts.tagged(rt)?)
                     } else {
                         Ok(cur_ty.to_owned())

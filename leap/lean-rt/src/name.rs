@@ -478,6 +478,17 @@ pub fn mix_hash(mut h: u64, mut k: u64) -> u64 {
     h
 }
 
+/// Lean's `mixHash32` (`lean_uint32_mix_hash` of `lean.h`).
+#[inline]
+pub const fn mix_hash32(mut h: u32, mut k: u32) -> u32 {
+    k = k.wrapping_mul(0xcc9e_2d51);
+    k ^= k >> 15;
+    k = k.wrapping_mul(0x1b87_3593);
+    h ^= k;
+    h = h.rotate_left(13);
+    h.wrapping_mul(5).wrapping_add(0xe654_6b64)
+}
+
 /// `Name.str p s`, with Lean's hash: `mixHash p.hash s.hash`.
 pub fn mk_str(p: Obj<Name>, s: &str) -> Obj<Name> {
     Obj::<Name>::str_impl(mix_hash(hash(p.borrow()), string_hash(s.as_bytes())), p, Obj::<Str>::string_of(s))

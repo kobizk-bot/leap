@@ -103,6 +103,7 @@ pub struct ElabSaved<C: Core> {
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     synth_refs: super::SynthRefs,
+    stuck_tc_mvars: super::StuckTCMVars,
     mvar_errors: super::mvar_errors::MVarErrors,
     level_names: usize,
     next_param_idx: u32,
@@ -143,6 +144,7 @@ pub(super) struct ElabBranch<S> {
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     synth_refs: super::SynthRefs,
+    stuck_tc_mvars: super::StuckTCMVars,
     level_names: Vec<Name>,
     let_recs: Vec<Vec<super::let_rec::LetRecToLift>>,
     next_param_idx: u32,
@@ -167,13 +169,14 @@ pub(crate) struct TaskTerm {
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     synth_refs: super::SynthRefs,
+    stuck_tc_mvars: super::StuckTCMVars,
     level_names: Vec<Name>,
     let_recs: Vec<Vec<super::let_rec::LetRecToLift>>,
     next_param_idx: u32,
     mvar_errors: super::mvar_errors::MVarErrors,
     may_postpone: bool,
     err_to_sorry: bool,
-    check_deprecated: bool,
+    check_deprecated: super::DeprecationCheck,
     tactic_recover: bool,
     heed_elab_as_elim: bool,
     depth: usize,
@@ -245,6 +248,7 @@ impl<C: Core> Elab<C> {
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
             synth_refs: self.synth_refs.clone(),
+            stuck_tc_mvars: self.stuck_tc_mvars.clone(),
             mvar_errors: self.mvar_errors.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
@@ -265,6 +269,7 @@ impl<C: Core> Elab<C> {
         self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
         self.synth_refs = s.synth_refs.clone();
+        self.stuck_tc_mvars = s.stuck_tc_mvars.clone();
         self.mvar_errors = s.mvar_errors.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
@@ -842,6 +847,7 @@ impl<C: Core> Elab<C> {
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
             synth_refs: self.synth_refs.clone(),
+            stuck_tc_mvars: self.stuck_tc_mvars.clone(),
             level_names: self.level_names.clone(),
             let_recs: self.let_recs_to_lift.clone(),
             next_param_idx: self.next_param_idx,
@@ -870,7 +876,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn swap_task_term(&mut self, t: &mut TaskTerm) {
         use std::mem::swap;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut t.$f);)* } }
-        fields!(reference, messages, info, traces, pending, level_errors, synth, synth_refs, level_names, next_param_idx, mvar_errors,
+        fields!(reference, messages, info, traces, pending, level_errors, synth, synth_refs, stuck_tc_mvars, level_names, next_param_idx, mvar_errors,
             may_postpone, err_to_sorry, check_deprecated, tactic_recover, heed_elab_as_elim, depth, discarding_errors,
             term_reader, auto_bound, auto_bound_forbidden, in_pattern, holes_as_synthetic_opaque, ignore_tc_failures,
             save_rec_app_syntax, suppress_elab_errors, pattern_refinement, linter_realized);
@@ -886,6 +892,7 @@ impl<C: Core> Elab<C> {
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
             synth_refs: self.synth_refs.clone(),
+            stuck_tc_mvars: self.stuck_tc_mvars.clone(),
             level_names: self.level_names.clone(),
             let_recs: self.let_recs_to_lift[base.let_recs..].to_vec(),
             next_param_idx: self.next_param_idx,
@@ -903,6 +910,7 @@ impl<C: Core> Elab<C> {
         self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
         self.synth_refs = s.synth_refs.clone();
+        self.stuck_tc_mvars = s.stuck_tc_mvars.clone();
         self.level_names = s.level_names.clone();
         self.let_recs_to_lift.truncate(base.let_recs);
         self.let_recs_to_lift.extend_from_slice(&s.let_recs);
@@ -1101,7 +1109,7 @@ impl<C: Core> Elab<C> {
                 me.observe(base, overloaded, results, move |me| {
                     // `elabAppFn`'s `addTermInfo` for the function the identifier resolved to.
                     let component = (!fields.is_empty()).then_some(IdentComponent { index: 0, fields: Some(fields.len()) });
-                    me.check_term_deprecation(id, fe, component, true)?;
+                    me.check_term_deprecation(id, fe, component, crate::elab::lean_meta::DeprecationHint::Ident)?;
                     let info_stx = me.ident_component_syntax(id, component);
                     me.add_term_info(&info_stx, fe, expected, None, super::info_tree::Elaborator::Anonymous, false);
                     let e = me.elab_app_lvals(fe, lv, named2, args2, expected, explicit, ellipsis)?;
@@ -1144,7 +1152,7 @@ impl<C: Core> Elab<C> {
                         DottedResolution::Constant(c) => me.mk_const(c, levels)?,
                         DottedResolution::Local(x) => x,
                     };
-                    me.check_term_deprecation(reference, f, None, true)?;
+                    me.check_term_deprecation(reference, f, None, crate::elab::lean_meta::DeprecationHint::DotIdent)?;
                     me.add_term_info(reference, f, expected, None, super::info_tree::Elaborator::Anonymous, false);
                     let e = me.elab_app_lvals(f, lvals, named, args, expected, explicit, ellipsis)?;
                     if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
@@ -1246,10 +1254,6 @@ impl<C: Core> Elab<C> {
     }
 
     // Field notation.
-
-    pub(super) fn elab_app_lvals_pub(&mut self, f: Expr, lvals: Vec<LVal>) -> R<Expr> {
-        self.elab_app_lvals(f, lvals, Vec::new(), Vec::new(), None, false, false)
-    }
 
     /// Lean's `elabExplicitUnivs`: the levels of `.{us,*}`, right to left (`foldrM`), as auto-bound universes are
     /// bound in that order.
@@ -1418,7 +1422,7 @@ impl<C: Core> Elab<C> {
                         return Err(Ex::error(self.message_with_const(prefix, s, "` is private")));
                     }
                     let pf = self.with_ref(reference, |me| me.mk_const(fi.proj_fn, &levels))?;
-                    self.check_term_deprecation(reference, pf, component, false)?;
+                    self.check_term_deprecation(reference, pf, component, crate::elab::lean_meta::DeprecationHint::Field)?;
                     let proj_stx = self.ident_component_syntax(reference, component);
                     self.add_proj_term_info(&proj_stx, pf);
                     let np = match self.m.const_kind(base_s) {
@@ -1440,7 +1444,7 @@ impl<C: Core> Elab<C> {
                 LRes::Const(base_s, s, c, levels) => {
                     let f3 = if base_s != s { self.mk_base_projections(base_s, s, f)? } else { f };
                     let pf = self.with_ref(reference, |me| me.mk_const(c, &levels))?;
-                    self.check_term_deprecation(reference, pf, component, false)?;
+                    self.check_term_deprecation(reference, pf, component, crate::elab::lean_meta::DeprecationHint::Field)?;
                     let proj_stx = self.ident_component_syntax(reference, component);
                     self.add_proj_term_info(&proj_stx, pf);
                     if last {

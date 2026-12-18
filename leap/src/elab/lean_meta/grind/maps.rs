@@ -162,6 +162,7 @@ fn theorem_insert_in<C: Core>(rt: &mut Rt<H<C>>, state: Obj<State>, theorem: Obj
     let HeadIndexView::Const(v) = symbol.view() else { return rt.fallback_fn((state, theorem)); };
     let name = v.const_name().to_owned();
     let tail = tail.to_owned();
+    let full_theorem = theorem.clone();
     let mut theorem = theorem.into_mut();
     theorem.set_symbols(tail);
     let theorem = theorem.into_obj();
@@ -174,8 +175,8 @@ fn theorem_insert_in<C: Core>(rt: &mut Rt<H<C>>, state: Obj<State>, theorem: Obj
     if !skip_erase {
         state.update_erased(|erased| phm::phm_erase(&mut Origins, erased, origin_hash, origin.borrow()).unwrap());
     }
-    state.update_smap(|smap| phm_prepend_theorem(&mut Names, smap, hash, 1, name, theorem.clone()));
-    state.update_omap(|omap| phm_prepend_theorem(&mut Origins, omap, origin_hash, 1, origin, theorem));
+    state.update_omap(|omap| phm_prepend_theorem(&mut Origins, omap, origin_hash, 1, origin, full_theorem));
+    state.update_smap(|smap| phm_prepend_theorem(&mut Names, smap, hash, 1, name, theorem));
     Ok(state.into_obj())
 }
 

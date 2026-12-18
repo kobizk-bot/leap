@@ -32,11 +32,11 @@ fn wide_inductive_parameter_counts_cannot_wrap() {
     std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
         super::super::set_imports(&["Lean".into()]);
         let mut layer = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
-        for count in [1u128 << 32, 1u128 << 64] {
+        for (count, small) in [(1u128 << 32, true), (1u128 << 64, false)] {
             let count = Obj::of_big(num_bigint::BigInt::from(count)).erase();
             let declaration = Obj::ctor(6, [Obj::scalar(0), count, Obj::scalar(0)], 1);
             let (_, nparams, _, _) = decode_inductive(&mut layer.rt, declaration.borrow()).unwrap();
-            assert!(nparams.is_none());
+            assert!(matches!(nparams, InductParams::Wide { small: s } if s == small));
         }
     }).unwrap().join().unwrap();
 }

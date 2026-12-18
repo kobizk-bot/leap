@@ -8,6 +8,7 @@
 # reason: native work units at pinned measured path costs (units::PATH_COST; rules 2-4 of ideas/heartbeats.md) replace legacy engine charges (WHNF/DEFEQ/AC_LT/charge_recomputed) and add State/Eqv paths; IO.getNumHeartbeats, IO.setNumHeartbeats, fiber swap_context, and check_system_of synchronize host work units with the runtime counter and Rt::code restores heartbeats around lazy IR decoding so command counts are lane-independent (rules 5-6 of ideas/heartbeats.md)
 # reason: realizations (realizeConst, equation generation, and compiling realized definitions) run in their own heartbeat budget and restore the caller's counter on exit, matching stock Lean's Environment.realizeValue and Meta.realizeConst (rule 5 of ideas/heartbeats.md): enter_realization_heartbeats and leave_realization_heartbeats
 # reason: remove the Meta::uncounted_match interim exemption via visibility-gated trie pruning on shared InstTrie/SimpMatchTree, and charge previously uncounted native traversals, discrimination-tree cached key hits and visible trie walks, simp/dsimp loops, tactic steps, and omega elimination (rules 3, 4 and 6 of ideas/heartbeats.md)
+# reason: forcing a shared or persistent thunk does not count toward the forcing thread's heartbeats, matching Lean 4.37 lean_thunk_get_core (src/runtime/object.cpp:558-571) and rules 5-6 of lab/ideas/heartbeats.md: force_shared_thunk saves and restores heartbeats
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 leap/lean-rt/src/externs.rs	table	read		1
 leap/lean-rt/src/externs.rs	table	set		1
@@ -19,6 +20,8 @@ leap/lean-rt/src/interp.rs	initialized_constant	set	beats	1
 leap/lean-rt/src/interp.rs	set_heartbeats	set	n	1
 leap/lean-rt/src/obj.rs	add_heartbeats	beats	n	1
 leap/lean-rt/src/obj.rs	count_object	add	1	1
+leap/lean-rt/src/prims/sys.rs	force_shared_thunk	read	rt	1
+leap/lean-rt/src/prims/sys.rs	force_shared_thunk	set	rt, beats	1
 leap/lean-rt/src/prims/sys.rs	heartbeats	read	rt	1
 leap/lean-rt/src/prims/sys.rs	set_heartbeats	set	rt, if n.is_scalar() { n.unbox() as u64 } else { u64::MAX }	1
 leap/lean-rt/src/tasks/mod.rs	swap_context	read	rt	1

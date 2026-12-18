@@ -136,6 +136,10 @@ pub trait Host {
     fn regular_hints(&self, value: Expr) -> crate::env::Hints;
     /// Lean's `expandMacro?`: the expansion of `stx` by the macros of its kind, `None` without any.
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>>;
+    /// `expandMacroReportingDeprecated?`: `expand_macro`, reporting `stx` when its kind is deprecated.
+    fn expand_macro_reporting_deprecated(&mut self, stx: &Stx) -> Option<R<Stx>>;
+    /// `withPushMacroExpansionStack stx new`: `f` under the macro stack entry of `stx` expanding to `new`.
+    fn with_macro_stack_entry<T>(&mut self, stx: &Stx, new: &Stx, f: impl FnOnce(&mut Self) -> R<T>) -> R<T>;
     /// `getParserAliasInfo`, `None` for a name that is no alias.
     fn alias(&self, n: Name) -> Option<AliasInfo>;
     /// Whether declarations are elaborated in the exporting view; sets it to `exporting`, giving the previous one.
@@ -151,6 +155,12 @@ pub trait Host {
     fn has_cdot(&self, stx: &Stx) -> bool;
     /// `Term.expandCDot? e info`: `e`'s `·`s of the hygiene info `info` as a function, `None` when it has none.
     fn expand_cdot(&mut self, e: &Stx, info: Option<Name>) -> R<Option<Stx>>;
+    /// `checkDeprecatedCore c` at `stx`: the warning when the constant `c` is deprecated.
+    fn check_deprecated_const(&mut self, stx: &Stx, c: Name) -> R<()>;
+    /// Run `f` with deprecation checks suppressed when `deprecated` is true (`withoutCheckDeprecated`).
+    fn with_deprecation_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T;
+    /// Whether `kind` is a deprecated syntax node kind (`isDeprecatedSyntax`).
+    fn is_deprecated_syntax(&mut self, kind: Name) -> bool;
 }
 
 /// What a command adds: constants in order, parser entries with how they are in force, and for the
@@ -179,6 +189,8 @@ pub struct Out {
     pub metas: Vec<Name>,
     /// A generated declaration whose range is determined by its group of alternatives.
     pub ranges: Vec<(Name, Syntax, Syntax)>,
+    /// Syntax node kinds deprecated by `@[deprecated]` on `syntax`/`notation`/`macro`/`elab` (`deprecatedSyntaxExt`).
+    pub deprecated_syntaxes: Vec<(Name, Option<Stx>, Option<Stx>)>,
 }
 
 impl Out {

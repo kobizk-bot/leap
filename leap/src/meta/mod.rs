@@ -47,7 +47,15 @@ use crate::expr::{Expr, BI, E};
 use crate::info::Info;
 use crate::level::{LNode, Level};
 use crate::name::Name;
+use num_traits::{ToPrimitive, Zero};
 use rustc_hash::{FxHashMap, FxHashSet};
+
+/// A safe-evaluation warning queued by `check_exponent` or `check_shift_left` for the caller to log.
+#[derive(Clone, Debug)]
+pub enum SafeOpWarning {
+    Exponent(num_bigint::BigUint),
+    ShiftLeft(num_bigint::BigUint, num_bigint::BigUint),
+}
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, PartialOrd, Ord, bytemuck::Zeroable)]
@@ -615,6 +623,7 @@ pub type CanUnfold = Rc<dyn Fn(&mut Meta, Name) -> bool>;
 /// The predicate and caches `exit_can_unfold` restores.
 pub struct CanUnfoldSaved {
     p: Option<CanUnfold>,
+    id: u64,
     caches: Box<inst::Caches>,
     memo: WhnfMemo,
     infer_memo: InferMemo,
@@ -824,6 +833,8 @@ pub struct Opts {
     pub terminal_tactics_as_sorry: bool,
     /// `debug.rawDecreasingByGoal`
     pub raw_decreasing_by_goal: bool,
+    /// `debug.synthInstance.checkCacheHits`
+    pub check_cache_hits: bool,
     /// `wf.preprocess`
     pub wf_preprocess: bool,
     pub legacy_do: bool,
@@ -890,6 +901,7 @@ pub struct Opts {
     pub simprocs: bool,
     pub dsimp_instances: bool,
     pub exponentiation_threshold: u64,
+    pub shift_left_threshold: u64,
     /// `debug.moduleNameAtTimeout`: a timeout message names where it struck.
     pub module_name_at_timeout: bool,
     /// `diagnostics`
@@ -931,6 +943,7 @@ impl Default for Opts {
             proof_as_sorry: false,
             terminal_tactics_as_sorry: false,
             raw_decreasing_by_goal: false,
+            check_cache_hits: false,
             wf_preprocess: true,
             legacy_do: false,
             simp_trace: false,
@@ -976,6 +989,7 @@ impl Default for Opts {
             simprocs: true,
             dsimp_instances: false,
             exponentiation_threshold: 256,
+            shift_left_threshold: 65536,
             module_name_at_timeout: true,
             diagnostics: false,
             linter_unused_simp_args: None,
@@ -1028,6 +1042,7 @@ impl Opts {
             "backward.dsimp.instances" => self.dsimp_instances = on,
             "backward.split" => self.backward_split = on,
             "exponentiation.threshold" => self.exponentiation_threshold = value.parse().unwrap_or(u64::MAX),
+            "shiftLeft.threshold" => self.shift_left_threshold = value.parse().unwrap_or(u64::MAX),
             "autoImplicit" => self.auto_implicit = on,
             "autoLift" => self.auto_lift = on,
             "relaxedAutoImplicit" => self.relaxed_auto_implicit = on,
@@ -1045,6 +1060,7 @@ impl Opts {
             "debug.proofAsSorry" => self.proof_as_sorry = on,
             "debug.terminalTacticsAsSorry" => self.terminal_tactics_as_sorry = on,
             "debug.rawDecreasingByGoal" => self.raw_decreasing_by_goal = on,
+            "debug.synthInstance.checkCacheHits" => self.check_cache_hits = on,
             "wf.preprocess" => self.wf_preprocess = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
@@ -1546,6 +1562,7 @@ pub struct TaskRegisters {
     reduction_diagnostics: diagnostics::Reduction,
     at_matcher: bool,
     can_unfold_custom: Option<CanUnfold>,
+    can_unfold_id: u64,
     lean_fresh: u64,
     mvars_to_abstract: Vec<u32>,
     cfg: defeq::Cfg,
@@ -1679,6 +1696,10 @@ pub type BranchView = std::sync::Arc<rustc_hash::FxHashMap<Name, Option<u32>>>;
 pub struct BranchState {
     pub(crate) view: BranchView,
     pub(crate) aux_revision: u64,
+    /// Lookup set saved when switching across distinct branch views, so lookups made under a
+    /// different view (e.g. a temporary `_eval` decl) do not pollute `XEntry.found` in a branch
+    /// view where that decl is hidden.
+    pub(crate) found: Option<Found>,
 }
 
 pub struct Meta {
@@ -1793,6 +1814,8 @@ pub struct Meta {
     /// Lean's `Meta.Context.customCanUnfoldPredicate?`: whether a definition may be unfolded, in place of the
     /// transparency's answer.
     pub can_unfold_custom: Option<CanUnfold>,
+    /// Identity of `can_unfold_custom` for intra-command TC cache keying (closure address, or 0 for none).
+    pub(crate) can_unfold_id: u64,
     /// The fresh names Lean's implementation of the engine's work so far would have drawn from Core's name generator
     /// (Lean code calling the engine advances its generator by those of the call). A native port of a Lean function
     /// reproduces the Lean state it touches besides its result (these names, caches, `zetaDeltaFVarIds`): equal
@@ -1829,14 +1852,19 @@ pub struct Meta {
     pub hb: Heartbeats,
     pub synth: Box<synth::State>,
     pub(crate) trace_journal: trace::Journal,
-    /// The exponents `check_exponent` refused with a warning, in order, for the caller to log as Lean's
-    /// `checkExponent` does (`take_refused_exponents`).
-    refused_exponents: Vec<num_bigint::BigUint>,
+    /// The exponents/shifts `check_exponent`/`check_shift_left` refused with a warning, in order, for the caller to log
+    /// as Lean's `checkExponent`/`checkShiftLeft` do (`take_refused_exponents`).
+    refused_exponents: Vec<SafeOpWarning>,
     /// Namespaces whose scoped instances are active.
     pub active_ns: Vec<Name>,
     pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
     hint_index: unification_hint::Index,
     pub(crate) hint_overlay: Option<Rc<unification_hint::Overlay>>,
+    /// Signature of `hint_overlay` (0 when `None`), validated by `XEntry` entries that consulted hints.
+    pub(crate) overlay_hints_sig: u64,
+    /// Active overlay reducibility changes and their hash (0 when empty), validated by `XEntry`.
+    pub(crate) overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
+    pub(crate) overlay_red_hash: u64,
     /// `attribute [local instance]` constants, and erased instances.
     pub local_insts: Vec<(Name, u32)>,
     pub local: localinst::LocalInsts,
@@ -2130,6 +2158,7 @@ impl Meta {
             reduction_diagnostics: Default::default(),
             at_matcher: false,
             can_unfold_custom: None,
+            can_unfold_id: 0,
             lean_fresh: 0,
             mvars_to_abstract: Vec::new(),
             cfg: defeq::Cfg::default(),
@@ -2154,6 +2183,9 @@ impl Meta {
             unification_hint_scope: Default::default(),
             hint_index: Default::default(),
             hint_overlay: None,
+            overlay_hints_sig: 0,
+            overlay_red_changes: smallvec::SmallVec::new(),
+            overlay_red_hash: 0,
             local_insts: Vec::new(),
             local: localinst::LocalInsts::default(),
             erased_insts: Vec::new(),
@@ -2599,7 +2631,7 @@ impl Meta {
     /// Work for Lean code with view `view` from now on; the view before. What the engine found and cached under
     /// another view is stale.
     pub fn replace_branch_view(&mut self, view: BranchView) -> BranchState {
-        let mut saved = BranchState { view, aux_revision: self.aux.revision() };
+        let mut saved = BranchState { view, aux_revision: self.aux.revision(), found: None };
         self.swap_branch_view(&mut saved);
         saved
     }
@@ -2609,7 +2641,7 @@ impl Meta {
     pub(crate) fn xcache_stored(&self) -> u64 { self.xcache.stored }
     pub(crate) fn xcache_keep_stored_by(&mut self, stored: u64) { self.xcache.keep_stored_by(stored); }
     pub(crate) fn refresh_branch_view(&mut self, view: BranchView) {
-        let mut saved = BranchState { view, aux_revision: self.branch_aux_revision };
+        let mut saved = BranchState { view, aux_revision: self.branch_aux_revision, found: None };
         self.swap_branch_view(&mut saved);
     }
 
@@ -2621,9 +2653,30 @@ impl Meta {
             self.synth.clear_answers();
             self.synth.clear_scope_caches();
         }
+        if saved.found.is_some() || changed {
+            let next = saved.found.take().unwrap_or_default();
+            let prev = std::mem::replace(&mut self.found, next);
+            saved.found = Some(prev);
+            for slot in self.recent_finds.iter() { slot.set(Name::ANON); }
+        }
         self.branch_viewing = !saved.view.is_empty();
         std::mem::swap(&mut self.branch_view, &mut saved.view);
         std::mem::swap(&mut self.branch_aux_revision, &mut saved.aux_revision);
+    }
+
+    /// Leave a branch view entered by `replace_branch_view`, restoring the outer view and merging
+    /// lookups made inside the branch view into the outer `Found` set without polluting the branch's
+    /// own `Found` set.
+    pub fn leave_branch_view(&mut self, mut saved: BranchState) {
+        self.swap_branch_view(&mut saved);
+        if let Some(inner_found) = saved.found {
+            let inner = inner_found.borrow();
+            if !inner.names.is_empty() || inner.aux {
+                let mut outer = self.found.borrow_mut();
+                outer.aux |= inner.aux;
+                outer.names.extend(inner.names.iter().copied());
+            }
+        }
     }
 
     pub(crate) fn select_kernel_branch(&mut self) {
@@ -3668,15 +3721,32 @@ impl Meta {
         Saved { trail: self.trail.len(), user_names: self.user_names.clone(), postponed: self.postponed.clone(), undo: self.undo_epoch,
             mvars: self.mvars.len() as u32, lmvars: self.lmvars.len() as u32, exponents: Some(self.refused_exponents.len()) }
     }
-    /// Lean's `checkExponent`: whether `n` is within `exponentiation.threshold`. A refused exponent with `warning`
-    /// waits in `refused_exponents` for its warning.
+    /// Lean's `checkExponent`: whether `n` is within `exponentiation.threshold` and fits in 32 bits. A refused
+    /// exponent with `warning` waits in `refused_exponents` for its warning.
     pub fn check_exponent(&mut self, n: &num_bigint::BigUint, warning: bool) -> bool {
-        if *n <= num_bigint::BigUint::from(self.opts.exponentiation_threshold) { return true; }
-        if warning { self.refused_exponents.push(n.clone()); }
+        if *n <= num_bigint::BigUint::from(self.opts.exponentiation_threshold) && n.to_u32().is_some() {
+            return true;
+        }
+        if warning { self.refused_exponents.push(SafeOpWarning::Exponent(n.clone())); }
         false
     }
-    pub fn take_refused_exponents(&mut self) -> Vec<num_bigint::BigUint> {
+    /// Lean's `checkShiftLeft`: whether `a == 0` or (`n` is within `shiftLeft.threshold` and fits in 32 bits). A
+    /// refused shift with `warning` waits in `refused_exponents` for its warning.
+    pub fn check_shift_left(&mut self, a: &num_bigint::BigUint, n: &num_bigint::BigUint, warning: bool) -> bool {
+        if a.is_zero() {
+            return true;
+        }
+        if *n <= num_bigint::BigUint::from(self.opts.shift_left_threshold) && n.to_u32().is_some() {
+            return true;
+        }
+        if warning { self.refused_exponents.push(SafeOpWarning::ShiftLeft(a.clone(), n.clone())); }
+        false
+    }
+    pub fn take_refused_exponents(&mut self) -> Vec<SafeOpWarning> {
         std::mem::take(&mut self.refused_exponents)
+    }
+    pub fn restore_refused_exponents(&mut self, refused: Vec<SafeOpWarning>) {
+        self.refused_exponents = refused;
     }
     /// The metavariables the trail assigns or delay-assigns past the lowest point it went down to since `s` was
     /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
@@ -3726,9 +3796,9 @@ impl Meta {
     fn floor_since(&self, s: &Saved) -> usize {
         self.unchanged_trail_prefix(s.undo, s.trail)
     }
-    /// The current state as a point.
+    /// The current metavariable state as a point (does not snapshot queued Core warnings).
     pub fn point(&mut self) -> Rc<Point> {
-        let p = Rc::new(Point { saved: self.save(), branch: std::cell::OnceCell::new() });
+        let p = Rc::new(Point { saved: Saved { exponents: None, ..self.save() }, branch: std::cell::OnceCell::new() });
         if self.points.len() == self.points.capacity() {
             self.points.retain(|(_, w)| w.strong_count() > 0);
         }
@@ -3781,7 +3851,7 @@ impl Meta {
             _ => None,
         };
         let below = kept.unwrap_or_else(|| {
-            let q = Rc::new(Point { saved: s.clone(), branch: std::cell::OnceCell::new() });
+            let q = Rc::new(Point { saved: Saved { exponents: None, ..s.clone() }, branch: std::cell::OnceCell::new() });
             self.points.push((s.trail, Rc::downgrade(&q)));
             q
         });
@@ -4080,6 +4150,7 @@ impl Meta {
             reduction_diagnostics: Default::default(),
             at_matcher: self.at_matcher,
             can_unfold_custom: None,
+            can_unfold_id: 0,
             lean_fresh: self.lean_fresh,
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
@@ -4098,7 +4169,7 @@ impl Meta {
         use std::mem::swap;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
         fields!(lctx, depth, native_mctx_scopes, level_assign_depth, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
-            config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
+            config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, reduction_diagnostics, at_matcher, can_unfold_custom, can_unfold_id, lean_fresh,
             mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
     }
@@ -4483,6 +4554,9 @@ impl Meta {
     /// Unfold definitions as `p` says (Lean's `withCanUnfoldPred`) until `exit_can_unfold`, on fresh caches: the
     /// caches hold results of the transparency's predicate.
     pub fn enter_can_unfold(&mut self, p: CanUnfold) -> CanUnfoldSaved {
+        self.enter_can_unfold_with_id(p, 0)
+    }
+    pub fn enter_can_unfold_with_id(&mut self, p: CanUnfold, id: u64) -> CanUnfoldSaved {
         let ticks = self.caches.ticks;
         let fresh_c = self.take_custom_caches();
         let caches = std::mem::replace(&mut self.caches, fresh_c);
@@ -4491,7 +4565,8 @@ impl Meta {
         let fresh_i = self.take_infer_memo();
         let memo = std::mem::replace(&mut self.whnf_memo, fresh_w);
         let infer_memo = std::mem::replace(&mut self.infer_memo, fresh_i);
-        CanUnfoldSaved { p: self.can_unfold_custom.replace(p), caches, memo, infer_memo }
+        let prev_id = std::mem::replace(&mut self.can_unfold_id, id);
+        CanUnfoldSaved { p: self.can_unfold_custom.replace(p), id: prev_id, caches, memo, infer_memo }
     }
     /// Unfold definitions by the transparency alone until `exit_can_unfold` restores the custom predicate, if any, on
     /// fresh caches (Lean's fresh `Meta.Context` of a `realizeValue`).
@@ -4505,7 +4580,8 @@ impl Meta {
         let fresh_i = self.take_infer_memo();
         let memo = std::mem::replace(&mut self.whnf_memo, fresh_w);
         let infer_memo = std::mem::replace(&mut self.infer_memo, fresh_i);
-        Some(CanUnfoldSaved { p: self.can_unfold_custom.take(), caches, memo, infer_memo })
+        let prev_id = std::mem::replace(&mut self.can_unfold_id, 0);
+        Some(CanUnfoldSaved { p: self.can_unfold_custom.take(), id: prev_id, caches, memo, infer_memo })
     }
     pub fn exit_can_unfold(&mut self, saved: CanUnfoldSaved) {
         let ticks = self.caches.ticks;
@@ -4517,6 +4593,33 @@ impl Meta {
         self.return_whnf_memo(old_w);
         self.return_infer_memo(old_i);
         self.can_unfold_custom = saved.p;
+        self.can_unfold_id = saved.id;
+    }
+    pub(crate) fn push_overlay_reducibility(&mut self, changes: &[(Name, crate::info::Red)]) {
+        if changes.is_empty() {
+            return;
+        }
+        for &(name, status) in changes {
+            if let Some(slot) = self.overlay_red_changes.iter_mut().find(|(n, _)| *n == name) {
+                slot.1 = status;
+            } else {
+                self.overlay_red_changes.push((name, status));
+            }
+        }
+        self.overlay_red_changes.sort_unstable_by_key(|&(n, _)| n);
+        self.recompute_overlay_red_hash();
+    }
+    pub(crate) fn recompute_overlay_red_hash(&mut self) {
+        if self.overlay_red_changes.is_empty() {
+            self.overlay_red_hash = 0;
+            return;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        for &(name, status) in &self.overlay_red_changes {
+            (name, status as u8).hash(&mut h);
+        }
+        self.overlay_red_hash = h.finish().max(1);
     }
     /// Run `f` with Lean's `smartUnfolding` as `on`, on fresh caches under a setting other than the current one (as
     /// `with_eta_struct`).

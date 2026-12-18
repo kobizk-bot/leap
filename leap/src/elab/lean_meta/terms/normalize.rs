@@ -210,7 +210,7 @@ mod tests {
         let options = Obj::<lean::Options>::new(Obj::<lean::TreeImpl<lean::Name, lean::DataValue>>::leaf(), false);
         let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::<lean::FileMap>::new(Obj::<Str>::string_of(""), Obj::array_of(std::iter::once(Obj::small(0)))), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
             Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::none(), traces);
-        Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), super::super::super::options::OPT_FLAGS_DEFAULT, false, false)
+        Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), super::super::super::options::OPT_FLAGS_DEFAULT, false, 0, false)
     }
 
     #[test]

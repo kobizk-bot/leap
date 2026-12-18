@@ -296,6 +296,8 @@ pub trait MatchTree {
     fn push_values(&self, node: Self::Node, out: &mut Vec<Self::Value>);
     fn edge(&self, m: &mut Meta, node: Self::Node, key: Key) -> Option<Self::Node>;
     fn has_children(&self, m: &mut Meta, node: Self::Node) -> bool;
+    /// Whether `node` has any visible child other than `Key::Star`.
+    fn has_non_star_children(&self, m: &mut Meta, node: Self::Node) -> bool;
     fn push_child_keys(&self, m: &mut Meta, node: Self::Node, out: &mut Vec<Key>);
 
     fn may_match_prefix(&self, m: &mut Meta, k: Key) -> bool {
@@ -326,6 +328,7 @@ impl<Tr: TrieRead + ?Sized> MatchTree for Tr {
     fn push_values(&self, node: u32, out: &mut Vec<u32>) { out.extend_from_slice(self.vals(node)); }
     fn edge(&self, _m: &mut Meta, node: u32, key: Key) -> Option<u32> { match_edge(self, node, key) }
     fn has_children(&self, _m: &mut Meta, node: u32) -> bool { !self.is_leaf(node) }
+    fn has_non_star_children(&self, _m: &mut Meta, node: u32) -> bool { self.children(node).next().is_some() }
     fn push_child_keys(&self, _m: &mut Meta, node: u32, out: &mut Vec<Key>) { push_child_keys(self, node, out) }
 }
 
@@ -504,6 +507,20 @@ impl MatchTree for SimpMatchTree<'_> {
         mapped.is_some_and(|node| self.mapped_vis(m, node) & VIS_CHILDREN != 0)
             || added.is_some_and(|node| self.added_vis(m, node) & VIS_CHILDREN != 0)
             || self.local.zip(local).is_some_and(|(trie, node)| !trie.is_leaf(node))
+    }
+
+    fn has_non_star_children(&self, m: &mut Meta, (mapped, added, local): Self::Node) -> bool {
+        if let Some((trie, node)) = self.mapped_trie().zip(mapped)
+            && trie.children(node).any(|(_, c)| self.mapped_vis(m, c) & VIS_SUBTREE != 0)
+        {
+            return true;
+        }
+        if let Some((trie, node)) = self.added_trie().zip(added)
+            && trie.children(node).any(|(_, c)| self.added_vis(m, c) & VIS_SUBTREE != 0)
+        {
+            return true;
+        }
+        self.local.zip(local).is_some_and(|(trie, node)| trie.children(node).next().is_some())
     }
 
     fn push_child_keys(&self, m: &mut Meta, (mapped, added, local): Self::Node, out: &mut Vec<Key>) {
@@ -2114,6 +2131,15 @@ impl Meta {
             return Ok(());
         }
         let e = todo.pop().unwrap();
+        if !trie.has_non_star_children(self, n) {
+            // Matching Lean 4.37's `DiscrTree.matchesSuffix`: a wildcard-only position skips
+            // reducing `e` (e.g. an `Eq.rec` proof cast whose `toCtorWhenK` would force huge `Nat` defeq).
+            if let Some(s) = trie.edge(self, n, Key::Star) {
+                self.dt_match_loop(trie, todo, s, out)?;
+            }
+            todo.push(e);
+            return Ok(());
+        }
         let (k, args) = self.dt_key_args_mode(e, false, true)?;
         if let Some(s) = trie.edge(self, n, Key::Star) {
             self.dt_match_loop(trie, todo, s, out)?;

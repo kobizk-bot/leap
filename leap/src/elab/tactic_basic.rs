@@ -1192,10 +1192,33 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_contradiction(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         if !self.contradiction_core(g)? {
-            return err("contradiction: failed");
+            return self.throw_tactic_ex("contradiction", g, MsgData::Text(String::new()));
         }
         goals.remove(0);
         Ok(())
+    }
+
+    /// Lean's `MVarId.closeIfDistinctFloatLits`.
+    pub(super) fn close_if_distinct_float_lits(&mut self, g: u32, h_fvar: u32, lhs: Expr, rhs: Expr) -> R<bool> {
+        if self.m.float_lit_values_eq(lhs, rhs)? != Some(false) {
+            return Ok(false);
+        }
+        let target = self.goal_type(g);
+        let eq = self.mk_eq(lhs, rhs)?;
+        let not_eq = self.mk_const_app("Not", &[], &[eq]);
+        let hne = self.decide_proof(not_eq)?;
+        let u = self.m.get_level(target)?;
+        let h = self.m.st().fvar(h_fvar);
+        let h_ty = self.m.fdecl(h_fvar).ty;
+        let h_eq = if let Some((a, l, _b, r)) = self.match_heq(h_ty)? {
+            let ua = self.m.get_level(a)?;
+            self.mk_const_app("eq_of_heq", &[ua], &[a, l, r, h])
+        } else {
+            h
+        };
+        let v = self.mk_const_app("absurd", &[u], &[eq, target, h_eq, hne]);
+        self.m.assign(g, v);
+        Ok(true)
     }
 
     /// Lean's `MVarId.contradictionCore` with the default configuration: whether `g` was closed.
@@ -1204,6 +1227,10 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn contradiction_with_gen_diseq(&mut self, g: u32, gen_diseq: bool) -> R<bool> {
+        self.contradiction_with_opts(g, true, true, gen_diseq)
+    }
+
+    pub(super) fn contradiction_with_opts(&mut self, g: u32, use_decide: bool, empty_type: bool, gen_diseq: bool) -> R<bool> {
         let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
         if let Some(p) = self.nested_false_elim(target) {
@@ -1256,7 +1283,7 @@ impl<C: Core> Elab<C> {
                 return Ok(true);
             }
             // `(h : p)` with `decide p` evaluating to `false`.
-            if !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t)? {
+            if use_decide && !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t)? {
                 let dec = self.mk_const_app("Decidable", &[], &[t]);
                 if let Ok(Some(inst)) = self.m.synth_instance(dec) {
                     let d = self.mk_const_app("Decidable.decide", &[], &[t, inst]);
@@ -1294,7 +1321,7 @@ impl<C: Core> Elab<C> {
                 return Ok(true);
             }
             // `(h : T)` for an inductive `T` without constructors or with indices.
-            if !is_eq && !is_heq && self.elim_empty_candidate(t)? {
+            if empty_type && !is_eq && !is_heq && self.elim_empty_candidate(t)? {
                 let s = self.save_elab();
                 let g2 = self.exfalso_goal(g)?;
                 let mut fuel = 16;

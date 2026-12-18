@@ -609,3 +609,4 @@ elab_fail/run_meta1.lean
 elab/WindowsNewlines.lean
 elab/task_test_io.lean
 elab/large_ctor.lean
+elab/issue12746.lean

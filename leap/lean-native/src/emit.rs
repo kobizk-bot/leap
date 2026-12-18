@@ -1601,14 +1601,9 @@ impl Fun<'_> {
                 self.line(&format!("{dmax} = select i1 {dcmp}, i64 {dt}, i64 {db}"));
                 let depth = self.t();
                 self.line(&format!("{depth} = add i64 {dmax}, 1"));
-                let th = self.t();
-                self.line(&format!("{th} = and i64 {td}, 4294967295"));
-                let bh = self.t();
-                self.line(&format!("{bh} = and i64 {bd}, 4294967295"));
-                let h1 = self.mix_hash(&th, &bh);
-                let h2 = self.mix_hash(&depth, &h1);
-                let h = self.t();
-                self.line(&format!("{h} = and i64 {h2}, 4294967295"));
+                let seed = if tag == 6 { "29" } else { "31" };
+                let h1 = self.mix_hash32(seed, &td);
+                let h = self.mix_hash32(&h1, &bd);
                 let dcap = self.t();
                 self.line(&format!("{dcap} = icmp ugt i64 {depth}, 255"));
                 let dclamped = self.t();
@@ -1892,11 +1887,40 @@ impl Fun<'_> {
         h2
     }
 
+    /// `lean_uint32_mix_hash((uint32_t)h, (uint32_t)k)`, zero-extended to `i64`.
+    fn mix_hash32(&mut self, h: &str, k: &str) -> String {
+        let h32 = self.t();
+        self.line(&format!("{h32} = trunc i64 {h} to i32"));
+        let k32 = self.t();
+        self.line(&format!("{k32} = trunc i64 {k} to i32"));
+        let k1 = self.t();
+        self.line(&format!("{k1} = mul i32 {k32}, {}", 0xcc9e_2d51u32 as i32));
+        let k2 = self.t();
+        self.line(&format!("{k2} = lshr i32 {k1}, 15"));
+        let k3 = self.t();
+        self.line(&format!("{k3} = xor i32 {k1}, {k2}"));
+        let k4 = self.t();
+        self.line(&format!("{k4} = mul i32 {k3}, {}", 0x1b87_3593u32 as i32));
+        let h1 = self.t();
+        self.line(&format!("{h1} = xor i32 {h32}, {k4}"));
+        let r1 = self.t();
+        self.line(&format!("{r1} = shl i32 {h1}, 13"));
+        let r2 = self.t();
+        self.line(&format!("{r2} = lshr i32 {h1}, 19"));
+        let h2 = self.t();
+        self.line(&format!("{h2} = or i32 {r1}, {r2}"));
+        let h3 = self.t();
+        self.line(&format!("{h3} = mul i32 {h2}, 5"));
+        let h4 = self.t();
+        self.line(&format!("{h4} = add i32 {h3}, {}", 0xe654_6b64u32 as i32));
+        let hz = self.t();
+        self.line(&format!("{hz} = zext i32 {h4} to i64"));
+        hz
+    }
+
     /// Inline `lean_expr_mk_app_data` (`prog::expr_app_data`).
     fn expr_mk_app_data(&mut self, f: &str, a: &str) -> String {
-        let h2 = self.mix_hash(f, a);
-        let h = self.t();
-        self.line(&format!("{h} = and i64 {h2}, 4294967295"));
+        let h = self.mix_hash32(f, a);
 
         let df1 = self.t();
         self.line(&format!("{df1} = lshr i64 {f}, 32"));
@@ -2569,13 +2593,103 @@ impl Fun<'_> {
 /// index's `HashMap` (its `DHashMap.Raw` at run time) and `AsyncConsts`; and the impure phase's `obj` and `tobj` of a
 /// `case` with only a default, which stand for any type. A `case` on any other type reads its object's tag, and the
 /// projections of its alternatives read their fields.
-const HOST_CASED: [&str; 9] = ["Lean.Expr", "Lean.Level", "Lean.SMap", "Std.DHashMap.Raw", "Std.HashMap.Raw", "Lean.AsyncConsts", "Lean.Meta.DiscrTree.Trie", "obj", "tobj"];
+/// Types that the host may represent as external objects (whose constructors live in `lean_rt::views::LAYOUTS`).
+const HOST_EXTERNAL_TYPES: &[&str] = &[
+    "Lean.Expr",
+    "Lean.Level",
+    "Lean.ModuleData",
+    "Lean.SMap",
+    "Lean.ConstMap",
+    "Lean.ImportedConsts",
+    "Std.DHashMap.Raw",
+    "Std.HashMap.Raw",
+    "Lean.AsyncConsts",
+    "Lean.Meta.DiscrTree.Trie",
+];
 
+const HOST_CASED: [&str; 11] = [
+    "Lean.Expr", "Lean.Level", "Lean.SMap", "Lean.ConstMap", "Lean.ImportedConsts",
+    "Std.DHashMap.Raw", "Std.HashMap.Raw", "Lean.AsyncConsts", "Lean.Meta.DiscrTree.Trie", "obj", "tobj",
+];
+
+/// Whether `ctor` is a constructor of `ty` (`"{ty}.{c}"` or `"{ty}.{c}._impl"`).
+const fn ctor_of_type(ctor: &str, ty: &str) -> bool {
+    let cb = ctor.as_bytes();
+    let tb = ty.as_bytes();
+    if cb.len() <= tb.len() + 1 || cb[tb.len()] != b'.' {
+        return false;
+    }
+    let mut i = 0;
+    while i < tb.len() {
+        if cb[i] != tb[i] {
+            return false;
+        }
+        i += 1;
+    }
+    let mut j = tb.len() + 1;
+    while j < cb.len() {
+        if cb[j] == b'.' {
+            let suffix = b"._impl";
+            if cb.len() - j != suffix.len() {
+                return false;
+            }
+            let mut k = 0;
+            while k < suffix.len() {
+                if cb[j + k] != suffix[k] {
+                    return false;
+                }
+                k += 1;
+            }
+            return true;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// Bounds `(max_objs, max_scalar_words, max_ssize, has_usize)` over all constructors in
+/// `lean_rt::views::LAYOUTS` belonging to any type in `HOST_EXTERNAL_TYPES`, derived from the active
+/// Lean toolchain's own constructor layouts rather than hardcoded per Lean version.
+const fn host_external_layout_bounds() -> (u32, u32, u32, bool) {
+    let mut max_objs = 0u32;
+    let mut max_scalar_words = 0u32;
+    let mut max_ssize = 0u32;
+    let mut has_usize = false;
+    let mut li = 0;
+    while li < lean_rt::views::LAYOUTS.len() {
+        let l = &lean_rt::views::LAYOUTS[li];
+        let mut ti = 0;
+        let mut matched = false;
+        while ti < HOST_EXTERNAL_TYPES.len() {
+            if ctor_of_type(l.name, HOST_EXTERNAL_TYPES[ti]) {
+                matched = true;
+                break;
+            }
+            ti += 1;
+        }
+        if matched {
+            if l.size > max_objs { max_objs = l.size; }
+            if l.usize > 0 { has_usize = true; }
+            if l.ssize > 0 {
+                let words = l.size + l.usize;
+                if words > max_scalar_words { max_scalar_words = words; }
+                if l.ssize > max_ssize { max_ssize = l.ssize; }
+            }
+        }
+        li += 1;
+    }
+    assert!(max_objs > 0 && max_ssize > 0, "HOST_EXTERNAL_TYPES missing from lean_rt::views::LAYOUTS");
+    (max_objs, max_scalar_words, max_ssize, has_usize)
+}
+
+/// Derived host-external layout bounds `(max_objs, max_scalar_words, max_ssize, has_usize)`.
+pub(crate) const HOST_EXTERNAL_BOUNDS: (u32, u32, u32, bool) = host_external_layout_bounds();
 
 /// Variables in `code` that can never hold a host external object: created by constructor/closure/box expressions,
-/// mutated in place as constructors, or projected beyond any host external layout (`ModuleData` has 5 object fields;
-/// `Expr` has scalar offsets 0 and 8; no host external has `USize` fields).
+/// mutated in place as constructors, or projected beyond the toolchain's host-external constructor layouts
+/// ([`HOST_EXTERNAL_BOUNDS`], derived from `lean_rt::views::LAYOUTS`).
 fn collect_plain(code: &Code) -> FxHashSet<u32> {
+    let (max_objs, max_scalar_words, max_ssize, has_usize) = HOST_EXTERNAL_BOUNDS;
     let mut jp_params = FxHashSet::default();
     for jp in &code.jps {
         for p in &jp.params {
@@ -2583,7 +2697,15 @@ fn collect_plain(code: &Code) -> FxHashSet<u32> {
         }
     }
     let mut plain = FxHashSet::default();
-    fn visit(b: &Block, jp_params: &FxHashSet<u32>, plain: &mut FxHashSet<u32>) {
+    fn visit(
+        b: &Block,
+        jp_params: &FxHashSet<u32>,
+        plain: &mut FxHashSet<u32>,
+        max_objs: u32,
+        max_scalar_words: u32,
+        max_ssize: u32,
+        has_usize: bool,
+    ) {
         for ins in &b.instrs {
             match ins {
                 Instr::VDecl(x, _, e) => match e {
@@ -2592,13 +2714,13 @@ fn collect_plain(code: &Code) -> FxHashSet<u32> {
                             plain.insert(*x);
                         }
                     }
-                    Expr::Proj(i, y) if *i >= 5 => {
+                    Expr::Proj(i, y) if *i >= max_objs => {
                         plain.insert(*y);
                     }
-                    Expr::UProj(_, y) => {
+                    Expr::UProj(_, y) if !has_usize => {
                         plain.insert(*y);
                     }
-                    Expr::SProj(n, off, y) if *n > 5 || *off > 8 => {
+                    Expr::SProj(n, off, y) if *n > max_scalar_words || *off >= max_ssize => {
                         plain.insert(*y);
                     }
                     _ => {}
@@ -2611,13 +2733,13 @@ fn collect_plain(code: &Code) -> FxHashSet<u32> {
         }
         if let Term::Case(_, _, _, alts) = &*b.term {
             for (_, _, alt) in alts {
-                visit(alt, jp_params, plain);
+                visit(alt, jp_params, plain, max_objs, max_scalar_words, max_ssize, has_usize);
             }
         }
     }
-    visit(&code.body, &jp_params, &mut plain);
+    visit(&code.body, &jp_params, &mut plain, max_objs, max_scalar_words, max_ssize, has_usize);
     for jp in &code.jps {
-        visit(&jp.body, &jp_params, &mut plain);
+        visit(&jp.body, &jp_params, &mut plain, max_objs, max_scalar_words, max_ssize, has_usize);
     }
     plain
 }

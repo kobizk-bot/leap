@@ -489,17 +489,45 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkLambdaFVarsMasked`: the lambda over those of `xs` that are non-`let` locals occurring in `e`, and
-    /// which ones.
+    /// which ones. With `check_type_correct`, skips variables whose abstraction yields a type-incorrect term.
     fn mk_lambda_masked(&mut self, xs: &[Expr], e: Expr) -> R<(Vec<bool>, Expr)> {
-        let mut e = e;
+        self.mk_lambda_masked_checked(xs, e, false)
+    }
+
+    fn mk_lambda_masked_checked(&mut self, xs: &[Expr], e: Expr, check_type_correct: bool) -> R<(Vec<bool>, Expr)> {
+        let r = self.mk_lambda_masked_go(xs, e, false)?;
+        if !check_type_correct {
+            return Ok(r);
+        }
+        let saved = self.m.save();
+        let ok = self.m.check(r.1).is_ok();
+        self.m.restore(saved);
+        if ok {
+            return Ok(r);
+        }
+        self.mk_lambda_masked_go(xs, e, true)
+    }
+
+    fn mk_lambda_masked_go(&mut self, xs: &[Expr], mut e: Expr, check: bool) -> R<(Vec<bool>, Expr)> {
         let mut mask = Vec::new();
         for &x in xs.iter().rev() {
             if matches!(self.m.st_ref().get(x), E::FVar(_)) && self.has_local(e, x) {
                 let id = self.m.fvar_id(x);
                 if self.m.fdecl(id).val.is_none() {
-                    e = self.m.mk_lambda(&[x], e)?;
-                    mask.push(true);
-                    continue;
+                    let e2 = self.m.mk_lambda(&[x], e)?;
+                    let ok = if check {
+                        let saved = self.m.save();
+                        let ok = self.m.check(e2).is_ok();
+                        self.m.restore(saved);
+                        ok
+                    } else {
+                        true
+                    };
+                    if ok {
+                        e = e2;
+                        mask.push(true);
+                        continue;
+                    }
                 }
             }
             mask.push(false);
@@ -815,7 +843,7 @@ impl<C: Core> Elab<C> {
                 let id = self.m.fvar_id(new);
                 let et = self.m.fdecl(id).ty;
                 let motive_body = self.mk_arrow(et, goal)?;
-                let (mask, abs) = self.mk_lambda_masked(&ma.discrs, motive_body)?;
+                let (mask, abs) = self.mk_lambda_masked_checked(&ma.discrs, motive_body, true)?;
                 let ma2 = self.matcher_app_transform(
                     &ma,
                     true,
@@ -848,7 +876,7 @@ impl<C: Core> Elab<C> {
             }
             if ma.remaining.is_empty() {
                 // A match that does not refine the parameter, still split into cases.
-                let (mask, abs) = self.mk_lambda_masked(&ma.discrs, goal)?;
+                let (mask, abs) = self.mk_lambda_masked_checked(&ma.discrs, goal, true)?;
                 let ma2 = self.matcher_app_transform(
                     &ma,
                     true,
@@ -2043,12 +2071,12 @@ mod reserved_tests {
         e.m.info.matchers.insert(matcher, info.clone());
         for s in ["congr_eq_1", "congr_eq_0", "congr_eq_01"] {
             let n = e.m.st.names.str(matcher, s);
-            assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m)) if m == matcher));
+            assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m, _)) if m == matcher));
         }
         let n = e.m.st.names.str(private, "congr_eq_1");
         assert!(e.reserved_name(n).is_none());
         e.m.info.matchers.insert(private, info);
-        assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m)) if m == private));
+        assert!(matches!(e.reserved_name(n), Some(Reserved::MatchCongrEq(m, _)) if m == private));
         for s in ["congr_eq_", "congr_eq_-1", "congr_eq_1x"] {
             let n = e.m.st.names.str(matcher, s);
             assert!(e.reserved_name(n).is_none());

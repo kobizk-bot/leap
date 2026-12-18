@@ -192,6 +192,8 @@ pub enum UnfoldPre {
     /// `WF.mkUnfoldProof`'s `matcherPushArg`, a pre simproc of the default methods (after `rewritePre` and
     /// `simpMatch`): an extra argument moved into the matcher's alternatives.
     MatcherPushArg,
+    /// Lean 4.37 `Eqns.normalizeEqn`: `simpEqn` (pre) and `dsimpEqn` (dpre) preserving RHS `let`/`have` bindings.
+    Eqn,
 }
 
 /// The proof of a local theorem: a constant (instantiated with fresh universe levels at each
@@ -399,7 +401,7 @@ pub struct SimpCtx {
     /// with their binders anonymous and default (`alpha_keys`).
     cache: SimpCache,
     /// `Simp.State.dsimpCache`: structural transformation results shared by this simp run.
-    dsimp_cache: FxHashMap<Expr, Expr>,
+    pub(in crate::elab) dsimp_cache: FxHashMap<Expr, Expr>,
     /// Simp's automatically generated congruence theorems, keyed by their function.
     congr_cache: FxHashMap<Expr, Option<std::rc::Rc<SimpCongrTheorem>>>,
     /// Each term's key in `cache`, invariant across mid-declaration persistent promotion.
@@ -1008,6 +1010,7 @@ impl<C: Core> Elab<C> {
                     });
                 }
                 UnfoldPre::EqDef { .. } => {}
+                UnfoldPre::Eqn => return self.simp_eqn_pre(ctx, e),
             }
             return Ok(match self.unfold_step(ctx, u, e)? {
                 Some(r) => {
@@ -2559,7 +2562,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `withNewLemmas`: under `contextual`, `f` with the proofs among `xs` added as local
     /// theorems and a fresh cache (`withFreshCache`, the dsimp cache kept), both restored after; otherwise a fresh
     /// cache when the discharger is not well behaved (`Methods.wellBehavedDischarge`: it may use the new variables).
-    fn with_new_lemmas<T>(&mut self, ctx: &mut SimpCtx, xs: &[Expr], f: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>) -> R<T> {
+    pub(super) fn with_new_lemmas<T>(&mut self, ctx: &mut SimpCtx, xs: &[Expr], f: impl FnOnce(&mut Self, &mut SimpCtx) -> R<T>) -> R<T> {
         if !ctx.cfg.contextual {
             if ctx.well_behaved_discharge() {
                 return f(self, ctx);
@@ -2696,7 +2699,8 @@ impl<C: Core> Elab<C> {
         // `h₁.substr`.
         if self.m.is_prop(d)? {
             let rd = self.simp(ctx, d)?;
-            if let Some(h1) = rd.proof {
+            // Lean 4.37 `simpForall`: drop a proof of `p₁ = p₁` so `Eq.substr h₁ a` does not loop in `visitPostContinue`.
+            if rd.expr != d && let Some(h1) = rd.proof {
                 let (p1, p2) = (d, rd.expr);
                 let q1 = self.m.st().lam(x, bi, p1, b);
                 let saved = self.m.lctx();
@@ -4053,6 +4057,16 @@ impl<C: Core> Elab<C> {
                 Step::Continue(Some(r)) => r.expr,
                 Step::Continue(None) => e,
             },
+        };
+        let e = if matches!(ctx.unfold_pre, Some(UnfoldPre::Eqn)) {
+            match self.dsimp_eqn_pre(ctx, e)? {
+                Step::Done(r) => return Ok(r.expr),
+                Step::Visit(r) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
+                Step::Continue(Some(r)) => r.expr,
+                Step::Continue(None) => e,
+            }
+        } else {
+            e
         };
         let e = if ctx.wf_param && let Some(x) = self.wf_param_pre(e)? { x } else { e };
         // `doNotVisit` still runs the post procedures on the whole literal.
@@ -5662,7 +5676,8 @@ impl<C: Core> Elab<C> {
     /// Resolve an unfold subject and select its equation, delta expansion, or local definition.
     pub(super) fn unfold_subject(&mut self, id: &Syntax, goal: Option<u32>) -> R<(Expr, SimpCtx)> {
         use crate::meta::msg_data::MsgData;
-        let expr = self.without_recover(|el| el.elab_term_for_apply(id, super::Postpone::No))?;
+        // Unfolding acts on occurrences that are already in the goal, so deprecated constants are not reported.
+        let expr = self.without_recover(|el| el.with_deprecation_context(true, |el| el.elab_term_for_apply(id, super::Postpone::No)))?;
         let pre = match self.m.st_ref().get(expr) {
             E::FVar(local) => {
                 let decl = self.m.fdecl(local);

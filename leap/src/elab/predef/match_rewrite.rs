@@ -4,7 +4,7 @@
 use super::super::Elab;
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use crate::meta::{MKind, R, Transparency};
+use crate::meta::{MKind, R};
 use crate::name::Name;
 
 /// A rewrite of `e`: the new expression and the proof `e = expr`, `None` when nothing changed or the change is
@@ -124,8 +124,10 @@ impl<C: Core> Elab<C> {
             let ht = self.m.instantiate_mvars(self.m.mdecl(id).ty);
             let ok = if self.is_eqn_thm_hypothesis(ht)? {
                 self.assumption_for(id, ht)?
-            } else if self.match_eq(ht)?.is_some() || self.m.st_ref().const_name(self.m.st_ref().app_fn(ht)) == Some(heq) {
+            } else if self.match_eq(ht)?.is_some() {
                 self.assumption_for(id, ht)? || self.refl_for(id, ht)?
+            } else if self.m.st_ref().const_name(self.m.st_ref().app_fn(ht)) == Some(heq) {
+                self.assumption_for(id, ht)? || self.refl_for(id, ht)? || self.heq_of_eq_assumption_for(id, ht)?
             } else {
                 true
             };
@@ -207,12 +209,181 @@ impl<C: Core> Elab<C> {
                 None => return Ok(false),
             },
         };
-        if !self.m.with_transparency(Transparency::Default, |m| m.is_def_eq(a, b))? {
+        if !self.m.is_def_eq(a, b)? {
             return Ok(false);
         }
         let u = self.m.get_level(alpha)?;
         let p = self.mk_const_app(if is_heq { "HEq.refl" } else { "Eq.refl" }, &[u], &[alpha, a]);
         self.m.assign(g, p);
         Ok(true)
+    }
+
+    /// Lean 4.37 `(← h.heqOfEq).assumption`: if `t` is `HEq α a β b` with `α =?= β`, try to close `g`
+    /// with `heq_of_eq h` for a local `h : a = b`.
+    fn heq_of_eq_assumption_for(&mut self, g: u32, t: Expr) -> R<bool> {
+        let (f, args) = self.m.st_ref().app_args(t);
+        if self.m.st_ref().const_name(f) != Some(self.m.n("HEq")) || args.len() != 4 {
+            return Ok(false);
+        }
+        let s = self.m.save();
+        let (alpha, a, beta, b) = (args[0], args[1], args[2], args[3]);
+        if !self.m.is_def_eq(alpha, beta)? {
+            self.m.restore(s);
+            return Ok(false);
+        }
+        let eq_ty = self.mk_eq(a, b)?;
+        let lctx = self.m.mdecl(g).lctx;
+        for x in self.m.ctx_fvars(lctx).into_iter().rev() {
+            let xt = self.m.fdecl(x).ty;
+            if self.m.is_def_eq(xt, eq_ty)? {
+                let u = self.m.get_level(alpha)?;
+                let xe = self.m.st().fvar(x);
+                let p = self.mk_const_app("heq_of_eq", &[u], &[alpha, a, b, xe]);
+                self.m.assign(g, p);
+                return Ok(true);
+            }
+        }
+        self.m.restore(s);
+        Ok(false)
+    }
+
+    /// Lean 4.37 `Eqns.rwMatcherApp?`: tries each alternative's congruence equation in order via `rwMatcher`,
+    /// skipping alternatives whose literal pattern differs from a literal discriminant when no local hypothesis
+    /// can make the context inconsistent. Re-applies `remaining` arguments via `congrFun`.
+    pub(in crate::elab) fn rw_matcher_app(&mut self, e: Expr) -> R<Option<Rewrite>> {
+        let Some(app) = self.match_matcher_app(e, false) else { return Ok(None) };
+        let head = self.m.st().cnst(app.matcher_name, &app.matcher_levels);
+        let mut f = self.m.st().apps(head, &app.params);
+        f = self.m.st().app(f, app.motive);
+        f = self.m.st().apps(f, &app.discrs);
+        f = self.m.st().apps(f, &app.alts);
+        let mut discr_lits = Vec::with_capacity(app.discrs.len());
+        for &d in &app.discrs {
+            discr_lits.push(self.rw_lit_value(d)?);
+        }
+        let alt_lits = if !discr_lits.iter().any(|x| x.is_some()) || self.rw_has_hyp()? {
+            Vec::new()
+        } else {
+            self.rw_get_alt_lits(&app)?
+        };
+        for i in 0..app.alts.len() {
+            if let Some(pat_lits) = alt_lits.get(i)
+                && Self::rw_is_different(&discr_lits, pat_lits)
+            {
+                continue;
+            }
+            let r = self.rw_matcher(i, f)?;
+            if r.expr != f {
+                let expr = self.m.st().apps(r.expr, &app.remaining);
+                let proof = match r.proof {
+                    None => None,
+                    Some(mut p) => {
+                        for &arg in &app.remaining {
+                            p = self.mk_congr_fun(p, arg)?;
+                        }
+                        Some(p)
+                    }
+                };
+                return Ok(Some(Rewrite { expr, proof }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn rw_is_numeral(&self, n: Expr) -> bool {
+        let st = self.m.st_ref();
+        match st.get(n) {
+            E::Nat(_) | E::BigNat(_) => true,
+            _ => {
+                let (f, args) = st.app_args(n);
+                st.is_const_of(f, self.m.k().of_nat)
+                    && args.len() == 3
+                    && st.is_const_of(args[0], self.m.k().nat)
+                    && matches!(st.get(args[1]), E::Nat(_) | E::BigNat(_))
+            }
+        }
+    }
+
+    fn rw_is_lit_candidate(&mut self, e: Expr) -> bool {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let Some(head) = self.m.st_ref().const_name(f) else { return false };
+        let head_name = self.m.st_ref().names.display(head);
+        match (head_name.as_str(), args.as_slice()) {
+            ("OfNat.ofNat", &[ty, _, _]) => {
+                let (tf, targs) = self.m.st_ref().app_args(ty);
+                let Some(tn) = self.m.st_ref().const_name(tf) else { return false };
+                let tn = self.m.st_ref().names.display(tn);
+                match (tn.as_str(), targs.as_slice()) {
+                    ("Nat" | "Int" | "UInt8" | "UInt16" | "UInt32" | "UInt64", &[]) => true,
+                    ("Fin" | "BitVec", &[n]) => self.rw_is_numeral(n),
+                    _ => false,
+                }
+            }
+            ("Neg.neg", &[ty, _, _]) => self.m.st_ref().const_name(ty) == Some(self.m.n("Int")),
+            ("Char.ofNat", &[_]) => true,
+            ("BitVec.ofNat", &[n, _]) => self.rw_is_numeral(n),
+            _ => false,
+        }
+    }
+
+    fn rw_lit_value(&mut self, e: Expr) -> R<Option<Expr>> {
+        if matches!(self.m.st_ref().get(e), E::Str(_)) {
+            return Ok(Some(e));
+        }
+        if !self.rw_is_lit_candidate(e) || !self.is_match_value(e)? {
+            return Ok(None);
+        }
+        Ok((self.norm_lit_value(e)? == e).then_some(e))
+    }
+
+    fn rw_has_hyp(&mut self) -> R<bool> {
+        let xs = self.m.ctx_fvars(self.m.lctx());
+        for &id in xs.iter().rev() {
+            let d = self.m.fdecl(id);
+            if d.is_implementation_detail() {
+                continue;
+            }
+            let ty = d.ty;
+            let sort = self.m.infer(ty)?;
+            let sort = self.m.instantiate_mvars(sort);
+            match self.m.st_ref().get(sort) {
+                E::Sort(u) => {
+                    if !self.m.st_ref().lv.is_never_zero(u) {
+                        return Ok(true);
+                    }
+                }
+                _ => return Ok(true),
+            }
+        }
+        Ok(false)
+    }
+
+    fn rw_get_alt_lits(&mut self, app: &super::matcher_app::MatcherApp) -> R<Vec<Vec<Option<Expr>>>> {
+        let Some(info) = self.m.find(app.matcher_name) else { return Ok(Vec::new()) };
+        let mut ty = info.ty;
+        for _ in 0..(app.params.len() + 1 + app.discrs.len()) {
+            let E::Pi(_, _, _, b) = self.m.st_ref().get(ty) else { return Ok(Vec::new()) };
+            ty = b;
+        }
+        let mut out = Vec::with_capacity(app.alts.len());
+        for _ in 0..app.alts.len() {
+            let E::Pi(_, _, d, b) = self.m.st_ref().get(ty) else { return Ok(Vec::new()) };
+            let mut body = d;
+            while let E::Pi(_, _, _, inner) = self.m.st_ref().get(body) {
+                body = inner;
+            }
+            let (_, args) = self.m.st_ref().app_args(body);
+            let mut lits = Vec::with_capacity(args.len());
+            for a in args {
+                lits.push(self.rw_lit_value(a)?);
+            }
+            out.push(lits);
+            ty = b;
+        }
+        Ok(out)
+    }
+
+    fn rw_is_different(discr_lits: &[Option<Expr>], pat_lits: &[Option<Expr>]) -> bool {
+        discr_lits.iter().zip(pat_lits).any(|(d, p)| matches!((d, p), (Some(a), Some(b)) if a != b))
     }
 }

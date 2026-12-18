@@ -164,10 +164,25 @@ pub fn registered_aliases<C: Core>(e: &mut Elab<C>) -> Result<Vec<(Name, AliasIn
     Ok(result)
 }
 
+/// A Lean parser stored behind a native parser handle: already evaluated, or an imported declaration
+/// deferred until first execution (`Lean.Parser.ParserExtension.mkLazyImportedParser`).
+pub(super) enum LeanParserSlot {
+    Ready(Obj),
+    Lazy(Name),
+}
+
 /// Keep the Lean parser produced by a declaration or alias applied to the supplied parsers.
 pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -> Result<(u32, PInfo), String> {
     let mut m = meta(e)?;
     let rt = &mut m.rt;
+    if args.is_empty()
+        && let LeanParser::Declaration(decl) = parser
+        && let Some(first) = super::env::imported_parser_first_tokens(rt, decl).map_err(msg)?
+    {
+        let info = PInfo { first, tokens: Vec::new(), kinds: Vec::new() };
+        rt.host.lean_parsers.push(LeanParserSlot::Lazy(decl));
+        return Ok(((rt.host.lean_parsers.len() - 1) as u32, info));
+    }
     let obj = match parser {
         LeanParser::Declaration(decl) => {
             let n = lean_name_ref(&mut rt.host, decl);
@@ -197,7 +212,7 @@ pub fn eval_parser<C: Core>(e: &mut Elab<C>, parser: LeanParser, args: &[Obj]) -
     let tokens = names(parts.snd().fst());
     let kinds = parts.snd().snd().iter().map(|k| native_name_ref(&mut rt.host, k)).collect();
     let info = PInfo { first, tokens, kinds };
-    rt.host.lean_parsers.push(obj);
+    rt.host.lean_parsers.push(LeanParserSlot::Ready(obj));
     Ok(((rt.host.lean_parsers.len() - 1) as u32, info))
 }
 
@@ -224,7 +239,21 @@ pub fn native_parser<C: Core>(e: &mut Elab<C>, id: u32, info: Option<&PInfo>) ->
 pub fn run_parser_fn<C: Core>(e: &mut Elab<C>, h: u32, input: &str, file: &str, ctx: &Ctx, st: &mut St, native: &mut dyn NativeParsers<C>) -> Result<(), String> {
     let mut m = meta(e)?;
     let rt = &mut m.rt;
-    let p = rt.host.lean_parsers[h as usize].clone();
+    let p = match &rt.host.lean_parsers[h as usize] {
+        LeanParserSlot::Ready(obj) => obj.clone(),
+        LeanParserSlot::Lazy(decl) => {
+            let decl = *decl;
+            let n = lean_name_ref(&mut rt.host, decl);
+            let f = rt.fun_id_of(n);
+            if rt.arity(f).is_none() && !H::<C>::resolve(rt, f).map_err(msg)? {
+                return Err(format!("no IR for parser {}", lean_rt::name::to_string(n)));
+            }
+            let obj = rt.call_objs(f, Vec::new()).map_err(msg)?;
+            obj.mark_persistent();
+            rt.host.lean_parsers[h as usize] = LeanParserSlot::Ready(obj.clone());
+            obj
+        }
+    };
     // The native parsers are lent to the Lean code's callbacks (`native_parser_fn`) for the run.
     let slot = rt.host.parsing.native.clone();
     let r = slot.lend(native, || tokens(rt, &ctx.scope.tokens).and_then(|tokens| {

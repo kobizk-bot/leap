@@ -12,8 +12,15 @@ use std::os::unix::fs::{FileExt, MetadataExt};
 use std::io::Write;
 
 const HEADER: usize = 88;
+/// Byte offset where v4 compacted data begins (after the 8-byte `data_size` field following `HEADER`): the `root` word
+/// sits at `DATA_OFFSET..FIRST_OBJ`, and compacted objects span `FIRST_OBJ..DATA_OFFSET + data_size`.
+const DATA_OFFSET: usize = HEADER + 8;
+const FIRST_OBJ: usize = DATA_OFFSET + 8;
+/// Stock Lean 4.37's `.olean` format version (`OLEAN_VERSION` in `src/library/module.cpp`).
+pub const OLEAN_VERSION: u8 = 4;
 /// The Lean version whose images these are (`leap/lean-meta/lean-toolchain`), at offset 7 of the header (33-byte NUL-padded field).
 const LEAN_VERSION: &str = env!("LEAN_VERSION");
+const LEAN_GITHASH: &str = env!("LEAN_GITHASH");
 const _: () = assert!(LEAN_VERSION.len() < 33);
 /// The header's version byte of an image holding closures (`CompactedRegion.save`'s `allowClosures`). Its closures name
 /// their functions, which the reading process resolves ([`closures`]), so stock Lean, whose version 3 relocates native
@@ -97,7 +104,7 @@ impl RegionRange {
 impl Region {
     /// Borrow the permanent image object at byte `offset` within this region (at least `min_bytes` wide).
     pub fn object_at(&self, offset: usize, min_bytes: usize) -> Option<crate::obj::Ref<'static>> {
-        if offset < 96 || offset % 8 != 0 || offset.checked_add(min_bytes)? > self.size {
+        if offset < FIRST_OBJ || offset % 8 != 0 || offset.checked_add(min_bytes)? > self.size {
             return None;
         }
         // SAFETY: `(self.begin + offset)` is an aligned object inside permanent mapped region `self`.
@@ -223,13 +230,13 @@ pub fn advise_random(file: &File, offset: usize, size: usize) {
     let _ = try_advise_random(file, offset, size);
 }
 
-/// Encode `value` relative to `region` (scalar kept as odd `usize`, pointer as offset in `[HEADER + 8, size)`).
+/// Encode `value` relative to `region` (scalar kept as odd `usize`, pointer as offset in `[FIRST_OBJ, size)`).
 pub fn encode_ptr(region: &Region, value: O) -> Option<usize> {
     if is_scalar(value) {
         return Some(value as usize);
     }
     let off = (value as usize).checked_sub(region.begin)?;
-    (off >= HEADER + 8 && off % 8 == 0 && off < region.size).then_some(off)
+    (off >= FIRST_OBJ && off % 8 == 0 && off < region.size).then_some(off)
 }
 
 /// Decode a `rel` produced by [`encode_ptr`] back into an object pointer inside `region`.
@@ -238,7 +245,7 @@ pub fn decode_ptr(region: &Region, rel: usize) -> Option<O> {
         return None;
     } else if rel & 1 == 1 {
         rel
-    } else if rel >= HEADER + 8 && rel % 8 == 0 && rel < region.size {
+    } else if rel >= FIRST_OBJ && rel % 8 == 0 && rel < region.size {
         region.begin + rel
     } else {
         return None;
@@ -263,7 +270,7 @@ pub fn map_section_cached(
     hash.update(&0u64.to_le_bytes());
     let fingerprint = *hash.finalize().as_bytes();
     if let Some(hdr) = cached
-        && size >= HEADER + 8
+        && size >= FIRST_OBJ
         && hdr.base != 0
         && hdr.base % 4096 == 0
     {
@@ -350,10 +357,10 @@ pub fn packed_region(begin: usize, size: usize, root_rel: usize, content: &[u8; 
 /// `target_base`. Returns `Ok(None)` for closure regions or regions holding mutable cells (`Ref`, `Thunk`, `Task`),
 /// and `Ok(Some((root_rel, parts_rel)))` for immutable regions ready to be written into a read-only packed file.
 pub fn prepare_packed_section(buf: &mut [u8], target_base: usize) -> Result<Option<(usize, [usize; 4])>, Error> {
-    if buf.len() < HEADER + 8 {
+    if buf.len() < FIRST_OBJ {
         return Err(Error::Format("packed region too short".into()));
     }
-    if &buf[0..5] != b"olean" || buf[5] != 2 {
+    if &buf[0..5] != b"olean" || buf[5] != OLEAN_VERSION {
         return Ok(None);
     }
     if &buf[7..7 + LEAN_VERSION.len()] != LEAN_VERSION.as_bytes() || buf[7 + LEAN_VERSION.len()] != 0 {
@@ -372,7 +379,7 @@ pub fn prepare_packed_section(buf: &mut [u8], target_base: usize) -> Result<Opti
     };
     let root_addr = root as usize;
     buf[80..88].copy_from_slice(&target_base.to_le_bytes());
-    buf[HEADER..HEADER + 8].copy_from_slice(&root_addr.to_le_bytes());
+    buf[DATA_OFFSET..FIRST_OBJ].copy_from_slice(&root_addr.to_le_bytes());
     let root_rel = if root_addr & 1 == 1 {
         root_addr
     } else {
@@ -392,7 +399,7 @@ pub fn prepare_packed_section(buf: &mut [u8], target_base: usize) -> Result<Opti
                     let word = usize::from_le_bytes(buf[off..off + 8].try_into().unwrap());
                     if word & 1 == 1 {
                         parts_rel[k] = word;
-                    } else if let Some(rel) = word.checked_sub(target_base) && rel >= HEADER + 8 && rel < buf.len() {
+                    } else if let Some(rel) = word.checked_sub(target_base) && rel >= FIRST_OBJ && rel < buf.len() {
                         parts_rel[k] = rel;
                     }
                 }
@@ -511,20 +518,24 @@ pub fn release_arena_slice(bytes: &[u8]) {
 }
 
 fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, fingerprint: [u8; 32], deps: &[Region]) -> Result<Region, Error> {
-    if size < HEADER + 8 {
+    if size < FIRST_OBJ {
         return Err(Error::Format(format!("{}: too short", path.display())));
     }
     advise_random(f, offset, size);
-    let mut hdr = [0u8; HEADER + 8];
+    let mut hdr = [0u8; FIRST_OBJ];
     f.read_exact_at(&mut hdr, offset as u64)?;
-    if &hdr[0..5] != b"olean" || (hdr[5] != 2 && hdr[5] != CLOSURE_VERSION) {
-        return Err(Error::Format(format!("{}: not a version 2 olean image", path.display())));
+    if &hdr[0..5] != b"olean" || (hdr[5] != OLEAN_VERSION && hdr[5] != CLOSURE_VERSION) {
+        return Err(Error::Format(format!("{}: not a version {OLEAN_VERSION} olean image (got version {})", path.display(), hdr[5])));
     }
     if &hdr[7..7 + LEAN_VERSION.len()] != LEAN_VERSION.as_bytes() || hdr[7 + LEAN_VERSION.len()] != 0 {
         return Err(Error::Format(format!("{}: not written by Lean {LEAN_VERSION}", path.display())));
     }
     let base = usize::from_le_bytes(hdr[80..88].try_into().unwrap());
-    let root = std::ptr::with_exposed_provenance_mut(usize::from_le_bytes(hdr[HEADER..].try_into().unwrap()));
+    let data_size = usize::from_le_bytes(hdr[HEADER..DATA_OFFSET].try_into().unwrap());
+    if data_size < 8 || DATA_OFFSET.checked_add(data_size).is_none_or(|end| end > size) {
+        return Err(Error::Format(format!("{}: invalid olean data size {data_size} for file of {size} bytes", path.display())));
+    }
+    let root = std::ptr::with_exposed_provenance_mut(usize::from_le_bytes(hdr[DATA_OFFSET..FIRST_OBJ].try_into().unwrap()));
     map_region_bytes(path, f, offset, size, base, root, fingerprint, deps)
 }
 
@@ -581,9 +592,13 @@ fn relocate_to<const REJECT_MUTABLE: bool, const SELF_ONLY: bool>(
         Err(format!("pointer {a:#x} outside the region and its dependencies"))
     };
     unsafe {
-        let root = fix_ptr(std::ptr::with_exposed_provenance_mut(*((r.begin + HEADER) as *const usize)))?;
-        let mut next = r.begin + HEADER + 8;
-        let end = r.begin + r.size;
+        let data_size = *((r.begin + HEADER) as *const usize);
+        if data_size < 8 || DATA_OFFSET.checked_add(data_size).is_none_or(|end| end > r.size) {
+            return Err(format!("invalid olean data size {data_size} for region of {} bytes", r.size));
+        }
+        let root = fix_ptr(std::ptr::with_exposed_provenance_mut(*((r.begin + DATA_OFFSET) as *const usize)))?;
+        let mut next = r.begin + FIRST_OBJ;
+        let end = r.begin + DATA_OFFSET + data_size;
         while next < end {
             let o: O = std::ptr::with_exposed_provenance_mut(next);
             let t = tag(o);
@@ -652,8 +667,9 @@ fn relocate_to<const REJECT_MUTABLE: bool, const SELF_ONLY: bool>(
 /// The objects of region `r`, in the order they are laid out, along with their tags.
 fn for_each_object(r: &Region, mut f: impl FnMut(O, u8) -> bool) {
     unsafe {
-        let mut next = r.begin + HEADER + 8;
-        let end = r.begin + r.size;
+        let data_size = *((r.begin + HEADER) as *const usize);
+        let mut next = r.begin + FIRST_OBJ;
+        let end = r.begin + (DATA_OFFSET + data_size).min(r.size);
         while next < end {
             let o: O = std::ptr::with_exposed_provenance_mut(next);
             let r_o = Ref::from_word(o as u64);
@@ -1004,7 +1020,7 @@ impl Compactor {
         let mut ref_values: Vec<crate::obj::Obj> = Vec::new();
         let mut shared = SharedMap::new();
         let mut out = Vec::with_capacity(16384);
-        out.resize(HEADER + 8, 0);
+        out.resize(FIRST_OBJ, 0);
         let mut has_closures = false;
         let mut has_mutable_cells = false;
         let mut frames: Vec<Frame> = Vec::with_capacity(64);
@@ -1447,11 +1463,17 @@ impl Compactor {
                 self.at.insert(x, a);
             }
         }
+        let data_size = out.len() - DATA_OFFSET;
         out[..5].copy_from_slice(b"olean");
-        out[5] = if has_closures { CLOSURE_VERSION } else { 2 };
+        out[5] = if has_closures { CLOSURE_VERSION } else { OLEAN_VERSION };
         out[7..7 + LEAN_VERSION.len()].copy_from_slice(LEAN_VERSION.as_bytes());
+        let gh = LEAN_GITHASH.as_bytes();
+        out[40..40 + gh.len().min(40)].copy_from_slice(&gh[..gh.len().min(40)]);
         out[80..88].copy_from_slice(&part_base.to_le_bytes());
-        out[HEADER..HEADER + 8].copy_from_slice(&root_ptr.to_le_bytes());
+        out[HEADER..DATA_OFFSET].copy_from_slice(&data_size.to_le_bytes());
+        out[DATA_OFFSET..FIRST_OBJ].copy_from_slice(&root_ptr.to_le_bytes());
+        // v4 trailer: `num_closure_offsets: u32 = 0`, `num_libs: u32 = 0`.
+        out.extend_from_slice(&[0u8; 8]);
         let end = out.len();
         self.replacements.extend(replaced.into_values().map(|(_, o)| o));
         self.replacements.extend(ref_values);
@@ -1465,14 +1487,16 @@ fn mpz_limbs(v: &num_bigint::BigInt) -> Vec<u64> {
     v.magnitude().to_u64_digits()
 }
 
-/// `ModuleData`'s fields:`imports`, `constNames`, `constants`, `extraConstNames`, `entries`, then the
-/// scalar `isModule`.
+/// `ModuleData`'s fields:`imports`, `constNames`, `constants`, `extraConstNames`, `entries`, `constTrie?`,
+/// `extraConstTrie?`, then the scalar `isModule`.
 pub mod module_data {
     pub const IMPORTS: usize = 0;
     pub const CONST_NAMES: usize = 1;
     pub const CONSTANTS: usize = 2;
     pub const EXTRA_CONST_NAMES: usize = 3;
     pub const ENTRIES: usize = 4;
+    pub const CONST_TRIE: usize = 5;
+    pub const EXTRA_CONST_TRIE: usize = 6;
 }
 
 #[cfg(test)]
@@ -1516,11 +1540,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("leap-region-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("fixture.olean");
-        let mut bytes = vec![0; HEADER + 8];
+        let mut bytes = vec![0; FIRST_OBJ + 8];
         bytes[..5].copy_from_slice(b"olean");
-        bytes[5] = 2;
+        bytes[5] = OLEAN_VERSION;
         bytes[7..7 + super::LEAN_VERSION.len()].copy_from_slice(super::LEAN_VERSION.as_bytes());
-        bytes[HEADER..].copy_from_slice(&1usize.to_le_bytes());
+        bytes[HEADER..DATA_OFFSET].copy_from_slice(&8usize.to_le_bytes());
+        bytes[DATA_OFFSET..FIRST_OBJ].copy_from_slice(&1usize.to_le_bytes());
         std::fs::write(&path, &bytes).unwrap();
         let time = path.metadata().unwrap().modified().unwrap();
         let old = read(&path, &[]).unwrap();

@@ -37,6 +37,12 @@ pub(super) fn same(a: Ref<'_>, b: Ref<'_>) {
         same(a.field(1), b.field(1));
         return;
     }
+    if a.tag() == 3 {
+        assert!(a.field(0).same(b.field(0)));
+        assert!(a.field(1).same(b.field(1)));
+        assert!(a.field(2).same(b.field(2)));
+        return;
+    }
     let (av, bv, ac, bc) = (a.field(0), b.field(0), a.field(1), b.field(1));
     assert_eq!(av.array_size(), bv.array_size());
     for j in 0..av.array_size() {
@@ -48,44 +54,6 @@ pub(super) fn same(a: Ref<'_>, b: Ref<'_>) {
         assert!(a.field(0).same(b.field(0)));
         same(a.field(1), b.field(1));
     }
-}
-
-#[test]
-fn imported_singleton_paths_share_suffixes_and_release_their_last_root() {
-    let keys: Obj<Array<DiscrKey>> = Obj::array([Obj::scalar(1), Obj::scalar(5), Obj::scalar(0)].into_iter()).downcast().unwrap();
-    let mut paths = Paths::<Any>::default();
-    let make = |paths: &mut Paths<Any>, value: usize, start| paths.create(keys.borrow(), Ref::scalar(value), start).erase();
-    let suffix = make(&mut paths, 7, 2);
-    let whole = make(&mut paths, 7, 0);
-    let leaf = make(&mut paths, 7, 3);
-    let separate = make(&mut paths, 8, 0);
-    fn only_child(node: Ref<'_>) -> Ref<'_> {
-        assert_eq!(node.tag(), 0);
-        node.field(1)
-    }
-    assert!(only_child(only_child(whole.borrow())).same(suffix.borrow()));
-    assert!(only_child(suffix.borrow()).same(leaf.borrow()));
-    assert_eq!(leaf.borrow().tag(), 1);
-    assert!(leaf.borrow().field(0).array_get(0).same(Ref::scalar(7)));
-    assert!(!separate.borrow().same(whole.borrow()));
-    drop(separate);
-    paths.release_unused();
-    assert_eq!(paths.roots.len(), 1);
-    let child1 = whole.borrow().field(1).to_owned();
-    drop(whole);
-    paths.release_unused();
-    assert_eq!(paths.roots.values().next().expect("a root").0, 1);
-    let rebuilt = make(&mut paths, 7, 0);
-    assert!(rebuilt.borrow().field(1).same(child1.borrow()));
-    drop((child1, rebuilt));
-    paths.release_unused();
-    assert!(make(&mut paths, 7, 2).borrow().same(suffix.borrow()));
-    drop(suffix);
-    paths.release_unused();
-    assert!(make(&mut paths, 7, 3).borrow().same(leaf.borrow()));
-    drop(leaf);
-    paths.release_unused();
-    assert!(paths.roots.is_empty());
 }
 
 #[test]

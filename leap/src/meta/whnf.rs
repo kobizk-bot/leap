@@ -6,7 +6,7 @@ use crate::info::Red;
 use crate::level::Level;
 use crate::name::Name;
 use num_bigint::BigUint;
-use num_traits::ToPrimitive;
+use num_traits::{ToPrimitive, Zero};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
@@ -414,6 +414,9 @@ impl Meta {
             }
             // `String.ofList [Char.ofNat c, …]` in weak head normal form.
             E::Str(i) => {
+                if self.cfg.no_string_lit_to_ctor {
+                    return Err(Ex::string_lit_to_ctor());
+                }
                 let cs: Vec<u32> = self.st.ex.strs[i as usize].chars().map(|c| c as u32).collect();
                 let z = crate::level::LevelStore::ZERO;
                 let [nc, nof, ncons, nnil, nlist] = ["Char", "Char.ofNat", "List.cons", "List.nil", "String.ofList"].map(|n| self.st.names.of(n));
@@ -451,9 +454,52 @@ impl Meta {
         }
     }
 
+    /// Lean's `isPropFormerType`: whether `ty` reduces to `∀ ..., Sort 0`.
+    fn is_prop_former_type(&mut self, mut ty: Expr) -> R<bool> {
+        let saved = self.lctx;
+        let res = (|| {
+            loop {
+                ty = self.whnf(ty)?;
+                match self.st.get(ty) {
+                    E::Sort(l) => return Ok(self.st.lv.is_zero(l)),
+                    E::Pi(x, bi, d, b) => {
+                        let fv = self.push_local(x, d, None, bi, false);
+                        ty = self.st.instantiate1(b, fv);
+                    }
+                    _ => return Ok(false),
+                }
+            }
+        })();
+        self.lctx = saved;
+        res
+    }
+
+    /// Lean's `isMajorProof`: checks whether a recursor major premise is a proof without unfolding it.
+    fn is_major_proof(&mut self, induct: Option<Name>, us: crate::level::Levels, major: Expr) -> R<bool> {
+        match self.is_proof_quick(major) {
+            super::infer::LB3::True => Ok(true),
+            super::infer::LB3::False => Ok(false),
+            super::infer::LB3::Undef => {
+                let Some(ind) = induct else { return Ok(false) };
+                let Some(ci) = self.find(ind) else { return Ok(false) };
+                let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(us));
+                if ci.lparams.len() == usv.len() {
+                    return Ok(true);
+                }
+                if usv.is_empty() {
+                    return Ok(false);
+                }
+                let (lparams, ty) = (ci.lparams.clone(), ci.ty);
+                let inst_ty = self.st.instantiate_lparams(ty, &lparams, &usv[1..]);
+                self.is_prop_former_type(inst_ty)
+            }
+        }
+    }
+
     pub(super) fn reduce_rec<const BETA: bool>(&mut self, rec: Name, us: crate::level::Levels, args: &[Expr]) -> R<Option<Expr>> {
         let ci = crate::or_none!(self.find(rec));
-        let Kind::Rec { nparams, nindices, nmotives, nminors, k, .. } = ci.kind else { return Ok(None) };
+        let Kind::Rec { ref all, nparams, nindices, nmotives, nminors, k, .. } = ci.kind else { return Ok(None) };
+        let first_induct = all.first().copied();
         let nlp = ci.lparams.len();
         let major_idx = (nparams + nmotives + nminors + nindices) as usize;
         if major_idx >= args.len() || self.st.lv.list_get(us).len() != nlp {
@@ -464,8 +510,10 @@ impl Meta {
         let wf = rec == self.k.acc_rec || rec == self.k.wf_rec;
         major = if wf && self.transparency == T::Default {
             self.with_transparency(T::All, |m| m.whnf(major))?
-        } else {
+        } else if !self.is_major_proof(induct, us, major)? {
             self.whnf(major)?
+        } else {
+            major
         };
         if k {
             let own_ctor = self.st.head_const(major).is_some_and(|c| {
@@ -480,7 +528,7 @@ impl Meta {
         if let Some(ind) = induct
             && self.use_eta_struct(ind)
         {
-            major = self.to_ctor_when_structure(ind, major)?;
+            major = self.to_ctor_when_structure(first_induct, nlp, ind, major)?;
         }
         let (mf, margs) = self.st.app_args(major);
         let E::Const(ctor, _) = self.st.get(mf) else { return Ok(None) };
@@ -665,9 +713,15 @@ impl Meta {
         }
     }
 
-    fn to_ctor_when_structure(&mut self, ind: Name, major: Expr) -> R<Expr> {
+    fn to_ctor_when_structure(&mut self, first_induct: Option<Name>, rec_nlp: usize, ind: Name, major: Expr) -> R<Expr> {
         let Some((ctor, nparams, nfields)) = self.is_structure_like(ind) else { return Ok(major) };
         if self.is_constructor_app(major).is_some() {
+            return Ok(major);
+        }
+        if let Some(non_nested) = first_induct
+            && let Some(ci) = self.find(non_nested)
+            && rec_nlp == ci.lparams.len()
+        {
             return Ok(major);
         }
         let t = self.infer(major)?;
@@ -676,13 +730,6 @@ impl Meta {
         let (tf, targs) = self.st.app_args(t);
         let E::Const(d, us) = self.st.get(tf) else { return Ok(major) };
         if d != ind {
-            return Ok(major);
-        }
-        let tt = self.infer(t)?;
-        let tt = self.with_transparency(T::Default, |m| m.whnf(tt))?;
-        if let E::Sort(l) = self.st.get(tt)
-            && l == Level(0)
-        {
             return Ok(major);
         }
         let c = self.st.cnst_l(ctor, us);
@@ -1496,6 +1543,84 @@ impl Meta {
         Some(r)
     }
 
+    /// Lean's `reduceSmartUnfoldingCond?`: `ite`, `dite`, `cond`, `Bool.and`, and `Bool.or` are
+    /// `match`-expressions in disguise; when the condition reduces to `true` or `false`, return
+    /// the selected branch so smart unfolding does not visit a stuck `match` in the discarded branch.
+    fn reduce_smart_unfolding_cond(&mut self, e: Expr) -> R<Option<Expr>> {
+        let (f, args) = self.st.app_args(e);
+        let Some(c) = self.st.const_name(f) else { return Ok(None) };
+        let bool_and = self.n("Bool.and");
+        let bool_or = self.n("Bool.or");
+        let cond_n = self.n("cond");
+        let ite_n = self.n("ite");
+        let dite_n = self.n("dite");
+        let bool_true = self.n("Bool.true");
+        let bool_false = self.n("Bool.false");
+        if c == bool_and && args.len() == 2 {
+            let cond = self.whnf(args[0])?;
+            if self.st.is_const_of(cond, bool_true) {
+                return Ok(Some(args[1]));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                return Ok(Some(self.st.cnst(bool_false, &[])));
+            }
+        } else if c == bool_or && args.len() == 2 {
+            let cond = self.whnf(args[0])?;
+            if self.st.is_const_of(cond, bool_true) {
+                return Ok(Some(self.st.cnst(bool_true, &[])));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                return Ok(Some(args[1]));
+            }
+        } else if c == cond_n && args.len() == 4 {
+            let cond = self.whnf(args[1])?;
+            if self.st.is_const_of(cond, bool_true) {
+                return Ok(Some(args[2]));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                return Ok(Some(args[3]));
+            }
+        } else if c == ite_n && args.len() == 5 {
+            let dec_n = self.n("Decidable.decide");
+            let dec = self.st.cnst(dec_n, &[]);
+            let d = self.st.apps(dec, &[args[1], args[2]]);
+            let cond = self.whnf(d)?;
+            if self.st.is_const_of(cond, bool_true) {
+                return Ok(Some(args[3]));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                return Ok(Some(args[4]));
+            }
+        } else if c == dite_n && args.len() == 5 {
+            let dec_n = self.n("Decidable.decide");
+            let dec = self.st.cnst(dec_n, &[]);
+            let d = self.st.apps(dec, &[args[1], args[2]]);
+            let cond = self.whnf(d)?;
+            let one = self.st.lv.one();
+            let bool_n = self.n("Bool");
+            let eq_refl_n = self.n("Eq.refl");
+            let bool_ty = self.st.cnst(bool_n, &[]);
+            let eq_refl = self.st.cnst(eq_refl_n, &[one]);
+            if self.st.is_const_of(cond, bool_true) {
+                let b = self.st.cnst(bool_true, &[]);
+                let refl = self.st.apps(eq_refl, &[bool_ty, b]);
+                let prf_n = self.n("of_decide_eq_true");
+                let prf_fn = self.st.cnst(prf_n, &[]);
+                let prf = self.st.apps(prf_fn, &[args[1], args[2], refl]);
+                return Ok(Some(self.st.beta(args[3], &[prf])));
+            }
+            if self.st.is_const_of(cond, bool_false) {
+                let b = self.st.cnst(bool_false, &[]);
+                let refl = self.st.apps(eq_refl, &[bool_ty, b]);
+                let prf_n = self.n("of_decide_eq_false");
+                let prf_fn = self.st.cnst(prf_n, &[]);
+                let prf = self.st.apps(prf_fn, &[args[1], args[2], refl]);
+                return Ok(Some(self.st.beta(args[4], &[prf])));
+            }
+        }
+        Ok(None)
+    }
+
     /// Lean's `smartUnfoldingReduce?` visits the term under binders and reduces just the matches
     /// marked by the structural recursion compiler.
     fn smart_unfolding_reduce(&mut self, e: Expr) -> R<Option<Expr>> {
@@ -1540,6 +1665,10 @@ impl Meta {
                 Ok(r?.map(|r| (r, false)))
             }
             E::App(..) => {
+                // Do not visit the discarded argument: a marked `match` there may be stuck.
+                if let Some(selected) = self.reduce_smart_unfolding_cond(e)? {
+                    return Ok(self.smart_unfolding_visit(selected, inert)?.map(|(r, _)| (r, false)));
+                }
                 let mut spine = smallvec::SmallVec::<[(Expr, Expr); 8]>::new();
                 let mut head = e;
                 let (mut result, mut pure) = loop {
@@ -1699,8 +1828,17 @@ impl Meta {
             ("land", [a, x]) => a & x,
             ("lor", [a, x]) => a | x,
             ("xor", [a, x]) => a ^ x,
-            ("shiftLeft", [a, x]) => a << crate::or_none!(x.to_usize()),
-            ("shiftRight", [a, x]) => a >> crate::or_none!(x.to_usize()),
+            ("shiftLeft", [a, x]) => {
+                if !self.check_shift_left(a, x, true) {
+                    return Ok(None);
+                }
+                if a.is_zero() {
+                    BigUint::from(0u32)
+                } else {
+                    a << crate::or_none!(x.to_usize())
+                }
+            }
+            ("shiftRight", [a, x]) => x.to_usize().map_or_else(|| BigUint::from(0u32), |s| a >> s),
             _ => return Ok(None),
         };
         Ok(Some(self.mk_nat_big(r)))

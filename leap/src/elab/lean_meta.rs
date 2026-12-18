@@ -10,6 +10,7 @@ mod cbv;
 mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
+pub(in crate::elab) use diagnostics::DeprecationHint;
 pub(in crate::elab) use do_handlers::DoOp;
 mod env;
 pub(crate) mod stock;
@@ -255,8 +256,8 @@ pub struct MetaHost<C: Core> {
     sync_instr: u64,
     /// The parsing calls in progress and `LeapMeta`'s parser helpers.
     parsing: parser::Parsing<C>,
-    /// The parsers written in Lean the native parser runs, by handle (persistent).
-    lean_parsers: Vec<Obj>,
+    /// The parsers written in Lean the native parser runs, by handle (persistent or lazy imported).
+    lean_parsers: Vec<parser::LeanParserSlot>,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
     /// tactic the native elaborator runs in turn continues. A shared cell: the native elaborator reads it through the
     /// meta layer's own handle (`Meta::get`) while a primitive's `&mut Rt` is live, which a store through that
@@ -285,6 +286,12 @@ pub struct MetaHost<C: Core> {
     /// The snapshot task of what each realization of the module logged, by the constant it realized, which a request
     /// replaying the memoized realization logs again (`realizeConst`'s `res.snap?`).
     realization_snapshots: FxHashMap<crate::name::Name, Obj>,
+    /// Changed Lean `EnvExtension` states (for extensions with `replay?`) captured during a realization, replayed
+    /// onto requesting branches when a memoized realization is reused.
+    realization_ext_replays: FxHashMap<crate::name::Name, Vec<env::RealizationExtReplay>>,
+    /// Post-realization extension state snapshots keyed by each realized constant name, served for
+    /// `EnvExtension.getState (asyncMode := .async _) (asyncDecl := d)` across branches (like `matchEqnsExt`).
+    realization_exts: FxHashMap<crate::name::Name, Obj>,
     eval_envs: Vec<env::State>,
     /// The environments of `eval_envs` the running task began with, held for it.
     eval_envs_held: Vec<Obj>,
@@ -488,7 +495,7 @@ impl<C: Core> TaskContext<C> {
                 realizing: h.realizing.clone(),
                 command: h.command,
                 command_aux: h.command_aux,
-                branch_view: crate::meta::BranchState { view: h.exts.none_hidden(), aux_revision: 0 },
+                branch_view: crate::meta::BranchState { view: h.exts.none_hidden(), aux_revision: 0, found: None },
                 adds_native: h.adds_native.clone(),
                 eval_envs: h.eval_envs.clone(),
                 eval_envs_held: held,
@@ -2176,6 +2183,8 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         tasks: Vec::new(),
         const_inits: Vec::new(),
         realization_snapshots: FxHashMap::default(),
+        realization_ext_replays: FxHashMap::default(),
+        realization_exts: FxHashMap::default(),
         eval_envs: Vec::new(),
         eval_envs_held: Vec::new(),
         term_states: Default::default(),
@@ -3653,8 +3662,8 @@ pub(super) fn enter_caller<C: Core, S: env::EnvState>(rt: &mut Rt<MetaHost<C>>, 
 }
 
 /// The end of the native work `enter_caller` began: the view `outer` again.
-pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, mut outer: crate::meta::BranchState) {
-    rt.elab().m.swap_branch_view(&mut outer);
+pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, outer: crate::meta::BranchState) {
+    rt.elab().m.leave_branch_view(outer);
 }
 
 /// Constants of `names` that the engine's view hides (`enter_caller`), which the work adds again in the caller's
@@ -4358,6 +4367,8 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
+    rt.host.realization_ext_replays.clear();
+    rt.host.realization_exts.clear();
     rt.host.section_vars = None;
     rt.host.open_decls_cache = None;
     rt.host.outer_scopes.clear();
@@ -4412,6 +4423,8 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
+    rt.host.realization_ext_replays.clear();
+    rt.host.realization_exts.clear();
     rt.host.info_lasting_exprs.clear();
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
@@ -4465,6 +4478,8 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
+    rt.host.realization_ext_replays.clear();
+    rt.host.realization_exts.clear();
     rt.host.info_lasting_exprs.clear();
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
@@ -5478,10 +5493,14 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     let imports = Obj::array(d.header.direct.iter().map(|i| env::import_obj(Obj::<lean_rt::views::Name>::of_str(&i.module).erase(), i.all, i.public, i.meta)).collect::<Vec<_>>().into_iter()).persist();
     let empty = Obj::array(std::iter::empty()).persist();
     let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| {
-        // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
+        // `ModuleData`: imports, constNames, constants, extraConstNames, entries, constTrie?, extraConstTrie?; isModule.
         let entries = Persistent::of(entries).expect("a mapped image's entries");
-        let mut data = Obj::ctor(0, [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_obj()], 1);
-        data.set_scalar_field::<u8>(5, 0, d.is_module as u8);
+        let mut data = Obj::ctor(
+            0,
+            [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_obj(), Obj::scalar(0), Obj::scalar(0)],
+            1,
+        );
+        data.set_scalar_field::<u8>(7, 0, d.is_module as u8);
         reg.with_root(data.persist())
     };
     let part = |reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usize| {
@@ -6702,7 +6721,13 @@ impl<C: Core> Elab<C> {
                 Entry::Category { cat, decl, behavior } =>
                     Obj::<ParserOLeanEntry>::category(syntax::lean_name_owned(h, *cat), syntax::lean_name_owned(h, *decl), *behavior as u8),
                 Entry::Parser { cat, decl, prio } =>
-                    Obj::<ParserOLeanEntry>::parser(syntax::lean_name_owned(h, *cat), syntax::lean_name_owned(h, *decl), Obj::<lean_rt::view::Nat>::small(*prio as usize)),
+                    Obj::<ParserOLeanEntry>::parser(
+                        syntax::lean_name_owned(h, *cat),
+                        syntax::lean_name_owned(h, *decl),
+                        false,
+                        Obj::<lean_rt::views::FirstTokens>::unknown(),
+                        Obj::<lean_rt::view::Nat>::small(*prio as usize),
+                    ),
             };
             let (k, ns) = match scope {
                 Kind::Global => (0, Obj::<LeanName>::anonymous_impl()),
@@ -7132,9 +7157,16 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("exponent warnings require the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let result = refused.into_iter().try_for_each(|n| {
-            let n = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(n));
-            messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_exponent_warning(rt, spec, n, lean_rt::typed::Erased)).map(drop)
+        let result = refused.into_iter().try_for_each(|w| match w {
+            crate::meta::SafeOpWarning::Exponent(n) => {
+                let n = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(n));
+                messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_exponent_warning(rt, spec, n, lean_rt::typed::Erased)).map(drop)
+            }
+            crate::meta::SafeOpWarning::ShiftLeft(a, n) => {
+                let a = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(a));
+                let n = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(n));
+                messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_shift_left_warning(rt, spec, a, n, lean_rt::typed::Erased)).map(drop)
+            }
         });
         drop(meta);
         result
@@ -8217,8 +8249,9 @@ impl<C: Core> Elab<C> {
     }
 
     /// Stock's checks of an inductive declaration's terms, which `environment::add_inductive` makes before any other,
-    /// whatever its parameter count: each type and then its constructors free of metavariables (`declHasMVars`) and
-    /// free variables (`declHasFVars`), and of `_nested` names (`check_no_nested_aux`). The first refusal.
+    /// whatever its parameter count: each type and then its constructors free of metavariables (`declHasMVars`),
+    /// free variables (`declHasFVars`) and loose bound variables, and of `_nested` names (`check_no_nested_aux`). The
+    /// first refusal.
     pub(super) fn inductive_term_refusal(&mut self, types: &[(Name, crate::expr::Expr, Vec<(Name, crate::expr::Expr)>)]) -> Option<InductRefusal> {
         let nested = self.m.st().names.of("_nested");
         let st = self.m.st_ref();
@@ -8229,6 +8262,9 @@ impl<C: Core> Elab<C> {
             }
             if st.has_fvar(e) {
                 return Some(InductRefusal::Term(4, name, e));
+            }
+            if st.ex.lbr(e) > 0 {
+                return Some(InductRefusal::Other("type checker does not support loose bound variables, replace them with free variables before invoking it".into()));
             }
             if first_named(st, e, true, |n| st.names.root(n) == nested).is_some() {
                 return Some(InductRefusal::Other(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", st.names.display(name))));
@@ -8292,12 +8328,45 @@ impl<C: Core> Elab<C> {
         Ok(names)
     }
 
+    /// Stock's refusal of an inductive declaration of `types` whose terms pass `inductive_term_refusal` and whose
+    /// parameter count is beyond the kernel's index range (`small` when the count is still a scalar `Nat`), which every
+    /// such declaration meets, in `environment::add_inductive`'s order: a count stock can hold
+    /// (`check_uniform_ind_occs`); each occurrence of the block's types in a constructor applied to all the parameters,
+    /// which no application has as many arguments as (the first occurrence in `for_each`'s order); a type at all, then
+    /// the parameters of the first type, which has fewer binders (`elim_nested_inductive_fn`). The kernel exception's
+    /// message.
+    pub(super) fn wide_inductive_refusal(&mut self, small: bool, types: &[(Name, crate::expr::Expr, Vec<(Name, crate::expr::Expr)>)]) -> String {
+        if !small {
+            return "invalid inductive datatype, number of parameters is too big".into();
+        }
+        let st = self.m.st_ref();
+        let block: Vec<Name> = types.iter().map(|t| t.0).collect();
+        for &(_, c) in types.iter().flat_map(|t| &t.2) {
+            if let Some(n) = first_named(st, c, false, |n| block.contains(&n)) {
+                return format!("invalid occurrence of datatype '{}' being declared: it must be applied to the parameters and universe levels of the mutual declaration", st.names.display(n));
+            }
+        }
+        if types.is_empty() {
+            return "invalid empty (mutual) inductive datatype declaration, it must contain at least one inductive type.".into();
+        }
+        "invalid inductive datatype declaration, incorrect number of parameters".into()
+    }
+
     /// Expand term macros while preserving the original syntax for elaborators that inspect it.
     pub(crate) fn expand_term_macros(&mut self, stx: &Stx) -> crate::meta::R<Stx> {
         let names = &mut self.m.st().names;
         let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do",
             "Lean.Parser.Term.precheckedQuot", "Lean.Parser.Tactic.quotSeq"].map(|s| names.of(s));
-        expand_go(self, &unexpanded, stx)
+        expand_go(self, &unexpanded, stx, false)
+    }
+
+    /// Lean's `expandMacrosReportingDeprecated`: `expand_term_macros`, each expansion made under its macro stack entry
+    /// and reporting the syntax it expands when its kind is deprecated (`expandMacroReportingDeprecated?`).
+    pub(crate) fn expand_term_macros_reporting_deprecated(&mut self, stx: &Stx) -> crate::meta::R<Stx> {
+        let names = &mut self.m.st().names;
+        let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do",
+            "Lean.Parser.Term.precheckedQuot", "Lean.Parser.Tactic.quotSeq"].map(|s| names.of(s));
+        expand_go(self, &unexpanded, stx, true)
     }
 
     /// Pre-parsed declarations use their imported module's parser environment.
@@ -8654,6 +8723,7 @@ impl<C: Core> Elab<C> {
                 "Lean.Parser.Term.trailing_parser" => Some("Lean.Elab.Term.elabTrailingParserMacro"),
                 "Lean.Parser.Term.contractEPosts" => Some("Lean.Elab.Tactic.Do.elabContractEPosts"),
                 "Lean.Html.Syntax.html%" => Some("Lean.Elab.Html._aux_Lean_Data_Html_Elab___elabRules_Lean_Html_Syntax_html%_1"),
+                "listTreeLit" => Some("Lean.Elab.Term.elabListLitAux"),
                 _ => None,
             };
             builtin.and_then(|name| meta.rt.find_str(name)).into_iter().collect()
@@ -8834,17 +8904,25 @@ lean_rt::prim! {
     }
 }
 
-fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx) -> crate::meta::R<Stx> {
+fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx, report: bool) -> crate::meta::R<Stx> {
     use crate::syntax::{Node, Syntax};
     let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
     // A quotation elaborates its own antiquotations. Its quoted syntax retains command and term macros as data.
     if unexpanded.contains(k) || super::syntax_cmds::quot::is_quotation_kind(&e.m.st_ref().names, *k) {
         return Ok(s.clone());
     }
-    if let Some(expanded) = e.with_ref(s, |me| me.lean_meta_expand_macro(s).transpose())? {
-        return expand_go(e, unexpanded, &expanded);
+    let expanded = e.with_ref(s, |me| match me.lean_meta_expand_macro(s) {
+        Some(r) if report => me.check_deprecated_syntax(s).and(r).map(Some),
+        r => r.transpose(),
+    })?;
+    if let Some(expanded) = expanded {
+        return if report {
+            e.with_macro_stack_entry(s, &expanded, |e| expand_go(e, unexpanded, &expanded, report))
+        } else {
+            expand_go(e, unexpanded, &expanded, report)
+        };
     }
-    let args = args.iter().map(|a| expand_go(e, unexpanded, a)).collect::<Result<Vec<_>, _>>()?;
+    let args = args.iter().map(|a| expand_go(e, unexpanded, a, report)).collect::<Result<Vec<_>, _>>()?;
     Ok(Syntax::with_info(Node::Node(*k, args), s.1))
 }
 

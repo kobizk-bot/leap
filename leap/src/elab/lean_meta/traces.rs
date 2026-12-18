@@ -63,6 +63,23 @@ pub(super) fn with_command_traces<C: Core, T>(
     Ok(result)
 }
 
+/// Traces from a tactic or term elaborator invoked from Lean belong to the calling Core state's trace state.
+pub(super) fn with_core_traces<C: Core, T>(
+    rt: &mut Rt<MetaHost<C>>, state: Ref<'_, lean_rt::view::StRef<lean_rt::views::CoreState>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T,
+) -> lean_rt::interp::R<T> {
+    let outer = std::mem::take(&mut rt.elab().traces);
+    let outer_floor = std::mem::replace(&mut rt.elab().trace_floor, 0);
+    let result = f(rt);
+    rt.elab().trace_floor = outer_floor;
+    if let Some(traces) = std::mem::replace(&mut rt.elab().traces, outer).0 {
+        if !traces.entries.is_empty() {
+            let entries = Obj::array_of(traces.entries.into_iter());
+            state.take_with(rt, |rt, st| Ok((lean_rt::calls::append_native_meta_traces(rt, st, entries.borrow())?, ())))?;
+        }
+    }
+    Ok(result)
+}
+
 #[derive(Default)]
 struct Captured {
     entries: Vec<Obj<lean::TraceElem>>,

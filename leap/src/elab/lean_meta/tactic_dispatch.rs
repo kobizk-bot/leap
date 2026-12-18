@@ -139,7 +139,9 @@ impl<C: Core> Meta<C> {
             el.info.assignment = failed.holes;
             return Err(failed.exception);
         }
-        err(format!("Unexpected syntax\n  {kind}"))
+        // `throwExs`' `throwNotAccepted m!"Unexpected syntax{indentD stx}"`.
+        use crate::meta::msg_data::MsgData;
+        self.rt.elab().with_ref(stx, |el| el.throw_msg(crate::md!["Unexpected syntax", MsgData::Nest(2, Box::new(crate::md![MsgData::Line, MsgData::Syntax(stx.clone())]))]))
     }
 
     /// A declined handler leaves no failure for throwExs. Runtime faults in the bridge

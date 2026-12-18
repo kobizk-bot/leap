@@ -487,7 +487,8 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
         }
     }
     let (track, univ_approx, in_tc) = (mctx.track_zeta_delta(), mctx.univ_approx(), mctx.in_type_class_resolution());
-    let can_unfold: Option<crate::meta::CanUnfold> = mctx.custom_can_unfold_predicate().get().map(|custom| {
+    let can_unfold: Option<(crate::meta::CanUnfold, u64)> = mctx.custom_can_unfold_predicate().get().map(|custom| {
+        let id = custom.addr() as u64;
         // The predicate and configuration, and the caller's Core context and state, held by the closure.
         let (p, cfg) = (custom.to_owned(), mctx.keyed_config().config().to_owned());
         let (core_ctx, csref) = (m.cctx.to_owned(), m.csref.to_owned());
@@ -495,7 +496,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
         let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
         // The elaborators the predicate's calls hold the lending engine's data in, pooled on `MetaHost` across calls.
         let held = std::rc::Rc::clone(&rt.host.can_unfold_elabs);
-        std::rc::Rc::new(move |engine: &mut crate::meta::Meta, n: crate::name::Name| {
+        let f = std::rc::Rc::new(move |engine: &mut crate::meta::Meta, n: crate::name::Name| {
             // The engine lends itself to the predicate, whose Lean code runs on an elaborator of its own holding the
             // engine's data for the call.
             let mut el = match held.borrow_mut().pop() {
@@ -534,7 +535,8 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
             std::mem::swap(el.m.engine(), engine);
             held.borrow_mut().push(el);
             r
-        }) as crate::meta::CanUnfold
+        }) as crate::meta::CanUnfold;
+        (f, id)
     });
     let key = mctx.keyed_config().key();
     let mark = rt.elab().m.lean_fresh();
@@ -550,8 +552,9 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
     let su = super::options::smart_unfolding_cached(rt, m.cctx);
     let smart_unfolding = rt.elab().m.enter_smart_unfolding(su);
+    let outer_refused = rt.elab().m.take_refused_exponents();
     Ok(EnteredMeta { m, outer_budget, config: Some(config), pending, entry_postponed, reduction,
-        outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
+        outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None, outer_refused })
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
@@ -632,6 +635,8 @@ pub(super) struct EnteredMeta<'a> {
     branch: Option<crate::meta::BranchState>,
     /// Native records that the callback adds to the caller's Core environment.
     records: Option<super::layers::Entered>,
+    /// Any `refused_exponents` queued by an enclosing native call, restored on exit so nested calls cannot steal them.
+    outer_refused: Vec<crate::meta::SafeOpWarning>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -646,7 +651,8 @@ fn enter_independent<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<Enter
     };
     let pending = rt.elab().m.replace_postponed_levels(pending);
     Ok(EnteredMeta { m, outer_budget, config: None, pending, entry_postponed, reduction: None,
-        outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
+        outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None,
+        outer_refused: Vec::new() })
 }
 
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
@@ -718,6 +724,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     super::messages::leave(rt, scope)?;
     written?;
     let refused = rt.elab().m.take_refused_exponents();
+    rt.elab().m.restore_refused_exponents(old.outer_refused);
     // A call that reached `maxRecDepth` returned Lean's runtime exception; the limit is the caller's again.
     rt.elab().m.take_rec_depth_exceeded();
     if publish {
@@ -739,13 +746,45 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     add_zeta_delta_fvar_ids(rt, m.sref, Obj::array_of(ids.into_iter()))
 }
 
-/// The warnings of Lean's `checkExponent` for the exponents a call refused (`Leap.warnExponent`), in the caller's Core
+/// Flush any queued exponent/shift warnings into `cctx`/`csref` before invoking a Lean callback
+/// (so a callback's own `Core.saveState`/`restore` does not roll back warnings logged earlier).
+pub(super) fn flush_refused_exponents<C: Core>(
+    rt: &mut Rt<H<C>>,
+    cctx: Ref<'_, lean::CoreContext>,
+    csref: Ref<'_, StRef<lean::CoreState>>,
+) -> R<()> {
+    let refused = rt.elab().m.take_refused_exponents();
+    if refused.is_empty() {
+        return Ok(());
+    }
+    log_refused_exponents_to(rt, cctx, csref, refused)
+}
+
+/// The warnings of Lean's `checkExponent`/`checkShiftLeft` for operations a call refused, in the caller's Core
 /// context and state (borrowed): its reference, and its message log's kinds logged once.
-fn log_refused_exponents<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>, refused: Vec<num_bigint::BigUint>) -> R<()> {
-    for n in refused {
-        let n = Obj::<Nat>::of_big(num_bigint::BigInt::from(n));
-        let r = lean_rt::calls::warn_exponent(rt, n, m.cctx, m.csref, Erased)?;
-        if r.borrow().tag() != 0 { return trap("logging an exponent warning threw an exception"); }
+fn log_refused_exponents<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>, refused: Vec<crate::meta::SafeOpWarning>) -> R<()> {
+    log_refused_exponents_to(rt, m.cctx, m.csref, refused)
+}
+
+fn log_refused_exponents_to<C: Core>(
+    rt: &mut Rt<H<C>>,
+    cctx: Ref<'_, lean::CoreContext>,
+    csref: Ref<'_, StRef<lean::CoreState>>,
+    refused: Vec<crate::meta::SafeOpWarning>,
+) -> R<()> {
+    for w in refused {
+        let r = match w {
+            crate::meta::SafeOpWarning::Exponent(n) => {
+                let n = Obj::<Nat>::of_big(num_bigint::BigInt::from(n));
+                lean_rt::calls::warn_exponent(rt, n, cctx, csref, Erased)?
+            }
+            crate::meta::SafeOpWarning::ShiftLeft(a, n) => {
+                let a = Obj::<Nat>::of_big(num_bigint::BigInt::from(a));
+                let n = Obj::<Nat>::of_big(num_bigint::BigInt::from(n));
+                lean_rt::calls::warn_shift_left(rt, a.borrow(), n, cctx, csref, Erased)?
+            }
+        };
+        if r.borrow().tag() != 0 { return trap("logging an exponent/shift warning threw an exception"); }
     }
     Ok(())
 }
@@ -1824,9 +1863,10 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
 /// `synthInstance? ty` in the caller's `MetaM` (`m`).
-fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<Opt<lean::Expr>>>> {
+fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, max: Ref<'_, Opt<Nat>>, m: MetaRefs<'_>) -> R<Obj<IoResult<Opt<lean::Expr>>>> {
     let old = m.enter(rt)?;
     let ty = entered_try!(rt, old, to_expr_here(rt, ty));
+    let max_override = max.get().map(|n| n.to_machine().unwrap_or(u64::MAX));
     // `Meta.Context.localInstances`: the context's instances Lean leaves out (`withLCtx lctx rest`, as Qq's
     // `isRedundantLocalInst?` does) are not candidates.
     let mut lean_insts: Vec<u32> = Vec::new();
@@ -1848,9 +1888,14 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
     let env = state_env(m.csref);
     let exporting = entered_try!(rt, old, super::env::Env::of(env.borrow())).exporting();
     let r = traced_meta(rt, m.cctx, |rt| {
-        super::overlay::with_synth(rt, env, |rt| {
+        let saved_max = max_override.map(|limit| std::mem::replace(&mut rt.elab().m.opts_mut().synth_max_size, limit));
+        let res = super::overlay::with_synth(rt, env, |rt| {
             Ok(rt.elab().with_exporting(exporting, |elab| elab.m.synth_instance(ty)))
-        })
+        });
+        if let Some(prev) = saved_max {
+            rt.elab().m.opts_mut().synth_max_size = prev;
+        }
+        res
     });
     rt.elab().m.set_lctx(c);
     let r = entered_try!(rt, old, r);
@@ -2416,10 +2461,11 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     } else { None };
     let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, tctx.recover());
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt|
-        super::options::with_core(rt, t.m.cctx, t.m.csref, |e| {
-            let lctx = e.m.lctx();
-            e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
-        }))).and_then(|r| r);
+        super::traces::with_core_traces(rt, t.m.csref, |rt|
+            super::options::with_core(rt, t.m.cctx, t.m.csref, |e| {
+                let lctx = e.m.lctx();
+                e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
+            })).and_then(|r| r))).and_then(|r| r);
     if let Some(reference) = outer_ref { rt.elab().reference = reference; }
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().tactic_recover = outer_recover;
@@ -2816,6 +2862,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj
             lean_rt::calls::mk_auto_bound_exception(rt, n)?
         }
         Ok(Caught::Stuck) => lean_rt::calls::mk_stuck_exception(rt, Obj::scalar(0))?,
+        Ok(Caught::StringLitToCtor) => lean_rt::calls::mk_string_lit_to_ctor_exception(rt, Obj::scalar(0))?,
         Ok(Caught::Postpone) => lean_rt::calls::mk_postpone_exception(rt, Obj::scalar(0))?,
         Ok(Caught::AbortTerm) => lean_rt::calls::mk_abort_term_exception(rt, Obj::scalar(0))?,
         Ok(Caught::Abort) => lean_rt::calls::mk_abort_command_exception(rt, Obj::scalar(0))?,
@@ -2845,6 +2892,7 @@ enum CommandEntry {
 fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cctx: Ref<'_, lean::CommandContext>, csref: Ref<'_, StRef<lean::CommandState>>, entry: CommandEntry) -> R<Obj<IoResult<Any>>> {
     let stx = super::parser::stx_of(&mut rt.host, syntax)?;
     let suppress = cctx.suppress_elab_errors();
+    let check_deprecated = crate::elab::DeprecationCheck::of_lean_index(cctx.check_deprecated());
     csref.with_value(rt, |st| super::advance_macro_scope(st.next_macro_scope()))?;
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
@@ -2860,8 +2908,9 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     };
     let outer_indices = state::replace_projection_counters(rt, (0, 0));
     let command = std::mem::replace(&mut rt.host.command, false);
-    // The caller's `suppressElabErrors` (`Command.Context`) is the command's.
+    // The caller's `suppressElabErrors` and `checkDeprecated` (`Command.Context`) are the command's.
     let outer_suppress = std::mem::replace(&mut rt.elab().suppress_elab_errors, suppress);
+    let outer_check_deprecated = std::mem::replace(&mut rt.elab().check_deprecated, check_deprecated);
     let forward_depth = rt.host.forward_depth;
     rt.host.forward_depth += 1;
     let scope = super::messages::enter(rt, super::messages::Caller::Command(csref.to_owned()));
@@ -2873,6 +2922,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     let enabled = rt.elab().info.enabled;
     let outer_info = std::mem::take(&mut rt.elab().info);
     rt.elab().info.enabled = enabled;
+    let outer_scope_options = rt.elab().scope.options.clone();
     let r = forwarded_command(rt, syntax, cctx, csref, &stx, entry);
     rt.elab().info = outer_info;
     rt.elab().m.engine().restore_command_settings(outer_meta_settings);
@@ -2882,11 +2932,15 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.host.forward_depth = forward_depth;
     rt.host.command = command;
     rt.elab().suppress_elab_errors = outer_suppress;
+    rt.elab().check_deprecated = outer_check_deprecated;
     state::replace_projection_counters(rt, outer_indices);
     rt.elab().m.replace_core_budget(outer_budget);
     rt.host.sync.resume_command(outer);
     // The scopes the elaborator leaves are the caller's.
     let scopes = super::scopes::all(rt);
+    // `forwarded_command`'s `with_native_from` restored `m.opts()` to the outer command's; restore
+    // `scope.options` so `options::caller(rt)` stays in sync with `m.opts()`.
+    rt.elab().scope.options = outer_scope_options;
     let (scopes, set) = match scopes {
         Ok(l) => (Ok(()), Some(l)),
         Err(e) => (Err(e), None),
@@ -3130,7 +3184,8 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     let let_recs0 = rt.elab().let_recs_to_lift.len();
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt|
         with_error_recovery(rt, t.tctx, |rt| with_term_levels(rt, t.tsref, |rt|
-            super::options::with_core(rt, t.m.cctx, t.m.csref, |e| e.elab_term(&stx, expected, catch, implicit))))).and_then(|r| r);
+            super::traces::with_core_traces(rt, t.m.csref, |rt|
+                super::options::with_core(rt, t.m.cctx, t.m.csref, |e| e.elab_term(&stx, expected, catch, implicit))).and_then(|r| r)))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().may_postpone = outer;
@@ -3728,6 +3783,20 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `Expr.eqvBudgeted`.
+    pub(super) fn eqv_budgeted[C: Core](rt: H<C>) for lean_rt::overrides::ExprEqvBudgeted => (x, y, budget, _w) -> u8 {
+        terms::eq_budgeted(rt, x, y, false, budget)
+    }
+}
+
+lean_rt::prim! {
+    /// `Expr.equalBudgeted`.
+    pub(super) fn equal_budgeted[C: Core](rt: H<C>) for lean_rt::overrides::ExprEqualBudgeted => (x, y, budget, _w) -> u8 {
+        terms::eq_budgeted(rt, x, y, true, budget)
+    }
+}
+
+lean_rt::prim! {
     /// `Expr.findExtImpl? (p : @&) (e : @&)`.
     pub(super) fn find_ext[C: Core](rt: H<C>) for lean_rt::overrides::ExprFindExtImpl => (p, e) -> Obj<Opt<lean::Expr>> {
         find_of(rt, p, e, true)
@@ -4080,12 +4149,28 @@ lean_rt::prim! {
     }
 }
 
+/// Whether `e` is an `Expr.fvar` (as a Lean object or a `K_EXPR` handle).
+fn is_fvar_expr(e: Ref<'_, lean::Expr>) -> bool {
+    e.erase()
+        .external_word()
+        .map_or(e.erase().obj_tag(), |(k, _)| handles::handle_tag(k))
+        == handles::tags::FVAR
+}
+
+/// Whether `m`'s `localInstances` are all `Expr.fvar`s (e.g. `Lean.Meta.Deriving` pushes metavariable
+/// local instances, which fall back to Lean's `synthInstance?` where non-fvar local instances are supported).
+fn local_instances_are_fvars(m: MetaRefs<'_>) -> bool {
+    m.ctx.local_instances().iter().all(|inst| is_fvar_expr(inst.fvar()))
+}
+
 lean_rt::prim! {
     /// `synthInstance? (type) (maxResultSize?)` and `synthInstanceCore?` in `MetaM`.
     fn synth_instance[C: Core](rt: H<C>) for lean_rt::overrides::MetaSynthInstance => (ty, max, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::Expr>>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
-        synth_instance_of(rt, ty.borrow(), m)
+        if !m.native(rt) || !local_instances_are_fvars(m) || super::options::check_cache_hits(m.cctx) {
+            return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w));
+        }
+        synth_instance_of(rt, ty.borrow(), max.borrow(), m)
     }
 }
 
@@ -4093,8 +4178,10 @@ lean_rt::prim! {
     /// `synthInstanceCore? (type) (maxResultSize?)` in `MetaM`.
     fn synth_instance_core[C: Core](rt: H<C>) for lean_rt::overrides::MetaSynthInstanceCore => (ty, max, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::Expr>>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
-        synth_instance_of(rt, ty.borrow(), m)
+        if !m.native(rt) || !local_instances_are_fvars(m) || super::options::check_cache_hits(m.cctx) {
+            return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w));
+        }
+        synth_instance_of(rt, ty.borrow(), max.borrow(), m)
     }
 }
 

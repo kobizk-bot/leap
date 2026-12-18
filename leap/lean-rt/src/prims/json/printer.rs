@@ -34,6 +34,7 @@ fn quoted(out: &mut String, text: &str) {
 /// JsonNumber.toString bounds its decimal part by nine plus the mantissa's digit count.
 fn number(out: &mut String, value: Ref<'_, JsonNumber>) {
     let mantissa = value.mantissa().downcast::<Int>().expect("a JSON number's mantissa is an Int").big().to_string();
+    if mantissa == "0" { out.push('0'); return; }
     let exponent = value.exponent().big();
     if exponent == 0.into() { out.push_str(&mantissa); return; }
     let digits = mantissa.strip_prefix('-').unwrap_or(&mantissa);

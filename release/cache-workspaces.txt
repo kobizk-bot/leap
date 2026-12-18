@@ -1,7 +1,5 @@
 # NAME SOURCE: the workspaces whose dependencies each release's binary cache holds (release/cache.sh). SOURCE is a
 # directory under release/cache-workspaces/ or a git URL@REV.
-# mathlib: `lake new foo math` under leanprover/lean4:v4.36.0 (Mathlib's v4.36.0, fc4f59e577), its root importing all of
+# mathlib: `lake new foo math` under leanprover/lean4:v4.37.0 (Mathlib's v4.37.0, b19a33db33), its root importing all of
 # Mathlib.
 mathlib cache-workspaces/mathlib
-# formal-mathfin on Lean v4.36.0 (Mathlib v4.36.0, fc4f59e577).
-formal-mathfin https://github.com/formal-applied-math/formal-mathfin@d8e323a94585bfd56be3ea03756f5706c3c8c118

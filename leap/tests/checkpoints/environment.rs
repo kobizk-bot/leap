@@ -2022,3 +2022,10 @@ theorem let_bound_nomatch_with_dep (n : Nat) : True := by
 fn inductive_declaration_terms_are_checked_first() {
     check_project(&[("Aeneas", include_str!("../fixtures/inductive_term_checks.lean"))]);
 }
+
+/// `addDecl` of an inductive declaration refuses loose bound variables in a type or constructor with Lean 4.37's
+/// exception, after the metavariable and free-variable checks of the same term and before any other check.
+#[test]
+fn inductive_declaration_loose_bound_variables_are_checked_first() {
+    check_project(&[("Aeneas", include_str!("../fixtures/inductive_loose_bvar_checks.lean"))]);
+}

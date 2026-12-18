@@ -61,6 +61,9 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_get(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
+        if r.is_persistent() || r.is_shared_cell() {
+            mark_impure();
+        }
         Ok(r.read_ref_cell(false))
     }
 }
@@ -73,6 +76,7 @@ crate::prim! {
 
 /// Store an owned value with the same escaped-cell handling as `ST.Prim.Ref.put`.
 pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<()> {
+    mark_impure();
     rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
         let previous = rt.taken.remove(&reference.addr()).unwrap_or(bx(0) as usize);
@@ -86,6 +90,7 @@ pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<()>
 }
 /// Replace a cell's value, transferring its previous reference to the caller.
 pub fn swap_ref<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<Obj> {
+    mark_impure();
     rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
         let previous = reference.read_ref_cell(false);
@@ -103,6 +108,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
+        mark_impure();
         rt.note_ref_before_write(r);
         let value = r.read_ref_cell(true);
         // A converted cell's next write replaces what this takes (`Ref.modify` takes, then puts).
@@ -131,7 +137,7 @@ crate::prim! {
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
     mark_impure();
-    if t.is_shared_cell() { return force_shared_thunk(rt, t); }
+    if t.is_shared_cell() || t.is_task_shared_thunk() { return force_shared_thunk(rt, t); }
     if let Some(v) = t.thunk_value_owned() { return Ok(v); }
     let f = t.thunk_take_local_closure();
     let v = rt.apply_obj::<Obj>(f, [Obj::scalar(0)])?;
@@ -143,17 +149,34 @@ pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
 fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
     loop {
         if let Some(v) = thunk.thunk_value_owned() { return Ok(v); }
-        let Some(function) = thunk.thunk_take_shared_closure() else {
-            std::thread::yield_now();
-            continue;
+        let shared = thunk.is_shared_cell();
+        let function = if shared {
+            let Some(f) = thunk.thunk_take_shared_closure() else {
+                std::thread::yield_now();
+                continue;
+            };
+            f
+        } else {
+            thunk.thunk_take_local_closure()
         };
+        // Which thread first forces a shared or persistent thunk depends on scheduling, so its evaluation
+        // does not count toward that thread's heartbeats (Lean 4.37 `lean_thunk_get_core`, object.cpp:558-571).
+        let beats = H::heartbeats(rt);
         // The application consumes its reference to the closure. Keep one to restore on a runtime trap.
         let result = rt.apply_obj::<Obj>(function.clone(), [Obj::scalar(0)])
-            .and_then(|value| retain_stored(rt, value, bx(0) as usize));
+            .and_then(|value| if shared { retain_stored(rt, value, bx(0) as usize) } else { stored(rt, thunk, value) });
+        H::set_heartbeats(rt, beats);
+        let now_shared = thunk.is_shared_cell();
         match result {
-            Ok(value) => return Ok(thunk.thunk_publish_shared_value(value)),
+            Ok(value) => return Ok(if now_shared {
+                thunk.thunk_publish_shared_value(value)
+            } else {
+                thunk.thunk_set_local_value(value)
+            }),
             Err(error) => {
-                thunk.thunk_restore_shared_closure(function);
+                if now_shared {
+                    thunk.thunk_restore_shared_closure(function);
+                }
                 return Err(error);
             }
         }
@@ -375,9 +398,9 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `isExclusiveUnsafe (a : @& α)`: whether `a` is an object with a single reference.
+    /// `isExclusiveUnsafe (a : @& α)`: whether `a` is a scalar or an object with a single reference (Lean 4.37 `lean.h`).
     pub(crate) fn is_exclusive_obj(rt, _t: Erased, a: Ref) -> bool {
-        Ok(!a.is_scalar() && !a.is_shared())
+        Ok(a.is_scalar() || !a.is_shared())
     }
 }
 crate::prim! {
@@ -520,15 +543,19 @@ crate::prim! {
     /// `Lean.Compiler.FFI.getBuiltinLinkerFlags (linkStatic)`.
     pub(crate) fn linker_flags(rt, link_static: u8) -> Obj {
         Ok(Obj::string(if link_static != 0 {
-            "  -Wl,--start-group -lleancpp -lLean -Wl,--end-group -lStd -Wl,--start-group -lInit -lleanrt -Wl,--end-group -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -lLake -lLeanExport -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
+            "  -Wl,--start-group -lleancpp -lLean -Wl,--end-group -lStd -Wl,--start-group -lInit -lleanrt -Wl,--end-group -lcadical -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -lLake -lLeanExport -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
         } else {
-            "  -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -Wl,--as-needed -lLake_shared -Wl,--no-as-needed -Wl,-Bsymbolic -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
+            "  -lcadical -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -Wl,--as-needed -lLake_shared -Wl,--no-as-needed -Wl,-Bsymbolic -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
         }))
     }
 }
 konst!(
-    /// `Lean.openSSLVersionFn`: OpenSSL 3.6.0's `OPENSSL_VERSION_NUMBER`.
-    openssl_version, 0x3060_0000
+    /// `Lean.openSSLVersionFn`: OpenSSL 4.1.0's `OPENSSL_VERSION_NUMBER`.
+    openssl_version, 0x4010_0000
+);
+konst!(
+    /// `Lean.openSSLLinkedVersionFn`: OpenSSL 4.1.0's `OpenSSL_version_num()`.
+    openssl_linked_version, 0x4010_0000
 );
 
 // `Lean.Dynlib`: shared libraries, loaded with `RTLD_GLOBAL` as stock loads them.

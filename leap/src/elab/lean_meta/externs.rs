@@ -17,6 +17,9 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         ts("lean_expr_dbg_to_string", Opaque, boundary::dbg_to_string::<C>()),
         ts("lean_expr_equal", Opaque, boundary::equal::<C>()),
         ts("lean_expr_eqv", Opaque, boundary::eqv::<C>()),
+        ts("lean_expr_equal_budgeted", Opaque, boundary::equal_budgeted::<C>()),
+        ts("lean_expr_eqv_budgeted", Opaque, boundary::eqv_budgeted::<C>()),
+        ts("lean_expr_instantiate_level_params", Opaque, super::terms::levels::instantiate_level_params_ext::<C>()),
         ts("lean_find_ext_expr", Opaque, boundary::find_ext::<C>()),
         ts("lean_find_expr", Opaque, boundary::find::<C>()),
         ts("lean_expr_has_loose_bvar", Opaque, boundary::has_loose_bvar::<C>()),
@@ -53,6 +56,12 @@ pub fn table<C: Core>() -> Vec<Extern<MetaHost<C>>> {
         ts("lean_eval_const", Opaque, env::eval_const::<C>()),
         t("lean_eval_main", "_private.Lean.Shell.0.Lean.runMain", Opaque, env::run_main::<C>()),
         ts("lean_run_init", Opaque, env::run_init::<C>()),
+        ts("lean_mark_non_native_module", Opaque, env::mark_non_native_module::<C>()),
+        ts("lean_imported_consts_cache_new", Opaque, env::imported_consts_cache_new::<C>()),
+        ts("lean_imported_consts_find_entry_cached", Opaque, env::imported_consts_find_entry_cached::<C>()),
+        ts("lean_imported_consts_find_mod_idx_cached", Opaque, env::imported_consts_find_mod_idx_cached::<C>()),
+        ts("lean_imported_extra_consts_find_entry_cached", Opaque, env::imported_extra_consts_find_entry_cached::<C>()),
+        ts("lean_imported_extra_consts_find_mod_idx_cached", Opaque, env::imported_extra_consts_find_mod_idx_cached::<C>()),
     ]
 }
 

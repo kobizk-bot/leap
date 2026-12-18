@@ -148,6 +148,15 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
     }
+    fn expand_macro_reporting_deprecated(&mut self, stx: &Stx) -> Option<R<Stx>> {
+        self.e.expand_macro_reporting_deprecated(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
+    }
+    fn with_macro_stack_entry<T>(&mut self, stx: &Stx, new: &Stx, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.e.term_reader.expansions.push_back((stx.to_syntax(), new.to_syntax()));
+        let r = f(self);
+        self.e.term_reader.expansions.pop_back();
+        r
+    }
     fn has_cdot(&self, stx: &Stx) -> bool {
         self.e.has_cdot(&stx.to_syntax(), None)
     }
@@ -171,6 +180,22 @@ impl<C: Core> Host for ElabHost<'_, C> {
     }
     fn alias(&self, n: Name) -> Option<AliasInfo> {
         self.view.aliases.get(&n).copied()
+    }
+    fn check_deprecated_const(&mut self, stx: &Stx, c: Name) -> R<()> {
+        let e = self.e.m.st().cnst(c, &[]);
+        self.e.check_term_deprecation(&stx.to_syntax(), e, None, crate::elab::lean_meta::DeprecationHint::Ident).map_err(super::Error::from)
+    }
+    fn with_deprecation_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let prev = self.e.check_deprecated;
+        if deprecated {
+            self.e.check_deprecated = crate::elab::DeprecationCheck::None;
+        }
+        let r = f(self);
+        self.e.check_deprecated = prev;
+        r
+    }
+    fn is_deprecated_syntax(&mut self, kind: Name) -> bool {
+        self.e.deprecated_syntax_of(kind).ok().flatten().is_some()
     }
 }
 
@@ -504,15 +529,17 @@ impl<C: Core> Elab<C> {
         let mut after_attrs = Vec::new();
         for (decl, attrs) in out.attrs {
             let attrs = self.command_syntax(&attrs)?;
-            for inst in self.elab_attr_instances(attrs.arg(1).args())? {
+            let insts = self.elab_decl_attrs(&attrs)?;
+            let deprecated = insts.iter().any(|a| self.attr_named(a, "deprecated"));
+            for inst in insts {
                 let attr = self.attr_inst_name(&inst);
                 let name = self.m.st().names.str(Name::ANON, &attr);
                 if self.lean_attr_time(name) == crate::elab::lean_meta::AttrTime::BeforeElaboration {
                     let before = self.aux_decls.len();
-                    self.with_aux_name_base(decl, |me| me.apply_attr(decl, &inst))?;
+                    self.with_deprecation_context(deprecated, |me| me.with_aux_name_base(decl, |me| me.apply_attr(decl, &inst)))?;
                     self.commit_aux_since(before)?;
                 } else {
-                    after_attrs.push((decl, inst));
+                    after_attrs.push((decl, inst, deprecated));
                 }
             }
         }
@@ -589,23 +616,31 @@ impl<C: Core> Elab<C> {
             self.lean_meta_parser_entries(&entries)?;
         }
         // The doc comments, as the elaboration of the definitions the command expands to adds them.
-        for (decl, doc) in out.docs {
-            let doc = self.command_syntax(&doc)?;
+        // Compile before Verso docstrings (`addAndCompileNonRec` compiles before `addPreDefDocs`).
+        let docs: Vec<(Name, Syntax)> = out.docs.into_iter().map(|(decl, doc)| Ok((decl, self.command_syntax(&doc)?))).collect::<crate::meta::R<_>>()?;
+        let verso = self.m.n("Lean.Parser.Command.versoCommentBody");
+        if !registered && docs.iter().any(|(_, doc)| doc.arg(1).kind() == verso) {
+            let saved_aux = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone(), self.command_aux_name_idx);
+            let r = self.compile_queued(self.compile_queue.len());
+            (self.aux_name_base, self.aux_name_idx, self.aux_name_parents, self.command_aux_name_idx) = saved_aux;
+            r?;
+        }
+        for (decl, doc) in docs {
             // A syntax declaration's comment documents no parameters.
             let binders = Syntax::node(self.k.null, Vec::new());
             self.add_doc_comment(decl, doc, binders)?;
         }
         // The declarations' other attributes after type checking, before the parser attributes (applied after
         // compilation) register the parsers and their kinds.
-        for (decl, inst) in after_attrs {
-            self.with_aux_name_base(decl, |me| {
+        for (decl, inst, deprecated) in after_attrs {
+            self.with_deprecation_context(deprecated, |me| me.with_aux_name_base(decl, |me| {
                 if me.attr_after_compilation(&inst) {
                     me.defer_attribute(decl, &inst);
                     Ok(())
                 } else {
                     me.apply_attr(decl, &inst)
                 }
-            })?;
+            }))?;
         }
         // Otherwise Lean's parser extension takes up a parser and the node kinds it adds once the parser's
         // declaration is compiled: the parser attribute applies after compilation, and adds them.
@@ -635,7 +670,8 @@ impl<C: Core> Elab<C> {
         for (k, decl, kind) in out.macros {
             // Lean's `[macro k]` entry, which Lean code and the importers' macro expansion read, once `decl` is compiled.
             let inst = self.attr_instance("macro", k, kind);
-            self.defer_attribute(decl, &inst);
+            let deprecated = self.deprecated_syntax_of(k)?.is_some();
+            self.with_deprecation_context(deprecated, |me| me.defer_attribute(decl, &inst));
             let scope = match kind {
                 Kind::Global => None,
                 Kind::Scoped(ns) => Some(ns),
@@ -646,12 +682,27 @@ impl<C: Core> Elab<C> {
             self.effects.entries.push(rec);
         }
         // `@[app_unexpander c] decl`, Lean's entry the pretty printer reads, once `decl` is compiled.
-        for (c, decl, kind) in out.unexpanders {
-            let inst = self.attr_instance("app_unexpander", c, kind);
-            self.defer_attribute(decl, &inst);
-        }
+        // Lean 4.37 `elabNotation`: `delabDecl` (including its `@[app_unexpander]` attribute) runs under `withoutCheckDeprecated`.
+        self.with_deprecation_context(true, |me| {
+            for (c, decl, kind) in out.unexpanders {
+                let inst = me.attr_instance("app_unexpander", c, kind);
+                me.defer_attribute(decl, &inst);
+            }
+        });
         for (name, range, selection) in other_ranges {
             self.after_compile.push(crate::elab::AfterCompilation::DeclarationRange(name, range, selection));
+        }
+        if !out.deprecated_syntaxes.is_empty() && crate::elab::lean_meta::in_file_build() {
+            let null = self.k.null;
+            for (kind, text, since) in out.deprecated_syntaxes {
+                let opt_str = |s: Option<Stx>| match s {
+                    Some(stx) => Syntax::node(null, vec![stx.to_syntax()]),
+                    None => Syntax::node(null, Vec::new()),
+                };
+                let args = Syntax::node(null, vec![Syntax::ident(kind), opt_str(text), opt_str(since)]);
+                self.lean_builtin_command("Leap.addDeprecatedSyntaxCommand", "deprecatedSyntax", false, &Stx::of_syntax(&args))?;
+            }
+            self.forget_deprecated_syntax();
         }
         // What the command made stays, after the errors Lean logs, each at its syntax.
         for e in out.errors {

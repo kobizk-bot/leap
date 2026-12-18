@@ -371,7 +371,13 @@ pub(super) fn constant_val(info: Ref<lean::ConstantInfo>) -> Ref<lean::ConstantV
 
 lean_rt::prim! {
     fn list[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateLevelParams => (e, ps, us) -> Obj<lean::Expr> {
-        instantiate_list::<C, true>(rt, e, ps.borrow(), us.borrow())
+        instantiate_list::<C, true>(rt, e, ps, us)
+    }
+}
+lean_rt::prim! {
+    /// `@[extern "lean_expr_instantiate_level_params"]`: `Expr.instantiateLevelParamsImpl`.
+    pub(in crate::elab::lean_meta) fn instantiate_level_params_ext[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateLevelParamsImpl => (e, ps, us) -> Obj<lean::Expr> {
+        instantiate_list::<C, true>(rt, e, ps, us)
     }
 }
 lean_rt::prim! {
@@ -382,12 +388,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     fn constant_type[C: Core](rt: H<C>) for lean_rt::overrides::ConstantInfoInstantiateTypeLevelParams => (info, us) -> Obj<lean::Expr> {
         let value = constant_val(info);
-        instantiate_list::<C, true>(rt, value.type_(), value.level_params(), us.borrow())
-    }
-}
-lean_rt::prim! {
-    fn list_core[C: Core](rt: H<C>) for lean_rt::overrides::InstantiateLevelParamsCoreList => (ps, us, e) -> Obj<lean::Expr> {
-        instantiate_list::<C, true>(rt, e, ps.borrow(), us.borrow())
+        instantiate_list::<C, true>(rt, value.type_(), value.level_params(), us)
     }
 }
 lean_rt::prim! {
@@ -412,7 +413,6 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(list_core_no_cache::<C>());
     rt.over_sig(constant_type::<C>());
     rt.over_sig(array::<C>());
-    rt.over_sig(list_core::<C>());
     rt.over_sig(array_core::<C>());
 }
 
@@ -433,7 +433,7 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.with_test_elab(&mut elab, |rt| {
                 // Lean's own substitution throughout, for the expected terms.
-                for name in ["Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_0", "Lean.Expr.instantiateLevelParamsNoCache", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
+                for name in ["Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_1", "Lean.Expr.instantiateLevelParamsNoCache", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
                     let f = super::super::super::fun(rt, name);
                     rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                     rt.fns[f as usize].host = false;

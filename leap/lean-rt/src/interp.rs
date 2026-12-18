@@ -3029,7 +3029,9 @@ impl<H: Host> Rt<H> {
             v = obj.into_raw() as u64;
         }
         self.entry[f as usize] = if shared { Entry::ConstShared(v) } else { Entry::Const(v) };
-        self.learn_constant(f);
+        if crate::obj::impure_epoch() == impure_before {
+            self.learn_constant(f);
+        }
         Ok(Ok(v))
     }
 

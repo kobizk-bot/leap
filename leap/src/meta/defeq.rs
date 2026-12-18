@@ -57,15 +57,17 @@ pub struct Cfg {
     pub eta_not_classes: bool,
     /// `unificationHints := false`.
     pub no_unification_hints: bool,
+    /// `stringLitToCtor := false`: reject converting a `String` literal to its constructor form.
+    pub no_string_lit_to_ctor: bool,
 }
 
 impl Cfg {
-    fn flags(&self) -> [bool; 20] {
+    fn flags(&self) -> [bool; 21] {
         [
             self.fo_approx, self.ctx_approx, self.quasi_pattern_approx, self.const_approx, self.stuck_ex, self.univ_approx,
             self.assign_synthetic_opaque, self.in_tc, self.proj_i, self.proj_none, self.no_iota, self.no_beta, self.no_zeta,
             self.no_zeta_have, self.no_zeta_unused, self.no_proof_irrel, self.no_offset, self.proj_yes, self.eta_not_classes,
-            self.no_unification_hints,
+            self.no_unification_hints, self.no_string_lit_to_ctor,
         ]
     }
     pub fn bits(&self) -> u32 {
@@ -94,12 +96,13 @@ impl Cfg {
             proj_yes: b(17),
             eta_not_classes: b(18),
             no_unification_hints: b(19),
+            no_string_lit_to_ctor: b(20),
         }
     }
     /// The flags whnf results depend on, 0 for the default configuration: with the transparency, the whnf caches' part
     /// of Lean's `configKey` (structure eta and `zetaDelta` choose the cache set).
     pub fn whnf_bits(&self) -> u32 {
-        [self.proj_none, self.proj_i, self.proj_yes, self.no_iota, self.no_beta, self.no_zeta, self.no_zeta_have, self.no_zeta_unused, self.eta_not_classes, self.no_unification_hints]
+        [self.proj_none, self.proj_i, self.proj_yes, self.no_iota, self.no_beta, self.no_zeta, self.no_zeta_have, self.no_zeta_unused, self.eta_not_classes, self.no_unification_hints, self.no_string_lit_to_ctor]
             .iter().enumerate().fold(0, |acc, (i, &b)| acc | ((b as u32) << i))
     }
     /// The configuration with Lean's `withImplicitConfig`, `withExactInstancesConfig` and `withInferTypeConfig`
@@ -132,6 +135,7 @@ impl Default for Cfg {
             proj_yes: false,
             eta_not_classes: false,
             no_unification_hints: false,
+            no_string_lit_to_ctor: false,
         }
     }
 }
@@ -1283,10 +1287,16 @@ impl Meta {
     }
     /// Type-check `e` (Lean's `Meta.check`, at its default transparency `all`).
     pub fn check(&mut self, e: Expr) -> R<()> {
-        let mut seen = self.take_set();
-        let r = self.with_transparency(super::Transparency::All, |m| m.check_go(e, &mut seen));
-        self.give_set(seen);
-        r
+        self.trace_action(
+            super::trace::Class::Check,
+            |m| {
+                let mut seen = m.take_set();
+                let r = m.with_transparency(super::Transparency::All, |m| m.check_go(e, &mut seen));
+                m.give_set(seen);
+                r
+            },
+            |m, res| (m.instantiate_mvars(e).into(), res.is_ok()),
+        )
     }
     fn check_go(&mut self, e: Expr, seen: &mut super::mpool::ExprSet) -> R<()> {
         if !seen.insert(e) {
@@ -1905,6 +1915,11 @@ impl Meta {
             LB::False => return Ok(false),
             LB::Undef => {}
         }
+        match self.defeq_float_lit(t, s)? {
+            LB::True => return Ok(true),
+            LB::False => return Ok(false),
+            LB::Undef => {}
+        }
         match self.defeq_delta(t, s)? {
             LB::True => return Ok(true),
             LB::False => return Ok(false),
@@ -2508,7 +2523,7 @@ impl Meta {
         {
             return Ok(false);
         }
-        if (nparams + nfields) as usize != bargs.len() {
+        if bargs.len() > (nparams + nfields) as usize {
             return Ok(false);
         }
         if self.is_structure_like(induct).is_none() {
@@ -2521,17 +2536,37 @@ impl Meta {
             return Ok(false);
         }
         self.checkpoint_defeq(true, |me| {
-            for i in nparams as usize..bargs.len() {
-                let j = (i - nparams as usize) as u32;
-                let proj = me.mk_proj_fn(induct, us, &bargs[..nparams as usize], j, a);
-                if me.is_proof(proj)? && !me.is_abstracted_unassigned_mvar(bargs[i]) {
-                    continue;
-                }
-                if !me.is_def_eq(proj, bargs[i])? {
+            let check_fields = |me: &mut Self, a: Expr, bargs: &[Expr]| -> R<bool> {
+                if (nparams + nfields) as usize != bargs.len() {
                     return Ok(false);
                 }
+                for i in nparams as usize..bargs.len() {
+                    let j = (i - nparams as usize) as u32;
+                    let proj = me.mk_proj_fn(induct, us, &bargs[..nparams as usize], j, a);
+                    if me.is_proof(proj)? && !me.is_abstracted_unassigned_mvar(bargs[i]) {
+                        continue;
+                    }
+                    if !me.is_def_eq(proj, bargs[i])? {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            };
+            if (nparams + nfields) as usize == bargs.len() {
+                check_fields(me, a, &bargs)
+            } else {
+                // `expandIfNeeded`: `b` is a partially applied structure constructor; compare eta-expanded `a` and `b`.
+                let saved = me.lctx;
+                let res = (|| {
+                    let (xs, _) = me.forall_telescope(bt);
+                    let a2 = me.st.apps(a, &xs);
+                    let b2 = me.st.apps(b, &xs);
+                    let (_, b2args) = me.st.app_args(b2);
+                    check_fields(me, a2, &b2args)
+                })();
+                me.lctx = saved;
+                res
             }
-            Ok(true)
         })
     }
 
@@ -2567,6 +2602,207 @@ impl Meta {
         }
         let st = self.infer(s)?;
         self.defeq(tt, st)
+    }
+
+    fn strip_mdata(&self, mut e: Expr) -> Expr {
+        while let E::MData(_, inner) = self.st.get(e) {
+            e = inner;
+        }
+        e
+    }
+
+    /// Cheap syntactic filter matching Lean's `isFloatLitCandidate`.
+    fn is_float_lit_candidate(&mut self, e: Expr) -> bool {
+        if !matches!(self.st.get(e), E::App(..)) {
+            return false;
+        }
+        let (f, args) = self.st.app_args(e);
+        let Some(head) = self.st.const_name(f) else { return false };
+        let of_sci = self.n("OfScientific.ofScientific");
+        let neg = self.n("Neg.neg");
+        if head != self.k.of_nat && head != of_sci && head != neg {
+            return false;
+        }
+        let Some(&ty) = args.first() else { return false };
+        let float_ty = self.n("Float");
+        let float32_ty = self.n("Float32");
+        self.st.is_const_of(ty, float_ty) || self.st.is_const_of(ty, float32_ty)
+    }
+
+    fn get_of_nat_lit_value(&mut self, e: Expr, type_name: Name) -> R<Option<BigUint>> {
+        let e = self.strip_mdata(e);
+        let (f, args) = self.st.app_args(e);
+        if self.st.const_name(f) != Some(self.k.of_nat) || args.len() != 3 {
+            return Ok(None);
+        }
+        let n = self.strip_mdata(args[1]);
+        let Some(v) = self.nat_value(n) else { return Ok(None) };
+        let ty = self.whnf_d(args[0])?;
+        if self.st.head_const(ty) != Some(type_name) {
+            return Ok(None);
+        }
+        Ok(Some(v))
+    }
+
+    fn get_lit_nat_value(&mut self, e: Expr) -> R<Option<BigUint>> {
+        let e = self.strip_mdata(e);
+        if let Some(v) = self.nat_value(e) {
+            return Ok(Some(v));
+        }
+        self.get_of_nat_lit_value(e, self.k.nat)
+    }
+
+    fn get_bool_lit(&mut self, e: Expr) -> Option<bool> {
+        let e = self.strip_mdata(e);
+        let t = self.n("Bool.true");
+        let f = self.n("Bool.false");
+        if self.st.is_const_of(e, t) {
+            Some(true)
+        } else if self.st.is_const_of(e, f) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
+    fn scientific_to_f64(m: &BigUint, neg_exp: bool, exp: &BigUint) -> f64 {
+        if m.bits() == 0 {
+            return 0.0;
+        }
+        let m_str = m.to_str_radix(10);
+        if neg_exp {
+            if exp > &BigUint::from(m_str.len() + 400) {
+                return 0.0;
+            }
+            format!("{m_str}e-{exp}").parse::<f64>().unwrap_or(0.0)
+        } else {
+            if exp > &BigUint::from(400u32) {
+                return f64::INFINITY;
+            }
+            format!("{m_str}e{exp}").parse::<f64>().unwrap_or(f64::INFINITY)
+        }
+    }
+
+    fn scientific_to_f32(m: &BigUint, neg_exp: bool, exp: &BigUint) -> f32 {
+        if m.bits() == 0 {
+            return 0.0;
+        }
+        let m_str = m.to_str_radix(10);
+        if neg_exp {
+            if exp > &BigUint::from(m_str.len() + 100) {
+                return 0.0;
+            }
+            format!("{m_str}e-{exp}").parse::<f32>().unwrap_or(0.0)
+        } else {
+            if exp > &BigUint::from(100u32) {
+                return f32::INFINITY;
+            }
+            format!("{m_str}e{exp}").parse::<f32>().unwrap_or(f32::INFINITY)
+        }
+    }
+
+    fn get_float_lit_nonneg(&mut self, e: Expr) -> R<Option<f64>> {
+        let e = self.strip_mdata(e);
+        let (f, args) = self.st.app_args(e);
+        let of_sci = self.n("OfScientific.ofScientific");
+        let float_ty = self.n("Float");
+        if self.st.const_name(f) == Some(of_sci) && args.len() == 5 {
+            let ty = self.whnf_d(args[0])?;
+            if !self.st.is_const_of(ty, float_ty) {
+                return Ok(None);
+            }
+            let Some(s) = self.get_bool_lit(args[3]) else { return Ok(None) };
+            let Some(m) = self.get_lit_nat_value(args[2])? else { return Ok(None) };
+            let Some(exp) = self.get_lit_nat_value(args[4])? else { return Ok(None) };
+            return Ok(Some(Self::scientific_to_f64(&m, s, &exp)));
+        }
+        if let Some(n) = self.get_of_nat_lit_value(e, float_ty)? {
+            return Ok(Some(Self::scientific_to_f64(&n, false, &BigUint::default())));
+        }
+        Ok(None)
+    }
+
+    fn get_float_value(&mut self, e: Expr) -> R<Option<f64>> {
+        if let Some(v) = self.get_float_lit_nonneg(e)? {
+            return Ok(Some(v));
+        }
+        let e = self.strip_mdata(e);
+        let (f, args) = self.st.app_args(e);
+        let neg = self.n("Neg.neg");
+        if self.st.const_name(f) == Some(neg) && args.len() == 3
+            && let Some(v) = self.get_float_lit_nonneg(args[2])?
+        {
+            return Ok(Some(-v));
+        }
+        Ok(None)
+    }
+
+    fn get_float32_lit_nonneg(&mut self, e: Expr) -> R<Option<f32>> {
+        let e = self.strip_mdata(e);
+        let (f, args) = self.st.app_args(e);
+        let of_sci = self.n("OfScientific.ofScientific");
+        let float32_ty = self.n("Float32");
+        if self.st.const_name(f) == Some(of_sci) && args.len() == 5 {
+            let ty = self.whnf_d(args[0])?;
+            if !self.st.is_const_of(ty, float32_ty) {
+                return Ok(None);
+            }
+            let Some(s) = self.get_bool_lit(args[3]) else { return Ok(None) };
+            let Some(m) = self.get_lit_nat_value(args[2])? else { return Ok(None) };
+            let Some(exp) = self.get_lit_nat_value(args[4])? else { return Ok(None) };
+            return Ok(Some(Self::scientific_to_f32(&m, s, &exp)));
+        }
+        if let Some(n) = self.get_of_nat_lit_value(e, float32_ty)? {
+            return Ok(Some(Self::scientific_to_f32(&n, false, &BigUint::default())));
+        }
+        Ok(None)
+    }
+
+    fn get_float32_value(&mut self, e: Expr) -> R<Option<f32>> {
+        if let Some(v) = self.get_float32_lit_nonneg(e)? {
+            return Ok(Some(v));
+        }
+        let e = self.strip_mdata(e);
+        let (f, args) = self.st.app_args(e);
+        let neg = self.n("Neg.neg");
+        if self.st.const_name(f) == Some(neg) && args.len() == 3
+            && let Some(v) = self.get_float32_lit_nonneg(args[2])?
+        {
+            return Ok(Some(-v));
+        }
+        Ok(None)
+    }
+
+    /// Lean's `floatLitValuesEq?`: bit-pattern equality of two `Float` or two `Float32` literals.
+    pub fn float_lit_values_eq(&mut self, a: Expr, b: Expr) -> R<Option<bool>> {
+        if let Some(x) = self.get_float_value(a)?
+            && let Some(y) = self.get_float_value(b)?
+        {
+            return Ok(Some(x.to_bits() == y.to_bits()));
+        }
+        if let Some(x) = self.get_float32_value(a)?
+            && let Some(y) = self.get_float32_value(b)?
+        {
+            return Ok(Some(x.to_bits() == y.to_bits()));
+        }
+        Ok(None)
+    }
+
+    /// Lean's `isDefEqFloatLit`: decide constraints between `Float`/`Float32` literals by bit value.
+    fn defeq_float_lit(&mut self, s: Expr, t: Expr) -> R<LB> {
+        if !self.is_float_lit_candidate(s) || !self.is_float_lit_candidate(t) {
+            return Ok(LB::Undef);
+        }
+        let Some(eq) = self.float_lit_values_eq(s, t)? else {
+            return Ok(LB::Undef);
+        };
+        if !eq {
+            return Ok(LB::False);
+        }
+        if matches!(self.transparency, T::Default | T::All) {
+            return Ok(LB::True);
+        }
+        Ok(LB::Undef)
     }
 
     /// Lean's `isDefEqStringLit`: `"…" =?= String.ofList cs` through the literal's constructor form.
@@ -2622,10 +2858,15 @@ impl Meta {
         if let Some(s2) = self.unstuck(s)? {
             return self.defeq(t, s2);
         }
-        if !self.cfg.no_unification_hints
-            && !(self.info.unification_hints.entries.is_empty() && self.unification_hint_scope.is_empty() && self.hint_overlay.is_none())
-        {
-            return Ok(self.try_unification_hints(t, s)? || self.try_unification_hints(s, t)?);
+        if !self.cfg.no_unification_hints {
+            if self.searching > 0
+                && (!matches!(self.st.get(t), E::MVar(_)) || !matches!(self.st.get(s), E::MVar(_)))
+            {
+                self.synth.deps.hints = true;
+            }
+            if !(self.info.unification_hints.entries.is_empty() && self.unification_hint_scope.is_empty() && self.hint_overlay.is_none()) {
+                return Ok(self.try_unification_hints(t, s)? || self.try_unification_hints(s, t)?);
+            }
         }
         Ok(false)
     }

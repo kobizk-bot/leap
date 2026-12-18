@@ -581,7 +581,12 @@ impl<C: Core> Elab<C> {
                 let unit = self.punit(ctx);
                 let (is_pure, is_dup) = self.m.new_depth(|m| -> R<(bool, bool)> { Ok((m.is_def_eq(e, e2)?, m.is_def_eq(ety, unit)?)) })?;
                 if is_pure && is_dup {
-                    return self.map_let_decl_zeta(x, ety, eres, |me| (dec.k)(me, ctx));
+                    // `body.replaceFVarsM #[xFVar] #[eRes]`: `abstractM`, which eliminates the metavariables'
+                    // dependencies on `x` first.
+                    let id = self.m.fvar_id(xf);
+                    let b = self.m.elim_mvar_deps(&[id], body)?;
+                    let b = self.m.st().abstract_fvars(b, &[id]);
+                    return Ok(self.m.st().instantiate1(b, eres));
                 }
             }
             let mk = self.m.st().app(ctx.mi.m, kty);
@@ -918,17 +923,21 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_live_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
-        if let Some(r) = self.lean_meta_expand_macro(stx) {
+        if let Some(r) = self.expand_macro_reporting_deprecated(stx) {
             let s = r?;
-            return self.with_macro_expansion_info(stx, &s, |me| me.elab_do_elem(ctx, &s, dec, true));
+            return self.with_macro_expansion_info(stx, &s, |me| {
+                me.with_deprecation_context_for_do_elem(stx, dec, |me, dec| me.elab_do_elem(ctx, &s, dec, true))
+            });
         }
         let (mut lifted, stx) = self.expand_nested_actions(stx)?;
         if !lifted.is_empty() {
             lifted.push(stx);
             return self.elab_do_elems(ctx, Rc::new(lifted), dec, true);
         }
+        // After `expandNestedActions`, as syntax with nested actions is elaborated again without them.
+        self.check_deprecated_syntax(&stx)?;
         let s = self.save_elab();
-        let result = self.elab_do_elem_core(ctx, &stx, dec.clone(), catch_postpone);
+        let result = self.with_deprecation_context_for_do_elem(&stx, dec.clone(), |me, dec| me.elab_do_elem_core(ctx, &stx, dec, catch_postpone));
         if crate::tactic_dump::enabled() && let Ok(value) = result {
             let expected = self.monad_app(ctx, ctx.block_ty)?;
             crate::tactic_dump::do_term(self, &stx, expected, value);
@@ -938,11 +947,31 @@ impl<C: Core> Elab<C> {
                 self.restore_elab(&s);
                 let scope = self.command_scope;
                 self.postpone_do(ctx, move |me, ctx| {
-                    me.with_macro_scope(scope, |me| me.elab_do_elem_core(ctx, &stx, dec.clone(), false))
+                    me.with_macro_scope(scope, |me| {
+                        me.with_deprecation_context_for_do_elem(&stx, dec.clone(), |me, dec| me.elab_do_elem_core(ctx, &stx, dec, false))
+                    })
                 })
             }
             r => r,
         }
+    }
+
+    /// `withDeprecationContextForDoElem`: `f` elaborating the `do` element `stx` or its expansion, followed by `dec`,
+    /// like `withDeprecationContextForSyntax stx`. The rest of the block (`dec`'s continuation) is not part of `stx`,
+    /// so it is elaborated with the current deprecation checks.
+    fn with_deprecation_context_for_do_elem(&mut self, stx: &Syntax, dec: DoCont<C>, f: impl FnOnce(&mut Self, DoCont<C>) -> R<Expr>) -> R<Expr> {
+        if self.deprecated_syntax_of(stx.kind())?.is_none() {
+            return f(self, dec);
+        }
+        let check = self.check_deprecated;
+        let rest = dec.k.clone();
+        let k: DoK<C> = Rc::new(move |me: &mut Self, ctx: &DoCtx<C>| {
+            let outer = std::mem::replace(&mut me.check_deprecated, check);
+            let r = rest(me, ctx);
+            me.check_deprecated = outer;
+            r
+        });
+        self.with_deprecated_syntax_context(true, |me| f(me, DoCont { k, ..dec }))
     }
 
     // Nested actions.

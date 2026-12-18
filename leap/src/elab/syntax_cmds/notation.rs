@@ -171,7 +171,8 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
     // The `macro_rules` and the unexpander are commands of their own: an error of one is logged, and the
     // other is still made.
     // `elabCommand` on `macro_rules | `($pat) => ``($qrhs)`, which takes the command of its kind.
-    let r = (|| {
+    let deprecated = h.is_deprecated_syntax(k);
+    let r = h.with_deprecation_context(deprecated, |h| {
         h.take_macro_scopes(2);
         let name = super::rules::rules_name(h, kind, k);
         super::rules::aux_def(h, name, |h| {
@@ -184,9 +185,10 @@ fn elab_notation<H: Host>(h: &mut H, c: &NotationCmd, out: &mut Out) -> R<()> {
             super::rules::native(h, kind, k, name, &[(Pat::Quot(pat.clone()), qrhs.clone())], out);
             Ok(())
         })
-    })();
+    });
     out.log(r);
-    let r = unexpander(h, kind, &pat, &qrhs, out);
+    // Lean 4.37 `elabNotation`: deprecated constants on the RHS were reported by the quotation precheck.
+    let r = h.with_deprecation_context(true, |h| unexpander(h, kind, &pat, &qrhs, out));
     out.log(r);
     Ok(())
 }
@@ -352,21 +354,27 @@ pub fn mixfix<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     elab_notation(h, &c, out)
 }
 
-/// Lean's `expandMacros`: every macro of the tree expanded, the result's again until none applies.
-fn expand_macros<H: Host>(h: &mut H, stx: &Stx) -> R<Stx> {
-    let mut stx = stx.clone();
-    for _ in 0..512 {
-        match h.expand_macro(&stx) {
-            Some(r) => stx = r?,
-            None => break,
-        }
+/// Lean's `expandMacrosReportingDeprecated`: every macro of the tree expanded, the result's again until none applies,
+/// each expansion under its macro stack entry and reporting the syntax it expands when its kind is deprecated. A
+/// `by` block is left as it is.
+fn expand_macros<H: Host>(h: &mut H, stx: &Stx, depth: u32) -> R<Stx> {
+    let Stx::Node(i, k, a) = stx else { return Ok(stx.clone()) };
+    if h.st_ref().names.display(*k) == "Lean.Parser.Term.byTactic" {
+        return Ok(stx.clone());
     }
-    match &stx {
-        Stx::Node(i, k, a) => {
-            let a = a.iter().map(|x| expand_macros(h, x)).collect::<R<Vec<_>>>()?;
+    // `withIncRecDepth` at the default `maxRecDepth`.
+    if depth >= 512 {
+        return Err("maximum recursion depth has been reached".to_string().into());
+    }
+    match h.expand_macro_reporting_deprecated(stx) {
+        Some(new) => {
+            let new = new?;
+            h.with_macro_stack_entry(stx, &new, |h| expand_macros(h, &new, depth + 1))
+        }
+        None => {
+            let a = a.iter().map(|x| expand_macros(h, x, depth + 1)).collect::<R<Vec<_>>>()?;
             Ok(Stx::Node(*i, *k, a.into()))
         }
-        _ => Ok(stx),
     }
 }
 
@@ -474,7 +482,7 @@ fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<St
     let prio = if is_none(h, &prio_stx) { 1000 } else { eval_num(h, &arg(&arg(&prio_stx, 0), 3), "priority")? };
     let (mut parts, mut pats) = (Vec::new(), Vec::new());
     for a in arg(stx, 7).args() {
-        let a = expand_macros(h, a)?;
+        let a = expand_macros(h, a, 0)?;
         let named = !is_none(h, &arg(&a, 0));
         let id = if named {
             arg(&arg(&a, 0), 0)
@@ -520,7 +528,8 @@ pub fn elab_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let rhs = arg(&tail, 4);
     // The `elab_rules` is a command of its own, whose error is logged.
     // `elabCommand` on the `elab_rules`, which takes the command of its kind.
-    let r = (|| {
+    let deprecated = h.is_deprecated_syntax(k);
+    let r = h.with_deprecation_context(deprecated, |h| {
         h.take_macro_scopes(2);
         let empty = null(h, vec![]);
         let global = node(h, "Lean.Parser.Term.attrKind", vec![empty]);
@@ -529,7 +538,7 @@ pub fn elab_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
             let rhs = q.conv(&rhs)?;
             Ok(vec![Alternative::generated(vec![Pat::Quot(pat)], rhs)])
         })
-    })();
+    });
     out.log(r);
     Ok(())
 }
@@ -545,7 +554,8 @@ pub fn macro_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let rhs = arg(&arg(&tail, 3), 0);
     // The `macro_rules` is a command of its own, whose error is logged.
     // `elabCommand` on the `macro_rules`, which takes the command of its kind.
-    let r = (|| {
+    let deprecated = h.is_deprecated_syntax(k);
+    let r = h.with_deprecation_context(deprecated, |h| {
         h.take_macro_scopes(2);
         let name = super::rules::rules_name(h, rules_kind, k);
         super::rules::aux_def(h, name, |h| {
@@ -566,7 +576,7 @@ pub fn macro_cmd<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         let no_attrs = null(h, vec![]);
         out.decorate(h, name, &arg(stx, 0), &no_attrs);
         Ok(())
-    })();
+    });
     out.log(r);
     Ok(())
 }

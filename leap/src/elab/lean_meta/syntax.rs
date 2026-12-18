@@ -245,6 +245,20 @@ pub(super) fn info_of(i: Ref<'_, lean::SourceInfo>) -> R<Info> {
     })
 }
 
+/// The source information of a Lean `SourceInfo` of syntax entering the native elaborator. Native positions are the
+/// module's text's: original information spanning another text (syntax a metaprogram parsed from a string) is
+/// synthetic and canonical, with no text the module's source would wrongly supply.
+fn info_in<C: Core>(h: &MetaHost<C>, i: Ref<'_, lean::SourceInfo>) -> R<Info> {
+    if let SourceInfoView::Original(x) = i.view() {
+        let text = x.leading().str();
+        let source = h.source.borrow();
+        if !text.same(source) && text.as_str() != source.as_str() {
+            return Ok(Info::Synth { pos: synth_pos_of_lean(x.pos().erase())?, end: synth_pos_of_lean(x.end_pos().erase())?, canonical: true });
+        }
+    }
+    info_of(i)
+}
+
 fn syntax_eq(a: &Stx, b: &Stx) -> bool {
     if a.1 != b.1 { return false; }
     if std::rc::Rc::ptr_eq(&a.0, &b.0) { return true; }
@@ -324,16 +338,16 @@ fn of<C: Core>(h: &mut MetaHost<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> {
         SyntaxView::Node(x) => {
             let k = native_name_ref(h, x.kind());
             let v = x.args().iter().map(|a| of(h, a)).collect::<R<_>>()?;
-            Stx::with_info(Node::Node(k, v), info_of(x.info())?)
+            Stx::with_info(Node::Node(k, v), info_in(h, x.info())?)
         }
-        SyntaxView::Atom(x) => Stx::with_info(Node::Atom(x.val().as_str().into()), info_of(x.info())?),
+        SyntaxView::Atom(x) => Stx::with_info(Node::Atom(x.val().as_str().into()), info_in(h, x.info())?),
         SyntaxView::Ident(x) => {
             let n = native_name_ref(h, x.val());
             let pre = x.preresolved().iter().map(|p| match p.view() {
                 PreresolvedView::Namespace(ns) => Pre::Namespace(native_name_ref(h, ns.ns())),
                 PreresolvedView::Decl(d) => Pre::Decl(native_name_ref(h, d.n()), d.fields().iter().map(|f| f.as_str().into()).collect()),
             }).collect();
-            Stx::with_info(Node::Ident(n, pre), info_of(x.info())?)
+            Stx::with_info(Node::Ident(n, pre), info_in(h, x.info())?)
         }
     })
 }

@@ -308,6 +308,8 @@ pub type Pending = im::Vector<u32>;
 pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 /// The reference each synthetic metavariable was registered at (`SyntheticMVarDecl.stx`).
 pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
+/// Lean 4.37's `Term.State.stuckTCMVars`: pending TC mvar -> (blocking expr mvars, blocking level mvars).
+pub type StuckTCMVars = im::HashMap<u32, std::rc::Rc<(Vec<u32>, Vec<u32>)>, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 
 #[derive(Clone, Debug)]
 pub enum SynthKind {
@@ -333,6 +335,7 @@ pub struct SavedTermContext {
     options: crate::meta::Opts,
     decl_name: Name,
     level_names: Vec<Name>,
+    check_deprecated: DeprecationCheck,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -349,12 +352,58 @@ enum ImplicitLambda {
     Postpone,
 }
 
+/// Which uses of deprecated constants and syntax are reported (Lean's `Core.DeprecationCheck`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeprecationCheck {
+    /// Every use.
+    All,
+    /// Only uses at syntax the user wrote (original source info): the expansion of deprecated syntax, which is
+    /// reported as a whole.
+    UserWritten,
+    /// None.
+    None,
+}
+
+impl DeprecationCheck {
+    /// `Core.shouldCheckDeprecated ref`.
+    pub fn at(self, reference: &crate::syntax::Syntax) -> bool {
+        match self {
+            DeprecationCheck::All => true,
+            DeprecationCheck::UserWritten => matches!(reference.head_info(), Some(crate::syntax::Info::Orig { .. })),
+            DeprecationCheck::None => false,
+        }
+    }
+
+    /// `withoutCheckDeprecatedSynthetic`'s context.
+    pub fn synthetic(self) -> Self {
+        if self == DeprecationCheck::All { DeprecationCheck::UserWritten } else { self }
+    }
+
+    /// Lean's constructor index of the value.
+    pub fn lean_index(self) -> u8 {
+        match self {
+            DeprecationCheck::All => 0,
+            DeprecationCheck::UserWritten => 1,
+            DeprecationCheck::None => 2,
+        }
+    }
+
+    /// The value of Lean's constructor index `i`.
+    pub fn of_lean_index(i: u8) -> Self {
+        match i {
+            0 => DeprecationCheck::All,
+            1 => DeprecationCheck::UserWritten,
+            _ => DeprecationCheck::None,
+        }
+    }
+}
+
 /// The context an attribute is applied in: whether it is a declaration's own (its name generator, else the
 /// command's) and whether elaboration exports, which an attribute Lean applies after compilation runs in again.
 #[derive(Clone)]
 pub struct AttrCtx {
     pub decl_attrs: bool,
-    pub check_deprecated: bool,
+    pub check_deprecated: DeprecationCheck,
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
@@ -381,6 +430,7 @@ struct SavedCommandWork {
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
     decl_doc_lctx: Option<(crate::meta::Ctx, u64)>,
+    decl_attr_lists: rustc_hash::FxHashMap<(u32, u32), Syntax>,
 }
 
 /// A staged auxiliary registration. When its layer is suspended, the registration's value stays with the
@@ -535,6 +585,7 @@ pub struct Elab<C: Core> {
     level_errors: level_errors::LevelErrors,
     pub synth: Synth,
     pub synth_refs: SynthRefs,
+    pub stuck_tc_mvars: StuckTCMVars,
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
@@ -547,7 +598,7 @@ pub struct Elab<C: Core> {
     mvar_errors: mvar_errors::MVarErrors,
     pub may_postpone: bool,
     pub(super) err_to_sorry: bool,
-    pub(super) check_deprecated: bool,
+    pub(super) check_deprecated: DeprecationCheck,
     /// `deprecatedSyntaxExt` of the module's environment: each deprecated syntax kind with its deprecation text, read
     /// at the first syntax step after the module begins and after each `deprecated_syntax` command.
     pub(super) deprecated_syntax: Option<rustc_hash::FxHashMap<Name, Option<std::rc::Rc<str>>>>,
@@ -697,6 +748,9 @@ pub struct Elab<C: Core> {
     /// `applyAttributesAt` under `withDeclName`): Lean code they run names its auxiliary declarations with the
     /// declaration's name generator.
     pub decl_attrs: bool,
+    /// The declaration attributes' lists (Lean's `Attribute.declAttrsStx?`): the `attributes` node each attribute
+    /// the user wrote in the command came from, by the source range of its syntax.
+    pub(in crate::elab) decl_attr_lists: rustc_hash::FxHashMap<(u32, u32), Syntax>,
     /// The constants added on a branch of their own (realizations, an asynchronous theorem and its
     /// auxiliaries), whose name prefixes do not become namespaces: the branch's namespace registrations are not kept.
     pub(in crate::elab) branch_decls: rustc_hash::FxHashSet<Name>,
@@ -739,6 +793,11 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realized_undo: Vec<RealizationUndo>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
+    /// Atomic kernel-check groups of outermost `realizeConst` calls (each group includes all nested realizations).
+    /// A kernel refusal of any constant in a group keeps the entire group out of the kernel environment and reports
+    /// only the first refusal, matching Lean 4.37's `Environment.realizeConst`.
+    pub(in crate::elab) realized_kernel_groups: Vec<RealizedKernelGroup>,
+    pub(in crate::elab) realized_kernel_group_of: rustc_hash::FxHashMap<Name, usize>,
     /// The owners of the realizations running (`realizeConst`'s action), native and Lean code's, innermost last. A
     /// realization runs in the environment its owner's context holds ([`Elab::can_realize_for`]); its `extraModUses`
     /// and `indirectModUseExt` entries stay there, as `realizeConst` replays it into its caller without them
@@ -855,9 +914,25 @@ impl<C: Core> Elab<C> {
         self.with_deprecation_context(attrs.iter().any(|attr| self.attr_named(attr, "deprecated")), f)
     }
 
+    /// `withoutCheckDeprecated` when `deprecated`: nothing deprecated is reported in `f`.
     pub(super) fn with_deprecation_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         let check = self.check_deprecated;
-        self.check_deprecated &= !deprecated;
+        if deprecated {
+            self.check_deprecated = DeprecationCheck::None;
+        }
+        let result = f(self);
+        self.check_deprecated = check;
+        result
+    }
+
+    /// `withoutCheckDeprecatedSynthetic` when `deprecated`, the context Lean elaborates a deprecated syntax kind's
+    /// elaborators and expansion in (`withDeprecationContextForSyntax`): only the syntax the user wrote in it is
+    /// reported, not the expansion of the deprecated syntax, which is reported as a whole.
+    pub(super) fn with_deprecated_syntax_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let check = self.check_deprecated;
+        if deprecated {
+            self.check_deprecated = check.synthetic();
+        }
         let result = f(self);
         self.check_deprecated = check;
         result
@@ -992,6 +1067,7 @@ impl<C: Core> Elab<C> {
             level_errors: Default::default(),
             synth: Synth::default(),
             synth_refs: SynthRefs::default(),
+            stuck_tc_mvars: StuckTCMVars::default(),
             level_names: Vec::new(),
             scope_level_names: Vec::new(),
             extra_level_names: Vec::new(),
@@ -999,7 +1075,7 @@ impl<C: Core> Elab<C> {
             mvar_errors: Default::default(),
             may_postpone: true,
             err_to_sorry: true,
-            check_deprecated: true,
+            check_deprecated: DeprecationCheck::All,
             deprecated_syntax: None,
             tactic_recover: true,
             tactic_lctx: None,
@@ -1058,6 +1134,7 @@ impl<C: Core> Elab<C> {
             aux_name_idx: 1,
             aux_name_parents: Vec::new(),
             decl_attrs: false,
+            decl_attr_lists: Default::default(),
             branch_decls: Default::default(),
             async_realized: Default::default(),
             async_log: Vec::new(),
@@ -1077,6 +1154,8 @@ impl<C: Core> Elab<C> {
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
+            realized_kernel_groups: Vec::new(),
+            realized_kernel_group_of: Default::default(),
             realizing: Vec::new(),
             read_selected: false,
             proof_branch_starts: Default::default(),
@@ -1286,6 +1365,7 @@ impl<C: Core> Elab<C> {
         self.level_errors.clear();
         self.synth.clear();
         self.synth_refs.clear();
+        self.stuck_tc_mvars.clear();
         self.level_names.clear();
         self.extra_level_names.clear();
         self.next_param_idx = 1;
@@ -1523,6 +1603,9 @@ impl<C: Core> Elab<C> {
         let Some(k) = self.synth.get(&id).cloned() else { return Ok(true) };
         match k {
             SynthKind::TypeClass { note } => {
+                if self.is_stuck_tc_unchanged(id) {
+                    return Ok(false);
+                }
                 // `synthesizePendingInstMVar`: a failure is logged, and the problem is done.
                 let reference = self.synth_refs.get(&id).cloned().unwrap_or_else(Syntax::missing);
                 let result = self.with_ref(&reference, |me| {
@@ -1536,6 +1619,10 @@ impl<C: Core> Elab<C> {
                     Err(ex) if ex.is_error() => {
                         self.log_exception(ex)?;
                         Ok(true)
+                    }
+                    Ok(false) => {
+                        self.record_stuck_tc(id)?;
+                        Ok(false)
                     }
                     r => r,
                 }
@@ -1729,6 +1816,113 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(())
+    }
+
+    /// Lean 4.37's `isStuckTCUnchanged`.
+    fn is_stuck_tc_unchanged(&self, id: u32) -> bool {
+        let Some(blocked) = self.stuck_tc_mvars.get(&id) else { return false };
+        if self.m.is_assigned(id) {
+            return false;
+        }
+        if blocked.0.iter().any(|&m| self.m.is_assigned(m) || self.m.delayed(m).is_some()) {
+            return false;
+        }
+        if blocked.1.iter().any(|&lm| self.m.lassignment(lm).is_some()) {
+            return false;
+        }
+        true
+    }
+
+    /// Collect all level metavariable IDs occurring in `e`.
+    fn collect_level_mvars_in_expr(&self, root: Expr) -> Vec<u32> {
+        let st = self.m.st_ref();
+        if !st.ex.has_lmvar(root) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut seen_e = rustc_hash::FxHashSet::default();
+        let mut seen_l = rustc_hash::FxHashSet::default();
+        let mut seen_m = rustc_hash::FxHashSet::default();
+        fn visit_level(
+            lv: &crate::level::LevelStore,
+            l: crate::level::Level,
+            seen_l: &mut rustc_hash::FxHashSet<crate::level::Level>,
+            seen_m: &mut rustc_hash::FxHashSet<u32>,
+            out: &mut Vec<u32>,
+        ) {
+            if !lv.has_mvar(l) || !seen_l.insert(l) {
+                return;
+            }
+            match lv.get(l) {
+                crate::level::LNode::Zero | crate::level::LNode::Param(_) => {}
+                crate::level::LNode::MVar(m) => {
+                    if seen_m.insert(m) {
+                        out.push(m);
+                    }
+                }
+                crate::level::LNode::Succ(a) => visit_level(lv, a, seen_l, seen_m, out),
+                crate::level::LNode::Max(a, b) | crate::level::LNode::IMax(a, b) => {
+                    visit_level(lv, a, seen_l, seen_m, out);
+                    visit_level(lv, b, seen_l, seen_m, out);
+                }
+            }
+        }
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if !st.ex.has_lmvar(e) || !seen_e.insert(e) {
+                continue;
+            }
+            match st.get(e) {
+                E::Sort(l) => visit_level(&st.lv, l, &mut seen_l, &mut seen_m, &mut out),
+                E::Const(_, ls) => {
+                    for &l in st.lv.list_get(ls) {
+                        visit_level(&st.lv, l, &mut seen_l, &mut seen_m, &mut out);
+                    }
+                }
+                E::App(f, a) => {
+                    stack.push(a);
+                    stack.push(f);
+                }
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => {
+                    stack.push(b);
+                    stack.push(d);
+                }
+                E::Let(_, t, v, b, _) => {
+                    stack.push(b);
+                    stack.push(v);
+                    stack.push(t);
+                }
+                E::MData(_, b) | E::Proj(_, _, b) => stack.push(b),
+                E::BVar(_) | E::FVar(_) | E::MVar(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => {}
+            }
+        }
+        out
+    }
+
+    /// Lean 4.37's `recordStuckTC`.
+    fn record_stuck_tc(&mut self, id: u32) -> R<()> {
+        if self.m.is_assigned(id) || self.ignore_tc_failures {
+            return Ok(());
+        }
+        let lctx = self.m.mdecl(id).lctx;
+        let saved = self.m.lctx();
+        self.m.set_lctx(lctx);
+        let r = (|| -> R<()> {
+            for fv in self.m.ctx_insts(lctx) {
+                let ty = self.m.fdecl(fv).ty;
+                let ty = self.m.instantiate_mvars(ty);
+                if self.m.st_ref().ex.has_any_mvar(ty) {
+                    return Ok(());
+                }
+            }
+            let ty = self.m.instantiate_mvars(self.m.mdecl(id).ty);
+            let mvars = self.m.get_mvars(ty);
+            let lmvars = self.collect_level_mvars_in_expr(ty);
+            self.stuck_tc_mvars.insert(id, std::rc::Rc::new((mvars, lmvars)));
+            Ok(())
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// The first of `ms` a default instance solves (Lean's `synthesizeSomeUsingDefault?`).
@@ -2095,9 +2289,21 @@ impl<C: Core> Elab<C> {
     fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         let scope = self.fresh_macro_scope();
         self.with_macro_scope(scope, |me| {
-            if me.check_deprecated {
-                me.check_deprecated_syntax(stx)?;
+            // `expandMacroReportingDeprecated?` and `reportDeprecatedSyntax`; the expansion and the elaborators then run
+            // in `withDeprecationContextForSyntax`.
+            let deprecated = me.deprecated_syntax_of(stx.kind())?.is_some();
+            if deprecated {
+                me.lean_check_deprecated_syntax(stx)?;
             }
+            me.with_deprecated_syntax_context(deprecated, |me| me.elab_term_expanded(stx, expected, catch_postpone, implicit_lambda))
+        })
+    }
+
+    /// `elabTermAux` past the deprecated syntax report: the macro expansion of `stx` elaborated in turn, else its
+    /// elaborators.
+    fn elab_term_expanded(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        let me = self;
+        {
             // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
             if let Some(x) = me.term_macro_expansion(stx)? {
                 let el = info_tree::Elaborator::Anonymous;
@@ -2113,7 +2319,7 @@ impl<C: Core> Elab<C> {
             // A macro of the kind Lean would expand the term with is recorded, the native elaborator taking the term itself.
             me.record_term_macro(stx)?;
             me.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
-        })
+        }
     }
 
     /// The expansion of the term `stx` by the latest macro of its kind that applies when the module or a dependency
@@ -2232,6 +2438,7 @@ impl<C: Core> Elab<C> {
             options: *self.m.opts(),
             decl_name: self.decl_name,
             level_names: self.level_names.clone(),
+            check_deprecated: self.check_deprecated,
         }
     }
 
@@ -2247,7 +2454,9 @@ impl<C: Core> Elab<C> {
         let decl = std::mem::replace(&mut self.decl_name, context.decl_name);
         let recover = std::mem::replace(&mut self.err_to_sorry, context.err_to_sorry);
         let reader = std::mem::replace(&mut self.term_reader, context.reader.clone());
+        let check = std::mem::replace(&mut self.check_deprecated, context.check_deprecated);
         let r = context.inherited_options.with(|| f(self));
+        self.check_deprecated = check;
         self.term_reader = reader;
         self.err_to_sorry = recover;
         self.decl_name = decl;
@@ -3106,6 +3315,33 @@ pub(in crate::elab) struct RealizationUndo {
 pub(in crate::elab) struct Realization {
     pub(in crate::elab) consts: std::rc::Rc<[Name]>,
     records: std::rc::Rc<[RealizationRecord]>,
+}
+
+/// Atomic kernel-check group of an outermost `realizeConst` call (including all nested realizations).
+#[derive(Clone)]
+pub(in crate::elab) struct RealizedKernelGroup {
+    pub(in crate::elab) consts: Vec<Name>,
+    pub(in crate::elab) checked: Option<bool>,
+    pub(in crate::elab) reported: bool,
+}
+
+impl<C: Core> Elab<C> {
+    pub(in crate::elab) fn record_realized_kernel_group(&mut self, start: &RealizationStart) {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let consts: Vec<Name> = self.effects.consts.get(start.consts..).unwrap_or_default().iter()
+            .map(|c| c.name)
+            .chain(self.aux_decls.get(start.aux_decls..).unwrap_or_default().iter().map(|d| d.name))
+            .filter(|&n| seen.insert(n))
+            .collect();
+        if consts.is_empty() {
+            return;
+        }
+        let gid = self.realized_kernel_groups.len();
+        for &c in &consts {
+            self.realized_kernel_group_of.insert(c, gid);
+        }
+        self.realized_kernel_groups.push(RealizedKernelGroup { consts, checked: None, reported: false });
+    }
 }
 
 #[derive(Clone)]
