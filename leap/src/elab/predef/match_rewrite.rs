@@ -82,6 +82,8 @@ impl<C: Core> Elab<C> {
         let s = self.m.save();
         match self.rw_matcher_core(thm, &ma, e) {
             Ok(Some(r)) => Ok(r),
+            // `try … catch`: resource limits and interrupts are not caught.
+            Err(ex) if ex.is_runtime() => Err(ex),
             _ => {
                 self.m.restore(s);
                 Ok(Rewrite { expr: e, proof: None })
@@ -121,7 +123,8 @@ impl<C: Core> Elab<C> {
             if self.m.is_assigned(id) {
                 continue;
             }
-            let ht = self.m.instantiate_mvars(self.m.mdecl(id).ty);
+            // `h.getType`: the declared type, its metavariables not instantiated, classifies the hypothesis.
+            let ht = self.m.mdecl(id).ty;
             let ok = if self.is_eqn_thm_hypothesis(ht)? {
                 self.assumption_for(id)?
             } else if {
@@ -203,6 +206,8 @@ impl<C: Core> Elab<C> {
         if args.len() == 4 && self.m.st_ref().const_name(f) == Some(self.m.n("HEq")) {
             return Ok(self.try_congr_const(g, "HEq.refl", |goals| goals.is_empty())?.is_some());
         }
+        // `MVarId.refl`'s `getType'`: the target instantiated.
+        let t = self.m.instantiate_mvars(t);
         let Some((alpha, a, b)) = self.match_eq(t)? else { return Ok(false) };
         if !self.m.is_def_eq(a, b)? {
             return Ok(false);
