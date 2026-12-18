@@ -12882,7 +12882,10 @@ pub(super) fn imported_parser_first_tokens<C: Core>(
     rt: &mut Rt<H<C>>,
     decl: Name,
 ) -> R<Option<crate::parse::engine::First>> {
-    let Some(owner) = rt.elab().m.module_of(decl) else {
+    // Use `defining_module_of` rather than `module_of`: in the zygote right after `enter_module_for_restore`,
+    // `Elab::module` is `Name::ANON` while `modules.current` still points to the just-restored module; warming
+    // that module's parsers in the zygote must still keep them lazy instead of evaluating them eagerly.
+    let Some(owner) = rt.elab().m.defining_module_of(decl) else {
         return Ok(None);
     };
     let current = rt.elab().module;

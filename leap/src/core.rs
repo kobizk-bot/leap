@@ -723,6 +723,9 @@ pub trait Core: 'static {
     /// The module that declared the constant `n` when an import did (Lean's `findModuleOf?`); `None` for one of the
     /// current module, or with no modules.
     fn module_of(&self, n: Name) -> Option<Name>;
+    /// The module that declared the constant `n`, regardless of `modules.current` (which in the zygote still names
+    /// the last restored module while `Elab::module` is `Name::ANON`).
+    fn defining_module_of(&self, n: Name) -> Option<Name>;
     /// The imported modules whose data the module loads that hold the constant `n`: the module that declared it and
     /// those that realized it independently (an auxiliary declaration such as `Ne.eq_def` that several imports made),
     /// over every copy of the name the module loads; none for one of the current module.
@@ -2284,6 +2287,11 @@ impl Core for Meta {
         let i = self.env.index_of(n)?;
         let m = modules.of_const(i);
         (Some(m) != modules.current).then(|| modules.name(m))
+    }
+    fn defining_module_of(&self, n: Name) -> Option<Name> {
+        let modules = self.modules.as_ref()?;
+        let i = self.env.index_of(n)?;
+        Some(modules.name(modules.of_const(i)))
     }
     fn module_holders(&self, n: Name) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
