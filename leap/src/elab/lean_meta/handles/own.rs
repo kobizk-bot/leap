@@ -736,8 +736,6 @@ impl Objects {
         self.copy_graph::<_, true>(rt, root, Ref::scalar(0)).map(|(value, _)| value)
     }
 
-    /// Convert a changed extension state. The previous state has already escaped the declaration,
-    /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
     /// Certify an already-immutable compound value (such as the `PersistentEnvExtensionState` wrapper around
     /// immutable `OrderedEntries` and an already-published payload) so subsequent `copy_delta` calls see
     /// `known_prior == true` and diff only the changed subtree instead of walking the full graph.
@@ -747,6 +745,8 @@ impl Objects {
         }
     }
 
+    /// Convert a changed extension state. The previous state has already escaped the declaration,
+    /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
     pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
         self.copy_graph::<_, true>(rt, root, previous)
     }
@@ -865,8 +865,13 @@ impl Objects {
                     || self.published.contains(previous));
             let stable = if known_prior {
                 self.published.immutable::<true>(root, previous, images, &mut self.persistent)
-            } else {
+            } else if previous.is_scalar() {
                 self.published.immutable::<false>(root, Ref::scalar(0), images, &mut self.persistent)
+            } else {
+                // A published predecessor can reach mutable cells, e.g. lazy parser thunks.
+                // Diff it directly below, keeping shared subtrees unstable. A fresh proof
+                // of immutability would have to walk the shared parts as well.
+                false
             };
             if stable {
                 return Ok((root.to_owned(), true));
@@ -898,7 +903,10 @@ impl Objects {
                             continue;
                         }
                     }
-                    if o.same(prior) {
+                    // A pop moves the tail of the old stack into the stack slot. Like
+                    // an unchanged field, that value already outlives the declaration.
+                    let prior_fields = if prior.is_scalar() { &[] } else { prior.children_slice() };
+                    if o.same(prior) || (prior_fields.len() <= 4 && prior_fields.iter().any(|&field| o.same(field))) {
                         let node_kind = o.graph_node();
                         if !matches!(node_kind, lean_rt::obj::GraphNode::Task | lean_rt::obj::GraphNode::Promise) {
                             // A shared published subtree may still contain mutable cells.
@@ -998,7 +1006,6 @@ impl Objects {
                         values.entry(key).or_insert(Out::Pending);
                     }
                     stack.push((Ref::scalar(0), o));
-                    let prior_fields = if prior.is_scalar() { &[] } else { prior.children_slice() };
                     let images = &mut rt.host.hs.images;
                     for (i, &child) in children.as_slice().iter().enumerate().rev() {
                         if child.is_scalar() { continue; }
@@ -1329,6 +1336,38 @@ mod tests {
                 let value = cell.borrow().cell_contents().unwrap().0.unwrap();
                 assert_eq!(kind_of(value.borrow()).map(|(k, _)| k), Some(K_EXPR));
                 drop((value, third, second, first, graph, cell));
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn mutable_stack_delta_visits_new_cells_without_rewalking_the_tail() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let mut objects = Objects::default();
+                let child = Obj::ctor(0, [Obj::string("payload")], 0);
+                let layer = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), child], 0);
+                let tail = Obj::ctor(1, [layer, Obj::scalar(0)], 0);
+                let (old, stable) = objects.copy_delta(rt, tail.borrow(), Ref::scalar(0)).unwrap();
+                assert!(!stable);
+                // Only now give the payload a second owner. A fresh walk would index it.
+                let payload = old.borrow().field(0).field(1).to_owned();
+                assert!(!objects.published.contains(payload.borrow()));
+                let fresh = Obj::new_cell(Obj::scalar(1));
+                let pushed = Obj::ctor(1, [fresh.clone(), old.clone()], 0);
+                let (next, stable) = objects.copy_delta(rt, pushed.borrow(), old.borrow()).unwrap();
+                assert!(!stable && next.borrow().same(pushed.borrow()));
+                assert_eq!(fresh.borrow().cell_context(), ESCAPED_CONTEXT);
+                assert!(!objects.published.contains(payload.borrow()));
+                let (popped, stable) = objects.copy_delta(rt, old.borrow(), next.borrow()).unwrap();
+                assert!(!stable && popped.borrow().same(old.borrow()));
+                assert!(!objects.published.contains(payload.borrow()));
+                assert!(!objects.published.contains(old.borrow()));
             });
         }).unwrap().join().unwrap();
     }
