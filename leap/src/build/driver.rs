@@ -2024,6 +2024,57 @@ fn packed_kernel_image(
     Some(KernelImagePrep::Projected(image))
 }
 
+/// Capture everything needed to stage a dependency image on this thread or a background thread.
+/// The worker decides whether the prefix loads. Both indexes use the order it actually wrote.
+fn dependency_image_writer(
+    set: &super::deps::DependencySet,
+    source: &Path,
+    placed: &[crate::kernel::worker::SectionAt],
+    sections: crate::kernel::worker::BootstrapSections,
+) -> impl FnOnce(&Path) + use<> {
+    let manifest_meta: Option<(usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>)> =
+        set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
+            let entries = set.modules[l.toolchain..]
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let k = l.toolchain + i;
+                    (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
+                })
+                .collect();
+            (l.toolchain, entries)
+        });
+    let (base, base_lease) = match find_base_kernel_image(set, source, placed) {
+        Some((path, order, lease)) => (Some((path, order)), lease),
+        None => (None, None),
+    };
+    move |staging| {
+        let mut kernel = crate::kernel::worker::BuildKernel::start()
+            .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
+        let recorded_order = kernel.write_bootstrap_image(
+            &staging.join("kernel.image"),
+            sections,
+            base,
+        ).unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
+        drop(base_lease);
+        let section_bytes = encode_kernel_sections_pairs(&recorded_order);
+        std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
+            .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
+        if let Some((dep_count, entries)) = manifest_meta
+            && recorded_order.len() >= dep_count
+        {
+            let manifest = super::checkpoint::build_dep_kernel_manifest(
+                dep_count,
+                &recorded_order[..dep_count],
+                entries.into_iter(),
+            );
+            if let Ok(mb) = bincode::serialize(&manifest) {
+                let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+            }
+        }
+    }
+}
+
 fn start_prepare_dependencies(
     artifacts: &mut super::artifacts::Artifacts,
     modules: &crate::modules::Modules,
@@ -2051,61 +2102,15 @@ fn start_prepare_dependencies(
     {
         return projected;
     }
-    let manifest_meta: Option<(usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>)> =
-        set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
-            let entries = set.modules[l.toolchain..]
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let k = l.toolchain + i;
-                    (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
-                })
-                .collect();
-            (l.toolchain, entries)
-        });
     let sections = artifacts.bootstrap_sections(&placed, modules);
-    let base = find_base_kernel_image(set, source, &placed);
+    let write_image = dependency_image_writer(set, source, &placed, sections);
     let source_bg = source.to_path_buf();
-    let key_bg = key.clone();
-    let placed_bg = placed;
     let bg = std::thread::spawn(move || {
-        let mut lease = super::cache::Lease::acquire(&source_bg, &key_bg);
-        lease.prepare_snapshot(|staging| {
-            if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
-                let prefix = base.as_ref().map_or(0, |(_, secs, _)| secs.len());
-                eprintln!("  kernel.image: replaying {}/{} modules (prefix {prefix})", placed_bg.len() - prefix, placed_bg.len());
-            }
-            let mut kernel = crate::kernel::worker::BuildKernel::start()
-                .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
-            let mut recorded_order: Vec<(u32, crate::artifact::Hash)> = placed_bg.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
-            if let Some((_, ref base_secs, _)) = base {
-                recorded_order[..base_secs.len()].copy_from_slice(base_secs);
-            }
-            kernel.write_bootstrap_image(
-                &staging.join("kernel.image"),
-                sections,
-                base.as_ref().map(|(p, secs, _)| (p.clone(), secs.clone())),
-            ).unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
-            drop(base);
-            let section_bytes = encode_kernel_sections_pairs(&recorded_order);
-            std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
-                .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
-            if let Some((dep_count, ref entries)) = manifest_meta
-                && recorded_order.len() >= dep_count
-            {
-                let manifest = super::checkpoint::build_dep_kernel_manifest(
-                    dep_count,
-                    &recorded_order[..dep_count],
-                    entries.iter().cloned(),
-                );
-                if let Ok(mb) = bincode::serialize(&manifest) {
-                    let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
-                }
-            }
-        }).expect("prepare the dependencies' kernel image");
+        let mut lease = super::cache::Lease::acquire(&source_bg, &key);
+        lease.prepare_snapshot(write_image).expect("prepare the dependencies' kernel image");
         lease.published();
-        let secs = read_kernel_sections(&lease.path, &placed_bg, placed_bg.len())
-            .unwrap_or_else(|| placed_bg.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+        let secs = read_kernel_sections(&lease.path, &placed, placed.len())
+            .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
         DependencyImage { lease, sections: secs }
     });
     KernelImagePrep::Building(bg)
@@ -2119,58 +2124,16 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
         cx.artifacts.set_kernel(k, hash);
         placed.push(crate::kernel::worker::SectionAt { path: module.path.clone(), offset: offset as u64, len: len as u64, hash });
     }
-    let manifest_meta: Option<(usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>)> =
-        set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
-            let entries = set.modules[l.toolchain..]
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let k = l.toolchain + i;
-                    (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
-                })
-                .collect();
-            (l.toolchain, entries)
-        });
     // The set's identities also bind the import flags and export forms used when checking each section.
     let key = KernelImageKeys::dependencies().key(&set.key());
     let mut lease = super::cache::Lease::acquire(source, &key);
     lease.prepare_snapshot(|staging| {
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");
         let sections = cx.artifacts.bootstrap_sections(&placed, modules);
-        let base = find_base_kernel_image(set, source, &placed);
-        if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
-            let prefix = base.as_ref().map_or(0, |(_, secs, _)| secs.len());
-            eprintln!("  kernel.image: replaying {}/{} modules (prefix {prefix})", placed.len() - prefix, placed.len());
-        }
+        let write_image = dependency_image_writer(set, source, &placed, sections);
         // Return freed startup allocations before the replay worker starts using memory.
         crate::elab::return_freed_memory();
-        let mut kernel = crate::kernel::worker::BuildKernel::start()
-            .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
-        let mut recorded_order: Vec<(u32, crate::artifact::Hash)> = placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
-        if let Some((_, ref base_secs, _)) = base {
-            recorded_order[..base_secs.len()].copy_from_slice(base_secs);
-        }
-        kernel.write_bootstrap_image(
-            &staging.join("kernel.image"),
-            sections,
-            base.as_ref().map(|(p, secs, _)| (p.clone(), secs.clone())),
-        ).unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
-        drop(base);
-        let section_bytes = encode_kernel_sections_pairs(&recorded_order);
-        std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
-            .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
-        if let Some((dep_count, ref entries)) = manifest_meta
-            && recorded_order.len() >= dep_count
-        {
-            let manifest = super::checkpoint::build_dep_kernel_manifest(
-                dep_count,
-                &recorded_order[..dep_count],
-                entries.iter().cloned(),
-            );
-            if let Ok(mb) = bincode::serialize(&manifest) {
-                let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
-            }
-        }
+        write_image(staging);
     }).expect("prepare the dependencies' kernel image");
     lease.published();
     let sections = read_kernel_sections(&lease.path, &placed, placed.len())

@@ -137,6 +137,10 @@ pub struct Observed {
     /// Whether Lean code opened/modified/removed a filesystem path outside its own created temporary files.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrote_non_temp: bool,
+    /// Whether Lean code read or set the current directory (`IO.currentDir`, `IO.Process.getCurrentDir`,
+    /// `IO.Process.setCurrentDir`): the checkout path itself, outside any file it read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cwd: bool,
 }
 
 /// A process Lean code started: its program, arguments, absolute working directory and the variables it set or unset
@@ -199,6 +203,7 @@ impl Observed {
         self.created_temps.extend(other.created_temps);
         self.created_temp_dirs.extend(other.created_temp_dirs);
         self.wrote_non_temp |= other.wrote_non_temp;
+        self.cwd |= other.cwd;
     }
 
     /// Whether this observation bucket has no recorded events at all.
@@ -215,6 +220,7 @@ impl Observed {
             && self.created_temps.is_empty()
             && self.created_temp_dirs.is_empty()
             && !self.wrote_non_temp
+            && !self.cwd
     }
 
     /// Whether `path` refers to a unique temporary file or directory created by this observation window itself.
@@ -1208,6 +1214,7 @@ fn cwd() -> Option<Vec<u8>> {
 crate::prim! {
     /// `IO.currentDir`.
     pub(crate) fn current_dir(rt, _w: Erased) -> Obj {
+        observe(rt, |o| o.cwd = true);
         match cwd() {
             Some(d) => ok(string_bytes(&d)),
             None => user_fail("failed to retrieve current working directory"),
@@ -1217,6 +1224,7 @@ crate::prim! {
 crate::prim! {
     /// `IO.Process.getCurrentDir`.
     pub(crate) fn process_current_dir(rt, _w: Erased) -> Obj {
+        observe(rt, |o| o.cwd = true);
         match cwd() {
             Some(d) => ok(string_bytes(&d)),
             None => os_fail(None),
@@ -1227,6 +1235,7 @@ crate::prim! {
     /// `IO.Process.setCurrentDir (path : @&)`.
     pub(crate) fn set_current_dir(rt, path: Ref, _w: Erased) -> Obj {
         let (p, _) = fs_path!(rt, path);
+        observe(rt, |o| o.cwd = true);
         io_status(std::env::set_current_dir(&p), Some(path))
     }
 }
