@@ -513,7 +513,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getBitVecValue?`: `BitVec.ofNat w k`, `BitVec.ofNatLT w k _` or `OfNat.ofNat (BitVec w) k _` with `w`
-    /// reducing to a literal, as `(w, k mod 2^w)`.
+    /// reducing to a literal, as `(w, k mod 2^w)`. Returns `None` if `w` is not safe to evaluate (`isSafeBitVecWidth`).
     fn bitvec_value(&mut self, e: Expr) -> R<Option<(u64, u64)>> {
         let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
@@ -521,12 +521,20 @@ impl<C: Core> Elab<C> {
         let (w, k) = if head == Some(self.m.n("BitVec.ofNat")) && args.len() == 2
             || head == Some(self.m.n("BitVec.ofNatLT")) && args.len() == 3
         {
-            (crate::or_none!(self.nat_value(args[0])?), crate::or_none!(self.nat_value(args[1])?))
+            let w = crate::or_none!(self.nat_value(args[0])?);
+            if u32::try_from(w).is_err() {
+                return Ok(None);
+            }
+            (w, crate::or_none!(self.nat_value(args[1])?))
         } else {
             let (k, ty) = crate::or_none!(self.of_nat_lit_value(e, "BitVec")?);
             let w = crate::or_none!(self.type_arg(ty));
             let w = self.whnf_default(w)?;
-            (crate::or_none!(self.nat_value(w)?), k)
+            let w = crate::or_none!(self.nat_value(w)?);
+            if u32::try_from(w).is_err() {
+                return Ok(None);
+            }
+            (w, k)
         };
         Ok(Some((w, if w >= 64 { k } else { k % (1u64 << w) })))
     }
@@ -2879,4 +2887,50 @@ fn first_diff_mod_sparse<C: Core>(e: &Elab<C>, a: Expr, b: Expr) -> Option<(Expr
         _ => return Some((a, b)),
     };
     pairs.into_iter().find_map(|(x, y)| first_diff_mod_sparse(e, x, y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::meta::Meta;
+
+    #[test]
+    fn bitvec_value_rejects_unsafe_widths() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let z = crate::level::LevelStore::ZERO;
+        let mk_bv_of_nat = |el: &mut Elab<Meta>, w: u64, k: u64| {
+            let we = el.mk_nat_lit(w);
+            let ke = el.mk_nat_lit(k);
+            el.mk_const_app("BitVec.ofNat", &[], &[we, ke])
+        };
+        let mk_bv_of_nat_lt = |el: &mut Elab<Meta>, w: u64, k: u64| {
+            let we = el.mk_nat_lit(w);
+            let ke = el.mk_nat_lit(k);
+            let prf = el.mk_const_app("True.intro", &[], &[]);
+            el.mk_const_app("BitVec.ofNatLT", &[], &[we, ke, prf])
+        };
+        let mk_of_nat_bv = |el: &mut Elab<Meta>, w: u64, k: u64| {
+            let we = el.mk_nat_lit(w);
+            let ty = el.mk_const_app("BitVec", &[], &[we]);
+            let rk = el.m.st().nat_lit(k);
+            let inst = el.mk_const_app("BitVec.instOfNat", &[], &[we, rk]);
+            el.mk_const_app("OfNat.ofNat", &[z], &[ty, rk, inst])
+        };
+
+        assert_eq!(el.bitvec_value(mk_of_nat_bv(&mut el, 8, 257)).unwrap(), Some((8, 1)));
+        assert_eq!(
+            el.bitvec_value(mk_of_nat_bv(&mut el, u64::from(u32::MAX), 1)).unwrap(),
+            Some((u64::from(u32::MAX), 1))
+        );
+
+        let unsafe_w = 1u64 << 32;
+        for e in [
+            mk_bv_of_nat(&mut el, unsafe_w, 1),
+            mk_bv_of_nat_lt(&mut el, unsafe_w, 1),
+            mk_of_nat_bv(&mut el, unsafe_w, 1),
+        ] {
+            assert_eq!(el.bitvec_value(e).unwrap(), None);
+        }
+    }
 }
