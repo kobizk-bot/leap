@@ -287,6 +287,10 @@ private partial def cancelExitOf (owner : Name) (type out : Expr) : MetaM Expr :
     let parts ← unpackTuple out 5
     let live := mkApp parts[4]! parts[1]!
     pure (← inferType live, live)
+  else if owner == ``Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut then do
+    let parts ← unpackTuple out 3
+    let live := mkApp parts[2]! parts[1]!
+    pure (← inferType live, live)
   else pure (type, out)
   let some engine ← findProductField ``nbe.Engine liveType live
     | throwError "could not find the output engine of member {owner}: {type}"
@@ -1483,15 +1487,17 @@ private theorem l014_cancel_increment_operand_step (own : Option InputId)
     MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.increment_operand.index x)
       (members Engine.increment_operand.index x) := by
   intro calls ih q out rest run
+  refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  intro legal ready
   rw [show members Engine.increment_operand.index = Engine.increment_operand.member from
     member_eq% Engine.increment_operand.index] at run
   rcases x with ⟨en, root, add, one⟩
   unfold Engine.increment_operand.member at run
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨slot, _, run⟩ := bind_lift_ok run
-  exact ih Engine.increment_operand_loop.index
+  exact (ih Engine.increment_operand_loop.index
     (en, root, add, one, root, alloc.vec.Vec.new _, decide (slot.whnf_or_domain = nbe.NONE),
-      nbe.NONE, en.env, en.context) q out rest (MBody.evalWith_call_ok run)
+      nbe.NONE, en.env, en.context) q out rest (MBody.evalWith_call_ok run)).2 legal ready
 
 private theorem l014_cancel_unfold_step (own : Option InputId) (x : In Engine.unfold.index) :
     MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.unfold.index x)
@@ -8622,10 +8628,10 @@ private theorem l014_cancel_proof_irrelevant_step (own : Option InputId)
   cases Result.ok_injective mapRun
   exact post
 
-private theorem l014_cancel_conv_structure_eta_loop_step (own : Option InputId)
-    (x : In Engine.conv_structure_eta_loop.index) :
-    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_structure_eta_loop.index x)
-      (members Engine.conv_structure_eta_loop.index x) := by
+private theorem l014_cancel_conv_structure_fields_loop_step (own : Option InputId)
+    (x : In Engine.conv_structure_fields_loop.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_structure_fields_loop.index x)
+      (members Engine.conv_structure_fields_loop.index x) := by
   intro calls ih q out rest run
   have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
   refine ⟨member_prefix consumed _ _ run, ?_⟩
@@ -8633,9 +8639,9 @@ private theorem l014_cancel_conv_structure_eta_loop_step (own : Option InputId)
   intro legal ready
   change en.aborted = false at ready
   change CancelMemberPost (out.elim (cancelExit false) (fun p => cancelExit (resultFailed p.1) p.2.1)) q rest
-  rw [show members Engine.conv_structure_eta_loop.index = Engine.conv_structure_eta_loop.member from
-    member_eq% Engine.conv_structure_eta_loop.index] at run
-  unfold Engine.conv_structure_eta_loop.member at run
+  rw [show members Engine.conv_structure_fields_loop.index = Engine.conv_structure_fields_loop.member from
+    member_eq% Engine.conv_structure_fields_loop.index] at run
+  unfold Engine.conv_structure_fields_loop.member at run
   obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
   cases item
   case none => family_stop
@@ -8648,6 +8654,95 @@ private theorem l014_cancel_conv_structure_eta_loop_step (own : Option InputId)
   · exact (ih _ _ _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_pos yes).symm.trans run))).2 legal ready
   replace run := (evalWith_dite_neg yes).symm.trans run
   family_stop
+
+private theorem l014_cancel_conv_structure_fields_step (own : Option InputId)
+    (x : In Engine.conv_structure_fields.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_structure_fields.index x)
+      (members Engine.conv_structure_fields.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨en, x, y, induct, params, fields⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.conv_structure_fields.index = Engine.conv_structure_fields.member from
+    member_eq% Engine.conv_structure_fields.index] at run
+  unfold Engine.conv_structure_fields.member at run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨node, read, run⟩ := bind_lift_ok run
+  clear read
+  cases node
+  case Neutral h sp =>
+    iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨size, _, run⟩ := bind_lift_ok run
+    obtain ⟨arity, _, run⟩ := bind_lift_ok run
+    by_cases wrong : (size != arity) = true
+    · replace run := (evalWith_dite_pos wrong).symm.trans run
+      family_stop
+    replace run := (evalWith_dite_neg wrong).symm.trans run
+    iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
+    family_finish
+  all_goals family_stop
+
+private theorem l014_cancel_conv_structure_eta_loop_step (own : Option InputId)
+    (x : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index x)
+      (members Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index x) := by
+  intro calls ih q out rest run
+  have consumed := fun j y q₁ w q₂ r => (ih j y q₁ w q₂ r).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  rcases x with ⟨iter, en, saved, induct, params, fields, x, y, t⟩
+  intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
+  rw [show members Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index = Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member from
+    member_eq% Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index] at run
+  unfold Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member at run
+  obtain ⟨⟨item, _⟩, _, run⟩ := bind_lift_ok run
+  cases item
+  case none => exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨depth, _, run⟩ := bind_lift_ok run
+  by_cases over : depth ≥ en.depth_limit
+  · replace run := (evalWith_dite_pos over).symm.trans run
+    reject_lifted_error
+  replace run := (evalWith_dite_neg over).symm.trans run
+  checked_child
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  obtain ⟨pi, _, run⟩ := bind_lift_ok run
+  by_cases isPi : pi = true
+  case neg =>
+    replace run := (evalWith_dite_neg isPi).symm.trans run
+    family_stop
+  replace run := (evalWith_dite_pos isPi).symm.trans run
+  checked_child
+  obtain ⟨⟨_, bound⟩, fresh, run⟩ := bind_lift_ok run
+  obtain ⟨_, _, run⟩ := bind_lift_ok run
+  have ready : bound.aborted = false :=
+    (Rec.nbe.Engine.fresh.rec_mode next.native next.wanted next.aborted next.probe
+      next _ _ _ ⟨rfl, rfl, rfl, rfl⟩ fresh).2.2.2.1.trans ready
+  iterate 3 checked_child
+  exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready
+
+private theorem l014_cancel_conv_structure_eta_writeback_step (own : Option InputId)
+    (x : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    MBodySpec (L014CancelSpec own) (L014CancelSpec own Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x)
+      (members Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x) := by
+  intro calls ih q out rest run
+  refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  intro legal ready
+  rw [show members Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index = Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member from
+    member_eq% Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index] at run
+  rcases x with ⟨⟨vx, vy, vt, applied, arity, en, saved, induct, params, fields⟩, ⟨⟩⟩
+  unfold Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member at run
+  dsimp only at run
+  obtain ⟨⟨res, enOut⟩, mid, call, finish⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨returned, rfl⟩ := MBody.evalWith_lift_ok finish
+  cases Result.ok_injective returned
+  exact (ih Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
+    ({ start := applied, «end» := arity }, en, saved, induct, params, fields, vx, vy, vt) q
+    (res, enOut) rest (MBody.evalWith_call_ok call)).2 legal ready
 
 private theorem l014_cancel_conv_unit_step (own : Option InputId)
     (x : In Engine.conv_unit.index) :
@@ -8741,6 +8836,9 @@ private theorem l014_cancel_conv_structure_eta_step (own : Option InputId)
         dsimp only at run
         cases kind : d.kind <;> rw [kind] at run
         case Constructor =>
+          obtain ⟨arity, _, run⟩ := bind_lift_ok run
+          iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨applied, _, run⟩ := bind_lift_ok run
           obtain ⟨_, _, run⟩ := bind_lift_ok run
           obtain ⟨structureTest, _, test, run⟩ := bind_body_ok run
           refine quiet_read_then_member ?_ test (member_prefix consumed _ _ run) ?_
@@ -8752,13 +8850,10 @@ private theorem l014_cancel_conv_structure_eta_step (own : Option InputId)
             replace run := (evalWith_dite_neg structureOK).symm.trans run
             family_stop
           replace run := (evalWith_dite_pos structureOK).symm.trans run
-          iterate 2 obtain ⟨_, _, run⟩ := bind_lift_ok run
-          obtain ⟨size, _, run⟩ := bind_lift_ok run
-          obtain ⟨arity, _, run⟩ := bind_lift_ok run
-          by_cases wrong : (size != arity) = true
-          · replace run := (evalWith_dite_pos wrong).symm.trans run
+          by_cases over : applied > arity
+          · replace run := (evalWith_dite_pos over).symm.trans run
             family_stop
-          replace run := (evalWith_dite_neg wrong).symm.trans run
+          replace run := (evalWith_dite_neg over).symm.trans run
           iterate 3 checked_child
           rename_i equal _
           by_cases yes : equal = true
@@ -8766,8 +8861,11 @@ private theorem l014_cancel_conv_structure_eta_step (own : Option InputId)
             replace run := (evalWith_dite_neg yes).symm.trans run
             family_stop
           replace run := (evalWith_dite_pos yes).symm.trans run
-          iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
-          family_finish
+          obtain ⟨⟨res, c2, back⟩, _, call, run⟩ := bind_call_ok run
+          have post := (ih _ _ _ _ _ call).2 legal ready
+          obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
+          cases Result.ok_injective ret
+          exact post
         all_goals family_stop
       all_goals family_stop
     all_goals family_stop
@@ -9203,6 +9301,16 @@ local macro "cancel_cold_string" : tactic => `(tactic| (
   obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
   cases r <;> cases Result.ok_injective ret <;> exact post))
 
+set_option hygiene false in
+local macro "cancel_cold_eta" : tactic => `(tactic| (
+  checked_child
+  rename_i matched _
+  by_cases yes : matched = true
+  · replace run := (evalWith_dite_pos yes).symm.trans run
+    family_stop
+  replace run := (evalWith_dite_neg yes).symm.trans run
+  cancel_map_step))
+
 -- Select the value comparison before the structure and unit fallbacks.
 open Lean Meta Elab Term in
 local elab "cold_route_body" : term => do
@@ -9226,13 +9334,14 @@ private theorem cold_route_cancel (own : Option InputId) (x : In Engine.conv_col
   cases left
   case Neutral =>
     cases right
-    case Lam => cancel_map_step
+    case Lam => cancel_cold_eta
     case Nat => cancel_cold_nat
     case Str => cancel_cold_string
     all_goals family_stop
   case Lam =>
     cases right
-    case Neutral | Lam => cancel_map_step
+    case Neutral => cancel_cold_eta
+    case Lam => cancel_map_step
     all_goals family_stop
   case Nat =>
     cases right
@@ -12623,7 +12732,10 @@ private theorem l014_cancel_member_steps (own : Option InputId) :
     Engine.conv_spines => l014_cancel_conv_spines_step,
     Engine.static_proof => l014_cancel_static_proof_step,
     Engine.proof_irrelevant => l014_cancel_proof_irrelevant_step,
-    Engine.conv_structure_eta_loop => l014_cancel_conv_structure_eta_loop_step,
+    Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop => l014_cancel_conv_structure_eta_loop_step,
+    Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut => l014_cancel_conv_structure_eta_writeback_step,
+    Engine.conv_structure_fields_loop => l014_cancel_conv_structure_fields_loop_step,
+    Engine.conv_structure_fields => l014_cancel_conv_structure_fields_step,
     Engine.conv_unit => l014_cancel_conv_unit_step,
     Engine.conv_structure_eta => l014_cancel_conv_structure_eta_step,
     Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once => l014_cancel_conv_eta_closure_step,
