@@ -13354,9 +13354,9 @@ impl<'a> Ref<'a, FrameSpec> {
     /// `postponed : Array Lean.Meta.PostponedEntry`
     #[inline(always)]
     pub fn postponed(self) -> Ref<'a, Array<PostponedEntry>> { unsafe { self.obj_field(0, 29, 28) } }
-    /// `check_deprecated : Bool`
+    /// `check_deprecated : Lean.Core.DeprecationCheck`
     #[inline(always)]
-    pub fn check_deprecated(self) -> bool { self.scalar_at(0, 29, 29, 17) }
+    pub fn check_deprecated(self) -> u8 { self.scalar_at(0, 29, 29, 17) }
     /// `ignore_t_c_failures : Bool`
     #[inline(always)]
     pub fn ignore_t_c_failures(self) -> bool { self.scalar_at(0, 29, 29, 18) }
@@ -13367,7 +13367,7 @@ impl<'a> Ref<'a, FrameSpec> {
 
 impl Obj<FrameSpec> {
     /// `Leap.FrameSpec.mk`
-    pub fn new(env: Obj<Any>, opts: Obj<Options>, traces: Obj<List<Name>>, main_module: Obj<Name>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, curr_macro_scope: Obj<Nat>, next_macro_scope: Obj<Nat>, name_prefix: Obj<Name>, ngen_idx: Obj<Nat>, ref_: Obj<Syntax>, lctx: Obj<LocalContext>, local_instances: Obj<Array<LocalInstance>>, mctx: Obj<MetavarContext>, config_key: u64, decl_name: Obj<Opt<Name>>, level_names: Obj<List<Name>>, auto_bound_vars: Obj<Opt<Array<Expr>>>, section_f_vars: Obj<Array<Prod<Name, Expr>>>, may_postpone: bool, err_to_sorry: bool, heed_elab_as_elim: bool, save_rec_app_syntax: bool, in_pattern: bool, is_noncomputable_section: bool, is_meta_section: bool, is_public: bool, expose: bool, var_decls: Obj<Array<Syntax>>, var_u_ids: Obj<Array<Name>>, macro_stack: Obj<List<ElabMacroStackElem>>, fixed_term_elabs: Obj<Array<Any>>, scope_header: Obj<Str>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, outer_scopes: Obj<List<CommandScope>>, rec_depth: Obj<Nat>, max_rec_depth: Obj<Opt<Nat>>, postponed: Obj<Array<PostponedEntry>>, check_deprecated: bool, ignore_t_c_failures: bool, holes_as_synthetic_opaque: bool) -> Self {
+    pub fn new(env: Obj<Any>, opts: Obj<Options>, traces: Obj<List<Name>>, main_module: Obj<Name>, curr_namespace: Obj<Name>, open_decls: Obj<List<OpenDecl>>, curr_macro_scope: Obj<Nat>, next_macro_scope: Obj<Nat>, name_prefix: Obj<Name>, ngen_idx: Obj<Nat>, ref_: Obj<Syntax>, lctx: Obj<LocalContext>, local_instances: Obj<Array<LocalInstance>>, mctx: Obj<MetavarContext>, config_key: u64, decl_name: Obj<Opt<Name>>, level_names: Obj<List<Name>>, auto_bound_vars: Obj<Opt<Array<Expr>>>, section_f_vars: Obj<Array<Prod<Name, Expr>>>, may_postpone: bool, err_to_sorry: bool, heed_elab_as_elim: bool, save_rec_app_syntax: bool, in_pattern: bool, is_noncomputable_section: bool, is_meta_section: bool, is_public: bool, expose: bool, var_decls: Obj<Array<Syntax>>, var_u_ids: Obj<Array<Name>>, macro_stack: Obj<List<ElabMacroStackElem>>, fixed_term_elabs: Obj<Array<Any>>, scope_header: Obj<Str>, included_vars: Obj<List<Name>>, omitted_vars: Obj<List<Name>>, outer_scopes: Obj<List<CommandScope>>, rec_depth: Obj<Nat>, max_rec_depth: Obj<Opt<Nat>>, postponed: Obj<Array<PostponedEntry>>, check_deprecated: u8, ignore_t_c_failures: bool, holes_as_synthetic_opaque: bool) -> Self {
         let mut o = Obj::ctor::<29>(0, [env.erase(), opts.erase(), traces.erase(), main_module.erase(), curr_namespace.erase(), open_decls.erase(), curr_macro_scope.erase(), next_macro_scope.erase(), name_prefix.erase(), ngen_idx.erase(), ref_.erase(), lctx.erase(), local_instances.erase(), mctx.erase(), decl_name.erase(), level_names.erase(), auto_bound_vars.erase(), section_f_vars.erase(), var_decls.erase(), var_u_ids.erase(), macro_stack.erase(), fixed_term_elabs.erase(), scope_header.erase(), included_vars.erase(), omitted_vars.erase(), outer_scopes.erase(), rec_depth.erase(), max_rec_depth.erase(), postponed.erase()], 20);
         o.set_scalar_field(29, 0, config_key);
         o.set_scalar_field(29, 8, may_postpone);
@@ -13735,7 +13735,7 @@ impl FrameSpecMut {
     #[inline(always)]
     pub fn set_postponed(&mut self, v: Obj<Array<PostponedEntry>>) { self.0.set_field(28, v.erase()) }
     #[inline(always)]
-    pub fn set_check_deprecated(&mut self, v: bool) { self.0.set_scalar_at(29, 17, v) }
+    pub fn set_check_deprecated(&mut self, v: u8) { self.0.set_scalar_at(29, 17, v) }
     #[inline(always)]
     pub fn set_ignore_t_c_failures(&mut self, v: bool) { self.0.set_scalar_at(29, 18, v) }
     #[inline(always)]

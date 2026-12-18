@@ -20,7 +20,7 @@ impl<C: Core> Elab<C> {
         let modifier = inst.arg(1).arg(1);
         let m = if modifier.nargs() > 0 { self.text(&modifier.arg(0)) } else { String::new() };
         let toks: Vec<&str> = m.split_whitespace().collect();
-        let simple = matches!(toks.as_slice(), ["cases"] | ["cases", "eager"] | ["ext"] | ["funCC"] | ["symbol", ..] | ["norm", ..] | ["unfold"]);
+        let simple = matches!(toks.as_slice(), ["cases"] | ["cases", "eager"] | ["ext"] | ["funCC"] | ["symbol", ..]);
         if kind == AttrKind::Local || !simple {
             return self.lean_meta_grind_attribute(decl, inst, name);
         }
@@ -63,18 +63,6 @@ impl<C: Core> Elab<C> {
                     s => s.parse().map_err(|_| Ex::error("priority expected"))?,
                 };
                 crate::record::Record::GrindSymbolPrio { name: decl, prio: p, scope }
-            }
-            ["norm", rest @ ..] => {
-                only_grind("normalizer")?;
-                let post = !rest.contains(&"↓");
-                let inv = rest.contains(&"←");
-                let set = self.m.n("Lean.Meta.Grind.normExt");
-                return self.grind_norm(set, decl, post, inv, kind);
-            }
-            ["unfold"] => {
-                only_grind("declaration to unfold")?;
-                let set = self.m.n("Lean.Meta.Grind.normExt");
-                return self.grind_unfold(set, decl, kind);
             }
             _ => unreachable!("a simple kind"),
         };

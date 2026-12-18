@@ -2425,10 +2425,11 @@ fn eval_tactic_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, tctx: 
     } else { None };
     let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, tctx.recover());
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt| with_error_recovery(rt, t.tctx, |rt|
-        super::options::with_core(rt, t.m.cctx, t.m.csref, |e| {
-            let lctx = e.m.lctx();
-            e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
-        }))).and_then(|r| r);
+        super::traces::with_core_traces(rt, t.m.csref, |rt|
+            super::options::with_core(rt, t.m.cctx, t.m.csref, |e| {
+                let lctx = e.m.lctx();
+                e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
+            })).and_then(|r| r))).and_then(|r| r);
     if let Some(reference) = outer_ref { rt.elab().reference = reference; }
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().tactic_recover = outer_recover;
@@ -3143,7 +3144,8 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     let let_recs0 = rt.elab().let_recs_to_lift.len();
     let r = super::term_reader::with_caller(rt, t.tctx, t.m.cctx, |rt|
         with_error_recovery(rt, t.tctx, |rt| with_term_levels(rt, t.tsref, |rt|
-            super::options::with_core(rt, t.m.cctx, t.m.csref, |e| e.elab_term(&stx, expected, catch, implicit))))).and_then(|r| r);
+            super::traces::with_core_traces(rt, t.m.csref, |rt|
+                super::options::with_core(rt, t.m.cctx, t.m.csref, |e| e.elab_term(&stx, expected, catch, implicit))).and_then(|r| r)))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, t.m.cctx, t.m.csref).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().may_postpone = outer;
