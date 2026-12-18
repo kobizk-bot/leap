@@ -4008,34 +4008,40 @@ for mod in plan_data.get("modules", []):
         mod["olean"] = str(ws / ".lake/build/lib/lean/TightHb/OkAfter.olean")
 u_plan = tmp / "unsupervised-plan.json"
 u_plan.write_text(json.dumps(plan_data))
-unsupervised_out = tmp / "unsupervised-out"
-unsupervised_out.mkdir(parents=True, exist_ok=True)
 u_env = base_env.copy()
 u_env["LEAP_TOOLCHAIN"] = str(TC_SET)
 u_env["LEAP_TEST_OLEAN_FAULT"] = "post-commit-store:DefaultLim.Heavy"
 u_env.pop("LEAP_BUILD_RECOVERY", None)
 u_env.pop("LEAP_BUILD_STRIPE", None)
 u_env.pop("LEAP_BUILD_CHECKPOINTS", None)
-u_proc = sp.run(
-    [
-        str(BIN), "build-worker",
-        "--plan", str(u_plan),
-        str(TC_SET),
-        str(unsupervised_out),
-        "DefaultLim.Heavy",
-        "TightHb.OkAfter",
-    ],
-    cwd=ws, env=u_env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT,
-)
-assert u_proc.returncode == 0, f"build-worker crashed:\n{u_proc.stdout}"
-u_rows = read_rows(unsupervised_out / "status.jsonl")
-ur = u_rows.get("DefaultLim.Heavy")
-assert ur is not None and ur["status"] == "failed" and ur["stage"] == "olean", (ur, u_proc.stdout)
-assert "injected post-commit-store failure" in ur["reason"], ur
-ur2 = u_rows.get("TightHb.OkAfter")
-assert ur2 is not None and ur2["status"] == "failed" and "kernel tainted" in ur2["reason"], (ur2, u_proc.stdout)
+
+def direct_build(case, *targets):
+    out = tmp / case
+    p = sp.run(
+        [str(BIN), "build-worker", "--plan", str(u_plan), str(TC_SET), str(out), *targets],
+        cwd=ws, env=u_env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT,
+    )
+    assert p.returncode == 0, f"build-worker crashed:\n{p.stdout}"
+    return read_rows(out / "status.jsonl")
+
+def check_retirement(case):
+    rows = direct_build(case, "DefaultLim.Heavy", "TightHb.OkAfter")
+    failed = rows["DefaultLim.Heavy"]
+    assert failed["status"] == "failed" and failed["stage"] == "olean", failed
+    assert "injected post-commit-store failure" in failed["reason"], failed
+    sibling = rows["TightHb.OkAfter"]
+    assert sibling["status"] == "failed" and "kernel tainted" in sibling["reason"], sibling
+    assert not sibling.get("cached"), sibling
+
+check_retirement("unsupervised-out")
 assert not (home / ".cache/leap/modules").exists() or not any((home / ".cache/leap/modules").rglob("*")), "unsupervised post-commit failure wrote user cache"
 assert not (home / ".cache/leap/index").exists() or not any((home / ".cache/leap/index").rglob("*")), "unsupervised post-commit failure wrote user index"
+
+# 6d. Even a warm sibling needs a live kernel to restore its cached section.
+direct_build("prime", "TightHb.OkAfter")
+hit = direct_build("warm", "TightHb.OkAfter")["TightHb.OkAfter"]
+assert hit["status"] == "built" and hit.get("cached"), hit
+check_retirement("unsupervised-warm")
 
 print("ok (0/0+default convert, timeout+maxRecDepth typed refusal & source retry, zero option leakage, post-commit supervised recovery & unsupervised fail-closed)")
 PY

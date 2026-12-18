@@ -674,6 +674,7 @@ impl LspBase {
             parser_boot: None,
             export: pexport,
             unloaded: None,
+            supervised: false,
             reference: None,
             set_renamed,
             set_renamed_stock,
@@ -1390,13 +1391,20 @@ impl LspSession {
             let own_refs: Vec<&crate::env::Const> =
                 self.consts.iter().filter(|c| self.cx.e.m.is_own_const(c.name)).collect();
             let kernel = self.cx.e.m.kernel.as_mut().expect("checked kernel");
+            // Cancellation can discard this function's result. A lost kernel
+            // must restart the file worker even when there is no diagnostic.
             let fast_ok = match &snap.kernel {
-                Some(cp) => kernel.rollback_to_command(cp)?,
+                Some(cp) => kernel.rollback_to_command(cp).inspect_err(|reason| {
+                    if !kernel.alive() { panic!("{reason}"); }
+                })?,
                 None => false,
             };
             if !fast_ok {
-                kernel.rollback_module()?;
-                kernel.begin_module(self.native_module.clone())?;
+                kernel.rollback_module().unwrap_or_else(|reason| panic!("{reason}"));
+                kernel.begin_module(self.native_module.clone()).map_err(|error| match error {
+                    crate::kernel::worker::RequestError::Refused(reason) => reason,
+                    crate::kernel::worker::RequestError::Irreversible(reason) => panic!("{reason}"),
+                })?;
                 if !own_refs.is_empty() {
                     kernel.submit(&self.cx.e.m.st, &self.cx.e.m.env, &own_refs)?;
                     kernel.finish()?;

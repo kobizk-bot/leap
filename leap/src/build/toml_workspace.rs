@@ -423,6 +423,8 @@ struct ParsedLibCfg {
     globs: Vec<GlobMeta>,
     precompile_modules: bool,
     has_extra_deps: bool,
+    /// Its `defaultFacets` are `elabArts` alone: the library builds its modules without their IR.
+    elab_only_default: bool,
     lean: LeanCfg,
 }
 
@@ -899,6 +901,11 @@ fn parse_pkg_toml(
                 Some(v) => decode_nonempty_array(v)?,
                 None => false,
             };
+            // `decodeFacets`: each facet under the library facet kind; Lake's default is `leanArts`.
+            let elab_only_default = match t.get("defaultFacets") {
+                Some(v) => decode_name_array(v)?.iter().all(|f| f.to_string_escaped() == "elabArts"),
+                None => false,
+            };
             let lib_lean = decode_lean_cfg(t)?;
             libs.push(ParsedLibCfg {
                 name,
@@ -907,6 +914,7 @@ fn parse_pkg_toml(
                 globs,
                 precompile_modules: lib_precompile,
                 has_extra_deps: has_needs || has_extra,
+                elab_only_default,
                 lean: lib_lean,
             });
         }
@@ -1206,6 +1214,9 @@ pub struct CachedLibCfg {
     pub globs: Vec<GlobMeta>,
     pub precompile_modules: bool,
     pub has_extra_deps: bool,
+    /// Absent from the package configurations of toolchain sets published before it: Lake's default, `leanArts`.
+    #[serde(default)]
+    pub elab_only_default: bool,
     pub lean: CachedLeanCfg,
 }
 
@@ -1355,6 +1366,7 @@ fn cached_pkg_to_parsed(
             globs: lib.globs.clone(),
             precompile_modules: lib.precompile_modules,
             has_extra_deps: lib.has_extra_deps,
+            elab_only_default: lib.elab_only_default,
             lean: cached_lean_cfg_to_parsed(&lib.lean)?,
         });
     }
@@ -2312,6 +2324,7 @@ pub fn resolve_workspace(
                 allow_non_modules: lib.lean.allow_non_modules || pkg.lean.allow_non_modules,
                 requires_module_system: lib.lean.requires_module_system || pkg.lean.requires_module_system,
                 has_natives,
+                elab_only_default: lib.elab_only_default,
             });
         }
 

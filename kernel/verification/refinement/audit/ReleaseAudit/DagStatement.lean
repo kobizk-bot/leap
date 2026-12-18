@@ -9,7 +9,7 @@ statements reach, and the elaborated type and definition graph of everything the
 The pure multi-process statement files (`Layered/MultiProcessTheorem.lean`, `BuildPremises.lean`,
 `MultiProcessAPI.lean`, `MultiProcessHost.lean`, `MultiProcessSoundness.lean`) are also checked by
 `statement-files.tsv` and `check-statement-files.py`. This root additionally audits every
-project-root declaration reached by both statements (`dag-statement-declarations.tsv`) and the
+project-root declaration reached by either statement (`dag-statement-declarations.tsv`) and the
 semantic contract manifest (`dag-statement.tsv`). -/
 
 namespace ReleaseAudit.DagStatementAudit

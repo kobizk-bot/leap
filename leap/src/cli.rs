@@ -2321,6 +2321,7 @@ fn build_standalone_file(
         env: Vec::new(),
         natives: Vec::new(),
         custom_targets: Vec::new(),
+        elab_only_targets: vec![module_name.clone()],
         leap_only: cfg.no_olean,
         olean_only: cfg.olean_only,
         native_files: None,
@@ -2398,7 +2399,8 @@ fn find_cached_exe_target<'a>(plan: &'a Plan, name: &str) -> Option<&'a crate::b
 
 /// Restrict `plan` to a single module (`target_name`) and its transitive import closure, also keeping all
 /// external dependency modules when `keep_external_deps` is true (preserving the workspace's shared
-/// dependency set). Drops unrelated custom targets, executables, native libraries, and stale `native_files`.
+/// dependency set). Drops unrelated custom targets, executables, native libraries, stale `native_files` and the
+/// requested module facets.
 fn restrict_plan_to_module(plan: &mut Plan, target_name: &str, keep_external_deps: bool) {
     let by_name: rustc_hash::FxHashMap<&str, usize> = plan
         .modules
@@ -2434,6 +2436,7 @@ fn restrict_plan_to_module(plan: &mut Plan, target_name: &str, keep_external_dep
     }
     plan.natives.retain(|n| !n.modules.is_empty());
     plan.custom_targets.clear();
+    plan.elab_only_targets.clear();
     plan.native_files = None;
     plan.targets = vec![crate::build::plan::Target {
         target: target_name.to_owned(),
@@ -3678,6 +3681,8 @@ impl Workspace {
         update_set: bool,
         raw_target_file: Option<&str>,
     ) -> bool {
+        // Lake builds the file's setup alone, not its IR.
+        plan.elab_only_targets = modules.to_vec();
         self.build_inner(plan, modules, cfg, update_set, false, raw_target_file)
     }
 
@@ -3960,7 +3965,7 @@ impl Workspace {
                     .collect();
                 for (i, (m, raw)) in to_replay.into_iter().enumerate() {
                     let row = serde_json::json!({"module": m.name, "status": "built", "cached": true});
-                    if let Some(failed_mod) = emit_status_row_with_messages(
+                    dep_failed.extend(emit_status_row_with_messages(
                         &self.dir,
                         &files,
                         &plan_warnings,
@@ -3971,9 +3976,7 @@ impl Workspace {
                         cfg,
                         is_deps,
                         &scope,
-                    ) {
-                        dep_failed.push(failed_mod);
-                    }
+                    ));
                 }
             }
         }
@@ -4109,7 +4112,7 @@ impl Workspace {
                             || plan_warnings.contains_key(m)
                             || cfg.is_verbose()
                         {
-                            if let Some(failed_mod) = emit_status_row_with_messages(
+                            for failed_mod in emit_status_row_with_messages(
                                 &self.dir,
                                 &files,
                                 &plan_warnings,
@@ -4120,9 +4123,10 @@ impl Workspace {
                                 cfg,
                                 is_deps,
                                 &scope,
-                            ) && !dep_failed.contains(&failed_mod)
-                            {
-                                dep_failed.push(failed_mod);
+                            ) {
+                                if !dep_failed.contains(&failed_mod) {
+                                    dep_failed.push(failed_mod);
+                                }
                             }
                         }
                     }
@@ -5750,13 +5754,29 @@ struct ReportScope<'a> {
     needed: rustc_hash::FxHashSet<String>,
     /// Exact CLI file argument for the target in `RawLean` mode (stock `lean` uses this verbatim as `msg.fileName`).
     raw_target_file: Option<&'a str>,
+    /// Modules without an `irArts` job: requested only for their elaboration artifacts (`M:olean`, `M:elabArts`)
+    /// and imported by no module of the build.
+    no_ir_arts: rustc_hash::FxHashSet<String>,
 }
 
 impl<'a> ReportScope<'a> {
     fn new(plan: &Plan, requested_targets: &[String], raw_target_file: Option<&'a str>) -> Self {
         let targets = requested_targets.iter().cloned().collect();
-        let needed = transitive_module_closure(plan, requested_targets).into_iter().map(str::to_owned).collect();
-        Self { targets, needed, raw_target_file }
+        let needed: rustc_hash::FxHashSet<String> =
+            transitive_module_closure(plan, requested_targets).into_iter().map(str::to_owned).collect();
+        let imported: rustc_hash::FxHashSet<String> = plan
+            .modules
+            .iter()
+            .filter(|m| needed.contains(&m.name))
+            .flat_map(|m| m.imports.iter().map(|imp| imp.module.replace(['«', '»'], "")))
+            .collect();
+        let no_ir_arts = plan
+            .elab_only_targets
+            .iter()
+            .map(|m| m.replace(['«', '»'], ""))
+            .filter(|m| !imported.contains(m))
+            .collect();
+        Self { targets, needed, raw_target_file, no_ir_arts }
     }
 
     fn retain_needed(&mut self, keep: &rustc_hash::FxHashMap<String, PathBuf>) {
@@ -5817,8 +5837,8 @@ fn emit_status_row(
     cfg: BuildCfg,
     is_deps: bool,
     scope: &ReportScope<'_>,
-) -> Option<String> {
-    let m = row["module"].as_str()?;
+) -> Vec<String> {
+    let Some(m) = row["module"].as_str() else { return Vec::new() };
     let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
     emit_status_row_with_messages(display_root, files, plan_warnings, row, &messages, index, total, cfg, is_deps, scope)
 }
@@ -5835,7 +5855,7 @@ fn emit_status_row_with_messages(
     cfg: BuildCfg,
     is_deps: bool,
     scope: &ReportScope<'_>,
-) -> Option<String> {
+) -> Vec<String> {
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
     emit_status_row_to_writers(
@@ -5868,16 +5888,16 @@ fn emit_status_row_to_writers(
     scope: &ReportScope<'_>,
     stdout_w: &mut dyn std::io::Write,
     stderr_w: &mut dyn std::io::Write,
-) -> Option<String> {
+) -> Vec<String> {
     let status = row["status"].as_str();
-    if status == Some("blocked") {
-        return None;
+    if status == Some("blocked") && cfg.is_raw_lean() {
+        return Vec::new();
     }
     let m = row["module"].as_str().expect("a status row's module");
     let stripped = m.replace(['«', '»'], "");
     let in_needed = scope.needed.contains(m) || scope.needed.contains(stripped.as_str());
     if !in_needed {
-        return None;
+        return Vec::new();
     }
     let is_target = scope.targets.contains(m) || scope.targets.contains(stripped.as_str());
     let file = files
@@ -5901,13 +5921,13 @@ fn emit_status_row_to_writers(
                     .expect("write lean error");
                 let _ = stderr_w.flush();
             }
-            return row_failed.then(|| m.to_owned());
+            return row_failed.then(|| m.to_owned()).into_iter().collect();
         }
         let lines = raw_lean_messages(messages, &file, include_end_pos);
         let has_error = lines.iter().any(|(severity, _)| *severity == "error");
         let row_failed = status != Some("built") || has_error;
         if !row_failed {
-            return None;
+            return Vec::new();
         }
         for (_, text) in &lines {
             stderr_w.write_all(text.as_bytes()).expect("write dependency error");
@@ -5917,7 +5937,7 @@ fn emit_status_row_to_writers(
                 .expect("write dependency error");
         }
         let _ = stderr_w.flush();
-        return Some(m.to_owned());
+        return vec![m.to_owned()];
     }
 
     let w: &mut dyn std::io::Write = match cfg.stream {
@@ -5926,6 +5946,32 @@ fn emit_status_row_to_writers(
     };
     let denom = total.max(index);
     let progress = format!("[{index}/{denom}]");
+    if status == Some("blocked") {
+        // A module whose imports failed: its job fails with them, its log the import info's warnings, logged before
+        // the imports are fetched; its `irArts` job fails with it and logs nothing.
+        let warnings = plan_warnings.get(stripped.as_str()).copied().unwrap_or_default();
+        let lv = (!warnings.is_empty()).then_some(LogLevel::Warning);
+        let failed = (cfg.replay_deps || is_target) && lv.is_some_and(|lv| lv >= cfg.fail_level);
+        let has_output = failed || lv.is_some_and(|lv| lv >= cfg.out_level);
+        let verbose_progress = cfg.show_progress() && !cfg.use_ansi && cfg.is_verbose();
+        if has_output || verbose_progress {
+            clear_transient_on(cfg.stream, w);
+            let icon = if has_output { '⚠' } else { '✔' };
+            let verb = if failed { "Running" } else { "Ran" };
+            let header = format!("{icon} {progress} {verb} {m}");
+            writeln!(w, "{}", format_status_header(&header, cfg.use_ansi, false, has_output, lv)).expect("write the build's log");
+            if has_output {
+                for warning in warnings {
+                    writeln!(w, "{warning}").expect("write the build's log");
+                }
+            }
+        }
+        if verbose_progress && !scope.no_ir_arts.contains(stripped.as_str()) {
+            writeln!(w, "✔ {progress} Ran {m}:irArts").expect("write the build's log");
+        }
+        let _ = w.flush();
+        return failed.then(|| m.to_owned()).into_iter().collect();
+    }
     let mut lines: Vec<(&'static str, String)> = plan_warnings
         .get(stripped.as_str())
         .map(|ws| ws.iter().map(|w| ("warning", w.clone())).collect())
@@ -5935,7 +5981,7 @@ fn emit_status_row_to_writers(
     let has_error = max_lv == Some(LogLevel::Error);
     let cached = row["cached"] == true;
     if !cfg.replay_deps && cached && status == Some("built") && !has_error && !is_target {
-        return None;
+        return Vec::new();
     }
     let log_failed = (cfg.replay_deps || is_target) && max_lv.is_some_and(|lv| lv >= cfg.fail_level);
     let row_failed = status != Some("built") || has_error || log_failed;
@@ -5944,7 +5990,7 @@ fn emit_status_row_to_writers(
     let _ = is_deps;
     let show_job = has_output || (cfg.show_progress() && (!cached || show_cached));
     if !show_job {
-        return None;
+        return Vec::new();
     }
 
     let icon = if has_output {
@@ -5965,7 +6011,7 @@ fn emit_status_row_to_writers(
     } else {
         String::new()
     };
-    let failed = row_failed.then(|| m.to_owned());
+    let mut failed: Vec<String> = row_failed.then(|| m.to_owned()).into_iter().collect();
     let header = match status {
         Some("built") if cached && !has_output => format!("{icon} {progress} Cached {m}"),
         Some("built") if cached && !has_error => format!("{icon} {progress} Replayed {m}"),
@@ -5993,6 +6039,34 @@ fn emit_status_row_to_writers(
     if status == Some("failed") && !has_error {
         writeln!(w, "error: {m}: {}", row["reason"].as_str().unwrap_or("failed"))
             .expect("write the build's log");
+    }
+    // Lake's `irArts` job of the module consumes its import info too, so its log repeats the import info's warnings
+    // whenever the module's own job runs or replays. When the module's job fails, the `irArts` job fails with it and
+    // logs nothing.
+    if matches!(status, Some("built" | "failed")) && !scope.no_ir_arts.contains(stripped.as_str()) {
+        let warnings = if status == Some("built") {
+            plan_warnings.get(stripped.as_str()).copied().unwrap_or_default()
+        } else {
+            &[]
+        };
+        let ir_lv = (!warnings.is_empty()).then_some(LogLevel::Warning);
+        let ir_failed = (cfg.replay_deps || is_target) && ir_lv.is_some_and(|lv| lv >= cfg.fail_level);
+        let ir_output = ir_failed || ir_lv.is_some_and(|lv| lv >= cfg.out_level);
+        if ir_output || (cfg.show_progress() && !cfg.use_ansi && cfg.is_verbose()) {
+            let icon = if ir_output { '⚠' } else { '✔' };
+            let verb = if ir_failed { "Running" } else { "Ran" };
+            let header = format!("{icon} {progress} {verb} {m}:irArts");
+            writeln!(w, "{}", format_status_header(&header, cfg.use_ansi, false, ir_output, ir_lv))
+                .expect("write the build's log");
+            if ir_output {
+                for warning in warnings {
+                    writeln!(w, "{warning}").expect("write the build's log");
+                }
+            }
+        }
+        if ir_failed {
+            failed.push(format!("{m}:irArts"));
+        }
     }
     let _ = w.flush();
     failed
@@ -6049,9 +6123,7 @@ fn report_build_rows(
     let total = total.max(index_offset + rows.len());
     let mut failed = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, row, index_offset + i + 1, total, cfg, is_deps, scope) {
-            failed.push(m);
-        }
+        failed.extend(emit_status_row(display_root, &files, &plan_warnings, out, row, index_offset + i + 1, total, cfg, is_deps, scope));
     }
     failed
 }
@@ -6113,9 +6185,7 @@ fn run_build_streaming(
                 let Some(module) = row["module"].as_str() else { continue };
                 if !seen_modules.insert(module.to_owned()) { continue; }
                 *seen += 1;
-                if let Some(m) = emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope) {
-                    failed.push(m);
-                }
+                failed.extend(emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope));
             }
         }
     };
@@ -10107,6 +10177,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             native_files: None,
             root_lean_options: None,
             root_lean_args: Vec::new(),
@@ -10144,6 +10215,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             native_files: None,
             root_lean_options: None,
             root_lean_args: Vec::new(),
@@ -10408,6 +10480,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             root_lean_options: None,
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
@@ -10423,6 +10496,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             root_lean_options: None,
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
@@ -10565,6 +10639,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             native_files: None,
             root_lean_options: None,
             root_lean_args: Vec::new(),
@@ -10652,6 +10727,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             root_lean_options: None,
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
@@ -10667,6 +10743,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             root_lean_options: None,
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
@@ -10708,6 +10785,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             root_lean_options: None,
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
@@ -10769,6 +10847,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             root_lean_options: None,
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
@@ -10800,7 +10879,7 @@ package dep
         let scope_b = super::ReportScope::new(&plan, &req_b, None);
         let scope_a_raw = super::ReportScope::new(&plan, &req_a, Some("./App/UsesA.lean"));
         let scope_b_raw = super::ReportScope::new(&plan, &req_b, Some("/tmp/App/UsesB.lean"));
-        let emit_captured = |row, msg, idx, total, cfg, is_deps, scope| -> (Option<String>, String, String) {
+        let emit_captured = |row, msg, idx, total, cfg, is_deps, scope| -> (Vec<String>, String, String) {
             let mut out_buf = Vec::new();
             let mut err_buf = Vec::new();
             let res = super::emit_status_row_to_writers(
@@ -10819,7 +10898,7 @@ package dep
         let cfg_default = super::BuildCfg::new(super::LogStream::Other, &opts_default);
         assert!(cfg_default.replay_deps);
         let (failed, out, err) = emit_captured(&row_warn_cached, warn_msg, 1, 2, cfg_default, false, &scope_a);
-        assert_eq!(failed, None);
+        assert!(failed.is_empty(), "got: {failed:?}");
         assert!(out.is_empty());
         assert!(err.contains("Replayed Ext.WarnA") && err.contains("Variable name `x`"), "got: {err}");
 
@@ -10829,16 +10908,89 @@ package dep
         opts_wfail.verbosity = super::Verbosity::Quiet;
         let cfg_wfail = super::BuildCfg::new(super::LogStream::Other, &opts_wfail);
         let (failed, _out, err) = emit_captured(&row_warn_cached, warn_msg, 1, 2, cfg_wfail, false, &scope_a);
-        assert_eq!(failed, Some("Ext.WarnA".to_owned()));
+        assert_eq!(failed, ["Ext.WarnA"]);
         assert!(err.contains("Replayed Ext.WarnA"), "got: {err}");
+
+        // Lake's `irArts` job of a module consumes its import info too: the import info's warning is reported under
+        // the module's job and again under `Ran M:irArts`.
+        let import_warning = vec!["warning: Ext/WarnA.lean: imports `A` from package `a`, which is designed for use with the module system; consider adding `module` to the start of this file".to_owned()];
+        let warned: rustc_hash::FxHashMap<&str, &[String]> = [("Ext.WarnA", import_warning.as_slice())].into_iter().collect();
+        for row in [&row_warn_fresh, &row_warn_cached] {
+            let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
+            super::emit_status_row_to_writers(
+                std::path::Path::new("."), &files, &warned, row, "", 1, 2, cfg_default, false, &scope_a, &mut out_buf, &mut err_buf,
+            );
+            let err = String::from_utf8(err_buf).expect("utf-8 stderr");
+            assert_eq!(err.matches("designed for use with the module system").count(), 2, "got: {err}");
+            let job = err.find(" Ext.WarnA").expect("the module's job");
+            let ir_arts = err.find("Ran Ext.WarnA:irArts").expect("the irArts job");
+            assert!(job < ir_arts, "got: {err}");
+        }
+        // Under `--wfail` the `irArts` job fails on its own.
+        let mut cfg_wfail_plain = cfg_wfail;
+        cfg_wfail_plain.use_ansi = false;
+        let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
+        let failed = super::emit_status_row_to_writers(
+            std::path::Path::new("."), &files, &warned, &row_warn_fresh, "", 1, 2, cfg_wfail_plain, false, &scope_a, &mut out_buf, &mut err_buf,
+        );
+        assert_eq!(failed, ["Ext.WarnA", "Ext.WarnA:irArts"]);
+        let err = String::from_utf8(err_buf).expect("utf-8 stderr");
+        assert!(err.contains("⚠ [1/2] Running Ext.WarnA:irArts\n"), "got: {err}");
+        // A module requested only as `M:olean` / `M:elabArts`, and imported by no module of the build, has no `irArts` job.
+        let elab_only_plan = super::Plan { elab_only_targets: vec!["Ext.WarnA".to_owned()], ..plan.clone() };
+        for (requested, has_ir_arts) in [(vec!["Ext.WarnA".to_owned()], false), (vec!["Ext.WarnA".to_owned(), "App.UsesA".to_owned()], true)] {
+            let scope = super::ReportScope::new(&elab_only_plan, &requested, None);
+            let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
+            super::emit_status_row_to_writers(
+                std::path::Path::new("."), &files, &warned, &row_warn_fresh, "", 1, 2, cfg_default, false, &scope, &mut out_buf, &mut err_buf,
+            );
+            let err = String::from_utf8(err_buf).expect("utf-8 stderr");
+            assert_eq!(err.contains("Ext.WarnA:irArts"), has_ir_arts, "got: {err}");
+        }
+        // Verbose builds show the `irArts` job without output too.
+        let mut opts_verbose = super::CliOptions::default();
+        opts_verbose.verbosity = super::Verbosity::Verbose;
+        let mut cfg_verbose = super::BuildCfg::new(super::LogStream::Other, &opts_verbose);
+        cfg_verbose.use_ansi = false;
+        let row_clean = serde_json::json!({"module": "Ext.WarnA", "status": "built", "cached": false});
+        let (failed, _out, err) = emit_captured(&row_clean, "", 1, 2, cfg_verbose, false, &scope_a);
+        assert!(failed.is_empty(), "got: {failed:?}");
+        assert!(err.contains("✔ [1/2] Ran Ext.WarnA:irArts\n"), "got: {err}");
+        // When the module's job fails, its `irArts` job logs nothing.
+        let row_failed = serde_json::json!({"module": "Ext.WarnA", "status": "failed", "cached": false});
+        let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
+        let failed = super::emit_status_row_to_writers(
+            std::path::Path::new("."), &files, &warned, &row_failed, err_msg, 1, 2, cfg_verbose, false, &scope_a, &mut out_buf, &mut err_buf,
+        );
+        assert_eq!(failed, ["Ext.WarnA"]);
+        let err = String::from_utf8(err_buf).expect("utf-8 stderr");
+        assert!(err.ends_with("✔ [1/2] Ran Ext.WarnA:irArts\n"), "got: {err}");
+        assert_eq!(err.matches("designed for use with the module system").count(), 1, "got: {err}");
+        // A blocked importer's jobs show only in verbose progress, with nothing logged.
+        let row_blocked = serde_json::json!({"module": "App.UsesA", "status": "blocked", "cached": false});
+        let (failed, _out, err) = emit_captured(&row_blocked, "", 2, 2, cfg_verbose, false, &scope_a);
+        assert!(failed.is_empty(), "got: {failed:?}");
+        assert_eq!(err, "✔ [2/2] Ran App.UsesA\n✔ [2/2] Ran App.UsesA:irArts\n");
+        let (failed, _out, err) = emit_captured(&row_blocked, "", 2, 2, cfg_default, false, &scope_a);
+        assert!(failed.is_empty() && err.is_empty(), "got: {failed:?} {err}");
+        // Its log holds its import info's warnings, logged before its imports failed.
+        let row_blocked_warned = serde_json::json!({"module": "Ext.WarnA", "status": "blocked", "cached": false});
+        let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
+        let failed = super::emit_status_row_to_writers(
+            std::path::Path::new("."), &files, &warned, &row_blocked_warned, "", 1, 2, cfg_wfail_plain, false, &scope_a, &mut out_buf, &mut err_buf,
+        );
+        assert_eq!(failed, ["Ext.WarnA"]);
+        let err = String::from_utf8(err_buf).expect("utf-8 stderr");
+        assert!(err.starts_with("⚠ [1/2] Running Ext.WarnA\nwarning: "), "got: {err}");
+        assert_eq!(err.matches("designed for use with the module system").count(), 1, "got: {err}");
 
         // Unrelated scheduled-only dependency (`Ext.WarnA` during dep-miss build of `App.UsesB`):
         // must NEVER fail `--wfail` or leak into raw lean whether cached or fresh.
         let (failed, out, err) = emit_captured(&row_warn_cached, warn_msg, 1, 3, cfg_wfail, true, &scope_b);
-        assert_eq!(failed, None);
+        assert!(failed.is_empty(), "got: {failed:?}");
         assert!(out.is_empty() && err.is_empty(), "unrelated dep must not emit output: {out}{err}");
         let (failed, out, err) = emit_captured(&row_warn_fresh, warn_msg, 1, 3, cfg_wfail, true, &scope_b);
-        assert_eq!(failed, None);
+        assert!(failed.is_empty(), "got: {failed:?}");
         assert!(out.is_empty() && err.is_empty(), "unrelated fresh dep must not emit output: {out}{err}");
 
         // RawLean: suppresses both cached and fresh non-error dependency output on stdout and stderr,
@@ -10848,26 +11000,26 @@ package dep
         cfg_raw.use_ansi = false;
         cfg_raw.output = super::OutputMode::RawLean { include_end_pos: false };
         let (failed, out, err) = emit_captured(&row_warn_cached, warn_msg, 1, 2, cfg_raw, false, &scope_a_raw);
-        assert_eq!(failed, None);
+        assert!(failed.is_empty(), "got: {failed:?}");
         assert!(out.is_empty() && err.is_empty(), "raw lean must suppress cached dep warning: out={out} err={err}");
         let (failed, out, err) = emit_captured(&row_warn_fresh, warn_msg, 1, 2, cfg_raw, true, &scope_a_raw);
-        assert_eq!(failed, None);
+        assert!(failed.is_empty(), "got: {failed:?}");
         assert!(out.is_empty() && err.is_empty(), "raw lean must suppress fresh dep warning: out={out} err={err}");
         // RawLean still fails on in-closure dependency compile errors (reported on stderr, stdout clean).
         let row_dep_err = serde_json::json!({"module": "Ext.CleanB", "status": "failed", "cached": false});
         let (failed, out, err) = emit_captured(&row_dep_err, err_msg, 1, 2, cfg_raw, true, &scope_b_raw);
-        assert_eq!(failed, Some("Ext.CleanB".to_owned()));
+        assert_eq!(failed, ["Ext.CleanB"]);
         assert!(out.is_empty(), "dep error must not pollute stdout: {out}");
         assert_eq!(err, "Ext.CleanB.lean:1:0: error(lean.unknownIdentifier): Unknown identifier `bad`\n");
         // Target warning & error in RawLean: stock format on stdout using raw_target_file, empty stderr, no Lake banner.
         let target_row = serde_json::json!({"module": "App.UsesA", "status": "built", "cached": true});
         let (failed, out, err) = emit_captured(&target_row, warn_msg, 1, 1, cfg_raw, false, &scope_a_raw);
-        assert_eq!(failed, Some("App.UsesA".to_owned()));
+        assert_eq!(failed, ["App.UsesA"]);
         assert_eq!(out, "./App/UsesA.lean:1:14: warning: Variable name `x` is not explicitly referenced.\n");
         assert!(err.is_empty(), "expected empty stderr, got: {err}");
         let target_err_row = serde_json::json!({"module": "App.UsesB", "status": "failed", "cached": false});
         let (failed, out, err) = emit_captured(&target_err_row, err_msg, 2, 2, cfg_raw, true, &scope_b_raw);
-        assert_eq!(failed, Some("App.UsesB".to_owned()));
+        assert_eq!(failed, ["App.UsesB"]);
         assert_eq!(out, "/tmp/App/UsesB.lean:1:0: error(lean.unknownIdentifier): Unknown identifier `bad`\n");
         assert!(err.is_empty(), "expected empty stderr, got: {err}");
         // RawLean info + multiline + trailing newline + include_end_pos formatting.
@@ -10971,6 +11123,7 @@ package dep
                 package: "app".into(),
                 target: "auditModules".into(),
             }],
+            elab_only_targets: vec!["UsedNat".into()],
             native_files: Some(Vec::new()),
             root_lean_options: None,
             root_lean_args: Vec::new(),
@@ -10982,6 +11135,7 @@ package dep
         let mods: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(mods, vec!["UsedNat", "A"]);
         assert!(plan.custom_targets.is_empty(), "unrelated custom targets must be cleared");
+        assert!(plan.elab_only_targets.is_empty(), "the requested facets must be cleared");
         assert!(plan.native_files.is_none(), "stale embedded native_files must be cleared");
         assert_eq!(plan.targets.len(), 1);
         assert_eq!(plan.targets[0].target, "A");
@@ -11041,6 +11195,7 @@ package dep
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             native_files: None,
             root_lean_options: None,
             root_lean_args: Vec::new(),

@@ -104775,117 +104775,116 @@ def flat.read_directory_loop0
               let i11 ← lift (Std.Usize.wrapping_sub flat.WIDE_MASKS 1#usize)
               let i12 ← Array.index_usize counts i11
               let i13 ← lift (Std.UScalar.wrapping_shl_IScalar 1#usize 31#i32)
-              let i14 ← lift (Std.Usize.wrapping_sub i13 1#usize)
-              if i12 >= i14
+              if i12 >= i13
               then _root_.Aeneas.Std.Result.ok (Sum.inl ())
               else
-                let i15 ← lift (Std.Usize.wrapping_sub flat.NATS 1#usize)
-                let i16 ← Array.index_usize counts i15
-                let i17 ← lift (UScalar.cast .Usize core.num.U32.MAX)
-                if i16 > i17
+                let i14 ← lift (Std.Usize.wrapping_sub flat.NATS 1#usize)
+                let i15 ← Array.index_usize counts i14
+                let i16 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+                if i15 > i16
                 then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                 else
-                  let i18 ← lift (Std.Usize.wrapping_sub flat.STRS 1#usize)
-                  let i19 ← Array.index_usize counts i18
-                  let i20 ← lift (UScalar.cast .Usize core.num.U32.MAX)
-                  if i19 > i20
+                  let i17 ← lift (Std.Usize.wrapping_sub flat.STRS 1#usize)
+                  let i18 ← Array.index_usize counts i17
+                  let i19 ← lift (UScalar.cast .Usize core.num.U32.MAX)
+                  if i18 > i19
                   then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                   else
-                    let i21 ←
+                    let i20 ←
                       lift (Std.Usize.wrapping_sub flat.FREE_BOUNDS 1#usize)
-                    let i22 ← Array.index_usize counts i21
-                    let i23 ←
+                    let i21 ← Array.index_usize counts i20
+                    let i22 ←
                       lift (Std.Usize.wrapping_sub flat.PACKED_NODES 1#usize)
-                    let i24 ← Array.index_usize counts i23
-                    if i22 > i24
+                    let i23 ← Array.index_usize counts i22
+                    if i21 > i23
                     then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                     else
-                      let i25 ←
+                      let i24 ←
                         lift (Std.Usize.wrapping_sub flat.DECL_INDEX 1#usize)
-                      let i26 ← Array.index_usize counts i25
-                      let i27 ←
+                      let i25 ← Array.index_usize counts i24
+                      let i26 ←
                         lift (Std.Usize.wrapping_sub flat.NAMES 1#usize)
-                      let i28 ← Array.index_usize counts i27
-                      if i26 != i28
+                      let i27 ← Array.index_usize counts i26
+                      if i25 != i27
                       then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                       else
-                        let i29 ←
+                        let i28 ←
                           lift (Std.Usize.wrapping_sub flat.LEVELS 1#usize)
-                        let i30 ← Array.index_usize counts i29
-                        if i30 = 0#usize
+                        let i29 ← Array.index_usize counts i28
+                        if i29 = 0#usize
                         then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                         else
-                          let i31 ←
+                          let i30 ←
                             lift (Std.Usize.wrapping_sub flat.NAMES 1#usize)
-                          let i32 ← Array.index_usize counts i31
-                          if i32 = 0#usize
+                          let i31 ← Array.index_usize counts i30
+                          if i31 = 0#usize
                           then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                           else
-                            let i33 ←
+                            let i32 ←
                               lift (Std.Usize.wrapping_sub flat.DECLS 1#usize)
-                            let i34 ← Array.index_usize counts i33
-                            let i35 ←
+                            let i33 ← Array.index_usize counts i32
+                            let i34 ←
                               lift (Std.Usize.wrapping_sub flat.NAMES 1#usize)
-                            let i36 ← Array.index_usize counts i35
-                            if i34 > i36
+                            let i35 ← Array.index_usize counts i34
+                            if i33 > i35
                             then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                             else
-                              let i37 ←
+                              let i36 ←
                                 lift (Std.Usize.wrapping_sub flat.PACKED_NODES
                                   1#usize)
-                              let i38 ← Array.index_usize counts i37
-                              let i39 ←
+                              let i37 ← Array.index_usize counts i36
+                              let i38 ←
                                 lift (UScalar.cast .Usize core.num.U32.MAX)
-                              if i38 >= i39
+                              if i37 >= i38
                               then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                               else
-                                let i40 ←
+                                let i39 ←
                                   lift (Std.Usize.wrapping_sub flat.NAMES
                                     1#usize)
-                                let i41 ← Array.index_usize counts i40
-                                let i42 ←
+                                let i40 ← Array.index_usize counts i39
+                                let i41 ←
                                   lift (UScalar.cast .Usize core.num.U32.MAX)
-                                if i41 > i42
+                                if i40 > i41
                                 then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                                 else
-                                  let i43 ←
+                                  let i42 ←
                                     lift (Std.Usize.wrapping_sub flat.LEVELS
                                       1#usize)
-                                  let i44 ← Array.index_usize counts i43
-                                  let i45 ←
+                                  let i43 ← Array.index_usize counts i42
+                                  let i44 ←
                                     lift (UScalar.cast .Usize core.num.U32.MAX)
-                                  if i44 > i45
+                                  if i43 > i44
                                   then _root_.Aeneas.Std.Result.ok (Sum.inl ())
                                   else
-                                    let i46 ←
+                                    let i45 ←
                                       lift (Std.Usize.wrapping_sub
                                         flat.HINT_TABLE 1#usize)
                                     let directory_end ←
-                                      Array.index_usize ends i46
-                                    let i47 ←
+                                      Array.index_usize ends i45
+                                    let i46 ←
                                       lift (Std.Usize.wrapping_sub
                                         flat.HINT_TABLE 1#usize)
-                                    let i48 ← Array.index_usize counts i47
-                                    let i49 ←
+                                    let i47 ← Array.index_usize counts i46
+                                    let i48 ←
                                       lift (Std.Usize.wrapping_sub
                                         flat.PACKED_NODES 1#usize)
-                                    let i50 ← Array.index_usize counts i49
-                                    let i51 ← lift (UScalar.cast .U32 i50)
-                                    let i52 ←
+                                    let i49 ← Array.index_usize counts i48
+                                    let i50 ← lift (UScalar.cast .U32 i49)
+                                    let i51 ←
                                       lift (Std.Usize.wrapping_sub flat.NAMES
                                         1#usize)
-                                    let i53 ← Array.index_usize counts i52
-                                    let i54 ← lift (UScalar.cast .U32 i53)
-                                    let i55 ← hint_index.keys i51 i54
-                                    let i56 ←
-                                      lift (Std.Usize.wrapping_add i55 1#usize)
-                                    if i48 != i56
+                                    let i52 ← Array.index_usize counts i51
+                                    let i53 ← lift (UScalar.cast .U32 i52)
+                                    let i54 ← hint_index.keys i50 i53
+                                    let i55 ←
+                                      lift (Std.Usize.wrapping_add i54 1#usize)
+                                    if i47 != i55
                                     then
                                       _root_.Aeneas.Std.Result.ok (Sum.inr
                                         (Sum.inl (core.result.Result.Err
                                         flat.Rejection.HintIndex)))
                                     else
-                                      let i57 ←
+                                      let i56 ←
                                         lift (Std.Usize.wrapping_sub
                                           directory_end 4#usize)
                                       let last ←
@@ -104893,36 +104892,36 @@ def flat.read_directory_loop0
                                           (core.slice.index.SliceIndexRangeUsizeSlice
                                           Std.U8) all
                                           {
-                                            start := i57,
+                                            start := i56,
                                             «end» := directory_end
                                           }
-                                      let i58 ← Slice.index_usize last 0#usize
-                                      let i59 ← lift (UScalar.cast .U32 i58)
-                                      let i60 ← Slice.index_usize last 1#usize
-                                      let i61 ← lift (UScalar.cast .U32 i60)
-                                      let i62 ←
+                                      let i57 ← Slice.index_usize last 0#usize
+                                      let i58 ← lift (UScalar.cast .U32 i57)
+                                      let i59 ← Slice.index_usize last 1#usize
+                                      let i60 ← lift (UScalar.cast .U32 i59)
+                                      let i61 ←
                                         lift (Std.UScalar.wrapping_shl_IScalar
-                                          i61 8#i32)
-                                      let i63 ← lift (i59 ||| i62)
-                                      let i64 ← Slice.index_usize last 2#usize
-                                      let i65 ← lift (UScalar.cast .U32 i64)
-                                      let i66 ←
+                                          i60 8#i32)
+                                      let i62 ← lift (i58 ||| i61)
+                                      let i63 ← Slice.index_usize last 2#usize
+                                      let i64 ← lift (UScalar.cast .U32 i63)
+                                      let i65 ←
                                         lift (Std.UScalar.wrapping_shl_IScalar
-                                          i65 16#i32)
-                                      let i67 ← lift (i63 ||| i66)
-                                      let i68 ← Slice.index_usize last 3#usize
-                                      let i69 ← lift (UScalar.cast .U32 i68)
+                                          i64 16#i32)
+                                      let i66 ← lift (i62 ||| i65)
+                                      let i67 ← Slice.index_usize last 3#usize
+                                      let i68 ← lift (UScalar.cast .U32 i67)
+                                      let i69 ←
+                                        lift (Std.UScalar.wrapping_shl_IScalar
+                                          i68 24#i32)
+                                      let records ← lift (i66 ||| i69)
                                       let i70 ←
-                                        lift (Std.UScalar.wrapping_shl_IScalar
-                                          i69 24#i32)
-                                      let records ← lift (i67 ||| i70)
-                                      let i71 ←
                                         lift (UScalar.cast .Usize records)
-                                      let i72 ←
+                                      let i71 ←
                                         lift (Std.Usize.wrapping_sub 
                                           flat.HINTS 1#usize)
-                                      let i73 ← Array.index_usize counts i72
-                                      if i71 != i73
+                                      let i72 ← Array.index_usize counts i71
+                                      if i70 != i72
                                       then
                                         _root_.Aeneas.Std.Result.ok (Sum.inr
                                           (Sum.inl (core.result.Result.Err
@@ -104946,10 +104945,10 @@ def flat.read_directory_loop0
                                             i i1 fingerprint file_len pos magic
                                             hash length stamp count counts
                                             starts ends «end» i2 directory_end
-                                            last records a a1 i58 i60 i64 i68
-                                            i73 directory_end i48 i50 i53 i44
-                                            i41 i38 i34 i36 i32 i30 i26 i28 i22
-                                            i24 i19 i16 i12 i9 i6 i3 i4 end1
+                                            last records a a1 i57 i59 i63 i67
+                                            i72 directory_end i47 i49 i52 i43
+                                            i40 i37 i33 i35 i31 i29 i25 i27 i21
+                                            i23 i18 i15 i12 i9 i6 i3 i4 end1
                                             flat.SECTIONS flat.EXTRA
                                             core.num.U32.MAX flat.LEVEL_ARGS
                                             flat.WIDE_MASKS flat.NATS

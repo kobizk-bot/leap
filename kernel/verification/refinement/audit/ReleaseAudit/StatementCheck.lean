@@ -79,7 +79,7 @@ module indices (except built-in `Quot` primitives), and unrecognized library roo
 a non-internal, non-derived project declaration for lacking source ranges. A mismatch leaves
 the current table beside the build artifacts. -/
 elab "#audit_reached_declarations " path:str fwds:auditForwarding,+ mods:ident* : command => do
-  let (rows, thmCount) ← liftTermElabM do
+  let (rows, thms) ← liftTermElabM do
     let env ← getEnv
     let mut thms : Array Name := #[]
     let mut seenThms : NameSet := {}
@@ -138,7 +138,7 @@ elab "#audit_reached_declarations " path:str fwds:auditForwarding,+ mods:ident* 
       let visibility := if isPrivateName name then "private" else "public"
       let row := s!"{mod}\t{← kindOf name dci}\t{user}\t{visibility}"
       unless rows.contains row do rows := rows.push row
-    return (rows, thms.size)
+    return (rows, thms)
   let text := String.intercalate "\n" (rows.qsort (· < ·)).toList ++ "\n"
   let expected : System.FilePath := path.getString
   let output := System.FilePath.mk ".lake/build/release-audit" / expected.fileName.get!
@@ -146,6 +146,7 @@ elab "#audit_reached_declarations " path:str fwds:auditForwarding,+ mods:ident* 
   IO.FS.writeFile output text
   unless (← IO.FS.readFile expected) == text do
     throwError "statement declarations changed; compare {expected} and {output}"
-  logInfo m!"Checked {rows.size} imports and reached declarations for {thmCount} registered exports across {mods.size} statement modules."
+  modifyEnv (reachedRoots.setState · (some thms))
+  logInfo m!"Checked {rows.size} imports and reached declarations for {thms.size} registered exports across {mods.size} statement modules."
 
 end ReleaseAudit
