@@ -3867,8 +3867,18 @@ fn force_new_snapshot_tasks<C: Core>(
         }
         Obj::array_of((snap_before..len).map(|i| arr.get(i).expect("snapshot task in range").to_owned()))
     };
-    let msgs = lean_rt::calls::snapshot_messages(rt, slice, lean_rt::typed::Erased)?;
-    Ok(Some(msgs))
+    // Forcing snapshot tasks for the `fileName` non-interference check must not advance the command's
+    // `auxDeclNGen` (`Host::task_end` increments `aux_name_idx` per forced task).
+    let saved_aux = {
+        let e = rt.elab();
+        (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
+    };
+    let msgs = lean_rt::calls::snapshot_messages(rt, slice, lean_rt::typed::Erased);
+    {
+        let e = rt.elab();
+        (e.aux_name_base, e.aux_name_idx, e.aux_name_parents) = saved_aux;
+    }
+    Ok(Some(msgs?))
 }
 
 #[derive(PartialEq, Eq)]
