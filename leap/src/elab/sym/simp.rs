@@ -221,7 +221,7 @@ impl<C: Core> Elab<C> {
     /// Lean 4.37's `Sym.Simp.simpArrowTelescope`: simplify a non-dependent arrow telescope `p₁ → ... → pₙ → q`
     /// through `Arrow` to avoid quadratic de Bruijn binder shifting.
     pub(in crate::elab) fn sym_simp_arrow_telescope(&mut self, cx: &mut SimpCx<'_, C>, e: Expr) -> R<SymRes> {
-        if !matches!(self.m.st_ref().get(e), E::Pi(_, _, _, b) if !self.m.st_ref().has_loose_bvars(b)) {
+        if !matches!(self.m.st_ref().get(e), E::Pi(_, _, _, b) if self.m.st_ref().ex.lbr(b) == 0) {
             return Ok(SymRes::RFL);
         }
         #[derive(Clone)]
@@ -233,7 +233,7 @@ impl<C: Core> Elab<C> {
         }
         fn to_arrow<C: Core>(el: &mut Elab<C>, s: &mut SymState, e: Expr) -> R<(Expr, Vec<ArrowInfo>, crate::level::Level)> {
             if let E::Pi(name, bi, alpha, beta) = el.m.st_ref().get(e)
-                && !el.m.st_ref().has_loose_bvars(beta)
+                && el.m.st_ref().ex.lbr(beta) == 0
             {
                 let (arrow, mut infos, v) = to_arrow(el, s, beta)?;
                 let u = el.sym_level(s, alpha)?;
