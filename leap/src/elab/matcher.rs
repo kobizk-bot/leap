@@ -513,7 +513,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getBitVecValue?`: `BitVec.ofNat w k`, `BitVec.ofNatLT w k _` or `OfNat.ofNat (BitVec w) k _` with `w`
-    /// reducing to a literal, as `(w, k mod 2^w)`.
+    /// reducing to a literal, as `(w, k mod 2^w)`. Returns `None` if `w` is not safe to evaluate (`isSafeBitVecWidth`).
     fn bitvec_value(&mut self, e: Expr) -> R<Option<(u64, u64)>> {
         let e = self.m.st().strip_mdata(e);
         let (f, args) = self.m.st_ref().app_args(e);
@@ -521,12 +521,20 @@ impl<C: Core> Elab<C> {
         let (w, k) = if head == Some(self.m.n("BitVec.ofNat")) && args.len() == 2
             || head == Some(self.m.n("BitVec.ofNatLT")) && args.len() == 3
         {
-            (crate::or_none!(self.nat_value(args[0])?), crate::or_none!(self.nat_value(args[1])?))
+            let w = crate::or_none!(self.nat_value(args[0])?);
+            if u32::try_from(w).is_err() {
+                return Ok(None);
+            }
+            (w, crate::or_none!(self.nat_value(args[1])?))
         } else {
             let (k, ty) = crate::or_none!(self.of_nat_lit_value(e, "BitVec")?);
             let w = crate::or_none!(self.type_arg(ty));
             let w = self.whnf_default(w)?;
-            (crate::or_none!(self.nat_value(w)?), k)
+            let w = crate::or_none!(self.nat_value(w)?);
+            if u32::try_from(w).is_err() {
+                return Ok(None);
+            }
+            (w, k)
         };
         Ok(Some((w, if w >= 64 { k } else { k % (1u64 << w) })))
     }
@@ -1316,6 +1324,7 @@ impl<C: Core> Elab<C> {
         for (k, &v) in values.iter().enumerate() {
             let hname = self.m.n(&format!("h_{}", k + 1));
             let (then_g, else_g) = self.case_value(g, x, v, hname)?;
+            self.append_tag_suffix(then_g, &format!("case_{}", k + 1));
             let mut then_g = then_g;
             for &h in hs.iter().rev() {
                 then_g = self.try_clear(then_g, h);
@@ -1331,8 +1340,18 @@ impl<C: Core> Elab<C> {
             };
             g = else_g;
         }
+        self.append_tag_suffix(g, &format!("case_{}", values.len() + 1));
         out.push((g, FVarSubst::default()));
         Ok(out)
+    }
+
+    /// Lean's `appendTagSuffix`: goal `g`'s tag with `suffix` appended to its base name (`appendTag`).
+    fn append_tag_suffix(&mut self, g: u32, suffix: &str) {
+        let d = self.m.mdecl(g);
+        let (ty, lctx, kind, depth, tag) = (d.ty, d.lctx, d.kind, d.depth, d.user_name);
+        let suffix = self.m.n(suffix);
+        let tag = super::hygiene::append_tag(&mut self.m.st().names, tag, suffix);
+        self.m.redeclare_mvar(g, ty, lctx, kind, depth, tag);
     }
 
     /// Lean's `MVarId.intro1_`: the goal `β → α` as `fun h => ?g` with `?g : α` in the goal's context, `h` not
@@ -1368,8 +1387,9 @@ impl<C: Core> Elab<C> {
         let neq = self.mk_const_app("Not", &[], &[eq]);
         let tt = self.m.st().pi(hname, BI::Default, eq, target);
         let et = self.m.st().pi(hname, BI::Default, neq, target);
-        let tm = self.m.new_mvar(tt, MKind::SyntheticOpaque);
-        let em = self.m.new_mvar(et, MKind::SyntheticOpaque);
+        let tag = self.m.mdecl(g).user_name;
+        let tm = self.m.new_mvar_named(tt, MKind::SyntheticOpaque, tag);
+        let em = self.m.new_mvar_named(et, MKind::SyntheticOpaque, tag);
         let u = self.m.get_level(target)?;
         let dec = self.mk_const_app("Decidable", &[], &[eq]);
         let Some(inst) = self.m.synth_instance(dec)? else { return err("caseValue: no decidable equality") };
@@ -1390,7 +1410,15 @@ impl<C: Core> Elab<C> {
             }
         }
     }
+    /// `mvarId.withContext`: the new goal is made in `g`'s context, which keeps the substituted variable.
     fn intro_subst_eq_core(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
+        let saved = self.m.lctx();
+        self.m.set_lctx(self.m.mdecl(g).lctx);
+        let r = self.intro_subst_eq_in_context(g, subst_lhs);
+        self.m.set_lctx(saved);
+        r
+    }
+    fn intro_subst_eq_in_context(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
         let gt = self.goal_type(g);
         let gt = self.m.whnf(gt)?;
         let E::Pi(_, _, heq, body) = self.m.st_ref().get(gt) else { return err("not an arrow type") };
@@ -1419,10 +1447,11 @@ impl<C: Core> Elab<C> {
         if reverted.len() != 1 {
             return err("variable has forward dependencies");
         }
-        self.goal_type(g2);
+        // Lean's `revert` leaves the ambient context as it is: the new goal is made in `g`'s.
+        self.m.set_lctx(self.m.mdecl(g).lctx);
         let motive = self.m.mk_lambda(&[b], body)?;
         let goal = self.m.st().beta(motive, &[a]);
-        let e = self.m.new_mvar(goal, MKind::SyntheticOpaque);
+        let e = self.m.new_mvar_named(goal, MKind::SyntheticOpaque, self.m.mdecl(g).user_name);
         let u1 = self.m.get_level(goal)?;
         let u2 = self.m.get_level(alpha)?;
         let v = self.mk_const_app(ndrec, &[u1, u2], &[alpha, a, motive, e]);
@@ -2858,4 +2887,59 @@ fn first_diff_mod_sparse<C: Core>(e: &Elab<C>, a: Expr, b: Expr) -> Option<(Expr
         _ => return Some((a, b)),
     };
     pairs.into_iter().find_map(|(x, y)| first_diff_mod_sparse(e, x, y))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::meta::Meta;
+
+    #[test]
+    fn bitvec_value_rejects_unsafe_widths() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st().sort(Level(0));
+        for decl in ["Nat", "BitVec", "OfNat.ofNat"] {
+            let name = el.m.n(decl);
+            el.m.env.push(crate::env::Const {
+                name,
+                ty: prop,
+                lparams: Vec::new(),
+                unsafe_: false,
+                kind: Kind::Axiom,
+            });
+        }
+        let z = crate::level::LevelStore::ZERO;
+        let mk_bv_of_nat = |el: &mut Elab<Meta>, w: u64, k: u64| {
+            let we = el.mk_nat_lit(w);
+            let ke = el.mk_nat_lit(k);
+            el.mk_const_app("BitVec.ofNat", &[], &[we, ke])
+        };
+        let mk_bv_of_nat_lt = |el: &mut Elab<Meta>, w: u64, k: u64| {
+            let we = el.mk_nat_lit(w);
+            let ke = el.mk_nat_lit(k);
+            let prf = el.mk_const_app("True.intro", &[], &[]);
+            el.mk_const_app("BitVec.ofNatLT", &[], &[we, ke, prf])
+        };
+        let mk_of_nat_bv = |el: &mut Elab<Meta>, w: u64, k: u64| {
+            let we = el.mk_nat_lit(w);
+            let ty = el.mk_const_app("BitVec", &[], &[we]);
+            let rk = el.m.st().nat_lit(k);
+            let inst = el.mk_const_app("BitVec.instOfNat", &[], &[we, rk]);
+            el.mk_const_app("OfNat.ofNat", &[z], &[ty, rk, inst])
+        };
+
+        let small = mk_of_nat_bv(&mut el, 8, 257);
+        assert_eq!(el.bitvec_value(small).unwrap(), Some((8, 1)));
+        let max_safe = mk_of_nat_bv(&mut el, u64::from(u32::MAX), 1);
+        assert_eq!(el.bitvec_value(max_safe).unwrap(), Some((u64::from(u32::MAX), 1)));
+
+        let unsafe_w = 1u64 << 32;
+        let bv_of_nat = mk_bv_of_nat(&mut el, unsafe_w, 1);
+        let bv_of_nat_lt = mk_bv_of_nat_lt(&mut el, unsafe_w, 1);
+        let of_nat_bv = mk_of_nat_bv(&mut el, unsafe_w, 1);
+        for e in [bv_of_nat, bv_of_nat_lt, of_nat_bv] {
+            assert_eq!(el.bitvec_value(e).unwrap(), None);
+        }
+    }
 }

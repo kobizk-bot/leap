@@ -16,7 +16,6 @@ pkg/frontend	Its program locates its module's source through `findOLean`, which 
 elab/kernel_is_prop_issue.lean	Our kernel keeps the theorem `Issue.gateB._proof_1` opaque when reducing the `Acc.rec` major premise; stock unfolds it, so `GateP` and `GateQ` convert only in stock.
 elab/kernel_maxheartbeats.lean	The kernel reaches a proof type mismatch before its 500,000-heartbeat budget expires; stock exhausts the budget first. Kernel heartbeat counts depend on reduction and comparison work.
 elab/isDefEqCheckAssignmentBug.lean	The trace includes the internal `MonadEval` instance search while elaborating `#eval`; the search steps differ, and the metavariable scope check succeeds.
-elab/tc_cache_check_hits_stale.lean	Deliberately triggers stock Lean's SynthInstanceCache staleness bug (Core.saveState rollback bypassing Meta.SavedState.restore) and asserts #guard_panic and a stale answer; leap tracks environment changes and returns the fresh instance.
 elab/asyncThmExportedInfo.lean	Expects concurrent command elaboration so a later command unblocks a theorem proof waiting on wait_for_sync; leap elaborates commands sequentially in a module.
 elab/grind_nestedDecidable_kernel_issue.lean	Our kernel accepts the proof within the heartbeat budget; stock hits `(kernel) deterministic timeout`.
 elab/3554.lean	leap uses fewer heartbeats per recursion step, so the diverging recursion hits `maxRecDepth` before exhausting `maxHeartbeats 100`.
@@ -26,11 +25,6 @@ elab/diagRec.lean	`[diag]` reduction unfold counters differ from stock while pro
 elab/structuralNamedF.lean	`[diag]` reduction and kernel unfold counters differ from stock, and our kernel does not emit `[kernel] unfolded declarations`.
 elab/linterTacticCheckInstances.lean	`proj_delta` proves `(composed s a b).s.decls.size =?= (have res := ...).s.decls.size` by unfolding only `composed` without unfolding `myF`, so the linter suggests `composed` rather than `composed` and `myF`.
 elab/choiceResolutionInfo.lean	All `[ChoiceResolution]` and `[Choice]` nodes match stock; remaining diffs are unrelated `trace.Elab.info` internal structure (duplicate binder node, macro wrapper node, universe metavariable numbering).
-elab/tc_cache_options.lean	Trace-only test of stock's internal persistent `synthInstance` cache (`trace.Meta.synthInstance`), which leap replaces with `xcache`.
-elab/tc_cache_options_key.lean	Trace-only test of stock's internal persistent `synthInstance` cache (`trace.Meta.synthInstance`), which leap replaces with `xcache`.
-elab/tc_cache_rollback.lean	Trace-only test of stock's internal persistent `synthInstance` cache (`trace.Meta.synthInstance`), which leap replaces with `xcache`.
-elab/tc_cache_reducibility_added.lean	Trace-only test of stock's internal persistent `synthInstance` cache (`trace.Meta.synthInstance`), which leap replaces with `xcache`.
-elab/tc_cache_fvar_norm_let.lean	Trace-only test of stock's internal persistent `synthInstance` cache (`trace.Meta.synthInstance`), which leap replaces with `xcache`.
-elab/tc_cache_fvar_norm_mvar_type.lean	Trace-only test of stock's internal persistent `synthInstance` cache (`trace.Meta.synthInstance`), which leap replaces with `xcache`.
 elab/issue14484.lean	The kernel refuses `assumptionFreeFalse` and stock replaces it with an axiom, its error suppressed by `Lean.logAt` as it mentions the synthetic `sorryAx`, so the module builds; leap fails the build instead, as a refused declaration must not quietly become an axiom in a successful build.
 checkpoints/caller_suppressed_kernel_refusal	Stock Lean exits 0 and writes an `.olean` carrying the fallback axiom when Lean code runs a kernel-refused declaration under caller-set `suppressElabErrors`; leap fails the build without publishing an artifact on any uncaught kernel refusal.
+elab/bitvec_huge_width.lean	Line 89 (`(BitVec.ofInt 4294967296 (-1)).toNat = n := by simp`) elaborates to the same term in both, but leap's kernel proves the defeq structurally without evaluating `2 ^ 4294967296` whereas stock's `reduce_nat` trips the 32-bit `Nat.pow` refusal (same conversion-order class as `NatAlias`/`NatBigAlias`).

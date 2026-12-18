@@ -107,7 +107,7 @@ No product change. Results decide steps 3 to 6.
 - **Effect:** wire +465 MB (image) +32 MB (snapshot and parser plans) +18 MB (startup caches, estimate) = 1406 MB, +16.1 s. The build drops from 25.2 s to about 2 s. About 48 s. Peak memory: the replay worker and the snapshot maker are gone, leaving the zygote, 0.65–0.75 GiB.
 - **Changes:**
   - The packer builds a consumer-shaped workspace (`import Mathlib`) and publishes what that build derived. The archive today holds 9,173 modules; a consumer's set has 9,117 (measured, run logs).
-  - `leap cache get` installs them where the driver already looks: `snapshots/<set key>`, `snapshots/<set key>-image-<abi>` with `kernel.image`, `sections.bin` and the kernel manifest, and `startup/` (code: `driver.rs:1645-1647`, `:2052-2056`, `:2099-2112`; `image_index.rs:300-322`).
+  - `leap cache get` installs the snapshot at `snapshots/<set key>`, the kernel image, section list and manifest at `snapshots/<set key>-image-<version>`, and the startup caches under `startup/`. The image version hashes the kernel ABI and artifact toolchain together. See `driver.rs` (`deps_snapshot_with_progress` and `start_prepare_dependencies`) and `image_index.rs` (`populate`).
   - The parser-plan key takes a symlinked parser export by file identity (code: `leap/src/build/cache.rs:499-510`); it must be by content, or a shipped plan misses on another machine.
   - The snapshot stops recording the producer's artifact path (code: `leap/src/env.rs:2338`).
 - **Soundness:**

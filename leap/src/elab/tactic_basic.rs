@@ -1336,7 +1336,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Instantiate a generalized disequality, using reflexivity only for equalities without forward dependencies.
-    fn process_gen_diseq(&mut self, h: Expr, ty: Expr) -> R<Option<Expr>> {
+    pub(super) fn process_gen_diseq(&mut self, h: Expr, ty: Expr) -> R<Option<Expr>> {
         let (args, _) = self.forall_meta_telescope(ty);
         let mut ty = ty;
         for &arg in &args {
@@ -1361,7 +1361,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `ElimEmptyInductive.elim`: `cases` on `x` leaves only goals with a field that is itself eliminated.
-    fn elim_empty_inductive(&mut self, g: u32, x: u32, fuel: &mut usize) -> R<bool> {
+    pub(super) fn elim_empty_inductive(&mut self, g: u32, x: u32, fuel: &mut usize) -> R<bool> {
         if *fuel == 0 {
             return Ok(false);
         }
@@ -1479,7 +1479,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `matchNe?`: `a ≠ b` or `¬ a = b`, as `(α, a, b)`, of `t` or its weak head normal form.
-    fn match_ne(&mut self, t: Expr) -> R<Option<(Expr, Expr, Expr)>> {
+    pub(super) fn match_ne(&mut self, t: Expr) -> R<Option<(Expr, Expr, Expr)>> {
         let w = self.m.whnf(t)?;
         for e in [t, w] {
             let (f, args) = self.m.st_ref().app_args(e);
@@ -1503,7 +1503,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `isElimEmptyInductiveCandidate`: an inductive type without constructors, or with
     /// indices.
-    fn elim_empty_candidate(&mut self, t: Expr) -> R<bool> {
+    pub(super) fn elim_empty_candidate(&mut self, t: Expr) -> R<bool> {
         let t = self.m.with_transparency(T::Default, |m| m.whnf(t))?;
         let f = self.m.st_ref().app_fn(t);
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(false) };

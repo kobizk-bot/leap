@@ -5,8 +5,8 @@
 The proof establishes a three-step chain:
 
 - **Soundness:** Under documented host and caller assumptions, every safe declaration the Rust checking engine accepts (and does not roll back) is derivable in [metalean](https://github.com/intgrah/metalean)'s typing rules.
-- **Set-theoretic model:** Assuming a strictly increasing infinite sequence of inaccessible cardinals, every typing $\Gamma \vdash e : T$ and typed equality $\Gamma \vdash e_1 \equiv e_2 : T$ derivable in metalean holds in every set-theoretic model of a well-formed environment, under every valuation satisfying the context. Every provable proposition is true in the model, and the consistency proof constructs such a model for each accepted dependency-closed part using only Lean's three standard axioms.
-- **Consistency:** Under the same documented assumptions plus inaccessible cardinals, if every accepted safe axiom is one of Lean's three standard axioms (`propext`, `Quot.sound`, `Classical.choice`), the accepted environment is consistent and cannot prove `False` ($\forall P : \mathrm{Prop},\, P$) ([`Leap.Statement.kernel_consistent`](refinement/layered/Layered/Theorem.lean)). Even when other declarations use `sorryAx`, every dependency-closed part using only the standard axioms remains consistent.
+- **Set-theoretic model:** Under the same documented assumptions plus inaccessible cardinals (Metalean's inaccessible-cardinal axiom), when every accepted safe axiom is one of Lean's three standard axioms, [`Leap.Statement.kernel_consistent`](refinement/layered/Layered/Theorem.lean) exports a set-theoretic model (`HasSetModel`) of the accepted environment in which every derivable closed typing and equality judgment holds, so every proposition proved in that environment is true there, not just consistent.
+- **Consistency:** Under those same conditions, the accepted environment is consistent and cannot prove `False` ($\forall P : \mathrm{Prop},\, P$). Even when other declarations use `sorryAx`, every dependency-closed part using only the standard axioms remains consistent (`Leap.Statement.kernel_sound`).
 
 As a deliberate prioritization, the standalone `lean4export` NDJSON reader and export checking path sit outside the proof because we verified the typed kernel interface used by the Leap toolchain first.
 
@@ -29,7 +29,16 @@ Both theorems assume the host and caller rules inside `Runs b`, and `kernel_soun
 
 - **Non-vacuity:** the engine admits both an accepting run and a rejecting run.
 - **Sound transcripts (`SoundTranscript`):** at every prefix of a run, all settled safe declarations are realized by a well-formed metalean environment that justifies inspections and positive query answers, and every dependency-closed part using only the three standard axioms is realized by a well-formed, consistent environment even if other declarations use `sorryAx`.
-- **Whole-environment consistency (`ConsistentTranscript`):** at every prefix and on every input, if every accepted safe axiom is one of Lean's three standard axioms (`propext`, `Quot.sound`, `Classical.choice` at their standard types), the accepted declarations are realized by a well-formed environment with no closed term of type `∀ P : Prop, P`.
+- **Whole-environment consistency and set-theoretic model (`ConsistentTranscript`):** at every prefix and on every input, if every accepted safe axiom is one of Lean's three standard axioms (`propext`, `Quot.sound`, `Classical.choice` at their standard types), the accepted declarations are realized by a well-formed environment with no closed term of type `∀ P : Prop, P` (`Consistent`) and a Metalean set-theoretic model (`HasSetModel`, relative to Metalean's inaccessible-cardinal axiom):
+
+```lean
+def HasSetModel {ζ : Sigs} (E : Env ζ) : Prop :=
+  ∃ m : Env.Model.{0} E,
+    ∀ {ℓ : Nat} {e₁ e₂ T : Expr ζ ℓ 0}, E[.nil] ⊢ e₁ ≡ e₂ : T →
+      ∀ ls : Fin ℓ → Level 0,
+        m.atoms[![]]⟦e₁{ls}⟧ = m.atoms[![]]⟦e₂{ls}⟧ ∧
+        m.atoms[![]]⟦e₁{ls}⟧ ∈ m.atoms[![]]⟦T{ls}⟧
+```
 
 The multi-process companions in [MultiProcessTheorem.lean](refinement/layered/Layered/MultiProcessTheorem.lean) lift both results to a family of processes sharing committed module sections and bootstrap snapshots:
 
@@ -85,7 +94,7 @@ theorem model_sound {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) (m : Env.Model.{u} E
 
 The general form [`Metalean.soundness`](metalean/Metalean/SetSemantics/Soundness.lean) proves the same for open typings and typed equalities under every valuation satisfying the context. Because `Sort 0` denotes the two-element set of truth values, an inhabited proposition literally denotes true in the model.
 
-Assuming a strictly increasing infinite sequence of inaccessible cardinals, `Metalean.classical_model_exists_setSupported` extends any model along a well-formed sequence of declarations whose inductive blocks are supported and whose axioms are limited to `propext`, `Quot.sound`, and `Classical.choice` (or already provable). The kernel's consistency proof constructs such a model for each accepted dependency-closed part using only those axioms.
+Assuming a strictly increasing infinite sequence of inaccessible cardinals (`Cardinal.exists_inaccessibles`), `Metalean.classical_model_exists_setSupported` extends any model along a well-formed sequence of declarations whose inductive blocks are supported and whose axioms are limited to `propext`, `Quot.sound`, and `Classical.choice` (or already provable). `Leap.Statement.kernel_consistent` (and `Leap.Statement.MultiProcess.kernel_consistent`, with its BLAKE3-collision alternative) export such a model directly via `HasSetModel`, while `kernel_sound`'s consistency proof constructs such a model for each accepted dependency-closed part using only those axioms.
 
 ### Inductive coverage and open questions
 

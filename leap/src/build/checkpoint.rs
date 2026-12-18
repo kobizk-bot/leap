@@ -1,5 +1,6 @@
 //! Immutable module results shared by the workers of a dependency build: each published module's status row, which
 //! names a built module's artifact in the store `artifacts/`.
+use super::cache::KernelImageKeys;
 use super::module_data::ModuleData;
 use super::driver::Cx;
 use super::layout::Layout;
@@ -3202,8 +3203,7 @@ impl<'a> Zygote<'a> {
         let (cache_source, cache_key) = {
             let cfg = self.dep_kernel_cache.as_ref().unwrap();
             let set_key = super::deps::DependencySet::key_of(cfg.base_hashes.iter().chain(dep_hashes.iter()));
-            let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-            (cfg.cache_source.clone(), format!("{}-image-{abi}", crate::artifact::hex(&set_key)))
+            (cfg.cache_source.clone(), KernelImageKeys::dependencies().key(&set_key))
         };
         if super::cache::snapshot_complete(&super::cache::cache_root(&cache_source).join(&cache_key), &cache_key) {
             if self.ws_kernel_capture.is_some()
@@ -3510,8 +3510,7 @@ impl<'a> Zygote<'a> {
         let set_key = super::deps::DependencySet::key_of(
             set_hashes[..self.layout.deps].iter().chain(dep_hashes.iter()),
         );
-        let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-        let key = format!("{}-image-{abi}", crate::artifact::hex(&set_key));
+        let key = KernelImageKeys::dependencies().key(&set_key);
         if super::cache::snapshot_complete(&super::cache::cache_root(cache_source).join(&key), &key) {
             return;
         }
@@ -4494,8 +4493,7 @@ fn ws_kernel_image_key(
         h.update(name.as_bytes());
         h.update(&hash);
     }
-    let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
-    format!("ws-{}-kernel-{abi}", crate::artifact::hex(h.finalize().as_bytes()))
+    KernelImageKeys::workspace().key(h.finalize().as_bytes())
 }
 
 fn validate_ws_sections_structure(
@@ -4704,11 +4702,12 @@ fn validate_ws_sections_for_capture(
 }
 
 pub(super) fn has_ws_kernel_candidates(cache_source: &Path) -> bool {
+    let keys = KernelImageKeys::workspace();
     let ws_root = super::cache::ws_kernel_root(cache_source);
     let Ok(rd) = fs::read_dir(&ws_root) else { return false };
     for entry in rd.flatten() {
         if entry.file_type().is_ok_and(|t| t.is_dir())
-            && entry.file_name().to_str().is_some_and(|n| n.starts_with("ws-"))
+            && entry.file_name().to_str().is_some_and(|n| keys.matches(n))
         {
             return true;
         }
@@ -5065,8 +5064,7 @@ pub(super) fn find_ws_kernel(
 ) -> Option<PreselectedWsKernel> {
     find_covering_kernel_in(
         &super::cache::ws_kernel_root(cache_source),
-        Some("ws-"),
-        None,
+        KernelImageKeys::workspace(),
         dep_sections,
         selected_by_name,
         min_matches,
@@ -5075,16 +5073,13 @@ pub(super) fn find_ws_kernel(
 
 pub(super) fn find_dep_kernel(
     cache_source: &Path,
-    abi: &str,
     dep_sections: &[(u32, crate::artifact::Hash)],
     selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
     min_matches: usize,
 ) -> Option<PreselectedWsKernel> {
-    let suffix = format!("-image-{abi}");
     find_covering_kernel_in(
         &super::cache::cache_root(cache_source),
-        None,
-        Some(&suffix),
+        KernelImageKeys::dependencies(),
         dep_sections,
         selected_by_name,
         min_matches,
@@ -5093,8 +5088,7 @@ pub(super) fn find_dep_kernel(
 
 fn find_covering_kernel_in(
     root: &Path,
-    prefix: Option<&str>,
-    suffix: Option<&str>,
+    keys: KernelImageKeys,
     dep_sections: &[(u32, crate::artifact::Hash)],
     selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
     min_matches: usize,
@@ -5104,9 +5098,7 @@ fn find_covering_kernel_in(
     let mut best: Option<(usize, std::cmp::Reverse<usize>, std::time::SystemTime, PreselectedWsKernel)> = None;
     for entry in rd.flatten() {
         if !entry.file_type().is_ok_and(|t| t.is_dir()) { continue; }
-        let Some(key) = entry.file_name().to_str().filter(|n| {
-            prefix.is_none_or(|p| n.starts_with(p)) && suffix.is_none_or(|s| n.ends_with(s))
-        }).map(str::to_owned) else {
+        let Some(key) = entry.file_name().to_str().filter(|n| keys.matches(n)).map(str::to_owned) else {
             continue;
         };
         let Some((dir, lease_file)) = super::cache::try_lease_existing(root, &key) else {
@@ -5170,66 +5162,8 @@ pub(super) fn select_reusable_ws_kernel_for_lsp(
     if extra.len() < MIN_WS_KERNEL_IMAGE_MODULES {
         return None;
     }
-    let ws_root = super::cache::ws_kernel_root(cache_source);
-    let rd = fs::read_dir(&ws_root).ok()?;
-    let dep_hash = hash_dep_sections(dep_sections);
-    let extra_by_name: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = extra
-        .iter()
-        .map(|m| (m.header.module.as_str(), m.hash))
-        .collect();
-    let mut best: Option<(usize, std::cmp::Reverse<usize>, std::time::SystemTime, PreselectedWsKernel)> = None;
-    for entry in rd.flatten() {
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        let Some(key) = entry.file_name().to_str().filter(|n| n.starts_with("ws-")).map(str::to_owned) else {
-            continue;
-        };
-        let Some((dir, lease_file)) = super::cache::try_lease_existing(&ws_root, &key) else {
-            continue;
-        };
-        let Ok(manifest_bytes) = fs::read(dir.join(WS_MANIFEST_FILE)) else { continue };
-        let Ok(manifest) = bincode::deserialize::<WsKernelManifest>(&manifest_bytes) else { continue };
-        if manifest.version != WS_MANIFEST_VERSION
-            || manifest.dep_count != dep_sections.len()
-            || manifest.dep_sections_hash != dep_hash
-        {
-            continue;
-        }
-        let mut matched = 0usize;
-        let mut eligible = true;
-        for m in &manifest.modules {
-            if let Some(&want_art) = extra_by_name.get(m.name.as_str()) {
-                if want_art == m.artifact {
-                    matched += 1;
-                } else {
-                    eligible = false;
-                    break;
-                }
-            }
-        }
-        if !eligible || matched < MIN_WS_KERNEL_IMAGE_MODULES {
-            continue;
-        }
-        let Ok(sec_bytes) = fs::read(dir.join(super::driver::KERNEL_SECTIONS_FILE)) else { continue };
-        let Some(sections) = super::driver::decode_kernel_sections(&sec_bytes) else { continue };
-        if !validate_ws_manifest_against_sections(&manifest, &sections, dep_sections) {
-            continue;
-        }
-        let mtime = lease_file.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-        let score = (matched, std::cmp::Reverse(manifest.modules.len()), mtime);
-        let replace = best.as_ref().is_none_or(|(bm, bl, bt, _)| score > (*bm, *bl, *bt));
-        if replace {
-            best = Some((matched, std::cmp::Reverse(manifest.modules.len()), mtime, PreselectedWsKernel {
-                cache_key: key,
-                dir,
-                lease_file,
-                sections,
-                manifest,
-            }));
-        }
-    }
-    best.map(|(_, _, _, pre)| pre)
+    let extra_by_name = extra.iter().map(|m| (m.header.module.as_str(), Some(m.hash))).collect();
+    find_ws_kernel(cache_source, dep_sections, &extra_by_name, MIN_WS_KERNEL_IMAGE_MODULES)
 }
 
 fn publish_ws_kernel_image_file(
@@ -5375,17 +5309,24 @@ mod tests {
         let src_img = dir.join("kernel-1.image");
         fs::write(&src_img, b"fake-kernel-image-bytes").unwrap();
         let sections = vec![(0u32, [0x11u8; 32]), (1u32, [0x22u8; 32])];
-        let key = "0123456789abcdef-image-testabi";
+        let key = KernelImageKeys::dependencies().key(&[0x01; 32]);
         let root = super::super::cache::cache_root(&export_src);
         let _ = fs::remove_dir_all(&root);
-        publish_kernel_image_file(&export_src, key, &src_img, &sections, None).unwrap();
+        publish_kernel_image_file(&export_src, &key, &src_img, &sections, None).unwrap();
         fs::remove_file(&src_img).unwrap();
-        let snap_dir = root.join(key);
-        assert!(super::super::cache::snapshot_complete(&snap_dir, key));
+        let snap_dir = root.join(&key);
+        assert!(super::super::cache::snapshot_complete(&snap_dir, &key));
         assert_eq!(fs::read(snap_dir.join("kernel.image")).unwrap(), b"fake-kernel-image-bytes");
         assert_eq!(fs::read(snap_dir.join(super::super::driver::KERNEL_SECTIONS_FILE)).unwrap(), super::super::driver::encode_kernel_sections_pairs(&sections));
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn other_image_version(key: &str) -> String {
+        let (stem, version) = key.rsplit_once('-').unwrap();
+        let mut digest = crate::artifact::of_hex(version).unwrap();
+        digest[0] ^= 1;
+        format!("{stem}-{}", crate::artifact::hex(&digest))
     }
 
     #[test]
@@ -5414,30 +5355,32 @@ mod tests {
             ]
             .into_iter(),
         );
-        let abi = "testabi";
-        let key = format!("deadbeef-image-{abi}");
+        let key = KernelImageKeys::dependencies().key(&[0x0d; 32]);
         let root = super::super::cache::cache_root(&export_src);
         let _ = fs::remove_dir_all(&root);
-        publish_kernel_image_file(&export_src, &key, &src_img, &all_sections, Some(&manifest)).unwrap();
+        let foreign = other_image_version(&key);
+        publish_kernel_image_file(&export_src, &foreign, &src_img, &all_sections, Some(&manifest)).unwrap();
 
         // Subset {Mathlib.A, Mathlib.C} + unbuilt project module App.Main matches the covering image.
         let mut wanted = rustc_hash::FxHashMap::default();
         wanted.insert("Mathlib.A", Some([0xa2u8; 32]));
         wanted.insert("Mathlib.C", Some([0xa4u8; 32]));
         wanted.insert("App.Main", None);
-        let found = find_dep_kernel(&export_src, abi, &tc_sections, &wanted, 2)
+        assert!(find_dep_kernel(&export_src, &tc_sections, &wanted, 2).is_none());
+        publish_kernel_image_file(&export_src, &key, &src_img, &all_sections, Some(&manifest)).unwrap();
+        let found = find_dep_kernel(&export_src, &tc_sections, &wanted, 2)
             .expect("covering dependency kernel image must match subset");
         assert_eq!(found.cache_key, key);
         assert_eq!(found.manifest.modules.len(), 3);
 
         // Unbuilt module colliding with an image module name must disqualify the image.
         wanted.insert("Mathlib.B", None);
-        assert!(find_dep_kernel(&export_src, abi, &tc_sections, &wanted, 2).is_none());
+        assert!(find_dep_kernel(&export_src, &tc_sections, &wanted, 2).is_none());
 
         // Mismatched artifact hash must disqualify the image.
         wanted.remove("Mathlib.B");
         wanted.insert("Mathlib.A", Some([0xffu8; 32]));
-        assert!(find_dep_kernel(&export_src, abi, &tc_sections, &wanted, 2).is_none());
+        assert!(find_dep_kernel(&export_src, &tc_sections, &wanted, 2).is_none());
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&dir);
@@ -5636,8 +5579,7 @@ mod tests {
         let h2 = [0x12u8; 32];
         let h3 = [0x13u8; 32];
         let k_base = ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.B", h3)]);
-        assert!(k_base.starts_with("ws-"));
-        assert!(k_base.contains("-kernel-"));
+        assert!(KernelImageKeys::workspace().matches(&k_base));
         assert_eq!(k_base, ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.B", h3)]));
         // Changing dep hash, module index, module name, or artifact hash changes the key.
         assert_ne!(k_base, ws_kernel_image_key(&[(0, [0x99; 32]), (1, [0x02; 32])], &[(2, "Ws.A", h2), (3, "Ws.B", h3)]));
@@ -5721,10 +5663,10 @@ mod tests {
                 kernel_hash: [0x22; 32],
             }],
         };
-        let key = "ws-0123456789abcdef-kernel-testabi";
-        publish_ws_kernel_image_file(&export_src, key, &src_img, &sections, &manifest).unwrap();
+        let key = ws_kernel_image_key(&sections[..1], &[(1, "Ws.A", [0xaa; 32])]);
+        publish_ws_kernel_image_file(&export_src, &key, &src_img, &sections, &manifest).unwrap();
         fs::remove_file(&src_img).unwrap();
-        let (snap_dir, _lease) = super::super::cache::try_lease_existing(&ws_root, key).expect("leased ws kernel image");
+        let (snap_dir, _lease) = super::super::cache::try_lease_existing(&ws_root, &key).expect("leased ws kernel image");
         assert_eq!(fs::read(snap_dir.join("kernel.image")).unwrap(), b"fake-ws-kernel-image-bytes");
         assert_eq!(fs::read(snap_dir.join(super::super::driver::KERNEL_SECTIONS_FILE)).unwrap(), super::super::driver::encode_kernel_sections_pairs(&sections));
         let loaded_manifest: WsKernelManifest = bincode::deserialize(&fs::read(snap_dir.join(WS_MANIFEST_FILE)).unwrap()).unwrap();
@@ -5776,8 +5718,10 @@ mod tests {
         };
         let src_img = dir.join("ws.image");
         fs::write(&src_img, b"fake-img").unwrap();
-        let key = "ws-superset-kernel-testabi";
-        publish_ws_kernel_image_file(&export_src, key, &src_img, &sections, &manifest).unwrap();
+        let key = ws_kernel_image_key(&dep_sections, &[]);
+        let foreign = other_image_version(&key);
+        publish_ws_kernel_image_file(&export_src, &foreign, &src_img, &sections, &manifest).unwrap();
+        assert!(!has_ws_kernel_candidates(&export_src));
 
         // Sibling layout: Dep0, Dep1, Shared0..Shared15, SiblingTarget (note indices shifted by -1 vs image!).
         let mut names = vec!["Dep0".into(), "Dep1".into()];
@@ -5840,6 +5784,9 @@ mod tests {
         };
         // 1. Superset hit succeeds even with non-ascending sections.bin replay order and shifted indices.
         let pre = mk_hits(None);
+        assert!(select_reusable_ws_kernel(&export_src, &dep_sections, &layout, &selected, &pre).is_none());
+        publish_ws_kernel_image_file(&export_src, &key, &src_img, &sections, &manifest).unwrap();
+        assert!(has_ws_kernel_candidates(&export_src));
         let chosen = select_reusable_ws_kernel(&export_src, &dep_sections, &layout, &selected, &pre)
             .expect("sibling should reuse superset ws kernel image");
         assert_eq!(chosen.cache_key, key);

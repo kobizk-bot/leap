@@ -135,10 +135,14 @@ impl<C: Core> Elab<C> {
                     }
                 },
                 |me| {
+                    if me.prove_using_str_lit_chain(matcher, goal)? {
+                        return Ok(());
+                    }
                     let mut gs = vec![goal];
                     let label = me.m.st_ref().names.display(matcher).to_string();
                     me.delta_target(&[matcher], &label, &mut gs)?;
                     let g = me.heq_of_eq(gs[0])?;
+                    let codes = me.str_lit_codes(matcher)?;
                     let g = me.strip_discr_eq_proofs(matcher, g)?;
                     // An explicit stack visits subgoals in the same order as subgoals.forM.
                     let mut pending = vec![(g, 0u32)];
@@ -146,7 +150,7 @@ impl<C: Core> Elab<C> {
                         let limit = me.m.opts().max_rec_depth;
                         if limit != 0 && depth >= limit { return err("maximum recursion depth has been reached"); }
                         if !me.m.tick() { return Err(me.m.limit_error("proveCondEqThm")); }
-                        let next = me.conditional_equation_step(g, matcher)?;
+                        let next = me.conditional_equation_step(g, matcher, &codes)?;
                         pending.extend(next.into_iter().rev().map(|g| (g, depth + 1)));
                     }
                     Ok(())
@@ -173,14 +177,7 @@ impl<C: Core> Elab<C> {
             return Ok(g);
         };
         let lhs = self.m.whnf_core(original_lhs)?;
-        let g = if lhs == original_lhs && self.m.mdecl(g).ty == target {
-            g
-        } else {
-            let normalized = self.mk_eq(lhs, rhs)?;
-            let ng = self.new_goal_of(g, normalized);
-            self.m.assign(g, ng);
-            self.mvar_id(ng)
-        };
+        let g = self.modify_target_eq_lhs(g, lhs, rhs)?;
         let target = self.goal_type(g);
         let (eq_fn, eq_args) = self.m.st_ref().app_args(target);
         let E::Const(eq_name, eq_us_id) = self.m.st_ref().get(eq_fn) else { return Ok(g) };
@@ -237,26 +234,36 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(mvar_new))
     }
 
-    fn conditional_equation_step(&mut self, g: u32, matcher: Name) -> R<Goals> {
+    /// `MVarId.modifyTargetEqLHS`' `replaceTargetDefEq`: the goal `lhs = rhs` in place of `g`'s target when it differs,
+    /// `g` assigned the new goal under `mkExpectedTypeHint` of its own target.
+    fn modify_target_eq_lhs(&mut self, g: u32, lhs: Expr, rhs: Expr) -> R<u32> {
+        let new_target = self.mk_eq(lhs, rhs)?;
+        self.replace_target_def_eq(g, new_target)
+    }
+
+    fn conditional_equation_step(&mut self, g: u32, matcher: Name, codes: &super::match_str_lits::StrLitCodes) -> R<Goals> {
         let target = self.goal_type(g);
         let Some((_, original_lhs, rhs)) = self.match_eq(target)? else {
             return self.throw_tactic_ex("modifyTargetEqLHS", g, crate::md!["equality expected", crate::meta::msg_data::MsgData::Indent(target)]);
         };
-        let raw_ty = self.m.mdecl(g).ty;
         let lhs = self.m.whnf_core(original_lhs)?;
-        let g = if lhs == original_lhs && raw_ty == target { g } else {
-            let normalized = self.mk_eq(lhs, rhs)?;
-            let ng = self.new_goal_of(g, normalized);
-            self.m.assign(g, ng);
-            self.mvar_id(ng)
-        };
+        let g = self.modify_target_eq_lhs(g, lhs, rhs)?;
         let mut gs = vec![g];
+        if let Some(g2) = self.rw_string_lit_dite(codes, g)? {
+            return Ok(vec![g2]);
+        }
         if self.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs))?.is_ok() { return Ok(gs); }
         if self.backtracking(&mut gs, |me, gs| {
-            if !me.contradiction_with_gen_diseq(g, true)? { return err("contradiction failed"); }
+            if !me.contradiction_for_eqns(g)? { return err("contradiction failed"); }
             gs.clear();
             Ok(())
         })?.is_ok() { return Ok(gs); }
+        // `splitDiteTree`, which `Leap.simplifyOrSplitMatcherIf` tries first, when its `split?` applies to the goal.
+        if self.dite_tree_applies(g)?
+            && self.backtracking(&mut gs, |me, gs| me.lean_builtin_tactic("Leap.simplifyOrSplitMatcherIf", gs))?.is_ok()
+        {
+            return Ok(gs);
+        }
         let offset = self.m.n("Nat.Internal.elimOffset");
         let target = self.goal_type(g);
         if self.mentions_any(target, &[offset]) {

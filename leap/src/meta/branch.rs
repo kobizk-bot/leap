@@ -228,10 +228,16 @@ impl BranchContext {
                 }),
         );
         let mut ctx_nodes: Vec<CtxNode> = Vec::with_capacity(self.ctx_nodes.len());
+        let mut custom_inst_ctxs = rustc_hash::FxHashSet::default();
         for (i, (fvar, name, prev, len, last_inst, run, jump)) in self.ctx_nodes.into_iter().enumerate() {
             let max_root = if i == 0 {
                 0
             } else {
+                if (last_inst == Ctx(i as u32)) != m.fvars[fvar as usize].inst
+                    || custom_inst_ctxs.contains(&prev.0)
+                {
+                    custom_inst_ctxs.insert(i as u32);
+                }
                 ctx_nodes[prev.0 as usize].max_root.max(m.st.fvar_root(fvar))
             };
             ctx_nodes.push(CtxNode {
@@ -246,6 +252,7 @@ impl BranchContext {
             });
         }
         m.ctx_nodes = ctx_nodes;
+        m.custom_inst_ctxs = custom_inst_ctxs;
         m.ctx_names = self
             .ctx_names
             .into_iter()

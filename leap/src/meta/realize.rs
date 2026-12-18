@@ -526,7 +526,7 @@ impl Meta {
         macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
         // Native variable IDs are unique within the shared term store. Each fresh context allocates after
         // the existing IDs, while the Lean name maps determine which of them its context can reach.
-        shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, realization_envs, realization_memos, membership_pool);
+        shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, custom_inst_ctxs, mvars, massign, dassign, lmvars, lassign, realization_stores, realization_envs, realization_memos, membership_pool);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
         std::mem::swap(&mut a.st.aliased_roots, &mut b.st.aliased_roots);
         std::mem::swap(&mut a.st.fvar_alias_ver, &mut b.st.fvar_alias_ver);

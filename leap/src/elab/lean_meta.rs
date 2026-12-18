@@ -2879,7 +2879,10 @@ impl<C: Core> Meta<C> {
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
         // A command nested in another (a native command a Lean command elaborator forwards, which runs Lean code of
         // its own) is probed on its own, so the enclosing command observes `fileName` only through what it does itself.
-        let probe_target = if rt.io.is_observing_active() && !rt.file_name_observed() && !rt.host.in_file_name_probe {
+        let probe_target = if rt.io.is_observing_active()
+            && !rt.file_name_observed()
+            && !rt.host.in_file_name_probe
+        {
             rt.host.probe_target.clone()
         } else {
             None
@@ -4008,6 +4011,7 @@ fn observed_is_probe_clean(obs: &lean_rt::prims::io::Observed) -> bool {
         && obs.env.is_empty()
         && obs.spawned.is_empty()
         && !obs.wrote_non_temp
+        && !obs.cwd
 }
 
 /// Compare Pass 1 (`obs1`, real prefix `pkg_root`) and Pass 2 (`obs2`, perturbed prefix `probe_root` redirected to
@@ -4186,6 +4190,8 @@ fn verify_command_file_name_non_interference<C: Core>(
     if let Some(ckpt) = frontend_ckpt_before {
         rt.without_ref_undo(|rt| restore_frontend_linter_refs_rt(rt, ckpt));
     }
+    // The engine's cache keeps nothing Pass 1 stored: Pass 2 computes from what the command started with.
+    rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
     crate::elab::hygiene::set_next_scope(quot_next_before);
     if rt.elab().reset_generation == generation {
         state::restore_base(rt);
@@ -4204,6 +4210,10 @@ fn verify_command_file_name_non_interference<C: Core>(
     let switched = switch_source_file_obj(rt, probe_file_obj, false).is_ok();
     let mut verified = false;
     if switched {
+        // Pass 2's context has the probe's file name, but Lean code may have kept the real one in its state before
+        // (a reference cell, an extension), which Pass 2 would then read as Pass 1 does: Pass 2 tracks the real object,
+        // and any inspection of it fails the probe.
+        rt.track_file_name(real_file_obj.borrow().addr());
         let saved_obs2 = rt.io.swap_observed(Some(Default::default()));
         rt.io.set_path_redirect(vec![target.probe_root.clone()], target.pkg_root.clone());
         let (saved_inv2, cmd_inv2) = env::enter_cell_invocation(rt);
@@ -4216,6 +4226,7 @@ fn verify_command_file_name_non_interference<C: Core>(
         rt.host.lean_commands += 1;
         let r2 = run(rt, spec.clone());
         let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
+        let read_kept_file_name = rt.file_name_observed();
         rt.host.lean_commands -= 1;
         rt.host.in_file_name_probe = probing;
         let scope_frame2 = std::mem::replace(&mut rt.host.scope_frame, parent2).unwrap();
@@ -4288,7 +4299,8 @@ fn verify_command_file_name_non_interference<C: Core>(
         };
         let console_diff2 = rt.elab().module_messages.diff_since(mod_msgs_mark);
 
-        let pass2_clean = refs_match
+        let pass2_clean = !read_kept_file_name
+            && refs_match
             && aux_name_after_1 == aux_name_after_2
             && quot_next_after_1 == quot_next_after_2
             && scope_frame2.is_unchanged()
@@ -4324,9 +4336,8 @@ fn verify_command_file_name_non_interference<C: Core>(
         if let Ok(e0) = env::Env::of(env0_root.ref_handle()) {
             env::end_forwarded(rt, forwarded0, e0);
         }
-        if let Ok(true) = forget_unseen(rt, epoch0, env0_root.ref_handle()) {
-            rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
-        }
+        let _ = forget_unseen(rt, epoch0, env0_root.ref_handle());
+        rt.elab().m.engine().xcache_keep_stored_by(xcache_stored0);
     }
 
     rt.without_ref_undo(|rt| {
@@ -4547,12 +4558,17 @@ pub fn record_file_reads<C: Core>(e: &mut Elab<C>) {
 /// lexical paths and builtin static-relative `include_str` provenance, which ends the recording. Returns `None`
 /// (declining cache publication) if the meta runtime or observation state is unavailable, or if elaboration observed
 /// `symlinkMetadata` (`lstat`), `readDir` (`listed`), or a `metadata` (`stat`) call on a non-regular file (such as a
-/// directory) or non-`NotFound` error that `UserCache` cannot content-hash.
+/// directory) or non-`NotFound` error that `UserCache` cannot content-hash. A read of the current directory or a resolved
+/// path, which are the checkout's own path, marks `fileName` observed, so it precedes [`take_file_name_observed`].
 pub fn take_file_reads<C: Core>(e: &mut Elab<C>) -> Option<Vec<lean_rt::prims::io::ObservedRead>> {
     let mut meta = Meta::enter(e)?;
     let observed = meta.rt.io.take_observed()?;
     if !observed.lstat.is_empty() || !observed.listed.is_empty() || observed.stat_untracked {
         return None;
+    }
+    // The current directory and resolved paths are the checkout's own path, as `fileName` is.
+    if observed.cwd || !observed.real.is_empty() {
+        meta.rt.set_file_name_observed(true);
     }
     Some(
         observed
@@ -7183,7 +7199,7 @@ impl<C: Core> Elab<C> {
         // `logAt`: the reference's position, and its tail position or else the position as the end.
         let start = reference.head_pos().unwrap_or(0);
         let stop = reference.tail_end().unwrap_or(start);
-        self.emit_range(reference, start, Some(stop), severity, msg, linter)
+        self.emit_range(reference, start, Some(stop), severity, msg, linter, false)
     }
 
     /// Format the texts of the command's messages that have none yet (`messages::render_texts`).
@@ -7202,6 +7218,7 @@ impl<C: Core> Elab<C> {
         severity: super::log::Severity,
         msg: crate::meta::ErrMsg,
         linter: Option<crate::name::Name>,
+        keep_full_range: bool,
     ) -> R<()> {
         use super::log::{Message, Severity};
         self.log_refused_exponents()?;
@@ -7220,7 +7237,8 @@ impl<C: Core> Elab<C> {
                 Severity::Error
             } else { severity };
             let text = msg.formatted().expect("without the meta layer every message is native").to_owned();
-            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, flags: Default::default(), text: text.into(), lean: None, reported: false });
+            let flags = super::log::MessageFlags { keep_full_range, ..Default::default() };
+            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, flags, text: text.into(), lean: None, reported: false });
             return Ok(());
         };
         let rt = &mut meta.rt;
@@ -7241,6 +7259,13 @@ impl<C: Core> Elab<C> {
                     let (pos, sev) = (Obj::<lean_rt::view::Nat>::small(start as usize), Obj::<lean_rt::view::Nat>::small(severity as usize));
                     let stop = stop.map_or_else(Obj::none, |p| Obj::some(Obj::<lean_rt::view::Nat>::small(p as usize)));
                     let m = lean_rt::calls::native_text_message(rt, pos.borrow(), stop, sev.borrow(), text, opts.borrow(), lean_rt::typed::Erased)?;
+                    let m = if keep_full_range {
+                        let mut m = m.into_mut();
+                        m.set_keep_full_range(true);
+                        m.into_obj()
+                    } else {
+                        m
+                    };
                     messages::append(rt, m.borrow())
                 })();
                 logged.map_err(crate::meta::Ex::trap)?;

@@ -530,11 +530,79 @@ pub(super) fn dependencies(dirs: &[&Path]) -> String {
     key.finish()
 }
 
+/// Install `staged`, a sealed snapshot that `leap cache get` downloaded (a set's dependency snapshot or kernel image), as
+/// the entry of its name in the user's snapshot cache `root` (`~/.cache/leap/snapshots`), unless the cache has that
+/// entry complete: false when `staged` is not a complete snapshot of its name. Its files are synced first, as those of a
+/// snapshot made here are, and it takes the cache's lease and writer lock as a build making it would.
+pub(crate) fn install(root: &Path, staged: &Path) -> io::Result<bool> {
+    let key = staged.file_name().and_then(|n| n.to_str()).expect("a snapshot's name");
+    if !SnapshotFiles::complete(staged, key)? { return Ok(false); }
+    let mut lease = Lease::in_project(root, key, USER);
+    if !SnapshotFiles::complete(&lease.path, key)? {
+        sync_tree(staged)?;
+        let file = lease.file.as_ref().expect("writable snapshot lease");
+        lock(file, libc::LOCK_EX)?;
+        if lease.path.try_exists()? { fs::remove_dir_all(&lease.path)?; }
+        fs::rename(staged, &lease.path)?;
+        File::open(root)?.sync_all()?;
+        lock(file, libc::LOCK_SH)?;
+    }
+    lease.published();
+    Ok(true)
+}
+
+/// Sync the files under `dir`, and the directories.
+fn sync_tree(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() { sync_tree(&entry.path())?; } else { File::open(entry.path())?.sync_all()?; }
+    }
+    File::open(dir)?.sync_all()
+}
+
 /// The snapshot of a dependency set: the set's key, its modules' artifact hashes in build order.
 pub(super) fn dependency_set(set: &crate::artifact::Hash) -> String {
     let mut key = Key::new(b"dependency set snapshot with repeated declarations");
     key.bytes(set);
     key.finish()
+}
+
+/// Bootstrap images depend on both the kernel layout and the artifact toolchain. The empty
+/// dependency set has the same key across toolchains, but its bootstrap header is toolchain-specific.
+pub(super) struct KernelImageKeys {
+    prefix: &'static str,
+    suffix: String,
+}
+
+impl KernelImageKeys {
+    // Bind both inputs in one digest so the key plus its lock suffix fits a 143-byte filename.
+    fn version(base: &Path, toolchain: &crate::artifact::Hash) -> blake3::Hash {
+        let mut h = blake3::Hasher::new();
+        h.update(base.as_os_str().as_encoded_bytes());
+        h.update(toolchain);
+        h.finalize()
+    }
+
+    fn current_version() -> blake3::Hash {
+        Self::version(&leap_kernel::snapshot::path(Path::new("")), &crate::artifact::toolchain())
+    }
+
+    pub(super) fn dependencies() -> Self {
+        Self { prefix: "", suffix: format!("-image-{}", Self::current_version()) }
+    }
+
+    pub(super) fn workspace() -> Self {
+        Self { prefix: "ws-", suffix: format!("-k-{}", Self::current_version()) }
+    }
+
+    pub(super) fn key(&self, hash: &crate::artifact::Hash) -> String {
+        format!("{}{}{}", self.prefix, crate::artifact::hex(hash), self.suffix)
+    }
+
+    /// Prefix and superset searches must enforce the same image version as exact lookups.
+    pub(super) fn matches(&self, name: &str) -> bool {
+        name.starts_with(self.prefix) && name.ends_with(&self.suffix)
+    }
 }
 
 /// Parsed stock parser entries and their visible dependency prefixes, before project entries are replaced.
@@ -557,6 +625,34 @@ pub(super) fn parsers(export: &[u8], plan: &[u8], runtime: &[[u8; 32]]) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kernel_image_keys_isolate_layout_and_toolchain_even_for_empty_dependencies() {
+        let empty = super::super::deps::DependencySet::key_of(std::iter::empty());
+        let hash = crate::artifact::hex(&empty);
+        let base = leap_kernel::snapshot::path(Path::new(""));
+        let mut toolchain = crate::artifact::toolchain();
+        let version = KernelImageKeys::version(&base, &toolchain);
+        let other_layout = KernelImageKeys::version(Path::new(".kernelbase-another"), &toolchain);
+        toolchain[0] ^= 1;
+        let other_toolchain = KernelImageKeys::version(&base, &toolchain);
+        let deps = KernelImageKeys::dependencies();
+        let workspace = KernelImageKeys::workspace();
+        for (keys, other, stem) in [
+            (&deps, &workspace, format!("{hash}-image")),
+            (&workspace, &deps, format!("ws-{hash}-k")),
+        ] {
+            let key = keys.key(&empty);
+            assert_eq!(key, format!("{stem}-{version}"));
+            assert!(format!("{key}.lease").len() <= 143);
+            assert!(keys.matches(&key));
+            assert!(!other.matches(&key));
+            assert!(!keys.matches(&format!("{key}.tmp")));
+            assert!(!keys.matches(&format!("{stem}-0123456789abcdef")));
+            assert!(!keys.matches(&format!("{stem}-{other_layout}")));
+            assert!(!keys.matches(&format!("{stem}-{other_toolchain}")));
+        }
+    }
 
     #[test]
     fn mapped_paths_preserve_spaces_deleted_files_and_directory_boundaries() {

@@ -1,5 +1,7 @@
 # lab
 
+> 🤖 SLOP ALERT. These markdown docs are close to 100% agent-written.
+
 Design notes and references for leap.
 
 - [ideas/](ideas/README.md): design documents for parts of leap.
