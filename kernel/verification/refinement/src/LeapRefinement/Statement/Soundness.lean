@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Statement.Reading
 public import LeapRefinement.Statement.AnswerHolds
 public import Model.Host
+public import Metalean.SetSemantics.Consistency.Environment
 
 /-!
 # Soundness of a transcript
@@ -176,6 +177,17 @@ def StandardAxioms (ds : List Decl) : Prop :=
 def Consistent {ζ : Sigs} (E : Env ζ) : Prop :=
   ¬ ∃ e : Expr ζ 0 0, E[.nil] ⊢ e : .falseTy
 
+/-- `E` has a Metalean set-theoretic model in which every derivable closed typing and
+definitional-equality judgment holds: at every ground level instantiation, convertible closed terms
+denote the same ZFC set and belong to the denotation of their type (typing is the reflexive case
+`e₁ = e₂`). -/
+def HasSetModel {ζ : Sigs} (E : Env ζ) : Prop :=
+  ∃ m : Env.Model.{0} E,
+    ∀ {ℓ : Nat} {e₁ e₂ T : Expr ζ ℓ 0}, E[.nil] ⊢ e₁ ≡ e₂ : T →
+      ∀ ls : Fin ℓ → Level 0,
+        m.atoms[![]]⟦e₁{ls}⟧ = m.atoms[![]]⟦e₂{ls}⟧ ∧
+        m.atoms[![]]⟦e₁{ls}⟧ ∈ m.atoms[![]]⟦T{ls}⟧
+
 /-- A Metalean environment together with its signature and name-role mapping. -/
 structure InterpretedEnv where
   sigs : Sigs
@@ -245,12 +257,14 @@ def AdmitsAcceptingAndRejectingRuns (runs : Transcript → Prop) : Prop :=
 
 /-- At every prefix of `tr` and on every input, if every safe axiom accepted there is one of the three standard
 ones, the accepted declarations are realized by a well-formed environment in which no closed term has type
-`∀ P : Prop, P`. -/
+`∀ P : Prop, P` and which has a Metalean set-theoretic model satisfying every derivable closed typing and
+definitional-equality judgment. -/
 def ConsistentTranscript (tr : Transcript) : Prop :=
   ∃ ms, ValidHandleInterp tr ms ∧
     ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
       let ds := settledDecls (tr.take i) ms iid
       StandardAxioms ds →
-      ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env
+      ∃ e : InterpretedEnv,
+        EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env ∧ HasSetModel e.env
 
 end Leap.Statement
