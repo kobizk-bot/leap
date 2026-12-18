@@ -151,10 +151,12 @@ impl<C: Core> Elab<C> {
             let greatest = d.kind() == self.k.coinductive;
             let kind = if greatest { "Lean.Parser.Termination.coinductiveFixpoint" } else { "Lean.Parser.Termination.inductiveFixpoint" };
             let kind = self.m.n(kind);
-            // `monotonicity_by tacs` as the term `by tacs`.
+            // `monotonicity_by tacs` as the term `by tacs` with synthetic ref from `monotonicity_by`.
             let mono = d.arg(7);
             let term = if mono.nargs() > 0 {
-                let by = Syntax::node(self.k.by_tactic, vec![Syntax::atom("by"), mono.arg(0).arg(1)]);
+                let mono_stx = mono.arg(0);
+                let by_atom = Syntax::with_info(crate::syntax::Node::Atom("by".into()), mono_stx.synth_info());
+                let by = Syntax::node(self.k.by_tactic, vec![by_atom, mono_stx.arg(1)]);
                 Syntax::node(self.k.null, vec![Syntax::atom("monotonicity"), by])
             } else {
                 Syntax::node(self.k.null, Vec::new())

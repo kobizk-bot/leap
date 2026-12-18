@@ -1646,8 +1646,8 @@ impl<C: Core> Elab<C> {
                 }
                 *a = later;
             }
-            if !coinductive && ds.iter().any(|d| d.arg(7).nargs() > 0) {
-                return err("`monotonicity_by` is only allowed on `coinductive` predicates, or on `inductive` predicates in a `mutual` block together with a `coinductive` predicate");
+            if !coinductive && let Some(mono) = ds.iter().find_map(|d| (d.arg(7).nargs() > 0).then(|| d.arg(7).arg(0))) {
+                return self.with_ref(&mono, |_| err("`monotonicity_by` is only allowed on `coinductive` predicates, or on `inductive` predicates in a `mutual` block together with a `coinductive` predicate"));
             }
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
