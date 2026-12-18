@@ -223,11 +223,18 @@ impl Meta {
                     if let Some(&t) = self.caches.infer.get(&(e, all)) {
                         return Ok(t);
                     }
-                    if !self.eta_struct && self.config_stashable()
-                        && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, self.smart_unfolding)]
-                        && let Some(&t) = c.infer.get(&(e, all))
-                    {
-                        return Ok(t);
+                    if (!self.eta_struct || !self.smart_unfolding) && self.config_stashable() {
+                        if let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, true)]
+                            && let Some(&t) = c.infer.get(&(e, all))
+                        {
+                            return Ok(t);
+                        }
+                        if !self.eta_struct && !self.smart_unfolding
+                            && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, false)]
+                            && let Some(&t) = c.infer.get(&(e, all))
+                        {
+                            return Ok(t);
+                        }
                     }
                 } else if cache_fvar {
                     let ver = self.st.fvar_alias_ver;
@@ -235,12 +242,20 @@ impl Meta {
                     if let Some(&(t, v)) = self.caches.infer_fvar.get(&fkey) && v == ver {
                         return Ok(t);
                     }
-                    if !self.eta_struct && self.config_stashable()
-                        && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, self.smart_unfolding)]
-                        && let Some(&(t, v)) = c.infer_fvar.get(&fkey)
-                        && v == ver
-                    {
-                        return Ok(t);
+                    if (!self.eta_struct || !self.smart_unfolding) && self.config_stashable() {
+                        if let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, true)]
+                            && let Some(&(t, v)) = c.infer_fvar.get(&fkey)
+                            && v == ver
+                        {
+                            return Ok(t);
+                        }
+                        if !self.eta_struct && !self.smart_unfolding
+                            && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, false)]
+                            && let Some(&(t, v)) = c.infer_fvar.get(&fkey)
+                            && v == ver
+                        {
+                            return Ok(t);
+                        }
                     }
                     if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
                         self.infer_dep_mvar = true;
@@ -1093,5 +1108,49 @@ mod lazy_let_tests {
         assert_eq!(ty5, exp5);
         assert!(m.lazy_lets.is_empty());
         assert!(m.lazy_let_xs.is_empty());
+    }
+
+    #[test]
+    fn infer_reuses_smart_unfolding_cache_across_with_smart_unfolding_false() {
+        let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let f_n = m.n("f");
+        let a_n = m.n("a");
+        let x_n = m.n("x");
+        let f_ty = m.st.pi(x_n, BI::Default, nat, nat);
+        m.env.push(crate::env::Const {
+            name: f_n,
+            ty: f_ty,
+            lparams: vec![],
+            unsafe_: false,
+            kind: Kind::Axiom,
+        });
+        m.env.push(crate::env::Const {
+            name: a_n,
+            ty: nat,
+            lparams: vec![],
+            unsafe_: false,
+            kind: Kind::Axiom,
+        });
+        let f = m.st.cnst(f_n, &[]);
+        let a = m.st.cnst(a_n, &[]);
+        let closed_app = m.st.app(f, a);
+        let x = m.push_local(x_n, nat, None, BI::Default, false);
+        let open_app = m.st.app(f, x);
+
+        assert_eq!(m.infer(closed_app).unwrap(), nat);
+        assert_eq!(m.infer(open_app).unwrap(), nat);
+        assert!(m.caches.infer.contains_key(&(closed_app, false)));
+        assert!(m.caches.infer_fvar.contains_key(&(open_app, m.lctx, false)));
+
+        // Inside `with_smart_unfolding(false, ...)`, `infer` should hit the stashed
+        // `smart_unfolding = true` cache (matching Lean's `mkExprConfigCacheKey`, which
+        // omits `smartUnfolding`), leaving the `smart_unfolding = false` infer maps empty.
+        m.with_smart_unfolding(false, |m| {
+            assert_eq!(m.infer(closed_app).unwrap(), nat);
+            assert_eq!(m.infer(open_app).unwrap(), nat);
+            assert!(m.caches.infer.is_empty());
+            assert!(m.caches.infer_fvar.is_empty());
+        });
     }
 }
