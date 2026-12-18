@@ -2249,13 +2249,6 @@ fn cli_standalone_module_name(file: &Path, existing: &[crate::build::plan::Modul
     candidate
 }
 
-fn byte_pos_to_line_col(source: &str, pos: usize) -> (usize, usize) {
-    let prefix = &source[..pos.min(source.len())];
-    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-    let col = prefix.rsplit('\n').next().map_or(0, |s| s.chars().count());
-    (line, col)
-}
-
 /// Sentinel target spec for `LakeOptions meta` to load root workspace metadata (`rootLeanOptions`,
 /// `rootLeanArgs`, `rootServerOptions`, `moreGlobalServerArgs`) without scanning default targets.
 const NO_TARGETS_SPEC: &str = "--no-targets";
@@ -2481,7 +2474,7 @@ fn run_leap_lean(
     if mode == LeanInvocationMode::RawLean {
         let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
         if let Err((pos, msg)) = crate::build::plan::parse_imports(&source) {
-            let (line, col) = byte_pos_to_line_col(&source, pos);
+            let (line, col) = crate::build::plan::line_col(&source, pos);
             println!("{file}:{line}:{col}: error: {msg}");
             return 1;
         }
@@ -2576,7 +2569,7 @@ fn run_leap_lean(
         let (is_module, imports) = match crate::build::plan::parse_imports(&source) {
             Ok(parsed) => parsed,
             Err((pos, msg)) => {
-                let (line, col) = byte_pos_to_line_col(&source, pos);
+                let (line, col) = crate::build::plan::line_col(&source, pos);
                 if mode == LeanInvocationMode::RawLean {
                     println!("{file}:{line}:{col}: error: {msg}");
                 } else {
@@ -2650,7 +2643,7 @@ fn run_leap_lean(
     let (is_module, imports) = match crate::build::plan::parse_imports(&source) {
         Ok(parsed) => parsed,
         Err((pos, msg)) => {
-            let (line, col) = byte_pos_to_line_col(&source, pos);
+            let (line, col) = crate::build::plan::line_col(&source, pos);
             if mode == LeanInvocationMode::RawLean {
                 println!("{file}:{line}:{col}: error: {msg}");
             } else {

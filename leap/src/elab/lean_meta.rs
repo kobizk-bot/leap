@@ -257,7 +257,7 @@ pub struct MetaHost<C: Core> {
     /// The parsing calls in progress and `LeapMeta`'s parser helpers.
     parsing: parser::Parsing<C>,
     /// The last successful import parse in this command. Its immutable result depends only on the input bytes.
-    parsed_header: Option<(Obj<lean_rt::view::Str>, Obj<lean_rt::views::ModuleHeader>)>,
+    parsed_header: Option<(Obj<lean_rt::view::Str>, usize, Obj<lean_rt::views::ModuleHeader>)>,
     /// The parsers written in Lean the native parser runs, by handle (persistent or lazy imported).
     lean_parsers: Vec<parser::LeanParserSlot>,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean

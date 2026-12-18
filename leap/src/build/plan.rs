@@ -940,9 +940,17 @@ pub(crate) fn synchronous(row: Option<&RawValue>) -> Box<RawValue> {
     serde_json::value::to_raw_value(&row).expect("a module's Lake settings")
 }
 
+/// Source diagnostics include the token expected by the full parser.
+pub fn parse_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, String)> {
+    lake_imports(input).map_err(|(pos, msg)| {
+        let msg = if msg == HEADER_EOI { "unexpected end of input; expected identifier" } else { msg };
+        (pos, msg.to_owned())
+    })
+}
+
 /// A module's header as Lake's build reads it (`Lean.parseImports'`, `Lean.Elab.ParseImportsFast`): whether it is a
 /// module of the module system, and its imports, Init's first unless it says `prelude`; or the error at a byte position.
-pub fn parse_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, String)> {
+fn lake_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, &'static str)> {
     parse_header(input, |parts, import_all, is_exported, is_meta| {
         use crate::parse::chars::{is_id_first, is_id_rest};
         let mut module = String::new();
@@ -958,29 +966,39 @@ pub fn parse_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, String)
             }
         }
         Import { module, import_all, is_exported, is_meta }
-    }).map_err(|(pos, msg)| {
-        // Source diagnostics include the token expected by the full parser.
-        let msg = if msg == HEADER_EOI { "unexpected end of input; expected identifier" } else { msg };
-        (pos.min(input.len()), msg.to_owned())
-    })
+    }).map(|(is_module, imports, _)| (is_module, imports))
 }
 
 const HEADER_EOI: &str = "unexpected end of input";
+
+/// Equal length preserves end-of-input decisions. Only the prefix through the last
+/// lookahead can affect a successful parse. Stop at the first differing 64-byte block.
+pub(crate) fn same_header_input(a: &[u8], b: &[u8], examined: usize) -> bool {
+    if a.len() != b.len() { return false; }
+    if a.as_ptr() == b.as_ptr() { return true; }
+    let (a, b) = (&a[..examined], &b[..examined]);
+    let mismatch = a.chunks(64).zip(b.chunks(64)).position(|(x, y)| x != y);
+    let bytes = mismatch.map_or(a.len(), |i| (64 * (i + 1)).min(a.len()));
+    crate::units::blocks(crate::units::Path::Compare, bytes);
+    mismatch.is_none()
+}
 
 /// Keep name components separate until the consumer chooses its representation. In particular
 /// an escaped component can contain dots that are not module separators.
 pub(crate) fn parse_header<'a, I>(
     input: &'a str, import: impl FnMut(&[&'a str], bool, bool, bool) -> I,
-) -> Result<(bool, Vec<I>), (usize, &'static str)> {
+) -> Result<(bool, Vec<I>, usize), (usize, &'static str)> {
     let mut s = HeaderState {
-        input, import, pos: 0, imports: Vec::new(), prefix: "", parts: smallvec::SmallVec::new(),
+        input, import, pos: 0, examined: 0, imports: Vec::new(), prefix: "", parts: smallvec::SmallVec::new(),
         bad_modifier: false, error: None, is_module: false, is_meta: false, is_exported: false, import_all: false,
     };
     s.whitespace();
     if s.error.is_none() { s.header(); }
+    let bytes = s.examined.max(s.pos.saturating_add(1)).min(input.len());
+    crate::units::blocks(crate::units::Path::Scan, bytes);
     match s.error {
         Some(e) => Err((s.pos, e)),
-        None => Ok((s.is_module, s.imports)),
+        None => Ok((s.is_module, s.imports, bytes)),
     }
 }
 
@@ -989,6 +1007,9 @@ struct HeaderState<'a, F, I> {
     import: F,
     input: &'a str,
     pos: usize,
+    // A successful parse ends with a failed keyword test or a recovered error.
+    // Include each keyword lookahead and whitespace read before an atomic rewind.
+    examined: usize,
     imports: Vec<I>,
     // The preceding import's namespace (including the trailing dot) and its decoded components.
     prefix: &'a str,
@@ -1078,6 +1099,7 @@ impl<'a, F: FnMut(&[&'a str], bool, bool, bool) -> I, I> HeaderState<'a, F, I> {
 
     /// `keywordCore k`: whether `k` follows, then consumed with the whitespace after it.
     fn keyword(&mut self, k: &str) -> bool {
+        self.examined = self.examined.max(self.pos + k.len());
         if !self.input[self.pos..].starts_with(k) { return false; }
         self.pos += k.len();
         self.whitespace();
@@ -1177,6 +1199,7 @@ impl<'a, F: FnMut(&[&'a str], bool, bool, bool) -> I, I> HeaderState<'a, F, I> {
             }
             if self.error.is_some() {
                 // `atomic`: the modifiers' and keyword's failure leaves the position where it was.
+                self.examined = self.examined.max(self.pos + 1);
                 self.pos = start;
             } else {
                 if self.modifier("all") { self.import_all = true; }
@@ -1187,6 +1210,7 @@ impl<'a, F: FnMut(&[&'a str], bool, bool, bool) -> I, I> HeaderState<'a, F, I> {
                 return;
             }
             if self.bad_modifier {
+                self.examined = self.examined.max(self.pos + 1);
                 self.pos = start;
                 self.bad_modifier = false;
                 return self.fail("cannot use 'public', 'meta', or 'all' without 'module'");
@@ -1658,7 +1682,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             let abs = clean_lexical_path(cwd, file);
             let res = match std::fs::read_to_string(&abs) {
                 Err(e) => Scanned::Err(format!("{}: {e}", file.display())),
-                Ok(text) => match parse_imports(&text) {
+                Ok(text) => match lake_imports(&text) {
                     Err((pos, msg)) => {
                         let (line, col) = line_col(&text, pos);
                         Scanned::Err(format!("{}:{line}:{col}: {msg}", file.display()))
@@ -2404,7 +2428,7 @@ pub fn resolve_targets_from_catalog(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_imports;
+    use super::{lake_imports, line_col, parse_imports};
 
     fn imports(input: &str) -> (bool, Vec<(String, String)>) {
         let (module, is) = parse_imports(input).unwrap_or_else(|e| panic!("{e:?}"));
@@ -2434,7 +2458,10 @@ mod tests {
         assert_eq!(parse_imports("/- open").unwrap_err().1, "unterminated comment");
         assert_eq!(parse_imports("\timport A").unwrap_err().1, "tabs are not allowed; please configure your editor to expand them");
         assert_eq!(parse_imports("import").unwrap_err(), (6, "unexpected end of input; expected identifier".into()));
-        assert_eq!(parse_imports("/-").unwrap_err(), (2, "unterminated comment".into()));
+        assert_eq!(lake_imports("import").unwrap_err(), (6, "unexpected end of input"));
+        assert_eq!(lake_imports("import Init /-").unwrap_err(), (15, "unterminated comment"));
+        assert_eq!(line_col("import Init /-", 15), (1, 1));
+        assert_eq!(parse_imports("/-").unwrap_err(), (3, "unterminated comment".into()));
         assert_eq!(parse_imports("import 1").unwrap_err().1, "expected identifier");
     }
 

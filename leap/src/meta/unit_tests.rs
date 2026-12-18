@@ -500,6 +500,32 @@ fn omega_units_grow_with_constraint_elimination() {
     assert!(small >= 10 && large > small, "{small} {large}");
 }
 
+#[test]
+fn header_units_follow_the_inspected_prefix() {
+    use crate::build::plan::{parse_header, same_header_input};
+    let source = "module\npublic meta imporX A";
+    let (_, _, read) = parse_header(source, |_, _, _, _| ()).unwrap();
+    assert!(!same_header_input(source.as_bytes(), b"module\npublic meta import A", read));
+    assert!(same_header_input(source.as_bytes(), b"module\npublic meta imporX B", read));
+    for n in [64, 640] {
+        let mut text = " ".repeat(n) + "def a := 0";
+        let before = by_path();
+        parse_header(&text, |_, _, _, _| ()).unwrap();
+        assert_eq!(since(before, Path::Scan), 1 + n as u64 / 64);
+        let copy = text.clone();
+        let before = by_path();
+        assert!(same_header_input(text.as_bytes(), copy.as_bytes(), text.len()));
+        assert_eq!(since(before, Path::Compare), 1 + n as u64 / 64);
+        let before = by_path();
+        assert!(same_header_input(text.as_bytes(), text.as_bytes(), text.len()));
+        assert!(!same_header_input(text.as_bytes(), b"", text.len()));
+        assert_eq!(since(before, Path::Compare), 0);
+        text.replace_range(0..1, "-");
+        assert!(!same_header_input(text.as_bytes(), copy.as_bytes(), text.len()));
+        assert_eq!(since(before, Path::Compare), 1);
+    }
+}
+
 /// R1 of ideas/heartbeats.md, measured in isolation: each path's instructions per unit on its G4 case, at two sizes to
 /// show it does not grow with the case. A case's instructions less the other paths' units at their costs (measured by
 /// the cases before it) are its path's own; its cost is its own instructions per unit of its path. Prints a row per case
@@ -635,6 +661,19 @@ fn r1_cases() {
         let mut m = deep();
         let goal = instance_chain(&mut m, n);
         Box::new(move || assert!(m.synth_instance(goal).unwrap().is_some()))
+    });
+    // Scan the import grammar without constructing Lean objects, whose allocations count separately.
+    measure(Path::Scan, [5_000, 50_000], &mut |n| {
+        let input = "import Data.List.Basic\nimport Data.Array.Basic\n".repeat(n as usize);
+        Box::new(move || {
+            let header = crate::build::plan::parse_header(&input, |parts, _, _, _| parts.len()).unwrap();
+            std::hint::black_box(header);
+        })
+    });
+    measure(Path::Compare, [5_000, 50_000], &mut |n| {
+        let input = vec![b'x'; 64 * n as usize];
+        let copy = input.clone();
+        Box::new(move || assert!(crate::build::plan::same_header_input(&input, &copy, input.len())))
     });
     for p in crate::units::PATHS {
         if let Some(c) = cost[p as usize] {

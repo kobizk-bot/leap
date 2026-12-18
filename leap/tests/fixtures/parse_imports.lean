@@ -6,7 +6,9 @@ open Lean in
       "module\npublic meta import all A.«B.C».D\nimport «»\nmeta import α₂",
       "/- nested /- comment -/ -/\nimport A.B\npublic def foo := 0",
       "import A.«B.C».D\nimport A.«B.C».α\nimport A.«B.C».3", "import A.B\nimport A.",
-      "import A\npublic import B", "import A.«β", "import 1", "import", "/-"] do
+      "import A\npublic import B", "import A.«β", "import 1", "import", "/-",
+      "/-/-/ import A", "import A\n/-", "/- a -", "import A /-", "public\timport A",
+      "module\nimport allFoo", "module\nprelude\npublic section"] do
     let s := ParseImports.main input (ParseImports.whitespace input {})
     for file in ["Sample.lean", "Other.lean"] do
       match s.error? with

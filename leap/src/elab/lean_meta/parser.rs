@@ -68,9 +68,9 @@ lean_rt::prim! {
     fn parse_imports[C: Core](rt: H<C>) for lean_rt::overrides::ParseImports => (input, file, _w) -> Obj<IoResult<lean::ModuleHeader>> {
         rt.observe_str(input.borrow().addr());
         // The file name participates only in diagnostics. Reuse an immutable header for equal
-        // text, including text from a fresh read, and construct errors with the current file.
-        if let Some((text, header)) = &rt.host.parsed_header
-            && text.borrow().bytes() == input.borrow().bytes()
+        // header prefixes, including text from a fresh read, and construct errors with the current file.
+        if let Some((text, examined, header)) = &rt.host.parsed_header
+            && crate::build::plan::same_header_input(text.borrow().bytes(), input.borrow().bytes(), *examined)
         {
             return Ok(Obj::<IoResult<lean::ModuleHeader>>::ok(header.clone()));
         }
@@ -90,10 +90,10 @@ lean_rt::prim! {
         });
         drop(path);
         match parsed {
-            Ok((is_module, imports)) => {
+            Ok((is_module, imports, examined)) => {
                 let header = Obj::<lean::ModuleHeader>::new(Obj::array_of(imports.into_iter()), is_module);
                 if rt.host.lean_commands != 0 {
-                    rt.host.parsed_header = Some((input, header.clone()));
+                    rt.host.parsed_header = Some((input, examined, header.clone()));
                 }
                 Ok(Obj::<IoResult<lean::ModuleHeader>>::ok(header))
             }
