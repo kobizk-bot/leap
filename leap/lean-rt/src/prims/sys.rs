@@ -412,8 +412,9 @@ crate::prim! {
 
 // `Runtime`: marks that tell Lean's runtime how a value is shared; one thread runs here.
 crate::prim! {
-    /// `Runtime.markMultiThreaded (a)`: `a`.
+    /// `Runtime.markMultiThreaded (a)`: share the value as for a scheduled task.
     pub(crate) fn mark_multi_threaded(rt, _t: Erased, a: Obj, _w: Erased) -> Obj {
+        a.borrow().mark_task_shared();
         Ok(a)
     }
 }

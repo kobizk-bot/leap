@@ -8,6 +8,8 @@
   unless t.get == expected do throw <| IO.userError "unexpected length"
   return (← IO.getNumHeartbeats) - before
 
+/-- info: (true, [true, true, true, true, true, true, true, true]) -/
+#guard_msgs in
 #eval show IO _ from do
   let n := (← IO.getRandomBytes 0).size + 10000
   let localValue := delayedLength n
@@ -33,7 +35,9 @@
   promise.resolve promised
   let pending ← cost (← IO.wait task) (n + 6)
   let resolved ← cost promised (n + 7)
+  let explicit ← Runtime.markMultiThreaded (delayedLength (n + 9))
+  let marked ← cost explicit (n + 9)
   let immediate := (Task.pure n).map (sync := true) fun k => delayedLength (k + 8)
   let eager ← cost immediate.get (n + 8)
   return (localCost > baseline && eager > baseline,
-    [captured, written, pureResult, nested, returned, pending, resolved].map (· == baseline))
+    [captured, written, pureResult, nested, returned, pending, resolved, marked].map (· == baseline))

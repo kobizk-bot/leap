@@ -767,7 +767,7 @@ fn submit<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, priority: usiz
     // Lean's alloc_task shares the whole action, including a pure source task and a
     // synchronous continuation that had to wait for its source.
     let action = action(kind, source, f, priority);
-    action.borrow().mark_task_thunks_shared();
+    action.borrow().mark_task_shared();
     let task = pending_task(rt, action);
     // A scheduled task starts from what its creator has now, whenever it runs; a synchronous continuation runs in
     // the task that resolves its source.

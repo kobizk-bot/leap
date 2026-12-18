@@ -3349,7 +3349,7 @@ mod tests {
         let root = Obj::array([nested.clone(), dag.clone()].into_iter());
         let refs = dag.borrow().ref_count();
         for _ in 0..2 {
-            root.borrow().mark_task_thunks_shared();
+            root.borrow().mark_task_shared();
             for cell in [&leaf, &forced, &nested] {
                 assert!(cell.borrow().is_task_shared_cell());
                 assert_eq!(cell.borrow().ref_count(), 2);
@@ -3359,13 +3359,31 @@ mod tests {
     }
 
     #[test]
+    fn task_shared_reference_freezes_each_new_list_tail() {
+        let cell = Obj::new_cell_in(REF, Obj::scalar(0), Obj::scalar(0), 23);
+        let r = cell.borrow();
+        r.mark_task_shared();
+        for n in 0..10_000 {
+            let tail = r.read_ref_cell(true);
+            assert!(tail.borrow().is_scalar() || tail.borrow().is_mt());
+            r.set_local_ref(Obj::ctor(1, [Obj::scalar(n), tail], 0));
+        }
+        let data = r.read_ref_cell(false);
+        let mixed = Obj::ctor(0, [cell.clone(), data.clone()], 0);
+        mixed.borrow().mark_task_shared();
+        assert!(data.borrow().is_mt());
+        assert!(!mixed.borrow().is_mt());
+        assert!(!r.is_shared_cell());
+    }
+
+    #[test]
     fn task_capture_walks_deep_thunk_chains_iteratively() {
         let leaf = Obj::new_thunk_in(Obj::closure(0, 1), 11);
         let mut root = leaf.clone();
         for _ in 0..10_000 {
             root = Obj::new_cell_in(THUNK, root, Obj::scalar(0), 11);
         }
-        root.borrow().mark_task_thunks_shared();
+        root.borrow().mark_task_shared();
         assert!(leaf.borrow().is_task_shared_cell());
         assert_eq!(leaf.borrow().ref_count(), 2);
     }
@@ -3374,7 +3392,7 @@ mod tests {
     fn captured_reference_keeps_its_context_and_shares_future_values() {
         let cell = Obj::new_cell_in(REF, Obj::scalar(0), Obj::scalar(0), 23);
         let r = cell.borrow();
-        r.mark_task_thunks_shared();
+        r.mark_task_shared();
         assert_eq!(r.cell_context(), 23);
         assert!(r.is_task_shared_cell());
         let leaf = Obj::new_thunk_in(Obj::closure(0, 1), 23);
@@ -4956,28 +4974,50 @@ impl<'a> Ref<'a> {
     pub fn is_task_shared_cell(self) -> bool {
         self.cell_context_atomic().is_some_and(|c| c.load(Ordering::Relaxed) & TASK_SHARED_CELL != 0)
     }
-    /// Mark every unshared `Thunk` reachable from `self` as shared across tasks so forcing it does not count
-    /// toward the forcing task's heartbeats (matching Lean 4.37's `alloc_task` -> `mark_mt` on thunks without
-    /// converting cooperative task graphs to atomic refcounts).
-    pub fn mark_task_thunks_shared(self) {
+    /// Share a cooperative task's inputs or result. Lean's `lean_mark_mt` freezes each
+    /// immutable subtree once. Local cells, tasks, and host handles need their runtime's
+    /// conversion before they can cross OS threads, so keep their parents local too.
+    pub fn mark_task_shared(self) {
         if self.is_scalar() { return; }
         let mut imm = SpanLookup::new();
-        let mut todo: smallvec::SmallVec<[Ref<'_>; 32]> = smallvec::SmallVec::new();
+        // In depth-first order a compound is safe to freeze iff the walk crossed no
+        // local edge between entering and leaving it. A repeated local node counts as
+        // such an edge too, including a back edge to an ancestor still on the stack.
+        let mut local = 0usize;
+        let mut todo: smallvec::SmallVec<[(Ref<'_>, Option<usize>); 32]> = smallvec::SmallVec::new();
         let mut seen = rustc_hash::FxHashSet::default();
-        todo.push(self);
-        while let Some(r) = todo.pop() {
+        todo.push((self, None));
+        while let Some((r, finish)) = todo.pop() {
+            if let Some(start) = finish {
+                if start == local {
+                    let h = r.header().expect("a compound");
+                    h.rc.store(-h.rc.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
+                continue;
+            }
             if imm.is_immutable(r.addr()) { continue; }
-            let rc = r.ref_count();
+            let h = r.header().expect("a heap object");
+            let rc = h.rc.load(Ordering::Relaxed);
             if rc <= 0 { continue; }
             match r.graph_node() {
-                GraphNode::Compound(fields) => {
-                    // Only a node with multiple incoming edges can be revisited. A reachable
-                    // cycle also has such a node where the path from the root enters it.
-                    if fields.is_empty() || (rc > 1 && !seen.insert(r.id())) { continue; }
-                    for &c in fields {
-                        if !c.is_scalar() { todo.push(c); }
-                    }
+                GraphNode::Leaf | GraphNode::Compound([]) => {
+                    h.rc.store(-rc, Ordering::Relaxed);
+                    continue;
                 }
+                GraphNode::Compound(fields) => {
+                    if rc > 1 && !seen.insert(r.id()) {
+                        local += 1;
+                        continue;
+                    }
+                    todo.push((r, Some(local)));
+                    for &c in fields {
+                        if !c.is_scalar() { todo.push((c, None)); }
+                    }
+                    continue;
+                }
+                _ => local += 1,
+            }
+            match r.graph_node() {
                 GraphNode::Thunk | GraphNode::Ref => {
                     let ctx = r.cell_context_atomic().expect("a local cell has a context");
                     let old = ctx.load(Ordering::Relaxed);
@@ -4990,7 +5030,7 @@ impl<'a> Ref<'a> {
                     // runs and no task switches, so neither slot can be taken or replaced.
                     for child in [r.local_cell_val().get(), r.local_cell_fun().get()] {
                         if !child.is_null() && !is_scalar(child) {
-                            todo.push(Ref(child, std::marker::PhantomData));
+                            todo.push((Ref(child, std::marker::PhantomData), None));
                         }
                     }
                 }
@@ -4999,11 +5039,12 @@ impl<'a> Ref<'a> {
                     let old = ctx.load(Ordering::Relaxed);
                     if old & LOCAL_TASK_RESULT != 0 {
                         ctx.store(old & !LOCAL_TASK_RESULT, Ordering::Relaxed);
-                        if let Some(value) = r.task_result() && !value.is_scalar() { todo.push(value); }
+                        if let Some(value) = r.task_result() && !value.is_scalar() { todo.push((value, None)); }
                     }
                 }
                 // A promise's result task shares its value at resolution.
-                GraphNode::Promise | GraphNode::External | GraphNode::Leaf => {}
+                GraphNode::Promise | GraphNode::External => {}
+                GraphNode::Leaf | GraphNode::Compound(_) => unreachable!(),
             }
         }
     }
@@ -5075,7 +5116,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn set_local_ref(self, value: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
-        if self.is_task_shared_cell() { value.borrow().mark_task_thunks_shared(); }
+        if self.is_task_shared_cell() { value.borrow().mark_task_shared(); }
         let old = self.local_cell_val().replace(value.into_raw());
         if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
     }
@@ -5083,7 +5124,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn swap_local_ref(self, value: Obj) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
-        if self.is_task_shared_cell() { value.borrow().mark_task_thunks_shared(); }
+        if self.is_task_shared_cell() { value.borrow().mark_task_shared(); }
         let previous = self.local_cell_val().replace(value.into_raw());
         assert!(!previous.is_null(), "an empty reference");
         Obj(previous, std::marker::PhantomData)
@@ -5100,7 +5141,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn restore_local_ref(self, value: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
-        if self.is_task_shared_cell() { value.borrow().mark_task_thunks_shared(); }
+        if self.is_task_shared_cell() { value.borrow().mark_task_shared(); }
         self.local_cell_val().set(value.into_raw());
     }
     /// Borrow a local `REF` cell's value while its runtime is borrowed.
@@ -5144,7 +5185,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn thunk_set_local_value(self, value: Obj) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Thunk) && !self.is_shared_cell(), "a local thunk");
-        if self.is_task_shared_cell() { value.borrow().mark_task_thunks_shared(); }
+        if self.is_task_shared_cell() { value.borrow().mark_task_shared(); }
         let copy = value.clone();
         self.local_cell_val().set(value.into_raw());
         copy
@@ -5239,7 +5280,7 @@ impl<'a> Ref<'a> {
             Ok(_) => {
                 // Only a successful local resolution shares the result with cooperative tasks.
                 // A foreign observer takes the conversion and mark_mt path instead.
-                self.task_result().expect("a resolved task").mark_task_thunks_shared();
+                self.task_result().expect("a resolved task").mark_task_shared();
                 TaskLocalPublish::Published
             }
             Err(current) if current == OBSERVED_PENDING_TASK => TaskLocalPublish::Observed(Obj(v, std::marker::PhantomData)),
