@@ -265,6 +265,8 @@ impl<C: Core> Elab<C> {
                 match cs[..] {
                     [c] => {
                         me.add_const_info(&id, c);
+                        let e = me.m.st().cnst(c, &[]);
+                        me.check_term_deprecation(&id, e, None, super::lean_meta::DeprecationHint::Ident)?;
                         me.record_extra_mod_use_from_decl(c, false)?;
                         Ok(me.name_to_expr(c))
                     }
@@ -1360,11 +1362,11 @@ impl<C: Core> Elab<C> {
             }
             return self.to_tree_go(&s.arg(1));
         }
-        // `toTree.go`: a macro's expansion is part of the tree, made under its macro stack entry
+        // `toTree.go`: a macro's expansion (`expandMacroReportingDeprecated?`) is part of the tree, made under its macro stack entry
         // (`withPushMacroExpansionStack`).
-        self.with_ref(s, |me| match me.lean_meta_expand_macro(s) {
+        self.with_ref(s, |me| match me.expand_macro_reporting_deprecated(s) {
             Some(Ok(x)) => {
-                let nested = me.with_macro_stack_entry(s, &x, |me| me.to_tree_go(&x))?;
+                let nested = me.with_macro_stack_entry(s, &x, |me| me.with_deprecation_context_for_syntax(s, |me| me.to_tree_go(&x)))?;
                 Ok(Tree::Macro(s.clone(), x, Box::new(nested)))
             }
             Some(Err(e)) => Err(e),

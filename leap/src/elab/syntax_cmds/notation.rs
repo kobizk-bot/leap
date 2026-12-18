@@ -354,21 +354,27 @@ pub fn mixfix<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     elab_notation(h, &c, out)
 }
 
-/// Lean's `expandMacros`: every macro of the tree expanded, the result's again until none applies.
-fn expand_macros<H: Host>(h: &mut H, stx: &Stx) -> R<Stx> {
-    let mut stx = stx.clone();
-    for _ in 0..512 {
-        match h.expand_macro(&stx) {
-            Some(r) => stx = r?,
-            None => break,
-        }
+/// Lean's `expandMacrosReportingDeprecated`: every macro of the tree expanded, the result's again until none applies,
+/// each expansion under its macro stack entry and reporting the syntax it expands when its kind is deprecated. A
+/// `by` block is left as it is.
+fn expand_macros<H: Host>(h: &mut H, stx: &Stx, depth: u32) -> R<Stx> {
+    let Stx::Node(i, k, a) = stx else { return Ok(stx.clone()) };
+    if h.st_ref().names.display(*k) == "Lean.Parser.Term.byTactic" {
+        return Ok(stx.clone());
     }
-    match &stx {
-        Stx::Node(i, k, a) => {
-            let a = a.iter().map(|x| expand_macros(h, x)).collect::<R<Vec<_>>>()?;
+    // `withIncRecDepth` at the default `maxRecDepth`.
+    if depth >= 512 {
+        return Err("maximum recursion depth has been reached".to_string().into());
+    }
+    match h.expand_macro_reporting_deprecated(stx) {
+        Some(new) => {
+            let new = new?;
+            h.with_macro_stack_entry(stx, &new, |h| expand_macros(h, &new, depth + 1))
+        }
+        None => {
+            let a = a.iter().map(|x| expand_macros(h, x, depth + 1)).collect::<R<Vec<_>>>()?;
             Ok(Stx::Node(*i, *k, a.into()))
         }
-        _ => Ok(stx),
     }
 }
 
@@ -476,7 +482,7 @@ fn macro_syntax<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<(Name, Vec<St
     let prio = if is_none(h, &prio_stx) { 1000 } else { eval_num(h, &arg(&arg(&prio_stx, 0), 3), "priority")? };
     let (mut parts, mut pats) = (Vec::new(), Vec::new());
     for a in arg(stx, 7).args() {
-        let a = expand_macros(h, a)?;
+        let a = expand_macros(h, a, 0)?;
         let named = !is_none(h, &arg(&a, 0));
         let id = if named {
             arg(&arg(&a, 0), 0)

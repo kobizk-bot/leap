@@ -249,7 +249,6 @@ Leap.postponedToArray as postponed_to_array
 Leap.coreReference as core_reference
 Leap.postponedFromArray as postponed_from_array
 Leap.termReaderFields as term_reader_fields
-Leap.termChecksDeprecation as term_checks_deprecation
 Leap.coreNamespace as core_namespace
 Leap.termSectionFVars as term_section_fvars
 Lean.Expr.bvar._override as expr_bvar
@@ -547,3 +546,8 @@ String.toName as string_to_name
 Leap.mkStringLitToCtorException as mk_string_lit_to_ctor_exception
 Leap.warnShiftLeft as warn_shift_left
 Leap.nativeShiftLeftWarning as native_shift_left_warning
+Leap.checkDeprecatedSyntaxAt as check_deprecated_syntax_at
+Leap.checkDeprecatedOpenedNameAt as check_deprecated_opened_name_at
+Leap.checkDeclAutomationAttr as check_decl_automation_attr
+Leap.checkAttributeTargetDeprecated as check_attribute_target_deprecated
+Leap.checkAttributeCommandAutomationAttr as check_attribute_command_automation_attr

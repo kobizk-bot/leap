@@ -966,7 +966,7 @@ structure FrameSpec where
   /-- The active reader limit, if the caller inherited a Lean reader. -/
   maxRecDepth? : Option Nat
   postponed : Array Meta.PostponedEntry
-  checkDeprecated : Bool
+  checkDeprecated : Core.DeprecationCheck
   ignoreTCFailures : Bool
   holesAsSyntheticOpaque : Bool
 
@@ -1031,10 +1031,11 @@ def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainM
     (outerScopes : List Command.Scope) (recDepth : Nat) (maxRecDepth? : Option Nat)
     (postponed : Array Meta.PostponedEntry)
     (mayPostpone errToSorry heedElabAsElim saveRecAppSyntax inPattern isNoncomputableSection isMetaSection isPublic expose isExporting checkDeprecated
-      ignoreTCFailures holesAsSyntheticOpaque : Bool) : FrameSpec :=
+      checkDeprecatedUserWritten ignoreTCFailures holesAsSyntheticOpaque : Bool) : FrameSpec :=
   { env := env.setExporting isExporting, opts, traces, mainModule, currNamespace, openDecls, currMacroScope, nextMacroScope, namePrefix, ngenIdx, ref, lctx, localInstances,
     mctx, configKey, declName?, levelNames, autoBoundVars?, sectionFVars, mayPostpone, errToSorry, heedElabAsElim, saveRecAppSyntax, inPattern,
-    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed, checkDeprecated,
+    isNoncomputableSection, isMetaSection, isPublic, expose, varDecls, varUIds, macroStack, fixedTermElabs, scopeHeader, includedVars, omittedVars, outerScopes, recDepth, maxRecDepth?, postponed,
+    checkDeprecated := if !checkDeprecated then .none else if checkDeprecatedUserWritten then .userWritten else .all,
     ignoreTCFailures, holesAsSyntheticOpaque }
 
 def postponedFromArray (entries : Array Meta.PostponedEntry) : PersistentArray Meta.PostponedEntry :=
@@ -1081,7 +1082,7 @@ def FrameSpec.coreContext (s : FrameSpec) : IO Core.Context := do
     maxRecDepth := s.maxRecDepth?.getD fo.maxRecDepth, currRecDepth := s.recDepth, ref := s.ref, maxHeartbeats := fo.maxHeartbeats,
     initHeartbeats, quotContext := s.mainModule, currMacroScope := s.currMacroScope,
     suppressElabErrors := ← suppressElabErrors,
-    checkDeprecated := if s.checkDeprecated then .all else .none }
+    checkDeprecated := s.checkDeprecated }
   return ctx
 
 def FrameSpec.coreState (s : FrameSpec) : BaseIO Core.State := do
@@ -1573,6 +1574,59 @@ def deprecatedSyntaxEntries (s : FrameSpec) : IO (Out (Array (Name × Option Str
   runFrame s do
     return (deprecatedSyntaxExt.getState (← getEnv)).foldl (init := #[]) fun acc kind e => acc.push (kind, e.text?)
 
+/-- `checkDeprecatedSyntax` of the frame's syntax under its macro stack: the warning for a kind `deprecated_syntax`
+deprecates, with the hint its replacement makes, at the syntax the user wrote, else at the macro that produced it. -/
+def checkDeprecatedSyntaxAt (s : FrameSpec) : IO (Out Unit) :=
+  runFrame s do checkDeprecatedSyntax s.ref (← read).macroStack
+
+/-- `checkDeprecatedOpenedName` of the frame's identifier, which names `declName` relative to an opened namespace (an
+`open`'s explicit or renamed declaration): the warning, with the hint to its replacement in that namespace. -/
+def checkDeprecatedOpenedNameAt (s : FrameSpec) (declName : Name) : IO (Out Unit) :=
+  runFrame s do OpenDecl.checkDeprecatedOpenedName s.ref declName
+
+/-- `applyAttributesCore`'s report of the attribute `attrName` (with syntax `attrStx`) from the declaration attributes
+`attrsStx` on `declName` when it adds declarations to a set used by automation (`checkDeprecatedAutomationAttr`), with the
+suggestion to remove it from the list. -/
+def checkDeclAutomationAttr (s : FrameSpec) (declName attrName : Name) (attrStx attrsStx : Syntax) : IO (Out Unit) :=
+  runFrame s do
+    if (← isAutomationAttr attrName) then
+      let insts := attrsStx[1].getSepArgs
+      let removal? ← match insts.findIdx? (·[1].getRange? == attrStx.getRange?) with
+        | some i => Linter.mkListRemovalSuggestion attrsStx insts i
+        | none => pure none
+      Linter.checkDeprecatedAutomationAttr attrStx declName attrName removal?
+
+/-- `elabAttr`'s deprecation check of the frame's identifier, the `k`-th target `declName` of the `attribute` command
+adding the attributes `attrNames`: the warning unless no attribute is added or the target is deprecated (by them or
+before) and an automation attribute among them reports it instead. -/
+def checkAttributeTargetDeprecated (s : FrameSpec) (declName : Name) (attrNames : Array Name) : IO (Out Unit) :=
+  runFrame s do
+    let automationAttrs ← attrNames.filterM (isAutomationAttr ·)
+    let isDeprecated := Linter.isDeprecated (← getEnv) declName || attrNames.any (· == `deprecated)
+    unless attrNames.isEmpty || (isDeprecated && !automationAttrs.isEmpty) do
+      Linter.checkDeprecatedAt s.ref declName
+
+/-- `elabAttr`'s report of the attribute `attrName` (with syntax `attrStx`) the `attribute` command `stx` adds to its
+`k`-th target `declName` when it adds declarations to a set used by automation (`checkDeprecatedAutomationAttr`): the
+removal suggested is the attribute's when the command has one target, the target's when it has one attribute. -/
+def checkAttributeCommandAutomationAttr (s : FrameSpec) (stx : Syntax) (k : Nat) (declName attrName : Name)
+    (attrStx : Syntax) : IO (Out Unit) :=
+  runFrame s do
+    unless (← isAutomationAttr attrName) do return
+    let idents := stx[4].getArgs
+    let insts := stx[2].getSepArgs
+    -- Removing the attribute would also remove it from the other declarations, and removing the
+    -- declaration would also remove the other attributes from it
+    let removal? ← if idents.size == 1 then
+        match insts.findIdx? (·[1].getRange? == attrStx.getRange?) with
+        | some i => Linter.mkListRemovalSuggestion stx insts i
+        | none => pure none
+      else if insts.size == 1 then
+        Linter.mkListRemovalSuggestion stx idents k
+      else
+        pure none
+    Linter.checkDeprecatedAutomationAttr attrStx declName attrName removal?
+
 def matchingReflLemmas (s : FrameSpec) (rel : Expr) : IO (Out (Array Name)) :=
   runFrame s do (Meta.Rfl.reflExt.getState (← getEnv)).getMatch rel
 
@@ -1712,15 +1766,30 @@ def simplifyOrSplitMatcherIf : Tactic.Tactic := fun _ => Tactic.liftMetaTactic f
 def isDeprecatedDecl (env : Environment) (name : Name) : Bool :=
   Linter.isDeprecated env name
 
+/-- `Term.checkDeprecatedCore name hint` at the frame's syntax, or at its identifier component `component`. `hint` is
+the deprecation hint of the use: 0 none, 1 the identifier's (`.ident`), 2 a field's (`elabAppLValsAux`'s
+`checkDeprecatedField`), 3 a leading-dot identifier's (`elabAppFn`'s `checkDeprecatedDotIdent`). -/
 def checkTermDeprecation (s : FrameSpec) (name : Name) (component : Option (Nat × Option Nat))
-    (allowSuggestion : Bool) : IO (Out Unit) := runFrame s do
+    (hint : Nat) : IO (Out Unit) := runFrame s do
   let ref := match component with
     | none => s.ref
     | some (i, nFields) => (s.ref.identComponents nFields)[i]?.getD s.ref
-  withRef ref <| Term.checkDeprecatedCore name (if allowSuggestion then .ident else .none)
-
-def termChecksDeprecation (ctx : Core.Context) : Bool :=
-  !(ctx.checkDeprecated matches .none)
+  let hint : Linter.DeprecationHint := match hint with
+    | 0 => .none
+    | 1 => .ident
+    | 2 => .custom fun newName => do
+      if newName.getPrefix == name.getPrefix then
+        Linter.mkReplacementHint ref newName.getString!
+      else
+        return .nil
+    | _ => .custom fun newName => do
+      if newName.getPrefix == name.getPrefix then
+        Linter.mkReplacementHint ref ("." ++ newName.getString!)
+      else if let some replacement ← unresolveNameGlobalAvoidingLocals? newName then
+        Linter.mkReplacementHint ref replacement.toString
+      else
+        return .nil
+  withRef ref <| Term.checkDeprecatedCore name hint
 
 /-- `liftMacroM`'s traces of an expansion's `Macro.State.traceMsgs` (newest first): each as `trace` adds it. -/
 def macroTraces (s : FrameSpec) (msgs : List (Name × String)) : IO (Out Unit) :=
@@ -2275,7 +2344,7 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
   let ctx : Command.Context := {
     fileName, fileMap, cmdPos := ← commandPosRef.get, quotContext? := s.mainModule, currMacroScope := s.currMacroScope,
     ref := s.ref, macroStack := s.macroStack, snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors,
-    checkDeprecated := if s.checkDeprecated then .all else .none }
+    checkDeprecated := s.checkDeprecated }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
     snapshotTasks := ← currentSnapshotTasks

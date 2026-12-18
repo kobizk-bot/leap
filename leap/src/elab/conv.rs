@@ -171,9 +171,19 @@ impl<C: Core> Elab<C> {
         }))
     }
 
+    /// `withDeprecatedSyntaxCheck` (and `throwNotAccepted`'s report): a deprecated conv tactic is reported, and its
+    /// expansion and elaborators report only what the user wrote.
+    fn eval_conv_recorded(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+        if self.deprecated_syntax_of(stx.kind())?.is_some() {
+            self.lean_check_deprecated_syntax(stx)?;
+            return self.with_deprecated_syntax_context(true, |me| me.eval_conv_handled(stx, goals));
+        }
+        self.eval_conv_handled(stx, goals)
+    }
+
     /// `expandEval`'s records for a conv tactic: the handler Lean runs for its kind, a macro before its expansion
     /// runs, a tactic elaborator that is not builtin once it succeeded.
-    fn eval_conv_recorded(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
+    fn eval_conv_handled(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let handler = self.lean_tactic_handler(stx.kind())?;
         if let Some((decl, true)) = handler {
             self.record_extra_mod_use_from_decl(decl, true)?;

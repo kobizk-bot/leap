@@ -5676,7 +5676,8 @@ impl<C: Core> Elab<C> {
     /// Resolve an unfold subject and select its equation, delta expansion, or local definition.
     pub(super) fn unfold_subject(&mut self, id: &Syntax, goal: Option<u32>) -> R<(Expr, SimpCtx)> {
         use crate::meta::msg_data::MsgData;
-        let expr = self.without_recover(|el| el.elab_term_for_apply(id, super::Postpone::No))?;
+        // Unfolding acts on occurrences that are already in the goal, so deprecated constants are not reported.
+        let expr = self.without_recover(|el| el.with_deprecation_context(true, |el| el.elab_term_for_apply(id, super::Postpone::No)))?;
         let pre = match self.m.st_ref().get(expr) {
             E::FVar(local) => {
                 let decl = self.m.fdecl(local);
