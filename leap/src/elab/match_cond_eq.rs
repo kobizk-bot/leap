@@ -242,6 +242,12 @@ impl<C: Core> Elab<C> {
         if new_target == target {
             return Ok(g);
         }
+        // Compared again with their metavariables instantiated: a goal with no progress stays the same goal.
+        let target = self.m.instantiate_mvars(target);
+        let new_target = self.m.instantiate_mvars(new_target);
+        if new_target == target {
+            return Ok(g);
+        }
         let ng = self.new_goal_of(g, new_target);
         let u = self.m.get_level(target)?;
         let v = self.mk_const_app("id", &[u], &[target, ng]);
