@@ -553,4 +553,49 @@ impl<C: Core> Elab<C> {
         self.m.assign(g, proof);
         Ok(true)
     }
+
+    /// Whether Lean's `DiteTree.split?` applies to `g`, the goal `dite (x = v) (Eq.ndrec_symm v motive m x) e = rhs`
+    /// for a variable `x` and a value `v` with `fun x => rhs` type correct and of type `∀ x, motive x`: then
+    /// `splitDiteTree` splits it.
+    pub(super) fn dite_tree_applies(&mut self, g: u32) -> R<bool> {
+        let saved = self.m.lctx();
+        self.m.set_lctx(self.m.mdecl(g).lctx);
+        let s = self.m.save();
+        let r = self.dite_tree_applies_in_context(g);
+        self.m.restore(s);
+        self.m.set_lctx(saved);
+        r
+    }
+
+    fn dite_tree_applies_in_context(&mut self, g: u32) -> R<bool> {
+        let target = self.m.mdecl(g).ty;
+        let Some((lhs, rhs)) = self.syntactic_eq(target) else { return Ok(false) };
+        let dite = self.m.k().dite;
+        let eq = self.m.k().eq;
+        let Some(d) = self.match_app(lhs, dite, 5) else { return Ok(false) };
+        let Some(ca) = self.match_app(d[1], eq, 3) else { return Ok(false) };
+        let (alpha, x, v) = (ca[0], ca[1], ca[2]);
+        let E::FVar(xid) = self.m.st_ref().get(x) else { return Ok(false) };
+        // `isValue`.
+        if self.m.st_ref().has_fvar(v) || self.m.st_ref().ex.lbr(v) > 0 || self.m.st_ref().has_mvar(v) {
+            return Ok(false);
+        }
+        let ndrec_symm = self.m.n("Eq.ndrec_symm");
+        let Some(nd) = self.match_app(d[3], ndrec_symm, 5) else { return Ok(false) };
+        let (v2, motive, x2) = (nd[1], nd[2], nd[4]);
+        if v2 != v || x2 != x {
+            return Ok(false);
+        }
+        let body = self.m.st().abstract_fvars(rhs, &[xid]);
+        let xn = self.m.n("x");
+        let r = self.m.st().lam(xn, BI::Default, alpha, body);
+        if !self.m.is_type_correct(r) {
+            return Ok(false);
+        }
+        let b0 = self.m.st().bvar(0);
+        let mb = self.m.st().beta(motive, &[b0]);
+        let r_ty = self.m.st().pi(xn, BI::Default, alpha, mb);
+        let inferred = self.m.infer(r)?;
+        self.m.is_def_eq(inferred, r_ty)
+    }
 }

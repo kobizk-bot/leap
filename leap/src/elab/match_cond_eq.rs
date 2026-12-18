@@ -258,6 +258,12 @@ impl<C: Core> Elab<C> {
             gs.clear();
             Ok(())
         })?.is_ok() { return Ok(gs); }
+        // `splitDiteTree`, which `Leap.simplifyOrSplitMatcherIf` tries first, when its `split?` applies to the goal.
+        if self.dite_tree_applies(g)?
+            && self.backtracking(&mut gs, |me, gs| me.lean_builtin_tactic("Leap.simplifyOrSplitMatcherIf", gs))?.is_ok()
+        {
+            return Ok(gs);
+        }
         let offset = self.m.n("Nat.Internal.elimOffset");
         let target = self.goal_type(g);
         if self.mentions_any(target, &[offset]) {
