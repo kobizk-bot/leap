@@ -220,10 +220,17 @@ fn stream_hint_table<W: Write + Seek>(
     Ok(offset)
 }
 
-/// Write `input` as a base to `w`, from `source`, with `bootstrap` as its replay registry (empty for an export's
-/// base): the one encoder of every base. When `input` extends a loaded flat image, its unchanged prefix sections are
-/// copied verbatim as bytes without decoding old records; only newly added suffix records are encoded.
-pub(super) fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), w: W) -> io::Result<W> {
+/// Write `input` as a base to `w`, from `source`, with `bootstrap` as the registry prefix followed by the
+/// streamed per-module entries for `sections` (both empty for an export's base): the one encoder of every base.
+/// When `input` extends a loaded flat image, its unchanged prefix sections are copied verbatim as bytes without
+/// decoding old records; only newly added suffix records are encoded.
+pub(super) fn encode<W: Write + Seek>(
+    input: &Input,
+    bootstrap: &[u8],
+    sections: &[(u32, Digest)],
+    source: (u64, u64),
+    w: W,
+) -> io::Result<W> {
     let mut out = flat::Writer::new(w)?;
     let base_img = shared_base_image(input);
     let mut pool = match base_img {
@@ -278,6 +285,7 @@ pub(super) fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (
     out.u32s(FREE_BOUNDS, &free_bounds)?;
     drop(free_bounds);
     out.put(BOOTSTRAP, bootstrap)?;
+    stream_bootstrap_modules(&mut out, input, sections)?;
     out.finish(input.count, source)
 }
 

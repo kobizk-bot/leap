@@ -10,7 +10,7 @@ use std::sync::Arc;
 const MAGIC: &[u8] = b"leap-stock-bootstrp2";
 const IDENTITY_WIDTH: usize = 4 + 32 + 1;
 
-pub(crate) fn encode_bootstrap_registry(
+pub(crate) fn encode_bootstrap_registry_head(
     input: &Input,
     sections: &[(u32, Digest)],
     toolchain: Digest,
@@ -63,19 +63,43 @@ pub(crate) fn encode_bootstrap_registry(
         writer.u32(ordinal);
         writer.u32(row);
     }
+    drop(owners);
     for &(module, _) in sections {
         let installed = &input.views.artifacts[&module];
-        writer.blob(installed.name.as_bytes())?;
-        write_ids(&mut writer, &installed.direct)?;
-        writer.bytes.extend_from_slice(installed.rows.0.encoded_tables());
+        let _ = index32(installed.name.as_bytes().len())?;
+        let _ = index32(installed.direct.len())?;
     }
     Ok(writer.bytes)
 }
 
-fn write_ids(writer: &mut Writer, ids: &[u32]) -> Result<()> {
-    writer.count(ids.len())?;
-    for &id in ids {
-        writer.u32(id);
+pub(crate) fn stream_bootstrap_modules<W: std::io::Write + std::io::Seek>(
+    out: &mut crate::flat::Writer<W>,
+    input: &Input,
+    sections: &[(u32, Digest)],
+) -> std::io::Result<()> {
+    const CHUNK: usize = 60 * 1024;
+    let mut buf: Vec<u8> = Vec::new();
+    for &(module, _) in sections {
+        let installed = &input.views.artifacts[&module];
+        let name = installed.name.as_bytes();
+        let name_len = u32::try_from(name.len()).expect("validated bootstrap module name length");
+        out.put(BOOTSTRAP, &name_len.to_le_bytes())?;
+        out.put(BOOTSTRAP, name)?;
+        let direct_len =
+            u32::try_from(installed.direct.len()).expect("validated bootstrap direct length");
+        buf.extend_from_slice(&direct_len.to_le_bytes());
+        for &id in &installed.direct {
+            buf.extend_from_slice(&id.to_le_bytes());
+            if buf.len() >= CHUNK {
+                out.put(BOOTSTRAP, &buf)?;
+                buf.clear();
+            }
+        }
+        if !buf.is_empty() {
+            out.put(BOOTSTRAP, &buf)?;
+            buf.clear();
+        }
+        out.put(BOOTSTRAP, installed.rows.0.encoded_tables())?;
     }
     Ok(())
 }
