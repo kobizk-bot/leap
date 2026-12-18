@@ -154,10 +154,10 @@ fn header_keyword_errors(header: &Stx, names: &Names) -> Vec<(u32, Option<u32>, 
     };
     for import in a[2].args() {
         let args = import.args();
-        // The import's quotation matches only a complete import: its module an identifier, without the partial
-        // trailing dot of `identWithPartialTrailingDot`.
-        let Some(Stx::Ident(_, _, module_name, _)) = args.get(4) else { continue };
-        if args.get(5).is_some_and(|p| !p.args().is_empty()) {
+        // The import's quotation matches only a complete import: a module (`$mod`, which any syntax matches) and the
+        // empty null node of `identWithPartialTrailingDot`'s trailing dot.
+        let Some(module_stx) = args.get(4) else { continue };
+        if !args.get(5).is_some_and(|p| matches!(p, Stx::Node(..)) && p.args().is_empty()) {
             continue;
         }
         let token = |i: usize| args.get(i).filter(|p| !p.args().is_empty());
@@ -170,7 +170,11 @@ fn header_keyword_errors(header: &Stx, names: &Names) -> Vec<(u32, Option<u32>, 
                 }
             }
         } else if let (Some(all), Some(_)) = (all, public) {
-            let module_name = crate::pretty::names::to_string(names, *module_name);
+            // `mod.getId`: an identifier's name, else the anonymous name.
+            let module_name = match module_stx {
+                Stx::Ident(_, _, m, _) => crate::pretty::names::to_string(names, *m),
+                _ => "[anonymous]".to_owned(),
+            };
             let (pos, end) = range(all);
             errors.push((pos, end, format!("cannot use `all` with `public import`; consider using separate `public import {module_name}` and `import all {module_name}` directives in order to import public data into the public scope and private data into the private scope.")));
         }

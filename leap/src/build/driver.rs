@@ -2475,12 +2475,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     e.new_file(name, header.to_syntax().has_atom("module"));
     e.file_text = fe.file.src.clone();
     e.file_lines.clone_from(&fe.file.lines);
-    if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
-        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
-    }
-    // Lean's frontend stops at a header whose parse logged errors: they are the module's messages, and its header is
-    // not processed.
+    // Lean's frontend stops at a header whose parse logged errors: they are the module's messages, and neither its
+    // imports nor its commands are processed. The messages are positioned in the file without importing anything.
     if !fe.file.errors.is_empty() {
+        if let Err(reason) = crate::elab::lean_meta::diagnostic_file(e, &file.to_string_lossy(), &text) {
+            return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason };
+        }
         for (pos, end, msg) in std::mem::take(&mut fe.file.errors) {
             if let Err(x) = e.log_parse_error(pos, end, msg) {
                 return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason: message(e, x) };
@@ -2488,6 +2488,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         let errors = e.command_logged_errors();
         return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason: errors.join("\n") };
+    }
+    if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
+        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
     if drop_export_after_start {
         e.m.info.clear_views();

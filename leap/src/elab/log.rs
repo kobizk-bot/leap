@@ -213,17 +213,6 @@ impl MessageLog {
         log.errors = log.items.iter().filter(|m| m.severity == Severity::Error).count();
     }
 
-    /// The messages from the `from`th on keep their full range (`Message.keepFullRange`).
-    pub(super) fn keep_full_range_since(&mut self, from: usize) {
-        let Some(log) = &mut self.entries else { return };
-        let log = Rc::make_mut(log);
-        for i in from..log.items.len() {
-            if let Some(m) = log.items.get_mut(i).and_then(Rc::get_mut) {
-                m.flags.keep_full_range = true;
-            }
-        }
-    }
-
     pub fn errors_since(&self, from: usize) -> Vec<String> {
         if !self.has_errors() { return Vec::new(); }
         self.iter().skip(from)
@@ -392,11 +381,8 @@ impl<C: Core> Elab<C> {
     /// A parse error of the file (`parseCommand`'s message) at `pos`, with the end of its range when it has one.
     pub(crate) fn log_parse_error(&mut self, pos: u32, end: Option<u32>, text: String) -> R<()> {
         let reference = Syntax::with_info(crate::syntax::Node::Atom("".into()), crate::syntax::Info::Synth { pos, end: end.unwrap_or(pos), canonical: false });
-        let before = self.messages.len();
-        self.emit_range(&reference, pos, end, Severity::Error, text.into(), None)?;
         // `mkErrorMessage` and `parseHeader`'s messages keep their full range.
-        self.messages.keep_full_range_since(before);
-        Ok(())
+        self.emit_range(&reference, pos, end, Severity::Error, text.into(), None, true)
     }
 
     /// Finish the command's own messages before reporting the snapshot tasks it spawned.
@@ -704,7 +690,7 @@ impl<C: Core> Elab<C> {
         let Some(output) = std::mem::replace(&mut self.module_messages.output, outer) else { return Ok(()) };
         if output.text.is_empty() { return Ok(()); }
         let suppress = std::mem::replace(&mut self.suppress_elab_errors, false);
-        let r = self.emit_range(&Syntax::missing(), output.pos, None, Severity::Information, output.text.into(), None);
+        let r = self.emit_range(&Syntax::missing(), output.pos, None, Severity::Information, output.text.into(), None, false);
         self.suppress_elab_errors = suppress;
         r
     }
