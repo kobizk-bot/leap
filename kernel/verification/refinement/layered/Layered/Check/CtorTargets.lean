@@ -21,7 +21,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext ExprDenotes liftFree
     denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
@@ -74,7 +74,7 @@ theorem frameSub_len {ζ : Sigs} {ℓ : Nat} {bs : List Bool} {len n : Nat} {sub
   | keep _ ih => simp [ih]
   | skip _ ih => simp [ih]
 
-theorem localTele_exists {ζ : Sigs} {ℓ : Nat} : ∀ len : Nat, ∃ m, Nonempty (LocalTele ζ ℓ len m)
+theorem localTele_exists {ζ : Sigs} {ℓ : Nat} : ∀ len : Nat, ∃ m, Nonempty (Leap.EndStatement.LocalContext ζ ℓ len m)
   | 0 => ⟨0, ⟨.nil⟩⟩
   | len + 1 => by
     obtain ⟨m, ⟨Ξ⟩⟩ := localTele_exists (ζ := ζ) (ℓ := ℓ) len
@@ -93,7 +93,7 @@ def CtorRigidMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀
   ∀ (rc : RawTerm), RawTermDenotes nodes ct.d.ty rc →
   (∀ (p : Nat) (hp : p < np) (ra rb : RawTerm), rawPiPeel rc p = some (.pi ra rb) →
     ∀ (x : U32), RawTermDenotes nodes x ra →
-    ∀ {len n : Nat} (Ξ : LocalTele ζ₀ ps.length len n) (sub : Subst ζ₀ ps.length len n),
+    ∀ {len n : Nat} (Ξ : Leap.EndStatement.LocalContext ζ₀ ps.length len n) (sub : Subst ζ₀ ps.length len n),
       FrameSub (keepBits np sh p) sub → ∀ (hn : p = n) (Γ : Metalean.Ctx ζ₀ ps.length 0 n),
       CtxEquiv E₀ Ξ.toCtx Γ → SubstEquiv E₀ Γ sub Ξ.letSubst →
       CtxEquiv E₀ Γ (splitTele0 (p := n) (q := np - n) ((ctxRecast hnl hnp I.params).castEnd (by omega))).1 →
@@ -102,7 +102,7 @@ def CtorRigidMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀
   (∀ (p : Nat) (ra rb : RawTerm) (k : Fin (ι.ctors s c).nfields), rawPiPeel rc p = some (.pi ra rb) →
     np ≤ p → sh[p - np]? = some none → (sh.take (p - np)).countP (·.isNone) = k.val →
     ∀ (x : U32), RawTermDenotes nodes x ra →
-    ∀ {len n : Nat} (Ξ : LocalTele ζ₀ ps.length len n) (sub : Subst ζ₀ ps.length len n),
+    ∀ {len n : Nat} (Ξ : Leap.EndStatement.LocalContext ζ₀ ps.length len n) (sub : Subst ζ₀ ps.length len n),
       FrameSub (keepBits np sh p) sub → ∀ (hkf : ι.nparams + k.val = n) (Γ : Metalean.Ctx ζ₀ ps.length 0 n),
       CtxEquiv E₀ Ξ.toCtx Γ → SubstEquiv E₀ Γ sub Ξ.letSubst →
       CtxEquiv E₀ Γ (ctxRecast hnl hkf (I.params ++ (I.ctors s c).ordinaryTeleAux k.val k.isLt.le)) →
@@ -112,7 +112,7 @@ def CtorRigidMatch {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre : punitEnv.as ⟶ E₀
     (RawTerm.spine rbody).2.length = ι.nparams + ι.nindices s ∧
     ∀ (j : Nat) (hj : j < (RawTerm.spine rbody).2.length) (x : U32),
       RawTermDenotes nodes x ((RawTerm.spine rbody).2[j]) →
-    ∀ {len n : Nat} (Ξ : LocalTele ζ₀ ps.length len n) (sub : Subst ζ₀ ps.length len n),
+    ∀ {len n : Nat} (Ξ : Leap.EndStatement.LocalContext ζ₀ ps.length len n) (sub : Subst ζ₀ ps.length len n),
       FrameSub (keepBits np sh (np + sh.length)) sub → ∀ (hn : ι.nparams + (ι.ctors s c).nfields = n)
       (Γ : Metalean.Ctx ζ₀ ps.length 0 n),
       CtxEquiv E₀ Ξ.toCtx Γ → SubstEquiv E₀ Γ sub Ξ.letSubst →
@@ -281,7 +281,7 @@ theorem ctorTarget_idxWF {rows : U32 → Option env.Decl} {W : World} {g : GenCo
   obtain ⟨hPar, hOrd, hTgt⟩ := hM rc hrcL
   let P' : Metalean.Ctx L.ζ L.ps.length 0 np.val := ctxRecast hnl hnp I.params
   let Q : CtorWalkState → U32 → (n len : Nat) → Metalean.Ctx L.ζ L.ps.length 0 n →
-      LocalTele L.ζ L.ps.length len n → (U32 → Option (Var len)) → Subst L.ζ L.ps.length len n → Prop :=
+      Leap.EndStatement.LocalContext L.ζ L.ps.length len n → (U32 → Option (Var len)) → Subst L.ζ L.ps.length len n → Prop :=
     fun st e n len Γ _ φ sub =>
       φ = (fun _ => none) ∧ st.2.2.val.length = st.1.length - np.val ∧
       FrameSub (keepBits np.val sF.2.2.val st.1.length) sub ∧

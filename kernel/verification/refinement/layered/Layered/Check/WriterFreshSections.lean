@@ -2857,7 +2857,7 @@ def WriteHintsFreshSpec : Prop :=
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (x0 x1 : flat.writer.Writer W)
     (nodeCount nameCount totalKeys : U32),
-    SortUnstableByKeyLaw →
+    Leap.Statement.SortUnstableByKeyLaw →
     SinkFollows wi si abs →
     WriterStoreOK input →
     nodeCount.val = arenaLen input.t.scope.packed →
@@ -3928,7 +3928,7 @@ theorem writerDecodedLevels (input : parse.Input) (hok : WriterStoreOK input)
 private theorem freshWriterFromWrites (hPacked : WritePackedNodesFreshSpec) (hExtra : WriteExtraFreshSpec)
   (hLevelArgs : WriteLevelArgsFreshSpec) (hWideMasks : WriteWideMasksFreshSpec) (hNats : WriteNatsFreshSpec)
   (hStrs : WriteStrsFreshSpec) (hDecode : PackedDecodeRoundTripSpec) (hLevels : WriteLevelsFreshSpec)
-  (hNames : WriteNamesFreshSpec) (hTable : StorageTableSpec) (hHints : WriteHintsFreshSpec) (hkl : SortUnstableByKeyLaw)
+  (hNames : WriteNamesFreshSpec) (hTable : StorageTableSpec) (hHints : WriteHintsFreshSpec) (hkl : Leap.Statement.SortUnstableByKeyLaw)
   {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink) (input : parse.Input)
   (bootstrap : Slice U8) (source : U64 × U64) (w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
   (reg : Option RegistryProjection) (hs : SinkFollows wi si abs) (hfp : flat.fingerprint = Result.ok fp)
@@ -6741,7 +6741,7 @@ private theorem write_hints_fresh_loop1_spec {W : Type}
         simpa [Nat.mul_succ, Nat.add_assoc] using hPR j' hj'
 
 private theorem lawfulRustOrd_u32_f :
-    LawfulRustOrd core.cmp.OrdU32 (fun a b : U32 => compare a.val b.val) := by
+    Leap.Statement.LawfulRustOrd core.cmp.OrdU32 (fun a b : U32 => compare a.val b.val) := by
   refine ⟨⟨fun a => by simp [Ord.compare, compareOfLessAndEq],
     fun a b => by
       simp only [Ord.compare, compareOfLessAndEq]
@@ -6781,7 +6781,7 @@ private theorem lawfulRustOrd_u32_f :
       by_cases heq : a.val = b.val <;> simp [Ord.compare, compareOfLessAndEq, hlt, heq, hge]
 
 private theorem lawfulRustOrd_u64_f :
-    LawfulRustOrd core.cmp.OrdU64 (fun a b : U64 => compare a.val b.val) := by
+    Leap.Statement.LawfulRustOrd core.cmp.OrdU64 (fun a b : U64 => compare a.val b.val) := by
   refine ⟨⟨fun a => by simp [Ord.compare, compareOfLessAndEq],
     fun a b => by
       simp only [Ord.compare, compareOfLessAndEq]
@@ -6821,8 +6821,8 @@ private theorem lawfulRustOrd_u64_f :
       by_cases heq : a.val = b.val <;> simp [Ord.compare, compareOfLessAndEq, hlt, heq, hge]
 
 private theorem lawfulRustOrd_reverse_f {T : Type} {ord : core.cmp.Ord T} {cmp : T → T → Ordering}
-    (h : LawfulRustOrd ord cmp) :
-    LawfulRustOrd (core.cmp.Reverse.Insts.CoreCmpOrd ord)
+    (h : Leap.Statement.LawfulRustOrd ord cmp) :
+    Leap.Statement.LawfulRustOrd (core.cmp.Reverse.Insts.CoreCmpOrd ord)
       (fun a b : core.cmp.Reverse T => cmp b a) := by
   refine ⟨⟨fun a => h.1.1 a, fun a b => h.1.2.1 b a,
     fun a b c hab hbc => h.1.2.2 c b a hbc hab⟩, fun a b => ?_⟩
@@ -6841,8 +6841,8 @@ private def cmpLex4_f {W V U T : Type}
   | o => o
 
 private theorem totalPreorder_lex2_f {A B : Type} {cA : A → A → Ordering} {cB : B → B → Ordering}
-    (hA : TotalPreorder cA) (hB : TotalPreorder cB) :
-    TotalPreorder (fun (a b : A × B) => match cA a.1 b.1 with | .eq => cB a.2 b.2 | o => o) := by
+    (hA : Leap.Statement.TotalPreorder cA) (hB : Leap.Statement.TotalPreorder cB) :
+    Leap.Statement.TotalPreorder (fun (a b : A × B) => match cA a.1 b.1 with | .eq => cB a.2 b.2 | o => o) := by
   refine ⟨fun a => by simp [hA.1, hB.1], fun a b => ?_, fun a b c hab hbc => ?_⟩
   · have h1 := hA.2.1 a.1 b.1; have h2 := hA.2.1 b.1 a.1; have h3 := hB.2.1 a.2 b.2
     cases c1 : cA a.1 b.1 <;> cases c2 : cA b.1 a.1 <;> simp_all
@@ -6894,10 +6894,10 @@ private theorem totalPreorder_lex2_f {A B : Type} {cA : A → A → Ordering} {c
 private theorem lawfulRustOrd_tuple4_f {W V U T : Type}
     {oW : core.cmp.Ord W} {oV : core.cmp.Ord V} {oU : core.cmp.Ord U} {oT : core.cmp.Ord T}
     {cW : W → W → Ordering} {cV : V → V → Ordering} {cU : U → U → Ordering} {cT : T → T → Ordering}
-    (hW : LawfulRustOrd oW cW) (hV : LawfulRustOrd oV cV)
-    (hU : LawfulRustOrd oU cU) (hT : LawfulRustOrd oT cT) :
-    LawfulRustOrd (TupleWVUT.Insts.CoreCmpOrd oW oV oU oT) (cmpLex4_f cW cV cU cT) := by
-  have htp : TotalPreorder (cmpLex4_f cW cV cU cT) :=
+    (hW : Leap.Statement.LawfulRustOrd oW cW) (hV : Leap.Statement.LawfulRustOrd oV cV)
+    (hU : Leap.Statement.LawfulRustOrd oU cU) (hT : Leap.Statement.LawfulRustOrd oT cT) :
+    Leap.Statement.LawfulRustOrd (TupleWVUT.Insts.CoreCmpOrd oW oV oU oT) (cmpLex4_f cW cV cU cT) := by
+  have htp : Leap.Statement.TotalPreorder (cmpLex4_f cW cV cU cT) :=
     totalPreorder_lex2_f hW.1 (totalPreorder_lex2_f hV.1 (totalPreorder_lex2_f hU.1 hT.1))
   refine ⟨htp, fun a b => ?_⟩
   have mW := hW.2 a.1 b.1

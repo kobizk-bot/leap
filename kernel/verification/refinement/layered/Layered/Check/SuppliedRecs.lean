@@ -36,27 +36,27 @@ theorem rawUnivEval_of_lvlEval {levels : Nat → Option level_ast.Univ} {l : U32
 /-! ### Local telescopes -/
 
 /-- Instantiate the universe parameters of every entry of a local telescope. -/
-def _root_.Leap.EndStatement.LocalTele.instL {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ') :
-    {n m : Nat} → LocalTele ζ ℓ n m → LocalTele ζ ℓ' n m
+def _root_.Leap.EndStatement.LocalContext.instL {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ') :
+    {n m : Nat} → Leap.EndStatement.LocalContext ζ ℓ n m → Leap.EndStatement.LocalContext ζ ℓ' n m
   | _, _, .nil => .nil
   | _, _, .snocVar Ξ A => .snocVar (Ξ.instL ls) A{ls}
   | _, _, .snocLet Ξ A v => .snocLet (Ξ.instL ls) A{ls} v{ls}
 
-theorem _root_.Leap.EndStatement.LocalTele.letSubst_instL {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ')
-    {n m : Nat} (Ξ : LocalTele ζ ℓ n m) : (Ξ.instL ls).letSubst = Ξ.letSubst{ls} := by
+theorem _root_.Leap.EndStatement.LocalContext.letSubst_instL {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ')
+    {n m : Nat} (Ξ : Leap.EndStatement.LocalContext ζ ℓ n m) : (Ξ.instL ls).letSubst = Ξ.letSubst{ls} := by
   induction Ξ with
   | nil => exact funext fun v => v.elim0
-  | snocVar Ξ A ih => simp only [LocalTele.instL, LocalTele.letSubst, Subst.instL_lift, ih]
+  | snocVar Ξ A ih => simp only [LocalContext.instL, LocalContext.letSubst, Subst.instL_lift, ih]
   | snocLet Ξ A v ih =>
-    simp only [LocalTele.instL, LocalTele.letSubst, Subst.instL_extend, Expr.instL_subst, ih]
+    simp only [LocalContext.instL, LocalContext.letSubst, Subst.instL_extend, Expr.instL_subst, ih]
 
-theorem _root_.Leap.EndStatement.LocalTele.toCtx_instL {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ')
-    {n m : Nat} (Ξ : LocalTele ζ ℓ n m) : (Ξ.instL ls).toCtx = Ξ.toCtx{ls} := by
+theorem _root_.Leap.EndStatement.LocalContext.toCtx_instL {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ')
+    {n m : Nat} (Ξ : Leap.EndStatement.LocalContext ζ ℓ n m) : (Ξ.instL ls).toCtx = Ξ.toCtx{ls} := by
   induction Ξ with
   | nil => rfl
   | snocVar Ξ A ih =>
-    simp only [LocalTele.instL, LocalTele.toCtx, Ctx.inst_snoc, Expr.instL_subst, LocalTele.letSubst_instL, ih]
-  | snocLet Ξ A v ih => simp only [LocalTele.instL, LocalTele.toCtx, ih]
+    simp only [LocalContext.instL, LocalContext.toCtx, Ctx.inst_snoc, Expr.instL_subst, LocalContext.letSubst_instL, ih]
+  | snocLet Ξ A v ih => simp only [LocalContext.instL, LocalContext.toCtx, ih]
 
 /-! ### Readings -/
 
@@ -93,7 +93,7 @@ theorem exprDenotes_rename {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {R : U32 → U32 → Prop}
     (hR : ∀ l₁ l₂ u₂, R l₁ l₂ → UnivDenotes levels ps₂ hnd₂ l₂ u₂ → (∃ u, UnivDenotes levels ps₁ hnd₁ l₁ u) →
       UnivDenotes levels ps₁ hnd₁ l₁ (u₂{ls}))
-    {n m : Nat} {Ξ : LocalTele ζ ps₂.length n m} {φ : U32 → Option (Var n)} {h₂ : U32}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps₂.length n m} {φ : U32 → Option (Var n)} {h₂ : U32}
     {e₂ : Expr ζ ps₂.length n} (hd : ExprDenotes E K B nodes levels ps₂ hnd₂ Ξ φ h₂ e₂) :
     ∀ (h₁ : U32) (raw₁ raw₂ : RawTerm), RawTermDenotes nodes h₁ raw₁ → RawTermDenotes nodes h₂ raw₂ →
       RawLvlMap R raw₁ raw₂ → raw₁.LevelsOK (fun l => ∃ u, UnivDenotes levels ps₁ hnd₁ l u) →
@@ -194,7 +194,7 @@ theorem exprDenotes_rename {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
         rw [canonicalProjTerm_instL]
         refine .proj hc₁ hres hco hdec huniq hlt hfi (ihs _ _ _ hs₁ hs hms hL) ?_ hK (hgp.instL ls)
         have := DefeqR.instLevel ls hty
-        rw [LocalTele.toCtx_instL, LocalTele.letSubst_instL]
+        rw [LocalContext.toCtx_instL, LocalContext.letSubst_instL]
         simp only [Expr.instL_subst] at this
         convert this using 1
         congr 1

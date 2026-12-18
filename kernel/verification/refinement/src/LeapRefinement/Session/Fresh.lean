@@ -30,7 +30,7 @@ noncomputable def freshWorld : World where
       seedPriv := fun _ _ h => by cases h
       support := fun _ => none }
 
-theorem cutOK_fresh (fullInd : Bool) (D : Diagram) (i : InputId) (hh : D.inDom (.fresh i))
+theorem cutOK_fresh (fullInd : Bool) (D : Diagram) (i : Leap.Statement.InputId) (hh : D.inDom (.fresh i))
     (hw : D.world (.fresh i) hh = freshWorld) : CutOKCore fullInd D (.fresh i) hh := by
   unfold CutOKCore RealizesCore CatalogueEq AxiomLedger
   revert hw

@@ -62,15 +62,15 @@ def pureClosures : PureClosures where
 /-- A session call's entry. -/
 def pureSessionImpl : (c : Call) → (args : SimpleArgs c) → Implementation (σ := pureSignature) pureSourceCall (sessionSourceCall c args)
   | .newInput threads, () => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.new threads) (Leap.Host.Twin.Body.Kernel.parse.Input.new.recovers threads)).implementation
-  | .strName _ pfx s, ⟨inp, h⟩ => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.str_name inp pfx (utf8Slice s h)) (Leap.Host.Twin.Body.Kernel.parse.Input.str_name.recovers inp pfx (utf8Slice s h))).implementation
-  | .numName _ pfx k, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.num_name inp pfx k) (Leap.Host.Twin.Body.Kernel.parse.Input.num_name.recovers inp pfx k)).implementation
+  | .mkStrName _ pfx s, ⟨inp, h⟩ => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.str_name inp pfx (utf8Slice s h)) (Leap.Host.Twin.Body.Kernel.parse.Input.str_name.recovers inp pfx (utf8Slice s h))).implementation
+  | .mkNumName _ pfx k, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.num_name inp pfx k) (Leap.Host.Twin.Body.Kernel.parse.Input.num_name.recovers inp pfx k)).implementation
   | .level _ u, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.level inp u) (Leap.Host.Twin.Body.Kernel.parse.Input.level.recovers inp u)).implementation
   | .node _ e, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.node inp e) (Leap.Host.Twin.Body.Kernel.parse.Input.node.recovers inp e)).implementation
   | .declare _ d, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.declaration.Input.declare inp d) (Leap.Host.Twin.Body.Kernel.declaration.Input.declare.recovers inp d)).implementation
   | .flush _, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.flush inp) (Leap.Host.Twin.Body.Kernel.parse.Input.flush.recovers inp)).implementation
   | .checkpoint _, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint inp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint.recovers inp)).implementation
-  | .commitCp _ _, (inp, cp) => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint inp cp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.recovers inp cp)).implementation
-  | .rollbackCp _ _, (inp, cp) => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback inp cp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback.recovers inp cp)).implementation
+  | .commitCheckpoint _ _, (inp, cp) => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint inp cp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.recovers inp cp)).implementation
+  | .rollbackCheckpoint _ _, (inp, cp) => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback inp cp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback.recovers inp cp)).implementation
   | .whnfUnder _ ps e n, ⟨inp, h⟩ => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under inp (u32Vec ps h) e n) (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under.recovers inp (u32Vec ps h) e n)).implementation
   | .inferUnder _ ps e n, ⟨inp, h⟩ => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under inp (u32Vec ps h) e n) (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under.recovers inp (u32Vec ps h) e n)).implementation
   | .defEqUnder _ ps a b n, ⟨inp, h⟩ => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under inp (u32Vec ps h) a b n) (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under.recovers inp (u32Vec ps h) a b n)).implementation
@@ -87,7 +87,7 @@ def pureSessionImpl : (c : Call) → (args : SimpleArgs c) → Implementation (�
   | .inspect _ .viewGeneration, inp => Implementation.lift (parse.views.Input.view_generation inp)
   | .viewOp _ (.declarationName n), inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_name inp n) (Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_name.recovers inp n)).implementation
   | .viewOp _ (.displayName n), inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.views.Input.display_name inp n) (Leap.Host.Twin.Body.Kernel.parse.views.Input.display_name.recovers inp n)).implementation
-  | .releaseMem _, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory inp) (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory.recovers inp)).implementation
+  | .releaseCheckingMemory _, inp => (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory inp) (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory.recovers inp)).implementation
   | .takeRelease _, inp => Implementation.lift (parse.Input.take_large_checking_release inp)
 
 /-- The pure program of the session interface. -/

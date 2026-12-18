@@ -333,7 +333,7 @@ section Grown
 private def ReadAt {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
     (ps : List U32) (hnd : ps.Nodup) (e : U32) : Prop :=
-  ∃ (n m : Nat) (Ξ : LocalTele ζ ps.length n m) (φ : U32 → Option (Var n)) (t : Expr ζ ps.length n),
+  ∃ (n m : Nat) (Ξ : Leap.EndStatement.LocalContext ζ ps.length n m) (φ : U32 → Option (Var n)) (t : Expr ζ ps.length n),
     ExprDenotes E K B nodes levels ps hnd Ξ φ e t
 
 variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
@@ -1104,7 +1104,7 @@ private theorem cTermNames_of_denotes {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet 
     {ps : List U32} {hnodup : ps.Nodup}
     (hn : ∀ i x, nodes i = some x → nodes' i = some x) {e c : U32}
     (hc : CTermNames (fun x => nodes' x.val) e c) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)} {t : Expr ζ ps.length n},
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)} {t : Expr ζ ps.length n},
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e t → CTermNames (fun x => nodes x.val) e c := by
   induction hc with
   | const hcell =>
@@ -1162,7 +1162,7 @@ private theorem cTermHasStr_of_denotes {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet
     {ps : List U32} {hnodup : ps.Nodup}
     (hn : ∀ i x, nodes i = some x → nodes' i = some x) {e : U32}
     (hc : Layered.Check.CTermHasStr (fun x => nodes' x.val) e) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)} {t : Expr ζ ps.length n},
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)} {t : Expr ζ ps.length n},
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e t →
       Layered.Check.CTermHasStr (fun x => nodes x.val) e := by
   induction hc with
@@ -1525,7 +1525,7 @@ theorem ClosureInFootprint.of_vext {v w : native.Verifier} {S_drop : U32 → Boo
   ⟨cfootprint_of_vext hf hext, hk⟩
 
 /-- Convert a `Metalean.Ctx` (no `let` bindings) into a `LocalTele`. -/
-def localTeleOfCtx {ζ : Sigs} {ℓ : Nat} : {k : Nat} → Metalean.Ctx ζ ℓ 0 k → LocalTele ζ ℓ k k
+def localTeleOfCtx {ζ : Sigs} {ℓ : Nat} : {k : Nat} → Metalean.Ctx ζ ℓ 0 k → Leap.EndStatement.LocalContext ζ ℓ k k
   | 0, .nil => .nil
   | _ + 1, .snoc Γ A => (localTeleOfCtx Γ).snocVar A
 
@@ -1672,7 +1672,7 @@ theorem VRead.mono {L : LogicalWorld} {v w : native.Verifier} {S_drop : U32 → 
 private theorem exprDenotes_raw {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e : U32} {t : Expr ζ ps.length n}
     (h : ExprDenotes E K B nodes levels ps hnd Ξ φ e t) : ∃ r, RawTermDenotes nodes e r := by
   induction h with
@@ -1704,7 +1704,7 @@ theorem VRead.inNodes {L : LogicalWorld} {v : native.Verifier} {S_drop : U32 →
 private theorem exprDenotes_noFree_of_none {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e : U32} {t : Expr ζ ps.length n}
     (h : ExprDenotes E K B nodes levels ps hnd Ξ φ e t) :
     (∀ fv, φ fv = none) → ∀ idx, ¬ Layered.Check.CTermFrees (fun x => nodes x.val) e idx := by
@@ -1775,13 +1775,13 @@ private theorem localTeleOfCtx_letSubst {ζ : Sigs} {ℓ : Nat} :
     ∀ {k : Nat} (Γ : Metalean.Ctx ζ ℓ 0 k), (localTeleOfCtx Γ).letSubst = Subst.id
   | 0, .nil => funext fun v => v.elim0
   | _ + 1, .snoc Γ _ => by
-    simp only [localTeleOfCtx, LocalTele.letSubst, localTeleOfCtx_letSubst Γ, Subst.lift_id]
+    simp only [localTeleOfCtx, LocalContext.letSubst, localTeleOfCtx_letSubst Γ, Subst.lift_id]
 
 private theorem localTeleOfCtx_toCtx {ζ : Sigs} {ℓ : Nat} :
     ∀ {k : Nat} (Γ : Metalean.Ctx ζ ℓ 0 k), (localTeleOfCtx Γ).toCtx = Γ
   | 0, .nil => rfl
   | _ + 1, .snoc Γ _ => by
-    simp only [localTeleOfCtx, LocalTele.toCtx, localTeleOfCtx_letSubst, Expr.subst_id, localTeleOfCtx_toCtx Γ]
+    simp only [localTeleOfCtx, LocalContext.toCtx, localTeleOfCtx_letSubst, Expr.subst_id, localTeleOfCtx_toCtx Γ]
 
 private theorem placeholderMap_none_of_not_mem :
     ∀ {ps : List U32} {p : U32}, p ∉ ps → placeholderMap ps p = none
@@ -1858,7 +1858,7 @@ private theorem rename_succ_heq {ζ : Sigs} {ℓ n m : Nat} (hm : n + 1 = m) (e 
 
 private theorem rename_closedTyped_vclosedProj
     {L : LogicalWorld} {nodes : Nat → Option expr_ast.Node}
-    {n₂ m₂ : Nat} {Ξ₂ : LocalTele L.ζ 0 n₂ m₂} {φ₂ : U32 → Option (Var n₂)}
+    {n₂ m₂ : Nat} {Ξ₂ : Leap.EndStatement.LocalContext L.ζ 0 n₂ m₂} {φ₂ : U32 → Option (Var n₂)}
     {e : U32} {E₀ T : Expr L.ζ 0 0} {r : RawTerm}
     (hd₀ : ExprDenotes L.E .all L.B nodes L.srcLevels List.nil List.nodup_nil .nil (fun _ => none) e E₀)
     (hp₀ : ExprProjTeleOK L.E L.B nodes e E₀)
@@ -1875,15 +1875,15 @@ private theorem rename_closedTyped_vclosedProj
     (fun (v : Fin 0) => v.elim0)
     (fun (v : Fin 0) => v.elim0)
     .nil
-    ⟨T, by simpa [LocalTele.toCtx, LocalTele.letSubst, he, Expr.subst_id] using ht₀⟩
+    ⟨T, by simpa [LocalContext.toCtx, LocalContext.letSubst, he, Expr.subst_id] using ht₀⟩
 
 start_proof exprDenotes_rename_vclosedProj
     {L : LogicalWorld} {nodes : Nat → Option expr_ast.Node}
     {psL : List U32} {hndL : psL.Nodup}
-    {n₁ m₁ : Nat} {Ξ₁ : LocalTele L.ζ psL.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
+    {n₁ m₁ : Nat} {Ξ₁ : Leap.EndStatement.LocalContext L.ζ psL.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
     {e : U32} {E_e : Expr L.ζ psL.length n₁}
     (hden : ExprDenotes L.E .all L.B nodes L.srcLevels psL hndL Ξ₁ φ₁ e E_e) :
-    ∀ (hpsL : psL = List.nil) {n₂ m₂ : Nat} {Ξ₂ : LocalTele L.ζ 0 n₂ m₂} {φ₂ : U32 → Option (Var n₂)}
+    ∀ (hpsL : psL = List.nil) {n₂ m₂ : Nat} {Ξ₂ : Leap.EndStatement.LocalContext L.ζ 0 n₂ m₂} {φ₂ : U32 → Option (Var n₂)}
       {ρ : Ren n₁ n₂} {d : Nat} {r : RawTerm},
       ExprProjTeleOK L.E L.B nodes e E_e →
       VClosedProj L nodes e (hpsL ▸ E_e) →
@@ -2146,7 +2146,7 @@ theorem VTeles.mono {L : LogicalWorld} {v w : native.Verifier} {S_drop : U32 →
 private theorem raw_noFree_of_denotes_none {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e : U32} {t : Expr ζ ps.length n}
     (hd : ExprDenotes E K B nodes levels ps hnd Ξ φ e t) :
     ∀ {r : RawTerm}, (∀ fv, φ fv = none) → RawTermDenotes nodes e r →
@@ -2266,7 +2266,7 @@ private theorem rawDenotes_inv_proj {nodes e n idx rs} (h : RawTermDenotes nodes
 private theorem exprDenotes_of_raw_eq_den {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e : U32} {t : Expr ζ ps.length n}
     (hd : ExprDenotes E K B nodes levels ps hnd Ξ φ e t) :
     ∀ {r : RawTerm} {e' : U32}, RawTermDenotes nodes e r → RawTermDenotes nodes e' r →
@@ -2443,7 +2443,7 @@ private theorem exprProjTeleOK_of_raw_eq {ζ : Sigs} {E : Env ζ}
 private theorem exprDenotes_of_raw_eq {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e : U32} {t : Expr ζ ps.length n}
     (hd : ExprDenotes E K B nodes levels ps hnd Ξ φ e t)
     {r : RawTerm} {e' : U32} (hp : ExprProjTeleOK E B nodes e t)
@@ -2668,7 +2668,7 @@ private theorem cTermHasStr_of_close {nodes : Nat → Option expr_ast.Node} {r :
 /-! ### 3. Primitive `Verifier` builder lemmas (source + Twin `_srcP` + Twin `v_*P`) -/
 
 /-- Decompose a Twin `Body.bind` step while advancing the legal-reply suffix. -/
-theorem body_bind_legal {α β : Type} {o : Option Leap.EndStatement.InputId}
+theorem body_bind_legal {α β : Type} {o : Option Leap.Statement.InputId}
     {b : Body pureSignature α} {f : α → Body pureSignature β}
     {q rest : Cursor pureSignature} {res : β}
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3227,7 +3227,7 @@ theorem v_lam {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
 /-! ### Twin-to-source transfers and Twin builder wrappers (`v_*P`) -/
 
 theorem verifier_c_srcP {v w : native.Verifier} {n i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (store : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope)
     (levels : LevelArenaWF v.en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3244,7 +3244,7 @@ theorem verifier_c_srcP {v w : native.Verifier} {n i : U32}
   exact (body_lift_ok call).1
 
 theorem verifier_c1_srcP {v w : native.Verifier} {n i : U32} {k : Usize}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (store : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope)
     (levels : LevelArenaWF v.en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3262,7 +3262,7 @@ theorem verifier_c1_srcP {v w : native.Verifier} {n i : U32} {k : Usize}
   exact (body_lift_ok call).1
 
 theorem verifier_hole_srcP {v w : native.Verifier} {p i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (store : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope)
     (levels : LevelArenaWF v.en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3279,7 +3279,7 @@ theorem verifier_hole_srcP {v w : native.Verifier} {p i : U32}
   exact (body_lift_ok call).1
 
 theorem verifier_lit_srcP {v w : native.Verifier} {k i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (store : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope)
     (levels : LevelArenaWF v.en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3297,7 +3297,7 @@ theorem verifier_lit_srcP {v w : native.Verifier} {k i : U32}
   exact (body_lift_ok call).1
 
 theorem verifier_prop_srcP {v w : native.Verifier} {i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (store : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope)
     (levels : LevelArenaWF v.en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3313,7 +3313,7 @@ theorem verifier_prop_srcP {v w : native.Verifier} {i : U32}
   exact (body_lift_ok call).1
 
 theorem verifier_app_srcP {v w : native.Verifier} {f i : U32} {args : Slice U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (store : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope)
     (levels : LevelArenaWF v.en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3328,7 +3328,7 @@ theorem verifier_app_srcP {v w : native.Verifier} {f i : U32} {args : Slice U32}
   exact (body_lift_ok call).1
 
 theorem verifier_arrow_srcP {v w : native.Verifier} {dom body i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (store : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope)
     (levels : LevelArenaWF v.en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3344,7 +3344,7 @@ theorem verifier_arrow_srcP {v w : native.Verifier} {dom body i : U32}
   exact (body_lift_ok call).1
 
 theorem verifier_konst_srcP {v w : native.Verifier} {dom body i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (store : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope)
     (levels : LevelArenaWF v.en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3363,7 +3363,7 @@ theorem v_cP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {n i : U32} {h : Expr L.ζ 0 0}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v)
     (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
     (hfoot : CFootprint (maskedNatFree v S_drop) g K₀ n) (hkept : S_drop n = false)
@@ -3378,7 +3378,7 @@ theorem v_c1P {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {n i : U32} {k : Usize} {h : Expr L.ζ 0 0}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
     (hfoot : CFootprint (maskedNatFree v S_drop) g K₀ n) (hkept : S_drop n = false)
@@ -3393,7 +3393,7 @@ theorem v_holeP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {D : Expr L.ζ 0 ps.length} {p i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v)
     (hps : ps.Nodup ∧ ∀ q ∈ ps, q.val < v.next.val)
     (hnext : v.next.val + 1 < 2 ^ 32)
@@ -3409,7 +3409,7 @@ theorem v_litP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {k i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3422,7 +3422,7 @@ theorem v_propP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3436,7 +3436,7 @@ theorem v_appP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {L : LogicalWorld}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
     {f i : U32} {args : Slice U32} {fE : Expr L.ζ 0 ps.length} {argsE : List (Expr L.ζ 0 ps.length)}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v)
     (hf : VRead L v S_drop g K₀ ps Γ f fE)
     (hargs : List.Forall₂ (VRead L v S_drop g K₀ ps Γ) args.val argsE)
@@ -3451,7 +3451,7 @@ theorem v_app2P {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {L : LogicalWorld}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
     {f a b i : U32} {fE : Expr L.ζ 0 0} {aE bE : Expr L.ζ 0 ps.length}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v)
     (hfoot : CFootprint (maskedNatFree v S_drop) g K₀ f) (hkept : S_drop f = false)
     (hhead : DenotesHead L f 0 fE)
@@ -3475,7 +3475,7 @@ theorem v_natP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3489,7 +3489,7 @@ theorem v_zeroP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3503,7 +3503,7 @@ theorem v_succP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {a i : U32} {aE : Expr L.ζ 0 ps.length}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (ha : VRead L v S_drop g K₀ ps Γ a aE)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3523,7 +3523,7 @@ theorem v_bool_litP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {bit : Bool} {i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3564,7 +3564,7 @@ theorem v_arrowP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {L : LogicalWorld}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
     {dom body i : U32} {dE bE : Expr L.ζ 0 ps.length}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v)
     (hd : VRead L v S_drop g K₀ ps Γ dom dE) (hb : VRead L v S_drop g K₀ ps Γ body bE)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3578,7 +3578,7 @@ theorem v_konstP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {L : LogicalWorld}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
     {dom body i : U32} {dE bE : Expr L.ζ 0 ps.length}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v)
     (hd : VRead L v S_drop g K₀ ps Γ dom dE) (hb : VRead L v S_drop g K₀ ps Γ body bE)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3591,7 +3591,7 @@ theorem v_bool_arrow2P {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length} {i : U32}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hps : ps.Nodup ∧ ∀ p ∈ ps, p.val < v.next.val)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -3623,7 +3623,7 @@ theorem v_piP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {L : LogicalWorld}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
     {p dom body i : U32} {dE : Expr L.ζ 0 ps.length} {bE : Expr L.ζ 0 (ps.length + 1)}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v)
     (hfresh : p ∉ ps)
     (hd : VRead L v S_drop g K₀ ps Γ dom dE)
@@ -3640,7 +3640,7 @@ theorem v_lamP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {L : LogicalWorld}
     {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
     {p dom body i : U32} {dE : Expr L.ζ 0 ps.length} {bE : Expr L.ζ 0 (ps.length + 1)}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v)
     (hfresh : p ∉ ps)
     (hd : VRead L v S_drop g K₀ ps Γ dom dE)
@@ -3833,7 +3833,7 @@ theorem holds_loop_denotes {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
     VRead L w S_drop g K₀ List.nil .nil r (Γ.lam rhsE) :=
   holds_loop_denotes_aux ctx.val.length rfl (by simp [Slice.len]) (Nat.le_refl _) hst htele hty hlhs hrhs hcall
 
-private theorem schema_typeP {W : Layered.Nbe.World} {o : Option Leap.EndStatement.InputId}
+private theorem schema_typeP {W : Layered.Nbe.World} {o : Option Leap.Statement.InputId}
     {G : Ghost} {Δ : Layered.Nbe.Ctx} {en en' : nbe.Engine} {pi level : U32}
     {q rest : Cursor pureSignature}
     (inv : Inv W G Δ en)
@@ -3852,7 +3852,7 @@ private theorem schema_typeP {W : Layered.Nbe.World} {o : Option Leap.EndStateme
   exact ⟨G', post, τ, u, fun frame scope => ⟨ScopedEvidence.replay post.inv.frame.scopeEntry
     infers allowed frame scope, Evidence.replay normalizes allowed frame scope⟩⟩
 
-private theorem schema_valueP {W : Layered.Nbe.World} {o : Option Leap.EndStatement.InputId}
+private theorem schema_valueP {W : Layered.Nbe.World} {o : Option Leap.Statement.InputId}
     {G : Ghost} {Δ : Layered.Nbe.Ctx} {en en' : nbe.Engine} {l pi : U32}
     {q rest : Cursor pureSignature}
     (inv : Inv W G Δ en)
@@ -3867,7 +3867,7 @@ private theorem schema_valueP {W : Layered.Nbe.World} {o : Option Leap.EndStatem
   obtain ⟨G', post, checked, -⟩ := workerCheckValue_soundP inv legal valRun
   exact ⟨G', post, ScopedEvidence.replay post.inv.frame.scopeEntry (checked rfl) rfl⟩
 
-private theorem schema_evalP {W : Layered.Nbe.World} {o : Option Leap.EndStatement.InputId}
+private theorem schema_evalP {W : Layered.Nbe.World} {o : Option Leap.Statement.InputId}
     {G : Ghost} {Δ : Layered.Nbe.Ctx} {en en' : nbe.Engine} {e : U32} {val : nbe.V}
     {q rest : Cursor pureSignature}
     (inv : Inv W G Δ en)
@@ -3891,7 +3891,7 @@ private theorem schema_evalP {W : Layered.Nbe.World} {o : Option Leap.EndStateme
     usable Δ allowed', fun Δ' hf => ?_⟩
   exact ev Δ' hf.1 (Layered.Check.LocalOrigin.refines_dep allowed' Δ' hf.2.2.2.2.2)
 
-private theorem schema_types_agreeP {W : Layered.Nbe.World} {o : Option Leap.EndStatement.InputId}
+private theorem schema_types_agreeP {W : Layered.Nbe.World} {o : Option Leap.Statement.InputId}
     {G : Ghost} {Δ : Layered.Nbe.Ctx} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
     {q rest : Cursor pureSignature}
     (inv : Inv W G Δ en)
@@ -3916,7 +3916,7 @@ private theorem schema_types_agreeP {W : Layered.Nbe.World} {o : Option Leap.End
 `Twin.Body.Kernel.native.Verifier.holds` into its source `holds_loop` equation, an `EnginePost`,
 and a `SchemaCert` at `built.en`'s world. -/
 theorem holds_certificateP {v out : native.Verifier} {ctx : Slice (U32 × U32)}
-    {ty lhs rhs : U32} {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {ty lhs rhs : U32} {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (store : Layered.Terms.StoreOK v.en.t.u.levels v.en.t.scope)
     (levels : LevelArenaWF v.en.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures o) q)
@@ -4072,7 +4072,7 @@ theorem holds_closedCheckP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ctx : Slice (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.val.length}
     {ty lhs rhs : U32} {T lhsE rhsE : Expr L.ζ 0 ctx.val.length}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (htele : VTeles L v S_drop g K₀ ctx.val Γ)
     (hty : VRead L v S_drop g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) ty (by simpa using T))
@@ -4872,7 +4872,7 @@ theorem holds_const_app_zero_arityP {v v1 v2 w : native.Verifier} {G : Ghost} {�
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {c pp lhs ty rhs : U32} {args : Slice U32} {ctx : Slice (U32 × U32)}
-    {o : Option Leap.EndStatement.InputId} {q q1 q2 rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q q1 q2 rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hfoot : CFootprint (maskedNatFree v S_drop) g K₀ c) (hkept : S_drop c = false)
     (hargs : ∀ a ∈ args.val, a.val < termLen v1.en.t.scope)
@@ -4900,7 +4900,7 @@ theorem typed_closedCheckP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ctx : Slice (U32 × U32)} {Γ : Metalean.Ctx L.ζ 0 0 ctx.val.length}
     {ty e : U32} {T eE : Expr L.ζ 0 ctx.val.length}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (htele : VTeles L v S_drop g K₀ ctx.val Γ)
     (hty : VRead L v S_drop g K₀ (ctx.val.map Prod.fst) (by simpa using Γ) ty (by simpa using T))
@@ -4919,7 +4919,7 @@ theorem holds_listCheck {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ct
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ctx : Slice (U32 × U32)} {xs : List (U32 × U32)} {n : Nat} {Γ : Metalean.Ctx L.ζ 0 0 n}
     {ty lhs rhs : U32} {T lhsE rhsE : Expr L.ζ 0 n}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hn : xs.length = n) (hp : (xs.map Prod.fst).length = n)
     (htele : VTeles L v S_drop g K₀ xs (hn.symm ▸ Γ))
@@ -4941,7 +4941,7 @@ theorem typed_listCheck {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ct
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {ctx : Slice (U32 × U32)} {xs : List (U32 × U32)} {n : Nat} {Γ : Metalean.Ctx L.ζ 0 0 n}
     {ty e : U32} {T eE : Expr L.ζ 0 n}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hn : xs.length = n) (hp : (xs.map Prod.fst).length = n)
     (htele : VTeles L v S_drop g K₀ xs (hn.symm ▸ Γ))
@@ -4959,7 +4959,7 @@ start_proof congruence_closedCheckP_parts {v w : native.Verifier} {G : Ghost} {�
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f ty : U32} {fE tyE : Expr L.ζ 0 0}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hfootF : CFootprint (maskedNatFree v S_drop) g K₀ f) (hkeptF : S_drop f = false)
     (hheadF : DenotesHead L f 0 fE)
@@ -5019,7 +5019,7 @@ theorem congruence_closedCheckP {v w : native.Verifier} {G : Ghost} {Δ : Layere
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {f ty : U32} {fE tyE : Expr L.ζ 0 0}
-    {o : Option Leap.EndStatement.InputId} {q rest : Cursor pureSignature}
+    {o : Option Leap.Statement.InputId} {q rest : Cursor pureSignature}
     (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
     (hfootF : CFootprint (maskedNatFree v S_drop) g K₀ f) (hkeptF : S_drop f = false)
     (hheadF : DenotesHead L f 0 fE)

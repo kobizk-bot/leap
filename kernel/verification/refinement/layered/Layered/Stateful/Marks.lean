@@ -295,8 +295,8 @@ theorem owns_checkpoint_iff {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
 
 /-- A token whose `tokenId` is registered in `σ.tokens` under `RepTokens` and passes
 `owns_checkpoint` is necessarily the innermost `SavedMark.cp` (`g.marks.head? = some m`). -/
-theorem owned_checkpoint_eq_head {σ : HostState} {s : parse.Input} {k : Model.K} {g : RepGhost}
-    {ctr : Nat} {tid : TokenId} {cp : parse.transaction.Checkpoint}
+theorem owned_checkpoint_eq_head {σ : Leap.Statement.HostState} {s : parse.Input} {k : Model.K} {g : RepGhost}
+    {ctr : Nat} {tid : Leap.Statement.TokenId} {cp : parse.transaction.Checkpoint}
     (hm : RepMarks s k g ctr) (htok : RepTokens σ g)
     (_hget : σ.tokens tid = some cp)
     (hown : parse.transaction.Input.owns_checkpoint s cp = .ok (.Ok ()))
@@ -403,7 +403,7 @@ private theorem universes_default_leases {u : term.Universes}
   exact ⟨by rw [h1, arena_default_leases ha], by rw [h2, interner_default_leases hi]⟩
 
 /-- `Input::new` establishes full `Rep` at `K.init` with empty ghost rows and marks. -/
-theorem rep_init {threads : NonZeroUsize} {s : parse.Input} {ctr : Nat}
+theorem rep_init {threads : Leap.Statement.NonZeroUsize} {s : parse.Input} {ctr : Nat}
     (hcall : parse.Input.new threads = .ok s) :
     Rep s Model.K.init ⟨fun _ => none, []⟩ ctr := by
   obtain ⟨terms, env, notFailed, noTx, noUndo, views, nameMap, levelMap, exprMap, cached, packageHolder,
@@ -1308,7 +1308,7 @@ theorem rep_caches_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {own
 /-- The input `checkpoint_after_flush` returns, with the checkpoint it records and the environment
 before the call, is a well-formed mark `n` frames deep. -/
 theorem markOK_checkpoint {s s' : parse.Input} {g : RepGhost} {n : Nat} {owner : Option U64}
-    {cp : parse.transaction.Checkpoint} {tid : TokenId}
+    {cp : parse.transaction.Checkpoint} {tid : Leap.Statement.TokenId}
     (hp : RepPhys s g.rows) (hc : RepCaches s g) (hv : ViewsIdle s n) (hquiesc : s.jobs.val = [])
     (htf : s.transaction_failed = false)
     (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
@@ -1454,7 +1454,7 @@ private theorem checked_of_deferred_nil {es : List Model.Entry} (h : deferredInd
 innermost mark: one more frame on the views, index maps and environment journal, the chains
 extended by the frozen copy, the dependency marks kept, and the model's cut at `k.entries.length`. -/
 theorem repMarks_checkpoint {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : TokenId}
+    {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : Leap.Statement.TokenId}
     (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = []) (hown : ctr < cp.owner.val)
     (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
     RepMarks s' { k with marks := k.entries.length :: k.marks }
@@ -1743,7 +1743,7 @@ Route: `Rep`'s parts are `rep_phys_checkpoint`, `repRows_checkpoint`, `repMarks_
 with `hquiesc`, then `RepJobsModel.of_all_checked` on the output's empty jobs and unchanged entries; the
 `transaction_failed` and `failed` flags are unchanged; the two `ArenasExtend` come from `rep_phys_checkpoint`. -/
 theorem rep_checkpoint_ok {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
-    {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : TokenId}
+    {owner : Option U64} {cp : parse.transaction.Checkpoint} {tid : Leap.Statement.TokenId}
     (hrep : Rep s k g ctr) (hquiesc : s.jobs.val = [])
     (hown : ctr < cp.owner.val)
     (hcall : parse.transaction.Input.checkpoint_after_flush s owner = .ok (.Ok cp, s')) :
@@ -2870,10 +2870,10 @@ theorem rep_rollback_wrong_owner {s s' : parse.Input} {k : Model.K} {g : RepGhos
 
 /-- Idle view naming calls (`declaration_name` and `display_name`) under `ViewsIdle` leave the
 entire `parse.Input` untouched (`s' = s`). -/
-theorem rep_view_op_idle {s s' : parse.Input} {n : Nat} {op : ViewCallOp} {ret : U32}
+theorem rep_view_op_idle {s s' : parse.Input} {n : Nat} {op : Leap.Statement.ViewCallOp} {ret : U32}
     (hv : ViewsIdle s n) (hcall : op.run s = .ok (ret, s')) :
     s' = s :=
-  Layered.Session.ViewCallOp.run_idle hv hcall
+  Leap.Statement.ViewCallOp.run_idle hv hcall
 
 private theorem transaction_ready_failed {s : parse.Input} (hfail : s.transaction_failed = true)
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

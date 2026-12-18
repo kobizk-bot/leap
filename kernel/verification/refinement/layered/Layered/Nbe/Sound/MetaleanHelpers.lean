@@ -20,7 +20,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Metalean CategoryTheory
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes RawUnivDenotes fixedSpellings)
 open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
@@ -346,7 +346,7 @@ theorem LocalsPartialOK.snocLet {W : World} {L : LogicalWorld} {n : Nat}
       (∃ T, RepC W L Γ (ρ.extendLoc idx e_val) l.ty T ∧ (L.E[Γ] ⊢ e_val : T)) ∧
       ∀ eVal, l.value = some eVal →
         (∀ j, Avoids W eVal j) ∧
-        ∃ (k m : Nat) (Ξ : LocalTele L.ζ L.ps.length k m)
+        ∃ (k m : Nat) (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m)
           (φ : Std.U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n)
           (v' : Expr L.ζ L.ps.length k) (T : Expr L.ζ L.ps.length n),
           Metalean.Checker.Value.EnvTyped L.E Γ sub ∧
@@ -774,7 +774,7 @@ theorem _root_.Leap.EndStatement.ExprDenotes.mono_nodes {ζ : Sigs} {E : Env ζ}
     {nodes nodes' : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List Std.U32} {hnodup : ps.Nodup}
     (hn : ∀ i x, nodes i = some x → nodes' i = some x)
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Std.U32 → Option (Var n)} {e : Std.U32}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : Std.U32 → Option (Var n)} {e : Std.U32}
     {t : Expr ζ ps.length n} (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e t) :
     ExprDenotes E K B nodes' levels ps hnodup Ξ φ e t := by
   induction h with
@@ -1207,27 +1207,27 @@ theorem denoteCoord_instL {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value
 
 /-- Right-inverse renaming `emb : Ren m k` of `Ξ.letSubst : Subst ζ ℓ k m`:
 maps each genuine variable in `Ξ.toCtx` back to its position in `Ξ`. -/
-def localTeleEmb {ζ : Sigs} {ℓ : Nat} : {k m : Nat} → LocalTele ζ ℓ k m → Ren m k
+def localTeleEmb {ζ : Sigs} {ℓ : Nat} : {k m : Nat} → Leap.EndStatement.LocalContext ζ ℓ k m → Ren m k
   | _, _, .nil => Fin.elim0
   | _, _, .snocVar Ξ _ => Ren.lift (localTeleEmb Ξ)
   | _, _, .snocLet Ξ _ _ => fun v => (localTeleEmb Ξ v).castSucc
 
 theorem localTele_letSubst_emb {ζ : Sigs} {ℓ : Nat} :
-    ∀ {k m : Nat} (Ξ : LocalTele ζ ℓ k m) (v : Var m),
+    ∀ {k m : Nat} (Ξ : Leap.EndStatement.LocalContext ζ ℓ k m) (v : Var m),
       Ξ.letSubst (localTeleEmb Ξ v) = .var v
   | _, _, .nil, v => v.elim0
   | _, _, .snocVar Ξ _, v => by
     cases v using Fin.lastCases with
-    | last => simp [localTeleEmb, LocalTele.letSubst, Ren.lift, Subst.lift]
+    | last => simp [localTeleEmb, LocalContext.letSubst, Ren.lift, Subst.lift]
     | cast w =>
-      simp only [localTeleEmb, LocalTele.letSubst, Ren.lift, Fin.val_castSucc]
+      simp only [localTeleEmb, LocalContext.letSubst, Ren.lift, Fin.val_castSucc]
       rw [dite_eq_left w.isLt, Subst.lift_castSucc, localTele_letSubst_emb Ξ w]
       simp [Expr.wk, Expr.wkFrom, Ren.wkFrom, w.isLt]
   | _, _, .snocLet Ξ _ _, v => by
-    simp only [localTeleEmb, LocalTele.letSubst, Subst.extend_castSucc,
+    simp only [localTeleEmb, LocalContext.letSubst, Subst.extend_castSucc,
       localTele_letSubst_emb Ξ v]
 
-theorem localTele_subst_rename_emb {ζ : Sigs} {ℓ k m : Nat} (Ξ : LocalTele ζ ℓ k m)
+theorem localTele_subst_rename_emb {ζ : Sigs} {ℓ k m : Nat} (Ξ : Leap.EndStatement.LocalContext ζ ℓ k m)
     (e : Expr ζ ℓ m) : (e.rename (localTeleEmb Ξ)).subst Ξ.letSubst = e := by
   rw [Expr.rename_subst]
   have h : Ξ.letSubst.precomp (localTeleEmb Ξ) = Subst.id :=
@@ -1401,13 +1401,13 @@ theorem defeq_snocConv_append {ζ : Sigs} {E : Env ζ} {ℓ m p : Nat}
 /-- Transport `ExprDenotes` across a convertible `snocVar` binder (`d₁` → `d₂`) with identical
 `letSubst` and no well-formedness assumption on nested local binders. -/
 theorem exprDenotes_snocVar_conv {L : LogicalWorld} {k m : Nat}
-    {Ξ : LocalTele L.ζ L.ps.length k m} {d₁ d₂ : Expr L.ζ L.ps.length k}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m} {d₁ d₂ : Expr L.ζ L.ps.length k}
     {u : Level L.ps.length}
     (hd : L.E[Ξ.toCtx] ⊢ d₁.subst Ξ.letSubst ≡ d₂.subst Ξ.letSubst : .sort u)
     {φ : Std.U32 → Option (Var (k + 1))} {e : Std.U32} {r : Expr L.ζ L.ps.length (k + 1)}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (Ξ.snocVar d₁) φ e r) :
     ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (Ξ.snocVar d₂) φ e r := by
-  have hgen : ∀ {k' m' : Nat} {Ξ₁ Ξ₂ : LocalTele L.ζ L.ps.length k' m'}
+  have hgen : ∀ {k' m' : Nat} {Ξ₁ Ξ₂ : Leap.EndStatement.LocalContext L.ζ L.ps.length k' m'}
       {φ' : Std.U32 → Option (Var k')} {e' : Std.U32} {r' : Expr L.ζ L.ps.length k'},
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ₁ φ' e' r' →
       Ξ₁.letSubst = Ξ₂.letSubst →
@@ -1424,20 +1424,20 @@ theorem exprDenotes_snocVar_conv {L : LogicalWorld} {k m : Nat}
     | app h _ _ ih1 ih2 => intro hl hc; exact .app h (ih1 hl hc) (ih2 hl hc)
     | @lam _ _ Ξ₁' _ _ _ _ t' _ h _ _ ih1 ih2 =>
       intro hl ⟨Δ, h1, h2⟩
-      refine .lam h (ih1 hl ⟨Δ, h1, h2⟩) (ih2 (by simp [LocalTele.letSubst, hl]) ?_)
+      refine .lam h (ih1 hl ⟨Δ, h1, h2⟩) (ih2 (by simp [LocalContext.letSubst, hl]) ?_)
       refine ⟨Δ.snoc (t'.subst Ξ₁'.letSubst), ?_, ?_⟩
-      · simp [LocalTele.toCtx, h1, Tele.append_snoc]
-      · simp [LocalTele.toCtx, h2, hl, Tele.append_snoc]
+      · simp [LocalContext.toCtx, h1, Tele.append_snoc]
+      · simp [LocalContext.toCtx, h2, hl, Tele.append_snoc]
     | @pi _ _ Ξ₁' _ _ _ _ t' _ h _ _ ih1 ih2 =>
       intro hl ⟨Δ, h1, h2⟩
-      refine .pi h (ih1 hl ⟨Δ, h1, h2⟩) (ih2 (by simp [LocalTele.letSubst, hl]) ?_)
+      refine .pi h (ih1 hl ⟨Δ, h1, h2⟩) (ih2 (by simp [LocalContext.letSubst, hl]) ?_)
       refine ⟨Δ.snoc (t'.subst Ξ₁'.letSubst), ?_, ?_⟩
-      · simp [LocalTele.toCtx, h1, Tele.append_snoc]
-      · simp [LocalTele.toCtx, h2, hl, Tele.append_snoc]
+      · simp [LocalContext.toCtx, h1, Tele.append_snoc]
+      · simp [LocalContext.toCtx, h2, hl, Tele.append_snoc]
     | letE h _ _ _ ih1 ih2 ih3 =>
       intro hl ⟨Δ, h1, h2⟩
       exact .letE h (ih1 hl ⟨Δ, h1, h2⟩) (ih2 hl ⟨Δ, h1, h2⟩)
-        (ih3 (by simp [LocalTele.letSubst, hl]) ⟨Δ, h1, h2⟩)
+        (ih3 (by simp [LocalContext.letSubst, hl]) ⟨Δ, h1, h2⟩)
     | natLit h h1 => intro _ _; exact .natLit h h1
     | strLit h h1 => intro _ _; exact .strLit h h1
     | proj h h1 h2 h3 h4 hlt h5 _ hs h6 h7 ih =>
@@ -1627,7 +1627,7 @@ theorem exprDenotes_pi_node {ζ : Sigs} {E : Env ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
     {ps : List Std.U32} {hnd : ps.Nodup} {k m : Nat}
-    {Ξ : LocalTele ζ ps.length k m} {φ : Std.U32 → Option (Var k)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : Std.U32 → Option (Var k)}
     {e : Std.U32} {D : Expr ζ ps.length k} {B' : Expr ζ ps.length (k + 1)}
     (hden : ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e (.forallE D B')) :
     ∃ d b, nodes e.val = some (.Pi d b) ∧
@@ -1657,13 +1657,13 @@ theorem exprDenotes_nodesHasPis_of_pi {ζ : Sigs} {E : Env ζ}
     {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
     {ps : List Std.U32} {hnd : ps.Nodup} {k b : Nat}
     (Δ : Metalean.Ctx ζ ps.length k b) (ret : Expr ζ ps.length b) :
-    ∀ {m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : Std.U32 → Option (Var k)} {e : Std.U32},
+    ∀ {m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : Std.U32 → Option (Var k)} {e : Std.U32},
       ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e (Δ.pi ret) →
       NodesHasPis nodes (b - k) e := by
   have hgen : ∀ {b : Nat} (Δ : Metalean.Ctx ζ ps.length k b) (ret : Expr ζ ps.length b) (r : Nat),
-      (∀ {m' : Nat} {Ξ' : LocalTele ζ ps.length b m'} {φ' : Std.U32 → Option (Var b)} {e' : Std.U32},
+      (∀ {m' : Nat} {Ξ' : Leap.EndStatement.LocalContext ζ ps.length b m'} {φ' : Std.U32 → Option (Var b)} {e' : Std.U32},
         ExprDenotes E .all B nodes srcLevels ps hnd Ξ' φ' e' ret → NodesHasPis nodes r e') →
-      ∀ {m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : Std.U32 → Option (Var k)} {e : Std.U32},
+      ∀ {m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : Std.U32 → Option (Var k)} {e : Std.U32},
         ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e (Δ.pi ret) →
         NodesHasPis nodes ((b - k) + r) e := by
     intro b Δ

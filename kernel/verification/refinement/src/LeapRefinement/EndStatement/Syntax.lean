@@ -28,7 +28,7 @@ open Aeneas Aeneas.Std Metalean Metalean.Checker.Value CategoryTheory
 /-! ### UTF-8 / BigUint / UniverseArgs surface adapters -/
 
 /-- Exact nonnegative natural value of a `num_bigint::BigUint` (`BigUint.val` in `TypesExternal`). -/
-def BigUint.toNat (k : BigUint) : Nat := k.val
+def _root_.Leap.Statement.BigUint.toNat (k : Leap.Statement.BigUint) : Nat := k.val
 
 /-! ### Names, occurrences, and role-coordinate bindings -/
 
@@ -54,7 +54,7 @@ inductive FormationStage where
 
 /-- Captured M1–M3 read scope: epoch, event index, captured physical arenas, and stage. -/
 structure ReadScope where
-  epoch : InputId
+  epoch : Leap.Statement.InputId
   eventIdx : Nat
   arenas : CapturedArenas
   stage : FormationStage
@@ -153,52 +153,52 @@ inductive ExprDenotes {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {pre : punit
     (nodes : Nat → Option Kernel.expr_ast.Node)
     (levels : Nat → Option Kernel.level_ast.Univ)
     (ps : List U32) (hnodup : ps.Nodup) :
-    {n m : Nat} → LocalTele ζ ps.length n m → (U32 → Option (Var n)) →
+    {n m : Nat} → LocalContext ζ ps.length n m → (U32 → Option (Var n)) →
     U32 → Expr ζ ps.length n → Prop where
-  | bound {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e} {idx : U32} (hlt : idx.val < n) :
+  | bound {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e} {idx : U32} (hlt : idx.val < n) :
       nodes e.val = some (.Bound idx) →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e (.var ⟨n - 1 - idx.val, by omega⟩)
-  | free {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e fv v} :
+  | free {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e fv v} :
       nodes e.val = some (.Free fv) → φ fv = some v →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e (.var v)
-  | sort {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e l u} :
+  | sort {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e l u} :
       nodes e.val = some (.«Sort» l) → UnivDenotes levels ps hnodup l u →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e (.sort u)
-  | const {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e cname us ls occ rc t} :
+  | const {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e cname us ls occ rc t} :
       nodes e.val = some (.Const cname us) →
       B.resolve cname = some occ → B.coord occ = some rc →
       List.Forall₂ (UnivDenotes levels ps hnodup) (UniverseArgs.toList us) ls →
       denoteCoord E B rc ls = some t →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e t.wkClosed
-  | app {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e f a f' a'} :
+  | app {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e f a f' a'} :
       nodes e.val = some (.App f a) →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ f f' →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ a a' →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e (.app f' a')
-  | lam {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e t b t' b'} :
+  | lam {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e t b t' b'} :
       nodes e.val = some (.Lam t b) →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ t t' →
       ExprDenotes E K B nodes levels ps hnodup (Ξ.snocVar t') (liftFree φ) b b' →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e (.lam t' b')
-  | pi {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e t b t' b'} :
+  | pi {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e t b t' b'} :
       nodes e.val = some (.Pi t b) →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ t t' →
       ExprDenotes E K B nodes levels ps hnodup (Ξ.snocVar t') (liftFree φ) b b' →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e (.forallE t' b')
-  | letE {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e t v b t' v' b'} :
+  | letE {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e t v b t' v' b'} :
       nodes e.val = some (.Let t v b) →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ t t' →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ v v' →
       ExprDenotes E K B nodes levels ps hnodup (Ξ.snocLet t' v') (liftFree φ) b b' →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e (.letE t' v' b')
-  | natLit {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e k t} :
+  | natLit {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e k t} :
       nodes e.val = some (.Nat k) → litN E B k.val = some t →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e t.wkClosed
-  | strLit {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e s t} :
+  | strLit {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ e s t} :
       nodes e.val = some (.Str s) → litS E B s = some t →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e t.wkClosed
   | proj {ι : IndSig} {η : Head ζ (.inductive ι)} {n m : Nat}
-      {Ξ : LocalTele ζ ps.length n m} {φ e owner idx s s' occ sSort c hi ls v ps_raw fieldIdx d} :
+      {Ξ : LocalContext ζ ps.length n m} {φ e owner idx s s' occ sSort c hi ls v ps_raw fieldIdx d} :
       nodes e.val = some (.Proj owner idx s) →
       B.resolve owner = some occ → B.coord occ = some (.ind η sSort) →
       B.indDecor η = some d → (∀ c' : Fin (ι.nctors sSort), c' = c) →
@@ -221,7 +221,7 @@ def TypedRead {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {pre : punitEnv.as �
     (nodes : Nat → Option Kernel.expr_ast.Node)
     (levels : Nat → Option Kernel.level_ast.Univ)
     (ps : List U32) (hnodup : ps.Nodup)
-    {n m : Nat} (Ξ : LocalTele ζ ps.length n m) (φ : U32 → Option (Var n))
+    {n m : Nat} (Ξ : LocalContext ζ ps.length n m) (φ : U32 → Option (Var n))
     (h : U32) (r : Expr ζ ps.length n) (T : Expr ζ ps.length m) : Prop :=
   let R := ExprDenotes E K B nodes levels ps hnodup Ξ φ
   let σ := Ξ.letSubst

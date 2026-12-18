@@ -380,41 +380,41 @@ theorem publicRuleSaturatedRedex_map_env {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁}
 
 /-- Map a `LocalTele` along a signature prefix `pre : ζ₀ ⟶ ζ₁`. -/
 def localTeleMap {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ : Nat} :
-    {n m : Nat} → LocalTele ζ₀ ℓ n m → LocalTele ζ₁ ℓ n m
+    {n m : Nat} → LocalContext ζ₀ ℓ n m → LocalContext ζ₁ ℓ n m
   | _, _, .nil => .nil
   | _, _, .snocVar Ξ A => (localTeleMap pre Ξ).snocVar (A.map pre)
   | _, _, .snocLet Ξ A v => (localTeleMap pre Ξ).snocLet (A.map pre) (v.map pre)
 
 theorem localTeleMap_letSubst {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
-    (Ξ : LocalTele ζ₀ ℓ n m) :
+    (Ξ : LocalContext ζ₀ ℓ n m) :
     (localTeleMap pre Ξ).letSubst = fun v => (Ξ.letSubst v).map pre := by
   induction Ξ with
   | nil => funext v; exact v.elim0
   | snocVar Ξ' _ ih =>
     funext v; cases v using Fin.lastCases with
-    | last => simp [localTeleMap, LocalTele.letSubst, Subst.lift]
+    | last => simp [localTeleMap, LocalContext.letSubst, Subst.lift]
     | cast j =>
-      simp only [localTeleMap, LocalTele.letSubst, Subst.lift, Fin.val_castSucc, Fin.is_lt, ↓reduceDIte]
+      simp only [localTeleMap, LocalContext.letSubst, Subst.lift, Fin.val_castSucc, Fin.is_lt, ↓reduceDIte]
       rw [congrFun ih j, ← Expr.map_wk]
   | snocLet Ξ' _ v' ih =>
     funext v; cases v using Fin.lastCases with
     | last =>
-      simp only [localTeleMap, LocalTele.letSubst, Subst.extend, Fin.snoc, Fin.val_last, Nat.lt_irrefl,
+      simp only [localTeleMap, LocalContext.letSubst, Subst.extend, Fin.snoc, Fin.val_last, Nat.lt_irrefl,
         ↓reduceDIte, cast_eq]
       rw [ih]
       exact (Expr.map_subst pre Ξ'.letSubst v').symm
     | cast j =>
-      simp only [localTeleMap, LocalTele.letSubst, Subst.extend, Fin.snoc, Fin.val_castSucc, Fin.is_lt,
+      simp only [localTeleMap, LocalContext.letSubst, Subst.extend, Fin.snoc, Fin.val_castSucc, Fin.is_lt,
         ↓reduceDIte, cast_eq]
       exact congrFun ih j
 
 theorem localTeleMap_toCtx {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
-    (Ξ : LocalTele ζ₀ ℓ n m) :
+    (Ξ : LocalContext ζ₀ ℓ n m) :
     (localTeleMap pre Ξ).toCtx = Ξ.toCtx.map pre := by
   induction Ξ with
   | nil => rfl
   | snocVar Ξ A ih =>
-    simp only [localTeleMap, LocalTele.toCtx, Metalean.Ctx.map, Tele.map]
+    simp only [localTeleMap, LocalContext.toCtx, Metalean.Ctx.map, Tele.map]
     congr 1
     rw [Expr.map_subst, localTeleMap_letSubst]; rfl
   | snocLet _ _ _ ih => exact ih

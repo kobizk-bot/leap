@@ -1367,10 +1367,10 @@ private def Term.ProjFree : Term → Prop
 /-- On a `.proj`-free tree, `Reads` does not depend on the local telescope `Ξ` at all. -/
 private theorem reads_projFree_ctx_indep {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {n m₁ : Nat} {Ξ₁ : LocalTele ζ ps.length n m₁} {φ : Nat → Option (Var n)}
+    {n m₁ : Nat} {Ξ₁ : LocalContext ζ ps.length n m₁} {φ : Nat → Option (Var n)}
     {t : Term} {e : Expr ζ ps.length n}
     (hrd : Reads E R ρ ps hnd Ξ₁ φ t e) :
-    ∀ {m₂ : Nat} (Ξ₂ : LocalTele ζ ps.length n m₂),
+    ∀ {m₂ : Nat} (Ξ₂ : LocalContext ζ ps.length n m₂),
       t.ProjFree → Reads E R ρ ps hnd Ξ₂ φ t e := by
   induction hrd with
   | bound h => intro _ _ _; exact .bound h
@@ -1391,7 +1391,7 @@ private theorem reads_projFree_ctx_indep {ζ : Sigs} {E : Env ζ} {R : HeadRuleS
 
 private theorem certReads_projFree_ctx_indep {ζ : Sigs} {E : Env ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {n m₁ m₂ : Nat} {Ξ₁ : LocalTele ζ ps.length n m₁} {Ξ₂ : LocalTele ζ ps.length n m₂}
+    {n m₁ m₂ : Nat} {Ξ₁ : LocalContext ζ ps.length n m₁} {Ξ₂ : LocalContext ζ ps.length n m₂}
     {φ : Nat → Option (Var n)} {t : Term} {e : Expr ζ ps.length n}
     (hpf : t.ProjFree) (hrd : CertReads E ρ ps hnd Ξ₁ φ t e) :
     CertReads E ρ ps hnd Ξ₂ φ t e :=
@@ -2812,7 +2812,7 @@ private theorem ctorEv_all_ordinary {P : Pred} {b : BlockDecl} {syn : BlockSyn b
       Reads bev'.fe.expEnv .all
         (expAxRoles P bev'.fe bev'.primNames_nodup bev'.priv bev'.priv_inj bev'.priv_fresh bev'.names_fresh)
         syn.universes bev'.universes_nodup
-        (LocalTele.ofCtx (bev'.fe.paramsUp (b.types.length + syn.registry.length) ++
+        (LocalContext.ofCtx (bev'.fe.paramsUp (b.types.length + syn.registry.length) ++
           teleTake (bev'.ctor j c).Φ ((bev'.ctor j c).ordFields[f]).val ((bev'.ctor j c).ordFields[f]).isLt.le))
         (localMapT (syn.P.map Prod.fst ++ ((syn.fields j c).take ((bev'.ctor j c).ordFields[f]).val).map Prod.fst)
           (bev'.fe.np + ((bev'.ctor j c).ordFields[f]).val))
@@ -2850,7 +2850,7 @@ private theorem ctorEv_all_ordinary {P : Pred} {b : BlockDecl} {syn : BlockSyn b
       Reads bev'.fe.expEnv .all
         (expAxRoles P bev'.fe bev'.primNames_nodup bev'.priv bev'.priv_inj bev'.priv_fresh bev'.names_fresh)
         syn.universes bev'.universes_nodup
-        (LocalTele.ofCtx (bev'.fe.paramsUp (b.types.length + syn.registry.length) ++
+        (LocalContext.ofCtx (bev'.fe.paramsUp (b.types.length + syn.registry.length) ++
           teleTake (bev'.ctor j c).Φ gc.val gc.isLt.le))
         (localMapT (syn.P.map Prod.fst ++ ((syn.fields j c).take gc.val).map Prod.fst)
           (bev'.fe.np + gc.val))
@@ -3321,7 +3321,7 @@ private theorem iff_reads_pi_free {P : Pred} {b : BlockDecl} {syn : BlockSyn b} 
     (hRd : Reads bev'.fe.expEnv .all
       (expAxRoles P bev'.fe bev'.primNames_nodup bev'.priv bev'.priv_inj bev'.priv_fresh bev'.names_fresh)
       syn.universes bev'.universes_nodup
-      (LocalTele.ofCtx (bev'.fe.paramsUp (b.types.length + syn.registry.length) ++
+      (LocalContext.ofCtx (bev'.fe.paramsUp (b.types.length + syn.registry.length) ++
         teleTake (bev'.ctor j0 c0).Φ k (by omega)))
       (localMapT (syn.P.map Prod.fst ++ ((syn.fields j0 c0).take k).map Prod.fst) (bev'.fe.np + k))
       (OpenTerm.close bev'.priv (.pi (.free a) (.free b0))) e) :

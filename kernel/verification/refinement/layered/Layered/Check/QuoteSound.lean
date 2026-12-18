@@ -361,7 +361,7 @@ theorem quote_sound_loop_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
 
 /-- A read-back term reads back, at sort types, every type convertible to it. -/
 theorem readsBackType_of_readsBack {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     {r : U32} {e R : Expr L.ζ L.ps.length n} (h : ReadsBack L Γ Ξ φ sub r R)
     (hconv : ∀ u, L.E[Γ] ⊢ e : .sort u → L.E[Γ] ⊢ e ≡ R : .sort u) : ReadsBackType L Γ Ξ φ sub r e := by
   obtain ⟨r', hd, hp, he, ha⟩ := h
@@ -493,7 +493,7 @@ def QuoteHeadMotive (E : nbe.Engine) (G1 : Ghost) (Δ : Ctx) (d : Nat) (ch : CHe
     WorldAgreesC W g (fun c => CValNames W.node (.neutral ch es) c ∨ CCtxNames W.node Δ' c) L →
     L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params e1 →
     ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
       QuoteFrame W L Δ' d Γ ρ Ξ φ sub →
       ∀ h', CHeadRep W L Γ ρ ch h' → (∃ T', L.E[Γ] ⊢ h' : T') → ReadsBack L Γ Ξ φ sub e1 h'
 
@@ -1049,7 +1049,7 @@ def ReduceMotive (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d
     WorldAgreesC W g (fun c => CTermNames W.node e c ∨ CCtxNames W.node Δ' c) L →
     L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params w →
     ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
       QuoteFrame W L Δ' d Γ ρ Ξ φ sub → Metalean.Checker.Value.EnvTyped L.E Γ sub →
       (∀ i, i < k → Avoids W e i) →
       ∀ e' : Expr L.ζ L.ps.length k,
@@ -1174,7 +1174,7 @@ def InferMotive (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d 
     WorldAgreesC W g (fun c => CTermNames W.node e c ∨ CCtxNames W.node Δ' c) L →
     L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params w →
     ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
       QuoteFrame W L Δ' d Γ ρ Ξ φ sub → LocalsOK W L Γ ρ Δ'.locals → Metalean.Checker.Value.EnvTyped L.E Γ sub →
       (∀ i, i < k → Avoids W e i) →
       ∃ (e' : Expr L.ζ L.ps.length k) (T' : Expr L.ζ L.ps.length n),

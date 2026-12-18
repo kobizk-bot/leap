@@ -100,8 +100,8 @@ private theorem mutual_lower_loop_src {s : parse.Input} {iter : BuildIter}
       cases verdict with
       | Err err =>
         exact .inl ⟨err, (Result.ok_injective (MBody.evalWith_lift_ok lower).1).symm⟩
-      | Ok accepted =>
-        cases accepted
+      | Ok settledDecls =>
+        cases settledDecls
         dsimp only at lower
         obtain ⟨sig, _, checked, lower⟩ := bind_body_ok lower
         have source := declaration.Signature.into_decl_flat_src names wf.packed.base wf.extra.base
@@ -134,8 +134,8 @@ private theorem mutual_lower_loop_src {s : parse.Input} {iter : BuildIter}
           | .Err _ => Result.ok (.inl verdict)) = Result.ok route := by
       cases verdict with
       | Err _ => exact (MBody.evalWith_lift_ok lower).1
-      | Ok accepted =>
-        cases accepted
+      | Ok settledDecls =>
+        cases settledDecls
         dsimp only at lower ⊢
         obtain ⟨sig, _, checked, lower⟩ := bind_body_ok lower
         rw [declaration.Signature.into_decl_flat_src names wf.packed.base wf.extra.base
@@ -269,8 +269,8 @@ private theorem mutual_insert_loop_src {s : parse.Input} {iter : InsertIter} {ou
     refine (Leap.Host.Accessors.bind_ok_of source).trans ?_
     cases verdict with
     | Err _ => exact (MBody.evalWith_lift_ok run).1
-    | Ok accepted =>
-      cases accepted
+    | Ok settledDecls =>
+      cases settledDecls
       dsimp only [Aeneas.Std.uncurry, Function.uncurry] at run ⊢
       obtain ⟨count, counted, run⟩ := bind_lift_ok run
       rw [counted, bind_ok]
@@ -488,8 +488,8 @@ private theorem mutual_scan_src {s : parse.Input}
                 dsimp only [Aeneas.Std.uncurry, Function.uncurry]
                 simpa only [bind_ok, Aeneas.Std.bind_tc_ok] using
                   rejected err _ (Result.ok_injective (MBody.evalWith_lift_ok run).1).symm
-              | Ok accepted =>
-                cases accepted
+              | Ok settledDecls =>
+                cases settledDecls
                 obtain ⟨stepResult, stepCursor⟩ := MBody.evalWith_lift_ok run
                 cases Result.ok_injective stepResult
                 obtain ⟨routeResult, cursorEq⟩ := MBody.evalWith_lift_ok route
@@ -620,10 +620,10 @@ theorem declare_mutual_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
     mutual_definitions_src (MutualReads.of_rep hrep)
       (fun legal diagnostic => duplicate_mutual_src phys.keys.tables.1 legal diagnostic)
   have block := mutual_block_src phys.keys.tables.1 phys.terms.store.terms.store install legal run
-  obtain ⟨growth, accepted, refused⟩ := mutual_definition_block_sim_marks hrep hinv rfl block
+  obtain ⟨growth, settledDecls, refused⟩ := mutual_definition_block_sim_marks hrep hinv rfl block
   refine ⟨growth, ?_, refused⟩
   intro success
-  obtain ⟨members, sp, rows, g', den, spellings, rowFacts, checks, marks, represented⟩ := accepted success
+  obtain ⟨members, sp, rows, g', den, spellings, rowFacts, checks, marks, represented⟩ := settledDecls success
   exact ⟨.mutualDefs members (safetyOfRaw safety), _, g', ⟨den, rfl⟩, (fun _ _ h => nomatch h),
     .declareNow hrep.2.1 trivial spellings rowFacts checks (fun _ _ h => nomatch h), marks, represented⟩
 

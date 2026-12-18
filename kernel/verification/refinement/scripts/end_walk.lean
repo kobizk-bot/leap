@@ -10,7 +10,7 @@ import ReleaseAudit
 import Metalean
 
 /-!
-The end theorems' dependency walk: every declaration `kernel_sound_assembled` and `kernel_sound_dag` reach through
+The end theorems' dependency walk: every declaration `Layered.Stateful.kernel_sound_assembled` and `Leap.Statement.MultiProcess.kernel_sound` reach through
 types, values (theorem proofs included), inductive constructors and recursor rules, the axioms among them, and the
 sorried frontier: reached declarations whose own type, value or recursor rules contain `sorryAx`. Also counts the
 sorried declarations across all project libraries (`defaultTargets` and `Metalean`) that neither end theorem reaches.
@@ -24,7 +24,7 @@ Run: `lake env lean -DmaxHeartbeats=20000 scripts/end_walk.lean > walk.tsv`.
 
 open Lean
 
-def roots : List Name := [`Layered.Stateful.kernel_sound_assembled, `Layered.Stateful.kernel_sound_dag]
+def roots : List Name := [`Layered.Stateful.kernel_sound_assembled, `Leap.Statement.MultiProcess.kernel_sound]
 
 def projectRoots : List Name :=
   [`KernelModel, `Kernel, `SessionTheory, `Model, `ModuleTheory,

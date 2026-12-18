@@ -3,11 +3,11 @@ module
 public import LeapRefinement.Statement.Reading
 
 /-!
-# End-statement `QueryAnswerHolds`, `InspectAnswerHolds`, `RowMatchesE`, and `OrientedRuleRhs` (milestone 5.0, `kernel-end-statement-leap.md` §1.10)
+# End-statement `QueryAnswerHolds`, `InspectAnswerHolds`, `RowMatchesEnv`, and `RecursorRuleRhs` (milestone 5.0, `kernel-end-statement-leap.md` §1.10)
 
 Tree-level peeling helpers (`peelBinders`, `peelPis`, `peelLams`, `Term.appSpine`), local telescope
-judgments (`PeelTeleReads`, `LocalTeleWF`, `ReturnedDomainsMatch`), oriented recursor rule syntax
-(`globalMinorIdx`, `OrientedRuleRhs`), row-inspection specification (`RowMatchesE`), `QueryAnswerHolds`, and `InspectAnswerHolds`.
+judgments (`PeelTeleReads`, `LocalContextWF`, `ReturnedDomainsMatch`), oriented recursor rule syntax
+(`globalMinorIdx`, `RecursorRuleRhs`), row-inspection specification (`RowMatchesEnv`), `QueryAnswerHolds`, and `InspectAnswerHolds`.
 -/
 
 @[expose] public section
@@ -36,15 +36,15 @@ def peelPis : Nat → Term → Option (List Term × Term)
 abbrev peelLams := Model.peelLams
 
 /-- Decodes `n` peeled outer `lam`/`letE` query-context binders into a Metalean local context `Ξ`.
-Sequential reading of `n` peeled `lam`/`letE` binders into `Ξ : LocalTele ζ ps.length n m`. -/
+Sequential reading of `n` peeled `lam`/`letE` binders into `Ξ : LocalContext ζ ps.length n m`. -/
 inductive PeelTeleReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
-    {n m : Nat} → List (Term ⊕ (Term × Term)) → LocalTele ζ ps.length n m → Prop where
+    {n m : Nat} → List (Term ⊕ (Term × Term)) → LocalContext ζ ps.length n m → Prop where
   | nil : PeelTeleReads E ρ ps List.nil .nil
-  | snocVar {n m bs} {Ξ : LocalTele ζ ps.length n m} {d d'} :
+  | snocVar {n m bs} {Ξ : LocalContext ζ ps.length n m} {d d'} :
       PeelTeleReads E ρ ps bs Ξ →
       Reads E ρ ps Ξ d d' →
       PeelTeleReads E ρ ps (bs ++ [.inl d]) (Ξ.snocVar d')
-  | snocLet {n m bs} {Ξ : LocalTele ζ ps.length n m} {ty ty' v v'} :
+  | snocLet {n m bs} {Ξ : LocalContext ζ ps.length n m} {ty ty' v v'} :
       PeelTeleReads E ρ ps bs Ξ →
       Reads E ρ ps Ξ ty ty' →
       Reads E ρ ps Ξ v v' →
@@ -52,26 +52,26 @@ inductive PeelTeleReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name)
 
 /-- Well-formedness of a Metalean local context `Ξ` in environment `E`.
 Every binder of `Ξ` is well formed in `E` under `Ξ.letSubst`. -/
-inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
-    {n m : Nat} → LocalTele ζ ℓ n m → Prop where
-  | nil : LocalTeleWF E .nil
-  | snocVar {n m} {Ξ : LocalTele ζ ℓ n m} {d u} :
-      LocalTeleWF E Ξ → (E[Ξ.toCtx] ⊢ d.subst Ξ.letSubst : .sort u) → LocalTeleWF E (Ξ.snocVar d)
-  | snocLet {n m} {Ξ : LocalTele ζ ℓ n m} {ty v u} :
-      LocalTeleWF E Ξ → (E[Ξ.toCtx] ⊢ ty.subst Ξ.letSubst : .sort u) →
-      (E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : ty.subst Ξ.letSubst) → LocalTeleWF E (Ξ.snocLet ty v)
+inductive LocalContextWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
+    {n m : Nat} → LocalContext ζ ℓ n m → Prop where
+  | nil : LocalContextWF E .nil
+  | snocVar {n m} {Ξ : LocalContext ζ ℓ n m} {d u} :
+      LocalContextWF E Ξ → (E[Ξ.toCtx] ⊢ d.subst Ξ.letSubst : .sort u) → LocalContextWF E (Ξ.snocVar d)
+  | snocLet {n m} {Ξ : LocalContext ζ ℓ n m} {ty v u} :
+      LocalContextWF E Ξ → (E[Ξ.toCtx] ⊢ ty.subst Ξ.letSubst : .sort u) →
+      (E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : ty.subst Ξ.letSubst) → LocalContextWF E (Ξ.snocLet ty v)
 
 /-- The `n` outer binder domains returned by `inferUnder`/`whnfUnder` read as types convertible to
 the domains of `Ξ`. -/
 inductive ReturnedDomainsMatch {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
-    {n m : Nat} → LocalTele ζ ps.length n m → List Term → Prop where
+    {n m : Nat} → LocalContext ζ ps.length n m → List Term → Prop where
   | nil : ReturnedDomainsMatch E ρ ps .nil List.nil
-  | snocVar {n m} {Ξ : LocalTele ζ ps.length n m} {d doms dom D u} :
+  | snocVar {n m} {Ξ : LocalContext ζ ps.length n m} {d doms dom D u} :
       ReturnedDomainsMatch E ρ ps Ξ doms →
       TypedReads E ρ ps Ξ dom D (.sort u) →
       (E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ d.subst Ξ.letSubst : .sort u) →
       ReturnedDomainsMatch E ρ ps (Ξ.snocVar d) (doms ++ [dom])
-  | snocLet {n m} {Ξ : LocalTele ζ ps.length n m} {ty v doms dom D u} :
+  | snocLet {n m} {Ξ : LocalContext ζ ps.length n m} {ty v doms dom D u} :
       ReturnedDomainsMatch E ρ ps Ξ doms →
       TypedReads E ρ ps Ξ dom D (.sort u) →
       (E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ ty.subst Ξ.letSubst : .sort u) →
@@ -85,14 +85,14 @@ abbrev globalMinorIdx := @Model.globalMinorIdx
 /-- Expected syntactic right-hand side of a recursor computation rule on abstract `Term` trees.
 Pre-conversion oriented recursor rule RHS on `Term` trees (`kernel-end-statement-leap.md` §1.10),
 aliasing `Model.OrientedRuleRhs` at `ρ.coord`. -/
-abbrev OrientedRuleRhs {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ι : IndSig}
+abbrev RecursorRuleRhs {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ι : IndSig}
     (η : Head ζ (.inductive ι)) (decor : IndBlockDecor E η)
     (psRec : List Name) (idx : ι.SortIdx) (c : Fin (ι.allNctors idx)) (rhs : Term) : Prop :=
   Model.OrientedRuleRhs ρ.coord η decor psRec idx c rhs
 
 /-- An inspected safe declaration row matches the type, kind, definition body (for definitions, not opaque rows), inductive layout, and recursor rules of its entry in `E`.
 An inspected safe row `row` matches what the calculus defines for its role `rc` in `E`. -/
-def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row)
+def RowMatchesEnv {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row)
     (rc : RoleCoord (ζ := ζ)) : Prop :=
   row.unsafeFlag = false ∧ row.partialFlag = false ∧
   ∃ (_ : row.params.Nodup) (A h : Expr ζ row.params.length 0) (u : Level row.params.length),
@@ -145,7 +145,7 @@ def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row)
                    let aux := (E.get η).block.auxSorts a
                    ρ.coord rule.ctor = some (.ctor aux.head aux.sort
                      ((c'.cast (by rw [hidx])).cast aux.nctors_eq.symm))) ∧
-              OrientedRuleRhs ρ η decor row.params idx c' rule.rhs ∧
+              RecursorRuleRhs ρ η decor row.params idx c' rule.rhs ∧
               ∃ rhsExpr,
                 TypedReads E ρ row.params .nil rule.rhs rhsExpr
                   (publicRuleRedexPiType E η ls l decor idx c') ∧
@@ -159,15 +159,15 @@ def RowMatchesE {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (row : Row)
 What a normally returning query establishes at its own post-state `(E, ρ)` and handle
 meaning `m` (§1.10). -/
 def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
-    (m : Meaning) (ev : Event) : Prop :=
+    (m : HandleInterp) (ev : Event) : Prop :=
   match ev.call, ev.ret with
   | .inferUnder _ rawPs e n, .Ok res =>
       ∃ ps eTree resTree,
         rawPs.mapM m.name = some ps ∧ m.term e = some eTree ∧ m.term res = some resTree ∧
         ps.Nodup ∧
         ∀ bs body, peelBinders n.val eTree = some (bs, body) →
-        ∀ mCtx (Ξ : LocalTele ζ ps.length n.val mCtx),
-          PeelTeleReads E ρ ps bs Ξ → LocalTeleWF E Ξ →
+        ∀ mCtx (Ξ : LocalContext ζ ps.length n.val mCtx),
+          PeelTeleReads E ρ ps bs Ξ → LocalContextWF E Ξ →
           ∃ (piDoms : List Term) (resBody : Term) (e' T : Expr ζ ps.length n.val) (uT : Level ps.length),
             peelPis n.val resTree = some (piDoms, resBody) ∧
             ReturnedDomainsMatch E ρ ps Ξ piDoms ∧
@@ -180,8 +180,8 @@ def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
         rawPs.mapM m.name = some ps ∧ m.term e = some eTree ∧ m.term res = some resTree ∧
         ps.Nodup ∧
         ∀ bs body, peelBinders n.val eTree = some (bs, body) →
-        ∀ mCtx (Ξ : LocalTele ζ ps.length n.val mCtx),
-          PeelTeleReads E ρ ps bs Ξ → LocalTeleWF E Ξ →
+        ∀ mCtx (Ξ : LocalContext ζ ps.length n.val mCtx),
+          PeelTeleReads E ρ ps bs Ξ → LocalContextWF E Ξ →
           ∀ (e' : Expr ζ ps.length n.val) (T : Expr ζ ps.length mCtx),
             Reads E ρ ps Ξ body e' → (E[Ξ.toCtx] ⊢ e'.subst Ξ.letSubst : T) →
             ∃ (lamDoms : List Term) (resBody : Term) (w : Expr ζ ps.length n.val),
@@ -196,8 +196,8 @@ def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
         ∀ bs₁ body₁ bs₂ body₂,
           peelBinders n.val aTree = some (bs₁, body₁) →
           peelBinders n.val bTree = some (bs₂, body₂) →
-          ∀ mCtx (Ξ : LocalTele ζ ps.length n.val mCtx),
-            PeelTeleReads E ρ ps bs₁ Ξ → LocalTeleWF E Ξ →
+          ∀ mCtx (Ξ : LocalContext ζ ps.length n.val mCtx),
+            PeelTeleReads E ρ ps bs₁ Ξ → LocalContextWF E Ξ →
             ∀ (e₁ e₂ : Expr ζ ps.length n.val) (T : Expr ζ ps.length mCtx),
               Reads E ρ ps Ξ body₁ e₁ → Reads E ρ ps Ξ body₂ e₂ →
               (E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
@@ -209,12 +209,12 @@ def QueryAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E)
 What a normally returning row inspection establishes in `(E, ρ)` at handle meaning `m` and
 settled declarations `ds` (§1.10). -/
 def InspectAnswerHolds {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl)
-    (m : Meaning) (ev : Event) : Prop :=
+    (m : HandleInterp) (ev : Event) : Prop :=
   match ev.call, ev.ret with
   | .inspect _ (.getDecl rawName), .Ok rawRow =>
       ∃ nm row,
         m.name rawName = some nm ∧ m.readRow rawRow = some row ∧ row.name = nm ∧
-        (∀ rc, ρ.coord nm = some rc → RowMatchesE E ρ row rc) ∧
+        (∀ rc, ρ.coord nm = some rc → RowMatchesEnv E ρ row rc) ∧
         ((∃ d ∈ ds, Decl.safe d = false ∧ nm ∈ Decl.primaryNames d) →
           row.unsafeFlag = true ∨ row.partialFlag = true)
   | _, _ => True

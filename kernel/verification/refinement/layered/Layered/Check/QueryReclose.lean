@@ -200,7 +200,7 @@ open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Soun
 
 /-- Closing the opened locals `ids` back over a term read under them gives the same reading in the
 source telescope with no free variables. -/
-theorem exprDenotes_reclose {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
+theorem exprDenotes_reclose {L : LogicalWorld} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n m}
     {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {b eCl : U32}
     {b' : Expr L.ζ L.ps.length n} {rb : RawTerm}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ
@@ -229,7 +229,7 @@ theorem exprDenotes_reclose {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ 
 /-- Depth-zero specialization of `exprDenotes_openFree_aux`: opening a written term's `n`
 outermost bound variables to distinct free variables `ids` preserves its reading and projection
 telescope validity under the stack mapping `ids` back to the telescope's variables. -/
-theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
+theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n m}
     {ids : List U32} (hlen : ids.length = n) (hnd : ids.Nodup) {body opened : U32}
     {b' : Expr L.ζ L.ps.length n} {rb : RawTerm}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body b')
@@ -256,15 +256,15 @@ theorem exprDenotes_open {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.p
 /-- The domains `ds` of reclosed binders read, each in the entries of `Ξ` before it, as the type of
 the corresponding entry of `Ξ`. -/
 inductive DomainsRead (L : LogicalWorld) :
-    List U32 → {k m : Nat} → LocalTele L.ζ L.ps.length k m → Prop
+    List U32 → {k m : Nat} → Leap.EndStatement.LocalContext L.ζ L.ps.length k m → Prop
   | nil : DomainsRead L List.nil .nil
-  | snocVar {ds : List U32} {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m} {d : U32}
+  | snocVar {ds : List U32} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m} {d : U32}
       {A : Expr L.ζ L.ps.length k} :
       DomainsRead L ds Ξ →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) d A →
       ExprProjTeleOK L.E L.B L.nodes d A →
       DomainsRead L (ds ++ [d]) (Ξ.snocVar A)
-  | snocLet {ds : List U32} {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m} {d : U32}
+  | snocLet {ds : List U32} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m} {d : U32}
       {A V : Expr L.ζ L.ps.length k} :
       DomainsRead L ds Ξ →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) d A →
@@ -273,7 +273,7 @@ inductive DomainsRead (L : LogicalWorld) :
 
 /-- An opened local's type, closed back over the locals opened before it, reads as the source binder's
 type in the telescope before it. -/
-theorem reclosedDomain_reads {L : LogicalWorld} {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m}
+theorem reclosedDomain_reads {L : LogicalWorld} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m}
     {ids : List U32} (hlen : ids.length = k) (hnd : ids.Nodup) {t z d : U32} {rt rz : RawTerm}
     {A : Expr L.ζ L.ps.length k}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) t A)
@@ -291,7 +291,7 @@ theorem reclosedDomain_reads {L : LogicalWorld} {k m : Nat} {Ξ : LocalTele L.ζ
 
 /-- The reclosed domains of the locals opened from a read telescope read as its entries' types. -/
 theorem domainsRead_of_opened {L : LogicalWorld} {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat}
-    {Ξ : LocalTele L.ζ L.ps.length k m} (hP : PeelTeleReads L bs Ξ) :
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m} (hP : PeelTeleReads L bs Ξ) :
     ∀ {ids : List U32} {zs : List (U32 × Option U32)} {ds : List U32},
       OpenedBinders L.nodes List.nil 0 bs ids zs → ds.length = bs.length →
       (∀ i (hd : i < ds.length) (hz : i < zs.length), ∃ rz, RawTermDenotes L.nodes zs[i].1 rz ∧
@@ -404,7 +404,7 @@ theorem freeMapAgrees_of_opened {L : LogicalWorld} {k m : Nat} {ρ : VarMap L.ζ
 /-- Domains reading as a well-formed telescope's entry types match them as `QueryPost` asks, in any
 captured arenas with the logical world's nodes and levels. -/
 theorem returnedDomainsMatch_of_domainsRead {L : LogicalWorld} {ds : List U32} {k m : Nat}
-    {Ξ : LocalTele L.ζ L.ps.length k m} (hD : DomainsRead L ds Ξ) (hwf : LocalTeleWF L.E Ξ) :
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m} (hD : DomainsRead L ds Ξ) (hwf : LocalContextWF L.E Ξ) :
     (L.E[Ξ.toCtx] ⊢ ok) ∧ ∀ A : CapturedArenas, A.nodes = L.nodes → A.levels = L.srcLevels →
       ReturnedDomainsMatch L.E L.B A L.ps L.hnodup Ξ ds := by
   induction hD with
@@ -413,7 +413,7 @@ theorem returnedDomainsMatch_of_domainsRead {L : LogicalWorld} {ds : List U32} {
     cases hwf with
     | snocVar hwf' hA =>
     obtain ⟨hΓ, hR⟩ := ih hwf'
-    refine ⟨by simp only [LocalTele.toCtx]; exact hΓ.snoc ⟨_, hA⟩, fun Ar hn hl => ?_⟩
+    refine ⟨by simp only [LocalContext.toCtx]; exact hΓ.snoc ⟨_, hA⟩, fun Ar hn hl => ?_⟩
     obtain ⟨nc, lc, ndc, ks, lv, nd⟩ := Ar
     simp only at hn hl
     subst hn hl
@@ -423,7 +423,7 @@ theorem returnedDomainsMatch_of_domainsRead {L : LogicalWorld} {ds : List U32} {
     cases hwf with
     | snocLet hwf' hA hV =>
     obtain ⟨hΓ, hR⟩ := ih hwf'
-    refine ⟨by simpa only [LocalTele.toCtx] using hΓ, fun Ar hn hl => ?_⟩
+    refine ⟨by simpa only [LocalContext.toCtx] using hΓ, fun Ar hn hl => ?_⟩
     obtain ⟨nc, lc, ndc, ks, lv, nd⟩ := Ar
     simp only at hn hl
     subst hn hl
@@ -482,7 +482,7 @@ theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
         ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
       ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
         peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
-      ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+      ∀ (m : Nat) (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalContextWF L.E Ξ →
       ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
         peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
       ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),

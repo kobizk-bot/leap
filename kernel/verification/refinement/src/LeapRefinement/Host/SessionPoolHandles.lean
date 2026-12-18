@@ -828,11 +828,11 @@ theorem coarseEntry_handlesBalanced (c : Call) (a : SessionArgs c) :
   cases c with
   | flush _ => exact flush_balanced a
   | checkpoint _ => exact checkpoint_balanced a
-  | commitCp _ _ => exact commit_checkpoint_balanced a.1 a.2
+  | commitCheckpoint _ _ => exact commit_checkpoint_balanced a.1 a.2
   | whnfUnder _ params e n => exact whnf_under_balanced a.val (listToVec params a.property) e n
   | inferUnder _ params e n => exact infer_under_balanced a.val (listToVec params a.property) e n
   | defEqUnder _ params x y n => exact is_def_eq_under_balanced a.val (listToVec params a.property) x y n
-  | newInput _ | strName _ _ _ | numName _ _ _ | level _ _ | node _ _ | declare _ _ | rollbackCp _ _ | releaseMem _ =>
+  | newInput _ | mkStrName _ _ _ | mkNumName _ _ _ | level _ _ | node _ _ | declare _ _ | rollbackCheckpoint _ _ | releaseCheckingMemory _ =>
     exact HandlesBalanced.of_readsWithin (by dsimp [coarseEntry]; reads_within)
   | inspect _ op =>
     cases op <;> exact HandlesBalanced.of_readsWithin (by dsimp [coarseEntry]; reads_within)

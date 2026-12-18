@@ -29,7 +29,7 @@ open Model (Name ULevel Term Decl Entry Row Pred K Inv Step RowsOf BlockDecl Blo
 /-- `Statement.PeelTeleReads` agrees with `Model.PeelTeleReads` on `(P.E, P.ρ)`.
 Proof idea: structural induction on `h`, using `reads_iff_model`. -/
 theorem peelTeleReads_iff_model (P : Pred) {ps : List Name} (hnd : ps.Nodup)
-    {bs : List (Term ⊕ (Term × Term))} {n m : Nat} {Ξ : LocalTele P.ζ ps.length n m} :
+    {bs : List (Term ⊕ (Term × Term))} {n m : Nat} {Ξ : LocalContext P.ζ ps.length n m} :
     PeelTeleReads P.E (Roles.ofModel P.ρ) ps bs Ξ ↔ Model.PeelTeleReads P ps hnd bs Ξ := by
   constructor
   · intro h
@@ -47,8 +47,8 @@ theorem peelTeleReads_iff_model (P : Pred) {ps : List Name} (hnd : ps.Nodup)
 
 /-- `Statement.LocalTeleWF` agrees with `Model.LocalTeleWF`.
 Proof idea: structural induction on `Ξ`. -/
-theorem localTeleWF_iff_model {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat} {Ξ : LocalTele ζ ℓ n m} :
-    LocalTeleWF E Ξ ↔ Model.LocalTeleWF E Ξ := by
+theorem localTeleWF_iff_model {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat} {Ξ : LocalContext ζ ℓ n m} :
+    LocalContextWF E Ξ ↔ Model.LocalTeleWF E Ξ := by
   constructor
   · intro h
     induction h with
@@ -64,7 +64,7 @@ theorem localTeleWF_iff_model {ζ : Sigs} (E : Env ζ) {ℓ n m : Nat} {Ξ : Loc
 /-- `Statement.ReturnedDomainsMatch` agrees with `Model.ReturnedDomainsMatch` on `(P.E, P.ρ)`.
 Proof idea: structural induction on `h`, using `typedReads_iff_model`. -/
 theorem returnedDomainsMatch_iff_model (P : Pred) {ps : List Name} (hnd : ps.Nodup)
-    {n m : Nat} {Ξ : LocalTele P.ζ ps.length n m} {doms : List Term} :
+    {n m : Nat} {Ξ : LocalContext P.ζ ps.length n m} {doms : List Term} :
     ReturnedDomainsMatch P.E (Roles.ofModel P.ρ) ps Ξ doms ↔
       Model.ReturnedDomainsMatch P ps hnd Ξ doms := by
   constructor
@@ -96,7 +96,7 @@ whenever `P.rows = logical es`.
 Proof idea: instantiate `hAns P hP` and translate `PeelTeleReads`, `LocalTeleWF`,
 `ReturnedDomainsMatch`, and `TypedReads` via the `*_iff_model` lemmas. -/
 theorem queryAnswerHolds_infer_of_model {es : List Entry} {P : Pred} (hP : P.rows = logical es)
-    {m : Meaning} {iid : InputId} {rawPs : List U32} {e res : U32} {n : Usize}
+    {m : HandleInterp} {iid : InputId} {rawPs : List U32} {e res : U32} {n : Usize}
     {ps : List Name} {eTree resTree : Term}
     (hps : rawPs.mapM m.name = some ps) (he : m.term e = some eTree)
     (hres : m.term res = some resTree)
@@ -115,7 +115,7 @@ theorem queryAnswerHolds_infer_of_model {es : List Entry} {P : Pred} (hP : P.row
 whenever `P.rows = logical es`.
 Proof idea: instantiate `hAns P hP` and translate via `*_iff_model`. -/
 theorem queryAnswerHolds_whnf_of_model {es : List Entry} {P : Pred} (hP : P.rows = logical es)
-    {m : Meaning} {iid : InputId} {rawPs : List U32} {e res : U32} {n : Usize}
+    {m : HandleInterp} {iid : InputId} {rawPs : List U32} {e res : U32} {n : Usize}
     {ps : List Name} {eTree resTree : Term}
     (hps : rawPs.mapM m.name = some ps) (he : m.term e = some eTree)
     (hres : m.term res = some resTree)
@@ -134,7 +134,7 @@ theorem queryAnswerHolds_whnf_of_model {es : List Entry} {P : Pred} (hP : P.rows
 whenever `P.rows = logical es`.
 Proof idea: instantiate `hAns P hP` and translate via `*_iff_model`. -/
 theorem queryAnswerHolds_defEq_of_model {es : List Entry} {P : Pred} (hP : P.rows = logical es)
-    {m : Meaning} {iid : InputId} {rawPs : List U32} {a b : U32} {n : Usize}
+    {m : HandleInterp} {iid : InputId} {rawPs : List U32} {a b : U32} {n : Usize}
     {ps : List Name} {aTree bTree : Term}
     (hps : rawPs.mapM m.name = some ps) (ha : m.term a = some aTree)
     (hb : m.term b = some bTree)
@@ -166,7 +166,7 @@ theorem settledCount_of_all {l : List (Decl × Bool)} (h : ∀ p ∈ l, p.2 = tr
 
 /-- After a successful query step with every declaration settled, the `Pred` at the settled index
 denotes the full post-state and the answer holds there. -/
-theorem query_pred_rows {k k' : K} {q a} {st' : AcceptedState} {tids' : List TokenId}
+theorem query_pred_rows {k k' : K} {q a} {st' : SettledState} {tids' : List TokenId}
     {chain' : List Pred} (hs : Step k (.query q) (.answer a) k')
     (hall : ∀ p ∈ st'.decls, p.2 = true) (hchain : PredChain k'.entries chain')
     (hsync : AcceptedSync k' tids' st') (hm : settledCount st'.decls < chain'.length) :
@@ -184,12 +184,12 @@ Proof idea: non-query / error events are `True`; `Ok` query events step via `Ste
 `k (j + 1) ev.input = (k j ev.input).flushed`, `m = (k (j + 1) ev.input).entries.length`,
 `P.rows = logical (k (j + 1) ev.input).entries`, and the three `queryAnswerHolds_*_of_model`
 lemmas apply directly. -/
-theorem queryAnswerHolds_of_modelEventSim {ms : Nat → InputId → Meaning} {iid : InputId} {j : Nat}
-    {ev : Event} {k k' : K} {tids tids' : List TokenId} {st st' : AcceptedState}
+theorem queryAnswerHolds_of_modelEventSim {ms : Nat → InputId → HandleInterp} {iid : InputId} {j : Nat}
+    {ev : Event} {k k' : K} {tids tids' : List TokenId} {st st' : SettledState}
     {chain' : List Pred}
     (hinput : ev.input = iid)
     (hsim : ModelEventSim ms iid j ev k k' tids tids')
-    (hst' : st' = stepAccepted ms iid j ev st)
+    (hst' : st' = stepSettled ms iid j ev st)
     (hchain : PredChain k'.entries chain')
     (hsync : AcceptedSync k' tids' st') :
     let m := settledCount st'.decls
@@ -212,7 +212,7 @@ theorem queryAnswerHolds_of_modelEventSim {ms : Nat → InputId → Meaning} {ii
       have hall : ∀ p ∈ st'.decls, p.2 = true := by
         subst hst'
         intro p hp
-        simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+        simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
           List.mem_map] at hp
         obtain ⟨⟨d, b⟩, -, rfl⟩ := hp
         rfl
@@ -229,7 +229,7 @@ theorem queryAnswerHolds_of_modelEventSim {ms : Nat → InputId → Meaning} {ii
       have hall : ∀ p ∈ st'.decls, p.2 = true := by
         subst hst'
         intro p hp
-        simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+        simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
           List.mem_map] at hp
         obtain ⟨⟨d, b⟩, -, rfl⟩ := hp
         rfl
@@ -249,7 +249,7 @@ theorem queryAnswerHolds_of_modelEventSim {ms : Nat → InputId → Meaning} {ii
         have hall : ∀ p ∈ st'.decls, p.2 = true := by
           subst hst'
           intro p hp
-          simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+          simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
             List.mem_map] at hp
           obtain ⟨⟨d, b⟩, -, rfl⟩ := hp
           rfl
@@ -291,9 +291,9 @@ theorem step_allRows_mono {k k' : K} {c : Model.Call} {o : Model.Outcome} (hs : 
 
 /-- Every simulated event other than an `Ok` rollback of `iid` leaves `iid`'s state unchanged or takes
 a model step other than a successful rollback. -/
-theorem modelEventSim_step {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+theorem modelEventSim_step {ms : Nat → InputId → HandleInterp} {iid : InputId} {i : Nat} {ev : Event}
     {k k' : K} {tids tids' : List TokenId} (hsim : ModelEventSim ms iid i ev k k' tids tids')
-    (hno : ¬ ∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) :
+    (hno : ¬ ∃ tid, ev = ⟨.rollbackCheckpoint iid tid, .Ok ()⟩) :
     k' = k ∨ ∃ c o, Step k c o k' ∧ ¬ (c = .rollback ∧ o = .ok) := by
   obtain ⟨c, ret⟩ := ev
   by_cases hT : Call.targetInput c = some iid
@@ -305,8 +305,8 @@ theorem modelEventSim_step {ms : Nat → InputId → Meaning} {iid : InputId} {i
       k' = k ∨ ∃ c o, Step k c o k' ∧ ¬ (c = .rollback ∧ o = .ok) := fun hs hn => .inr ⟨_, _, hs, hn⟩
   cases c with
   | newInput t => simp [Call.targetInput] at hT
-  | strName iid' p str | numName iid' p n | level iid' u | node iid' e | viewOp iid' op
-  | releaseMem iid' | takeRelease iid' | inspect iid' op =>
+  | mkStrName iid' p str | mkNumName iid' p n | level iid' u | node iid' e | viewOp iid' op
+  | releaseCheckingMemory iid' | takeRelease iid' | inspect iid' op =>
     simp only [Call.targetInput, Option.some.injEq] at hT
     subst iid'
     unfold ModelEventSim at hsim
@@ -354,7 +354,7 @@ theorem modelEventSim_step {ms : Nat → InputId → Meaning} {iid : InputId} {i
     · simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨hst, -⟩ := hsim
       exact keep hst (by rintro ⟨h, -⟩; cases h)
-  | commitCp iid' tid =>
+  | commitCheckpoint iid' tid =>
     simp only [Call.targetInput, Option.some.injEq] at hT
     subst iid'
     cases ret with
@@ -366,7 +366,7 @@ theorem modelEventSim_step {ms : Nat → InputId → Meaning} {iid : InputId} {i
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨hst, -⟩ := hsim
       exact keep hst (by rintro ⟨h, -⟩; cases h)
-  | rollbackCp iid' tid =>
+  | rollbackCheckpoint iid' tid =>
     simp only [Call.targetInput, Option.some.injEq] at hT
     subst iid'
     cases ret with
@@ -379,9 +379,9 @@ theorem modelEventSim_step {ms : Nat → InputId → Meaning} {iid : InputId} {i
       exact keep hst (by rintro ⟨-, h⟩; cases h)
 
 /-- Every simulated event other than an `Ok` rollback of `iid` keeps all installed rows of `iid`. -/
-theorem modelEventSim_allRows {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+theorem modelEventSim_allRows {ms : Nat → InputId → HandleInterp} {iid : InputId} {i : Nat} {ev : Event}
     {k k' : K} {tids tids' : List TokenId} (hsim : ModelEventSim ms iid i ev k k' tids tids')
-    (hno : ¬ ∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) :
+    (hno : ¬ ∃ tid, ev = ⟨.rollbackCheckpoint iid tid, .Ok ()⟩) :
     ∀ r ∈ allRows k.entries, r ∈ allRows k'.entries := by
   rcases modelEventSim_step hsim hno with rfl | ⟨_, _, hs, hn⟩
   · exact fun _ h => h
@@ -403,10 +403,10 @@ theorem step_failed_frozen {k k' : K} {c : Model.Call} {o : Model.Outcome} (hs :
 
 /-- Every simulated event other than an `Ok` rollback of `iid` keeps a failed state failed with its
 entries unchanged. -/
-theorem modelEventSim_failed_frozen {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat}
+theorem modelEventSim_failed_frozen {ms : Nat → InputId → HandleInterp} {iid : InputId} {i : Nat}
     {ev : Event} {k k' : K} {tids tids' : List TokenId}
     (hsim : ModelEventSim ms iid i ev k k' tids tids')
-    (hno : ¬ ∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) (hf : k.failed = true) :
+    (hno : ¬ ∃ tid, ev = ⟨.rollbackCheckpoint iid tid, .Ok ()⟩) (hf : k.failed = true) :
     k'.failed = true ∧ k'.entries = k.entries := by
   rcases modelEventSim_step hsim hno with rfl | ⟨_, _, hs, hn⟩
   · exact ⟨hf, rfl⟩
@@ -417,7 +417,7 @@ remains in `allRows (k i iid).entries`.
 Proof idea: induction on `i - i₀`; every non-rollback `Model.Step` either keeps `entries` with
 identical `(decl, rows)` (`flushed`, `refused*`, `checkpoint`, `commit`, `declareIdentical`,
 `other`) or appends an entry (`declareNow`, `declareDeferred`). -/
-theorem allRows_subset_of_noRollback {tr : Transcript} {ms : Nat → InputId → Meaning}
+theorem allRows_subset_of_noRollback {tr : Transcript} {ms : Nat → InputId → HandleInterp}
     {k : Nat → InputId → K} {tids : Nat → InputId → List TokenId}
     (hstep : ∀ i ev iid, tr[i]? = some ev →
       ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid))
@@ -486,7 +486,7 @@ theorem rowMatchesE_of_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩
     (hreal : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
     {row : Row} (hmem : row ∈ P.rows)
     {rc : RoleCoord (ζ := P.ζ)} (hrc : (Roles.ofModel P.ρ).coord row.name = some rc) :
-    RowMatchesE P.E (Roles.ofModel P.ρ) row rc := by
+    RowMatchesEnv P.E (Roles.ofModel P.ρ) row rc := by
   have hflags := P.denotes.safe row hmem
   have hrowsT := P.denotes.reads row hmem
   have hmem₀ := hmem
@@ -573,9 +573,9 @@ theorem rowMatchesE_of_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩
       obtain ⟨hlen, hW⟩ := Model.Provenance.recursor_rules_oriented hprov hmem₀ hk hc hdec
       have hT := Model.Provenance.recursor_head_typed hprov hmem₀ hk hc hdec hps
       have hsub : ∀ e : Expr P.ζ row.params.length 0,
-          e.subst (LocalTele.nil : LocalTele P.ζ row.params.length 0 0).letSubst = e :=
+          e.subst (LocalContext.nil : LocalContext P.ζ row.params.length 0 0).letSubst = e :=
         fun e => Expr.subst_closed (n := 0) e _
-      have hΓ : P.E[(LocalTele.nil : LocalTele P.ζ row.params.length 0 0).toCtx] ⊢ ok :=
+      have hΓ : P.E[(LocalContext.nil : LocalContext P.ζ row.params.length 0 0).toCtx] ⊢ ok :=
         Tele.Forall.nil
       refine ⟨hflags.1, hflags.2, hnd, A, hh, u, hty, hhead, hhty, ?_⟩
       rw [hk]
@@ -619,7 +619,7 @@ theorem rowMatchesE_of_pred {es : List Entry} (h : Inv ⟨es, List.nil, false⟩
 
 /-- Without a rollback on `iid` between `i₀` and `i`, a failed state of `iid` stays failed with its
 entries unchanged. -/
-theorem entries_frozen_of_noRollback {tr : Transcript} {ms : Nat → InputId → Meaning}
+theorem entries_frozen_of_noRollback {tr : Transcript} {ms : Nat → InputId → HandleInterp}
     {k : Nat → InputId → K} {tids : Nat → InputId → List TokenId}
     (hstep : ∀ i ev iid, tr[i]? = some ev →
       ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid))
@@ -632,7 +632,7 @@ theorem entries_frozen_of_noRollback {tr : Transcript} {ms : Nat → InputId →
     have hj : j < tr.length := by omega
     obtain ⟨hf', he'⟩ := ih (by omega) (fun kk ev hk1 hk2 => hno kk ev hk1 (by omega))
     have hev : tr[j]? = some tr[j] := List.getElem?_eq_getElem hj
-    have hnr : ¬ ∃ tid, tr[j] = ⟨.rollbackCp iid tid, .Ok ()⟩ := by
+    have hnr : ¬ ∃ tid, tr[j] = ⟨.rollbackCheckpoint iid tid, .Ok ()⟩ := by
       rintro ⟨tid, htid⟩
       exact hno j tr[j] hle (by omega) hev (by rw [htid]; rfl) (by rw [htid]; trivial)
     obtain ⟨hf'', he''⟩ := modelEventSim_failed_frozen (hstep j tr[j] iid hev) hnr hf'
@@ -641,7 +641,7 @@ theorem entries_frozen_of_noRollback {tr : Transcript} {ms : Nat → InputId →
 /-- `getDecl` answer stability, live case: if `iid` was not failed at the `getDecl` call `j`, an
 installed row named `nm` existed at `j`; without a rollback it stays installed up to `i`, where row
 names are distinct, so every row named `nm` at `i` is that row. -/
-theorem getDecl_rows_stable_live {tr : Transcript} {ms : Nat → InputId → Meaning}
+theorem getDecl_rows_stable_live {tr : Transcript} {ms : Nat → InputId → HandleInterp}
     {k : Nat → InputId → K} {tids : Nat → InputId → List TokenId}
     (hstep : ∀ i ev iid, tr[i]? = some ev →
       ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid))
@@ -662,7 +662,7 @@ theorem getDecl_rows_stable_live {tr : Transcript} {ms : Nat → InputId → Mea
 /-- `getDecl` answer stability, failed case: if `iid` was failed at the `getDecl` call `j`, its entries
 are unchanged up to `i` without a rollback, so the call's agreement with every row named `nm`
 carries over. -/
-theorem getDecl_rows_stable_failed {tr : Transcript} {ms : Nat → InputId → Meaning}
+theorem getDecl_rows_stable_failed {tr : Transcript} {ms : Nat → InputId → HandleInterp}
     {k : Nat → InputId → K} {tids : Nat → InputId → List TokenId}
     (hstep : ∀ i ev iid, tr[i]? = some ev →
       ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid))
@@ -676,7 +676,7 @@ theorem getDecl_rows_stable_failed {tr : Transcript} {ms : Nat → InputId → M
 
 /-- `getDecl` answer stability: a `getDecl` answer at `j` agrees with every row named `nm` installed
 at any later `i` without a rollback in between. -/
-theorem getDecl_rows_stable {tr : Transcript} {ms : Nat → InputId → Meaning}
+theorem getDecl_rows_stable {tr : Transcript} {ms : Nat → InputId → HandleInterp}
     {k : Nat → InputId → K} {tids : Nat → InputId → List TokenId}
     (hstep : ∀ i ev iid, tr[i]? = some ev →
       ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid))
@@ -692,8 +692,8 @@ theorem getDecl_rows_stable {tr : Transcript} {ms : Nat → InputId → Meaning}
 
 /-- `RowMatchesE` ignores the quotient ghost names that `eraseQuotMetaRow` forgets. -/
 theorem rowMatchesE_eraseQuotMetaRow {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {row : Row}
-    {rc : RoleCoord (ζ := ζ)} (h : RowMatchesE E ρ row rc) :
-    RowMatchesE E ρ (eraseQuotMetaRow row) rc := by
+    {rc : RoleCoord (ζ := ζ)} (h : RowMatchesEnv E ρ row rc) :
+    RowMatchesEnv E ρ (eraseQuotMetaRow row) rc := by
   obtain ⟨n₀, ps₀, ty₀, kind, u, p⟩ := row
   cases kind <;> exact h
 
@@ -709,7 +709,7 @@ Proof idea:
 theorem inspectAnswerHolds_getDecl_of_model {es : List Entry} (h : Inv ⟨es, List.nil, false⟩)
     {mIdx : Nat} {P : Pred} (hP : P.rows = logical (es.take mIdx)) (hprov : P.Provenance)
     (hreal : Realizes P.E (Roles.ofModel P.ρ) ((es.take mIdx).map (·.decl)))
-    {m : Meaning} {iid : InputId} {rawName : U32} {rawRow : Kernel.env.Decl}
+    {m : HandleInterp} {iid : InputId} {rawName : U32} {rawRow : Kernel.env.Decl}
     {nm : Name} {row : Row}
     (hnm : m.name rawName = some nm) (hread : m.readRow rawRow = some row)
     (hnameEq : row.name = nm) (hin : ∀ r ∈ allRows es, r.name = nm → row = eraseQuotMetaRow r) :
@@ -748,7 +748,7 @@ Proof idea: build `chain` via `trace_sim_core` and define `envAt i hi iid` from
 - clause 3a follows from `ModelEventSim`'s `getDecl` arm, `getDecl_rows_stable`, and
   `inspectAnswerHolds_getDecl_of_model`;
 - clause 3b follows from `queryAnswerHolds_of_modelEventSim`. -/
-theorem kernel_sound_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Meaning)
+theorem kernel_sound_of_trace_sim (tr : Transcript) (ms : Nat → InputId → HandleInterp)
     (k : Nat → InputId → K) (tids : Nat → InputId → List TokenId)
     (hinit : ∀ iid, k 0 iid = K.init ∧ tids 0 iid = [])
     (hstep : ∀ i ev iid, tr[i]? = some ev →
@@ -758,11 +758,11 @@ theorem kernel_sound_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Me
         let E := (envAt i hi iid).2.1
         let ρ := (envAt i hi iid).2.2
         EnvWF E ∧
-        Realizes E ρ (accepted (tr.take i) ms iid) ∧
+        Realizes E ρ (settledDecls (tr.take i) ms iid) ∧
         (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
-          InspectAnswerHolds E ρ (accepted (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧
-        (∀ ds', ds'.Sublist (accepted (tr.take i) ms iid) →
-          DepClosed (accepted (tr.take i) ms iid) ds' → StandardAxioms ds' →
+          InspectAnswerHolds E ρ (settledDecls (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧
+        (∀ ds', ds'.Sublist (settledDecls (tr.take i) ms iid) →
+          DependencyClosed (settledDecls (tr.take i) ms iid) ds' → StandardAxioms ds' →
           ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'),
             EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
       (∀ j (hj : j < tr.length) ev, tr[j]? = some ev →
@@ -774,25 +774,25 @@ theorem kernel_sound_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Me
           (envAt i hi iid).2.1 (envAt i hi iid).2.2) := by
   obtain ⟨chain, hTI, hmono⟩ := trace_sim_core tr ms k tids hinit hstep
   have hbound : ∀ i, i ≤ tr.length → ∀ iid,
-      settledCount (acceptedState (tr.take i) ms iid).decls < (chain i iid).length := by
+      settledCount (settledDeclsState (tr.take i) ms iid).decls < (chain i iid).length := by
     intro i hi iid
     obtain ⟨-, -, hc, hs⟩ := hTI i hi iid
     rw [hc.lenEq]; exact Nat.lt_succ_of_le hs.settledLeChecked
   let P : (i : Nat) → i ≤ tr.length → InputId → Pred := fun i hi iid =>
-    (chain i iid)[settledCount (acceptedState (tr.take i) ms iid).decls]'(hbound i hi iid)
+    (chain i iid)[settledCount (settledDeclsState (tr.take i) ms iid).decls]'(hbound i hi iid)
   refine ⟨fun i hi iid => ⟨(P i hi iid).ζ, (P i hi iid).E, Roles.ofModel (P i hi iid).ρ⟩, ?_, ?_, ?_⟩
   · intro i hi iid
     obtain ⟨hinv, hsq, hc, hs⟩ := hTI i hi iid
-    have hacc : accepted (tr.take i) ms iid =
-        ((k i iid).entries.take (settledCount (acceptedState (tr.take i) ms iid).decls)).map
+    have hacc : settledDecls (tr.take i) ms iid =
+        ((k i iid).entries.take (settledCount (settledDeclsState (tr.take i) ms iid).decls)).map
           (·.decl) := hs.accepted_eq
     refine ⟨(P i hi iid).wf, ?_, ?_, ?_⟩
-    · change Realizes (P i hi iid).E (Roles.ofModel (P i hi iid).ρ) (accepted (tr.take i) ms iid)
+    · change Realizes (P i hi iid).E (Roles.ofModel (P i hi iid).ρ) (settledDecls (tr.take i) ms iid)
       rw [hacc]
       exact hc.realizesAt _ (hbound i hi iid)
     · intro j ev hji hev hinput hsince
       change InspectAnswerHolds (P i hi iid).E (Roles.ofModel (P i hi iid).ρ)
-        (accepted (tr.take i) ms iid) (ms (j + 1) iid) ev
+        (settledDecls (tr.take i) ms iid) (ms (j + 1) iid) ev
       rw [hacc]
       obtain ⟨c, ret⟩ := ev
       cases c with
@@ -828,10 +828,10 @@ theorem kernel_sound_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Me
   · intro i₀ i hi₀ hi iid hle hnr
     obtain ⟨h1, -, h3⟩ := hmono i₀ i iid hle hi hnr
     obtain ⟨-, -, hc, -⟩ := hTI i hi iid
-    have hm₀i : settledCount (acceptedState (tr.take i₀) ms iid).decls < (chain i iid).length :=
+    have hm₀i : settledCount (settledDeclsState (tr.take i₀) ms iid).decls < (chain i iid).length :=
       lt_of_le_of_lt h1 (hbound i hi iid)
     have heq : P i₀ hi₀ iid =
-        (chain i iid)[settledCount (acceptedState (tr.take i₀) ms iid).decls]'hm₀i := by
+        (chain i iid)[settledCount (settledDeclsState (tr.take i₀) ms iid).decls]'hm₀i := by
       rw [List.getElem?_eq_getElem (hbound i₀ hi₀ iid), List.getElem?_eq_getElem hm₀i] at h3
       exact Option.some.inj h3
     change EnvExtends (P i₀ hi₀ iid).E (Roles.ofModel (P i₀ hi₀ iid).ρ)

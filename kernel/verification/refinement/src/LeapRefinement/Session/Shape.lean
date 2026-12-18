@@ -18,11 +18,11 @@ open Aeneas Aeneas.Std
 namespace Leap.EndStatement
 
 /-- The input a call operates on, if any. -/
-def Call.input? : Call → Option InputId
+def _root_.Leap.Statement.Call.input? : Leap.Statement.Call → Option Leap.Statement.InputId
   | .newInput _ => none
-  | .strName i _ _ | .numName i _ _ | .level i _ | .node i _ | .declare i _ | .flush i
-  | .checkpoint i | .commitCp i _ | .rollbackCp i _ | .whnfUnder i _ _ _ | .inferUnder i _ _ _
-  | .defEqUnder i _ _ _ _ | .inspect i _ | .viewOp i _ | .releaseMem i | .takeRelease i => some i
+  | .mkStrName i _ _ | .mkNumName i _ _ | .level i _ | .node i _ | .declare i _ | .flush i
+  | .checkpoint i | .commitCheckpoint i _ | .rollbackCheckpoint i _ | .whnfUnder i _ _ _ | .inferUnder i _ _ _
+  | .defEqUnder i _ _ _ _ | .inspect i _ | .viewOp i _ | .releaseCheckingMemory i | .takeRelease i => some i
 
 /-- The call's opening flush settled its input's queue: a successful flush, checkpoint, commit
 or query, or a refused checkpoint or query that left its input drained. -/
@@ -30,7 +30,7 @@ def OpeningSettled : CallEvent → Prop
   | ⟨.flush _, _, .Ok (), _, _⟩ => True
   | ⟨.checkpoint _, _, .Ok _, _, _⟩ => True
   | ⟨.checkpoint i, _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
-  | ⟨.commitCp _ _, _, .Ok (), _, _⟩ => True
+  | ⟨.commitCheckpoint _ _, _, .Ok (), _, _⟩ => True
   | ⟨.whnfUnder _ _ _ _, _, .Ok _, _, _⟩ => True
   | ⟨.whnfUnder i _ _ _, _, .Err _, post, _⟩ => ∃ inp, post.inputs i = some inp ∧ drained inp
   | ⟨.inferUnder _ _ _ _, _, .Ok _, _, _⟩ => True
@@ -40,11 +40,11 @@ def OpeningSettled : CallEvent → Prop
   | _ => False
 
 /-- The call settled input `iid`'s queue in its opening flush. -/
-def SettlesQueue (iid : InputId) (ev : CallEvent) : Prop :=
+def SettlesQueue (iid : Leap.Statement.InputId) (ev : CallEvent) : Prop :=
   ev.call.input? = some iid ∧ OpeningSettled ev
 
 /-- How one entry's cuts move in a call. -/
-def EntryMove (ev : CallEvent) (iid : InputId) (ij ij' : InputJournal) : Prop :=
+def EntryMove (ev : CallEvent) (iid : Leap.Statement.InputId) (ij ij' : InputJournal) : Prop :=
   (ij'.H = ij.H ∧ ij'.frames = ij.frames) ∨
   (SettlesQueue iid ev ∧ ij'.H = ij.H.appendSubmitted ij.Q ∧
     ∀ fr ∈ ij'.frames, fr ∈ ij.frames ∨ fr.cut = ij'.H) ∨
@@ -75,7 +75,7 @@ def ShapeAt (s : Journal) (idx : Nat) (ev : CallEvent) : Prop :=
 theorem entriesMove_self (s : Journal) (ev : CallEvent) : EntriesMove s ev s :=
   fun _ ij' h => .inl ⟨ij', h, .inl ⟨rfl, rfl⟩⟩
 
-theorem entriesMove_setInput {s : Journal} {ev : CallEvent} {iid : InputId} {ij X : InputJournal}
+theorem entriesMove_setInput {s : Journal} {ev : CallEvent} {iid : Leap.Statement.InputId} {ij X : InputJournal}
     (hs : s.inputs iid = some ij) (hm : EntryMove ev iid ij X) :
     EntriesMove s ev (s.setInput iid X) := by
   intro iid' ij' h
@@ -88,7 +88,7 @@ theorem entriesMove_setInput {s : Journal} {ev : CallEvent} {iid : InputId} {ij 
     exact .inl ⟨ij, hs, hm⟩
   · exact .inl ⟨ij', h, .inl ⟨rfl, rfl⟩⟩
 
-theorem entriesMove_fresh {s : Journal} {ev : CallEvent} {iid : InputId} {X : InputJournal}
+theorem entriesMove_fresh {s : Journal} {ev : CallEvent} {iid : Leap.Statement.InputId} {X : InputJournal}
     (hX : X.H = .fresh iid) (hF : X.frames = []) : EntriesMove s ev (s.setInput iid X) := by
   intro iid' ij' h
   simp only [Journal.setInput] at h
@@ -101,13 +101,13 @@ theorem entriesMove_fresh {s : Journal} {ev : CallEvent} {iid : InputId} {X : In
   · exact .inl ⟨ij', h, .inl ⟨rfl, rfl⟩⟩
 
 /-- The settled observation of a settling call. -/
-theorem obsMove_settled {s : Journal} {idx : Nat} {ev : CallEvent} {iid : InputId}
+theorem obsMove_settled {s : Journal} {idx : Nat} {ev : CallEvent} {iid : Leap.Statement.InputId}
     {ij : InputJournal} {a : CapturedArenas} (hs : s.inputs iid = some ij)
     (hq : SettlesQueue iid ev) :
     ObsMove s idx ev (.settledState idx iid (ij.H.appendSubmitted ij.Q) a) :=
   .inr ⟨iid, ij, hs, .inr (.inr (.inr (.inl ⟨a, hq, rfl⟩)))⟩
 
-theorem obsMove_retained {s : Journal} {idx : Nat} {ev : CallEvent} {iid : InputId}
+theorem obsMove_retained {s : Journal} {idx : Nat} {ev : CallEvent} {iid : Leap.Statement.InputId}
     {ij : InputJournal} {a : CapturedArenas} (hs : s.inputs iid = some ij) :
     ObsMove s idx ev (.retainedPrefix idx iid ij.H a) :=
   .inr ⟨iid, ij, hs, .inr (.inr (.inl ⟨a, rfl⟩))⟩

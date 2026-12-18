@@ -2556,7 +2556,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
   obtain ⟨_, cut₈⟩ := body_prefix _ _ generate
   have hq₈ : AllReplies (LegalReply pureClosures o) q₈ := allReplies_suffix (cut₈ ▸ hq₇)
   obtain ⟨_, _, storeInv, -⟩ := hsplit.storeInv
-  obtain ⟨grow4, core4, packed4, accepted⟩ := generate_nested_run_frame stage3 wf3
+  obtain ⟨grow4, core4, packed4, settledDecls⟩ := generate_nested_run_frame stage3 wf3
     (by simpa only [vec_deref_val] using recBound)
     ⟨formers3, ctors3, by simpa only [vec_deref_val] using recFresh⟩
     storeInv.levels.mem storeInv.clearable.uFlat hq₇ generate
@@ -2568,7 +2568,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
   | Ok package =>
   obtain ⟨generated, recursive, reflexive, nested, result, idx⟩ := package
   dsimp only at hrun
-  obtain ⟨track4, present4, kept4, -, resultBound, idxBound⟩ := accepted _ _ _ _ _ _ rfl
+  obtain ⟨track4, present4, kept4, -, resultBound, idxBound⟩ := settledDecls _ _ _ _ _ _ rfl
   obtain ⟨iter, startIter, hrun⟩ := body_bind_lift_ok hrun
   unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter core.slice.Slice.iter at startIter
   cases Result.ok_injective startIter
@@ -2648,11 +2648,11 @@ private theorem check_block_with_store_accepted_src {s taken checked : parse.Inp
   have ctors3 : ∀ c ∈ (alloc.vec.Vec.deref ctors).val, ∀ row ∈ rows, ¬ DenotesName input3 c.d.«name» row.name :=
     fun c mem => fresh_names_extend (ctorsFresh c mem) stage1.store.keys ((wf1.2 c mem).2.1.1) grow3
   obtain ⟨_, _, storeInv, -⟩ := hsplit.storeInv
-  obtain ⟨grow4, core4, -, accepted⟩ := generate_nested_run_frame stage3 wf3
+  obtain ⟨grow4, core4, -, settledDecls⟩ := generate_nested_run_frame stage3 wf3
     (by simpa only [vec_deref_val] using recBound)
     ⟨formers3, ctors3, by simpa only [vec_deref_val] using recFresh⟩
     storeInv.levels.mem storeInv.clearable.uFlat hq₇ generate
-  obtain ⟨track4, present4, kept4, -, resultBound, idxBound⟩ := accepted _ _ _ _ _ _ rfl
+  obtain ⟨track4, present4, kept4, -, resultBound, idxBound⟩ := settledDecls _ _ _ _ _ _ rfl
   obtain ⟨reply, hreply, genSrc⟩ := generate_nested_accepted_replay stage3 wf3
     (by simpa only [vec_deref_val] using recBound) storeInv.levels.mem storeInv.clearable.uFlat hq₇ generate
   obtain ⟨installSrc, -, core5, -, track5⟩ := hInstallStage input3 input4 input5 recursive reflexive nested result idx
@@ -2830,8 +2830,8 @@ theorem check_block_neutral_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
         ∀ r ∈ rows, ∃ h raw, rows' h = some raw ∧ DenotesRow s' raw r)) := by
   have wf := LoweredBlock.inputsWF hin₀.store.keys hin₀.store.terms hin₀.store.termNames lowered
   obtain ⟨core, packed⟩ := check_block_run_frame hin wf.1 wf.2 hq hrun
-  refine ⟨fun accepted => ?_, fun _ _ => ⟨core, packed, fun phys => ?_⟩⟩
-  · subst accepted
+  refine ⟨fun settledDecls => ?_, fun _ _ => ⟨core, packed, fun phys => ?_⟩⟩
+  · subst settledDecls
     obtain ⟨rest, run0⟩ := of_bodyAt hrun
     rw [Twin.Body.Kernel.inductive.check_block.eq_body] at run0
     obtain ⟨⟨checks, taken⟩, mid, takeRun, run1⟩ := body_bind_ok run0
@@ -2903,10 +2903,10 @@ theorem inductive_checked_block_runP {s s' : parse.Input} {k : Model.K} {g : Rep
     exact ⟨fail, packed, phys⟩
   have post := check_block_neutral_runP hin hin₁ hinv lowered shape hq₁ hrun₁
   have env : s₁.env = s.env := by rw [shape]
-  refine ⟨fun accepted => ?_, fun err refused => ?_⟩
+  refine ⟨fun settledDecls => ?_, fun err refused => ?_⟩
   · obtain ⟨b, sp, rs, raws, rows', den, spelled, unpoisoned, denote, fresh, table, nodup, rowsOf, checks, cone,
       safeRefs, mentions, witness, store, partialShape, live, caches, jobs, identity, spk, cached, grow, frame,
-      reads, kept, packed, count, physKeep⟩ := post.1 accepted
+      reads, kept, packed, count, physKeep⟩ := post.1 settledDecls
     refine ⟨b, sp, rs, raws, rows', den, spelled, unpoisoned, denote, fresh, table, nodup, rowsOf, checks,
       cone, safeRefs, mentions, BlockResolutionWitness.of_lowered shape declared witness, store, partialShape, live,
       caches, jobs, identity, spk, cached, grow₁.trans grow, BlockFrame.of_lowered shape frame, reads,

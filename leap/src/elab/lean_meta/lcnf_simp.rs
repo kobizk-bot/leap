@@ -1729,6 +1729,39 @@ enum IntrSubst {
     Arg(Obj<LcnfArg>),
 }
 
+struct CtorDiscrEntry {
+    ctor_name: Obj<Name>,
+    us: Obj<List<Level>>,
+    args: Obj<Array<LcnfArg>>,
+    discr: Obj<FVarId>,
+}
+
+#[inline]
+fn ctor_discr_key(name: Ref<'_, Name>, num_args: usize) -> u64 {
+    hash_mix(lean_rt::name::hash(name), num_args as u64)
+}
+
+#[inline]
+fn ctor_args_quick_match(a: Ref<'_, Array<LcnfArg>>, b: Ref<'_, Array<LcnfArg>>) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    for i in 0..a.len() {
+        match (a.get(i).unwrap().view(), b.get(i).unwrap().view()) {
+            (LcnfArgView::Fvar(f1), LcnfArgView::Fvar(f2)) => {
+                if !f1.fvar_id().same(f2.fvar_id()) && !lean_rt::name::eq(f1.fvar_id(), f2.fvar_id()) {
+                    return false;
+                }
+            }
+            (LcnfArgView::Fvar(_), LcnfArgView::Erased) | (LcnfArgView::Erased, LcnfArgView::Fvar(_)) => {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
 struct SimpRunner<'a> {
     c_ctx: Ref<'a, LcnfCompilerContext>,
     c_st: Ref<'a, StRef<CompilerMState>>,
@@ -1754,7 +1787,8 @@ struct SimpRunner<'a> {
     binder_renaming: FVarMap<Obj<Name>>,
     fun_decl_info: FVarMap<FunDeclInfo>,
     discr_ctor: FVarMap<RustCtorInfo>,
-    ctor_discr: Vec<(Obj<Expr>, Obj<FVarId>)>,
+    ctor_discr: Vec<(u64, CtorDiscrEntry)>,
+    ctor_discr_index: FxHashMap<u64, SmallVec<[usize; 2]>>,
     inline_stack_occs: FVarMap<u64>,
     intr_sub: FVarMap<IntrSubst>,
     expr_memo: FxHashMap<ObjId, Obj<Expr>>,
@@ -1769,6 +1803,7 @@ impl<'a> SimpRunner<'a> {
         self.fun_decl_info.clear();
         self.discr_ctor.clear();
         self.ctor_discr.clear();
+        self.ctor_discr_index.clear();
         self.inline_stack_occs.clear();
         self.simplified = false;
     }
@@ -1776,67 +1811,6 @@ impl<'a> SimpRunner<'a> {
     #[inline]
     fn mark_simplified(&mut self) {
         self.simplified = true;
-    }
-
-    /// Fast pre-check for `ConstantFold.builtinFolders` that avoids `flush_and_reload`
-    /// (and pinning `orig_c_st`) on the >95% of arithmetic/relation/conversion ops whose
-    /// arguments are distinct non-literal variables.
-    fn can_builtin_folder_fire(&self, name: Ref<'_, Name>, args: Ref<'_, Array<LcnfArg>>) -> bool {
-        fn is_name_1(n: Ref<'_, Name>, a: &str) -> bool {
-            match n.view() {
-                NameView::Str(s) => s.str().bytes() == a.as_bytes() && matches!(s.pre().view(), NameView::Anonymous),
-                _ => false,
-            }
-        }
-        fn is_name_2(n: Ref<'_, Name>, a: &str, b: &str) -> bool {
-            match n.view() {
-                NameView::Str(s) => s.str().bytes() == b.as_bytes() && is_name_1(s.pre(), a),
-                _ => false,
-            }
-        }
-        if is_name_1(name, "getObjTagNat") {
-            return true;
-        }
-        let is_list_to_array = is_name_2(name, "List", "toArray");
-        let is_task_get = is_name_2(name, "Task", "get");
-        let mut fvars: SmallVec<[Ref<'_, FVarId>; 4]> = SmallVec::new();
-        for i in 0..args.len() {
-            if let LcnfArgView::Fvar(f) = args.get(i).unwrap().view() {
-                let fv = f.fvar_id();
-                if !is_list_to_array && !is_task_get {
-                    for &prev in &fvars {
-                        if prev.same(fv) || lean_rt::name::eq(prev, fv) {
-                            return true;
-                        }
-                    }
-                }
-                fvars.push(fv);
-                if let Some(let_decl) = self.overlay.find_let(fv) {
-                    match let_decl.value().view() {
-                        LcnfLetValueView::Lit(_) if !is_list_to_array && !is_task_get => return true,
-                        LcnfLetValueView::Const(c) => {
-                            let cn = c.decl_name();
-                            if is_list_to_array {
-                                if is_name_2(cn, "List", "nil") || is_name_2(cn, "List", "cons") {
-                                    return true;
-                                }
-                            } else if is_task_get {
-                                if is_name_2(cn, "Task", "pure") {
-                                    return true;
-                                }
-                            } else if is_name_2(cn, "Bool", "true")
-                                || is_name_2(cn, "Bool", "false")
-                                || is_name_2(cn, "Char", "ofNat")
-                            {
-                                return true;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        false
     }
 
     fn flush_and_reload<C: Core, T>(
@@ -3088,10 +3062,18 @@ impl<'a> SimpRunner<'a> {
                 ctor_args.push(Obj::<LcnfArg>::fvar(p.fvar_id().to_owned()));
             }
             let args_arr = Obj::array_of(ctor_args.into_iter());
-            let ctor_lv = Obj::<LcnfLetValue>::const_(ctor_name.to_owned(), us, args_arr.clone());
-            if let Some(ctor_e) = let_value_to_expr(rt, ctor_lv.borrow())? {
-                self.ctor_discr.push((ctor_e, discr.to_owned()));
-            }
+            let kh = ctor_discr_key(ctor_name, args_arr.borrow().len());
+            let idx = self.ctor_discr.len();
+            self.ctor_discr.push((
+                kh,
+                CtorDiscrEntry {
+                    ctor_name: ctor_name.to_owned(),
+                    us,
+                    args: args_arr.clone(),
+                    discr: discr.to_owned(),
+                },
+            ));
+            self.ctor_discr_index.entry(kh).or_default().push(idx);
             RustCtorInfo::Ctor { val: ctor_val, num_params, args: args_arr }
         } else {
             let mut ctor_args: Vec<Obj<LcnfArg>> = Vec::with_capacity(num_params + fields.len());
@@ -3120,7 +3102,16 @@ impl<'a> SimpRunner<'a> {
                 self.discr_ctor.remove(discr);
             }
         }
-        self.ctor_discr.truncate(saved.1);
+        while self.ctor_discr.len() > saved.1 {
+            if let Some((kh, _)) = self.ctor_discr.pop() {
+                if let Some(bucket) = self.ctor_discr_index.get_mut(&kh) {
+                    bucket.pop();
+                    if bucket.is_empty() {
+                        self.ctor_discr_index.remove(&kh);
+                    }
+                }
+            }
+        }
     }
 
     // ---- SimpValue: simpProj?, simpAppApp?, simpCtorDiscr?, applyImplementedBy? ----
@@ -3186,26 +3177,47 @@ impl<'a> SimpRunner<'a> {
             }
             LcnfLetValueView::Const(c) => {
                 if !self.ctor_discr.is_empty() {
-                    let Some(is_ctor) = env::is_ctor_in_env(rt, self.env.borrow(), c.decl_name())? else {
-                        return Err(SimpErr::BailToLean);
-                    };
-                    if is_ctor {
-                        if let Some(ce) = let_value_to_expr(rt, e)? {
-                            let mut matched_discr: Option<Obj<FVarId>> = None;
-                            for (k, discr) in self.ctor_discr.iter().rev() {
-                                if terms::expr_eq(rt, k.borrow(), ce.borrow(), false)? {
-                                    matched_discr = Some(discr.clone());
-                                    break;
-                                }
+                    let kh = ctor_discr_key(c.decl_name(), c.args().len());
+                    if let Some(bucket) = self.ctor_discr_index.get(&kh) {
+                        let mut matched: Option<(Obj<FVarId>, Obj<Expr>)> = None;
+                        let mut ce_cache: Option<Obj<Expr>> = None;
+                        for &idx in bucket.iter().rev() {
+                            let entry = &self.ctor_discr[idx].1;
+                            if !(entry.ctor_name.borrow().same(c.decl_name())
+                                || lean_rt::name::eq(entry.ctor_name.borrow(), c.decl_name()))
+                            {
+                                continue;
                             }
-                            if let Some(discr) = matched_discr {
-                                if let Some(d_ty) = self.overlay.get_type(discr.borrow()) {
-                                    let ce_ty = self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
-                                        unwrap_est(lean_rt::calls::lcnf_infer_type(rt, ce.clone(), cc, cs, coc, cos, Erased)?)
-                                    })?;
-                                    if lean_rt::calls::lcnf_eqv_types(rt, d_ty, ce_ty)? {
-                                        return Ok(Some(Obj::<LcnfLetValue>::fvar(discr, Obj::array_of(std::iter::empty()))));
-                                    }
+                            if !ctor_args_quick_match(entry.args.borrow(), c.args()) {
+                                continue;
+                            }
+                            let ce = match ce_cache.as_ref() {
+                                Some(x) => x.clone(),
+                                None => {
+                                    let Some(x) = let_value_to_expr(rt, e)? else { break; };
+                                    ce_cache = Some(x.clone());
+                                    x
+                                }
+                            };
+                            let entry_lv = Obj::<LcnfLetValue>::const_(
+                                entry.ctor_name.clone(),
+                                entry.us.clone(),
+                                entry.args.clone(),
+                            );
+                            if let Some(entry_e) = let_value_to_expr(rt, entry_lv.borrow())?
+                                && terms::expr_eq(rt, entry_e.borrow(), ce.borrow(), false)?
+                            {
+                                matched = Some((entry.discr.clone(), ce));
+                                break;
+                            }
+                        }
+                        if let Some((discr, ce)) = matched {
+                            if let Some(d_ty) = self.overlay.get_type(discr.borrow()) {
+                                let ce_ty = self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
+                                    unwrap_est(lean_rt::calls::lcnf_infer_type(rt, ce.clone(), cc, cs, coc, cos, Erased)?)
+                                })?;
+                                if lean_rt::calls::lcnf_eqv_types(rt, d_ty, ce_ty)? {
+                                    return Ok(Some(Obj::<LcnfLetValue>::fvar(discr, Obj::array_of(std::iter::empty()))));
                                 }
                             }
                         }
@@ -4577,29 +4589,51 @@ impl<'a> SimpRunner<'a> {
                     self.mark_simplified();
                     return self.simp_code(rt, k);
                 }
-                if let LcnfLetValueView::Const(cc) = decl.borrow().value().view()
-                    && smap_contains_name(self.folders.borrow(), cc.decl_name())
-                    && (!self.builtin_only_folders || self.can_builtin_folder_fire(cc.decl_name(), cc.args()))
-                {
-                    let d_owned = decl.clone();
-                    let folders = self.folders.clone();
-                    let folded = self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
-                        unwrap_est(lean_rt::calls::lcnf_apply_folders(
+                if let LcnfLetValueView::Const(cc) = decl.borrow().value().view() {
+                    let fallback_to_lean = if self.builtin_only_folders {
+                        match super::lcnf_const_fold::try_builtin_constant_fold(
                             rt,
-                            d_owned,
-                            folders.borrow(),
-                            cc,
-                            cs,
-                            coc,
-                            cos,
-                            Erased,
-                        )?)
-                    })?;
-                    if let Some(arr) = folded.borrow().get() {
-                        self.mark_simplified();
-                        let nk = self.simp_code(rt, k)?;
-                        let decls: Vec<Obj<LcnfCodeDecl>> = arr.iter().map(|d| d.to_owned()).collect();
-                        return Ok(self.attach_code_decls(&decls, nk));
+                            self.env.borrow(),
+                            self.phase,
+                            &mut self.overlay,
+                            cc.decl_name(),
+                            cc.args(),
+                        )? {
+                            super::lcnf_const_fold::ConstFoldOut::None => false,
+                            super::lcnf_const_fold::ConstFoldOut::Folded { mut aux, value } => {
+                                let ty = decl.borrow().type_().to_owned();
+                                let new_decl = self.update_let_decl(decl.borrow(), ty, value);
+                                aux.push(Obj::<LcnfCodeDecl>::let_(new_decl));
+                                self.mark_simplified();
+                                let nk = self.simp_code(rt, k)?;
+                                return Ok(self.attach_code_decls(&aux, nk));
+                            }
+                            super::lcnf_const_fold::ConstFoldOut::FallbackToLean => true,
+                        }
+                    } else {
+                        smap_contains_name(self.folders.borrow(), cc.decl_name())
+                    };
+                    if fallback_to_lean {
+                        let d_owned = decl.clone();
+                        let folders = self.folders.clone();
+                        let folded = self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
+                            unwrap_est(lean_rt::calls::lcnf_apply_folders(
+                                rt,
+                                d_owned,
+                                folders.borrow(),
+                                cc,
+                                cs,
+                                coc,
+                                cos,
+                                Erased,
+                            )?)
+                        })?;
+                        if let Some(arr) = folded.borrow().get() {
+                            self.mark_simplified();
+                            let nk = self.simp_code(rt, k)?;
+                            let decls: Vec<Obj<LcnfCodeDecl>> = arr.iter().map(|d| d.to_owned()).collect();
+                            return Ok(self.attach_code_decls(&decls, nk));
+                        }
                     }
                 }
                 if let Some(fun_decl) = self.eta_poly_app(rt, decl.borrow())? {
@@ -5088,6 +5122,7 @@ lean_rt::prim! {
             fun_decl_info: FVarMap::new(),
             discr_ctor: FVarMap::new(),
             ctor_discr: Vec::new(),
+            ctor_discr_index: FxHashMap::default(),
             inline_stack_occs: FVarMap::new(),
             intr_sub: FVarMap::new(),
             expr_memo: FxHashMap::default(),

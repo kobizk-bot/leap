@@ -31,7 +31,7 @@ soundness for the extracted Rust NBE evaluator (`Kernel.nbe.Engine`):
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean
-open Leap.EndStatement (LocalTele ExprDenotes)
+open Leap.EndStatement (LocalContext ExprDenotes)
 open Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
@@ -183,7 +183,7 @@ theorem nbe_eval_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
             WorldAgreesC W g (fun c => CEnvNames W.node σ c ∨ CTermNames W.node e c) L →
             ∀ {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
               (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat) {m : Nat}
-              (Ξ : LocalTele L.ζ ps₀.length k m)
+              (Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m)
               (ls : Param ps₀.length → Level L.ps.length) (sub : Subst L.ζ L.ps.length k n)
               (e' : Expr L.ζ ps₀.length k),
               (L.E[Γ] ⊢ ok) →
@@ -311,7 +311,7 @@ theorem nbe_infer_full_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx
             WorldAgreesC W g (fun c => CEnvNames W.node σ c ∨ CTermNames W.node e c) L →
             L.ps = Δ.params → L.unsafe_ = false →
             ∀ {n k : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-              (Ξ : LocalTele L.ζ L.ps.length k n) (sub : Subst L.ζ L.ps.length k n),
+              (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (sub : Subst L.ζ L.ps.length k n),
               (L.E[Γ] ⊢ ok) →
               CtxEquiv L.E Ξ.toCtx Γ →
               SubstEquiv L.E Γ sub Ξ.letSubst →
@@ -383,7 +383,7 @@ theorem nbe_infer_io_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
             WorldAgreesC W g (fun c => CEnvNames W.node σ c ∨ CTermNames W.node e c) L →
             ∀ {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
               (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat) {m : Nat}
-              (Ξ : LocalTele L.ζ ps₀.length k m)
+              (Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m)
               (ls : Param ps₀.length → Level L.ps.length) (sub : Subst L.ζ L.ps.length k n)
               (e' : Expr L.ζ ps₀.length k),
               (L.E[Γ] ⊢ ok) →
@@ -884,7 +884,7 @@ theorem nbe_eval_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ct
             WorldAgreesC W g (Form.inputNames W Δ' (.eval σ e a)) L →
             ∀ {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
               (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat) {m : Nat}
-              (Ξ : LocalTele L.ζ ps₀.length k m) (φ : U32 → Option (Var k))
+              (Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m) (φ : U32 → Option (Var k))
               (ls : Param ps₀.length → Level L.ps.length) (sub : Subst L.ζ L.ps.length k n)
               (e' : Expr L.ζ ps₀.length k),
               (L.E[Γ] ⊢ ok) →
@@ -989,7 +989,7 @@ theorem nbe_infer_full_locals_sound {W : World} {g : GenContextC} {G : Ghost} {�
             WorldAgreesC W g (Form.inputNames W Δ' (.infer .full σ e τ)) L →
             L.ps = Δ.params → L.unsafe_ = false →
             ∀ {n k : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-              (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+              (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
               (sub : Subst L.ζ L.ps.length k n),
               (L.E[Γ] ⊢ ok) →
               CtxEquiv L.E Ξ.toCtx Γ →
@@ -1049,7 +1049,7 @@ theorem nbe_infer_io_locals_sound {W : World} {g : GenContextC} {G : Ghost} {Δ 
             WorldAgreesC W g (Form.inputNames W Δ' (.infer .io σ e τ)) L →
             ∀ {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
               (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat) {m : Nat}
-              (Ξ : LocalTele L.ζ ps₀.length k m) (φ : U32 → Option (Var k))
+              (Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m) (φ : U32 → Option (Var k))
               (ls : Param ps₀.length → Level L.ps.length) (sub : Subst L.ζ L.ps.length k n)
               (e' : Expr L.ζ ps₀.length k),
               (L.E[Γ] ⊢ ok) →

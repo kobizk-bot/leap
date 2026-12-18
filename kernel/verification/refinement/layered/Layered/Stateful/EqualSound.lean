@@ -1502,29 +1502,6 @@ private theorem block_names_match {s : parse.Input} {raw : List declaration.Indu
       | cons h ht step => exact .cons h step
     exact .cons h.1 (cat (ctors h.2.2.2.2.1) ih)
 
-private theorem name_mem_raw {s : parse.Input} {raw : List U32} {model : List Model.Name}
-    (h : List.Forall₂ (DenotesName s) raw model) {nm : Model.Name} (member : nm ∈ model) :
-    ∃ h ∈ raw, DenotesName s h nm := by
-  induction h with
-  | nil => simp at member
-  | @cons x y xs ys d rest ih =>
-    rcases List.mem_cons.mp member with rfl | member
-    · exact ⟨x, List.mem_cons_self, d⟩
-    · obtain ⟨w, hw, hnm⟩ := ih member
-      exact ⟨w, List.mem_cons_of_mem _ hw, hnm⟩
-
-private theorem names_nodup_of_denotes {s : parse.Input} (keys : NameKeysOK s.env)
-    {raw : List U32} {model : List Model.Name} (h : List.Forall₂ (DenotesName s) raw model)
-    (unique : raw.Nodup) : model.Nodup := by
-  induction h with
-  | nil => exact List.nodup_nil
-  | @cons a nm as_ ns ha tail ih =>
-    obtain ⟨none, rest⟩ := List.nodup_cons.mp unique
-    refine List.nodup_cons.mpr ⟨?_, ih rest⟩
-    intro duplicate
-    obtain ⟨w, hw, hnm⟩ := name_mem_raw tail duplicate
-    exact none (DenotesName.inj keys ha hnm ▸ hw)
-
 /-- `identical_block` returning `.Ok true` certifies that `block` denotes a `Model.BlockDecl`
 satisfying `Model.Identical k.entries (.inductive block.params.val types)`. -/
 theorem identical_block_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepGhost}
@@ -1568,7 +1545,7 @@ theorem identical_block_sound_of_facts {s : parse.Input} {k : Model.K} {g : RepG
   have memberNames := names_forall₂_functional denNames (type_names_match den)
   have allNames := block_names_match den
   obtain ⟨hp, _⟩ := hrep
-  have nodup := names_nodup_of_denotes hp.keys allNames unique
+  have nodup := DenotesName.nodup hp.keys allNames unique
   have someType : types ≠ [] := by
     intro nil
     have len := den.length_eq
@@ -1846,7 +1823,7 @@ private theorem identical_mutual_definitions_checked {s : parse.Input} {k : Mode
           have len := den.length_eq
           rw [nil, List.length_nil] at len
           exact rawNonempty (List.length_eq_zero_iff.mp len)
-        exact ⟨model, den, modelNonempty, names_nodup_of_denotes hp.keys related rawUnique, rows⟩
+        exact ⟨model, den, modelNonempty, DenotesName.nodup hp.keys related rawUnique, rows⟩
 
 /-- `identical_mutual_definitions` returning `.Ok true` certifies that `defs` denotes a
 `List Model.MutualDef` satisfying `Model.Identical k.entries (.mutualDefs mDefs sf)`. -/

@@ -1892,8 +1892,13 @@ unsafe impl Send for Persistent {}
 unsafe impl Sync for Persistent {}
 
 impl Persistent {
-    /// `o` when it is persistent, which reads its header.
-    pub fn of(o: Ref<'static>) -> Option<Self> { o.is_persistent().then_some(Self(o)) }
+    /// A registered image is persistent by construction. Consult its address range before
+    /// reading a header so an unused image field can stay off the resident set.
+    pub fn of(o: Ref<'static>) -> Option<Self> {
+        (SpanLookup::new().is_immutable(o.addr()) || o.is_persistent()).then_some(Self(o))
+    }
+    /// An owned handle without touching the persistent object's reference count.
+    pub fn to_obj(self) -> Obj { Obj(self.0.0, std::marker::PhantomData) }
     /// [`empty_array`].
     #[inline(always)]
     pub fn empty_array() -> Self { Self(empty_array()) }
@@ -1938,8 +1943,7 @@ pub struct LastingArray {
 impl LastingArray {
     #[inline]
     pub fn repeated(field: Persistent, len: usize) -> Self {
-        let o = field.0.0;
-        let array = Obj::<crate::view::Array<Any>>::array_of((0..len).map(|_| Obj(o, std::marker::PhantomData))).erase();
+        let array = Obj::<crate::view::Array<Any>>::array_of((0..len).map(|_| field.to_obj())).erase();
         Self { array: Root::from(array), counted: Vec::new() }
     }
     #[inline]
@@ -3925,6 +3929,9 @@ mod tests {
         // Must short-circuit via range table without dereferencing `unmapped`.
         mark_persistent(unmapped);
         mark_mt(unmapped);
+        let entry = Persistent::of(Ref(unmapped, std::marker::PhantomData)).expect("registered image");
+        let wrapper = Obj::ctor(0, [entry.to_obj()], 0).persist();
+        assert_eq!(wrapper.field(0).addr(), base + 0x100);
         unregister_immutable_range(base, 4096);
         assert!(!is_in_immutable_range(base + 0x100));
     }

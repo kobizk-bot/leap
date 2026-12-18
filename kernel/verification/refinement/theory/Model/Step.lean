@@ -1017,7 +1017,7 @@ theorem reads_mentions_in_dom {ζ : Metalean.Sigs} {E : Metalean.Env ζ}
     {R : Metalean.HeadRuleSet ζ}
     {pre : Quiver.Hom Metalean.Checker.Value.punitEnv.as E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {n m : Nat} {Ξ : Leap.EndStatement.LocalTele ζ ps.length n m}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : Nat → Option (Metalean.Var n)}
     {t : Term} {e : Metalean.Expr ζ ps.length n}
     (hr : Reads E R ρ ps hnd Ξ φ t e) :

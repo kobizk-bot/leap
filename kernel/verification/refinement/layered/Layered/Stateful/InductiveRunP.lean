@@ -131,10 +131,10 @@ theorem inductive_add_typed_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
         Rep s' { k with entries := k.entries ++ [⟨.inductive b.params b.types, rs, true, sp⟩] } g' ctr) ∧
     (∀ err, result = .Err err → IndFailCore s k g ctr s') := by
   have post := inductive_checked_block_runP (BlockInputNeutral.of_rep hrep) hinv hq hrun
-  refine ⟨fun accepted => ?_, fun err refused => ?_⟩
+  refine ⟨fun settledDecls => ?_, fun err refused => ?_⟩
   · obtain ⟨b, sp, rs, raws, rows', den, spelled, unpoisoned, denote, -, table, -, rowsOf, checks, cone, -,
       mentions, witness, store, -, -, caches, jobs, identity, -, -, grow, frame, reads, kept, -, -, physKeep⟩ :=
-      post.1 accepted
+      post.1 settledDecls
     refine ⟨b, sp, rs, { g with rows := rows' }, den, spelled, rowsOf, checks, cone, grow, rfl, ?_⟩
     exact ⟨unpoisoned, hrep.2.1, physKeep hrep.2.2.1,
       RepRows.of_checked_block hrep.2.2.2.1 grow store denote table mentions witness identity,
@@ -179,8 +179,8 @@ theorem declare_inductive_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost}
     · intro e he
       cases he
       exact core
-  | Ok accepted =>
-    cases accepted
+  | Ok settledDecls =>
+    cases settledDecls
     obtain ⟨b, sp, rs, g', den, spelled, rowsOf, checks, cone, grow, marks, rep⟩ := post.1 rfl
     have rep' := (finish_package_frame (s₀ := s) fin).2.2.2.2.2.2.2.2 rep
     have grow' : ArenasExtend s s' := by

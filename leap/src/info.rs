@@ -2627,7 +2627,7 @@ impl Info {
         let (mut prefix, mut layer) = (0, 0);
         let mut saved = None;
         for &m in &sources[..split] {
-            if !views.has_source(m) || (m != ALWAYS && !visible.contains(m)) { continue; }
+            if (m != ALWAYS && !visible.contains(m)) || !views.has_source(m) { continue; }
             (m, m == ALWAYS || modules.sees_entry(visible, m, || true)).hash(&mut hash);
             let key = hash.finish();
             dependencies.push((m, key));
@@ -2690,7 +2690,7 @@ impl Info {
         let (mut prefix, mut layer) = (0, 0);
         let mut saved = None;
         for &m in &sources[..split] {
-            if !views.has_source(m) || (m != ALWAYS && !visible.contains(m)) { continue; }
+            if (m != ALWAYS && !visible.contains(m)) || !views.has_source(m) { continue; }
             (m, m == ALWAYS || modules.sees_entry(visible, m, || true)).hash(&mut hash);
             let key = hash.finish();
             dependencies.push(m);
@@ -2780,7 +2780,7 @@ impl Info {
         if let Some(flat) = &self.views.base_flat {
             for ds in flat.dep_sources() {
                 let m = ds.module;
-                if ds.inst_runs_len == 0 || self.views.sources.contains_key(&m) || (m != ALWAYS && !visible.contains(m)) {
+                if ds.inst_runs_len == 0 || (m != ALWAYS && !visible.contains(m)) || self.views.sources.contains_key(&m) {
                     continue;
                 }
                 let see_priv = m == ALWAYS || modules.sees_entry(visible, m, || true);

@@ -276,7 +276,7 @@ structure HostStep {A : ABI} {p : Nat} {code : CodeTable A} (H : Host A) (ops : 
 
 /-- A run of build `b`'s session process on host `H`: its log, and the resources before each label
 (`states 0` at the start, `states log.length` at the end), with one host step between each adjacent pair. -/
-structure Run (b : BuildIdentity) (H : Host sessionABI) where
+structure Run (b : Leap.Statement.BuildIdentity) (H : Host sessionABI) where
   p : Nat
   code : CodeTable sessionABI
   atom : AtomicExecution p
@@ -284,19 +284,19 @@ structure Run (b : BuildIdentity) (H : Host sessionABI) where
   states : Nat → Resources code p
   step : ∀ (j : Nat) (hj : j < log.length),
     HostStep H (sessionPublicOps p) atom (log.take j) (states j) log[j] (states (j + 1))
-  start : ProcessStart (states 0) HostState.empty
+  start : ProcessStart (states 0) Leap.Statement.HostState.empty
   pinned : CodePinned code sessionEntryCode
 
 /-- The files of a run before its `j`-th label. -/
-def Run.filesAt {b : BuildIdentity} {H : Host sessionABI} (r : Run b H) (j : Nat) : FileState :=
+def Run.filesAt {b : Leap.Statement.BuildIdentity} {H : Host sessionABI} (r : Run b H) (j : Nat) : FileState :=
   (r.states j).cells.files
 
 /-- The returned public calls of a run, in return order. -/
-def Run.transcript {b : BuildIdentity} {H : Host sessionABI} (r : Run b H) : Leap.Statement.Transcript :=
+def Run.transcript {b : Leap.Statement.BuildIdentity} {H : Host sessionABI} (r : Run b H) : Leap.Statement.Transcript :=
   (projectLeaveReturns r.log).map fun x => (⟨x.1, x.2⟩ : Leap.Statement.Event)
 
 /-- The caller of a run respects Rust's ownership discipline at the public boundary. -/
-abbrev Run.WellBehavedCaller {b : BuildIdentity} {H : Host sessionABI} (r : Run b H) : Prop :=
+abbrev Run.WellBehavedCaller {b : Leap.Statement.BuildIdentity} {H : Host sessionABI} (r : Run b H) : Prop :=
   Leap.Statement.WellBehavedCaller sessionDiscipline r.log
 
 end Leap.EndStatement

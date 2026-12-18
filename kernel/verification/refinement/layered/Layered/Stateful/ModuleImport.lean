@@ -56,7 +56,7 @@ open Aeneas Aeneas.Std Result Kernel
 open Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms
 open Layered.Sim Layered.Check Layered.Session
 open Leap.Host (Cursor)
-open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram FreshDraw)
+open Leap.Statement hiding Declared
 
 /-! ### Reader helpers R2–R8 (`manifest`, `arena`, `decls`) -/
 
@@ -500,11 +500,11 @@ theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g 
     {refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
     (hrep : RepM s k g ctr) (hinv : OpenImportInv k₀ k M)
     (hidx : UInt32.ofNat rawMod.index.val = M.index)
-    (htool : digestOfArray rawMod.toolchain = M.toolchain)
+    (htool : MultiProcess.digestOfArray rawMod.toolchain = M.toolchain)
     (hcall : parse.artifact.manifest.read_references rd s rawMod = .ok (.Ok refs, rd')) :
     ∃ sparse,
-      ModuleWire.readVec 36 ModuleWire.readDependency (bytesOfU8List rd.remaining.val) =
-        some (sparse, bytesOfU8List rd'.remaining.val) ∧
+      ModuleWire.readVec 36 ModuleWire.readDependency (MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (sparse, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
       (sparse.map Prod.fst).Nodup ∧
       List.Forall₂
         (fun art pair =>
@@ -514,7 +514,7 @@ theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g 
             idx ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧
             k.artifactOf idx = some mArt ∧
             strToUTF8? art.«name» = some pair.1 ∧
-            digestOfArray art.hash = pair.2 ∧
+            MultiProcess.digestOfArray art.hash = pair.2 ∧
             mArt.name = pair.1 ∧ mArt.hash = pair.2 ∧ mArt.toolchain = M.toolchain)
         refs.val sparse := by
   obtain ⟨refsL, hreads, hout, hdistinct, hrefAt⟩ := read_references_fields hcall
@@ -605,9 +605,9 @@ theorem import_manifest_references_sim {s : parse.Input} {k₀ k : Model.KM} {g 
       rcases List.mem_cons.mp hinClosure with same | rest
       · exact absurd same hnotIdx
       · exact rest
-    have heqv : digestOfArray ref.2.2.hash = ref.1.2 := by
-      have harr : (digestOfArray ref.2.2.hash).toArray = ref.1.2.toArray := hhash.symm
-      exact (Vector.toArray_inj (xs := digestOfArray ref.2.2.hash) (ys := ref.1.2)).mp harr
+    have heqv : MultiProcess.digestOfArray ref.2.2.hash = ref.1.2 := by
+      have harr : (MultiProcess.digestOfArray ref.2.2.hash).toArray = ref.1.2.toArray := hhash.symm
+      exact (Vector.toArray_inj (xs := MultiProcess.digestOfArray ref.2.2.hash) (ys := ref.1.2)).mp harr
     refine ⟨ref.2.1, UInt32.ofNat ref.2.1.val, mArt, rfl, hart, ?_, hmArt, ?_, heqv, hnameEq,
       hiamHash.symm.trans heqv, ?_⟩
     · rw [hclosK]
@@ -1989,7 +1989,7 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
     (hp : RepPacked s rows)
     (hempty : arows.names.val = [] ∧ arows.levels.val = [] ∧ arows.level_parameters.val = [])
     (hwire : (do
-      let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (bytesOfU8List rd.remaining.val)
+      let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (MultiProcess.bytesOfU8List rd.remaining.val)
       let (ls, rest₂) ← ModuleWire.readVec 1 ModuleWire.readLevel rest₁
       pure ((ns, ls), rest₂)) = some ((nRecs, lRecs), rest))
     (hdecN : Model.decodeNameTable nRecs = some decNames)
@@ -1999,7 +1999,7 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
     (∀ k : Model.KM, RepViews s k rows → RepViews s' k rows) ∧
     s'.views = s.views ∧
     arows'.declarations = arows.declarations ∧ arows'.terms = arows.terms ∧
-    bytesOfU8List rd'.remaining.val = rest ∧
+    MultiProcess.bytesOfU8List rd'.remaining.val = rest ∧
     List.Forall₂ (DenotesName s') arows'.names.val decNames.toList ∧
     List.Forall₂ (DenotesLevel s') arows'.levels.val decLevels.toList ∧
     (∀ h ∈ arows'.names.val, h.val < arenaLen s'.env.names) ∧
@@ -2011,7 +2011,7 @@ theorem import_read_tables_sim {s s' : parse.Input} {rows : U32 → Option env.D
   obtain ⟨ls, levelWire, _⟩ := levelRead.decoded
   have nCount := reader_count_fields (by decide : 0 < (1#usize).val) countN
   have lCount := reader_count_fields (by decide : 0 < (1#usize).val) countL
-  change ModuleWire.readCount 1 (bytesOfU8List rd.remaining.val) =
+  change ModuleWire.readCount 1 (MultiProcess.bytesOfU8List rd.remaining.val) =
     some (nc.val, remainingBytes nameStart) at nCount
   change ModuleWire.readCount 1 (remainingBytes middle) =
     some (lc.val, remainingBytes levelStart) at lCount
@@ -2072,7 +2072,7 @@ def directoryGroup : ModuleWire.BlockGroup → parse.artifact.decls.Group
 def BlockAddressesAt (addresses : List (Array Std.U8 32#usize × U32)) (off : Nat)
     (blk : ModuleWire.DirBlock) : Prop :=
   ∀ j < blk.members.length, ∃ hash i, addresses[off + j]? = some (hash, i) ∧
-    digestOfArray hash = blk.digest ∧ i.val = j
+    MultiProcess.digestOfArray hash = blk.digest ∧ i.val = j
 
 /-- The entries appended by one successful directory read. Display rows use the same local
 name table and imported tables as the physical reader. -/
@@ -3129,7 +3129,7 @@ private theorem directoryBlockAt_of_columns {blocks : List DirectoryBlockRead}
     · rw [digests]
       exact directoryColumnAt (fun _ x => (x.digest, x.member)) bAt mAt
     · apply Vector.toArray_inj.mp
-      simpa only [digestOfArray, DirectoryBlockRead.record, Array.toArray_toList] using
+      simpa only [MultiProcess.digestOfArray, DirectoryBlockRead.record, Array.toArray_toList] using
         congrArg List.toArray ((aligned blk inBlocks).2.2.1 item (List.mem_of_getElem? mAt))
     · rw [List.getElem?_map, mAt, Option.map_some, List.getElem?_range'] at idx
       · simpa using idx
@@ -3167,8 +3167,8 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
     arows'.level_parameters = arows.level_parameters ∧ arows'.terms = arows.terms ∧
     ∃ dirBlocks : List ModuleWire.DirBlock,
       ModuleWire.readVec 37 (ModuleWire.readDirBlock (wireProvenanceOfRaw prov))
-        (bytesOfU8List rd.remaining.val) =
-        some (dirBlocks, bytesOfU8List rd'.remaining.val) ∧
+        (MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (dirBlocks, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
       (∀ b blk, dirBlocks[b]? = some blk →
         DirectoryBlockAt dir b ((dirBlocks.take b).map (·.members.length)).sum (b + 1)
           arows imported blk) ∧
@@ -3230,9 +3230,9 @@ private theorem readDirectoryWithNames {s s' : parse.Input} {rows : U32 → Opti
   simp only [hempty, List.nil_append, List.length_nil, Nat.zero_add, ← decls', ← displays'] at place
   let records := blocks.map DirectoryBlockRead.record
   have read : ModuleWire.readVec 37 (ModuleWire.readDirBlock (wireProvenanceOfRaw prov))
-      (bytesOfU8List rd.remaining.val) = some (records, bytesOfU8List rd'.remaining.val) := by
+      (MultiProcess.bytesOfU8List rd.remaining.val) = some (records, MultiProcess.bytesOfU8List rd'.remaining.val) := by
     have same : provenanceView prov = wireProvenanceOfRaw prov := by cases prov <;> rfl
-    simpa only [ModuleWire.reads, same, remainingBytes, bytesOfU8List, records] using parsed
+    simpa only [ModuleWire.reads, same, remainingBytes, MultiProcess.bytesOfU8List, records] using parsed
   have blockAt {b : Nat} {bl : ModuleWire.DirBlock} (hit : records[b]? = some bl) :
       ∃ raw, blocks[b]? = some raw ∧ raw.record = bl := by
     simp only [records, List.getElem?_map] at hit
@@ -4342,7 +4342,7 @@ theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.De
       imported.val[slot]? = some ir →
       storage.packed.MappedArtifactRows.declaration ir i = .ok (some h) →
       DenotesName s h (deps slot i.val))
-    (hwire : ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List rd.remaining.val) =
+    (hwire : ModuleWire.readVec 1 ModuleWire.readTerm (MultiProcess.bytesOfU8List rd.remaining.val) =
       some (tRecs, rest))
     (hdecT : Model.decodeTermTable decLevels tRecs = some decTerms)
     (hcall : parse.artifact.arena.read_terms s rd imported arows declBlocks declArities =
@@ -4350,13 +4350,13 @@ theorem import_read_terms_sim {s s' : parse.Input} {rows : U32 → Option env.De
     ArenasExtend s s' ∧ RepPacked s' rows ∧
     arows'.names = arows.names ∧ arows'.levels = arows.levels ∧
     arows'.level_parameters = arows.level_parameters ∧ arows'.declarations = arows.declarations ∧
-    bytesOfU8List rd'.remaining.val = rest ∧
+    MultiProcess.bytesOfU8List rd'.remaining.val = rest ∧
     List.Forall₂ (fun h st => DenotesTerm s' h (st.inst ν deps))
       arows'.terms.val decTerms.toList ∧
     ∀ h ∈ arows'.terms.val, h.val < termLen s'.t.scope := by
   obtain ⟨records, _, _, readWire, _, trace⟩ := read_terms_decoded hcall
-  change ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List rd.remaining.val) =
-    some (records.map Prod.fst, bytesOfU8List rd'.remaining.val) at readWire
+  change ModuleWire.readVec 1 ModuleWire.readTerm (MultiProcess.bytesOfU8List rd.remaining.val) =
+    some (records.map Prod.fst, MultiProcess.bytesOfU8List rd'.remaining.val) at readWire
   obtain ⟨wire, remaining⟩ := Prod.mk.inj (Option.some.inj (readWire.symm.trans hwire))
   have decode : decodeTermsFrom decLevels #[] (records.map Prod.fst) = some decTerms := by
     rwa [decodeTermsFrom_empty, wire]
@@ -5550,8 +5550,8 @@ private theorem blockReadPayloadFacts {br : parse.artifact.decls.BlockReader}
     (grows : ArenasExtend s s')
     (installed : ∀ d ∈ decoded, rows' d.name = some d) :
     ∃ pls,
-      ModuleWire.readMany size.val ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-        some (pls, bytesOfU8List rd'.remaining.val) ∧
+      ModuleWire.readMany size.val ModuleWire.readPayload (MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
       (∀ j < size.val, ∃ h d, br.rows.declarations.val[start.val + j]? = some h ∧ rows' h = some d) ∧
       (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
           (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name),
@@ -5617,8 +5617,8 @@ private theorem readBlockPackedFromFrames {br : parse.artifact.decls.BlockReader
         rows h = some raw ∨ ∃ j < size.val, br.rows.declarations.val[start.val + j]? = some h) ∧
       (res = .Ok () →
         ∃ pls,
-          ModuleWire.readMany size.val ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-            some (pls, bytesOfU8List rd'.remaining.val) ∧
+          ModuleWire.readMany size.val ModuleWire.readPayload (MultiProcess.bytesOfU8List rd.remaining.val) =
+            some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
           (∀ j < size.val, ∃ h d,
             br.rows.declarations.val[start.val + j]? = some h ∧ rows' h = some d) ∧
           (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
@@ -9297,8 +9297,8 @@ theorem import_read_block_sim {br : parse.artifact.decls.BlockReader}
         rows h = some raw ∨ ∃ j < size.val, br.rows.declarations.val[start.val + j]? = some h) ∧
       (res = .Ok () →
         ∃ pls,
-          ModuleWire.readMany size.val ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-            some (pls, bytesOfU8List rd'.remaining.val) ∧
+          ModuleWire.readMany size.val ModuleWire.readPayload (MultiProcess.bytesOfU8List rd.remaining.val) =
+            some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
           (∀ j < size.val, ∃ h d,
             br.rows.declarations.val[start.val + j]? = some h ∧ rows' h = some d) ∧
           (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
@@ -9386,8 +9386,8 @@ private theorem readBlocksPacked {arows : parse.artifact.arena.Rows}
         (res = .Ok () →
           ∃ payloads,
             ModuleWire.readMany ((dir.sizes.val.drop ordinal.val).map (·.val)).sum
-              ModuleWire.readPayload (bytesOfU8List rd.remaining.val) =
-              some (payloads, bytesOfU8List rd'.remaining.val) ∧
+              ModuleWire.readPayload (MultiProcess.bytesOfU8List rd.remaining.val) =
+              some (payloads, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
             (∀ j < ((dir.sizes.val.drop ordinal.val).map (·.val)).sum, ∃ key d,
               arows.declarations.val[index.val + j]? = some key ∧ post key = some d) ∧
             ∀ (names : Array Model.Name) (levels : Array Model.ULevel) (terms : Array Model.STerm)
@@ -9526,8 +9526,8 @@ private theorem readBlocksPackedAtStart {s s' : parse.Input} {rows : U32 → Opt
       (res = .Ok () →
         ∃ pls,
           ModuleWire.readMany ((dir.sizes.val.map (·.val)).sum) ModuleWire.readPayload
-            (bytesOfU8List rd.remaining.val) =
-            some (pls, bytesOfU8List rd'.remaining.val) ∧
+            (MultiProcess.bytesOfU8List rd.remaining.val) =
+            some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
           (∀ h ∈ arows.declarations.val, (rows' h).isSome) ∧
           (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
               (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name),
@@ -9605,8 +9605,8 @@ theorem import_read_blocks_sim {s s' : parse.Input} {rows : U32 → Option env.D
       (res = .Ok () →
         ∃ pls,
           ModuleWire.readMany ((dir.sizes.val.map (·.val)).sum) ModuleWire.readPayload
-            (bytesOfU8List rd.remaining.val) =
-            some (pls, bytesOfU8List rd'.remaining.val) ∧
+            (MultiProcess.bytesOfU8List rd.remaining.val) =
+            some (pls, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
           (∀ h ∈ arows.declarations.val, (rows' h).isSome) ∧
           (∀ (decNames : Array Model.Name) (decLevels : Array Model.ULevel) (decTerms : Array Model.STerm)
               (ν : Nat → Model.Name) (deps : Nat → Nat → Model.Name),
@@ -9757,7 +9757,7 @@ private theorem replayImportsAt {opened replayed : parse.Input}
       (fun raw wire => ∃ (i : U32) (id : Model.ModIdx) (art : Model.Installed),
         UInt32.ofNat i.val = id ∧ lookupArtifactMap opened.views.artifacts i = .ok (some raw) ∧
         id ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧ k.artifactOf id = some art ∧
-        strToUTF8? raw.«name» = some wire.1 ∧ digestOfArray raw.hash = wire.2 ∧
+        strToUTF8? raw.«name» = some wire.1 ∧ MultiProcess.digestOfArray raw.hash = wire.2 ∧
         art.name = wire.1 ∧ art.hash = wire.2 ∧ art.toolchain = M.toolchain)
       call.refs.val σ.referenced) :
     ∀ (slot : Nat) ir, call.imported.val[slot]? = some ir →
@@ -9836,7 +9836,7 @@ private theorem replayDependencyTables {s s' : parse.Input}
       (fun raw wire => ∃ (i : U32) (id : Model.ModIdx) (art : Model.Installed),
         UInt32.ofNat i.val = id ∧ lookupArtifactMap s.views.artifacts i = .ok (some raw) ∧
         id ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧ k.artifactOf id = some art ∧
-        strToUTF8? raw.«name» = some wire.1 ∧ digestOfArray raw.hash = wire.2 ∧
+        strToUTF8? raw.«name» = some wire.1 ∧ MultiProcess.digestOfArray raw.hash = wire.2 ∧
         art.name = wire.1 ∧ art.hash = wire.2 ∧ art.toolchain = M.toolchain)
       call.refs.val σ.referenced) :
     (∀ (slot : Nat) ir i h, call.imported.val[slot]? = some ir →
@@ -9901,7 +9901,7 @@ private theorem replayDeclRefBounds {s s' : parse.Input}
       (fun raw wire => ∃ (i : U32) (id : Model.ModIdx) (art : Model.Installed),
         UInt32.ofNat i.val = id ∧ lookupArtifactMap s.views.artifacts i = .ok (some raw) ∧
         id ∈ Model.closureOf' k (M.imports.map Prod.fst) ∧ k.artifactOf id = some art ∧
-        strToUTF8? raw.«name» = some wire.1 ∧ digestOfArray raw.hash = wire.2 ∧
+        strToUTF8? raw.«name» = some wire.1 ∧ MultiProcess.digestOfArray raw.hash = wire.2 ∧
         art.name = wire.1 ∧ art.hash = wire.2 ∧ art.toolchain = M.toolchain)
       call.refs.val σ.referenced)
     (len : rows.declarations.val.length = σ.rowCount)
@@ -10299,7 +10299,7 @@ private theorem replayPayloadFields {imports : Slice parse.artifact.InstalledRow
     (len : decoded.length = directory.groups.val.length - block.val) :
     ∃ payload,
       ModuleWire.readMany ((directory.sizes.val.drop block.val).map (·.val)).sum ModuleWire.readPayload
-        (bytesOfU8List reader.remaining.val) = some (payload, bytesOfU8List tail.remaining.val) ∧
+        (MultiProcess.bytesOfU8List reader.remaining.val) = some (payload, MultiProcess.bytesOfU8List tail.remaining.val) ∧
       List.Forall₂ (PayloadFieldsRead rows imports) payload decoded.flatten := by
   induction trace with
   | @nil index block input reader =>
@@ -11025,11 +11025,11 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
     {σ : Model.ASection} {manifestPrefix : List UInt8}
     (hrep : RepM s k g ctr) (hinv : OpenImportInv k₀ k M)
     (hidx : UInt32.ofNat rawMod.index.val = M.index)
-    (htool : digestOfArray rawMod.toolchain = M.toolchain)
-    (henc : Model.Encodes σ (manifestPrefix ++ bytesOfU8List rd.remaining.val))
+    (htool : MultiProcess.digestOfArray rawMod.toolchain = M.toolchain)
+    (henc : Model.Encodes σ (manifestPrefix ++ MultiProcess.bytesOfU8List rd.remaining.val))
     (hpre : ∃ hd,
-      ModuleWire.readManifestPrefix (manifestPrefix ++ bytesOfU8List rd.remaining.val) =
-        some (hd, bytesOfU8List rd.remaining.val) ∧
+      ModuleWire.readManifestPrefix (manifestPrefix ++ MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (hd, MultiProcess.bytesOfU8List rd.remaining.val) ∧
       hd.name = M.name ∧ hd.toolchain = M.toolchain ∧
       List.Forall₂
         (fun imp pair =>
@@ -11037,7 +11037,7 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
             art.name = pair.1 ∧ art.hash = pair.2 ∧ art.hash = imp.2 ∧
             art.toolchain = M.toolchain)
         M.imports hd.direct)
-    (hprov : provenanceOfRaw prov = σ.provenance)
+    (hprov : MultiProcess.provenanceOfRaw prov = σ.provenance)
     (hcall : parse.artifact.replay s rd rawMod prov = .ok (.Ok (arows, addrs), s')) :
     ArenasExtend s s' ∧
     ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (rows' : U32 → Option env.Decl),
@@ -11049,7 +11049,7 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
       (∀ e ∈ new, ∀ r ∈ e.rows,
         ∃ h d, DenotesName s' h r.name ∧ rows' h = some d ∧ DenotesRow s' d r) ∧
       arows.declarations.val.length = (new.flatMap (·.wireRows)).length ∧
-      (∃ recs, ModuleWire.decodeSection (manifestPrefix ++ bytesOfU8List rd.remaining.val) = some recs ∧
+      (∃ recs, ModuleWire.decodeSection (manifestPrefix ++ MultiProcess.bytesOfU8List rd.remaining.val) = some recs ∧
         ∀ b blk, recs.directory[b]? = some blk →
           BlockAddressesAt addrs.val ((recs.directory.take b).map (·.members.length)).sum blk) ∧
       addrs.val.length = arows.declarations.val.length ∧
@@ -11103,12 +11103,12 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
       intro a b eq
       cases a <;> cases b <;> simp [Model.decodeProvenance] at eq ⊢
     apply injective
-    have physicalTag : Model.decodeProvenance (wireProvenanceOfRaw prov) = provenanceOfRaw prov := by
+    have physicalTag : Model.decodeProvenance (wireProvenanceOfRaw prov) = MultiProcess.provenanceOfRaw prov := by
       cases prov <;> rfl
     rw [physicalTag, hprov, readTag, manifestFields]
   have ⟨emptyNames, emptyLevels, emptyParams, emptyTerms, emptyDecls⟩ := replayDefaultRows call.init
   have tablesWire : (do
-      let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (bytesOfU8List call.refsTail.remaining.val)
+      let (ns, rest₁) ← ModuleWire.readVec 1 ModuleWire.readName (MultiProcess.bytesOfU8List call.refsTail.remaining.val)
       let (ls, rest₂) ← ModuleWire.readVec 1 ModuleWire.readLevel rest₁
       pure ((ns, ls), rest₂)) = some ((records.names, records.levels), levelsBytes) := by
     rw [refsSuffix]
@@ -11146,7 +11146,7 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
     fun slot ir i h found read => (deps slot ir i h
       (by simpa only [vec_deref_val] using found) read).1.mono priorGrowth
   have termWire : ModuleWire.readVec 1 ModuleWire.readTerm
-      (bytesOfU8List call.dirTail.remaining.val) = some (records.terms, termsBytes) := by
+      (MultiProcess.bytesOfU8List call.dirTail.remaining.val) = some (records.terms, termsBytes) := by
     rwa [dirTail]
   have noTerms : call.dirRows.terms.val = [] := by rwa [termsDir, termsKept]
   obtain ⟨growTerms, hpTerms, namesTerms, levelsTerms, flagsTerms, declsTerms, termTail,
@@ -11216,8 +11216,8 @@ theorem import_replay_sim_with_tables {s s' : parse.Input} {k₀ k : Model.KM} {
     intro a same wire key h
     exact replayDeclRefBounds call hrep.views hinv matched (by rw [same, rowsLength]) h
   obtain ⟨termRecords, _, _, readTerms, _, termTrace⟩ := read_terms_decoded call.readTerms
-  change ModuleWire.readVec 1 ModuleWire.readTerm (bytesOfU8List call.dirTail.remaining.val) =
-    some (termRecords.map Prod.fst, bytesOfU8List call.termsTail.remaining.val) at readTerms
+  change ModuleWire.readVec 1 ModuleWire.readTerm (MultiProcess.bytesOfU8List call.dirTail.remaining.val) =
+    some (termRecords.map Prod.fst, MultiProcess.bytesOfU8List call.termsTail.remaining.val) at readTerms
   have recEq := (Prod.mk.inj (Option.some.inj (readTerms.symm.trans termWire))).1
   have termDecode : decodeTermsFrom lvs #[] (termRecords.map Prod.fst) = some tms := by
     rwa [decodeTermsFrom_empty, recEq]

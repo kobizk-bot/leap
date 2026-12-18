@@ -28,7 +28,7 @@ open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_refl ctxEquiv_transport_al
 /-! ### `LocalTele` context well-formedness and prefix-mapping equations -/
 
 theorem localTeleMap_eq_layered {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
-    (Ξ : LocalTele ζ₀ ℓ n m) :
+    (Ξ : LocalContext ζ₀ ℓ n m) :
     localTeleMap pre Ξ = Layered.Check.localTeleMap pre Ξ := by
   induction Ξ with
   | nil => rfl
@@ -37,8 +37,8 @@ theorem localTeleMap_eq_layered {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {�
 
 /-- `LocalTeleWF` implies Metalean context well-formedness for `Ξ.toCtx`.
 Proof idea: induction on `h`, applying `CtxWF.snoc` in `snocVar`. -/
-theorem LocalTeleWF.toCtxWF {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat}
-    {Ξ : LocalTele ζ ℓ n m} (h : LocalTeleWF E Ξ) :
+theorem LocalContextWF.toCtxWF {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat}
+    {Ξ : LocalContext ζ ℓ n m} (h : LocalContextWF E Ξ) :
     E[Ξ.toCtx] ⊢ ok := by
   induction h with
   | nil => exact Tele.Forall.nil
@@ -48,7 +48,7 @@ theorem LocalTeleWF.toCtxWF {ζ : Sigs} {E : Env ζ} {ℓ n m : Nat}
 /-- `localTeleMap` commutes with `LocalTele.toCtx`.
 Proof idea: induction on `Ξ`. -/
 theorem localTeleMap_toCtx {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
-    (Ξ : LocalTele ζ₀ ℓ n m) :
+    (Ξ : LocalContext ζ₀ ℓ n m) :
     (localTeleMap pre Ξ).toCtx = Ξ.toCtx.map pre := by
   rw [localTeleMap_eq_layered]
   exact Layered.Check.localTeleMap_toCtx pre Ξ
@@ -56,7 +56,7 @@ theorem localTeleMap_toCtx {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m
 /-- `localTeleMap` commutes pointwise with `LocalTele.letSubst`.
 Proof idea: induction on `Ξ` and `Fin.lastCases` on `v`, using `Expr.map_wk` and `Expr.map_subst`. -/
 theorem localTeleMap_letSubst {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
-    (Ξ : LocalTele ζ₀ ℓ n m) (v : Var n) :
+    (Ξ : LocalContext ζ₀ ℓ n m) (v : Var n) :
     (localTeleMap pre Ξ).letSubst v = (Ξ.letSubst v).map pre := by
   rw [localTeleMap_eq_layered]
   exact congrFun (Layered.Check.localTeleMap_letSubst pre Ξ) v
@@ -64,7 +64,7 @@ theorem localTeleMap_letSubst {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ 
 /-- `Expr.subst` with a mapped `LocalTele` equals mapping after substitution.
 Proof idea: rewrite via `Expr.map_subst` and `funext (localTeleMap_letSubst pre Ξ)`. -/
 theorem expr_subst_localTeleMap {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
-    (Ξ : LocalTele ζ₀ ℓ n m) (e : Expr ζ₀ ℓ n) :
+    (Ξ : LocalContext ζ₀ ℓ n m) (e : Expr ζ₀ ℓ n) :
     (e.map pre).subst (localTeleMap pre Ξ).letSubst = (e.subst Ξ.letSubst).map pre := by
   rw [Expr.map_subst, show (localTeleMap pre Ξ).letSubst = fun v => (Ξ.letSubst v).map pre from
     funext (localTeleMap_letSubst pre Ξ)]
@@ -113,7 +113,7 @@ Proof idea: induction on `h1` generalizing `Γ, Ξ₂, sub₁, sub₂, e₂, T`;
 theorem Reads.coherent_gen {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List Name}
     (hE : EnvWF E) (hnd : ps.Nodup) {k n : Nat}
     {Γ : Ctx ζ ps.length 0 n}
-    {Ξ₁ Ξ₂ : LocalTele ζ ps.length k n}
+    {Ξ₁ Ξ₂ : LocalContext ζ ps.length k n}
     {sub₁ sub₂ : Subst ζ ps.length k n}
     {t : Term} {e₁ e₂ : Expr ζ ps.length k} {T : Expr ζ ps.length n}
     (hΓ : E[Γ] ⊢ ok)
@@ -285,7 +285,7 @@ context are definitionally equal at any type of the first reading.
 Proof idea: instantiate `Reads.coherent_gen` with `ctxEquiv_refl hΓ` and reflexivity of `SubstEquiv`. -/
 theorem Reads.coherent {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List Name}
     (hE : EnvWF E) (hnd : ps.Nodup) {k n : Nat}
-    {Ξ : LocalTele ζ ps.length k n} {t : Term}
+    {Ξ : LocalContext ζ ps.length k n} {t : Term}
     {e₁ e₂ : Expr ζ ps.length k} {T : Expr ζ ps.length n}
     (hΓ : E[Ξ.toCtx] ⊢ ok)
     (h1 : Reads E ρ ps Ξ t e₁) (h2 : Reads E ρ ps Ξ t e₂)
@@ -306,7 +306,7 @@ Proof idea:
 theorem TypedReads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁} {ρ₁ : Roles E₁}
     {ext : Env.Prefix E₀ E₁} (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
     (hwf : EnvWF E₁) {ps : List Name} (hnd : ps.Nodup) {n m : Nat}
-    {Ξ : LocalTele ζ₀ ps.length n m}
+    {Ξ : LocalContext ζ₀ ps.length n m}
     (hΓ : E₁[(localTeleMap ext.sigs Ξ).toCtx] ⊢ ok)
     {t : Term} {r : Expr ζ₀ ps.length n} {T : Expr ζ₀ ps.length m}
     (h : TypedReads E₀ ρ₀ ps Ξ t r T) :
@@ -405,27 +405,27 @@ universal clauses over `[]` are vacuous, `count : 1 = 1 + 0`, and `axioms` is va
 theorem realizes_seed :
     ∃ ρ : Roles punitEnv, Realizes punitEnv ρ ([] : List Decl) := by
   let ρ₀ : Roles punitEnv := {
-    seed := Env.Prefix.refl
+    basePrefix := Env.Prefix.refl
     coord := fun _ => none
     indDecor := fun _ => none
     coordInj := fun _ _ _ h => by cases h
-    seedPriv := fun _ _ h => by cases h }
+    disjointFromBase := fun _ _ h => by cases h }
   refine ⟨ρ₀, ?_⟩
   exact {
     declared := fun _ h => by cases h
     kinds := fun _ h => by cases h
-    count := rfl
-    position := fun _ h => by cases h
-    named := fun _ _ h => by cases h
+    entryCount := rfl
+    preservesOrder := fun _ h => by cases h
+    allNamesAccountedFor := fun _ _ h => by cases h
     axioms := fun η => by cases η with | there η => cases η
-    outside := fun _ h => by cases h }
+    unsafeExcluded := fun _ h => by cases h }
 
 /-- Proof idea: induction on `h`, using `Reads.map`. -/
 theorem PeelTeleReads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
     {ρ₁ : Roles E₁} {ext : Env.Prefix E₀ E₁}
     (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
     {ps : List Name} (hnd : ps.Nodup) {n m : Nat}
-    {bs : List (Term ⊕ (Term × Term))} {Ξ : LocalTele ζ₀ ps.length n m}
+    {bs : List (Term ⊕ (Term × Term))} {Ξ : LocalContext ζ₀ ps.length n m}
     (h : PeelTeleReads E₀ ρ₀ ps bs Ξ) :
     PeelTeleReads E₁ ρ₁ ps bs (localTeleMap ext.sigs Ξ) := by
   induction h with
@@ -435,9 +435,9 @@ theorem PeelTeleReads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles
 
 /-- Proof idea: induction on `h`, using `HasType.map`, `localTeleMap_toCtx`, and
 `expr_subst_localTeleMap`. -/
-theorem LocalTeleWF.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} (ext : Env.Prefix E₀ E₁)
-    {ℓ n m : Nat} {Ξ : LocalTele ζ₀ ℓ n m} (h : LocalTeleWF E₀ Ξ) :
-    LocalTeleWF E₁ (localTeleMap ext.sigs Ξ) := by
+theorem LocalContextWF.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} (ext : Env.Prefix E₀ E₁)
+    {ℓ n m : Nat} {Ξ : LocalContext ζ₀ ℓ n m} (h : LocalContextWF E₀ Ξ) :
+    LocalContextWF E₁ (localTeleMap ext.sigs Ξ) := by
   induction h with
   | nil => exact .nil
   | @snocVar n m Ξ d u _ hd ih =>
@@ -460,7 +460,7 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
     {ρ₁ : Roles E₁} {ext : Env.Prefix E₀ E₁}
     (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
     (hwf : EnvWF E₁) {ps : List Name} (hnd : ps.Nodup) {n m : Nat}
-    {Ξ : LocalTele ζ₀ ps.length n m} (hΞ : LocalTeleWF E₀ Ξ) {doms : List Term}
+    {Ξ : LocalContext ζ₀ ps.length n m} (hΞ : LocalContextWF E₀ Ξ) {doms : List Term}
     (h : ReturnedDomainsMatch E₀ ρ₀ ps Ξ doms) :
     ReturnedDomainsMatch E₁ ρ₁ ps (localTeleMap ext.sigs Ξ) doms := by
   induction h with
@@ -468,7 +468,7 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
   | @snocVar n m Ξ d doms dom D u _ htr hdq ih =>
     cases hΞ with
     | snocVar hΞ' _ =>
-      have hΓ := LocalTeleWF.toCtxWF (LocalTeleWF.map ext hΞ')
+      have hΓ := LocalContextWF.toCtxWF (LocalContextWF.map ext hΞ')
       refine .snocVar (u := u) (D := D.map ext.sigs) (ih hΞ') ?_ ?_
       · have h' := TypedReads.map hext hwf hnd hΓ htr
         rw [Expr.map.sort] at h'; exact h'
@@ -477,7 +477,7 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
   | @snocLet n m Ξ ty v doms dom D u _ htr hdq ih =>
     cases hΞ with
     | snocLet hΞ' _ _ =>
-      have hΓ := LocalTeleWF.toCtxWF (LocalTeleWF.map ext hΞ')
+      have hΓ := LocalContextWF.toCtxWF (LocalContextWF.map ext hΞ')
       refine .snocLet (u := u) (D := D.map ext.sigs) (ih hΞ') ?_ ?_
       · have h' := TypedReads.map hext hwf hnd hΓ htr
         rw [Expr.map.sort] at h'; exact h'
@@ -486,14 +486,14 @@ theorem ReturnedDomainsMatch.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ 
 
 /-- Proof idea: transport `ρ₀.coord recName` along `hext.coord_mono`; `publicIhCoreIdx` and
 `ctorPerm` are preserved by `IndBlockDecor.map`. -/
-theorem OrientedRuleRhs.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
+theorem RecursorRuleRhs.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
     {ρ₁ : Roles E₁} {ext : Env.Prefix E₀ E₁}
     (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
     {ι : IndSig} {η : Head ζ₀ (.inductive ι)} {decor : IndBlockDecor E₀ η}
     {psRec : List Name} {idx : ι.SortIdx} {c : Fin (ι.allNctors idx)} {rhs : Term}
-    (h : OrientedRuleRhs ρ₀ η decor psRec idx c rhs) :
-    OrientedRuleRhs ρ₁ (η.map ext.sigs) (decor.map ext) psRec idx c rhs := by
-  simp only [OrientedRuleRhs, Model.OrientedRuleRhs] at h ⊢
+    (h : RecursorRuleRhs ρ₀ η decor psRec idx c rhs) :
+    RecursorRuleRhs ρ₁ (η.map ext.sigs) (decor.map ext) psRec idx c rhs := by
+  simp only [RecursorRuleRhs, Model.OrientedRuleRhs] at h ⊢
   obtain ⟨outerDoms, body, hpeel, hrest⟩ := h
   refine ⟨outerDoms, body, hpeel, ?_⟩
   generalize Model.Term.appSpine body = p at hrest ⊢
@@ -507,12 +507,12 @@ theorem OrientedRuleRhs.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Rol
 Proof idea: case split on `row.kind`, applying `TypedReads.map_nil`, `HasType.map`, `Defeq.map`,
 `OrientedRuleRhs.map`, and `recrHeadSpecWithPerm_map` / `publicRuleRedexPiType_map_env` /
 `publicRuleSaturatedRedex_map_env`. -/
-theorem RowMatchesE.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
+theorem RowMatchesEnv.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁}
     {ρ₁ : Roles E₁} {ext : Env.Prefix E₀ E₁}
     (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
     (hwf : EnvWF E₁) {row : Row} {rc : RoleCoord (ζ := ζ₀)}
-    (h : RowMatchesE E₀ ρ₀ row rc) :
-    RowMatchesE E₁ ρ₁ row (rc.map ext.sigs) := by
+    (h : RowMatchesEnv E₀ ρ₀ row rc) :
+    RowMatchesEnv E₁ ρ₁ row (rc.map ext.sigs) := by
   obtain ⟨hu, hp, hnd, A, hh, u, hty, hhead, htyp, hkind⟩ := h
   refine ⟨hu, hp, hnd, A.map ext.sigs, hh.map ext.sigs, u, ?_, ?_, ?_, ?_⟩
   · have h' := TypedReads.map_nil hext hwf hnd hty
@@ -547,7 +547,7 @@ theorem RowMatchesE.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E
         rw [← Layered.Check.recrHeadSpecWithPerm_map ext, HeadSpec.type_map]
         exact hA'
       · obtain ⟨hnf, hctor, hor, rhsExpr, hrhs, hred⟩ := hrules c
-        refine ⟨hnf, ?_, OrientedRuleRhs.map hext hor, rhsExpr.map ext.sigs, ?_, ?_⟩
+        refine ⟨hnf, ?_, RecursorRuleRhs.map hext hor, rhsExpr.map ext.sigs, ?_, ?_⟩
         · cases idx with
           | inl s => exact hext.coord_mono _ _ hctor
           | inr a =>

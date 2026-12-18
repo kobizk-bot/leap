@@ -635,32 +635,147 @@ impl Store {
         self.has_loose_bvar_in(e, 0, d)
     }
     /// Whether `e`, under `lo` binders of its own, has a bound variable with index in `lo..hi`.
+    /// Uses cached exact `looseBVarRange` for O(1) pruning/hits and memoizes `(Expr, lo)` over shared DAGs
+    /// (matching stock Lean's `for_each` traversal).
     fn has_loose_bvar_in(&self, e: Expr, lo: u32, hi: u32) -> bool {
-        if hi <= lo || self.ex.lbr(e) <= lo {
+        if hi <= lo {
             return false;
         }
-        let under = |b| self.has_loose_bvar_in(b, lo + 1, hi.saturating_add(1));
-        match self.get(e) {
-            E::BVar(j) => lo <= j && j < hi,
-            E::App(f, a) => self.has_loose_bvar_in(f, lo, hi) || self.has_loose_bvar_in(a, lo, hi),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar_in(t, lo, hi) || under(b),
-            E::Let(_, t, v, b, _) => self.has_loose_bvar_in(t, lo, hi) || self.has_loose_bvar_in(v, lo, hi) || under(b),
-            E::Proj(_, _, x) | E::MData(_, x) => self.has_loose_bvar_in(x, lo, hi),
-            _ => false,
+        let span = hi - lo;
+        let lbr = self.ex.lbr(e);
+        if lbr < crate::expr::LBR_SATURATED {
+            if lbr <= lo {
+                return false;
+            }
+            if lbr <= hi {
+                return true;
+            }
         }
+        let mut stack: SmallVec<[(Expr, u32); 32]> = smallvec::smallvec![(e, lo)];
+        let mut visited: Option<rustc_hash::FxHashSet<(Expr, u32)>> = None;
+        let mut steps: u32 = 0;
+        while let Some((x, cur_lo)) = stack.pop() {
+            let cur_hi = cur_lo.saturating_add(span);
+            let xlbr = self.ex.lbr(x);
+            if xlbr < crate::expr::LBR_SATURATED {
+                if xlbr <= cur_lo {
+                    continue;
+                }
+                if xlbr <= cur_hi {
+                    return true;
+                }
+            }
+            if let Some(seen) = visited.as_mut() {
+                if !seen.insert((x, cur_lo)) {
+                    continue;
+                }
+            } else {
+                steps += 1;
+                if steps >= 32 {
+                    let mut seen = rustc_hash::FxHashSet::default();
+                    seen.insert((x, cur_lo));
+                    visited = Some(seen);
+                }
+            }
+            match self.get(x) {
+                E::BVar(j) => {
+                    if cur_lo <= j && j < cur_hi {
+                        return true;
+                    }
+                }
+                E::App(f, a) => {
+                    stack.push((a, cur_lo));
+                    stack.push((f, cur_lo));
+                }
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                    if let Some(next_lo) = cur_lo.checked_add(1) {
+                        stack.push((b, next_lo));
+                    }
+                    stack.push((t, cur_lo));
+                }
+                E::Let(_, t, v, b, _) => {
+                    if let Some(next_lo) = cur_lo.checked_add(1) {
+                        stack.push((b, next_lo));
+                    }
+                    stack.push((v, cur_lo));
+                    stack.push((t, cur_lo));
+                }
+                E::Proj(_, _, y) | E::MData(_, y) => {
+                    stack.push((y, cur_lo));
+                }
+                _ => {}
+            }
+        }
+        false
     }
+    /// Whether `e` has loose bound variable `i`.
+    /// Uses cached exact `looseBVarRange` for O(1) pruning/hits and memoizes `(Expr, i)` over shared DAGs
+    /// (matching stock Lean's `has_loose_bvar` via `for_each`).
     pub fn has_loose_bvar(&self, e: Expr, i: u32) -> bool {
-        if self.ex.lbr(e) <= i {
-            return false;
+        let lbr = self.ex.lbr(e);
+        if lbr < crate::expr::LBR_SATURATED {
+            if lbr <= i {
+                return false;
+            }
+            if lbr == i.saturating_add(1) {
+                return true;
+            }
         }
-        match self.get(e) {
-            E::BVar(j) => j == i,
-            E::App(f, a) => self.has_loose_bvar(f, i) || self.has_loose_bvar(a, i),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar(t, i) || self.has_loose_bvar(b, i + 1),
-            E::Let(_, t, v, b, _) => self.has_loose_bvar(t, i) || self.has_loose_bvar(v, i) || self.has_loose_bvar(b, i + 1),
-            E::Proj(_, _, x) | E::MData(_, x) => self.has_loose_bvar(x, i),
-            _ => false,
+        let mut stack: SmallVec<[(Expr, u32); 32]> = smallvec::smallvec![(e, i)];
+        let mut visited: Option<rustc_hash::FxHashSet<(Expr, u32)>> = None;
+        let mut steps: u32 = 0;
+        while let Some((x, k)) = stack.pop() {
+            let xlbr = self.ex.lbr(x);
+            if xlbr < crate::expr::LBR_SATURATED {
+                if xlbr <= k {
+                    continue;
+                }
+                if xlbr == k.saturating_add(1) {
+                    return true;
+                }
+            }
+            if let Some(seen) = visited.as_mut() {
+                if !seen.insert((x, k)) {
+                    continue;
+                }
+            } else {
+                steps += 1;
+                if steps >= 32 {
+                    let mut seen = rustc_hash::FxHashSet::default();
+                    seen.insert((x, k));
+                    visited = Some(seen);
+                }
+            }
+            match self.get(x) {
+                E::BVar(j) => {
+                    if j == k {
+                        return true;
+                    }
+                }
+                E::App(f, a) => {
+                    stack.push((a, k));
+                    stack.push((f, k));
+                }
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                    if let Some(k1) = k.checked_add(1) {
+                        stack.push((b, k1));
+                    }
+                    stack.push((t, k));
+                }
+                E::Let(_, t, v, b, _) => {
+                    if let Some(k1) = k.checked_add(1) {
+                        stack.push((b, k1));
+                    }
+                    stack.push((v, k));
+                    stack.push((t, k));
+                }
+                E::Proj(_, _, y) | E::MData(_, y) => {
+                    stack.push((y, k));
+                }
+                _ => {}
+            }
         }
+        false
     }
     /// Abstract the free variables `xs`: `xs[j]` becomes `#(n - 1 - j)`
     /// at binder depth 0.
@@ -1218,6 +1333,28 @@ mod tests {
         assert!(st.has_loose_bvar_below(outer, u32::MAX));
         assert!(!st.has_loose_bvar_below(far, 2));
         assert!(st.has_loose_bvar_below(far, 3));
+    }
+
+    #[test]
+    fn has_loose_bvar_memoizes_shared_dag_and_keeps_saturation_sticky() {
+        let mut st = store();
+        let p = st.prop();
+        // Shared binary DAG of depth 60 (2^60 paths) with only loose #1 (`lbr == 2`).
+        let mut dag = st.bvar(1);
+        for _ in 0..60 {
+            dag = st.app(dag, dag);
+        }
+        assert!(!st.has_loose_bvar(dag, 0));
+        assert!(st.has_loose_bvar(dag, 1));
+        assert!(!st.has_loose_bvar(dag, 2));
+        assert!(!st.has_loose_bvar_below(dag, 1));
+        assert!(st.has_loose_bvar_below(dag, 2));
+        // Sticky saturation under binders: `lbr` stays saturated instead of falsely claiming `LBR_SATURATED - 2`.
+        let huge = st.bvar(crate::expr::LBR_SATURATED + 5);
+        let wrapped = st.lam(Name::ANON, BI::Default, p, huge);
+        assert_eq!(st.ex.lbr(wrapped), crate::expr::LBR_SATURATED);
+        assert!(!st.has_loose_bvar(wrapped, crate::expr::LBR_SATURATED - 2));
+        assert!(st.has_loose_bvar(wrapped, crate::expr::LBR_SATURATED + 4));
     }
 
     #[test]

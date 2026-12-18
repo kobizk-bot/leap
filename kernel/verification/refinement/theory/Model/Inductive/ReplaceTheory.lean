@@ -411,40 +411,40 @@ theorem restoreMap_litS_of_pub {ℓ : Nat} {s : String}
 
 /-- Apply `restoreMap` entrywise to a `LocalTele` over `famAxSigs P.ζ ℓ₀ (p + r)`. -/
 def localTeleRestore {ℓ : Nat} :
-    ∀ {n m : Nat}, LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ n m →
-      LocalTele (famAxSigs P.ζ syn.universes.length b.types.length) ℓ n m
+    ∀ {n m : Nat}, LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ n m →
+      LocalContext (famAxSigs P.ζ syn.universes.length b.types.length) ℓ n m
   | 0, 0, .nil => .nil
   | _ + 1, _ + 1, .snocVar Ξ A => .snocVar (localTeleRestore Ξ) (restoreMap P b syn bev A)
   | _ + 1, _, .snocLet Ξ ty v => .snocLet (localTeleRestore Ξ) (restoreMap P b syn bev ty) (restoreMap P b syn bev v)
 
 theorem localTeleRestore_letSubst {ℓ : Nat} :
     ∀ {n m : Nat}
-      (Ξ : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ n m)
+      (Ξ : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ n m)
       (v : Var n),
       (localTeleRestore P b syn bev Ξ).letSubst v = restoreMap P b syn bev (Ξ.letSubst v)
   | 0, 0, .nil, v => v.elim0
   | n + 1, m + 1, .snocVar Ξ A, v => by
     cases v using Fin.lastCases with
-    | last => simp only [localTeleRestore, LocalTele.letSubst, Subst.lift_last]; rfl
+    | last => simp only [localTeleRestore, LocalContext.letSubst, Subst.lift_last]; rfl
     | cast w =>
-      simp only [localTeleRestore, LocalTele.letSubst, Subst.lift_castSucc]
+      simp only [localTeleRestore, LocalContext.letSubst, Subst.lift_castSucc]
       rw [localTeleRestore_letSubst Ξ w]
       exact axMap_rename _ _ _ _
   | n + 1, m, .snocLet Ξ _ val, v => by
     cases v using Fin.lastCases with
     | last =>
-      simp only [localTeleRestore, LocalTele.letSubst, Subst.extend_last]
+      simp only [localTeleRestore, LocalContext.letSubst, Subst.extend_last]
       have hsub : (localTeleRestore P b syn bev Ξ).letSubst =
           fun w => restoreMap P b syn bev (Ξ.letSubst w) :=
         funext (localTeleRestore_letSubst Ξ)
       rw [hsub]; simp only [restoreMap]; rw [axMap_subst]
     | cast w =>
-      simp only [localTeleRestore, LocalTele.letSubst, Subst.extend_castSucc]
+      simp only [localTeleRestore, LocalContext.letSubst, Subst.extend_castSucc]
       exact localTeleRestore_letSubst Ξ w
 
 theorem localTeleRestore_toCtx {ℓ : Nat} :
     ∀ {n m : Nat}
-      (Ξ : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ n m),
+      (Ξ : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ n m),
       (localTeleRestore P b syn bev Ξ).toCtx = restoreMapCtx P b syn bev Ξ.toCtx
   | 0, 0, .nil => rfl
   | _ + 1, _ + 1, .snocVar Ξ A => by
@@ -456,15 +456,15 @@ theorem localTeleRestore_toCtx {ℓ : Nat} :
       funext (localTeleRestore_letSubst P b syn bev Ξ)
     rw [localTeleRestore_toCtx Ξ, hsub]; simp only [restoreMap]; rw [axMap_subst]
   | _ + 1, _, .snocLet Ξ _ _ => by
-    simp only [localTeleRestore, LocalTele.toCtx]
+    simp only [localTeleRestore, LocalContext.toCtx]
     exact localTeleRestore_toCtx Ξ
 
 theorem localTeleRestore_ofCtx {ℓ : Nat} :
     ∀ {n : Nat} (Γ : Ctx (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ 0 n),
-      localTeleRestore P b syn bev (LocalTele.ofCtx Γ) = LocalTele.ofCtx (restoreMapCtx P b syn bev Γ)
+      localTeleRestore P b syn bev (LocalContext.ofCtx Γ) = LocalContext.ofCtx (restoreMapCtx P b syn bev Γ)
   | 0, .nil => rfl
   | _ + 1, .snoc Γ A => by
-    change (localTeleRestore P b syn bev (LocalTele.ofCtx Γ)).snocVar (restoreMap P b syn bev A) = _
+    change (localTeleRestore P b syn bev (LocalContext.ofCtx Γ)).snocVar (restoreMap P b syn bev A) = _
     rw [localTeleRestore_ofCtx Γ]; rfl
 
 private theorem restoreMap_ind {ℓ n : Nat} {ι : IndSig}
@@ -481,8 +481,8 @@ private theorem restoreMap_ind {ℓ n : Nat} {ι : IndSig}
 `restoreMap` to a `Reads` in `fe.pubEnv` at `localTeleRestore Ξ_exp`! -/
 theorem restore_reads_of_pub {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) :
     ∀ {t : Term} {n₁ m₁ n₂ m₂ : Nat}
-      {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n₁ m₁}
-      {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length n₂ m₂}
+      {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n₁ m₁}
+      {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length n₂ m₂}
       {x' : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n₁}
       {x : Expr (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length n₂},
       Reads bev.fe.expEnv .all
@@ -715,8 +715,8 @@ theorem restore_reads_of_pub {rs : List Row} (hlay : BlockLayoutPos P.rows b syn
 10-line corollary of `restore_reads_of_pub` + `reads_unique_defeq_gen`! -/
 theorem restore_reads_equiv_gen {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {t : Term} {n m : Nat}
-    {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m}
-    {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length n m}
+    {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m}
+    {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length n m}
     {x' : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n}
     {x : Expr (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length n}
     {T_pub : Expr (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length m}
@@ -818,7 +818,7 @@ theorem dexpr_spine_eq_foldl {Hd : Type} :
 
 /-- Unfolding `Reads` of a left-associated application spine `args.foldl .app hd`. -/
 theorem reads_foldl_app {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre}
-    {ps : List Name} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List Name} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalContext ζ ps.length n m}
     {φ : Nat → Option (Var n)} (priv : Nat → Name) :
     ∀ (args : List (DExpr SessionHead)) (hd : DExpr SessionHead) (x : Expr ζ ps.length n),
       Reads E .all ρ ps hnd Ξ φ (dexprToTerm priv (args.foldl .app hd)) x →
@@ -1259,7 +1259,7 @@ private theorem forall₂_denotes_finRange {ps : List Name} {xs : List ULevel} {
 /-- An abstracted container parameter `d` of a hit, read at `Ξ_pub` after lifting it past the `cb`
 local binders, is definitionally equal to the entry's parameter reading at the block parameters. -/
 private theorem hit_param_defeq {cb m : Nat}
-    {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + cb) m}
     (hΓp : bev.fe.pubEnv[Ξ_pub.toCtx] ⊢ ok)
     (hnp_le : bev.fe.np ≤ m)
@@ -1268,7 +1268,7 @@ private theorem hit_param_defeq {cb m : Nat}
       (fun q : Fin bev.fe.np => .var ⟨q.val, by omega⟩) ⊣ bev.fe.paramsUp b.types.length)
     (a : Fin syn.registry.length) (q : Fin (bev.entry a).J.nparams) {d : DExpr SessionHead}
     (hdRd : Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
-      syn.universes bev.universes_nodup (LocalTele.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
+      syn.universes bev.universes_nodup (LocalContext.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
       (dexprToTerm bev.priv d) ((bev.entry a).d q))
     {y : Expr (famAxSigs P.ζ syn.universes.length b.types.length) syn.universes.length (bev.fe.np + cb)}
     (hyRd : Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
@@ -1286,7 +1286,7 @@ private theorem hit_param_defeq {cb m : Nat}
       (axEnvPrefix P.E (fun s : Fin b.types.length => bev.fe.A (Fin.castAdd syn.registry.length s))
         b.types.length (Nat.le_refl b.types.length))
     simpa [FormerEv.paramsUp, hsigs] using htele.appendCtxWF .nil
-  have hsubP : LocalTeleSubst bev.fe.pubEnv (LocalTele.ofCtx (bev.fe.paramsUp b.types.length)) Ξ_pub
+  have hsubP : LocalTeleSubst bev.fe.pubEnv (LocalContext.ofCtx (bev.fe.paramsUp b.types.length)) Ξ_pub
       (fun v : Fin bev.fe.np => .var (Ren.liftN (Fin.castAdd cb) 0 v))
       (fun v : Fin bev.fe.np => .var ⟨v.val, by omega⟩) := by
     refine ⟨?_, ?_⟩
@@ -1457,9 +1457,9 @@ private theorem substEq_append_tele {ζ : Sigs} {E : Env ζ} {ℓ p₀ m : Nat}
 
 private theorem replaceBody_hit_rest_beta {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {cb m k rem : Nat}
-    {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
+    {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
       syn.universes.length (bev.fe.np + cb) m}
-    {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + cb) m}
     {a : Fin syn.registry.length}
     {x' : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
@@ -1610,7 +1610,7 @@ private theorem replaceBody_hit_rest_beta {rs : List Row} (hlay : BlockLayoutPos
 
 private theorem replaceBody_hit_pub_beta
     {cb m k rem : Nat}
-    {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + cb) m}
     {a : Fin syn.registry.length}
     {x : Expr (famAxSigs P.ζ syn.universes.length b.types.length)
@@ -1745,9 +1745,9 @@ private theorem replaceBody_hit_pub_beta
 
 private theorem replaceBody_hit_param_eq
     {cb m : Nat}
-    {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
+    {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
       syn.universes.length (bev.fe.np + cb) m}
-    {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + cb) m}
     {a : Fin syn.registry.length}
     {paramP : Fin (bev.entry a).J.nparams →
@@ -2016,9 +2016,9 @@ private theorem replaceBody_hit_restEqInd {m k rem : Nat}
 
 private theorem replaceBody_hit_tail {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {cb m : Nat}
-    {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
+    {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
       syn.universes.length (bev.fe.np + cb) m}
-    {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + cb) m}
     {a : Fin syn.registry.length}
     {x' : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
@@ -2194,7 +2194,7 @@ private theorem apps_wkClosed_subst_append {ζ : Sigs} {ℓ n m k n₁ n₂ : Na
 /-- Spine of the expanded reading of a hit: the reading `x'` of `privApp ... a tail` is the private
 family constant applied to the block parameter variables followed by readings of `tail`. -/
 private theorem replaceBody_hit_spine_exp {cb m : Nat}
-    {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
+    {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
       syn.universes.length (bev.fe.np + cb) m}
     {tail : List (DExpr SessionHead)} {a : Fin syn.registry.length}
     {x' : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
@@ -2281,7 +2281,7 @@ private theorem replaceBody_hit_spine_exp {cb m : Nat}
 applied to readings of the lifted abstracted parameters followed by readings of the remaining arguments. -/
 private theorem replaceBody_hit_spine_pub {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {cb m : Nat}
-    {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + cb) m}
     {e : DExpr SessionHead} {hd : SessionHead} {ls : List RawUniv} {args : List (DExpr SessionHead)}
     {ci : ContainerAt SessionHead Name} {absDs : List (DExpr SessionHead)}
@@ -2302,7 +2302,7 @@ private theorem replaceBody_hit_spine_pub {rs : List Row} (hlay : BlockLayoutPos
       ∃ (hci : ci.nparams = (bev.entry a).J.nparams) (habsLen : absDs.length = (bev.entry a).J.nparams),
         (∀ q : Fin (bev.entry a).J.nparams,
           Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
-            syn.universes bev.universes_nodup (LocalTele.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
+            syn.universes bev.universes_nodup (LocalContext.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
             (dexprToTerm bev.priv (absDs[q.val]'(by omega))) ((bev.entry a).d q)) ∧
         (∀ q : Fin (bev.entry a).J.nparams,
           Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
@@ -2396,9 +2396,9 @@ private theorem replaceBody_hit_spine_pub {rs : List Row} (hlay : BlockLayoutPos
 `restoreMap (x'.subst Ξ_exp.letSubst) ≡ x.subst Ξ_pub.letSubst` in `fe.pubEnv[Ξ_pub.toCtx]`. -/
 theorem replaceBody_hit_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {cb m : Nat}
-    {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
+    {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
       syn.universes.length (bev.fe.np + cb) m}
-    {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + cb) m}
     {e : DExpr SessionHead} {hd : SessionHead} {ls : List RawUniv} {args : List (DExpr SessionHead)}
     {ci : ContainerAt SessionHead Name} {absDs : List (DExpr SessionHead)}
@@ -2503,9 +2503,9 @@ private theorem replaceBody_restore_defeq_proj {rs : List Row} (hlay : BlockLayo
     {cb : Nat} {nm : SessionHead} {idx : Nat} {s s' : DExpr SessionHead}
     (ihs :
       ∀ {m : Nat}
-        {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
+        {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
           syn.universes.length (bev.fe.np + cb) m}
-        {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+        {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
           syn.universes.length (bev.fe.np + cb) m}
         {x' : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
           syn.universes.length (bev.fe.np + cb)}
@@ -2532,9 +2532,9 @@ private theorem replaceBody_restore_defeq_proj {rs : List Row} (hlay : BlockLayo
         bev.fe.pubEnv[Ξ_pub.toCtx] ⊢
           restoreMap P b syn bev (x'.subst Ξ_exp.letSubst) ≡ x.subst Ξ_pub.letSubst : T_pub) :
     ∀ {m : Nat}
-      {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
+      {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
         syn.universes.length (bev.fe.np + cb) m}
-      {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+      {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
         syn.universes.length (bev.fe.np + cb) m}
       {x' : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
         syn.universes.length (bev.fe.np + cb)}
@@ -2715,9 +2715,9 @@ theorem replaceBody_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.rows 
       sessionLitSupport b.params (syn.universes.map .param) cb e σ out τ)
     (hσ : σ.1 <+: syn.registry) (hτ : τ.1 <+: syn.registry) :
     ∀ {m : Nat}
-      {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
+      {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
         syn.universes.length (bev.fe.np + cb) m}
-      {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+      {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
         syn.universes.length (bev.fe.np + cb) m}
       {x' : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
         syn.universes.length (bev.fe.np + cb)}
@@ -2840,7 +2840,7 @@ theorem replaceBody_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.rows 
         change restoreMap P b syn bev (Ξ_exp.letSubst.lift (Fin.last _)) = Ξ_pub.letSubst.lift (Fin.last _)
         rw [Subst.lift_last, Subst.lift_last]; rfl
       | cast w =>
-        simp only [LocalTele.letSubst, Subst.lift_castSucc]
+        simp only [LocalContext.letSubst, Subst.lift_castSucc]
         have hwk : restoreMap P b syn bev ((Ξ_exp.letSubst w).wk) = (restoreMap P b syn bev (Ξ_exp.letSubst w)).wk :=
           (axMap_rename _ _ _ _).symm
         rw [hwk]
@@ -2852,7 +2852,7 @@ theorem replaceBody_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.rows 
       have h1 : (⟨q.val, by omega⟩ : Var (bev.fe.np + (cb + 1))) = (⟨q.val, by omega⟩ : Var (bev.fe.np + cb)).castSucc :=
         Fin.ext rfl
       rw [h1]
-      simp only [LocalTele.letSubst, Subst.lift_castSucc, hparamVar q]
+      simp only [LocalContext.letSubst, Subst.lift_castSucc, hparamVar q]
       simp [Expr.wk, Expr.wkFrom, Ren.wkFrom, show q.val < m by omega]
     have hparamWF' : bev.fe.pubEnv[(Ξ_pub.snocVar tP).toCtx] ⊢
         (fun q : Fin bev.fe.np => .var ⟨q.val, by omega⟩) ⊣ bev.fe.paramsUp b.types.length := fun q => by
@@ -2905,7 +2905,7 @@ theorem replaceBody_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.rows 
         change restoreMap P b syn bev (Ξ_exp.letSubst.lift (Fin.last _)) = Ξ_pub.letSubst.lift (Fin.last _)
         rw [Subst.lift_last, Subst.lift_last]; rfl
       | cast w =>
-        simp only [LocalTele.letSubst, Subst.lift_castSucc]
+        simp only [LocalContext.letSubst, Subst.lift_castSucc]
         have hwk : restoreMap P b syn bev ((Ξ_exp.letSubst w).wk) = (restoreMap P b syn bev (Ξ_exp.letSubst w)).wk :=
           (axMap_rename _ _ _ _).symm
         rw [hwk]
@@ -2917,7 +2917,7 @@ theorem replaceBody_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.rows 
       have h1 : (⟨q.val, by omega⟩ : Var (bev.fe.np + (cb + 1))) = (⟨q.val, by omega⟩ : Var (bev.fe.np + cb)).castSucc :=
         Fin.ext rfl
       rw [h1]
-      simp only [LocalTele.letSubst, Subst.lift_castSucc, hparamVar q]
+      simp only [LocalContext.letSubst, Subst.lift_castSucc, hparamVar q]
       simp [Expr.wk, Expr.wkFrom, Ren.wkFrom, show q.val < m by omega]
     have hparamWF' : bev.fe.pubEnv[(Ξ_pub.snocVar tP).toCtx] ⊢
         (fun q : Fin bev.fe.np => .var ⟨q.val, by omega⟩) ⊣ bev.fe.paramsUp b.types.length := fun q => by
@@ -2958,25 +2958,25 @@ theorem replaceBody_restore_defeq {rs : List Row} (hlay : BlockLayoutPos P.rows 
     have htEq := ihA hσ hτPref hΓe hΓp hctx hsub hnp_le hparamVar hparamWF hAE hAP htSortE htSortP
     have hvEq := ihv hτPref hυPref hΓe hΓp hctx hsub hnp_le hparamVar hparamWF hvE hvP hvTyE hvTyP
     have hbSubE : bev.fe.expEnv[(Ξ_exp.snocLet tE vE).toCtx] ⊢ bE.subst (Ξ_exp.snocLet tE vE).letSubst : rE := by
-      simpa [LocalTele.toCtx, LocalTele.letSubst, subst_lift_inst] using hbInstE
+      simpa [LocalContext.toCtx, LocalContext.letSubst, subst_lift_inst] using hbInstE
     have hbSubP : bev.fe.pubEnv[(Ξ_pub.snocLet tP vP).toCtx] ⊢ bP.subst (Ξ_pub.snocLet tP vP).letSubst : rP := by
-      simpa [LocalTele.toCtx, LocalTele.letSubst, subst_lift_inst] using hbInstP
+      simpa [LocalContext.toCtx, LocalContext.letSubst, subst_lift_inst] using hbInstP
     have hsub' : SubstEquiv bev.fe.pubEnv (Ξ_pub.snocLet tP vP).toCtx
         (fun w => restoreMap P b syn bev ((Ξ_exp.snocLet tE vE).letSubst w)) (Ξ_pub.snocLet tP vP).letSubst := by
       intro w
       cases w using Fin.lastCases with
       | last =>
-        simp only [LocalTele.toCtx, LocalTele.letSubst, Subst.extend_last]
+        simp only [LocalContext.toCtx, LocalContext.letSubst, Subst.extend_last]
         exact .inr ⟨tP.subst Ξ_pub.letSubst, hvEq⟩
       | cast u =>
-        simp only [LocalTele.toCtx, LocalTele.letSubst, Subst.extend_castSucc]
+        simp only [LocalContext.toCtx, LocalContext.letSubst, Subst.extend_castSucc]
         exact hsub u
     have hparamVar' : ∀ q : Fin bev.fe.np,
         (Ξ_pub.snocLet tP vP).letSubst ⟨q.val, by omega⟩ = .var ⟨q.val, by omega⟩ := fun q => by
       have h1 : (⟨q.val, by omega⟩ : Var (bev.fe.np + (cb + 1))) = (⟨q.val, by omega⟩ : Var (bev.fe.np + cb)).castSucc :=
         Fin.ext rfl
       rw [h1]
-      simp only [LocalTele.letSubst, Subst.extend_castSucc]
+      simp only [LocalContext.letSubst, Subst.extend_castSucc]
       exact hparamVar q
     have hbEq : bev.fe.pubEnv[Ξ_pub.toCtx] ⊢
         restoreMap P b syn bev (bE.subst (Ξ_exp.letSubst.extend (vE.subst Ξ_exp.letSubst))) ≡
@@ -3018,9 +3018,9 @@ theorem replaceBody_extMap_defeqNoRec {rs : List Row} (hlay : BlockLayoutPos P.r
     (hrb : ReplaceBodyAt syn.containerFn ((b.types.map (·.sig.name)).map .name) SessionHead.priv
       sessionLitSupport b.params (syn.universes.map .param) cb e σ out τ)
     (hσ : σ.1 <+: syn.registry) (hτ : τ.1 <+: syn.registry)
-    {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
+    {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
       syn.universes.length (bev.fe.np + cb) m}
-    {Ξ_pub : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ_pub : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + cb) m}
     {x' : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length))
       syn.universes.length (bev.fe.np + cb)}
@@ -3238,8 +3238,8 @@ private theorem prim_restore_bodyEq_flat {rs : List Row} (hlay : BlockLayoutPos 
     have hfe : (Fin.elim0 : Subst (famAxSigs P.ζ ℓ₀ p) ℓ₀ 0 0) = Subst.id := funext fun v => v.elim0
     have hfeE : (Fin.elim0 : Subst (famAxSigs P.ζ ℓ₀ (p + r)) ℓ₀ 0 0) = Subst.id := funext fun v => v.elim0
     have h := restore_reads_equiv_gen P b syn bev hlay (Ξ_exp := .nil) (Ξ_pub := .nil)
-      .nil .nil (fun v => v.elim0) hrdE0 hrdP0 (by simpa [LocalTele.toCtx, LocalTele.letSubst, hfe, Expr.subst_id] using pubEv.ty_typed)
-    simpa [LocalTele.toCtx, LocalTele.letSubst, hfe, hfeE, Expr.subst_id] using h
+      .nil .nil (fun v => v.elim0) hrdE0 hrdP0 (by simpa [LocalContext.toCtx, LocalContext.letSubst, hfe, Expr.subst_id] using pubEv.ty_typed)
+    simpa [LocalContext.toCtx, LocalContext.letSubst, hfe, hfeE, Expr.subst_id] using h
   have hevConvRest : bev.fe.pubEnv[.nil] ⊢
       (bev.fe.paramsUp p).pi (restoreMap P b syn bev (ev.Φ.pi evRet)) ≡ restoreMap P b syn bev ev.ty typ := by
     have h1 := restoreMap_typeEq P b syn bev hlay (TypeEq.ofDefEq ev.ty_conv.symm)
@@ -3354,27 +3354,27 @@ private theorem prim_restore_bodyEq_nested {rs : List Row} (hlay : BlockLayoutPo
   obtain ⟨hΔP_eq, hbodyP_eq⟩ := ctx_pi_eq_inj hΔP_cast
   -- Transport `hrdE_body` and `hrdP_body` to `ΔE₀` and `pubEv.cparams`!
   have hrdE_clean : Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-      (LocalTele.ofCtx ΔE₀) (fun _ => none)
+      (LocalContext.ofCtx ΔE₀) (fun _ => none)
       (dexprToTerm bev.priv ((syn.outss[s.val]'hoOut)[c.val]'hcOut)) bodyE₀ := by
     have htr : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) (G : Ctx (famAxSigs P.ζ ℓ₀ (p + r)) ℓ₀ 0 n₁)
         (B : Expr (famAxSigs P.ζ ℓ₀ (p + r)) ℓ₀ n₁) (t : Term),
         Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-          (LocalTele.ofCtx G) (fun _ => none) t B →
+          (LocalContext.ofCtx G) (fun _ => none) t B →
         Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-          (LocalTele.ofCtx (G.castEnd hn)) (fun _ => none) t (B.rename (Fin.cast hn)) := by
+          (LocalContext.ofCtx (G.castEnd hn)) (fun _ => none) t (B.rename (Fin.cast hn)) := by
       intro n₁ n₂ hn G B t h; subst hn
       have hfid : Fin.cast (rfl : n₁ = n₁) = Ren.id := rfl
       rw [hfid, Expr.rename_id]; exact h
     exact htr hnpEq ΔE bodyE _ (by simpa [Tele.nil_append] using hrdE_body)
   have hrdP_clean : Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup
-      (LocalTele.ofCtx pubEv.cparams) (fun _ => none)
+      (LocalContext.ofCtx pubEv.cparams) (fun _ => none)
       (dexprToTerm bev.priv ((syn.seeds[s.val]'hsSeeds)[c.val]'hcSeeds)) (pubEv.W.pi pubRet) := by
     have htr : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) (G : Ctx (famAxSigs P.ζ ℓ₀ p) ℓ₀ 0 n₁)
         (B : Expr (famAxSigs P.ζ ℓ₀ p) ℓ₀ n₁) (t : Term),
         Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup
-          (LocalTele.ofCtx (G.castEnd hn)) (fun _ => none) t (B.rename (Fin.cast hn)) →
+          (LocalContext.ofCtx (G.castEnd hn)) (fun _ => none) t (B.rename (Fin.cast hn)) →
         Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup
-          (LocalTele.ofCtx G) (fun _ => none) t B := by
+          (LocalContext.ofCtx G) (fun _ => none) t B := by
       intro n₁ n₂ hn G B t h; subst hn
       have hfid : Fin.cast (rfl : n₁ = n₁) = Ren.id := rfl
       rw [hfid, Expr.rename_id] at h; exact h
@@ -3392,7 +3392,7 @@ private theorem prim_restore_bodyEq_nested {rs : List Row} (hlay : BlockLayoutPo
       (fun q : Fin bev.fe.np => .var ⟨q.val, by omega⟩) ⊣ bev.fe.paramsUp p :=
     ctxEquiv_substWF_left hPubCparams (SubstWF.id hΓpC)
   have hS2 := replaceBody_restore_defeq P b syn bev hlay hrb hσb' hτb
-    (Ξ_exp := LocalTele.ofCtx ΔE₀) (Ξ_pub := LocalTele.ofCtx pubEv.cparams)
+    (Ξ_exp := LocalContext.ofCtx ΔE₀) (Ξ_pub := LocalContext.ofCtx pubEv.cparams)
     (by rw [localTele_ofCtx_toCtx]; exact hΓeC)
     (by rw [localTele_ofCtx_toCtx]; exact hΓpC)
     (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_toCtx]; exact hEvRestC)
@@ -3801,7 +3801,7 @@ theorem aux_restore_ctxEquiv {rs : List Row} (hlay : BlockLayoutPos P.rows b syn
     simpa [List.getElem_map, us_rc] using h1
   have hdsRd : ∀ q : Fin e.J.nparams,
       Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup
-        (LocalTele.ofCtx (bev.fe.paramsUp p)) (fun _ => none)
+        (LocalContext.ofCtx (bev.fe.paramsUp p)) (fun _ => none)
         (dexprToTerm bev.priv ((syn.registry[a]'a.isLt).key.abstractedParams[q.val]'(Nat.lt_of_lt_of_eq q.isLt habsLen.symm))) (e.d q) := by
     intro q
     have h1 := ((bev.reads.2.2.2.2.2.1 a).2.2.2 q).1
@@ -3823,7 +3823,7 @@ theorem aux_restore_ctxEquiv {rs : List Row} (hlay : BlockLayoutPos P.rows b syn
   have hδ_wf : bev.fe.pubEnv[bev.fe.paramsUp p] ⊢ e.d ⊣ (Δ_rc.map prePubEnv.sigs){us_rc} :=
     ctxEquiv_substWF_left (ctxEquiv_symm hΔrcEq_pub) hδ_wf_B
   have hrd_spec : Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup
-      (LocalTele.ofCtx (bev.fe.paramsUp p)) (fun _ => none)
+      (LocalContext.ofCtx (bev.fe.paramsUp p)) (fun _ => none)
       (dexprToTerm bev.priv ((syn.registry[a]'a.isLt).specializedCtorBodies[c.val]'hcSpec))
       (((body_rc.map prePubEnv.sigs){us_rc}).subst e.d) := by
     rw [hspecEq]
@@ -3863,14 +3863,14 @@ theorem aux_restore_ctxEquiv {rs : List Row} (hlay : BlockLayoutPos P.rows b syn
     have h1 := restoreMap_ctxEquiv P b syn bev hlay hΔE_equiv
     rwa [hparamsRest] at h1
   have hrdE_clean : Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-      (LocalTele.ofCtx ΔE₀) (fun _ => none)
+      (LocalContext.ofCtx ΔE₀) (fun _ => none)
       (dexprToTerm bev.priv ((syn.outss[p + a.val]'hoOut')[c.val]'hcOut)) bodyE₀ := by
     have htr : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) (G : Ctx (famAxSigs P.ζ ℓ₀ (p + r)) ℓ₀ 0 n₁)
         (B : Expr (famAxSigs P.ζ ℓ₀ (p + r)) ℓ₀ n₁) (t : Term),
         Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-          (LocalTele.ofCtx G) (fun _ => none) t B →
+          (LocalContext.ofCtx G) (fun _ => none) t B →
         Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-          (LocalTele.ofCtx (G.castEnd hn)) (fun _ => none) t (B.rename (Fin.cast hn)) := by
+          (LocalContext.ofCtx (G.castEnd hn)) (fun _ => none) t (B.rename (Fin.cast hn)) := by
       intro n₁ n₂ hn G B t h; subst hn
       have hfid : Fin.cast (rfl : n₁ = n₁) = Ren.id := rfl
       rw [hfid, Expr.rename_id]; exact h
@@ -3886,7 +3886,7 @@ theorem aux_restore_ctxEquiv {rs : List Row} (hlay : BlockLayoutPos P.rows b syn
       (fun q : Fin bev.fe.np => .var ⟨q.val, by omega⟩) ⊣ bev.fe.paramsUp p :=
     SubstWF.id hΓpParams
   have hS2 := replaceBody_restore_defeq P b syn bev hlay hrb hσb hτb
-    (Ξ_exp := LocalTele.ofCtx ΔE₀) (Ξ_pub := LocalTele.ofCtx (bev.fe.paramsUp p))
+    (Ξ_exp := LocalContext.ofCtx ΔE₀) (Ξ_pub := LocalContext.ofCtx (bev.fe.paramsUp p))
     (by rw [localTele_ofCtx_toCtx]; exact hΓeC)
     (by rw [localTele_ofCtx_toCtx]; exact hΓpParams)
     (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_toCtx]; exact hEvRestC)

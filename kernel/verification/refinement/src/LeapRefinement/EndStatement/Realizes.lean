@@ -635,39 +635,39 @@ placement by `HdAt`. -/
 inductive SessionReadsIn {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
     {pre : punitEnv.as ⟶ E.as} (B : BindingTable E pre)
     (HdAt : SessionTheory.SessionHead → Occurrence → Prop) (psNames : List Lean.Name) :
-    {n m : Nat} → LocalTele ζ psNames.length n m → SessionTheory.DExpr SessionTheory.SessionHead → Expr ζ psNames.length n →
+    {n m : Nat} → LocalContext ζ psNames.length n m → SessionTheory.DExpr SessionTheory.SessionHead → Expr ζ psNames.length n →
       Prop where
-  | bound {n m} {Ξ : LocalTele ζ psNames.length n m} {idx : Nat} (h : idx < n) :
+  | bound {n m} {Ξ : LocalContext ζ psNames.length n m} {idx : Nat} (h : idx < n) :
       SessionReadsIn E K B HdAt psNames Ξ (.bound idx) (.var ⟨n - 1 - idx, by omega⟩)
-  | sort {n m} {Ξ : LocalTele ζ psNames.length n m} {ru l} :
+  | sort {n m} {Ξ : LocalContext ζ psNames.length n m} {ru l} :
       rawUnivToLevel psNames ru = some l →
       SessionReadsIn E K B HdAt psNames Ξ (.sort ru) (.sort l)
-  | const {n m} {Ξ : LocalTele ζ psNames.length n m} {hd rus occ rc ls e} :
+  | const {n m} {Ξ : LocalContext ζ psNames.length n m} {hd rus occ rc ls e} :
       HdAt hd occ → B.coord occ = some rc →
       rus.mapM (rawUnivToLevel psNames) = some ls →
       denoteCoord E B rc ls = some e →
       SessionReadsIn E K B HdAt psNames Ξ (.const hd rus) e.wkClosed
-  | app {n m} {Ξ : LocalTele ζ psNames.length n m} {rf ra ef ea} :
+  | app {n m} {Ξ : LocalContext ζ psNames.length n m} {rf ra ef ea} :
       SessionReadsIn E K B HdAt psNames Ξ rf ef → SessionReadsIn E K B HdAt psNames Ξ ra ea →
       SessionReadsIn E K B HdAt psNames Ξ (.app rf ra) (.app ef ea)
-  | lam {n m} {Ξ : LocalTele ζ psNames.length n m} {rt rb et eb} :
+  | lam {n m} {Ξ : LocalContext ζ psNames.length n m} {rt rb et eb} :
       SessionReadsIn E K B HdAt psNames Ξ rt et →
       SessionReadsIn E K B HdAt psNames (Ξ.snocVar et) rb eb →
       SessionReadsIn E K B HdAt psNames Ξ (.lam rt rb) (.lam et eb)
-  | pi {n m} {Ξ : LocalTele ζ psNames.length n m} {rt rb et eb} :
+  | pi {n m} {Ξ : LocalContext ζ psNames.length n m} {rt rb et eb} :
       SessionReadsIn E K B HdAt psNames Ξ rt et →
       SessionReadsIn E K B HdAt psNames (Ξ.snocVar et) rb eb →
       SessionReadsIn E K B HdAt psNames Ξ (.pi rt rb) (.forallE et eb)
-  | letE {n m} {Ξ : LocalTele ζ psNames.length n m} {rt rv rb et ev eb} :
+  | letE {n m} {Ξ : LocalContext ζ psNames.length n m} {rt rv rb et ev eb} :
       SessionReadsIn E K B HdAt psNames Ξ rt et → SessionReadsIn E K B HdAt psNames Ξ rv ev →
       SessionReadsIn E K B HdAt psNames (Ξ.snocLet et ev) rb eb →
       SessionReadsIn E K B HdAt psNames Ξ (.letE rt rv rb) (.letE et ev eb)
-  | natLit {n m} {Ξ : LocalTele ζ psNames.length n m} {k t} :
+  | natLit {n m} {Ξ : LocalContext ζ psNames.length n m} {k t} :
       litN E B k = some t → SessionReadsIn E K B HdAt psNames Ξ (.natLit k) t.wkClosed
-  | strLit {n m} {Ξ : LocalTele ζ psNames.length n m} {s t} :
+  | strLit {n m} {Ξ : LocalContext ζ psNames.length n m} {s t} :
       litS E B s = some t → SessionReadsIn E K B HdAt psNames Ξ (.strLit s) t.wkClosed
   | proj {ι : IndSig} {η : Head ζ (.inductive ι)} {n m}
-      {Ξ : LocalTele ζ psNames.length n m}
+      {Ξ : LocalContext ζ psNames.length n m}
       {o idx rs occ sSort c hi ls v ps_raw fieldIdx d es} :
       HdAt o occ → B.coord occ = some (.ind η sSort) →
       B.indDecor η = some d → (∀ c' : Fin (ι.nctors sSort), c' = c) →
@@ -760,7 +760,7 @@ def AuxDiscoverySpec {ζ₀ : Sigs} (h : HistoryCut) (E₀ : Env ζ₀) {pre₀ 
             SessionReadsIn (E₀.snoc (.«inductive» I)) stageFRules B_F
               (fun hd o => (∃ s : Nat, w.primary[s]? = some hd ∧ o = occ s) ∨
                 ((∀ s : Nat, w.primary[s]? ≠ some hd) ∧ sessionHdAtCut h hd o)) psNames
-              (LocalTele.ofCtx (hpsEq ▸ (I.params.map (.step .refl))))
+              (LocalContext.ofCtx (hpsEq ▸ (I.params.map (.step .refl))))
               (k.abstractedParams[q.val]'(by omega)) eParam ∧
             HEq eParam (aux.params q))
 

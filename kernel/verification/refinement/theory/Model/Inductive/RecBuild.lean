@@ -38,8 +38,8 @@ theorem reads_rename_closedAt {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {a b : Nat} (r : Ren a b) {φ₁ : Nat → Option (Var a)} {φ₂ : Nat → Option (Var b)}
     (hφ : ∀ y v, φ₁ y = some v → φ₂ y = some (r v)) :
     ∀ {t : Term} {d m₁ m₂ : Nat}
-      {Ξ₁ : LocalTele ζ ps.length (a + d) m₁}
-      {Ξ₂ : LocalTele ζ ps.length (b + d) m₂}
+      {Ξ₁ : LocalContext ζ ps.length (a + d) m₁}
+      {Ξ₂ : LocalContext ζ ps.length (b + d) m₂}
       {τ : Subst ζ ps.length m₁ m₂}
       {e : Expr ζ ps.length (a + d)} {T : Expr ζ ps.length m₁},
       t.toOpen.ClosedAt d →
@@ -191,7 +191,7 @@ theorem reads_rename_closedAt {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rename_i t' v' b'
       obtain ⟨ret, ⟨uT, htSort⟩, hvTy, hbInst, _⟩ := Defeq.letE_inv hty hΓ₁
       have hbSub : E[Ξ₁.toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : ret := by
-        simpa [LocalTele.letSubst, subst_lift_inst] using hbInst
+        simpa [LocalContext.letSubst, subst_lift_inst] using hbInst
       have hsub' := hsub.snocLet t' v'
       rw [hLiftRen, hRenSubst, hRenSubst] at hsub'
       have hlift1 : liftFree (fun y => (φ₁ y).map (Fin.castAdd d)) =
@@ -240,10 +240,10 @@ theorem reads_rename_ofCtx {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     (hΓ₁ : E[Γ₁] ⊢ ok)
     (hr : E[Γ₂] ⊢ (fun v => .var (r v)) ⊣ Γ₁)
     (hφ : ∀ y v, φ₁ y = some v → φ₂ y = some (r v))
-    (hrd : Reads E .all ρ ps hnd (LocalTele.ofCtx Γ₁) φ₁ t e)
+    (hrd : Reads E .all ρ ps hnd (LocalContext.ofCtx Γ₁) φ₁ t e)
     (hty : E[Γ₁] ⊢ e : T) :
-    Reads E .all ρ ps hnd (LocalTele.ofCtx Γ₂) φ₂ t (e.rename r) := by
-  have hsub : LocalTeleSubst E (LocalTele.ofCtx Γ₁) (LocalTele.ofCtx Γ₂)
+    Reads E .all ρ ps hnd (LocalContext.ofCtx Γ₂) φ₂ t (e.rename r) := by
+  have hsub : LocalTeleSubst E (LocalContext.ofCtx Γ₁) (LocalContext.ofCtx Γ₂)
       (fun v : Var (a + 0) => .var (Ren.liftN r 0 v)) (fun v => .var (r v)) := by
     refine ⟨?_, fun v => ?_⟩
     · simpa [localTele_ofCtx_toCtx] using hr
@@ -253,8 +253,8 @@ theorem reads_rename_ofCtx {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     funext y; cases φ₁ y <;> rfl
   have hφ2 : (fun y => (φ₂ y).map (Fin.castAdd 0)) = φ₂ := by
     funext y; cases φ₂ y <;> rfl
-  have h1 := reads_rename_closedAt hE r hφ (d := 0) (Ξ₁ := LocalTele.ofCtx Γ₁)
-    (Ξ₂ := LocalTele.ofCtx Γ₂) (τ := fun v => .var (r v))
+  have h1 := reads_rename_closedAt hE r hφ (d := 0) (Ξ₁ := LocalContext.ofCtx Γ₁)
+    (Ξ₂ := LocalContext.ofCtx Γ₂) (τ := fun v => .var (r v))
     hcl (by simpa [localTele_ofCtx_toCtx] using hΓ₁) hsub
     (by rw [hφ1]; exact hrd)
     (by simpa [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id] using hty)
@@ -279,8 +279,8 @@ theorem reads_of_ctxEquiv {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {n : Nat} {Γ₁ Γ₂ : Ctx ζ ps.length 0 n} {φ : Nat → Option (Var n)}
     {t : Term} {e T : Expr ζ ps.length n}
     (hcl : t.toOpen.ClosedAt 0) (hEq : CtxEquiv E Γ₁ Γ₂) (hΓ₁ : E[Γ₁] ⊢ ok)
-    (hrd : Reads E .all ρ ps hnd (LocalTele.ofCtx Γ₁) φ t e) (hty : E[Γ₁] ⊢ e : T) :
-    Reads E .all ρ ps hnd (LocalTele.ofCtx Γ₂) φ t e := by
+    (hrd : Reads E .all ρ ps hnd (LocalContext.ofCtx Γ₁) φ t e) (hty : E[Γ₁] ⊢ e : T) :
+    Reads E .all ρ ps hnd (LocalContext.ofCtx Γ₂) φ t e := by
   have h := reads_rename_ofCtx hE Ren.id hcl hΓ₁ (ctxEquiv_id_substWF hEq hΓ₁)
     (fun _ _ hv => hv) hrd hty
   rwa [Expr.rename_id] at h
@@ -491,7 +491,7 @@ theorem TeleReads.rename {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     | snoc hΓ₁ hA =>
       obtain ⟨uA, hA'Ty⟩ := hA
       have htACl : tA.toOpen.ClosedAt 0 := genTerm_toTerm?_closedAt_rb htA hclA
-      have hrA' : Reads E .all ρ ps hnd (LocalTele.ofCtx Γ₂) (localMapT pref₂ n₂) tA (A'.rename r) :=
+      have hrA' : Reads E .all ρ ps hnd (LocalContext.ofCtx Γ₂) (localMapT pref₂ n₂) tA (A'.rename r) :=
         reads_rename_ofCtx hE r htACl hΓ₁ hr hφ hrA hA'Ty
       have hArTy : E[Γ₂] ⊢ A'.rename r : .sort uA := by
         have h1 := hA'Ty.substitution hr; rwa [Expr.subst_vars] at h1
@@ -647,7 +647,7 @@ theorem teleReads_ofTypes_ctxEquiv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as �
       ∃ (tA : Term) (A' : Expr ζ ps.length (n + k.val)),
         (bs[k.val]'(by omega)).2.ClosedAt 0 ∧
         GenTerm.toTerm? (bs[k.val]'(by omega)).2 = some tA ∧
-        Reads E .all ρ ps hnd (LocalTele.ofCtx (Γ ++ Δ_k))
+        Reads E .all ρ ps hnd (LocalContext.ofCtx (Γ ++ Δ_k))
           (localMapT (pref ++ (bs.take k.val).map Prod.fst) (n + k.val)) tA A' ∧
         (E[Γ ++ Δ_k] ⊢ A' ≡ (f k).wkN k.val typ)) :
     ∃ Δ : Ctx ζ ps.length n (n + K),
@@ -814,7 +814,7 @@ theorem restore_genP_tele {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs
           some (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2) :=
         genTerm_toTerm?_eq_close_of_noPriv bev.priv (hPnp _ hmem)
       have hDinst : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-          (LocalTele.ofCtx (((teleTake (closedTele bev.fe.params) k (Nat.le_of_succ_le hk)).map stepSig){rLs}))
+          (LocalContext.ofCtx (((teleTake (closedTele bev.fe.params) k (Nat.le_of_succ_le hk)).map stepSig){rLs}))
           (localMapT ((syn.genP.take k).map Prod.fst) (0 + k))
           (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2) (D.map stepSig) := by
         have h1 := hDread.1.map hext
@@ -830,7 +830,7 @@ theorem restore_genP_tele {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs
       have htDCl : (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2).toOpen.ClosedAt 0 :=
         genTerm_toTerm?_closedAt_rb htD (hPcl _ hmem)
       have hDreadΓ : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-          (LocalTele.ofCtx ((Ctx.nil : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length 0 0) ++ Γ_k))
+          (LocalContext.ofCtx ((Ctx.nil : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length 0 0) ++ Γ_k))
           (localMapT ([] ++ (syn.genP.take k).map Prod.fst) (0 + k))
           (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2) (D.map stepSig) := by
         have h := reads_of_ctxEquiv hE₁ htDCl (ctxEquiv_symm hEq_k) hTkWF hDinst hDeq1.left
@@ -955,7 +955,7 @@ theorem restore_indices_tele_base {rs : List Row} (hlay : BlockLayoutPos P.rows 
           some (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2) :=
         genTerm_toTerm?_eq_close_of_noPriv bev.priv (hInp _ hmem)
       have hDinst : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-          (LocalTele.ofCtx ((E₁.get .here).block.params{rLs} ++ ((teleTake (bev.fe.indices j) k (Nat.le_of_succ_le hk)).map stepSig){rLs}))
+          (LocalContext.ofCtx ((E₁.get .here).block.params{rLs} ++ ((teleTake (bev.fe.indices j) k (Nat.le_of_succ_le hk)).map stepSig){rLs}))
           (localMapT (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take k).map Prod.fst) (bev.fe.np + k))
           (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2) (D.map stepSig) := by
         have h1 := hDread.1.map hext
@@ -970,7 +970,7 @@ theorem restore_indices_tele_base {rs : List Row} (hlay : BlockLayoutPos P.rows 
       have htDCl : (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2).toOpen.ClosedAt 0 :=
         genTerm_toTerm?_closedAt_rb htD (hIcl _ hmem)
       have hDreadΓ : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-          (LocalTele.ofCtx ((E₁.get .here).block.params{rLs} ++ Δ_k))
+          (LocalContext.ofCtx ((E₁.get .here).block.params{rLs} ++ Δ_k))
           (localMapT (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take k).map Prod.fst) (bev.fe.np + k))
           (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2) (D.map stepSig) :=
         reads_of_ctxEquiv hE₁ htDCl (ctxEquiv_symm hEq_k) hTkWF hDinst hDeq1.left
@@ -1247,7 +1247,7 @@ theorem teleReads_ofTypes_ctxEquiv_wk {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       ∃ (tA : Term) (A' : Expr ζ ps.length n),
         (bs[k.val]'(by omega)).2.ClosedAt 0 ∧
         GenTerm.toTerm? (bs[k.val]'(by omega)).2 = some tA ∧
-        Reads E .all ρ ps hnd (LocalTele.ofCtx Γ) (localMapT pref n) tA A' ∧
+        Reads E .all ρ ps hnd (LocalContext.ofCtx Γ) (localMapT pref n) tA A' ∧
         (E[Γ_tgt] ⊢ A' ≡ f k typ)) :
     ∃ Δ : Ctx ζ ps.length n (n + K),
       TeleReads E .all ρ ps hnd pref hlen Γ bs Δ ∧
@@ -1288,7 +1288,7 @@ theorem teleReads_ofTypes_ctxEquiv_wk {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     exact hv
   have hlenK : (pref ++ (bs.take k.val).map Prod.fst).length = n + k.val := by
     simp [hlen, List.length_take, hbsLen, k.isLt.le]
-  have hrdWk : Reads E .all ρ ps hnd (LocalTele.ofCtx (Γ ++ Δ_k))
+  have hrdWk : Reads E .all ρ ps hnd (LocalContext.ofCtx (Γ ++ Δ_k))
       (localMapT (pref ++ (bs.take k.val).map Prod.fst) (n + k.val)) tA (A'.rename r) :=
     reads_rename_ofCtx hE r (genTerm_toTerm?_closedAt_rb htA hcl) hΓ hrWF
       (localMapT_prefix_le hlen hlenK (Nat.le_add_right n k.val) ⟨(bs.take k.val).map Prod.fst, rfl⟩)
@@ -1326,7 +1326,7 @@ theorem localMapT_getElem_nodup {xs : List Nat} {n : Nat} (hnd : xs.Nodup) (hlen
 
 theorem reads_apps_fin {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {n m k : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m k : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {tf : Term} {ef : Expr ζ ps.length n} {ts : List Term} {es : Fin k → Expr ζ ps.length n}
     (hts : ts.length = k)
     (hf : Reads E R ρ ps hnd Ξ φ tf ef)
@@ -1564,7 +1564,7 @@ start_proof restore_major_term_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn 
       restoreExprT syn.genP M.template M.recName majorG = some g_maj ∧
       g_maj.ClosedAt 0 ∧
       GenTerm.toTerm? g_maj = some t_maj ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_maj e_maj ∧
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx) t_maj e_maj ∧
       (E₁[Γ_tgt] ⊢ e_maj ≡ (E₁.get .here).block.sortType .here sSort rLs ps is : .sort bev.fe.level{rLs}) := by
   intro I E₁ ρ₁ rLs hnd_rec M sSort blockLs majorG ps is
   have hE₁ : EnvWF E₁ := blockOf_envWF P b syn bev hlay
@@ -1579,7 +1579,7 @@ start_proof restore_major_term_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn 
   obtain ⟨_, _, hgenSorts, _, _, _, _, _⟩ := hgen
   have hfam := (hgenSorts j).1
   have hpsRd : ∀ q : Fin bev.fe.np,
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
         ((syn.genP.map fun p => Term.free p.1)[q.val]'(by simp [hPlen])) (ps q) := by
     intro q
     simp only [List.getElem_map]
@@ -1588,7 +1588,7 @@ start_proof restore_major_term_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn 
     rw [hprefP q] at h1
     exact .free h1
   have hisRd : ∀ i : Fin ((blockSig P b syn bev).allNindices sSort),
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
         (((syn.genSorts j).indices.map fun p => Term.free p.1)[i.val]'(by simp [hIdxLen])) (is i) := by
     intro i
     simp only [List.getElem_map]
@@ -1631,7 +1631,7 @@ start_proof restore_major_term_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn 
         restoreExprT syn.genP M.template M.recName majorG = some g_maj ∧
         g_maj.ClosedAt 0 ∧
         GenTerm.toTerm? g_maj = some t_maj ∧
-        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_maj e_maj ∧
+        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx) t_maj e_maj ∧
         (E₁[Γ_tgt] ⊢ e_maj ≡ (E₁.get .here).block.sortType .here sS rLs ps
           (fun i => is (i.cast hn.symm)) : .sort bev.fe.level{rLs}) by
     obtain ⟨g_maj, t_maj, e_maj, hrest, hcl, htoT, hrd, hconv⟩ :=
@@ -1676,10 +1676,10 @@ resume_proof restore_major_term_parts := by
 resume_proof restore_major_term_parts := by
   let H := indHeadSpec E₁ .here s rLs
   have hhd := reads_ind_head rLs (blockRoles_coord_former P b syn bev hlay s)
-  have hhdRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+  have hhdRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
       (.const (b.types[s]).sig.name blockLs) H.term.wkClosed :=
     .const (blockLevels_denotes P b syn bev hlay) hhd
-  have hargsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+  have hargsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
       (((syn.genP.map fun p => Term.free p.1) ++ ((syn.genSorts j).indices.map fun p => Term.free p.1)).foldl
         Term.app (.const (b.types[s]).sig.name blockLs))
       (H.term.wkClosed.apps (Fin.append ps (fun i => is (i.cast hn.symm)))) := by
@@ -1803,12 +1803,12 @@ resume_proof restore_major_term_parts := by
     simp only [famHead, memberHeadT, Fin.val_natAdd, hnotlt, ↓reduceDIte, Nat.add_sub_cancel_left,
       a.isLt, ↓reduceIte, Option.map_some, SessionHead.toGen, Option.some.injEq] at hfam1
     rw [hjEq]; exact hfam1
-  have hPsub_Γ : E₁[(LocalTele.ofCtx Γ).toCtx] ⊢ (fun q => (ps q).subst (LocalTele.ofCtx Γ).letSubst) ⊣
+  have hPsub_Γ : E₁[(LocalContext.ofCtx Γ).toCtx] ⊢ (fun q => (ps q).subst (LocalContext.ofCtx Γ).letSubst) ⊣
       (E₁.get .here).block.params{rLs} := by
     rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst]
     intro q; simpa only [Expr.subst_id] using ctxEquiv_toLeft hEq (hSubP q)
   obtain ⟨g_hd, t_hd, hinst, ht_hd, hrd_hd⟩ := auxTemplate_reads_ind P b syn bev hlay a
-    (Ξ := LocalTele.ofCtx Γ) (φ := localMapT pref n_ctx)
+    (Ξ := LocalContext.ofCtx Γ) (φ := localMapT pref n_ctx)
     (vs := OpenTermH.vars syn.genP) (ts := syn.genP.map fun p => Term.free p.1)
     (by simp [OpenTermH.vars, hPlen]) (genTerm_toTerm?_free_vars syn.genP)
     (by rw [localTele_ofCtx_toCtx]; exact hΓ) hpsRd hPsub_Γ
@@ -1848,7 +1848,7 @@ resume_proof restore_major_term_parts := by
   let auxPs : Fin e.J.nparams → Expr _ syn.recUniverses.length n_ctx :=
     fun q => ((auxParams P b syn bev a q){rLs}).subst ps
   let H := indHeadSpec E₁ (.there e.η) e.sort us'
-  have hrd_all : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+  have hrd_all : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
       (((syn.genSorts j).indices.map fun p => Term.free p.1).foldl Term.app t_hd)
       ((H.term.wkClosed.apps auxPs).apps (fun i : Fin (e.J.nindices e.sort) =>
         is ((i.cast e.nidx_eq).cast hn.symm))) := by
@@ -2043,7 +2043,7 @@ theorem restore_major_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
       restoreExprT syn.genP M.template M.recName majorG = some g_maj ∧
       g_maj.ClosedAt 0 ∧
       GenTerm.toTerm? g_maj = some t_maj ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_maj e_maj ∧
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx) t_maj e_maj ∧
       (E₁[Γ_tgt] ⊢ e_maj ≡ (E₁.get .here).block.sortType .here sSort rLs ps is : .sort bev.fe.level{rLs}) :=
   restore_major_term_parts P b syn bev hlay ctorNames j hlen hnd_pref hnp_le hprefP hidx_le hprefIdx hEq hΓ hSubP hIdxTy
 /-! ### 2c. Generator binder-id `Nodup` decompositions & `restore_M_tele` -/
@@ -2266,7 +2266,7 @@ theorem restore_motive_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev :
       restoreExprT syn.genP M.template M.recName motG = some g_mot ∧
       g_mot.ClosedAt 0 ∧
       GenTerm.toTerm? g_mot = some t_mot ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_mot e_mot ∧
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx) t_mot e_mot ∧
       (E₁[Γ_tgt] ⊢ e_mot ≡ E₁.allMotiveType .here rLs (fun q => .var (Fin.castLE hnp_le q)) rL sSort typ) := by
   intro I E₁ ρ₁ rLs rL hnd_rec M sSort blockLs majorB motG
   have hE₁ : EnvWF E₁ := blockOf_envWF P b syn bev hlay
@@ -2418,7 +2418,7 @@ theorem restore_motive_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev :
   have htr_full : TeleReads E₁ .all ρ₁ syn.recUniverses hnd_rec pref hlen Γ
       ((syn.genSorts j).indices ++ [((syn.genSorts j).majorId, g_maj)]) (Δ_idx.snoc e_maj) :=
     htr_idx.snoc hfreshMaj hcl_maj ht_maj hrd_maj
-  have hsortRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_idx.snoc e_maj))
+  have hsortRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_idx.snoc e_maj))
       (localMapT (pref ++ ((syn.genSorts j).indices ++ [((syn.genSorts j).majorId, g_maj)]).map Prod.fst) (n_ctx + nI + 1))
       (.sort syn.elim) (.sort rL) :=
     .sort (recL_denotes P b syn bev hlay)
@@ -2562,7 +2562,7 @@ theorem restore_M_tele (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bloc
       ∃ g_s, restoreExprT syn.genP M.template M.recName (motOf (Fin.castAdd syn.registry.length s)).2 = some g_s ∧
         g_s.ClosedAt 0 ∧
         ∃ t_s e_s, GenTerm.toTerm? g_s = some t_s ∧
-          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx ((E₁.get .here).block.params{rLs}))
+          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx ((E₁.get .here).block.params{rLs}))
             (localMapT (syn.genP.map Prod.fst) bev.fe.np) t_s e_s ∧
           (E₁[(E₁.get .here).block.params{rLs}] ⊢ e_s ≡ E₁.allMotiveType .here rLs .var rL (.inl s) typ) := by
     intro s
@@ -2660,7 +2660,7 @@ theorem restore_M_tele (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bloc
       ∃ g_a, restoreExprT syn.genP M.template M.recName (motOf (Fin.natAdd b.types.length a)).2 = some g_a ∧
         g_a.ClosedAt 0 ∧
         ∃ t_a e_a, GenTerm.toTerm? g_a = some t_a ∧
-          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_p)
+          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_p)
             (localMapT pref_p (bev.fe.np + b.types.length)) t_a e_a ∧
           (E₁[Γ_p_tgt] ⊢ e_a ≡ E₁.allMotiveType .here rLs (fun p => .var (p.castAdd b.types.length)) rL (.inr a) typ) := by
     intro a
@@ -2846,7 +2846,7 @@ theorem restoreExpr_reads_conv_ofCtx (P : Pred) (b : BlockDecl) (syn : BlockSyn 
       ((extMapCtx P b syn bev Γ_exp){recLs P b syn bev hlay}))
     (hrd : Reads bev.fe.expEnv .all
       (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
-      syn.universes bev.universes_nodup (LocalTele.ofCtx Γ_exp) φ (OpenTerm.close bev.priv t) e)
+      syn.universes bev.universes_nodup (LocalContext.ofCtx Γ_exp) φ (OpenTerm.close bev.priv t) e)
     (hTy : (P.E.snoc (.inductive (blockOf P b syn bev)))[Γ] ⊢
       (extMap P b syn bev e){recLs P b syn bev hlay} : T) :
     let E₁ := P.E.snoc (.inductive (blockOf P b syn bev))
@@ -2855,21 +2855,21 @@ theorem restoreExpr_reads_conv_ofCtx (P : Pred) (b : BlockDecl) (syn : BlockSyn 
     let hnd_rec := recUniverses_nodup P b syn hlay
     ∃ (t' : Term) (e' : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n),
       GenTerm.toTerm? g' = some t' ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) φ t' e' ∧
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) φ t' e' ∧
       (E₁[Γ] ⊢ e' ≡ (extMap P b syn bev e){rLs} : T) := by
   intro E₁ ρ₁ rLs hnd_rec
-  have hτ : E₁[(LocalTele.ofCtx Γ).toCtx] ⊢ Subst.id ⊣ (extMapCtx P b syn bev (LocalTele.ofCtx Γ_exp).toCtx){rLs} := by
+  have hτ : E₁[(LocalContext.ofCtx Γ).toCtx] ⊢ Subst.id ⊣ (extMapCtx P b syn bev (LocalContext.ofCtx Γ_exp).toCtx){rLs} := by
     rw [localTele_ofCtx_toCtx, localTele_ofCtx_toCtx]
     exact ctxEquiv_id_substWF (ctxEquiv_symm hEq) (ctxEquiv_wf_right hEq hΓ)
   have hlet : ∀ v : Var n, ∃ Tv,
-      E₁[(LocalTele.ofCtx Γ).toCtx] ⊢ (LocalTele.ofCtx Γ).letSubst v ≡
-        ((extMap P b syn bev ((LocalTele.ofCtx Γ_exp).letSubst v)){rLs}).subst Subst.id : Tv := by
+      E₁[(LocalContext.ofCtx Γ).toCtx] ⊢ (LocalContext.ofCtx Γ).letSubst v ≡
+        ((extMap P b syn bev ((LocalContext.ofCtx Γ_exp).letSubst v)){rLs}).subst Subst.id : Tv := by
     intro v
     rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, localTele_ofCtx_letSubst]
     have hv := hΓ.var v
     exact ⟨Γ.get v, hv⟩
-  have hTy' : E₁[(LocalTele.ofCtx Γ).toCtx] ⊢
-      ((extMap P b syn bev (e.subst (LocalTele.ofCtx Γ_exp).letSubst)){rLs}).subst Subst.id : T := by
+  have hTy' : E₁[(LocalContext.ofCtx Γ).toCtx] ⊢
+      ((extMap P b syn bev (e.subst (LocalContext.ofCtx Γ_exp).letSubst)){rLs}).subst Subst.id : T := by
     rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id, Expr.subst_id]
     exact hTy
   obtain ⟨t', e', ht', hrd', hconv'⟩ :=
@@ -3235,7 +3235,7 @@ start_proof restore_ih_small_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
             (bev.fe.np + g.val + recArity)),
           (indices'[i.val]'(by omega)).ClosedAt 0 ∧
           GenTerm.toTerm? (indices'[i.val]'(by omega)) = some t_i ∧
-          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_g ++ Δ_args))
+          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_g ++ Δ_args))
             (localMapT (pref_g ++ args'.map Prod.fst) (bev.fe.np + g.val + recArity)) t_i e_i ∧
           (E₁[Γ_g ++ Δ_args] ⊢ e_i ≡ (extMap P b syn bev (ev.recIndices k_ev i)){rLs} : T_i) := by
   intro I E₁ ρ₁ rLs hnd_rec j c_exp ev k_ev g recArity Γ_g pref_g hlen_g ih
@@ -3300,7 +3300,7 @@ resume_proof restore_ih_small_parts := by
           Reads bev.fe.expEnv .all
             (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
             syn.universes bev.universes_nodup
-            (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+            (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
               teleTake ev.Φ g.val g.isLt.le ++ teleTake (ev.recTele k_ev) i.val i.isLt.le))
             (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
               (ih.args.take i.val).map Prod.fst) (bev.fe.np + g.val + i.val))
@@ -3311,7 +3311,7 @@ resume_proof restore_ih_small_parts := by
           Reads bev.fe.expEnv .all
             (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
             syn.universes bev.universes_nodup
-            (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+            (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
               teleTake ev.Φ g.val g.isLt.le ++ ev.recTele k_ev))
             (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
               ih.args.map Prod.fst) (bev.fe.np + g.val + recArity))
@@ -3329,7 +3329,7 @@ resume_proof restore_ih_small_parts := by
                  Reads bev.fe.expEnv .all
                    (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
                    syn.universes bev.universes_nodup
-                   (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                   (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                      teleTake ev.Φ g.val g.isLt.le ++ teleTake Δ i.val i.isLt.le))
                    (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                      (ih.args.take i.val).map Prod.fst) (bev.fe.np + g.val + i.val))
@@ -3340,7 +3340,7 @@ resume_proof restore_ih_small_parts := by
                  Reads bev.fe.expEnv .all
                    (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
                    syn.universes bev.universes_nodup
-                   (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                   (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                      teleTake ev.Φ g.val g.isLt.le ++ Δ))
                    (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                      ih.args.map Prod.fst) (bev.fe.np + g.val + arity))
@@ -3355,7 +3355,7 @@ resume_proof restore_ih_small_parts := by
               Reads bev.fe.expEnv .all
                 (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
                 syn.universes bev.universes_nodup
-                (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                   teleTake ev.Φ g.val g.isLt.le ++ teleTake (ev.recTele k_ev) i.val i.isLt.le))
                 (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                   (ih.args.take i.val).map Prod.fst) (bev.fe.np + g.val + i.val))
@@ -3366,7 +3366,7 @@ resume_proof restore_ih_small_parts := by
               Reads bev.fe.expEnv .all
                 (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
                 syn.universes bev.universes_nodup
-                (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                   teleTake ev.Φ g.val g.isLt.le ++ ev.recTele k_ev))
                 (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                   ih.args.map Prod.fst) (bev.fe.np + g.val + recArity))
@@ -3393,7 +3393,7 @@ resume_proof restore_ih_small_parts := by
                   Reads bev.fe.expEnv .all
                     (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
                     syn.universes bev.universes_nodup
-                    (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                    (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                       teleTake ev.Φ g.val g.isLt.le ++ teleTake rx.tele i.val i.isLt.le))
                     (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                       (ih.args.take i.val).map Prod.fst) (bev.fe.np + g.val + i.val))
@@ -3404,7 +3404,7 @@ resume_proof restore_ih_small_parts := by
                   Reads bev.fe.expEnv .all
                     (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
                     syn.universes bev.universes_nodup
-                    (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                    (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                       teleTake ev.Φ g.val g.isLt.le ++ rx.tele))
                     (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                       ih.args.map Prod.fst) (bev.fe.np + g.val + rx.arity))
@@ -3574,7 +3574,7 @@ resume_proof restore_ih_small_parts := by
         List.take_succ_eq_append_getElem (by omega)
       refine ⟨Δ_m.snoc e_m, ?_, ?_, ?_⟩
       · rw [htakeSucc]
-        have hrd_m' : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_g ++ Δ_m))
+        have hrd_m' : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_g ++ Δ_m))
             (localMapT (pref_g ++ (args'.take m).map Prod.fst) (bev.fe.np + g.val + m)) t_m e_m := by
           rwa [hprefEq, htakeNames]
         exact htr_m.snoc hxNot hcl_m ht_m hrd_m'
@@ -3639,7 +3639,7 @@ finish_proof restore_ih_small_parts := by
       (restoreMaps b syn ctorNames).recName (restoreMaps_template_props P b syn bev ctorNames)
       (OpenTerm.toGen it').treeSize (Nat.le_refl _) hrestI
       (openTerm_closedAt_mapHead SessionHead.toGen hitCl)
-  have hrd_i' : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_g ++ Δ_args))
+  have hrd_i' : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_g ++ Δ_args))
       (localMapT (pref_g ++ args'.map Prod.fst) (bev.fe.np + g.val + recArity)) t_i e_i := by
     rwa [hprefEq, hargsNames]
   exact ⟨t_i, e_i, (extMap P b syn bev T_exp){rLs}, hcl_i, ht_i, hrd_i', hconv_i⟩
@@ -3713,7 +3713,7 @@ theorem restore_ih_small (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
             (bev.fe.np + g.val + recArity)),
           (indices'[i.val]'(by omega)).ClosedAt 0 ∧
           GenTerm.toTerm? (indices'[i.val]'(by omega)) = some t_i ∧
-          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_g ++ Δ_args))
+          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_g ++ Δ_args))
             (localMapT (pref_g ++ args'.map Prod.fst) (bev.fe.np + g.val + recArity)) t_i e_i ∧
           (E₁[Γ_g ++ Δ_args] ⊢ e_i ≡ (extMap P b syn bev (ev.recIndices k_ev i)){rLs} : T_i) :=
   restore_ih_small_parts P b syn bev hlay ctorNames sSort c gc hgc fields' hfields_rest Δ_f_small hEq_f_small k args' indices' hih_lt hargs_rest hidx_rest
@@ -4041,7 +4041,7 @@ start_proof restore_ih_tele_and_indices_parts (P : Pred) (b : BlockDecl) (syn : 
         ∃ (t_i : Term) (e_i T_i : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity + recArity)),
           (indices'[i.val]'(by omega)).ClosedAt 0 ∧
           GenTerm.toTerm? (indices'[i.val]'(by omega)) = some t_i ∧
-          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_args))
+          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_args))
             (localMapT (pref_f ++ args'.map Prod.fst) (n_ctx + arity + recArity)) t_i e_i ∧
           (E₁[Γ ++ Δ_f ++ Δ_args] ⊢ e_i ≡
             allIhArgIndices E₁ .here rLs psVar sSort c fdsVar recFdsVar k i : T_i) := by
@@ -4570,12 +4570,12 @@ resume_proof restore_ih_tele_and_indices_parts := by
   have hcastIdx : ∀ {m₁ m₂ : Nat} (hm : m₁ = m₂)
       (D : Ctx (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (bev.fe.np + g.val) (bev.fe.np + g.val + m₁))
       (e₁ e₂ T : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (bev.fe.np + g.val + m₁)),
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_g ++ D))
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_g ++ D))
         (localMapT (syn.genP.map Prod.fst ++ (fields'.take g.val).map Prod.fst ++ args'.map Prod.fst) (bev.fe.np + g.val + m₁))
         t_i e₁ →
       (E₁[Γ_g ++ D] ⊢ e₁ ≡ e₂ : T) →
       Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-        (LocalTele.ofCtx (Γ_g ++ D.castEnd (congrArg (bev.fe.np + g.val + ·) hm)))
+        (LocalContext.ofCtx (Γ_g ++ D.castEnd (congrArg (bev.fe.np + g.val + ·) hm)))
         (localMapT (syn.genP.map Prod.fst ++ (fields'.take g.val).map Prod.fst ++ args'.map Prod.fst) (bev.fe.np + g.val + m₂))
         t_i (e₁.rename (Fin.cast (congrArg (bev.fe.np + g.val + ·) hm))) ∧
       (E₁[Γ_g ++ D.castEnd (congrArg (bev.fe.np + g.val + ·) hm)] ⊢
@@ -4583,7 +4583,7 @@ resume_proof restore_ih_tele_and_indices_parts := by
         e₂.rename (Fin.cast (congrArg (bev.fe.np + g.val + ·) hm)) :
         T.rename (Fin.cast (congrArg (bev.fe.np + g.val + ·) hm))) := by
     intro _ _ hm D e₁ e₂ T hrd hcv; subst hm
-    change Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_g ++ D)) _ _ (e₁.rename Ren.id) ∧
+    change Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_g ++ D)) _ _ (e₁.rename Ren.id) ∧
       (E₁[Γ_g ++ D] ⊢ e₁.rename Ren.id ≡ e₂.rename Ren.id : T.rename Ren.id)
     rw [Expr.rename_id, Expr.rename_id, Expr.rename_id]
     exact ⟨hrd, hcv⟩
@@ -4719,7 +4719,7 @@ theorem restore_ih_tele_and_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b
         ∃ (t_i : Term) (e_i T_i : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity + recArity)),
           (indices'[i.val]'(by omega)).ClosedAt 0 ∧
           GenTerm.toTerm? (indices'[i.val]'(by omega)) = some t_i ∧
-          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_args))
+          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_args))
             (localMapT (pref_f ++ args'.map Prod.fst) (n_ctx + arity + recArity)) t_i e_i ∧
           (E₁[Γ ++ Δ_f ++ Δ_args] ⊢ e_i ≡
             allIhArgIndices E₁ .here rLs psVar sSort c fdsVar recFdsVar k i : T_i) :=

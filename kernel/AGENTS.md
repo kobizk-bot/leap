@@ -1,6 +1,6 @@
 # Agents
 
-`leap-kernel` is a safe-Rust Lean 4 kernel checker under `kernel/src/` (`unsafe_code = "forbid"` in [`Cargo.toml`](Cargo.toml)). Its Lean 4.36 soundness proof lives under `kernel/verification/`: `metalean/` contains Lean's typing rules, metatheory, and a value-based specification kernel, and `refinement/` contains the Aeneas extraction (translating the Rust kernel into Lean) and the refinement proofs. See [`README.md`](README.md), [`verification/README.md`](verification/README.md), and [`verification/ASSUMPTIONS.md`](verification/ASSUMPTIONS.md) for the architecture and trust assumptions.
+`leap-kernel` is a safe-Rust Lean 4 kernel checker under `kernel/src/` (`unsafe_code = "forbid"` in [`Cargo.toml`](Cargo.toml)). Its Lean 4.36 soundness and consistency proof lives under `kernel/verification/`: `metalean/` contains an idealized formalization of Lean's typing rules, its metatheory and set-theoretic consistency model, and a value-based specification kernel, and `refinement/` contains the Aeneas extraction (translating the Rust kernel into Lean) and the refinement proofs. See [`README.md`](README.md), [`verification/README.md`](verification/README.md), and [`verification/ASSUMPTIONS.md`](verification/ASSUMPTIONS.md) for the architecture and trust assumptions.
 
 ## Soundness boundary
 
@@ -27,7 +27,7 @@ Every change under `kernel/src/` must stay compatible with the soundness argumen
 **Lean proof** (from `kernel/verification/refinement/`):
 
 - `lake build` (or `leap build`) builds all default targets, including `ReleaseAudit`.
-- `lake env lean -DmaxHeartbeats=20000 scripts/end_walk.lean` walks `kernel_sound_assembled` and `kernel_sound_dag` for axiom and `sorry` dependencies.
+- `lake env lean -DmaxHeartbeats=20000 scripts/end_walk.lean` walks `Layered.Stateful.kernel_sound_assembled` and `Leap.Statement.MultiProcess.kernel_sound` for axiom and `sorry` dependencies.
 
 **Full audit** (from `kernel/verification/refinement/`):
 

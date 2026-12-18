@@ -1320,7 +1320,7 @@ theorem env_new_fresh_facts {ev : env.Environment} (he : env.Environment.new = .
 /-- `parse.Input.new` starts unleased with `compact_name_intern = none`, `written = none`,
 `checking_cache = none`, `hints.packed = none`, `base_len = 0#usize`, `root = false`,
 and `root_view = none`. -/
-theorem input_new_fresh_facts {threads : NonZeroUsize} {s : parse.Input}
+theorem input_new_fresh_facts {threads : Leap.Statement.NonZeroUsize} {s : parse.Input}
     (hcall : parse.Input.new threads = .ok s) :
     Unleased s ∧
     s.env.compact_name_intern = none ∧
@@ -1342,7 +1342,7 @@ theorem input_new_fresh_facts {threads : NonZeroUsize} {s : parse.Input}
     hcomp, hcc, hwr, hpk, hbl, hroot.1, hroot.2⟩
 
 /-- `parse.Input.new_root` delegates to `parse.Input.new` and flips only `root := true`. -/
-theorem input_new_root_eq {threads : NonZeroUsize} {s : parse.Input}
+theorem input_new_root_eq {threads : Leap.Statement.NonZeroUsize} {s : parse.Input}
     (hcall : parse.Input.new_root threads = .ok s) :
     ∃ s₀, parse.Input.new threads = .ok s₀ ∧ s = { s₀ with root := true } := by
   unfold parse.Input.new_root at hcall

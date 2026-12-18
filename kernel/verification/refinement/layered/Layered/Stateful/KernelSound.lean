@@ -17,8 +17,8 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement
 /-- End-to-end M5 assembly: combines `non_vacuous_of_host` (`Statement/NonVacuous.lean`),
 `kernel_refines_simple` (`Host/SessionRefinement.lean`), and `pure_kernel_sound`
 (`Layered.Stateful.PureSim`) to prove the conclusion `Layered.Theorem` exports as `kernel_sound`. -/
-theorem kernel_sound_assembled (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
-    NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr := by
+theorem kernel_sound_assembled (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+    AdmitsAcceptingAndRejectingRuns (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr := by
   refine ⟨non_vacuous_of_host host, ?_⟩
   rintro tr ⟨H, hH, r, -, hc, rfl⟩
   exact pure_kernel_sound (kernel_refines_simple hH r hc)

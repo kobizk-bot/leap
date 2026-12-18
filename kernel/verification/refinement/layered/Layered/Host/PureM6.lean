@@ -23,12 +23,12 @@ structure SimpleStateM6 where
   nextInputId : InputId
   tokens : TokenId → Option parse.transaction.Checkpoint
   nextTokenEvent : Nat
-  modTokens : ModuleTokenId → Option parse.artifact.ModuleCheckpoint
-  nextModToken : ModuleTokenId
-  frozens : FrozenId → Option (alloc.sync.Arc snapshot.thaw.Frozen)
-  nextFrozenId : FrozenId
-  pools : PoolId → Option parse.checkers.Checkers
-  nextPoolId : PoolId
+  modTokens : MultiProcess.ModuleTokenId → Option parse.artifact.ModuleCheckpoint
+  nextModToken : MultiProcess.ModuleTokenId
+  frozens : MultiProcess.FrozenId → Option (alloc.sync.Arc snapshot.thaw.Frozen)
+  nextFrozenId : MultiProcess.FrozenId
+  pools : MultiProcess.PoolId → Option parse.checkers.Checkers
+  nextPoolId : MultiProcess.PoolId
 
 def SimpleStateM6.empty : SimpleStateM6 where
   inputs := fun _ => none
@@ -71,43 +71,43 @@ def SimpleStateM6.withSession (st : SimpleStateM6) (s : SimpleState) : SimpleSta
 
 def SimpleStateM6.allocInput (st : SimpleStateM6) (inp : parse.Input) : SimpleStateM6 :=
   { st with
-    inputs := setFnM6 st.inputs st.nextInputId (some inp)
+    inputs := MultiProcess.setFn st.inputs st.nextInputId (some inp)
     nextInputId := st.nextInputId + 1 }
 
 def SimpleStateM6.updateInput (st : SimpleStateM6) (iid : InputId) (inp : parse.Input) : SimpleStateM6 :=
-  { st with inputs := setFnM6 st.inputs iid (some inp) }
+  { st with inputs := MultiProcess.setFn st.inputs iid (some inp) }
 
 def SimpleStateM6.dropInput (st : SimpleStateM6) (iid : InputId) : SimpleStateM6 :=
-  { st with inputs := setFnM6 st.inputs iid none }
+  { st with inputs := MultiProcess.setFn st.inputs iid none }
 
 def SimpleStateM6.allocModToken (st : SimpleStateM6) (cp : parse.artifact.ModuleCheckpoint) :
     SimpleStateM6 :=
   { st with
-    modTokens := setFnM6 st.modTokens st.nextModToken (some cp)
+    modTokens := MultiProcess.setFn st.modTokens st.nextModToken (some cp)
     nextModToken := st.nextModToken + 1 }
 
-def SimpleStateM6.dropModToken (st : SimpleStateM6) (cp : ModuleTokenId) : SimpleStateM6 :=
-  { st with modTokens := setFnM6 st.modTokens cp none }
+def SimpleStateM6.dropModToken (st : SimpleStateM6) (cp : MultiProcess.ModuleTokenId) : SimpleStateM6 :=
+  { st with modTokens := MultiProcess.setFn st.modTokens cp none }
 
 def SimpleStateM6.allocFrozen (st : SimpleStateM6) (fr : alloc.sync.Arc snapshot.thaw.Frozen) :
     SimpleStateM6 :=
   { st with
-    frozens := setFnM6 st.frozens st.nextFrozenId (some fr)
+    frozens := MultiProcess.setFn st.frozens st.nextFrozenId (some fr)
     nextFrozenId := st.nextFrozenId + 1 }
 
 def SimpleStateM6.allocPool (st : SimpleStateM6) (c : parse.checkers.Checkers) : SimpleStateM6 :=
   { st with
-    pools := setFnM6 st.pools st.nextPoolId (some c)
+    pools := MultiProcess.setFn st.pools st.nextPoolId (some c)
     nextPoolId := st.nextPoolId + 1 }
 
-def SimpleStateM6.dropPool (st : SimpleStateM6) (pid : PoolId) : SimpleStateM6 :=
-  { st with pools := setFnM6 st.pools pid none }
+def SimpleStateM6.dropPool (st : SimpleStateM6) (pid : MultiProcess.PoolId) : SimpleStateM6 :=
+  { st with pools := MultiProcess.setFn st.pools pid none }
 
 /-! ### M6 entry arguments, writebacks, and leave states -/
 
 /-- Resolved entry arguments for each `CallM6`. For `loadBootstrapMapped*`, carries the caller's
 `Backing` whose `AsRef<[u8]>` slice equals the event's `bytes` (`Module.BackingBytes`). -/
-def SimpleArgsM6 : CallM6 → Type 1
+def SimpleArgsM6 : MultiProcess.Call → Type 1
   | .session c => PLift (SimpleArgs c)
   | .newRoot _ => PUnit
   | .nameNativeModule _ _ nm => PLift (Subtype (fun _ : parse.Input => nm.toUTF8.size ≤ Usize.max))
@@ -126,9 +126,9 @@ def SimpleArgsM6 : CallM6 → Type 1
   | .writeBootstrap _ _ secs _ =>
       PLift (parse.Input × PLift (secs.length ≤ Usize.max))
   | .loadBootstrapMapped bytes secs _ _ =>
-      Subtype (fun b : Layered.Stateful.Backing => Layered.Stateful.BackingBytes b bytes) × PLift (secs.length ≤ Usize.max)
+      Subtype (fun b : Leap.Statement.MultiProcess.Backing => Layered.Stateful.BackingBytes b bytes) × PLift (secs.length ≤ Usize.max)
   | .loadBootstrapMappedRoot bytes secs _ _ =>
-      Subtype (fun b : Layered.Stateful.Backing => Layered.Stateful.BackingBytes b bytes) × PLift (secs.length ≤ Usize.max)
+      Subtype (fun b : Leap.Statement.MultiProcess.Backing => Layered.Stateful.BackingBytes b bytes) × PLift (secs.length ≤ Usize.max)
   | .freeze _ => PLift parse.Input
   | .thaw _ _ => PLift (alloc.sync.Arc snapshot.thaw.Frozen)
   | .checkerPool _ => PUnit
@@ -136,7 +136,7 @@ def SimpleArgsM6 : CallM6 → Type 1
   | .bindCheckers _ _ => PLift (parse.Input × parse.checkers.Checkers)
 
 /-- Raw output type of the extracted `Kernel.Funs` entry function for each `CallM6`. -/
-def SimpleOutputM6 : CallM6 → Type
+def SimpleOutputM6 : MultiProcess.Call → Type
   | .session c => SimpleOutput c
   | .newRoot _ => parse.Input
   | .nameNativeModule .. => core.result.Result Unit KernelError × parse.Input
@@ -146,16 +146,16 @@ def SimpleOutputM6 : CallM6 → Type
   | .rollbackModuleArtifact .. => core.result.Result Unit KernelError × parse.Input
   | .importModuleArtifact .. =>
       core.result.Result parse.artifact.manifest.Provenance KernelError × parse.Input
-  | .writeBootstrap .. => core.result.Result Unit IoError
-  | .loadBootstrapMapped .. => core.result.Result parse.Input IoError
-  | .loadBootstrapMappedRoot .. => core.result.Result parse.Input IoError
-  | .freeze _ => core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen) (IoError × parse.Input)
+  | .writeBootstrap .. => core.result.Result Unit MultiProcess.IoError
+  | .loadBootstrapMapped .. => core.result.Result parse.Input MultiProcess.IoError
+  | .loadBootstrapMappedRoot .. => core.result.Result parse.Input MultiProcess.IoError
+  | .freeze _ => core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen) (MultiProcess.IoError × parse.Input)
   | .thaw .. => parse.Input
   | .checkerPool _ | .cloneCheckers _ => parse.checkers.Checkers
   | .bindCheckers .. => parse.Input
 
 /-- Writeback produced by a `CallM6` alongside its public return value. -/
-def SimpleWritebackM6 (c : CallM6) (args : SimpleArgsM6 c) (ret : CallReturnM6 c) : Type :=
+def SimpleWritebackM6 (c : MultiProcess.Call) (args : SimpleArgsM6 c) (ret : MultiProcess.CallReturn c) : Type :=
   match c with
   | .session c => SimpleWriteback c args.down ret
   | .newRoot _ => parse.Input
@@ -166,13 +166,13 @@ def SimpleWritebackM6 (c : CallM6) (args : SimpleArgsM6 c) (ret : CallReturnM6 c
       parse.Input × core.result.Result parse.artifact.Section KernelError
   | .importModuleArtifact .. =>
       parse.Input × core.result.Result parse.artifact.manifest.Provenance KernelError
-  | .writeBootstrap .. => core.result.Result Unit IoError
-  | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. => core.result.Result parse.Input IoError
-  | .freeze _ => core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen) (IoError × parse.Input)
+  | .writeBootstrap .. => core.result.Result Unit MultiProcess.IoError
+  | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. => core.result.Result parse.Input MultiProcess.IoError
+  | .freeze _ => core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen) (MultiProcess.IoError × parse.Input)
   | .thaw .. | .bindCheckers .. => parse.Input
   | .checkerPool _ | .cloneCheckers _ => parse.checkers.Checkers
 
-def simplePackM6 : (c : CallM6) → (args : SimpleArgsM6 c) → (ret : CallReturnM6 c) →
+def simplePackM6 : (c : MultiProcess.Call) → (args : SimpleArgsM6 c) → (ret : MultiProcess.CallReturn c) →
     SimpleWritebackM6 c args ret → SimpleOutputM6 c
   | .session c, args, ret, out => simplePack c args.down ret out
   | .newRoot _, _, _, inp' => inp'
@@ -192,7 +192,7 @@ def simplePackM6 : (c : CallM6) → (args : SimpleArgsM6 c) → (ret : CallRetur
   | .bindCheckers .., _, _, inp' => inp'
 
 /-- The extracted `Kernel.Funs` entry function for each `CallM6`. -/
-noncomputable def m6SourceCall : (c : CallM6) → SimpleArgsM6 c → Result (SimpleOutputM6 c)
+noncomputable def m6SourceCall : (c : MultiProcess.Call) → SimpleArgsM6 c → Result (SimpleOutputM6 c)
   | .session c, args => sessionSourceCall c args.down
   | .newRoot threads, _ => parse.Input.new_root threads
   | .nameNativeModule _ idx nm, args =>
@@ -200,25 +200,25 @@ noncomputable def m6SourceCall : (c : CallM6) → SimpleArgsM6 c → Result (Sim
   | .enterRootView _ idx nm imports mask, args =>
       parse.views.Input.enter_root_view args.down.val idx
         (stringToStr nm args.down.property.1)
-        (Layered.Stateful.abiSlice imports args.down.property.2.1)
-        (Layered.Stateful.abiSlice mask args.down.property.2.2)
+        (Leap.Statement.MultiProcess.abiSlice imports args.down.property.2.1)
+        (Leap.Statement.MultiProcess.abiSlice mask args.down.property.2.2)
   | .beginModuleArtifact _ _, args =>
       parse.artifact.Input.begin_module_artifact args.down.1 args.down.2.val
   | .commitModuleArtifact _ _ _ prov, args =>
       parse.artifact.io.Input.commit_module_artifact args.down.1 args.down.2.1 args.down.2.2.val
-        (abiProvenance prov)
+        (MultiProcess.abiProvenance prov)
   | .rollbackModuleArtifact _ _, args =>
       parse.artifact.Input.rollback_module_artifact args.down.1 args.down.2
   | .importModuleArtifact _ _ bytes hash, args =>
       parse.artifact.io.Input.import_module_artifact args.down.1 args.down.2.1.val
-        (Layered.Stateful.abiBytes bytes args.down.2.2.down) (Layered.Stateful.abiDigest hash)
+        (Leap.Statement.MultiProcess.abiBytes bytes args.down.2.2.down) (Leap.Statement.MultiProcess.abiDigest hash)
   | .writeBootstrap _ path secs tc, args =>
-      snapshot.write_bootstrap args.down.1 (pathOfString path) (abiSections secs args.down.2.down)
-        (Layered.Stateful.abiDigest tc)
+      snapshot.write_bootstrap args.down.1 (MultiProcess.pathOfString path) (MultiProcess.abiSections secs args.down.2.down)
+        (Leap.Statement.MultiProcess.abiDigest tc)
   | .loadBootstrapMapped _ secs tc threads, args =>
-      snapshot.load_bootstrap_mapped args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
+      snapshot.load_bootstrap_mapped args.1.val (MultiProcess.abiSections secs args.2.down) (Leap.Statement.MultiProcess.abiDigest tc) threads
   | .loadBootstrapMappedRoot _ secs tc threads, args =>
-      snapshot.load_bootstrap_mapped_root args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
+      snapshot.load_bootstrap_mapped_root args.1.val (MultiProcess.abiSections secs args.2.down) (Leap.Statement.MultiProcess.abiDigest tc) threads
   | .freeze _, args => snapshot.thaw.freeze args.down
   | .thaw _ threads, args => snapshot.thaw.thaw' args.down threads
   | .checkerPool nm, _ => parse.checkers.pool nm
@@ -226,7 +226,7 @@ noncomputable def m6SourceCall : (c : CallM6) → SimpleArgsM6 c → Result (Sim
   | .bindCheckers _ _, args => parse.Input.bind_checkers args.down.1 args.down.2
 
 /-- `args` are the resolved operands of `c` in `st`. -/
-def simpleArgsAtM6 (st : SimpleStateM6) : (c : CallM6) → SimpleArgsM6 c → Prop
+def simpleArgsAtM6 (st : SimpleStateM6) : (c : MultiProcess.Call) → SimpleArgsM6 c → Prop
   | .session c, args => simpleArgsAt st.toSession c = some args.down
   | .newRoot _, _ => True
   | .nameNativeModule i .., args => st.inputs i = some args.down.val
@@ -248,7 +248,7 @@ def simpleArgsAtM6 (st : SimpleStateM6) : (c : CallM6) → SimpleArgsM6 c → Pr
 
 /-- Leave state for a `loadBootstrapMapped*` call. -/
 noncomputable def simpleLoadLeaveState (st : SimpleStateM6)
-    (ret : core.result.Result InputId IoError) (raw : core.result.Result parse.Input IoError) :
+    (ret : core.result.Result InputId MultiProcess.IoError) (raw : core.result.Result parse.Input MultiProcess.IoError) :
     Option SimpleStateM6 := by
   classical
   exact match ret, raw with
@@ -258,7 +258,7 @@ noncomputable def simpleLoadLeaveState (st : SimpleStateM6)
 
 /-- Update `st` after `c` returns `ret` with writeback `out`. -/
 noncomputable def simpleLeaveStateM6 (st : SimpleStateM6) :
-    (c : CallM6) → (args : SimpleArgsM6 c) → (ret : CallReturnM6 c) →
+    (c : MultiProcess.Call) → (args : SimpleArgsM6 c) → (ret : MultiProcess.CallReturn c) →
     SimpleWritebackM6 c args ret → Option SimpleStateM6 := by
   classical
   intro c args ret out
@@ -279,7 +279,7 @@ noncomputable def simpleLeaveStateM6 (st : SimpleStateM6) :
         let post := (st.updateInput iid inp').dropModToken cp
         match ret, raw with
         | .Ok (bytes, digest), .Ok sec =>
-            if bytes = bytesOfU8List sec.bytes.val ∧ digest = digestOfArray sec.hash then some post
+            if bytes = MultiProcess.bytesOfU8List sec.bytes.val ∧ digest = MultiProcess.digestOfArray sec.hash then some post
             else none
         | .Err e, .Err e' => if e = e' then some post else none
         | _, _ => none
@@ -287,7 +287,7 @@ noncomputable def simpleLeaveStateM6 (st : SimpleStateM6) :
         some ((st.updateInput iid inp').dropModToken cp)
     | .importModuleArtifact iid .., _, ret, (inp', raw) =>
         match ret, raw with
-        | .Ok p, .Ok rp => if p = provenanceOfRaw rp then some (st.updateInput iid inp') else none
+        | .Ok p, .Ok rp => if p = MultiProcess.provenanceOfRaw rp then some (st.updateInput iid inp') else none
         | .Err e, .Err e' => if e = e' then some (st.updateInput iid inp') else none
         | _, _ => none
     | .writeBootstrap .., _, ret, raw =>
@@ -313,15 +313,15 @@ noncomputable def simpleLeaveStateM6 (st : SimpleStateM6) :
         some ((st.updateInput iid inp').dropPool pid)
 
 /-- The bytes a successful `writeBootstrap` event reports as published. -/
-def _root_.Layered.Stateful.EventM6.published : EventM6 → Option (List U8)
-  | ⟨.writeBootstrap .., .Ok bytes⟩ => some (bytes.map u8OfUInt8)
+def _root_.Leap.Statement.MultiProcess.Event.published : MultiProcess.Event → Option (List U8)
+  | ⟨.writeBootstrap .., .Ok bytes⟩ => some (bytes.map MultiProcess.u8OfUInt8)
   | _ => none
 
 /-- The pure program of the multi-process call interface: the pure core of each call's entry function and the
 recursively run cores. `SimpleHost.RunsM6Of` and `SimpleSystem.RunsOf` are stated for the generated program. -/
 structure PureM6Program where
   closures : PureClosures
-  entry : (c : CallM6) → SimpleArgsM6 c → Core pureSignature (SimpleOutputM6 c)
+  entry : (c : MultiProcess.Call) → SimpleArgsM6 c → Core pureSignature (SimpleOutputM6 c)
   entry_recovers : ∀ c args, Recovers pureSourceCall (m6SourceCall c args) (entry c args)
 
 /-- One multi-process call step on the simple host. `relied` says whether a successful load reads this event's
@@ -329,12 +329,12 @@ published bytes: only then must they be what the call wrote to its staging file.
 not relied on (or returns `Err`, so `ev.published = none`) has no external staging-file preservation hypothesis in
 `RunsM6` and leaves the process's `SimpleStateM6` and `Draws` unchanged (`writeBootstrapUnrelied`). -/
 inductive SimpleStepM6 (prog : PureM6Program) (relied : Prop)
-    (draws : Draws) (pre : SimpleStateM6) (ev : EventM6) (post : SimpleStateM6) (draws' : Draws) : Prop
+    (draws : Draws) (pre : SimpleStateM6) (ev : MultiProcess.Event) (post : SimpleStateM6) (draws' : Draws) : Prop
   | intro (args : SimpleArgsM6 ev.call) (q : Cursor pureSignature) (out : SimpleWritebackM6 ev.call args ev.ret)
       (staged' : Option Sink) (published : Option (List U8)) :
       simpleArgsAtM6 pre ev.call args →
       prog.entry ev.call args q = .ok (simplePackM6 ev.call args ev.ret out, []) →
-      SimpleReplies prog.closures (CallM6.targetInput ev.call) ⟨draws, [], none, none⟩ q
+      SimpleReplies prog.closures (MultiProcess.Call.targetInput ev.call) ⟨draws, [], none, none⟩ q
         ⟨draws', [], staged', published⟩ →
       (relied → published = ev.published) →
       simpleLeaveStateM6 pre ev.call args ev.ret out = some post →
@@ -351,7 +351,7 @@ inductive SimpleStepM6 (prog : PureM6Program) (relied : Prop)
 /-- A finite sequence of M6 simple-host steps from event index `i` and `(st, draws)` along `tr`, with caller handle
 drops between consecutive calls. `relied j` says whether a successful load reads event `j`'s published bytes. -/
 inductive SimpleStepsM6 (prog : PureM6Program) (relied : Nat → Prop) :
-    Nat → SimpleStateM6 → Draws → TranscriptM6 → Prop
+    Nat → SimpleStateM6 → Draws → MultiProcess.Transcript → Prop
   | nil {i st draws} : SimpleStepsM6 prog relied i st draws List.nil
   | cons {i st pre post draws draws' ev rest} :
       SimpleStateM6.AfterCallerOps st pre →
@@ -361,12 +361,12 @@ inductive SimpleStepsM6 (prog : PureM6Program) (relied : Nat → Prop) :
 
 /-- One process's M6 transcript on the simple host, where `relied j` marks the events whose published bytes a
 successful load reads. -/
-def SimpleHost.RunsM6Of (prog : PureM6Program) (relied : Nat → Prop) (tr : TranscriptM6) : Prop :=
+def SimpleHost.RunsM6Of (prog : PureM6Program) (relied : Nat → Prop) (tr : MultiProcess.Transcript) : Prop :=
   SimpleStepsM6 prog relied 0 SimpleStateM6.empty List.nil tr
 
 /-- Simple runs of several processes linked by `W : DagWiring F`: each process runs on the simple host, and the writes
 the wiring makes snapshot sources publish what they wrote. -/
-def SimpleSystem.RunsOf (prog : PureM6Program) (F : List TranscriptM6) (W : DagWiring F) : Prop :=
-  ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → SimpleHost.RunsM6Of prog (ReliedWrite W k) tr
+def SimpleSystem.RunsOf (prog : PureM6Program) (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F) : Prop :=
+  ∀ (k : Nat) (tr : MultiProcess.Transcript), F[k]? = some tr → SimpleHost.RunsM6Of prog (MultiProcess.UsedSnapshotWrite W k) tr
 
 end Layered.Host

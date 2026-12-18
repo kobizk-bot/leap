@@ -1751,7 +1751,7 @@ finish_proof genRec_type_reads_parts := by
     simp only [pref_rec, List.length_append, List.length_singleton, hlen_idx]
   have hnd_rec_ids : pref_rec.Nodup := by
     simpa only [pref_rec, pref_idx, pref_pre, List.append_assoc] using hndRec
-  have hMotRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_rec)
+  have hMotRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_rec)
       (localMapT pref_rec (ι.recrEnd sSort))
       (.free (syn.genSorts j).motiveId)
       (.var (IndSig.RecrBinder.motive (s := sSort) sSort).resolve) := by
@@ -1796,7 +1796,7 @@ finish_proof genRec_type_reads_parts := by
     rw [hget] at hloc
     exact .free hloc
   have hIdxRd : ∀ i : Fin (ι.allNindices sSort),
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_rec)
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_rec)
         (localMapT pref_rec (ι.recrEnd sSort))
         (.free ((syn.genSorts j).indices[i.val]'(by
           have := hIdxLen; rw [List.length_map] at this; have := i.isLt; omega)).1)
@@ -1818,7 +1818,7 @@ finish_proof genRec_type_reads_parts := by
     have hloc := localMapT_getElem_nodup hnd_rec_ids hlen_rec (IndSig.RecrBinder.index (s := sSort) i).resolve
     rw [hget] at hloc
     exact .free hloc
-  have hMajVarRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_rec)
+  have hMajVarRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_rec)
       (localMapT pref_rec (ι.recrEnd sSort))
       (.free (syn.genSorts j).majorId)
       (.var (IndSig.RecrBinder.major (s := sSort)).resolve) := by
@@ -1844,7 +1844,7 @@ finish_proof genRec_type_reads_parts := by
     · simp [List.foldl_append]
     · rw [list_mapM_append_iff]
       exact ⟨idxTerms, [.free (syn.genSorts j).majorId], hIdxToTerm, rfl, rfl⟩
-  have hIdxAppsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_rec)
+  have hIdxAppsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_rec)
       (localMapT pref_rec (ι.recrEnd sSort))
       (idxTerms.foldl Term.app (.free (syn.genSorts j).motiveId))
       ((Expr.var (IndSig.RecrBinder.motive (s := sSort) sSort).resolve).apps
@@ -1852,7 +1852,7 @@ finish_proof genRec_type_reads_parts := by
     apply reads_apps_fin (by simp [idxTerms]; exact (by have := hIdxLen; rw [List.length_map] at this; exact this)) hMotRd
     intro i
     simpa [idxTerms] using hIdxRd i
-  have hBodyRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_rec)
+  have hBodyRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_rec)
       (localMapT pref_rec (ι.recrEnd sSort))
       (.app (idxTerms.foldl Term.app (.free (syn.genSorts j).motiveId)) (.free (syn.genSorts j).majorId))
       H.ret :=
@@ -2272,7 +2272,7 @@ private theorem ruleIh_binderName (pre rest : List Nat)
 
 private theorem ruleIh_reads_apps {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {n m p i : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m p i : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {th tf : Term} {eh ef : Expr ζ ps.length n} {pt : List Term} {it : Fin i → Term}
     {pe : Fin p → Expr ζ ps.length n} {ie : Fin i → Expr ζ ps.length n} (hlen : pt.length = p)
     (head : Reads E R ρ ps hnd Ξ φ th eh)
@@ -2353,7 +2353,7 @@ start_proof restore_rule_ih_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn b) 
     ∃ (t_ih : Term) (e_ih T_ih : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (ι.casesEnd + arity)),
       ihRest.ClosedAt 0 ∧
       GenTerm.toTerm? ihRest = some t_ih ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_pre ++ Δ_f))
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_pre ++ Δ_f))
         (localMapT pref_f (ι.casesEnd + arity)) t_ih e_ih ∧
       (E₁[Γ_tgt] ⊢ e_ih ≡ publicRuleCoreIh E₁ .here rLs rL dec sSort c k : T_ih) := by
   intro I E₁ ρ₁ dec ι rLs rL hnd_rec arity Γ_tgt pref_f
@@ -2568,7 +2568,7 @@ resume_proof restore_rule_ih_parts := by
   let H_tgt := recrHeadSpecWithPerm E₁ .here target rLs rL dec
   have hrecPubEq : recPubName = pubRecName b syn hlay.1 target :=
     congrArg (pubRecName b syn hlay.1) hihTgt
-  have hHeadRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_ih)
+  have hHeadRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_ih)
       (localMapT pref_ih (ι.casesEnd + arity + recArity))
       (.const recPubName recLsU) H_tgt.term.wkClosed := by
     have hlsDen : List.Forall₂ (ULevel.Denotes syn.recUniverses) recLsU
@@ -2596,7 +2596,7 @@ resume_proof restore_rule_ih_parts := by
   have hPreToTerm : (OpenTermH.vars pre_gen).mapM GenTerm.toTerm? = some preTerms :=
     genTerm_toTerm?_mapM_free_vars pre_gen
   have hPreRd : ∀ v : Fin ι.casesEnd,
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_ih)
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_ih)
         (localMapT pref_ih (ι.casesEnd + arity + recArity))
         (preTerms[v.val]'(by simp [preTerms]; have := congrArg List.length hpreGenNames; simp only [List.length_map] at this; omega))
         (prefixVars_ih v) := by
@@ -2618,7 +2618,7 @@ resume_proof restore_rule_ih_parts := by
     have hloc := localMapT_getElem_nodup hnd_ih hlen_ih ⟨v.val, by omega⟩
     rw [hget] at hloc
     simpa [preTerms] using Reads.free (E := E₁) (R := .all) (ρ := ρ₁) (ps := syn.recUniverses)
-      (hnd := hnd_rec) (Ξ := LocalTele.ofCtx Γ_ih) hloc
+      (hnd := hnd_rec) (Ξ := LocalContext.ofCtx Γ_ih) hloc
   let p := dec.ctorPerm sSort c
   let ps' : Fin ι.nparams → Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (ι.casesEnd + arity) :=
     fun q => .var ⟨q.val, by have := q.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
@@ -2636,7 +2636,7 @@ resume_proof restore_rule_ih_parts := by
       ∃ (t_i : Term) (e_i T_i : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (ι.casesEnd + arity + recArity)),
         (indices'[i.val]'(by rw [hidxLen]; exact i.isLt)).ClosedAt 0 ∧
         GenTerm.toTerm? (indices'[i.val]'(by rw [hidxLen]; exact i.isLt)) = some t_i ∧
-        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_ih)
+        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_ih)
           (localMapT pref_ih (ι.casesEnd + arity + recArity)) t_i e_i ∧
         (E₁[Γ_tgt ++ allIhArgTele E₁ .here rLs ps' sSort c fds recFds k] ⊢
           e_i ≡ allIhArgIndices E₁ .here rLs ps' sSort c fds recFds k i : T_i) := fun i => by
@@ -2672,12 +2672,12 @@ resume_proof restore_rule_ih_parts := by
       by have := (p.toLean (ι.allCtorIhFieldPos sSort c k)).isLt; dsimp [arity, ι] at *; omega⟩
   let fx_e : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (ι.casesEnd + arity + recArity) :=
     (Expr.var ihFieldVar).applyBound recArity
-  have hFxRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_ih)
+  have hFxRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_ih)
       (localMapT pref_ih (ι.casesEnd + arity + recArity))
       (fxArgTerms.foldl Term.app (.free (gc.fields[ih.field]).1)) fx_e := by
     rw [show fx_e = (Expr.var (ihFieldVar.castAdd recArity)).apps (fun r : Fin recArity => .var (Fin.natAdd (ι.casesEnd + arity) r)) from
       var_applyBound_eq_apps ihFieldVar recArity]
-    have hFhd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_ih)
+    have hFhd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_ih)
         (localMapT pref_ih (ι.casesEnd + arity + recArity))
         (.free (gc.fields[ih.field]).1) (.var (ihFieldVar.castAdd recArity)) := by
       have hpos : (ihFieldVar.castAdd recArity).val = pref_pre.length + ih.field.val := by
@@ -2702,7 +2702,7 @@ resume_proof restore_rule_ih_parts := by
     have hloc := localMapT_getElem_nodup hnd_ih hlen_ih (Fin.natAdd (ι.casesEnd + arity) r)
     rw [hget] at hloc
     simpa [fxArgTerms] using Reads.free (E := E₁) (R := .all) (ρ := ρ₁) (ps := syn.recUniverses)
-      (hnd := hnd_rec) (Ξ := LocalTele.ofCtx Γ_ih) hloc
+      (hnd := hnd_rec) (Ξ := LocalContext.ofCtx Γ_ih) hloc
   clear * - hE₁ hIhCtxWF hsat' hlamEq htr_args hEq_args hIdxChoice hIdxToTerm hIdxCl
     hHeadRd hPreToTerm hPreRd hpreGenNames preTerms prefixVars_ih idxTs recLsU recPubName
     fxG pre_gen ih Γ_ih pref_ih target recArity pref_pre hlen_pre hnd_rec ρ₁ Γ_tgt E₁ ps' ms' fds recFds H_tgt
@@ -2739,7 +2739,7 @@ resume_proof restore_rule_ih_parts := by
     · simp only [List.mem_singleton] at h1; subst h1
       apply hclApps (by trivial)
       intro a ha; simp only [OpenTermH.vars, List.mem_map] at ha; obtain ⟨_, _, rfl⟩ := ha; trivial
-  have hBodyRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_ih)
+  have hBodyRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_ih)
       (localMapT pref_ih (ι.casesEnd + arity + recArity)) tBody (H_tgt.term.wkClosed.apps args_actual) := by
     have hPreLen : preTerms.length = ι.casesEnd := by
       have h1 := congrArg List.length hpreGenNames; simp only [List.length_map] at h1
@@ -2876,7 +2876,7 @@ theorem restore_rule_ih (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Blo
     ∃ (t_ih : Term) (e_ih T_ih : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (ι.casesEnd + arity)),
       ihRest.ClosedAt 0 ∧
       GenTerm.toTerm? ihRest = some t_ih ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_pre ++ Δ_f))
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_pre ++ Δ_f))
         (localMapT pref_f (ι.casesEnd + arity)) t_ih e_ih ∧
       (E₁[Γ_tgt] ⊢ e_ih ≡ publicRuleCoreIh E₁ .here rLs rL dec sSort c k : T_ih) :=
   restore_rule_ih_parts P b syn bev hlay ctorNames sSort c gc hgc M_rest m_rest fields' hM_names
@@ -3123,7 +3123,7 @@ resume_proof genRec_rule_reads_parts := by
   let minorVar : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (ι.casesEnd + arity) :=
     .var ⟨(IndSig.RecrBinder.case (ι := ι) (s := sSort) sSort c).resolve.val,
       by have := hCaseLt sSort c; omega⟩
-  have hMinorRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_pre ++ Δ_f))
+  have hMinorRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_pre ++ Δ_f))
       (localMapT pref_f (ι.casesEnd + arity)) (.free gc.minorId) minorVar := by
     let vMin : Var (ι.casesEnd + arity) :=
       ⟨(IndSig.RecrBinder.case (ι := ι) (s := sSort) sSort c).resolve.val,
@@ -3237,7 +3237,7 @@ resume_proof genRec_rule_reads_parts := by
   let fieldTerms : List Term := gc.fields.map (fun b => .free b.1)
   have hFieldsToTerm : (OpenTermH.vars gc.fields).mapM GenTerm.toTerm? = some fieldTerms :=
     genTerm_toTerm?_mapM_free_vars gc.fields
-  have hFieldsAppsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_pre ++ Δ_f))
+  have hFieldsAppsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_pre ++ Δ_f))
       (localMapT pref_f (ι.casesEnd + arity))
       (fieldTerms.foldl Term.app (.free gc.minorId)) (minorVar.apps pubFieldVars) := by
     apply reads_apps_fin (by simp [fieldTerms, hlen_gcF]) hMinorRd
@@ -3249,7 +3249,7 @@ resume_proof genRec_rule_reads_parts := by
     have hloc := localMapT_getElem_nodup hnd_f hlen_f ⟨ι.casesEnd + q.val, by omega⟩
     rw [hget] at hloc
     simpa [fieldTerms] using Reads.free (E := E₁) (R := .all) (ρ := ρ₁) (ps := syn.recUniverses)
-      (hnd := hnd_rec) (Ξ := LocalTele.ofCtx (Γ_pre ++ Δ_f)) hloc
+      (hnd := hnd_rec) (Ξ := LocalContext.ofCtx (Γ_pre ++ Δ_f)) hloc
   -- Each IH term via `restore_rule_ih`:
   have hihLenEq : gc.ihs.length = nIhs := by
     have hrecEq : ∀ (s' : ι.SortIdx) (c' : Fin (ι.allNctors s')),
@@ -3264,7 +3264,7 @@ resume_proof genRec_rule_reads_parts := by
       ∃ (t_k : Term) (e_k T_k : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (ι.casesEnd + arity)),
         (hs'[k.val]'(by omega)).ClosedAt 0 ∧
         GenTerm.toTerm? (hs'[k.val]'(by omega)) = some t_k ∧
-        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_pre ++ Δ_f))
+        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_pre ++ Δ_f))
           (localMapT pref_f (ι.casesEnd + arity)) t_k e_k ∧
         (E₁[Γ_tgt] ⊢ e_k ≡ publicRuleCoreIh E₁ .here rLs rL dec sSort c (publicIhCoreIdx dec sSort c k) : T_k) := by
     intro k
@@ -3302,7 +3302,7 @@ finish_proof genRec_rule_reads_parts := by
     rw [genTerm_toTerm?_apps (tf := .free gc.minorId) (txs := fieldTerms ++ List.ofFn ihTs) rfl]
     · simp [tBody, List.foldl_append]
     · rw [list_mapM_append_iff]; exact ⟨fieldTerms, List.ofFn ihTs, hFieldsToTerm, hIhToTerm, rfl⟩
-  have hBodyRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_pre ++ Δ_f))
+  have hBodyRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_pre ++ Δ_f))
       (localMapT pref_f (ι.casesEnd + arity)) tBody ((minorVar.apps pubFieldVars).apps ihEs) := by
     apply reads_apps_fin (by simp) hFieldsAppsRd
     intro k

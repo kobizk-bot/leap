@@ -61,22 +61,22 @@ def ArenasKeep (inp inp' : Kernel.parse.Input) : Prop :=
   (∀ i k, (captureArenas inp).keys i = some k → (captureArenas inp').keys i = some k)
 
 /-- Open physical obligations for the alphabet `A`, one per call family and return. -/
-structure PhysicalObligations (b : BuildIdentity) (A : Call → Prop) : Prop where
+structure PhysicalObligations (b : Leap.Statement.BuildIdentity) (A : Leap.Statement.Call → Prop) : Prop where
   /-- `Input::new` returns a drained input with an empty declaration map. -/
-  newInput : ∀ (p : RustPrefix) threads pre (ret : InputId) post obs inp,
+  newInput : ∀ (p : RustPrefix) threads pre (ret : Leap.Statement.InputId) post obs inp,
     Reachable b A (p ++ [⟨.newInput threads, pre, ret, post, obs⟩]) →
     Kernel.parse.Input.new threads = Result.ok inp →
     drained inp ∧ ∀ k, lookupDeclInMap inp.env.decls k = Result.ok none
   /-- `str_name` stores the requested name and touches neither poison nor rows. -/
   strName : ∀ (p : RustPrefix) iid pfx s pre ret post obs inp inp' (hs : s.toUTF8.size ≤ Usize.max),
-    Reachable b A (p ++ [⟨.strName iid pfx s, pre, ret, post, obs⟩]) →
+    Reachable b A (p ++ [⟨.mkStrName iid pfx s, pre, ret, post, obs⟩]) →
     pre.inputs iid = some inp →
-    Kernel.parse.Input.str_name inp pfx (stringToStr s hs) = Result.ok (ret, inp') →
-    arenaCell inp'.env.name_keys ret.val = some (.Str pfx (stringToStr s hs)) ∧
+    Kernel.parse.Input.str_name inp pfx (Leap.Statement.stringToStr s hs) = Result.ok (ret, inp') →
+    arenaCell inp'.env.name_keys ret.val = some (.Str pfx (Leap.Statement.stringToStr s hs)) ∧
     inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
   /-- `num_name` stores the requested name and touches neither poison nor rows. -/
   numName : ∀ (p : RustPrefix) iid pfx k pre ret post obs inp inp',
-    Reachable b A (p ++ [⟨.numName iid pfx k, pre, ret, post, obs⟩]) →
+    Reachable b A (p ++ [⟨.mkNumName iid pfx k, pre, ret, post, obs⟩]) →
     pre.inputs iid = some inp →
     Kernel.parse.Input.num_name inp pfx k = Result.ok (ret, inp') →
     arenaCell inp'.env.name_keys ret.val = some (.Num pfx k) ∧
@@ -143,13 +143,13 @@ structure PhysicalObligations (b : BuildIdentity) (A : Call → Prop) : Prop whe
     SettledPost inp inp' ∨ PoisonedPost inp inp'
   /-- A successful `commit_checkpoint` settled the queue without changing rows. -/
   commitOk : ∀ (p : RustPrefix) iid tid pre post obs inp inp' cp,
-    Reachable b A (p ++ [⟨.commitCp iid tid, pre, .Ok (), post, obs⟩]) →
+    Reachable b A (p ++ [⟨.commitCheckpoint iid tid, pre, .Ok (), post, obs⟩]) →
     pre.inputs iid = some inp → pre.tokens tid = some cp →
     Kernel.parse.transaction.Input.commit_checkpoint inp cp = Result.ok (.Ok (), inp') →
     SettledPost inp inp'
   /-- A `commit_checkpoint` refused with the right token failed in its flush and poisoned its input. -/
   commitErrOwned : ∀ (p : RustPrefix) iid tid pre e post obs inp inp' cp,
-    Reachable b A (p ++ [⟨.commitCp iid tid, pre, .Err e, post, obs⟩]) →
+    Reachable b A (p ++ [⟨.commitCheckpoint iid tid, pre, .Err e, post, obs⟩]) →
     pre.inputs iid = some inp → pre.tokens tid = some cp →
     OwnsActiveCheckpoint pre iid tid →
     Kernel.parse.transaction.Input.commit_checkpoint inp cp = Result.ok (.Err e, inp') →
@@ -157,7 +157,7 @@ structure PhysicalObligations (b : BuildIdentity) (A : Call → Prop) : Prop whe
   /-- A successful `rollback` drains its input and restores the declaration map the
   `checkpoint` call that returned the token left behind. -/
   rollbackOk : ∀ (p : RustPrefix) iid tid pre post obs inp inp' cp (k : Nat) spre spost sobs saveInp,
-    Reachable b A (p ++ [⟨.rollbackCp iid tid, pre, .Ok (), post, obs⟩]) →
+    Reachable b A (p ++ [⟨.rollbackCheckpoint iid tid, pre, .Ok (), post, obs⟩]) →
     pre.inputs iid = some inp → pre.tokens tid = some cp →
     Kernel.parse.transaction.Input.rollback inp cp = Result.ok (.Ok (), inp') →
     p[k]? = some ⟨.checkpoint iid, spre, .Ok tid, spost, sobs⟩ →
@@ -167,37 +167,37 @@ structure PhysicalObligations (b : BuildIdentity) (A : Call → Prop) : Prop whe
   whnfOk : ∀ (p : RustPrefix) iid params e n pre res post obs inp inp' (hp : params.length ≤ Usize.max),
     Reachable b A (p ++ [⟨.whnfUnder iid params e n, pre, .Ok res, post, obs⟩]) →
     pre.inputs iid = some inp →
-    Kernel.parse.query.Input.whnf_under inp (listToVec params hp) e n = Result.ok (.Ok res, inp') →
+    Kernel.parse.query.Input.whnf_under inp (Leap.Statement.listToVec params hp) e n = Result.ok (.Ok res, inp') →
     SettledPost inp inp' ∧ ArenasKeep inp inp'
   /-- A refused `whnf_under` either settled the queue first, or poisoned its input. -/
   whnfErr : ∀ (p : RustPrefix) iid params e n pre err post obs inp inp' (hp : params.length ≤ Usize.max),
     Reachable b A (p ++ [⟨.whnfUnder iid params e n, pre, .Err err, post, obs⟩]) →
     pre.inputs iid = some inp →
-    Kernel.parse.query.Input.whnf_under inp (listToVec params hp) e n = Result.ok (.Err err, inp') →
+    Kernel.parse.query.Input.whnf_under inp (Leap.Statement.listToVec params hp) e n = Result.ok (.Err err, inp') →
     SettledPost inp inp' ∨ PoisonedPost inp inp'
   /-- A successful `infer_under` settled the queue and keeps every arena cell. -/
   inferOk : ∀ (p : RustPrefix) iid params e n pre res post obs inp inp' (hp : params.length ≤ Usize.max),
     Reachable b A (p ++ [⟨.inferUnder iid params e n, pre, .Ok res, post, obs⟩]) →
     pre.inputs iid = some inp →
-    Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n = Result.ok (.Ok res, inp') →
+    Kernel.parse.query.Input.infer_under inp (Leap.Statement.listToVec params hp) e n = Result.ok (.Ok res, inp') →
     SettledPost inp inp' ∧ ArenasKeep inp inp'
   /-- A refused `infer_under` either settled the queue first, or poisoned its input. -/
   inferErr : ∀ (p : RustPrefix) iid params e n pre err post obs inp inp' (hp : params.length ≤ Usize.max),
     Reachable b A (p ++ [⟨.inferUnder iid params e n, pre, .Err err, post, obs⟩]) →
     pre.inputs iid = some inp →
-    Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n = Result.ok (.Err err, inp') →
+    Kernel.parse.query.Input.infer_under inp (Leap.Statement.listToVec params hp) e n = Result.ok (.Err err, inp') →
     SettledPost inp inp' ∨ PoisonedPost inp inp'
   /-- A successful `is_def_eq_under` settled the queue and keeps every arena cell. -/
   defEqOk : ∀ (p : RustPrefix) iid params x y n pre res post obs inp inp' (hp : params.length ≤ Usize.max),
     Reachable b A (p ++ [⟨.defEqUnder iid params x y n, pre, .Ok res, post, obs⟩]) →
     pre.inputs iid = some inp →
-    Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) x y n = Result.ok (.Ok res, inp') →
+    Kernel.parse.query.Input.is_def_eq_under inp (Leap.Statement.listToVec params hp) x y n = Result.ok (.Ok res, inp') →
     SettledPost inp inp' ∧ ArenasKeep inp inp'
   /-- A refused `is_def_eq_under` either settled the queue first, or poisoned its input. -/
   defEqErr : ∀ (p : RustPrefix) iid params x y n pre err post obs inp inp' (hp : params.length ≤ Usize.max),
     Reachable b A (p ++ [⟨.defEqUnder iid params x y n, pre, .Err err, post, obs⟩]) →
     pre.inputs iid = some inp →
-    Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) x y n = Result.ok (.Err err, inp') →
+    Kernel.parse.query.Input.is_def_eq_under inp (Leap.Statement.listToVec params hp) x y n = Result.ok (.Err err, inp') →
     SettledPost inp inp' ∨ PoisonedPost inp inp'
   /-- An inspection returns the value its physical cells and maps hold. -/
   inspect : ∀ (p : RustPrefix) iid op pre ret post obs inp,
@@ -210,24 +210,24 @@ structure PhysicalObligations (b : BuildIdentity) (A : Call → Prop) : Prop whe
   declarationName : ∀ (p : RustPrefix) iid n pre ret post obs inp inp',
     Reachable b A (p ++ [⟨.viewOp iid (.declarationName n), pre, ret, post, obs⟩]) →
     pre.inputs iid = some inp →
-    ViewCallOp.run inp (.declarationName n) = Result.ok (ret, inp') →
+    Leap.Statement.ViewCallOp.run inp (.declarationName n) = Result.ok (ret, inp') →
     RoutesTo inp' n ret ∧ inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
   /-- `display_name` returns the display name, and touches neither poison nor rows. -/
   displayName : ∀ (p : RustPrefix) iid n pre ret post obs inp inp',
     Reachable b A (p ++ [⟨.viewOp iid (.displayName n), pre, ret, post, obs⟩]) →
     pre.inputs iid = some inp →
-    ViewCallOp.run inp (.displayName n) = Result.ok (ret, inp') →
+    Leap.Statement.ViewCallOp.run inp (.displayName n) = Result.ok (ret, inp') →
     DisplayOf inp (arenaCell inp'.env.name_keys) n ret ∧
       inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
   /-- A successful memory release leaves its input drained, with poison and rows unchanged. -/
   releaseMemOk : ∀ (p : RustPrefix) iid pre post obs inp inp',
-    Reachable b A (p ++ [⟨.releaseMem iid, pre, .Ok (), post, obs⟩]) →
+    Reachable b A (p ++ [⟨.releaseCheckingMemory iid, pre, .Ok (), post, obs⟩]) →
     pre.inputs iid = some inp →
     Kernel.parse.Input.release_checking_memory inp = Result.ok (.Ok (), inp') →
     drained inp' ∧ inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'
   /-- A refused memory release leaves poison and rows unchanged. -/
   releaseMemErr : ∀ (p : RustPrefix) iid pre e post obs inp inp',
-    Reachable b A (p ++ [⟨.releaseMem iid, pre, .Err e, post, obs⟩]) →
+    Reachable b A (p ++ [⟨.releaseCheckingMemory iid, pre, .Err e, post, obs⟩]) →
     pre.inputs iid = some inp →
     Kernel.parse.Input.release_checking_memory inp = Result.ok (.Err e, inp') →
     inp'.transaction_failed = inp.transaction_failed ∧ MapSame inp inp'

@@ -2604,16 +2604,16 @@ def testRawStagedProjRejected : Bool :=
   let eT : Export.Expr := .const `T List.nil
   let eTmk : Export.Expr := .const `T.mk List.nil
   -- Interleaved `T → Nat → T` with `proj T 0` typed as `Nat`
-  let astraCtorTy : Export.Expr :=
+  let interleavedCtorTy : Export.Expr :=
     .letE (.forallE eT eNat) (.lam eT (.proj `T 0 (.bvar 0)))
       (.forallE eT (.forallE eNat eT))
-  let astraRecTy : Export.Expr :=
+  let interleavedRecTy : Export.Expr :=
     .forallE (.forallE eT (.sort (.param `u)))
       (.forallE
         (.forallE eT (.forallE eNat (.forallE (.app (.bvar 2) (.bvar 1))
           (.app (.bvar 3) (.app (.app eTmk (.bvar 2)) (.bvar 1))))))
         (.forallE eT (.app (.bvar 2) (.bvar 0))))
-  let astraRecRhs : Export.Expr :=
+  let interleavedRecRhs : Export.Expr :=
     .lam (.forallE eT (.sort (.param `u)))
       (.lam
         (.forallE eT (.forallE eNat (.forallE (.app (.bvar 2) (.bvar 1))
@@ -2621,18 +2621,18 @@ def testRawStagedProjRejected : Bool :=
         (.lam eT (.lam eNat
           (.app (.app (.app (.bvar 2) (.bvar 1)) (.bvar 0))
             (.app (.app (.app (.const `T.rec (.param `u :: List.nil)) (.bvar 3)) (.bvar 2)) (.bvar 1))))))
-  let astraDecl : Export.Decl :=
+  let interleavedDecl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
          all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
          isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
-      ({ name := `T.mk, levelParams := List.nil, type := astraCtorTy,
+      ({ name := `T.mk, levelParams := List.nil, type := interleavedCtorTy,
          induct := `T, cidx := 0, numParams := 0, numFields := 2, isUnsafe := false } :: List.nil)
-      ({ name := `T.rec, levelParams := `u :: List.nil, type := astraRecTy,
+      ({ name := `T.rec, levelParams := `u :: List.nil, type := interleavedRecTy,
          all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 1,
-         rules := { ctor := `T.mk, nfields := 2, rhs := astraRecRhs } :: List.nil,
+         rules := { ctor := `T.mk, nfields := 2, rhs := interleavedRecRhs } :: List.nil,
          k := false, isUnsafe := false } :: List.nil)
-  let astraRej := failsWith (checkRawDecls 300 (rawNatDecl :: astraDecl :: List.nil)) (.reject .positivity)
+  let interleavedProjRej := failsWith (checkRawDecls 300 (rawNatDecl :: interleavedDecl :: List.nil)) (.reject .positivity)
   -- `T : Type | T.mk : Prop → T` with `proj T 0` in ctor or rec type
   let validRecTy : Export.Expr :=
     .forallE (.forallE eT (.sort (.param `u)))
@@ -2655,15 +2655,15 @@ def testRawStagedProjRejected : Bool :=
          k := false, isUnsafe := false } :: List.nil)
   let projLet (body : Export.Expr) : Export.Expr :=
     .letE (.forallE eT eProp) (.lam eT (.proj `T 0 (.bvar 0))) body
-  let fableCtorRej := failsWith (checkRawDecls 300 (mkBoxT (projLet (.forallE eProp eT)) validRecTy :: List.nil))
+  let propFieldCtorProjRej := failsWith (checkRawDecls 300 (mkBoxT (projLet (.forallE eProp eT)) validRecTy :: List.nil))
     (.reject .positivity)
-  let fableRecRej := failsWith (checkRawDecls 300 (mkBoxT (.forallE eProp eT) (projLet validRecTy) :: List.nil))
+  let propFieldRecProjRej := failsWith (checkRawDecls 300 (mkBoxT (.forallE eProp eT) (projLet validRecTy) :: List.nil))
     (.reject (.unknownName `T))
   let postProjDef : Export.Decl :=
     .def { name := `get0, levelParams := List.nil, type := .forallE eT eProp }
       (.lam eT (.proj `T 0 (.bvar 0))) .safe .opaque
   let controlOk := (checkRawDecls 300 (mkBoxT (.forallE eProp eT) validRecTy :: postProjDef :: List.nil)).isOk
-  astraRej && fableCtorRej && fableRecRej && controlOk
+  interleavedProjRej && propFieldCtorProjRej && propFieldRecProjRej && controlOk
 #guard testRawStagedProjRejected
 
 /-- Quotient admission enforces prescribed names (`Quot`, `Quot.mk`, `Quot.lift`,
@@ -2888,7 +2888,7 @@ def testRawPeelKForallsFuel : Bool :=
    is accepted and a subsequent `def` using `.natLit 0` is accepted).
 2. Constructor return head `Nat → (let X : Type := T; X)` is REJECTED with `.reject .shape`
    (matching Lean and `kernel/src/inductive.rs`, which peel constructor telescopes syntactically). -/
-def testRawAstra8Controls : Bool :=
+def testRawLiteralStagingAndCtorShape : Bool :=
   let natRecLitTy : Export.Expr :=
     .forallE (.forallE eNat (.sort (.param `u)))
       (.forallE (.app (.bvar 0) (.natLit 0))
@@ -2931,7 +2931,7 @@ def testRawAstra8Controls : Bool :=
   failsWith (checkRawDecls 300 (natLitDecl :: List.nil)) (.reject .shape) &&
   (checkRawDecls 300 (rawNatDecl :: postNatLitDef :: List.nil)).isOk &&
   failsWith (checkRawDecls 300 (rawNatDecl :: letCodDecl :: List.nil)) (.reject .shape)
-#guard testRawAstra8Controls
+#guard testRawLiteralStagingAndCtorShape
 
 /-- Stage 5: Interleaved container auxiliary minor permutation.
 Container `C (α : Type) : Type | C.nil : C α | C.cons : C α → α → C α` (recursive field
@@ -3745,12 +3745,12 @@ def testAdmissionReviewWitnesses : Bool :=
          rules := { ctor := `U.mk, nfields := 0, rhs := recRhs } :: List.nil,
          k := false, isUnsafe := false } :: List.nil)
   -- `m U.mk` relies on unit-η (`t ≡ U.mk`), unavailable in constructor-only world `C`
-  let fableUnitEtaRej := failsWith (checkRawDecls 200 (mkUnitDecl (.app (.bvar 2) eUmk) :: List.nil)) (.reject .shape)
-  let fableUnitCtrlOk := (checkRawDecls 200 (mkUnitDecl (.app (.bvar 2) (.bvar 0)) :: List.nil)).isOk
+  let unitEtaRecRej := failsWith (checkRawDecls 200 (mkUnitDecl (.app (.bvar 2) eUmk) :: List.nil)) (.reject .shape)
+  let unitEtaControlOk := (checkRawDecls 200 (mkUnitDecl (.app (.bvar 2) (.bvar 0)) :: List.nil)).isOk
   -- 4. Fuel exhaustion returns `.decline .unreducedOccurrence`
   let s5FuelDecline := failsWith (checkRawDecls 0 (nNoRec :: List.nil)) (.decline .unreducedOccurrence)
   a1OmitClosureRej && omittedResDupRej && omittedResTermRej &&
-  fableUnitEtaRej && fableUnitCtrlOk && s5FuelDecline
+  unitEtaRecRej && unitEtaControlOk && s5FuelDecline
 #guard testAdmissionReviewWitnesses
 
 /-- `lab/ideas/kernel-soundness/inductive-admission.md` Steps 5–7 regression suite:

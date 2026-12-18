@@ -6,7 +6,8 @@ const THREADS: usize = 16;
 
 /// `f` of each of `items`, in order, on up to [`THREADS`] threads, each taking a contiguous share.
 pub(crate) fn map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
-    map_with_threads(items, THREADS, f)
+    let cpus = std::thread::available_parallelism().map_or(THREADS, std::num::NonZeroUsize::get).min(THREADS);
+    map_with_threads(items, cpus, f)
 }
 
 /// Like [`map`], capped at `max_threads` worker threads.

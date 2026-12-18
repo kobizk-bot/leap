@@ -569,21 +569,21 @@ def SimpleState.dropToken (st : SimpleState) (tid : TokenId) : SimpleState :=
 /-- Resolved entry arguments for each session `Call`. -/
 def SimpleArgs : Call → Type
   | .newInput _ => Unit
-  | .strName _ _ s => Subtype (fun _ : parse.Input => s.toUTF8.size ≤ Usize.max)
+  | .mkStrName _ _ s => Subtype (fun _ : parse.Input => s.toUTF8.size ≤ Usize.max)
   | .whnfUnder _ ps _ _ | .inferUnder _ ps _ _ | .defEqUnder _ ps _ _ _ =>
       Subtype (fun _ : parse.Input => ps.length ≤ Usize.max)
-  | .commitCp .. | .rollbackCp .. => parse.Input × parse.transaction.Checkpoint
-  | .numName .. | .level .. | .node .. | .declare .. | .flush .. | .checkpoint ..
-    | .inspect .. | .viewOp .. | .releaseMem .. | .takeRelease .. => parse.Input
+  | .commitCheckpoint .. | .rollbackCheckpoint .. => parse.Input × parse.transaction.Checkpoint
+  | .mkNumName .. | .level .. | .node .. | .declare .. | .flush .. | .checkpoint ..
+    | .inspect .. | .viewOp .. | .releaseCheckingMemory .. | .takeRelease .. => parse.Input
 
 /-- Writeback produced by a session `Call` alongside its public return value. -/
 def SimpleWriteback (c : Call) (_args : SimpleArgs c) (_ret : CallReturn c) : Type :=
   match c with
   | .inspect .. => Unit
   | .checkpoint .. => parse.Input × core.result.Result parse.transaction.Checkpoint KernelError
-  | .newInput .. | .strName .. | .numName .. | .level .. | .node .. | .declare ..
-    | .flush .. | .commitCp .. | .rollbackCp .. | .whnfUnder .. | .inferUnder ..
-    | .defEqUnder .. | .viewOp .. | .releaseMem .. | .takeRelease .. => parse.Input
+  | .newInput .. | .mkStrName .. | .mkNumName .. | .level .. | .node .. | .declare ..
+    | .flush .. | .commitCheckpoint .. | .rollbackCheckpoint .. | .whnfUnder .. | .inferUnder ..
+    | .defEqUnder .. | .viewOp .. | .releaseCheckingMemory .. | .takeRelease .. => parse.Input
 
 /-- Raw output type of the extracted kernel entry function for each session `Call`. -/
 def SimpleOutput : Call → Type
@@ -597,25 +597,25 @@ def simplePack : (c : Call) → (args : SimpleArgs c) → (ret : CallReturn c) �
   | .newInput _, _, _, inp' => inp'
   | .inspect .., _, ret, _ => ret
   | .checkpoint _, _, _, (inp', raw) => (raw, inp')
-  | .strName .., _, ret, inp' | .numName .., _, ret, inp' | .level .., _, ret, inp'
+  | .mkStrName .., _, ret, inp' | .mkNumName .., _, ret, inp' | .level .., _, ret, inp'
   | .node .., _, ret, inp' | .declare .., _, ret, inp' | .flush .., _, ret, inp'
-  | .commitCp .., _, ret, inp' | .rollbackCp .., _, ret, inp'
+  | .commitCheckpoint .., _, ret, inp' | .rollbackCheckpoint .., _, ret, inp'
   | .whnfUnder .., _, ret, inp' | .inferUnder .., _, ret, inp' | .defEqUnder .., _, ret, inp'
-  | .viewOp .., _, ret, inp' | .releaseMem .., _, ret, inp' | .takeRelease .., _, ret, inp' =>
+  | .viewOp .., _, ret, inp' | .releaseCheckingMemory .., _, ret, inp' | .takeRelease .., _, ret, inp' =>
       (ret, inp')
 
 /-- The extracted `Kernel.Funs` entry function for each session `Call`. -/
 def sessionSourceCall : (c : Call) → SimpleArgs c → Result (SimpleOutput c)
   | .newInput threads, () => parse.Input.new threads
-  | .strName _ pfx s, ⟨inp, h⟩ => parse.Input.str_name inp pfx (utf8Slice s h)
-  | .numName _ pfx k, inp => parse.Input.num_name inp pfx k
+  | .mkStrName _ pfx s, ⟨inp, h⟩ => parse.Input.str_name inp pfx (utf8Slice s h)
+  | .mkNumName _ pfx k, inp => parse.Input.num_name inp pfx k
   | .level _ u, inp => parse.Input.level inp u
   | .node _ e, inp => parse.Input.node inp e
   | .declare _ d, inp => declaration.Input.declare inp d
   | .flush _, inp => parse.Input.flush inp
   | .checkpoint _, inp => parse.transaction.Input.checkpoint inp
-  | .commitCp _ _, (inp, cp) => parse.transaction.Input.commit_checkpoint inp cp
-  | .rollbackCp _ _, (inp, cp) => parse.transaction.Input.rollback inp cp
+  | .commitCheckpoint _ _, (inp, cp) => parse.transaction.Input.commit_checkpoint inp cp
+  | .rollbackCheckpoint _ _, (inp, cp) => parse.transaction.Input.rollback inp cp
   | .whnfUnder _ ps e n, ⟨inp, h⟩ => parse.query.Input.whnf_under inp (u32Vec ps h) e n
   | .inferUnder _ ps e n, ⟨inp, h⟩ => parse.query.Input.infer_under inp (u32Vec ps h) e n
   | .defEqUnder _ ps a b n, ⟨inp, h⟩ => parse.query.Input.is_def_eq_under inp (u32Vec ps h) a b n
@@ -632,24 +632,24 @@ def sessionSourceCall : (c : Call) → SimpleArgs c → Result (SimpleOutput c)
   | .inspect _ .viewGeneration, inp => parse.views.Input.view_generation inp
   | .viewOp _ (.declarationName n), inp => parse.views.Input.declaration_name inp n
   | .viewOp _ (.displayName n), inp => parse.views.Input.display_name inp n
-  | .releaseMem _, inp => parse.Input.release_checking_memory inp
+  | .releaseCheckingMemory _, inp => parse.Input.release_checking_memory inp
   | .takeRelease _, inp => parse.Input.take_large_checking_release inp
 
 /-- Resolve a session call's handles in `st`. -/
 def simpleArgsAt (st : SimpleState) : (c : Call) → Option (SimpleArgs c)
   | .newInput _ => some ()
-  | .strName i _ s => do
+  | .mkStrName i _ s => do
       let inp ← st.inputs i
       if h : s.toUTF8.size ≤ Usize.max then some ⟨inp, h⟩ else none
   | .whnfUnder i ps _ _ | .inferUnder i ps _ _ | .defEqUnder i ps _ _ _ => do
       let inp ← st.inputs i
       if h : ps.length ≤ Usize.max then some ⟨inp, h⟩ else none
-  | .commitCp i t | .rollbackCp i t => do
+  | .commitCheckpoint i t | .rollbackCheckpoint i t => do
       let inp ← st.inputs i
       let cp ← st.tokens t
       some (inp, cp)
-  | .numName i .. | .level i .. | .node i .. | .declare i .. | .flush i
-  | .checkpoint i | .inspect i .. | .viewOp i .. | .releaseMem i | .takeRelease i =>
+  | .mkNumName i .. | .level i .. | .node i .. | .declare i .. | .flush i
+  | .checkpoint i | .inspect i .. | .viewOp i .. | .releaseCheckingMemory i | .takeRelease i =>
       st.inputs i
 
 /-- Update `st` after a session call returns `ret` with writeback `out`.
@@ -668,12 +668,12 @@ def simpleLeaveState (st : SimpleState) : (c : Call) → (args : SimpleArgs c) �
       | .Err e₁, .Err e₂ =>
           if e₁ = e₂ then some (st.updateInput iid inp') else none
       | _, _ => none
-  | .rollbackCp iid tid, _, _, inp' =>
+  | .rollbackCheckpoint iid tid, _, _, inp' =>
       some ((st.updateInput iid inp').dropToken tid)
-  | .strName iid .., _, _, inp' | .numName iid .., _, _, inp' | .level iid .., _, _, inp'
+  | .mkStrName iid .., _, _, inp' | .mkNumName iid .., _, _, inp' | .level iid .., _, _, inp'
   | .node iid .., _, _, inp' | .declare iid .., _, _, inp' | .flush iid, _, _, inp'
-  | .commitCp iid _, _, _, inp' | .whnfUnder iid .., _, _, inp' | .inferUnder iid .., _, _, inp'
-  | .defEqUnder iid .., _, _, inp' | .viewOp iid .., _, _, inp' | .releaseMem iid, _, _, inp'
+  | .commitCheckpoint iid _, _, _, inp' | .whnfUnder iid .., _, _, inp' | .inferUnder iid .., _, _, inp'
+  | .defEqUnder iid .., _, _, inp' | .viewOp iid .., _, _, inp' | .releaseCheckingMemory iid, _, _, inp'
   | .takeRelease iid, _, _, inp' =>
       some (st.updateInput iid inp')
 

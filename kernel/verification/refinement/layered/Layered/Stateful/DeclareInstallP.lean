@@ -310,8 +310,8 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
   obtain ⟨tm, den⟩ := hden
   obtain ⟨terms, environment, good, refused⟩ := check_dependencies_rep_frame hrep den call
   refine ⟨sameInstallArenas terms environment, ?_, refused⟩
-  intro accepted
-  have success := accepted ▸ call
+  intro settledDecls
+  have success := settledDecls ▸ call
   have caches := hrep.2.2.2.2.2.1
   have dep := dep_ok phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2 success
   have hsp := (check_dependencies_stringPackageOK caches.constant.1 phys.keys.tables
@@ -320,9 +320,9 @@ private theorem install_dependenciesP {s s' : parse.Input} {k : Model.K} {g : Re
   have literals := (plain_dependencies_literals caches.constant.1 phys.keys.tables
     phys.terms.store.terms.store phys.terms.store.cellsDecode caches.entry.1.2.2 caches.literals success).2.2
   refine ⟨?_, ⟨fun n reach => .inl (dep.2.2.2.2.2.1 n reach), literals⟩,
-    ⟨(good accepted).2, terms, environment, dep.2.2.1⟩⟩
+    ⟨(good settledDecls).2, terms, environment, dep.2.2.1⟩⟩
   intro other otherDen
-  refine ⟨fun nm mem => (good accepted).1 nm ((DenotesTerm.functional den otherDen).symm ▸ mem),
+  refine ⟨fun nm mem => (good settledDecls).1 nm ((DenotesTerm.functional den otherDen).symm ▸ mem),
     fun hstr => by
       obtain ⟨eStr, xStr, hnb, hcell⟩ := denotesTerm_hasStr_nodeBelow otherDen hstr
       exact StringPackageAdmitted.congr environment.symm dep.2.2.1.symm (hsp eStr xStr hnb hcell)⟩
@@ -346,9 +346,9 @@ private theorem install_uninterpretedP {s s' : parse.Input} {k : Model.K} {g : R
     (fun _ hc => by rw [views.current] at hc; cases hc) legal run
   have step := check_uninterpreted_expr_repStep phys.keys.tables call
   refine ⟨⟨hrep.of_repStep step, step.fields.t, step.fields.env, step.fields.views⟩, ?_⟩
-  intro accepted self onlySelf
+  intro settledDecls self onlySelf
   obtain ⟨_, _, constants, literals⟩ := uninterp_ok phys.keys.tables
-    hrep.2.2.2.2.2.1.literals.cached (accepted ▸ call)
+    hrep.2.2.2.2.2.1.literals.cached (settledDecls ▸ call)
   refine ⟨fun n reach => ?_, literals⟩
   rcases constants n reach with declared | ⟨p, mem, named⟩
   · exact .inl declared
@@ -494,8 +494,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
     have typeSource := parse.Input.check_closed_src phys.keys.tables.1 phys.terms.store.terms.store.packed hq typeCheck
     cases closed with
     | Err err => exact InstallPassP.refused hrep run
-    | Ok accepted =>
-      cases accepted
+    | Ok settledDecls =>
+      cases settledDecls
       obtain ⟨_, preType⟩ := body_prefix _ _ typeCheck
       replace hq := allReplies_suffix (preType ▸ hq)
       refine runStep run ?_
@@ -513,8 +513,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
             phys.terms.store.terms.store.packed hq checked
           cases verdict with
           | Err err => exact .inl ⟨err, (Result.ok_injective (body_lift_ok checkValue).1).symm⟩
-          | Ok accepted =>
-            cases accepted
+          | Ok settledDecls =>
+            cases settledDecls
             exact .inr ⟨(Result.ok_injective (body_lift_ok checkValue).1).symm,
               fun w h => Option.some.inj h ▸ source⟩
       rcases valueReady with ⟨err, failed⟩ | ⟨ready, valueSource⟩
@@ -562,8 +562,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
               obtain rfl := Result.ok_injective (body_lift_ok mapping).1
               exact .inl ⟨err, afterType, (Result.ok_injective (body_lift_ok checked).1).symm,
                 IndFailCore.of_rep_extend afterTy.growth afterTy.rep⟩
-            | Ok accepted =>
-              cases accepted
+            | Ok settledDecls =>
+              cases settledDecls
               have tyRoot := checkedTyRoot rfl row.name (by
                 intro p hp
                 rw [← Result.ok_injective emptyTypeScope] at hp
@@ -597,8 +597,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                   obtain rfl := Result.ok_injective (body_lift_ok mapping).1
                   exact .inl ⟨err, afterValue, (Result.ok_injective (body_lift_ok checked).1).symm,
                     IndFailCore.of_rep_extend ready.growth ready.rep⟩
-                | Ok accepted =>
-                  cases accepted
+                | Ok settledDecls =>
+                  cases settledDecls
                   dsimp only at checked
                   refine runLift checked ?_
                   intro _ mapped checked
@@ -625,8 +625,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
             | Err refused =>
               exact .inl ⟨refused, afterDeps, (Result.ok_injective (body_lift_ok checked).1).symm,
                 badDeps refused rfl⟩
-            | Ok accepted =>
-              cases accepted
+            | Ok settledDecls =>
+              cases settledDecls
               obtain ⟨deps, tyRoot, afterTy⟩ := goodDeps rfl
               obtain ⟨_, front⟩ := body_prefix _ _ typeDeps
               replace hq := allReplies_suffix (front ▸ hq)
@@ -639,8 +639,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
               | Err refused =>
                 exact .inl ⟨refused, afterScope, (Result.ok_injective (body_lift_ok checked).1).symm,
                   IndFailCore.of_rep_extend afterTyScope.growth afterTyScope.rep⟩
-              | Ok accepted =>
-                cases accepted
+              | Ok settledDecls =>
+                cases settledDecls
                 obtain ⟨_, preScope⟩ := body_prefix _ _ typeScope
                 replace hq := allReplies_suffix (preScope ▸ hq)
                 dsimp only at checked
@@ -662,8 +662,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                     exact .inl ⟨refused, afterValue,
                       (Result.ok_injective (body_lift_ok checked).1).symm,
                       ⟨unfailed, afterTyScope.growth.trans grows, fields⟩⟩
-                  | Ok accepted =>
-                    cases accepted
+                  | Ok settledDecls =>
+                    cases settledDecls
                     obtain ⟨vDeps, vRoot, afterVal⟩ := goodValue rfl
                     have valueRoot (i : U32) (same : some v = some i) : RootOK s row.name i :=
                       Option.some.inj same ▸ afterTyScope.root vRoot
@@ -691,8 +691,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                       | Err refused =>
                         exact .inl ⟨refused, afterValueScope, (Result.ok_injective (body_lift_ok checked).1).symm,
                           IndFailCore.of_rep_extend afterValScope.growth afterValScope.rep⟩
-                      | Ok accepted =>
-                        cases accepted
+                      | Ok settledDecls =>
+                        cases settledDecls
                         refine .inr ⟨afterValueScope, ?_, afterValScope, tyRoot, valueRoot, fun _ => dependencies⟩
                         simpa only [groupKind kind classified] using
                           (Result.ok_injective (body_lift_ok checked).1).symm
@@ -804,8 +804,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
               obtain ⟨returned, _⟩ := body_lift_ok finish
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
               exact ⟨fun _ _ => IndFailCore.of_rep_extend grown represented, fun impossible => by cases impossible⟩
-            | Ok accepted =>
-              cases accepted
+            | Ok settledDecls =>
+              cases settledDecls
               dsimp only at finish
               obtain ⟨_, front⟩ := body_prefix _ _ validation
               replace hq := allReplies_suffix (front ▸ hq)
@@ -823,8 +823,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                   obtain ⟨returned, _⟩ := body_lift_ok finish
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
                   exact ⟨fun _ _ => IndFailCore.of_rep_extend grown represented, (fun bad => nomatch bad)⟩
-                | Ok accepted =>
-                  cases accepted
+                | Ok settledDecls =>
+                  cases settledDecls
                   have returned := (body_lift_ok finish).1
                   obtain ⟨_, _, returned⟩ := bind_eq_ok returned
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
@@ -867,8 +867,8 @@ private theorem install_run_pass {s s' : parse.Input} {k : Model.K} {g : RepGhos
                   obtain ⟨returned, _⟩ := body_lift_ok finish
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
                   exact ⟨fun _ _ => IndFailCore.of_rep_extend grown represented, (fun bad => nomatch bad)⟩
-                | Ok accepted =>
-                  cases accepted
+                | Ok settledDecls =>
+                  cases settledDecls
                   refine runStep finish ?_
                   intro limits _ _ finish
                   have returned := (body_lift_ok finish).1
@@ -950,7 +950,7 @@ private theorem declare_constant_armP {s s' : parse.Input} {k : Model.K}
     ⟨err, rfl, rfl⟩ | ⟨d, row, val, isThm, fp, pre, q₁, rawDen, den, hfp, nonInd, nonQuot, cursor, run⟩
   · exact ⟨ArenasExtend.refl _, (fun bad => nomatch bad), fun _ _ => IndFailCore.of_rep hrep⟩
   obtain ⟨kind, noId, opaqueValue, noFp, typeDen, valueDen, flags⟩ := install_input_facts den hfp
-  obtain ⟨refused, accepted⟩ := install_run_pass hrep (allReplies_suffix (cursor ▸ hq))
+  obtain ⟨refused, settledDecls⟩ := install_run_pass hrep (allReplies_suffix (cursor ▸ hq))
     install_scope_src parse.validate_signature_constant_src kind noId opaqueValue noFp
     insert_decl_refused
     (fun rep legal run =>
@@ -969,7 +969,7 @@ private theorem declare_constant_armP {s s' : parse.Input} {k : Model.K}
     exact ⟨core.2.1, (fun bad => nomatch bad), fun _ _ => core⟩
   | Ok acceptedUnit =>
     cases acceptedUnit
-    have ⟨immediatePass, deferredPass⟩ := accepted rfl
+    have ⟨immediatePass, deferredPass⟩ := settledDecls rfl
     by_cases immediate : Model.Immediate d
     · obtain ⟨growth, spelled, rows, g', spelling, rowFacts, checks, marks, represented⟩ :=
         install_immediate_sim_of_pass hrep hinv den immediate (immediatePass (flags.mp immediate))
@@ -2128,17 +2128,17 @@ private theorem quotientPrimitiveRun {s s' : parse.Input} {k : Model.K} {g : Rep
       ⟨t, u, v, q', rest', state, legal', tail, compose⟩
     · exact .inl direct
     · cases r with
-      | Ok accepted =>
-        cases accepted
+      | Ok settledDecls =>
+        cases settledDecls
         exact .inl (compose _ _ (quotientPrimitiveTailAcceptedSrc (state.phys hrep) legal' tail))
       | Err err =>
         exact .inr ⟨⟨err, rfl⟩, quotientPrimitiveTailFrame hrep state (quotientNameBound keys hquot)
           (quotientNameBound keys hmk) heq hdH.2.2.1 legal' tail⟩
   rcases replayed with source | ⟨⟨err, refusal⟩, shape, state⟩
-  · obtain ⟨grow, envEq, accepted, refused⟩ :=
+  · obtain ⟨grow, envEq, settledDecls, refused⟩ :=
       quotient_check_primitive_sim hrep hinv hsig hdH hquot hmk heq hkind source
     refine ⟨grow, envEq, fun acceptedOk => ?_, refused⟩
-    obtain ⟨rep', arity, canon⟩ := accepted acceptedOk
+    obtain ⟨rep', arity, canon⟩ := settledDecls acceptedOk
     subst acceptedOk
     obtain ⟨family, ctor⟩ := quotient_primitive_prerequisites hrep.2.2.1.core.envRows source
     exact ⟨rep', arity, canon, family, ctor⟩
@@ -2146,8 +2146,8 @@ private theorem quotientPrimitiveRun {s s' : parse.Input} {k : Model.K} {g : Rep
     obtain ⟨grow, rep'⟩ := state.rep hrep
     rw [shape]
     refine ⟨grow, rfl, ?_, fun err refusal => quotientFailCore grow rep'⟩
-    intro accepted
-    cases accepted
+    intro settledDecls
+    cases settledDecls
 
 /-- The primitive check run at a fixed cursor, as a function of its arguments. -/
 private noncomputable def quotientPrimitiveAt (q : Cursor pureSignature)
@@ -2788,13 +2788,13 @@ theorem declare_quotient_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} 
     | Err err =>
       have core := failKeep (sim.2.2 err rfl)
       exact ⟨core.2.1, (fun bad => nomatch bad), fun e he => by cases he; exact core⟩
-    | Ok accepted =>
-      cases accepted
+    | Ok settledDecls =>
+      cases settledDecls
       obtain ⟨canonical, sp, rs, g', spelledSub, rowsOf, checks, marks, rep⟩ := sim.2.1 rfl
       have grow' : ArenasExtend s s' := by
         rw [okShape rfl]
         exact sim.1
-      refine ⟨grow', fun accepted => ⟨.quotient signature (quotKindOfRaw qk), _, g', ⟨rawSig, rfl⟩, ?_, ?_, marks,
+      refine ⟨grow', fun settledDecls => ⟨.quotient signature (quotKindOfRaw qk), _, g', ⟨rawSig, rfl⟩, ?_, ?_, marks,
         (finish_package_frame (s₀ := s) fin).2.2.2.2.2.2.2.2 rep⟩, fun err bad => nomatch bad⟩
       · intro named kind same
         cases same

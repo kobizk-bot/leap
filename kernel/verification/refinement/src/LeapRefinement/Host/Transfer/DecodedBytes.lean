@@ -28,7 +28,7 @@ private theorem exists_ok_of_spec {α : Type} {m : Result α} {p : α → Prop} 
   | vis _ _ => rw [hm] at h; simp at h
   | div => rw [hm] at h; simp at h
 
-theorem arc_header_total {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
+theorem arc_header_total {b : Leap.Statement.BuildIdentity} (host : Leap.Statement.StdLibAndImagePremises b) :
     ∃ n, snapshot.pages.ARC_HEADER = Result.ok n := by
   rw [snapshot.pages.ARC_HEADER, host.sizeOfUsize, bind_ok]
   exact exists_ok_of_spec (UScalar.mul_spec (x := 2#usize) (y := 8#usize) (by scalar_tac))
@@ -114,20 +114,20 @@ local macro "returns" : tactic => `(tactic| repeat (first
   | refine bind_total (by assumption) fun _ _ => ?_
   | split))
 
-theorem arcStr_total {b : BuildIdentity} (host : ExtractionAndHostPremises b) (x : alloc.sync.Arc Str) :
+theorem arcStr_total {b : Leap.Statement.BuildIdentity} (host : Leap.Statement.StdLibAndImagePremises b) (x : alloc.sync.Arc Str) :
     ∃ n, alloc.sync.ArcStr.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes x = Result.ok n := by
   have := arc_header_total host
   unfold alloc.sync.ArcStr.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes
   returns
 
-theorem arcString_total {b : BuildIdentity} (host : ExtractionAndHostPremises b) (x : alloc.sync.Arc String) :
+theorem arcString_total {b : Leap.Statement.BuildIdentity} (host : Leap.Statement.StdLibAndImagePremises b) (x : alloc.sync.Arc String) :
     ∃ n, alloc.sync.ArcString.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes x = Result.ok n := by
   have := arc_header_total host
   have := host.sizeOfTotal String
   unfold alloc.sync.ArcString.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes
   returns
 
-theorem arcBigUint_total {b : BuildIdentity} (host : ExtractionAndHostPremises b)
+theorem arcBigUint_total {b : Leap.Statement.BuildIdentity} (host : Leap.Statement.StdLibAndImagePremises b)
     (x : alloc.sync.Arc num_bigint.biguint.BigUint) (fits : BitsFit (alloc.sync.Arc.deref x)) :
     ∃ n, alloc.sync.ArcBigUint.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes x = Result.ok n := by
   have := arc_header_total host
@@ -144,7 +144,7 @@ def NameKeyFits : env.NameKey → Prop
   | .Num _ n => BitsFit n
   | _ => True
 
-theorem nameKey_total {b : BuildIdentity} (host : ExtractionAndHostPremises b) (x : env.NameKey)
+theorem nameKey_total {b : Leap.Statement.BuildIdentity} (host : Leap.Statement.StdLibAndImagePremises b) (x : env.NameKey)
     (fits : NameKeyFits x) :
     ∃ n, env.NameKey.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes x = Result.ok n := by
   unfold env.NameKey.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes
@@ -154,7 +154,7 @@ theorem nameKey_total {b : BuildIdentity} (host : ExtractionAndHostPremises b) (
   | Num _ n =>
     exact bind_total (bits_total n fits) fun i _ => bind_total (div_ceil_total i) fun _ _ => ⟨_, rfl⟩
 
-theorem decl_total {b : BuildIdentity} (host : ExtractionAndHostPremises b) (x : U32 × alloc.sync.Arc env.Decl) :
+theorem decl_total {b : Leap.Statement.BuildIdentity} (host : Leap.Statement.StdLibAndImagePremises b) (x : U32 × alloc.sync.Arc env.Decl) :
     ∃ n, PairU32ArcDecl.Insts.Leap_kernelSnapshotPagesFootprint.indirect_bytes x = Result.ok n := by
   obtain ⟨_, d⟩ := x
   have := arc_header_total host
@@ -187,7 +187,7 @@ def Imaged : PageRecordKind → Prop
   | .PairU32U32 | .VecU64 | .PairU32VecU32 | .OptionArcStr | .VecU32 | .PairU32ArcInstalled | .PairU32ArcStr => False
   | _ => True
 
-theorem decodedBytes_total {b : BuildIdentity} (host : ExtractionAndHostPremises b) (k : PageRecordKind)
+theorem decodedBytes_total {b : Leap.Statement.BuildIdentity} (host : Leap.Statement.StdLibAndImagePremises b) (k : PageRecordKind)
     (hk : Imaged k) (s : Slice k.Elem) (fits : ∀ x ∈ s.val, ElementFits k x) :
     ∃ n, k.record.decoded_bytes s = Result.ok n := by
   have default {T : Type} (x : T) : ∃ n, snapshot.pages.Footprint.indirect_bytes.default x = Result.ok n :=
@@ -319,7 +319,7 @@ theorem decode_elementFits (k : PageRecordKind) {image : flat.Image} {idx : Usiz
   all_goals trivial
 
 /-- The charge returns on every page of decoded elements, the only pages `Cache::decode_page` charges. -/
-theorem decodedBytes_of_decoded {b : BuildIdentity} (host : ExtractionAndHostPremises b) (k : PageRecordKind)
+theorem decodedBytes_of_decoded {b : Leap.Statement.BuildIdentity} (host : Leap.Statement.StdLibAndImagePremises b) (k : PageRecordKind)
     (hk : Imaged k) (image : flat.Image) (s : Slice k.Elem)
     (hs : ∀ x ∈ s.val, ∃ idx, k.record.decode image idx = Result.ok x) :
     ∃ n, k.record.decoded_bytes s = Result.ok n :=

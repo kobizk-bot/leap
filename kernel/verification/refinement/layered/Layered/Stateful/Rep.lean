@@ -162,7 +162,7 @@ def IndexIdle (m : parse.IndexMap) (init : List U32) (k : Nat) : Prop :=
       u.checkpoints.val = List.replicate (k - 1) (u.dense, 0#usize, 0#usize)
 
 /-- Host-level tie between open marks and `HostState.tokens`. -/
-def RepTokens (σ : HostState) (g : RepGhost) : Prop :=
+def RepTokens (σ : Leap.Statement.HostState) (g : RepGhost) : Prop :=
   ∀ m ∈ g.marks, σ.tokens m.tokenId = some m.cp
 
 /-- Part 2: transactions, journals, arena extension chains, and open checkpoint tokens. -/

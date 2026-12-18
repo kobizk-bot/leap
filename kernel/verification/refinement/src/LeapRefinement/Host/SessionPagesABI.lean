@@ -24,19 +24,19 @@ open Leap.Host.PagesRel Leap.Host.PageCacheReplies
 /-- Per-call argument validity for `sessionABI`: every input operand carries `InputOK P`. -/
 def sessionArgsOK (P : PagesPred) : (c : Call) → SessionArgs c → Prop
   | .newInput _, _ => True
-  | .strName .., args => InputOK P args.val
+  | .mkStrName .., args => InputOK P args.val
   | .whnfUnder .., args => InputOK P args.val
   | .inferUnder .., args => InputOK P args.val
   | .defEqUnder .., args => InputOK P args.val
-  | .commitCp .., args => InputOK P args.1
-  | .rollbackCp .., args => InputOK P args.1
-  | .numName .., args => InputOK P args
+  | .commitCheckpoint .., args => InputOK P args.1
+  | .rollbackCheckpoint .., args => InputOK P args.1
+  | .mkNumName .., args => InputOK P args
   | .level .., args => InputOK P args
   | .node .., args => InputOK P args
   | .declare .., args => InputOK P args
   | .flush .., args => InputOK P args
   | .checkpoint .., args => InputOK P args
-  | .releaseMem .., args => InputOK P args
+  | .releaseCheckingMemory .., args => InputOK P args
   | .inspect .., args => InputOK P args
   | .viewOp .., args => InputOK P args
   | .takeRelease .., args => InputOK P args
@@ -54,18 +54,18 @@ def sessionRetOK (P : PagesPred) :
   | .newInput _, _, inp => InputOK P inp
   | .inspect _ _, _, _ => True
   | .checkpoint _, _, p => InputOK P p.2
-  | .strName .., _, p => InputOK P p.2
-  | .numName .., _, p => InputOK P p.2
+  | .mkStrName .., _, p => InputOK P p.2
+  | .mkNumName .., _, p => InputOK P p.2
   | .level .., _, p => InputOK P p.2
   | .node .., _, p => InputOK P p.2
   | .declare .., _, p => InputOK P p.2
   | .flush .., _, p => InputOK P p.2
-  | .commitCp .., _, p => InputOK P p.2
-  | .rollbackCp .., _, p => InputOK P p.2
+  | .commitCheckpoint .., _, p => InputOK P p.2
+  | .rollbackCheckpoint .., _, p => InputOK P p.2
   | .whnfUnder .., _, p => InputOK P p.2
   | .inferUnder .., _, p => InputOK P p.2
   | .defEqUnder .., _, p => InputOK P p.2
-  | .releaseMem .., _, p => InputOK P p.2
+  | .releaseCheckingMemory .., _, p => InputOK P p.2
   | .viewOp _ (.declarationName _), _, p => InputOK P p.2
   | .viewOp _ (.displayName _), _, p => InputOK P p.2
   | .takeRelease .., _, p => InputOK P p.2
@@ -86,10 +86,10 @@ theorem sessionEntry_relOK (P : PagesPred) (c : Call) (args : SessionArgs c)
   cases c with
   | newInput threads =>
     exact Leap.Host.PagesRel.Body.Kernel.parse.Input.new P threads
-  | strName _ pfx s =>
+  | mkStrName _ pfx s =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h)
       (Leap.Host.PagesRel.Body.Kernel.parse.Input.str_name P args.val ha pfx (stringToStr s args.property))
-  | numName _ pfx k =>
+  | mkNumName _ pfx k =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h)
       (Leap.Host.PagesRel.Body.Kernel.parse.Input.num_name P args ha pfx k)
   | level _ u =>
@@ -107,10 +107,10 @@ theorem sessionEntry_relOK (P : PagesPred) (c : Call) (args : SessionArgs c)
   | checkpoint _ =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.transaction.Input.checkpoint P args ha)
-  | commitCp _ _ =>
+  | commitCheckpoint _ _ =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.transaction.Input.commit_checkpoint P args.1 ha args.2)
-  | rollbackCp _ _ =>
+  | rollbackCheckpoint _ _ =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.transaction.Input.rollback P args.1 ha args.2)
   | whnfUnder _ params e n =>
@@ -125,7 +125,7 @@ theorem sessionEntry_relOK (P : PagesPred) (c : Call) (args : SessionArgs c)
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.query.Input.is_def_eq_under P args.val ha
         (listToVec params args.property) a b n)
-  | releaseMem _ =>
+  | releaseCheckingMemory _ =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.Input.release_checking_memory P args ha)
   | inspect _ op =>

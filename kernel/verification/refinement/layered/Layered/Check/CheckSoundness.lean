@@ -22,7 +22,7 @@ Composes the outer physical refinement (`Layered.Check.CheckTyped`, `Layered.Che
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean
-open Leap.EndStatement (LocalTele ExprDenotes arenaCell arenaLen termCell)
+open Leap.EndStatement (LocalContext ExprDenotes arenaCell arenaLen termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 open Leap.SessionTheory (CtxEquiv)

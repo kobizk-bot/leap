@@ -10,6 +10,23 @@ use crate::modules::Exported;
 use lean_rt::typed::Value;
 
 #[test]
+fn sparse_image_entries_preserve_module_order_and_visibility() {
+    let array = Some(Persistent::empty_array());
+    let entries = [(0, [array, None]), (63, [None, array]), (64, [array; 2]), (202, [array, None])];
+    let table = ImageEntryTable::new(entries.into_iter());
+    assert_eq!(table.present(), &[0, 63, 64, 202]);
+    for module in 0..256 {
+        for private in [false, true] {
+            let expected = entries.iter().find(|(i, _)| *i == module).and_then(|(_, a)| a[usize::from(private)]);
+            assert_eq!(table.get(module, private).is_some(), expected.is_some());
+        }
+    }
+    let empty = ImageEntryTable::new(std::iter::empty());
+    assert!(empty.present().is_empty());
+    assert!(empty.get(0, false).is_none());
+}
+
+#[test]
 #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
 fn wide_inductive_parameter_counts_cannot_wrap() {
     std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {

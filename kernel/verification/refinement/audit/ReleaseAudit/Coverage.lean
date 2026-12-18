@@ -5,11 +5,11 @@ namespace ReleaseAudit
 open Aeneas Aeneas.Std Leap.EndStatement
 
 /-- One inhabitant of each call constructor. Only its ABI entry is used. -/
-private def representativeCalls : List Call :=
+private def representativeCalls : List Leap.Statement.Call :=
   [.newInput (.mkUsize ⟨1#usize, by decide⟩),
-   .strName 0 0#u32 "", .numName 0 0#u32 ⟨0⟩, .level 0 .Zero, .node 0 (.Bound 0#u32),
-   .declare 0 (.Axiom ⟨0#u32, listToVec [] (Nat.zero_le _), 0#u32⟩ false),
-   .flush 0, .checkpoint 0, .commitCp 0 (0, 0), .rollbackCp 0 (0, 0),
+   .mkStrName 0 0#u32 "", .mkNumName 0 0#u32 ⟨0⟩, .level 0 .Zero, .node 0 (.Bound 0#u32),
+   .declare 0 (.Axiom ⟨0#u32, Leap.Statement.listToVec [] (Nat.zero_le _), 0#u32⟩ false),
+   .flush 0, .checkpoint 0, .commitCheckpoint 0 (0, 0), .rollbackCheckpoint 0 (0, 0),
    .whnfUnder 0 [] 0#u32 0#usize, .inferUnder 0 [] 0#u32 0#usize,
    .defEqUnder 0 [] 0#u32 0#u32 0#usize,
    .inspect 0 (.getDecl 0#u32), .inspect 0 (.nameKey 0#u32), .inspect 0 (.nameText 0#u32),
@@ -17,19 +17,19 @@ private def representativeCalls : List Call :=
    .inspect 0 .termCounts, .inspect 0 (.visibleConstant 0#u32), .inspect 0 (.declared 0#u32),
    .inspect 0 (.repeated 0#u32), .inspect 0 .viewGeneration,
    .viewOp 0 (.declarationName 0#u32), .viewOp 0 (.displayName 0#u32),
-   .releaseMem 0, .takeRelease 0]
+   .releaseCheckingMemory 0, .takeRelease 0]
 
-def modeledEntries : List AbiEntry := representativeCalls.map Call.entry
+def modeledEntries : List Leap.Statement.AbiEntry := representativeCalls.map Leap.Statement.Call.entry
 
-private theorem entry_mem (c : Call) : c.entry ∈ modeledEntries := by
+private theorem entry_mem (c : Leap.Statement.Call) : c.entry ∈ modeledEntries := by
   cases c with
-  | inspect _ op => cases op <;> simp only [Call.entry] <;> decide
-  | viewOp _ op => cases op <;> simp only [Call.entry] <;> decide
-  | _ => simp only [Call.entry]; decide
+  | inspect _ op => cases op <;> simp only [Leap.Statement.Call.entry] <;> decide
+  | viewOp _ op => cases op <;> simp only [Leap.Statement.Call.entry] <;> decide
+  | _ => simp only [Leap.Statement.Call.entry]; decide
 
 /-- The check spans both complete inventories and uses actual call constructors as witnesses. -/
-theorem inventoryModeled_iff (b : BuildIdentity) :
-    InventoryModeled b ↔ (b.elaborator.inventory ++ b.cli.inventory).all (modeledEntries.contains ·) = true := by
+theorem inventoryModeled_iff (b : Leap.Statement.BuildIdentity) :
+    Leap.Statement.ConsumerCallsCovered b ↔ (b.elaborator.inventory ++ b.cli.inventory).all (modeledEntries.contains ·) = true := by
   simp only [List.all_eq_true, List.mem_append, List.contains_iff_mem]
   constructor
   · intro h e he

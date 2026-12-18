@@ -104,15 +104,15 @@ def KindOK {ζ : Sigs} (E : Env ζ) (ρ : Roles E) : Decl → Prop
 structure Realizes {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ds : List Decl) : Prop where
   declared : ∀ d ∈ ds, Decl.safe d = true → ∀ s ∈ Decl.sigs d, Declared E ρ s (Decl.value? d) (Decl.isTheorem d)
   kinds : ∀ d ∈ ds, Decl.safe d = true → KindOK E ρ d
-  count : ζ.length = 1 + (ds.filter Decl.addsEntry).length
-  position : ∀ (i : Nat) (h : i < (ds.filter Decl.addsEntry).length),
+  entryCount : ζ.length = 1 + (ds.filter Decl.addsEntry).length
+  preservesOrder : ∀ (i : Nat) (h : i < (ds.filter Decl.addsEntry).length),
     ∀ s ∈ Decl.sigs ((ds.filter Decl.addsEntry)[i]'h),
       ∀ rc, ρ.coord s.name = some rc → rc.entryIndex = i + 1
-  named : ∀ n rc, ρ.coord n = some rc →
+  allNamesAccountedFor : ∀ n rc, ρ.coord n = some rc →
     (∃ d ∈ ds, Decl.safe d = true ∧ n ∈ (Decl.sigs d).map (·.name)) ∨
     (∃ ι, ∃ (η : Head ζ (.inductive ι)) (s : ι.SortIdx), rc = .recr η s)
   axioms : ∀ {nl} (η : Head ζ (.const .axiom nl)),
     ∃ s, Decl.axiom s false ∈ ds ∧ ρ.coord s.name = some (.const .axiom nl η)
-  outside : ∀ d ∈ ds, Decl.safe d = false → ∀ s ∈ Decl.sigs d, ρ.coord s.name = none
+  unsafeExcluded : ∀ d ∈ ds, Decl.safe d = false → ∀ s ∈ Decl.sigs d, ρ.coord s.name = none
 
 end Leap.Statement

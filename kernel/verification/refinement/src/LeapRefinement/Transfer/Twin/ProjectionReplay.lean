@@ -175,7 +175,7 @@ derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.with_const_unive
   with "0.0.0" "0.2.0"
 
 theorem Leap.Host.Transfer.term.Universes.level_le_src {self : Kernel.term.Universes} {a b : Aeneas.Std.U32}
-    {own : Option Leap.EndStatement.InputId} {q rest : Leap.Host.Cursor Leap.Host.Twin.signature}
+    {own : Option Leap.Statement.InputId} {q rest : Leap.Host.Cursor Leap.Host.Twin.signature}
     {r : Bool}
     (hw : Leap.Refinement.Terms.FlatBaseOK Leap.Host.Generated.PageRecordKind.Univ.record self.levels.base)
     (legal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
@@ -190,7 +190,7 @@ derive_transfer_source Leap.Host.Transfer.declaration.Input.declare.closure_1.In
   with "1.1.1.0" "1.31.4"
 
 theorem Leap.Host.Transfer.universe.Terms.level_le_src {self : Kernel.term.Terms} {a b : Aeneas.Std.U32}
-    {own : Option Leap.EndStatement.InputId} {q rest : Leap.Host.Cursor Leap.Host.Twin.signature}
+    {own : Option Leap.Statement.InputId} {q rest : Leap.Host.Cursor Leap.Host.Twin.signature}
     {r : Bool}
     (hw : Leap.Refinement.Terms.FlatBaseOK Leap.Host.Generated.PageRecordKind.Univ.record self.u.levels.base)
     (legal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
@@ -201,7 +201,7 @@ theorem Leap.Host.Transfer.universe.Terms.level_le_src {self : Kernel.term.Terms
   exact Leap.Host.Transfer.term.Universes.level_le_src hw legal run
 
 theorem Leap.Host.Transfer.nbe.Engine.is_level_zero_src {self : Kernel.nbe.Engine} {l : Aeneas.Std.U32}
-    {own : Option Leap.EndStatement.InputId} {q rest : Leap.Host.Cursor Leap.Host.Twin.signature}
+    {own : Option Leap.Statement.InputId} {q rest : Leap.Host.Cursor Leap.Host.Twin.signature}
     {r : Bool × Kernel.nbe.Engine}
     (hw : Leap.Refinement.Terms.FlatBaseOK Leap.Host.Generated.PageRecordKind.Univ.record self.s.u.levels.base)
     (legal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)

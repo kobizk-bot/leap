@@ -62,7 +62,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes UnivDenotes liftFree
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext ExprDenotes UnivDenotes liftFree
     denoteCoord litC litN litL litS fixedSpellings arenaCell arenaLen
     publicRuleRedexCtx publicRuleRedexRet publicRuleRedexPiType publicRuleSaturatedRedex
     recrHeadSpecWithPerm termCell)
@@ -1836,7 +1836,7 @@ private theorem exprDenotes_mono_arenas {ζ : Sigs} {E : Env ζ} {K : HeadRuleSe
     (hnd : ∀ e nd, nodes₀ e = some nd → nodes₁ e = some nd)
     (hlev : ∀ l u, levels₀ l = some u → levels₁ l = some u)
     {ps : List U32} {hnodup : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e : U32} {e' : Expr ζ ps.length n}
     (hden : ExprDenotes E K B nodes₀ levels₀ ps hnodup Ξ φ e e') :
     ExprDenotes E K B nodes₁ levels₁ ps hnodup Ξ φ e e' := by

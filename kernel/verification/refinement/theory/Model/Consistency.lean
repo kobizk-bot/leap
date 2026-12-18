@@ -861,7 +861,7 @@ private theorem quotSoundReadExpr_conv {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
 
 private theorem read_bound_c {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)} {i : Nat} {v : Var n}
+    {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)} {i : Nat} {v : Var n}
     (hlt : i < n) (hv : v.val = n - 1 - i) :
     Reads E R ρ ps hnd Ξ φ (.bound i) (.var v) := by
   have : v = ⟨n - 1 - i, by omega⟩ := Fin.ext hv
@@ -870,7 +870,7 @@ private theorem read_bound_c {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre 
 
 private theorem reads_const_coord {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {c : Name} {us : List ULevel} {e : Expr ζ ps.length n}
     (h : Reads E R ρ ps hnd Ξ φ (.const c us) e) :
     ∃ rc, ρ.coord c = some rc := by

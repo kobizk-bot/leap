@@ -341,7 +341,7 @@ def openPiDoms : Nat → OpenTerm → Option (List OpenTerm)
 
 /-- Certified reading of a closed `Term`: both `Reads` at `.all` and `ProjTeleOK`. -/
 def CertReads {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as} (ρ : Roles E pre)
-    (ps : List Name) (hnd : ps.Nodup) {n m : Nat} (Ξ : LocalTele ζ ps.length n m)
+    (ps : List Name) (hnd : ps.Nodup) {n m : Nat} (Ξ : LocalContext ζ ps.length n m)
     (φ : Nat → Option (Var n)) (t : Term) (X : Expr ζ ps.length n) : Prop :=
   Reads E .all ρ ps hnd Ξ φ t X ∧ ProjTeleOK E ρ t X
 
@@ -461,10 +461,10 @@ def FieldReadsT
     let gc : Fin (ctor j c).nf := ⟨g.val, by rw [dims]; exact g.isLt⟩
     let xs := syn.P.map Prod.fst ++ ((syn.fields j c).take g.val).map Prod.fst
     let Γ := fe.paramsUp (b.types.length + syn.registry.length) ++ teleTake (ctor j c).Φ gc gc.isLt.le
-    CertReads fe.expEnv ρexp syn.universes hnd (LocalTele.ofCtx Γ) (localMapT xs (fe.np + g.val))
+    CertReads fe.expEnv ρexp syn.universes hnd (LocalContext.ofCtx Γ) (localMapT xs (fe.np + g.val))
       (OpenTerm.close priv ((syn.fields j c)[g]).2) ((ctor j c).Φw gc) ∧
     ∃ hu : g.val < (syn.unannotated j c).length,
-      CertReads fe.expEnv ρexp syn.universes hnd (LocalTele.ofCtx Γ) (localMapT xs (fe.np + g.val))
+      CertReads fe.expEnv ρexp syn.universes hnd (LocalContext.ofCtx Γ) (localMapT xs (fe.np + g.val))
         (OpenTerm.close priv ((syn.unannotated j c)[g.val]'hu)) (teleAt (ctor j c).Φ gc)
 
 def ExitReadsT
@@ -478,18 +478,18 @@ def ExitReadsT
     let Γ := fe.paramsUp (b.types.length + syn.registry.length) ++ teleTake (ctor j c).Φ gc gc.isLt.le
     match syn.exits j c g, (ctor j c).exit gc with
     | .ordinary, .ordinary O _ =>
-        CertReads fe.expEnv ρexp syn.universes hnd (LocalTele.ofCtx Γ) (localMapT xs (fe.np + g.val))
+        CertReads fe.expEnv ρexp syn.universes hnd (LocalContext.ofCtx Γ) (localMapT xs (fe.np + g.val))
           (OpenTerm.close priv (OpenTermH.bindRaw false args (syn.tails j c g))) O
     | .recursive t idx, .recursive arity Δ t' κ _ _ =>
         args.length = arity ∧
         (match t with | .inl s => s.val | .inr a => b.types.length + a.val) = t'.val ∧
         (∀ (i : Fin arity) (hi : i.val < args.length),
           let Γi := Γ ++ teleTake Δ i.val i.isLt.le
-          CertReads fe.expEnv ρexp syn.universes hnd (LocalTele.ofCtx Γi)
+          CertReads fe.expEnv ρexp syn.universes hnd (LocalContext.ofCtx Γi)
             (localMapT (xs ++ (args.take i.val).map Prod.fst) (fe.np + g.val + i.val))
             (OpenTerm.close priv (args[i.val]'hi).2) (teleAt Δ i)) ∧
         (∀ (i : Fin (fe.nidx t')) (hi : i.val < idx.length),
-          CertReads fe.expEnv ρexp syn.universes hnd (LocalTele.ofCtx (Γ ++ Δ))
+          CertReads fe.expEnv ρexp syn.universes hnd (LocalContext.ofCtx (Γ ++ Δ))
             (localMapT (xs ++ args.map Prod.fst) (fe.np + g.val + arity))
             (OpenTerm.close priv (idx[i.val]'hi)) (κ i))
     | _, _ => False
@@ -501,7 +501,7 @@ def ReturnReadsT
   ∀ j c (i : Fin (fe.nidx j)),
     ∃ hi : i.val < ((syn.ret j c).spine.2.drop b.params).length,
       let Γ := fe.paramsUp (b.types.length + syn.registry.length) ++ (ctor j c).Φ
-      CertReads fe.expEnv ρexp syn.universes hnd (LocalTele.ofCtx Γ)
+      CertReads fe.expEnv ρexp syn.universes hnd (LocalContext.ofCtx Γ)
         (localMapT (syn.P.map Prod.fst ++ (syn.fields j c).map Prod.fst) (fe.np + (ctor j c).nf))
         (OpenTerm.close priv (((syn.ret j c).spine.2.drop b.params)[i.val]'hi)) ((ctor j c).is i)
 
@@ -512,7 +512,7 @@ def PublicReadsT
     ∀ (g : Fin (pubCtor s c).nf), ∃ (hg : b.params + g.val < doms.length) (u : OpenTerm),
       UnannotatesT syn.unaryGadgets syn.binaryGadgets (doms[b.params + g.val]'hg) u ∧
       let Γ := fe.paramsUp b.types.length ++ teleTake (pubCtor s c).Wu g g.isLt.le
-      CertReads fe.pubEnv ρpub syn.universes hnd (LocalTele.ofCtx Γ) (fun _ => none)
+      CertReads fe.pubEnv ρpub syn.universes hnd (LocalContext.ofCtx Γ) (fun _ => none)
         (OpenTerm.close priv u) (teleAt (pubCtor s c).Wu g)
 
 def EntryReadsT (entry : (a : Fin syn.registry.length) → EntryEv fe a) : Prop :=
@@ -525,7 +525,7 @@ def EntryReadsT (entry : (a : Fin syn.registry.length) → EntryEv fe a) : Prop 
     (∃ hus : us.length = (entry a).J.nlevels, ∀ i : Fin (entry a).J.nlevels,
       ULevel.Denotes syn.universes (us[i.val]'(by rw [hus]; exact i.isLt)) ((entry a).us i)) ∧
     ∃ hargs : args.length = (entry a).J.nparams, ∀ i : Fin (entry a).J.nparams,
-      CertReads fe.pubEnv ρpub syn.universes hnd (LocalTele.ofCtx (fe.paramsUp b.types.length))
+      CertReads fe.pubEnv ρpub syn.universes hnd (LocalContext.ofCtx (fe.paramsUp b.types.length))
         (fun _ => none) (OpenTerm.close priv (args[i.val]'(by rw [hargs]; exact i.isLt))) ((entry a).d i)
 
 def FormerReadsT : Prop :=
@@ -534,7 +534,7 @@ def FormerReadsT : Prop :=
       (∀ a : Fin syn.universes.length, ULevel.Denotes syn.recUniverses (.param syn.universes[a]) (rLs a)) →
       ∃ D u,
         CertReads P.E P.ρ syn.recUniverses hndRec
-          (LocalTele.ofCtx ((teleTake (closedTele fe.params) i i.isLt.le){rLs}))
+          (LocalContext.ofCtx ((teleTake (closedTele fe.params) i i.isLt.le){rLs}))
           (localMapT ((syn.genP.take i.val).map Prod.fst) (0 + i.val))
           (GenTerm.close priv (syn.genP[i.val]'(by rw [hP]; exact i.isLt)).2) D ∧
         (P.E[(teleTake (closedTele fe.params) i i.isLt.le){rLs}] ⊢
@@ -545,7 +545,7 @@ def FormerReadsT : Prop :=
         (∀ a : Fin syn.universes.length, ULevel.Denotes syn.recUniverses (.param syn.universes[a]) (rLs a)) →
         ∃ D u,
           CertReads P.E P.ρ syn.recUniverses hndRec
-            (LocalTele.ofCtx ((fe.params ++ teleTake (fe.indices j) i i.isLt.le){rLs}))
+            (LocalContext.ofCtx ((fe.params ++ teleTake (fe.indices j) i i.isLt.le){rLs}))
             (localMapT (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take i.val).map Prod.fst)
               (fe.np + i.val))
             (GenTerm.close priv ((syn.genSorts j).indices[i.val]'(by rw [hI]; exact i.isLt)).2) D ∧
@@ -577,12 +577,12 @@ def SupportReadsT
     (∃ x dom, (syn.fields j cExp)[g.val]? = some (x, dom) ∧
       let Γ := fe.paramsUp (b.types.length + syn.registry.length) ++
         supportTele fe (support s c hq) (inc s c hq) g
-      CertReads fe.expEnv ρexp syn.universes hnd (LocalTele.ofCtx Γ)
+      CertReads fe.expEnv ρexp syn.universes hnd (LocalContext.ofCtx Γ)
         (localMapT (syn.P.map Prod.fst ++ expIds) (fe.np + L.length))
         (OpenTerm.close priv dom) (support s c hq g).dom) ∧
     ∃ x dom, (syn.pubFields s c)[g.val]? = some (x, dom) ∧
       let Γ := fe.paramsUp b.types.length ++ supportTeleW fe (support s c hq) (inc s c hq) g
-      CertReads fe.pubEnv ρpub syn.universes hnd (LocalTele.ofCtx Γ)
+      CertReads fe.pubEnv ρpub syn.universes hnd (LocalContext.ofCtx Γ)
         (localMapT (syn.P.map Prod.fst ++ pubIds) (fe.np + L.length))
         (OpenTerm.close priv dom) (support s c hq g).domW
 

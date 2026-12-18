@@ -7902,7 +7902,7 @@ private theorem spine_fourth_is_app_right {t : term.Terms} {body head f : U32}
 
 private theorem exprDenotes_avoids {L : LogicalWorld} {W : Layered.Nbe.World}
     (hnodes : ∀ u : U32, W.node u = L.nodes u.val)
-    {ps : List U32} {hnd : ps.Nodup} {k m : Nat} {Δ : LocalTele L.ζ ps.length k m} {fvar : U32 → Option (Fin k)}
+    {ps : List U32} {hnd : ps.Nodup} {k m : Nat} {Δ : Leap.EndStatement.LocalContext L.ζ ps.length k m} {fvar : U32 → Option (Fin k)}
     {e : U32} {r : Expr L.ζ ps.length k}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps hnd Δ fvar e r) :
     ∀ i, k ≤ i → Avoids W e i := by

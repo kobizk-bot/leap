@@ -1178,7 +1178,7 @@ private theorem openTerm_close_apps (priv : Nat → Name) (f : OpenTerm) (xs : L
 
 private theorem reads_foldl_term_app {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     (xs : List Term) (f : Term) {e : Expr ζ ps.length n}
     (hr : Reads E .all ρ ps hnd Ξ φ (xs.foldl Term.app f) e) :
     ∃ (ef : Expr ζ ps.length n) (ex : Fin xs.length → Expr ζ ps.length n),
@@ -1223,7 +1223,7 @@ private theorem reads_foldl_term_app {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as
 
 private theorem reads_foldl_term_app_mk {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     (xs : List Term) (f : Term) (ef : Expr ζ ps.length n)
     (ex : Fin xs.length → Expr ζ ps.length n)
     (hrf : Reads E .all ρ ps hnd Ξ φ f ef)
@@ -1619,7 +1619,7 @@ private theorem defAuxEnvAux_get_aux_pr (P : Pred) (b : BlockDecl) (syn : BlockS
 private theorem partialRepl_hit_head_reads {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn} {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length)
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)}
     (hnp_n : bev.fe.np ≤ n)
     (hP_map : ∀ q : Fin bev.fe.np,
@@ -1678,7 +1678,7 @@ private theorem partialRepl_hit_head_reads {P : Pred} {b : BlockDecl} {syn : Blo
 private theorem partialRepl_hit_head_ef {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn}
     (a : Fin syn.registry.length)
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)} {ef : Expr (defAuxSigs P b syn) syn.universes.length n}
     (hcoordEnt : P.ρ.coord (syn.registry[a]).key.containerOcc = some (.ind (bev.entry a).η (bev.entry a).sort))
     (husLen : ((syn.registry[a]).key.rawLevels.map ULevel.ofRaw).length = (bev.entry a).J.nlevels)
@@ -1724,12 +1724,12 @@ private theorem partialRepl_hit_head_param_open {P : Pred} {b : BlockDecl} {syn 
     (hdsLen : (syn.registry[a]).key.abstractedParams.length = (bev.entry a).J.nparams)
     (q : Fin (bev.entry a).J.nparams)
     (hrd_pub : Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
-      syn.universes bev.universes_nodup (LocalTele.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
+      syn.universes bev.universes_nodup (LocalContext.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
       (dexprToTerm bev.priv ((syn.registry[a]).key.abstractedParams[q.val]'(by rw [hdsLen]; exact q.isLt))) ((bev.entry a).d q)) :
     (dexprToOpen ((syn.registry[a]).key.abstractedParams[q.val]'(by rw [hdsLen]; exact q.isLt))).ClosedAt bev.fe.np ∧
     Reads (defAuxEnv P b syn bev) .all (defAuxRoles P b syn bev)
       syn.universes bev.universes_nodup
-      (LocalTele.ofCtx ((bev.fe.paramsUp b.types.length).map (pubToDefAux P b syn bev).sigs))
+      (LocalContext.ofCtx ((bev.fe.paramsUp b.types.length).map (pubToDefAux P b syn bev).sigs))
       (localMapT (syn.P.map Prod.fst) bev.fe.np)
       (OpenTerm.close bev.priv (dexprOpenAt syn.P ((syn.registry[a]).key.abstractedParams[q.val]'(by rw [hdsLen]; exact q.isLt))))
       (((bev.entry a).d q).map (pubToDefAux P b syn bev).sigs) := by
@@ -1743,15 +1743,15 @@ private theorem partialRepl_hit_head_param_open {P : Pred} {b : BlockDecl} {syn 
     have h := reads_closedAt hrd_pub
     exact openTerm_closedAt_of_close_toOpen bev.priv (by simpa [dexprToTerm, dexprToOpen] using term_toOpen_closedAt h)
   have hrd_def0 : Reads E .all ρ syn.universes bev.universes_nodup
-      (LocalTele.ofCtx ((bev.fe.paramsUp p).map preP2D)) (fun _ => none)
+      (LocalContext.ofCtx ((bev.fe.paramsUp p).map preP2D)) (fun _ => none)
       (dexprToTerm bev.priv ((syn.registry[a]).key.abstractedParams[q.val]'hq_lt)) (((bev.entry a).d q).map preP2D) := by
-    have hmap : localTeleMap preP2D (LocalTele.ofCtx (bev.fe.paramsUp p)) =
-        LocalTele.ofCtx ((bev.fe.paramsUp p).map preP2D) := by
+    have hmap : localTeleMap preP2D (LocalContext.ofCtx (bev.fe.paramsUp p)) =
+        LocalContext.ofCtx ((bev.fe.paramsUp p).map preP2D) := by
       have hgo : ∀ {k : Nat} (Δ : Ctx (famAxSigs P.ζ ℓ₀ p) ℓ₀ 0 k),
-          localTeleMap preP2D (LocalTele.ofCtx Δ) = LocalTele.ofCtx (Δ.map preP2D) := by
+          localTeleMap preP2D (LocalContext.ofCtx Δ) = LocalContext.ofCtx (Δ.map preP2D) := by
         intro k Δ; induction Δ with
         | nil => rfl
-        | snoc _ _ ih => exact congrArg (fun Ξ => LocalTele.snocVar Ξ _) ih
+        | snoc _ _ ih => exact congrArg (fun Ξ => LocalContext.snocVar Ξ _) ih
       exact hgo _
     exact hmap ▸ Reads.map (pubToDefAux_extends P b syn bev) hrd_pub
   have hrd_open := (reads_openAtDepth_iff bev.universes_nodup bev.priv
@@ -1761,7 +1761,7 @@ private theorem partialRepl_hit_head_param_open {P : Pred} {b : BlockDecl} {syn 
 private theorem partialRepl_hit_head_param_reads {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn}
     (a : Fin syn.registry.length)
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)}
     (hE : EnvWF (defAuxEnv P b syn bev))
     (hnp_n : bev.fe.np ≤ n) (hnp_m : bev.fe.np ≤ m)
@@ -1777,7 +1777,7 @@ private theorem partialRepl_hit_head_param_reads {P : Pred} {b : BlockDecl} {syn
     (hdsLen : (syn.registry[a]).key.abstractedParams.length = (bev.entry a).J.nparams)
     (q : Fin (bev.entry a).J.nparams)
     (hrd_pub : Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
-      syn.universes bev.universes_nodup (LocalTele.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
+      syn.universes bev.universes_nodup (LocalContext.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
       (dexprToTerm bev.priv ((syn.registry[a]).key.abstractedParams[q.val]'(by rw [hdsLen]; exact q.isLt))) ((bev.entry a).d q)) :
     let e := bev.entry a
     let preP2D := (pubToDefAux P b syn bev).sigs
@@ -1793,7 +1793,7 @@ private theorem partialRepl_hit_head_param_reads {P : Pred} {b : BlockDecl} {syn
   let pVars : Subst (defAuxSigs P b syn) ℓ₀ bev.fe.np m := fun q => .var ⟨q.val, by omega⟩
   have hq_lt : q.val < (syn.registry[a]).key.abstractedParams.length := by rw [hdsLen]; exact q.isLt
   obtain ⟨hcl_q, hrd_open⟩ := partialRepl_hit_head_param_open a hPlen hPnd hdsLen q hrd_pub
-  have hsub : LocalTeleSubst E (LocalTele.ofCtx ((bev.fe.paramsUp p).map preP2D)) Ξ
+  have hsub : LocalTeleSubst E (LocalContext.ofCtx ((bev.fe.paramsUp p).map preP2D)) Ξ
       (fun v : Var (bev.fe.np + 0) => .var (Ren.liftN r 0 v)) pVars := by
     refine ⟨?_, fun v => ?_⟩
     · simpa [localTele_ofCtx_toCtx] using hparamWF
@@ -1825,7 +1825,7 @@ private theorem partialRepl_hit_head_param_reads {P : Pred} {b : BlockDecl} {syn
       localMapT (syn.P.map Prod.fst) bev.fe.np := by funext y; cases localMapT _ _ y <;> rfl
   have hφ2 : (fun y => (φ y).map (Fin.castAdd 0)) = φ := by funext y; cases φ y <;> rfl
   have hrd_ren := reads_rename_closedAt hE r hφ (d := 0)
-    (Ξ₁ := LocalTele.ofCtx ((bev.fe.paramsUp p).map preP2D)) (Ξ₂ := Ξ) (τ := pVars)
+    (Ξ₁ := LocalContext.ofCtx ((bev.fe.paramsUp p).map preP2D)) (Ξ₂ := Ξ) (τ := pVars)
     hcl_open (by simpa [localTele_ofCtx_toCtx] using hΓpDef) hsub
     (by rw [hφ1]; exact hrd_open)
     (by simpa [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id] using hty_q_def)
@@ -1834,7 +1834,7 @@ private theorem partialRepl_hit_head_param_reads {P : Pred} {b : BlockDecl} {syn
 private theorem partialRepl_hit_head_params {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn}
     (a : Fin syn.registry.length)
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)}
     (hE : EnvWF (defAuxEnv P b syn bev))
     (hΓ : (defAuxEnv P b syn bev)[Ξ.toCtx] ⊢ ok)
@@ -1856,7 +1856,7 @@ private theorem partialRepl_hit_head_params {P : Pred} {b : BlockDecl} {syn : Bl
     (hdsLen : (syn.registry[a]).key.abstractedParams.length = (bev.entry a).J.nparams)
     (hrd_pub_all : ∀ q : Fin (bev.entry a).J.nparams,
       Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
-        syn.universes bev.universes_nodup (LocalTele.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
+        syn.universes bev.universes_nodup (LocalContext.ofCtx (bev.fe.paramsUp b.types.length)) (fun _ => none)
         (dexprToTerm bev.priv ((syn.registry[a]).key.abstractedParams[q.val]'(by rw [hdsLen]; exact q.isLt))) ((bev.entry a).d q))
     (hrps' : ∀ q : Fin (bev.entry a).J.nparams,
       Reads (defAuxEnv P b syn bev) .all (defAuxRoles P b syn bev)
@@ -1993,7 +1993,7 @@ private theorem partialRepl_hit_head_delta {P : Pred} {b : BlockDecl} {syn : Blo
 private theorem partialRepl_hit_head_congr {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn} {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length)
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     (hE : EnvWF (defAuxEnv P b syn bev))
     (hΓ : (defAuxEnv P b syn bev)[Ξ.toCtx] ⊢ ok)
     (hnp_m : bev.fe.np ≤ m)
@@ -2074,7 +2074,7 @@ private theorem partialRepl_hit_head_congr {P : Pred} {b : BlockDecl} {syn : Blo
 private theorem partialRepl_hit_head_finish {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn}
     (a : Fin syn.registry.length)
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {T_hd : Expr (defAuxSigs P b syn) syn.universes.length m}
     (hE : EnvWF (defAuxEnv P b syn bev))
     (hΓ : (defAuxEnv P b syn bev)[Ξ.toCtx] ⊢ ok)
@@ -2153,7 +2153,7 @@ open scoped Model.ProofParts
 start_proof partialRepl_hit_head_defeq {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn} {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length)
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)} {e_hd : Expr (defAuxSigs P b syn) syn.universes.length n}
     {T_hd : Expr (defAuxSigs P b syn) syn.universes.length m}
     (hΓ : (defAuxEnv P b syn bev)[Ξ.toCtx] ⊢ ok)
@@ -2248,7 +2248,7 @@ finish_proof partialRepl_hit_head_defeq := by
 
 private theorem reads_ctxEquiv_or_eq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ₁ Ξ₂ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ₁ Ξ₂ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Term} {e : Expr ζ ps.length n} {T : Expr ζ ps.length m}
     (hΓ₁ : E[Ξ₁.toCtx] ⊢ ok) (hΓ₂ : E[Ξ₂.toCtx] ⊢ ok)
     (hctx : CtxEquiv E Ξ₁.toCtx Ξ₂.toCtx)
@@ -2293,7 +2293,7 @@ private theorem reads_ctxEquiv_or_eq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E) {pr
     have hvEq : E[Ξ₁.toCtx] ⊢ v'.subst Ξ₁.letSubst ≡ v'.subst Ξ₂.letSubst : ty'.subst Ξ₁.letSubst :=
       Defeq.subst_congr_or_eq hE hΓ₁ hsub hvTy
     have hbTy : E[(Ξ₁.snocLet ty' v').toCtx] ⊢ b'.subst (Ξ₁.snocLet ty' v').letSubst : rT := by
-      simpa only [LocalTele.toCtx, LocalTele.letSubst, ← Expr.inst_subst_lift] using hinstTy
+      simpa only [LocalContext.toCtx, LocalContext.letSubst, ← Expr.inst_subst_lift] using hinstTy
     exact .letE (iht hΓ₁ hΓ₂ hctx hsub htyTy) (ihv hΓ₁ hΓ₂ hctx hsub hvTy)
       (ihb hΓ₁ hΓ₂ hctx (substEquiv_extend hsub hvEq) hbTy)
   | @proj ι η n m Ξ₁ φ owner idx s s' sSort c hi ls vp ps_raw fieldIdx dec
@@ -2340,7 +2340,7 @@ private theorem canonicalProjTerm_defeq_subject {ζ : Sigs} {E : Env ζ} (hE : E
 
 private theorem partialRepl_snocVar_invs {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn} {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)}
     (et : Expr (defAuxSigs P b syn) syn.universes.length n)
     (hnp_n : bev.fe.np ≤ n) (hnp_m : bev.fe.np ≤ m)
@@ -2386,7 +2386,7 @@ private theorem partialRepl_snocVar_invs {P : Pred} {b : BlockDecl} {syn : Block
 
 private theorem partialRepl_reads_lam_finish {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn}
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)} {ty body : Term}
     {et et' : Expr (defAuxSigs P b syn) syn.universes.length n}
     {eb eb' : Expr (defAuxSigs P b syn) syn.universes.length (n + 1)}
@@ -2424,7 +2424,7 @@ private theorem partialRepl_reads_lam_finish {P : Pred} {b : BlockDecl} {syn : B
 
 private theorem partialRepl_reads_pi_finish {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn}
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)} {ty body : Term}
     {et et' : Expr (defAuxSigs P b syn) syn.universes.length n}
     {eb eb' : Expr (defAuxSigs P b syn) syn.universes.length (n + 1)}
@@ -2451,7 +2451,7 @@ private theorem partialRepl_reads_pi_finish {P : Pred} {b : BlockDecl} {syn : Bl
 
 private theorem partialRepl_reads_letE_finish {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn}
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)} {ty v body : Term}
     {et ev et' ev' : Expr (defAuxSigs P b syn) syn.universes.length n}
     {eb eb' : Expr (defAuxSigs P b syn) syn.universes.length (n + 1)}
@@ -2484,21 +2484,21 @@ private theorem partialRepl_reads_letE_finish {P : Pred} {b : BlockDecl} {syn : 
       .letE (et.subst Ξ.letSubst) (ev.subst Ξ.letSubst) (eb.subst Ξ.letSubst.lift) ≡
       eb.subst (Ξ.snocLet et ev).letSubst : rt := by
     have h := Defeq.zeta htTy hvTy hrt hbInst
-    simpa only [LocalTele.letSubst, ← Expr.inst_subst_lift] using h
+    simpa only [LocalContext.letSubst, ← Expr.inst_subst_lift] using h
   have hbInst' : (defAuxEnv P b syn bev)[Ξ.toCtx] ⊢
       (eb'.subst Ξ.letSubst.lift).inst (ev'.subst Ξ.letSubst) : rt := by
-    simpa only [LocalTele.letSubst, ← Expr.inst_subst_lift] using hbSubEq.right
+    simpa only [LocalContext.letSubst, ← Expr.inst_subst_lift] using hbSubEq.right
   have hζ2 : (defAuxEnv P b syn bev)[Ξ.toCtx] ⊢
       .letE (et'.subst Ξ.letSubst) (ev'.subst Ξ.letSubst) (eb'.subst Ξ.letSubst.lift) ≡
       eb'.subst (Ξ.snocLet et' ev').letSubst : rt := by
     have h := Defeq.zeta hteq'.right (.defeqDF hteq' hveq.right) hrt hbInst'
-    simpa only [LocalTele.letSubst, ← Expr.inst_subst_lift] using h
+    simpa only [LocalContext.letSubst, ← Expr.inst_subst_lift] using h
   exact ⟨.letE et' ev' eb', .letE hrt' hrv' hrb₂',
     hteq.symm.conv (hζ1.trans ((hbeq.trans hbSubEq).trans hζ2.symm))⟩
 
 private theorem partialRepl_reads_fold {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn}
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)}
     {rs rb : List OpenTerm}
     (hfa : List.Forall₂ (PartialRepl syn.P (syn.universes.map .param) syn.registry) rs rb)
@@ -2548,7 +2548,7 @@ private theorem partialRepl_reads_fold {P : Pred} {b : BlockDecl} {syn : BlockSy
 private theorem partialRepl_reads_exists_aux {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn} {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) :
     ∀ (k : Nat) {s b_t : OpenTerm}
-      {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+      {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
       {φ : Nat → Option (Var n)}
       {e_s : Expr (defAuxSigs P b syn) syn.universes.length n}
       {T : Expr (defAuxSigs P b syn) syn.universes.length m},
@@ -2631,7 +2631,7 @@ private theorem partialRepl_reads_exists_aux {P : Pred} {b : BlockDecl} {syn : B
           ih (by omega) hv hΓ hnp_n hnp_m hP_map hparamVar hparamWF hrdV hvTy
         have hbTy : (defAuxEnv P b syn bev)[(Ξ.snocLet et ev).toCtx] ⊢
             eb.subst (Ξ.snocLet et ev).letSubst : rt := by
-          simpa only [LocalTele.toCtx, LocalTele.letSubst, ← Expr.inst_subst_lift] using hbInst
+          simpa only [LocalContext.toCtx, LocalContext.letSubst, ← Expr.inst_subst_lift] using hbInst
         have hP_map' : ∀ q : Fin bev.fe.np,
             liftFree φ (syn.P[q.val]'(by have := hlay.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1; have := bev.np_eq; omega)).1 =
               some ⟨q.val, by omega⟩ := fun q => by
@@ -2670,7 +2670,7 @@ private theorem partialRepl_reads_exists_aux {P : Pred} {b : BlockDecl} {syn : B
 theorem PartialRepl.reads_exists {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {bev : BlockEv P b syn} {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {s b_out : OpenTerm} (hpr : PartialRepl syn.P (syn.universes.map .param) syn.registry s b_out)
-    {n m : Nat} {Ξ : LocalTele (defAuxSigs P b syn) syn.universes.length n m}
+    {n m : Nat} {Ξ : LocalContext (defAuxSigs P b syn) syn.universes.length n m}
     {φ : Nat → Option (Var n)} {e_s : Expr (defAuxSigs P b syn) syn.universes.length n}
     {T : Expr (defAuxSigs P b syn) syn.universes.length m}
     (hΓ : (defAuxEnv P b syn bev)[Ξ.toCtx] ⊢ ok)

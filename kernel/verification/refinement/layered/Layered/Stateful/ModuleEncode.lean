@@ -775,20 +775,20 @@ private theorem encoderStateOK_initial
     importSlotsComplete := by intro slot art hget; rw [hImp] at hget; simp at hget
     nameIdsOK := by intro h idx hlook; rw [hNI] at hlook; cases hlook
     levelIdsOK := ⟨by simp [hRLP, hRL], by intro h idx hlook; rw [hLI] at hlook; cases hlook⟩
-    namesTableOK := ⟨[], #[], by simp [hRN, hWN, bytesOfU8List, readMany, Pure.pure, StateT.pure],
+    namesTableOK := ⟨[], #[], by simp [hRN, hWN, Leap.Statement.MultiProcess.bytesOfU8List, readMany, Pure.pure, StateT.pure],
       by simp [Model.decodeNameTable], by rw [hRN]; exact .nil⟩
     levelsTableOK := ⟨[], #[], [], #[],
-      by simp [hRN, hWN, bytesOfU8List, readMany, Pure.pure, StateT.pure],
+      by simp [hRN, hWN, Leap.Statement.MultiProcess.bytesOfU8List, readMany, Pure.pure, StateT.pure],
       by simp [Model.decodeNameTable],
-      by simp [hRL, hWL, bytesOfU8List, readMany, Pure.pure, StateT.pure],
+      by simp [hRL, hWL, Leap.Statement.MultiProcess.bytesOfU8List, readMany, Pure.pure, StateT.pure],
       by simp [Model.decodeLevelTable],
       by rw [hRL]; exact .nil⟩
     termsTableOK := ⟨[], #[], [], #[], [], #[],
-      by simp [hRN, hWN, bytesOfU8List, readMany, Pure.pure, StateT.pure],
+      by simp [hRN, hWN, Leap.Statement.MultiProcess.bytesOfU8List, readMany, Pure.pure, StateT.pure],
       by simp [Model.decodeNameTable],
-      by simp [hRL, hWL, bytesOfU8List, readMany, Pure.pure, StateT.pure],
+      by simp [hRL, hWL, Leap.Statement.MultiProcess.bytesOfU8List, readMany, Pure.pure, StateT.pure],
       by simp [Model.decodeLevelTable],
-      by simp [hRT, hWT, bytesOfU8List, readMany, Pure.pure, StateT.pure],
+      by simp [hRT, hWT, Leap.Statement.MultiProcess.bytesOfU8List, readMany, Pure.pure, StateT.pure],
       by simp [Model.decodeTermTable],
       by intro st hst; simp at hst,
       by rw [hRT]; exact .nil,
@@ -1535,10 +1535,10 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
       (∀ slot < enc.imported.val.length, ∀ rowIdx, deps' slot rowIdx = deps slot rowIdx) ∧
       EncoderStateOK enc' k M g ctr ownNames ownFn deps' ∧
       ∃ dirSuffix paySuffix blk pls,
-        bytesOfU8List dir'.bytes.val = bytesOfU8List dir.bytes.val ++ dirSuffix ∧
-        bytesOfU8List pay'.bytes.val = bytesOfU8List pay.bytes.val ++ paySuffix ∧
+        Leap.Statement.MultiProcess.bytesOfU8List dir'.bytes.val = Leap.Statement.MultiProcess.bytesOfU8List dir.bytes.val ++ dirSuffix ∧
+        Leap.Statement.MultiProcess.bytesOfU8List pay'.bytes.val = Leap.Statement.MultiProcess.bytesOfU8List pay.bytes.val ++ paySuffix ∧
         ModuleWire.readDirBlock (wireProvenanceOfRaw prov) dirSuffix = some (blk, []) ∧
-        blk.digest = digestOfArray addr ∧
+        blk.digest = Leap.Statement.MultiProcess.digestOfArray addr ∧
         blk.members.length = names.val.length ∧
         ModuleWire.readMany names.val.length ModuleWire.readPayload paySuffix = some (pls, []) ∧
         ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name := by
@@ -1616,10 +1616,10 @@ theorem write_block_encodes {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr
   have hDirRead0 : ModuleWire.readDirBlock (wireProvenanceOfRaw prov) dirBytes = some (blk, []) := by
     have h := hDirRead []
     simpa only [ModuleWire.reads, List.append_nil] using h
-  have hDigest : blk.digest = digestOfArray addr := by
+  have hDigest : blk.digest = Leap.Statement.MultiProcess.digestOfArray addr := by
     refine Vector.toArray_inj.mp ?_
     rw [hDigestArr]
-    simp only [digestOfArray]
+    simp only [Leap.Statement.MultiProcess.digestOfArray]
   obtain ⟨payRecs, payBytes, _, hPayOut, _, hPayRead⟩ :=
     hMembers.payload_decoded hcanon
   have hPayRead0 : ModuleWire.readMany names.val.length ModuleWire.readPayload payBytes =
@@ -3887,8 +3887,8 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
             lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
             k.artifactOf imp.1 = some mArt ∧
             strToUTF8? art.«name» = some mArt.name ∧
-            digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
-            digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+            Leap.Statement.MultiProcess.digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
+            Leap.Statement.MultiProcess.digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
         imports.modules.val M.imports)
     (hblks : List.Forall₂
       (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.wireRows)
@@ -3897,13 +3897,13 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
     (hboot : rawProv ≠ .StockBootstrap →
       ∀ blk ∈ blocks.val, ∀ h ∈ blk.val, ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
     (hhash : ∀ bs h, inst.hash hasher bs = .ok h →
-      digestOfArray h = blake3 (bytesOfU8List bs.val))
+      Leap.Statement.MultiProcess.digestOfArray h = blake3 (Leap.Statement.MultiProcess.bytesOfU8List bs.val))
     (hcall : parse.artifact.encode inst s rawMod rawProv imports blocks hasher =
       .ok (.Ok (sec, rows, addrs))) :
     ∃ σ : Model.ASection,
       Model.SectionOf k M σ ∧
-      Model.Encodes σ (bytesOfU8List sec.bytes.val) ∧
-      blake3 (bytesOfU8List sec.bytes.val) = digestOfArray sec.hash ∧
+      Model.Encodes σ (Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val) ∧
+      blake3 (Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val) = Leap.Statement.MultiProcess.digestOfArray sec.hash ∧
       (∀ e ∈ k.entries, e.owner = some M.index →
         ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
       List.Forall₂ (fun h r => DenotesName s h r.name) rows.declarations.val
@@ -4034,9 +4034,9 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
   rw [hHdrEmptyBytes, List.nil_append] at hMfOut hDirFullOut hPayOut
   rw [hMfOut] at hSpOut
   -- Counted name/level/term readers
-  let nb : WireBytes := bytesOfU8List finalEnc.names.bytes.val
-  let lb : WireBytes := bytesOfU8List finalEnc.levels.bytes.val
-  let tb : WireBytes := bytesOfU8List finalEnc.terms.bytes.val
+  let nb : WireBytes := Leap.Statement.MultiProcess.bytesOfU8List finalEnc.names.bytes.val
+  let lb : WireBytes := Leap.Statement.MultiProcess.bytesOfU8List finalEnc.levels.bytes.val
+  let tb : WireBytes := Leap.Statement.MultiProcess.bytesOfU8List finalEnc.terms.bytes.val
   let nw : WireBytes := (core.num.U32.to_le_bytes namesWord).val.map (fun b => UInt8.ofNat b.val)
   let lw : WireBytes := (core.num.U32.to_le_bytes levelsWord).val.map (fun b => UInt8.ofNat b.val)
   let tw : WireBytes := (core.num.U32.to_le_bytes termsWord).val.map (fun b => UInt8.ofNat b.val)
@@ -4052,26 +4052,26 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
   let nmTail := lw ++ lb ++ lvlTail
   let spTail := nw ++ nb ++ nmTail
   let mfTail := spBytes ++ spTail
-  have hSecBytesEq : bytesOfU8List sec.bytes.val = mfBytes ++ mfTail := by
+  have hSecBytesEq : Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val = mfBytes ++ mfTail := by
     have h1 := append_bytes hPayExt
     have h2 := append_bytes hDirExt
-    have hSec : bytesOfU8List sec.bytes.val =
-        bytesOfU8List trmW.bytes.val ++ bytesOfU8List payFinal.bytes.val := by
-      simp only [bytesOfU8List, h1, alloc.vec.Vec.deref, Slice.from_val, List.map_append]
-    have hTrm : bytesOfU8List trmW.bytes.val =
-        bytesOfU8List dirEndVec.val ++ (tw ++ tb) := by
-      simp only [bytesOfU8List, hTrmBytes, tw, tb, List.map_append, List.append_assoc]
-    have hDirE : bytesOfU8List dirEndVec.val =
-        bytesOfU8List tblW.bytes.val ++ bytesOfU8List dirFinal.bytes.val := by
-      simp only [bytesOfU8List, h2, alloc.vec.Vec.deref, Slice.from_val, List.map_append]
-    have hTbl : bytesOfU8List tblW.bytes.val =
-        bytesOfU8List manW.bytes.val ++ (nw ++ nb ++ (lw ++ lb)) := by
-      simp only [bytesOfU8List, hTblBytes, nw, nb, lw, lb, List.map_append, List.append_assoc]
-    change bytesOfU8List sec.bytes.val = _
+    have hSec : Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val =
+        Leap.Statement.MultiProcess.bytesOfU8List trmW.bytes.val ++ Leap.Statement.MultiProcess.bytesOfU8List payFinal.bytes.val := by
+      simp only [Leap.Statement.MultiProcess.bytesOfU8List, h1, alloc.vec.Vec.deref, Slice.from_val, List.map_append]
+    have hTrm : Leap.Statement.MultiProcess.bytesOfU8List trmW.bytes.val =
+        Leap.Statement.MultiProcess.bytesOfU8List dirEndVec.val ++ (tw ++ tb) := by
+      simp only [Leap.Statement.MultiProcess.bytesOfU8List, hTrmBytes, tw, tb, List.map_append, List.append_assoc]
+    have hDirE : Leap.Statement.MultiProcess.bytesOfU8List dirEndVec.val =
+        Leap.Statement.MultiProcess.bytesOfU8List tblW.bytes.val ++ Leap.Statement.MultiProcess.bytesOfU8List dirFinal.bytes.val := by
+      simp only [Leap.Statement.MultiProcess.bytesOfU8List, h2, alloc.vec.Vec.deref, Slice.from_val, List.map_append]
+    have hTbl : Leap.Statement.MultiProcess.bytesOfU8List tblW.bytes.val =
+        Leap.Statement.MultiProcess.bytesOfU8List manW.bytes.val ++ (nw ++ nb ++ (lw ++ lb)) := by
+      simp only [Leap.Statement.MultiProcess.bytesOfU8List, hTblBytes, nw, nb, lw, lb, List.map_append, List.append_assoc]
+    change Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val = _
     rw [hSec, hTrm, hDirE, hTbl]
-    have hManB : bytesOfU8List manW.bytes.val = mfBytes ++ spBytes := hSpOut
-    have hDirB : bytesOfU8List dirFinal.bytes.val = dirFullBytes := hDirFullOut
-    have hPayB : bytesOfU8List payFinal.bytes.val = payBytes := hPayOut
+    have hManB : Leap.Statement.MultiProcess.bytesOfU8List manW.bytes.val = mfBytes ++ spBytes := hSpOut
+    have hDirB : Leap.Statement.MultiProcess.bytesOfU8List dirFinal.bytes.val = dirFullBytes := hDirFullOut
+    have hPayB : Leap.Statement.MultiProcess.bytesOfU8List payFinal.bytes.val = payBytes := hPayOut
     rw [hManB, hDirB, hPayB]
     simp only [mfTail, spTail, nmTail, lvlTail, dirTail, termTail, List.append_assoc]
   have hRead1 : readManifestPrefix (mfBytes ++ mfTail) = some (mfHdr, mfTail) := hMfRead mfTail
@@ -4097,34 +4097,34 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
     rw [hCountEq]
     simpa only [reads, termTail, List.append_nil] using hPayRead ([] : WireBytes)
   let recs : SectionRecords := ⟨{ mfHdr with sparse := spList }, nRecs, lRecs, dirBlocks, tRecs, payRecs⟩
-  have hDecodeSec : ModuleWire.decodeSection (bytesOfU8List sec.bytes.val) = some recs := by
+  have hDecodeSec : ModuleWire.decodeSection (Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val) = some recs := by
     unfold ModuleWire.decodeSection
     rw [hSecBytesEq]
     simp only [hRead1, hRead2, hRead3, hRead4, hRead5, hRead6, hRead7,
       Bind.bind, Option.bind_some, guard, List.isEmpty_nil, ↓reduceIte, Pure.pure, recs]
   let σ : Model.ASection :=
     ⟨mfHdr.name, Model.decodeProvenance mfHdr.tag, mfHdr.direct, spList, sBlocks⟩
-  have hEncodes : Model.Encodes σ (bytesOfU8List sec.bytes.val) := by
+  have hEncodes : Model.Encodes σ (Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val) := by
     unfold Model.Encodes Model.decodeASection
     rw [hDecodeSec]
     simp only [recs, hDecN, hDecL, hDecT, hDecBlocks, Bind.bind, Option.bind_some, σ]
   -- Prove `σ.referenced` matches `finalEnc.imported.val`
   have hSparseMatch : List.Forall₂
-      (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2)
+      (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ Leap.Statement.MultiProcess.digestOfArray art.hash = pair.2)
       finalEnc.imported.val σ.referenced := by
     have h := hMfSparse
     simp only [alloc.vec.Vec.deref, Slice.from_val] at h
     exact h.imp fun art pair ⟨h1, h2⟩ =>
       ⟨by simpa only [alloc.sync.Arc.as_ref] using h1,
-       by apply Vector.toArray_inj.mp; simpa only [digestOfArray, alloc.sync.Arc.as_ref] using h2.symm⟩
+       by apply Vector.toArray_inj.mp; simpa only [Leap.Statement.MultiProcess.digestOfArray, alloc.sync.Arc.as_ref] using h2.symm⟩
   have hDirectMatch : List.Forall₂
-      (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2)
+      (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ Leap.Statement.MultiProcess.digestOfArray art.hash = pair.2)
       imports.modules.val σ.direct := by
     have h := hMfDirect
     simp only [alloc.vec.Vec.deref, Slice.from_val] at h
     exact h.imp fun art pair ⟨h1, h2⟩ =>
       ⟨by simpa only [alloc.sync.Arc.as_ref] using h1,
-       by apply Vector.toArray_inj.mp; simpa only [digestOfArray, alloc.sync.Arc.as_ref] using h2.symm⟩
+       by apply Vector.toArray_inj.mp; simpa only [Leap.Statement.MultiProcess.digestOfArray, alloc.sync.Arc.as_ref] using h2.symm⟩
   -- Prove `RefsInstalled k M σ`
   have hRefsInstalled : Model.RefsInstalled k M σ := by
     refine ⟨hMfName, hnat.1, hnat.2, ?_, ?_, ?_⟩
@@ -4136,7 +4136,7 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
     · have hMapEq : σ.referenced.map Prod.fst =
           finalEnc.imported.val.filterMap (fun art => strToUTF8? art.«name») := by
         have aux : ∀ {xs : List (alloc.sync.Arc parse.artifact.Installed)} {ys : List (String × Digest)},
-            List.Forall₂ (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2) xs ys →
+            List.Forall₂ (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ Leap.Statement.MultiProcess.digestOfArray art.hash = pair.2) xs ys →
             ys.map Prod.fst = xs.filterMap (fun art => strToUTF8? art.«name») := by
           intro xs ys h
           induction h with
@@ -4283,7 +4283,7 @@ theorem artifact_encode_sim_strong {H : Type} {inst : parse.artifact.SectionHash
   have hSectionOf : Model.SectionOf k M σ :=
     ⟨hRefsInstalled, hRefsInBounds, hInstDep, hSBlksLens, hndOwnRows,
      hFixedPres, hRecSufPres, hRecParPres, hIdAgree⟩
-  have hBlake3 : blake3 (bytesOfU8List sec.bytes.val) = digestOfArray sec.hash := by
+  have hBlake3 : blake3 (Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val) = Leap.Statement.MultiProcess.digestOfArray sec.hash := by
     have h := hhash sec.bytes.deref sec.hash hHashCall
     simpa only [alloc.vec.Vec.deref, Slice.from_val] using h.symm
   have hNoCopyAll : ∀ e ∈ k.entries, e.owner = some M.index →
@@ -4367,8 +4367,8 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
             lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
             k.artifactOf imp.1 = some mArt ∧
             strToUTF8? art.«name» = some mArt.name ∧
-            digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
-            digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+            Leap.Statement.MultiProcess.digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
+            Leap.Statement.MultiProcess.digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
         imports.modules.val M.imports)
     (hblks : List.Forall₂
       (fun blk e => List.Forall₂ (fun h r => DenotesName s h r.name) blk.val e.wireRows)
@@ -4377,13 +4377,13 @@ theorem artifact_encode_sim {H : Type} {inst : parse.artifact.SectionHasher H}
     (hboot : rawProv ≠ .StockBootstrap →
       ∀ blk ∈ blocks.val, ∀ h ∈ blk.val, ∀ d, g.rows h = some d → NotBootstrapInductiveDecl d)
     (hhash : ∀ bs h, inst.hash hasher bs = .ok h →
-      digestOfArray h = blake3 (bytesOfU8List bs.val))
+      Leap.Statement.MultiProcess.digestOfArray h = blake3 (Leap.Statement.MultiProcess.bytesOfU8List bs.val))
     (hcall : parse.artifact.encode inst s rawMod rawProv imports blocks hasher =
       .ok (.Ok (sec, rows, addrs))) :
     ∃ σ : Model.ASection,
       Model.SectionOf k M σ ∧
-      Model.Encodes σ (bytesOfU8List sec.bytes.val) ∧
-      blake3 (bytesOfU8List sec.bytes.val) = digestOfArray sec.hash ∧
+      Model.Encodes σ (Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val) ∧
+      blake3 (Leap.Statement.MultiProcess.bytesOfU8List sec.bytes.val) = Leap.Statement.MultiProcess.digestOfArray sec.hash ∧
       (∀ e ∈ k.entries, e.owner = some M.index →
         ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) ∧
       List.Forall₂ (fun h r => DenotesName s h r.name) rows.declarations.val

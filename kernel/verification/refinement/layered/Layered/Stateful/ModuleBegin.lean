@@ -6581,8 +6581,8 @@ private theorem directImportAt_to_importsInstalled {s : parse.Input} {k : Model.
   | some mArt =>
     obtain ⟨_, hhashEq, htcEq, -, -, -, -⟩ := hmatch _ mArt rfl hk
     refine ⟨mArt, rfl, ?_, ?_⟩
-    · rw [← hhashEq]; simpa only [alloc.sync.Arc.deref] using congrArg digestOfArray hhashA
-    · rw [← htcEq, ← hmod.toolchainEq]; simpa only [alloc.sync.Arc.deref] using congrArg digestOfArray htcA
+    · rw [← hhashEq]; simpa only [alloc.sync.Arc.deref] using congrArg MultiProcess.digestOfArray hhashA
+    · rw [← htcEq, ← hmod.toolchainEq]; simpa only [alloc.sync.Arc.deref] using congrArg MultiProcess.digestOfArray htcA
 
 private theorem repM_lower_ctr_id {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr ctr' : Nat}
     (hrep : RepM s k g ctr') (hle : ∀ m ∈ g.marks, m.cp.owner.val ≤ ctr) :
@@ -6733,7 +6733,7 @@ theorem open_module_artifact_checked
           have hctr2 : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs2.draws ∧ ctr ≤ v.val :=
             hctr.imp id fun ⟨v, hv, hle⟩ => ⟨v, hdraws12 _ hv, hle⟩
           obtain ⟨k1, g1, ctr1, hctrLe1, hExt1, _, hg1Rows, hcp1Ok, hcp1Err⟩ :=
-            checkpoint_repM_sim_strong (blake3 := blake3M6) hrep hinv hctr2 hqCp1 hcp1Run
+            checkpoint_repM_sim_strong (blake3 := MultiProcess.blake3) hrep hinv hctr2 hqCp1 hcp1Run
           cases rCp1 with
           | Err eCp1 =>
             obtain ⟨hfin, _⟩ := BodyRun.lift hopenRun
@@ -6767,7 +6767,7 @@ theorem open_module_artifact_checked
             have hctr3 : ctr1 = 0 ∨ ∃ v, (iid, v) ∈ rs3.draws ∧ ctr1 ≤ v.val :=
               Or.inr ⟨cpOut.owner, hinOut3, by rw [hctr1Eq]⟩
             obtain ⟨k2, g2, ctr2, hctrLe2, hExt2, _, hg2Rows, hcp2Ok, hcp2Err⟩ :=
-              checkpoint_repM_sim_strong (blake3 := blake3M6) hrep1 hinv1 hctr3 hqCp2 hcp2Run
+              checkpoint_repM_sim_strong (blake3 := MultiProcess.blake3) hrep1 hinv1 hctr3 hqCp2 hcp2Run
             cases rCp2 with
             | Err eCp2 =>
               obtain ⟨hctr2Eq, hg2Marks, hstep2, hok2, hfail2⟩ := hcp2Err eCp2 rfl
@@ -6824,7 +6824,7 @@ theorem open_module_artifact_checked
                 cases hkf2 : k2.failed <;> simp only [Bool.false_eq_true, ↓reduceIte]
                 · have ho2 := hok2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact ho2
                 · have hf2 := hfail2 hkf2; cases g2; dsimp only at hgm2; subst hgm2; exact hf2
-              obtain ⟨rows3, hrep3, hExt3, _, _⟩ := rollback_session_exact (blake3 := blake3M6)
+              obtain ⟨rows3, hrep3, hExt3, _, _⟩ := rollback_session_exact (blake3 := MultiProcess.blake3)
                 hrep2_g hinv2 hk2Marks.1 rfl hrep.marks.owners.2 (hsmOutCp ▸ hrbSrc)
               have hk3Eq :
                   { k2 with

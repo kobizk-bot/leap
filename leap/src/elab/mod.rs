@@ -179,11 +179,14 @@ pub struct LocalAttrs {
 /// Definitions `compileDecls` compiles once the command has added them, with what it reports of their errors, at the
 /// reference Lean compiles them at (a definition's `preDef.ref`), which its messages take their position from. A
 /// realization's (`realizeConst`'s) compiles in the environment of the constant it was realized for.
-/// Auxiliary declarations and compilation queue entries drained by `commit_command_aux`.
+/// Auxiliary declarations, their registrations and compilation queue entries drained by `commit_command_aux`.
 #[derive(Clone)]
 pub(super) struct CommandAuxCommit {
     pub(super) mark: usize,
     pub(super) aux_decls: Vec<decl::AuxDecl>,
+    /// The auxiliary registrations (matchers, sparse `casesOn`s, reducibility) the commit's `commit_aux_info` took,
+    /// each at its position: a rollback takes them back with the declarations.
+    pub(super) aux_registrations: Vec<(usize, AuxRegistration)>,
     pub(super) compile_queue: Vec<(usize, CompileGroup)>,
     pub(super) inline_marks: Vec<(usize, (Name, u8, bool))>,
     pub(super) implemented_by: Vec<(usize, (Name, Name))>,
@@ -433,7 +436,7 @@ struct SavedCommandWork {
 /// A staged auxiliary registration. When its layer is suspended, the registration's value stays with the
 /// layer until its environment is selected again.
 #[derive(Clone)]
-struct AuxRegistration {
+pub(super) struct AuxRegistration {
     layer: RecordLayer,
     restore: decl::AuxRestore,
     suspended: Option<decl::AuxRestore>,
@@ -833,6 +836,10 @@ pub struct Elab<C: Core> {
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
+    /// The `extraModUses` entries only asynchronous proofs recorded, with the declarations whose proofs did: the
+    /// extension's local state of the main branch, and of every other proof branch, does not have them, though the
+    /// module exports them (`asyncMode := .sync`).
+    pub(in crate::elab) proof_mod_uses: rustc_hash::FxHashMap<(Name, bool, bool), smallvec::SmallVec<[Name; 1]>>,
     /// The command's heartbeat budget's start while an asynchronous proof runs on a budget of its own, which the command
     /// does not count, as the proof's task counts its heartbeats on its own thread (`wrapAsyncAsSnapshot`).
     pub(crate) command_heartbeats: Option<u64>,
@@ -1164,6 +1171,7 @@ impl<C: Core> Elab<C> {
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
+            proof_mod_uses: Default::default(),
             command_heartbeats: None,
             arith_atom_zeta: None,
             in_example: false,
@@ -1272,6 +1280,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// Take the registrations of the selected environment out of the staging list.
+    /// The auxiliary registrations `commit_aux_info` takes, each at its position.
+    pub(in crate::elab) fn committable_aux_registrations(&self) -> Vec<(usize, AuxRegistration)> {
+        self.aux_restore.iter().enumerate().filter(|(_, r)| r.suspended.is_none()).map(|(i, r)| (i, r.clone())).collect()
+    }
+
     fn take_aux_registrations(&mut self) -> Vec<AuxRegistration> {
         if self.aux_restore.iter().all(|r| r.suspended.is_none()) {
             return std::mem::take(&mut self.aux_restore);

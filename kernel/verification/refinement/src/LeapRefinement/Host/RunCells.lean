@@ -145,7 +145,7 @@ theorem RefStep.mutexNew_handle {A : ABI} {p : Nat} {atom : AtomicExecution p} {
   have := congrArg (fun c : CellState p => c.stdMutexes.nextId) ht
   simpa [StdMutexState.alloc, StdMutexState.set] using this
 
-variable {b : BuildIdentity} {H : Host sessionABI}
+variable {b : Leap.Statement.BuildIdentity} {H : Host sessionABI}
 
 /-- The mutex cell counter never decreases along a run on a well-behaved host. -/
 theorem Run.mutexNext_mono (hH : WellBehavedHost H) (r : Run b H) {i j : Nat} (hij : i ≤ j) (hj : j ≤ r.log.length) :

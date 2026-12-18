@@ -14,7 +14,7 @@ open Leap.EndStatement Leap.SessionTheory Leap.Refinement.Terms Leap.Refinement.
 open Layered.Sim Layered.Check Layered.Session
 open Leap.Host
 open Leap.Host.PureRun
-open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram FreshDraw)
+open Leap.Statement hiding Declared
 
 /-- Reader helper R9a (`open_module_artifact`) over `BodyRun` and `SimpleReplies`: flushes pending
 jobs, verifies `k.nativeNameOf M.index = some M.name` and `k.artifactOf M.index = none`, opens the
@@ -34,8 +34,8 @@ theorem import_open_module_artifact_sim
         (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
           ∃ mArt, k.artifactOf imp.1 = some mArt ∧
             strToUTF8? art.«name» = some mArt.name ∧
-            digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
-            digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+            MultiProcess.digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
+            MultiProcess.digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
         imports.modules.val M.imports)
     (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
     (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
@@ -565,7 +565,7 @@ private theorem import_rollback_refused_step
     (undo : parse.artifact.Input.rollback_module_artifact replayed mcp = .ok (r, out)) :
     let g' := { g₀ with marks := g₀.marks.map EnterViewProof.clearMarkDeps }
     r = .Ok () ∧ ArenasExtend before out ∧ QuotEqNameM6 k₀.flushed ∧
-      Model.KM.Step blake3M6 k₀ (.importModule M bytes hash) .err k₀.flushed ∧
+      Model.KM.Step MultiProcess.blake3 k₀ (.importModule M bytes hash) .err k₀.flushed ∧
       RepM out k₀.flushed g' ctr₀ := by
   obtain ⟨done, growth, restored⟩ :=
     restore_open_import inv rep shape innerToken outerToken savedGrow savedRows owner packed marks caches undo
@@ -602,7 +602,7 @@ private theorem import_refused_inner_commit
     (undoReplies : SimpleReplies pureSessionProgram.closures o closeEnd undoUsed undoEnd) :
     let g' := { g₀ with marks := g₀.marks.map EnterViewProof.clearMarkDeps }
     r = .Ok () ∧ ArenasExtend before out ∧ QuotEqNameM6 k₀.flushed ∧
-      Model.KM.Step blake3M6 k₀ (.importModule M bytes hash) .err k₀.flushed ∧
+      Model.KM.Step MultiProcess.blake3 k₀ (.importModule M bytes hash) .err k₀.flushed ∧
       RepM out k₀.flushed g' ctr₀ := by
   have owner : replayed.transaction = some mcp.module.owner := by
     rw [marks.transaction]
@@ -873,7 +873,7 @@ theorem certified_import_entries
     (sectionW : Model.SectionOf kW MW σ)
     (healthy : k.failed = false) (inactive : k.view = none) (owned : Model.NoUnowned k)
     (flushed : k.toK.FlushOK)
-    (hashAt : blake3M6 bytes = hash) (encoding : Model.Encodes σ bytes)
+    (hashAt : MultiProcess.blake3 bytes = hash) (encoding : Model.Encodes σ bytes)
     (refs : Model.RefsInstalled k.flushed M σ) (realized : Model.Realized k.flushed M σ ν decoded)
     (noncopy : ∀ e ∈ decoded, ∀ r ∈ e.rows, ∀ fn ∈ Model.fixedNames, ¬ Model.IsCopyOf fn r.name) :
     ∃ φ : Model.Renaming,
@@ -889,7 +889,7 @@ theorem certified_import_entries
       σ.IdentitiesAgree ν (Model.depRowOf k.flushed σ) installed ∧
       (∀ e ∈ installed, ∀ r ∈ e.rows, Model.isReservedName r.name = true →
         r.unsafeFlag = false ∧ r.partialFlag = false) ∧
-      QuotEqNameM6 after ∧ Model.KM.Step blake3M6 k (.importModule M bytes hash) .ok after := by
+      QuotEqNameM6 after ∧ Model.KM.Step MultiProcess.blake3 k (.importModule M bytes hash) .ok after := by
   have invFlushed := Model.KM.inv_flushed hinv flushed
   have certFlushed := cert.of_flushed
   obtain ⟨bijection, _, readback, parents⟩ :=
@@ -919,7 +919,7 @@ theorem certified_import_entries
       obtain ⟨rfl, rfl⟩ := validW
       have quotFixed := φ.fixed `Quot (by simp [Model.fixedNames])
       have eqFixed := φ.fixed `Eq (by simp [Model.fixedNames])
-      cases k.isRoot <;> simp [Model.KM.flushed, quotFixed, eqFixed, IsEqName]
+      cases k.isRoot <;> simp [Model.KM.flushed, quotFixed, eqFixed, MultiProcess.IsEqName]
 
 
 section
@@ -938,8 +938,8 @@ private theorem import_resolved_matches {s : parse.Input} {k : Model.KM}
       (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
         ∃ model, k.artifactOf imp.1 = some model ∧
           strToUTF8? art.«name» = some model.name ∧
-          digestOfArray art.hash = model.hash ∧ model.hash = imp.2 ∧
-          digestOfArray art.toolchain = model.toolchain ∧ model.toolchain = M.toolchain)
+          MultiProcess.digestOfArray art.hash = model.hash ∧ model.hash = imp.2 ∧
+          MultiProcess.digestOfArray art.toolchain = model.toolchain ∧ model.toolchain = M.toolchain)
       imports.modules.val M.imports := by
   obtain ⟨direct, ordered⟩ := resolve_imports_at resolved
   constructor
@@ -959,8 +959,8 @@ private theorem import_resolved_matches {s : parse.Input} {k : Model.KM}
     obtain ⟨model, atModel⟩ := Option.isSome_iff_exists.mp (existsModel.mp rfl)
     obtain ⟨dn, dh, dt, _, _, _, _⟩ := relation art model rfl atModel
     refine ⟨model, atModel, dn, dh, ?_, dt, ?_⟩
-    · exact dh.symm.trans (congrArg digestOfArray hash)
-    · exact dt.symm.trans ((congrArg digestOfArray toolchain).trans arg.toolchainEq)
+    · exact dh.symm.trans (congrArg MultiProcess.digestOfArray hash)
+    · exact dt.symm.trans ((congrArg MultiProcess.digestOfArray toolchain).trans arg.toolchainEq)
 
 section
 open Layered.Check.ModuleCodec ModuleWire
@@ -1445,7 +1445,7 @@ private theorem import_pack_matches
     InstalledArtifactMatches run.closed
       { «name» := run.ownedName, hash, toolchain := arg.toolchain,
         provenance := tag, direct := run.imports.direct, rows := run.packed }
-      ⟨M.name, digestOfArray hash, M.toolchain, provenanceOfRaw tag, M.imports.map Prod.fst,
+      ⟨M.name, MultiProcess.digestOfArray hash, M.toolchain, MultiProcess.provenanceOfRaw tag, M.imports.map Prod.fst,
         Model.rowNamesOf installed⟩ := by
   have ordered := import_artifact_wire_handles realized length handles
   obtain ⟨wireOrder, declBounds, nameBounds, closedLevels⟩ :=
@@ -1478,7 +1478,7 @@ private theorem import_publish_closed
     (artifact : InstalledArtifactMatches run.closed
       { «name» := run.ownedName, hash, toolchain := arg.toolchain,
         provenance := tag, direct := run.imports.direct, rows := run.packed }
-      ⟨M.name, digestOfArray hash, M.toolchain, provenanceOfRaw tag, M.imports.map Prod.fst,
+      ⟨M.name, MultiProcess.digestOfArray hash, M.toolchain, MultiProcess.provenanceOfRaw tag, M.imports.map Prod.fst,
         Model.rowNamesOf installed⟩)
     (relocation : ∀ entry ∈ kClosed.entries, entry.owner = some M.index →
       ∀ row ∈ entry.rows, ∀ fixed ∈ Model.fixedNames, ¬ Model.IsCopyOf fixed row.name)
@@ -1491,7 +1491,7 @@ private theorem import_publish_closed
       (key = disp ∨ lookupModU32 run.closed.views.copy_of key = .ok (some disp)) →
       QuotientCandidate run.closed disp key) :
     let published : Model.Installed :=
-      ⟨M.name, digestOfArray hash, M.toolchain, provenanceOfRaw tag, M.imports.map Prod.fst,
+      ⟨M.name, MultiProcess.digestOfArray hash, M.toolchain, MultiProcess.provenanceOfRaw tag, M.imports.map Prod.fst,
         Model.rowNamesOf installed⟩
     let finalModel : Model.KM := { kClosed with
       marks := tail
@@ -1525,16 +1525,16 @@ private theorem import_manifest_at_payload
       (fun (art : parse.artifact.Installed) (imp : Model.ModIdx × Model.Digest) =>
         ∃ installed, k.artifactOf imp.1 = some installed ∧
           strToUTF8? art.«name» = some installed.name ∧
-          digestOfArray art.hash = installed.hash ∧ installed.hash = imp.2 ∧
-          digestOfArray art.toolchain = installed.toolchain ∧ installed.toolchain = M.toolchain)
+          MultiProcess.digestOfArray art.hash = installed.hash ∧ installed.hash = imp.2 ∧
+          MultiProcess.digestOfArray art.toolchain = installed.toolchain ∧ installed.toolchain = M.toolchain)
       imports.modules.val M.imports)
     (reader : parse.artifact.wire.Reader.new bytes = .ok start)
     (manifest : parse.artifact.manifest.read start arg imports.modules.deref = .ok (.Ok tag, payload)) :
     ∃ header : ModuleWire.Manifest,
-      ModuleWire.readManifestPrefix (bytesOfU8List bytes.val) =
-        some (header, bytesOfU8List payload.remaining.val) ∧
+      ModuleWire.readManifestPrefix (MultiProcess.bytesOfU8List bytes.val) =
+        some (header, MultiProcess.bytesOfU8List payload.remaining.val) ∧
       header.name = M.name ∧ header.toolchain = M.toolchain ∧
-      provenanceOfRaw tag = Model.decodeProvenance header.tag ∧
+      MultiProcess.provenanceOfRaw tag = Model.decodeProvenance header.tag ∧
       List.Forall₂
         (fun (imp : Model.ModIdx × Model.Digest) (pair : String × Model.Digest) =>
           ∃ installed, k.artifactOf imp.1 = some installed ∧
@@ -1547,7 +1547,7 @@ private theorem import_manifest_at_payload
   have modelToolchain : header.toolchain = M.toolchain := by
     refine (Vector.toArray_inj.mp ?_).trans model.toolchainEq
     exact storedToolchain
-  have modelTag : provenanceOfRaw tag = Model.decodeProvenance header.tag := by
+  have modelTag : MultiProcess.provenanceOfRaw tag = Model.decodeProvenance header.tag := by
     rw [storedTag]
     cases tag <;> rfl
   refine ⟨header, ?_, modelName, modelToolchain, modelTag, ?_⟩
@@ -1555,13 +1555,13 @@ private theorem import_manifest_at_payload
     exact parsed
   · have readable : List.Forall₂
         (fun (art : parse.artifact.Installed) (pair : String × Model.Digest) =>
-          strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2)
+          strToUTF8? art.«name» = some pair.1 ∧ MultiProcess.digestOfArray art.hash = pair.2)
         imports.modules.val header.direct := by
       simp only [alloc.vec.Vec.deref, Slice.from_val] at direct
       exact direct.imp fun art pair ⟨nm, hash⟩ =>
         ⟨by simpa only [alloc.sync.Arc.as_ref] using nm, by
           apply Vector.toArray_inj.mp
-          simpa only [digestOfArray, alloc.sync.Arc.as_ref] using hash.symm⟩
+          simpa only [MultiProcess.digestOfArray, alloc.sync.Arc.as_ref] using hash.symm⟩
     obtain ⟨resolvedLen, modelAt⟩ := List.forall₂_iff_get.mp resolved.flip
     obtain ⟨directLen, rawAt⟩ := List.forall₂_iff_get.mp readable
     apply List.forall₂_iff_get.mpr
@@ -1706,12 +1706,12 @@ private theorem replay_manifest_input {k₀ k : Model.KM} {M : Model.ModuleArg}
     (encoding : Model.Encodes σ bytes)
     (parsed : ModuleWire.readManifestPrefix bytes = some (hd, payload))
     (nameEq : hd.name = M.name) (toolchain : hd.toolchain = M.toolchain)
-    (tag : provenanceOfRaw prov = Model.decodeProvenance hd.tag)
+    (tag : MultiProcess.provenanceOfRaw prov = Model.decodeProvenance hd.tag)
     (direct : List.Forall₂
       (fun imp pair => ∃ art, k₀.artifactOf imp.1 = some art ∧
         art.name = pair.1 ∧ art.hash = pair.2 ∧ art.hash = imp.2 ∧ art.toolchain = M.toolchain)
       M.imports hd.direct) :
-    ∃ wirePrefix, bytes = wirePrefix ++ payload ∧ provenanceOfRaw prov = σ.provenance ∧
+    ∃ wirePrefix, bytes = wirePrefix ++ payload ∧ MultiProcess.provenanceOfRaw prov = σ.provenance ∧
       ∃ hd,
         ModuleWire.readManifestPrefix (wirePrefix ++ payload) = some (hd, payload) ∧
         hd.name = M.name ∧ hd.toolchain = M.toolchain ∧
@@ -2690,11 +2690,11 @@ theorem import_realizes
     (hmod : DenotesModuleArg s rawMod M)
     (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
     (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
-    (henc : Model.Encodes σ (bytesOfU8List rawBytes.val))
+    (henc : Model.Encodes σ (MultiProcess.bytesOfU8List rawBytes.val))
     (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
       s rawMod rawBytes rawHash) used rest (.Ok prov, s')) :
     ∃ (ν : Nat → Model.Name) (new : List Model.MEntry) (g' : RepGhost),
-      provenanceOfRaw prov = σ.provenance ∧
+      MultiProcess.provenanceOfRaw prov = σ.provenance ∧
       k.toK.FlushOK ∧
       Model.RefsInstalled k.flushed M σ ∧
       Model.Realized k.flushed M σ ν new ∧
@@ -2710,7 +2710,7 @@ theorem import_realizes
           { k.flushed with
             entries := k.flushed.entries ++ installed
             artifacts := (M.index, k.flushed.entries.length + installed.length,
-              ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+              ⟨M.name, MultiProcess.digestOfArray rawHash, M.toolchain, σ.provenance,
                 M.imports.map Prod.fst, Model.rowNamesOf installed⟩) :: k.artifacts }
           g' ctr) := by
   obtain ⟨run⟩ := import_success_run hq hrun
@@ -2727,7 +2727,7 @@ theorem import_realizes
     import_manifest_at_payload hmod imports.2 run.initReader run.manifest
   obtain ⟨wirePrefix, bytesEq, provEq, manifest⟩ :=
     replay_manifest_input openedInv henc parsed matchingName matchingToolchain tag direct
-  have encoded : Model.Encodes σ (wirePrefix ++ bytesOfU8List run.payload.remaining.val) := bytesEq ▸ henc
+  have encoded : Model.Encodes σ (wirePrefix ++ MultiProcess.bytesOfU8List run.payload.remaining.val) := bytesEq ▸ henc
   obtain ⟨replaySource, _⟩ :=
     import_replay_success_src openedRep _ _ _ _ run.replayLegal run.replay.truncate
   obtain ⟨growReplay, ν, new, replayRows, packed, kept, origins, references, realized, noncopy,
@@ -2908,9 +2908,9 @@ private theorem import_late_open
   have direct := import_resolved_matches rep.views moduleArg resolved
   have safeCounter : ctr = 0 ∨ ∃ v, (iid, v) ∈ prepared.openStart.draws ∧ ctr ≤ v.val :=
     counter.imp id fun ⟨v, mem, lower⟩ => ⟨v, simpleReplies_draws_sub prepared.resolveLegal _ mem, lower⟩
-  obtain ⟨kOpen, gOpen, ctrOpen, _, _, accepted, _⟩ :=
+  obtain ⟨kOpen, gOpen, ctrOpen, _, _, settledDecls, _⟩ :=
     import_open_module_artifact_sim rep inv moduleArg direct safeCounter legal openedRun
-  obtain ⟨_, _, _, _, _, _, openedInv, marks, openedRep⟩ := accepted mcp rfl
+  obtain ⟨_, _, _, _, _, _, openedInv, marks, openedRep⟩ := settledDecls mcp rfl
   exact ⟨rep, kOpen, gOpen, ctrOpen, openedInv, marks, openedRep⟩
 
 private inductive ImportLateFailureRun (s out : parse.Input) (arg : parse.artifact.Module)
@@ -3091,7 +3091,7 @@ private theorem import_open_refusal_model
     (rep : if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr) :
     ArenasExtend s s' ∧ QuotEqNameM6 k' ∧
       (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
-      Model.KM.Step blake3M6 k (.importModule M bytes hash) .err k' ∧
+      Model.KM.Step MultiProcess.blake3 k (.importModule M bytes hash) .err k' ∧
       (if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr) := by
   refine ⟨growth, ?_, marks, ?_, rep⟩
   · rcases outcome with rfl | rfl | ⟨_, rfl⟩
@@ -3136,7 +3136,7 @@ private theorem import_open_refused_of_frame
       (if k'.failed then RepMFailed out k' g' ctr else RepM out k' g' ctr)) :
     ∃ k' g', ArenasExtend s out ∧ QuotEqNameM6 k' ∧
       (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
-      Model.KM.Step blake3M6 k (.importModule M bytes hash) .err k' ∧
+      Model.KM.Step MultiProcess.blake3 k (.importModule M bytes hash) .err k' ∧
       (if k'.failed then RepMFailed out k' g' ctr else RepM out k' g' ctr) := by
   cases healthy : k.failed
   · have ready : RepM s k g ctr := by simpa only [healthy, Bool.false_eq_true, ↓reduceIte] using rep
@@ -3177,27 +3177,27 @@ theorem import_module_artifact_sim
       (∀ e ∈ kW.entries, e.owner = some MW.index → e.checked = true) →
       (∀ o, o ∈ Model.closureOfAt kW MW.index ↔ o ∈ Model.closureOf kW MW) →
       Model.SectionOf kW MW σ →
-      blake3M6 (bytesOfU8List rawBytes.val) = digestOfArray rawHash →
-      Model.Encodes σ (bytesOfU8List rawBytes.val) →
-      secOfHash (digestOfArray rawHash) = some σ →
+      MultiProcess.blake3 (MultiProcess.bytesOfU8List rawBytes.val) = MultiProcess.digestOfArray rawHash →
+      Model.Encodes σ (MultiProcess.bytesOfU8List rawBytes.val) →
+      secOfHash (MultiProcess.digestOfArray rawHash) = some σ →
       ∃ (φ : Model.Renaming) (k' : Model.KM) (g' : RepGhost),
         let new := (kW.entries.filter (·.owner == some MW.index)).map
           (Model.MEntry.renameForImport φ M.index)
         k' = { k.flushed with
           entries := k.flushed.entries ++ new
           artifacts := (M.index, k.flushed.entries.length + new.length,
-            ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+            ⟨M.name, MultiProcess.digestOfArray rawHash, M.toolchain, σ.provenance,
               M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts } ∧
         ArenasExtend s s' ∧ QuotEqNameM6 k' ∧
         g'.marks = g.marks.map EnterViewProof.clearMarkDeps ∧
-        Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
+        Model.KM.Step MultiProcess.blake3 k (.importModule M (MultiProcess.bytesOfU8List rawBytes.val) (MultiProcess.digestOfArray rawHash))
           .ok k' ∧
         RepM s' k' g' ctr) ∧
     (∀ err, r = .Err err →
       ∃ (k' : Model.KM) (g' : RepGhost),
         ArenasExtend s s' ∧ QuotEqNameM6 k' ∧
         (g'.marks = g.marks ∨ g'.marks = g.marks.map EnterViewProof.clearMarkDeps) ∧
-        Model.KM.Step blake3M6 k (.importModule M (bytesOfU8List rawBytes.val) (digestOfArray rawHash))
+        Model.KM.Step MultiProcess.blake3 k (.importModule M (MultiProcess.bytesOfU8List rawBytes.val) (MultiProcess.digestOfArray rawHash))
           .err k' ∧
         if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr) := by
   constructor

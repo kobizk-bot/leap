@@ -1143,7 +1143,7 @@ private theorem famAux_state_core_param
     {dsA : List (DExpr SessionHead)} (hdsLen : dsA.length = (blockSig P₀ b' syn' bev').nparams)
     (hdsRd : ∀ q : Fin (blockSig P₀ b' syn' bev').nparams,
       Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
-        syn.universes bev.universes_nodup (LocalTele.ofCtx (bev.fe.paramsUp b.types.length))
+        syn.universes bev.universes_nodup (LocalContext.ofCtx (bev.fe.paramsUp b.types.length))
         (fun _ => none) (dexprToTerm bev.priv (dsA[q.val]'(by omega))) (d q))
     (hdTy : ∀ q : Fin (blockSig P₀ b' syn' bev').nparams,
       ∃ Tq, bev.fe.pubEnv[bev.fe.paramsUp b.types.length] ⊢ d q : Tq)
@@ -1187,7 +1187,7 @@ private theorem famAux_state_core_param
   obtain ⟨hqP, hcpP⟩ := mapM_some_getElem hmapP q.val hqT
   obtain ⟨copied, hcopy, hinst⟩ := Option.map_eq_some_iff.mp hcpP
   have r0 : Reads bev'.fe.pubEnv .all (pubAxRoles P₀ bev'.fe bev'.primNames_nodup bev'.names_fresh)
-      syn'.universes bev'.universes_nodup (LocalTele.ofCtx (bev'.fe.paramsUp b'.types.length))
+      syn'.universes bev'.universes_nodup (LocalContext.ofCtx (bev'.fe.paramsUp b'.types.length))
       (fun _ => none) (dexprToTerm bev'.priv ((syn'.registry[a₁.val]).key.abstractedParams[q.val]'hqT))
       ((bev'.entry a₁).d q') := by
     simpa [dexprToTerm, List.getElem_map] using (hrd' q').1
@@ -1224,13 +1224,13 @@ private theorem famAux_state_core_param
     rw [hprePubSigs] at h1
     exact h1
   have hsub : LocalTeleSubst bev.fe.pubEnv
-      (LocalTele.ofCtx ((((I'.params.map (.step .refl)).map ext.sigs){us}).map prePub))
-      (LocalTele.ofCtx (bev.fe.paramsUp p)) (Subst.liftN d 0) d := by
+      (LocalContext.ofCtx ((((I'.params.map (.step .refl)).map ext.sigs){us}).map prePub))
+      (LocalContext.ofCtx (bev.fe.paramsUp p)) (Subst.liftN d 0) d := by
     refine ⟨?_, ?_⟩
     · rw [localTele_ofCtx_toCtx, localTele_ofCtx_toCtx]; exact hdwf'
     · intro v; rw [localTele_ofCtx_letSubst, localTele_ofCtx_letSubst, Expr.subst_id]; rfl
-  have hbase : LocalTeleSubst bev.fe.pubEnv (LocalTele.ofCtx (bev.fe.paramsUp p))
-      (LocalTele.ofCtx (bev.fe.paramsUp p)) (fun v => .var (Fin.castAdd 0 v)) Subst.id := by
+  have hbase : LocalTeleSubst bev.fe.pubEnv (LocalContext.ofCtx (bev.fe.paramsUp p))
+      (LocalContext.ofCtx (bev.fe.paramsUp p)) (fun v => .var (Fin.castAdd 0 v)) Subst.id := by
     refine ⟨?_, ?_⟩
     · rw [localTele_ofCtx_toCtx]; exact SubstWF.id hPwfPub
     · intro v; rw [localTele_ofCtx_letSubst, Expr.subst_id]; rfl
@@ -1270,7 +1270,7 @@ theorem famAux_state_core {J : IndSig} {η : Head P.ζ (.inductive J)} (i : Inst
     (dsA : List (DExpr SessionHead)) (hdsLen : dsA.length = J.nparams)
     (hdsRd : ∀ q : Fin J.nparams,
       Reads bev.fe.pubEnv .all (pubAxRoles P bev.fe bev.primNames_nodup bev.names_fresh)
-        syn.universes bev.universes_nodup (LocalTele.ofCtx (bev.fe.paramsUp b.types.length))
+        syn.universes bev.universes_nodup (LocalContext.ofCtx (bev.fe.paramsUp b.types.length))
         (fun _ => none) (dexprToTerm bev.priv (dsA[q.val]'(by omega))) (d q))
     (hdTy : ∀ q : Fin J.nparams, ∃ Tq, bev.fe.pubEnv[bev.fe.paramsUp b.types.length] ⊢ d q : Tq)
     (hdwf : bev.fe.pubEnv[bev.fe.paramsUp b.types.length] ⊢ d ⊣

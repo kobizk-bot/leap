@@ -11,23 +11,23 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
-def ArmWitness : Call → Type
+def ArmWitness : Leap.Statement.Call → Type
   | .newInput _ => Kernel.parse.Input
-  | .strName _ _ s => Subtype (fun _ : Kernel.parse.Input × Kernel.parse.Input => s.toUTF8.size ≤ Usize.max)
-  | .numName _ _ _ => Kernel.parse.Input × Kernel.parse.Input
+  | .mkStrName _ _ s => Subtype (fun _ : Kernel.parse.Input × Kernel.parse.Input => s.toUTF8.size ≤ Usize.max)
+  | .mkNumName _ _ _ => Kernel.parse.Input × Kernel.parse.Input
   | .level _ _ => Kernel.parse.Input × Kernel.parse.Input
   | .node _ _ => Kernel.parse.Input × Kernel.parse.Input
   | .declare _ _ => Kernel.parse.Input × Kernel.parse.Input
   | .flush _ => Kernel.parse.Input × Kernel.parse.Input
-  | .checkpoint _ => Kernel.parse.Input × Kernel.parse.Input × (core.result.Result Kernel.parse.transaction.Checkpoint KernelError)
-  | .commitCp _ _ => Kernel.parse.Input × Kernel.parse.Input × Kernel.parse.transaction.Checkpoint
-  | .rollbackCp _ _ => Kernel.parse.Input × Kernel.parse.Input × Kernel.parse.transaction.Checkpoint
+  | .checkpoint _ => Kernel.parse.Input × Kernel.parse.Input × (core.result.Result Kernel.parse.transaction.Checkpoint Leap.Statement.KernelError)
+  | .commitCheckpoint _ _ => Kernel.parse.Input × Kernel.parse.Input × Kernel.parse.transaction.Checkpoint
+  | .rollbackCheckpoint _ _ => Kernel.parse.Input × Kernel.parse.Input × Kernel.parse.transaction.Checkpoint
   | .whnfUnder _ params _ _ => Subtype (fun _ : Kernel.parse.Input × Kernel.parse.Input => params.length ≤ Usize.max)
   | .inferUnder _ params _ _ => Subtype (fun _ : Kernel.parse.Input × Kernel.parse.Input => params.length ≤ Usize.max)
   | .defEqUnder _ params _ _ _ => Subtype (fun _ : Kernel.parse.Input × Kernel.parse.Input => params.length ≤ Usize.max)
   | .inspect _ _ => Kernel.parse.Input
   | .viewOp _ _ => Kernel.parse.Input × Kernel.parse.Input
-  | .releaseMem _ => Kernel.parse.Input × Kernel.parse.Input
+  | .releaseCheckingMemory _ => Kernel.parse.Input × Kernel.parse.Input
   | .takeRelease _ => Kernel.parse.Input × Kernel.parse.Input
 
 def RetainedFrame : (ev : CallEvent) → ArmWitness ev.call → Prop
@@ -40,10 +40,10 @@ def RetainedFrame : (ev : CallEvent) → ArmWitness ev.call → Prop
       post.activeOwnerIds = pre.activeOwnerIds ∧
       post.tokenOwnerIds = pre.tokenOwnerIds ∧
       post.limits = pre.limits
-  | ⟨.strName iid _ _, pre, _, post, _⟩, ⟨⟨inp, inp'⟩, _⟩ =>
+  | ⟨.mkStrName iid _ _, pre, _, post, _⟩, ⟨⟨inp, inp'⟩, _⟩ =>
     pre.inputs iid = some inp ∧
       FrameUpdateInput pre post iid inp'
-  | ⟨.numName iid _ _, pre, _, post, _⟩, ⟨inp, inp'⟩ =>
+  | ⟨.mkNumName iid _ _, pre, _, post, _⟩, ⟨inp, inp'⟩ =>
     pre.inputs iid = some inp ∧
       FrameUpdateInput pre post iid inp'
   | ⟨.level iid _, pre, _, post, _⟩, ⟨inp, inp'⟩ =>
@@ -77,7 +77,7 @@ def RetainedFrame : (ev : CallEvent) → ArmWitness ev.call → Prop
       | .Err e₁, .Err e₂ =>
         e₁ = e₂ ∧ FrameUpdateInput pre post iid inp'
       | _, _ => False
-  | ⟨.commitCp iid tid, pre, ret, post, obs⟩, ⟨inp, inp', cp⟩ =>
+  | ⟨.commitCheckpoint iid tid, pre, ret, post, obs⟩, ⟨inp, inp', cp⟩ =>
     pre.inputs iid = some inp ∧
       pre.tokens tid = some cp ∧
       MapDeltaMatches inp.env.decls inp'.env.decls obs.installedDelta obs.removedKeys ∧
@@ -96,7 +96,7 @@ def RetainedFrame : (ev : CallEvent) → ArmWitness ev.call → Prop
       | .Err _ =>
         post.activeOwnerIds = pre.activeOwnerIds ∧
         (¬ OwnsActiveCheckpoint pre iid tid → inp' = inp)
-  | ⟨.rollbackCp iid tid, pre, ret, post, obs⟩, ⟨inp, inp', cp⟩ =>
+  | ⟨.rollbackCheckpoint iid tid, pre, ret, post, obs⟩, ⟨inp, inp', cp⟩ =>
     pre.inputs iid = some inp ∧
       pre.tokens tid = some cp ∧
       MapDeltaMatches inp.env.decls inp'.env.decls obs.installedDelta obs.removedKeys ∧
@@ -131,7 +131,7 @@ def RetainedFrame : (ev : CallEvent) → ArmWitness ev.call → Prop
   | ⟨.viewOp iid _, pre, _, post, _⟩, ⟨inp, inp'⟩ =>
     pre.inputs iid = some inp ∧
       FrameUpdateInput pre post iid inp'
-  | ⟨.releaseMem iid, pre, _, post, _⟩, ⟨inp, inp'⟩ =>
+  | ⟨.releaseCheckingMemory iid, pre, _, post, _⟩, ⟨inp, inp'⟩ =>
     pre.inputs iid = some inp ∧
       FrameUpdateInput pre post iid inp'
   | ⟨.takeRelease iid, pre, _, post, _⟩, ⟨inp, inp'⟩ =>
@@ -147,9 +147,9 @@ structure ArmEquation where
 def armEquation : (ev : CallEvent) → ArmWitness ev.call → ArmEquation
   | ⟨.newInput threads, _, _, _, _⟩, inp' =>
     ⟨_, inp', Kernel.parse.Input.new threads, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.new threads) (Leap.Host.Generated.Body.Kernel.parse.Input.new.recovers threads)).implementation⟩
-  | ⟨.strName _ pfx s, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hs⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.Input.str_name inp pfx (stringToStr s hs), (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.str_name inp pfx (stringToStr s hs)) (Leap.Host.Generated.Body.Kernel.parse.Input.str_name.recovers inp pfx (stringToStr s hs))).implementation⟩
-  | ⟨.numName _ pfx k, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
+  | ⟨.mkStrName _ pfx s, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hs⟩ =>
+    ⟨_, (ret, inp'), Kernel.parse.Input.str_name inp pfx (Leap.Statement.stringToStr s hs), (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.str_name inp pfx (Leap.Statement.stringToStr s hs)) (Leap.Host.Generated.Body.Kernel.parse.Input.str_name.recovers inp pfx (Leap.Statement.stringToStr s hs))).implementation⟩
+  | ⟨.mkNumName _ pfx k, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.Input.num_name inp pfx k, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.num_name inp pfx k) (Leap.Host.Generated.Body.Kernel.parse.Input.num_name.recovers inp pfx k)).implementation⟩
   | ⟨.level _ u, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.Input.level inp u, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.level inp u) (Leap.Host.Generated.Body.Kernel.parse.Input.level.recovers inp u)).implementation⟩
@@ -161,16 +161,16 @@ def armEquation : (ev : CallEvent) → ArmWitness ev.call → ArmEquation
     ⟨_, (ret, inp'), Kernel.parse.Input.flush inp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.flush inp) (Leap.Host.Generated.Body.Kernel.parse.Input.flush.recovers inp)).implementation⟩
   | ⟨.checkpoint _, _, _, _, _⟩, ⟨inp, inp', rawRet⟩ =>
     ⟨_, (rawRet, inp'), Kernel.parse.transaction.Input.checkpoint inp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint inp) (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.checkpoint.recovers inp)).implementation⟩
-  | ⟨.commitCp _ _, _, ret, _, _⟩, ⟨inp, inp', cp⟩ =>
+  | ⟨.commitCheckpoint _ _, _, ret, _, _⟩, ⟨inp, inp', cp⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.transaction.Input.commit_checkpoint inp cp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.commit_checkpoint inp cp) (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.commit_checkpoint.recovers inp cp)).implementation⟩
-  | ⟨.rollbackCp _ _, _, ret, _, _⟩, ⟨inp, inp', cp⟩ =>
+  | ⟨.rollbackCheckpoint _ _, _, ret, _, _⟩, ⟨inp, inp', cp⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.transaction.Input.rollback inp cp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.rollback inp cp) (Leap.Host.Generated.Body.Kernel.parse.transaction.Input.rollback.recovers inp cp)).implementation⟩
   | ⟨.whnfUnder _ params e n, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hp⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.query.Input.whnf_under inp (listToVec params hp) e n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.whnf_under inp (listToVec params hp) e n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.whnf_under.recovers inp (listToVec params hp) e n)).implementation⟩
+    ⟨_, (ret, inp'), Kernel.parse.query.Input.whnf_under inp (Leap.Statement.listToVec params hp) e n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.whnf_under inp (Leap.Statement.listToVec params hp) e n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.whnf_under.recovers inp (Leap.Statement.listToVec params hp) e n)).implementation⟩
   | ⟨.inferUnder _ params e n, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hp⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under.recovers inp (listToVec params hp) e n)).implementation⟩
+    ⟨_, (ret, inp'), Kernel.parse.query.Input.infer_under inp (Leap.Statement.listToVec params hp) e n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under inp (Leap.Statement.listToVec params hp) e n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.infer_under.recovers inp (Leap.Statement.listToVec params hp) e n)).implementation⟩
   | ⟨.defEqUnder _ params a b n, _, ret, _, _⟩, ⟨⟨inp, inp'⟩, hp⟩ =>
-    ⟨_, (ret, inp'), Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under.recovers inp (listToVec params hp) a b n)).implementation⟩
+    ⟨_, (ret, inp'), Kernel.parse.query.Input.is_def_eq_under inp (Leap.Statement.listToVec params hp) a b n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under inp (Leap.Statement.listToVec params hp) a b n) (Leap.Host.Generated.Body.Kernel.parse.query.Input.is_def_eq_under.recovers inp (Leap.Statement.listToVec params hp) a b n)).implementation⟩
   | ⟨.inspect _ (.getDecl n), _, ret, _, _⟩, inp =>
     ⟨_, ret, Kernel.parse.Input.get_decl inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl inp n) (Leap.Host.Generated.Body.Kernel.parse.Input.get_decl.recovers inp n)).implementation⟩
   | ⟨.inspect _ (.nameKey n), _, ret, _, _⟩, inp =>
@@ -197,7 +197,7 @@ def armEquation : (ev : CallEvent) → ArmWitness ev.call → ArmEquation
     ⟨_, (ret, inp'), Kernel.parse.views.Input.declaration_name inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.declaration_name.recovers inp n)).implementation⟩
   | ⟨.viewOp _ (.displayName n), _, ret, _, _⟩, ⟨inp, inp'⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.views.Input.display_name inp n, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name inp n) (Leap.Host.Generated.Body.Kernel.parse.views.Input.display_name.recovers inp n)).implementation⟩
-  | ⟨.releaseMem _, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
+  | ⟨.releaseCheckingMemory _, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.Input.release_checking_memory inp, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory inp) (Leap.Host.Generated.Body.Kernel.parse.Input.release_checking_memory.recovers inp)).implementation⟩
   | ⟨.takeRelease _, _, ret, _, _⟩, ⟨inp, inp'⟩ =>
     ⟨_, (ret, inp'), Kernel.parse.Input.take_large_checking_release inp, Implementation.lift (σ := signature) (call := sourceCall) (Kernel.parse.Input.take_large_checking_release inp)⟩
@@ -210,7 +210,7 @@ def BodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received : Cursor signatur
   let arm := armEquation ev w
   arm.body.core received = Result.ok (arm.value, [])
 
-theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
+theorem stepGraph_iff_retained (st : Leap.Statement.HostState) (ev : CallEvent) :
     StepGraph st ev ↔ HostFrameBetween st ev.hostObs ev.pre ∧
       ∃ w : ArmWitness ev.call, RetainedFrame ev w ∧ SourceEq ev w := by
   obtain ⟨call, pre, ret, post, obs⟩ := ev
@@ -222,14 +222,14 @@ theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
       exact ⟨inp', rest, eq⟩
     · rintro ⟨inp', rest, eq⟩
       exact ⟨inp', eq, rest⟩
-  | strName =>
+  | mkStrName =>
     apply and_congr_right; intro _
     constructor
     · rintro ⟨inp, inp', hs, h0, eq, rest⟩
       exact ⟨⟨⟨inp, inp'⟩, hs⟩, ⟨h0, rest⟩, eq⟩
     · rintro ⟨⟨⟨inp, inp'⟩, hs⟩, ⟨h0, rest⟩, eq⟩
       exact ⟨inp, inp', hs, h0, eq, rest⟩
-  | numName =>
+  | mkNumName =>
     apply and_congr_right; intro _
     constructor
     · rintro ⟨inp, inp', h0, eq, rest⟩
@@ -271,14 +271,14 @@ theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
       exact ⟨⟨inp, inp', rawRet⟩, ⟨h0, rest⟩, eq⟩
     · rintro ⟨⟨inp, inp', rawRet⟩, ⟨h0, rest⟩, eq⟩
       exact ⟨inp, inp', rawRet, h0, eq, rest⟩
-  | commitCp =>
+  | commitCheckpoint =>
     apply and_congr_right; intro _
     constructor
     · rintro ⟨inp, inp', cp, h0, h1, eq, rest⟩
       exact ⟨⟨inp, inp', cp⟩, ⟨h0, h1, rest⟩, eq⟩
     · rintro ⟨⟨inp, inp', cp⟩, ⟨h0, h1, rest⟩, eq⟩
       exact ⟨inp, inp', cp, h0, h1, eq, rest⟩
-  | rollbackCp =>
+  | rollbackCheckpoint =>
     apply and_congr_right; intro _
     constructor
     · rintro ⟨inp, inp', cp, h0, h1, eq, rest⟩
@@ -324,7 +324,7 @@ theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
         exact ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
       · rintro ⟨⟨inp, inp'⟩, ⟨h0, rest⟩, eq⟩
         exact ⟨inp, inp', h0, eq, rest⟩
-  | releaseMem =>
+  | releaseCheckingMemory =>
     apply and_congr_right; intro _
     constructor
     · rintro ⟨inp, inp', h0, eq, rest⟩

@@ -62,7 +62,7 @@ theorem sessionLeaveState_toSimple {st st' : HostState} {c : Call} {a : SessionA
           HostState.toSimple, SimpleState.updateInput, hEq, ↓reduceIte]
         rfl
       · cases h
-  | commitCp _ _ =>
+  | commitCheckpoint _ _ =>
     simp only [sessionLeaveState] at h
     rcases ret with ⟨⟩ | e
     · simp only at h
@@ -72,7 +72,7 @@ theorem sessionLeaveState_toSimple {st st' : HostState} {c : Call} {a : SessionA
         · cases h
       · cases h
     · cases Option.some.inj h; rfl
-  | rollbackCp _ _ =>
+  | rollbackCheckpoint _ _ =>
     simp only [sessionLeaveState] at h
     rcases ret with ⟨⟩ | e
     · simp only at h
@@ -511,7 +511,7 @@ theorem sessionLeaveState_fresh {st st' : HostState} {c : Call} {a : SessionArgs
       split at h
       · cases Option.some.inj h; exact pubFresh_updateInput hf hiid _
       · cases h
-  | commitCp iid _ =>
+  | commitCheckpoint iid _ =>
     have hiid : iid < st.nextInputId := hrcv iid rfl
     simp only [sessionLeaveState] at h
     rcases ret with ⟨⟩ | e
@@ -522,7 +522,7 @@ theorem sessionLeaveState_fresh {st st' : HostState} {c : Call} {a : SessionArgs
         · cases h
       · cases h
     · cases Option.some.inj h; exact pubFresh_updateInput hf hiid _
-  | rollbackCp iid tid =>
+  | rollbackCheckpoint iid tid =>
     have hiid : iid < st.nextInputId := hrcv iid rfl
     simp only [sessionLeaveState] at h
     rcases ret with ⟨⟩ | e
@@ -684,7 +684,7 @@ theorem openCalls_mem_append {p : Nat} {pre : List (Label sessionABI p)} {owner 
 
 /-- The token a call uses, if any. -/
 def tokenOf : Call → Option TokenId
-  | .commitCp _ t | .rollbackCp _ t => some t
+  | .commitCheckpoint _ t | .rollbackCheckpoint _ t => some t
   | _ => none
 
 theorem sessionArgsAt_congr {st st' : HostState} {c : Call}
@@ -723,30 +723,30 @@ theorem leave_preserves_input {st st' : HostState} {c : Call} {args : SessionArg
     · cases h
     · cases h
     · split at h <;> cases h; dsimp only; exact setKey_ne' hji
-  | commitCp j tid =>
+  | commitCheckpoint j tid =>
     have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
     cases ret <;> simp only [sessionLeaveState] at h
     · split at h
       · split at h <;> cases h; dsimp only; exact setKey_ne' hji
       · cases h
     · cases h; dsimp only; exact setKey_ne' hji
-  | rollbackCp j tid =>
+  | rollbackCheckpoint j tid =>
     have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
     cases ret <;> simp only [sessionLeaveState] at h
     · split at h
       · split at h <;> cases h; dsimp only; exact setKey_ne' hji
       · cases h
     · cases h; dsimp only; exact setKey_ne' hji
-  | strName j _ _ | numName j _ _ | level j _ | node j _ | declare j _ | flush j
+  | mkStrName j _ _ | mkNumName j _ _ | level j _ | node j _ | declare j _ | flush j
   | whnfUnder j _ _ _ | inferUnder j _ _ _ | defEqUnder j _ _ _ _ | viewOp j _
-  | releaseMem j | takeRelease j =>
+  | releaseCheckingMemory j | takeRelease j =>
     have hji : iid ≠ j := fun heq => hne (by simp [receiverAccess, heq])
     cases h; dsimp only; exact setKey_ne' hji
 
 /-- A leave keeps a token below the counter that it does not consume. -/
 theorem leave_preserves_token {st st' : HostState} {c : Call} {args : SessionArgs c} {ret : CallReturn c}
     {out : SessionWriteback c args ret} {t : TokenId} (h : sessionLeaveState st c args ret out = some st')
-    (hne : ∀ i, c ≠ .rollbackCp i t) (hlt : t.1 < st.nextTokenEvent) : st'.tokens t = st.tokens t := by
+    (hne : ∀ i, c ≠ .rollbackCheckpoint i t) (hlt : t.1 < st.nextTokenEvent) : st'.tokens t = st.tokens t := by
   have hfresh : t ≠ (st.nextTokenEvent, 0) := fun he => by rw [he] at hlt; exact Nat.lt_irrefl _ hlt
   cases c with
   | newInput _ =>
@@ -765,22 +765,22 @@ theorem leave_preserves_token {st st' : HostState} {c : Call} {args : SessionArg
     · cases h
     · cases h
     · split at h <;> cases h; rfl
-  | commitCp j tid =>
+  | commitCheckpoint j tid =>
     cases ret <;> simp only [sessionLeaveState] at h
     · split at h
       · split at h <;> cases h; rfl
       · cases h
     · cases h; rfl
-  | rollbackCp j tid =>
+  | rollbackCheckpoint j tid =>
     have htt : t ≠ tid := fun he => hne j (by rw [he])
     cases ret <;> simp only [sessionLeaveState] at h
     · split at h
       · split at h <;> cases h; dsimp only; exact setKey_ne' htt
       · cases h
     · cases h; dsimp only; exact setKey_ne' htt
-  | strName j _ _ | numName j _ _ | level j _ | node j _ | declare j _ | flush j
+  | mkStrName j _ _ | mkNumName j _ _ | level j _ | node j _ | declare j _ | flush j
   | whnfUnder j _ _ _ | inferUnder j _ _ _ | defEqUnder j _ _ _ _ | viewOp j _
-  | releaseMem j | takeRelease j =>
+  | releaseCheckingMemory j | takeRelease j =>
     cases h; rfl
 
 /-- A call entered at `e` is open after every later prefix up to `m` that has no public entry or return of its
@@ -808,10 +808,10 @@ theorem Run.open_between (r : Run b H) {e m : Nat} {act : Activation r.p} {c : C
 
 
 theorem uses_token_commit {i : InputId} {t : TokenId} :
-    (SessionDrop.token t, Leap.Statement.Use.shared) ∈ sessionUses (.commitCp i t) := by simp [sessionUses]
+    (SessionDrop.token t, Leap.Statement.Use.shared) ∈ sessionUses (.commitCheckpoint i t) := by simp [sessionUses]
 
 theorem uses_token_rollback {i : InputId} {t : TokenId} :
-    (SessionDrop.token t, Leap.Statement.Use.moved) ∈ sessionUses (.rollbackCp i t) := by simp [sessionUses]
+    (SessionDrop.token t, Leap.Statement.Use.moved) ∈ sessionUses (.rollbackCheckpoint i t) := by simp [sessionUses]
 
 theorem uses_token_of {c : Call} {t : TokenId} (h : tokenOf c = some t) :
     ∃ u, (SessionDrop.token t, u) ∈ sessionUses c := by
@@ -965,7 +965,7 @@ theorem Run.argsAtLeave (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (hj :
         refine leave_preserves_token hpub (fun i' hcr => ?_) htlt
         subst hcr
         -- the other call consumes `t`: its entry and ours cannot both be open with `t` used
-        have hlm' : r.log[m] = ⟨act', .leaveABI (.rollbackCp i' t) a' ret' out'⟩ := hlm
+        have hlm' : r.log[m] = ⟨act', .leaveABI (.rollbackCheckpoint i' t) a' ret' out'⟩ := hlm
         obtain ⟨he'm, hen', hbet'⟩ := r.enterPos_matches hc hm hlm'
         set e' := r.enterPos m
         have hactne : act' ≠ act := by
@@ -983,7 +983,7 @@ theorem Run.argsAtLeave (r : Run b H) (hc : r.WellBehavedCaller) {j : Nat} (hj :
             (fun x h1 h2 l hxl hact => hbet x h1 (by omega) l hxl hact)
           have he'l : e' < r.log.length := by omega
           have hpre' := r.prefix_take_succ he'l
-          have henter' : r.log[e'] = ⟨act', .enterABI (.rollbackCp i' t) a'⟩ := by
+          have henter' : r.log[e'] = ⟨act', .enterABI (.rollbackCheckpoint i' t) a'⟩ := by
             rw [List.getElem?_eq_getElem he'l] at hen'; exact Option.some.inj hen'
           rw [henter'] at hpre'
           obtain ⟨-, hall⟩ := hc.1.1 _ _ hpre' _ a' rfl

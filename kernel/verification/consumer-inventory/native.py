@@ -1,4 +1,4 @@
-"""Read the shipped Linux x86-64 native adapter tables, using the release's version 15 ABI."""
+"""Read the shipped Linux x86-64 native adapter tables, using the release's version 24 ABI."""
 import argparse
 import json
 import mmap
@@ -24,13 +24,6 @@ class Image:
             if row and row[0] == "LOAD":
                 offset, address, _, size = (int(s, 16) for s in row[1:5])
                 self.segments.append((address, address + size, offset, "E" in row[6:-1]))
-        self.pointers = {}
-        for line in readelf(path, "-r"):
-            row = line.split()
-            if len(row) == 4 and row[2] == "R_X86_64_RELATIVE":
-                self.pointers[int(row[0], 16)] = int(row[3], 16)
-            elif len(row) == 7 and row[2] == "R_X86_64_64" and row[5] == "+" and int(row[3], 16):
-                self.pointers[int(row[0], 16)] = int(row[3], 16) + int(row[6], 16)
         self.symbols = [row for line in readelf(path, "--dyn-syms") if len(row := line.split()) == 8
                         and row[0][:-1].isdigit()]
 
@@ -43,35 +36,35 @@ class Image:
     def unpack(self, layout, address):
         return struct.unpack_from(layout, self.data, self.offset(address, struct.calcsize(layout)))
 
-    def pointer(self, address):
-        # Both array indirections are ordinary relocated pointers. Offsets in FunDesc are self-relative.
-        if address not in self.pointers:
-            raise ValueError(f"missing resolved relocation at {address:#x}")
-        return self.pointers[address]
+    def rel64(self, address):
+        off, = self.unpack("<q", address)
+        if not off:
+            raise ValueError(f"null self-relative offset at {address:#x}")
+        return address + off
 
 
 def inventory(path, out):
     with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
         elf = Image(path, data)
         index, = (int(row[1], 16) for row in elf.symbols if row[7] == "leap_native_index"
-                  and row[2:4] == ["24", "OBJECT"] and row[6] != "UND")
+                  and row[2:4] == ["40", "OBJECT"] and row[6] != "UND")
         version, count = elf.unpack("<QQ", index)
-        if version != 15 or not count:
+        if version != 24 or not count:
             raise ValueError(f"{path}: unsupported or empty native index")
-        modules = elf.pointer(index + 16)
+        modules = elf.rel64(index + 16)
         elf.offset(modules, 8 * count)
         direct = set()
         adapters = set()
         total = 0
         with (out / f"{path.name}.jsonl").open("w") as stream:
             for i in range(count):
-                desc = elf.pointer(modules + 8 * i)
+                desc = elf.rel64(modules + 8 * i)
                 nfuns, = elf.unpack("<Q", desc + 24)
                 if not nfuns:
                     continue
-                funs = elf.pointer(desc + 32)
+                funs = elf.rel64(desc + 32)
                 offset = elf.offset(funs, nfuns * 20)
-                hash_offset = elf.offset(elf.pointer(desc + 16), 32)
+                hash_offset = elf.offset(elf.rel64(desc + 16), 32)
                 stream.write(json.dumps({"module": i, "descriptor": desc, "count": nfuns,
                                          "imageHash": data[hash_offset:hash_offset + 32].hex()}) + "\n")
                 for k in range(nfuns):

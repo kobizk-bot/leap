@@ -481,11 +481,16 @@ fn build_with(
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
     let mut bootstrap_lease_early: Option<DependencyImage> = None;
     let kernel_prep = if kernel_worker.is_ok() {
-        let projected = if is_ws_set && lanes.is_none() && stripe.is_none() && run_main.is_none() {
-            packed_kernel_image(&set, &layout, &mut m.root_kernels.sources, &mut artifacts)
-        } else { None };
-        let prep = projected.unwrap_or_else(|| start_prepare_dependencies(&mut artifacts, &modules, &set, cache_source));
-        if lanes.is_none() && (prep.is_cached() || is_ws_set) {
+        let can_project = set.layers.is_some() && stripe.is_none() && run_main.is_none();
+        let prep = if is_ws_set && can_project {
+            packed_kernel_image(&set, &layout, cache_source, true, &mut m.root_kernels.sources, &mut artifacts)
+                .unwrap_or_else(|| start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, false, &mut m.root_kernels.sources))
+        } else {
+            start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, can_project, &mut m.root_kernels.sources)
+        };
+        let start_early = (lanes.is_none() && (prep.is_cached() || is_ws_set))
+            || (preselected_ws_kernel.is_none() && matches!(prep, KernelImagePrep::Projected(_)));
+        if start_early {
             let dep_img = prep.finish();
             let path = dep_img.lease.path.join("kernel.image");
             if let Ok(kernel) = kernel_worker.as_mut() {
@@ -544,22 +549,24 @@ fn build_with(
         crate::parse::cache::save_export(&plan_cache, &m.st.names, first_export_name, export)
     });
     drop(plan);
+    // The parser export is the last reader of artifact headers and section directories.
+    // Cache keys and kernel snapshots need only the ordered hashes. Keep the reader lease.
+    drop(set.modules);
     if lanes.is_none() {
-        set.modules = Vec::new();
-        set.modules.shrink_to_fit();
         set_digests.clear();
         set_digests.shrink_to_fit();
         crate::elab::return_freed_memory();
     }
     pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
-    // For plan builds without parser bootstrap (`leap build`, `leap lean`), cache the pure-Rust
-    // dependency parser base BEFORE interning per-build module names so `lake serve` reuses it
-    // directly across every file in the workspace without rebuilding `Parsers::new` + `dependencies`.
-    let shared_base_ps = (matches!(inputs, super::Inputs::Plan { .. }) && bootstrap.is_none() && !toolchain).then(|| {
+    // The dependency base is shared with the language server. Its name delta must end
+    // before any workspace names are interned.
+    let shared_base_ps = if matches!(inputs, super::Inputs::Plan { .. }) && bootstrap.is_none() && !toolchain {
         let first_base_parser_name = m.st.names.len();
         let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
         let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
-        crate::parse::cache::load(&base_parser_cache, &mut m.st).unwrap_or_else(|| {
+        if let Some(ps) = crate::parse::cache::load(&base_parser_cache, &mut m.st) {
+            Some((ps, true))
+        } else {
             let mut tables = crate::parse::parsers::PlainStore {
                 st: &mut m.st,
                 env: &m.env,
@@ -568,9 +575,21 @@ fn build_with(
             let mut src = crate::parse::parsers::Src::new(&mut tables, None);
             let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
             ps.dependencies(&pexport);
-            crate::parse::cache::save(&base_parser_cache, &m.st, first_base_parser_name, ps)
-        })
-    });
+            if *startup_only {
+                // Package the dependency graph in the mapped parser base. Use the same
+                // runtime as the zygote for Lean-written parsers and parser aliases.
+                m.modules = Some(modules);
+                let mut e = crate::elab::Elab::new(m);
+                let aliases = crate::elab::lean_meta::parser::registered_aliases(&mut e).expect("read startup parser aliases");
+                ps.import_aliases(aliases);
+                ps.compile_modules(&mut crate::parse::parsers::Src::new(&mut e, None), &pexport);
+                crate::elab::lean_meta::assert_initializers_pending(&mut e);
+                m = e.m;
+                modules = m.modules.take().expect("the dependency modules");
+            }
+            Some((crate::parse::cache::save(&base_parser_cache, &m.st, first_base_parser_name, ps), false))
+        }
+    } else { None };
     for k in layout.deps..layout.names.len() {
         // A module name as `Name.toString` writes it (`elab.«13407»`).
         let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
@@ -657,9 +676,9 @@ fn build_with(
     // The import plan's readers are the modules a process builds: a sequential build's, in order; a lane's process
     // builds one module, and plans it before it does (below).
     if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, planned_modules.iter().copied()); }
-    let (parser_cache, restored, ps) = if let Some(ps) = shared_base_ps {
+    let (parser_cache, restored, ps) = if let Some((ps, restored)) = shared_base_ps {
         drop(runtime);
-        (None, false, ps)
+        (None, restored, ps)
     } else {
         let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
         let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
@@ -749,16 +768,18 @@ fn build_with(
     let lane_out;
     let mut save_lane_learning = false;
     let mut in_process_single = false;
+    let mut deferred_ws_restage: Option<super::checkpoint::DetachedWsKernelRestage> = None;
     let out: &Path = if let Some(lanes) = lanes.as_deref() {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         let dep_kernel_cache = (matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
+            && set.layers.is_none()
             && parser_bootstrap.is_none()
             && layout.dep_end > layout.deps
             && cx.e.m.kernel.is_some()
             && (layout.deps..layout.dep_end).all(|k| selected[k]))
             .then(|| super::checkpoint::DepKernelCache {
-                base_hashes: set.modules[..layout.deps].iter().map(|m| m.hash).collect(),
+                base_hashes: set_hashes[..layout.deps].to_vec(),
                 cache_source: cache_source.to_path_buf(),
                 dep_end: layout.dep_end,
             });
@@ -767,7 +788,8 @@ fn build_with(
             && matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
             && parser_bootstrap.is_none()
-            && cached.is_some())
+            && cached.is_some()
+            && cx.e.m.root_kernels.sources.image_slots.is_none())
             .then_some(cache_source);
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache, defer_kernel_init, precomputed_user_cache);
         zygote.publish_cached();
@@ -788,9 +810,6 @@ fn build_with(
             zygote.build_image_caches();
         }
         crate::elab::return_freed_memory();
-        if zygote.remaining_unpublished() > 1 {
-            crate::elab::lean_meta::freeze_import_layers();
-        }
         super::startup_files::record(inputs, &started_list);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
@@ -809,11 +828,11 @@ fn build_with(
             None
         };
         if let Some(only_k) = single_k {
-            if only_k >= layout.dep_end {
-                zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
+            if only_k >= layout.dep_end && set.layers.is_none() {
+                zygote.save_dependency_kernel_image(&set_hashes, cache_source, layout.dep_end);
             }
+            deferred_ws_restage = zygote.start_and_detach_ws_kernel_restage();
             drop(zygote);
-            set.modules = Vec::new();
             let only_name = layout.names[only_k].clone();
             settings.retain(|k, _| k == &only_name);
             settings.shrink_to_fit();
@@ -848,16 +867,12 @@ fn build_with(
                 // The lanes handed the zygote what they prepared and resolved: it keeps them for later runs.
                 // Prefix sets share one learned table keyed by their underlying external dependency set so
                 // non-leaf workspace edits do not accumulate per-prefix `learned/*.bin` files.
-                let learned_key = if is_ws_set {
-                    super::deps::WsSetMeta::read(&set.dir)
-                        .map(|meta| crate::artifact::hex(&meta.base_key))
-                        .unwrap_or_else(|| crate::artifact::hex(&set.key()))
-                } else {
-                    crate::artifact::hex(&set.key())
-                };
-                zygote.save_persisted_learned(&learned_key);
-                if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && parser_bootstrap.is_none() {
-                    zygote.save_dependency_kernel_image(&set, cache_source, layout.dep_end);
+                let learned_key = is_ws_set.then(|| super::deps::WsSetMeta::read(&set.dir)).flatten()
+                    .map(|meta| meta.base_key)
+                    .unwrap_or_else(|| super::deps::DependencySet::key_of(&set_hashes));
+                zygote.save_persisted_learned(&crate::artifact::hex(&learned_key));
+                if code == 0 && matches!(inputs, super::Inputs::Plan { .. }) && !toolchain && set.layers.is_none() && parser_bootstrap.is_none() {
+                    zygote.save_dependency_kernel_image(&set_hashes, cache_source, layout.dep_end);
                 }
                 zygote.finish_pending_ws_kernel_restage();
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
@@ -903,10 +918,11 @@ fn build_with(
                 Ok(mut kernel) => {
                     let extra = std::mem::take(&mut cx.e.m.kernel_lane_extra);
                     for (native, at, from_cache) in extra {
+                        let mapped = cx.e.m.root_kernels.sources.image_module(native);
                         let res = if from_cache {
-                            kernel.import_cached_section_async(native, at)
+                            kernel.import_cached_section_async(mapped, at)
                         } else {
-                            kernel.import_section_async(native, at)
+                            kernel.import_section_async(mapped, at)
                         };
                         res.unwrap_or_else(|reason| {
                             panic!("{}: replaying pending kernel import: {reason}", crate::kernel::worker::LOST_IDLE);
@@ -937,7 +953,6 @@ fn build_with(
             && !toolchain
             && parser_bootstrap.is_none()
         {
-            set.modules = Vec::new();
             let only_name = layout.names[order[0]].clone();
             settings.retain(|k, _| k == &only_name);
             settings.shrink_to_fit();
@@ -1459,6 +1474,9 @@ fn build_with(
     if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
         super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
     }
+    if let Some(restage) = deferred_ws_restage.take() {
+        restage.finish(&mut cx.e.m.kernel, &cx.artifacts);
+    }
     if recovery::in_lane() {
         // `_exit` closes the lane's kernel session socket and the zygote cancels it immediately: skip the synchronous `Quit` RPC.
         std::mem::forget(cx);
@@ -1961,15 +1979,19 @@ pub(super) fn try_read_dep_kernel_sections(
     (secs.len() == set.modules.len()).then_some(secs)
 }
 
-/// A packed workspace set contains only imports common to the edit. The
-/// kernel image may also hold siblings, invisible through the module view.
-/// Keep the compact elaborator layout and translate only at kernel entry.
+/// Project a cached superset kernel image (`ws-kernels/` for a workspace-prefix set, or `snapshots/*-image-<abi>`
+/// for a dependency set such as a project importing a subset of Mathlib) onto `set`'s compact elaborator layout,
+/// translating module indices only at kernel entry via `sources.image_slots`.
 fn packed_kernel_image(
-    set: &super::deps::DependencySet, layout: &Layout,
+    set: &super::deps::DependencySet,
+    layout: &Layout,
+    cache_source: &Path,
+    is_ws_set: bool,
     sources: &mut crate::kernel::worker::KernelSources,
     artifacts: &mut super::artifacts::Artifacts,
 ) -> Option<KernelImagePrep> {
-    let base = set.layers?.base;
+    let layers = set.layers?;
+    let base = if is_ws_set { layers.base } else { layers.toolchain };
     let suffix = set.modules.get(base..)?;
     if suffix.is_empty() { return None; }
     let sections = set.modules.iter().enumerate().map(|(k, m)| {
@@ -1978,8 +2000,15 @@ fn packed_kernel_image(
     }).collect::<Option<Vec<_>>>()?;
     let wanted = suffix.iter().map(|m| (m.header.module.as_str(), Some(m.hash)))
         .chain(layout.names[set.modules.len()..].iter().map(|name| (name.as_str(), None))).collect();
-    let source = crate::elab::lean_meta::cache_dir();
-    let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &wanted, suffix.len())?;
+    let (touch_root, pre) = if is_ws_set {
+        let source = crate::elab::lean_meta::cache_dir();
+        let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &wanted, suffix.len())?;
+        (super::cache::ws_kernel_root(&source), pre)
+    } else {
+        let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
+        let pre = super::checkpoint::find_dep_kernel(cache_source, &abi, &sections[..base], &wanted, suffix.len())?;
+        (super::cache::cache_root(cache_source), pre)
+    };
     let by_name: FxHashMap<_, _> = pre.manifest.modules.iter().map(|m| (m.name.as_str(), m)).collect();
     let mut slots: Vec<u32> = (0..base as u32).collect();
     for (m, &(_, hash)) in suffix.iter().zip(&sections[base..]) {
@@ -1987,9 +2016,17 @@ fn packed_kernel_image(
         if image.artifact != m.hash || image.kernel_hash != hash { return None; }
         slots.push(image.index);
     }
+    if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+        eprintln!(
+            "  kernel.image: projected {}/{} modules from {}",
+            suffix.len(),
+            pre.manifest.modules.len(),
+            pre.cache_key,
+        );
+    }
     for (k, hash) in sections { artifacts.set_kernel(k as usize, hash); }
     sources.image_slots = Some((slots, pre.sections.len() as u32));
-    super::cache::touch_lease(&super::cache::ws_kernel_root(&source), &pre.cache_key);
+    super::cache::touch_lease(&touch_root, &pre.cache_key);
     let lease = super::cache::Lease::reader(pre.dir, pre.lease_file);
     let image = DependencyImage { lease, sections: pre.sections };
     Some(KernelImagePrep::Projected(image))
@@ -1999,7 +2036,10 @@ fn start_prepare_dependencies(
     artifacts: &mut super::artifacts::Artifacts,
     modules: &crate::modules::Modules,
     set: &super::deps::DependencySet,
+    layout: &Layout,
     source: &Path,
+    allow_project: bool,
+    sources: &mut crate::kernel::worker::KernelSources,
 ) -> KernelImagePrep {
     use crate::artifact::Section;
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
@@ -2015,6 +2055,23 @@ fn start_prepare_dependencies(
     {
         return KernelImagePrep::Cached(lease, placed);
     }
+    if allow_project
+        && let Some(projected) = packed_kernel_image(set, layout, source, false, sources, artifacts)
+    {
+        return projected;
+    }
+    let manifest_meta: Option<(usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>)> =
+        set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
+            let entries = set.modules[l.toolchain..]
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let k = l.toolchain + i;
+                    (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
+                })
+                .collect();
+            (l.toolchain, entries)
+        });
     let sections = artifacts.bootstrap_sections(&placed, modules);
     let base = find_base_kernel_image(set, source, &abi, &placed);
     let source_bg = source.to_path_buf();
@@ -2042,6 +2099,18 @@ fn start_prepare_dependencies(
             let section_bytes = encode_kernel_sections_pairs(&recorded_order);
             std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
                 .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
+            if let Some((dep_count, ref entries)) = manifest_meta
+                && recorded_order.len() >= dep_count
+            {
+                let manifest = super::checkpoint::build_dep_kernel_manifest(
+                    dep_count,
+                    &recorded_order[..dep_count],
+                    entries.iter().cloned(),
+                );
+                if let Ok(mb) = bincode::serialize(&manifest) {
+                    let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+                }
+            }
         }).expect("prepare the dependencies' kernel image");
         lease.published();
         let secs = read_kernel_sections(&lease.path, &placed_bg, placed_bg.len())
@@ -2061,6 +2130,18 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
         cx.artifacts.set_kernel(k, hash);
         placed.push(crate::kernel::worker::SectionAt { path: module.path.clone(), offset: offset as u64, len: len as u64, hash });
     }
+    let manifest_meta: Option<(usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>)> =
+        set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
+            let entries = set.modules[l.toolchain..]
+                .iter()
+                .enumerate()
+                .map(|(i, m)| {
+                    let k = l.toolchain + i;
+                    (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
+                })
+                .collect();
+            (l.toolchain, entries)
+        });
     // The set's identities also bind the import flags and export forms used when checking each section.
     let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));
     let mut lease = super::cache::Lease::acquire(source, &key);
@@ -2089,6 +2170,18 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
         let section_bytes = encode_kernel_sections_pairs(&recorded_order);
         std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
             .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
+        if let Some((dep_count, ref entries)) = manifest_meta
+            && recorded_order.len() >= dep_count
+        {
+            let manifest = super::checkpoint::build_dep_kernel_manifest(
+                dep_count,
+                &recorded_order[..dep_count],
+                entries.iter().cloned(),
+            );
+            if let Ok(mb) = bincode::serialize(&manifest) {
+                let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+            }
+        }
     }).expect("prepare the dependencies' kernel image");
     lease.published();
     let sections = read_kernel_sections(&lease.path, &placed, placed.len())

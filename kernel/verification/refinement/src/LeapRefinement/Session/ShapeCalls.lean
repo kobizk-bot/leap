@@ -27,8 +27,8 @@ theorem obs_one {s : Journal} {idx : Nat} {ev : CallEvent} {o₀ : Obs} (h : Obs
   simp only [List.mem_singleton] at ho
   exact ho ▸ h
 
-theorem shape_newInput (s : Journal) (idx : Nat) (threads : NonZeroUsize) (pre : HostState)
-    (ret : InputId) (post : HostState) (obs : HostObs (.newInput threads)) :
+theorem shape_newInput (s : Journal) (idx : Nat) (threads : Leap.Statement.NonZeroUsize) (pre : Leap.Statement.HostState)
+    (ret : Leap.Statement.InputId) (post : Leap.Statement.HostState) (obs : HostObs (.newInput threads)) :
     ShapeAt s idx ⟨.newInput threads, pre, ret, post, obs⟩ := by
   rw [ShapeAt]
   cases hq : post.inputs ret with
@@ -36,7 +36,7 @@ theorem shape_newInput (s : Journal) (idx : Nat) (threads : NonZeroUsize) (pre :
   | some inp => simp only [advanceAt, hq]; exact ⟨entriesMove_fresh rfl rfl, obs_nil⟩
 
 /-- A builder only records the poison bit and arenas of its input. -/
-theorem shape_builder {s : Journal} {idx : Nat} {ev : CallEvent} {iid : InputId} {post : HostState}
+theorem shape_builder {s : Journal} {idx : Nat} {ev : CallEvent} {iid : Leap.Statement.InputId} {post : Leap.Statement.HostState}
     (r : String)
     (h : advanceAt s idx ev =
       match s.inputs iid, post.inputs iid with
@@ -51,28 +51,28 @@ theorem shape_builder {s : Journal} {idx : Nat} {ev : CallEvent} {iid : InputId}
     | none => exact ⟨entriesMove_self _ _, obs_disc _⟩
     | some inp => exact ⟨entriesMove_setInput hs (.inl ⟨rfl, rfl⟩), obs_nil⟩
 
-theorem shape_strName (s : Journal) (idx : Nat) (iid : InputId) (pfx : U32) (str : String)
-    (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.strName iid pfx str)) :
-    ShapeAt s idx ⟨.strName iid pfx str, pre, ret, post, obs⟩ :=
+theorem shape_strName (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (pfx : U32) (str : String)
+    (pre : Leap.Statement.HostState) (ret : U32) (post : Leap.Statement.HostState) (obs : HostObs (.mkStrName iid pfx str)) :
+    ShapeAt s idx ⟨.mkStrName iid pfx str, pre, ret, post, obs⟩ :=
   shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
-theorem shape_numName (s : Journal) (idx : Nat) (iid : InputId) (pfx : U32) (k : BigUint)
-    (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.numName iid pfx k)) :
-    ShapeAt s idx ⟨.numName iid pfx k, pre, ret, post, obs⟩ :=
+theorem shape_numName (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (pfx : U32) (k : Leap.Statement.BigUint)
+    (pre : Leap.Statement.HostState) (ret : U32) (post : Leap.Statement.HostState) (obs : HostObs (.mkNumName iid pfx k)) :
+    ShapeAt s idx ⟨.mkNumName iid pfx k, pre, ret, post, obs⟩ :=
   shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
-theorem shape_level (s : Journal) (idx : Nat) (iid : InputId) (u : Kernel.level_ast.Univ)
-    (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.level iid u)) :
+theorem shape_level (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (u : Kernel.level_ast.Univ)
+    (pre : Leap.Statement.HostState) (ret : U32) (post : Leap.Statement.HostState) (obs : HostObs (.level iid u)) :
     ShapeAt s idx ⟨.level iid u, pre, ret, post, obs⟩ :=
   shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
-theorem shape_node (s : Journal) (idx : Nat) (iid : InputId) (e : Kernel.expr_ast.Node)
-    (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.node iid e)) :
+theorem shape_node (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (e : Kernel.expr_ast.Node)
+    (pre : Leap.Statement.HostState) (ret : U32) (post : Leap.Statement.HostState) (obs : HostObs (.node iid e)) :
     ShapeAt s idx ⟨.node iid e, pre, ret, post, obs⟩ :=
   shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
-theorem shape_declare (s : Journal) (idx : Nat) (iid : InputId) (d : Kernel.declaration.Declaration)
-    (pre : HostState) (ret : core.result.Result Unit KernelError) (post : HostState)
+theorem shape_declare (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (d : Kernel.declaration.Declaration)
+    (pre : Leap.Statement.HostState) (ret : core.result.Result Unit Leap.Statement.KernelError) (post : Leap.Statement.HostState)
     (obs : HostObs (.declare iid d)) :
     ShapeAt s idx ⟨.declare iid d, pre, ret, post, obs⟩ := by
   rw [ShapeAt]
@@ -99,7 +99,7 @@ theorem shape_declare (s : Journal) (idx : Nat) (iid : InputId) (d : Kernel.decl
     exact ⟨entriesMove_setInput hs (.inl ⟨rfl, rfl⟩), obs_one (obsMove_retained hs)⟩
 
 /-- The settle-or-retain branch of a refused call with an opening flush. -/
-theorem shape_settleOrRetain {s : Journal} {idx : Nat} {ev : CallEvent} {iid : InputId}
+theorem shape_settleOrRetain {s : Journal} {idx : Nat} {ev : CallEvent} {iid : Leap.Statement.InputId}
     {ij : InputJournal} {postInp : Kernel.parse.Input} (hs : s.inputs iid = some ij)
     (hq : drainedBool postInp = true → SettlesQueue iid ev) :
     EntriesMove s ev
@@ -135,8 +135,8 @@ theorem shape_settleOrRetain {s : Journal} {idx : Nat} {ev : CallEvent} {iid : I
       obs_one (obsMove_settled hs (hq hd))⟩
   · exact ⟨entriesMove_setInput hs (.inl ⟨rfl, rfl⟩), obs_one (obsMove_retained hs)⟩
 
-theorem shape_flush (s : Journal) (idx : Nat) (iid : InputId) (pre : HostState)
-    (ret : core.result.Result Unit KernelError) (post : HostState) (obs : HostObs (.flush iid)) :
+theorem shape_flush (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (pre : Leap.Statement.HostState)
+    (ret : core.result.Result Unit Leap.Statement.KernelError) (post : Leap.Statement.HostState) (obs : HostObs (.flush iid)) :
     ShapeAt s idx ⟨.flush iid, pre, ret, post, obs⟩ := by
   rw [ShapeAt]
   cases hs : s.inputs iid with
@@ -156,8 +156,8 @@ theorem shape_flush (s : Journal) (idx : Nat) (iid : InputId) (pre : HostState)
     simp only [advanceAt, hs, hq]
     exact ⟨entriesMove_setInput hs (.inl ⟨rfl, rfl⟩), obs_one (obsMove_retained hs)⟩
 
-theorem shape_checkpoint (s : Journal) (idx : Nat) (iid : InputId) (pre : HostState)
-    (ret : core.result.Result TokenId KernelError) (post : HostState)
+theorem shape_checkpoint (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (pre : Leap.Statement.HostState)
+    (ret : core.result.Result Leap.Statement.TokenId Leap.Statement.KernelError) (post : Leap.Statement.HostState)
     (obs : HostObs (.checkpoint iid)) :
     ShapeAt s idx ⟨.checkpoint iid, pre, ret, post, obs⟩ := by
   rw [ShapeAt]
@@ -184,10 +184,10 @@ theorem shape_checkpoint (s : Journal) (idx : Nat) (iid : InputId) (pre : HostSt
     simp only [advanceAt, hs, hq]
     exact shape_settleOrRetain hs (fun hd => ⟨rfl, postInp, hq, (drainedBool_iff _).mp hd⟩)
 
-theorem shape_commit (s : Journal) (idx : Nat) (iid : InputId) (tid : TokenId) (pre : HostState)
-    (ret : core.result.Result Unit KernelError) (post : HostState)
-    (obs : HostObs (.commitCp iid tid)) :
-    ShapeAt s idx ⟨.commitCp iid tid, pre, ret, post, obs⟩ := by
+theorem shape_commit (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (tid : Leap.Statement.TokenId) (pre : Leap.Statement.HostState)
+    (ret : core.result.Result Unit Leap.Statement.KernelError) (post : Leap.Statement.HostState)
+    (obs : HostObs (.commitCheckpoint iid tid)) :
+    ShapeAt s idx ⟨.commitCheckpoint iid tid, pre, ret, post, obs⟩ := by
   rw [ShapeAt]
   cases hs : s.inputs iid with
   | none => simp only [advanceAt, hs]; exact ⟨entriesMove_self _ _, obs_disc _⟩
@@ -198,7 +198,7 @@ theorem shape_commit (s : Journal) (idx : Nat) (iid : InputId) (tid : TokenId) (
   cases ret with
   | Ok u =>
     cases u
-    have hsq : SettlesQueue iid ⟨.commitCp iid tid, pre, .Ok (), post, obs⟩ := ⟨rfl, trivial⟩
+    have hsq : SettlesQueue iid ⟨.commitCheckpoint iid tid, pre, .Ok (), post, obs⟩ := ⟨rfl, trivial⟩
     cases hf : ij.frames with
     | nil => simp only [advanceAt, hs, hq, hf]; exact ⟨entriesMove_self _ _, obs_disc _⟩
     | cons fr rest =>
@@ -211,10 +211,10 @@ theorem shape_commit (s : Journal) (idx : Nat) (iid : InputId) (tid : TokenId) (
     simp only [advanceAt, hs, hq]
     exact ⟨entriesMove_setInput hs (.inl ⟨rfl, rfl⟩), obs_one (obsMove_retained hs)⟩
 
-theorem shape_rollback (s : Journal) (idx : Nat) (iid : InputId) (tid : TokenId) (pre : HostState)
-    (ret : core.result.Result Unit KernelError) (post : HostState)
-    (obs : HostObs (.rollbackCp iid tid)) :
-    ShapeAt s idx ⟨.rollbackCp iid tid, pre, ret, post, obs⟩ := by
+theorem shape_rollback (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (tid : Leap.Statement.TokenId) (pre : Leap.Statement.HostState)
+    (ret : core.result.Result Unit Leap.Statement.KernelError) (post : Leap.Statement.HostState)
+    (obs : HostObs (.rollbackCheckpoint iid tid)) :
+    ShapeAt s idx ⟨.rollbackCheckpoint iid tid, pre, ret, post, obs⟩ := by
   rw [ShapeAt]
   cases hs : s.inputs iid with
   | none => simp only [advanceAt, hs]; exact ⟨entriesMove_self _ _, obs_disc _⟩
@@ -240,7 +240,7 @@ theorem shape_rollback (s : Journal) (idx : Nat) (iid : InputId) (tid : TokenId)
     exact ⟨entriesMove_setInput hs (.inl ⟨rfl, rfl⟩), obs_one (obsMove_retained hs)⟩
 
 /-- The settled entry and the two observations of a successful query. -/
-theorem shape_queryOk {s : Journal} {idx : Nat} {ev : CallEvent} {iid : InputId} {ij : InputJournal}
+theorem shape_queryOk {s : Journal} {idx : Nat} {ev : CallEvent} {iid : Leap.Statement.InputId} {ij : InputJournal}
     {postInp : Kernel.parse.Input} {o : Obs} (hs : s.inputs iid = some ij) (hsq : SettlesQueue iid ev)
     (ho : ∃ k ps a1 a2 n res pa qa,
       o = .queryObs idx iid (ij.H.appendSubmitted ij.Q) k ps a1 a2 n res pa qa) :
@@ -261,8 +261,8 @@ theorem shape_queryOk {s : Journal} {idx : Nat} {ev : CallEvent} {iid : InputId}
   · obtain ⟨k, ps, a1, a2, n, res, pa, qa, rfl⟩ := ho
     exact .inr ⟨iid, ij, hs, .inr (.inr (.inr (.inr (.inr ⟨k, ps, a1, a2, n, res, pa, qa, hsq, rfl⟩))))⟩
 
-theorem shape_whnf (s : Journal) (idx : Nat) (iid : InputId) (params : List U32) (e : U32)
-    (n : Usize) (pre : HostState) (ret : core.result.Result U32 KernelError) (post : HostState)
+theorem shape_whnf (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (params : List U32) (e : U32)
+    (n : Usize) (pre : Leap.Statement.HostState) (ret : core.result.Result U32 Leap.Statement.KernelError) (post : Leap.Statement.HostState)
     (obs : HostObs (.whnfUnder iid params e n)) :
     ShapeAt s idx ⟨.whnfUnder iid params e n, pre, ret, post, obs⟩ := by
   rw [ShapeAt]
@@ -283,8 +283,8 @@ theorem shape_whnf (s : Journal) (idx : Nat) (iid : InputId) (params : List U32)
     simp only [advanceAt, hs, hp, hq]
     exact shape_settleOrRetain hs (fun hd => ⟨rfl, postInp, hq, (drainedBool_iff _).mp hd⟩)
 
-theorem shape_infer (s : Journal) (idx : Nat) (iid : InputId) (params : List U32) (e : U32)
-    (n : Usize) (pre : HostState) (ret : core.result.Result U32 KernelError) (post : HostState)
+theorem shape_infer (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (params : List U32) (e : U32)
+    (n : Usize) (pre : Leap.Statement.HostState) (ret : core.result.Result U32 Leap.Statement.KernelError) (post : Leap.Statement.HostState)
     (obs : HostObs (.inferUnder iid params e n)) :
     ShapeAt s idx ⟨.inferUnder iid params e n, pre, ret, post, obs⟩ := by
   rw [ShapeAt]
@@ -305,8 +305,8 @@ theorem shape_infer (s : Journal) (idx : Nat) (iid : InputId) (params : List U32
     simp only [advanceAt, hs, hp, hq]
     exact shape_settleOrRetain hs (fun hd => ⟨rfl, postInp, hq, (drainedBool_iff _).mp hd⟩)
 
-theorem shape_defEq (s : Journal) (idx : Nat) (iid : InputId) (params : List U32) (a b : U32)
-    (n : Usize) (pre : HostState) (ret : core.result.Result Bool KernelError) (post : HostState)
+theorem shape_defEq (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (params : List U32) (a b : U32)
+    (n : Usize) (pre : Leap.Statement.HostState) (ret : core.result.Result Bool Leap.Statement.KernelError) (post : Leap.Statement.HostState)
     (obs : HostObs (.defEqUnder iid params a b n)) :
     ShapeAt s idx ⟨.defEqUnder iid params a b n, pre, ret, post, obs⟩ := by
   rw [ShapeAt]
@@ -327,23 +327,23 @@ theorem shape_defEq (s : Journal) (idx : Nat) (iid : InputId) (params : List U32
     simp only [advanceAt, hs, hp, hq]
     exact shape_settleOrRetain hs (fun hd => ⟨rfl, postInp, hq, (drainedBool_iff _).mp hd⟩)
 
-theorem shape_inspect (s : Journal) (idx : Nat) (iid : InputId) (op : InspectOp)
-    (pre : HostState) (ret : op.Ret) (post : HostState) (obs : HostObs (.inspect iid op)) :
+theorem shape_inspect (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (op : Leap.Statement.InspectOp)
+    (pre : Leap.Statement.HostState) (ret : op.Ret) (post : Leap.Statement.HostState) (obs : HostObs (.inspect iid op)) :
     ShapeAt s idx ⟨.inspect iid op, pre, ret, post, obs⟩ :=
   shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
-theorem shape_viewOp (s : Journal) (idx : Nat) (iid : InputId) (op : ViewCallOp)
-    (pre : HostState) (ret : U32) (post : HostState) (obs : HostObs (.viewOp iid op)) :
+theorem shape_viewOp (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (op : Leap.Statement.ViewCallOp)
+    (pre : Leap.Statement.HostState) (ret : U32) (post : Leap.Statement.HostState) (obs : HostObs (.viewOp iid op)) :
     ShapeAt s idx ⟨.viewOp iid op, pre, ret, post, obs⟩ :=
   shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
-theorem shape_releaseMem (s : Journal) (idx : Nat) (iid : InputId) (pre : HostState)
-    (ret : core.result.Result Unit KernelError) (post : HostState) (obs : HostObs (.releaseMem iid)) :
-    ShapeAt s idx ⟨.releaseMem iid, pre, ret, post, obs⟩ :=
+theorem shape_releaseMem (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (pre : Leap.Statement.HostState)
+    (ret : core.result.Result Unit Leap.Statement.KernelError) (post : Leap.Statement.HostState) (obs : HostObs (.releaseCheckingMemory iid)) :
+    ShapeAt s idx ⟨.releaseCheckingMemory iid, pre, ret, post, obs⟩ :=
   shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
-theorem shape_takeRelease (s : Journal) (idx : Nat) (iid : InputId) (pre : HostState)
-    (ret : Bool) (post : HostState) (obs : HostObs (.takeRelease iid)) :
+theorem shape_takeRelease (s : Journal) (idx : Nat) (iid : Leap.Statement.InputId) (pre : Leap.Statement.HostState)
+    (ret : Bool) (post : Leap.Statement.HostState) (obs : HostObs (.takeRelease iid)) :
     ShapeAt s idx ⟨.takeRelease iid, pre, ret, post, obs⟩ :=
   shape_builder (iid := iid) (post := post) "builder, inspection, naming or memory call on missing InputId" rfl
 
@@ -351,21 +351,21 @@ theorem shapeAt (s : Journal) (idx : Nat) (ev : CallEvent) : ShapeAt s idx ev :=
   rcases ev with ⟨c, pre, ret, post, obs⟩
   cases c with
   | newInput => exact shape_newInput ..
-  | strName => exact shape_strName ..
-  | numName => exact shape_numName ..
+  | mkStrName => exact shape_strName ..
+  | mkNumName => exact shape_numName ..
   | level => exact shape_level ..
   | node => exact shape_node ..
   | declare => exact shape_declare ..
   | flush => exact shape_flush ..
   | checkpoint => exact shape_checkpoint ..
-  | commitCp => exact shape_commit ..
-  | rollbackCp => exact shape_rollback ..
+  | commitCheckpoint => exact shape_commit ..
+  | rollbackCheckpoint => exact shape_rollback ..
   | whnfUnder => exact shape_whnf ..
   | inferUnder => exact shape_infer ..
   | defEqUnder => exact shape_defEq ..
   | inspect => exact shape_inspect ..
   | viewOp => exact shape_viewOp ..
-  | releaseMem => exact shape_releaseMem ..
+  | releaseCheckingMemory => exact shape_releaseMem ..
   | takeRelease => exact shape_takeRelease ..
 
 end Leap.EndStatement

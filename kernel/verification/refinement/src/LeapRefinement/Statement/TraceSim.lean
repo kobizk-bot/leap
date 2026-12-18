@@ -466,7 +466,7 @@ def settledCount (decls : List (Decl × Bool)) : Nat :=
 
 /-- Lockstep invariant between model state `k`, open checkpoint token IDs `tids`, and
 `st = acceptedState (tr.take i) ms iid`. -/
-structure AcceptedSync (k : K) (tids : List TokenId) (st : AcceptedState) : Prop where
+structure AcceptedSync (k : K) (tids : List TokenId) (st : SettledState) : Prop where
   declsEq : st.decls.map Prod.fst = k.entries.map (·.decl)
   settledPrefix : ∀ (j : Nat) (p : Decl × Bool), st.decls[j]? = some p →
     (p.2 = true ↔ j < settledCount st.decls)
@@ -484,7 +484,7 @@ structure AcceptedSync (k : K) (tids : List TokenId) (st : AcceptedState) : Prop
 
 /-- Under `AcceptedSync`, `accepted` equals the first `settledCount` declarations of `k.entries`.
 Proof idea: `settledPrefix` turns `st.decls.filter (·.2)` into `st.decls.take (settledCount st.decls)`. -/
-theorem AcceptedSync.accepted_eq {k : K} {tids : List TokenId} {st : AcceptedState}
+theorem AcceptedSync.accepted_eq {k : K} {tids : List TokenId} {st : SettledState}
     (hs : AcceptedSync k tids st) :
     (st.decls.filter (·.2)).map Prod.fst =
       (k.entries.take (settledCount st.decls)).map (·.decl) := by
@@ -532,7 +532,7 @@ theorem acceptedSync_init : AcceptedSync K.init List.nil ⟨List.nil, List.nil�
 /-- `AcceptedSync` is preserved by any no-op or `failed := true` step that leaves `entries` and
 `marks` unchanged.
 Proof idea: `AcceptedSync` depends only on `k.entries` and `k.marks`. -/
-theorem acceptedSync_noop {k k' : K} {tids : List TokenId} {st : AcceptedState}
+theorem acceptedSync_noop {k k' : K} {tids : List TokenId} {st : SettledState}
     (hs : AcceptedSync k tids st)
     (he : k'.entries = k.entries) (hm : k'.marks = k.marks) :
     AcceptedSync k' tids st := by
@@ -545,7 +545,7 @@ theorem acceptedSync_noop {k k' : K} {tids : List TokenId} {st : AcceptedState}
 
 /-- `AcceptedSync` is preserved by `refusedAfter` (`k' = k.flushed`, `st` unchanged).
 Proof idea: `k.flushed.entries` has the same `decl`s and a longer `checkedPrefix` (`k.entries.length`). -/
-theorem acceptedSync_flushed_only {k : K} {tids : List TokenId} {st : AcceptedState}
+theorem acceptedSync_flushed_only {k : K} {tids : List TokenId} {st : SettledState}
     (hs : AcceptedSync k tids st) :
     AcceptedSync k.flushed tids st where
   declsEq := by rw [flushed_map_decl]; exact hs.declsEq
@@ -562,7 +562,7 @@ theorem acceptedSync_flushed_only {k : K} {tids : List TokenId} {st : AcceptedSt
 Proof idea: `settledCount (st.decls ++ [(d, false)]) = settledCount st.decls` (since `false` stops
 `takeWhile` if all prior were `true`, or lies after an earlier `false`), and `(checkedPrefix)` can
 only grow; `k.entries.take cut` is unchanged since `cut ≤ k.entries.length`. -/
-theorem acceptedSync_declare_fresh {k : K} {tids : List TokenId} {st : AcceptedState}
+theorem acceptedSync_declare_fresh {k : K} {tids : List TokenId} {st : SettledState}
     (hs : AcceptedSync k tids st) (e : Entry) :
     AcceptedSync { k with entries := k.entries ++ [e] } tids
       { st with decls := st.decls ++ [(e.decl, false)] } := by
@@ -601,7 +601,7 @@ theorem acceptedSync_declare_fresh {k : K} {tids : List TokenId} {st : AcceptedS
 settled (`flush .ok`, `query .answer`).
 Proof idea: every entry in `st.decls.map (·.1, true)` has `.2 = true`, so `settledCount = length`,
 matching `(checkedPrefix k.flushed.entries).length = k.entries.length`. -/
-theorem acceptedSync_settle {k : K} {tids : List TokenId} {st : AcceptedState}
+theorem acceptedSync_settle {k : K} {tids : List TokenId} {st : SettledState}
     (hs : AcceptedSync k tids st) :
     AcceptedSync k.flushed tids
       { st with decls := st.decls.map fun p => (p.1, true) } := by
@@ -627,7 +627,7 @@ theorem acceptedSync_settle {k : K} {tids : List TokenId} {st : AcceptedState}
 /-- `AcceptedSync` is preserved on `checkpoint .ok tid` (flush + push mark `k.entries.length` and
 saved snapshot `(tid, settled)`).
 Proof idea: combine `acceptedSync_settle` with the new head entry at `r = 0` (`cut = k.entries.length`). -/
-theorem acceptedSync_checkpoint {k : K} {tids : List TokenId} {st : AcceptedState}
+theorem acceptedSync_checkpoint {k : K} {tids : List TokenId} {st : SettledState}
     (hs : AcceptedSync k tids st) (tid : TokenId) :
     let settled := st.decls.map fun p => (p.1, true)
     AcceptedSync { k.flushed with marks := k.entries.length :: k.marks } (tid :: tids)
@@ -654,7 +654,7 @@ theorem acceptedSync_checkpoint {k : K} {tids : List TokenId} {st : AcceptedStat
 /-- `AcceptedSync` is preserved on `commitCp .ok tid` (flush + pop matching top mark/saved entry).
 Proof idea: `acceptedSync_settle` + `hs.savedAt (r + 1)` after popping head `(tid, _)`. -/
 theorem acceptedSync_commit {k : K} {m : Nat} {ms : List Nat}
-    {tid : TokenId} {rest : List TokenId} {st : AcceptedState}
+    {tid : TokenId} {rest : List TokenId} {st : SettledState}
     (hs : AcceptedSync k (tid :: rest) st) (hmarks : k.marks = m :: ms) :
     AcceptedSync { k.flushed with marks := ms } rest
       { decls := st.decls.map fun p => (p.1, true), saved := st.saved.tail } := by
@@ -677,7 +677,7 @@ restore top saved snapshot `sv.2`, pop both stacks).
 Proof idea: `hs.savedAt 0` gives `sv.1 = tid`, `sv.2.map Prod.fst = (k.entries.take m).map (·.decl)`,
 all settled, and `m ≤ (checkedPrefix k.entries).length`; remaining marks are `≤ m` by `Inv.marks`. -/
 theorem acceptedSync_rollback {k : K} {m : Nat} {ms : List Nat}
-    {tid : TokenId} {rest : List TokenId} {st : AcceptedState}
+    {tid : TokenId} {rest : List TokenId} {st : SettledState}
     (hinv : Inv k) (hs : AcceptedSync k (tid :: rest) st) (hmarks : k.marks = m :: ms) :
     ∃ sv tail, st.saved = (tid, sv) :: tail ∧
       AcceptedSync ⟨k.entries.take m, ms, false⟩ rest ⟨sv, tail⟩ := by
@@ -737,7 +737,7 @@ def eraseQuotMetaRow (r : Row) : Row :=
 
 /-- Per-event agreement between a transcript event `ev` at index `i` (targeting `iid`) and a
 model step `k → k'` with checkpoint token stack `tids → tids'`. -/
-def ModelEventSim (ms : Nat → InputId → Meaning) (iid : InputId)
+def ModelEventSim (ms : Nat → InputId → HandleInterp) (iid : InputId)
     (i : Nat) (ev : Event) (k k' : K) (tids tids' : List TokenId) : Prop :=
   if Call.targetInput ev.call ≠ some iid then
     k' = k ∧ tids' = tids
@@ -781,13 +781,13 @@ def ModelEventSim (ms : Nat → InputId → Meaning) (iid : InputId)
       Step k .checkpoint .ok k' ∧ tids' = tid :: tids
   | .checkpoint _, .Err _ =>
       Step k .checkpoint .err k' ∧ tids' = tids
-  | .commitCp _ tid, .Ok () =>
+  | .commitCheckpoint _ tid, .Ok () =>
       ∃ rest, tids = tid :: rest ∧ Step k .commit .ok k' ∧ tids' = rest
-  | .commitCp _ _, .Err _ =>
+  | .commitCheckpoint _ _, .Err _ =>
       Step k .commit .err k' ∧ tids' = tids
-  | .rollbackCp _ tid, .Ok () =>
+  | .rollbackCheckpoint _ tid, .Ok () =>
       ∃ rest, tids = tid :: rest ∧ Step k .rollback .ok k' ∧ tids' = rest
-  | .rollbackCp _ _, .Err _ =>
+  | .rollbackCheckpoint _ _, .Err _ =>
       Step k .rollback .err k' ∧ tids' = tids
   | .inspect _ (.getDecl rawName), .Ok rawRow =>
       k' = k ∧ tids' = tids ∧
@@ -801,13 +801,13 @@ def ModelEventSim (ms : Nat → InputId → Meaning) (iid : InputId)
       k' = k ∧ tids' = tids
 
 /-- Trace-level lockstep invariant at prefix index `i` for input `iid`. -/
-structure TraceInv (tr : Transcript) (ms : Nat → InputId → Meaning)
+structure TraceInv (tr : Transcript) (ms : Nat → InputId → HandleInterp)
     (k : Nat → InputId → K) (tids : Nat → InputId → List TokenId)
     (chain : Nat → InputId → List Pred) (i : Nat) (iid : InputId) : Prop where
   inv : Inv (k i iid)
   stdQuots : StandardQuots (k i iid).entries
   chainOK : PredChain (k i iid).entries (chain i iid)
-  sync : AcceptedSync (k i iid) (tids i iid) (acceptedState (tr.take i) ms iid)
+  sync : AcceptedSync (k i iid) (tids i iid) (settledDeclsState (tr.take i) ms iid)
 
 /-- `StandardQuots` holds vacuously at `K.init` (`entries = []`).
 Proof idea: `List.not_mem_nil`. -/
@@ -847,7 +847,7 @@ theorem standardQuots_of_step {k k' : K} {c : Model.Call} {o : Model.Outcome}
 Proof idea: case split on `ModelEventSim` and `Model.Step`; `declareNow`/`declareDeferred` append
 one entry discharged by the quotient-name clause of `ModelEventSim`, `flushed` preserves `decl`,
 and `rollback` takes a prefix. -/
-theorem standardQuots_step {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+theorem standardQuots_step {ms : Nat → InputId → HandleInterp} {iid : InputId} {i : Nat} {ev : Event}
     {k k' : K} {tids tids' : List TokenId}
     (hsq : StandardQuots k.entries)
     (hsim : ModelEventSim ms iid i ev k k' tids tids') :
@@ -872,7 +872,7 @@ theorem standardQuots_step {ms : Nat → InputId → Meaning} {iid : InputId} {i
 /-! ### Per-outcome packages for `traceInv_step` -/
 
 /-- `PredChain`, `AcceptedSync`, and full prefix preservation of the old chain across one step. -/
-def StepOut (k k' : K) (tids' : List TokenId) (st st' : AcceptedState) (chain : List Pred) : Prop :=
+def StepOut (k k' : K) (tids' : List TokenId) (st st' : SettledState) (chain : List Pred) : Prop :=
   ∃ chain', PredChain k'.entries chain' ∧ AcceptedSync k' tids' st' ∧
     settledCount st.decls ≤ settledCount st'.decls ∧
     k.entries.take (settledCount st.decls) = k'.entries.take (settledCount st.decls) ∧
@@ -898,19 +898,19 @@ theorem flushed_take_of_le {k : K} {m : Nat} (hm : m ≤ (checkedPrefix k.entrie
 theorem settledCount_le_length (l : List (Decl × Bool)) : settledCount l ≤ l.length :=
   (List.takeWhile_sublist _).length_le
 
-theorem stepOut_same {k k' : K} {tids : List TokenId} {st : AcceptedState} {chain : List Pred}
+theorem stepOut_same {k k' : K} {tids : List TokenId} {st : SettledState} {chain : List Pred}
     (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st)
     (he : k'.entries = k.entries) (hm : k'.marks = k.marks) : StepOut k k' tids st st chain :=
   ⟨chain, he ▸ hc, acceptedSync_noop hs he hm, le_rfl, by rw [he], List.take_length⟩
 
-theorem stepOut_flushedOnly {k : K} {tids : List TokenId} {st : AcceptedState} {chain : List Pred}
+theorem stepOut_flushedOnly {k : K} {tids : List TokenId} {st : SettledState} {chain : List Pred}
     (hinv : Inv k) (hf : k.FlushOK) (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st) :
     StepOut k k.flushed tids st st chain := by
   obtain ⟨c', hc', htk⟩ := predChain_flush hinv hf hc
   exact ⟨c', hc', acceptedSync_flushed_only hs, le_rfl,
     (flushed_take_of_le hs.settledLeChecked).symm, htk⟩
 
-theorem stepOut_settle {k : K} {tids : List TokenId} {st : AcceptedState} {chain : List Pred}
+theorem stepOut_settle {k : K} {tids : List TokenId} {st : SettledState} {chain : List Pred}
     (hinv : Inv k) (hf : k.FlushOK) (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st) :
     StepOut k k.flushed tids st { st with decls := st.decls.map fun p => (p.1, true) } chain := by
   obtain ⟨c', hc', htk⟩ := predChain_flush hinv hf hc
@@ -924,7 +924,7 @@ theorem stepOut_settle {k : K} {tids : List TokenId} {st : AcceptedState} {chain
   change settledCount st.decls ≤ settledCount (st.decls.map fun p => (p.1, true))
   omega
 
-theorem stepOut_checkpoint {k : K} {tids : List TokenId} {st : AcceptedState} {chain : List Pred}
+theorem stepOut_checkpoint {k : K} {tids : List TokenId} {st : SettledState} {chain : List Pred}
     (hinv : Inv k) (hf : k.FlushOK) (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st)
     (tid : TokenId) :
     StepOut k { k.flushed with marks := k.entries.length :: k.marks } (tid :: tids) st
@@ -934,7 +934,7 @@ theorem stepOut_checkpoint {k : K} {tids : List TokenId} {st : AcceptedState} {c
   exact ⟨c', hc', acceptedSync_checkpoint hs tid, hle, htake, htk⟩
 
 theorem stepOut_commit {k : K} {m : Nat} {ms : List Nat} {tid : TokenId} {rest : List TokenId}
-    {st : AcceptedState} {chain : List Pred}
+    {st : SettledState} {chain : List Pred}
     (hinv : Inv k) (hf : k.FlushOK) (hc : PredChain k.entries chain)
     (hs : AcceptedSync k (tid :: rest) st) (hmarks : k.marks = m :: ms) :
     StepOut k { k.flushed with marks := ms } rest st
@@ -942,7 +942,7 @@ theorem stepOut_commit {k : K} {m : Nat} {ms : List Nat} {tid : TokenId} {rest :
   obtain ⟨c', hc', hsync, hle, htake, htk⟩ := stepOut_settle hinv hf hc hs
   exact ⟨c', hc', acceptedSync_commit hs hmarks, hle, htake, htk⟩
 
-theorem stepOut_declare {k : K} {e : Entry} {tids : List TokenId} {st : AcceptedState}
+theorem stepOut_declare {k : K} {e : Entry} {tids : List TokenId} {st : SettledState}
     {chain : List Pred} (hinv' : Inv { k with entries := k.entries ++ [e] })
     (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st) :
     StepOut k { k with entries := k.entries ++ [e] } tids st
@@ -962,7 +962,7 @@ theorem stepOut_declare {k : K} {e : Entry} {tids : List TokenId} {st : Accepted
     ?_, htk⟩
   exact (List.take_append_of_le_length hm).symm
 
-theorem primaryNames_flatMap_decls {k : K} {tids : List TokenId} {st : AcceptedState}
+theorem primaryNames_flatMap_decls {k : K} {tids : List TokenId} {st : SettledState}
     (hs : AcceptedSync k tids st) :
     (st.decls.flatMap fun (d', _) => Decl.primaryNames d') =
       k.entries.flatMap (fun e => Decl.primaryNames e.decl) := by
@@ -972,7 +972,7 @@ theorem primaryNames_flatMap_decls {k : K} {tids : List TokenId} {st : AcceptedS
   rw [h1, hs.declsEq]
   simp [List.flatMap_map]
 
-theorem AcceptedSync.saved_head {k : K} {tid : TokenId} {rest : List TokenId} {st : AcceptedState}
+theorem AcceptedSync.saved_head {k : K} {tid : TokenId} {rest : List TokenId} {st : SettledState}
     (hs : AcceptedSync k (tid :: rest) st) : ∃ sv tail, st.saved = (tid, sv) :: tail := by
   obtain ⟨decls, saved⟩ := st
   cases saved with
@@ -985,7 +985,7 @@ theorem AcceptedSync.saved_head {k : K} {tid : TokenId} {rest : List TokenId} {s
     exact ⟨sv, tail, rfl⟩
 
 /-- `Inv` is preserved by every `ModelEventSim` step. -/
-theorem modelEventSim_inv {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
+theorem modelEventSim_inv {ms : Nat → InputId → HandleInterp} {iid : InputId} {i : Nat} {ev : Event}
     {k k' : K} {tids tids' : List TokenId} (hinv : Inv k)
     (hsim : ModelEventSim ms iid i ev k k' tids tids') : Inv k' := by
   unfold ModelEventSim at hsim
@@ -1001,7 +1001,7 @@ theorem modelEventSim_inv {ms : Nat → InputId → Meaning} {iid : InputId} {i 
     | (obtain ⟨_, -, -, hst, -⟩ := hsim; exact Model.inv_step hinv hst)
 
 /-- Refused queries, checkpoints, and commits leave the entries and marks, or flush. -/
-theorem stepOut_refused {k k' : K} {c : Model.Call} {tids : List TokenId} {st : AcceptedState}
+theorem stepOut_refused {k k' : K} {c : Model.Call} {tids : List TokenId} {st : SettledState}
     {chain : List Pred} (hinv : Inv k) (hc : PredChain k.entries chain) (hs : AcceptedSync k tids st)
     (hst : Step k c .err k') (hc' : ∀ d, c ≠ .declare d) (hfl : c ≠ .flush) (hrb : c ≠ .rollback) :
     StepOut k k' tids st st chain := by
@@ -1015,40 +1015,40 @@ theorem stepOut_refused {k k' : K} {c : Model.Call} {tids : List TokenId} {st : 
   | refusedAfter _ _ _ hf => exact stepOut_flushedOnly hinv hf hc hs
 
 /-- `traceInv_step` with the whole old chain kept as a prefix of the new one. -/
-theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
-    {k k' : K} {tids tids' : List TokenId} {st : AcceptedState} {chain : List Pred}
+theorem traceInv_step_strong {ms : Nat → InputId → HandleInterp} {iid : InputId} {i : Nat} {ev : Event}
+    {k k' : K} {tids tids' : List TokenId} {st : SettledState} {chain : List Pred}
     (hinv : Inv k) (hc : PredChain k.entries chain) (hsync : AcceptedSync k tids st)
     (hsim : ModelEventSim ms iid i ev k k' tids tids') :
-    StepOut k k' tids' st (stepAccepted ms iid i ev st) chain ∨
-      ((∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) ∧
+    StepOut k k' tids' st (stepSettled ms iid i ev st) chain ∨
+      ((∃ tid, ev = ⟨.rollbackCheckpoint iid tid, .Ok ()⟩) ∧
         ∃ chain', PredChain k'.entries chain' ∧
-          AcceptedSync k' tids' (stepAccepted ms iid i ev st)) := by
+          AcceptedSync k' tids' (stepSettled ms iid i ev st)) := by
   obtain ⟨c, r⟩ := ev
   by_cases hT : Call.targetInput c = some iid
   swap
   · left
     simp only [ModelEventSim, ne_eq, hT, not_false_eq_true, ↓reduceIte] at hsim
     obtain ⟨rfl, rfl⟩ := hsim
-    simp only [stepAccepted, ne_eq, hT, not_false_eq_true, ↓reduceIte]
+    simp only [stepSettled, ne_eq, hT, not_false_eq_true, ↓reduceIte]
     exact stepOut_same hc hsync rfl rfl
-  have hsame : k' = k → tids' = tids → stepAccepted ms iid i ⟨c, r⟩ st = st →
-      StepOut k k' tids' st (stepAccepted ms iid i ⟨c, r⟩ st) chain := by
+  have hsame : k' = k → tids' = tids → stepSettled ms iid i ⟨c, r⟩ st = st →
+      StepOut k k' tids' st (stepSettled ms iid i ⟨c, r⟩ st) chain := by
     rintro rfl rfl hst
     rw [hst]; exact stepOut_same hc hsync rfl rfl
   cases c with
   | newInput t => simp [Call.targetInput] at hT
-  | strName iid' p str | numName iid' p n | level iid' u | node iid' e | viewOp iid' op
-  | releaseMem iid' | takeRelease iid' =>
+  | mkStrName iid' p str | mkNumName iid' p n | level iid' u | node iid' e | viewOp iid' op
+  | releaseCheckingMemory iid' | takeRelease iid' =>
     simp only [Call.targetInput, Option.some.injEq] at hT
     subst iid'
     simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
     obtain ⟨rfl, rfl⟩ := hsim
-    exact Or.inl (hsame rfl rfl (by simp [stepAccepted, Call.targetInput]))
+    exact Or.inl (hsame rfl rfl (by simp [stepSettled, Call.targetInput]))
   | inspect iid' op =>
     simp only [Call.targetInput, Option.some.injEq] at hT
     subst iid'
-    have hst : stepAccepted ms iid i ⟨.inspect iid op, r⟩ st = st := by
-      simp [stepAccepted, Call.targetInput]
+    have hst : stepSettled ms iid i ⟨.inspect iid op, r⟩ st = st := by
+      simp [stepSettled, Call.targetInput]
     have hkk : k' = k ∧ tids' = tids := by
       unfold ModelEventSim at hsim
       simp only [Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
@@ -1073,7 +1073,7 @@ theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} 
           k.entries.flatMap (fun e => Decl.primaryNames e.decl) := by
         have := congrArg (List.flatMap Decl.primaryNames) hsync.declsEq
         simpa [List.flatMap_map] using this
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, hrd]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, hrd]
       cases hst with
       | declareIdentical _ hid =>
         have hall := allPresent_of_identical (inv_entries hinv) hid
@@ -1097,7 +1097,7 @@ theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} 
       left
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨⟨d, hst⟩, rfl⟩ := hsim
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases hst with
       | declareRefused => exact stepOut_same hc hsync rfl rfl
       | refusedBefore _ h | refusedInFlush _ h | refusedAfter _ h _ _ =>
@@ -1111,13 +1111,13 @@ theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} 
       cases u
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨hst, rfl⟩ := hsim
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases hst with
       | flush _ hf => exact stepOut_settle hinv hf hc hsync
     | Err e =>
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨hst, rfl⟩ := hsim
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases hst with
       | flushRefused => exact stepOut_same hc hsync rfl rfl
       | refusedBefore _ h | refusedInFlush _ h | refusedAfter _ h _ _ =>
@@ -1130,13 +1130,13 @@ theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} 
     | Ok res =>
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨_, _, _, -, -, -, hst, rfl⟩ := hsim
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases hst with
       | query _ hf _ => exact stepOut_settle hinv hf hc hsync
     | Err err =>
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨⟨q, hst⟩, rfl⟩ := hsim
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       exact stepOut_refused hinv hc hsync hst (fun _ h => by cases h) (by intro h; cases h)
         (by intro h; cases h)
   | checkpoint iid' =>
@@ -1147,16 +1147,16 @@ theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} 
     | Ok tid =>
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨hst, rfl⟩ := hsim
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases hst with
       | checkpoint _ hf => exact stepOut_checkpoint hinv hf hc hsync tid
     | Err err =>
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨hst, rfl⟩ := hsim
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       exact stepOut_refused hinv hc hsync hst (fun _ h => by cases h) (by intro h; cases h)
         (by intro h; cases h)
-  | commitCp iid' tid =>
+  | commitCheckpoint iid' tid =>
     simp only [Call.targetInput, Option.some.injEq] at hT
     subst iid'
     left
@@ -1166,7 +1166,7 @@ theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} 
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨rest, rfl, hst, rfl⟩ := hsim
       obtain ⟨sv, tail, hsv⟩ := hsync.saved_head
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, hsv]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, hsv]
       cases hst with
       | commit _ hf hm =>
         have := stepOut_commit hinv hf hc hsync hm
@@ -1175,10 +1175,10 @@ theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} 
     | Err err =>
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨hst, rfl⟩ := hsim
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       exact stepOut_refused hinv hc hsync hst (fun _ h => by cases h) (by intro h; cases h)
         (by intro h; cases h)
-  | rollbackCp iid' tid =>
+  | rollbackCheckpoint iid' tid =>
     simp only [Call.targetInput, Option.some.injEq] at hT
     subst iid'
     cases r with
@@ -1196,13 +1196,13 @@ theorem traceInv_step_strong {ms : Nat → InputId → Meaning} {iid : InputId} 
           (hsync.savedAt 0 (by simp)).2.2.2
         have hm0 : k.marks[0]'hlen = m := by simp [hm]
         rw [hm0] at hcut
-        simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, hsv]
+        simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, hsv]
         exact ⟨_, predChain_rollback hc hcut, hsync'⟩
     | Err err =>
       left
       simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte] at hsim
       obtain ⟨hst, rfl⟩ := hsim
-      simp only [stepAccepted, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [stepSettled, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases hst with
       | rollbackRefused => exact stepOut_same hc hsync rfl rfl
       | refusedBefore _ h | refusedInFlush _ h | refusedAfter _ h _ _ =>
@@ -1214,18 +1214,18 @@ rollback on `iid`.
 Proof idea: case split on `ModelEventSim`; dispatch each arm to `inv_step`, `predChain_{append_entry,
 flush,rollback}`, `not_allPresent_of_rowsOf` / `allPresent_of_identical`, and the corresponding
 `acceptedSync_*` lemma. -/
-theorem traceInv_step {ms : Nat → InputId → Meaning} {iid : InputId} {i : Nat} {ev : Event}
-    {k k' : K} {tids tids' : List TokenId} {st : AcceptedState} {chain : List Pred}
+theorem traceInv_step {ms : Nat → InputId → HandleInterp} {iid : InputId} {i : Nat} {ev : Event}
+    {k k' : K} {tids tids' : List TokenId} {st : SettledState} {chain : List Pred}
     (hinv : Inv k) (hsq : StandardQuots k.entries)
     (hc : PredChain k.entries chain) (hsync : AcceptedSync k tids st)
     (hsim : ModelEventSim ms iid i ev k k' tids tids') :
-    let st' := stepAccepted ms iid i ev st
+    let st' := stepSettled ms iid i ev st
     ∃ chain',
       Inv k' ∧
       StandardQuots k'.entries ∧
       PredChain k'.entries chain' ∧
       AcceptedSync k' tids' st' ∧
-      ((¬ ∃ tid, ev = ⟨.rollbackCp iid tid, .Ok ()⟩) →
+      ((¬ ∃ tid, ev = ⟨.rollbackCheckpoint iid tid, .Ok ()⟩) →
         let m := settledCount st.decls
         let m' := settledCount st'.decls
         m ≤ m' ∧
@@ -1243,14 +1243,14 @@ theorem traceInv_step {ms : Nat → InputId → Meaning} {iid : InputId} {i : Na
       fun hn => absurd hrb hn⟩
 
 /-- The transcript pass after one more event. -/
-theorem acceptedState_succ {tr : Transcript} {ms : Nat → InputId → Meaning} {iid : InputId}
+theorem acceptedState_succ {tr : Transcript} {ms : Nat → InputId → HandleInterp} {iid : InputId}
     {i : Nat} {ev : Event} (h : tr[i]? = some ev) :
-    acceptedState (tr.take (i + 1)) ms iid =
-      stepAccepted ms iid i ev (acceptedState (tr.take i) ms iid) := by
+    settledDeclsState (tr.take (i + 1)) ms iid =
+      stepSettled ms iid i ev (settledDeclsState (tr.take i) ms iid) := by
   have hi : i < tr.length := (List.getElem?_eq_some_iff.mp h).1
   have htake : tr.take (i + 1) = tr.take i ++ [ev] := by rw [List.take_add_one, h]; rfl
   have hlen : (tr.take i).length = i := by simp only [List.length_take]; omega
-  unfold acceptedState
+  unfold settledDeclsState
   rw [htake, List.zipIdx_append, List.foldl_append, hlen]
   simp
 
@@ -1260,7 +1260,7 @@ together with no-rollback monotonicity of `chain` and prefix preservation of set
 Proof idea: build `chain` inductively on `i ≤ tr.length` via `Classical.choose` on `traceInv_step`
 starting from `inv_init` / `predChain_init` / `acceptedSync_init`; derive multi-step no-rollback
 monotonicity by induction on `i - i₀`. -/
-theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → Meaning)
+theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → HandleInterp)
     (k : Nat → InputId → K) (tids : Nat → InputId → List TokenId)
     (hinit : ∀ iid, k 0 iid = K.init ∧ tids 0 iid = [])
     (hstep : ∀ i ev iid, tr[i]? = some ev →
@@ -1268,15 +1268,15 @@ theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → Meaning)
     ∃ chain : Nat → InputId → List Pred,
       (∀ i, i ≤ tr.length → ∀ iid, TraceInv tr ms k tids chain i iid) ∧
       (∀ i₀ i iid, i₀ ≤ i → i ≤ tr.length → NoRollbackBetween tr iid i₀ i →
-        let m₀ := settledCount (acceptedState (tr.take i₀) ms iid).decls
-        let m := settledCount (acceptedState (tr.take i) ms iid).decls
+        let m₀ := settledCount (settledDeclsState (tr.take i₀) ms iid).decls
+        let m := settledCount (settledDeclsState (tr.take i) ms iid).decls
         m₀ ≤ m ∧
         (k i₀ iid).entries.take m₀ = (k i iid).entries.take m₀ ∧
         (chain i₀ iid)[m₀]? = (chain i iid)[m₀]?) := by
   classical
   let Good : Nat → InputId → List Pred → List Pred → Prop := fun j iid c c' =>
     PredChain (k (j + 1) iid).entries c' ∧
-      ((¬ ∃ tid, tr[j]? = some ⟨.rollbackCp iid tid, .Ok ()⟩) → c'.take c.length = c)
+      ((¬ ∃ tid, tr[j]? = some ⟨.rollbackCheckpoint iid tid, .Ok ()⟩) → c'.take c.length = c)
   let next : Nat → InputId → List Pred → List Pred := fun j iid c =>
     if h : ∃ c', Good j iid c c' then Classical.choose h else c
   let chain : Nat → InputId → List Pred := fun i iid =>
@@ -1324,10 +1324,10 @@ theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → Meaning)
   refine ⟨chain, hTI, ?_⟩
   intro i₀ i iid hle hi hnr
   have key : ∀ i, i₀ ≤ i → i ≤ tr.length → NoRollbackBetween tr iid i₀ i →
-      settledCount (acceptedState (tr.take i₀) ms iid).decls ≤
-        settledCount (acceptedState (tr.take i) ms iid).decls ∧
-      (k i₀ iid).entries.take (settledCount (acceptedState (tr.take i₀) ms iid).decls) =
-        (k i iid).entries.take (settledCount (acceptedState (tr.take i₀) ms iid).decls) ∧
+      settledCount (settledDeclsState (tr.take i₀) ms iid).decls ≤
+        settledCount (settledDeclsState (tr.take i) ms iid).decls ∧
+      (k i₀ iid).entries.take (settledCount (settledDeclsState (tr.take i₀) ms iid).decls) =
+        (k i iid).entries.take (settledCount (settledDeclsState (tr.take i₀) ms iid).decls) ∧
       (chain i iid).take (chain i₀ iid).length = chain i₀ iid := by
     intro i hle
     induction i, hle using Nat.le_induction with
@@ -1340,7 +1340,7 @@ theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → Meaning)
       obtain ⟨hinv, hsq, hc, hsync⟩ := hti
       have hev : tr[j]? = some tr[j] := List.getElem?_eq_getElem hjl
       have hsim := hstep j tr[j] iid hev
-      have hnot : ¬ ∃ tid, tr[j] = ⟨.rollbackCp iid tid, .Ok ()⟩ := by
+      have hnot : ¬ ∃ tid, tr[j] = ⟨.rollbackCheckpoint iid tid, .Ok ()⟩ := by
         rintro ⟨tid, htid⟩
         exact hnr j tr[j] hle (by omega) hev (by rw [htid]; rfl) (by rw [htid]; trivial)
       have htk := (hstepGood j iid hjl ⟨hinv, hsq, hc, hsync⟩).2 fun ⟨tid, h⟩ =>
@@ -1353,9 +1353,9 @@ theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → Meaning)
       · rw [acceptedState_succ hev]
         refine ⟨h1.trans hle', ?_, ?_⟩
         · have hcut : ∀ l : List Entry,
-              l.take (settledCount (acceptedState (tr.take i₀) ms iid).decls) =
-                (l.take (settledCount (acceptedState (tr.take j) ms iid).decls)).take
-                  (settledCount (acceptedState (tr.take i₀) ms iid).decls) := by
+              l.take (settledCount (settledDeclsState (tr.take i₀) ms iid).decls) =
+                (l.take (settledCount (settledDeclsState (tr.take j) ms iid).decls)).take
+                  (settledCount (settledDeclsState (tr.take i₀) ms iid).decls) := by
             intro l; rw [List.take_take, Nat.min_eq_left h1]
           rw [h2, hcut (k j iid).entries, htake', ← hcut]
         · calc (chain (j + 1) iid).take (chain i₀ iid).length
@@ -1365,7 +1365,7 @@ theorem trace_sim_core (tr : Transcript) (ms : Nat → InputId → Meaning)
       · exact absurd hrb hnot
   obtain ⟨h1, h2, h3⟩ := key i hle hi hnr
   refine ⟨h1, h2, ?_⟩
-  have hm₀ : settledCount (acceptedState (tr.take i₀) ms iid).decls < (chain i₀ iid).length := by
+  have hm₀ : settledCount (settledDeclsState (tr.take i₀) ms iid).decls < (chain i₀ iid).length := by
     obtain ⟨-, -, hc, hsync⟩ := hTI i₀ (hle.trans hi) iid
     rw [hc.lenEq]; exact Nat.lt_succ_of_le hsync.settledLeChecked
   rw [← h3, List.getElem?_take]
@@ -1376,7 +1376,7 @@ clause 4 per-part `Consistent` (via `consistent_of_part`), and no-rollback `EnvE
 Proof idea: take `P_i := (chain i iid)[m_i]`; `EnvWF` is `P_i.wf`, `Realizes` is `chainOK.realizesAt`
 + `sync.accepted_eq`, `EnvExtends` is `PredChain.extends_le` + `(chain i₀ iid)[m₀]? = (chain i iid)[m₀]?`,
 and clause 4 is `consistent_of_part` on `(k i iid).entries.take m_i` using `TraceInv.stdQuots`. -/
-theorem envAt_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Meaning)
+theorem envAt_of_trace_sim (tr : Transcript) (ms : Nat → InputId → HandleInterp)
     (k : Nat → InputId → K) (tids : Nat → InputId → List TokenId)
     (hinit : ∀ iid, k 0 iid = K.init ∧ tids 0 iid = [])
     (hstep : ∀ i ev iid, tr[i]? = some ev →
@@ -1386,9 +1386,9 @@ theorem envAt_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Meaning)
         let E := (envAt i hi iid).2.1
         let ρ := (envAt i hi iid).2.2
         EnvWF E ∧
-        Realizes E ρ (accepted (tr.take i) ms iid) ∧
-        (∀ ds', ds'.Sublist (accepted (tr.take i) ms iid) →
-          DepClosed (accepted (tr.take i) ms iid) ds' → StandardAxioms ds' →
+        Realizes E ρ (settledDecls (tr.take i) ms iid) ∧
+        (∀ ds', ds'.Sublist (settledDecls (tr.take i) ms iid) →
+          DependencyClosed (settledDecls (tr.take i) ms iid) ds' → StandardAxioms ds' →
           ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'),
             EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
       (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
@@ -1397,20 +1397,20 @@ theorem envAt_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Meaning)
           (envAt i hi iid).2.1 (envAt i hi iid).2.2) := by
   obtain ⟨chain, hTI, hmono⟩ := trace_sim_core tr ms k tids hinit hstep
   have hbound : ∀ i, i ≤ tr.length → ∀ iid,
-      settledCount (acceptedState (tr.take i) ms iid).decls < (chain i iid).length := by
+      settledCount (settledDeclsState (tr.take i) ms iid).decls < (chain i iid).length := by
     intro i hi iid
     obtain ⟨-, -, hc, hs⟩ := hTI i hi iid
     rw [hc.lenEq]; exact Nat.lt_succ_of_le hs.settledLeChecked
   let P : (i : Nat) → i ≤ tr.length → InputId → Pred := fun i hi iid =>
-    (chain i iid)[settledCount (acceptedState (tr.take i) ms iid).decls]'(hbound i hi iid)
+    (chain i iid)[settledCount (settledDeclsState (tr.take i) ms iid).decls]'(hbound i hi iid)
   refine ⟨fun i hi iid => ⟨(P i hi iid).ζ, (P i hi iid).E, Roles.ofModel (P i hi iid).ρ⟩, ?_, ?_⟩
   · intro i hi iid
     obtain ⟨hinv, hsq, hc, hs⟩ := hTI i hi iid
-    have hacc : accepted (tr.take i) ms iid =
-        ((k i iid).entries.take (settledCount (acceptedState (tr.take i) ms iid).decls)).map
+    have hacc : settledDecls (tr.take i) ms iid =
+        ((k i iid).entries.take (settledCount (settledDeclsState (tr.take i) ms iid).decls)).map
           (·.decl) := hs.accepted_eq
     refine ⟨(P i hi iid).wf, ?_, ?_⟩
-    · change Realizes (P i hi iid).E (Roles.ofModel (P i hi iid).ρ) (accepted (tr.take i) ms iid)
+    · change Realizes (P i hi iid).E (Roles.ofModel (P i hi iid).ρ) (settledDecls (tr.take i) ms iid)
       rw [hacc]
       exact hc.realizesAt _ (hbound i hi iid)
     · intro ds' hsub hdep hax
@@ -1422,10 +1422,10 @@ theorem envAt_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Meaning)
   · intro i₀ i hi₀ hi iid hle hnr
     obtain ⟨h1, -, h3⟩ := hmono i₀ i iid hle hi hnr
     obtain ⟨-, -, hc, -⟩ := hTI i hi iid
-    have hm₀i : settledCount (acceptedState (tr.take i₀) ms iid).decls < (chain i iid).length :=
+    have hm₀i : settledCount (settledDeclsState (tr.take i₀) ms iid).decls < (chain i iid).length :=
       lt_of_le_of_lt h1 (hbound i hi iid)
     have heq : P i₀ hi₀ iid =
-        (chain i iid)[settledCount (acceptedState (tr.take i₀) ms iid).decls]'hm₀i := by
+        (chain i iid)[settledCount (settledDeclsState (tr.take i₀) ms iid).decls]'hm₀i := by
       rw [List.getElem?_eq_getElem (hbound i₀ hi₀ iid), List.getElem?_eq_getElem hm₀i] at h3
       exact Option.some.inj h3
     change EnvExtends (P i₀ hi₀ iid).E (Roles.ofModel (P i₀ hi₀ iid).ρ)

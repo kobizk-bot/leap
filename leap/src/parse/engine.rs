@@ -3,7 +3,7 @@
 //! applies it to the parser state as the corresponding `ParserFn` does, with the same syntax stack, positions,
 //! precedences, errors and caches.
 use super::eval::V;
-use super::flat_parsers::{FlatParsers, PView};
+use super::flat_parsers::{FlatNode, FlatParsers, PView};
 use super::lex::{Kind, LexError, Lexer, Tok};
 use super::stx::{Info, Stx};
 use super::tokens::{TokenStr, TokenTable};
@@ -426,8 +426,17 @@ impl Graph {
 
     #[inline]
     pub fn node_view(&self, id: Pid) -> PView<'_> {
+        self.lookup(id, self.flat_nodes())
+    }
+
+    fn flat_nodes(&self) -> &[FlatNode] {
+        self.flat.as_ref().map_or(&[], FlatParsers::nodes)
+    }
+
+    #[inline(always)]
+    fn lookup(&self, id: Pid, mapped: &[FlatNode]) -> PView<'_> {
         let idx = id as usize;
-        let base_len = self.base_node_len();
+        let base_len = mapped.len();
         let zygote_len = base_len + self.nodes.len();
         if idx < zygote_len {
             if !self.lane_overrides.is_empty() && let Some(p) = self.lane_overrides.get(&id) {
@@ -437,7 +446,7 @@ impl Graph {
                 if !self.overrides.is_empty() && let Some(p) = self.overrides.get(&id) {
                     return PView::from_p(p);
                 }
-                return self.flat.as_ref().unwrap().node_view(id, &self.lean_handles);
+                return self.flat.as_ref().unwrap().node_view(id, &mapped[idx], &self.lean_handles);
             }
             PView::from_p(&self.nodes[idx - base_len])
         } else {
@@ -1188,11 +1197,11 @@ impl Error {
     fn new(unexpected: Rc<str>, expected: Vec<Rc<str>>) -> Error {
         Error { unexpected_tk: Stx::Missing, unexpected, expected }
     }
-    fn merge(&self, e2: &Error) -> Error {
+    fn merge(self, e2: Error) -> Error {
         Error {
-            unexpected_tk: e2.unexpected_tk.clone(),
-            unexpected: if e2.unexpected.is_empty() { self.unexpected.clone() } else { e2.unexpected.clone() },
-            expected: cat(self.expected.clone(), e2.expected.clone()),
+            unexpected_tk: e2.unexpected_tk,
+            unexpected: if e2.unexpected.is_empty() { self.unexpected } else { e2.unexpected },
+            expected: cat(self.expected, e2.expected),
         }
     }
     fn expected(m: &str) -> Error {
@@ -1322,7 +1331,10 @@ impl St {
     /// The top of the stack; missing when the stack is empty (where Lean's `back` panics and goes on with the
     /// default).
     pub fn back(&self) -> Stx {
-        if self.size() > 0 { self.stack.last().unwrap().clone() } else { Stx::Missing }
+        self.back_ref().clone()
+    }
+    fn back_ref(&self) -> &Stx {
+        self.stack[self.drop..].last().unwrap_or(&Stx::Missing)
     }
     fn pop(&mut self) {
         if self.size() > 0 {
@@ -1338,13 +1350,13 @@ impl St {
         if self.err.is_some() && self.size() == ini {
             self.stack.push(Stx::Missing);
         } else {
-            let args: Vec<Stx> = self.stack.drain(self.drop + ini..).collect();
-            self.stack.push(Stx::node(k, args));
+            let args = self.stack.drain(self.drop + ini..).collect();
+            self.stack.push(Stx::Node(Info::None, k, args));
         }
     }
     fn mk_trailing_node(&mut self, k: Name, ini: usize) {
-        let args: Vec<Stx> = self.stack.drain(self.drop + ini - 1..).collect();
-        self.stack.push(Stx::node(k, args));
+        let args = self.stack.drain(self.drop + ini - 1..).collect();
+        self.stack.push(Stx::Node(Info::None, k, args));
     }
     fn set_error(&mut self, e: Error) {
         self.err = Some(e);
@@ -1369,16 +1381,17 @@ impl St {
     }
     /// `mkUnexpectedTokenErrors`: the error is at the token on top of the stack, which becomes missing.
     fn mk_unexpected_token(&mut self, ex: Vec<Rc<str>>, ini_pos: u32) {
-        let tk = self.back();
+        let tk = if self.size() > 0 { self.stack.pop().unwrap() } else { Stx::Missing };
         self.pos = if ini_pos > 0 { ini_pos } else { tk.head_info().and_then(Info::pos).expect("token position") };
-        self.set_error(Error { unexpected_tk: tk.clone(), unexpected: "".into(), expected: ex });
-        self.pop();
+        self.set_error(Error { unexpected_tk: tk, unexpected: "".into(), expected: ex });
         self.stack.push(Stx::Missing);
     }
 }
 
 pub struct Engine<'a> {
     pub g: &'a Graph,
+    /// Borrow the typed node section once for the command, across all combinator calls.
+    mapped: &'a [FlatNode],
     pub rt: &'a mut dyn Interp,
     pub k: &'a Kinds,
     pub src: &'a str,
@@ -1398,7 +1411,7 @@ pub struct Engine<'a> {
 
 impl<'a> Engine<'a> {
     pub fn new(g: &'a Graph, rt: &'a mut dyn Interp, k: &'a Kinds, src: &'a str, lines: &'a [u32], antiquot_expr: Pid) -> Engine<'a> {
-        Engine { g, rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new() }
+        Engine { g, mapped: g.flat_nodes(), rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new() }
     }
 
     /// Run a predicate closure; one that fails to evaluate counts as unsupported and is false.
@@ -1451,7 +1464,7 @@ impl<'a> Engine<'a> {
 
     pub fn run(&mut self, id: Pid, c: &Ctx, s: &mut St) {
         let g = self.g;
-        match g.node_view(id) {
+        match g.lookup(id, self.mapped) {
             PView::Hole(n) => panic!("parser {n:?} run while it is being defined"),
             PView::Alias(q) => self.run(q, c, s),
             PView::AndThen(p, q) => {
@@ -1626,8 +1639,9 @@ impl<'a> Engine<'a> {
                 } else {
                     let empty = TokenTable::default();
                     let lx = Lexer::new(self.src, &empty);
-                    match lx.ident_parts(i as usize) {
-                        Ok((stop, parts)) => {
+                    let mut parts = Default::default();
+                    match lx.ident_end(i as usize, &mut parts) {
+                        Ok(stop) => {
                             let tok = Tok { kind: Kind::Ident, start: i as usize, stop, trail: 0 };
                             // `mkIdResult`: the identifier pushed, then the whitespace's error if any.
                             let (trail, failed) = match lx.whitespace(stop) {
@@ -2213,22 +2227,21 @@ impl<'a> Engine<'a> {
     fn orelse(&mut self, p: Pid, q: Pid, b: Antiquot, c: &Ctx, s: &mut St) {
         let (ini, pos) = (s.size(), s.pos);
         self.run(p, c, s);
-        if let Some(e1) = s.err.clone() {
+        if s.has_error() {
             if s.pos == pos {
+                let e1 = s.err.take().unwrap();
                 s.restore(ini, pos);
                 self.run(q, c, s);
-                if let Some(e2) = &s.err
-                    && s.pos == pos
-                {
+                if s.pos == pos && let Some(e2) = s.err.take() {
                     s.err = Some(e1.merge(e2));
                 }
             }
             return;
         }
-        let p_back = s.back();
-        if b == Antiquot::AcceptLhs || s.size() != ini + 1 || !self.is_antiquots(&p_back) {
+        if b == Antiquot::AcceptLhs || s.size() != ini + 1 || !self.is_antiquots(s.back_ref()) {
             return;
         }
+        let p_back = s.back();
         let p_pos = s.pos;
         s.restore(ini, pos);
         self.run(q, c, s);
@@ -2333,8 +2346,8 @@ impl<'a> Engine<'a> {
         if s.has_error() {
             return;
         }
-        if let Stx::Atom(_, v) = s.back()
-            && ok(&v)
+        if let Stx::Atom(_, v) = s.back_ref()
+            && ok(v)
         {
             return;
         }
@@ -2343,7 +2356,7 @@ impl<'a> Engine<'a> {
 
     fn expect_token(&mut self, k: Name, desc: &str, c: &Ctx, s: &mut St) {
         self.token_with(|| vec![desc.into()], c, s);
-        if !s.has_error() && !self.is_of_kind(&s.back(), k) {
+        if !s.has_error() && !self.is_of_kind(s.back_ref(), k) {
             s.mk_unexpected_token(vec![desc.into()], 0);
         }
     }
@@ -2426,12 +2439,10 @@ impl<'a> Engine<'a> {
             let (ini, pos) = (s.size(), s.pos);
             self.run(ct.antiquot, c, s);
             if s.has_error() && s.pos == pos {
-                let e1 = s.err.clone().unwrap();
+                let e1 = s.err.take().unwrap();
                 s.restore(ini, pos);
                 self.leading(cat, ct, c, s);
-                if let Some(e2) = &s.err
-                    && s.pos == pos
-                {
+                if s.pos == pos && let Some(e2) = s.err.take() {
                     s.err = Some(e1.merge(e2));
                 }
             }
@@ -2446,10 +2457,9 @@ impl<'a> Engine<'a> {
     /// `leadingParserAux`.
     fn leading(&mut self, cat: Name, ct: &Category, c: &Ctx, s: &mut St) {
         let ini = s.size();
-        let Some(found) = self.indexed(&ct.tables.leading_table, ct.behavior, c, s) else { return };
-        let mut ps = ct.tables.leading_parsers.clone();
-        ps.extend(found);
-        if ps.is_empty() {
+        let Some([found, extra]) = self.indexed(&ct.tables.leading_table, ct.behavior, c, s) else { return };
+        let ps = [&ct.tables.leading_parsers[..], found, extra];
+        if ps.iter().all(|p| p.is_empty()) {
             let desc: Rc<str> = self.rt.names().display(cat).into();
             self.token(vec![desc.clone()], c, s);
             if s.has_error() {
@@ -2458,7 +2468,7 @@ impl<'a> Engine<'a> {
             s.mk_unexpected_token(vec![desc], 0);
             return;
         }
-        self.longest_match(None, &ps, c, s);
+        self.longest_match(None, ps, c, s);
         if s.size() != ini + 1 {
             s.mk_node(self.k.null, ini);
         }
@@ -2468,17 +2478,17 @@ impl<'a> Engine<'a> {
     fn trailing_loop(&mut self, ct: &Category, c: &Ctx, s: &mut St) {
         loop {
             let (ini, pos) = (s.size(), s.pos);
-            let Some(mut ps) = self.indexed(&ct.tables.trailing_table, Behavior::Default, c, s) else {
+            let Some([found, extra]) = self.indexed(&ct.tables.trailing_table, Behavior::Default, c, s) else {
                 s.restore(ini, pos);
                 return;
             };
-            if ps.is_empty() && ct.tables.trailing_parsers.is_empty() {
+            let ps = [found, extra, &ct.tables.trailing_parsers[..]];
+            if ps.iter().all(|p| p.is_empty()) {
                 return;
             }
             let left = s.back();
             s.pop();
-            ps.extend(ct.tables.trailing_parsers.iter().copied());
-            self.longest_match(Some(left.clone()), &ps, c, s);
+            self.longest_match(Some(&left), ps, c, s);
             if s.has_error() {
                 if s.pos == pos {
                     s.restore(ini - 1, pos);
@@ -2490,49 +2500,40 @@ impl<'a> Engine<'a> {
     }
 
     /// `indexed`: the parsers for the next token, or `None` with the error state when there is no token.
-    fn indexed(&mut self, map: &im::HashMap<TokenStr, Rc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<Vec<(Pid, u32)>> {
-        let tk = if s.tk_cache.start == s.pos {
-            s.tk_cache.token.clone()
-        } else {
+    /// Borrow the table's runs in parser order. Only `Both` can add a second run.
+    fn indexed<'t>(&mut self, map: &'t im::HashMap<TokenStr, Rc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<[&'t [(Pid, u32)]; 2]> {
+        if s.tk_cache.start != s.pos {
             let (ini, pos) = (s.size(), s.pos);
             self.token(Vec::new(), c, s);
             if s.has_error() {
                 return None;
             }
-            let t = s.back();
             s.restore(ini, pos);
-            t
-        };
-        let find = |k: &str| map.get(k).map_or_else(Vec::new, |ps| ps.to_vec());
-        Some(match &tk {
+        }
+        let find = |k: &str| map.get(k).map_or(&[][..], |ps| ps.as_ref());
+        let first = match &s.tk_cache.token {
             Stx::Atom(_, v) => find(v),
+            Stx::Ident(..) if matches!(b, Behavior::Default) => find("ident"),
             Stx::Ident(_, _, val, _) => {
                 let simple = (self.rt.names().prefix(*val) == Name::ANON).then(|| self.rt.names().last_str(*val)).flatten();
                 let by_val = simple.and_then(|v| map.get(v));
-                match (b, by_val) {
-                    (Behavior::Default, _) | (_, None) => find("ident"),
-                    (Behavior::Symbol, Some(ps)) => ps.to_vec(),
-                    (Behavior::Both, Some(ps)) => {
-                        if simple == Some("ident") {
-                            ps.to_vec()
-                        } else {
-                            let mut v = ps.to_vec();
-                            v.extend(find("ident"));
-                            v
-                        }
-                    }
+                match by_val {
+                    None => find("ident"),
+                    Some(ps) if matches!(b, Behavior::Both) && simple != Some("ident") => return Some([ps, find("ident")]),
+                    Some(ps) => ps,
                 }
             }
             Stx::Node(_, k, _) => match self.rt.names().last_str(*k) {
                 Some(v) if self.rt.names().prefix(*k) == Name::ANON => find(v),
-                _ => Vec::new(),
+                _ => &[],
             },
-            Stx::Missing => Vec::new(),
-        })
+            Stx::Missing => &[],
+        };
+        Some([first, &[]])
     }
 
     /// `runLongestMatchParser`.
-    fn run_longest(&mut self, left: &Option<Stx>, start_lhs: u32, p: Pid, c: &Ctx, s: &mut St) {
+    fn run_longest(&mut self, left: Option<&Stx>, start_lhs: u32, p: Pid, c: &Ctx, s: &mut St) {
         s.lhs_prec = if left.is_some() { start_lhs } else { MAX_PREC };
         let start = s.size();
         if let Some(l) = left {
@@ -2549,20 +2550,21 @@ impl<'a> Engine<'a> {
     }
 
     /// `longestMatchFn`.
-    fn longest_match(&mut self, left: Option<Stx>, ps: &[(Pid, u32)], c: &Ctx, s: &mut St) {
-        match ps {
-            [] => s.mk_error("longestMatch: empty list"),
-            [(p, _)] => self.run_longest(&left, s.lhs_prec, *p, c, s),
-            [(p, prio), rest @ ..] => {
+    fn longest_match(&mut self, left: Option<&Stx>, ps: [&[(Pid, u32)]; 3], c: &Ctx, s: &mut St) {
+        let mut rest = ps.into_iter().flatten();
+        match rest.next() {
+            None => s.mk_error("longestMatch: empty list"),
+            Some(&(p, prio)) => {
                 let (start, start_lhs, start_pos) = (s.size(), s.lhs_prec, s.pos);
-                self.run_longest(&left, s.lhs_prec, *p, c, s);
-                let mut prev_prio = *prio;
-                for &(p, prio) in rest {
+                self.run_longest(left, start_lhs, p, c, s);
+                let Some(next) = rest.next() else { return };
+                let mut prev_prio = prio;
+                for &(p, prio) in std::iter::once(next).chain(rest) {
                     let score = |s: &St, prio: u32| (s.pos, if s.err.is_some() { 0 } else { 1 }, prio);
                     let prev = score(s, prev_prio);
-                    let (prev_err, prev_stop, prev_size, prev_lhs) = (s.err.clone(), s.pos, s.size(), s.lhs_prec);
+                    let (prev_err, prev_stop, prev_size, prev_lhs) = (s.err.take(), s.pos, s.size(), s.lhs_prec);
                     s.restore(prev_size, start_pos);
-                    self.run_longest(&left, start_lhs, p, c, s);
+                    self.run_longest(left, start_lhs, p, c, s);
                     match prev.cmp(&score(s, prio)) {
                         std::cmp::Ordering::Less => {
                             let top = s.back();
@@ -2580,8 +2582,8 @@ impl<'a> Engine<'a> {
                             match prev_err {
                                 None => s.lhs_prec = s.lhs_prec.min(prev_lhs),
                                 Some(old) => {
-                                    if let Some(e) = &s.err {
-                                        let ne = if old == *e { e.clone() } else { old.merge(e) };
+                                    if let Some(e) = s.err.take() {
+                                        let ne = if old == e { e } else { old.merge(e) };
                                         s.shrink(prev_size);
                                         s.err = Some(ne);
                                     }
@@ -2616,7 +2618,8 @@ impl<'a> Engine<'a> {
             return;
         }
         let lx = Lexer::new(self.src, &c.scope.tokens);
-        let (t, failed) = match lx.token(i as usize) {
+        let mut parts = Default::default();
+        let (t, failed) = match lx.token_with_parts(i as usize, &mut parts) {
             Ok(t) => (t, None),
             Err(LexError { token: Some(t), msg, .. }) => (t, Some(msg)),
             Err(e) => return self.lex_error(e, s),
@@ -2632,10 +2635,7 @@ impl<'a> Engine<'a> {
                         }
                         Stx::Atom(orig(t), v.into())
                     }
-                    Kind::Ident => {
-                        let (_, parts) = lx.ident_parts(t.start).expect("identifier");
-                        self.ident_stx(t, &parts)
-                    }
+                    Kind::Ident => self.ident_stx(t, &parts),
                     Kind::Num => self.lit(self.k.num, t),
                     Kind::Scientific => self.lit(self.k.scientific, t),
                     Kind::Str => self.lit(self.k.str, t),

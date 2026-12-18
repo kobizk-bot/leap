@@ -261,7 +261,7 @@ theorem exprDenotes_mapHead_placed {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E
     {ps : List Aeneas.Std.U32} {hnodup : ps.Nodup}
     (hNodes : NodePlaced nodes₁ nodes₂ φ nodeMap levelMap)
     (hUniv : ∀ l u, UnivDenotes levels₁ ps hnodup l u → UnivDenotes levels₂ ps hnodup (levelMap l) u)
-    {n m : Nat} {Ξ : LocalTele ζ₁ ps.length n m} {φ_var : Aeneas.Std.U32 → Option (Var n)}
+    {n m : Nat} {Ξ : LocalContext ζ₁ ps.length n m} {φ_var : Aeneas.Std.U32 → Option (Var n)}
     {e : Aeneas.Std.U32} {t : Expr ζ₁ ps.length n}
     (h : ExprDenotes E₁ K₁ B₁ nodes₁ levels₁ ps hnodup Ξ φ_var e t) :
     ExprDenotes E₂ K₂ B₂ nodes₂ levels₂ ps hnodup (localTeleMapHead r Ξ) φ_var (nodeMap e) (t.mapHead r) := by
@@ -318,7 +318,7 @@ theorem exprDenotes_mapHead {r : HeadRen ζ₁ ζ₂} (hE : EnvMap E₁ E₂ r)
     {nodes : Nat → Option Kernel.expr_ast.Node}
     {levels : Nat → Option Kernel.level_ast.Univ}
     {ps : List Aeneas.Std.U32} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ₁ ps.length n m} {φ : Aeneas.Std.U32 → Option (Var n)}
+    {n m : Nat} {Ξ : LocalContext ζ₁ ps.length n m} {φ : Aeneas.Std.U32 → Option (Var n)}
     {e : Aeneas.Std.U32} {t : Expr ζ₁ ps.length n}
     (h : ExprDenotes E₁ K₁ B₁ nodes levels ps hnodup Ξ φ e t) :
     ExprDenotes E₂ K₂ B₂ nodes levels ps hnodup (localTeleMapHead r Ξ) φ e (t.mapHead r) :=

@@ -18,13 +18,13 @@ namespace Leap.EndStatement
 
 /-- The journal a call's transition starts from: the prefix's journal with the inputs the caller
 dropped before the call erased, and the event counter advanced. -/
-def erasedJournal (s0 : Journal) (dropped : List InputId) : Journal :=
+def erasedJournal (s0 : Journal) (dropped : List Leap.Statement.InputId) : Journal :=
   { eraseDropped s0 dropped with nextEvent := s0.nextEvent + 1 }
 
 theorem advance_eq (s0 : Journal) (ev : CallEvent) :
     advance s0 ev = advanceAt (erasedJournal s0 ev.hostObs.droppedInputs) s0.nextEvent ev := rfl
 
-theorem erasedJournal_inputs (s0 : Journal) (dropped : List InputId) (iid : InputId) :
+theorem erasedJournal_inputs (s0 : Journal) (dropped : List Leap.Statement.InputId) (iid : Leap.Statement.InputId) :
     (erasedJournal s0 dropped).inputs iid = if iid ∈ dropped then none else s0.inputs iid := rfl
 
 /-- What a step owes: the invariant after it, its boundary record and its own observations. -/
@@ -33,7 +33,7 @@ def StepPhys (p : RustPrefix) (ev : CallEvent) : Prop :=
     ∀ o ∈ (advance (journal p) ev).2, PhysicalAt (p ++ [ev]) o
 
 /-- The invariant survives the caller's drops before a call. -/
-theorem SessionInv.frame {p : RustPrefix} {c : Call} {obs : HostObs c} {pre : HostState}
+theorem SessionInv.frame {p : RustPrefix} {c : Leap.Statement.Call} {obs : HostObs c} {pre : Leap.Statement.HostState}
     (hI : SessionInv p) (hF : HostFrameBetween (endState p) obs pre) :
     HostInv pre ∧ Coupled p pre (erasedJournal (journal p) obs.droppedInputs) := by
   obtain ⟨hin, hnext, htok, hnt, hown, htown, _⟩ := hF
@@ -73,7 +73,7 @@ theorem SessionInv.frame {p : RustPrefix} {c : Call} {obs : HostObs c} {pre : Ho
       exact hinp iid ij inp hij hinp'
 
 /-- Updating one live input preserves the host invariant. -/
-theorem HostInv.update {pre post : HostState} {iid : InputId} {inp' : Kernel.parse.Input}
+theorem HostInv.update {pre post : Leap.Statement.HostState} {iid : Leap.Statement.InputId} {inp' : Kernel.parse.Input}
     (h : HostInv pre) (hlive : pre.inputs iid ≠ none)
     (hin : ∀ j, post.inputs j = if j = iid then some inp' else pre.inputs j)
     (hnext : post.nextInputId = pre.nextInputId)
@@ -99,14 +99,14 @@ theorem HostInv.update {pre post : HostState} {iid : InputId} {inp' : Kernel.par
       rw [hown j hji]
       exact h.deadOwners j hj
 
-theorem HostInv.frameUpdate {pre post : HostState} {iid : InputId} {inp' : Kernel.parse.Input}
+theorem HostInv.frameUpdate {pre post : Leap.Statement.HostState} {iid : Leap.Statement.InputId} {inp' : Kernel.parse.Input}
     (h : HostInv pre) (hlive : pre.inputs iid ≠ none) (hU : FrameUpdateInput pre post iid inp') :
     HostInv post := by
   obtain ⟨hin, hnext, _, _, hown, htown, _⟩ := hU
   exact h.update hlive hin hnext (fun t o ht => .inl (htown ▸ ht)) (fun j _ => by rw [hown])
 
 /-- Updating one input's journal entry and value preserves the coupling. -/
-theorem Coupled.update {p q : RustPrefix} {pre post : HostState} {s : Journal} {iid : InputId}
+theorem Coupled.update {p q : RustPrefix} {pre post : Leap.Statement.HostState} {s : Journal} {iid : Leap.Statement.InputId}
     {ij' : InputJournal} {inp' : Kernel.parse.Input} (hC : Coupled p pre s)
     (hin : ∀ j, post.inputs j = if j = iid then some inp' else pre.inputs j)
     (hown : ∀ j, j ≠ iid → post.activeOwnerIds j = pre.activeOwnerIds j)
@@ -133,8 +133,8 @@ theorem Coupled.update {p q : RustPrefix} {pre post : HostState} {s : Journal} {
       obtain ⟨h1, h2⟩ := hC.input j ij inp hj hinp
       exact ⟨h1, by rw [hown j hji]; exact h2.append q⟩
 
-theorem Coupled.frameUpdate {p q : RustPrefix} {pre post : HostState} {s : Journal}
-    {iid : InputId} {ij' : InputJournal} {inp' : Kernel.parse.Input} (hC : Coupled p pre s)
+theorem Coupled.frameUpdate {p q : RustPrefix} {pre post : Leap.Statement.HostState} {s : Journal}
+    {iid : Leap.Statement.InputId} {ij' : InputJournal} {inp' : Kernel.parse.Input} (hC : Coupled p pre s)
     (hU : FrameUpdateInput pre post iid inp') (hij : ij'.iid = iid)
     (hc : InputCoupled (p ++ q) (pre.activeOwnerIds iid) ij' inp') :
     Coupled (p ++ q) post (s.setInput iid ij') := by
@@ -142,7 +142,7 @@ theorem Coupled.frameUpdate {p q : RustPrefix} {pre post : HostState} {s : Journ
   exact hC.update hin (fun j _ => by rw [hown]) hij (by rw [hown]; exact hc)
 
 /-- A live input of a coupled journal has a journal entry, coupled to it. -/
-theorem Coupled.entry {p : RustPrefix} {st : HostState} {s : Journal} {iid : InputId}
+theorem Coupled.entry {p : RustPrefix} {st : Leap.Statement.HostState} {s : Journal} {iid : Leap.Statement.InputId}
     {inp : Kernel.parse.Input} (hC : Coupled p st s) (h : st.inputs iid = some inp) :
     ∃ ij, s.inputs iid = some ij ∧ ij.iid = iid ∧ InputCoupled p (st.activeOwnerIds iid) ij inp := by
   have hl := hC.live iid
@@ -218,13 +218,13 @@ theorem InputCoupled.keep {p : RustPrefix} (q : RustPrefix) {owners : List Nat}
 theorem snoc_getElem_length (p : RustPrefix) (ev : CallEvent) : (p ++ [ev])[p.length]? = some ev := by
   simp
 
-theorem physicalAt_settled {p : RustPrefix} {ev : CallEvent} {iid : InputId} {H : HistoryCut}
+theorem physicalAt_settled {p : RustPrefix} {ev : CallEvent} {iid : Leap.Statement.InputId} {H : HistoryCut}
     {inp' : Kernel.parse.Input} (hpost : ev.post.inputs iid = some inp') (hd : drained inp')
     (hc : PhysicalCatalogueEq inp' (cutInstalledEntries H)) :
     PhysicalAt (p ++ [ev]) (.settledState p.length iid H (captureArenas inp')) :=
   ⟨ev, inp', snoc_getElem_length p ev, hpost, hd, rfl, hc⟩
 
-theorem physicalAt_retained {p : RustPrefix} {ev : CallEvent} {iid : InputId} {H : HistoryCut}
+theorem physicalAt_retained {p : RustPrefix} {ev : CallEvent} {iid : Leap.Statement.InputId} {H : HistoryCut}
     {inp' : Kernel.parse.Input} (hpost : ev.post.inputs iid = some inp')
     (hc : PhysicalCatalogueSub inp' (cutInstalledEntries H)) :
     PhysicalAt (p ++ [ev]) (.retainedPrefix p.length iid H (captureArenas inp')) :=
@@ -239,14 +239,14 @@ theorem InputCoupled.settledCat {p : RustPrefix} {owners : List Nat} {ij : Input
 
 /-- The settled observation of a call whose opening flush succeeded. -/
 theorem InputCoupled.settledAt {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {inp inp' : Kernel.parse.Input} {ev : CallEvent} {iid : InputId}
+    {inp inp' : Kernel.parse.Input} {ev : CallEvent} {iid : Leap.Statement.InputId}
     (h : InputCoupled p owners ij inp) (hs : SettledPost inp inp')
     (hpost : ev.post.inputs iid = some inp') :
     PhysicalAt (p ++ [ev])
       (.settledState p.length iid (ij.H.appendSubmitted ij.Q) (captureArenas inp')) :=
   physicalAt_settled hpost hs.2.1 (h.settledCat hs)
 
-theorem physicalAt_query {p : RustPrefix} {ev : CallEvent} {iid : InputId} {H : HistoryCut}
+theorem physicalAt_query {p : RustPrefix} {ev : CallEvent} {iid : Leap.Statement.InputId} {H : HistoryCut}
     {inp inp' : Kernel.parse.Input} {kind : QueryKind} {params : List U32} {a1 : U32}
     {a2 : Option U32} {n : Usize} {res : QueryResultVal}
     (hpre : ev.pre.inputs iid = some inp) (hpost : ev.post.inputs iid = some inp')
@@ -258,7 +258,7 @@ theorem physicalAt_query {p : RustPrefix} {ev : CallEvent} {iid : InputId} {H : 
 
 /-- The retained observation of a call that poisoned its input. -/
 theorem InputCoupled.retainedAt {p : RustPrefix} {owners : List Nat} {ij : InputJournal}
-    {inp inp' : Kernel.parse.Input} {ev : CallEvent} {iid : InputId}
+    {inp inp' : Kernel.parse.Input} {ev : CallEvent} {iid : Leap.Statement.InputId}
     (h : InputCoupled p owners ij inp) (hk : MapKeeps inp inp')
     (hpost : ev.post.inputs iid = some inp') :
     PhysicalAt (p ++ [ev]) (.retainedPrefix p.length iid ij.H (captureArenas inp')) :=

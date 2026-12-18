@@ -172,6 +172,8 @@ struct ImageRange {
 /// are read lazily from disk on the library's first module table init and merged back on [`Rt::save_resolved_slots`].
 struct Library {
     path: std::path::PathBuf,
+    /// Any descriptor identifies the mapped library to the dynamic loader.
+    first: Option<LoadedDesc>,
     /// The number of slots of each of its modules, by position.
     nslots: Vec<usize>,
     resolved_slots: Option<Vec<Box<[u32]>>>,
@@ -377,6 +379,16 @@ fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usi
 }
 
 impl<H: Host> Rt<H> {
+    /// Drop the code pages faulted by startup initializers before forking workers. A worker
+    /// maps back only the native code it actually runs.
+    pub fn release_native_code_pages(&self) {
+        if let Some(st) = &self.native {
+            for lib in &st.libraries {
+                if let Some(desc) = lib.first { desc.release_library_code(); }
+            }
+        }
+    }
+
     /// Load the native code of the library at `lib` for the functions of modules whose IR image `source` gives as the
     /// one compiled. Library-wide inline-primitive assumptions are validated up front before admitting any module.
     /// Image-backed modules are indexed by their IR address range without touching `lean_funs` or `lean_lazy` pages;
@@ -410,6 +422,7 @@ impl<H: Host> Rt<H> {
         let nslots: Vec<usize> = modules.iter().map(LoadedDesc::nslots).collect();
         self.native.as_mut().unwrap().libraries.push(Library {
             path: lib.to_path_buf(),
+            first: modules.first().copied(),
             nslots,
             resolved_slots: None,
             resolved_loaded: false,

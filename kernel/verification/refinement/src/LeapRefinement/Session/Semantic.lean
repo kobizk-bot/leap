@@ -44,8 +44,8 @@ theorem appendSubmitted_snoc (h : HistoryCut) (pre : List SubmittedRecord) (q : 
   simp [HistoryCut.appendSubmitted, List.foldl_append]
 
 section
-variable {fullInd : Bool} {b : BuildIdentity} {A : Call → Prop} {C : RustPrefix → Diagram → Prop}
-  {M : RustPrefix → CallEvent → InputId → List SubmittedRecord → Diagram → Prop}
+variable {fullInd : Bool} {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} {C : RustPrefix → Diagram → Prop}
+  {M : RustPrefix → CallEvent → Leap.Statement.InputId → List SubmittedRecord → Diagram → Prop}
 
 theorem live_mono {p : RustPrefix} {D D' : Diagram}
     (h : ∀ iid ij, (journal p).inputs iid = some ij → D.inDom ij.H ∧ ∀ fr ∈ ij.frames, D.inDom fr.cut)
@@ -55,7 +55,7 @@ theorem live_mono {p : RustPrefix} {D D' : Diagram}
 
 /-- Settling a queue extends the diagram along it, one submission at a time, carrying the cursor. -/
 theorem settle_chain (obl : SemanticObligations fullInd b A C M)
-    {p : RustPrefix} {ev : CallEvent} {iid : InputId} {ij : InputJournal}
+    {p : RustPrefix} {ev : CallEvent} {iid : Leap.Statement.InputId} {ij : InputJournal}
     (hR : Reachable b A (p ++ [ev])) (hF : StepFacts p ev) (hj : (journal p).inputs iid = some ij)
     (hq : SettlesQueue iid ev) :
     ∀ (pre : List SubmittedRecord), (∃ rest, ij.Q = pre ++ rest) → ∀ D : Diagram,
@@ -82,11 +82,11 @@ theorem settle_chain (obl : SemanticObligations fullInd b A C M)
       · exact absurd hh hold
       · exact hW
 
-theorem SettlesQueue.unique {a a' : InputId} {ev : CallEvent} (ha : SettlesQueue a ev)
+theorem SettlesQueue.unique {a a' : Leap.Statement.InputId} {ev : CallEvent} (ha : SettlesQueue a ev)
     (hb : SettlesQueue a' ev) : a = a' :=
   Option.some.inj (ha.1.symm.trans hb.1)
 
-theorem erased_some {s0 : Journal} {dropped : List InputId} {iid : InputId} {ij : InputJournal}
+theorem erased_some {s0 : Journal} {dropped : List Leap.Statement.InputId} {iid : Leap.Statement.InputId} {ij : InputJournal}
     (h : (erasedJournal s0 dropped).inputs iid = some ij) : s0.inputs iid = some ij := by
   rw [erasedJournal_inputs] at h
   split at h
@@ -230,14 +230,14 @@ theorem SemInv.familyOK {fullInd : Bool} {C : RustPrefix → Diagram → Prop} {
 /-- Every open obligation of the M1–M3 session theorem for build `b` and alphabet `A`: the
 physical facts of each call, the semantic steps over some producer-chosen coupling and cursor,
 and the two closed transcripts. -/
-structure OpenObligations (fullInd : Bool) (b : BuildIdentity) (A : Call → Prop) : Prop where
+structure OpenObligations (fullInd : Bool) (b : Leap.Statement.BuildIdentity) (A : Leap.Statement.Call → Prop) : Prop where
   physical : PhysicalObligations b A
   semantic : ∃ (C : RustPrefix → Diagram → Prop)
-    (M : RustPrefix → CallEvent → InputId → List SubmittedRecord → Diagram → Prop),
+    (M : RustPrefix → CallEvent → Leap.Statement.InputId → List SubmittedRecord → Diagram → Prop),
     SemanticObligations fullInd b A C M
   witnesses : M1Witnesses b
 
-theorem kernel_sound_core_of_obligations {fullInd : Bool} {b : BuildIdentity} {A : Call → Prop}
+theorem kernel_sound_core_of_obligations {fullInd : Bool} {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop}
     (obl : OpenObligations fullInd b A) :
     M1Witnesses b ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned b p → Live p →
       (∀ o ∈ observations p, PhysicalAt p o) ∧
@@ -249,12 +249,12 @@ theorem kernel_sound_core_of_obligations {fullInd : Bool} {b : BuildIdentity} {A
 
 /-- The conditional session theorem: `KernelSound b A` for an M1–M3 alphabet from the open
 obligations. This is an integration theorem, not a result: its hypotheses are the open fields. -/
-theorem kernel_sound_of_obligations {b : BuildIdentity} {A : Call → Prop}
+theorem kernel_sound_of_obligations {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop}
     (obl : OpenObligations true b A) : KernelSound b A :=
   kernel_sound_core_of_obligations obl
 
 /-- The named positional variant from the open obligations with the positional inductive arm. -/
-theorem positional_sound_of_obligations {b : BuildIdentity} {A : Call → Prop}
+theorem positional_sound_of_obligations {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop}
     (obl : OpenObligations false b A) : PositionalInductiveOnlySound b A :=
   kernel_sound_core_of_obligations obl
 

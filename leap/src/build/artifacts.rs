@@ -254,6 +254,13 @@ impl Artifacts {
         self.native_with(k, module_partial_axioms(&self.partial_axioms, modules, k as u32))
     }
 
+    /// Rebuild the module descriptor for a saved kernel section. Its direct imports are settled before it is
+    /// queued, and later modules cannot add partial axioms visible to it.
+    pub(super) fn replay_section(&self, modules: &crate::modules::Modules, section: &(u32, SectionAt, bool)) -> (NativeModule, SectionAt, bool) {
+        let (index, at, cached) = section;
+        (self.native(*index as usize, modules), at.clone(), *cached)
+    }
+
     /// The dependency set's modules, whose kernel sections are `placed`, as the kernel's bootstrap replay takes them.
     pub(super) fn bootstrap_sections(&self, placed: &[SectionAt], modules: &crate::modules::Modules) -> BootstrapSections {
         let sections = placed.iter().enumerate().map(|(k, at)| {

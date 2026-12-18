@@ -1767,7 +1767,9 @@ impl Modules {
         let private_level = !self.is_module[m as usize];
         let above_exported = private_level || self.server.contains(&m);
         let mut out: Vec<EffectiveImport> = Vec::new();
-        let mut at: FxHashMap<u32, usize> = FxHashMap::default();
+        // Imports use dense module numbers. Index directly as edges revisit the
+        // same imports and upgrade their flags in the original traversal order.
+        let mut at = vec![u32::MAX; self.imports.len()];
         self.import_go(m, true, !private_level, true, false, private_level, above_exported, &mut out, &mut at);
         out
     }
@@ -1775,7 +1777,7 @@ impl Modules {
     /// (`above_exported`).
     #[allow(clippy::too_many_arguments)]
     fn import_go(&self, from: u32, import_all: bool, is_exported: bool, needs_data: bool, needs_ir_trans: bool,
-        private_level: bool, above_exported: bool, out: &mut Vec<EffectiveImport>, at: &mut FxHashMap<u32, usize>) {
+        private_level: bool, above_exported: bool, out: &mut Vec<EffectiveImport>, at: &mut [u32]) {
         for &i in &self.imports[from as usize] {
             let needs_data = needs_data && (i.public || import_all);
             let import_all = private_level || import_all && i.all;
@@ -1792,7 +1794,9 @@ impl Modules {
             } else {
                 IrPhases::Runtime
             };
-            if let Some(&k) = at.get(&i.module) {
+            let k = at[i.module as usize];
+            if k != u32::MAX {
+                let k = k as usize;
                 // Already imported: bump its flags, and its closure's when they change.
                 let e = out[k];
                 let bumped = EffectiveImport {
@@ -1815,7 +1819,7 @@ impl Modules {
             let e = EffectiveImport { module: i.module, import_all, is_exported, is_meta: i.meta, ir_phases, has_data: needs_data, needs_ir_trans };
             // Its imports come first; Lean numbers a module after them.
             self.import_go(i.module, import_all, is_exported, needs_data, needs_ir_trans, private_level, above_exported, out, at);
-            at.insert(i.module, out.len());
+            at[i.module as usize] = out.len() as u32;
             out.push(e);
         }
     }

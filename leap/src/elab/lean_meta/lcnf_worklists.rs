@@ -596,7 +596,7 @@ enum Branch {
 
 enum Node {
     Lets { range: Range<usize>, k: u32 },
-    Fdecl { value: u32, k: u32 },
+    Fdecl { fn_idx: Option<usize>, value: u32, k: u32 },
     Jmp { fn_idx: usize, args: SmallVec<[u32; 4]>, fun_args: SmallVec<[u32; 2]> },
     Cases { discr: u32, alts: SmallVec<[Branch; 4]> },
     Ret(u32),
@@ -606,7 +606,6 @@ enum Node {
 struct ProgFn {
     params: SmallVec<[u32; 4]>,
     body: u32,
-    reset: SmallVec<[u32; 4]>,
 }
 
 struct Prog {
@@ -728,29 +727,6 @@ impl ProgBuilder {
         }
     }
 
-    fn reset_params(mut c: Ref<'_>, acc: &mut Vec<Obj<FVarId>>) -> R<()> {
-        loop {
-            match c.tag() {
-                0 => c = c.field(1),
-                1 | 2 => {
-                    let ps = c.field(0).field(2);
-                    for i in 0..ps.array_size() {
-                        acc.push(as_name(ps.array_get(i).field(0))?.to_owned());
-                    }
-                    c = c.field(1);
-                }
-                4 => {
-                    let alts = c.field(0).field(3);
-                    for i in 0..alts.array_size() {
-                        Self::reset_params(raw_alt_code(alts.array_get(i)), acc)?;
-                    }
-                    return Ok(());
-                }
-                _ => return Ok(()),
-            }
-        }
-    }
-
     fn var<C: Core>(
         &mut self,
         rt: &mut Rt<H<C>>,
@@ -809,14 +785,8 @@ impl ProgBuilder {
             params.push(self.var(rt, env, pfv)?);
         }
         let body = self.code(rt, env, decl_owned.borrow().field(4))?;
-        let mut reset_fvs = Vec::new();
-        Self::reset_params(decl_owned.borrow().field(4), &mut reset_fvs)?;
-        let mut reset = SmallVec::with_capacity(reset_fvs.len());
-        for rfv in reset_fvs {
-            reset.push(self.var(rt, env, rfv.borrow())?);
-        }
         let fn_idx = self.funs.len();
-        self.funs.push(ProgFn { params, body, reset });
+        self.funs.push(ProgFn { params, body });
         if let Some(entry) = self
             .fun_of
             .find_mut(h, |&(eh, ref k, _)| eh == h && (k.borrow().same(fv) || lean_rt::name::eq(k.borrow(), fv)))
@@ -942,18 +912,19 @@ impl ProgBuilder {
                 let i = self.var(rt, env, dfv)?;
                 let fn_slot = self.var_fun[i as usize];
                 let dval = d.field(4);
-                let val_node = if let Some(fd_raw) = raw_fvar_hashmap_find(env.fun_decls, dfv) {
+                let (fdecl_idx, val_node) = if let Some(fd_raw) = raw_fvar_hashmap_find(env.fun_decls, dfv) {
                     if fn_slot != 0 && !fd_raw.is_scalar() && fd_raw.field(4).same(dval) {
-                        self.funs[(fn_slot - 1) as usize].body
+                        let idx = (fn_slot - 1) as usize;
+                        (Some(idx), self.funs[idx].body)
                     } else {
-                        self.code(rt, env, dval)?
+                        (None, self.code(rt, env, dval)?)
                     }
                 } else {
-                    self.code(rt, env, dval)?
+                    (None, self.code(rt, env, dval)?)
                 };
                 let next = self.code(rt, env, c.field(1))?;
                 let id = self.nodes.len() as u32;
-                self.nodes.push(Node::Fdecl { value: val_node, k: next });
+                self.nodes.push(Node::Fdecl { fn_idx: fdecl_idx, value: val_node, k: next });
                 id
             }
             3 => {
@@ -1094,9 +1065,34 @@ struct BranchInterp<'a> {
     ctors: &'a CtorTable,
     vals: Vec<RsVal>,
     fun_vals: Vec<RsVal>,
+    /// Dirty local `fun`/`jp` indices queued for worklist evaluation (drained in descending
+    /// `fn_idx` order = caller-before-callee topological order).
+    dirty_funs: Vec<u64>,
 }
 
 impl<'a> BranchInterp<'a> {
+    #[inline]
+    fn mark_dirty(&mut self, fn_idx: usize) {
+        let wi = fn_idx >> 6;
+        if wi >= self.dirty_funs.len() {
+            self.dirty_funs.resize(wi + 1, 0);
+        }
+        self.dirty_funs[wi] |= 1u64 << (fn_idx & 63);
+    }
+
+    #[inline]
+    fn pop_highest_dirty(&mut self) -> Option<usize> {
+        for wi in (0..self.dirty_funs.len()).rev() {
+            let w = self.dirty_funs[wi];
+            if w != 0 {
+                let bit = 63 - w.leading_zeros() as usize;
+                self.dirty_funs[wi] = w & !(1u64 << bit);
+                return Some((wi << 6) | bit);
+            }
+        }
+        None
+    }
+
     #[inline]
     fn update(&mut self, x: u32, v: RsVal) {
         let slot = &mut self.vals[x as usize];
@@ -1155,50 +1151,42 @@ impl<'a> BranchInterp<'a> {
         ret
     }
 
-    fn enter(&mut self, p: &Prog, cur: usize, fn_idx: usize) {
-        for &r in &p.funs[fn_idx].reset {
-            self.vals[r as usize] = RsVal::Bot;
-        }
-        let body = p.funs[fn_idx].body;
-        self.run_node(p, cur, body);
-    }
-
-    fn handle_var(&mut self, p: &Prog, cur: usize, x: u32) {
+    fn handle_var(&mut self, p: &Prog, x: u32) {
         let fn_slot = p.var_fun[x as usize];
         if fn_slot != 0 {
             let fn_idx = (fn_slot - 1) as usize;
             if self.update_params_top(&p.funs[fn_idx].params) {
-                self.enter(p, cur, fn_idx);
+                self.mark_dirty(fn_idx);
             }
         }
     }
 
-    fn handle_args(&mut self, p: &Prog, cur: usize, fs: &[u32]) {
+    fn handle_args(&mut self, p: &Prog, fs: &[u32]) {
         for &x in fs {
-            self.handle_var(p, cur, x);
+            self.handle_var(p, x);
         }
     }
 
-    fn call(&mut self, p: &Prog, cur: usize, fn_idx: usize, args: &[u32]) {
+    fn call(&mut self, p: &Prog, fn_idx: usize, args: &[u32]) {
         if self.update_params(&p.funs[fn_idx].params, args) {
-            self.enter(p, cur, fn_idx);
+            self.mark_dirty(fn_idx);
         }
     }
 
-    fn eval_let_value(&mut self, p: &Prog, cur: usize, lv: &LetV) -> RsVal {
+    fn eval_let_value(&mut self, p: &Prog, lv: &LetV) -> RsVal {
         match lv {
             LetV::Value(v) => v.clone(),
             LetV::Proj(idx, s) => self.vals[*s as usize].proj(self.ctors, *idx),
             LetV::Const(fs, v) => {
-                self.handle_args(p, cur, fs);
+                self.handle_args(p, fs);
                 v.clone()
             }
             LetV::FunVal(fs, idx) => {
-                self.handle_args(p, cur, fs);
+                self.handle_args(p, fs);
                 self.fun_vals[*idx].clone()
             }
             LetV::Ctor(cid, fs, fields) => {
-                self.handle_args(p, cur, fs);
+                self.handle_args(p, fs);
                 let mut fvals = Vec::with_capacity(fields.len());
                 for &f in fields {
                     fvals.push(self.vals[f as usize].clone());
@@ -1206,35 +1194,41 @@ impl<'a> BranchInterp<'a> {
                 RsVal::Ctor(*cid, fvals)
             }
             LetV::Fvar(_, fs, _) => {
-                self.handle_args(p, cur, fs);
+                self.handle_args(p, fs);
                 RsVal::Top
             }
         }
     }
 
-    fn run_node(&mut self, p: &Prog, cur: usize, mut node_id: u32) {
+    fn run_node(&mut self, p: &Prog, cur: usize, mut node_id: u32, is_initial: bool) {
         loop {
             match &p.nodes[node_id as usize] {
                 Node::Lets { range, k } => {
                     for li in &p.lets[range.clone()] {
-                        let v = self.eval_let_value(p, cur, &li.v);
+                        let v = self.eval_let_value(p, &li.v);
                         self.update(li.x, v);
                         if let LetV::Fvar(args, _, f) = &li.v {
                             let fn_slot = p.var_fun[*f as usize];
                             if fn_slot != 0 {
-                                self.call(p, cur, (fn_slot - 1) as usize, args);
+                                self.call(p, (fn_slot - 1) as usize, args);
                             }
                         }
                     }
                     node_id = *k;
                 }
-                Node::Fdecl { value, k } => {
-                    self.run_node(p, cur, *value);
+                Node::Fdecl { fn_idx, value, k } => {
+                    if is_initial {
+                        self.run_node(p, cur, *value, true);
+                    } else if let Some(idx) = *fn_idx {
+                        self.mark_dirty(idx);
+                    } else {
+                        self.run_node(p, cur, *value, false);
+                    }
                     node_id = *k;
                 }
                 Node::Jmp { fn_idx, args, fun_args } => {
-                    self.handle_args(p, cur, fun_args);
-                    self.call(p, cur, *fn_idx, args);
+                    self.handle_args(p, fun_args);
+                    self.call(p, *fn_idx, args);
                     return;
                 }
                 Node::Cases { discr, alts } => {
@@ -1251,17 +1245,17 @@ impl<'a> BranchInterp<'a> {
                                         self.update(param, RsVal::Top);
                                     }
                                 }
-                                self.run_node(p, cur, *body);
+                                self.run_node(p, cur, *body, is_initial);
                             }
                             Branch::Default { body } => {
-                                self.run_node(p, cur, *body);
+                                self.run_node(p, cur, *body, is_initial);
                             }
                         }
                     }
                     return;
                 }
                 Node::Ret(x) => {
-                    self.handle_var(p, cur, *x);
+                    self.handle_var(p, *x);
                     let val = self.vals[*x as usize].clone();
                     let old = std::mem::replace(&mut self.fun_vals[cur], RsVal::Bot);
                     self.fun_vals[cur] = RsVal::widen(self.ctors, val, old);
@@ -1279,8 +1273,15 @@ impl<'a> BranchInterp<'a> {
         for &param in &p.params {
             self.vals[param as usize] = RsVal::Top;
         }
+        self.dirty_funs.clear();
         match p.body {
-            Some(body) => self.run_node(p, cur, body),
+            Some(body) => {
+                self.run_node(p, cur, body, true);
+                while let Some(fn_idx) = self.pop_highest_dirty() {
+                    let fbody = p.funs[fn_idx].body;
+                    self.run_node(p, cur, fbody, false);
+                }
+            }
             None => {
                 let old = std::mem::replace(&mut self.fun_vals[cur], RsVal::Bot);
                 self.fun_vals[cur] = RsVal::widen(self.ctors, RsVal::Top, old);
@@ -1500,7 +1501,7 @@ fn lcnf_decl_elim_dead_branches<C: Core>(rt: &mut Rt<H<C>>, args: &[u64]) -> R<u
         .iter()
         .map(|d| if raw_sig_safe(d.borrow().field(0)) { RsVal::Bot } else { RsVal::Top })
         .collect();
-    let mut interp = BranchInterp { ctors: &ctors, vals: Vec::new(), fun_vals: init_fun_vals };
+    let mut interp = BranchInterp { ctors: &ctors, vals: Vec::new(), fun_vals: init_fun_vals, dirty_funs: Vec::new() };
     let mut last: Vec<Option<Vec<RsVal>>> = vec![None; n];
     while let Some(i) = dirty.pop_first() {
         let Some(p) = progs[i].as_ref() else { continue };

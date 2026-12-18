@@ -1022,16 +1022,17 @@ impl Parsers {
         let split = order.iter().position(|m| !self.bases_dependency(m)).unwrap_or(order.len());
         let prefix: Vec<String> = order[..split].iter().map(|m| m.to_string()).collect();
         if self.lane_mode {
-            let mut scope = if let Some(s) = self.bases.get(&prefix) {
-                s.clone()
+            // A source module with no parser entries disappears from the order when
+            // restored. Its dependencies can then extend the planned prefix.
+            let (mut scope, from) = if let Some(s) = self.bases.get(&prefix) {
+                (s.clone(), split)
             } else {
-                let mut scope = self.builtin.clone();
-                for m in &order[..split] {
-                    self.apply_module(src, export, &mut scope, m, Failures::Keep);
-                }
-                scope
+                self.bases.iter()
+                    .filter(|(p, _)| prefix.starts_with(p))
+                    .max_by_key(|(p, _)| p.len())
+                    .map_or_else(|| (self.builtin.clone(), 0), |(p, s)| (s.clone(), p.len()))
             };
-            for m in &order[split..] {
+            for m in &order[from..] {
                 self.apply_module(src, export, &mut scope, m, Failures::Keep);
             }
             return scope;
@@ -1560,6 +1561,36 @@ mod tests {
         let b = parsers.scopes[&(a, "B".to_owned())];
         let c = parsers.scopes[&(b, "C".to_owned())];
         assert!(parsers.layers[c].is_none());
+    }
+
+    #[test]
+    fn empty_project_import_extends_the_warmed_dependency_prefix() {
+        let mut names = Names::new();
+        let ns = names.of("X");
+        let mut parsers = Parsers::empty(&mut names);
+        let exprs = Exprs::new(Base::default(), vec![], vec![], vec![]);
+        let env = Env::new(vec![]);
+        let mut tables = Plain { names: &mut names, ex: &exprs, env: &env, ns: &TopScope };
+        let mut src = Src::new(&mut tables, None);
+        let mut export = Export::default();
+        for module in ["A", "B", "C"] {
+            export.add(module.to_owned(), Module {
+                entries: vec![(Some(ns), Entry::Token(module.into()))],
+                ..Module::default()
+            });
+        }
+        parsers.dependencies(&export);
+        parsers.warm(&mut src, &export, &[vec!["A".into()], vec!["A".into(), "C".into()]]);
+        export.add("Bridge".into(), Module::default());
+        export.mark_empty_built("Bridge");
+        parsers.layer_for_lane();
+        let imports = ["A", "Bridge", "B"].map(|m| Import { module: m.into(), exported: true, all: false });
+        let scope = parsers.scope(&mut src, &export, &imports, true);
+        let tokens: Vec<_> = scope.scoped[&ns].iter().map(|entry| match entry {
+            Scoped::Token(token) => token.as_str(),
+            _ => unreachable!(),
+        }).collect();
+        assert_eq!(tokens, ["A", "B"]);
     }
 }
 

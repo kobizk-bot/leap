@@ -4,7 +4,7 @@ import ReleaseAudit.Coverage
 namespace ReleaseAudit
 open Aeneas Aeneas.Std Leap.EndStatement Leap.Statement Layered.Stateful Layered.Host
 
-/-- Every `AbiEntry` permitted by `InventoryModeledM6`: the session entries, the fifteen M6-only
+/-- Every `AbiEntry` permitted by `MultiProcess.ConsumerCallsCovered`: the session entries, the fifteen M6-only
 entries, and the stateless exempt entry `.snapshotPath`. -/
 def modeledEntriesM6 : List AbiEntry :=
   .snapshotPath ::
@@ -16,27 +16,27 @@ def modeledEntriesM6 : List AbiEntry :=
        .snapshotFreeze, .snapshotThaw,
        .checkerPool, .checkersClone, .bindCheckers])
 
-private theorem callM6_entry_mem (c : CallM6) : c.entry ∈ modeledEntriesM6 := by
+private theorem callM6_entry_mem (c : MultiProcess.Call) : c.entry ∈ modeledEntriesM6 := by
   cases c with
   | session s =>
-    simp only [CallM6.entry, modeledEntriesM6, List.mem_cons, List.mem_append]
+    simp only [MultiProcess.Call.entry, modeledEntriesM6, List.mem_cons, List.mem_append]
     right; left
     cases s with
     | inspect _ op => cases op <;> simp only [Call.entry] <;> decide
     | viewOp _ op => cases op <;> simp only [Call.entry] <;> decide
     | _ => simp only [Call.entry]; decide
   | _ =>
-    simp only [CallM6.entry, modeledEntriesM6, List.mem_cons, List.mem_append]
+    simp only [MultiProcess.Call.entry, modeledEntriesM6, List.mem_cons, List.mem_append]
     right; right
     decide
 
-/-- Decidable check spanning both complete consumer inventories against `InventoryModeledM6`,
-using actual `CallM6` constructors as witnesses plus the explicit `.snapshotPath` exemption.
-Note: `InventoryModeledM6` (`DagSim.lean`) is an applicability check beside `kernel_sound_dag`. -/
+/-- Decidable check spanning both complete consumer inventories against `MultiProcess.ConsumerCallsCovered`,
+using actual `MultiProcess.Call` constructors as witnesses plus the explicit `.snapshotPath` exemption.
+Note: `MultiProcess.ConsumerCallsCovered` (`MultiProcessAPI.lean`) is an applicability check beside `Leap.Statement.MultiProcess.kernel_sound`. -/
 theorem inventoryModeledM6_iff (b : BuildIdentity) :
-    InventoryModeledM6 b ↔
+    MultiProcess.ConsumerCallsCovered b ↔
       (b.elaborator.inventory ++ b.cli.inventory).all (modeledEntriesM6.contains ·) = true := by
-  simp only [InventoryModeledM6, List.all_eq_true, List.mem_append, List.contains_iff_mem]
+  simp only [MultiProcess.ConsumerCallsCovered, List.all_eq_true, List.mem_append, List.contains_iff_mem]
   constructor
   · intro h e he
     rcases h e he with rfl | ⟨c, rfl⟩
@@ -79,15 +79,15 @@ theorem inventoryModeledM6_iff (b : BuildIdentity) :
       · exact ⟨.cloneCheckers 0, rfl⟩
       · exact ⟨.bindCheckers 0 0, rfl⟩
 
-/-- Negative check: `Input::count` (`.count`) is explicitly rejected by `InventoryModeledM6`. -/
+/-- Negative check: `Input::count` (`.count`) is explicitly rejected by `MultiProcess.ConsumerCallsCovered`. -/
 theorem modeledEntriesM6_rejects_count : modeledEntriesM6.contains .count = false := by
   decide
 
 /-- Negative check: any build whose elaborator or CLI inventory contains `.count` fails
-`InventoryModeledM6`. -/
+`MultiProcess.ConsumerCallsCovered`. -/
 theorem not_inventoryModeledM6_of_count (b : BuildIdentity)
     (hc : AbiEntry.count ∈ b.elaborator.inventory ∨ AbiEntry.count ∈ b.cli.inventory) :
-    ¬ InventoryModeledM6 b := by
+    ¬ MultiProcess.ConsumerCallsCovered b := by
   intro h
   have hall := (inventoryModeledM6_iff b).mp h
   rw [List.all_eq_true] at hall
@@ -146,9 +146,9 @@ private partial def withSymbolicCtors {α : Type} (indName : Name) (k : Expr →
           let fvTy ← inferType fv
           match fvTy.getAppFn.constName? with
           | some sub =>
-            if sub == ``Leap.EndStatement.Call ||
-               sub == ``Leap.EndStatement.InspectOp ||
-               sub == ``Leap.EndStatement.ViewCallOp then
+            if sub == ``Leap.Statement.Call ||
+               sub == ``Leap.Statement.InspectOp ||
+               sub == ``Leap.Statement.ViewCallOp then
               let nested ← withSymbolicCtors sub fun subExpr =>
                 expand (idx + 1) (args.push subExpr)
               return nested.flatten
@@ -170,10 +170,10 @@ constructors directly from Lean using free-variable symbolic constructors of `Ca
 elab "#audit_abi_mapping " path:str : command => do
   let rows ← liftTermElabM do
     let env ← getEnv
-    let some (.inductInfo abiInfo) := env.find? ``Leap.EndStatement.AbiEntry
+    let some (.inductInfo abiInfo) := env.find? ``Leap.Statement.AbiEntry
       | throwError "AbiEntry inductive not found"
-    let callRows ← withSymbolicCtors ``Layered.Stateful.CallM6 fun cExpr => do
-      let entryVal ← whnf (mkApp (mkConst ``Layered.Stateful.CallM6.entry) cExpr)
+    let callRows ← withSymbolicCtors ``Leap.Statement.MultiProcess.Call fun cExpr => do
+      let entryVal ← whnf (mkApp (mkConst ``Leap.Statement.MultiProcess.Call.entry) cExpr)
       let .const abiCtor _ := entryVal.getAppFn
         | throwError "expected AbiEntry constructor, got {entryVal}"
       let argsTy := mkApp (mkConst ``Layered.Host.SimpleArgsM6) cExpr
@@ -192,8 +192,8 @@ elab "#audit_abi_mapping " path:str : command => do
       rows := rows.push s!"{abiShort}\t{kShort}\tmodeled"
     -- Verify the two non-CallM6 AbiEntry constants exist in the extracted Kernel environment.
     for (abiCtor, kDecl, status) in
-        #[(``Leap.EndStatement.AbiEntry.snapshotPath, ``snapshot.path, "exempt"),
-          (``Leap.EndStatement.AbiEntry.count, ``Kernel.parse.Input.impl.count, "rejected")] do
+        #[(``Leap.Statement.AbiEntry.snapshotPath, ``snapshot.path, "exempt"),
+          (``Leap.Statement.AbiEntry.count, ``Kernel.parse.Input.impl.count, "rejected")] do
       unless env.contains kDecl do
         throwError "extracted constant {kDecl} not found in environment"
       let abiShort := abiCtor.eraseMacroScopes.getString!

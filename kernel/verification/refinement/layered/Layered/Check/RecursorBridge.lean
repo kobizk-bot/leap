@@ -15,7 +15,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext ExprDenotes liftFree
     denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
@@ -29,7 +29,7 @@ theorem exprDenotes_levelShift {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {n0 : U32} (hnd : ps.Nodup) (hnd' : (n0 :: ps).Nodup)
-    {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)} {h : U32} {e : Expr ζ ps.length k}
+    {k m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : U32 → Option (Var k)} {h : U32} {e : Expr ζ ps.length k}
     {raw : RawTerm} (hd : ExprDenotes E K B nodes levels ps hnd Ξ φ h e) (hr : RawTermDenotes nodes h raw)
     (hok : raw.LevelsOK (fun l => ∃ u, UnivDenotes levels ps hnd l u)) :
     ExprDenotes E K B nodes levels (n0 :: ps) hnd'
@@ -386,7 +386,7 @@ theorem family_tail_read {L : LogicalWorld} {k m : Nat} (hm : 0 + k = m) {ty : U
 /-- A head applied to free locals reads as the head's reading applied to the locals' variables. -/
 theorem exprDenotes_freeSpine {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
-    {hnodup : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)} :
+    {hnodup : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)} :
     ∀ {xs : List U32} {vs : List (Var n)}, List.Forall₂ (fun x v => φ x = some v) xs vs →
     ∀ {h : RawTerm} {h' : Expr ζ ps.length n},
       (∀ hh, RawTermDenotes nodes hh h →
@@ -610,7 +610,7 @@ theorem bindRaw_weaken_mid {L : LogicalWorld} {n N : Nat} {Γ : Metalean.Ctx L.�
     (hφ : ∀ fv v, φP fv = some v → φC fv = some ⟨v.val, by have := Tele.le X; omega⟩) :
     ∀ (qs : List (U32 × RawTerm)) (clos clos' : List U32) (Δpre : Metalean.Ctx L.ζ L.ps.length n (n + clos.length))
       (Δ : Metalean.Ctx L.ζ L.ps.length (n + clos.length) (n + clos'.length)) {m' : Nat}
-      (Ξ' : LocalTele L.ζ L.ps.length (n + clos'.length) m'),
+      (Ξ' : Leap.EndStatement.LocalContext L.ζ L.ps.length (n + clos'.length) m'),
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φP clos (varTele (Γ ++ Δpre)) qs clos' Δ Ξ' →
       L.E[(Γ ++ Δpre) ++ Δ] ⊢ ok → clos.Nodup →
       (∀ q ∈ qs, q.2.maxBound = 0) → (∀ q ∈ qs, φC q.1 = none) →
@@ -687,9 +687,9 @@ theorem BindRawDenotes.snoc {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {φ₀ : U32 → Option (Var k)}
-    {m m' : Nat} {clos clos' : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+    {m m' : Nat} {clos clos' : List U32} {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m}
     {xs : List (U32 × RawTerm)} {Δ : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length)}
-    {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'}
+    {Ξ' : Leap.EndStatement.LocalContext ζ ps.length (k + clos'.length) m'}
     (h : BindRawDenotes E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ')
     {xi : U32} {rT : RawTerm} {ty : U32} {A : Expr ζ ps.length (k + clos'.length)}
     (hxiFresh : φ₀ xi = none) (hxiNot : xi ∉ clos') (hTyR : RawTermDenotes nodes ty rT)
@@ -740,7 +740,7 @@ theorem motive_read {L : LogicalWorld} {K0 : Nat} {φC : U32 → Option (Var K0)
 /-- **A major premise's type.** The family constant at its level list applied to the parameter and index
 locals reads, when the constant resolves to the family and its levels read as `ls`, as the family's head applied to
 the locals' variables. -/
-theorem major_read {L : LogicalWorld} {n m : Nat} {Ξ : LocalTele L.ζ L.ps.length n m}
+theorem major_read {L : LogicalWorld} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n m}
     {φ : U32 → Option (Var n)} {cname : U32} {us : List U32} {occ : Occurrence} {rc : RoleCoord (ζ := L.ζ)}
     {ls : List (Level L.ps.length)} {t : Expr L.ζ L.ps.length 0}
     (hres : L.B.resolve cname = some occ) (hco : L.B.coord occ = some rc)
@@ -995,7 +995,7 @@ theorem BindRawDenotes.rebase {L : LogicalWorld} {k : Nat} {φ₀ : U32 → Opti
     ∀ (qs : List (U32 × RawTerm)) (clos clos' : List U32)
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 (k + S.length + clos.length))
       (Δ : Metalean.Ctx L.ζ L.ps.length (k + S.length + clos.length) (k + S.length + clos'.length)) {m' : Nat}
-      (Ξ' : LocalTele L.ζ L.ps.length (k + S.length + clos'.length) m')
+      (Ξ' : Leap.EndStatement.LocalContext L.ζ L.ps.length (k + S.length + clos'.length) m')
       (h₁ : k + S.length + clos.length = k + (clos ++ S).length)
       (h₂ : k + S.length + clos'.length = k + (clos' ++ S).length),
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup (extendFreeStack φ₀ S) clos (varTele Γ) qs
@@ -1054,18 +1054,18 @@ inductive BindRawDenotesC {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
     (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
     (ps : List U32) (hnodup : ps.Nodup) {k : Nat} (φ₀ : U32 → Option (Var k)) :
     {m m' : Nat} → (clos : List U32) →
-    LocalTele ζ ps.length (k + clos.length) m →
+    Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m →
     List (U32 × RawTerm) →
     (clos' : List U32) →
     Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length) →
-    LocalTele ζ ps.length (k + clos'.length) m' → Prop where
-  | nil {m : Nat} {clos : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m} :
+    Leap.EndStatement.LocalContext ζ ps.length (k + clos'.length) m' → Prop where
+  | nil {m : Nat} {clos : List U32} {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m} :
       BindRawDenotesC E K B nodes levels ps hnodup φ₀ clos Ξ List.nil clos .nil Ξ
-  | cons {m m' : Nat} {clos : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+  | cons {m m' : Nat} {clos : List U32} {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m}
       {xi : U32} {rT : RawTerm} {A : Expr ζ ps.length (k + clos.length)}
       {rest : List (U32 × RawTerm)} {clos' : List U32}
       {Δ_rest : Metalean.Ctx ζ ps.length (k + (xi :: clos).length) (k + clos'.length)}
-      {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'} :
+      {Ξ' : Leap.EndStatement.LocalContext ζ ps.length (k + clos'.length) m'} :
       φ₀ xi = none → xi ∉ clos →
       (∀ h, RawTermDenotes nodes h (closeStack rT clos 0) →
         ExprDenotes E K B nodes levels ps hnodup Ξ (liftFreeN clos.length φ₀) h A ∧ ExprProjTeleOK E B nodes h A) →
@@ -1078,9 +1078,9 @@ theorem BindRawDenotes.closed {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {φ₀ : U32 → Option (Var k)}
-    {m m' : Nat} {clos clos' : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+    {m m' : Nat} {clos clos' : List U32} {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m}
     {xs : List (U32 × RawTerm)} {Δ : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length)}
-    {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'}
+    {Ξ' : Leap.EndStatement.LocalContext ζ ps.length (k + clos'.length) m'}
     (h : BindRawDenotes E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ') :
     (∀ x ∈ clos, φ₀ x = none) → clos.Nodup →
     BindRawDenotesC E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ' := by

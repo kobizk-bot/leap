@@ -152,11 +152,11 @@ theorem realizes_pred_seed :
     Realizes Pred.seed.E (Roles.ofModel Pred.seed.ρ) ([] : List Decl) where
   declared _ h := by cases h
   kinds _ h := by cases h
-  count := rfl
-  position _ h := by cases h
-  named _ _ h := by cases h
+  entryCount := rfl
+  preservesOrder _ h := by cases h
+  allNamesAccountedFor _ _ h := by cases h
   axioms η := by cases η with | there η => cases η
-  outside _ h := by cases h
+  unsafeExcluded _ h := by cases h
 
 /-! ### `EnvExtends` across `extendPred` -/
 
@@ -395,7 +395,7 @@ theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Sign
     · exact KindOK.map hext (hreal.kinds d' h hs)
     · simp only [List.mem_singleton] at h; subst h; exact hkind
   · rw [hfilt, List.length_append, List.length_singleton]
-    have := hreal.count
+    have := hreal.entryCount
     simp only [Sigs.length]
     omega
   · intro i hi
@@ -410,7 +410,7 @@ theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Sign
       rw [hcoord] at hrc; simp only [hsn, ↓reduceIte] at hrc
       obtain ⟨rc₀, hrc₀, rfl⟩ := Option.map_eq_some_iff.mp hrc
       rw [Layered.Check.roleCoord_entryIndex_map]
-      exact hreal.position i hlt s hss rc₀ hrc₀
+      exact hreal.preservesOrder i hlt s hss rc₀ hrc₀
     · have hi' : i = (ds.filter Decl.addsEntry).length := by
         simp only [List.length_append, List.length_singleton] at hi; omega
       subst hi'
@@ -421,7 +421,7 @@ theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Sign
       subst hss
       rw [hcoord] at hrc; simp only [↓reduceIte] at hrc
       cases hrc
-      have := hreal.count
+      have := hreal.entryCount
       rw [hidx]
       omega
   · intro n rc hrc
@@ -432,7 +432,7 @@ theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Sign
         by rw [hsigs]; simp⟩
     · simp only [hn, ↓reduceIte] at hrc
       obtain ⟨rc₀, hrc₀, rfl⟩ := Option.map_eq_some_iff.mp hrc
-      rcases hreal.named n rc₀ hrc₀ with ⟨d', hd', hs, hmem⟩ | ⟨ι, η, s, rfl⟩
+      rcases hreal.allNamesAccountedFor n rc₀ hrc₀ with ⟨d', hd', hs, hmem⟩ | ⟨ι, η, s, rfl⟩
       · exact Or.inl ⟨d', List.mem_append_left _ hd', hs, hmem⟩
       · exact Or.inr ⟨ι, η.map _, s, rfl⟩
   · intro nl η
@@ -450,7 +450,7 @@ theorem realizes_snoc_general (P : Pred) {ds : List Decl} {d : Decl} {sig : Sign
   · intro d' hd' hs s hss
     rcases List.mem_append.mp hd' with h | h
     · rw [hcoord]; simp only [hfreshAll d' h hs s hss, ↓reduceIte]
-      have := hreal.outside d' h hs s hss
+      have := hreal.unsafeExcluded d' h hs s hss
       change P.ρ.coord s.name = none at this
       rw [this]; rfl
     · simp only [List.mem_singleton] at h; subst h; rw [hsafe] at hs; cases hs
@@ -500,14 +500,14 @@ theorem declared_of_rowReadsT_no_val (P : Pred) {sig : Signature} {r : Row}
   obtain ⟨rc, hnd, ty₀, u, hc, hrd, -, htyp, hden, -⟩ := hr
   have hrd' : Reads P.E (Roles.ofModel P.ρ) r.params .nil r.type ty₀ := (reads_iff_model hnd).mpr hrd
   have hsub : ∀ e : Expr P.ζ r.params.length 0,
-      e.subst (LocalTele.nil : LocalTele P.ζ r.params.length 0 0).letSubst = e :=
+      e.subst (LocalContext.nil : LocalContext P.ζ r.params.length 0 0).letSubst = e :=
     fun e => Expr.subst_closed (n := 0) e _
   obtain ⟨t, ht, htt⟩ := hden (ownLevels r.params.length) (ownLevels_spec _).1
   have htt' : P.E[.nil] ⊢ t : ty₀ := by
     have h := htt
     simp only [(ownLevels_spec _).2, Expr.instL_param] at h
     exact h
-  have hΓ : P.E[(LocalTele.nil : LocalTele P.ζ r.params.length 0 0).toCtx] ⊢ ok := Tele.Forall.nil
+  have hΓ : P.E[(LocalContext.nil : LocalContext P.ζ r.params.length 0 0).toCtx] ⊢ ok := Tele.Forall.nil
   refine ⟨hnd, ty₀, t, u, ⟨hrd', by rw [hsub]; exact htyp, fun r' h2 => ?_⟩, by simp, ?_, htt',
     by simp⟩
   · exact Reads.coherent P.wf hnd hΓ hrd' h2 (by rw [hsub]; exact htyp)
@@ -541,16 +541,16 @@ theorem Realizes.snoc_flagged {ζ : Sigs} {E : Env ζ} {ρ : Roles E}
     · exact h
     · simp only [List.mem_singleton] at h; subst h; rw [hflag] at hs; cases hs
   refine ⟨fun d' hd' hs => hreal.declared d' (hmem d' hd' hs) hs,
-    fun d' hd' hs => hreal.kinds d' (hmem d' hd' hs) hs, by rw [hfilt]; exact hreal.count,
-    fun i hi => by revert hi; rw [hfilt]; exact hreal.position i, fun n rc h => ?_,
+    fun d' hd' hs => hreal.kinds d' (hmem d' hd' hs) hs, by rw [hfilt]; exact hreal.entryCount,
+    fun i hi => by revert hi; rw [hfilt]; exact hreal.preservesOrder i, fun n rc h => ?_,
     fun η => ?_, fun d' hd' hs => ?_⟩
-  · rcases hreal.named n rc h with ⟨d', hd', hs, hn⟩ | h
+  · rcases hreal.allNamesAccountedFor n rc h with ⟨d', hd', hs, hn⟩ | h
     · exact Or.inl ⟨d', List.mem_append_left _ hd', hs, hn⟩
     · exact Or.inr h
   · obtain ⟨s, hs, hc⟩ := hreal.axioms η
     exact ⟨s, List.mem_append_left _ hs, hc⟩
   · rcases List.mem_append.mp hd' with h | h
-    · exact hreal.outside d' h hs
+    · exact hreal.unsafeExcluded d' h hs
     · simp only [List.mem_singleton] at h; subst h; exact hfresh
 
 /-- Adding a safe constant declaration (`.axiom`, `.definition`, `.theorem`, `.opaque`) via
@@ -681,7 +681,7 @@ theorem realizes_addCoord_general (P : Pred) {ds : List Decl} {d : Decl} {sig : 
     rcases List.mem_append.mp hd' with h | h
     · exact KindOK.map hext (hreal.kinds d' h hs)
     · simp only [List.mem_singleton] at h; subst h; exact hkind
-  · rw [hfilt]; exact hreal.count
+  · rw [hfilt]; exact hreal.entryCount
   · intro i hi
     revert hi
     rw [hfilt]
@@ -689,7 +689,7 @@ theorem realizes_addCoord_general (P : Pred) {ds : List Decl} {d : Decl} {sig : 
     have hd' := List.mem_filter.mp (List.getElem_mem hi)
     have hsn := hne _ hd'.1 (hsafeOf _ hd'.2) s hss
     rw [hcoord] at hrc; simp only [hsn, ↓reduceIte] at hrc
-    exact hreal.position i hi s hss rc hrc
+    exact hreal.preservesOrder i hi s hss rc hrc
   · intro n rc hrc
     rw [hcoord] at hrc
     by_cases hn : n = sig.name
@@ -697,7 +697,7 @@ theorem realizes_addCoord_general (P : Pred) {ds : List Decl} {d : Decl} {sig : 
       exact Or.inl ⟨d, List.mem_append_right _ (List.mem_singleton_self _), hsafe,
         by rw [hsigs]; simp⟩
     · simp only [hn, ↓reduceIte] at hrc
-      rcases hreal.named n rc hrc with ⟨d', hd', hs, hmem⟩ | h
+      rcases hreal.allNamesAccountedFor n rc hrc with ⟨d', hd', hs, hmem⟩ | h
       · exact Or.inl ⟨d', List.mem_append_left _ hd', hs, hmem⟩
       · exact Or.inr h
   · intro nl η
@@ -709,7 +709,7 @@ theorem realizes_addCoord_general (P : Pred) {ds : List Decl} {d : Decl} {sig : 
   · intro d' hd' hs s hss
     rcases List.mem_append.mp hd' with h | h
     · rw [hcoord]; simp only [hfreshAll d' h hs s hss, ↓reduceIte]
-      exact hreal.outside d' h hs s hss
+      exact hreal.unsafeExcluded d' h hs s hss
     · simp only [List.mem_singleton] at h; subst h; rw [hsafe] at hs; cases hs
 
 /-- Adding a non-type quotient member (`.ctor`, `.lift`, `.ind`) via `extendQuot` preserves `Realizes`.
@@ -909,7 +909,7 @@ theorem extendBlock_realizes (P : Pred) {es : List Entry}
         obtain ⟨h1, h2, h3, -, hc, hctors⟩ := htypes i
         exact ⟨h1, h2, h3, hc, fun j => ⟨(hctors j).1, (hctors j).2.1⟩⟩
     · rw [hfilt, List.length_append, List.length_singleton]
-      have := hreal.count
+      have := hreal.entryCount
       simp only [Sigs.length]
       omega
     · intro i hi
@@ -924,7 +924,7 @@ theorem extendBlock_realizes (P : Pred) {es : List Entry}
         rw [hc1 _ _ hrc₀] at hrc
         cases hrc
         rw [Layered.Check.roleCoord_entryIndex_map]
-        exact hreal.position i hlt s hss rc₀ hrc₀
+        exact hreal.preservesOrder i hlt s hss rc₀ hrc₀
       · have hi' : i = ((es.map (·.decl)).filter Decl.addsEntry).length := by
           simp only [List.length_append, List.length_singleton] at hi; omega
         subst hi'
@@ -934,12 +934,12 @@ theorem extendBlock_realizes (P : Pred) {es : List Entry}
         change ρ'.coord s.name = some rc at hrc
         rw [hrc'] at hrc
         cases hrc
-        have := hreal.count
+        have := hreal.entryCount
         omega
     · intro n rc hrc
       change ρ'.coord n = some rc at hrc
       rcases hnew n rc hrc with ⟨rc₀, hrc₀, rfl⟩ | ⟨-, hsub | ⟨s, rfl⟩⟩
-      · rcases hreal.named n rc₀ hrc₀ with ⟨d', hd', hs', hmem⟩ | ⟨ι₀, η, s, rfl⟩
+      · rcases hreal.allNamesAccountedFor n rc₀ hrc₀ with ⟨d', hd', hs', hmem⟩ | ⟨ι₀, η, s, rfl⟩
         · exact Or.inl ⟨d', List.mem_append_left _ hd', hs', hmem⟩
         · exact Or.inr ⟨ι₀, η.map _, s, rfl⟩
       · refine Or.inl ⟨_, List.mem_append_right _ (List.mem_singleton_self _), hsafe, ?_⟩
@@ -965,7 +965,7 @@ theorem extendBlock_realizes (P : Pred) {es : List Entry}
         | none => rfl
         | some rc =>
           rcases hnew s.name rc hc with ⟨rc₀, hrc₀, -⟩ | ⟨hrs, -⟩
-          · have := hreal.outside d' h hs' s hss
+          · have := hreal.unsafeExcluded d' h hs' s hss
             change P.ρ.coord s.name = none at this
             rw [this] at hrc₀; cases hrc₀
           · obtain ⟨r, hr, hrn⟩ := List.mem_map.mp hrs
@@ -1036,10 +1036,10 @@ theorem Realizes.of_filter_safe {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ds : Li
       · simp [hsafe d h]
   refine ⟨fun d hd hs => hreal.declared d (List.mem_filter.mpr ⟨hd, hs⟩) hs,
     fun d hd hs => hreal.kinds d (List.mem_filter.mpr ⟨hd, hs⟩) hs,
-    by rw [← hfilt]; exact hreal.count,
-    fun i hi => by revert hi; rw [← hfilt]; exact hreal.position i, fun n rc h => ?_,
+    by rw [← hfilt]; exact hreal.entryCount,
+    fun i hi => by revert hi; rw [← hfilt]; exact hreal.preservesOrder i, fun n rc h => ?_,
     fun η => ?_, hfresh⟩
-  · rcases hreal.named n rc h with ⟨d, hd, hs, hn⟩ | h
+  · rcases hreal.allNamesAccountedFor n rc h with ⟨d, hd, hs, hn⟩ | h
     · exact Or.inl ⟨d, (List.mem_filter.mp hd).1, hs, hn⟩
     · exact Or.inr h
   · obtain ⟨s, hs, hc⟩ := hreal.axioms η

@@ -469,12 +469,12 @@ private theorem sessionArgsAt_uses_present {st : HostState} {c : Call} {args : S
     | .token t => st.tokens t ≠ none := by
   cases c with
   | newInput _ => simp [sessionUses] at hmem
-  | commitCp iid tid =>
+  | commitCheckpoint iid tid =>
     simp only [sessionUses, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hmem
     rcases hmem with ⟨rfl, _⟩ | ⟨rfl, _⟩
     · intro hnone; simp [sessionArgsAt, hnone] at hargs
     · intro hnone; simp [sessionArgsAt, hnone] at hargs
-  | rollbackCp iid tid =>
+  | rollbackCheckpoint iid tid =>
     simp only [sessionUses, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hmem
     rcases hmem with ⟨rfl, _⟩ | ⟨rfl, _⟩
     · intro hnone; simp [sessionArgsAt, hnone] at hargs
@@ -572,7 +572,7 @@ private theorem sessionLeaveState_live {p : Nat} {st post : HostState}
       · split at hleave
         · cases hleave; exact hkeepIn i iid inp' rfl (by simp [sessionUses]) hi
         · cases hleave
-    | commitCp iid tid =>
+    | commitCheckpoint iid tid =>
       cases ret with
       | Ok u =>
         cases u; simp only [sessionLeaveState] at hleave
@@ -583,7 +583,7 @@ private theorem sessionLeaveState_live {p : Nat} {st post : HostState}
         · cases hleave
       | Err _ =>
         cases hleave; exact hkeepIn i iid out rfl (by simp [sessionUses]) hi
-    | rollbackCp iid tid =>
+    | rollbackCheckpoint iid tid =>
       cases ret with
       | Ok u =>
         cases u; simp only [sessionLeaveState] at hleave
@@ -621,7 +621,7 @@ private theorem sessionLeaveState_live {p : Nat} {st post : HostState}
       · split at hleave
         · cases hleave; exact live_append_call (hTk t ht) hlabels (by simp [sessionUses])
         · cases hleave
-    | commitCp iid tid =>
+    | commitCheckpoint iid tid =>
       cases ret with
       | Ok u =>
         cases u; simp only [sessionLeaveState] at hleave
@@ -632,7 +632,7 @@ private theorem sessionLeaveState_live {p : Nat} {st post : HostState}
         · cases hleave
       | Err _ =>
         cases hleave; exact live_append_call (hTk t ht) hlabels (by simp [sessionUses])
-    | rollbackCp iid tid =>
+    | rollbackCheckpoint iid tid =>
       have hrb : post.tokens = setKey st.tokens tid none := by
         cases ret with
         | Ok u =>
@@ -801,7 +801,7 @@ private theorem extendRuntime_of_suffix {b : BuildIdentity} {pref : RustPrefix} 
           | cons y ys =>
             have hle := h4.length_le
             simp at hle
-  have hBorrow : Leap.Statement.Borrowing sessionDiscipline (σ.log ++ suffix) := by
+  have hBorrow : Leap.Statement.CallerBorrowing sessionDiscipline (σ.log ++ suffix) := by
     constructor
     · intro pre l hpref c' args' hobs
       rcases hSplitPref pre l hpref with h1 | ⟨rfl, rfl⟩ | ⟨hlmem, _, _⟩ | ⟨_, rfl⟩
@@ -821,7 +821,7 @@ private theorem extendRuntime_of_suffix {b : BuildIdentity} {pref : RustPrefix} 
       · cases hobs
       · exact absurd hobs (hmidNoDrop l hlmem h)
       · cases hobs
-  have hPairing : Leap.Statement.ReturnPairing (σ.log ++ suffix) := by
+  have hPairing : Leap.Statement.CallReturnPairing (σ.log ++ suffix) := by
     refine ⟨?_, ?_, ?_⟩
     · intro pre l hpref c' args' ret' out' hobs
       rcases hSplitPref pre l hpref with h1 | ⟨_, rfl⟩ | ⟨hlmem, _, _⟩ | ⟨rfl, rfl⟩
@@ -1099,7 +1099,7 @@ def strD : Str :=
 /-- `strName` resolves its receiver and its text's length bound. -/
 theorem sessionArgsAt_strName {st : HostState} {i : InputId} {pfx : U32} {str : String} {x : parse.Input}
     (h : st.inputs i = some x) (hs : str.toUTF8.size ≤ Usize.max) :
-    sessionArgsAt st (.strName i pfx str) = some ⟨x, hs⟩ := by
+    sessionArgsAt st (.mkStrName i pfx str) = some ⟨x, hs⟩ := by
   dsimp only [sessionArgsAt]
   rw [h]
   exact dite_eq_left hs
@@ -13996,14 +13996,14 @@ open Leap.Refinement.Fixpoint (bind_eq_ok)
 
 /-- Left conjunct of `NonVacuous (Runs b)` (7-call accepting run `D : Type := Prop`), assembled via
 `callerSerial_nil`, six concrete `callerSerial_snoc_entry` steps, and `step_flush_good`. -/
-theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
+theorem non_vacuous_good {b : BuildIdentity} (host : StdLibAndImagePremises b) :
     ∃ (threads : NonZeroUsize) (iid : InputId) (nD l1 eProp eType : U32),
       let sig : Kernel.declaration.Signature :=
         ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eType⟩
       let d : Kernel.declaration.Declaration := .Definition sig eProp .Abbrev .Safe
       Runs b ([
         ⟨.newInput threads, iid⟩,
-        ⟨.strName iid 0#u32 "D", nD⟩,
+        ⟨.mkStrName iid 0#u32 "D", nD⟩,
         ⟨.level iid (.Succ 0#u32), l1⟩,
         ⟨.node iid (.«Sort» 0#u32), eProp⟩,
         ⟨.node iid (.«Sort» l1), eType⟩,
@@ -14018,7 +14018,7 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
     (out := witnessInp0) (delta := []) rfl rfl
     ⟨rfl, fun j => if hj : j = 0 then by simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; rfl else by simp [endState, HostState.empty, setKey, hj], rfl, rfl, rfl, rfl, rfl, rfl⟩
     (quietEval_newInput.toEntryEval)
-  obtain ⟨σ₂, ⟨hs₂⟩⟩ := callerSerial_snoc_entry hs₁ (c := .strName 0 0#u32 "D") (args := ⟨witnessInp0, strD_fits⟩)
+  obtain ⟨σ₂, ⟨hs₂⟩⟩ := callerSerial_snoc_entry hs₁ (c := .mkStrName 0 0#u32 "D") (args := ⟨witnessInp0, strD_fits⟩)
     (ret := 1#u32) (out := witnessInp1) (delta := []) (sessionArgsAt_strName rfl strD_fits) rfl
     ⟨rfl, frameUpdateInput_setKey _ 0 witnessInp1⟩
     (quietEval_strName_D.toEntryEval)
@@ -14050,14 +14050,14 @@ theorem non_vacuous_good {b : BuildIdentity} (host : ExtractionAndHostPremises b
 
 /-- Right conjunct of `NonVacuous (Runs b)` (5-call rejecting run `D : Prop := Prop`), assembled via
 `callerSerial_nil`, four concrete `callerSerial_snoc_entry` steps, and `step_flush_bad`. -/
-theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
+theorem non_vacuous_bad {b : BuildIdentity} (host : StdLibAndImagePremises b) :
     ∃ (threads : NonZeroUsize) (iid : InputId) (nD eProp : U32) (err : KernelError),
       let sig : Kernel.declaration.Signature :=
         ⟨nD, alloc.vec.Vec.from List.nil (by simp [Usize.max]), eProp⟩
       let d : Kernel.declaration.Declaration := .Definition sig eProp .Abbrev .Safe
       Runs b ([
         ⟨.newInput threads, iid⟩,
-        ⟨.strName iid 0#u32 "D", nD⟩,
+        ⟨.mkStrName iid 0#u32 "D", nD⟩,
         ⟨.node iid (.«Sort» 0#u32), eProp⟩,
         ⟨.declare iid d, .Ok ()⟩,
         ⟨.flush iid, .Err err⟩
@@ -14070,7 +14070,7 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
     (out := witnessInp0) (delta := []) rfl rfl
     ⟨rfl, fun j => if hj : j = 0 then by simp [endState, HostState.empty, setKey, sessionArmWitness, hj]; rfl else by simp [endState, HostState.empty, setKey, hj], rfl, rfl, rfl, rfl, rfl, rfl⟩
     (quietEval_newInput.toEntryEval)
-  obtain ⟨σ₂, ⟨hs₂⟩⟩ := callerSerial_snoc_entry hs₁ (c := .strName 0 0#u32 "D") (args := ⟨witnessInp0, strD_fits⟩)
+  obtain ⟨σ₂, ⟨hs₂⟩⟩ := callerSerial_snoc_entry hs₁ (c := .mkStrName 0 0#u32 "D") (args := ⟨witnessInp0, strD_fits⟩)
     (ret := 1#u32) (out := witnessInp1) (delta := []) (sessionArgsAt_strName rfl strD_fits) rfl
     ⟨rfl, frameUpdateInput_setKey _ 0 witnessInp1⟩
     (quietEval_strName_D.toEntryEval)
@@ -14093,8 +14093,8 @@ theorem non_vacuous_bad {b : BuildIdentity} (host : ExtractionAndHostPremises b)
   simpa [serialEvent] using runs_of_execPinnedConcurrent hexec
 
 /-- Full `NonVacuous (Runs b)` assembly directly from `(host : ExtractionAndHostPremises b)`. -/
-theorem non_vacuous_of_host {b : BuildIdentity} (host : ExtractionAndHostPremises b) :
-    NonVacuous (Runs b) :=
+theorem non_vacuous_of_host {b : BuildIdentity} (host : StdLibAndImagePremises b) :
+    AdmitsAcceptingAndRejectingRuns (Runs b) :=
   ⟨non_vacuous_good host, non_vacuous_bad host⟩
 
 end Leap.Statement

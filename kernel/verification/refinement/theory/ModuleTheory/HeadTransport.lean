@@ -38,32 +38,32 @@ def indBlockDecorMapHead {E₁ : Env ζ₁} {E₂ : Env ζ₂} {η : Head ζ₁ 
   onlyProp := d.onlyProp
 
 /-- Head-renaming action on `LocalTele`. -/
-def localTeleMapHead (r : HeadRen ζ₁ ζ₂) : {n m : Nat} → LocalTele ζ₁ ℓ n m → LocalTele ζ₂ ℓ n m
+def localTeleMapHead (r : HeadRen ζ₁ ζ₂) : {n m : Nat} → LocalContext ζ₁ ℓ n m → LocalContext ζ₂ ℓ n m
   | _, _, .nil => .nil
   | _, _, .snocVar Ξ A => .snocVar (localTeleMapHead r Ξ) (A.mapHead r)
   | _, _, .snocLet Ξ A v => .snocLet (localTeleMapHead r Ξ) (A.mapHead r) (v.mapHead r)
 
-@[simp] theorem localTeleMapHead_letSubst (r : HeadRen ζ₁ ζ₂) (Ξ : LocalTele ζ₁ ℓ n m) (v : Var n) :
+@[simp] theorem localTeleMapHead_letSubst (r : HeadRen ζ₁ ζ₂) (Ξ : LocalContext ζ₁ ℓ n m) (v : Var n) :
     (localTeleMapHead r Ξ).letSubst v = (Ξ.letSubst v).mapHead r := by
   induction Ξ with
   | nil => exact Fin.elim0 v
   | snocVar Ξ A ih =>
     cases v using Fin.lastCases with
-    | last => simp [LocalTele.letSubst, localTeleMapHead]
-    | cast v => simp [LocalTele.letSubst, localTeleMapHead, ih v]
+    | last => simp [LocalContext.letSubst, localTeleMapHead]
+    | cast v => simp [LocalContext.letSubst, localTeleMapHead, ih v]
   | snocLet Ξ A val ih =>
     cases v using Fin.lastCases with
     | last =>
-      simp only [LocalTele.letSubst, localTeleMapHead, Subst.extend_last, Expr.mapHead_subst]
+      simp only [LocalContext.letSubst, localTeleMapHead, Subst.extend_last, Expr.mapHead_subst]
       congr 1; funext w; exact ih w
-    | cast v => simp [LocalTele.letSubst, localTeleMapHead, ih v]
+    | cast v => simp [LocalContext.letSubst, localTeleMapHead, ih v]
 
-@[simp] theorem localTeleMapHead_toCtx (r : HeadRen ζ₁ ζ₂) (Ξ : LocalTele ζ₁ ℓ n m) :
+@[simp] theorem localTeleMapHead_toCtx (r : HeadRen ζ₁ ζ₂) (Ξ : LocalContext ζ₁ ℓ n m) :
     (localTeleMapHead r Ξ).toCtx = Ξ.toCtx.mapHead r := by
   induction Ξ with
   | nil => rfl
   | snocVar Ξ A ih =>
-    simp only [LocalTele.toCtx, localTeleMapHead, Ctx.mapHead_snoc, ih, Expr.mapHead_subst]
+    simp only [LocalContext.toCtx, localTeleMapHead, Ctx.mapHead_snoc, ih, Expr.mapHead_subst]
     congr 2; funext v; exact localTeleMapHead_letSubst r Ξ v
   | snocLet Ξ A val ih =>
     exact ih

@@ -542,27 +542,27 @@ theorem writeBootstrap_body_to_bufNew
 
 /-! ### Helper replay combinators on `m6PublicOps 0` -/
 
-private def m6LaneStack {code : CodeTable m6ABI} (stk : List (Saved code 0)) :
+private def m6LaneStack {code : CodeTable MultiProcess.abi} (stk : List (Saved code 0)) :
     ResourceId 0 .lane → List (Saved code 0) :=
   fun l => if l = wLane then stk else ([] : List _)
 
-private theorem m6LaneStack_self {code : CodeTable m6ABI} (stk : List (Saved code 0)) :
+private theorem m6LaneStack_self {code : CodeTable MultiProcess.abi} (stk : List (Saved code 0)) :
     m6LaneStack stk wLane = stk := by simp [m6LaneStack]
 
-private theorem m6LaneStack_other {code : CodeTable m6ABI} (s₁ s₂ : List (Saved code 0))
+private theorem m6LaneStack_other {code : CodeTable MultiProcess.abi} (s₁ s₂ : List (Saved code 0))
     (l : ResourceId 0 .lane) (hne : l ≠ wLane) : m6LaneStack s₁ l = m6LaneStack s₂ l := by
   simp [m6LaneStack, hne]
 
-noncomputable def m6Code : CodeTable m6ABI := fun
-  | .abi c args => m6EntryCode c args
+noncomputable def m6Code : CodeTable MultiProcess.abi := fun
+  | .abi c args => MultiProcess.entryCode c args
   | .site k a => siteEntryCode k a
   | .thread s => threadEntryCode s
   | .stagedDrop path => stagedDropEntryCode path
 
-private theorem m6Code_pinned : CodePinned m6Code m6EntryCode :=
+private theorem m6Code_pinned : CodePinned m6Code MultiProcess.entryCode :=
   ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
 
-private def m6Atom (log : List (Label m6ABI 0)) (preds : Nat → List Nat := fun _ => ([] : List _)) :
+private def m6Atom (log : List (Label MultiProcess.abi 0)) (preds : Nat → List Nat := fun _ => ([] : List _)) :
     AtomicExecution 0 where
   event i := (log[i]?).map fun l => ⟨l.activation.lane, preds i, l.action⟩
   initial _ := none
@@ -571,27 +571,27 @@ private def m6Atom (log : List (Label m6ABI 0)) (preds : Nat → List Nat := fun
 
 private theorem m6ReplayPrimSite
     {atom : AtomicExecution 0} {owner : Activation 0} {ancestor : Option (Activation 0)}
-    {e : Entry m6ABI} {f : CursorState (m6Code e).body.Frame} {g : (m6Code e).body.Frame}
+    {e : Entry MultiProcess.abi} {f : CursorState (m6Code e).body.Frame} {g : (m6Code e).body.Frame}
     {f' : CursorState (m6Code e).body.Frame} {drops drops' : List DropItem}
     {rest : List (Saved m6Code 0)} {k : Generated.Site} {a : Generated.Arg k} {v : Generated.Reply k}
-    {pub : HostStateM6} {cells cells' : CellState 0} {hist : List (Label m6ABI 0)} {tk : Nat}
+    {pub : MultiProcess.HostState} {cells cells' : CellState 0} {hist : List (Label MultiProcess.abi 0)} {tk : Nat}
     {preds : List Nat}
-    (hprim : siteEntryCode (A := m6ABI) k a = ⟨Unit, Body.lift (Result.ok ()), fun _ => ()⟩)
+    (hprim : siteEntryCode (A := MultiProcess.abi) k a = ⟨Unit, Body.lift (Result.ok ()), fun _ => ()⟩)
     (hleaf : e.resourceLeaf = false)
     (hnotInit : isOnceLockGetOrInit k = false)
     (hnotCatch : isCatchErr ⟨k, a, v, tk⟩ = false)
     (hri : returnInputs ⟨k, a, v, tk⟩ = ([] : List _))
-    (hnd : (⟨owner, .returnSite ⟨k, a, v, tk⟩⟩ : Label m6ABI 0).drawEvent = none)
+    (hnd : (⟨owner, .returnSite ⟨k, a, v, tk⟩⟩ : Label MultiProcess.abi 0).drawEvent = none)
     (howner : owner.lane = wLane)
     (hreg : cells.heap.read ⟨.lane, wLane, .threadLocal⟩ = some (ThreadLocal.initial 0))
     (hatom0 : atom.event hist.length = some ⟨wLane, ([] : List _), .other⟩)
-    (hatom1 : atom.event (hist.length + 1) = some ⟨wLane, preds, (⟨owner, .returnSite ⟨k, a, v, tk⟩⟩ : Label m6ABI 0).action⟩)
+    (hatom1 : atom.event (hist.length + 1) = some ⟨wLane, preds, (⟨owner, .returnSite ⟨k, a, v, tk⟩⟩ : Label MultiProcess.abi 0).action⟩)
     (heff : SiteEffect owner (ThreadLocal.initial 0) (hist.length + 1) cells ⟨k, a, v, tk⟩ cells' preds)
     (hdraw' : cells'.draws = cells.draws)
     (henter : BodyPrefix (m6Code e).body f ([.enter tk k a] : List BindEvent) (.waiting g tk))
     (hleave : BodyPrefix (m6Code e).body (.waiting g tk) ([.leave ⟨k, a, v, tk⟩] : List BindEvent) f')
     (hup : UpdateDrops drops ⟨k, a, v, tk⟩ drops') :
-    BoundaryReplay (m6PublicOps 0) atom hist
+    BoundaryReplay (MultiProcess.publicOps 0) atom hist
       ⟨pub, cells, m6LaneStack (code := m6Code) (⟨owner, ancestor, e, f, false, drops⟩ :: rest), tk⟩
       ([⟨owner, .beginSite ⟨tk⟩ k a⟩, ⟨owner, .returnSite ⟨k, a, v, tk⟩⟩] : List _)
       ⟨pub, cells', m6LaneStack (code := m6Code) (⟨owner, ancestor, e, f', false, drops'⟩ :: rest), tk + 1⟩ := by
@@ -600,7 +600,7 @@ private theorem m6ReplayPrimSite
     ⟨pub, cells, m6LaneStack (code := m6Code) (Saved.start m6Code ⟨wLane, ⟨tk⟩⟩ (some owner) (.site k a) ::
       ⟨owner, ancestor, e, .waiting g tk, false, drops⟩ :: rest), tk + 1⟩
   let s2 : Resources m6Code 0 := ⟨pub, cells', m6LaneStack (code := m6Code) (⟨owner, ancestor, e, f', false, drops'⟩ :: rest), tk + 1⟩
-  have step0 : BoundaryStep (m6PublicOps 0) atom hist s0 ⟨owner, .beginSite ⟨tk⟩ k a⟩ s1 :=
+  have step0 : BoundaryStep (MultiProcess.publicOps 0) atom hist s0 ⟨owner, .beginSite ⟨tk⟩ k a⟩ s1 :=
     { publicEffect := rfl
       cells :=
         { draw := rfl
@@ -614,7 +614,7 @@ private theorem m6ReplayPrimSite
             simp only [Resources.activations, s0, s1, m6LaneStack_self, Label.bracket]
             exact .beginSite hleaf rfl henter
           otherLanes := fun l hl => m6LaneStack_other _ _ l (howner ▸ hl) } }
-  have step1 : BoundaryStep (m6PublicOps 0) atom (hist ++ ([⟨owner, .beginSite ⟨tk⟩ k a⟩] : List _))
+  have step1 : BoundaryStep (MultiProcess.publicOps 0) atom (hist ++ ([⟨owner, .beginSite ⟨tk⟩ k a⟩] : List _))
       s1 ⟨owner, .returnSite ⟨k, a, v, tk⟩⟩ s2 :=
     { publicEffect := rfl
       cells :=
@@ -716,7 +716,7 @@ private noncomputable def wbErrSiteSeg (actTk : Nat) (pid : Std.U32) (stagedPath
     (err : core.io.error.Error)
     (lockRes : core.result.Result (std.sync.poison.mutex.MutexGuard Unit)
       (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard Unit)))
-    (t1 t2 t3 t4 t5 : Nat) : List (Label m6ABI 0) :=
+    (t1 t2 t3 t4 t5 : Nat) : List (Label MultiProcess.abi 0) :=
   ([ ⟨wAct actTk, .beginSite ⟨t1⟩ (.mutexNew .staging) ()⟩,
      ⟨wAct actTk, .returnSite ⟨.mutexNew .staging, (), m0, t1⟩⟩,
      ⟨wAct actTk, .beginSite ⟨t2⟩ (.mutexLock .staging) m0⟩,
@@ -730,22 +730,22 @@ private noncomputable def wbErrSiteSeg (actTk : Nat) (pid : Std.U32) (stagedPath
 
 private abbrev wbEnterLabel (id : Nat) (inp : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (actTk : Nat) : Label m6ABI 0 :=
+    (actTk : Nat) : Label MultiProcess.abi 0 :=
   ⟨wAct actTk, .enterABI (.writeBootstrap id path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩⟩
 
 private abbrev wbLeaveErrLabel (id : Nat) (inp : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (actTk : Nat) (err : core.io.error.Error) : Label m6ABI 0 :=
+    (actTk : Nat) (err : core.io.error.Error) : Label MultiProcess.abi 0 :=
   ⟨wAct actTk, .leaveABI (.writeBootstrap id path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩ (.Err err) (.Err err)⟩
 
 private abbrev wbLeaveUnwoundLabel (id : Nat) (inp : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (actTk : Nat) : Label m6ABI 0 :=
+    (actTk : Nat) : Label MultiProcess.abi 0 :=
   ⟨wAct actTk, .leaveUnwoundABI (.writeBootstrap id path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩⟩
 
 private noncomputable def c1Log (inp : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error) : List (Label m6ABI 0) :=
+    (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error) : List (Label MultiProcess.abi 0) :=
   [wbEnterLabel 0 inp path secs hsecs tc 0] ++
   wbErrSiteSeg 0 pid stagedPath err (.Ok g0) 1 2 3 4 5 ++
   [wbLeaveErrLabel 0 inp path secs hsecs tc 0 err]
@@ -820,20 +820,20 @@ private theorem c1Log_props (inp : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
     (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error) :
     let log := c1Log inp path secs hsecs tc pid stagedPath err
-    DisjointLivePublicM6 log ∧
-    PublicWellBracketedM6 log ∧
-    NoReuseAfterUnwindM6 log ∧
-    OpenPublicM6 log = ([] : List _) := by
+    MultiProcess.CallerBorrowing log ∧
+    MultiProcess.CallReturnPairing log ∧
+    MultiProcess.NoReuseAfterUnwind log ∧
+    MultiProcess.OpenPublic log = ([] : List _) := by
   intro log
   have hAllLane := c1Log_allLane inp path secs hsecs tc pid stagedPath err
   have hsplit := c1Log_split inp path secs hsecs tc pid stagedPath err
-  have hDisj : DisjointLivePublicM6 log := by
+  have hDisj : MultiProcess.CallerBorrowing log := by
     refine ⟨?_, ?_, ?_⟩
     · intro pre l hp c' args' hobs
       rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
       · cases hobs
-        exact ⟨fun _ _ h => by simp [OpenPublicM6] at h,
-          fun _ h => by simp [OpenPublicM6] at h, trivial⟩
+        exact ⟨fun _ _ h => by simp [MultiProcess.OpenPublic] at h,
+          fun _ h => by simp [MultiProcess.OpenPublic] at h, trivial⟩
       · cases hobs
       · rw [Label.isABI, hobs] at habi; cases habi
     · intro pre l hp id hobs
@@ -846,13 +846,13 @@ private theorem c1Log_props (inp : parse.Input) (path : String)
       · cases hobs
       · cases hobs
       · exact absurd hobs (hnd (.pool pid'))
-  have hBrack : PublicWellBracketedM6 log := by
+  have hBrack : MultiProcess.CallReturnPairing log := by
     refine ⟨?_, ?_, ?_⟩
     · intro pre l hp c' args' ret out hobs
       rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
       · cases hobs
       · cases hobs
-        refine ⟨by simp [wbEnterLabel, wbErrSiteSeg, OpenPublicM6, openPublicStepM6],
+        refine ⟨by simp [wbEnterLabel, wbErrSiteSeg, MultiProcess.OpenPublic, MultiProcess.openPublicStep],
           ([] : List _), wbErrSiteSeg 0 pid stagedPath err (.Ok g0) 1 2 3 4 5, rfl, fun l' hl' _ => ?_⟩
         simp only [wbErrSiteSeg, List.mem_cons, List.not_mem_nil, or_false] at hl'
         rcases hl' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
@@ -866,7 +866,7 @@ private theorem c1Log_props (inp : parse.Input) (path : String)
       · cases hobs
       · cases hobs
       · rw [Label.isABI, hobs] at habi; cases habi
-  have hNoReuse : NoReuseAfterUnwindM6 log := by
+  have hNoReuse : MultiProcess.NoReuseAfterUnwind log := by
     intro pre l post heq c' args' hobs
     have hp : pre ++ ([l] : List _) <+: log := ⟨post, by simpa [List.append_assoc] using heq.symm⟩
     rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
@@ -874,21 +874,21 @@ private theorem c1Log_props (inp : parse.Input) (path : String)
     · cases hobs
     · rw [Label.isABI, hobs] at habi; cases habi
   exact ⟨hDisj, hBrack, hNoReuse,
-    by simp [log, c1Log, wbEnterLabel, wbLeaveErrLabel, wbErrSiteSeg, OpenPublicM6, openPublicStepM6]⟩
+    by simp [log, c1Log, wbEnterLabel, wbLeaveErrLabel, wbErrSiteSeg, MultiProcess.OpenPublic, MultiProcess.openPublicStep]⟩
 
-private theorem m6Atom_event_eq {log : List (Label m6ABI 0)} {preds : Nat → List Nat}
+private theorem m6Atom_event_eq {log : List (Label MultiProcess.abi 0)} {preds : Nat → List Nat}
     {i : Nat} {hi : i < log.length} {act : AtomicAction 0} {n : Nat} {ps : List Nat}
     (hatom : (m6Atom log preds).event i = some ⟨wLane, preds i, (log[i]'hi).action⟩)
     (hn : n = i) (hp : preds i = ps) (hact : (log[i]'hi).action = act) :
     (m6Atom log preds).event n = some ⟨wLane, ps, act⟩ := by
   subst hn; rw [hatom, hp, hact]
 
-private theorem replay_append_eq {atom : AtomicExecution 0} {h₁ h₂ l₁ l₂ l₃ : List (Label m6ABI 0)}
+private theorem replay_append_eq {atom : AtomicExecution 0} {h₁ h₂ l₁ l₂ l₃ : List (Label MultiProcess.abi 0)}
     {s₀ s₁ s₂ : Resources m6Code 0}
-    (r₁ : BoundaryReplay (m6PublicOps 0) atom h₁ s₀ l₁ s₁)
-    (r₂ : BoundaryReplay (m6PublicOps 0) atom h₂ s₁ l₂ s₂)
+    (r₁ : BoundaryReplay (MultiProcess.publicOps 0) atom h₁ s₀ l₁ s₁)
+    (r₂ : BoundaryReplay (MultiProcess.publicOps 0) atom h₂ s₁ l₂ s₂)
     (hh : h₂ = h₁ ++ l₁) (hl : l₁ ++ l₂ = l₃) :
-    BoundaryReplay (m6PublicOps 0) atom h₁ s₀ l₃ s₂ := by
+    BoundaryReplay (MultiProcess.publicOps 0) atom h₁ s₀ l₃ s₂ := by
   subst hh; subst hl; exact r₁.append r₂
 
 private theorem c1_replay_part1
@@ -909,26 +909,26 @@ private theorem c1_replay_part1
       f2 ([.enter 3 .processId ()] : List BindEvent) (.waiting gPid 3))
     (sPidL : BodyPrefix (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩)).body
       (.waiting gPid 3) ([.leave ⟨.processId, (), pid, 3⟩] : List BindEvent) f3) :
-    let pub0 : HostStateM6 := HostStateM6.empty.allocInput inp
+    let pub0 : MultiProcess.HostState := MultiProcess.HostState.empty.allocInput inp
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
     let cells2 : CellState 0 := { cells0 with stdMutexes := m6SmHeld 0 false none }
     let base : Resources m6Code 0 :=
       { «public» := pub0, cells := cells0, stack := m6LaneStack (code := m6Code) ([] : List _), nextTicket := 0 }
-    let c : CallM6 := .writeBootstrap 0 path secs tc
-    let args : ArgsM6 c := ⟨⟨inp, ⟨hsecs⟩⟩⟩
+    let c : MultiProcess.Call := .writeBootstrap 0 path secs tc
+    let args : MultiProcess.Args c := ⟨⟨inp, ⟨hsecs⟩⟩⟩
     let log := c1Log inp path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log) ([] : List _) base (log.take 7)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log) ([] : List _) base (log.take 7)
       ⟨pub0, cells2, m6LaneStack (code := m6Code)
         ([⟨wAct 0, none, .abi c args, f3, false, ([.guard .staging 0] : List _)⟩] : List _), 4⟩ := by
   intro pub0 cells0 cells2 base c args log
   let atom := m6Atom log
   have hatom := c1Log_atom inp path secs hsecs tc pid stagedPath err
   let cells1 : CellState 0 := { cells0 with stdMutexes := m6SmInit }
-  have hargs : m6ArgsAt pub0 c args := by
-    simp [pub0, c, args, m6ArgsAt, HostStateM6.allocInput, HostStateM6.empty, setFnM6]
-  have hEnter : BoundaryStep (m6PublicOps 0) atom ([] : List _) base (wbEnterLabel 0 inp path secs hsecs tc 0)
+  have hargs : MultiProcess.argsAt pub0 c args := by
+    simp [pub0, c, args, MultiProcess.argsAt, MultiProcess.HostState.allocInput, MultiProcess.HostState.empty, MultiProcess.setFn]
+  have hEnter : BoundaryStep (MultiProcess.publicOps 0) atom ([] : List _) base (wbEnterLabel 0 inp path secs hsecs tc 0)
       ⟨pub0, cells0, m6LaneStack (code := m6Code) ([Saved.start m6Code (wAct 0) none (.abi c args)] : List _), 1⟩ :=
-    { publicEffect := ⟨_, wHeap_declaring, by simpa [base, m6PublicOps, c, args] using hargs⟩
+    { publicEffect := ⟨_, wHeap_declaring, by simpa [base, MultiProcess.publicOps, c, args] using hargs⟩
       cells := { draw := rfl, heapAndAtomic := ⟨([] : List _), ⟨_, wHeap_read, rfl, rfl⟩,
                    m6Atom_event_eq (hatom 0 (by decide)) rfl rfl rfl⟩,
                  readSource := fun _ _ _ h => by cases h }
@@ -979,14 +979,14 @@ private theorem c1_replay_part2
       (.waiting gUnl 5) ([.leave ⟨.mutexUnlock .staging, g0, (), 5⟩] : List BindEvent) (.running fDone))
     (hFin : FinishedFrom (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩)).body
       (.running fDone) ([] : List _) ((m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩)).pack ⟨.Err err, .Err err⟩)) :
-    let pub0 : HostStateM6 := HostStateM6.empty.allocInput inp
+    let pub0 : MultiProcess.HostState := MultiProcess.HostState.empty.allocInput inp
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
     let cells2 : CellState 0 := { cells0 with stdMutexes := m6SmHeld 0 false none }
     let cells3 : CellState 0 := { cells0 with stdMutexes := m6SmReleased false 10 }
-    let c : CallM6 := .writeBootstrap 0 path secs tc
-    let args : ArgsM6 c := ⟨⟨inp, ⟨hsecs⟩⟩⟩
+    let c : MultiProcess.Call := .writeBootstrap 0 path secs tc
+    let args : MultiProcess.Args c := ⟨⟨inp, ⟨hsecs⟩⟩⟩
     let log := c1Log inp path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log) (log.take 7)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log) (log.take 7)
       ⟨pub0, cells2, m6LaneStack (code := m6Code)
         ([⟨wAct 0, none, .abi c args, f3, false, ([.guard .staging 0] : List _)⟩] : List _), 4⟩
       (log.drop 7)
@@ -1012,11 +1012,11 @@ private theorem c1_replay_part2
         by simp [cells2, m6SmHeld, StdMutexState.set], rfl, ?_, rfl⟩
       simp [cells2, cells3, m6SmHeld, m6SmReleased, m6Sm_set_eq])
     rfl sUnlE hpDone ⟨⟨([] : List _), ([] : List _), rfl, rfl⟩, fun _ _ h => by simp at h⟩
-  have hLeave : BoundaryStep (m6PublicOps 0) atom (log.take 11)
+  have hLeave : BoundaryStep (MultiProcess.publicOps 0) atom (log.take 11)
       ⟨pub0, cells3, m6LaneStack (code := m6Code) ([⟨wAct 0, none, .abi c args, .running fDone, false, ([] : List _)⟩] : List _), 6⟩
       ⟨wAct 0, .leaveABI c args (.Err err) (.Err err)⟩
       ⟨pub0, cells3, m6LaneStack (code := m6Code) ([] : List _), 6⟩ :=
-    { publicEffect := by simp [PublicStep, m6PublicOps, m6LeaveState, c]; rfl
+    { publicEffect := by simp [PublicStep, MultiProcess.publicOps, MultiProcess.leaveState, c]; rfl
       cells := { draw := rfl, heapAndAtomic := ⟨([] : List _), ⟨_, wHeap_read, rfl, rfl⟩,
                    m6Atom_event_eq (hatom 11 (by decide)) rfl rfl rfl⟩,
                  readSource := fun _ _ _ h => by cases h }
@@ -1028,8 +1028,8 @@ private theorem c1_replay_part2
 private theorem mk_wb_finished (iid : Nat) (inp : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
     (err : core.io.error.Error)
-    (fDone : (Body.Kernel.snapshot.write_bootstrap inp (pathOfString path) (abiSections secs hsecs) (abiDigest tc)).Frame)
-    (hdDone : (Body.Kernel.snapshot.write_bootstrap inp (pathOfString path) (abiSections secs hsecs) (abiDigest tc)).next fDone = .done (.Err err)) :
+    (fDone : (Body.Kernel.snapshot.write_bootstrap inp (MultiProcess.pathOfString path) (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).Frame)
+    (hdDone : (Body.Kernel.snapshot.write_bootstrap inp (MultiProcess.pathOfString path) (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).next fDone = .done (.Err err)) :
     FinishedFrom (m6Code (.abi (.writeBootstrap iid path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩)).body
       (.running fDone) ([] : List _) ((m6Code (.abi (.writeBootstrap iid path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩)).pack ⟨.Err err, .Err err⟩) :=
   ⟨fDone, .stop _, hdDone⟩
@@ -1047,41 +1047,41 @@ theorem witness_prod_writeBootstrap_fileOpen_err
     (suffix : String) (suffixBytes : Slice Std.U8) (err : core.io.error.Error)
     (hq : inp.ensure_quiescent = .ok (.Ok ()))
     (hreg : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp (abiSections secs hsecs) (abiDigest tc))
+                inp (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
               (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp (abiSections secs hsecs) (abiDigest tc)).entry)
+                inp (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg))
     (hfmt : alloc.fmt.format () = .ok suffix)
     (hbytes : alloc.string.String.as_bytes suffix = .ok suffixBytes) :
-    let pub0 : HostStateM6 := HostStateM6.empty.allocInput inp
+    let pub0 : MultiProcess.HostState := MultiProcess.HostState.empty.allocInput inp
     let base : Resources m6Code 0 :=
       { «public» := pub0, cells := { CellState.empty 0 with heap := wHeap }, stack := m6LaneStack (code := m6Code) ([] : List _), nextTicket := 0 }
-    ∃ (log : List (Label m6ABI 0)) (now : Resources m6Code 0),
-      CodePinned m6Code m6EntryCode ∧
-      BoundaryReplay (m6PublicOps 0) (m6Atom log) ([] : List _) base log now ∧
-      DisjointLivePublicM6 log ∧
-      PublicWellBracketedM6 log ∧
-      NoReuseAfterUnwindM6 log ∧
-      OpenPublicM6 log = ([] : List _) ∧
+    ∃ (log : List (Label MultiProcess.abi 0)) (now : Resources m6Code 0),
+      CodePinned m6Code MultiProcess.entryCode ∧
+      BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log) ([] : List _) base log now ∧
+      MultiProcess.CallerBorrowing log ∧
+      MultiProcess.CallReturnPairing log ∧
+      MultiProcess.NoReuseAfterUnwind log ∧
+      MultiProcess.OpenPublic log = ([] : List _) ∧
       now.cells.stdMutexes.entries .staging 0 = some ⟨(), none, false, some 10⟩ := by
   intro pub0 base
-  let dest : std.path.Path := pathOfString path
+  let dest : std.path.Path := MultiProcess.pathOfString path
   let stagedPath : std.path.PathBuf := { bytes := dest.bytes ++ suffixBytes.val }
   let cells3 : CellState 0 := { CellState.empty 0 with heap := wHeap, stdMutexes := m6SmReleased false 10 }
   obtain ⟨gNew, gLock, gPid, gOpen, gUnl, f1, f2, f3, f4,
       sNewE, sNewL, sLockE, sLockL, sPidE, sPidL, sOpenE, sOpenL, sUnlE, sUnlL⟩ :=
-    writeBootstrap_body_fileOpen_err inp dest (abiSections secs hsecs) (abiDigest tc)
+    writeBootstrap_body_fileOpen_err inp dest (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)
       reg pid suffix suffixBytes err (.Ok g0) (.inl rfl) hq hreg hfmt hbytes 1 2 3 4 5
   obtain ⟨fDone, hpDone, hdDone⟩ := sUnlL
   have hrep1 := c1_replay_part1 inp path secs hsecs tc pid stagedPath err
-    (by simpa only [dest, m6Code, m6EntryCode] using sNewE) (by simpa only [dest, m6Code, m6EntryCode] using sNewL)
-    (by simpa only [dest, m6Code, m6EntryCode] using sLockE) (by simpa only [dest, m6Code, m6EntryCode] using sLockL)
-    (by simpa only [dest, m6Code, m6EntryCode] using sPidE) (by simpa only [dest, m6Code, m6EntryCode] using sPidL)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sNewE) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sNewL)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sLockE) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sLockL)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sPidE) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sPidL)
   have hrep2 := c1_replay_part2 inp path secs hsecs tc pid stagedPath err
-    (by simpa only [dest, m6Code, m6EntryCode] using sOpenE) (by simpa only [dest, m6Code, m6EntryCode] using sOpenL)
-    (by simpa only [dest, m6Code, m6EntryCode] using sUnlE) (by simpa only [dest, m6Code, m6EntryCode] using hpDone)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sOpenE) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sOpenL)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sUnlE) (by simpa only [dest, m6Code, MultiProcess.entryCode] using hpDone)
     (mk_wb_finished 0 inp path secs hsecs tc err fDone hdDone)
-  have hrep : BoundaryReplay (m6PublicOps 0) (m6Atom (c1Log inp path secs hsecs tc pid stagedPath err))
+  have hrep : BoundaryReplay (MultiProcess.publicOps 0) (m6Atom (c1Log inp path secs hsecs tc pid stagedPath err))
       ([] : List _) base (c1Log inp path secs hsecs tc pid stagedPath err)
       ⟨pub0, cells3, m6LaneStack (code := m6Code) ([] : List _), 6⟩ := by
     have h12 := hrep1.append (by simpa using hrep2)
@@ -1096,7 +1096,7 @@ theorem witness_prod_writeBootstrap_fileOpen_err
 
 private noncomputable def c2Call1Seg (inp0 : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (pid : Std.U32) (stagedPath : std.path.PathBuf) : List (Label m6ABI 0) :=
+    (pid : Std.U32) (stagedPath : std.path.PathBuf) : List (Label MultiProcess.abi 0) :=
   ([ wbEnterLabel 0 inp0 path secs hsecs tc 0,
      ⟨wAct 0, .beginSite ⟨1⟩ (.mutexNew .staging) ()⟩,
      ⟨wAct 0, .returnSite ⟨.mutexNew .staging, (), m0, 1⟩⟩,
@@ -1111,7 +1111,7 @@ private noncomputable def c2Call1Seg (inp0 : parse.Input) (path : String)
 
 private noncomputable def c2UnwindSeg (inp0 : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (stagedPath : std.path.PathBuf) : List (Label m6ABI 0) :=
+    (stagedPath : std.path.PathBuf) : List (Label MultiProcess.abi 0) :=
   ([ ⟨wAct 0, .dropBuffer 0 0⟩,
      ⟨wAct 0, .beginStagedDrop ⟨6⟩ stagedPath⟩,
      ⟨wAct 6, .beginSite ⟨7⟩ .removeFile stagedPath⟩,
@@ -1122,19 +1122,19 @@ private noncomputable def c2UnwindSeg (inp0 : parse.Input) (path : String)
 
 private noncomputable def c2Pre2 (inp0 : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (pid : Std.U32) (stagedPath : std.path.PathBuf) : List (Label m6ABI 0) :=
+    (pid : Std.U32) (stagedPath : std.path.PathBuf) : List (Label MultiProcess.abi 0) :=
   c2Call1Seg inp0 path secs hsecs tc pid stagedPath ++ c2UnwindSeg inp0 path secs hsecs tc stagedPath
 
 private noncomputable def c2Call2Seg (inp1 : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error) : List (Label m6ABI 0) :=
+    (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error) : List (Label MultiProcess.abi 0) :=
   [wbEnterLabel 1 inp1 path secs hsecs tc 8] ++
   wbErrSiteSeg 8 pid stagedPath err (.Err ⟨g0⟩) 9 10 11 12 13 ++
   [wbLeaveErrLabel 1 inp1 path secs hsecs tc 8 err]
 
 private noncomputable def c2Log (inp0 inp1 : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error) : List (Label m6ABI 0) :=
+    (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error) : List (Label MultiProcess.abi 0) :=
   c2Pre2 inp0 path secs hsecs tc pid stagedPath ++ c2Call2Seg inp1 path secs hsecs tc pid stagedPath err
 
 private def c2Preds : Nat → List Nat := fun i => if i = 22 then ([16] : List _) else ([] : List _)
@@ -1220,22 +1220,22 @@ private theorem c2Log_props
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
     (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error) :
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
-    DisjointLivePublicM6 log ∧
-    PublicWellBracketedM6 log ∧
-    NoReuseAfterUnwindM6 log ∧
-    OpenPublicM6 log = ([] : List _) ∧
-    ¬ NoReuseAfterUnwindM6 (log ++ ([wbEnterLabel 0 inp0 path secs hsecs tc 14] : List _)) := by
+    MultiProcess.CallerBorrowing log ∧
+    MultiProcess.CallReturnPairing log ∧
+    MultiProcess.NoReuseAfterUnwind log ∧
+    MultiProcess.OpenPublic log = ([] : List _) ∧
+    ¬ MultiProcess.NoReuseAfterUnwind (log ++ ([wbEnterLabel 0 inp0 path secs hsecs tc 14] : List _)) := by
   intro log
   let pre2 := c2Pre2 inp0 path secs hsecs tc pid stagedPath
   have hAllLane := c2Log_allLane inp0 inp1 path secs hsecs tc pid stagedPath err
   have hsplit := c2Log_split inp0 inp1 path secs hsecs tc pid stagedPath err
-  have hOpenPre2 : OpenPublicM6 pre2 = ([] : List _) := by
-    simp [pre2, c2Pre2, c2Call1Seg, c2UnwindSeg, OpenPublicM6, openPublicStepM6]
-  have hDisj : DisjointLivePublicM6 log := by
+  have hOpenPre2 : MultiProcess.OpenPublic pre2 = ([] : List _) := by
+    simp [pre2, c2Pre2, c2Call1Seg, c2UnwindSeg, MultiProcess.OpenPublic, MultiProcess.openPublicStep]
+  have hDisj : MultiProcess.CallerBorrowing log := by
     refine ⟨?_, ?_, ?_⟩
     · intro pre l hp c' args' hobs
       rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
-      · cases hobs; exact ⟨fun _ _ h => by simp [OpenPublicM6] at h, fun _ h => by simp [OpenPublicM6] at h, trivial⟩
+      · cases hobs; exact ⟨fun _ _ h => by simp [MultiProcess.OpenPublic] at h, fun _ h => by simp [MultiProcess.OpenPublic] at h, trivial⟩
       · cases hobs
       · cases hobs; exact ⟨fun _ _ h => by rw [hOpenPre2] at h; simp at h, fun _ h => by rw [hOpenPre2] at h; simp at h, trivial⟩
       · cases hobs
@@ -1254,7 +1254,7 @@ private theorem c2Log_props
       · cases hobs
       · cases hobs
       · exact absurd hobs (hnd (.pool pid'))
-  have hBrack : PublicWellBracketedM6 log := by
+  have hBrack : MultiProcess.CallReturnPairing log := by
     refine ⟨?_, ?_, ?_⟩
     · intro pre l hp c' args' ret out hobs
       rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
@@ -1262,7 +1262,7 @@ private theorem c2Log_props
       · cases hobs
       · cases hobs
       · cases hobs
-        refine ⟨by simp [c2Pre2, c2Call1Seg, c2UnwindSeg, wbErrSiteSeg, OpenPublicM6, openPublicStepM6],
+        refine ⟨by simp [c2Pre2, c2Call1Seg, c2UnwindSeg, wbErrSiteSeg, MultiProcess.OpenPublic, MultiProcess.openPublicStep],
           pre2, wbErrSiteSeg 8 pid stagedPath err (.Err ⟨g0⟩) 9 10 11 12 13, by simp [pre2, List.append_assoc], fun l' hl' _ => ?_⟩
         simp only [wbErrSiteSeg, List.mem_cons, List.not_mem_nil, or_false] at hl'
         rcases hl' with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
@@ -1275,7 +1275,7 @@ private theorem c2Log_props
       rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
       · cases hobs
       · cases hobs
-        refine ⟨by simp [c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg, OpenPublicM6, openPublicStepM6],
+        refine ⟨by simp [c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg, MultiProcess.OpenPublic, MultiProcess.openPublicStep],
           ([] : List _), (c2Call1Seg inp0 path secs hsecs tc pid stagedPath).tail ++ (c2UnwindSeg inp0 path secs hsecs tc stagedPath).take 6,
           by simp [c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg], fun l' hl' _ => ?_⟩
         simp only [c2Call1Seg, c2UnwindSeg, List.tail_cons, List.take_succ_cons, List.take_zero,
@@ -1285,7 +1285,7 @@ private theorem c2Log_props
       · cases hobs
       · cases hobs
       · rw [Label.isABI, hobs] at habi; cases habi
-  have hNoReuse : NoReuseAfterUnwindM6 log := by
+  have hNoReuse : MultiProcess.NoReuseAfterUnwind log := by
     intro pre l post heq c' args' hobs h hu l' hl'
     have hp : pre ++ ([l] : List _) <+: log := ⟨post, by simpa [List.append_assoc] using heq.symm⟩
     rcases hsplit pre l hp with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨habi, _⟩
@@ -1298,27 +1298,27 @@ private theorem c2Log_props
           simp [log, c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg, c2Call2Seg, wbErrSiteSeg]
         exact (List.cons.inj (List.append_cancel_left h1)).2
       rw [hpost] at hl'
-      simp only [retiredOnUnwindM6, receiverAccessM6, poolAccessM6, List.append_nil,
+      simp only [MultiProcess.retiredOnUnwind, MultiProcess.receiverAccess, MultiProcess.poolAccess, List.append_nil,
         List.mem_singleton] at hu
       subst hu
       refine ⟨fun c'' args'' hobs' => ?_, fun _ hEq => by cases hEq⟩
       simp only [c2Call2Seg, wbErrSiteSeg, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hl'
       rcases hl' with (rfl | (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl)) | rfl <;> cases hobs'
-      simp [usesHandleM6, receiverAccessM6, poolAccessM6]
+      simp [MultiProcess.usesHandle, MultiProcess.receiverAccess, MultiProcess.poolAccess]
     · cases hobs
     · cases hobs
     · rw [Label.isABI, hobs] at habi; cases habi
-  have hBanReuse : ¬ NoReuseAfterUnwindM6 (log ++ ([wbEnterLabel 0 inp0 path secs hsecs tc 14] : List _)) := by
+  have hBanReuse : ¬ MultiProcess.NoReuseAfterUnwind (log ++ ([wbEnterLabel 0 inp0 path secs hsecs tc 14] : List _)) := by
     intro hno
     have hforbid := (hno (log.take 17) (wbLeaveUnwoundLabel 0 inp0 path secs hsecs tc 0)
       (c2Call2Seg inp1 path secs hsecs tc pid stagedPath err ++ ([wbEnterLabel 0 inp0 path secs hsecs tc 14] : List _))
       (by simp [log, c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg, c2Call2Seg, wbErrSiteSeg])
       (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩ rfl (.input 0)
-      (by simp [retiredOnUnwindM6, receiverAccessM6, poolAccessM6])
+      (by simp [MultiProcess.retiredOnUnwind, MultiProcess.receiverAccess, MultiProcess.poolAccess])
       (wbEnterLabel 0 inp0 path secs hsecs tc 14) (by simp)).1 (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩ rfl
-    exact hforbid (by simp [usesHandleM6, receiverAccessM6, poolAccessM6])
+    exact hforbid (by simp [MultiProcess.usesHandle, MultiProcess.receiverAccess, MultiProcess.poolAccess])
   exact ⟨hDisj, hBrack, hNoReuse,
-    by simp [log, c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg, c2Call2Seg, wbErrSiteSeg, OpenPublicM6, openPublicStepM6],
+    by simp [log, c2Log, c2Pre2, c2Call1Seg, c2UnwindSeg, c2Call2Seg, wbErrSiteSeg, MultiProcess.OpenPublic, MultiProcess.openPublicStep],
     hBanReuse⟩
 
 private theorem c2_replay_call1_part1
@@ -1339,26 +1339,26 @@ private theorem c2_replay_call1_part1
       fLock0 ([.enter 3 .processId ()] : List BindEvent) (.waiting gPid0 3))
     (sPidL0 : BodyPrefix (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩)).body
       (.waiting gPid0 3) ([.leave ⟨.processId, (), pid, 3⟩] : List BindEvent) fPid0) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
     let cells2 : CellState 0 := { cells0 with stdMutexes := m6SmHeld 0 false none }
     let base : Resources m6Code 0 :=
       { «public» := pub0, cells := cells0, stack := m6LaneStack (code := m6Code) ([] : List _), nextTicket := 0 }
-    let c0 : CallM6 := .writeBootstrap 0 path secs tc
-    let args0 : ArgsM6 c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
+    let c0 : MultiProcess.Call := .writeBootstrap 0 path secs tc
+    let args0 : MultiProcess.Args c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log c2Preds) ([] : List _) base (log.take 7)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log c2Preds) ([] : List _) base (log.take 7)
       ⟨pub0, cells2, m6LaneStack (code := m6Code)
         ([⟨wAct 0, none, .abi c0 args0, fPid0, false, ([.guard .staging 0] : List _)⟩] : List _), 4⟩ := by
   intro pub0 cells0 cells2 base c0 args0 log
   let atom := m6Atom log c2Preds
   have hatom := c2Log_atom inp0 inp1 path secs hsecs tc pid stagedPath err
   let cells1 : CellState 0 := { cells0 with stdMutexes := m6SmInit }
-  have hargs0 : m6ArgsAt pub0 c0 args0 := by
-    simp [pub0, c0, args0, m6ArgsAt, HostStateM6.allocInput, HostStateM6.empty, setFnM6]
-  have hEnter0 : BoundaryStep (m6PublicOps 0) atom ([] : List _) base (wbEnterLabel 0 inp0 path secs hsecs tc 0)
+  have hargs0 : MultiProcess.argsAt pub0 c0 args0 := by
+    simp [pub0, c0, args0, MultiProcess.argsAt, MultiProcess.HostState.allocInput, MultiProcess.HostState.empty, MultiProcess.setFn]
+  have hEnter0 : BoundaryStep (MultiProcess.publicOps 0) atom ([] : List _) base (wbEnterLabel 0 inp0 path secs hsecs tc 0)
       ⟨pub0, cells0, m6LaneStack (code := m6Code) ([Saved.start m6Code (wAct 0) none (.abi c0 args0)] : List _), 1⟩ :=
-    { publicEffect := ⟨_, wHeap_declaring, by simpa [base, m6PublicOps, c0, args0] using hargs0⟩
+    { publicEffect := ⟨_, wHeap_declaring, by simpa [base, MultiProcess.publicOps, c0, args0] using hargs0⟩
       cells := { draw := rfl, heapAndAtomic := ⟨([] : List _), ⟨_, wHeap_read, rfl, rfl⟩,
                    m6Atom_event_eq (hatom 0 (by decide)) rfl rfl rfl⟩,
                  readSource := fun _ _ _ h => by cases h }
@@ -1406,14 +1406,14 @@ private theorem c2_replay_call1_part2
       fOpen0 ([.enter 5 .bufNew (1#usize.wrapping_shl_IScalar 22#i32, ⟨0⟩)] : List BindEvent) (.waiting gBuf0 5))
     (sBufL0 : BodyPrefix (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩)).body
       (.waiting gBuf0 5) ([.leave ⟨.bufNew, (1#usize.wrapping_shl_IScalar 22#i32, ⟨0⟩), ⟨⟨0⟩, 0⟩, 5⟩] : List BindEvent) fBuf0) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
     let cells2 : CellState 0 := { cells0 with stdMutexes := m6SmHeld 0 false none }
     let cellsBuf : CellState 0 := { cells2 with files := m6FsAfterBufNew stagedPath }
-    let c0 : CallM6 := .writeBootstrap 0 path secs tc
-    let args0 : ArgsM6 c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
+    let c0 : MultiProcess.Call := .writeBootstrap 0 path secs tc
+    let args0 : MultiProcess.Args c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log c2Preds) (log.take 7)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log c2Preds) (log.take 7)
       ⟨pub0, cells2, m6LaneStack (code := m6Code)
         ([⟨wAct 0, none, .abi c0 args0, fPid0, false, ([.guard .staging 0] : List _)⟩] : List _), 4⟩
       ((c2Call1Seg inp0 path secs hsecs tc pid stagedPath).drop 7)
@@ -1457,21 +1457,21 @@ private theorem c2_replay_unwind_part1
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
     (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error)
     (fBuf0 : CursorState (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩)).body.Frame)
-    {gRem} {fRem : (stagedDropEntryCode (A := m6ABI) stagedPath).body.Frame}
-    (hsdE : BodyPrefix (stagedDropEntryCode (A := m6ABI) stagedPath).body
-      (.running (stagedDropEntryCode (A := m6ABI) stagedPath).body.entry)
+    {gRem} {fRem : (stagedDropEntryCode (A := MultiProcess.abi) stagedPath).body.Frame}
+    (hsdE : BodyPrefix (stagedDropEntryCode (A := MultiProcess.abi) stagedPath).body
+      (.running (stagedDropEntryCode (A := MultiProcess.abi) stagedPath).body.entry)
       ([.enter 7 .removeFile stagedPath] : List BindEvent) (.waiting gRem 7))
-    (hsdL : BodyPrefix (stagedDropEntryCode (A := m6ABI) stagedPath).body (.waiting gRem 7)
+    (hsdL : BodyPrefix (stagedDropEntryCode (A := MultiProcess.abi) stagedPath).body (.waiting gRem 7)
       ([.leave ⟨.removeFile, stagedPath, .Ok (), 7⟩] : List BindEvent) (.running fRem)) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
     let cells2 : CellState 0 := { cells0 with stdMutexes := m6SmHeld 0 false none }
     let cellsBuf : CellState 0 := { cells2 with files := m6FsAfterBufNew stagedPath }
     let cellsRem : CellState 0 := { cells2 with files := m6FsAfterRemove (m6FsAfterDropBuf stagedPath) stagedPath }
-    let c0 : CallM6 := .writeBootstrap 0 path secs tc
-    let args0 : ArgsM6 c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
+    let c0 : MultiProcess.Call := .writeBootstrap 0 path secs tc
+    let args0 : MultiProcess.Args c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log c2Preds) (c2Call1Seg inp0 path secs hsecs tc pid stagedPath)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log c2Preds) (c2Call1Seg inp0 path secs hsecs tc pid stagedPath)
       ⟨pub0, cellsBuf, m6LaneStack (code := m6Code)
         ([⟨wAct 0, none, .abi c0 args0, fBuf0, false,
           ([.bufWriter 0 0, .staged stagedPath, .guard .staging 0] : List _)⟩] : List _), 6⟩
@@ -1483,7 +1483,7 @@ private theorem c2_replay_unwind_part1
   let atom := m6Atom log c2Preds
   have hatom := c2Log_atom inp0 inp1 path secs hsecs tc pid stagedPath err
   let cellsDropB : CellState 0 := { cells2 with files := m6FsAfterDropBuf stagedPath }
-  have hDropB : BoundaryStep (m6PublicOps 0) atom (log.take 11)
+  have hDropB : BoundaryStep (MultiProcess.publicOps 0) atom (log.take 11)
       ⟨pub0, cellsBuf, m6LaneStack (code := m6Code) ([⟨wAct 0, none, .abi c0 args0, fBuf0, false, ([.bufWriter 0 0, .staged stagedPath, .guard .staging 0] : List _)⟩] : List _), 6⟩
       ⟨wAct 0, .dropBuffer 0 0⟩
       ⟨pub0, cellsDropB, m6LaneStack (code := m6Code) ([⟨wAct 0, none, .abi c0 args0, fBuf0, false, ([.staged stagedPath, .guard .staging 0] : List _)⟩] : List _), 6⟩ :=
@@ -1496,7 +1496,7 @@ private theorem c2_replay_unwind_part1
       stack :=
         { current := by simp only [Resources.activations, wAct, m6LaneStack_self, Label.bracket]; exact .dropBuffer ⟨([] : List _), ([.staged stagedPath, .guard .staging 0] : List _), rfl, rfl⟩
           otherLanes := fun l hl => m6LaneStack_other _ _ l hl } }
-  have hBegSD : BoundaryStep (m6PublicOps 0) atom (log.take 12)
+  have hBegSD : BoundaryStep (MultiProcess.publicOps 0) atom (log.take 12)
       ⟨pub0, cellsDropB, m6LaneStack (code := m6Code) ([⟨wAct 0, none, .abi c0 args0, fBuf0, false, ([.staged stagedPath, .guard .staging 0] : List _)⟩] : List _), 6⟩
       ⟨wAct 0, .beginStagedDrop ⟨6⟩ stagedPath⟩
       ⟨pub0, cellsDropB, m6LaneStack (code := m6Code) ([Saved.start m6Code (wAct 6) (some (wAct 0)) (.stagedDrop stagedPath),
@@ -1531,18 +1531,18 @@ private theorem c2_replay_unwind_part2
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
     (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error)
     (fBuf0 : CursorState (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩)).body.Frame)
-    {fRem : (stagedDropEntryCode (A := m6ABI) stagedPath).body.Frame}
-    (hsdFin : FinishedFrom (stagedDropEntryCode (A := m6ABI) stagedPath).body (.running fRem) ([] : List _)
-      ((stagedDropEntryCode (A := m6ABI) stagedPath).pack ())) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    {fRem : (stagedDropEntryCode (A := MultiProcess.abi) stagedPath).body.Frame}
+    (hsdFin : FinishedFrom (stagedDropEntryCode (A := MultiProcess.abi) stagedPath).body (.running fRem) ([] : List _)
+      ((stagedDropEntryCode (A := MultiProcess.abi) stagedPath).pack ())) :
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
     let cells2 : CellState 0 := { cells0 with stdMutexes := m6SmHeld 0 false none }
     let cellsRem : CellState 0 := { cells2 with files := m6FsAfterRemove (m6FsAfterDropBuf stagedPath) stagedPath }
     let cellsUnwM : CellState 0 := { cellsRem with stdMutexes := m6SmReleased true 16 }
-    let c0 : CallM6 := .writeBootstrap 0 path secs tc
-    let args0 : ArgsM6 c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
+    let c0 : MultiProcess.Call := .writeBootstrap 0 path secs tc
+    let args0 : MultiProcess.Args c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log c2Preds) (log.take 15)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log c2Preds) (log.take 15)
       ⟨pub0, cellsRem, m6LaneStack (code := m6Code)
         ([⟨wAct 6, some (wAct 0), .stagedDrop stagedPath, .running fRem, false, ([] : List _)⟩,
           ⟨wAct 0, none, .abi c0 args0, fBuf0, true, ([.staged stagedPath, .guard .staging 0] : List _)⟩] : List _), 8⟩
@@ -1551,7 +1551,7 @@ private theorem c2_replay_unwind_part2
   intro pub0 cells0 cells2 cellsRem cellsUnwM c0 args0 log
   let atom := m6Atom log c2Preds
   have hatom := c2Log_atom inp0 inp1 path secs hsecs tc pid stagedPath err
-  have hEndSD : BoundaryStep (m6PublicOps 0) atom (log.take 15)
+  have hEndSD : BoundaryStep (MultiProcess.publicOps 0) atom (log.take 15)
       ⟨pub0, cellsRem, m6LaneStack (code := m6Code) ([⟨wAct 6, some (wAct 0), .stagedDrop stagedPath, .running fRem, false, ([] : List _)⟩,
         ⟨wAct 0, none, .abi c0 args0, fBuf0, true, ([.staged stagedPath, .guard .staging 0] : List _)⟩] : List _), 8⟩
       ⟨wAct 0, .endStagedDrop ⟨6⟩ stagedPath⟩
@@ -1564,7 +1564,7 @@ private theorem c2_replay_unwind_part2
                    simp only [Resources.activations, wAct, m6LaneStack_self, Label.bracket]
                    exact .endStagedDrop hsdFin ⟨([] : List _), ([.guard .staging 0] : List _), rfl, rfl⟩
                  otherLanes := fun l hl => m6LaneStack_other _ _ l hl } }
-  have hUnwM : BoundaryStep (m6PublicOps 0) atom (log.take 16)
+  have hUnwM : BoundaryStep (MultiProcess.publicOps 0) atom (log.take 16)
       ⟨pub0, cellsRem, m6LaneStack (code := m6Code) ([⟨wAct 0, none, .abi c0 args0, fBuf0, true, ([.guard .staging 0] : List _)⟩] : List _), 8⟩
       ⟨wAct 0, .unwindMutex .staging 0 ()⟩
       ⟨pub0, cellsUnwM, m6LaneStack (code := m6Code) ([⟨wAct 0, none, .abi c0 args0, fBuf0, true, ([] : List _)⟩] : List _), 8⟩ :=
@@ -1582,7 +1582,7 @@ private theorem c2_replay_unwind_part2
             simp only [Resources.activations, wAct, m6LaneStack_self, Label.bracket]
             exact .unwindMutex ⟨([] : List _), ([] : List _), rfl, rfl⟩ (fun _ _ h => nomatch h)
           otherLanes := fun l hl => m6LaneStack_other _ _ l hl } }
-  have hLeaveU : BoundaryStep (m6PublicOps 0) atom (log.take 17)
+  have hLeaveU : BoundaryStep (MultiProcess.publicOps 0) atom (log.take 17)
       ⟨pub0, cellsUnwM, m6LaneStack (code := m6Code) ([⟨wAct 0, none, .abi c0 args0, fBuf0, true, ([] : List _)⟩] : List _), 8⟩
       ⟨wAct 0, .leaveUnwoundABI c0 args0⟩
       ⟨pub0, cellsUnwM, m6LaneStack (code := m6Code) ([] : List _), 8⟩ :=
@@ -1614,17 +1614,17 @@ private theorem c2_replay_call2_part1
       fLock1 ([.enter 11 .processId ()] : List BindEvent) (.waiting gPid1 11))
     (sPidL1 : BodyPrefix (m6Code (.abi (.writeBootstrap 1 path secs tc) ⟨⟨inp1, ⟨hsecs⟩⟩⟩)).body
       (.waiting gPid1 11) ([.leave ⟨.processId, (), pid, 11⟩] : List BindEvent) fPid1) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
     let cellsUnwM : CellState 0 :=
       { cells0 with
           stdMutexes := m6SmReleased true 16
           files := m6FsAfterRemove (m6FsAfterDropBuf stagedPath) stagedPath }
     let cellsLock2 : CellState 0 := { cellsUnwM with stdMutexes := m6SmHeld 8 true (some 16) }
-    let c1 : CallM6 := .writeBootstrap 1 path secs tc
-    let args1 : ArgsM6 c1 := ⟨⟨inp1, ⟨hsecs⟩⟩⟩
+    let c1 : MultiProcess.Call := .writeBootstrap 1 path secs tc
+    let args1 : MultiProcess.Args c1 := ⟨⟨inp1, ⟨hsecs⟩⟩⟩
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log c2Preds) (c2Pre2 inp0 path secs hsecs tc pid stagedPath)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log c2Preds) (c2Pre2 inp0 path secs hsecs tc pid stagedPath)
       ⟨pub0, cellsUnwM, m6LaneStack (code := m6Code) ([] : List _), 8⟩
       ((c2Call2Seg inp1 path secs hsecs tc pid stagedPath err).take 7)
       ⟨pub0, cellsLock2, m6LaneStack (code := m6Code)
@@ -1632,13 +1632,13 @@ private theorem c2_replay_call2_part1
   intro pub0 cells0 cellsUnwM cellsLock2 c1 args1 log
   let atom := m6Atom log c2Preds
   have hatom := c2Log_atom inp0 inp1 path secs hsecs tc pid stagedPath err
-  have hargs1 : m6ArgsAt pub0 c1 args1 := by
-    simp [pub0, c1, args1, m6ArgsAt, HostStateM6.allocInput, HostStateM6.empty, setFnM6]
-  have hEnter1 : BoundaryStep (m6PublicOps 0) atom (c2Pre2 inp0 path secs hsecs tc pid stagedPath)
+  have hargs1 : MultiProcess.argsAt pub0 c1 args1 := by
+    simp [pub0, c1, args1, MultiProcess.argsAt, MultiProcess.HostState.allocInput, MultiProcess.HostState.empty, MultiProcess.setFn]
+  have hEnter1 : BoundaryStep (MultiProcess.publicOps 0) atom (c2Pre2 inp0 path secs hsecs tc pid stagedPath)
       ⟨pub0, cellsUnwM, m6LaneStack (code := m6Code) ([] : List _), 8⟩
       (wbEnterLabel 1 inp1 path secs hsecs tc 8)
       ⟨pub0, cellsUnwM, m6LaneStack (code := m6Code) ([Saved.start m6Code (wAct 8) none (.abi c1 args1)] : List _), 9⟩ :=
-    { publicEffect := ⟨_, wHeap_declaring, by simpa [m6PublicOps, c1, args1] using hargs1⟩
+    { publicEffect := ⟨_, wHeap_declaring, by simpa [MultiProcess.publicOps, c1, args1] using hargs1⟩
       cells := { draw := rfl, heapAndAtomic := ⟨([] : List _), ⟨_, wHeap_read, rfl, rfl⟩,
                    m6Atom_event_eq (hatom 18 (by decide)) rfl rfl rfl⟩,
                  readSource := fun _ _ _ h => by cases h }
@@ -1688,7 +1688,7 @@ private theorem c2_replay_call2_part2a
       fOpen1 ([.enter 13 (.mutexUnlock .staging) g0] : List BindEvent) (.waiting gUnl1 13))
     (hpDone1 : BodyPrefix (m6Code (.abi (.writeBootstrap 1 path secs tc) ⟨⟨inp1, ⟨hsecs⟩⟩⟩)).body
       (.waiting gUnl1 13) ([.leave ⟨.mutexUnlock .staging, g0, (), 13⟩] : List BindEvent) (.running fDone1)) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
     let cellsUnwM : CellState 0 :=
       { cells0 with
@@ -1696,10 +1696,10 @@ private theorem c2_replay_call2_part2a
           files := m6FsAfterRemove (m6FsAfterDropBuf stagedPath) stagedPath }
     let cellsLock2 : CellState 0 := { cellsUnwM with stdMutexes := m6SmHeld 8 true (some 16) }
     let cellsUnl2 : CellState 0 := { cellsUnwM with stdMutexes := m6SmReleased true 28 }
-    let c1 : CallM6 := .writeBootstrap 1 path secs tc
-    let args1 : ArgsM6 c1 := ⟨⟨inp1, ⟨hsecs⟩⟩⟩
+    let c1 : MultiProcess.Call := .writeBootstrap 1 path secs tc
+    let args1 : MultiProcess.Args c1 := ⟨⟨inp1, ⟨hsecs⟩⟩⟩
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log c2Preds) (log.take 25)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log c2Preds) (log.take 25)
       ⟨pub0, cellsLock2, m6LaneStack (code := m6Code)
         ([⟨wAct 8, none, .abi c1 args1, fPid1, false, ([.guard .staging 0] : List _)⟩] : List _), 12⟩
       (((c2Call2Seg inp1 path secs hsecs tc pid stagedPath err).drop 7).take 4)
@@ -1736,17 +1736,17 @@ private theorem c2_replay_call2_part2b
     {fDone1}
     (hFin1 : FinishedFrom (m6Code (.abi (.writeBootstrap 1 path secs tc) ⟨⟨inp1, ⟨hsecs⟩⟩⟩)).body
       (.running fDone1) ([] : List _) ((m6Code (.abi (.writeBootstrap 1 path secs tc) ⟨⟨inp1, ⟨hsecs⟩⟩⟩)).pack ⟨.Err err, .Err err⟩)) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
     let cellsUnwM : CellState 0 :=
       { cells0 with
           stdMutexes := m6SmReleased true 16
           files := m6FsAfterRemove (m6FsAfterDropBuf stagedPath) stagedPath }
     let cellsUnl2 : CellState 0 := { cellsUnwM with stdMutexes := m6SmReleased true 28 }
-    let c1 : CallM6 := .writeBootstrap 1 path secs tc
-    let args1 : ArgsM6 c1 := ⟨⟨inp1, ⟨hsecs⟩⟩⟩
+    let c1 : MultiProcess.Call := .writeBootstrap 1 path secs tc
+    let args1 : MultiProcess.Args c1 := ⟨⟨inp1, ⟨hsecs⟩⟩⟩
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log c2Preds) (log.take 29)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log c2Preds) (log.take 29)
       ⟨pub0, cellsUnl2, m6LaneStack (code := m6Code)
         ([⟨wAct 8, none, .abi c1 args1, .running fDone1, false, ([] : List _)⟩] : List _), 14⟩
       ((c2Call2Seg inp1 path secs hsecs tc pid stagedPath err).drop 11)
@@ -1754,11 +1754,11 @@ private theorem c2_replay_call2_part2b
   intro pub0 cells0 cellsUnwM cellsUnl2 c1 args1 log
   let atom := m6Atom log c2Preds
   have hatom := c2Log_atom inp0 inp1 path secs hsecs tc pid stagedPath err
-  have hLeave1 : BoundaryStep (m6PublicOps 0) atom (log.take 29)
+  have hLeave1 : BoundaryStep (MultiProcess.publicOps 0) atom (log.take 29)
       ⟨pub0, cellsUnl2, m6LaneStack (code := m6Code) ([⟨wAct 8, none, .abi c1 args1, .running fDone1, false, ([] : List _)⟩] : List _), 14⟩
       ⟨wAct 8, .leaveABI c1 args1 (.Err err) (.Err err)⟩
       ⟨pub0, cellsUnl2, m6LaneStack (code := m6Code) ([] : List _), 14⟩ :=
-    { publicEffect := by simp [PublicStep, m6PublicOps, m6LeaveState, c1]; rfl
+    { publicEffect := by simp [PublicStep, MultiProcess.publicOps, MultiProcess.leaveState, c1]; rfl
       cells := { draw := rfl, heapAndAtomic := ⟨([] : List _), ⟨_, wHeap_read, rfl, rfl⟩,
                    m6Atom_event_eq (hatom 29 (by decide)) rfl rfl rfl⟩,
                  readSource := fun _ _ _ h => by cases h }
@@ -1773,39 +1773,39 @@ private theorem c2_replay_call1
     (suffix : String) (suffixBytes : Slice Std.U8) (err : core.io.error.Error)
     (hq0 : inp0.ensure_quiescent = .ok (.Ok ()))
     (hreg0 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp0 (abiSections secs hsecs) (abiDigest tc))
+                inp0 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
               (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp0 (abiSections secs hsecs) (abiDigest tc)).entry)
+                inp0 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg0))
     (hfmt : alloc.fmt.format () = .ok suffix)
     (hbytes : alloc.string.String.as_bytes suffix = .ok suffixBytes) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
-    let stagedPath : std.path.PathBuf := { bytes := (pathOfString path).bytes ++ suffixBytes.val }
+    let stagedPath : std.path.PathBuf := { bytes := (MultiProcess.pathOfString path).bytes ++ suffixBytes.val }
     let cellsBuf : CellState 0 := { cells0 with stdMutexes := m6SmHeld 0 false none, files := m6FsAfterBufNew stagedPath }
-    let c0 : CallM6 := .writeBootstrap 0 path secs tc
-    let args0 : ArgsM6 c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
+    let c0 : MultiProcess.Call := .writeBootstrap 0 path secs tc
+    let args0 : MultiProcess.Args c0 := ⟨⟨inp0, ⟨hsecs⟩⟩⟩
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
     ∃ fBuf0 : CursorState (m6Code (.abi c0 args0)).body.Frame,
-      BoundaryReplay (m6PublicOps 0) (m6Atom log c2Preds) ([] : List _)
+      BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log c2Preds) ([] : List _)
         ⟨pub0, cells0, m6LaneStack (code := m6Code) ([] : List _), 0⟩
         (c2Call1Seg inp0 path secs hsecs tc pid stagedPath)
         ⟨pub0, cellsBuf, m6LaneStack (code := m6Code)
           ([⟨wAct 0, none, .abi c0 args0, fBuf0, false,
               ([.bufWriter 0 0, .staged stagedPath, .guard .staging 0] : List _)⟩] : List _), 6⟩ := by
   intro pub0 cells0 stagedPath cellsBuf c0 args0 log
-  let dest : std.path.Path := pathOfString path
+  let dest : std.path.Path := MultiProcess.pathOfString path
   obtain ⟨gNew0, gLock0, gPid0, gOpen0, gBuf0, fNew0, fLock0, fPid0, fOpen0, fBuf0,
       sNewE0, sNewL0, sLockE0, sLockL0, sPidE0, sPidL0, sOpenE0, sOpenL0, sBufE0, sBufL0⟩ :=
-    writeBootstrap_body_to_bufNew inp0 dest (abiSections secs hsecs) (abiDigest tc)
+    writeBootstrap_body_to_bufNew inp0 dest (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)
       reg0 pid suffix suffixBytes ⟨0⟩ ⟨⟨0⟩, 0⟩ hq0 hreg0 hfmt hbytes 1 2 3 4 5
   have h1a := c2_replay_call1_part1 inp0 inp1 path secs hsecs tc pid stagedPath err
-    (by simpa only [dest, m6Code, m6EntryCode] using sNewE0) (by simpa only [dest, m6Code, m6EntryCode] using sNewL0)
-    (by simpa only [dest, m6Code, m6EntryCode] using sLockE0) (by simpa only [dest, m6Code, m6EntryCode] using sLockL0)
-    (by simpa only [dest, m6Code, m6EntryCode] using sPidE0) (by simpa only [dest, m6Code, m6EntryCode] using sPidL0)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sNewE0) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sNewL0)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sLockE0) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sLockL0)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sPidE0) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sPidL0)
   have h1b := c2_replay_call1_part2 inp0 inp1 path secs hsecs tc pid stagedPath err
-    (by simpa only [dest, m6Code, m6EntryCode] using sOpenE0) (by simpa only [dest, m6Code, m6EntryCode] using sOpenL0)
-    (by simpa only [dest, m6Code, m6EntryCode] using sBufE0) (by simpa only [dest, m6Code, m6EntryCode] using sBufL0)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sOpenE0) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sOpenL0)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sBufE0) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sBufL0)
   exact ⟨fBuf0, replay_append_eq h1a h1b rfl rfl⟩
 
 private theorem c2_replay_call2
@@ -1815,39 +1815,39 @@ private theorem c2_replay_call2
     (suffix : String) (suffixBytes : Slice Std.U8) (err : core.io.error.Error)
     (hq1 : inp1.ensure_quiescent = .ok (.Ok ()))
     (hreg1 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp1 (abiSections secs hsecs) (abiDigest tc))
+                inp1 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
               (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp1 (abiSections secs hsecs) (abiDigest tc)).entry)
+                inp1 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg1))
     (hfmt : alloc.fmt.format () = .ok suffix)
     (hbytes : alloc.string.String.as_bytes suffix = .ok suffixBytes) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
-    let stagedPath : std.path.PathBuf := { bytes := (pathOfString path).bytes ++ suffixBytes.val }
+    let stagedPath : std.path.PathBuf := { bytes := (MultiProcess.pathOfString path).bytes ++ suffixBytes.val }
     let cellsUnwM : CellState 0 :=
       { cells0 with
           stdMutexes := m6SmReleased true 16
           files := m6FsAfterRemove (m6FsAfterDropBuf stagedPath) stagedPath }
     let cellsUnl2 : CellState 0 := { cellsUnwM with stdMutexes := m6SmReleased true 28 }
     let log := c2Log inp0 inp1 path secs hsecs tc pid stagedPath err
-    BoundaryReplay (m6PublicOps 0) (m6Atom log c2Preds) (log.take 18)
+    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log c2Preds) (log.take 18)
       ⟨pub0, cellsUnwM, m6LaneStack (code := m6Code) ([] : List _), 8⟩
       (c2Call2Seg inp1 path secs hsecs tc pid stagedPath err)
       ⟨pub0, cellsUnl2, m6LaneStack (code := m6Code) ([] : List _), 14⟩ := by
   intro pub0 cells0 stagedPath cellsUnwM cellsUnl2 log
-  let dest : std.path.Path := pathOfString path
+  let dest : std.path.Path := MultiProcess.pathOfString path
   obtain ⟨gNew1, gLock1, gPid1, gOpen1, gUnl1, fNew1, fLock1, fPid1, fOpen1,
       sNewE1, sNewL1, sLockE1, sLockL1, sPidE1, sPidL1, sOpenE1, sOpenL1, sUnlE1, sUnlL1⟩ :=
-    writeBootstrap_body_fileOpen_err inp1 dest (abiSections secs hsecs) (abiDigest tc)
+    writeBootstrap_body_fileOpen_err inp1 dest (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)
       reg1 pid suffix suffixBytes err (.Err ⟨g0⟩) (.inr rfl) hq1 hreg1 hfmt hbytes 9 10 11 12 13
   obtain ⟨fDone1, hpDone1, hdDone1⟩ := sUnlL1
   have h3a := c2_replay_call2_part1 inp0 inp1 path secs hsecs tc pid stagedPath err
-    (by simpa only [dest, m6Code, m6EntryCode] using sNewE1) (by simpa only [dest, m6Code, m6EntryCode] using sNewL1)
-    (by simpa only [dest, m6Code, m6EntryCode] using sLockE1) (by simpa only [dest, m6Code, m6EntryCode] using sLockL1)
-    (by simpa only [dest, m6Code, m6EntryCode] using sPidE1) (by simpa only [dest, m6Code, m6EntryCode] using sPidL1)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sNewE1) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sNewL1)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sLockE1) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sLockL1)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sPidE1) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sPidL1)
   have h3b1 := c2_replay_call2_part2a inp0 inp1 path secs hsecs tc pid stagedPath err
-    (by simpa only [dest, m6Code, m6EntryCode] using sOpenE1) (by simpa only [dest, m6Code, m6EntryCode] using sOpenL1)
-    (by simpa only [dest, m6Code, m6EntryCode] using sUnlE1) (by simpa only [dest, m6Code, m6EntryCode] using hpDone1)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sOpenE1) (by simpa only [dest, m6Code, MultiProcess.entryCode] using sOpenL1)
+    (by simpa only [dest, m6Code, MultiProcess.entryCode] using sUnlE1) (by simpa only [dest, m6Code, MultiProcess.entryCode] using hpDone1)
   have h3b2 := c2_replay_call2_part2b inp0 inp1 path secs hsecs tc pid stagedPath err
     (mk_wb_finished 1 inp1 path secs hsecs tc err fDone1 hdDone1)
   have h3b := replay_append_eq h3b1 h3b2 rfl rfl
@@ -1880,31 +1880,31 @@ theorem witness_prod_writeBootstrap_unwind_then_resumed_call
     (hq0 : inp0.ensure_quiescent = .ok (.Ok ()))
     (hq1 : inp1.ensure_quiescent = .ok (.Ok ()))
     (hreg0 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp0 (abiSections secs hsecs) (abiDigest tc))
+                inp0 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
               (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp0 (abiSections secs hsecs) (abiDigest tc)).entry)
+                inp0 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg0))
     (hreg1 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp1 (abiSections secs hsecs) (abiDigest tc))
+                inp1 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
               (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-                inp1 (abiSections secs hsecs) (abiDigest tc)).entry)
+                inp1 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg1))
     (hfmt : alloc.fmt.format () = .ok suffix)
     (hbytes : alloc.string.String.as_bytes suffix = .ok suffixBytes) :
-    let pub0 : HostStateM6 := (HostStateM6.empty.allocInput inp0).allocInput inp1
+    let pub0 : MultiProcess.HostState := (MultiProcess.HostState.empty.allocInput inp0).allocInput inp1
     let base : Resources m6Code 0 :=
       { «public» := pub0, cells := { CellState.empty 0 with heap := wHeap }, stack := m6LaneStack (code := m6Code) ([] : List _), nextTicket := 0 }
-    let stagedPath : std.path.PathBuf := { bytes := (pathOfString path).bytes ++ suffixBytes.val }
-    ∃ (log : List (Label m6ABI 0)) (preds : Nat → List Nat) (now : Resources m6Code 0),
-      CodePinned m6Code m6EntryCode ∧
-      BoundaryReplay (m6PublicOps 0) (m6Atom log preds) ([] : List _) base log now ∧
-      DisjointLivePublicM6 log ∧
-      PublicWellBracketedM6 log ∧
-      NoReuseAfterUnwindM6 log ∧
-      OpenPublicM6 log = ([] : List _) ∧
+    let stagedPath : std.path.PathBuf := { bytes := (MultiProcess.pathOfString path).bytes ++ suffixBytes.val }
+    ∃ (log : List (Label MultiProcess.abi 0)) (preds : Nat → List Nat) (now : Resources m6Code 0),
+      CodePinned m6Code MultiProcess.entryCode ∧
+      BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log preds) ([] : List _) base log now ∧
+      MultiProcess.CallerBorrowing log ∧
+      MultiProcess.CallReturnPairing log ∧
+      MultiProcess.NoReuseAfterUnwind log ∧
+      MultiProcess.OpenPublic log = ([] : List _) ∧
       now.cells.stdMutexes.entries .staging 0 = some ⟨(), none, true, some 28⟩ ∧
       now.cells.files.paths stagedPath.bytes = none ∧
-      ¬ NoReuseAfterUnwindM6 (log ++ ([⟨wAct 14, .enterABI (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩⟩] : List _)) := by
+      ¬ MultiProcess.NoReuseAfterUnwind (log ++ ([⟨wAct 14, .enterABI (.writeBootstrap 0 path secs tc) ⟨⟨inp0, ⟨hsecs⟩⟩⟩⟩] : List _)) := by
   intro pub0 base stagedPath
   let cellsUnl2 : CellState 0 :=
     { CellState.empty 0 with
@@ -1912,7 +1912,7 @@ theorem witness_prod_writeBootstrap_unwind_then_resumed_call
         stdMutexes := m6SmReleased true 28
         files := m6FsAfterRemove (m6FsAfterDropBuf stagedPath) stagedPath }
   obtain ⟨fBuf0, hrep1⟩ := c2_replay_call1 inp0 inp1 path secs hsecs tc reg0 pid suffix suffixBytes err hq0 hreg0 hfmt hbytes
-  obtain ⟨gRem, fRemRes, hsdE, hsdL, hsdFin⟩ := stagedDropEntryCode_steps (A := m6ABI) stagedPath 7
+  obtain ⟨gRem, fRemRes, hsdE, hsdL, hsdFin⟩ := stagedDropEntryCode_steps (A := MultiProcess.abi) stagedPath 7
   have h2a := c2_replay_unwind_part1 inp0 inp1 path secs hsecs tc pid stagedPath err fBuf0 hsdE hsdL
   have h2b := c2_replay_unwind_part2 inp0 inp1 path secs hsecs tc pid stagedPath err fBuf0 hsdFin
   have hrep2 := replay_append_eq h2a h2b rfl rfl
@@ -1934,63 +1934,63 @@ section PoolHandleLifetimeCases
 open Leap.EndStatement
 
 /-- Case 1 (live/drop): dropping a live pool handle removes it from `pools`. -/
-theorem m6Pool_live_drop {p : Nat} (history : List (Label m6ABI p)) (act : Activation p)
-    (st : HostStateM6) (pid : PoolId) (ch : parse.checkers.Checkers) (hlive : st.pools pid = some ch) :
-    (m6PublicOps p).drop history act (.pool pid) st = some (st.dropPool pid) ∧
+theorem m6Pool_live_drop {p : Nat} (history : List (Label MultiProcess.abi p)) (act : Activation p)
+    (st : MultiProcess.HostState) (pid : MultiProcess.PoolId) (ch : parse.checkers.Checkers) (hlive : st.pools pid = some ch) :
+    (MultiProcess.publicOps p).drop history act (.pool pid) st = some (st.dropPool pid) ∧
       (st.dropPool pid).pools pid = none := by
-  exact ⟨by simp only [m6PublicOps, hlive]; rfl, by simp [HostStateM6.dropPool, setFnM6]⟩
+  exact ⟨by simp only [MultiProcess.publicOps, hlive]; rfl, by simp [MultiProcess.HostState.dropPool, MultiProcess.setFn]⟩
 
 /-- Case 2 (double drop): dropping an already-dropped pool handle is rejected (`none`). -/
-theorem m6Pool_double_drop_rejected {p : Nat} (history : List (Label m6ABI p)) (act : Activation p)
-    (st : HostStateM6) (pid : PoolId) :
-    (m6PublicOps p).drop history act (.pool pid) (st.dropPool pid) = none := by
-  simp [m6PublicOps, HostStateM6.dropPool, setFnM6]
+theorem m6Pool_double_drop_rejected {p : Nat} (history : List (Label MultiProcess.abi p)) (act : Activation p)
+    (st : MultiProcess.HostState) (pid : MultiProcess.PoolId) :
+    (MultiProcess.publicOps p).drop history act (.pool pid) (st.dropPool pid) = none := by
+  simp [MultiProcess.publicOps, MultiProcess.HostState.dropPool, MultiProcess.setFn]
 
 /-- Case 3 (moved/drop): after `bindCheckers iid pid` returns normally, dropping `pid` is rejected. -/
-theorem m6Pool_moved_drop_rejected {p : Nat} (history : List (Label m6ABI p)) (act : Activation p)
-    (st : HostStateM6) (iid : InputId) (pid : PoolId)
-    (args : ArgsM6 (.bindCheckers iid pid)) (inp' : parse.Input) :
+theorem m6Pool_moved_drop_rejected {p : Nat} (history : List (Label MultiProcess.abi p)) (act : Activation p)
+    (st : MultiProcess.HostState) (iid : InputId) (pid : MultiProcess.PoolId)
+    (args : MultiProcess.Args (.bindCheckers iid pid)) (inp' : parse.Input) :
     ∃ post,
-      m6LeaveState st (.bindCheckers iid pid) args () inp' = some post ∧
+      MultiProcess.leaveState st (.bindCheckers iid pid) args () inp' = some post ∧
       post.pools pid = none ∧
-      (m6PublicOps p).drop history act (.pool pid) post = none := by
+      (MultiProcess.publicOps p).drop history act (.pool pid) post = none := by
   refine ⟨(st.updateInput iid inp').dropPool pid, rfl, ?_, ?_⟩
-  · simp [HostStateM6.dropPool, setFnM6]
-  · simp [m6PublicOps, HostStateM6.dropPool, setFnM6]
+  · simp [MultiProcess.HostState.dropPool, MultiProcess.setFn]
+  · simp [MultiProcess.publicOps, MultiProcess.HostState.dropPool, MultiProcess.setFn]
 
 /-- Case 4a (unwound move/drop & reuse): after `bindCheckers iid pid` leaves unwound,
 `NoReuseAfterUnwindM6` forbids later `dropPublic (.pool pid)` as well as later `cloneCheckers pid`
 and `bindCheckers iid' pid`. -/
-theorem m6Pool_unwound_move_excludes_drop_and_reuse {p : Nat} (pre post : List (Label m6ABI p))
-    (act : Activation p) (iid iid' : InputId) (pid : PoolId)
-    (args : ArgsM6 (.bindCheckers iid pid))
-    (hNoReuse : NoReuseAfterUnwindM6
+theorem m6Pool_unwound_move_excludes_drop_and_reuse {p : Nat} (pre post : List (Label MultiProcess.abi p))
+    (act : Activation p) (iid iid' : InputId) (pid : MultiProcess.PoolId)
+    (args : MultiProcess.Args (.bindCheckers iid pid))
+    (hNoReuse : MultiProcess.NoReuseAfterUnwind
       (pre ++ ⟨act, .leaveUnwoundABI (.bindCheckers iid pid) args⟩ :: post))
-    (l' : Label m6ABI p) (hl' : l' ∈ post) :
+    (l' : Label MultiProcess.abi p) (hl' : l' ∈ post) :
     l'.observation ≠ .dropPublic (.pool pid) ∧
     (∀ a, l'.observation ≠ .enterABI (.cloneCheckers pid) a) ∧
     (∀ a, l'.observation ≠ .enterABI (.bindCheckers iid' pid) a) := by
-  have hmem : DropM6.pool pid ∈ retiredOnUnwindM6 (.bindCheckers iid pid) := by
-    simp [retiredOnUnwindM6, poolAccessM6]
+  have hmem : MultiProcess.Drop.pool pid ∈ MultiProcess.retiredOnUnwind (.bindCheckers iid pid) := by
+    simp [MultiProcess.retiredOnUnwind, MultiProcess.poolAccess]
   have hspec := hNoReuse pre ⟨act, .leaveUnwoundABI (.bindCheckers iid pid) args⟩ post rfl
     (.bindCheckers iid pid) args rfl (.pool pid) hmem l' hl'
   refine ⟨hspec.2 pid rfl, fun a hobs => ?_, fun a hobs => ?_⟩
-  · exact hspec.1 (.cloneCheckers pid) a hobs (by simp [usesHandleM6, poolAccessM6])
-  · exact hspec.1 (.bindCheckers iid' pid) a hobs (by simp [usesHandleM6, poolAccessM6])
+  · exact hspec.1 (.cloneCheckers pid) a hobs (by simp [MultiProcess.usesHandle, MultiProcess.poolAccess])
+  · exact hspec.1 (.bindCheckers iid' pid) a hobs (by simp [MultiProcess.usesHandle, MultiProcess.poolAccess])
 
 /-- Case 4b (unwound clone reusable): an unwound `cloneCheckers pid` retires no handle, so
 `NoReuseAfterUnwindM6` permits subsequent reuse or drop of `pid`. -/
-theorem m6Pool_unwound_clone_reusable {p : Nat} (act : Activation p) (pid : PoolId)
-    (args : ArgsM6 (.cloneCheckers pid)) (l' : Label m6ABI p)
+theorem m6Pool_unwound_clone_reusable {p : Nat} (act : Activation p) (pid : MultiProcess.PoolId)
+    (args : MultiProcess.Args (.cloneCheckers pid)) (l' : Label MultiProcess.abi p)
     (hl' : l'.observation = .enterABI (.cloneCheckers pid) args ∨
            l'.observation = .dropPublic (.pool pid)) :
-    NoReuseAfterUnwindM6 [⟨act, .leaveUnwoundABI (.cloneCheckers pid) args⟩, l'] := by
+    MultiProcess.NoReuseAfterUnwind [⟨act, .leaveUnwoundABI (.cloneCheckers pid) args⟩, l'] := by
   intro pre l post heq c a hobs h hmem
   cases pre with
   | nil =>
     cases heq
     cases hobs
-    simp [retiredOnUnwindM6, receiverAccessM6, poolAccessM6] at hmem
+    simp [MultiProcess.retiredOnUnwind, MultiProcess.receiverAccess, MultiProcess.poolAccess] at hmem
   | cons x pre' =>
     cases pre' with
     | nil =>
@@ -2006,14 +2006,14 @@ theorem m6Pool_unwound_clone_reusable {p : Nat} (act : Activation p) (pid : Pool
 under `DisjointLivePublicM6`, while a concurrent `bindCheckers` or `dropPublic (.pool pid)` is excluded. -/
 theorem m6Pool_overlapping_clones_admitted {p : Nat}
     (lane1 lane2 : ResourceId p .lane) (hne : lane1 ≠ lane2) (t1 t2 : ResourceId p .invocation)
-    (pid : PoolId) (ch : parse.checkers.Checkers) :
-    let l1 : Label m6ABI p := ⟨⟨lane1, t1⟩, .enterABI (.cloneCheckers pid) ⟨ch⟩⟩
-    let l2 : Label m6ABI p := ⟨⟨lane2, t2⟩, .enterABI (.cloneCheckers pid) ⟨ch⟩⟩
-    DisjointLivePublicM6 [l1, l2] ∧
+    (pid : MultiProcess.PoolId) (ch : parse.checkers.Checkers) :
+    let l1 : Label MultiProcess.abi p := ⟨⟨lane1, t1⟩, .enterABI (.cloneCheckers pid) ⟨ch⟩⟩
+    let l2 : Label MultiProcess.abi p := ⟨⟨lane2, t2⟩, .enterABI (.cloneCheckers pid) ⟨ch⟩⟩
+    MultiProcess.CallerBorrowing [l1, l2] ∧
     (∀ (act3 : Activation p),
-      ¬ DisjointLivePublicM6 [l1, ⟨act3, .dropPublic (.pool pid)⟩]) ∧
+      ¬ MultiProcess.CallerBorrowing [l1, ⟨act3, .dropPublic (.pool pid)⟩]) ∧
     (∀ (act3 : Activation p) (iid : InputId) (inp : parse.Input),
-      ¬ DisjointLivePublicM6 [l1, ⟨act3, .enterABI (.bindCheckers iid pid) ⟨(inp, ch)⟩⟩]) := by
+      ¬ MultiProcess.CallerBorrowing [l1, ⟨act3, .enterABI (.bindCheckers iid pid) ⟨(inp, ch)⟩⟩]) := by
   intro l1 l2
   refine ⟨?_, ?_, ?_⟩
   · refine ⟨?_, ?_, ?_⟩
@@ -2021,18 +2021,18 @@ theorem m6Pool_overlapping_clones_admitted {p : Nat}
       cases pre with
       | nil =>
         obtain ⟨_, heq⟩ := hpref; cases heq; cases hobs
-        simp [OpenPublicM6, OpenPublicPoolM6, receiverAccessM6, poolAccessM6]
+        simp [MultiProcess.OpenPublic, MultiProcess.OpenPublicPool, MultiProcess.receiverAccess, MultiProcess.poolAccess]
       | cons x pre' =>
         cases pre' with
         | nil =>
           obtain ⟨_, heq⟩ := hpref; cases heq; cases hobs
           refine ⟨?_, trivial, ?_⟩
           · intro t' a' hmem
-            simp only [OpenPublicM6, List.foldl_cons, List.foldl_nil, openPublicStepM6, l1,
+            simp only [MultiProcess.OpenPublic, List.foldl_cons, List.foldl_nil, MultiProcess.openPublicStep, l1,
               List.mem_singleton, Prod.mk.injEq, Activation.mk.injEq] at hmem
             exact hne hmem.1.1.symm
           · intro act' hmem
-            simp [OpenPublicPoolM6, openPublicPoolStepM6, l1, poolAccessM6] at hmem
+            simp [MultiProcess.OpenPublicPool, MultiProcess.openPublicPoolStep, l1, MultiProcess.poolAccess] at hmem
         | cons _ _ =>
           obtain ⟨tail, heq⟩ := hpref
           have hlen := congrArg List.length heq
@@ -2055,11 +2055,11 @@ theorem m6Pool_overlapping_clones_admitted {p : Nat}
           obtain ⟨tail, heq⟩ := hpref; have hlen := congrArg List.length heq; simp at hlen
   · intro act3 hdisj
     have h := hdisj.2.2 [l1] ⟨act3, .dropPublic (.pool pid)⟩ ⟨[], rfl⟩ pid rfl ⟨lane1, t1⟩
-    exact h.2 (by simp [OpenPublicPoolM6, openPublicPoolStepM6, l1, poolAccessM6])
+    exact h.2 (by simp [MultiProcess.OpenPublicPool, MultiProcess.openPublicPoolStep, l1, MultiProcess.poolAccess])
   · intro act3 iid inp hdisj
     have h := (hdisj.1 [l1] ⟨act3, .enterABI (.bindCheckers iid pid) ⟨(inp, ch)⟩⟩ ⟨[], rfl⟩
       (.bindCheckers iid pid) ⟨(inp, ch)⟩ rfl).2.2 ⟨lane1, t1⟩
-    exact h.2 (by simp [OpenPublicPoolM6, openPublicPoolStepM6, l1, poolAccessM6])
+    exact h.2 (by simp [MultiProcess.OpenPublicPool, MultiProcess.openPublicPoolStep, l1, MultiProcess.poolAccess])
 
 /-- Case 6 (distinct handles on one `Arc`) and Case 7 (persistent slot reuse across different
 session serials): a single created slot `pid0` may be cloned to `pid1 ≠ pid0` (aliasing the same
@@ -2067,7 +2067,7 @@ session serials): a single created slot `pid0` may be cloned to `pid1 ≠ pid0` 
 `iid1`, cloned again to `pid2 ≠ pid0` and bound to `iid1` while `pid0` stays live throughout. -/
 theorem m6Pool_distinct_handles_and_slot_reuse
     (ch : parse.checkers.Checkers) (inp0 inp1 : parse.Input) :
-    let st0 := HostStateM6.empty
+    let st0 := MultiProcess.HostState.empty
     let pid0 := st0.nextPoolId
     let st1 := st0.allocPool ch
     let iid0 := st1.nextInputId
@@ -2086,8 +2086,8 @@ theorem m6Pool_distinct_handles_and_slot_reuse
     st4.pools pid0 = some ch ∧ st4.pools pid1 = none ∧
     st8.pools pid0 = some ch ∧ st8.pools pid2 = none ∧
     st8.inputs iid1 = some { inp1 with checkers := ch } := by
-  simp [HostStateM6.empty, HostStateM6.allocPool, HostStateM6.allocInput,
-    HostStateM6.updateInput, HostStateM6.dropPool, HostStateM6.dropInput, setFnM6]
+  simp [MultiProcess.HostState.empty, MultiProcess.HostState.allocPool, MultiProcess.HostState.allocInput,
+    MultiProcess.HostState.updateInput, MultiProcess.HostState.dropPool, MultiProcess.HostState.dropInput, MultiProcess.setFn]
 
 end PoolHandleLifetimeCases
 

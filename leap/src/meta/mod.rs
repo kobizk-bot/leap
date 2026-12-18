@@ -1916,12 +1916,13 @@ pub struct Meta {
     /// end, or before the module's next inductive block).
     pub kernel_pending: crate::shared::Shared<Vec<Name>>,
     /// Sections queued to the zygote's current base kernel worker since its image was loaded (in replay order),
-    /// with whether each came from the user cache store.
-    pub(crate) kernel_replayed: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
+    /// with whether each came from the user cache store. Keep only the module index alongside the section:
+    /// the artifact table supplies its name, direct import hashes and visible partial axioms on replay.
+    pub(crate) kernel_replayed: Vec<(u32, crate::kernel::worker::SectionAt, bool)>,
     /// Delta kernel sections after the session's frozen snapshot that a forked lane replays on connect.
     pub(crate) kernel_lane_extra: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
     /// Workspace kernel sections (`>= dep_end`) deferred from the zygote's kernel worker until `0..dep_end` is captured.
-    pub(crate) kernel_deferred: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
+    pub(crate) kernel_deferred: Vec<(u32, crate::kernel::worker::SectionAt, bool)>,
     /// Dependency module indices whose kernel section was already preinstalled into the zygote's kernel worker.
     pub(crate) kernel_preinstalled: rustc_hash::FxHashSet<u32>,
     /// Workspace module indices preinstalled from a cached workspace-prefix kernel image.

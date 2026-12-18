@@ -60,7 +60,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext ExprDenotes liftFree
     denoteCoord litC litN litL litS fixedSpellings arenaCell termCell UnivDenotes
     publicRuleRedexCtx publicRuleRedexRet publicRuleRedexPiType publicRuleSaturatedRedex
     recrHeadSpecWithPerm)
@@ -384,7 +384,7 @@ theorem exprDenotes_rawTerm_eq {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {m k' : Nat} {Ξ' : LocalTele ζ ps.length k' m} {φ' : U32 → Option (Var k')}
+    {m k' : Nat} {Ξ' : Leap.EndStatement.LocalContext ζ ps.length k' m} {φ' : U32 → Option (Var k')}
     {r0 : RawTerm} {x y : U32} {X : Expr ζ ps.length k'}
     (hx : RawTermDenotes nodes x r0) (hy : RawTermDenotes nodes y r0)
     (hdx : ExprDenotes E K B nodes levels ps hnodup Ξ' φ' x X)
@@ -518,7 +518,7 @@ theorem liftFreeN_apply {n : Nat} (d : Nat) (φ : U32 → Option (Var n)) (fv : 
     cases h : φ fv <;> simp
 
 /-- Variable-only `LocalTele` built directly from a `Metalean.Ctx ζ ℓ 0 n`. -/
-def varTele {ζ : Sigs} {ℓ : Nat} : {n : Nat} → Metalean.Ctx ζ ℓ 0 n → LocalTele ζ ℓ n n
+def varTele {ζ : Sigs} {ℓ : Nat} : {n : Nat} → Metalean.Ctx ζ ℓ 0 n → Leap.EndStatement.LocalContext ζ ℓ n n
   | 0, .nil => .nil
   | _ + 1, .snoc Γ A => (varTele Γ).snocVar A
 
@@ -526,20 +526,20 @@ theorem varTele_letSubst {ζ : Sigs} {ℓ : Nat} :
     ∀ {n : Nat} (Γ : Metalean.Ctx ζ ℓ 0 n), (varTele Γ).letSubst = Subst.id
   | 0, .nil => by funext v; exact v.elim0
   | _ + 1, .snoc Γ A => by
-    simp only [varTele, LocalTele.letSubst, varTele_letSubst Γ, Subst.lift_id]
+    simp only [varTele, LocalContext.letSubst, varTele_letSubst Γ, Subst.lift_id]
 
 theorem varTele_toCtx {ζ : Sigs} {ℓ : Nat} :
     ∀ {n : Nat} (Γ : Metalean.Ctx ζ ℓ 0 n), (varTele Γ).toCtx = Γ
   | 0, .nil => rfl
   | _ + 1, .snoc Γ A => by
-    simp only [varTele, LocalTele.toCtx, varTele_toCtx Γ, varTele_letSubst Γ, Expr.subst_id]
+    simp only [varTele, LocalContext.toCtx, varTele_toCtx Γ, varTele_letSubst Γ, Expr.subst_id]
 
 private theorem exprDenotes_substOne_free_aux {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
     {k : Nat} (φ₀ : U32 → Option (Var k)) (xi : U32) (hfresh : φ₀ xi = none) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
       {e : U32} {e' : Expr ζ ps.length n},
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e e' →
       ExprProjTeleOK E B nodes e e' →
@@ -739,7 +739,7 @@ theorem exprDenotes_substOne_free {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {k m : Nat} {Ξ : LocalTele ζ ps.length (k + 1) m} {φ : U32 → Option (Var k)}
+    {k m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + 1) m} {φ : U32 → Option (Var k)}
     {b e2 : U32} {b' : Expr ζ ps.length (k + 1)} {rb : RawTerm} {xi : U32}
     (hfresh : φ xi = none)
     (hden : ExprDenotes E K B nodes levels ps hnodup Ξ (liftFree φ) b b')
@@ -762,7 +762,7 @@ private theorem exprDenotes_close_free_aux {ζ : Sigs} {E : Env ζ} {K : HeadRul
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
     {k : Nat} (φ₀ : U32 → Option (Var k)) (xi : U32) (hfresh : φ₀ xi = none) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
       {e : U32} {e' : Expr ζ ps.length n},
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e e' →
       ExprProjTeleOK E B nodes e e' →
@@ -950,7 +950,7 @@ theorem exprDenotes_close_free {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {k m : Nat} {Ξ : LocalTele ζ ps.length (k + 1) m} {φ : U32 → Option (Var k)}
+    {k m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + 1) m} {φ : U32 → Option (Var k)}
     {b eCl : U32} {b' : Expr ζ ps.length (k + 1)} {rb : RawTerm} {xi : U32}
     (hfresh : φ xi = none)
     (hden : ExprDenotes E K B nodes levels ps hnodup Ξ (extendFree φ xi) b b')
@@ -973,7 +973,7 @@ theorem exprDenotes_binderRaw_one {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
+    {k m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : U32 → Option (Var k)}
     {lam : Bool} {e ty b : U32} {rT rb : RawTerm} {xi : U32}
     {A : Expr ζ ps.length k} {b' : Expr ζ ps.length (k + 1)}
     (hfresh : φ xi = none)
@@ -1056,7 +1056,7 @@ annotations from a typed expression `e` (denoting `A`) produces an expression `e
 theorem unannotates_defeq {L : LogicalWorld} {unary binary : List (Option U32)}
     (hG : GadgetsSound L unary binary)
     {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} (hΓ : L.E[Γ] ⊢ ok)
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)}
     {sub : Subst L.ζ L.ps.length k n}
     {r r' : RawTerm} (hun : Unannotates unary binary r r') :
     ∀ {e e' : U32} {A : Expr L.ζ L.ps.length k} {u : Level L.ps.length},
@@ -1502,7 +1502,7 @@ automatically. -/
 theorem cleanTerm_of_exprDenotes_free {W : World} {L : LogicalWorld}
     {F : Nat → Prop}
     (hnd : ∀ u : U32, W.node u = L.nodes u.val)
-    {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m}
+    {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m}
     {φ : U32 → Option (Var k)} {e : U32} {e' : Expr L.ζ L.ps.length k}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e')
     (hφF : ∀ fv v, φ fv = some v → F fv.val) :
@@ -1510,7 +1510,7 @@ theorem cleanTerm_of_exprDenotes_free {W : World} {L : LogicalWorld}
   refine ⟨fun _ _ => rfl, ?_, fun _ => stringKnownClean_false W⟩
   intro idx hfree
   have haux : ∀ {e0 : U32} {idx0 : Nat}, CTermFrees W.node e0 idx0 →
-      ∀ {k0 m0 : Nat} {Ξ0 : LocalTele L.ζ L.ps.length k0 m0}
+      ∀ {k0 m0 : Nat} {Ξ0 : Leap.EndStatement.LocalContext L.ζ L.ps.length k0 m0}
         {φ0 : U32 → Option (Var k0)} {r0 : Expr L.ζ L.ps.length k0},
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ0 φ0 e0 r0 →
         (∀ fv v, φ0 fv = some v → F fv.val) → F idx0 := by
@@ -1800,12 +1800,12 @@ end
 /-- Every declaration name of a denoting term resolves in the binding table. -/
 theorem resolve_of_exprDenotes_names {W : World} {L : LogicalWorld}
     (hnd : ∀ u : U32, W.node u = L.nodes u.val)
-    {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m}
+    {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m}
     {φ : U32 → Option (Var k)} {e : U32} {e' : Expr L.ζ L.ps.length k}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e')
     {c : U32} (hcn : CTermNames W.node e c) : ∃ occ, L.B.resolve c = some occ := by
   have haux : ∀ {e0 c0 : U32}, CTermNames W.node e0 c0 →
-      ∀ {k0 m0 : Nat} {Ξ0 : LocalTele L.ζ L.ps.length k0 m0}
+      ∀ {k0 m0 : Nat} {Ξ0 : Leap.EndStatement.LocalContext L.ζ L.ps.length k0 m0}
         {φ0 : U32 → Option (Var k0)} {r0 : Expr L.ζ L.ps.length k0},
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ0 φ0 e0 r0 →
         ∃ occ, L.B.resolve c0 = some occ := by
@@ -1940,7 +1940,7 @@ private theorem whnf_input_string_clean {W : World} {T : LocalTable} {Δ : Ctx} 
 for `S` when a reachable string literal implies the string builtins avoid `S`. -/
 theorem cleanTerm_of_exprDenotes {W : World} {L : LogicalWorld} {F : Nat → Prop} {S : U32 → Bool}
     (hnd : ∀ u : U32, W.node u = L.nodes u.val)
-    {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m}
+    {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m}
     {φ : U32 → Option (Var k)} {e : U32} {e' : Expr L.ζ L.ps.length k}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ e e')
     (hφF : ∀ fv v, φ fv = some v → F fv.val)
@@ -2033,7 +2033,7 @@ theorem maskSpine_getElem {W : World} {S_new : U32 → Bool} {F_ok : Nat → Pro
 theorem avoids_of_exprDenotes_ge {W : World} {L : LogicalWorld}
     (hnd : ∀ u : U32, W.node u = L.nodes u.val)
     {ps : List U32} {hnodup : ps.Nodup} {k m : Nat}
-    {Ξ : LocalTele L.ζ ps.length k m} {φ : U32 → Option (Var k)}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ ps.length k m} {φ : U32 → Option (Var k)}
     {e : U32} {t : Expr L.ζ ps.length k}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps hnodup Ξ φ e t) :
     ∀ j, k ≤ j → Avoids W e j := by
@@ -2058,13 +2058,13 @@ theorem avoids_of_exprDenotes_ge {W : World} {L : LogicalWorld}
 
 /-- Prepend one dummy outermost variable `(.sort .zero)` to a `LocalTele`. -/
 private def padOneTele {ζ : Sigs} {ℓ : Nat} :
-    {n m : Nat} → LocalTele ζ ℓ n m → LocalTele ζ ℓ (n + 1) (m + 1)
-  | _, _, .nil => LocalTele.nil.snocVar (.sort .zero)
+    {n m : Nat} → Leap.EndStatement.LocalContext ζ ℓ n m → Leap.EndStatement.LocalContext ζ ℓ (n + 1) (m + 1)
+  | _, _, .nil => LocalContext.nil.snocVar (.sort .zero)
   | _, _, .snocVar Ξ A => (padOneTele Ξ).snocVar (A.wkFrom 0)
   | _, _, .snocLet Ξ A v => (padOneTele Ξ).snocLet (A.wkFrom 0) (v.wkFrom 0)
 
 private theorem padOne_letSubst {ζ : Sigs} {ℓ : Nat} :
-    ∀ {n m : Nat} (Ξ : LocalTele ζ ℓ n m) (v : Var n),
+    ∀ {n m : Nat} (Ξ : Leap.EndStatement.LocalContext ζ ℓ n m) (v : Var n),
       (padOneTele Ξ).letSubst (Ren.wkFrom 0 v) = (Ξ.letSubst v).wkFrom 0
   | _, _, .nil, v => Fin.elim0 v
   | n + 1, m + 1, .snocVar Ξ A, v => by
@@ -2073,14 +2073,14 @@ private theorem padOne_letSubst {ζ : Sigs} {ℓ : Nat} :
       have h1 : Ren.wkFrom 0 (Fin.last n) = Fin.last (n + 1) := by
         apply Fin.ext; simp [Ren.wkFrom, Fin.last]
       rw [h1]
-      simp only [padOneTele, LocalTele.letSubst, Subst.lift_last, Expr.wkFrom_var,
+      simp only [padOneTele, LocalContext.letSubst, Subst.lift_last, Expr.wkFrom_var,
         Nat.not_lt_zero, ↓reduceIte]
       exact congrArg Expr.var (Fin.ext (by simp [Fin.last]))
     | cast v0 =>
       have h1 : Ren.wkFrom 0 v0.castSucc = (Ren.wkFrom 0 v0).castSucc := by
         apply Fin.ext; simp [Ren.wkFrom]
       rw [h1]
-      simp only [padOneTele, LocalTele.letSubst, Subst.lift_castSucc]
+      simp only [padOneTele, LocalContext.letSubst, Subst.lift_castSucc]
       rw [padOne_letSubst Ξ v0, Expr.wk_wkFrom (Nat.zero_le _)]
   | n + 1, m, .snocLet Ξ A t, v => by
     cases v using Fin.lastCases with
@@ -2088,32 +2088,32 @@ private theorem padOne_letSubst {ζ : Sigs} {ℓ : Nat} :
       have h1 : Ren.wkFrom 0 (Fin.last n) = Fin.last (n + 1) := by
         apply Fin.ext; simp [Ren.wkFrom, Fin.last]
       rw [h1]
-      simp only [padOneTele, LocalTele.letSubst, Subst.extend_last]
+      simp only [padOneTele, LocalContext.letSubst, Subst.extend_last]
       rw [Expr.wkFrom, Expr.rename_subst, Expr.subst_wkFrom]
       congr 1; funext w; exact padOne_letSubst Ξ w
     | cast v0 =>
       have h1 : Ren.wkFrom 0 v0.castSucc = (Ren.wkFrom 0 v0).castSucc := by
         apply Fin.ext; simp [Ren.wkFrom]
       rw [h1]
-      simp only [padOneTele, LocalTele.letSubst, Subst.extend_castSucc]
+      simp only [padOneTele, LocalContext.letSubst, Subst.extend_castSucc]
       exact padOne_letSubst Ξ v0
 
 private theorem expr_wkFrom0_subst_padOne {ζ : Sigs} {ℓ n m : Nat}
-    (Ξ : LocalTele ζ ℓ n m) (e : Expr ζ ℓ n) :
+    (Ξ : Leap.EndStatement.LocalContext ζ ℓ n m) (e : Expr ζ ℓ n) :
     (e.wkFrom 0).subst (padOneTele Ξ).letSubst = (e.subst Ξ.letSubst).wkFrom 0 := by
   rw [Expr.wkFrom, Expr.rename_subst, Expr.subst_wkFrom]
   congr 1; funext w; exact padOne_letSubst Ξ w
 
 private theorem padOne_toCtx {ζ : Sigs} {ℓ : Nat} :
-    ∀ {n m : Nat} (Ξ : LocalTele ζ ℓ n m),
+    ∀ {n m : Nat} (Ξ : Leap.EndStatement.LocalContext ζ ℓ n m),
       (padOneTele Ξ).toCtx = Metalean.Ctx.insert .nil (.sort .zero) Ξ.toCtx
   | _, _, .nil => rfl
   | _, _, .snocVar Ξ A => by
-    simp only [padOneTele, LocalTele.toCtx, padOne_toCtx Ξ,
+    simp only [padOneTele, LocalContext.toCtx, padOne_toCtx Ξ,
       expr_wkFrom0_subst_padOne Ξ A, Metalean.Ctx.insert, Metalean.Ctx.wkFrom]
     rfl
   | _, _, .snocLet Ξ A v => by
-    simp only [padOneTele, LocalTele.toCtx, padOne_toCtx Ξ]
+    simp only [padOneTele, LocalContext.toCtx, padOne_toCtx Ξ]
 
 private theorem liftFree_shiftOne {n : Nat} (φ : U32 → Option (Var n)) :
     (fun fv => (liftFree φ fv).map (Ren.wkFrom 0)) =
@@ -2127,7 +2127,7 @@ private theorem liftFree_shiftOne {n : Nat} (φ : U32 → Option (Var n)) :
     apply Fin.ext; simp [Ren.wkFrom]
 
 private theorem padOne_ind_type {ζ : Sigs} {ℓ n m : Nat} {ι : IndSig}
-    (Ξ : LocalTele ζ ℓ n m) (η : Head ζ (.inductive ι)) (sort : Fin ι.nsorts)
+    (Ξ : Leap.EndStatement.LocalContext ζ ℓ n m) (η : Head ζ (.inductive ι)) (sort : Fin ι.nsorts)
     (ls : Fin ι.nlevels → Level ℓ) (ps : Fin ι.nparams → Expr ζ ℓ n)
     (empty : IsEmpty (Fin (ι.nindices sort))) :
     (Expr.ind η sort ls (fun p => (ps p).subst Ξ.letSubst) empty.elim).wkFrom 0 =
@@ -2141,7 +2141,7 @@ private theorem exprDenotes_padOne {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e : U32} {t : Expr ζ ps.length n}
     (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e t) :
     ExprDenotes E K B nodes levels ps hnodup (padOneTele Ξ)
@@ -2261,7 +2261,7 @@ private theorem padSubstOne_lift_subst_wkFrom0 {ζ : Sigs} {ℓ k n : Nat}
 private theorem lam_pad_exists {L : LogicalWorld} {n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {ps₀ : List U32} {hnd₀ : ps₀.Nodup} {dom body : U32}
-    {k m : Nat} {Ξ : LocalTele L.ζ ps₀.length k m}
+    {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m}
     {φ : U32 → Option (Var k)} {ls : Param ps₀.length → Level L.ps.length}
     {sub : Subst L.ζ L.ps.length k n} {d : Expr L.ζ ps₀.length k} {b : Expr L.ζ ps₀.length (k + 1)}
     (hEnvTy : Metalean.Checker.Value.EnvTyped L.E Γ sub)
@@ -2271,7 +2271,7 @@ private theorem lam_pad_exists {L : LogicalWorld} {n : Nat}
     (hbD : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₀ hnd₀ (Ξ.snocVar d) (liftFree φ) body b)
     (hbP : ExprProjTeleOK L.E L.B L.nodes body b) :
     ∀ p : Nat,
-      ∃ (Ξ' : LocalTele L.ζ ps₀.length (k + p) (m + p))
+      ∃ (Ξ' : Leap.EndStatement.LocalContext L.ζ ps₀.length (k + p) (m + p))
         (φ' : U32 → Option (Var (k + p)))
         (sub' : Subst L.ζ L.ps.length (k + p) n)
         (d' : Expr L.ζ ps₀.length (k + p))
@@ -2317,7 +2317,7 @@ private theorem lam_pad_exists {L : LogicalWorld} {n : Nat}
 private theorem lamType_pad_exists {L : LogicalWorld} {n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {ps₀ : List U32} {hnd₀ : ps₀.Nodup} {body : U32}
-    {k m' : Nat} {Ξ' : LocalTele L.ζ ps₀.length (k + 1) m'}
+    {k m' : Nat} {Ξ' : Leap.EndStatement.LocalContext L.ζ ps₀.length (k + 1) m'}
     {φ : U32 → Option (Var k)} {ls : Param ps₀.length → Level L.ps.length}
     {sub : Subst L.ζ L.ps.length k n} {b : Expr L.ζ ps₀.length (k + 1)}
     (hEnvTy : Metalean.Checker.Value.EnvTyped L.E Γ sub)
@@ -2325,7 +2325,7 @@ private theorem lamType_pad_exists {L : LogicalWorld} {n : Nat}
     (hbD : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₀ hnd₀ Ξ' (liftFree φ) body b)
     (hbP : ExprProjTeleOK L.E L.B L.nodes body b) :
     ∀ p : Nat,
-      ∃ (Ξ'' : LocalTele L.ζ ps₀.length (k + p + 1) (m' + p))
+      ∃ (Ξ'' : Leap.EndStatement.LocalContext L.ζ ps₀.length (k + p + 1) (m' + p))
         (φ' : U32 → Option (Var (k + p)))
         (sub' : Subst L.ζ L.ps.length (k + p) n)
         (b' : Expr L.ζ ps₀.length (k + p + 1)),
@@ -4367,7 +4367,7 @@ private theorem exprDenotes_closeStack_aux {ζ : Sigs} {E : Env ζ} {K : HeadRul
     {ps : List U32} {hnodup : ps.Nodup}
     {k : Nat} (φ₀ : U32 → Option (Var k)) (clos : List U32)
     (_hfresh : ∀ x ∈ clos, φ₀ x = none) (hndClos : clos.Nodup) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
       {e : U32} {e' : Expr ζ ps.length n},
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e e' →
       ExprProjTeleOK E B nodes e e' →
@@ -4668,7 +4668,7 @@ theorem exprDenotes_closeStack {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
     {k m : Nat} {φ : U32 → Option (Var k)} {clos : List U32}
-    {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m}
     {b eCl : U32} {b' : Expr ζ ps.length (k + clos.length)} {rb : RawTerm}
     (hfresh : ∀ x ∈ clos, φ x = none) (hndClos : clos.Nodup)
     (hden : ExprDenotes E K B nodes levels ps hnodup Ξ (extendFreeStack φ clos) b b')
@@ -4693,18 +4693,18 @@ inductive BindRawDenotes {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ)
     (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
     (ps : List U32) (hnodup : ps.Nodup) {k : Nat} (φ₀ : U32 → Option (Var k)) :
     {m m' : Nat} → (clos : List U32) →
-    LocalTele ζ ps.length (k + clos.length) m →
+    Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m →
     List (U32 × RawTerm) →
     (clos' : List U32) →
     Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length) →
-    LocalTele ζ ps.length (k + clos'.length) m' → Prop where
-  | nil {m : Nat} {clos : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m} :
+    Leap.EndStatement.LocalContext ζ ps.length (k + clos'.length) m' → Prop where
+  | nil {m : Nat} {clos : List U32} {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m} :
       BindRawDenotes E K B nodes levels ps hnodup φ₀ clos Ξ List.nil clos .nil Ξ
-  | cons {m m' : Nat} {clos : List U32} {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+  | cons {m m' : Nat} {clos : List U32} {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m}
       {xi : U32} {rT : RawTerm} {ty : U32} {A : Expr ζ ps.length (k + clos.length)}
       {rest : List (U32 × RawTerm)} {clos' : List U32}
       {Δ_rest : Metalean.Ctx ζ ps.length (k + (xi :: clos).length) (k + clos'.length)}
-      {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'} :
+      {Ξ' : Leap.EndStatement.LocalContext ζ ps.length (k + clos'.length) m'} :
       φ₀ xi = none → xi ∉ clos →
       RawTermDenotes nodes ty rT →
       ExprDenotes E K B nodes levels ps hnodup Ξ (extendFreeStack φ₀ clos) ty A →
@@ -4727,10 +4727,10 @@ theorem exprDenotes_bindRaw_stack {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {φ₀ : U32 → Option (Var k)}
     (lam : Bool)
     {m m' : Nat} {clos clos' : List U32}
-    {Ξ : LocalTele ζ ps.length (k + clos.length) m}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length (k + clos.length) m}
     {xs : List (U32 × RawTerm)}
     {Δ : Metalean.Ctx ζ ps.length (k + clos.length) (k + clos'.length)}
-    {Ξ' : LocalTele ζ ps.length (k + clos'.length) m'}
+    {Ξ' : Leap.EndStatement.LocalContext ζ ps.length (k + clos'.length) m'}
     (hbind : BindRawDenotes E K B nodes levels ps hnodup φ₀ clos Ξ xs clos' Δ Ξ') :
     ∀ (_hfresh : ∀ x ∈ clos, φ₀ x = none) (_hndClos : clos.Nodup)
       {e : U32} {rb : RawTerm} {b' : Expr ζ ps.length (k + clos'.length)},
@@ -4793,7 +4793,7 @@ theorem exprDenotes_bindRaw_closed_cont {ζ : Sigs} {E : Env ζ} {K : HeadRuleSe
     (lam : Bool) {m' : Nat} {clos' : List U32}
     {xs : List (U32 × RawTerm)}
     {Δ : Metalean.Ctx ζ ps.length 0 (0 + clos'.length)}
-    {Ξ' : LocalTele ζ ps.length (0 + clos'.length) m'}
+    {Ξ' : Leap.EndStatement.LocalContext ζ ps.length (0 + clos'.length) m'}
     (hbind : BindRawDenotes E K B nodes levels ps hnodup (fun _ => none) List.nil .nil xs clos' Δ Ξ')
     {e : U32} {rb : RawTerm} {b' : Expr ζ ps.length (0 + clos'.length)}
     (hBody : ∀ {e_body : U32},
@@ -4816,7 +4816,7 @@ theorem exprDenotes_bindRaw_closed {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     (lam : Bool) {m' : Nat} {clos' : List U32}
     {xs : List (U32 × RawTerm)}
     {Δ : Metalean.Ctx ζ ps.length 0 (0 + clos'.length)}
-    {Ξ' : LocalTele ζ ps.length (0 + clos'.length) m'}
+    {Ξ' : Leap.EndStatement.LocalContext ζ ps.length (0 + clos'.length) m'}
     (hbind : BindRawDenotes E K B nodes levels ps hnodup (fun _ => none) List.nil .nil xs clos' Δ Ξ')
     (hndClos' : clos'.Nodup)
     {e b : U32} {rb : RawTerm} {b' : Expr ζ ps.length (0 + clos'.length)}
@@ -4873,7 +4873,7 @@ theorem exprDenotes_openFree_aux {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {ps : List U32} {hnodup : ps.Nodup}
     {k : Nat} (φ₀ : U32 → Option (Var k)) (xs : List U32) (hfresh : ∀ x ∈ xs, φ₀ x = none)
     (hnd : xs.Nodup) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
       {e : U32} {e' : Expr ζ ps.length n},
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e e' →
       ExprProjTeleOK E B nodes e e' →
@@ -5262,7 +5262,7 @@ well-typed in `Ξ₂.toCtx` (discharging `.proj` and binder extensions via typin
 theorem exprDenotes_ctxEquiv_toLeft {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node}
     {levels : Nat → Option level_ast.Univ} {ps : List U32} {hnodup : ps.Nodup} :
-    ∀ {n m : Nat} {Ξ₁ Ξ₂ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    ∀ {n m : Nat} {Ξ₁ Ξ₂ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
       {e : U32} {t : Expr ζ ps.length n},
       ExprDenotes E .all B nodes levels ps hnodup Ξ₂ φ e t →
       Ξ₁.letSubst = Ξ₂.letSubst →
@@ -5291,29 +5291,29 @@ theorem exprDenotes_ctxEquiv_toLeft {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as 
       | tail _ h => obtain ⟨u, hd⟩ := h; exact ⟨u, .trans (.symm hd) hd⟩
     obtain ⟨⟨u, ht'⟩, _⟩ := Defeq.forallE_inv hTpi
     have hEq' : CtxEquiv E (Ξ₁.snocVar t').toCtx (Ξ2.snocVar t').toCtx := by
-      simp only [LocalTele.toCtx, hsub]
+      simp only [LocalContext.toCtx, hsub]
       exact .snoc hEq (TypeEq.ofDefEq (ctxEquiv_toLeft hEq ht'))
     have hok' : E[(Ξ2.snocVar t').toCtx] ⊢ ok := hok.snoc ⟨u, ht'⟩
     exact .lam hc (ih1 hsub hEq hok ⟨_, ht'⟩)
-      (ih2 (by simp [LocalTele.letSubst, hsub]) hEq' hok' ⟨B', hb⟩)
+      (ih2 (by simp [LocalContext.letSubst, hsub]) hEq' hok' ⟨B', hb⟩)
   | @pi n0 m0 Ξ2 φ0 e0 td tb t' b' hc _ _ ih1 ih2 =>
     intro hsub hEq hok ⟨T, hty⟩
     obtain ⟨⟨u, ht'⟩, ⟨v, hb'⟩⟩ := Defeq.forallE_inv hty
     have hEq' : CtxEquiv E (Ξ₁.snocVar t').toCtx (Ξ2.snocVar t').toCtx := by
-      simp only [LocalTele.toCtx, hsub]
+      simp only [LocalContext.toCtx, hsub]
       exact .snoc hEq (TypeEq.ofDefEq (ctxEquiv_toLeft hEq ht'))
     have hok' : E[(Ξ2.snocVar t').toCtx] ⊢ ok := hok.snoc ⟨u, ht'⟩
     exact .pi hc (ih1 hsub hEq hok ⟨_, ht'⟩)
-      (ih2 (by simp [LocalTele.letSubst, hsub]) hEq' hok' ⟨.sort v, hb'⟩)
+      (ih2 (by simp [LocalContext.letSubst, hsub]) hEq' hok' ⟨.sort v, hb'⟩)
   | @letE n0 m0 Ξ2 φ0 e0 td tv tb t' v' b' hc _ _ _ ih1 ih2 ih3 =>
     intro hsub hEq hok ⟨T, hty⟩
     obtain ⟨r, ⟨u, ht'⟩, hv', hb', _⟩ := Defeq.letE_inv hty hok
     have hbSub : (b'.subst Ξ2.letSubst.lift).inst (v'.subst Ξ2.letSubst) =
         b'.subst (Ξ2.snocLet t' v').letSubst := by
-      simp [LocalTele.letSubst, Expr.inst, Expr.subst_subst]
+      simp [LocalContext.letSubst, Expr.inst, Expr.subst_subst]
     rw [hbSub] at hb'
     exact .letE hc (ih1 hsub hEq hok ⟨_, ht'⟩) (ih2 hsub hEq hok ⟨_, hv'⟩)
-      (ih3 (by simp [LocalTele.letSubst, hsub]) hEq hok ⟨r, hb'⟩)
+      (ih3 (by simp [LocalContext.letSubst, hsub]) hEq hok ⟨r, hb'⟩)
   | proj hc hres hco hdec huniq hlt hfld _ hty hst hgp ih =>
     intro hsub hEq hok _
     refine .proj hc hres hco hdec huniq hlt hfld (ih hsub hEq hok ⟨_, hty⟩) ?_ hst hgp
@@ -5358,7 +5358,7 @@ theorem paramCert_to_typeEq {W : World} {g : GenContextC} {T : LocalTable} {Δ :
     (hnd : ∀ u : U32, W.node u = L.nodes u.val)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L.ζ L.ps.length k n)
     (hΓ : L.E[Γ] ⊢ ok)
     (hSubTy : Metalean.Checker.Value.EnvTyped L.E Γ sub)
@@ -5673,7 +5673,7 @@ theorem exprDenotes_levelsOK {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e : U32} {e' : Expr ζ ps.length n}
     (hd : ExprDenotes E K B nodes levels ps hnodup Ξ φ e e') :
     ∀ {r : RawTerm}, RawTermDenotes nodes e r →
@@ -5739,7 +5739,7 @@ private theorem forall₂_rawTerm_denotes {ζ : Sigs} {E : Env ζ} {K : HeadRule
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {hs : List U32} {rs : List RawTerm} {es : List (Expr ζ ps.length n)}
     (hfr : List.Forall₂ (RawTermDenotes nodes) hs rs)
     (hfd : List.Forall₂ (ExprDenotes E K B nodes levels ps hnodup Ξ φ) hs es)
@@ -5759,7 +5759,7 @@ theorem exprDenotes_spine_decomp {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)} :
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)} :
     ∀ (r : RawTerm) {e : U32} {e' : Expr ζ ps.length n},
       RawTermDenotes nodes e r →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e e' →
@@ -5800,7 +5800,7 @@ theorem exprDenotes_foldl_app_of_raw {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet �
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {args : List RawTerm} {args' : List (Expr ζ ps.length n)}
     (hArgs : List.Forall₂ (fun r a' => ∀ u, RawTermDenotes nodes u r →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ u a' ∧ ExprProjTeleOK E B nodes u a') args args') :
@@ -5868,14 +5868,14 @@ theorem exprDenotes_wkClosed {ζ : Sigs} {E : Env ζ}
     ExprProjTeleOK E B nodes e (e'.wkClosed (n := n)) := by
   have hmb : r.maxBound ≤ 0 := exprDenotes_maxBound_le hd hr
   have hσWF : E[(varTele Γ).toCtx] ⊢ (Fin.elim0 : Subst ζ ps.length 0 n) ⊣
-      (LocalTele.nil (ζ := ζ) (ℓ := ps.length)).toCtx := fun v => v.elim0
+      (LocalContext.nil (ζ := ζ) (ℓ := ps.length)).toCtx := fun v => v.elim0
   have hres := exprDenotes_rename_ctx hd hp (varTele Γ) φ (Fin.elim0 : Ren 0 n) (Fin.elim0 : Subst ζ ps.length 0 n)
     0 r hr hmb (Nat.zero_le _) (Nat.zero_le _) (fun _ hi => absurd hi (Nat.not_lt_zero _))
     (fun _ _ h => by cases h) (fun v => v.elim0) hσWF .nil
     (by
       obtain ⟨T, hT⟩ := hTy
       refine ⟨T, ?_⟩
-      simp only [LocalTele.toCtx, LocalTele.letSubst]
+      simp only [LocalContext.toCtx, LocalContext.letSubst]
       rwa [show (Fin.elim0 : Subst ζ ps.length 0 0) = Subst.id from funext fun v => v.elim0, Expr.subst_id])
   rwa [← Expr.wkClosed_eq_rename] at hres
 
@@ -5884,7 +5884,7 @@ private theorem exprDenotes_snocVar_wk {ζ : Sigs} {E : Env ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e : U32} {e' A : Expr ζ ps.length n} {r : RawTerm}
     (hr : RawTermDenotes nodes e r) (hmb : r.maxBound = 0)
     (hd : ExprDenotes E .all B nodes levels ps hnodup Ξ φ e e')
@@ -5894,7 +5894,7 @@ private theorem exprDenotes_snocVar_wk {ζ : Sigs} {E : Env ζ}
     ExprDenotes E .all B nodes levels ps hnodup (Ξ.snocVar A) (liftFree φ) e e'.wk ∧
     ExprProjTeleOK E B nodes e e'.wk := by
   have hσWF : E[(Ξ.snocVar A).toCtx] ⊢ Subst.wk ⊣ Ξ.toCtx := by
-    simp only [LocalTele.toCtx]; exact SubstWF.wk _ hok
+    simp only [LocalContext.toCtx]; exact SubstWF.wk _ hok
   have hComm : ∀ v : Var n, (Expr.var (Ren.wkFrom n v)).subst (Ξ.snocVar A).letSubst =
       (Ξ.letSubst v).subst Subst.wk := fun v => by
     have hv : Ren.wkFrom n v = v.castSucc := Ren.wkFrom_of_lt v v.isLt
@@ -5911,7 +5911,7 @@ private theorem exprDenotes_snocLet_wk {ζ : Sigs} {E : Env ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e : U32} {e' A w : Expr ζ ps.length n} {r : RawTerm}
     (hr : RawTermDenotes nodes e r) (hmb : r.maxBound = 0)
     (hd : ExprDenotes E .all B nodes levels ps hnodup Ξ φ e e')
@@ -5921,12 +5921,12 @@ private theorem exprDenotes_snocLet_wk {ζ : Sigs} {E : Env ζ}
     ExprDenotes E .all B nodes levels ps hnodup (Ξ.snocLet A w) (liftFree φ) e e'.wk ∧
     ExprProjTeleOK E B nodes e e'.wk := by
   have hσWF : E[(Ξ.snocLet A w).toCtx] ⊢ Subst.id ⊣ Ξ.toCtx := by
-    simp only [LocalTele.toCtx]; exact SubstWF.id hok
+    simp only [LocalContext.toCtx]; exact SubstWF.id hok
   have hComm : ∀ v : Var n, (Expr.var (Ren.wkFrom n v)).subst (Ξ.snocLet A w).letSubst =
       (Ξ.letSubst v).subst Subst.id := fun v => by
     have hv : Ren.wkFrom n v = v.castSucc := Ren.wkFrom_of_lt v v.isLt
     rw [hv]
-    simp [LocalTele.letSubst, Expr.subst_id]
+    simp [LocalContext.letSubst, Expr.subst_id]
   have hres := exprDenotes_rename_ctx hd hp (Ξ.snocLet A w) (liftFree φ) (Ren.wkFrom n) Subst.id 0 r hr (by omega)
     (Nat.zero_le _) (Nat.zero_le _) (fun _ hi => absurd hi (Nat.not_lt_zero _))
     (fun fv v hv => by simp [liftFree, hv, Ren.wkFrom, v.isLt]) hComm hσWF hok hTy
@@ -5989,10 +5989,10 @@ private abbrev SubstOneRead {ζ : Sigs} {E : Env ζ}
     {pre : punitEnv.as ⟶ E.as} (B : BindingTable E pre)
     (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
     {ps : List U32} (hnodup : ps.Nodup) (e_v : U32) (r_v : RawTerm)
-    {n₁ m₁ : Nat} (Ξ₁ : LocalTele ζ ps.length n₁ m₁) (φ₁ : U32 → Option (Var n₁))
+    {n₁ m₁ : Nat} (Ξ₁ : Leap.EndStatement.LocalContext ζ ps.length n₁ m₁) (φ₁ : U32 → Option (Var n₁))
     (e : U32) (e' : Expr ζ ps.length n₁) : Prop :=
   ExprProjTeleOK E B nodes e e' →
-  ∀ {n₂ m₂ : Nat} (Ξ₂ : LocalTele ζ ps.length n₂ m₂) (φ₂ : U32 → Option (Var n₂))
+  ∀ {n₂ m₂ : Nat} (Ξ₂ : Leap.EndStatement.LocalContext ζ ps.length n₂ m₂) (φ₂ : U32 → Option (Var n₂))
     (σ : Subst ζ ps.length n₁ n₂) (σ_ctx : Subst ζ ps.length m₁ m₂)
     (v_d : Expr ζ ps.length n₂) (d : Nat) (r : RawTerm) (e2 : U32)
     (hn : n₁ = n₂ + 1) (hd : d ≤ n₂),
@@ -6017,7 +6017,7 @@ private theorem substOneRead_app {ζ : Sigs} {E : Env ζ}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
     {e_v : U32} {r_v : RawTerm}
-    {n₁ m₁ : Nat} {Ξ₁ : LocalTele ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
+    {n₁ m₁ : Nat} {Ξ₁ : Leap.EndStatement.LocalContext ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
     {e f a : U32} {f' a' : Expr ζ ps.length n₁} (hc : nodes e.val = some (.App f a))
     (ihf : SubstOneRead B nodes levels hnodup e_v r_v Ξ₁ φ₁ f f') (iha : SubstOneRead B nodes levels hnodup e_v r_v Ξ₁ φ₁ a a') :
     SubstOneRead B nodes levels hnodup e_v r_v Ξ₁ φ₁ e (.app f' a') := by
@@ -6072,7 +6072,7 @@ private theorem substOneRead_lam {ζ : Sigs} {E : Env ζ}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
     {e_v : U32} {r_v : RawTerm}
-    {n₁ m₁ : Nat} {Ξ₁ : LocalTele ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
+    {n₁ m₁ : Nat} {Ξ₁ : Leap.EndStatement.LocalContext ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
     (hrv : RawTermDenotes nodes e_v r_v)
     (hmbv : r_v.maxBound = 0)
     {e t b : U32} {t' : Expr ζ ps.length n₁} {b' : Expr ζ ps.length (n₁ + 1)}
@@ -6101,23 +6101,23 @@ private theorem substOneRead_lam {ζ : Sigs} {E : Env ζ}
     rw [hCommExpr t']
     exact hTSort.substitution hσWF
   have hokSnoc₂ : E[(Ξ₂.snocVar (t'.subst σ)).toCtx] ⊢ ok := by
-    simp only [LocalTele.toCtx]; exact hok₂.snoc ⟨uT, hTSort₂⟩
+    simp only [LocalContext.toCtx]; exact hok₂.snoc ⟨uT, hTSort₂⟩
   have hσLift : E[(Ξ₂.snocVar (t'.subst σ)).toCtx] ⊢ σ_ctx.lift ⊣ (Ξ₁.snocVar t').toCtx := by
-    simp only [LocalTele.toCtx, hCommExpr t']
+    simp only [LocalContext.toCtx, hCommExpr t']
     exact SubstWF.lift ⟨uT, hTSort⟩ hσWF
   have hCommLift : ∀ v : Var (n₁ + 1),
       (σ.lift v).subst (Ξ₂.snocVar (t'.subst σ)).letSubst =
       ((Ξ₁.snocVar t').letSubst v).subst σ_ctx.lift := fun v => by
     cases v using Fin.lastCases with
-    | last => simp [Subst.lift, LocalTele.letSubst]
+    | last => simp [Subst.lift, LocalContext.letSubst]
     | cast j =>
-      simp only [Subst.lift_castSucc, LocalTele.letSubst, Expr.wk_subst_lift]
+      simp only [Subst.lift_castSucc, LocalContext.letSubst, Expr.wk_subst_lift]
       exact congrArg Expr.wk (hComm j)
   obtain ⟨hdv', hpv'⟩ := exprDenotes_snocVar_wk hrv hmbv hdv hpv hok₂ hTyv
   have hTyv' : ∃ Tv, E[(Ξ₂.snocVar (t'.subst σ)).toCtx] ⊢ v_d.wk.subst (Ξ₂.snocVar (t'.subst σ)).letSubst : Tv := by
     obtain ⟨Tv, hTv⟩ := hTyv
     refine ⟨Tv.wk, ?_⟩
-    simp only [LocalTele.toCtx, LocalTele.letSubst, Expr.wk_subst_lift]
+    simp only [LocalContext.toCtx, LocalContext.letSubst, Expr.wk_subst_lift]
     exact hTv.wk _
   have hσlt' := substLift_below hn hd hσlt
   have hσeq' := substLift_at hn hd hσeq
@@ -6132,7 +6132,7 @@ private theorem substOneRead_pi {ζ : Sigs} {E : Env ζ}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
     {e_v : U32} {r_v : RawTerm}
-    {n₁ m₁ : Nat} {Ξ₁ : LocalTele ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
+    {n₁ m₁ : Nat} {Ξ₁ : Leap.EndStatement.LocalContext ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
     (hrv : RawTermDenotes nodes e_v r_v)
     (hmbv : r_v.maxBound = 0)
     {e t b : U32} {t' : Expr ζ ps.length n₁} {b' : Expr ζ ps.length (n₁ + 1)}
@@ -6159,23 +6159,23 @@ private theorem substOneRead_pi {ζ : Sigs} {E : Env ζ}
     rw [hCommExpr t']
     exact hTSort.substitution hσWF
   have hokSnoc₂ : E[(Ξ₂.snocVar (t'.subst σ)).toCtx] ⊢ ok := by
-    simp only [LocalTele.toCtx]; exact hok₂.snoc ⟨uT, hTSort₂⟩
+    simp only [LocalContext.toCtx]; exact hok₂.snoc ⟨uT, hTSort₂⟩
   have hσLift : E[(Ξ₂.snocVar (t'.subst σ)).toCtx] ⊢ σ_ctx.lift ⊣ (Ξ₁.snocVar t').toCtx := by
-    simp only [LocalTele.toCtx, hCommExpr t']
+    simp only [LocalContext.toCtx, hCommExpr t']
     exact SubstWF.lift ⟨uT, hTSort⟩ hσWF
   have hCommLift : ∀ v : Var (n₁ + 1),
       (σ.lift v).subst (Ξ₂.snocVar (t'.subst σ)).letSubst =
       ((Ξ₁.snocVar t').letSubst v).subst σ_ctx.lift := fun v => by
     cases v using Fin.lastCases with
-    | last => simp [Subst.lift, LocalTele.letSubst]
+    | last => simp [Subst.lift, LocalContext.letSubst]
     | cast j =>
-      simp only [Subst.lift_castSucc, LocalTele.letSubst, Expr.wk_subst_lift]
+      simp only [Subst.lift_castSucc, LocalContext.letSubst, Expr.wk_subst_lift]
       exact congrArg Expr.wk (hComm j)
   obtain ⟨hdv', hpv'⟩ := exprDenotes_snocVar_wk hrv hmbv hdv hpv hok₂ hTyv
   have hTyv' : ∃ Tv, E[(Ξ₂.snocVar (t'.subst σ)).toCtx] ⊢ v_d.wk.subst (Ξ₂.snocVar (t'.subst σ)).letSubst : Tv := by
     obtain ⟨Tv, hTv⟩ := hTyv
     refine ⟨Tv.wk, ?_⟩
-    simp only [LocalTele.toCtx, LocalTele.letSubst, Expr.wk_subst_lift]
+    simp only [LocalContext.toCtx, LocalContext.letSubst, Expr.wk_subst_lift]
     exact hTv.wk _
   have hσlt' := substLift_below hn hd hσlt
   have hσeq' := substLift_at hn hd hσeq
@@ -6186,7 +6186,7 @@ private theorem substOneRead_pi {ζ : Sigs} {E : Env ζ}
   exact ⟨.pi hc2 dt db, .pi hc2 pt pb⟩
 
 private theorem substLift_snocLet {ζ : Sigs} {ℓ n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {Ξ₂ : LocalTele ζ ℓ n₂ m₂}
+    {Ξ₁ : Leap.EndStatement.LocalContext ζ ℓ n₁ m₁} {Ξ₂ : Leap.EndStatement.LocalContext ζ ℓ n₂ m₂}
     {σ : Subst ζ ℓ n₁ n₂} {σ_ctx : Subst ζ ℓ m₁ m₂}
     (type value : Expr ζ ℓ n₁)
     (comm : ∀ x, (σ x).subst Ξ₂.letSubst = (Ξ₁.letSubst x).subst σ_ctx)
@@ -6203,7 +6203,7 @@ private theorem substLift_snocLet {ζ : Sigs} {ℓ n₁ m₁ n₂ m₂ : Nat}
     rw [Subst.extend_last, Subst.extend_last]
     exact commValue
   | cast j =>
-    simp only [Subst.lift_castSucc, LocalTele.letSubst, Expr.wk_subst_extend, Subst.extend_castSucc]
+    simp only [Subst.lift_castSucc, LocalContext.letSubst, Expr.wk_subst_extend, Subst.extend_castSucc]
     exact comm j
 
 private theorem substOneRead_letE {ζ : Sigs} {E : Env ζ}
@@ -6211,7 +6211,7 @@ private theorem substOneRead_letE {ζ : Sigs} {E : Env ζ}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
     {e_v : U32} {r_v : RawTerm}
-    {n₁ m₁ : Nat} {Ξ₁ : LocalTele ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
+    {n₁ m₁ : Nat} {Ξ₁ : Leap.EndStatement.LocalContext ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
     (hrv : RawTermDenotes nodes e_v r_v)
     (hmbv : r_v.maxBound = 0)
     {e t v b : U32} {t' v' : Expr ζ ps.length n₁} {b' : Expr ζ ps.length (n₁ + 1)}
@@ -6244,7 +6244,7 @@ private theorem substOneRead_letE {ζ : Sigs} {E : Env ζ}
   have hTyv' : ∃ Tv, E[(Ξ₂.snocLet (t'.subst σ) (v'.subst σ)).toCtx] ⊢
       v_d.wk.subst (Ξ₂.snocLet (t'.subst σ) (v'.subst σ)).letSubst : Tv := by
     obtain ⟨Tv, hTv⟩ := hTyv
-    exact ⟨Tv, by simpa [LocalTele.toCtx, LocalTele.letSubst, Expr.wk_subst_extend] using hTv⟩
+    exact ⟨Tv, by simpa [LocalContext.toCtx, LocalContext.letSubst, Expr.wk_subst_extend] using hTv⟩
   have hσlt' := substLift_below hn hd hσlt
   have hσeq' := substLift_at hn hd hσeq
   have hφ' := substLift_freeMap hφ
@@ -6253,9 +6253,9 @@ private theorem substOneRead_letE {ζ : Sigs} {E : Env ζ}
     rw [Expr.inst, Expr.subst_subst]
     refine congrArg (fun s => b'.subst s) (funext fun x => ?_)
     cases x using Fin.lastCases with
-    | last => simp [Subst.comp, Subst.lift, LocalTele.letSubst, Subst.extend_last]
+    | last => simp [Subst.comp, Subst.lift, LocalContext.letSubst, Subst.extend_last]
     | cast j =>
-      simp [Subst.comp, Subst.lift_castSucc, LocalTele.letSubst, Subst.extend_castSucc,
+      simp [Subst.comp, Subst.lift_castSucc, LocalContext.letSubst, Subst.extend_castSucc,
         Expr.wk, Expr.wkFrom_subst, Expr.subst_id]
   have hbLetTy : E[(Ξ₁.snocLet t' v').toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : r0 := by
     rw [← hSubLetEq]; exact hbInst
@@ -6269,7 +6269,7 @@ private theorem exprDenotes_substOne_raw_aux {ζ : Sigs} {E : Env ζ}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
     {e_v : U32} {r_v : RawTerm} (hrv : RawTermDenotes nodes e_v r_v) (hmbv : r_v.maxBound = 0) :
-    ∀ {n₁ m₁ : Nat} {Ξ₁ : LocalTele ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
+    ∀ {n₁ m₁ : Nat} {Ξ₁ : Leap.EndStatement.LocalContext ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
       {e : U32} {e' : Expr ζ ps.length n₁},
       ExprDenotes E .all B nodes levels ps hnodup Ξ₁ φ₁ e e' →
       SubstOneRead B nodes levels hnodup e_v r_v Ξ₁ φ₁ e e' := by
@@ -6428,7 +6428,7 @@ private theorem exprDenotes_substBlock_free_aux {ζ : Sigs} {E : Env ζ} {K : He
     {ps : List U32} {hnodup : ps.Nodup}
     {k : Nat} {qs : List (U32 × RawTerm)} (hlen : qs.length = k)
     (hpw : qs.Pairwise (fun a b => a.1.val < b.1.val)) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
       {e : U32} {e' : Expr ζ ps.length n},
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e e' →
       ExprProjTeleOK E B nodes e e' →
@@ -6699,10 +6699,10 @@ theorem exposeStep_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
           have hComm : ∀ v : Var (m + 1),
               ((Subst.extend Subst.id a') v).subst (varTele Γm).letSubst =
               (((varTele Γm).snocVar ty').letSubst v).subst (Subst.extend Subst.id a') := fun v => by
-            rw [varTele_letSubst, LocalTele.letSubst, varTele_letSubst, Expr.subst_id]
+            rw [varTele_letSubst, LocalContext.letSubst, varTele_letSubst, Expr.subst_id]
             cases v using Fin.lastCases <;> simp [Subst.lift, Subst.id]
           have hσWFT : E[(varTele Γm).toCtx] ⊢ Subst.extend Subst.id a' ⊣ ((varTele Γm).snocVar ty').toCtx := by
-            simpa [varTele_toCtx, LocalTele.toCtx, varTele_letSubst, Expr.subst_id] using hσWF
+            simpa [varTele_toCtx, LocalContext.toCtx, varTele_letSubst, Expr.subst_id] using hσWF
           have hres := exprDenotes_substOne_raw_aux hra' hmbA hdB hpB (varTele Γm) φm
             (Subst.extend Subst.id a') (Subst.extend Subst.id a') a' 0 rb u rfl (Nat.zero_le _)
             hrB hmbB1 hu hda' hpa' ⟨ty', by simpa [varTele_toCtx, varTele_letSubst, Expr.subst_id] using haTy'⟩
@@ -6715,9 +6715,9 @@ theorem exposeStep_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
               simp only [liftFree, Option.map_eq_some_iff] at hv
               obtain ⟨v₀, hv₀, rfl⟩ := hv
               exact ⟨v₀, hv₀, by simp [Subst.extend_castSucc, Subst.id]⟩)
-            hComm hσWFT (by simpa [LocalTele.toCtx, varTele_toCtx, varTele_letSubst, Expr.subst_id] using hokSnoc)
+            hComm hσWFT (by simpa [LocalContext.toCtx, varTele_toCtx, varTele_letSubst, Expr.subst_id] using hokSnoc)
             (by simpa [varTele_toCtx] using hΓ)
-            ⟨B1, by simpa [LocalTele.toCtx, varTele_toCtx, LocalTele.letSubst, varTele_letSubst, Expr.subst_id] using hbTy⟩
+            ⟨B1, by simpa [LocalContext.toCtx, varTele_toCtx, LocalContext.letSubst, varTele_letSubst, Expr.subst_id] using hbTy⟩
           simpa [Expr.inst] using hres
         have hRestDen := forall₂_rawTerm_denotes hfrRest hfdRest hfpRest
         obtain ⟨hD2, hP2⟩ := exprDenotes_foldl_app_of_raw hRestDen hSubDen hR2
@@ -6759,12 +6759,12 @@ theorem exposeStep_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
           have hComm : ∀ v : Var (m + 1),
               ((Subst.extend Subst.id v') v).subst (varTele Γm).letSubst =
               (((varTele Γm).snocLet ty' v').letSubst v).subst Subst.id := fun v => by
-            rw [varTele_letSubst, LocalTele.letSubst, varTele_letSubst, Expr.subst_id, Expr.subst_id, Expr.subst_id]
+            rw [varTele_letSubst, LocalContext.letSubst, varTele_letSubst, Expr.subst_id, Expr.subst_id, Expr.subst_id]
           have hσWFT : E[(varTele Γm).toCtx] ⊢ Subst.id ⊣ ((varTele Γm).snocLet ty' v').toCtx := by
-            simpa [varTele_toCtx, LocalTele.toCtx] using SubstWF.id hΓ
+            simpa [varTele_toCtx, LocalContext.toCtx] using SubstWF.id hΓ
           have hbLetTy : E[((varTele Γm).snocLet ty' v').toCtx] ⊢
               b'.subst ((varTele Γm).snocLet ty' v').letSubst : r0 := by
-            simpa [LocalTele.toCtx, varTele_toCtx, LocalTele.letSubst, varTele_letSubst, Expr.subst_id, Expr.inst] using hbInst
+            simpa [LocalContext.toCtx, varTele_toCtx, LocalContext.letSubst, varTele_letSubst, Expr.subst_id, Expr.inst] using hbInst
           have hres := exprDenotes_substOne_raw_aux hrV hmbV hdB hpB (varTele Γm) φm
             (Subst.extend Subst.id v') Subst.id v' 0 rb u rfl (Nat.zero_le _)
             hrB hmbB1 hu hdV hpV ⟨ty', by simpa [varTele_toCtx, varTele_letSubst, Expr.subst_id] using hvTy⟩
@@ -6777,7 +6777,7 @@ theorem exposeStep_defeq {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
               simp only [liftFree, Option.map_eq_some_iff] at hv
               obtain ⟨v₀, hv₀, rfl⟩ := hv
               exact ⟨v₀, hv₀, by simp [Subst.extend_castSucc, Subst.id]⟩)
-            hComm hσWFT (by simpa [LocalTele.toCtx, varTele_toCtx] using hΓ)
+            hComm hσWFT (by simpa [LocalContext.toCtx, varTele_toCtx] using hΓ)
             (by simpa [varTele_toCtx] using hΓ) ⟨r0, hbLetTy⟩
           simpa [Expr.inst] using hres
         have hRestDen := forall₂_rawTerm_denotes hfr hfd hfp
@@ -6876,7 +6876,7 @@ inductive LocalsRead (L : LogicalWorld) :
 
 theorem exprDenotes_pi_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e dom cod : U32} {t : Expr ζ ps.length n}
     (hNode : nodes e.val = some (.Pi dom cod))
     (h : ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e t) :
@@ -7614,7 +7614,7 @@ theorem exprDenotes_map_env {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env 
     (hnd : ∀ e nd, nodes₀ e = some nd → nodes₁ e = some nd)
     (hlev : ∀ l u, levels₀ l = some u → levels₁ l = some u)
     {ps : List U32} {hnodup : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ₀ ps.length n m} {φ : U32 → Option (Var n)}
+    {Ξ : Leap.EndStatement.LocalContext ζ₀ ps.length n m} {φ : U32 → Option (Var n)}
     {e : U32} {e' : Expr ζ₀ ps.length n}
     (hden : ExprDenotes E₀ .all B₀ nodes₀ levels₀ ps hnodup Ξ φ e e') :
     ExprDenotes E₁ .all B₁ nodes₁ levels₁ ps hnodup (localTeleMap stepPre.sigs Ξ) φ e

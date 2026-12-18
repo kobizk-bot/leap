@@ -53,15 +53,15 @@ def fineDecodeUncached : (k : PageRecordKind) → (p : storage.page_cache.Pages 
 /-- A session call's entry. -/
 def fineSessionImpl : (c : Call) → (args : SimpleArgs c) → Implementation Leap.Host.Generated.sourceCall (sessionSourceCall c args)
   | .newInput threads, () => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.new threads) (Leap.Host.Twin.Body.Kernel.parse.Input.new.recovers threads))
-  | .strName _ pfx s, ⟨inp, h⟩ => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.str_name inp pfx (utf8Slice s h)) (Leap.Host.Twin.Body.Kernel.parse.Input.str_name.recovers inp pfx (utf8Slice s h)))
-  | .numName _ pfx k, inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.num_name inp pfx k) (Leap.Host.Twin.Body.Kernel.parse.Input.num_name.recovers inp pfx k))
+  | .mkStrName _ pfx s, ⟨inp, h⟩ => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.str_name inp pfx (utf8Slice s h)) (Leap.Host.Twin.Body.Kernel.parse.Input.str_name.recovers inp pfx (utf8Slice s h)))
+  | .mkNumName _ pfx k, inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.num_name inp pfx k) (Leap.Host.Twin.Body.Kernel.parse.Input.num_name.recovers inp pfx k))
   | .level _ u, inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.level inp u) (Leap.Host.Twin.Body.Kernel.parse.Input.level.recovers inp u))
   | .node _ e, inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.node inp e) (Leap.Host.Twin.Body.Kernel.parse.Input.node.recovers inp e))
   | .declare _ d, inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.declaration.Input.declare inp d) (Leap.Host.Twin.Body.Kernel.declaration.Input.declare.recovers inp d))
   | .flush _, inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.flush inp) (Leap.Host.Twin.Body.Kernel.parse.Input.flush.recovers inp))
   | .checkpoint _, inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint inp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.checkpoint.recovers inp))
-  | .commitCp _ _, (inp, cp) => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint inp cp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.recovers inp cp))
-  | .rollbackCp _ _, (inp, cp) => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback inp cp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback.recovers inp cp))
+  | .commitCheckpoint _ _, (inp, cp) => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint inp cp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint.recovers inp cp))
+  | .rollbackCheckpoint _ _, (inp, cp) => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback inp cp) (Leap.Host.Twin.Body.Kernel.parse.transaction.Input.rollback.recovers inp cp))
   | .whnfUnder _ ps e n, ⟨inp, h⟩ => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under inp (u32Vec ps h) e n) (Leap.Host.Twin.Body.Kernel.parse.query.Input.whnf_under.recovers inp (u32Vec ps h) e n))
   | .inferUnder _ ps e n, ⟨inp, h⟩ => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under inp (u32Vec ps h) e n) (Leap.Host.Twin.Body.Kernel.parse.query.Input.infer_under.recovers inp (u32Vec ps h) e n))
   | .defEqUnder _ ps a b n, ⟨inp, h⟩ => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under inp (u32Vec ps h) a b n) (Leap.Host.Twin.Body.Kernel.parse.query.Input.is_def_eq_under.recovers inp (u32Vec ps h) a b n))
@@ -78,7 +78,7 @@ def fineSessionImpl : (c : Call) → (args : SimpleArgs c) → Implementation Le
   | .inspect _ .viewGeneration, inp => Implementation.lift (parse.views.Input.view_generation inp)
   | .viewOp _ (.declarationName n), inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_name inp n) (Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_name.recovers inp n))
   | .viewOp _ (.displayName n), inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.views.Input.display_name inp n) (Leap.Host.Twin.Body.Kernel.parse.views.Input.display_name.recovers inp n))
-  | .releaseMem _, inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory inp) (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory.recovers inp))
+  | .releaseCheckingMemory _, inp => Leap.Host.Twin.fineImpl (BodyImplementation.mk (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory inp) (Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory.recovers inp))
   | .takeRelease _, inp => Implementation.lift (parse.Input.take_large_checking_release inp)
 
 end Leap.Statement

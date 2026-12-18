@@ -2,17 +2,47 @@
 
 ## Unreleased
 
+- The installer and `leap update` take the newest release of the Lean version leap's main line builds as the latest release; releases for other Lean versions install by their tag.
+
+## 4.37-0.10
+
+- The binary cache covers all of Mathlib: the file-name check no longer marks notation commands whose docstrings read the file name as path-dependent, so `leap cache get` in a Mathlib project leaves only the project's own modules to build.
+
+## 4.37-0.9
+
+- leap for Lean 4.37.0: a release of its own beside the Lean 4.36.0 and 4.35.0 ones. In a project whose `lean-toolchain` names Lean 4.37.0, an installed `leap` installs it on first use; `install.sh` installs it by its tag. Its binary cache holds Mathlib `v4.37.0` and its dependencies.
+- The changes of 4.36-0.9, and private auxiliary declarations (such as `match_N`) of a file built at its canonical path are named as in stock Lean.
+- Known gaps against stock Lean 4.37.0:
+  - Some new Lean 4.37 deprecation warnings and syntax-deprecation hints (including `linter.deprecated.automationAttr`, deprecated syntax replacements, and deprecated open/pattern/attribute hints) differ from stock Lean's wording or are not yet emitted.
+  - Three Lean 4.37 kernel-level additions are not yet in leap's verified kernel: partial-application structure eta, the `Nat.pow` 32-bit exponent guard in kernel reduction, and the order of inductive parameter-count and invalid-occurrence errors.
+  - Constants added inside nested `realizeConst` calls are kernel-checked eagerly rather than deferred to the outermost realization.
+  - Two `exponentiation.threshold` warnings of `grind` over huge-width `BitVec` literals differ from stock.
+
+## 4.35-0.9
+
+- The changes of 4.36-0.9 for Lean 4.35.0, and private auxiliary declarations (such as `match_N`) of a file built at its canonical path are named as in stock Lean.
+
+## 4.36-0.9
+
 - Releases are published as GitHub Releases of zksecurity/leap, and the installer and `leap update`/`leap toolchain` find them there. An installation older than this release looks for updates on the old release server: run the installer once (`curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh`) to move it over.
-- Incremental `leap build` and `leap lean` cache workspace prefix dependency sets and `mmap`ped snapshots (`ws-sets`/`ws-snapshots`) with async kernel image loading, lazy `mmap`ped IR function rows, compact `lean-rt` function metadata, lazy native binding, one-shot initializer bytecode execution, single-module parser scratch release, and binary plan caching, cutting warm edit latency and peak anonymous memory well below `main` (and below stock Lean on `DagSim` and no-op builds) with zero idle resident memory.
-- Concurrent `leap build` invocations sharing `~/.cache/leap` coordinate source-elaborating lanes through a memory-adaptive `flock`-backed machine lane pool (`lane-slots/`), scaling concurrent lanes by available RAM and enforcing cgroup/host headroom and a 14 GiB combined used-RAM ceiling during heavy waves so two concurrent worktree builds stay below stock's peak anonymous memory with zero OOM kills and no solo regression.
-- A program that walks every declaration of a project built from source by Leap finds the same declarations as with stock Lean, except one: the walk of one large verification project counts one `NonVacuous` declaration fewer.
+- leap's source is public at github.com/zksecurity/leap under the Apache-2.0 license. [bench/projects/README.md](bench/projects/README.md) lists the open-source Lean projects leap is known to build, with compatibility, timings and memory against stock Lean.
+- Builds are faster: compiled native code is smaller and quicker to produce, startup loads prebuilt snapshots shipped with the release, `lakefile.toml` workspaces resolve without starting Lake, and `lakefile.lean` configurations are cached by content.
+- Small projects build faster: leap reads its own toolchain files ahead in parallel at startup, so short builds such as Plausible, Qq and ProofWidgets now run 1.1–1.5× faster than with stock Lean.
+- Edits rebuild faster and with less memory: incremental `leap build` and `leap lean` reuse cached dependency sets and memory-mapped snapshots of the workspace's dependencies, and hold no memory between builds.
+- Concurrent `leap build` invocations that share `~/.cache/leap` share one pool of build lanes sized by the machine's available memory, so two builds in different worktrees stay below stock Lean's peak memory.
+- A build reuses a cached module from another worktree only when the module's result doesn't depend on its file's path. A module that reads its file name in a way that can reach its output is rebuilt.
 - Removing or reinstalling a Leap release no longer breaks a build that is running on it: active releases stay intact until their builds end.
-- Commands no longer count more heartbeats than stock Lean (none of the measured commands exceeds stock's count).
-- Large kernel-verification modules elaborate faster: term instantiation and abstraction use constant-time lookups and native fast paths, info trees are frozen once per command instead of repeatedly, and command scopes, open declarations and section variables are cached across frames.
-- Cache path-dependence classification fails closed on any unverified `getFileName` observation (including derived non-path values such as `utf8ByteSize`, parity branches, and cross-command `IO.Ref` memoization leaks); commands, attributes, and linters that observe `Core.Context.fileName` stay portable across checkouts (with package-relative file reads tracked for edit invalidation) only when an isolated perturbed-prefix replay proves their environment updates, messages, global `ST.Ref` writes, and package-relative IO are independent of the checkout prefix, alongside static relative `include_str` expressions.
-- Tactic subgoal tag suffixes (`split` `isTrue`/`isFalse`, `refine`/`calc`/`change`/`show` numbered tags, `match` `match_i`, `calc.step`, and `conv` `congr` tags) append before hygienic macro scopes matching Lean's `Name.append`/`appendTag`, fixing `Case tag not found` errors after hygienic tactics such as `by_cases`.
-- Module finalization and LSP rollback submit only constants owned by the current module to the kernel worker, reusing adopted realizations already merged in the module's kernel imports instead of re-submitting them as conflicting duplicate declarations.
-- `subst_core` and `intro_subst_eq` enforce `Eq.ndrec`/`Eq.rec`'s 1-/2-binder motive arity (matching Lean's `mkEqNDRec`/`mkEqRec`), rejecting `let`-bound motives so `unifyEq?` and `nomatch` fall back cleanly on equalities over `let`-declarations.
+- Commands no longer count more heartbeats than stock Lean.
+- Large kernel-verification modules elaborate faster.
+- Compatibility fixes, each matching stock Lean's behaviour:
+  - Tactic subgoal tags (`split`, `refine`, `calc`, `match`, `conv` and others) are appended before hygienic macro scopes, fixing `Case tag not found` errors after hygienic tactics such as `by_cases`.
+  - Lean simprocs that simp calls back into, such as Mathlib's `field`, see simp's let-variable unfolding settings; `push_cast` uses the supplied discharger for side conditions; Lean callbacks honor scoped eliminators and contextual lemmas.
+  - Equalities over `let`-declarations fall back cleanly in `subst`, `unifyEq?` and `nomatch`.
+  - Imported auxiliary declarations, equation lemmas and other realizations are no longer resubmitted to the kernel as conflicting duplicates, and realizations made while reading a module are visible where Lean makes them.
+  - `exact?` searches only the modules the build imports.
+  - Messages from simp discharge attempts, Lake workspace and configuration diagnostics, and info-tree contents match stock Lean.
+- A program that walks every declaration of a project built from source by Leap finds the same declarations as with stock Lean, except one: the walk of one large verification project counts one `NonVacuous` declaration fewer.
+- `lake exe cache get` (and `leap exe cache get`) in a project that depends on Mathlib runs Mathlib's own `cache` executable: leap no longer intercepts it. It downloads Mathlib's stock `.olean` files from cache.mathlib.org into `.lake/packages/mathlib/.lake/build`, which `leap build` converts and kernel-checks on its first build (unless `--no-olean` is passed). `leap cache get` downloads leap's own prebuilt dependency cache; `leap build` also tries it before converting `.olean` files or building from source.
 
 ## 4.36-0.8
 

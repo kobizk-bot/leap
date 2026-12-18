@@ -11,7 +11,8 @@ import Layered.Check.NameTables
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
-open Leap.EndStatement (lookupDeclInMap arenaLen NonZeroUsize MapRecord)
+open Leap.EndStatement (lookupDeclInMap arenaLen MapRecord)
+open Leap.Statement (NonZeroUsize)
 open Leap.Refinement.Terms
 
 namespace Layered.Check.ModuleCodec

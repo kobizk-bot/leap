@@ -19,7 +19,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Metalean CategoryTheory
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes fixedSpellings)
 
 namespace Layered.Nbe.Sound
@@ -300,7 +300,7 @@ private theorem instL_var_eq {ζ : Sigs} {ℓ₁ ℓ₂ n : Nat} (ls : Param ℓ
 private theorem decode_schemaDomain {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} (hL : WorldAgreesC W g K L) {e u : Std.U32}
     (hsch : W.SchemaDomain e u) (hnd : ([u] : List Std.U32).Nodup)
-    {n m : Nat} {Ξ : LocalTele L.ζ ([u] : List Std.U32).length n m} {e' : Expr L.ζ ([u] : List Std.U32).length n}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ([u] : List Std.U32).length n m} {e' : Expr L.ζ ([u] : List Std.U32).length n}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels ([u]) hnd Ξ (fun _ => none) e e') :
     e' = .sort (Level.param ⟨0, by simp⟩).succ := by
   obtain ⟨l, hndE, hlv⟩ := hsch
@@ -324,7 +324,7 @@ private theorem decode_schemaListType {W : World} {g : GenContextC} {K : Std.U32
     (hcoList : L.B.coord occList = some rcList)
     (hsch : W.SchemaListType listName e u idx)
     (hnd : ([u] : List Std.U32).Nodup)
-    {n m : Nat} {Ξ : LocalTele L.ζ ([u] : List Std.U32).length n m} {e' : Expr L.ζ ([u] : List Std.U32).length n}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ([u] : List Std.U32).length n m} {e' : Expr L.ζ ([u] : List Std.U32).length n}
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels ([u]) hnd Ξ (fun _ => none) e e') :
     ∃ (tList : Expr L.ζ ([u] : List Std.U32).length 0) (hlt : idx < n),
       denoteCoord L.E L.B rcList ([Level.param ⟨0, by simp⟩]) = some tList ∧

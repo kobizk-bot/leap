@@ -219,7 +219,7 @@ theorem recExit_reads_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
         Reads bev.fe.expEnv .all
           (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
           syn.universes bev.universes_nodup
-          (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+          (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
             teleTake ev.Φ g.val g.isLt.le ++ teleTake ((ev.recExitAux g hrec).tele) i.val i.isLt.le))
           (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
             ((syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).take i.val).map Prod.fst)
@@ -230,7 +230,7 @@ theorem recExit_reads_zc (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
         Reads bev.fe.expEnv .all
           (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
           syn.universes bev.universes_nodup
-          (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+          (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
             teleTake ev.Φ g.val g.isLt.le ++ (ev.recExitAux g hrec).tele))
           (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
             (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst)

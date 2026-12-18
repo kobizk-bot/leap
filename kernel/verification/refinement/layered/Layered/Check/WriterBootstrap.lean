@@ -74,7 +74,7 @@ sections in order, and the owners of a permutation of every declaration triple s
 def EncodeBootstrapLayoutSpec : Prop :=
   ∀ (input : parse.Input) (sections : Slice (U32 × Array U8 32#usize))
     (toolchain : Array U8 32#usize) (reg : alloc.vec.Vec U8),
-    SortUnstableByKeyLaw →
+    Leap.Statement.SortUnstableByKeyLaw →
     BootstrapViewsOK input sections →
     parse.artifact.io.bootstrap.encode_bootstrap_registry input sections toolchain = Result.ok (.Ok reg) →
     ∃ (ids : List BootIdentity) (triples : List (Nat × Nat × Nat)) (modules : List (List UInt8)),
@@ -321,7 +321,7 @@ private theorem artifact_map_index_eq
     exact ho
 
 private theorem lawfulRustOrd_u32 :
-    LawfulRustOrd core.cmp.OrdU32 (fun a b : U32 => compare a.val b.val) := by
+    Leap.Statement.LawfulRustOrd core.cmp.OrdU32 (fun a b : U32 => compare a.val b.val) := by
   refine ⟨⟨fun a => by simp [Ord.compare, compareOfLessAndEq],
     fun a b => by
       simp only [Ord.compare, compareOfLessAndEq]
@@ -623,7 +623,7 @@ private def toNatTriple (t : U32 × U32 × U32) : Nat × Nat × Nat := (t.1.val,
 
 private theorem bootstrap_owners_collect_and_write_spec (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) (toolchain : Array U8 32#usize) (s : Slice U8)
-    (hkl : SortUnstableByKeyLaw) (hv : BootstrapViewsOK input sections) :
+    (hkl : Leap.Statement.SortUnstableByKeyLaw) (hv : BootstrapViewsOK input sections) :
     ∀ (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter (U32 × Array U8 32#usize)))
       (w : parse.artifact.wire.Writer) (owners : alloc.vec.Vec (U32 × U32 × U32)) (out : alloc.vec.Vec U8),
       iter.iter.slice = sections →
@@ -831,7 +831,7 @@ private theorem bootstrap_owners_collect_and_write_spec (input : parse.Input)
 
 private theorem bootstrap_identities_loop_spec (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) (toolchain : Array U8 32#usize) (s : Slice U8)
-    (hkl : SortUnstableByKeyLaw) (hv : BootstrapViewsOK input sections)
+    (hkl : Leap.Statement.SortUnstableByKeyLaw) (hv : BootstrapViewsOK input sections)
     (prefixBytes : List UInt8) :
     ∀ (iter : core.slice.iter.Iter (U32 × Array U8 32#usize))
       (w : parse.artifact.wire.Writer) (out : alloc.vec.Vec U8)
@@ -1635,7 +1635,7 @@ theorem eq_of_strictMono_mem : ∀ {l₁ l₂ : List Nat}, l₁.Pairwise (· < �
 
 /-- `EncodeBootstrapRegistrySpec`'s conclusion for one encoder run, over the level range bound and the
 `declK` premise on `V`. -/
-theorem encode_bootstrap_registry_core (hlayout : EncodeBootstrapLayoutSpec) (hkl : SortUnstableByKeyLaw)
+theorem encode_bootstrap_registry_core (hlayout : EncodeBootstrapLayoutSpec) (hkl : Leap.Statement.SortUnstableByKeyLaw)
     {input : parse.Input} {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize}
     {reg : alloc.vec.Vec U8} (hv : BootstrapViewsOK input sections)
     (hbelow : ∀ (i : Nat) (u : level_ast.Univ), arenaCell input.t.u.levels i = some u →

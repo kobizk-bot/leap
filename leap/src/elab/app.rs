@@ -424,6 +424,10 @@ impl<C: Core> Elab<C> {
         while self.command_aux_commits.len() > saved_commits {
             let c = self.command_aux_commits.pop().expect("a command aux commit past the checkpoint");
             self.aux_decls.splice_at(c.mark, c.aux_decls);
+            for (idx, registration) in c.aux_registrations {
+                let pos = idx.min(self.aux_restore.len());
+                self.aux_restore.insert(pos, registration);
+            }
             for (idx, group) in c.compile_queue {
                 let pos = idx.min(self.compile_queue.len());
                 self.compile_queue.insert(pos, group);
@@ -2576,7 +2580,7 @@ mod replay_tests {
                 if names.contains(&m.0) { inline_marks.push((i, m)); None } else { Some(m) }
             }).collect();
             el.command_aux_commits.push(super::super::CommandAuxCommit {
-                mark, aux_decls: made, compile_queue, inline_marks, implemented_by: Vec::new(),
+                mark, aux_decls: made, aux_registrations: Vec::new(), compile_queue, inline_marks, implemented_by: Vec::new(),
             });
         };
 

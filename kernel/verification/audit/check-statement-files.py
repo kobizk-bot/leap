@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Check that the files stating the kernel soundness theorem hold only the reviewed declarations.
+"""Check that the files stating both kernel soundness theorems hold only the reviewed declarations.
 
-The statement files are `Layered/Theorem.lean` and the `LeapRefinement.Statement` modules its statement imports, closed
-under their imports inside `LeapRefinement.Statement`. Each must be listed in `FILES` with the exact set of modules it
-imports; imports outside the statement files are the boundary in `BOUNDARY`. Every top-level command must be a
-namespace or section command, an `open`, or a declaration listed with its kind in `statement-files.tsv`, and every
-listed declaration must be present; no command is indented. Declarations carry no attributes, and `axiom`, `opaque`
-and the other commands outside this grammar are rejected. Each file's git blob id must be the one the manifest records
-at sign-off, so any change to a statement file needs a reviewed manifest change. The only theorem is `kernel_sound`, public, with the reviewed statement and a proof
-that names the assembled proof. No statement file mentions `sorry` or `native_decide`.
+The statement files are `Layered/Theorem.lean`, `Layered/MultiProcessTheorem.lean`, and the
+`LeapRefinement.Statement` modules their statements import, closed under their imports inside
+`LeapRefinement.Statement`. Each must be listed in `FILES` with the exact set of modules it
+imports; imports outside the statement files are the boundary in `BOUNDARY`. Every top-level
+command must be a namespace or section command, an `open`, or a declaration listed with its kind
+in `statement-files.tsv`, and every listed declaration must be present; no command is indented.
+Declarations carry no attributes, and `axiom`, `opaque` and the other commands outside this
+grammar are rejected. Each file's git blob id must be the one the manifest records at sign-off,
+so any change to a statement file needs a reviewed manifest change. The only theorems are
+`kernel_sound` in `Layered/Theorem.lean` and `Layered/MultiProcessTheorem.lean`, each public,
+with the reviewed statement and a proof that names the assembled proof. No statement file
+mentions `sorry` or `native_decide`.
 """
 import argparse
 import csv
@@ -20,38 +24,101 @@ import subprocess
 REFINEMENT = "kernel/verification/refinement"
 MANIFEST = "kernel/verification/audit/statement-files.tsv"
 THEOREM = "layered/Layered/Theorem.lean"
+MULTI_PROCESS_THEOREM = "layered/Layered/MultiProcessTheorem.lean"
 PROOF = "Layered.Stateful.KernelSound"
+MULTI_PROCESS_PROOF = "Layered.Stateful.DagSim"
 
 # Each statement file's imports.
 FILES = {
-    THEOREM: {PROOF, "LeapRefinement.Statement.Runs", "LeapRefinement.Statement.Soundness"},
+    THEOREM: {
+        PROOF,
+        "LeapRefinement.Statement.BuildPremises",
+        "LeapRefinement.Statement.Runs",
+        "LeapRefinement.Statement.Soundness",
+    },
+    MULTI_PROCESS_THEOREM: {
+        MULTI_PROCESS_PROOF,
+        "LeapRefinement.Statement.BuildPremises",
+        "LeapRefinement.Statement.MultiProcessSoundness",
+    },
     "src/LeapRefinement/Statement/KernelAPI.lean": {"Kernel", "LeapRefinement.Decode"},
+    "src/LeapRefinement/Statement/BuildPremises.lean": {
+        "Kernel",
+        "LeapRefinement.Statement.KernelAPI",
+    },
     "src/LeapRefinement/Statement/Reads.lean": {"Model.Reads"},
     "src/LeapRefinement/Statement/Realizes.lean": {"LeapRefinement.Statement.Reads"},
-    "src/LeapRefinement/Statement/Reading.lean": {"LeapRefinement.Statement.KernelAPI",
-                                                  "LeapRefinement.Statement.Realizes"},
+    "src/LeapRefinement/Statement/Reading.lean": {
+        "LeapRefinement.Statement.KernelAPI",
+        "LeapRefinement.Statement.Realizes",
+    },
     "src/LeapRefinement/Statement/AnswerHolds.lean": {"LeapRefinement.Statement.Reading"},
-    "src/LeapRefinement/Statement/Soundness.lean": {"LeapRefinement.Statement.Reading",
-                                                    "LeapRefinement.Statement.AnswerHolds", "Model.Host"},
-    "src/LeapRefinement/Statement/Runs.lean": {"LeapRefinement.Statement.KernelAPI",
-                                               "LeapRefinement.Host.WellBehaved", "LeapRefinement.Statement.Host"},
+    "src/LeapRefinement/Statement/Soundness.lean": {
+        "LeapRefinement.Statement.Reading",
+        "LeapRefinement.Statement.AnswerHolds",
+        "Model.Host",
+    },
+    "src/LeapRefinement/Statement/Runs.lean": {
+        "LeapRefinement.Statement.KernelAPI",
+        "LeapRefinement.Statement.BuildPremises",
+        "LeapRefinement.Host.WellBehaved",
+        "LeapRefinement.Statement.Host",
+    },
     "src/LeapRefinement/Statement/Host.lean": {"LeapRefinement.Host.Occurrence"},
+    "src/LeapRefinement/Statement/MultiProcessAPI.lean": {
+        "Kernel",
+        "Model.Module.Dag",
+        "LeapRefinement.Statement.KernelAPI",
+        "LeapRefinement.Statement.BuildPremises",
+        "LeapRefinement.Host.Concurrent",
+    },
+    "src/LeapRefinement/Statement/MultiProcessHost.lean": {
+        "LeapRefinement.Statement.MultiProcessAPI",
+        "LeapRefinement.Host.ProcessStart",
+        "LeapRefinement.Host.SessionProgram",
+        "LeapRefinement.Host.Concurrent",
+    },
+    "src/LeapRefinement/Statement/MultiProcessSoundness.lean": {
+        "LeapRefinement.Statement.MultiProcessAPI",
+        "LeapRefinement.Statement.MultiProcessHost",
+        "LeapRefinement.Statement.Reads",
+        "LeapRefinement.Statement.Realizes",
+        "LeapRefinement.Statement.Reading",
+        "LeapRefinement.Statement.AnswerHolds",
+        "LeapRefinement.Statement.Soundness",
+        "LeapRefinement.Statement.Runs",
+        "Model.Module.Dag",
+    },
 }
 
 # Modules outside the statement files that they import, and what each one is.
 BOUNDARY = {
-    PROOF: "the proof of kernel_sound",
+    PROOF: "the proof of Leap.Statement.kernel_sound",
+    MULTI_PROCESS_PROOF: "the proof of Leap.Statement.MultiProcess.kernel_sound",
     "Kernel": "the extracted kernel",
     "LeapRefinement.Decode": "decoders of the extracted kernel's values",
     "Model.Reads": "the Metalean model of names, levels and terms",
     "Model.Host": "the Metalean model of declarations",
+    "Model.Module.Dag": "the multi-process model of digests, provenances and event positions",
     "LeapRefinement.Host.WellBehaved": "well-behaved host runs under Runs",
     "LeapRefinement.Host.Occurrence": "the ABI and the process log's labels",
+    "LeapRefinement.Host.ProcessStart": "process start and pinned entry code",
+    "LeapRefinement.Host.SessionProgram": "session entry code and ABI writebacks",
+    "LeapRefinement.Host.Concurrent": "concurrent receiver aliasing and session host primitives",
 }
 
-KERNEL_SOUND = """theorem kernel_sound (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
-    NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr :=
+KERNEL_SOUND = """theorem kernel_sound (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+    AdmitsAcceptingAndRejectingRuns (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr :=
   Layered.Stateful.kernel_sound_assembled b host"""
+
+MULTI_PROCESS_KERNEL_SOUND = """theorem kernel_sound (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+    KernelSoundConclusion b :=
+  Layered.Stateful.kernel_sound_multi_process_assembled b host"""
+
+THEOREMS = {
+    THEOREM: KERNEL_SOUND,
+    MULTI_PROCESS_THEOREM: MULTI_PROCESS_KERNEL_SOUND,
+}
 
 FORBIDDEN = ("sorry", "native_decide")
 INDENTED = re.compile(r"(?m)^[ \t]+(?:(?:private|protected|noncomputable|partial|local|scoped) )*"
@@ -138,8 +205,8 @@ def check(read):
     if manifest_rows[0] != ["file", "kind", "name"]:
         raise ValueError("expected file, kind and name in the statement-file manifest")
     reviewed = {tuple(row) for row in manifest_rows[1:]}
-    present, theorem, blobs = set(), None, {}
-    todo, seen = [THEOREM], set()
+    present, theorems, blobs = set(), {}, {}
+    todo, seen = list(THEOREMS), set()
     while todo:
         path = todo.pop()
         if path in seen:
@@ -168,17 +235,19 @@ def check(read):
             if (file, kind, name) not in reviewed:
                 raise ValueError(f"{file}: unreviewed declaration {kind} {name}")
             if kind.split()[-1] in ("theorem", "lemma", "example"):
-                if (file, kind, name) != (THEOREM, "theorem", "kernel_sound"):
+                if file not in THEOREMS or (kind, name) != ("theorem", "kernel_sound"):
                     raise ValueError(f"{file}: theorem {name} in a statement file")
-                theorem = cmd
+                theorems[file] = cmd
             present.add((file, kind, name))
         blobs[path] = blob_id(data)
     if seen != set(FILES):
-        raise ValueError(f"statement files not reached from {THEOREM}: {sorted(set(FILES) - seen)}")
+        raise ValueError(f"statement files not reached from theorem roots: {sorted(set(FILES) - seen)}")
     if missing := {row for row in reviewed if row[1] != "blob"} - present:
         raise ValueError(f"missing reviewed declarations: {sorted(missing)}")
-    if theorem is None or " ".join(theorem.split()) != " ".join(KERNEL_SOUND.split()):
-        raise ValueError("kernel_sound differs from the reviewed statement and forwarding proof")
+    for path, expected_cmd in THEOREMS.items():
+        got = theorems.get(path)
+        if got is None or " ".join(got.split()) != " ".join(expected_cmd.split()):
+            raise ValueError(f"{path}: kernel_sound differs from the reviewed statement and forwarding proof")
     blob_rows = [(row[0], row[2]) for row in manifest_rows[1:] if row[1] == "blob"]
     reviewed_blobs = dict(blob_rows)
     if len(blob_rows) != len(reviewed_blobs) or set(reviewed_blobs) != set(FILES):

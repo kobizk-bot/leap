@@ -57,7 +57,7 @@ def DrawInv (draws : Draws) (n : Nat) (ownerOf : Nat → U64) (ctr : InputId →
 from every host state projecting onto `pre` that carries the simulation relation, the meaning map and the draws'
 invariant, some host state projecting onto `post` carries them after the model step (`StepSimStep`). -/
 def SimpleStepSim (draws : Draws) (pre : SimpleState) (ev : Event) (post : SimpleState) (draws' : Draws)
-    (msPre : InputId → Meaning) (k : InputId → Model.K) (g : InputId → RepGhost)
+    (msPre : InputId → HandleInterp) (k : InputId → Model.K) (g : InputId → RepGhost)
     (tids : InputId → List TokenId) (ownerOf : Nat → U64) (ctr : InputId → Nat) : Prop :=
   ∀ hpre : HostState, hpre.toSimple = pre → HostSim hpre k g tids ownerOf ctr →
     MeaningMatchesState hpre msPre → DrawInv draws hpre.nextTokenEvent ownerOf ctr →
@@ -892,7 +892,7 @@ private theorem updateHostInput_sim {hst : HostState} {k : InputId → Model.K} 
         simpa [updateHostInput, HostState.toSimple, SimpleState.updateInput, hj] using hnew
       simpa [updateHostInput, Function.update_of_ne hj] using hsim.tokens.inputMarks j newIn hprev
 
-private theorem updateHostInput_meaning {hst : HostState} {ms : InputId → Meaning}
+private theorem updateHostInput_meaning {hst : HostState} {ms : InputId → HandleInterp}
     {iid : InputId} {out : parse.Input} (hms : MeaningMatchesState hst ms) :
     stepMeaningPost ms (updateHostInput hst iid out) = Function.update ms iid (meaningOfInput out) := by
   funext j
@@ -926,7 +926,7 @@ private theorem drawInv_mono {draws draws' : Draws} {n : Nat}
     · exact Or.inr ⟨v, sub _ hmem, hle⟩
 
 private theorem updateInput_step {draws draws' : Draws} {post : SimpleState} {c : Call} {ret : CallReturn c}
-    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {hst : HostState} {ms : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
     (hproj : hst.toSimple.updateInput iid out = post)
@@ -935,7 +935,7 @@ private theorem updateInput_step {draws draws' : Draws} {post : SimpleState} {c 
     (hin : hst.inputs iid = some inp) (htarget : Call.targetInput c = some iid)
     (hinput : (⟨c, ret⟩ : Event).input = iid)
     (hplain : match (generalizing := false) c, ret with
-      | .checkpoint _, .Ok _ | .commitCp .., .Ok () | .rollbackCp .., .Ok () => False
+      | .checkpoint _, .Ok _ | .commitCheckpoint .., .Ok () | .rollbackCheckpoint .., .Ok () => False
       | _, _ => True)
     (hinv : Model.Inv nextK ∧ StandardQuots nextK.entries)
     (hrep : if nextK.failed then RepFailed out nextK nextG (ctr iid) else Rep out nextK nextG (ctr iid))
@@ -1020,7 +1020,7 @@ The bookkeeping around it: the entry's run is the body's run on the step's curso
 applies `declare_body_simP` directly; an already-failed input (`RepFailed`) refuses at `transaction_ready` before reaching any site, which the
 step proves on the twin's body directly. The post-state's host state, meaning map and draws' invariant follow. -/
 theorem simple_declare_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {d : declaration.Declaration}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .declare iid d) :
@@ -1115,7 +1115,7 @@ step's draws without handles. The target input's `HostSim.liveInv` arm selects t
 applies `flush_simP` directly; an already-failed input (`RepFailed`) refuses at `transaction_ready` before reaching any site, which the
 step proves on the twin's body directly. The post-state's host state, meaning map and draws' invariant follow. -/
 theorem simple_flush_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .flush iid) :
@@ -1314,7 +1314,7 @@ private theorem failedCheckpointSimPost {q : Cursor pureSignature} {s out : pars
     (fun h => by rw [hrep.2.1] at h; cases h), fun _ => hrep⟩
 
 private theorem checkpoint_success_step {draws draws' : Draws} {post : SimpleState}
-    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {hst : HostState} {ms : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
     {cp : parse.transaction.Checkpoint} {e0 : env.Environment}
@@ -1407,7 +1407,7 @@ refuses before reaching any site, which the step proves on the twin's body direc
 is the fresh draw `checkpoint_simP` returns, which re-establishes the draws' invariant for the new event and for the
 input's counter. -/
 theorem simple_checkpoint_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .checkpoint iid) :
@@ -1589,7 +1589,7 @@ private theorem failedOwnedCommitRun {s out : parse.Input} {cp : parse.transacti
   exact ⟨err, hr.symm, ho.symm⟩
 
 private theorem commit_success_step {draws draws' : Draws} {post : SimpleState}
-    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {hst : HostState} {ms : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
     {tid : TokenId} {m : SavedMark} {rest : List SavedMark}
@@ -1601,14 +1601,14 @@ private theorem commit_success_step {draws draws' : Draws} {post : SimpleState}
     (hrep : Rep out nextK nextG (ctr iid))
     (hmarks : (g iid).marks = m :: rest) (hmarks' : nextG.marks = rest)
     (hext : ArenasExtend inp out) :
-    ∃ (hpost : HostState) (obs : HostObs (.commitCp iid tid)) (k' : InputId → Model.K)
+    ∃ (hpost : HostState) (obs : HostObs (.commitCheckpoint iid tid)) (k' : InputId → Model.K)
       (g' : InputId → RepGhost) (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
       hpost.toSimple = post ∧
-      StepSimStep hst ⟨.commitCp iid tid, hst, .Ok (), hpost, obs⟩ ms (stepMeaningPost ms hpost)
+      StepSimStep hst ⟨.commitCheckpoint iid tid, hst, .Ok (), hpost, obs⟩ ms (stepMeaningPost ms hpost)
         k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
       DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
   let hpost := popHostMark hst iid out
-  let obs : HostObs (.commitCp iid tid) := ⟨[], [], hst.limits, [], []⟩
+  let obs : HostObs (.commitCheckpoint iid tid) := ⟨[], [], hst.limits, [], []⟩
   let tids' := Function.update tids iid (tids iid).tail
   have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
     ⟨Model.inv_step (hsim.allInv iid).1 hstep,
@@ -1651,13 +1651,13 @@ case: a represented input whose innermost mark is the token's (`Rep`, owned) app
 flush) refuse before reaching any site, which the step proves on the twin's body directly. The post-state's host
 state, meaning map and draws' invariant follow. -/
 theorem simple_commit_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {tid : TokenId}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
-    (hcall : ev.call = .commitCp iid tid) :
+    (hcall : ev.call = .commitCheckpoint iid tid) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
   obtain ⟨c, ret⟩ := ev
-  change c = .commitCp iid tid at hcall
+  change c = .commitCheckpoint iid tid at hcall
   subst c
   obtain ⟨⟨inp, cp⟩, q, out, staged, resolved, ran, replies, leave⟩ := hstep
   intro hst hproj hsim hms hdraw
@@ -1676,16 +1676,16 @@ theorem simple_commit_step {draws draws' : Draws} {pre post : SimpleState} {ev :
       Occurrence.BodyImplementation.implementation, simplePack, SimpleOutput] using ran
   have hrep := hsim.liveInv iid inp hin
   have finishRefused (err : error_ast.Error error.Diagnostic) (hr : ret = .Err err) (ho : out = inp) :
-      ∃ (hpost : HostState) (obs : HostObs (.commitCp iid tid)) (k' : InputId → Model.K)
+      ∃ (hpost : HostState) (obs : HostObs (.commitCheckpoint iid tid)) (k' : InputId → Model.K)
         (g' : InputId → RepGhost) (tids' : InputId → List TokenId)
         (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
         hpost.toSimple = post ∧
-        StepSimStep hst ⟨.commitCp iid tid, hst, ret, hpost, obs⟩ msPre (stepMeaningPost msPre hpost)
+        StepSimStep hst ⟨.commitCheckpoint iid tid, hst, ret, hpost, obs⟩ msPre (stepMeaningPost msPre hpost)
           k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
         DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
     subst ret
     subst out
-    refine updateInput_step (c := .commitCp iid tid) (ret := .Err err) (Option.some.inj hleave) hsim hms
+    refine updateInput_step (c := .commitCheckpoint iid tid) (ret := .Err err) (Option.some.inj hleave) hsim hms
       hdraw (SimpleReplies.draws_sub replies) hin rfl rfl trivial (hsim.allInv iid) hrep rfl (ArenasExtend.refl inp)
       ?_ trivial trivial trivial
     intro i
@@ -1751,7 +1751,7 @@ private theorem dropHostToken_sim {st : HostState} {k : InputId → Model.K} {g 
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     (hsim : HostSim st k g tids ownerOf ctr) (iid : InputId) (tid : TokenId) :
     HostSim (dropHostToken st tid) k g tids ownerOf ctr := by
-  apply hostSim_frame_between (c := .rollbackCp iid tid)
+  apply hostSim_frame_between (c := .rollbackCheckpoint iid tid)
     (obs := ⟨List.nil, [tid], st.limits, List.nil, List.nil⟩) hsim
   exact ⟨fun _ => by simp [dropHostToken], rfl,
     fun _ => by simp [dropHostToken, SimpleState.dropToken, HostState.toSimple], rfl,
@@ -1767,7 +1767,7 @@ private theorem rep_failed_caches_of_live {s : parse.Input} {k : Model.K} {g : R
     exact ⟨cache.baseHolder, cache.constant⟩
 
 private theorem rollback_success_step {draws draws' : Draws} {post : SimpleState}
-    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {hst : HostState} {ms : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     {iid : InputId} {inp out : parse.Input} {nextK : Model.K} {nextG : RepGhost}
     {tid : TokenId} {m : SavedMark} {rest : List SavedMark}
@@ -1779,14 +1779,14 @@ private theorem rollback_success_step {draws draws' : Draws} {post : SimpleState
     (hrep : Rep out nextK nextG (ctr iid))
     (hmarks : (g iid).marks = m :: rest) (hmarks' : nextG.marks = rest) (htoken : m.tokenId = tid)
     (hrestored : meaningOfInput out = meaningOfInput m.inpC) :
-    ∃ (hpost : HostState) (obs : HostObs (.rollbackCp iid tid)) (k' : InputId → Model.K)
+    ∃ (hpost : HostState) (obs : HostObs (.rollbackCheckpoint iid tid)) (k' : InputId → Model.K)
       (g' : InputId → RepGhost) (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
       hpost.toSimple = post ∧
-      StepSimStep hst ⟨.rollbackCp iid tid, hst, .Ok (), hpost, obs⟩ ms (stepMeaningPost ms hpost)
+      StepSimStep hst ⟨.rollbackCheckpoint iid tid, hst, .Ok (), hpost, obs⟩ ms (stepMeaningPost ms hpost)
         k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
       DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
   let hpost := dropHostToken (popHostMark hst iid out) tid
-  let obs : HostObs (.rollbackCp iid tid) := ⟨[], [], hst.limits, [], []⟩
+  let obs : HostObs (.rollbackCheckpoint iid tid) := ⟨[], [], hst.limits, [], []⟩
   let tids' := Function.update tids iid (tids iid).tail
   have invNext : Model.Inv nextK ∧ StandardQuots nextK.entries :=
     ⟨Model.inv_step (hsim.allInv iid).1 hstep,
@@ -1804,7 +1804,7 @@ private theorem rollback_success_step {draws draws' : Draws} {post : SimpleState
         Function.update_self, tids']
       exact ⟨(tids iid).tail, htids, hstep, rfl⟩
     · simp [ModelEventSim, Call.targetInput, tids', Ne.symm hj, Function.update_of_ne hj]
-  · have unchanged : ∀ j, (⟨.rollbackCp iid tid, .Ok ()⟩ : Event).input ≠ j →
+  · have unchanged : ∀ j, (⟨.rollbackCheckpoint iid tid, .Ok ()⟩ : Event).input ≠ j →
         stepMeaningPost ms hpost j = ms j := by
       intro j hj
       have hne : j ≠ iid := fun e => by subst j; exact hj rfl
@@ -1822,21 +1822,21 @@ private theorem rollback_success_step {draws draws' : Draws} {post : SimpleState
     rw [Function.update_of_ne hne]
 
 private theorem rollback_refused_step {draws draws' : Draws} {post : SimpleState}
-    {hst : HostState} {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {hst : HostState} {ms : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     {iid : InputId} {inp : parse.Input} {tid : TokenId} {err : error_ast.Error error.Diagnostic}
     (hproj : (hst.toSimple.updateInput iid inp).dropToken tid = post)
     (hsim : HostSim hst k g tids ownerOf ctr) (hms : MeaningMatchesState hst ms)
     (hdraw : DrawInv draws hst.nextTokenEvent ownerOf ctr) (hsub : ∀ p ∈ draws, p ∈ draws')
     (hin : hst.inputs iid = some inp) :
-    ∃ (hpost : HostState) (obs : HostObs (.rollbackCp iid tid)) (k' : InputId → Model.K)
+    ∃ (hpost : HostState) (obs : HostObs (.rollbackCheckpoint iid tid)) (k' : InputId → Model.K)
       (g' : InputId → RepGhost) (tids' : InputId → List TokenId) (ownerOf' : Nat → U64) (ctr' : InputId → Nat),
       hpost.toSimple = post ∧
-      StepSimStep hst ⟨.rollbackCp iid tid, hst, .Err err, hpost, obs⟩ ms (stepMeaningPost ms hpost)
+      StepSimStep hst ⟨.rollbackCheckpoint iid tid, hst, .Err err, hpost, obs⟩ ms (stepMeaningPost ms hpost)
         k g tids ownerOf ctr k' g' tids' ownerOf' ctr' ∧
       DrawInv draws' hpost.nextTokenEvent ownerOf' ctr' := by
   let hpost := dropHostToken hst tid
-  let obs : HostObs (.rollbackCp iid tid) := ⟨[], [], hst.limits, [], []⟩
+  let obs : HostObs (.rollbackCheckpoint iid tid) := ⟨[], [], hst.limits, [], []⟩
   have upd : hst.toSimple.updateInput iid inp = hst.toSimple := by
     have same : (fun j => if j = iid then some inp else hst.inputs j) = hst.inputs := by
       funext j
@@ -1866,14 +1866,14 @@ private theorem rollback_refused_step {draws draws' : Draws} {post : SimpleState
 
 /-- A `rollbackCp` step of the simple host. -/
 theorem simple_rollback_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     {iid : InputId} {tid : TokenId}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
-    (hcall : ev.call = .rollbackCp iid tid) :
+    (hcall : ev.call = .rollbackCheckpoint iid tid) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
   obtain ⟨c, ret⟩ := ev
-  change c = .rollbackCp iid tid at hcall
+  change c = .rollbackCheckpoint iid tid at hcall
   subst c
   obtain ⟨⟨inp, cp⟩, q, out, staged, resolved, ran, replies, leave⟩ := hstep
   intro hst hproj hsim hms hdraw
@@ -2087,7 +2087,7 @@ applies `whnf_under_simP` directly. On an already-failed input (`RepFailed`) the
 the validators' legal prefix into that refusal, which does not rely on the input being unpacked. The post-state's host
 state, meaning map and draws' invariant follow. -/
 theorem simple_whnf_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {ps : List U32} {e : U32} {n : Usize}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .whnfUnder iid ps e n) :
@@ -2157,7 +2157,7 @@ applies `infer_under_simP` directly. On an already-failed input (`RepFailed`) th
 the validators' legal prefix into that refusal, which does not rely on the input being unpacked. The post-state's host
 state, meaning map and draws' invariant follow. -/
 theorem simple_infer_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {ps : List U32} {e : U32} {n : Usize}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .inferUnder iid ps e n) :
@@ -2227,7 +2227,7 @@ applies `is_def_eq_under_simP` directly. On an already-failed input (`RepFailed`
 the validators' legal prefix into that refusal, which does not rely on the input being unpacked. The post-state's host
 state, meaning map and draws' invariant follow. -/
 theorem simple_defEq_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {iid : InputId} {ps : List U32} {a b : U32} {n : Usize}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .defEqUnder iid ps a b n) :
@@ -2291,7 +2291,7 @@ theorem simple_defEq_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
 
 /-- A `newInput` step of the simple host. -/
 theorem simple_newInput_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {threads : NonZeroUsize}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : ev.call = .newInput threads) :
@@ -2339,13 +2339,13 @@ theorem simple_newInput_step {draws draws' : Draws} {pre post : SimpleState} {ev
   · cases leave
 
 private def OtherTransferArm : Call → Prop
-  | .strName .. | .numName .. | .level .. | .node .. | .viewOp .. => True
+  | .mkStrName .. | .mkNumName .. | .level .. | .node .. | .viewOp .. => True
   | .inspect _ .nameCount | .inspect _ .termCounts | .inspect _ .viewGeneration => False
   | .inspect .. => True
   | _ => False
 
 private def OtherSourceArm : Call → Prop
-  | .strName .. | .numName .. | .level .. | .node .. | .inspect .. | .viewOp .. | .takeRelease _ => True
+  | .mkStrName .. | .mkNumName .. | .level .. | .node .. | .inspect .. | .viewOp .. | .takeRelease _ => True
   | _ => False
 
 /-- An unpacked closure table whose length is its number of values is a well-formed flat base. -/
@@ -2389,7 +2389,7 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
     (hrun : pureSessionProgram.entry c args q = .ok (out, [])) :
     sessionSourceCall c args = .ok out := by
   cases c <;> try exact hcall.elim
-  case strName iid pfx text =>
+  case mkStrName iid pfx text =>
     obtain ⟨inp, hsize⟩ := args
     have hin : hst.inputs iid = some inp := by
       change (hst.inputs iid).bind (fun x => if ht : text.toUTF8.size ≤ Usize.max
@@ -2409,7 +2409,7 @@ private theorem otherTransferSource {c : Call} {args : SimpleArgs c} {out : Simp
       (fun fm hf => by rw [hintern] at hf; exact nomatch hf)
       (fun fm hf => by
         rw [show inp.env.name_map.deref.flat = none from hmap] at hf; exact nomatch hf) hq hrun'
-  case numName iid pfx k =>
+  case mkNumName iid pfx k =>
     have hin : hst.inputs iid = some args := hresolve
     obtain ⟨hphys, _⟩ := hostSim_input hsim hin
     obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hmap, hintern, -⟩ := hphys.unpacked
@@ -2598,7 +2598,7 @@ private theorem otherSourceGraph {c : Call} {ret : CallReturn c} {args : SimpleA
     ∃ (hpost : HostState) (obs : HostObs c), hpost.toSimple = post ∧
       hpost.nextTokenEvent = hst.nextTokenEvent ∧ StepGraph hst ⟨c, hst, ret, hpost, obs⟩ := by
   cases c <;> try exact hcall.elim
-  case strName iid pfx text =>
+  case mkStrName iid pfx text =>
     obtain ⟨inp, hsize⟩ := args
     have hin : hst.inputs iid = some inp := by
       change (hst.inputs iid).bind (fun x => if ht : text.toUTF8.size ≤ Usize.max
@@ -2609,7 +2609,7 @@ private theorem otherSourceGraph {c : Call} {ret : CallReturn c} {args : SimpleA
       simpa only [he] using hf
     exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
       graphNoDrops hst, inp, out, hsize, hin, hsource, graphUpdateInput⟩
-  case numName iid pfx value =>
+  case mkNumName iid pfx value =>
     exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
       graphNoDrops hst, args, out, hresolve, hsource, graphUpdateInput⟩
   case level iid u =>
@@ -2643,12 +2643,12 @@ private theorem otherSourceGraph {c : Call} {ret : CallReturn c} {args : SimpleA
 /-- A step of one of the other calls (the builders, `inspect`, `viewOp`, `releaseMem`, `takeRelease`)
 of the simple host. -/
 theorem simple_other_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws')
     (hcall : match ev.call with
-      | .strName .. | .numName .. | .level .. | .node ..
-      | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ => True
+      | .mkStrName .. | .mkNumName .. | .level .. | .node ..
+      | .inspect .. | .viewOp .. | .releaseCheckingMemory _ | .takeRelease _ => True
       | _ => False) :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
   obtain ⟨c, ret⟩ := ev
@@ -2679,7 +2679,7 @@ theorem simple_other_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
       rw [ctrSame iid]
       exact oldCtr iid
   · cases c
-    case releaseMem iid =>
+    case releaseCheckingMemory iid =>
       change parse.Input at out
       have hin : hst.inputs iid = some args := resolved
       have hleave : some (hst.toSimple.updateInput iid out) = some post := leave
@@ -2698,7 +2698,7 @@ theorem simple_other_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
 
 /-- Every step of the simple host simulates its model step. -/
 theorem simple_step_sim {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
-    {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     (hstep : SimpleStep pureSessionProgram draws pre ev post draws') :
     SimpleStepSim draws pre ev post draws' msPre k g tids ownerOf ctr := by
@@ -2706,19 +2706,19 @@ theorem simple_step_sim {draws draws' : Draws} {pre post : SimpleState} {ev : Ev
   | .declare _ _ => exact simple_declare_step hstep hc
   | .flush _ => exact simple_flush_step hstep hc
   | .checkpoint _ => exact simple_checkpoint_step hstep hc
-  | .commitCp _ _ => exact simple_commit_step hstep hc
-  | .rollbackCp _ _ => exact simple_rollback_step hstep hc
+  | .commitCheckpoint _ _ => exact simple_commit_step hstep hc
+  | .rollbackCheckpoint _ _ => exact simple_rollback_step hstep hc
   | .newInput _ => exact simple_newInput_step hstep hc
   | .whnfUnder .. => exact simple_whnf_step hstep hc
   | .inferUnder .. => exact simple_infer_step hstep hc
   | .defEqUnder .. => exact simple_defEq_step hstep hc
-  | .strName .. | .numName .. | .level .. | .node .. | .inspect .. | .viewOp .. | .releaseMem _ | .takeRelease _ =>
+  | .mkStrName .. | .mkNumName .. | .level .. | .node .. | .inspect .. | .viewOp .. | .releaseCheckingMemory _ | .takeRelease _ =>
     exact simple_other_step hstep (by rw [hc]; trivial)
 
 /-- Caller drops between two steps keep the simulation relation: a host state projecting onto the state before the
 drops has one projecting onto the state after them, with the same relation, meaning map and draws' invariant. -/
 theorem simple_afterDrops_sim {st pre : SimpleState} {draws : Draws} {hst : HostState}
-    {ms : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
+    {ms : InputId → HandleInterp} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
     (hdrops : SimpleState.AfterDrops st pre) (hproj : hst.toSimple = st)
     (hsim : HostSim hst k g tids ownerOf ctr) (hms : MeaningMatchesState hst ms)
@@ -2855,7 +2855,7 @@ private theorem simpleSteps_checkpoint_order {prog : PureSessionProgram} {st : S
         exact congrArg Nat.succ (ih.2 i j iid jid tid (by simpa using hi) (by simpa using hj))
 
 private structure SimpleTraceHistory (tr : Transcript) (n : Nat)
-    (ms : Nat → InputId → Meaning) (k : Nat → InputId → Model.K)
+    (ms : Nat → InputId → HandleInterp) (k : Nat → InputId → Model.K)
     (tids : Nat → InputId → List TokenId) : Prop where
   base : ∀ i iid, (ms i iid).name 0#u32 = some .anonymous ∧ (ms i iid).level 0#u32 = some .zero
   init : ∀ iid, k 0 iid = Model.K.init ∧ tids 0 iid = []
@@ -2865,7 +2865,7 @@ private structure SimpleTraceHistory (tr : Transcript) (n : Nat)
     (∀ j, ev.RollsBackTo tr j → j < i ∧ ms (i + 1) ev.input = ms j ev.input)
 
 private def SimpleTracePrefix (tr : Transcript) (n : Nat) (st : SimpleState) (draws : Draws) : Prop :=
-  ∃ (hst : HostState) (ms : Nat → InputId → Meaning) (k : Nat → InputId → Model.K)
+  ∃ (hst : HostState) (ms : Nat → InputId → HandleInterp) (k : Nat → InputId → Model.K)
     (g : InputId → RepGhost) (tids : Nat → InputId → List TokenId) (ownerOf : Nat → U64)
     (ctr : InputId → Nat),
     hst.toSimple = st ∧ HostSim hst (k n) g (tids n) ownerOf ctr ∧
@@ -2876,12 +2876,12 @@ private abbrev UniqueCheckpointEvents (tr : Transcript) : Prop :=
   ∀ (i j : Nat) (iid jid : InputId) (tid : TokenId), tr[i]? = some ⟨.checkpoint iid, .Ok tid⟩ →
     tr[j]? = some ⟨.checkpoint jid, .Ok tid⟩ → i = j
 
-private theorem simpleTrace_restored {tr : Transcript} {ms : Nat → InputId → Meaning}
+private theorem simpleTrace_restored {tr : Transcript} {ms : Nat → InputId → HandleInterp}
     {g : InputId → RepGhost} {n : Nat} {ev : Event}
     (unique : UniqueCheckpointEvents tr) (marks : MarksMatchTranscript tr ms g n)
     (rollback :
       match ev.call, ev.ret with
-      | .rollbackCp iid tid, .Ok () =>
+      | .rollbackCheckpoint iid tid, .Ok () =>
           ∃ m rest, (g iid).marks = m :: rest ∧ m.tokenId = tid ∧ ms (n + 1) iid = meaningOfInput m.inpC
       | _, _ => True) :
     ∀ j, ev.RollsBackTo tr j → j < n ∧ ms (n + 1) ev.input = ms j ev.input := by
@@ -3003,8 +3003,8 @@ private theorem simpleSteps_trace_fold {tr rest : Transcript} {st : SimpleState}
 `pure_kernel_sound` assembles into `SoundTranscript tr`. -/
 theorem pure_session_trace_sim {tr : Transcript}
     (hrun : SimpleHost.RunsOf pureSessionProgram tr) :
-    ∃ ms : Nat → InputId → Meaning,
-      Readable tr ms ∧
+    ∃ ms : Nat → InputId → HandleInterp,
+      ValidHandleInterp tr ms ∧
       ∃ (k : Nat → InputId → Model.K) (tids : Nat → InputId → List TokenId),
         (∀ iid, k 0 iid = Model.K.init ∧ tids 0 iid = []) ∧
         (∀ i ev iid, tr[i]? = some ev →

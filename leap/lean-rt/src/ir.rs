@@ -343,8 +343,7 @@ fn decode_packed_head(decl: Ref<'static>, table: u16, offset: u32) -> &'static D
     if let Some(hit) = LOCAL_PACKED_DECODED.with(|m| m.borrow().get(&key).copied()) {
         return hit;
     }
-    let d: Ref<'static, lean::IrDecl> = decl.downcast().expect("IR decl");
-    crate::learned::note_decoded(d);
+    crate::learned::note_decoded(|| decl.downcast().expect("IR decl"));
     let hit: &'static DeclHead = Box::leak(Box::new(DeclHead::unpack(packed_slice(table, offset), decl)));
     LOCAL_PACKED_DECODED.with(|m| { m.borrow_mut().insert(key, hit); });
     hit
@@ -449,12 +448,15 @@ impl Head {
     }
 
     #[inline]
-    pub fn ret_is_obj(&self) -> bool {
+    pub fn return_type(&self) -> Ty {
         match &self.repr {
-            HeadRepr::Packed { table, offset, .. } => ty_of_code(packed_slice(*table, *offset)[1]).is_obj(),
-            HeadRepr::Boxed(_) => self.ret.is_obj(),
+            HeadRepr::Packed { table, offset, .. } => ty_of_code(packed_slice(*table, *offset)[1]),
+            HeadRepr::Boxed(_) => self.ret,
         }
     }
+
+    #[inline]
+    pub fn ret_is_obj(&self) -> bool { self.return_type().is_obj() }
 
     /// The declaration object the signature is decoded from, or `None` for one given decoded.
     pub fn source(&self) -> Option<Ref<'_, lean::IrDecl>> {
@@ -544,7 +546,7 @@ impl std::ops::Deref for Head {
             HeadRepr::Packed { decl, offset, table } => decode_packed_head(*decl, *table, *offset),
             HeadRepr::Boxed(b) => b.decoded.get_or_init(|| {
                 if let Some(d) = b.source() {
-                    crate::learned::note_decoded(d);
+                    crate::learned::note_decoded(|| d);
                 }
                 std::sync::Arc::new(b.decode_uncached())
             }),
@@ -564,7 +566,7 @@ impl std::ops::DerefMut for Head {
         let HeadRepr::Boxed(b) = &mut self.repr else { unreachable!() };
         if b.decoded.get().is_none() {
             if let Some(d) = b.source() {
-                crate::learned::note_decoded(d);
+                crate::learned::note_decoded(|| d);
             }
             let _ = b.decoded.set(std::sync::Arc::new(b.decode_uncached()));
         }
@@ -897,6 +899,7 @@ mod tests {
             assert_eq!(head.is_extern(), ext.is_some());
             assert_eq!(head.params_len(), params.len());
             assert_eq!(head.params_is_empty(), params.is_empty());
+            assert_eq!(head.return_type(), ret);
             assert_eq!(head.ret_is_obj(), ret.is_obj());
             assert!(head.cached_decoded().is_none(), "fast packed accessors must not decode");
         }

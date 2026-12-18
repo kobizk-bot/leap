@@ -782,8 +782,29 @@ fn commands_and_proof_tasks_capture_their_own_output() {
 #[test]
 fn custom_eqns_extension_and_reused_eqns_attribute_name_are_generic() {
     check_project(&[
-        ("CompPoly.Bivariate.Basic", include_str!("../fixtures/custom_eqns_ext_def.lean")),
+        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/custom_eqns_ext_def.lean")),
         ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/custom_eqns_ext_producer.lean")),
         ("CompPoly", include_str!("../fixtures/custom_eqns_ext_consumer.lean")),
     ]);
+}
+
+/// Deprecated declarations preserve deprecation-warning suppression across deferred attributes (`@[simp]`)
+/// and nested commands preserve outer declaration compile work (`SavedCommandWork`).
+#[test]
+fn deprecated_decl_attrs_and_nested_commands() {
+    check_project(&[("Aeneas", include_str!("../fixtures/deprecated_simp_and_nested_cmd.lean"))]);
+}
+
+/// Forwarded `syntax` commands register parser entries once and Verso doc comments elaborate in
+/// the pre-`addDecl` section-variable local context.
+#[test]
+fn forwarded_syntax_and_verso_section_var_docs() {
+    check_project(&[("Aeneas", include_str!("../fixtures/forwarded_syntax_and_verso_doc.lean"))]);
+}
+
+/// Direct `maxRecDepth` reporting in `decide`, pointer-identity preservation in `instantiateMVars`,
+/// mutual-clique smart unfolding, and caller message scope in `mkAuxTheorem`.
+#[test]
+fn decide_rec_depth_and_meta_boundary_fixes() {
+    check_project(&[("Aeneas", include_str!("../fixtures/decide_rec_depth_and_meta_fixes.lean"))]);
 }

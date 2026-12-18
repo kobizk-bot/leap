@@ -42,7 +42,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
-open Leap.EndStatement (LocalTele ExprDenotes arenaCell)
+open Leap.EndStatement (LocalContext ExprDenotes arenaCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
 
@@ -86,7 +86,7 @@ theorem replays_infer_sort_sound {W : World} {g : GenContextC} {T : LocalTable}
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L.ζ L.ps.length k n)
     (hΓ : L.E[Γ] ⊢ ok)
     (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)
@@ -143,7 +143,7 @@ theorem checker_defeq_sound {W : World} {g : GenContextC} {T : LocalTable}
     (hL : WorldAgreesC W g (OpenPairNames W { Δ with locals := T Δ.context } a b) L)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L.ζ L.ps.length k n)
     (a' b' : Expr L.ζ L.ps.length k) (Ta Tb : Expr L.ζ L.ps.length n)
     (hΓ : L.E[Γ] ⊢ ok)
@@ -237,7 +237,7 @@ theorem whnfCert_sound {W : World} {g : GenContextC} {T : LocalTable}
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L.ζ L.ps.length k n)
     (hΓ : L.E[Γ] ⊢ ok)
     (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)
@@ -283,7 +283,7 @@ theorem whnf_or_cert_sound {W : World} {g : GenContextC} {T : LocalTable}
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L.ζ L.ps.length k n)
     (lve : Level L.ps.length) (e' : Expr L.ζ L.ps.length k)
     (hΓ : L.E[Γ] ⊢ ok)
@@ -338,7 +338,7 @@ theorem stage1_rekind_infer_sort_sound {W : World} {S_new : U32 → Bool}
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L.ζ L.ps.length k n)
     (hΓ : L.E[Γ] ⊢ ok)
     (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)
@@ -388,7 +388,7 @@ theorem stage1_strengthen_infer_full_sound {W₀ W : World} {S_new : U32 → Boo
     (hLps : L₀.ps = Δ₀.params) (hLu : L₀.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
-    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L₀.ζ L₀.ps.length k n)
     (hΓ : L₀.E[Γ] ⊢ ok)
     (hCtxEq : CtxEquiv L₀.E Ξ.toCtx Γ)
@@ -441,7 +441,7 @@ theorem stage1_strengthen_infer_term_sound {W₀ W : World} {S_new : U32 → Boo
     (hLps : L₀.ps = Δ₀.params) (hLu : L₀.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
-    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L₀.ζ L₀.ps.length k n)
     (D' : Expr L₀.ζ L₀.ps.length n) (uD : Level L₀.ps.length)
     (hΓ : L₀.E[Γ] ⊢ ok)
@@ -788,7 +788,7 @@ theorem famAxTarget_whnfCert_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig}
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L.ζ L.ps.length k n)
     (hΓ : L.E[Γ] ⊢ ok)
     (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)
@@ -832,7 +832,7 @@ theorem famAx_whnfCert_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig}
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L.ζ L.ps.length k n)
     (hΓ : L.E[Γ] ⊢ ok)
     (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)
@@ -872,7 +872,7 @@ theorem stage1_rekind_whnfCert_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig}
     (hLps : L.ps = Δ.params) (hLu : L.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L.ζ L.ps.length k n)
     (hΓ : L.E[Γ] ⊢ ok)
     (hCtxEq : CtxEquiv L.E Ξ.toCtx Γ)

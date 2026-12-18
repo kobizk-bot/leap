@@ -183,6 +183,7 @@ import Layered.Check.ModuleTermReads
 import Layered.Check.ModuleUtf8
 import Layered.Check.ModuleWriterAssembly
 import Layered.Theorem
+import Layered.MultiProcessTheorem
 import Layered.Host.M6Refinement
 import Layered.Stateful.DagSim
 import Layered.Stateful.UnwindWitnessesM6

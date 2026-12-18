@@ -138,8 +138,8 @@ theorem reads_unique_defeq_subst_at
     {ps : List Name} {hnd : ps.Nodup} :
     ∀ {t : Term} {d n₁ m₁ n₂ m₂ n : Nat}
       {Γ : Ctx (ζ₀.snoc (.inductive ι)) ps.length 0 n}
-      {Ξ₁ : LocalTele (ζ₀.snoc (.inductive ι)) ps.length n₁ m₁}
-      {Ξ₂ : LocalTele (ζ₀.snoc (.inductive ι)) ps.length n₂ m₂}
+      {Ξ₁ : LocalContext (ζ₀.snoc (.inductive ι)) ps.length n₁ m₁}
+      {Ξ₂ : LocalContext (ζ₀.snoc (.inductive ι)) ps.length n₂ m₂}
       {σ₁ : Subst (ζ₀.snoc (.inductive ι)) ps.length n₁ n}
       {σ₂ : Subst (ζ₀.snoc (.inductive ι)) ps.length n₂ n}
       {φ₁ : Nat → Option (Var n₁)} {φ₂ : Nat → Option (Var n₂)}
@@ -379,7 +379,7 @@ theorem clean_extMap_eq_collapse_at (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     (hrd : Reads bev.fe.expEnv .all
       (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
       syn.universes bev.universes_nodup
-      (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+      (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
         teleTake (bev.ctor j c).Φ m hm ++ Δ))
       φ₁ t e)
     (hty : bev.fe.expEnv[bev.fe.paramsUp (b.types.length + syn.registry.length) ++
@@ -411,7 +411,7 @@ theorem clean_extMap_eq_collapse_at (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       | strLit _ => intro h nm hnm hp; exact h nm hnm (himp _ hp)
     exact hmono (fun nm ⟨a, ha⟩ => ⟨Fin.natAdd b.types.length a, by simpa [expNamesFn, Fin.append_right] using ha⟩) hav
   have hrd₁ : Reads E₁ .all (blockRoles P b syn bev) syn.universes bev.universes_nodup
-      (LocalTele.ofCtx (extMapCtx P b syn bev Γ₁)) φ₁ t (extMap P b syn bev e) := by
+      (LocalContext.ofCtx (extMapCtx P b syn bev Γ₁)) φ₁ t (extMap P b syn bev e) := by
     have h1 := reads_extMap P b syn bev hlay havPriv hrd
     rwa [localTeleAxMap_ofCtx] at h1
   -- 2. `Reads` of `((axMap collapseTerm e).subst (collapseSubst.liftN k)).map stepSig` in `E₁` at `Γ₂.map stepSig`:
@@ -430,7 +430,7 @@ theorem clean_extMap_eq_collapse_at (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       exact axInst_teleWF (formerCollapseInst P bev.fe) (bev.fe.exp_to_tele_teleWF hΔ_wf)
     have h1 := SubstEqR.liftN hΔ_ax hsub_m
     rwa [axMapCtx_append]
-  have hrd_pre : Reads P.E .all P.ρ syn.universes bev.universes_nodup (LocalTele.ofCtx Γ₂) φ₂ t
+  have hrd_pre : Reads P.E .all P.ρ syn.universes bev.universes_nodup (LocalContext.ofCtx Γ₂) φ₂ t
       ((axMap Sigs.Prefix.refl (collapseTerm P bev.fe) e).subst ((collapseSubst P ev m hm).liftN k)) := by
     have h1 := reads_collapse_gen P (fe := bev.fe) (names := expNamesFn b syn bev.priv)
       (hinj := expNamesFn_inj bev.primNames_nodup bev.priv_inj (fun a => (bev.priv_fresh a).2))
@@ -440,7 +440,7 @@ theorem clean_extMap_eq_collapse_at (P : Pred) (b : BlockDecl) (syn : BlockSyn b
                     exact coord_none_of_not_mem_rows P (bev.names_fresh _ (primNamesFn_mem_blockRowNames b syn s))
         | right a => simp only [expNamesFn, Fin.append_right]
                      exact coord_none_of_not_mem_rows P (bev.priv_fresh a.val).1)
-      (Ξ₁ := LocalTele.ofCtx Γ₁) (Ξ₂ := LocalTele.ofCtx Γ₂)
+      (Ξ₁ := LocalContext.ofCtx Γ₁) (Ξ₂ := LocalContext.ofCtx Γ₂)
       (σ := (collapseSubst P ev m hm).liftN k) (τ := (collapseSubst P ev m hm).liftN k)
       (φ₁ := φ₁) (φ₂ := φ₂) (e := e) (T := T)
       (by rw [localTele_ofCtx_toCtx]; exact hΓ₁_wf)
@@ -449,7 +449,7 @@ theorem clean_extMap_eq_collapse_at (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       hcol_bd hcl hfr_col hav hrd (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id]; exact hty)
     exact h1
   have hrd₂ : Reads E₁ .all (blockRoles P b syn bev) syn.universes bev.universes_nodup
-      (LocalTele.ofCtx (Γ₂.map (.step .refl))) φ₂ t
+      (LocalContext.ofCtx (Γ₂.map (.step .refl))) φ₂ t
       (((axMap Sigs.Prefix.refl (collapseTerm P bev.fe) e).subst ((collapseSubst P ev m hm).liftN k)).map (.step .refl)) := by
     have h1 := Reads.map (blockRoles_extends P b syn bev) hrd_pre
     rwa [localTeleMap_ofCtx] at h1

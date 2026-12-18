@@ -18,7 +18,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext ExprDenotes liftFree
     denoteCoord litC litN litL litS fixedSpellings arenaCell UnivDenotes termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
@@ -1278,11 +1278,11 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
     (hCtx : ∀ c, CCtxNames W₀.node Δ₀ c → S c = false)
     (hnd : ∀ u : U32, W.node u = termCell ckF.en.t.scope u.val)
     {s sF : CtorWalkState} {e ef : U32} {xs : List U32}
-    (Q : CtorWalkState → U32 → (n len : Nat) → Metalean.Ctx L.ζ L.ps.length 0 n → LocalTele L.ζ L.ps.length len n →
+    (Q : CtorWalkState → U32 → (n len : Nat) → Metalean.Ctx L.ζ L.ps.length 0 n → Leap.EndStatement.LocalContext L.ζ L.ps.length len n →
       (U32 → Option (Var len)) → Subst L.ζ L.ps.length len n → Prop)
     (hKeepClean : ∀ (st st' : CtorWalkState) (e' a b x : U32) (xs' : List U32) {n len : Nat}
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-      (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
       termCell ckF.en.t.scope e'.val = some (.Pi a b) →
       CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
       CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
@@ -1290,7 +1290,7 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
       CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst → CleanTerm W₀ S F a)
     (hKeep : ∀ (st st' : CtorWalkState) (e' a b x : U32) (xs' : List U32) {n len : Nat}
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-      (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n)
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n)
       (d' : Expr L.ζ L.ps.length len) (D' : Expr L.ζ L.ps.length n) (lv : Level L.ps.length),
       termCell ckF.en.t.scope e'.val = some (.Pi a b) →
       CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
@@ -1304,14 +1304,14 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
       Q st' b (n + 1) (len + 1) (Γ.snoc D') (Ξ.snocVar d') (liftFree φ) sub.lift)
     (hSkipAv : ∀ (st st' : CtorWalkState) (e' a b x : U32) (xs' : List U32) {n len : Nat}
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-      (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
       termCell ckF.en.t.scope e'.val = some (.Pi a b) →
       CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
       CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
       np.val ≤ st.1.length → st'.2.2.val ≠ st.2.2.val ++ [none] → Q st e' n len Γ Ξ φ sub → Avoids W b 0)
     (hSkip : ∀ (st st' : CtorWalkState) (e' a b x : U32) (xs' : List U32) {n len : Nat}
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-      (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
       termCell ckF.en.t.scope e'.val = some (.Pi a b) →
       CtorStep rows W T Δc ckF np ps ul .Positive inds lvls st a x st' →
       CtorTele (termCell ckF.en.t.scope) (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) st' b xs' sF ef →
@@ -1321,13 +1321,13 @@ theorem ctorRigid_walk {rows : U32 → Option env.Decl} {W W₀ : World} {g : Ge
     (hct : CtorTele (termCell ckF.en.t.scope)
       (CtorStep rows W T Δc ckF np ps ul .Positive inds lvls) s e xs sF ef) :
     ∀ (σ : CEnv) (τ : CVal) {n len : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-      (Ξ : LocalTele L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length len n) (φ : U32 → Option (Var len)) (sub : Subst L.ζ L.ps.length len n),
       Q s e n len Γ Ξ φ sub → Derives W Δ (.infer .full σ e τ) → (∃ k, σ.Below k) → CleanEnvFor W₀ S F e σ →
       (L.E[Γ] ⊢ ok) → CtxEquiv L.E Ξ.toCtx Γ → SubstEquiv L.E Γ sub Ξ.letSubst →
       LocalsOK W₀ L Γ ρ Δ₀.locals → σ.noSubst = true → FreeMapAgrees ρ.loc φ sub →
       CEnvRepOn W₀ L Γ ρ (maskEnv W₀ S F σ) L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W₀ e i) →
       ∃ (σF : CEnv) (τF : CVal) (nF lenF : Nat) (ΓF : Metalean.Ctx L.ζ L.ps.length 0 nF)
-        (ρF : VarMap L.ζ L.ps.length nF) (ΞF : LocalTele L.ζ L.ps.length lenF nF)
+        (ρF : VarMap L.ζ L.ps.length nF) (ΞF : Leap.EndStatement.LocalContext L.ζ L.ps.length lenF nF)
         (φF : U32 → Option (Var lenF)) (subF : Subst L.ζ L.ps.length lenF nF),
         Q sF ef nF lenF ΓF ΞF φF subF ∧ Derives W Δ (.infer .full σF ef τF) ∧ (∃ k, σF.Below k) ∧
         CleanEnvFor W₀ S F ef σF ∧

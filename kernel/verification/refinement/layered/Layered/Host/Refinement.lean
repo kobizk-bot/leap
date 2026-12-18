@@ -17,14 +17,14 @@ open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement Layered.Sim Layer
 
 /-- Links every open `SavedMark` in `(g iid).marks` at prefix index `i` back to the exact earlier
 `Ok` `checkpoint` event `j < i` in `tr` that created it, with `meaningOfInput m.inpC = ms j iid`. -/
-def MarksMatchTranscript (tr : Transcript) (ms : Nat → InputId → Meaning)
+def MarksMatchTranscript (tr : Transcript) (ms : Nat → InputId → HandleInterp)
     (g : InputId → RepGhost) (i : Nat) : Prop :=
   ∀ iid m, m ∈ (g iid).marks →
     ∃ j < i, tr[j]? = some ⟨.checkpoint iid, .Ok m.tokenId⟩ ∧
       meaningOfInput m.inpC = ms j iid
 
 /-- `ModelEventSim` at index `i` depends only on `ms i iid` and `ms (i + 1) iid`. -/
-theorem modelEventSim_congr {ms₁ ms₂ : Nat → InputId → Meaning} {iid : InputId} {i : Nat}
+theorem modelEventSim_congr {ms₁ ms₂ : Nat → InputId → HandleInterp} {iid : InputId} {i : Nat}
     {ev : Event} {k k' : Model.K} {tids tids' : List TokenId}
     (h₀ : ms₁ i iid = ms₂ i iid) (h₁ : ms₁ (i + 1) iid = ms₂ (i + 1) iid)
     (hsim : ModelEventSim ms₁ iid i ev k k' tids tids') :
@@ -60,13 +60,13 @@ theorem modelEventSim_congr {ms₁ ms₂ : Nat → InputId → Meaning} {iid : I
       | _ => exact hsim
     | flush _ => cases ret <;> exact hsim
     | checkpoint _ => cases ret <;> exact hsim
-    | commitCp _ _ => cases ret <;> exact hsim
-    | rollbackCp _ _ => cases ret <;> exact hsim
+    | commitCheckpoint _ _ => cases ret <;> exact hsim
+    | rollbackCheckpoint _ _ => cases ret <;> exact hsim
     | _ => exact hsim
 
 /-- `StepSimStep` preserves `MeaningMatchesState` from `st` / `msPre` to `ev.post` / `stepMeaningPost`. -/
 theorem meaningMatchesState_step {st : HostState} {ev : CallEvent}
-    {msPre : InputId → Meaning} {k k' : InputId → Model.K} {g g' : InputId → RepGhost}
+    {msPre : InputId → HandleInterp} {k k' : InputId → Model.K} {g g' : InputId → RepGhost}
     {tids tids' : InputId → List TokenId} {ownerOf ownerOf' : Nat → U64}
     {ctr ctr' : InputId → Nat}
     (hms : MeaningMatchesState st msPre)
@@ -94,7 +94,7 @@ theorem meaningMatchesState_step {st : HostState} {ev : CallEvent}
       exact meaningOfInput_base hlive.2.2.1.core
 
 /-- `StepSimStep` preserves `MarksMatchTranscript` from prefix index `i` to `i + 1`. -/
-theorem marksMatchTranscript_step {tr : Transcript} {ms : Nat → InputId → Meaning}
+theorem marksMatchTranscript_step {tr : Transcript} {ms : Nat → InputId → HandleInterp}
     {st : HostState} {ev : CallEvent} {i : Nat}
     {k k' : InputId → Model.K} {g g' : InputId → RepGhost}
     {tids tids' : InputId → List TokenId} {ownerOf ownerOf' : Nat → U64}
@@ -127,7 +127,7 @@ theorem marksMatchTranscript_step {tr : Transcript} {ms : Nat → InputId → Me
         · exact fromOld hrest
       · exact fromOld (by rw [← hoth iid (by simpa [Event.input, Call.targetInput] using heq)]; exact hm)
     | Err _ => exact fromOld (by rw [← hmk iid]; exact hm)
-  | rollbackCp iid' tid =>
+  | rollbackCheckpoint iid' tid =>
     cases ret with
     | Ok u =>
       cases u
@@ -137,7 +137,7 @@ theorem marksMatchTranscript_step {tr : Transcript} {ms : Nat → InputId → Me
         exact fromOld (by rw [hcons]; exact List.mem_cons_of_mem _ (hrest ▸ hm))
       · exact fromOld (by rw [← hoth iid (by simpa [Event.input, Call.targetInput] using heq)]; exact hm)
     | Err _ => exact fromOld (by rw [← hmk iid]; exact hm)
-  | commitCp iid' tid =>
+  | commitCheckpoint iid' tid =>
     cases ret with
     | Ok u =>
       cases u

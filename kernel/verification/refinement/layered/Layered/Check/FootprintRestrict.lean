@@ -784,7 +784,7 @@ theorem stage1_strengthen_infer_full_cond {W₀ W : World} {S_drop : U32 → Boo
     (hLps : L₀.ps = Δ.params) (hLu : L₀.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
-    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L₀.ζ L₀.ps.length k n)
     (hΓ : L₀.E[Γ] ⊢ ok)
     (hCtxEq : CtxEquiv L₀.E Ξ.toCtx Γ)
@@ -859,7 +859,7 @@ theorem stage1_strengthen_infer_term_cond {W₀ W : World} {S_drop : U32 → Boo
     (hLps : L₀.ps = Δ.params) (hLu : L₀.unsafe_ = false)
     (d : Nat) {n k : Nat}
     (Γ : Metalean.Ctx L₀.ζ L₀.ps.length 0 n) (ρ : VarMap L₀.ζ L₀.ps.length n)
-    (Ξ : LocalTele L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L₀.ζ L₀.ps.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L₀.ζ L₀.ps.length k n)
     (D' : Expr L₀.ζ L₀.ps.length n) (uD : Level L₀.ps.length)
     (hΓ : L₀.E[Γ] ⊢ ok)
@@ -1038,7 +1038,7 @@ def IndOpenCertSound {W : World} (W₀ : World) (S_drop : U32 → Bool) (L₀ : 
   let L_ps : LogicalWorld :=
     LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B L₀.nodes L₀.srcLevels c.Δ.params c.hnd false false
   ∀ {n k : Nat} (Γ : Metalean.Ctx L₀.ζ c.Δ.params.length 0 n) (ρ : VarMap L₀.ζ c.Δ.params.length n)
-    (Ξ : LocalTele L₀.ζ c.Δ.params.length k n) (φ : U32 → Option (Var k))
+    (Ξ : Leap.EndStatement.LocalContext L₀.ζ c.Δ.params.length k n) (φ : U32 → Option (Var k))
     (sub : Subst L₀.ζ c.Δ.params.length k n),
     L₀.E[Γ] ⊢ ok →
     CtxEquiv L₀.E Ξ.toCtx Γ →
@@ -3150,7 +3150,7 @@ private theorem lift_quotMkAt_snoc_keep {ζ : Sigs} {sig : Sig} {E : Env ζ}
 
 theorem exprDenotes_const_nil_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e cname : U32} {us : expr_ast.universe_args.UniverseArgs}
     {t : Expr ζ ps.length n}
     (hNode : nodes e.val = some (.Const cname us))

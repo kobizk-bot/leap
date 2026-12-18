@@ -32,11 +32,11 @@ private theorem ctx_map_id {ζ : Sigs} {ℓ a b : Nat} (Γ : Ctx ζ ℓ a b) :
   simp [Ctx.map_eq_mapHead]
 
 def mkStr (s : String) (h : s.toUTF8.size ≤ 65535) : Str :=
-  stringToStr s (small_le_usize_max s.toUTF8.size h)
+  Leap.Statement.stringToStr s (small_le_usize_max s.toUTF8.size h)
 
 private theorem strToUTF8?_mkStr_eq (s : String) (h : s.toUTF8.size ≤ 65535) :
     strToUTF8? (mkStr s h) = String.fromUTF8? s.toUTF8 := by
-  unfold strToUTF8? mkStr stringToStr
+  unfold strToUTF8? mkStr Leap.Statement.stringToStr
   congr 1
   apply ByteArray.ext
   apply Array.ext'
@@ -729,8 +729,8 @@ on two live inputs `0, 1` with nested frames `[2, 0]` on input `0` and `[1]` on 
 2. Parent token `(0, 0)` (owner 0) presented to nested input `0` refutes `OwnsActiveCheckpoint`.
 3. Matching innermost token `(2, 0)` (owner 2) satisfies `OwnsActiveCheckpoint`. -/
 theorem sep_H11_tokenOwnership :
-    let st : HostState := {
-      HostState.empty with
+    let st : Leap.Statement.HostState := {
+      Leap.Statement.HostState.empty with
       activeOwnerIds := fun | 0 => [2, 0] | 1 => [1] | _ => []
       tokenOwnerIds := fun | (0, 0) => some 0 | (1, 0) => some 1 | (2, 0) => some 2 | _ => none
     }
@@ -763,7 +763,7 @@ theorem sep_H11_unlawfulPairComparator :
       eq := fun a b => Result.ok (decide (a.1 = b.1))
       ne := fun a b => Result.ok (decide (a.1 ≠ b.1))
     }
-    ¬ LawfulRustPartialEq badPeq := by
+    ¬ Leap.Statement.LawfulRustPartialEq badPeq := by
   intro badPeq hlaw
   have h := hlaw (0, false) (0, true)
   have hEq := Aeneas.Std.Result.ok_injective h
@@ -786,7 +786,7 @@ theorem sep_H11_onceLockCountermodel :
 
 /-- Positive sanity check (M2·H11 — `UsesTransactions` does not trigger on a query-only alphabet). -/
 theorem sep_H11_queryOnlyNoTransactions :
-    let queryOnly : Call → Prop := fun
+    let queryOnly : Leap.Statement.Call → Prop := fun
       | .whnfUnder _ _ _ _ | .inferUnder _ _ _ _ | .defEqUnder _ _ _ _ _ => True
       | _ => False
     ¬ UsesTransactions queryOnly := by
@@ -2836,8 +2836,8 @@ theorem sep_H10_returnedBinders (B : BindingTable punitEnv (Env.Prefix.refl (E :
         | 7 => some (.Let 1#u32 0#u32 2#u32) -- let x : Type := Prop; x
         | _ => none
     }
-    let Ξ_lam : LocalTele punitSigs 0 1 1 := .snocVar .nil (.sort (.succ .zero))
-    let Ξ_let : LocalTele punitSigs 0 1 0 := .snocLet .nil (.sort (.succ .zero)) (.sort .zero)
+    let Ξ_lam : Leap.EndStatement.LocalContext punitSigs 0 1 1 := .snocVar .nil (.sort (.succ .zero))
+    let Ξ_let : Leap.EndStatement.LocalContext punitSigs 0 1 0 := .snocLet .nil (.sort (.succ .zero)) (.sort .zero)
     ReturnedDomainsMatch punitEnv B a List.nil List.nodup_nil Ξ_lam ([1#u32]) ∧
     ¬ ReturnedDomainsMatch punitEnv B a List.nil List.nodup_nil Ξ_lam ([0#u32]) ∧
     ReturnedDomainsMatch punitEnv B a List.nil List.nodup_nil Ξ_let ([1#u32]) ∧
@@ -2877,7 +2877,7 @@ theorem sep_H10_returnedBinders (B : BindingTable punitEnv (Env.Prefix.refl (E :
     | bound _ hnode | free hnode _ | const hnode _ _ _ _ | app hnode _ _ | lam hnode _ _
     | pi hnode _ _ | letE hnode _ _ _ | natLit hnode _ | strLit hnode _ | proj hnode _ _ _ _ _ _ _ _ _ _ =>
       simp [a] at hnode
-  have hRefuteLam : ∀ {n m : Nat} {Ξ : LocalTele punitSigs 0 n m} {doms : List U32},
+  have hRefuteLam : ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext punitSigs 0 n m} {doms : List U32},
       ReturnedDomainsMatch punitEnv B a List.nil List.nodup_nil Ξ doms →
       n = 1 → m = 1 → HEq Ξ Ξ_lam → doms = [0#u32] → False := fun hR =>
     ReturnedDomainsMatch.rec
@@ -2887,7 +2887,7 @@ theorem sep_H10_returnedBinders (B : BindingTable punitEnv (Env.Prefix.refl (E :
         have hn' : n' = 0 := by omega
         have hm' : m' = 0 := by omega
         subst hn'; subst hm'
-        have hΞeq : Ξ'.snocVar A' = LocalTele.snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞ
+        have hΞeq : Ξ'.snocVar A' = Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞ
         injection hΞeq with _ _ hΞ' hA
         subst hΞ'; subst hA
         cases doms' with
@@ -2902,10 +2902,10 @@ theorem sep_H10_returnedBinders (B : BindingTable punitEnv (Env.Prefix.refl (E :
       (fun {n' m' Ξ' A' v' doms' d' D u} _ _ _ _ hn hm hΞ _ => by
         have hn' : n' = 0 := by omega
         subst hn'; subst hm
-        have hΞeq : Ξ'.snocLet A' v' = LocalTele.snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞ
+        have hΞeq : Ξ'.snocLet A' v' = Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞ
         cases hΞeq)
       hR
-  have hRefuteLet : ∀ {n m : Nat} {Ξ : LocalTele punitSigs 0 n m} {doms : List U32},
+  have hRefuteLet : ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext punitSigs 0 n m} {doms : List U32},
       ReturnedDomainsMatch punitEnv B a List.nil List.nodup_nil Ξ doms →
       n = 1 → m = 0 → HEq Ξ Ξ_let → doms = [0#u32] → False := fun hR =>
     ReturnedDomainsMatch.rec
@@ -2915,7 +2915,7 @@ theorem sep_H10_returnedBinders (B : BindingTable punitEnv (Env.Prefix.refl (E :
       (fun {n' m' Ξ' A' v' doms' d' D u} _ hTR hEq _ hn hm hΞ hdom => by
         have hn' : n' = 0 := by omega
         subst hn'; subst hm
-        have hΞeq : Ξ'.snocLet A' v' = LocalTele.snocLet .nil (.sort (.succ .zero)) (.sort .zero) :=
+        have hΞeq : Ξ'.snocLet A' v' = Leap.EndStatement.LocalContext.snocLet .nil (.sort (.succ .zero)) (.sort .zero) :=
           eq_of_heq hΞ
         injection hΞeq with _ _ hΞ' hA _
         subst hΞ'; subst hA
@@ -3024,7 +3024,7 @@ private def querySeparatorArenas : CapturedArenas := querySeparatorArenaData
 
 private theorem query_separator_type {pre : punitEnv.as ⟶ punitEnv.as}
     (B : BindingTable punitEnv pre) :
-    ∀ {n m} {Ξ : LocalTele punitSigs 0 n m} {D : Expr punitSigs 0 n},
+    ∀ {n m} {Ξ : Leap.EndStatement.LocalContext punitSigs 0 n m} {D : Expr punitSigs 0 n},
       ExprDenotes punitEnv .all B querySeparatorArenas.nodes querySeparatorArenas.levels List.nil List.nodup_nil Ξ (fun _ => none) 1#u32 D →
       D = .sort (.succ .zero) := by
   intro n m Ξ D hr'
@@ -3044,12 +3044,12 @@ private theorem query_separator_type {pre : punitEnv.as ⟶ punitEnv.as}
     simp [querySeparatorArenas] at hnode
 
 private theorem query_separator_var_type :
-    punitEnv[(LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
+    punitEnv[(Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
       (.var ⟨0, by decide⟩ : Expr punitSigs 0 1) : .sort (.succ .zero) := by
-  have h := Defeq.var (E := punitEnv) (Γ := (LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx)
+  have h := Defeq.var (E := punitEnv) (Γ := (Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero))).toCtx)
     (v := ⟨0, by decide⟩) (l := .succ (.succ .zero))
     (by
-      change punitEnv[(LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
+      change punitEnv[(Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
         (.sort (.succ .zero) : Expr punitSigs 0 1) : .sort (.succ (.succ .zero))
       exact Defeq.sortDF)
   exact h
@@ -3073,19 +3073,19 @@ private theorem query_separator_prop {pre : punitEnv.as ⟶ punitEnv.as}
 
 private theorem query_separator_refute_domain {pre : punitEnv.as ⟶ punitEnv.as}
     (B : BindingTable punitEnv pre) :
-    ∀ {n m : Nat} {Ξ : LocalTele punitSigs 0 n m} {doms : List U32},
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext punitSigs 0 n m} {doms : List U32},
       ReturnedDomainsMatch punitEnv B querySeparatorArenas List.nil List.nodup_nil Ξ doms →
-      n = 1 → m = 1 → HEq Ξ (@LocalTele.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))) →
+      n = 1 → m = 1 → HEq Ξ (@Leap.EndStatement.LocalContext.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))) →
       doms = [0#u32] → False := fun hR =>
     ReturnedDomainsMatch.rec
       (motive := fun {n m} Ξ doms _ => n = 1 → m = 1 →
-        HEq Ξ (@LocalTele.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))) → doms = [0#u32] → False)
+        HEq Ξ (@Leap.EndStatement.LocalContext.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))) → doms = [0#u32] → False)
       (fun hn _ _ _ => by cases hn)
       (fun {n' m' Ξ' A' doms' d' D u} _ hTR hEq _ hn hm hΞ hdom => by
         have hn' : n' = 0 := by omega
         have hm' : m' = 0 := by omega
         subst hn'; subst hm'
-        have hΞeq : Ξ'.snocVar A' = LocalTele.snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞ
+        have hΞeq : Ξ'.snocVar A' = Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞ
         injection hΞeq with _ _ hΞ' hA
         subst hΞ'; subst hA
         cases doms' with
@@ -3099,17 +3099,17 @@ private theorem query_separator_refute_domain {pre : punitEnv.as ⟶ punitEnv.as
       (fun {n' m' Ξ' A' v' doms' d' D u} _ _ _ _ hn hm hΞ _ => by
         have hn' : n' = 0 := by omega
         subst hn'; subst hm
-        have hΞeq : Ξ'.snocLet A' v' = LocalTele.snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞ
+        have hΞeq : Ξ'.snocLet A' v' = Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero)) := eq_of_heq hΞ
         cases hΞeq)
       hR
 
 private theorem query_separator_peel_nil {pre : punitEnv.as ⟶ punitEnv.as}
     (B : BindingTable punitEnv pre) :
-    ∀ {bs0} {n0 m0} {Ξ0 : LocalTele punitSigs 0 n0 m0},
+    ∀ {bs0} {n0 m0} {Ξ0 : Leap.EndStatement.LocalContext punitSigs 0 n0 m0},
       PeelTeleDenotes punitEnv B querySeparatorArenas List.nil List.nodup_nil bs0 Ξ0 →
-      bs0 = [] → n0 = 0 ∧ m0 = 0 ∧ HEq Ξ0 (@LocalTele.nil punitSigs 0) := fun h =>
+      bs0 = [] → n0 = 0 ∧ m0 = 0 ∧ HEq Ξ0 (@Leap.EndStatement.LocalContext.nil punitSigs 0) := fun h =>
     PeelTeleDenotes.rec
-      (motive := fun bs0 {n0 m0} Ξ0 _ => bs0 = [] → n0 = 0 ∧ m0 = 0 ∧ HEq Ξ0 (@LocalTele.nil punitSigs 0))
+      (motive := fun bs0 {n0 m0} Ξ0 _ => bs0 = [] → n0 = 0 ∧ m0 = 0 ∧ HEq Ξ0 (@Leap.EndStatement.LocalContext.nil punitSigs 0))
       (fun _ => ⟨rfl, rfl, HEq.rfl⟩)
       (fun _ _ _ heq => by simp at heq)
       (fun _ _ _ _ heq => by simp at heq)
@@ -3117,13 +3117,13 @@ private theorem query_separator_peel_nil {pre : punitEnv.as ⟶ punitEnv.as}
 
 private theorem query_separator_peel_lam {pre : punitEnv.as ⟶ punitEnv.as}
     (B : BindingTable punitEnv pre) :
-    ∀ {bs : List (U32 ⊕ (U32 × U32))} {n m : Nat} {Ξ : LocalTele punitSigs 0 n m},
+    ∀ {bs : List (U32 ⊕ (U32 × U32))} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext punitSigs 0 n m},
       PeelTeleDenotes punitEnv B querySeparatorArenas List.nil List.nodup_nil bs Ξ →
       bs = [.inl 1#u32] → n = 1 →
-      m = 1 ∧ HEq Ξ (@LocalTele.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))) := fun hP =>
+      m = 1 ∧ HEq Ξ (@Leap.EndStatement.LocalContext.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))) := fun hP =>
     PeelTeleDenotes.rec
       (motive := fun bs {n m} Ξ _ => bs = [.inl 1#u32] → n = 1 →
-        m = 1 ∧ HEq Ξ (@LocalTele.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))))
+        m = 1 ∧ HEq Ξ (@Leap.EndStatement.LocalContext.snocVar punitSigs 0 0 0 .nil (.sort (.succ .zero))))
       (fun hbs _ => by cases hbs)
       (fun {bs' n' m' Ξ' d A} hprev hden _ hbs hn => by
         cases bs' with
@@ -3140,7 +3140,7 @@ private theorem query_separator_peel_lam {pre : punitEnv.as ⟶ punitEnv.as}
       hP
 
 private theorem query_separator_bound {pre : punitEnv.as ⟶ punitEnv.as}
-    (B : BindingTable punitEnv pre) {m : Nat} {Ξ : LocalTele punitSigs 0 1 m}
+    (B : BindingTable punitEnv pre) {m : Nat} {Ξ : Leap.EndStatement.LocalContext punitSigs 0 1 m}
     {e : Expr punitSigs 0 1}
     (h : ExprDenotes punitEnv .all B querySeparatorArenas.nodes querySeparatorArenas.levels
       List.nil List.nodup_nil Ξ (fun _ => none) 2#u32 e) :
@@ -3168,7 +3168,7 @@ theorem sep_H10_queryPostFull :
     ¬ QueryPost W 0 1 .whnf List.nil 3#u32 none 1#usize (.expr 6#u32) a a := by
   intro W a
   let B := W.atScope { epoch := 0, eventIdx := 1, arenas := a, stage := .completed }
-  have hReadType : ∀ {n m} (Ξ : LocalTele punitSigs 0 n m),
+  have hReadType : ∀ {n m} (Ξ : Leap.EndStatement.LocalContext punitSigs 0 n m),
       TypedRead punitEnv .all B a.nodes a.levels List.nil List.nodup_nil Ξ (fun _ => none)
         1#u32 (.sort (.succ .zero)) (.sort (.succ (.succ .zero))) := by
     intro n m Ξ
@@ -3190,15 +3190,15 @@ theorem sep_H10_queryPostFull :
     have := PeelTeleDenotes.snocVar (E := punitEnv) (B := B) (arenas := a) (ps := List.nil)
       (hnodup := List.nodup_nil) .nil (hReadType .nil).1
     simpa using this
-  have hTeleWF3 : LocalTeleWF punitEnv (ℓ := 0) (.snocVar .nil (.sort (.succ .zero))) :=
-    .snocVar .nil (u := .succ (.succ .zero)) (by simpa using (Defeq.sortDF (E := punitEnv) (Γ := (@LocalTele.nil punitSigs 0).toCtx) (l := .succ .zero)))
-  have hVar0Subst : punitEnv[(LocalTele.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
+  have hTeleWF3 : Leap.EndStatement.LocalContextWF punitEnv (ℓ := 0) (.snocVar .nil (.sort (.succ .zero))) :=
+    .snocVar .nil (u := .succ (.succ .zero)) (by simpa using (Defeq.sortDF (E := punitEnv) (Γ := (@Leap.EndStatement.LocalContext.nil punitSigs 0).toCtx) (l := .succ .zero)))
+  have hVar0Subst : punitEnv[(Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero))).toCtx] ⊢
       (Expr.var ⟨0, by decide⟩ : Expr punitSigs 0 1).subst
-        (LocalTele.snocVar .nil (.sort (.succ .zero))).letSubst :
+        (Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero))).letSubst :
       (Expr.sort (.succ .zero) : Expr punitSigs 0 1).subst
-        (LocalTele.snocVar .nil (.sort (.succ .zero))).letSubst := by
+        (Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero))).letSubst := by
     have hEq : (Expr.var ⟨0, by decide⟩ : Expr punitSigs 0 1).subst
-        (LocalTele.snocVar .nil (.sort (.succ .zero))).letSubst = .var ⟨0, by decide⟩ := by
+        (Leap.EndStatement.LocalContext.snocVar .nil (.sort (.succ .zero))).letSubst = .var ⟨0, by decide⟩ := by
       change Subst.lift Fin.elim0 ⟨0, by decide⟩ = .var ⟨0, by decide⟩
       unfold Subst.lift
       simp [Fin.last]
@@ -3500,7 +3500,7 @@ verifies `Journal.scan` emits `savedFrame` at event 1, `freshReceipt` at event 2
 `H = .fresh 0` and `installedKeys = []` at rollback event 3, and emits a second `freshReceipt`
 at event 4 with strictly distinct occurrence `{ epoch := 0, eventIdx := 4, rowInBlock := 0 }`. -/
 theorem sep_B3_rollbackScan_pos (inp0 inp1 inp2 inp3 inp4 : Kernel.parse.Input)
-    (cp : Kernel.parse.transaction.Checkpoint) (threads : NonZeroUsize)
+    (cp : Kernel.parse.transaction.Checkpoint) (threads : Leap.Statement.NonZeroUsize)
     (hFail0 : inp0.transaction_failed = false)
     (hFail1 : inp1.transaction_failed = false)
     (hFail2 : inp2.transaction_failed = false) :
@@ -3508,10 +3508,10 @@ theorem sep_B3_rollbackScan_pos (inp0 inp1 inp2 inp3 inp4 : Kernel.parse.Input)
     let dX2 : Kernel.env.Decl := { emptyDecl 10#u32 false .Axiom with ty := 1#u32 }
     let decl1 : Kernel.declaration.Declaration := .Axiom ⟨10#u32, alloc.vec.Vec.new U32, 0#u32⟩ false
     let decl2 : Kernel.declaration.Declaration := .Axiom ⟨10#u32, alloc.vec.Vec.new U32, 1#u32⟩ false
-    let st0 : HostState := {
-      HostState.empty with inputs := fun i => if i = 0 then some inp0 else none, nextInputId := 1
+    let st0 : Leap.Statement.HostState := {
+      Leap.Statement.HostState.empty with inputs := fun i => if i = 0 then some inp0 else none, nextInputId := 1
     }
-    let st1 : HostState := {
+    let st1 : Leap.Statement.HostState := {
       st0 with
       inputs := fun i => if i = 0 then some inp1 else none
       tokens := fun t => if t = (0, 0) then some cp else none
@@ -3519,24 +3519,24 @@ theorem sep_B3_rollbackScan_pos (inp0 inp1 inp2 inp3 inp4 : Kernel.parse.Input)
       activeOwnerIds := fun i => if i = 0 then [0] else []
       tokenOwnerIds := fun t => if t = (0, 0) then some 0 else none
     }
-    let st2 : HostState := { st1 with inputs := fun i => if i = 0 then some inp2 else none }
-    let st3 : HostState := {
+    let st2 : Leap.Statement.HostState := { st1 with inputs := fun i => if i = 0 then some inp2 else none }
+    let st3 : Leap.Statement.HostState := {
       st0 with
       inputs := fun i => if i = 0 then some inp3 else none
       nextTokenEvent := 1
     }
-    let st4 : HostState := { st3 with inputs := fun i => if i = 0 then some inp4 else none }
-    let obsEmpty {c : Call} : HostObs c := {
+    let st4 : Leap.Statement.HostState := { st3 with inputs := fun i => if i = 0 then some inp4 else none }
+    let obsEmpty {c : Leap.Statement.Call} : HostObs c := {
       droppedInputs := [], droppedTokens := [], limitsBefore := { cancel := false, maxRecDepth := none },
       installedDelta := [], removedKeys := []
     }
-    let ev0 : CallEvent := ⟨.newInput threads, HostState.empty, (0 : InputId), st0, obsEmpty⟩
-    let ev1 : CallEvent := ⟨.checkpoint 0, st0, (.Ok (0, 0) : core.result.Result TokenId KernelError), st1, obsEmpty⟩
-    let ev2 : CallEvent := ⟨.declare 0 decl1, st1, (.Ok () : core.result.Result Unit KernelError), st2,
+    let ev0 : CallEvent := ⟨.newInput threads, Leap.Statement.HostState.empty, (0 : Leap.Statement.InputId), st0, obsEmpty⟩
+    let ev1 : CallEvent := ⟨.checkpoint 0, st0, (.Ok (0, 0) : core.result.Result Leap.Statement.TokenId Leap.Statement.KernelError), st1, obsEmpty⟩
+    let ev2 : CallEvent := ⟨.declare 0 decl1, st1, (.Ok () : core.result.Result Unit Leap.Statement.KernelError), st2,
       { @obsEmpty (.declare 0 decl1) with installedDelta := [(10#u32, dX1)] }⟩
-    let ev3 : CallEvent := ⟨.rollbackCp 0 (0, 0), st2, (.Ok () : core.result.Result Unit KernelError), st3,
-      { @obsEmpty (.rollbackCp 0 (0, 0)) with removedKeys := [10#u32] }⟩
-    let ev4 : CallEvent := ⟨.declare 0 decl2, st3, (.Ok () : core.result.Result Unit KernelError), st4,
+    let ev3 : CallEvent := ⟨.rollbackCheckpoint 0 (0, 0), st2, (.Ok () : core.result.Result Unit Leap.Statement.KernelError), st3,
+      { @obsEmpty (.rollbackCheckpoint 0 (0, 0)) with removedKeys := [10#u32] }⟩
+    let ev4 : CallEvent := ⟨.declare 0 decl2, st3, (.Ok () : core.result.Result Unit Leap.Statement.KernelError), st4,
       { @obsEmpty (.declare 0 decl2) with installedDelta := [(10#u32, dX2)] }⟩
     let p : RustPrefix := [ev0, ev1, ev2, ev3, ev4]
     (∀ o ∈ observations p, match o with | .discrepancy _ _ => False | _ => True) ∧
@@ -3596,15 +3596,15 @@ a 7-event prefix whose `e6` flush returns `.Err (.Unsupported diag)` (timeout / 
 or `.Err (.Invalid { diag with exception := .Other "worker panic" })` refutes `BadTranscript`. -/
 theorem sep_6_badTranscriptExcludesNonMismatch
     (e0 e1 e2 e3 e4 e5 : CallEvent)
-    (pre6 post6 : HostState) (obs6 : HostObs (.flush 0))
+    (pre6 post6 : Leap.Statement.HostState) (obs6 : HostObs (.flush 0))
     (diag : Kernel.error.Diagnostic) :
     let e6_unsup : CallEvent :=
-      ⟨.flush 0, pre6, (core.result.Result.Err (.Unsupported diag) : core.result.Result Unit KernelError),
+      ⟨.flush 0, pre6, (core.result.Result.Err (.Unsupported diag) : core.result.Result Unit Leap.Statement.KernelError),
         post6, obs6⟩
     let e6_panic : CallEvent :=
       ⟨.flush 0, pre6,
         (core.result.Result.Err (.Invalid { diag with exception := .Other "worker panic" }) :
-          core.result.Result Unit KernelError),
+          core.result.Result Unit Leap.Statement.KernelError),
         post6, obs6⟩
     ¬ BadTranscript [e0, e1, e2, e3, e4, e5, e6_unsup] ∧
     ¬ BadTranscript [e0, e1, e2, e3, e4, e5, e6_panic] := by

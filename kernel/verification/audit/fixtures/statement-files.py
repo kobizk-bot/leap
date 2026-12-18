@@ -9,7 +9,9 @@ refinement = audit.parent / "refinement"
 check = checker["check"]
 
 THEOREM = "layered/Layered/Theorem.lean"
+MULTI_PROCESS_THEOREM = "layered/Layered/MultiProcessTheorem.lean"
 SOUNDNESS = "src/LeapRefinement/Statement/Soundness.lean"
+MULTI_PROCESS_SOUNDNESS = "src/LeapRefinement/Statement/MultiProcessSoundness.lean"
 READS = "src/LeapRefinement/Statement/Reads.lean"
 READING = "src/LeapRefinement/Statement/Reading.lean"
 KERNEL_API = "src/LeapRefinement/Statement/KernelAPI.lean"
@@ -56,8 +58,15 @@ reject("kernel_sound deleted", {THEOREM: lambda t: t[:t.index("theorem kernel_so
 reject("other proof", {THEOREM: replaced("Layered.Stateful.kernel_sound_assembled b host",
                                          "Layered.Stateful.kernel_sound_assembled b host |>.imp id id")},
        "differs from the reviewed statement")
-reject("weaker statement", {THEOREM: replaced("NonVacuous (Runs b) ∧ ", "")},
+reject("weaker statement", {THEOREM: replaced("AdmitsAcceptingAndRejectingRuns (Runs b) ∧ ", "")},
        "differs from the reviewed statement")
+reject("mp other proof", {MULTI_PROCESS_THEOREM: replaced(
+    "Layered.Stateful.kernel_sound_multi_process_assembled b host",
+    "Layered.Stateful.kernel_sound_multi_process_assembled b host |>.imp id id")},
+    "differs from the reviewed statement")
+reject("mp helper theorem", {MULTI_PROCESS_SOUNDNESS: lambda t: end_of(t, "Leap.Statement.MultiProcess")(
+    "theorem helper : True := trivial\n")},
+    "unreviewed declaration theorem helper")
 reject("private kernel_sound", {THEOREM: replaced("theorem kernel_sound", "private theorem kernel_sound")},
        "unreviewed declaration private theorem kernel_sound")
 reject("helper theorem", {READS: lambda t: end_of(t)("theorem helper : True := trivial\n")},
@@ -95,6 +104,6 @@ reject("identical blob row twice", {MANIFEST: lambda t: t + next(
     line for line in t.splitlines() if line.startswith(THEOREM + "\tblob\t")) + "\n"},
        "exactly one blob row for each statement file")
 reject("line endings", {THEOREM: lambda t: t.replace("\n", "\r\n")}, "differs from the reviewed blob")
-reject("caller premise weakened", {HOST: replaced("Borrowing D log ∧ ReturnPairing log", "ReturnPairing log")},
+reject("caller premise weakened", {HOST: replaced("CallerBorrowing D log ∧ CallReturnPairing log", "CallReturnPairing log")},
        "differs from the reviewed blob")
 print("all planted changes rejected")

@@ -17,9 +17,9 @@ namespace Leap.EndStatement
 open Leap.Statement
 
 /-- The simple host's view of a host state: its public handles, without the owner-ID and limit fields. -/
-def HostState.toSimple (st : HostState) : SimpleState :=
+def _root_.Leap.Statement.HostState.toSimple (st : HostState) : SimpleState :=
   ⟨st.inputs, st.nextInputId, st.tokens, st.nextTokenEvent⟩
 
-theorem HostState.empty_toSimple : HostState.empty.toSimple = SimpleState.empty := rfl
+theorem _root_.Leap.Statement.HostState.empty_toSimple : HostState.empty.toSimple = SimpleState.empty := rfl
 
 end Leap.EndStatement

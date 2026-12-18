@@ -482,7 +482,7 @@ theorem takeWhile_eq_self_of_all {α : Type} {p : α → Bool} :
 
 /-- The owner of a row named by a mention of a safe declaration of `ds'` is in `ds'`. -/
 theorem owner_mem_of_mention {es : List Entry} {ds' : List Decl}
-    (h : Inv ⟨es, List.nil, false⟩) (hdep : DepClosed (es.map (·.decl)) ds')
+    (h : Inv ⟨es, List.nil, false⟩) (hdep : DependencyClosed (es.map (·.decl)) ds')
     (hsub : ∀ d ∈ ds', d ∈ es.map (·.decl))
     {d : Decl} (hd : d ∈ ds') (hsafe : Decl.safe d = true) {k : Nat} (hk : k < es.length)
     {row : Row} (hrow : row ∈ (es[k]).rows) (hn : row.name ∈ d.mentions) : (es[k]).decl ∈ ds' := by
@@ -507,7 +507,7 @@ theorem owner_mem_of_mention {es : List Entry} {ds' : List Decl}
 
 /-- The owner of a row with a spelled name is in `ds'`. -/
 theorem owner_mem_of_spelled {es : List Entry} {ds' : List Decl}
-    (h : Inv ⟨es, List.nil, false⟩) (hdep : DepClosed (es.map (·.decl)) ds')
+    (h : Inv ⟨es, List.nil, false⟩) (hdep : DependencyClosed (es.map (·.decl)) ds')
     {k : Nat} (hk : k < es.length) {row : Row} (hrow : row ∈ (es[k]).rows)
     (hsp : row.name ∈ spelledNames) : (es[k]).decl ∈ ds' := by
   rcases row_name_shape_of_rowsOf (h.rows k _ (List.getElem?_eq_getElem hk)) hrow with hs | hrec
@@ -546,7 +546,7 @@ discharged by `rowsOf_safe_nonInd_refs` (non-inductive) or `blockRows_refs_close
 `declaresRec_unique_entry` + `entry_safe_of_safe_row` + `embed_mem_of_decl_mem`. -/
 theorem coneStep_closed_in_safe {es esSafe : List Entry} {ds' : List Decl}
     (h : Inv ⟨es, List.nil, false⟩) (hsq : StandardQuots es)
-    (hdep : DepClosed (es.map (·.decl)) ds') (hsub : ds'.Sublist (es.map (·.decl)))
+    (hdep : DependencyClosed (es.map (·.decl)) ds') (hsub : ds'.Sublist (es.map (·.decl)))
     (idx : Fin esSafe.length → Fin es.length) (hmono : StrictMono idx)
     (heq : ∀ r : Fin esSafe.length, esSafe[r] = es[idx r])
     (hmap : esSafe.map (·.decl) = ds'.filter Decl.safe)
@@ -653,7 +653,7 @@ iterating `coneStep_closed_in_safe` over `coneIter`. -/
 theorem depClosedSublist_of_depClosed {es : List Entry}
     (h : Inv ⟨es, List.nil, false⟩) (hsq : StandardQuots es)
     {ds' : List Decl} (hsub : ds'.Sublist (es.map (·.decl)))
-    (hdep : DepClosed (es.map (·.decl)) ds') :
+    (hdep : DependencyClosed (es.map (·.decl)) ds') :
     ∃ (esSafe : List Entry),
       Nonempty (DepClosedSublist es esSafe) ∧
       esSafe.map (·.decl) = ds'.filter Decl.safe ∧
@@ -812,7 +812,7 @@ theorem consistent_of_part {es : List Entry}
     (h : Inv ⟨es, List.nil, false⟩) (hsq : StandardQuots es)
     (hck : ∀ e ∈ es, e.checked = true)
     {ds' : List Decl} (hsub : ds'.Sublist (es.map (·.decl)))
-    (hdep : DepClosed (es.map (·.decl)) ds') (hax : StandardAxioms ds') :
+    (hdep : DependencyClosed (es.map (·.decl)) ds') (hax : StandardAxioms ds') :
     ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'),
       EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E' := by
   obtain ⟨esSafe, ⟨hsub'⟩, hmap, hck'⟩ := depClosedSublist_of_depClosed h hsq hsub hdep

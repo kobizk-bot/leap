@@ -5,4 +5,4 @@ import LeapRefinement.Host.Refused
 /-! The opaque in-house items the multi-module dispatch `m6EntryCode` does not use, as `Host/Unreached` checks
 them for the session, worker and arm dispatches. -/
 
-unreached [main, ingest.blocks, ingest.blocksT0read_innerclosure, parse.Input.fast_lines_block, parse.Input.fast_line_other, snapshot.path, limits.with_limits, limits.CancelToken.Insts.CoreCloneClone.clone] from [Layered.Stateful.m6EntryCode]
+unreached [main, ingest.blocks, ingest.blocksT0read_innerclosure, parse.Input.fast_lines_block, parse.Input.fast_line_other, snapshot.path, limits.with_limits, limits.CancelToken.Insts.CoreCloneClone.clone] from [Leap.Statement.MultiProcess.entryCode]

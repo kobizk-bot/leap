@@ -1,6 +1,7 @@
 module
 
 public import LeapRefinement.Statement.KernelAPI
+public import LeapRefinement.Statement.BuildPremises
 public import LeapRefinement.Host.WellBehaved
 public import LeapRefinement.Statement.Host
 

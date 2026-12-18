@@ -74,17 +74,17 @@ def IndBlockDecor.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
 /-- Local telescope with genuine variables (`snocVar`) and local definitions (`snocLet`),
 mapping `n` source binders into a variable-only `Metalean` context `toCtx : Ctx ζ ℓ 0 m`
 via the simultaneous let-substitution `letSubst : Subst ζ ℓ n m`. -/
-inductive LocalTele (ζ : Sigs) (ℓ : Nat) : (n m : Nat) → Type where
-  | nil : LocalTele ζ ℓ 0 0
-  | snocVar {n m} (Ξ : LocalTele ζ ℓ n m) (A : Expr ζ ℓ n) : LocalTele ζ ℓ (n + 1) (m + 1)
-  | snocLet {n m} (Ξ : LocalTele ζ ℓ n m) (A v : Expr ζ ℓ n) : LocalTele ζ ℓ (n + 1) m
+inductive LocalContext (ζ : Sigs) (ℓ : Nat) : (n m : Nat) → Type where
+  | nil : LocalContext ζ ℓ 0 0
+  | snocVar {n m} (Ξ : LocalContext ζ ℓ n m) (A : Expr ζ ℓ n) : LocalContext ζ ℓ (n + 1) (m + 1)
+  | snocLet {n m} (Ξ : LocalContext ζ ℓ n m) (A v : Expr ζ ℓ n) : LocalContext ζ ℓ (n + 1) m
 
-def LocalTele.letSubst {ζ : Sigs} {ℓ n m : Nat} : LocalTele ζ ℓ n m → Subst ζ ℓ n m
+def LocalContext.letSubst {ζ : Sigs} {ℓ n m : Nat} : LocalContext ζ ℓ n m → Subst ζ ℓ n m
   | .nil           => Fin.elim0
   | .snocVar Ξ _   => Subst.lift Ξ.letSubst
   | .snocLet Ξ _ v => Subst.extend Ξ.letSubst (v.subst Ξ.letSubst)
 
-def LocalTele.toCtx {ζ : Sigs} {ℓ n m : Nat} : LocalTele ζ ℓ n m → Ctx ζ ℓ 0 m
+def LocalContext.toCtx {ζ : Sigs} {ℓ n m : Nat} : LocalContext ζ ℓ n m → Ctx ζ ℓ 0 m
   | .nil           => .nil
   | .snocVar Ξ A   => Ξ.toCtx.snoc (A.subst Ξ.letSubst)
   | .snocLet Ξ _ _ => Ξ.toCtx
@@ -575,9 +575,9 @@ def rawUnivSubst (pNames : List Lean.Name) (ls : List RawUniv) : RawUniv → Raw
   | .imax a b => .imax (rawUnivSubst pNames ls a) (rawUnivSubst pNames ls b)
 
 /-- Convert a `Ctx` into a `LocalTele` of pure variable binders (no `let`s). -/
-def LocalTele.ofCtx {ζ : Sigs} {ℓ : Nat} : {n : Nat} → Ctx ζ ℓ 0 n → LocalTele ζ ℓ n n
+def LocalContext.ofCtx {ζ : Sigs} {ℓ : Nat} : {n : Nat} → Ctx ζ ℓ 0 n → LocalContext ζ ℓ n n
   | 0, .nil => .nil
-  | _ + 1, .snoc Γ A => (LocalTele.ofCtx Γ).snocVar A
+  | _ + 1, .snoc Γ A => (LocalContext.ofCtx Γ).snocVar A
 
 /-- Global 0-based minor index of constructor `(idx, c)` across primary then auxiliary sorts. -/
 def globalMinorIdx {ι : IndSig} (idx : ι.SortIdx) (c : Fin (ι.allNctors idx)) : Nat :=
@@ -587,17 +587,17 @@ def globalMinorIdx {ι : IndSig} (idx : ι.SortIdx) (c : Fin (ι.allNctors idx))
 
 /-- Well-formedness of a `LocalTele` under `E`: at each prefix `A[σ]` is a type and a `let`
 has `v[σ] : A[σ]`, with `σ = Ξ.letSubst` at that prefix. -/
-inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
-    {n m : Nat} → LocalTele ζ ℓ n m → Prop where
-  | nil : LocalTeleWF E .nil
-  | snocVar {n m} {Ξ : LocalTele ζ ℓ n m} {A} {u : Level ℓ} :
-      LocalTeleWF E Ξ →
+inductive LocalContextWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
+    {n m : Nat} → LocalContext ζ ℓ n m → Prop where
+  | nil : LocalContextWF E .nil
+  | snocVar {n m} {Ξ : LocalContext ζ ℓ n m} {A} {u : Level ℓ} :
+      LocalContextWF E Ξ →
       E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst : .sort u →
-      LocalTeleWF E (Ξ.snocVar A)
-  | snocLet {n m} {Ξ : LocalTele ζ ℓ n m} {A v} {u : Level ℓ} :
-      LocalTeleWF E Ξ →
+      LocalContextWF E (Ξ.snocVar A)
+  | snocLet {n m} {Ξ : LocalContext ζ ℓ n m} {A v} {u : Level ℓ} :
+      LocalContextWF E Ξ →
       E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst : .sort u →
       E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : A.subst Ξ.letSubst →
-      LocalTeleWF E (Ξ.snocLet A v)
+      LocalContextWF E (Ξ.snocLet A v)
 
 end Leap.EndStatement

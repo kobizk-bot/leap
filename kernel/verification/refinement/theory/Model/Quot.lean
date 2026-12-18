@@ -253,7 +253,7 @@ theorem Roles.addCoord_head {ζ : Sigs} {E : Env ζ} {pre : Env.Prefix punitEnv 
 
 private theorem read_bound {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)} {i : Nat} {v : Var n}
+    {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)} {i : Nat} {v : Var n}
     (hlt : i < n) (hv : v.val = n - 1 - i) :
     Reads E R ρ ps hnd Ξ φ (.bound i) (.var v) := by
   have : v = ⟨n - 1 - i, by omega⟩ := Fin.ext hv

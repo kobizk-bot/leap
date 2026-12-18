@@ -12,12 +12,15 @@ cache=$(realpath -m "$2")
 here=$(cd "$(dirname "$0")" && pwd)
 tag=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tag"])' "$dist/metadata.json")
 revision=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "$dist/metadata.json")
-git -C "$here" fetch -q origin refs/heads/main:refs/remotes/origin/main "refs/tags/$tag:refs/tags/$tag"
-tagged=$(git -C "$here" rev-parse --verify "refs/tags/$tag^{commit}")
-[ "$revision" = "$tagged" ] && git -C "$here" merge-base --is-ancestor "$tagged" origin/main ||
-  { echo "release/publish.sh: $revision must match $tag on origin/main" >&2; exit 1; }
 lean=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["toolchain"].removeprefix("leanprover/lean4:v"))' "$dist/metadata.json")
 [[ $lean =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || { echo "release/publish.sh: not a Lean version: $lean" >&2; exit 1; }
+# TAG's commit is on its Lean version's line: main for the version main builds, lean-X.Y for another.
+line=main
+[ "$(sed -n 's/^leanprover\/lean4:v//p' "$here/../leap/lean-meta/lean-toolchain")" = "$lean" ] || line=lean-${lean%.*}
+git -C "$here" fetch -q origin refs/heads/main:refs/remotes/origin/main "refs/heads/$line:refs/remotes/origin/$line" "refs/tags/$tag:refs/tags/$tag"
+tagged=$(git -C "$here" rev-parse --verify "refs/tags/$tag^{commit}")
+[ "$revision" = "$tagged" ] && git -C "$here" merge-base --is-ancestor "$tagged" "origin/$line" ||
+  { echo "release/publish.sh: $revision must match $tag on origin/$line" >&2; exit 1; }
 name=leap-$tag-linux-x86_64
 (cd "$dist" && sha256sum -c --quiet SHA256SUMS)
 files=("$dist/SHA256SUMS" "$dist/metadata.json")
@@ -36,7 +39,7 @@ else
   printf '\nLeap for Lean %s. Install it with\n\n```sh\ncurl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh -s -- %s\n```\n' \
     "$lean" "$tag" >> "$work/notes.md"
   gh release create "$tag" -R zksecurity/leap --verify-tag --title "leap $tag" --notes-file "$work/notes.md" \
-    --latest="$([ "$(tail -1 "$work/tags.txt" | cut -d' ' -f1)" = "$tag" ] && echo true || echo false)" \
+    --latest="$([ "$(awk '$3 == "active" {print $2}' "$work/versions.txt")" = "$tag" ] && echo true || echo false)" \
     "$dist/$name.tar.gz" "${files[@]}"
 fi
 
@@ -74,4 +77,4 @@ if ! git -C "$here" diff --quiet -- tags.txt versions.txt; then
     git -C "$here" merge -q --no-edit origin/main
   done
 fi
-echo "release/publish.sh: $tag published (latest: $(tail -1 "$here/tags.txt" | cut -d' ' -f1))"
+echo "release/publish.sh: $tag published (latest: $(awk '$3 == "active" {print $2}' "$here/versions.txt"))"

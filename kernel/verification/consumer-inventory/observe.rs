@@ -140,7 +140,7 @@ impl Callbacks for Observer {
                             loop {
                                 match body[operand].kind {
                                     ExprKind::Scope { value, .. } => operand = value,
-                                    ExprKind::Use { source } => operand = source,
+                                    ExprKind::ValueExpr { source } => operand = source,
                                     _ => break,
                                 }
                             }

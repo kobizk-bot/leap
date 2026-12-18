@@ -1633,7 +1633,7 @@ structure InnerCommitPostExtra (s s' : parse.Input) (k' : Model.KM) (g' : RepGho
       (g'.rows disp).isSome ∨ (qk ≠ .type ∧ k'.ownerOf `Quot ≠ none))
   eqCopyIsEqName : ∀ c disp cn,
     lookupModU32 s'.views.copy_of c = .ok (some disp) →
-    DenotesName s' disp `Eq → DenotesName s' c cn → IsEqName cn
+    DenotesName s' disp `Eq → DenotesName s' c cn → MultiProcess.IsEqName cn
   anonNotCopied : ∀ disp actual,
     lookupModU32 s'.views.copy_of actual = .ok (some disp) →
     actual ≠ disp → ¬ DenotesName s' disp .anonymous
@@ -1775,7 +1775,7 @@ structure RepViewsCloseInput (s : parse.Input) (k : Model.KM) (M : Model.ModuleA
       (rows disp).isSome ∨ (qk ≠ .type ∧ k.ownerOf `Quot ≠ none))
   eqCopyIsEqName : ∀ c disp cn,
     lookupModU32 s.views.copy_of c = .ok (some disp) →
-    DenotesName s disp `Eq → DenotesName s c cn → IsEqName cn
+    DenotesName s disp `Eq → DenotesName s c cn → MultiProcess.IsEqName cn
   anonNotCopied : ∀ disp actual,
     lookupModU32 s.views.copy_of actual = .ok (some disp) →
     actual ≠ disp → ¬ DenotesName s disp .anonymous
@@ -4487,21 +4487,21 @@ theorem commit_module_inner_for_encode_sim
 
 private theorem blake3M6_section_hash (bs : Slice Std.U8) (h : Array Std.U8 32#usize)
     (hh : parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher.hash () bs = .ok h) :
-    digestOfArray h = blake3M6 (bytesOfU8List bs.val) := by
+    MultiProcess.digestOfArray h = MultiProcess.blake3 (MultiProcess.bytesOfU8List bs.val) := by
   unfold parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher.hash
     parse.artifact.io.section_hash at hh
   have hhEq := Result.ok_injective hh
   subst hhEq
-  have hlen : (bytesOfU8List bs.val).length ≤ Usize.max := by
-    simpa only [bytesOfU8List, List.length_map] using bs.property
-  unfold blake3M6
+  have hlen : (MultiProcess.bytesOfU8List bs.val).length ≤ Usize.max := by
+    simpa only [MultiProcess.bytesOfU8List, List.length_map] using bs.property
+  unfold MultiProcess.blake3
   rw [dite_eq_left hlen]
   congr 1
   apply congrArg parse.artifact.io.blake3Digest
   apply Slice.ext
-  simp only [Slice.from_val, bytesOfU8List, List.map_map]
-  have hrt : (fun b : Std.U8 => u8OfUInt8 (UInt8.ofNat b.val)) = id := by
-    funext b; unfold u8OfUInt8; apply UScalar.eq_of_val_eq
+  simp only [Slice.from_val, MultiProcess.bytesOfU8List, List.map_map]
+  have hrt : (fun b : Std.U8 => MultiProcess.u8OfUInt8 (UInt8.ofNat b.val)) = id := by
+    funext b; unfold MultiProcess.u8OfUInt8; apply UScalar.eq_of_val_eq
     have hb : b.val < 256 := b.hBounds
     change (UScalar.ofNatCore (UInt8.ofNat b.val).toNat _).val = b.val
     rw [UScalar.ofNatCore_val_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hb]
@@ -5456,7 +5456,7 @@ theorem installedRows_from_owned_matches
     {installed : parse.artifact.InstalledRows} {rawName : alloc.sync.Arc Str}
     (hrep : RepMPrePublish s k M g ctr)
     (hmodName : strToUTF8? rawMod.«name» = some M.name)
-    (hmodTool : digestOfArray rawMod.toolchain = M.toolchain)
+    (hmodTool : MultiProcess.digestOfArray rawMod.toolchain = M.toolchain)
     (hrawName : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from rawMod.«name» = .ok rawName)
     (himpDir : direct.val.map (fun x => UInt32.ofNat x.val) = M.imports.map Prod.fst)
     (hpack : parse.artifact.InstalledRows.from_owned s rows (alloc.vec.Vec.deref addrs) = .ok installed)
@@ -5471,7 +5471,7 @@ theorem installedRows_from_owned_matches
     InstalledArtifactMatches s
       ({ «name» := rawName, hash := rawHash, toolchain := rawMod.toolchain,
          provenance := rawProv, direct := direct, rows := installed } : parse.artifact.Installed)
-      ⟨M.name, digestOfArray rawHash, M.toolchain, provenanceOfRaw rawProv, M.imports.map Prod.fst,
+      ⟨M.name, MultiProcess.digestOfArray rawHash, M.toolchain, MultiProcess.provenanceOfRaw rawProv, M.imports.map Prod.fst,
         Model.rowNamesOf (k.entries.filter (·.owner == some M.index))⟩ := by
   have hrawNameStr : strToUTF8? rawName = some M.name := by
     unfold alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from at hrawName
@@ -7313,7 +7313,7 @@ private theorem commit_module_refused_of_rollback_step
   have hr1 : r1 = .Ok () := rollback_returns_ok_of_tx htx hrb1
   subst hr1
   obtain ⟨hrr, hExtF, hExtB, gf, hgfMarks, hrep'⟩ :=
-    rollback_module_artifact_exact (blake3 := blake3M6) hrep hinv hkMarks hgMarks hmInK hmOutK
+    rollback_module_artifact_exact (blake3 := MultiProcess.blake3) hrep hinv hkMarks hgMarks hmInK hmOutK
       hsmInCp hsmOutCp hrb1 hrb2
   exact ⟨gf, hrr, hgfMarks, hExtF, hExtB, hrep'⟩
 
@@ -7481,7 +7481,7 @@ private theorem failed_outer_rollback
   rw [hrb1Src, bind_ok]; exact hrb2Src
 
 private theorem encode_of_prepublish
-    {o : Option Leap.EndStatement.InputId}
+    {o : Option Leap.Statement.InputId}
     {s : parse.Input} {k : Model.KM} {M : Model.ModuleArg} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {rawProv : parse.artifact.manifest.Provenance}
     {imports : parse.artifact.ResolvedImports}
@@ -7518,7 +7518,7 @@ private theorem encode_of_prepublish
 inner `commit_artifact_checkpoint`, `artifact_commit_imports`, `artifact_encode_sim`, and outer
 `publication` commit/rollback with BLAKE3 `blake3M6`). -/
 theorem commit_encodes
-    {o : Option Leap.EndStatement.InputId}
+    {o : Option Leap.Statement.InputId}
     {used rest : Leap.Host.Cursor Leap.Statement.pureSignature}
     {rs rs' : Leap.Statement.ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -7542,22 +7542,22 @@ theorem commit_encodes
       s mcp rawMod rawProv) used rest (r, s')) :
     ∃ k' g',
       (∀ sec, r = .Ok sec →
-        let bytes := bytesOfU8List sec.bytes.val
-        let h := digestOfArray sec.hash
+        let bytes := MultiProcess.bytesOfU8List sec.bytes.val
+        let h := MultiProcess.digestOfArray sec.hash
         s.transaction = some mcp.module.owner ∧
         (∃ smIn smOut srest, g.marks = smIn :: smOut :: srest ∧
           g'.marks = srest.map EnterViewProof.clearMarkDeps) ∧
         ∃ σ : Model.ASection,
           Model.SectionOf k.flushed M σ ∧
           Model.Encodes σ bytes ∧
-          blake3M6 bytes = h ∧
-          Model.KM.Step blake3M6 k (.commitModule M (provenanceOfRaw rawProv)) (.section bytes h) k' ∧
+          MultiProcess.blake3 bytes = h ∧
+          Model.KM.Step MultiProcess.blake3 k (.commitModule M (MultiProcess.provenanceOfRaw rawProv)) (.section bytes h) k' ∧
           ArenasExtend s s' ∧
           RepM s' k' g' ctr) ∧
       (∀ err, r = .Err err →
         ((s.root = true ∨ s.transaction ≠ some mcp.module.owner) ∧
           k' = k ∧ g' = g ∧ s' = s ∧
-          Model.KM.Step blake3M6 k (.commitModule M (provenanceOfRaw rawProv)) .err k' ∧
+          Model.KM.Step MultiProcess.blake3 k (.commitModule M (MultiProcess.provenanceOfRaw rawProv)) .err k' ∧
           (if k'.failed then RepMFailed s' k' g' ctr else RepM s' k' g' ctr)) ∨
         (s.root = false ∧ s.transaction = some mcp.module.owner ∧
           (∃ mIn mOut ms, k.marks = mIn :: mOut :: ms ∧ mIn.kind = .modInner ∧ mOut.kind = .modOuter ∧
@@ -7571,7 +7571,7 @@ theorem commit_encodes
           (∃ smIn smOut srest, g.marks = smIn :: smOut :: srest ∧
             (g'.marks = srest ∨ g'.marks = srest.map EnterViewProof.clearMarkDeps) ∧
             ArenasExtend smOut.inpC s' ∧ ArenasExtend s' smOut.inpC) ∧
-          Model.KM.Step blake3M6 k (.commitModule M (provenanceOfRaw rawProv)) .err k' ∧
+          Model.KM.Step MultiProcess.blake3 k (.commitModule M (MultiProcess.provenanceOfRaw rawProv)) .err k' ∧
           RepM s' k' g' ctr)) := by
   -- Step 0: Peel `commit_module_artifact.eq_body` (`ensure_publishes`)
   rw [Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact.eq_body] at hrun
@@ -7783,8 +7783,8 @@ theorem commit_encodes
                           lookupArtifactMap s1.views.artifacts idx32 = .ok (some art) ∧
                           k1.artifactOf imp.1 = some mArt ∧
                           strToUTF8? art.«name» = some mArt.name ∧
-                          digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
-                          digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+                          MultiProcess.digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
+                          MultiProcess.digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
                       imports.modules.val M.imports :=
                   ⟨himpDir, himpForall.imp fun art imp ⟨idx32, mArt, a1, a2, a3, a4, a5, a6, a7, a8⟩ =>
                     ⟨idx32, mArt, a1, by rw [hlookArt1]; exact a2, a3, a4, a5, a6, a7, a8⟩⟩
@@ -7798,7 +7798,7 @@ theorem commit_encodes
                   exact hboot hne h (List.mem_flatMap.mpr ⟨blk, hblk', hh⟩) d hd
                 obtain ⟨σ, hsec1, henc1, hhash1, hnoCopy1, hdeclsDen, haddrsLen,
                     hdeclBnd, hnameBnd, hlvlBnd, hlvlLen, hlvlClosed, noFixedRelocation⟩ :=
-                  artifact_encode_sim_strong (blake3 := blake3M6) (blocks := alloc.vec.Vec.deref s.views.installed_blocks)
+                  artifact_encode_sim_strong (blake3 := MultiProcess.blake3) (blocks := alloc.vec.Vec.deref s.views.installed_blocks)
                     hrep1 hpreInv hquot1
                     hmod.indexEq hmod.nameEq
                     ⟨hnative, hrep1.views.pendingUnpublished⟩ rfl
@@ -7833,7 +7833,7 @@ theorem commit_encodes
                 obtain ⟨⟨r4, sFinal⟩, uOut, uTail, rfl, houtRun, hrun⟩ := BodyRun.bind hrun
                 obtain ⟨rsOut, hqOut, _⟩ := SimpleReplies.split hqOuter
                 let newArt : Model.Installed :=
-                  ⟨M.name, digestOfArray sec.hash, M.toolchain, provenanceOfRaw rawProv, M.imports.map Prod.fst,
+                  ⟨M.name, MultiProcess.digestOfArray sec.hash, M.toolchain, MultiProcess.provenanceOfRaw rawProv, M.imports.map Prod.fst,
                     Model.rowNamesOf (k.flushed.entries.filter (·.owner == some M.index))⟩
                 let kFinal : Model.KM :=
                   { k.flushed with
@@ -7871,15 +7871,15 @@ theorem commit_encodes
                   exact hnoCopy1 { e with checked := true }
                     (List.mem_map.mpr ⟨e, he, rfl⟩) hown r0 hr0 fn hfn
                 have hsecFl : Model.SectionOf k.flushed M σ := hsec1
-                have hStep : Model.KM.Step blake3M6 k (.commitModule M (provenanceOfRaw rawProv))
-                    (.section (bytesOfU8List sec.bytes.val) (digestOfArray sec.hash)) kFinal := by
+                have hStep : Model.KM.Step MultiProcess.blake3 k (.commitModule M (MultiProcess.provenanceOfRaw rawProv))
+                    (.section (MultiProcess.bytesOfU8List sec.bytes.val) (MultiProcess.digestOfArray sec.hash)) kFinal := by
                   have hkFinalEq : kFinal =
                       { k.flushed with
                         marks := ms
                         view := mOut.view
                         masked := mOut.masked
                         artifacts := (M.index, k.entries.length,
-                          ⟨M.name, digestOfArray sec.hash, M.toolchain, provenanceOfRaw rawProv,
+                          ⟨M.name, MultiProcess.digestOfArray sec.hash, M.toolchain, MultiProcess.provenanceOfRaw rawProv,
                             M.imports.map Prod.fst,
                             Model.rowNamesOf (k.flushed.entries.filter (·.owner == some M.index))⟩) :: k.artifacts } := by
                     simp only [kFinal, newArt, hmOutV, hmOutMask]

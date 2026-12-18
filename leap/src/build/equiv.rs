@@ -1130,9 +1130,19 @@ fn scope_key(names: &crate::name::Names, n: Name) -> Option<String> {
 
 /// Whether `e` mentions loose bound variable `idx`.
 fn has_loose_bvar(ex: &crate::expr::Exprs, e: Expr, idx: u32) -> bool {
+    let lbr = ex.lbr(e);
+    if lbr < crate::expr::LBR_SATURATED {
+        if lbr <= idx { return false; }
+        if lbr == idx.saturating_add(1) { return true; }
+    }
     let mut stack = vec![(e, idx)];
     let mut seen = FxHashSet::default();
     while let Some((x, k)) = stack.pop() {
+        let xlbr = ex.lbr(x);
+        if xlbr < crate::expr::LBR_SATURATED {
+            if xlbr <= k { continue; }
+            if xlbr == k.saturating_add(1) { return true; }
+        }
         if !seen.insert((x, k)) {
             continue;
         }

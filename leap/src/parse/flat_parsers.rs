@@ -828,9 +828,8 @@ impl FlatParsers {
         bytemuck::cast_slice(self.bytes(SEC_PS_DEPS_TABLE))
     }
 
-    #[inline]
-    pub(super) fn node_view(&self, id: Pid, lean_handles: &FxHashMap<Pid, u32>) -> PView<'_> {
-        let n = self.nodes()[id as usize];
+    #[inline(always)]
+    pub(super) fn node_view(&self, id: Pid, n: &FlatNode, lean_handles: &FxHashMap<Pid, u32>) -> PView<'_> {
         match n.tag {
             N_HOLE => PView::Hole(Name(n.a)),
             N_ALIAS => PView::Alias(n.a),

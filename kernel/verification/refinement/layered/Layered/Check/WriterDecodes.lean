@@ -940,7 +940,7 @@ under `BootstrapViewsOK`, a returning call encodes a byte buffer that `decodeReg
 `R` satisfying `BootstrapRegistryOf`, and for any `ImageProjection` `V` matching `input`'s levels
 and ascending declaration table, `RegistryOwnership V R` and `RegistryLevelsClosed V R` hold. -/
 def EncodeBootstrapRegistrySpec : Prop :=
-  SortUnstableByKeyLaw →
+  Leap.Statement.SortUnstableByKeyLaw →
   ∀ (input : parse.Input) (sections : Slice (U32 × Array U8 32#usize))
     (toolchain : Array U8 32#usize) (reg : alloc.vec.Vec U8),
     BootstrapViewsOK input sections →
@@ -1196,7 +1196,7 @@ structure WriterSectionsAgree (input : parse.Input) (b : ByteArray) (dir : Direc
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
 `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def FreshWriterDecodes : Prop :=
-  SortUnstableByKeyLaw →
+  Leap.Statement.SortUnstableByKeyLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (bootstrap : Slice U8) (source : U64 × U64)
     (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
@@ -1231,7 +1231,7 @@ def FreshWriterDecodes : Prop :=
 /-- Branch-level specification of `encodeBody` for `base_img = some baseImg` (extending branch) over
 any `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
 def ExtendingWriterDecodes : Prop :=
-  SortUnstableByKeyLaw → SortUnstableByLaw →
+  Leap.Statement.SortUnstableByKeyLaw → Leap.Statement.SortUnstableByLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) (bootstrap : Slice U8)
     (source : U64 × U64) (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
@@ -1268,7 +1268,7 @@ def ExtendingWriterDecodes : Prop :=
 `encodeReply r` at `snapshot.BOOTSTRAP_SOURCE`), covering BOTH fresh and extending branches,
 universally quantified over all `PtrEqReplies`, carrying `EncoderTablesOK` inductively. -/
 def WriteBootstrapDecodes : Prop :=
-  SortUnstableByKeyLaw → SortUnstableByLaw →
+  Leap.Statement.SortUnstableByKeyLaw → Leap.Statement.SortUnstableByLaw →
   ∀ {W : Type} (r : PtrEqReplies) (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
     (abs : W → FileSink) (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) (toolchain : Array U8 32#usize)

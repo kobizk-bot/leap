@@ -170,7 +170,7 @@ theorem reads_instL {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {ρ : 
     {ps recUs : List Name} {hps : ps.Nodup} {hndRec : recUs.Nodup}
     {ls : Param ps.length → Level recUs.length}
     (hls : ∀ a : Fin ps.length, ULevel.Denotes recUs (.param ps[a]) (ls a))
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Term} {e : Expr ζ ps.length n}
     (hrd : Reads E .all ρ ps hps Ξ φ t e) :
     Reads E .all ρ recUs hndRec (localTeleInstL ls Ξ) φ t e{ls} := by
@@ -215,7 +215,7 @@ theorem reads_instL {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {ρ : 
 /-- Lift `Reads` from `syn.universes` to `syn.recUniverses` via `recLs`. -/
 theorem reads_instL_rec {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre}
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
-    {n m : Nat} {Ξ : LocalTele ζ syn.universes.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ : LocalContext ζ syn.universes.length n m} {φ : Nat → Option (Var n)}
     {t : Term} {e : Expr ζ syn.universes.length n}
     (hrd : Reads E .all ρ syn.universes bev.universes_nodup Ξ φ t e) :
     Reads E .all ρ syn.recUniverses (recUniverses_nodup P b syn hlay)
@@ -1166,7 +1166,7 @@ theorem openPis_bindRaw_abstractRev {bs : List (OpenBinderH Hd)} {ys : List Nat}
 theorem reads_abstractRev_iff {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {priv : Nat → Name} {xs : List Nat} (hxsNd : xs.Nodup) :
-    ∀ {d m : Nat} {Ξ : LocalTele ζ ps.length (xs.length + d) m}
+    ∀ {d m : Nat} {Ξ : LocalContext ζ ps.length (xs.length + d) m}
       {t : OpenTerm} {e : Expr ζ ps.length (xs.length + d)},
       t.ClosedAt d →
       (Reads E R ρ ps hnd Ξ (fun y => (localMapT xs xs.length y).map (Fin.castAdd d))
@@ -1315,7 +1315,7 @@ theorem reads_abstractRev_zero_iff {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {priv : Nat → Name} {xs : List Nat} (hxsNd : xs.Nodup)
     {n m : Nat} (hlen : xs.length = n)
-    {Ξ : LocalTele ζ ps.length n m} {t : OpenTerm} {e : Expr ζ ps.length n}
+    {Ξ : LocalContext ζ ps.length n m} {t : OpenTerm} {e : Expr ζ ps.length n}
     (hcl : t.ClosedAt 0) :
     Reads E R ρ ps hnd Ξ (localMapT xs n) (OpenTerm.close priv t) e ↔
       Reads E R ρ ps hnd Ξ (fun _ => none) (OpenTerm.close priv (t.abstractRev xs 0)) e := by
@@ -1457,7 +1457,7 @@ into the newest bound variable `Fin.last n` under `d` enclosing binders. -/
 theorem reads_abstractAt_one_iff {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {priv : Nat → Name} {n : Nat} {φ : Nat → Option (Var n)} {x : Nat} (hx : φ x = none) :
-    ∀ {d m : Nat} {Ξ : LocalTele ζ ps.length (n + 1 + d) m}
+    ∀ {d m : Nat} {Ξ : LocalContext ζ ps.length (n + 1 + d) m}
       {t : OpenTerm} {e : Expr ζ ps.length (n + 1 + d)},
       t.ClosedAt d →
       (Reads E R ρ ps hnd Ξ
@@ -1641,11 +1641,11 @@ theorem reads_bindRaw_cons {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     (htA : GenTerm.toTerm? A = some tA)
     (htRest : GenTerm.toTerm? (OpenTermH.bindRaw isLam bs body) = some tRest)
     (hclRest : (OpenTermH.bindRaw isLam bs body).ClosedAt 0)
-    (hrA : Reads E R ρ ps hnd (LocalTele.ofCtx Γ) (localMapT pref pref.length) tA A')
-    (hrRest : Reads E R ρ ps hnd (LocalTele.ofCtx (Γ.snoc A'))
+    (hrA : Reads E R ρ ps hnd (LocalContext.ofCtx Γ) (localMapT pref pref.length) tA A')
+    (hrRest : Reads E R ρ ps hnd (LocalContext.ofCtx (Γ.snoc A'))
       (localMapT (pref ++ [x]) (pref.length + 1)) tRest B') :
     ∃ tFull : Term, GenTerm.toTerm? (OpenTermH.bindRaw isLam ((x, A) :: bs) body) = some tFull ∧
-      Reads E R ρ ps hnd (LocalTele.ofCtx Γ) (localMapT pref pref.length) tFull
+      Reads E R ρ ps hnd (LocalContext.ofCtx Γ) (localMapT pref pref.length) tFull
         (if isLam then .lam A' B' else .forallE A' B') := by
   have hAbsSome : (GenTerm.toTerm? ((OpenTermH.bindRaw isLam bs body).abstractOne x)).isSome :=
     (GenTerm.toTerm?_abstractAt_iff (x := x) (d := 0)).mpr (by rw [htRest]; rfl)
@@ -1665,12 +1665,12 @@ theorem reads_bindRaw_cons {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     exact GenTerm.toTerm?_close_eq _ htAbs
   have hφx : localMapT pref pref.length x = none := by
     simp [localMapT, List.idxOf?_eq_none_iff.mpr hx]
-  have hrAbs : Reads E R ρ ps hnd ((LocalTele.ofCtx Γ).snocVar A')
+  have hrAbs : Reads E R ρ ps hnd ((LocalContext.ofCtx Γ).snocVar A')
       (liftFree (localMapT pref pref.length)) tAbs B' := by
     rw [← htAbsEq]
     have hiff := reads_abstractAt_one_iff (E := E) (R := R) (ρ := ρ) (ps := ps) (hnd := hnd)
       (priv := fun _ => .anonymous) (φ := localMapT pref pref.length) (x := x) hφx
-      (d := 0) (Ξ := (LocalTele.ofCtx Γ).snocVar A') (t := tRest.toOpen) (e := B') hclOpen
+      (d := 0) (Ξ := (LocalContext.ofCtx Γ).snocVar A') (t := tRest.toOpen) (e := B') hclOpen
     have hmap1 : (fun y => if y = x then some (Fin.castAdd 0 (Fin.last pref.length))
           else (localMapT pref pref.length y).map (fun v => Fin.castAdd 0 v.castSucc)) =
         localMapT (pref ++ [x]) (pref.length + 1) := by
@@ -1699,8 +1699,8 @@ theorem reads_wk_closedAt {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {a : Nat} {φ_base : Nat → Option (Var a)} :
     ∀ {t : Term} {depth d m₁ m₂ : Nat}
-      {Ξ₁ : LocalTele ζ ps.length (a + d) m₁}
-      {Ξ₂ : LocalTele ζ ps.length (a + depth + d) m₂}
+      {Ξ₁ : LocalContext ζ ps.length (a + d) m₁}
+      {Ξ₂ : LocalContext ζ ps.length (a + depth + d) m₂}
       {τ : Subst ζ ps.length m₁ m₂}
       {e : Expr ζ ps.length (a + d)} {T : Expr ζ ps.length m₁},
       t.toOpen.ClosedAt d →
@@ -1860,7 +1860,7 @@ theorem reads_wk_closedAt {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rename_i t' v' b'
       obtain ⟨r, ⟨uT, htSort⟩, hvTy, hbInst, _⟩ := Defeq.letE_inv hty hΓ₁
       have hbSub : E[Ξ₁.toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : r := by
-        simpa [LocalTele.letSubst, subst_lift_inst] using hbInst
+        simpa [LocalContext.letSubst, subst_lift_inst] using hbInst
       have hsub' := hsub.snocLet t' v'
       rw [hLiftRen, hRenSubst, hRenSubst] at hsub'
       have hlift1 : liftFree (fun y => (φ_base y).map (Fin.castAdd d)) =
@@ -1908,12 +1908,12 @@ theorem reads_substMany {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     (hrsTerm : List.Forall₂ (fun g t => GenTerm.toTerm? g = some t ∧ g.ClosedAt 0) rs ts)
     {δ : Subst ζ ps.length np_c a}
     (hrsRd : ∀ q : Fin np_c,
-      Reads E .all ρ ps hnd (LocalTele.ofCtx Γ_base) φ_base
+      Reads E .all ρ ps hnd (LocalContext.ofCtx Γ_base) φ_base
         (ts[q.val]'(by rw [← hrsTerm.length_eq, hrsLen]; exact q.isLt)) (δ q))
     (hrsTy : ∀ q : Fin np_c, ∃ Tq : Expr ζ ps.length a, E[Γ_base] ⊢ δ q : Tq) :
     ∀ {g : GenTerm} {t₀ : Term} {depth m₁ m₂ : Nat}
-      {Ξ₁ : LocalTele ζ ps.length (np_c + depth) m₁}
-      {Ξ₂ : LocalTele ζ ps.length (a + depth) m₂}
+      {Ξ₁ : LocalContext ζ ps.length (np_c + depth) m₁}
+      {Ξ₂ : LocalContext ζ ps.length (a + depth) m₂}
       {τ : Subst ζ ps.length m₁ m₂}
       {τ_base : Subst ζ ps.length a m₂}
       {e : Expr ζ ps.length (np_c + depth)} {T : Expr ζ ps.length m₁},
@@ -1921,7 +1921,7 @@ theorem reads_substMany {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       (∀ y, g.freeIn y = false) →
       (E[Ξ₁.toCtx] ⊢ ok) →
       LocalTeleSubst E Ξ₁ Ξ₂ (δ.liftN depth) τ →
-      LocalTeleSubst E (LocalTele.ofCtx Γ_base) Ξ₂ (fun v => .var (Fin.castAdd depth v)) τ_base →
+      LocalTeleSubst E (LocalContext.ofCtx Γ_base) Ξ₂ (fun v => .var (Fin.castAdd depth v)) τ_base →
       Reads E .all ρ ps hnd Ξ₁ (fun _ => none) t₀ e →
       (E[Ξ₁.toCtx] ⊢ e.subst Ξ₁.letSubst : T) →
       ∃ t' : Term, GenTerm.toTerm? (g.substMany rs depth) = some t' ∧
@@ -1971,11 +1971,11 @@ theorem reads_substMany {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
         obtain ⟨Tq, hTq⟩ := hrsTy q
         have hcast0 : (fun y => (φ_base y).map (Fin.castAdd 0)) = φ_base := by
           funext y; cases φ_base y <;> rfl
-        have hbase' : LocalTeleSubst E (LocalTele.ofCtx Γ_base) Ξ₂
+        have hbase' : LocalTeleSubst E (LocalContext.ofCtx Γ_base) Ξ₂
             (fun v : Var (a + 0) => .var (Ren.liftN (Fin.castAdd depth) 0 v)) τ_base := by
           simpa [Ren.liftN] using hbase
         have hres := reads_wk_closedAt hE (a := a) (φ_base := φ_base)
-          (depth := depth) (d := 0) (Ξ₁ := LocalTele.ofCtx Γ_base) (Ξ₂ := Ξ₂) (τ := τ_base)
+          (depth := depth) (d := 0) (Ξ₁ := LocalContext.ofCtx Γ_base) (Ξ₂ := Ξ₂) (τ := τ_base)
           hclT (by rw [localTele_ofCtx_toCtx]; exact hΓ_base) hbase'
           (by rw [hcast0]; exact hrsRd q)
           (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id]; exact hTq)
@@ -2102,7 +2102,7 @@ theorem reads_substMany {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rename_i t' v' b'
       obtain ⟨r, ⟨uT, htSort⟩, hvTy, hbInst, _⟩ := Defeq.letE_inv hty hΓ₁
       have hbSub : E[Ξ₁.toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : r := by
-        simpa [LocalTele.letSubst, subst_lift_inst] using hbInst
+        simpa [LocalContext.letSubst, subst_lift_inst] using hbInst
       have hsub' := hsub.snocLet t' v'
       have hbase' := hbase.snocLetRight (t'.subst (δ.liftN depth)) (v'.subst (δ.liftN depth))
       have hbaseFun : (fun v : Var a => (Expr.var (Fin.castAdd depth v) : Expr ζ ps.length (a + depth)).wk) =
@@ -2853,7 +2853,7 @@ variables in `xs`. -/
 theorem freeIn_mem_of_reads_localMapT {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {priv : Nat → Name} {xs : List Nat} {n : Nat} :
-    ∀ {d m : Nat} {Ξ : LocalTele ζ ps.length (n + d) m}
+    ∀ {d m : Nat} {Ξ : LocalContext ζ ps.length (n + d) m}
       {t : OpenTerm} {e : Expr ζ ps.length (n + d)},
       Reads E R ρ ps hnd Ξ (fun y => (localMapT xs n y).map (Fin.castAdd d))
         (OpenTerm.close priv t) e →
@@ -3001,7 +3001,7 @@ private theorem reads_of_abstractRev_eq {ζ : Sigs} {E : Env ζ} {R : HeadRuleSe
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {priv : Nat → Name} {xs ys : List Nat} {n m : Nat} (hxsNd : xs.Nodup) (hysNd : ys.Nodup)
     (hxsLen : xs.length = n) (hysLen : ys.length = n)
-    {Ξ : LocalTele ζ ps.length n m} {s t : OpenTerm} {e : Expr ζ ps.length n}
+    {Ξ : LocalContext ζ ps.length n m} {s t : OpenTerm} {e : Expr ζ ps.length n}
     (hsCl : s.ClosedAt 0) (htCl : t.ClosedAt 0)
     (hEq : s.abstractRev xs 0 = t.abstractRev ys 0)
     (hrd : Reads E R ρ ps hnd Ξ (localMapT ys n) (OpenTerm.close priv t) e) :
@@ -3106,7 +3106,7 @@ private theorem reads_ihArg_of_abstractRev {ζ : Sigs} {E : Env ζ} {R : HeadRul
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {priv : Nat → Name} {ls : List ULevel} {xsL xsR : List Nat}
     {ihArgs : List (OpenBinderH GenHead)} {synArgs : List OpenBinderT} {i n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {e : Expr ζ ps.length n}
+    {Ξ : LocalContext ζ ps.length n m} {e : Expr ζ ps.length n}
     (hiIh : i < ihArgs.length) (hiSyn : i < synArgs.length)
     (hdom : (ihArgs[i]'hiIh).2.abstractRev (xsL ++ (ihArgs.take i).map Prod.fst) 0 =
       ((synArgs.map OpenBinderT.toGen)[i]'(by rw [List.length_map]; exact hiSyn)).2.abstractRev
@@ -3148,7 +3148,7 @@ private theorem reads_ihIndex_of_abstractRev {ζ : Sigs} {E : Env ζ} {R : HeadR
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {priv : Nat → Name} {ls : List ULevel} {xsL xsR : List Nat} {hd : GenTerm} {pL pR : List GenTerm}
     {ihIdx : List GenTerm} {synIdx : List OpenTerm} {i n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {e : Expr ζ ps.length n}
+    {Ξ : LocalContext ζ ps.length n m} {e : Expr ζ ps.length n}
     (hhd : hd.spine.2 = []) (hpLen : pL.length = pR.length)
     (hbody : (hd.apps (pL ++ ihIdx)).abstractRev xsL 0 =
       (hd.apps (pR ++ synIdx.map OpenTerm.toGen)).abstractRev xsR 0)
@@ -3286,7 +3286,7 @@ private theorem genCtor_reads_ihs (P : Pred) (b : BlockDecl) (syn : BlockSyn b) 
               ∃ at' : OpenTerm, (ih.args[i.val]'(by rw [hargsLen]; exact i.isLt)).2 = OpenTerm.toGen at' ∧
                 at'.ClosedAt 0 ∧ privLevelsOk blockLs at' ∧
                 Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-                  (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                  (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                     teleTake ev.Φ g g.isLt.le ++ teleTake Δ i i.isLt.le))
                   (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                     (ih.args.take i.val).map Prod.fst) (bev.fe.np + g.val + i.val))
@@ -3295,7 +3295,7 @@ private theorem genCtor_reads_ihs (P : Pred) (b : BlockDecl) (syn : BlockSyn b) 
               ∃ it' : OpenTerm, ih.indices[i.val]'(by rw [hidxLen]; exact i.isLt) = OpenTerm.toGen it' ∧
                 it'.ClosedAt 0 ∧ privLevelsOk blockLs it' ∧
                 Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-                  (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                  (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                     teleTake ev.Φ g g.isLt.le ++ Δ))
                   (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                     ih.args.map Prod.fst) (bev.fe.np + g.val + arity))
@@ -3532,7 +3532,7 @@ theorem genCtor_reads_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
         ∃ ft : OpenTerm, (gc.fields[g.val]'(by rw [hfl]; exact g.isLt)).2 = OpenTerm.toGen ft ∧
           ft.ClosedAt 0 ∧ privLevelsOk blockLs ft ∧
           Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-            (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++ teleTake ev.Φ g g.isLt.le))
+            (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++ teleTake ev.Φ g g.isLt.le))
             (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst) (bev.fe.np + g.val))
             (OpenTerm.close bev.priv ft) (teleAt ev.Φ g)) ∧
     (∃ hri : gc.resultIndices.length = bev.fe.nidx j,
@@ -3540,7 +3540,7 @@ theorem genCtor_reads_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
         ∃ it : OpenTerm, gc.resultIndices[i.val]'(by rw [hri]; exact i.isLt) = OpenTerm.toGen it ∧
           it.ClosedAt 0 ∧ privLevelsOk blockLs it ∧
           Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-            (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++ ev.Φ))
+            (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++ ev.Φ))
             (localMapT (syn.genP.map Prod.fst ++ gc.fields.map Prod.fst) (bev.fe.np + ev.nf))
             (OpenTerm.close bev.priv it) (ev.is i)) ∧
     (∃ hih : gc.ihs.length = ev.recFields.length,
@@ -3557,7 +3557,7 @@ theorem genCtor_reads_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
               ∃ at' : OpenTerm, (ih.args[i.val]'(by rw [hargsLen]; exact i.isLt)).2 = OpenTerm.toGen at' ∧
                 at'.ClosedAt 0 ∧ privLevelsOk blockLs at' ∧
                 Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-                  (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                  (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                     teleTake ev.Φ g g.isLt.le ++ teleTake Δ i i.isLt.le))
                   (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                     (ih.args.take i.val).map Prod.fst) (bev.fe.np + g.val + i.val))
@@ -3566,7 +3566,7 @@ theorem genCtor_reads_spec (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
               ∃ it' : OpenTerm, ih.indices[i.val]'(by rw [hidxLen]; exact i.isLt) = OpenTerm.toGen it' ∧
                 it'.ClosedAt 0 ∧ privLevelsOk blockLs it' ∧
                 Reads bev.fe.expEnv .all ρexp syn.universes bev.universes_nodup
-                  (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+                  (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                     teleTake ev.Φ g g.isLt.le ++ Δ))
                   (localMapT (syn.genP.map Prod.fst ++ (gc.fields.take g.val).map Prod.fst ++
                     ih.args.map Prod.fst) (bev.fe.np + g.val + arity))
@@ -3782,29 +3782,29 @@ section RestoreSound
 /-! #### `localTeleEmbed` -/
 
 /-- Embeds `Ξ.toCtx` variables (`Fin m`) back into `Ξ` variables (`Fin n`), skipping `snocLet`s. -/
-def localTeleEmbed {ζ : Sigs} {ℓ : Nat} : ∀ {n m : Nat}, LocalTele ζ ℓ n m → Ren m n
+def localTeleEmbed {ζ : Sigs} {ℓ : Nat} : ∀ {n m : Nat}, LocalContext ζ ℓ n m → Ren m n
   | _, _, .nil => Fin.elim0
   | _, _, .snocVar Ξ _ => Ren.lift (localTeleEmbed Ξ)
   | _, _, .snocLet Ξ _ _ => fun w => (localTeleEmbed Ξ w).castSucc
 
 theorem localTeleEmbed_letSubst {ζ : Sigs} {ℓ : Nat} :
-    ∀ {n m : Nat} (Ξ : LocalTele ζ ℓ n m) (w : Var m),
+    ∀ {n m : Nat} (Ξ : LocalContext ζ ℓ n m) (w : Var m),
       Ξ.letSubst (localTeleEmbed Ξ w) = .var w
   | _, _, .nil, w => w.elim0
   | _, _, .snocVar Ξ _, w => by
     cases w using Fin.lastCases with
     | last =>
-      simp only [localTeleEmbed, LocalTele.letSubst, Ren.lift_last, Subst.lift_last]
+      simp only [localTeleEmbed, LocalContext.letSubst, Ren.lift_last, Subst.lift_last]
     | cast w =>
-      simp only [localTeleEmbed, LocalTele.letSubst, Ren.lift_castSucc, Subst.lift_castSucc,
+      simp only [localTeleEmbed, LocalContext.letSubst, Ren.lift_castSucc, Subst.lift_castSucc,
         localTeleEmbed_letSubst Ξ w]
       simp only [Expr.wk, Expr.wkFrom_var, w.isLt, ↓reduceIte]
   | _, _, .snocLet Ξ _ _, w => by
-    simp only [localTeleEmbed, LocalTele.letSubst, Subst.extend_castSucc]
+    simp only [localTeleEmbed, LocalContext.letSubst, Subst.extend_castSucc]
     exact localTeleEmbed_letSubst Ξ w
 
 theorem expr_rename_localTeleEmbed_subst {ζ : Sigs} {ℓ n m : Nat}
-    (Ξ : LocalTele ζ ℓ n m) (e : Expr ζ ℓ m) :
+    (Ξ : LocalContext ζ ℓ n m) (e : Expr ζ ℓ m) :
     (e.rename (localTeleEmbed Ξ)).subst Ξ.letSubst = e := by
   rw [Expr.rename_subst]
   have hEq : Ξ.letSubst.precomp (localTeleEmbed Ξ) = Subst.id :=
@@ -3991,8 +3991,8 @@ theorem reads_shift {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {a : Nat} {φ_base : Nat → Option (Var a)} :
     ∀ {t : Term} {depth d m₁ m₂ : Nat}
-      {Ξ₁ : LocalTele ζ ps.length (a + d) m₁}
-      {Ξ₂ : LocalTele ζ ps.length (a + depth + d) m₂}
+      {Ξ₁ : LocalContext ζ ps.length (a + d) m₁}
+      {Ξ₂ : LocalContext ζ ps.length (a + depth + d) m₂}
       {τ : Subst ζ ps.length m₁ m₂}
       {e : Expr ζ ps.length (a + d)} {T : Expr ζ ps.length m₁},
       (E[Ξ₁.toCtx] ⊢ ok) →
@@ -4149,7 +4149,7 @@ theorem reads_shift {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rename_i t' v' b'
       obtain ⟨r, ⟨uT, htSort⟩, hvTy, hbInst, _⟩ := Defeq.letE_inv hty hΓ₁
       have hbSub : E[Ξ₁.toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : r := by
-        simpa [LocalTele.letSubst, subst_lift_inst] using hbInst
+        simpa [LocalContext.letSubst, subst_lift_inst] using hbInst
       have hsub' := hsub.snocLet t' v'
       rw [hLiftRen, hRenSubst, hRenSubst] at hsub'
       have hlift1 : liftFree (fun y => (φ_base y).map (Fin.castAdd d)) =
@@ -4191,7 +4191,7 @@ theorem reads_shift {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
 into an arbitrary `LocalTele` `Ξ_base` with open arguments `rs` (no `ClosedAt 0` required). -/
 theorem reads_substMany_open {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {a m_base np_c : Nat} {Ξ_base : LocalTele ζ ps.length a m_base}
+    {a m_base np_c : Nat} {Ξ_base : LocalContext ζ ps.length a m_base}
     (hΞ_base : E[Ξ_base.toCtx] ⊢ ok)
     {φ_base : Nat → Option (Var a)}
     {rs : List GenTerm} {ts : List Term} (hrsLen : rs.length = np_c)
@@ -4202,8 +4202,8 @@ theorem reads_substMany_open {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
         (ts[q.val]'(by rw [← hrsTerm.length_eq, hrsLen]; exact q.isLt)) (δ q))
     (hrsTy : ∀ q : Fin np_c, ∃ Tq : Expr ζ ps.length m_base, E[Ξ_base.toCtx] ⊢ (δ q).subst Ξ_base.letSubst : Tq) :
     ∀ {g : GenTerm} {t₀ : Term} {depth m₁ m₂ : Nat}
-      {Ξ₁ : LocalTele ζ ps.length (np_c + depth) m₁}
-      {Ξ₂ : LocalTele ζ ps.length (a + depth) m₂}
+      {Ξ₁ : LocalContext ζ ps.length (np_c + depth) m₁}
+      {Ξ₂ : LocalContext ζ ps.length (a + depth) m₂}
       {τ : Subst ζ ps.length m₁ m₂}
       {τ_base : Subst ζ ps.length m_base m₂}
       {e : Expr ζ ps.length (np_c + depth)} {T : Expr ζ ps.length m₁},
@@ -4385,7 +4385,7 @@ theorem reads_substMany_open {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rename_i t' v' b'
       obtain ⟨r, ⟨uT, htSort⟩, hvTy, hbInst, _⟩ := Defeq.letE_inv hty hΓ₁
       have hbSub : E[Ξ₁.toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : r := by
-        simpa [LocalTele.letSubst, subst_lift_inst] using hbInst
+        simpa [LocalContext.letSubst, subst_lift_inst] using hbInst
       have hsub' := hsub.snocLet t' v'
       have hbase' := hbase.snocLetRight (t'.subst (δ.liftN depth)) (v'.subst (δ.liftN depth))
       have hbaseFun : (fun v : Var a => (Expr.var (Fin.castAdd depth v) : Expr ζ ps.length (a + depth)).wk) =
@@ -5261,7 +5261,7 @@ theorem restoreExprT_closedAt (P : List (OpenBinderH GenHead))
 
 theorem closedAt_of_reads_term {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
       {t : Term} {e : Expr ζ ps.length n},
       Reads E R ρ ps hnd Ξ φ t e → t.toOpen.ClosedAt n := by
   intro n m Ξ φ t e hr
@@ -5299,7 +5299,7 @@ theorem ofDExpr_freeIn_false :
 theorem openTerm_noPriv_of_reads_none {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {priv : Nat → Name} (hnone : ∀ a, ρ.coord (priv a) = none) :
-    ∀ {t : OpenTerm} {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    ∀ {t : OpenTerm} {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
       {e : Expr ζ ps.length n},
       Reads E R ρ ps hnd Ξ φ (OpenTerm.close priv t) e →
       GenTerm.toTerm? t.toGen = some (OpenTerm.close priv t) := by
@@ -5555,7 +5555,7 @@ theorem auxBaseTerm_reads_in_params (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     let stepSig : P.ζ ⟶ P.ζ.snoc (.inductive (blockSig P b syn bev)) := .step .refl
     ∃ t₀ : Term, GenTerm.toTerm? (auxBaseTerm b syn a n) = some t₀ ∧
       Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-        (LocalTele.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none)
+        (LocalContext.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none)
         t₀ (hd₀.wkClosed.apps fun q => (auxParams P b syn bev a q){rLs}) := by
   intro I E₁ ρ₁ rLs hnd_rec stepSig
   have ⟨_, _, htoBase⟩ := auxBaseTerm_props P b syn bev a n
@@ -5573,12 +5573,12 @@ theorem auxBaseTerm_reads_in_params (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     simp only [List.get_eq_getElem, List.getElem_ofFn]
     exact ulevel_denotes_instL_rec P b syn bev hlay (husDen ⟨i, by omega⟩)
   have hhdRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-      (LocalTele.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none)
+      (LocalContext.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none)
       (.const n us) hd₀.wkClosed :=
     .const husRec hhd
   have hargRd1 : ∀ i : Fin (bev.entry a).J.nparams,
       Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-        (LocalTele.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none)
+        (LocalContext.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none)
         (OpenTerm.close bev.priv (args[i.val]'(by rw [hargsLen']; exact i.isLt)))
         ((auxParams P b syn bev a i){rLs}) := by
     intro i
@@ -5586,16 +5586,16 @@ theorem auxBaseTerm_reads_in_params (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     have h2 := reads_instL_rec P b syn bev hlay h1
     have hteleEq : localTeleInstL rLs
         (localTeleAxMap (.step .refl) (primTerm P b syn bev)
-          (LocalTele.ofCtx (bev.fe.paramsUp b.types.length))) =
-        LocalTele.ofCtx ((bev.fe.params.map stepSig){rLs}) := by
+          (LocalContext.ofCtx (bev.fe.paramsUp b.types.length))) =
+        LocalContext.ofCtx ((bev.fe.params.map stepSig){rLs}) := by
       have hctxEq : primMapCtx P b syn bev (bev.fe.paramsUp b.types.length) =
           bev.fe.params.map stepSig := by
         unfold primMapCtx FormerEv.paramsUp
         rw [axMapCtx_of_prefix]
       rw [localTeleAxMap_ofCtx, localTeleInstL_ofCtx]
-      exact congrArg LocalTele.ofCtx (congrArg (·{rLs}) hctxEq)
+      exact congrArg LocalContext.ofCtx (congrArg (·{rLs}) hctxEq)
     change Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-      (localTeleInstL rLs (localTeleAxMap (.step .refl) (primTerm P b syn bev) (LocalTele.ofCtx (bev.fe.paramsUp b.types.length))))
+      (localTeleInstL rLs (localTeleAxMap (.step .refl) (primTerm P b syn bev) (LocalContext.ofCtx (bev.fe.paramsUp b.types.length))))
       (fun _ => none) (OpenTerm.close bev.priv (args[i.val]'(by rw [hargsLen']; exact i.isLt)))
       ((auxParams P b syn bev a i){rLs}) at h2
     rwa [hteleEq] at h2
@@ -5610,9 +5610,9 @@ theorem auxBaseTerm_reads_in_params (P : Pred) (b : BlockDecl) (syn : BlockSyn b
   have hgo : ∀ (k : Nat) (hk : k ≤ (bev.entry a).J.nparams)
       (f_t : Term) (f_e : Expr _ syn.recUniverses.length bev.fe.np),
       Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-        (LocalTele.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none) f_t f_e →
+        (LocalContext.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none) f_t f_e →
       Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
-        (LocalTele.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none)
+        (LocalContext.ofCtx ((bev.fe.params.map stepSig){rLs})) (fun _ => none)
         ((args.take k).foldl (fun acc x => Term.app acc (OpenTerm.close bev.priv x)) f_t)
         (Expr.apps f_e (fun q : Fin k => (auxParams P b syn bev a ⟨q.val, by omega⟩){rLs})) := by
     intro k; induction k with
@@ -5643,7 +5643,7 @@ theorem auxTemplate_instLamsT_reads (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     (hhd : (blockRoles P b syn bev).head n
       (List.ofFn fun k : Fin (bev.entry a).J.nlevels => ((bev.entry a).us k){recLs P b syn bev hlay}) = some hd₀)
     {n_ctx m_ctx : Nat}
-    {Ξ : LocalTele (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n_ctx m_ctx}
+    {Ξ : LocalContext (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n_ctx m_ctx}
     {φ : Nat → Option (Var n_ctx)}
     {vs : List GenTerm} {ts : List Term}
     (hvsLen : vs.length = bev.fe.np)
@@ -5681,7 +5681,7 @@ theorem auxTemplate_instLamsT_reads (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     have h1 := hB.params.instLevel (Q := fun _ => True) rLs fun _ => trivial
     rw [hParamsEq] at h1
     simpa using h1.appendCtxWF .nil
-  have hsub : LocalTeleSubst E₁ (LocalTele.ofCtx ((bev.fe.params.map (.step .refl)){rLs})) Ξ
+  have hsub : LocalTeleSubst E₁ (LocalContext.ofCtx ((bev.fe.params.map (.step .refl)){rLs})) Ξ
       (Subst.liftN ps_raw 0) (fun q => (ps_raw q).subst Ξ.letSubst) := by
     refine ⟨by rw [localTele_ofCtx_toCtx, ← hParamsEq]; exact hps, fun v => ?_⟩
     simp [localTele_ofCtx_letSubst, Subst.liftN, Subst.id]
@@ -5692,7 +5692,7 @@ theorem auxTemplate_instLamsT_reads (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     fun q => ⟨_, hps q⟩
   obtain ⟨t_res, ht_res, hrd_res⟩ := reads_substMany_open hE₁ hΓ hvsLen hvsTerm hvsRd hvsTy
     (g := auxBaseTerm b syn a n) (t₀ := t₀) (depth := 0)
-    (Ξ₁ := LocalTele.ofCtx ((bev.fe.params.map (.step .refl)){rLs})) (Ξ₂ := Ξ)
+    (Ξ₁ := LocalContext.ofCtx ((bev.fe.params.map (.step .refl)){rLs})) (Ξ₂ := Ξ)
     ht₀ hfrBase (by simpa [localTele_ofCtx_toCtx] using hΓ_params) hsub hbaseSub hbaseRd
     (by simpa [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id] using hT_base)
   have hφ0 : (fun y => (φ y).map (Fin.castAdd 0)) = φ := by
@@ -5708,7 +5708,7 @@ theorem auxTemplate_reads_ind (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (a : Fin syn.registry.length)
     {n_ctx m_ctx : Nat}
-    {Ξ : LocalTele (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n_ctx m_ctx}
+    {Ξ : LocalContext (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n_ctx m_ctx}
     {φ : Nat → Option (Var n_ctx)}
     {vs : List GenTerm} {ts : List Term}
     (hvsLen : vs.length = bev.fe.np)
@@ -6022,7 +6022,7 @@ private theorem ctx_pi_append {ζ : Sigs} {ℓ a b c : Nat} (Δ₁ : Ctx ζ ℓ 
 /-- Peeling `Reads` of a closed spine into its head and argument readings. -/
 private theorem reads_close_spine {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {priv : Nat → Name} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)} (t : OpenTerm) :
+    {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)} (t : OpenTerm) :
     ∀ {e : Expr ζ ps.length n}, Reads E R ρ ps hnd Ξ φ (OpenTerm.close priv t) e →
       ∃ (ehd : Expr ζ ps.length n) (eargs : List (Expr ζ ps.length n)),
         e = eargs.foldl Expr.app ehd ∧
@@ -6049,7 +6049,7 @@ private theorem reads_close_spine {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} 
 private theorem extMap_wkClosed_subst (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     (x : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length 0)
-    {n m₁ m₂ : Nat} (Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁)
+    {n m₁ m₂ : Nat} (Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁)
     (τ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length m₁ m₂) :
     ((extMap P b syn bev (x.wkClosed.subst Ξ_exp.letSubst)){recLs P b syn bev hlay}).subst τ =
       ((extMap P b syn bev x){recLs P b syn bev hlay}).wkClosed := by
@@ -6090,8 +6090,8 @@ private def RestoreConvAt (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : B
     let hnd_rec := recUniverses_nodup P b syn hlay
     let blockLs := syn.universes.map ULevel.param
     ∀ {g' : GenTerm} {n m₁ m₂ : Nat}
-      {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁}
-      {Ξ : LocalTele (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n m₂}
+      {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁}
+      {Ξ : LocalContext (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n m₂}
       {φ : Nat → Option (Var n)}
       {e : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n}
       {T : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length m₂}
@@ -6156,7 +6156,7 @@ private theorem restoreConvAt_const (P : Pred) (b : BlockDecl) (syn : BlockSyn b
   unfold RestoreConvAt
   intro M I E₁ ρ₁ ρexp rLs hnd_rec blockLs g' n m₁ m₂ Ξ_exp Ξ φ e T τ hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
   have hLiftWkClosed : ∀ (x : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length 0)
-      {n m₁ m₂ : Nat} (Ξ_exp : LocalTele _ syn.universes.length n m₁) (τ : Subst _ syn.recUniverses.length m₁ m₂),
+      {n m₁ m₂ : Nat} (Ξ_exp : LocalContext _ syn.universes.length n m₁) (τ : Subst _ syn.recUniverses.length m₁ m₂),
       ((extMap P b syn bev (x.wkClosed.subst Ξ_exp.letSubst)){rLs}).subst τ =
       ((extMap P b syn bev x){rLs}).wkClosed := fun x _ _ _ Ξ_exp τ => extMap_wkClosed_subst P b syn bev hlay x Ξ_exp τ
   have hLiftHeadRec : ∀ {nm : Name} {us : List ULevel} {ls : List (Level syn.universes.length)}
@@ -6184,7 +6184,7 @@ private theorem restoreConvAt_natLit (P : Pred) (b : BlockDecl) (syn : BlockSyn 
   unfold RestoreConvAt
   intro M I E₁ ρ₁ ρexp rLs hnd_rec blockLs g' n m₁ m₂ Ξ_exp Ξ φ e T τ hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
   have hLiftWkClosed : ∀ (x : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length 0)
-      {n m₁ m₂ : Nat} (Ξ_exp : LocalTele _ syn.universes.length n m₁) (τ : Subst _ syn.recUniverses.length m₁ m₂),
+      {n m₁ m₂ : Nat} (Ξ_exp : LocalContext _ syn.universes.length n m₁) (τ : Subst _ syn.recUniverses.length m₁ m₂),
       ((extMap P b syn bev (x.wkClosed.subst Ξ_exp.letSubst)){rLs}).subst τ =
       ((extMap P b syn bev x){rLs}).wkClosed := fun x _ _ _ Ξ_exp τ => extMap_wkClosed_subst P b syn bev hlay x Ξ_exp τ
   rw [OpenTerm.toGen, OpenTermH.mapHead, restoreExprT_natLit] at hrest; cases hrest
@@ -6218,7 +6218,7 @@ private theorem restoreConvAt_strLit (P : Pred) (b : BlockDecl) (syn : BlockSyn 
   unfold RestoreConvAt
   intro M I E₁ ρ₁ ρexp rLs hnd_rec blockLs g' n m₁ m₂ Ξ_exp Ξ φ e T τ hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
   have hLiftWkClosed : ∀ (x : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length 0)
-      {n m₁ m₂ : Nat} (Ξ_exp : LocalTele _ syn.universes.length n m₁) (τ : Subst _ syn.recUniverses.length m₁ m₂),
+      {n m₁ m₂ : Nat} (Ξ_exp : LocalContext _ syn.universes.length n m₁) (τ : Subst _ syn.recUniverses.length m₁ m₂),
       ((extMap P b syn bev (x.wkClosed.subst Ξ_exp.letSubst)){rLs}).subst τ =
       ((extMap P b syn bev x){rLs}).wkClosed := fun x _ _ _ Ξ_exp τ => extMap_wkClosed_subst P b syn bev hlay x Ξ_exp τ
   rw [OpenTerm.toGen, OpenTermH.mapHead, restoreExprT_strLit] at hrest; cases hrest
@@ -6338,29 +6338,29 @@ private theorem restoreConvAt_lam (P : Pred) (b : BlockDecl) (syn : BlockSyn b) 
       | last =>
         have hvar := hΓ'.var (Fin.last m₂)
         have hlast1 : (Ξ.snocVar eA').toCtx.get (Fin.last m₂) = (eA'.subst Ξ.letSubst).wk := by
-          simp [LocalTele.toCtx]
+          simp [LocalContext.toCtx]
         rw [hlast1] at hvar
         have hconvWk := hconvA.wk (t₁ := eA'.subst Ξ.letSubst)
         have hlast2 : (((extMapCtx P b syn bev (Ξ_exp.snocVar eA).toCtx){rLs}).get (Fin.last m₁)).subst (Subst.lift τ) =
             (((extMap P b syn bev (eA.subst Ξ_exp.letSubst)){rLs}).subst τ).wk := by
           have hget : ((extMapCtx P b syn bev (Ξ_exp.snocVar eA).toCtx){rLs}).get (Fin.last m₁) =
               ((extMap P b syn bev (eA.subst Ξ_exp.letSubst)){rLs}).wk := by
-            simp [LocalTele.toCtx, extMapCtx, axMapCtx, extMap]
+            simp [LocalContext.toCtx, extMapCtx, axMapCtx, extMap]
           rw [hget, Expr.wk_subst_lift]
         rw [hlast2]
-        simpa only [Subst.lift_last, LocalTele.toCtx] using Defeq.defeqDF hconvWk hvar
+        simpa only [Subst.lift_last, LocalContext.toCtx] using Defeq.defeqDF hconvWk hvar
       | cast v =>
         have h1 := (hτ_wf v).wk (t₁ := eA'.subst Ξ.letSubst)
         have hget : ((extMapCtx P b syn bev (Ξ_exp.snocVar eA).toCtx){rLs}).get v.castSucc =
             (((extMapCtx P b syn bev Ξ_exp.toCtx){rLs}).get v).wk := by
-          simp [LocalTele.toCtx, extMapCtx, axMapCtx]
+          simp [LocalContext.toCtx, extMapCtx, axMapCtx]
         rw [hget, Expr.wk_subst_lift]
-        simpa only [Subst.lift_castSucc, LocalTele.toCtx] using h1
+        simpa only [Subst.lift_castSucc, LocalContext.toCtx] using h1
     have hτ_comm' : ∀ v : Var (n + 1), ∃ Tv, E₁[(Ξ.snocVar eA').toCtx] ⊢
         (Ξ.snocVar eA').letSubst v ≡ ((extMap P b syn bev ((Ξ_exp.snocVar eA).letSubst v)){rLs}).subst (Subst.lift τ) : Tv := by
       intro v; cases v using Fin.lastCases with
       | last =>
-        simp only [LocalTele.letSubst, Subst.lift_last]
+        simp only [LocalContext.letSubst, Subst.lift_last]
         change ∃ Tv, E₁[(Ξ.snocVar eA').toCtx] ⊢ .var (Fin.last m₂) ≡ (Subst.lift τ) (Fin.last m₁) : Tv
         rw [Subst.lift_last]
         exact ⟨_, hΓ'.var (Fin.last m₂)⟩
@@ -6373,7 +6373,7 @@ private theorem restoreConvAt_lam (P : Pred) (b : BlockDecl) (syn : BlockSyn b) 
           rw [extMap, ← axMap_rename]
           change (((extMap P b syn bev (Ξ_exp.letSubst v)).wk){rLs}).subst (Subst.lift τ) = _
           rw [Expr.instL_wk, Expr.wk_subst_lift]; rfl
-        simpa only [LocalTele.toCtx, LocalTele.letSubst, Subst.lift_castSucc, hwk] using hv.wk (t₁ := eA'.subst Ξ.letSubst)
+        simpa only [LocalContext.toCtx, LocalContext.letSubst, Subst.lift_castSucc, hwk] using hv.wk (t₁ := eA'.subst Ξ.letSubst)
     have hCtxEq : CtxEquiv E₁ ((Ξ.snocVar eA').toCtx)
         (Ξ.toCtx.snoc (((extMap P b syn bev (eA.subst Ξ_exp.letSubst)){rLs}).subst τ)) :=
       .snoc (ctxEquiv_refl hΓ) (.single ⟨uA, hconvA⟩)
@@ -6425,29 +6425,29 @@ private theorem restoreConvAt_pi (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (
       | last =>
         have hvar := hΓ'.var (Fin.last m₂)
         have hlast1 : (Ξ.snocVar eA').toCtx.get (Fin.last m₂) = (eA'.subst Ξ.letSubst).wk := by
-          simp [LocalTele.toCtx]
+          simp [LocalContext.toCtx]
         rw [hlast1] at hvar
         have hconvWk := hconvA.wk (t₁ := eA'.subst Ξ.letSubst)
         have hlast2 : (((extMapCtx P b syn bev (Ξ_exp.snocVar eA).toCtx){rLs}).get (Fin.last m₁)).subst (Subst.lift τ) =
             (((extMap P b syn bev (eA.subst Ξ_exp.letSubst)){rLs}).subst τ).wk := by
           have hget : ((extMapCtx P b syn bev (Ξ_exp.snocVar eA).toCtx){rLs}).get (Fin.last m₁) =
               ((extMap P b syn bev (eA.subst Ξ_exp.letSubst)){rLs}).wk := by
-            simp [LocalTele.toCtx, extMapCtx, axMapCtx, extMap]
+            simp [LocalContext.toCtx, extMapCtx, axMapCtx, extMap]
           rw [hget, Expr.wk_subst_lift]
         rw [hlast2]
-        simpa only [Subst.lift_last, LocalTele.toCtx] using Defeq.defeqDF hconvWk hvar
+        simpa only [Subst.lift_last, LocalContext.toCtx] using Defeq.defeqDF hconvWk hvar
       | cast v =>
         have h1 := (hτ_wf v).wk (t₁ := eA'.subst Ξ.letSubst)
         have hget : ((extMapCtx P b syn bev (Ξ_exp.snocVar eA).toCtx){rLs}).get v.castSucc =
             (((extMapCtx P b syn bev Ξ_exp.toCtx){rLs}).get v).wk := by
-          simp [LocalTele.toCtx, extMapCtx, axMapCtx]
+          simp [LocalContext.toCtx, extMapCtx, axMapCtx]
         rw [hget, Expr.wk_subst_lift]
-        simpa only [Subst.lift_castSucc, LocalTele.toCtx] using h1
+        simpa only [Subst.lift_castSucc, LocalContext.toCtx] using h1
     have hτ_comm' : ∀ v : Var (n + 1), ∃ Tv, E₁[(Ξ.snocVar eA').toCtx] ⊢
         (Ξ.snocVar eA').letSubst v ≡ ((extMap P b syn bev ((Ξ_exp.snocVar eA).letSubst v)){rLs}).subst (Subst.lift τ) : Tv := by
       intro v; cases v using Fin.lastCases with
       | last =>
-        simp only [LocalTele.letSubst, Subst.lift_last]
+        simp only [LocalContext.letSubst, Subst.lift_last]
         change ∃ Tv, E₁[(Ξ.snocVar eA').toCtx] ⊢ .var (Fin.last m₂) ≡ (Subst.lift τ) (Fin.last m₁) : Tv
         rw [Subst.lift_last]
         exact ⟨_, hΓ'.var (Fin.last m₂)⟩
@@ -6460,7 +6460,7 @@ private theorem restoreConvAt_pi (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (
           rw [extMap, ← axMap_rename]
           change (((extMap P b syn bev (Ξ_exp.letSubst v)).wk){rLs}).subst (Subst.lift τ) = _
           rw [Expr.instL_wk, Expr.wk_subst_lift]; rfl
-        simpa only [LocalTele.toCtx, LocalTele.letSubst, Subst.lift_castSucc, hwk] using hv.wk (t₁ := eA'.subst Ξ.letSubst)
+        simpa only [LocalContext.toCtx, LocalContext.letSubst, Subst.lift_castSucc, hwk] using hv.wk (t₁ := eA'.subst Ξ.letSubst)
     have hCtxEq : CtxEquiv E₁ ((Ξ.snocVar eA').toCtx)
         (Ξ.toCtx.snoc (((extMap P b syn bev (eA.subst Ξ_exp.letSubst)){rLs}).subst τ)) :=
       .snoc (ctxEquiv_refl hΓ) (.single ⟨uA, hconvA⟩)
@@ -6498,15 +6498,15 @@ private theorem restoreConvAt_letE (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
         (Ξ.snocLet eA' eV').letSubst v ≡ ((extMap P b syn bev ((Ξ_exp.snocLet eA eV).letSubst v)){rLs}).subst τ : Tv := by
       intro v; cases v using Fin.lastCases with
       | last =>
-        simp only [LocalTele.toCtx, LocalTele.letSubst, Subst.extend_last]
+        simp only [LocalContext.toCtx, LocalContext.letSubst, Subst.extend_last]
         exact ⟨_, hconvV⟩
       | cast v =>
-        simp only [LocalTele.toCtx, LocalTele.letSubst, Subst.extend_castSucc]
+        simp only [LocalContext.toCtx, LocalContext.letSubst, Subst.extend_castSucc]
         exact hτ_comm v
     have hBInstEq : ((extMap P b syn bev (eB.subst (Ξ_exp.snocLet eA eV).letSubst)){rLs}).subst τ =
         (((extMap P b syn bev (eB.subst (Subst.lift Ξ_exp.letSubst))){rLs}).subst (Subst.lift τ)).inst
           (((extMap P b syn bev (eV.subst Ξ_exp.letSubst)){rLs}).subst τ) := by
-      rw [LocalTele.letSubst, ← subst_lift_inst, Expr.inst, extMap, ← axMap_subst, Expr.instL_subst, Expr.subst_subst]
+      rw [LocalContext.letSubst, ← subst_lift_inst, Expr.inst, extMap, ← axMap_subst, Expr.instL_subst, Expr.subst_subst]
       rw [Expr.inst, Expr.subst_subst]
       congr 1; funext w; cases w using Fin.lastCases with
       | last =>
@@ -6529,7 +6529,7 @@ private theorem restoreConvAt_letE (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     have hVTyL : E₁[Ξ.toCtx] ⊢ eV'.subst Ξ.letSubst : eA'.subst Ξ.letSubst :=
       Defeq.defeqDF hconvA.symm hconvV.left
     have hBInstL : E₁[Ξ.toCtx] ⊢ (eB'.subst (Subst.lift Ξ.letSubst)).inst (eV'.subst Ξ.letSubst) : r := by
-      simpa only [LocalTele.toCtx, LocalTele.letSubst, subst_lift_inst] using hconvB.left
+      simpa only [LocalContext.toCtx, LocalContext.letSubst, subst_lift_inst] using hconvB.left
     obtain ⟨uR, hRSort⟩ := hBInst.regular
     have hzetaL : E₁[Ξ.toCtx] ⊢
         .letE (eA'.subst Ξ.letSubst) (eV'.subst Ξ.letSubst) (eB'.subst (Subst.lift Ξ.letSubst)) ≡
@@ -6548,7 +6548,7 @@ private theorem restoreConvAt_letE (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
           (((extMap P b syn bev (eV.subst Ξ_exp.letSubst)){rLs}).subst τ) : r := by
       have h1 : (eB'.subst (Subst.lift Ξ.letSubst)).inst (eV'.subst Ξ.letSubst) =
           eB'.subst (Ξ.snocLet eA' eV').letSubst := by
-        simp [LocalTele.letSubst, subst_lift_inst]
+        simp [LocalContext.letSubst, subst_lift_inst]
       rw [h1, ← hBInstEq]; exact hconvB
     refine ⟨.letE tA tV tB, .letE eA' eV' eB', ?_, .letE hrdA hrdV hrdB, ?_⟩
     · change (GenTerm.toTerm? gA).bind (fun x => (GenTerm.toTerm? gV).bind fun y =>
@@ -6689,7 +6689,7 @@ private theorem restoreConvAt_proj (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
         exact (canonicalProjTerm_congr_maj hE₁ hΓ hconvS.symm hty).symm
 
 private theorem restoreConv_priv_head (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
-    {n m : Nat} {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m} {φ : Nat → Option (Var n)}
     {a : Nat} {ehd : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n}
     (hhdRd : Reads bev.fe.expEnv .all (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
       syn.universes bev.universes_nodup Ξ_exp φ
@@ -6857,8 +6857,8 @@ private theorem restoreConv_priv_main (P : Pred) (b : BlockDecl) (syn : BlockSyn
     let rLs := recLs P b syn bev hlay
     let hnd_rec := recUniverses_nodup P b syn hlay
     ∀ {n m₁ m₂ : Nat}
-      {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁}
-      {Ξ : LocalTele (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n m₂}
+      {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁}
+      {Ξ : LocalContext (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n m₂}
       {φ : Nat → Option (Var n)}
       {T : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length m₂}
       {τ : Subst (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length m₁ m₂}
@@ -7125,7 +7125,7 @@ private theorem restoreConvAt_priv (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
   intro M I E₁ ρ₁ ρexp rLs hnd_rec blockLs g' n m₁ m₂ Ξ_exp Ξ φ e T τ hrest hpriv hav hΓ hτ_wf hτ_comm hrd hty
   have hgenPLen : syn.genP.length = bev.fe.np := bev.reads.2.2.2.2.2.2.1.1
   have hLiftWkClosed : ∀ (x : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length 0)
-      {n m₁ m₂ : Nat} (Ξ_exp : LocalTele _ syn.universes.length n m₁) (τ : Subst _ syn.recUniverses.length m₁ m₂),
+      {n m₁ m₂ : Nat} (Ξ_exp : LocalContext _ syn.universes.length n m₁) (τ : Subst _ syn.recUniverses.length m₁ m₂),
       ((extMap P b syn bev (x.wkClosed.subst Ξ_exp.letSubst)){rLs}).subst τ =
       ((extMap P b syn bev x){rLs}).wkClosed := fun x _ _ _ Ξ_exp τ => extMap_wkClosed_subst P b syn bev hlay x Ξ_exp τ
   obtain ⟨a, us, hhdEq⟩ := hprivHead
@@ -7213,8 +7213,8 @@ theorem restoreExpr_reads_conv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
     let hnd_rec := recUniverses_nodup P b syn hlay
     let blockLs := syn.universes.map ULevel.param
     ∀ {t : OpenTerm} {g' : GenTerm} {n m₁ m₂ : Nat}
-      {Ξ_exp : LocalTele (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁}
-      {Ξ : LocalTele (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n m₂}
+      {Ξ_exp : LocalContext (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n m₁}
+      {Ξ : LocalContext (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n m₂}
       {φ : Nat → Option (Var n)}
       {e : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length n}
       {T : Expr (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length m₂}

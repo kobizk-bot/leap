@@ -16,7 +16,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Metalean
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes RawUnivDenotes fixedSpellings)
 open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_toRight ctxEquiv_toLeft substEquiv_symm substEquiv_lift substEquiv_extend canonicalProjTerm_typing_inv)
 
@@ -118,8 +118,8 @@ is well-typed in `Γ` where `(Ξ, Γ, sub)` are coupled by `CtxEquiv` and `Subst
 denotes the exact same `e'` under `Ξ`. -/
 theorem exprDenotes_retarget {L : LogicalWorld} {k n mt : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n}
-    {Ξ_t : LocalTele L.ζ L.ps.length k mt}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n}
+    {Ξ_t : Leap.EndStatement.LocalContext L.ζ L.ps.length k mt}
     {sub : Subst L.ζ L.ps.length k n}
     {φ : Std.U32 → Option (Var k)} {e : Std.U32} {e' : Expr L.ζ L.ps.length k}
     {T : Expr L.ζ L.ps.length n}
@@ -199,7 +199,7 @@ and `e₂` (under `Ξ₂`) of the same AST node `e`, substituted along `SubstEqu
 `sub₁, sub₂` coupled to `Ξ₁, Ξ₂`, are definitionally equal in `Γ`. -/
 theorem exprDenotes_unique_defeq_gen {L : LogicalWorld} {k n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ₁ Ξ₂ : LocalTele L.ζ L.ps.length k n}
+    {Ξ₁ Ξ₂ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n}
     {sub₁ sub₂ : Subst L.ζ L.ps.length k n}
     {φ : Std.U32 → Option (Var k)} {e : Std.U32} {e₁ e₂ : Expr L.ζ L.ps.length k}
     {T : Expr L.ζ L.ps.length n}
@@ -412,7 +412,7 @@ theorem exprDenotes_unique_defeq_gen {L : LogicalWorld} {k n : Nat}
 /-- Specialized `exprDenotes_unique_defeq` at a single `(Ξ, sub)`. -/
 theorem exprDenotes_unique_defeq {L : LogicalWorld} {k n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n}
     {sub : Subst L.ζ L.ps.length k n}
     {φ : Std.U32 → Option (Var k)} {e : Std.U32} {e₁ e₂ : Expr L.ζ L.ps.length k}
     {T : Expr L.ζ L.ps.length n}
@@ -486,7 +486,7 @@ binder depth `k`, both `(e'{ls}).subst σ₁` and `(e'{ls}).subst σ₂` are wel
 theorem exprDenotes_avoids_defeq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
     {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup} {k m n : Nat}
-    {Ξ : LocalTele L.ζ ps₀.length k m}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m}
     {φ : Std.U32 → Option (Var k)}
     {e : Std.U32} {e' : Expr L.ζ ps₀.length k}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
@@ -888,9 +888,9 @@ private theorem pisTo_exprDenotes {W : World} {g : GenContextC} {K : Std.U32 →
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
     {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup} {e t : Std.U32} {m : Nat}
     (hp : PisTo W e m t) :
-    ∀ {k m' : Nat} {Ξ : LocalTele L.ζ ps₀.length k m'} {e' : Expr L.ζ ps₀.length k},
+    ∀ {k m' : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m'} {e' : Expr L.ζ ps₀.length k},
       ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₀ hnd₀ Ξ (fun _ => none) e e' →
-      ∃ (k₂ m₂ : Nat) (Ξ₂ : LocalTele L.ζ ps₀.length k₂ m₂) (t' : Expr L.ζ ps₀.length k₂),
+      ∃ (k₂ m₂ : Nat) (Ξ₂ : Leap.EndStatement.LocalContext L.ζ ps₀.length k₂ m₂) (t' : Expr L.ζ ps₀.length k₂),
         ExprPis m e' t' ∧
         ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₀ hnd₀ Ξ₂ (fun _ => none) t t' := by
   induction hp with
@@ -915,9 +915,9 @@ private theorem lamsTo_exprDenotes {W : World} {g : GenContextC} {K : Std.U32 �
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
     {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup} {e body : Std.U32} {m : Nat}
     (hl : LamsTo W e m body) :
-    ∀ {k m' : Nat} {Ξ : LocalTele L.ζ ps₀.length k m'} {e' : Expr L.ζ ps₀.length k},
+    ∀ {k m' : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m'} {e' : Expr L.ζ ps₀.length k},
       ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₀ hnd₀ Ξ (fun _ => none) e e' →
-      ∃ (k₂ m₂ : Nat) (Ξ₂ : LocalTele L.ζ ps₀.length k₂ m₂) (body' : Expr L.ζ ps₀.length k₂),
+      ∃ (k₂ m₂ : Nat) (Ξ₂ : Leap.EndStatement.LocalContext L.ζ ps₀.length k₂ m₂) (body' : Expr L.ζ ps₀.length k₂),
         ExprLams m e' body' ∧
         ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₀ hnd₀ Ξ₂ (fun _ => none) body body' := by
   induction hl with

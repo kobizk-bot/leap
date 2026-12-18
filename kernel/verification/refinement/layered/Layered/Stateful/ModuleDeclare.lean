@@ -401,19 +401,19 @@ open scoped Model.ProofParts
 
 /-- An accepting source bind whose head also yields a fact for its continuation. -/
 private theorem accepting_bind_post {α β : Type} {x : Result α} {f : α → Result β} {a : α} {out : β}
-    {accepted P Q : Prop} (head : x = .ok a ∧ Q) (tail : Q → (accepted → f a = .ok out) ∧ P) :
-    (accepted → Aeneas.Std.bind x f = .ok out) ∧ P :=
+    {settledDecls P Q : Prop} (head : x = .ok a ∧ Q) (tail : Q → (settledDecls → f a = .ok out) ∧ P) :
+    (settledDecls → Aeneas.Std.bind x f = .ok out) ∧ P :=
   replay_source_accepting_bind head.1 (tail head.2)
 
 private theorem accepting_ite_pos {β : Type} {c : Prop} [Decidable c] {t e : Result β} {out : β}
-    {accepted P : Prop} (holds : c) (tail : (accepted → t = .ok out) ∧ P) :
-    (accepted → (if c then t else e) = .ok out) ∧ P := by
+    {settledDecls P : Prop} (holds : c) (tail : (settledDecls → t = .ok out) ∧ P) :
+    (settledDecls → (if c then t else e) = .ok out) ∧ P := by
   rw [ite_eq_left holds]
   exact tail
 
 private theorem accepting_ite_neg {β : Type} {c : Prop} [Decidable c] {t e : Result β} {out : β}
-    {accepted P : Prop} (fails : ¬c) (tail : (accepted → e = .ok out) ∧ P) :
-    (accepted → (if c then t else e) = .ok out) ∧ P := by
+    {settledDecls P : Prop} (fails : ¬c) (tail : (settledDecls → e = .ok out) ∧ P) :
+    (settledDecls → (if c then t else e) = .ok out) ∧ P := by
   rw [ite_eq_right fails]
   exact tail
 
@@ -672,7 +672,7 @@ resume_proof quotient_declare_twin_repM := by
   have quotBound := bounds₅ quot (.tail _ (.tail _ quotMem))
   have mkBound := bounds₅ mk (.tail _ List.mem_cons_self)
   have eqBound := bounds₅ eq List.mem_cons_self
-  obtain ⟨accepted, -, packed₆, -, shape₆⟩ := replayQuotientPrimitiveRunPacked rep₅.packed rowOK₅ quotBound mkBound
+  obtain ⟨settledDecls, -, packed₆, -, shape₆⟩ := replayQuotientPrimitiveRunPacked rep₅.packed rowOK₅ quotBound mkBound
     (by rintro _ ⟨⟩; exact eqBound) legal₁₀ primRun
   have checkedTrace : QuotientRefusalTrace s d spelling input₆ :=
     .checked eqTrace (.tail _ (.tail _ quotMem)) (.tail _ List.mem_cons_self) List.mem_cons_self legal₁₀ primRun
@@ -680,7 +680,7 @@ resume_proof quotient_declare_twin_repM := by
   case Err =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
     exact ⟨(fun refused => nomatch refused), fun _ _ => checkedTrace⟩
-  refine replay_source_accepting_bind (accepted rfl) ?_
+  refine replay_source_accepting_bind (settledDecls rfl) ?_
   clear * - kindEq display checkedTrace packed₆ shape₆ rep₅ legal₁₁ run
 
 finish_proof quotient_declare_twin_repM := by
@@ -1253,7 +1253,7 @@ private theorem quotient_type_nonroot_inner_success {blake3 : List UInt8 → Mod
   have packedRow := packed_quotient_row
     ⟨checkedRep.packed.keys.keys, checkedRep.packed.terms.phys, checkedRep.packed.termNames⟩ checkedSig rawKind (by decide)
   have canEncode : StdModel.strOfString "type" = .ok (toStr "type") := strOfString_toStr (lit_fits _ (by decide))
-  have accepted : RowOK checked.t checked.env row := by
+  have settledDecls : RowOK checked.t checked.env row := by
     refine ⟨closed, ?_, ?_, ?_, ?_, (fun _ _ _ => ⟨safe, total⟩), packedRow.names.1, ?_⟩
     · simp [rawKind]
     · simp [rawKind]
@@ -1280,7 +1280,7 @@ private theorem quotient_type_nonroot_inner_success {blake3 : List UInt8 → Mod
     subst e
     exact typeRoot
   have installFacts := checked_single_install_frame entry checkedRep
-    (repM_active_route_total checkedRep inv) packedRow accepted
+    (repM_active_route_total checkedRep inv) packedRow settledDecls
     (by intro impossible; rw [total] at impossible; cases impossible)
     (by simp [declMeta, rawKind]) rootOK rfl identity
     (SPOnly.refl checked) (RepStep.refl checked) installed counted
@@ -2153,9 +2153,9 @@ private theorem quotient_family_walk {s : parse.Input} {rows : U32 → Option en
         unfold env.Environment.impl.decls at mapAt
         cases Result.ok_injective mapAt
         obtain ⟨candidate, lookedUp, selected⟩ := bind_eq_ok selected
-        obtain ⟨accepted, test, selected⟩ := bind_eq_ok selected
+        obtain ⟨settledDecls, test, selected⟩ := bind_eq_ok selected
         have hit := (quotient_family_test packed.envRows lookedUp test).trans (unique e n us withinHead cell)
-        cases accepted with
+        cases settledDecls with
         | false =>
           have different : n ≠ family := fun same => Bool.noConfusion (hit.mpr same)
           simp only [Bool.false_eq_true, ↓reduceIte] at selected
@@ -3084,7 +3084,7 @@ private theorem quotient_member_nonroot_inner_success {blake3 : List UInt8 → M
       (kind : r.kind = .quotient (quotKindOfRaw qk) `Quot eq) :=
     ready.views.quotientDisplay h raw r (quotKindOfRaw qk) `Quot eq atRow denoted kind isMember
   obtain ⟨checked, checkedRep, grows, viewsEq, declsEq, modelRow, canonicalName,
-    accepted, typeRoot, familyOwner, step, postQuot, installed⟩ :=
+    settledDecls, typeRoot, familyOwner, step, postQuot, installed⟩ :=
     quotient_nonroot_member_prepared (blake3 := blake3) rep inv quot nonRoot isMember sigAt nodup rawKind safe total buckets ran
   have envCall := insert_decl_env installed
   obtain ⟨vacant, table, namesKept, _, keysKept, _⟩ := env_insert_rows checkedRep.packed.envRows envCall
@@ -3120,7 +3120,7 @@ private theorem quotient_member_nonroot_inner_success {blake3 : List UInt8 → M
     subst e
     exact typeRoot
   have installFacts := checked_single_install_frame entry checkedRep
-    (repM_active_route_total checkedRep inv) packedRow accepted
+    (repM_active_route_total checkedRep inv) packedRow settledDecls
     (by intro impossible; rw [total] at impossible; cases impossible)
     (by simp [declMeta, rawKind]) rootOK rfl identity
     (SPOnly.refl checked) (RepStep.refl checked) installed counted
@@ -3708,7 +3708,7 @@ private theorem quotient_root_member_prepared {blake3 : List UInt8 → Model.Dig
     quotient_root_ok ready sigAt.2.2 schema (fun _ => ⟨familyInstalled, familyVisible⟩)
       ctorFacts ⟨eqInstalledInModel, eqVisible⟩
   have modelRoot : k.isRoot = true := rep.views.rootEq.symm.trans root
-  have eqGood : IsEqName eq := by
+  have eqGood : Leap.Statement.MultiProcess.IsEqName eq := by
     obtain ⟨r, mem, _, related⟩ := hasFamily
     obtain ⟨entry, present, inEntry⟩ := Model.mem_logical_toK mem
     simpa only [modelRoot, ↓reduceIte] using quot entry present r inEntry .type fam eq related
@@ -3916,7 +3916,7 @@ private theorem quotient_member_root_inner_success {blake3 : List UInt8 → Mode
       (ready.views.rootEq.trans (rep.views.rootEq.symm.trans root)) fam eqName family owner
     exact ⟨disp, key, shown, actual, route⟩
   obtain ⟨checked, fam, equality, shown, checkedRep, grows, viewsEq, declsEq, modelRow, shownName, ⟨first, showed⟩,
-    accepted, typeRoot, step, postQuot, installed⟩ :=
+    settledDecls, typeRoot, step, postQuot, installed⟩ :=
     quotient_root_member_prepared (blake3 := blake3) rep inv quot root rootView isMember sigAt nodup rawKind
       safe total unprotected buckets tether ran
   have envCall := insert_decl_env installed
@@ -3953,7 +3953,7 @@ private theorem quotient_member_root_inner_success {blake3 : List UInt8 → Mode
     subst e
     exact typeRoot
   have installFacts := checked_single_install_frame entry checkedRep
-    (repM_active_route_total checkedRep inv) packedRow accepted
+    (repM_active_route_total checkedRep inv) packedRow settledDecls
     (by intro impossible; rw [total] at impossible; cases impossible)
     (by simp [declMeta, rawKind]) rootOK rfl identity
     (SPOnly.refl checked) (RepStep.refl checked) installed counted
@@ -4157,7 +4157,7 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
   obtain ⟨checked, eqName, eqKey, eqDisp, checkedRep, grows, viewsEq, declsEq, checkedSig,
     closed, arity, eq, eqVisible, schema, eqDisplay, eqDenoted, atEq, eqInstalled, eqSeen, installed⟩ :=
     quotient_type_checked_root rep inv root sigAt rawKind ran
-  have eqNameGood : IsEqName eqName := by
+  have eqNameGood : Leap.Statement.MultiProcess.IsEqName eqName := by
     rcases visible_constant_val atEq with same | ⟨key, resolved, rfl⟩
     · exact .inl (DenotesName.functional (same ▸ eqDenoted) eqDisplay)
     · exact checkedRep.views.eqCopyIsEqName eqKey eqDisp eqName (.inr (.inr resolved)) eqDisplay eqDenoted
@@ -4211,7 +4211,7 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
   have packedRow := packed_quotient_row
     ⟨checkedRep.packed.keys.keys, checkedRep.packed.terms.phys, checkedRep.packed.termNames⟩ checkedSig rawKind (by decide)
   have canEncode : StdModel.strOfString "type" = .ok (toStr "type") := strOfString_toStr (lit_fits _ (by decide))
-  have accepted : RowOK checked.t checked.env row := by
+  have settledDecls : RowOK checked.t checked.env row := by
     refine ⟨closed, ?_, ?_, ?_, ?_, (fun _ _ _ => ⟨safe, total⟩), packedRow.names.1, ?_⟩
     · simp [rawKind]
     · simp [rawKind]
@@ -4244,7 +4244,7 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
     subst e
     exact typeRoot
   have installFacts := checked_single_install_frame entry checkedRep
-    (repM_active_route_total checkedRep inv) packedRow accepted
+    (repM_active_route_total checkedRep inv) packedRow settledDecls
     (by intro impossible; rw [total] at impossible; cases impossible)
     (by simp [declMeta, rawKind]) rootOK rfl identity
     (SPOnly.refl checked) (RepStep.refl checked) installed counted
@@ -6758,7 +6758,7 @@ private theorem registered_eqCopyIsEqName
           (lookupModU32 out.views.copy_of c = .ok (some disp) ∨
            lookupModU32 out.views.minted c = .ok (some disp) ∨
            lookupModU32 out.views.«local» disp = .ok (some c)) →
-          DenotesName out disp `Eq → DenotesName out c cn → IsEqName cn := by
+          DenotesName out disp `Eq → DenotesName out c cn → Leap.Statement.MultiProcess.IsEqName cn := by
   intro actual disp nm hrt hdn hactDn
   by_cases hsame : actual = disp
   · subst actual; exact .inl (hactDn.functional hdn)
@@ -10065,8 +10065,8 @@ private theorem check_dependencies_repM_frame {s s' : parse.Input} {k : Model.KM
       rw [undo htx]
       exact hrep.marks.outermost empty }
   refine ⟨ht, he, views, rt, hrv, ?_, ?_⟩
-  · intro accepted
-    have success := accepted ▸ hcall
+  · intro settledDecls
+    have success := settledDecls ▸ hcall
     have hw := hrep.packed.terms.phys.store.terms.store
     have hcd := hrep.packed.terms.phys.store.cellsDecode
     have hkt := hrep.packed.keys.keys.tables
@@ -11822,7 +11822,7 @@ private theorem quotient_declare_inner_twin {s before : parse.Input} {k : Model.
     into_decl_denotes_of_arenas ⟨hp.keys.keys, hp.terms.phys, hp.termNames⟩ sourceLower
   have valid : (quotKindOfStr? tag).isSome := by rw [lowered_quotient_tag spelled converted]; rfl
   obtain ⟨⟨res, s₁⟩, q₂, declareRun, finishRun⟩ := body_bind_ok run
-  obtain ⟨accepted, refused⟩ := quotient_declare_twin_repM rep rowSig kindEq valid legal₁ declareRun
+  obtain ⟨settledDecls, refused⟩ := quotient_declare_twin_repM rep rowSig kindEq valid legal₁ declareRun
   have fin : parse.Input.finish_package s₁ res = .ok (answer, before) := (body_lift_ok finishRun).1
   have shape := fin
   unfold parse.Input.finish_package at shape
@@ -11835,7 +11835,7 @@ private theorem quotient_declare_inner_twin {s before : parse.Input} {k : Model.
     cases u
     simp only [lift, bind_ok] at shape
     obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective shape)
-    exact ⟨fun _ => Layered.Check.bind_ok_of (accepted rfl) fin, fun _ impossible => nomatch impossible⟩
+    exact ⟨fun _ => Layered.Check.bind_ok_of (settledDecls rfl) fin, fun _ impossible => nomatch impossible⟩
 
 /-- Remaining open leaf for the fresh generated `.Quotient` declaration arm under `RepM`.
 Identical redeclaration, early refusals, failed-input refusal, fresh `.Inductive` blocks, fresh
@@ -11964,7 +11964,7 @@ theorem declare_noninductive_repM_runP {blake3 : List UInt8 → Model.Digest}
         exact declare_unflagged_inner_run (blake3 := blake3) (.inr (.inr (.inr ⟨sig, val, rfl⟩)))
           hrep hinv hquot hnames htaken hroot hscreen hid hq hinner hregOk hregSkip htx
     | Quotient _ _ =>
-      obtain ⟨accepted, refused⟩ := quotient_declare_inner_twin hrep hid hq hinner
+      obtain ⟨settledDecls, refused⟩ := quotient_declare_inner_twin hrep hid hq hinner
       obtain ⟨hrEq, hs'Eq⟩ := transaction_result_eq htx
       cases answer with
       | Err err =>
@@ -11983,7 +11983,7 @@ theorem declare_noninductive_repM_runP {blake3 : List UInt8 → Model.Digest}
         rw [hs'Eq2]
         obtain ⟨k', g', d, hmarksEq, hden, hstep, hgrow, hquot', hroute, hrep'⟩ :=
           quotient_declaration_inner_success (blake3 := blake3) hrep hinv hquot hnames htaken hroot hscreen hid
-            (accepted rfl) (hregOk rfl) (fun hskip => hregSkip (.inr hskip))
+            (settledDecls rfl) (hregOk rfl) (fun hskip => hregSkip (.inr hskip))
         exact ⟨k', g', hmarksEq, hgrow, fun _ => ⟨d, hden, hquot', hroute, hstep, hrep'⟩,
           fun _ h => by cases h⟩
 

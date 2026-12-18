@@ -1,4 +1,5 @@
 import Layered.Check.BlockSpell
+import LeapRefinement.Statement.MultiProcessAPI
 import Layered.Check.ModuleOwnerTrace
 import Layered.Check.MapSpec
 import Layered.Check.JobsReady
@@ -101,31 +102,10 @@ open Leap.Refinement.Terms (FlatBaseOK termLen map_insert_flat map_remove_flat a
 open Leap.Image (FileSink SinkFollows)
 open Leap.Host.Transfer (ArcReplyOK)
 open Leap.Host (Cursor AllReplies)
-open Leap.Statement (pureSignature ReplyState SimpleReplies pureSessionProgram pureClosures FreshDraw)
+open Leap.Statement hiding Declared
 open Leap.Host.PureRun
 
 /-! ### 1. M6 ABI decoding helpers -/
-
-/-- Convert a 32-byte Aeneas array into `Model.Digest` (`Vector UInt8 32`). -/
-def digestOfArray (a : Array Std.U8 32#usize) : Model.Digest :=
-  ⟨(a.val.map fun b => UInt8.ofNat b.val).toArray, by simp [a.property]⟩
-
-/-- Convert a `List Std.U8` into `List UInt8`. -/
-def bytesOfU8List (bs : List Std.U8) : List UInt8 :=
-  bs.map fun b => UInt8.ofNat b.val
-
-/-- Convert a `UInt8` into an Aeneas `Std.U8`. -/
-def u8OfUInt8 (b : UInt8) : Std.U8 :=
-  UScalar.ofNatCore b.toNat b.toBitVec.isLt
-
-/-- The extraction's BLAKE3 digest (`FunsExternal.lean:1046`), returning `Model.Digest` for every
-slice representable in `Usize.max`. -/
-noncomputable def blake3M6 (bytes : List UInt8) : Model.Digest :=
-  if h : bytes.length ≤ Usize.max then
-    let bs : Slice Std.U8 := Slice.from (bytes.map u8OfUInt8) (by simpa using h)
-    digestOfArray (parse.artifact.io.blake3Digest bs)
-  else
-    Vector.replicate 32 0
 
 /-- Seekable in-memory byte buffer modeling `BufWriter<File>` on a fresh `Staged` temp file
 (`snapshot.rs:49-91`, `flat/writer.rs:20, 79-82`) when all write/seek/flush/rename calls succeed. -/
@@ -153,14 +133,14 @@ example : ByteBuf.writeBytes { bytes := [], pos := 3 } ([] : List UInt8) = { byt
 overflow (never hit on the `.Ok` path). -/
 def ByteBuf.writeInst (ioErr : core.io.error.Error) : core.io.write.Write ByteBuf where
   write' buf sl :=
-    let src := bytesOfU8List sl.val
+    let src := MultiProcess.bytesOfU8List sl.val
     if buf.pos + src.length ≤ U64.max ∧ src.length ≤ Usize.max then
       .ok (.Ok ⟨BitVec.ofNat System.Platform.numBits src.length⟩, buf.writeBytes src)
     else
       .ok (.Err ioErr, buf)
   flush buf := .ok (.Ok (), buf)
   write_all buf sl :=
-    let src := bytesOfU8List sl.val
+    let src := MultiProcess.bytesOfU8List sl.val
     if buf.pos + src.length ≤ U64.max then
       .ok (.Ok (), buf.writeBytes src)
     else
@@ -184,20 +164,16 @@ def ByteBuf.seekInst (ioErr : core.io.error.Error) : core.io.seek.Seek ByteBuf w
     else
       .ok (.Err ioErr, buf)
 
-/-- Immutable `Backing` trait object carrying a mapped flat-image byte slice. -/
-abbrev Backing :=
-  alloc.sync.Arc (Dyn (fun (_dyn : Type) => core.convert.AsRef _dyn (Slice Std.U8)))
-
 /-- `backing` exposes the byte slice `bytes` via its pure `AsRef<[u8]>` trait object. -/
-def BackingBytes (backing : Backing) (bytes : List UInt8) : Prop :=
+def BackingBytes (backing : MultiProcess.Backing) (bytes : List UInt8) : Prop :=
   ∃ s : Slice Std.U8, (alloc.sync.Arc.deref backing).inst.as_ref (alloc.sync.Arc.deref backing).value = .ok s ∧
-    bytesOfU8List s.val = bytes
+    MultiProcess.bytesOfU8List s.val = bytes
 
 /-- `backing` exposes `bytes` exactly when the handle on it (`Mapped::new`) reads them back (`Mapped::read`). -/
-theorem backingBytes_iff_mapped (backing : Backing) (bytes : List UInt8) :
+theorem backingBytes_iff_mapped (backing : MultiProcess.Backing) (bytes : List UInt8) :
     BackingBytes backing bytes ↔
       ∃ m s, _root_.flat.mapped.Mapped.new backing = .ok m ∧ _root_.flat.mapped.Mapped.read m = .ok s ∧
-        bytesOfU8List s.val = bytes := by
+        MultiProcess.bytesOfU8List s.val = bytes := by
   constructor
   · rintro ⟨s, h, hb⟩
     exact ⟨_, s, rfl, h, hb⟩
@@ -205,12 +181,6 @@ theorem backingBytes_iff_mapped (backing : Backing) (bytes : List UInt8) :
     simp only [_root_.flat.mapped.Mapped.new] at hn
     cases Result.ok_injective hn
     exact ⟨s, hr, hb⟩
-
-/-- Convert an Aeneas `parse.artifact.manifest.Provenance` into `Model.Provenance`. -/
-def provenanceOfRaw : parse.artifact.manifest.Provenance → Model.Provenance
-  | .Source => .source
-  | .StandIn => .standIn
-  | .StockBootstrap => .stockBootstrap
 
 /-- Convert an Aeneas `parse.artifact.manifest.Provenance` into `ModuleWire.Provenance`. -/
 def wireProvenanceOfRaw : parse.artifact.manifest.Provenance → ModuleWire.Provenance
@@ -315,8 +285,8 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
     (M : Model.ModuleArg) : Prop where
   indexEq : UInt32.ofNat raw.index.val = M.index
   nameEq : strToUTF8? raw.«name» = some M.name
-  toolchainEq : digestOfArray raw.toolchain = M.toolchain
-  importsEq : raw.imports.val.map (fun imp => (UInt32.ofNat imp.module.val, digestOfArray imp.hash)) =
+  toolchainEq : MultiProcess.digestOfArray raw.toolchain = M.toolchain
+  importsEq : raw.imports.val.map (fun imp => (UInt32.ofNat imp.module.val, MultiProcess.digestOfArray imp.hash)) =
     M.imports
   axiomsLen : raw.partial_axioms.val.length = M.partialAxioms.length
   axiomsDen : ∀ (i : Nat) (rawPair : U32 × U32) (mPair : Model.ModIdx × Model.Name),
@@ -565,9 +535,9 @@ lookups, and closed non-polymorphic levels (`LevelClosedA`). -/
 def InstalledArtifactMatches (s : parse.Input) (rawArt : parse.artifact.Installed)
     (art : Model.Installed) : Prop :=
   strToUTF8? rawArt.«name» = some art.name ∧
-  digestOfArray rawArt.hash = art.hash ∧
-  digestOfArray rawArt.toolchain = art.toolchain ∧
-  provenanceOfRaw rawArt.provenance = art.provenance ∧
+  MultiProcess.digestOfArray rawArt.hash = art.hash ∧
+  MultiProcess.digestOfArray rawArt.toolchain = art.toolchain ∧
+  MultiProcess.provenanceOfRaw rawArt.provenance = art.provenance ∧
   rawArt.direct.val.map (fun x => UInt32.ofNat x.val) = art.direct ∧
   (∃ cnt, storage.packed.MappedArtifactRows.declaration_count rawArt.rows = .ok cnt ∧
     cnt.val = art.rows.length ∧
@@ -863,10 +833,6 @@ def fixedSupportNames : List Model.Name :=
   [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.false, `Bool.true,
    `String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons]
 
-/-- `Eq`, or a copy of it (`parse/views.rs:28, 744-747`). -/
-def IsEqName (n : Model.Name) : Prop :=
-  n = `Eq ∨ ∃ k : Nat, n = .num (.str `Eq "_leap_copy") k
-
 /-- Full view-layer simulation invariant replacing `ViewsIdle`:
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
 module registry, `native_modules`/`native_indices`, `artifacts`, `owners`, active view & closures,
@@ -1008,7 +974,7 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
       (lookupModU32 s.views.copy_of c = .ok (some disp) ∨
        lookupModU32 s.views.minted c = .ok (some disp) ∨
        lookupModU32 s.views.«local» disp = .ok (some c)) →
-      DenotesName s disp `Eq → DenotesName s c cn → IsEqName cn
+      DenotesName s disp `Eq → DenotesName s c cn → MultiProcess.IsEqName cn
   /-- `.anonymous` is never copied or minted in `local`, `minted`, or `copy_of` (in either root or
   non-root inputs: `NameKey.Root` has no proper prefix, is never installed, and is not protected). -/
   anonNotCopied : ∀ disp actual,
@@ -1586,7 +1552,7 @@ structure RepMFailed (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat)
 /-- Every quotient row in `es` resolves its equality to `Eq` or a copy of `Eq`
  (`views.rs:745-748`). -/
 def QuotEqName (es : List Model.Entry) : Prop :=
-  ∀ e ∈ es, ∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → IsEqName eqName
+  ∀ e ∈ es, ∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → MultiProcess.IsEqName eqName
 
 /-- Exact M6 quotient equality invariant (`quotient.rs:47-50, 59, 245-248`, `views.rs:745-748`):
 every quotient row resolves its equality to `Eq` or a copy of `Eq` in a root input, and to
@@ -1595,7 +1561,7 @@ exact `` `Eq `` in a non-root input. Committing writers, `writeBootstrap`, and `
 def QuotEqNameM6 (k : Model.KM) : Prop :=
   ∀ e ∈ k.entries, ∀ r ∈ e.rows, ∀ qk fam eqName,
     r.kind = .quotient qk fam eqName →
-      if k.isRoot then IsEqName eqName else fam = `Quot ∧ eqName = `Eq
+      if k.isRoot then MultiProcess.IsEqName eqName else fam = `Quot ∧ eqName = `Eq
 
 theorem QuotEqNameM6.init (isRoot : Bool) : QuotEqNameM6 (Model.KM.init isRoot) := by
   intro e he
@@ -4140,8 +4106,8 @@ theorem select_partial_axioms_loop_spec (arc : ArcGetMutLaw)
             | some row =>
               rw [atKey] at call
               obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
-              have accepted : verdict = .Ok row := Result.ok_injective returned |>.symm
-              subst accepted
+              have settledDecls : verdict = .Ok row := Result.ok_injective returned |>.symm
+              subst settledDecls
               simp only [lift, alloc.sync.Arc.clone, bind_ok] at call
               split at call
               · rename_i partialAt
@@ -5807,8 +5773,8 @@ theorem select_partial_axioms_loop_full {current : U32} {message : Str}
             | some row =>
               rw [atKey] at call
               obtain ⟨verdict, returned, call⟩ := bind_eq_ok call
-              have accepted : verdict = .Ok row := (Result.ok_injective returned).symm
-              subst accepted
+              have settledDecls : verdict = .Ok row := (Result.ok_injective returned).symm
+              subst settledDecls
               simp only [lift, alloc.sync.Arc.clone, bind_ok] at call
               split at call
               · rename_i partialAt
@@ -15020,7 +14986,7 @@ private theorem viewNameState_eqCopyIsEqName {s s' : parse.Input} {k : Model.KM}
       (lookupModU32 s'.views.copy_of c = .ok (some disp) ∨
        lookupModU32 s'.views.minted c = .ok (some disp) ∨
        lookupModU32 s'.views.«local» disp = .ok (some c)) →
-      DenotesName s' disp `Eq → DenotesName s' c cn → IsEqName cn := by
+      DenotesName s' disp `Eq → DenotesName s' c cn → MultiProcess.IsEqName cn := by
   have hcopyOf : s'.views.copy_of = s.views.copy_of := congrArg (·.views.copy_of) shape
   exact fun c disp cn hrt hdisp hc => by
       rcases hbranch with ⟨hveq, -, -⟩ | hmut
@@ -20165,7 +20131,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
       · exact keptCandidate disp shown (.inr ⟨cs, got, member⟩)
   · intro c disp cn route dispName actualName
     have inferName (source : lookupModU32 s.views.copy_of c = .ok (some disp) ∨
-        lookupModU32 s.views.minted c = .ok (some disp)) : IsEqName cn :=
+        lookupModU32 s.views.minted c = .ok (some disp)) : MultiProcess.IsEqName cn :=
       prior.views.eqCopyIsEqName c disp cn (source.imp id Or.inl) (dispName.mono back) (actualName.mono back)
     rcases route with copy | mint | localRoute
     · exact inferName (copySource copy)
@@ -27147,7 +27113,7 @@ theorem rollback_module_artifact_sim {blake3 : List UInt8 → Model.Digest}
       simp only [stack, List.map_cons] at desc
       exact (List.pairwise_cons.mp desc).1 _ List.mem_cons_self
     rw [rollbackModel_twice order hmkArt orderArt] at second
-    have accepted : r = .Ok () := by
+    have settledDecls : r = .Ok () := by
       unfold parse.artifact.Input.rollback_module_artifact at hcall
       rw [inner, bind_ok] at hcall
       change parse.transaction.Input.rollback mid mcp.publication = .ok (r, s') at hcall
@@ -27196,7 +27162,7 @@ private theorem mapGet_lookupArtifact
 -- `RepViews.artifactsMatch` unfolds several large record projections in one goal.
 private theorem directImportAt_to_sim {s : parse.Input} {k : Model.KM}
     {rows : U32 → Option env.Decl} (hv : RepViews s k rows)
-    {tc : Array Std.U8 32#usize} {M : Model.ModuleArg} (htool : digestOfArray tc = M.toolchain)
+    {tc : Array Std.U8 32#usize} {M : Model.ModuleArg} (htool : MultiProcess.digestOfArray tc = M.toolchain)
     {request : parse.artifact.manifest.Import} {art : alloc.sync.Arc parse.artifact.Installed}
     (h : Layered.Check.ModuleCodec.DirectImportAt s tc request art) :
     ∃ (idx32 : U32) (mArt : Model.Installed),
@@ -27204,8 +27170,8 @@ private theorem directImportAt_to_sim {s : parse.Input} {k : Model.KM}
       lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
       k.artifactOf (UInt32.ofNat request.module.val) = some mArt ∧
       strToUTF8? art.«name» = some mArt.name ∧
-      digestOfArray art.hash = mArt.hash ∧ mArt.hash = digestOfArray request.hash ∧
-      digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain := by
+      MultiProcess.digestOfArray art.hash = mArt.hash ∧ mArt.hash = MultiProcess.digestOfArray request.hash ∧
+      MultiProcess.digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain := by
   obtain ⟨hget, hhash, htc⟩ := h
   have hget' : lookupArtifactMap s.views.artifacts request.module = .ok (some art) := by
     rw [← mapGet_lookupArtifact]; exact hget
@@ -27238,8 +27204,8 @@ theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGho
     (hrep : RepM s k g ctr)
     (hidx : UInt32.ofNat rawMod.index.val = M.index)
     (hname : strToUTF8? rawMod.«name» = some M.name)
-    (htool : digestOfArray rawMod.toolchain = M.toolchain)
-    (himpEq : rawMod.imports.val.map (fun imp => (UInt32.ofNat imp.module.val, digestOfArray imp.hash)) =
+    (htool : MultiProcess.digestOfArray rawMod.toolchain = M.toolchain)
+    (himpEq : rawMod.imports.val.map (fun imp => (UInt32.ofNat imp.module.val, MultiProcess.digestOfArray imp.hash)) =
       M.imports)
     (hcall : parse.artifact.Input.artifact_commit_imports s rawMod = .ok (.Ok imports)) :
     k.nativeNameOf M.index = some M.name ∧
@@ -27253,8 +27219,8 @@ theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGho
           lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
           k.artifactOf imp.1 = some mArt ∧
           strToUTF8? art.«name» = some mArt.name ∧
-          digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
-          digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+          MultiProcess.digestOfArray art.hash = mArt.hash ∧ mArt.hash = imp.2 ∧
+          MultiProcess.digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
       imports.modules.val M.imports := by
   unfold parse.artifact.Input.artifact_commit_imports at hcall
   obtain ⟨cur, hcur, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
@@ -27349,8 +27315,8 @@ theorem artifact_commit_imports_sim {s : parse.Input} {k : Model.KM} {g : RepGho
                     lookupArtifactMap s.views.artifacts idx32 = .ok (some art) ∧
                     k.artifactOf (UInt32.ofNat imp.module.val) = some mArt ∧
                     strToUTF8? art.«name» = some mArt.name ∧
-                    digestOfArray art.hash = mArt.hash ∧ mArt.hash = digestOfArray imp.hash ∧
-                    digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
+                    MultiProcess.digestOfArray art.hash = mArt.hash ∧ mArt.hash = MultiProcess.digestOfArray imp.hash ∧
+                    MultiProcess.digestOfArray art.toolchain = mArt.toolchain ∧ mArt.toolchain = M.toolchain)
                 val.modules.val rawMod.imports.val :=
               (forall₂_flip hmods).imp (fun art imp h => directImportAt_to_sim hrep.views htool h)
             exact forall₂_map_right hstep
@@ -27568,8 +27534,8 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
       lookupArtifactMap enc.input.views.artifacts idx32 = .ok (some art) ∧
       k.artifactOf (UInt32.ofNat idx32.val) = some mArt ∧
       strToUTF8? art.«name» = some mArt.name ∧
-      digestOfArray art.hash = mArt.hash ∧
-      digestOfArray art.toolchain = mArt.toolchain ∧
+      MultiProcess.digestOfArray art.hash = mArt.hash ∧
+      MultiProcess.digestOfArray art.toolchain = mArt.toolchain ∧
       ∀ (i : Usize) (h : U32),
         storage.packed.MappedArtifactRows.declaration art.rows i = .ok (some h) →
         DenotesName enc.input h (deps slot i.val)
@@ -27601,17 +27567,17 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
   namesTableOK :
     ∃ (recs : List ModuleWire.NameRec) (decNames : Array Model.Name),
       ModuleWire.readMany enc.rows.names.val.length ModuleWire.readName
-        (bytesOfU8List enc.names.bytes.val) = some (recs, []) ∧
+        (MultiProcess.bytesOfU8List enc.names.bytes.val) = some (recs, []) ∧
       Model.decodeNameTable recs = some decNames ∧
       List.Forall₂ (DenotesName enc.input) enc.rows.names.val decNames.toList
   levelsTableOK :
     ∃ (nRecs : List ModuleWire.NameRec) (decNames : Array Model.Name)
       (lRecs : List ModuleWire.LevelRec) (decLevels : Array Model.ULevel),
       ModuleWire.readMany enc.rows.names.val.length ModuleWire.readName
-        (bytesOfU8List enc.names.bytes.val) = some (nRecs, []) ∧
+        (MultiProcess.bytesOfU8List enc.names.bytes.val) = some (nRecs, []) ∧
       Model.decodeNameTable nRecs = some decNames ∧
       ModuleWire.readMany enc.rows.levels.val.length ModuleWire.readLevel
-        (bytesOfU8List enc.levels.bytes.val) = some (lRecs, []) ∧
+        (MultiProcess.bytesOfU8List enc.levels.bytes.val) = some (lRecs, []) ∧
       Model.decodeLevelTable decNames lRecs = some decLevels ∧
       List.Forall₂ (DenotesLevel enc.input) enc.rows.levels.val decLevels.toList
   termsTableOK :
@@ -27619,13 +27585,13 @@ structure EncoderStateOK (enc : parse.artifact.arena.Encoder) (k : Model.KM) (M 
       (lRecs : List ModuleWire.LevelRec) (decLevels : Array Model.ULevel)
       (tRecs : List ModuleWire.TermRec) (decTerms : Array Model.STerm),
       ModuleWire.readMany enc.rows.names.val.length ModuleWire.readName
-        (bytesOfU8List enc.names.bytes.val) = some (nRecs, []) ∧
+        (MultiProcess.bytesOfU8List enc.names.bytes.val) = some (nRecs, []) ∧
       Model.decodeNameTable nRecs = some decNames ∧
       ModuleWire.readMany enc.rows.levels.val.length ModuleWire.readLevel
-        (bytesOfU8List enc.levels.bytes.val) = some (lRecs, []) ∧
+        (MultiProcess.bytesOfU8List enc.levels.bytes.val) = some (lRecs, []) ∧
       Model.decodeLevelTable decNames lRecs = some decLevels ∧
       ModuleWire.readMany enc.rows.terms.val.length ModuleWire.readTerm
-        (bytesOfU8List enc.terms.bytes.val) = some (tRecs, []) ∧
+        (MultiProcess.bytesOfU8List enc.terms.bytes.val) = some (tRecs, []) ∧
       Model.decodeTermTable decLevels tRecs = some decTerms ∧
       (∀ st ∈ decTerms.toList, STermRefsAllocated enc ownNames st) ∧
       List.Forall₂ (fun h st => DenotesTerm enc.input h (st.inst ownFn deps))
@@ -28552,7 +28518,7 @@ theorem pappReadName : PApp readName := pappBind pappReadByte pappReadName_arm
 
 /-! ## Wire rows and `Model.lookupSelf` -/
 
-theorem writerBytes_eq (w : Writer) : writerBytes w = bytesOfU8List w.bytes.val := rfl
+theorem writerBytes_eq (w : Writer) : writerBytes w = MultiProcess.bytesOfU8List w.bytes.val := rfl
 
 theorem wireRow_index_toNat (row : parse.artifact.wire.Row) :
     (wireRow row).index.toNat = row.index.val := by
@@ -28821,7 +28787,7 @@ theorem reads_readMany_one {α : Type} {f : WField α} {bs : WireBytes} {x : α}
 def NameTableDecodes (enc : Encoder) (acc : Array Model.Name)
     (recs : List ModuleWire.NameRec) : Prop :=
   ModuleWire.readMany enc.rows.names.val.length ModuleWire.readName
-      (bytesOfU8List enc.names.bytes.val) = some (recs, []) ∧
+      (MultiProcess.bytesOfU8List enc.names.bytes.val) = some (recs, []) ∧
     Model.decodeNameTable recs = some acc ∧
     List.Forall₂ (DenotesName enc.input) enc.rows.names.val acc.toList
 
@@ -28854,14 +28820,14 @@ theorem nameWriteSteps_decode {before final : Encoder} (steps : NameWriteSteps b
       · simp only [setNames]
         have hlen : handles.val.length = before0.rows.names.val.length + 1 := by
           rw [appended]; simp
-        have hb : bytesOfU8List nmWriter.bytes.val
-            = bytesOfU8List before0.names.bytes.val ++ newBytes := hfb
+        have hb : MultiProcess.bytesOfU8List nmWriter.bytes.val
+            = MultiProcess.bytesOfU8List before0.names.bytes.val ++ newBytes := hfb
         have hfirst : reads (readMany before0.rows.names.val.length readName)
-            (bytesOfU8List before0.names.bytes.val ++ newBytes) recs newBytes :=
+            (MultiProcess.bytesOfU8List before0.names.bytes.val ++ newBytes) recs newBytes :=
           pappReadMany (n := before0.rows.names.val.length) pappReadName
-            (bytesOfU8List before0.names.bytes.val) recs ([] : WireBytes) hread newBytes
+            (MultiProcess.bytesOfU8List before0.names.bytes.val) recs ([] : WireBytes) hread newBytes
         have hcomb : reads (readMany (before0.rows.names.val.length + 1) readName)
-            (bytesOfU8List before0.names.bytes.val ++ newBytes) (recs ++ [row])
+            (MultiProcess.bytesOfU8List before0.names.bytes.val ++ newBytes) (recs ++ [row])
             ([] : WireBytes) :=
           readMany_append_of_reads hfirst
             (reads_readMany_one (by simpa using hfread ([] : WireBytes)))
@@ -29633,7 +29599,7 @@ theorem decodeTermTable_mono {levels levels' : Array Model.ULevel}
 def LevelTableDecodes (enc : Encoder) (names : Array Model.Name)
     (lacc : Array Model.ULevel) (recs : List ModuleWire.LevelRec) : Prop :=
   ModuleWire.readMany enc.rows.levels.val.length ModuleWire.readLevel
-      (bytesOfU8List enc.levels.bytes.val) = some (recs, []) ∧
+      (MultiProcess.bytesOfU8List enc.levels.bytes.val) = some (recs, []) ∧
     Model.decodeLevelTable names recs = some lacc ∧
     List.Forall₂ (DenotesLevel enc.input) enc.rows.levels.val lacc.toList
 
@@ -29686,23 +29652,23 @@ theorem levelWriteSteps_decode {before final : Encoder} (steps : LevelWriteSteps
       levelFieldWrites_decoded cell memoN1 memoL hfor hnamesFor1 fields hrec
     obtain ⟨newBytes, hfb, hfread⟩ := hfield
     have hfirst : reads (readMany before.rows.levels.val.length readLevel)
-        (bytesOfU8List before.levels.bytes.val ++ newBytes) lrecs newBytes :=
+        (MultiProcess.bytesOfU8List before.levels.bytes.val ++ newBytes) lrecs newBytes :=
       pappReadMany (n := before.rows.levels.val.length) pappReadLevel
-        (bytesOfU8List before.levels.bytes.val) lrecs ([] : WireBytes) hread newBytes
+        (MultiProcess.bytesOfU8List before.levels.bytes.val) lrecs ([] : WireBytes) hread newBytes
     have hcomb : reads (readMany (before.rows.levels.val.length + 1) readLevel)
-        (bytesOfU8List before.levels.bytes.val ++ newBytes) (lrecs ++ [row])
+        (MultiProcess.bytesOfU8List before.levels.bytes.val ++ newBytes) (lrecs ++ [row])
         ([] : WireBytes) :=
       readMany_append_of_reads hfirst
         (reads_readMany_one (by simpa using hfread ([] : WireBytes)))
-    have hb : bytesOfU8List written.levels.bytes.val
-        = bytesOfU8List before.levels.bytes.val ++ newBytes := hfb
+    have hb : MultiProcess.bytesOfU8List written.levels.bytes.val
+        = MultiProcess.bytesOfU8List before.levels.bytes.val ++ newBytes := hfb
     have ltab2 : LevelTableDecodes
         { written with
           rows := { written.rows with levels := levels, level_parameters := parameters }
           level_ids := memo } names1 (lacc.push u) (lrecs ++ [row]) := by
       refine ⟨?_, ?_, ?_⟩
       · change ModuleWire.readMany levels.val.length ModuleWire.readLevel
-          (bytesOfU8List written.levels.bytes.val) = some (lrecs ++ [row], [])
+          (MultiProcess.bytesOfU8List written.levels.bytes.val) = some (lrecs ++ [row], [])
         rw [appendAt, List.length_append, List.length_singleton, wLevels, hb]
         exact hcomb
       · show Model.decodeLevelTable names1 (lrecs ++ [row]) = some (lacc.push u)
@@ -30556,7 +30522,7 @@ theorem encoder_tables_self_only {enc : parse.artifact.arena.Encoder}
     (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.write_tables enc w = .ok (.Ok (), w')) :
     ∃ suffix names levels decNames decLevels,
-      bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ suffix ∧
+      MultiProcess.bytesOfU8List w'.bytes.val = MultiProcess.bytesOfU8List w.bytes.val ++ suffix ∧
       (do
         let (ns, rest) ← ModuleWire.readVec 1 ModuleWire.readName suffix
         let (ls, rest') ← ModuleWire.readVec 1 ModuleWire.readLevel rest
@@ -30580,8 +30546,8 @@ theorem encoder_tables_self_only {enc : parse.artifact.arena.Encoder}
   have hnames : List.Forall₂ (DenotesName enc.input) enc.rows.names.val decNames.toList := by
     rw [← hdecEq]
     exact hnames'
-  set nb : WireBytes := bytesOfU8List enc.names.bytes.val with hnb
-  set lb : WireBytes := bytesOfU8List enc.levels.bytes.val with hlb
+  set nb : WireBytes := MultiProcess.bytesOfU8List enc.names.bytes.val with hnb
+  set lb : WireBytes := MultiProcess.bytesOfU8List enc.levels.bytes.val with hlb
   set nw : WireBytes := (core.num.U32.to_le_bytes namesWord).val.map (fun b => UInt8.ofNat b.val)
     with hnw
   set lw : WireBytes := (core.num.U32.to_le_bytes levelsWord).val.map (fun b => UInt8.ofNat b.val)
@@ -30599,9 +30565,9 @@ theorem encoder_tables_self_only {enc : parse.artifact.arena.Encoder}
       (readVec_one_reads (tail := List.nil) hlevelsLen widthL (pappReadMany pappReadLevel) hreadL)
   refine ⟨nw ++ (nb ++ (lw ++ lb)), nRecs, lRecs, decNames, decLevels, ?_, ?_, hdecN, hdecL,
     hnames, hlevels⟩
-  · change bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ (nw ++ (nb ++ (lw ++ lb)))
+  · change MultiProcess.bytesOfU8List w'.bytes.val = MultiProcess.bytesOfU8List w.bytes.val ++ (nw ++ (nb ++ (lw ++ lb)))
     rw [hbytes, hnw, hnb, hlw, hlb]
-    simp only [bytesOfU8List, List.map_append, List.append_assoc]
+    simp only [MultiProcess.bytesOfU8List, List.map_append, List.append_assoc]
   · simp [hN, hL]
 
 /-- Writer helper W3 (`Encoder.write_terms`): emits the first-use term DAG whose non-declaration
@@ -30615,17 +30581,17 @@ theorem encoder_terms_self_only {enc : parse.artifact.arena.Encoder}
     (henc : EncoderStateOK enc k M g ctr ownNames ownFn deps)
     (hcall : parse.artifact.arena.Encoder.write_terms enc w = .ok (.Ok (), w')) :
     ∃ suffix terms decNames decLevels decTerms,
-      bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ suffix ∧
+      MultiProcess.bytesOfU8List w'.bytes.val = MultiProcess.bytesOfU8List w.bytes.val ++ suffix ∧
       (do
         let (ts, rest) ← ModuleWire.readVec 1 ModuleWire.readTerm suffix
         guard rest.isEmpty
         pure ts) = some terms ∧
       (∃ nRecs lRecs,
         ModuleWire.readMany enc.rows.names.val.length ModuleWire.readName
-          (bytesOfU8List enc.names.bytes.val) = some (nRecs, []) ∧
+          (MultiProcess.bytesOfU8List enc.names.bytes.val) = some (nRecs, []) ∧
         Model.decodeNameTable nRecs = some decNames ∧
         ModuleWire.readMany enc.rows.levels.val.length ModuleWire.readLevel
-          (bytesOfU8List enc.levels.bytes.val) = some (lRecs, []) ∧
+          (MultiProcess.bytesOfU8List enc.levels.bytes.val) = some (lRecs, []) ∧
         Model.decodeLevelTable decNames lRecs = some decLevels ∧
         Model.decodeTermTable decLevels terms = some decTerms ∧
         List.Forall₂ (fun h st => DenotesTerm enc.input h (st.inst ownFn deps))
@@ -30635,7 +30601,7 @@ theorem encoder_terms_self_only {enc : parse.artifact.arena.Encoder}
   obtain ⟨termsWord, htermsLen, hbytes⟩ := write_terms_bytes hcall
   obtain ⟨nRecs, decNames, lRecs, decLevels, tRecs, decTerms, hreadN, hdecN, hreadL, hdecL,
     hreadT, hdecT, -, hterms, -, -⟩ := henc.termsTableOK
-  set tb : WireBytes := bytesOfU8List enc.terms.bytes.val with htb
+  set tb : WireBytes := MultiProcess.bytesOfU8List enc.terms.bytes.val with htb
   set tw : WireBytes := (core.num.U32.to_le_bytes termsWord).val.map (fun b => UInt8.ofNat b.val)
     with htw
   have widthT : enc.rows.terms.val.length ≤ tb.length := by
@@ -30646,15 +30612,15 @@ theorem encoder_terms_self_only {enc : parse.artifact.arena.Encoder}
       readVec_one_reads (tail := List.nil) htermsLen widthT (pappReadMany pappReadTerm) hreadT
   refine ⟨tw ++ tb, tRecs, decNames, decLevels, decTerms, ?_, ?_,
     ⟨nRecs, lRecs, hreadN, hdecN, hreadL, hdecL, hdecT, hterms⟩⟩
-  · change bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ (tw ++ tb)
+  · change MultiProcess.bytesOfU8List w'.bytes.val = MultiProcess.bytesOfU8List w.bytes.val ++ (tw ++ tb)
     rw [hbytes, htw, htb]
-    simp only [bytesOfU8List, List.map_append, List.append_assoc]
+    simp only [MultiProcess.bytesOfU8List, List.map_append, List.append_assoc]
   · simp [hT]
 
 private theorem directRefAt_iff {art : alloc.sync.Arc parse.artifact.Installed}
     {p : String × ModuleWire.Digest} :
     Layered.Check.ModuleCodec.DirectRefAt art p ↔
-      (strToUTF8? art.«name» = some p.1 ∧ digestOfArray art.hash = p.2) := by
+      (strToUTF8? art.«name» = some p.1 ∧ MultiProcess.digestOfArray art.hash = p.2) := by
   constructor
   · rintro ⟨h1, h2⟩
     refine ⟨?_, ?_⟩
@@ -30663,18 +30629,18 @@ private theorem directRefAt_iff {art : alloc.sync.Arc parse.artifact.Installed}
       simp only [alloc.sync.Arc.as_ref] at h2'
       apply Vector.toArray_inj.mp
       rw [h2']
-      simp only [digestOfArray]
+      simp only [MultiProcess.digestOfArray]
   · rintro ⟨h1, h2⟩
     refine ⟨?_, ?_⟩
     · simpa only [alloc.sync.Arc.as_ref] using h1
     · rw [← h2]
-      simp only [digestOfArray, alloc.sync.Arc.as_ref]
+      simp only [MultiProcess.digestOfArray, alloc.sync.Arc.as_ref]
 
 private theorem forall₂_translate {xs : List (alloc.sync.Arc parse.artifact.Installed)}
     {ps : List (String × ModuleWire.Digest)}
     (h : List.Forall₂ Layered.Check.ModuleCodec.DirectRefAt xs ps) :
     List.Forall₂ (fun art pair => strToUTF8? art.«name» = some pair.1 ∧
-      digestOfArray art.hash = pair.2) xs ps :=
+      MultiProcess.digestOfArray art.hash = pair.2) xs ps :=
   h.imp fun _ _ h => directRefAt_iff.mp h
 
 /-- Writer helper W4b (`manifest_written`, `manifest.write`): appends `MAGIC`, `VERSION`,
@@ -30689,20 +30655,20 @@ theorem manifest_write_encodes {w w' : parse.artifact.wire.Writer} {nm : Str} {n
     (hrefUtf8 : ∀ art ∈ refs.val, (strToUTF8? art.«name»).isSome)
     (hcall : parse.artifact.manifest.write w nm toolchain prov direct refs = .ok (.Ok (), w')) :
     ∃ suffix hd sparse,
-      bytesOfU8List w'.bytes.val = bytesOfU8List w.bytes.val ++ suffix ∧
+      MultiProcess.bytesOfU8List w'.bytes.val = MultiProcess.bytesOfU8List w.bytes.val ++ suffix ∧
       (do
         let (mf, rest₁) ← ModuleWire.readManifestPrefix suffix
         let (sp, rest₂) ← ModuleWire.readVec 36 ModuleWire.readDependency rest₁
         guard rest₂.isEmpty
         pure (mf, sp)) = some (hd, sparse) ∧
-      hd.toolchain = digestOfArray toolchain ∧
-      Model.decodeProvenance hd.tag = provenanceOfRaw prov ∧
+      hd.toolchain = MultiProcess.digestOfArray toolchain ∧
+      Model.decodeProvenance hd.tag = MultiProcess.provenanceOfRaw prov ∧
       hd.name = nmStr ∧
       List.Forall₂
-        (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2)
+        (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ MultiProcess.digestOfArray art.hash = pair.2)
         direct.val hd.direct ∧
       List.Forall₂
-        (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2)
+        (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ MultiProcess.digestOfArray art.hash = pair.2)
         refs.val sparse := by
   have names : ∀ entry ∈ direct.val ++ refs.val,
       ∃ text, Leap.EndStatement.strToUTF8? (alloc.sync.Arc.as_ref (alloc.sync.Arc.as_ref entry).«name») = some text := by
@@ -30733,7 +30699,7 @@ theorem manifest_write_encodes {w w' : parse.artifact.wire.Writer} {nm : Str} {n
       ↓reduceIte, Pure.pure]
   · refine Vector.toArray_inj.mp ?_
     rw [htool]
-    simp only [digestOfArray]
+    simp only [MultiProcess.digestOfArray]
   · rw [htag]
     cases prov <;> rfl
   · exact hname
@@ -30749,13 +30715,13 @@ theorem import_manifest_read_sim {rd rd' : parse.artifact.wire.Reader}
     {prov : parse.artifact.manifest.Provenance}
     (hcall : parse.artifact.manifest.read rd rawMod direct = .ok (.Ok prov, rd')) :
     ∃ hd,
-      ModuleWire.readManifestPrefix (bytesOfU8List rd.remaining.val) =
-        some (hd, bytesOfU8List rd'.remaining.val) ∧
-      hd.toolchain = digestOfArray rawMod.toolchain ∧
-      provenanceOfRaw prov = Model.decodeProvenance hd.tag ∧
+      ModuleWire.readManifestPrefix (MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (hd, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
+      hd.toolchain = MultiProcess.digestOfArray rawMod.toolchain ∧
+      MultiProcess.provenanceOfRaw prov = Model.decodeProvenance hd.tag ∧
       strToUTF8? rawMod.«name» = some hd.name ∧
       List.Forall₂
-        (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ digestOfArray art.hash = pair.2)
+        (fun art pair => strToUTF8? art.«name» = some pair.1 ∧ MultiProcess.digestOfArray art.hash = pair.2)
         direct.val hd.direct := by
   obtain ⟨records, hreads, hname, htool, htag, _hsparse, hdirect⟩ :=
     Layered.Check.ModuleCodec.read_manifest_fields hcall
@@ -30765,7 +30731,7 @@ theorem import_manifest_read_sim {rd rd' : parse.artifact.wire.Reader}
     exact this
   · refine Vector.toArray_inj.mp ?_
     rw [htool]
-    simp only [digestOfArray]
+    simp only [MultiProcess.digestOfArray]
   · rw [htag]
     cases prov <;> rfl
   · exact hname
@@ -31686,18 +31652,18 @@ private theorem literal_support_none {before after : Encoder} {isString : Bool}
 
 private theorem readMany_term_append {n : Nat} {w0 w1 : parse.artifact.wire.Writer}
     {recs : List ModuleWire.TermRec} {rec : ModuleWire.TermRec}
-    (hprev : ModuleWire.readMany n ModuleWire.readTerm (bytesOfU8List w0.bytes.val) = some (recs, []))
+    (hprev : ModuleWire.readMany n ModuleWire.readTerm (MultiProcess.bytesOfU8List w0.bytes.val) = some (recs, []))
     (hfield : FieldOutput w0 w1 ModuleWire.readTerm rec) :
-    ModuleWire.readMany (n + 1) ModuleWire.readTerm (bytesOfU8List w1.bytes.val) =
+    ModuleWire.readMany (n + 1) ModuleWire.readTerm (MultiProcess.bytesOfU8List w1.bytes.val) =
       some (recs ++ [rec], []) := by
   obtain ⟨newBytes, hbytes, hread⟩ := hfield
-  have hfirst : reads (readMany n readTerm) (bytesOfU8List w0.bytes.val ++ newBytes) recs newBytes :=
+  have hfirst : reads (readMany n readTerm) (MultiProcess.bytesOfU8List w0.bytes.val ++ newBytes) recs newBytes :=
     EncoderTablesTermsProof.pappReadMany EncoderTablesTermsProof.pappReadTerm
-      (bytesOfU8List w0.bytes.val) recs ([] : WireBytes) hprev newBytes
+      (MultiProcess.bytesOfU8List w0.bytes.val) recs ([] : WireBytes) hprev newBytes
   have hcomb : reads (readMany (n + 1) readTerm)
-      (bytesOfU8List w0.bytes.val ++ newBytes) (recs ++ [rec]) ([] : WireBytes) :=
+      (MultiProcess.bytesOfU8List w0.bytes.val ++ newBytes) (recs ++ [rec]) ([] : WireBytes) :=
     readMany_append_of_reads hfirst (reads_readMany_one (by simpa using hread ([] : WireBytes)))
-  rw [show bytesOfU8List w1.bytes.val = bytesOfU8List w0.bytes.val ++ newBytes from hbytes]
+  rw [show MultiProcess.bytesOfU8List w1.bytes.val = MultiProcess.bytesOfU8List w0.bytes.val ++ newBytes from hbytes]
   exact hcomb
 
 /-! ## Section 5: `Encoder.level` and `ArgumentWrites` preserving `EncoderStateOK` with frozen `terms0` -/
@@ -31724,16 +31690,16 @@ private theorem encoder_level_with_terms {cur encoded : Encoder} {terms0 : parse
     encoded.rows.levels.val[row.index.val]? = some lvl ∧
     ∀ lRecs0 decLevels0 nRecs0 decNames0 lRecs1 decLevels1 nRecs1 decNames1,
       ModuleWire.readMany cur.rows.names.val.length ModuleWire.readName
-        (bytesOfU8List cur.names.bytes.val) = some (nRecs0, []) →
+        (MultiProcess.bytesOfU8List cur.names.bytes.val) = some (nRecs0, []) →
       Model.decodeNameTable nRecs0 = some decNames0 →
       ModuleWire.readMany cur.rows.levels.val.length ModuleWire.readLevel
-        (bytesOfU8List cur.levels.bytes.val) = some (lRecs0, []) →
+        (MultiProcess.bytesOfU8List cur.levels.bytes.val) = some (lRecs0, []) →
       Model.decodeLevelTable decNames0 lRecs0 = some decLevels0 →
       ModuleWire.readMany encoded.rows.names.val.length ModuleWire.readName
-        (bytesOfU8List encoded.names.bytes.val) = some (nRecs1, []) →
+        (MultiProcess.bytesOfU8List encoded.names.bytes.val) = some (nRecs1, []) →
       Model.decodeNameTable nRecs1 = some decNames1 →
       ModuleWire.readMany encoded.rows.levels.val.length ModuleWire.readLevel
-        (bytesOfU8List encoded.levels.bytes.val) = some (lRecs1, []) →
+        (MultiProcess.bytesOfU8List encoded.levels.bytes.val) = some (lRecs1, []) →
       Model.decodeLevelTable decNames1 lRecs1 = some decLevels1 →
       decLevels0.toList <+: decLevels1.toList := by
   obtain ⟨steps, hslot, hrootIdx⟩ := level_write_steps hcall
@@ -31863,10 +31829,10 @@ private theorem argumentWrites_preserve {cur final : Encoder} {args : List U32} 
       EncoderStateOK { final with terms := terms0 } k M g ctr ownNames ownFn deps ∧
       ∀ nRecs decNames lRecs decLevels,
         ModuleWire.readMany final.rows.names.val.length ModuleWire.readName
-          (bytesOfU8List final.names.bytes.val) = some (nRecs, []) →
+          (MultiProcess.bytesOfU8List final.names.bytes.val) = some (nRecs, []) →
         Model.decodeNameTable nRecs = some decNames →
         ModuleWire.readMany final.rows.levels.val.length ModuleWire.readLevel
-          (bytesOfU8List final.levels.bytes.val) = some (lRecs, []) →
+          (MultiProcess.bytesOfU8List final.levels.bytes.val) = some (lRecs, []) →
         Model.decodeLevelTable decNames lRecs = some decLevels →
         ∃ ls, (refs.map wireRow).mapM (Model.lookupSelf decLevels) = some ls ∧
           List.Forall₂ (DenotesLevel final.input) args ls := by
@@ -31888,16 +31854,16 @@ private theorem argumentWrites_preserve {cur final : Encoder} {args : List U32} 
     -- Also prove that `decLevels` of `encoded` is a prefix of `decLevels` of `final`
     have hpreLevels : ∀ nR1 dN1 lR1 dL1 nR2 dN2 lR2 dL2,
         ModuleWire.readMany encoded.rows.names.val.length ModuleWire.readName
-          (bytesOfU8List encoded.names.bytes.val) = some (nR1, []) →
+          (MultiProcess.bytesOfU8List encoded.names.bytes.val) = some (nR1, []) →
         Model.decodeNameTable nR1 = some dN1 →
         ModuleWire.readMany encoded.rows.levels.val.length ModuleWire.readLevel
-          (bytesOfU8List encoded.levels.bytes.val) = some (lR1, []) →
+          (MultiProcess.bytesOfU8List encoded.levels.bytes.val) = some (lR1, []) →
         Model.decodeLevelTable dN1 lR1 = some dL1 →
         ModuleWire.readMany final.rows.names.val.length ModuleWire.readName
-          (bytesOfU8List final.names.bytes.val) = some (nR2, []) →
+          (MultiProcess.bytesOfU8List final.names.bytes.val) = some (nR2, []) →
         Model.decodeNameTable nR2 = some dN2 →
         ModuleWire.readMany final.rows.levels.val.length ModuleWire.readLevel
-          (bytesOfU8List final.levels.bytes.val) = some (lR2, []) →
+          (MultiProcess.bytesOfU8List final.levels.bytes.val) = some (lR2, []) →
         Model.decodeLevelTable dN2 lR2 = some dL2 →
         dL1.toList <+: dL2.toList := by
       clear ih hls2 hrowAt1 hslot1 hlevel href
@@ -31907,16 +31873,16 @@ private theorem argumentWrites_preserve {cur final : Encoder} {args : List U32} 
           EncoderStateOK { a with terms := terms0 } k M g ctr ownNames ownFn deps →
           ∀ nRa dNa lRa dLa nRb dNb lRb dLb,
             ModuleWire.readMany a.rows.names.val.length ModuleWire.readName
-              (bytesOfU8List a.names.bytes.val) = some (nRa, []) →
+              (MultiProcess.bytesOfU8List a.names.bytes.val) = some (nRa, []) →
             Model.decodeNameTable nRa = some dNa →
             ModuleWire.readMany a.rows.levels.val.length ModuleWire.readLevel
-              (bytesOfU8List a.levels.bytes.val) = some (lRa, []) →
+              (MultiProcess.bytesOfU8List a.levels.bytes.val) = some (lRa, []) →
             Model.decodeLevelTable dNa lRa = some dLa →
             ModuleWire.readMany b.rows.names.val.length ModuleWire.readName
-              (bytesOfU8List b.names.bytes.val) = some (nRb, []) →
+              (MultiProcess.bytesOfU8List b.names.bytes.val) = some (nRb, []) →
             Model.decodeNameTable nRb = some dNb →
             ModuleWire.readMany b.rows.levels.val.length ModuleWire.readLevel
-              (bytesOfU8List b.levels.bytes.val) = some (lRb, []) →
+              (MultiProcess.bytesOfU8List b.levels.bytes.val) = some (lRb, []) →
             Model.decodeLevelTable dNb lRb = some dLb →
             dLa.toList <+: dLb.toList := by
         intro a b xs rs hw
@@ -32062,13 +32028,13 @@ private theorem termFieldWrites_preserve {before written : Encoder} {source : U3
       EncoderStateOK { written with terms := before.terms } k M g ctr ownNames ownFn deps' ∧
       ∀ nRecs decNames lRecs decLevels tRecs decTerms,
         ModuleWire.readMany written.rows.names.val.length ModuleWire.readName
-          (bytesOfU8List written.names.bytes.val) = some (nRecs, []) →
+          (MultiProcess.bytesOfU8List written.names.bytes.val) = some (nRecs, []) →
         Model.decodeNameTable nRecs = some decNames →
         ModuleWire.readMany written.rows.levels.val.length ModuleWire.readLevel
-          (bytesOfU8List written.levels.bytes.val) = some (lRecs, []) →
+          (MultiProcess.bytesOfU8List written.levels.bytes.val) = some (lRecs, []) →
         Model.decodeLevelTable decNames lRecs = some decLevels →
         ModuleWire.readMany before.rows.terms.val.length ModuleWire.readTerm
-          (bytesOfU8List before.terms.bytes.val) = some (tRecs, []) →
+          (MultiProcess.bytesOfU8List before.terms.bytes.val) = some (tRecs, []) →
         Model.decodeTermTable decLevels tRecs = some decTerms →
         ∃ st,
           decodeTermRecord decLevels decTerms rec = some st ∧
@@ -32511,12 +32477,12 @@ private theorem termKeyStep_preserve {enc written : Encoder} {source id : U32}
       halloc, hforT, hids, hkeys⟩ := hencW.termsTableOK
     -- Rewrite `hrT` to use `enc.rows.terms`
     have hrT0 : ModuleWire.readMany enc.rows.terms.val.length ModuleWire.readTerm
-        (bytesOfU8List enc.terms.bytes.val) = some (tRecs, []) := by
+        (MultiProcess.bytesOfU8List enc.terms.bytes.val) = some (tRecs, []) := by
       simpa only [hrowsTermsW] using hrT
     obtain ⟨st, hdecSt, hallocSt, hdenSt⟩ := hdecRecW nRecs decNames lRecs decLevels tRecs decTerms
       hrN hdN hrL hdL hrT0 hdT
     have hreadNew : ModuleWire.readMany handles.val.length ModuleWire.readTerm
-        (bytesOfU8List written0.terms.bytes.val) = some (tRecs ++ [rec], []) := by
+        (MultiProcess.bytesOfU8List written0.terms.bytes.val) = some (tRecs ++ [rec], []) := by
       rw [hhandlesAt, List.length_append, List.length_singleton, hrowsTermsW]
       exact readMany_term_append hrT0 hfieldW
     have hdecNew : Model.decodeTermTable decLevels (tRecs ++ [rec]) = some (decTerms.push st) :=
@@ -32653,13 +32619,13 @@ theorem encoder_term_self_only_impl {enc enc' : parse.artifact.arena.Encoder}
       row.slot = parse.artifact.wire.SELF_SLOT ∧
       ∃ nRecs decNames lRecs decLevels tRecs decTerms st,
         ModuleWire.readMany enc'.rows.names.val.length ModuleWire.readName
-          (bytesOfU8List enc'.names.bytes.val) = some (nRecs, []) ∧
+          (MultiProcess.bytesOfU8List enc'.names.bytes.val) = some (nRecs, []) ∧
         Model.decodeNameTable nRecs = some decNames ∧
         ModuleWire.readMany enc'.rows.levels.val.length ModuleWire.readLevel
-          (bytesOfU8List enc'.levels.bytes.val) = some (lRecs, []) ∧
+          (MultiProcess.bytesOfU8List enc'.levels.bytes.val) = some (lRecs, []) ∧
         Model.decodeLevelTable decNames lRecs = some decLevels ∧
         ModuleWire.readMany enc'.rows.terms.val.length ModuleWire.readTerm
-          (bytesOfU8List enc'.terms.bytes.val) = some (tRecs, []) ∧
+          (MultiProcess.bytesOfU8List enc'.terms.bytes.val) = some (tRecs, []) ∧
         Model.decodeTermTable decLevels tRecs = some decTerms ∧
         decTerms[row.index.val]? = some st ∧
         DenotesTerm enc'.input root (st.inst ownFn deps') := by
@@ -32693,13 +32659,13 @@ theorem encoder_term_self_only {enc enc' : parse.artifact.arena.Encoder}
       row.slot = parse.artifact.wire.SELF_SLOT ∧
       ∃ nRecs decNames lRecs decLevels tRecs decTerms st,
         ModuleWire.readMany enc'.rows.names.val.length ModuleWire.readName
-          (bytesOfU8List enc'.names.bytes.val) = some (nRecs, []) ∧
+          (MultiProcess.bytesOfU8List enc'.names.bytes.val) = some (nRecs, []) ∧
         Model.decodeNameTable nRecs = some decNames ∧
         ModuleWire.readMany enc'.rows.levels.val.length ModuleWire.readLevel
-          (bytesOfU8List enc'.levels.bytes.val) = some (lRecs, []) ∧
+          (MultiProcess.bytesOfU8List enc'.levels.bytes.val) = some (lRecs, []) ∧
         Model.decodeLevelTable decNames lRecs = some decLevels ∧
         ModuleWire.readMany enc'.rows.terms.val.length ModuleWire.readTerm
-          (bytesOfU8List enc'.terms.bytes.val) = some (tRecs, []) ∧
+          (MultiProcess.bytesOfU8List enc'.terms.bytes.val) = some (tRecs, []) ∧
         Model.decodeTermTable decLevels tRecs = some decTerms ∧
         decTerms[row.index.val]? = some st ∧
         DenotesTerm enc'.input root (st.inst ownFn deps') :=
@@ -32770,8 +32736,8 @@ theorem import_read_level_sim {rd rd' : parse.artifact.wire.Reader}
     {lvl : U32} {poly : Bool}
     (hcall : parse.artifact.arena.read_level rd arows imported = .ok (.Ok (lvl, poly), rd')) :
     ∃ wr : ModuleWire.WireRow,
-      ModuleWire.readRow (bytesOfU8List rd.remaining.val) =
-        some (wr, bytesOfU8List rd'.remaining.val) ∧
+      ModuleWire.readRow (MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (wr, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
       ((wr.slot = Model.selfSlot ∧ arows.levels.val[wr.index.toNat]? = some lvl) ∨
         (∃ ir, imported.val[wr.slot.toNat]? = some ir ∧
           storage.packed.MappedArtifactRows.level ir
@@ -32779,7 +32745,7 @@ theorem import_read_level_sim {rd rd' : parse.artifact.wire.Reader}
   obtain ⟨ref, hreads, hAt⟩ := Layered.Check.ModuleCodec.reader_level_fields hcall
   refine ⟨Layered.Check.ModuleCodec.wireRow ref, ?_, ?_⟩
   · have hrow := Layered.Check.ModuleCodec.readRow_of_raw hreads
-    simpa only [bytesOfU8List, Layered.Check.ModuleCodec.remainingBytes] using hrow
+    simpa only [MultiProcess.bytesOfU8List, Layered.Check.ModuleCodec.remainingBytes] using hrow
   · unfold Layered.Check.ModuleCodec.LevelRowAt at hAt
     by_cases hSelf : ref.slot = parse.artifact.wire.SELF_SLOT
     · rw [ite_eq_left hSelf] at hAt
@@ -32800,8 +32766,8 @@ theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
     (hcall : parse.artifact.arena.read_child rd arows imported needs req =
       .ok (.Ok child, rd', req')) :
     ∃ wr : ModuleWire.WireRow,
-      ModuleWire.readRow (bytesOfU8List rd.remaining.val) =
-        some (wr, bytesOfU8List rd'.remaining.val) ∧
+      ModuleWire.readRow (MultiProcess.bytesOfU8List rd.remaining.val) =
+        some (wr, MultiProcess.bytesOfU8List rd'.remaining.val) ∧
       ((wr.slot = Model.selfSlot ∧ arows.terms.val[wr.index.toNat]? = some child) ∨
         (∃ ir, imported.val[wr.slot.toNat]? = some ir ∧
           storage.packed.MappedArtifactRows.term ir
@@ -32810,7 +32776,7 @@ theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
   have hps := Layered.Check.ModuleCodec.resolve_fields hres
   refine ⟨Layered.Check.ModuleCodec.wireRow ref, ?_, ?_⟩
   · have hrow := Layered.Check.ModuleCodec.readRow_of_raw hreads
-    simpa only [bytesOfU8List, Layered.Check.ModuleCodec.remainingBytes] using hrow
+    simpa only [MultiProcess.bytesOfU8List, Layered.Check.ModuleCodec.remainingBytes] using hrow
   · rcases hps with ⟨hSelf, localRows, hTable, hAt⟩ | ⟨hSparse, installed, himp, hget⟩
     · refine Or.inl ⟨wireRow_slot_self ref hSelf, ?_⟩
       have hEq : localRows = alloc.vec.Vec.deref arows.terms := by
@@ -39285,38 +39251,38 @@ structure ImageEncodesInput (img : flat.Image) (s₀ : parse.Input) (bootstrap :
     Layered.Check.EncoderTablesOK (Leap.Image.bytesOf all) baseDir baseV ∧
     Leap.Image.WriterRowsWith s₀ baseV.rows.registry baseV.rows ∧
     Layered.Check.WriterSectionsAgree s₀ (Leap.Image.bytesOf all) baseDir bootstrap
-  bootstrapEq : ∃ bs, flat.Image.bootstrap img = .ok bs ∧ bytesOfU8List bs.val = bootstrap
+  bootstrapEq : ∃ bs, flat.Image.bootstrap img = .ok bs ∧ MultiProcess.bytesOfU8List bs.val = bootstrap
 
 /-- The bytes a `ByteBuf` holds, as the file-sink model of `Image/Writer.lean` sees them. -/
-def ByteBuf.sink (b : ByteBuf) : FileSink := ⟨b.bytes.map u8OfUInt8, b.pos⟩
+def ByteBuf.sink (b : ByteBuf) : FileSink := ⟨b.bytes.map MultiProcess.u8OfUInt8, b.pos⟩
 
-private theorem roundtripSinkByte (b : U8) : u8OfUInt8 (UInt8.ofNat b.val) = b := by
+private theorem roundtripSinkByte (b : U8) : MultiProcess.u8OfUInt8 (UInt8.ofNat b.val) = b := by
   apply UScalar.eq_of_val_eq
   change (UInt8.ofNat b.val).toNat = b.val
   rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt (by scalar_tac)]
 
 private theorem sinkWrite (buf : ByteBuf) (bs : List U8) :
-    (buf.writeBytes (bytesOfU8List bs)).sink = buf.sink.put bs := by
+    (buf.writeBytes (MultiProcess.bytesOfU8List bs)).sink = buf.sink.put bs := by
   cases bs with
-  | nil => simp [ByteBuf.writeBytes, bytesOfU8List, FileSink.put]
+  | nil => simp [ByteBuf.writeBytes, MultiProcess.bytesOfU8List, FileSink.put]
   | cons b tail =>
-    have roundtrip : (bytesOfU8List (b :: tail)).map u8OfUInt8 = b :: tail := by
-      unfold bytesOfU8List
+    have roundtrip : (MultiProcess.bytesOfU8List (b :: tail)).map MultiProcess.u8OfUInt8 = b :: tail := by
+      unfold MultiProcess.bytesOfU8List
       rw [List.map_map]
-      change List.map (fun x : U8 => u8OfUInt8 (UInt8.ofNat x.val)) (b :: tail) = _
-      rw [show (fun x : U8 => u8OfUInt8 (UInt8.ofNat x.val)) = id from funext roundtripSinkByte, List.map_id]
+      change List.map (fun x : U8 => MultiProcess.u8OfUInt8 (UInt8.ofNat x.val)) (b :: tail) = _
+      rw [show (fun x : U8 => MultiProcess.u8OfUInt8 (UInt8.ofNat x.val)) = id from funext roundtripSinkByte, List.map_id]
     unfold ByteBuf.writeBytes FileSink.put ByteBuf.sink
-    simp only [bytesOfU8List, List.map_cons, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
+    simp only [MultiProcess.bytesOfU8List, List.map_cons, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
       List.cons_ne_nil, List.length_map, List.map_append, List.map_take, List.map_drop,
       List.map_replicate]
-    have zeroByte : u8OfUInt8 (0 : UInt8) = 0#u8 := by rfl
-    have length : (buf.bytes.map u8OfUInt8).length = buf.bytes.length := by simp
+    have zeroByte : MultiProcess.u8OfUInt8 (0 : UInt8) = 0#u8 := by rfl
+    have length : (buf.bytes.map MultiProcess.u8OfUInt8).length = buf.bytes.length := by simp
     rw [zeroByte]
     simp only [List.length_cons, List.length_map]
     change FileSink.mk
-      ((buf.bytes.map u8OfUInt8 ++ List.replicate (buf.pos - buf.bytes.length) 0#u8).take buf.pos ++
-        (bytesOfU8List (b :: tail)).map u8OfUInt8 ++
-        (buf.bytes.map u8OfUInt8 ++ List.replicate (buf.pos - buf.bytes.length) 0#u8).drop
+      ((buf.bytes.map MultiProcess.u8OfUInt8 ++ List.replicate (buf.pos - buf.bytes.length) 0#u8).take buf.pos ++
+        (MultiProcess.bytesOfU8List (b :: tail)).map MultiProcess.u8OfUInt8 ++
+        (buf.bytes.map MultiProcess.u8OfUInt8 ++ List.replicate (buf.pos - buf.bytes.length) 0#u8).drop
           (buf.pos + (b :: tail).length))
       (buf.pos + (b :: tail).length) = _
     rw [roundtrip, List.take_append, List.drop_append, List.take_replicate, List.drop_replicate,
@@ -39870,7 +39836,7 @@ private theorem bootstrapSectionOrdinals {s : parse.Input} {sections : Slice (U3
   refine ⟨allOwned ▸ foundUnowned, artifacts ▸ artifactCount, ?_⟩
   let pred :=
     parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool
-  have accepted (ord : Usize) (p : U32 × Array U8 32#usize) (b : Bool) (state : parse.Input)
+  have settledDecls (ord : Usize) (p : U32 × Array U8 32#usize) (b : Bool) (state : parse.Input)
       (run : pred.call_mut s (ord, p) = .ok (b, state)) :
       state = s ∧ (b = true → ∃ o : U32, lookupModU32 s.views.modules p.1 = .ok (some o) ∧
         o.val = ord.val) := by
@@ -39895,7 +39861,7 @@ private theorem bootstrapSectionOrdinals {s : parse.Input} {sections : Slice (U3
       exact (Layered.Terms.cast_usize_val o).symm
   have extracted := enumeratedSliceAll (p₀ := s) (pred := pred)
     (Q := fun ord (p : U32 × Array U8 32#usize) =>
-      ∃ o : U32, lookupModU32 s.views.modules p.1 = .ok (some o) ∧ o.val = ord) accepted ⟨iter, 0#usize⟩ s remaining ordered rfl (by
+      ∃ o : U32, lookupModU32 s.views.modules p.1 = .ok (some o) ∧ o.val = ord) settledDecls ⟨iter, 0#usize⟩ s remaining ordered rfl (by
     change 0 + (sliceRest iter).length ≤ Usize.max
     simpa only [rest, Nat.zero_add] using sections.property)
   intro i p lookup
@@ -40428,7 +40394,7 @@ private theorem acceptedStreamDirectory {f : ImageFormat} {fp : U64} {source : U
 rejected directory check) refuses the load; an accepting `.Ok img` run constructs `Loaded all d img`
 and the directory equation at `formatOf src fp` directly from the run without assuming
 `flat.observe = ok (all, true)`. -/
-theorem flat_image_load_run {backing : Backing} {src : U64 × U64} {bytes : List UInt8}
+theorem flat_image_load_run {backing : MultiProcess.Backing} {src : U64 × U64} {bytes : List UInt8}
     {r : core.result.Result (alloc.sync.Arc flat.Image) core.io.error.Error}
     {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
     (backed : BackingBytes backing bytes) (w64 : System.Platform.numBits = 64)
@@ -40436,7 +40402,7 @@ theorem flat_image_load_run {backing : Backing} {src : U64 × U64} {bytes : List
       (Leap.Host.Twin.Body.Kernel.flat.Image.load backing src).entry q = .ok (r, rest)) :
     (∃ e, r = .Err e) ∨
     ∃ (img : alloc.sync.Arc flat.Image) (all : Slice U8) (fp : U64) (d : Directory),
-      r = .Ok img ∧ bytesOfU8List all.val = bytes ∧ _root_.flat.fingerprint = .ok fp ∧
+      r = .Ok img ∧ MultiProcess.bytesOfU8List all.val = bytes ∧ _root_.flat.fingerprint = .ok fp ∧
       loadDirectory (formatOf src fp) (bytesOf all) = .ok d ∧ Loaded all d img := by
   rw [Leap.Host.Twin.Body.Kernel.flat.Image.load.eq_body] at hrun
   obtain ⟨mapped, hnew, hrun⟩ := Leap.Host.PureRun.body_bind_lift_ok hrun
@@ -40476,23 +40442,23 @@ theorem flat_image_load_run {backing : Backing} {src : U64 × U64} {bytes : List
         exact .inr ⟨img, all0, fp, d, rfl, backBytes, hfp, hl, _, formatOf src fp, hread0, hl, himg⟩
 
 private theorem sinkBytesOfBacking {buf : ByteBuf} {all : Slice U8}
-    (bytes : bytesOfU8List all.val = buf.bytes) :
+    (bytes : MultiProcess.bytesOfU8List all.val = buf.bytes) :
     bytesOf all = bytesOfL buf.sink.bytes ∧ buf.sink.bytes.length ≤ Usize.max := by
-  have roundtrip (u : U8) : u8OfUInt8 (UInt8.ofNat u.val) = u := by
+  have roundtrip (u : U8) : MultiProcess.u8OfUInt8 (UInt8.ofNat u.val) = u := by
     apply UScalar.eq_of_val_eq
     change (UInt8.ofNat u.val).toNat = u.val
     rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt (by scalar_tac)]
   have equality : buf.sink.bytes = all.val := by
     unfold ByteBuf.sink
-    rw [← bytes, bytesOfU8List, List.map_map]
-    change List.map (fun x : U8 => u8OfUInt8 (UInt8.ofNat x.val)) all.val = _
-    rw [show (fun x : U8 => u8OfUInt8 (UInt8.ofNat x.val)) = id from funext roundtrip, List.map_id]
+    rw [← bytes, MultiProcess.bytesOfU8List, List.map_map]
+    change List.map (fun x : U8 => MultiProcess.u8OfUInt8 (UInt8.ofNat x.val)) all.val = _
+    rw [show (fun x : U8 => MultiProcess.u8OfUInt8 (UInt8.ofNat x.val)) = id from funext roundtrip, List.map_id]
   rw [equality]
   exact ⟨rfl, all.property⟩
 
 private theorem loadedBootstrapBytes {all : Slice U8} {d : Directory} {img : flat.Image} {boot : List UInt8}
     (image : Loaded all d img) (written : sectionBytes (bytesOf all) d BOOTSTRAP = some boot) :
-    ∃ bs, flat.Image.bootstrap img = .ok bs ∧ bytesOfU8List bs.val = boot := by
+    ∃ bs, flat.Image.bootstrap img = .ok bs ∧ MultiProcess.bytesOfU8List bs.val = boot := by
   obtain ⟨mapped, fmt, readBacking, directory, fromMapped⟩ := image
   have idVal : Kernel.flat.BOOTSTRAP.val = BOOTSTRAP := by simp [Kernel.flat.BOOTSTRAP, BOOTSTRAP]
   obtain ⟨bs, read, content⟩ := spec_eq_ok (section_bytes_spec mapped all readBacking directory
@@ -40509,7 +40475,7 @@ private theorem loadedBootstrapBytes {all : Slice U8} {d : Directory} {img : fla
   have lengthEq : d.lo BOOTSTRAP + (d.hi BOOTSTRAP - d.lo BOOTSTRAP) = d.hi BOOTSTRAP :=
     Nat.add_sub_of_le ord
   rw [lengthEq, ite_eq_left endFits] at written
-  rw [content, bytesOfU8List]
+  rw [content, MultiProcess.bytesOfU8List]
   exact Option.some.inj written
 
 /-- Bootstrap registry encoder (`parse.artifact.io.bootstrap.encode_bootstrap_registry`):
@@ -40522,12 +40488,12 @@ theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepG
     (hcall : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg)) :
     Model.NoUnowned k ∧
     Model.SectionsMatch k
-      (rawSecs.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2))
-      (digestOfArray rawTc) := by
+      (rawSecs.val.map fun p => (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2))
+      (MultiProcess.digestOfArray rawTc) := by
   obtain ⟨owned, _, ordinals⟩ := bootstrapSectionOrdinals (bootstrapLayoutAccepted hcall)
   have noUnowned := hrep.views.ownersMatch.1.mp owned
   have sectionsRead := bootstrapSectionArtifacts hcall
-  have hnodup : ((rawSecs.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)).map Prod.fst).Nodup := by
+  have hnodup : ((rawSecs.val.map fun p => (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2)).map Prod.fst).Nodup := by
     rw [List.map_map]
     apply List.nodup_iff_injective_get.mpr
     intro i j eq
@@ -40542,15 +40508,15 @@ theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepG
     have oEq := Option.some.inj (Result.ok_injective (ohi.symm.trans ohj))
     apply Fin.ext
     rw [← vi, ← vj, oEq]
-  have hfwd : ∀ p ∈ rawSecs.val.map (fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)),
-      ∃ art, k.artifactOf p.1 = some art ∧ art.hash = p.2 ∧ art.toolchain = digestOfArray rawTc := by
+  have hfwd : ∀ p ∈ rawSecs.val.map (fun p => (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2)),
+      ∃ art, k.artifactOf p.1 = some art ∧ art.hash = p.2 ∧ art.toolchain = MultiProcess.digestOfArray rawTc := by
     intro p hp
     obtain ⟨q, hqMem, rfl⟩ := List.mem_map.mp hp
     obtain ⟨inst, read, hhash, htc⟩ := sectionsRead q hqMem
     obtain ⟨art, found, coupled⟩ := artifactOfLookup hrep.views read
     exact ⟨art, found, by rw [← coupled.2.1, hhash], by rw [← coupled.2.2.1, htc]⟩
   have hbwd : ∀ a ∈ k.artifacts,
-      (a.1, a.2.2.hash) ∈ rawSecs.val.map (fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) := by
+      (a.1, a.2.2.hash) ∈ rawSecs.val.map (fun p => (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2)) := by
     intro a ha
     have hfind : k.artifactOf a.1 = some a.2.2 :=
       Model.KM.artifactOf_of_mem hinv.artifactsNodup.1 ha
@@ -40581,14 +40547,14 @@ theorem snapshot_encode_sim
     (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
       s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))
     {all : Slice U8} {fp : U64} {d : Directory} {img : flat.Image}
-    (bytes : bytesOfU8List all.val = buf.bytes)
+    (bytes : MultiProcess.bytesOfU8List all.val = buf.bytes)
     (fingerprint : _root_.flat.fingerprint = .ok fp)
-    (accepted : loadDirectory (formatOf snapshot.BOOTSTRAP_SOURCE fp) (bytesOf all) = .ok d)
+    (settledDecls : loadDirectory (formatOf snapshot.BOOTSTRAP_SOURCE fp) (bytesOf all) = .ok d)
     (image : Loaded all d img) :
-    ImageEncodesInput img s (bytesOfU8List reg.val) := by
+    ImageEncodesInput img s (MultiProcess.bytesOfU8List reg.val) := by
   obtain ⟨sameBytes, length⟩ := sinkBytesOfBacking bytes
   have accepted' : loadDirectory (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp)
-      (bytesOfL buf.sink.bytes) = .ok d := by rw [← sameBytes]; exact accepted
+      (bytesOfL buf.sink.bytes) = .ok d := by rw [← sameBytes]; exact settledDecls
   have checks (count : U64) (secs : List (List U8)) (h20 : secs.length = 20)
       (eq : buf.sink.bytes = streamOf fp snapshot.BOOTSTRAP_SOURCE count secs) :
       DirChecks (streamDir count.val secs) (bytesOfL buf.sink.bytes) := by
@@ -40991,16 +40957,16 @@ private theorem decodePacked_eq_meta_payload {b : ByteArray} {d : Directory} {i 
     simp only [packedKindCode, bz, ne_eq, not_true_eq_false, ite_false]
 
 private theorem projectionPacked {fmt : ImageFormat} {b : ByteArray} {d : Directory} {v : ImageProjection}
-    (directory : loadDirectory fmt b = .ok d) (accepted : decodeProjection fmt b = some v)
+    (directory : loadDirectory fmt b = .ok d) (settledDecls : decodeProjection fmt b = some v)
     {i : Nat} (inside : i < d.countOf PACKED_NODES) :
     (decodePacked b d i).isSome := by
-  unfold decodeProjection at accepted
-  simp only [Option.bind_eq_bind, directory, Except.toOption, Option.bind_some] at accepted
-  iterate 5 obtain ⟨_, _, accepted⟩ := Option.bind_eq_some_iff.mp accepted
-  obtain ⟨fb, _, accepted⟩ := Option.bind_eq_some_iff.mp accepted
+  unfold decodeProjection at settledDecls
+  simp only [Option.bind_eq_bind, directory, Except.toOption, Option.bind_some] at settledDecls
+  iterate 5 obtain ⟨_, _, settledDecls⟩ := Option.bind_eq_some_iff.mp settledDecls
+  obtain ⟨fb, _, settledDecls⟩ := Option.bind_eq_some_iff.mp settledDecls
   by_cases good : freeBoundsOK (d.countOf PACKED_NODES) fb = true
-  · simp only [good, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at accepted
-    obtain ⟨ns, nodes, _⟩ := Option.bind_eq_some_iff.mp accepted
+  · simp only [good, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at settledDecls
+    obtain ⟨ns, nodes, _⟩ := Option.bind_eq_some_iff.mp settledDecls
     have read := (decodeAll_get nodes).2 i inside
     have inNodes : i < ns.size := by rwa [(decodeAll_get nodes).1]
     rw [_root_.Array.getElem?_eq_getElem inNodes] at read
@@ -41009,7 +40975,7 @@ private theorem projectionPacked {fmt : ImageFormat} {b : ByteArray} {d : Direct
     rw [got]
     rfl
   · have no : freeBoundsOK (d.countOf PACKED_NODES) fb = false := Bool.eq_false_iff.mpr good
-    simp [no] at accepted
+    simp [no] at settledDecls
 
 private theorem packedHighBit (x : U32) :
     (x &&& 2147483648#u32) = 0#u32 ↔ x.val / wideBit % 2 = 0 := by
@@ -42245,7 +42211,7 @@ private theorem loadedPackedArena (w64 : System.Platform.numBits = 64)
     {s : parse.Input} {all : Slice U8} {d : Directory} {img : flat.Image} {boot : List UInt8}
     {fmt : ImageFormat} {v : ImageProjection} {packed : verified_arena.Arena scope_backend.PackedNode}
     (image : Loaded all d img) (directory : loadDirectory fmt (bytesOf all) = .ok d)
-    (accepted : decodeProjection fmt (bytesOf all) = some v)
+    (settledDecls : decodeProjection fmt (bytesOf all) = some v)
     (sections : WriterSectionsAgree s (bytesOf all) d boot) (source : TermStoreWF s.t.scope)
     (loaded : ImageArena scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord img flat.PACKED_NODES packed) :
     ArenaReads s.t.scope.packed packed := by
@@ -42259,7 +42225,7 @@ private theorem loadedPackedArena (w64 : System.Platform.numBits = 64)
     obtain ⟨p, read⟩ := source.packed.cells i.val inside
     obtain ⟨raw, words⟩ := packedRawWriter p
     have record := sections.packed i.val inside p raw read words
-    have valid := projectionPacked directory accepted hi
+    have valid := projectionPacked directory settledDecls hi
     exact ⟨p, loadedPackedRecord w64 image i words record valid, read⟩
   · intro ws _
     exact decoded_bytes_total _ ws (fun _ _ => ⟨_, rfl⟩)
@@ -44267,30 +44233,30 @@ private theorem freeBoundsWireSpec {total : Nat} {ps : List (Nat × Nat)}
 
 private theorem imageMetaFields {fmt : ImageFormat} {b : ByteArray} {d : Directory}
     {v : ImageProjection} (directory : loadDirectory fmt b = .ok d)
-    (accepted : decodeProjection fmt b = some v) :
+    (settledDecls : decodeProjection fmt b = some v) :
     ∃ bounds, freeBoundPairs b d = some bounds ∧
       freeBoundsOK (d.countOf PACKED_NODES) bounds = true ∧
       decodeAll (decodeNode b d) (d.countOf PACKED_NODES) = some v.nodes ∧
       decodeAll (decodeMeta b d) (d.countOf PACKED_NODES) = some v.metadata := by
-  unfold decodeProjection at accepted
-  simp only [Option.bind_eq_bind, directory, Except.toOption, Option.bind_some] at accepted
-  iterate 5 obtain ⟨_, _, accepted⟩ := Option.bind_eq_some_iff.mp accepted
-  obtain ⟨bounds, hb, accepted⟩ := Option.bind_eq_some_iff.mp accepted
+  unfold decodeProjection at settledDecls
+  simp only [Option.bind_eq_bind, directory, Except.toOption, Option.bind_some] at settledDecls
+  iterate 5 obtain ⟨_, _, settledDecls⟩ := Option.bind_eq_some_iff.mp settledDecls
+  obtain ⟨bounds, hb, settledDecls⟩ := Option.bind_eq_some_iff.mp settledDecls
   by_cases good : freeBoundsOK (d.countOf PACKED_NODES) bounds = true
-  · simp only [good, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at accepted
-    obtain ⟨nodes, hn, accepted⟩ := Option.bind_eq_some_iff.mp accepted
-    obtain ⟨metadata, hm, accepted⟩ := Option.bind_eq_some_iff.mp accepted
-    iterate 2 obtain ⟨_, _, accepted⟩ := Option.bind_eq_some_iff.mp accepted
-    split at accepted
-    · obtain ⟨_, _, accepted⟩ := Option.bind_eq_some_iff.mp accepted
-      cases Option.some.inj accepted
+  · simp only [good, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at settledDecls
+    obtain ⟨nodes, hn, settledDecls⟩ := Option.bind_eq_some_iff.mp settledDecls
+    obtain ⟨metadata, hm, settledDecls⟩ := Option.bind_eq_some_iff.mp settledDecls
+    iterate 2 obtain ⟨_, _, settledDecls⟩ := Option.bind_eq_some_iff.mp settledDecls
+    split at settledDecls
+    · obtain ⟨_, _, settledDecls⟩ := Option.bind_eq_some_iff.mp settledDecls
+      cases Option.some.inj settledDecls
       exact ⟨bounds, hb, good, hn, hm⟩
-    · split at accepted
-      · cases Option.some.inj accepted
+    · split at settledDecls
+      · cases Option.some.inj settledDecls
         exact ⟨bounds, hb, good, hn, hm⟩
-      · simp at accepted
+      · simp at settledDecls
   · have no : freeBoundsOK (d.countOf PACKED_NODES) bounds = false := Bool.eq_false_iff.mpr good
-    simp [no] at accepted
+    simp [no] at settledDecls
 
 private theorem freeSlowOfMappedBound {s : scope_backend.Storage} {e : U32}
     {i : Nat} {a : Array U32 2#usize} {f : U32}
@@ -45723,7 +45689,7 @@ private theorem tableRangeSource {r tail : parse.artifact.wire.Reader} {width le
     ∃ (count : Nat) (remaining : List UInt8) (bytes : Slice U8),
       Leap.Image.readCount width.val (ModuleCodec.remainingBytes r) = some (count, remaining) ∧
       Leap.Image.take (count * width.val) remaining =
-        some (bytesOfU8List bytes.val, ModuleCodec.remainingBytes tail) ∧
+        some (MultiProcess.bytesOfU8List bytes.val, ModuleCodec.remainingBytes tail) ∧
       rg.start.val = length.val - remaining.length ∧
       rg.end.val = rg.start.val + count * width.val := by
   unfold parse.artifact.io.bootstrap.table_range at call
@@ -45765,7 +45731,7 @@ private theorem tableRangeSource {r tail : parse.artifact.wire.Reader} {width le
       refine ⟨count.val, ModuleCodec.remainingBytes afterCount, bytes, readCount, ?_, ?_, ?_⟩
       · unfold Leap.Image.take
         rw [ite_eq_left (by simpa [ModuleCodec.remainingBytes] using fits)]
-        simp only [ModuleCodec.remainingBytes, bytesOfU8List, file, rest, mul, List.map_take, List.map_drop]
+        simp only [ModuleCodec.remainingBytes, MultiProcess.bytesOfU8List, file, rest, mul, List.map_take, List.map_drop]
       · simpa only [ModuleCodec.remainingBytes, List.length_map] using start
       · change ((length.wrapping_sub (Slice.len afterCount.remaining)).wrapping_add (Slice.len bytes)).val = _
         rw [Usize.wrapping_add_val_eq, Nat.mod_eq_of_lt endFits, bytesLen]
@@ -45788,17 +45754,17 @@ private theorem bootstrapRowRead {r r₁ r₂ r₃ : parse.artifact.wire.Reader}
     rfl
   obtain ⟨bound, head, tail⟩ := ModuleCodec.bytes_split readTail
   have whole : ModuleCodec.remainingBytes r₂ =
-      bytesOfU8List field.val ++ ModuleCodec.remainingBytes r₃ := by
-    unfold ModuleCodec.remainingBytes bytesOfU8List
+      MultiProcess.bytesOfU8List field.val ++ ModuleCodec.remainingBytes r₃ := by
+    unfold ModuleCodec.remainingBytes MultiProcess.bytesOfU8List
     rw [head, tail, List.map_take, List.map_drop, List.take_append_drop]
-  have length : (bytesOfU8List field.val).length = 36 := by
-    rw [bytesOfU8List, List.length_map, head, List.length_take, Nat.min_eq_left bound]
+  have length : (MultiProcess.bytesOfU8List field.val).length = 36 := by
+    rw [MultiProcess.bytesOfU8List, List.length_map, head, List.length_take, Nat.min_eq_left bound]
     rfl
-  let digest := (bytesOfU8List field.val).take 32
-  let member := (bytesOfU8List field.val).drop 32
+  let digest := (MultiProcess.bytesOfU8List field.val).take 32
+  let member := (MultiProcess.bytesOfU8List field.val).drop 32
   have lenDigest : digest.length = 32 := by simp [digest, length]
   have lenMember : member.length = 4 := by simp [member, length]
-  have pieces : bytesOfU8List field.val = digest ++ member := (List.take_append_drop _ _).symm
+  have pieces : MultiProcess.bytesOfU8List field.val = digest ++ member := (List.take_append_drop _ _).symm
   rw [pieces, List.append_assoc] at whole
   refine ⟨⟨nm.val, disp.val, digest, natOfBytesLE member⟩, rfl, rfl, ?_⟩
   unfold Leap.Image.readRow
@@ -46586,19 +46552,19 @@ private theorem readBootstrapRows_eq (bound n : Nat) :
   | succ n ih => simp only [readBootstrapRows, readBootstrapN, ih]
 
 private theorem bootstrapSubslice {raw : Slice U8} {start stop : Usize} {written before after : List UInt8}
-    (wire : bytesOfU8List raw.val = before ++ written ++ after)
+    (wire : MultiProcess.bytesOfU8List raw.val = before ++ written ++ after)
     (lo : start.val = before.length) (hi : stop.val = before.length + written.length) :
     ∃ bytes, core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice U8) raw
-      { start, «end» := stop } = .ok bytes ∧ bytesOfU8List bytes.val = written := by
+      { start, «end» := stop } = .ok bytes ∧ MultiProcess.bytesOfU8List bytes.val = written := by
   have lf := congrArg List.length wire
-  simp only [bytesOfU8List, List.length_map, List.length_append] at lf
+  simp only [MultiProcess.bytesOfU8List, List.length_map, List.length_append] at lf
   have valid : start ≤ stop := by change start.val ≤ stop.val; omega
   have inside : stop.val ≤ raw.val.length := by omega
   have read := core.slice.index.SliceIndexRangeUsizeSlice.index.step_spec { start, «end» := stop } raw valid inside
   obtain ⟨bytes, call, contents, _⟩ := spec_eq_ok read
   refine ⟨bytes, call, ?_⟩
-  simp only [contents, bytesOfU8List, List.slice, List.map_take, List.map_drop]
-  change ((bytesOfU8List raw.val).drop start.val).take (stop.val - start.val) = written
+  simp only [contents, MultiProcess.bytesOfU8List, List.slice, List.map_take, List.map_drop]
+  change ((MultiProcess.bytesOfU8List raw.val).drop start.val).take (stop.val - start.val) = written
   rw [lo, hi, wire, Nat.add_sub_cancel_left, List.append_assoc, List.drop_left, List.take_left]
 
 private theorem bootstrapDataRead {image : flat.Image} {data : flat.Data} {raw : Slice U8}
@@ -46627,18 +46593,18 @@ private structure BootstrapTablesLayout (image : flat.Image) (nameBound : Nat) (
     (encoded : List UInt8) (levels : List (Nat × Nat)) (rows : List BootRow) : Prop where
   nameBound : table.name_bound.val = nameBound
   levelBound : flat.Image.records image flat.LEVELS = .ok table.level_bound
-  encoded : ∃ raw, table.encoded_tables = .ok raw ∧ bytesOfU8List raw.val = encoded
+  encoded : ∃ raw, table.encoded_tables = .ok raw ∧ MultiProcess.bytesOfU8List raw.val = encoded
   declarationBytes : ∃ raw : Slice U8, ∃ bound : Nat, ∃ suffix : List UInt8,
     flat.Data.bytes table.data = .ok raw ∧
     table.declarations.start.val + rows.length * 44 = table.declarations.end.val ∧
     table.declarations.end.val ≤ raw.val.length ∧
-    readBootstrapRows bound rows.length ((bytesOfU8List raw.val).drop table.declarations.start.val) =
+    readBootstrapRows bound rows.length ((MultiProcess.bytesOfU8List raw.val).drop table.declarations.start.val) =
       some (rows, suffix)
   levelBytes : ∃ (raw : Slice U8) (count : Nat) (suffix : List UInt8),
     flat.Data.bytes table.data = .ok raw ∧
     table.levels.start.val + count * 5 = table.levels.end.val ∧
     table.levels.end.val ≤ raw.val.length ∧
-    readBootstrapN readBootstrapLevel count ((bytesOfU8List raw.val).drop table.levels.start.val) =
+    readBootstrapN readBootstrapLevel count ((MultiProcess.bytesOfU8List raw.val).drop table.levels.start.val) =
       some (levels, suffix)
 
 private theorem readBootstrapRows_length {bound n : Nat} {xs ys : List UInt8} {rows : List BootRow}
@@ -46664,7 +46630,7 @@ private theorem bootstrapTablesMatch {image : flat.Image} {seenIn seenOut : Slic
     {bound : Nat} {contents : List Nat × List (Nat × Nat) × List Nat × List BootRow}
     (read : BootstrapReadTables image seenIn seenOut input out module owners nm direct rowInput tail art)
     (anchored : ∀ data, flat.Image.bootstrap image = .ok data →
-      ModuleCodec.remainingBytes rowInput = (bytesOfU8List data.val).drop
+      ModuleCodec.remainingBytes rowInput = (MultiProcess.bytesOfU8List data.val).drop
         (data.val.length - rowInput.remaining.val.length))
     (boundEq : ∀ n : Usize, flat.Image.records image flat.NAMES = .ok n → n.val = bound)
     (initial : ModuleCodec.remainingBytes rowInput = encoded ++ suffix)
@@ -46682,7 +46648,7 @@ private theorem bootstrapTablesMatch {image : flat.Image} {seenIn seenOut : Slic
   have boundActual := boundEq nameBound nameCount
   have anchor := anchored boot bootRead
   have rowLen := congrArg List.length anchor
-  simp only [remainingLength, bytesOfU8List, List.length_drop, List.length_map] at rowLen
+  simp only [remainingLength, MultiProcess.bytesOfU8List, List.length_drop, List.length_map] at rowLen
   have rowWithin : rowInput.remaining.val.length ≤ (Slice.len boot).val := by
     change rowInput.remaining.val.length ≤ boot.val.length
     omega
@@ -46732,23 +46698,23 @@ private theorem bootstrapTablesMatch {image : flat.Image} {seenIn seenOut : Slic
     change (UScalar.wrapping_sub boot.len tail.remaining.len).val = _
     exact Leap.Refinement.Models.uscalar_wrapping_sub_val _ _ tailWithin
   have tableEnd : art.rows.declarations.end.val =
-      ((bytesOfU8List boot.val).take (boot.val.length - rowInput.remaining.val.length)).length + encoded.length := by
+      ((MultiProcess.bytesOfU8List boot.val).take (boot.val.length - rowInput.remaining.val.length)).length + encoded.length := by
     rw [declarationEnd, List.length_take]
-    simp only [bytesOfU8List, List.length_map]
+    simp only [MultiProcess.bytesOfU8List, List.length_map]
     change rowInput.remaining.val.length ≤ boot.val.length at rowWithin
     omega
-  have wire : bytesOfU8List boot.val =
-      (bytesOfU8List boot.val).take (boot.val.length - rowInput.remaining.val.length) ++ encoded ++ suffix := by
+  have wire : MultiProcess.bytesOfU8List boot.val =
+      (MultiProcess.bytesOfU8List boot.val).take (boot.val.length - rowInput.remaining.val.length) ++ encoded ++ suffix := by
     have exactAnchor : ModuleCodec.remainingBytes rowInput =
-        (bytesOfU8List boot.val).drop ((bytesOfU8List boot.val).length - (ModuleCodec.remainingBytes rowInput).length) := by
-      simpa only [bytesOfU8List, List.length_map, remainingLength] using anchor
-    simpa only [bytesOfU8List, List.length_map, remainingLength] using bootstrapSuffixSplit exactAnchor initial
+        (MultiProcess.bytesOfU8List boot.val).drop ((MultiProcess.bytesOfU8List boot.val).length - (ModuleCodec.remainingBytes rowInput).length) := by
+      simpa only [MultiProcess.bytesOfU8List, List.length_map, remainingLength] using anchor
+    simpa only [MultiProcess.bytesOfU8List, List.length_map, remainingLength] using bootstrapSuffixSplit exactAnchor initial
   have readData := bootstrapDataRead data bootRead
-  have fullTables : ∃ slice, art.rows.encoded_tables = .ok slice ∧ bytesOfU8List slice.val = encoded := by
+  have fullTables : ∃ slice, art.rows.encoded_tables = .ok slice ∧ MultiProcess.bytesOfU8List slice.val = encoded := by
     have subStart : (art.rows.names.start.wrapping_sub 4#usize).val =
-        ((bytesOfU8List boot.val).take (boot.val.length - rowInput.remaining.val.length)).length := by
+        ((MultiProcess.bytesOfU8List boot.val).take (boot.val.length - rowInput.remaining.val.length)).length := by
       rw [tableStart, List.length_take]
-      simp only [bytesOfU8List, List.length_map]
+      simp only [MultiProcess.bytesOfU8List, List.length_map]
       omega
     obtain ⟨slice, call, same⟩ := bootstrapSubslice wire subStart tableEnd
     refine ⟨slice, ?_, same⟩
@@ -46765,7 +46731,7 @@ private theorem bootstrapTablesMatch {image : flat.Image} {seenIn seenOut : Slic
     rw [fields.2, declCountDrop, termsTail, termsDrop, termCountDrop, levelsTail, levelsDrop,
       levelCountDrop, namesTail, namesDrop, startDrop]
     simp only [List.drop_drop]
-  have declDrops : ModuleCodec.remainingBytes decls = (bytesOfU8List boot.val).drop
+  have declDrops : ModuleCodec.remainingBytes decls = (MultiProcess.bytesOfU8List boot.val).drop
       (boot.val.length - rowInput.remaining.val.length + (4 + nn * 4 + 4 + nl * 5 + 4 + nt * 4 + 4)) := by
     rw [declDrop, anchor, List.drop_drop]
   have countFits := (bootstrapCountDecode (by decide) readCount).2.1
@@ -46784,15 +46750,15 @@ private theorem bootstrapTablesMatch {image : flat.Image} {seenIn seenOut : Slic
     rw [declStart]
     change (UScalar.wrapping_sub boot.len decls.remaining.len).val = _
     exact Leap.Refinement.Models.uscalar_wrapping_sub_val _ _ declWithin
-  have declAnchor : ModuleCodec.remainingBytes decls = (bytesOfU8List boot.val).drop art.rows.declarations.start.val := by
+  have declAnchor : ModuleCodec.remainingBytes decls = (MultiProcess.bytesOfU8List boot.val).drop art.rows.declarations.start.val := by
     rw [declOffset]
     have lens := congrArg List.length declDrops
-    simp only [remainingLength, List.length_drop, bytesOfU8List, List.length_map] at lens
+    simp only [remainingLength, List.length_drop, MultiProcess.bytesOfU8List, List.length_map] at lens
     by_cases zero : decls.remaining.val.length = 0
     · have h0 := List.eq_nil_of_length_eq_zero (remainingLength.trans zero)
       rw [h0, zero, Nat.sub_zero]
       apply (List.drop_eq_nil_of_le _).symm
-      simp [bytesOfU8List]
+      simp [MultiProcess.bytesOfU8List]
     · rw [declDrops]
       congr 1
       omega
@@ -46811,7 +46777,7 @@ private theorem bootstrapTablesMatch {image : flat.Image} {seenIn seenOut : Slic
   · have namesFit := (readTakeExactly _ _ _ _ namesPayload).1
     have levelCountFit := (readCountExactly _ _ _ _ levelsCount).1
     have levelsFit := (readTakeExactly _ _ _ _ levelsPayload).1
-    have levelDrop : afterLevelsCount = (bytesOfU8List boot.val).drop
+    have levelDrop : afterLevelsCount = (MultiProcess.bytesOfU8List boot.val).drop
         (boot.val.length - rowInput.remaining.val.length + (4 + nn * 4 + 4)) := by
       rw [levelCountDrop, namesTail, namesDrop, startDrop, anchor]
       simp only [List.drop_drop, Nat.add_assoc]
@@ -47175,7 +47141,7 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
     (seen : alloc.vec.Vec U64) (seenCount : Usize) (s s₁ : Slice U8)
     (i i₁ i₂ i₃ i₄ : Usize) (s₂ s₃ s₄ s₅ s₆ val₃ s₇ s₈ s₉ : Slice U8)
     (s₁₀ : Slice U32) (s₁₁ : Slice U8) (out : parse.Input) {reply : BootstrapSectionReply}
-    (accepted : reply.accepts out)
+    (settledDecls : reply.accepts out)
     (call : parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0_loop0 sections iter
       input image toolchain bootstrap length reader value identities pad count ownersStart ownerBytes
       ownerRange mappedOwners records seen seenCount s s₁ i i₁ i₂ i₃ i₄
@@ -47205,7 +47171,7 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
         intro e he
         rw [he] at call
         cases Result.ok_injective call
-        simp [BootstrapSectionReply.accepts] at accepted
+        simp [BootstrapSectionReply.accepts] at settledDecls
       cases r2 with
       | Err e =>
         cases Result.ok_injective hs12
@@ -47284,7 +47250,7 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
                           | inl p14b =>
                             cases Result.ok_injective hs15b
                             cases r4 with
-                            | Err e => cases Result.ok_injective hs14b; simp [BootstrapSectionReply.accepts] at accepted
+                            | Err e => cases Result.ok_injective hs14b; simp [BootstrapSectionReply.accepts] at settledDecls
                             | Ok val6 =>
                               obtain ⟨s15, hs15, hs14b⟩ := bind_eq_ok hs14b
                               cases s15 with
@@ -47301,7 +47267,7 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
                                 · cases Result.ok_injective hs15
                                 · obtain ⟨_, _, hs15⟩ := bind_eq_ok hs15
                                   cases Result.ok_injective hs15
-                                  simp [BootstrapSectionReply.accepts] at accepted
+                                  simp [BootstrapSectionReply.accepts] at settledDecls
                           | inr s14br =>
                             cases s14br with
                             | inl _ => cases Result.ok_injective hs15b
@@ -47316,7 +47282,7 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
                                 | inl _ =>
                                   obtain ⟨⟨r5, _, _, _, _⟩, _, hs14b⟩ := bind_eq_ok hs14b; dsimp only at hs14b
                                   cases r5 with
-                                  | Err e => cases Result.ok_injective hs14b; simp [BootstrapSectionReply.accepts] at accepted
+                                  | Err e => cases Result.ok_injective hs14b; simp [BootstrapSectionReply.accepts] at settledDecls
                                   | Ok _ => obtain ⟨_, _, hs14b⟩ := bind_eq_ok hs14b; cases Result.ok_injective hs14b
           | inl t14 =>
             cases Result.ok_injective hs12
@@ -47410,17 +47376,17 @@ private theorem bootstrapSectionLoop (sections : Slice (U32 × Array U8 32#usize
       · simp only [Std.bind_ok] at call
         unwind call
         all_goals cases Result.ok_injective call
-        all_goals simp only [BootstrapSectionReply.accepts] at accepted
+        all_goals simp only [BootstrapSectionReply.accepts] at settledDecls
         all_goals
           first
-          | cases accepted.1
-            cases accepted.2
+          | cases settledDecls.1
+            cases settledDecls.2
             rw [empty]
             refine .finish (by assumption) (by assumption) (by assumption) (by assumption) ?_ (by assumption)
             obtain ⟨b, h, yes⟩ : ∃ b, parse.views.bootstrap.Input.bootstrap_layout_matches _ sections = .ok b ∧
                 b = true := ⟨_, by assumption, by assumption⟩
             exact yes ▸ h
-          | cases accepted.1
+          | cases settledDecls.1
 
 private abbrev BootstrapIndexReply :=
   Sum (error_ast.Error error.Diagnostic) (Sum BootstrapResult BootstrapResult)
@@ -47430,9 +47396,9 @@ private def BootstrapIndexReply.accepts : BootstrapIndexReply → parse.Input �
   | .inl _ => fun _ => False
 
 private theorem sectionAcceptsOfIndex (left : Bool) (p : BootstrapResult) (out : parse.Input)
-    (accepted : BootstrapIndexReply.accepts (Sum.inr (if left then Sum.inl p else Sum.inr p)) out) :
+    (settledDecls : BootstrapIndexReply.accepts (Sum.inr (if left then Sum.inl p else Sum.inr p)) out) :
     BootstrapSectionReply.accepts (if left then Sum.inl p else Sum.inr (Sum.inl p)) out := by
-  cases left <;> exact accepted
+  cases left <;> exact settledDecls
 
 private theorem bootstrapIndexLoop (sections : Slice (U32 × Array U8 32#usize))
     (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
@@ -47445,7 +47411,7 @@ private theorem bootstrapIndexLoop (sections : Slice (U32 × Array U8 32#usize))
     (records : core.iter.adapters.enumerate.Enumerate (core.slice.iter.ChunksExact U32))
     (s s₁ : Slice U8) (i i₁ i₂ i₃ i₄ : Usize)
     (s₂ s₃ s₄ s₅ s₆ val₃ s₇ s₈ : Slice U8) (s₉ : Slice U32)
-    (out : parse.Input) {reply : BootstrapIndexReply} (accepted : reply.accepts out)
+    (out : parse.Input) {reply : BootstrapIndexReply} (settledDecls : reply.accepts out)
     (call : parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0 sections iter
       input image toolchain bootstrap length reader value identities pad count ownersStart ownerBytes
       ownerRange mappedOwners records s s₁ i i₁ i₂ i₃ i₄ s₂ s₃ s₄ s₅ s₆ val₃ s₇ s₈ s₉ = .ok reply) :
@@ -47466,7 +47432,7 @@ private theorem bootstrapIndexLoop (sections : Slice (U32 × Array U8 32#usize))
       have inside' : iter.iter.i < iter.iter.slice.val.length := inside
       simp only [Std.bind_ok] at call
       unwind call
-      all_goals try (cases Result.ok_injective call; solve | simp [BootstrapIndexReply.accepts] at accepted)
+      all_goals try (cases Result.ok_injective call; solve | simp [BootstrapIndexReply.accepts] at settledDecls)
       all_goals
         have smaller : iter.iter.slice.val.length - (iter.iter.i + 1) < fuel := by omega
         exact ih _ smaller _ _ call rfl
@@ -47488,12 +47454,12 @@ private theorem bootstrapIndexLoop (sections : Slice (U32 × Array U8 32#usize))
         simp only [core.option.Option.is_some] at call
         obtain ⟨_, _, call⟩ := bind_eq_ok call
         cases Result.ok_injective call
-        simp [BootstrapIndexReply.accepts] at accepted
+        simp [BootstrapIndexReply.accepts] at settledDecls
       | none =>
         simp only [core.option.Option.is_some, SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, Std.bind_ok] at call
         unwind call
         all_goals cases Result.ok_injective call
-        all_goals try (solve | simp [BootstrapIndexReply.accepts] at accepted)
+        all_goals try (solve | simp [BootstrapIndexReply.accepts] at settledDecls)
         all_goals
           have evidence : ∃ (inner : BootstrapSectionReply) (seen : alloc.vec.Vec U64),
               BootstrapSectionReply.accepts inner out ∧
@@ -47502,8 +47468,8 @@ private theorem bootstrapIndexLoop (sections : Slice (U32 × Array U8 32#usize))
                 ownerRange mappedOwners afterRecords seen 0#usize s s₁ i i₁ i₂ i₃ i₄
                 s₂ s₃ s₄ s₅ s₆ val₃ identities.remaining s₇ s₈ s₉ reader.remaining = .ok inner := by
             first
-            | exact ⟨Sum.inl _, _, sectionAcceptsOfIndex true _ _ accepted, by assumption⟩
-            | exact ⟨Sum.inr (Sum.inl _), _, sectionAcceptsOfIndex false _ _ accepted, by assumption⟩
+            | exact ⟨Sum.inl _, _, sectionAcceptsOfIndex true _ _ settledDecls, by assumption⟩
+            | exact ⟨Sum.inr (Sum.inl _), _, sectionAcceptsOfIndex false _ _ settledDecls, by assumption⟩
           obtain ⟨r, seen, rOK, run⟩ := evidence
           obtain ⟨ids, rest, hread, hagree, htr⟩ :=
             bootstrapSectionLoop sections ⟨sections, 0⟩ input image toolchain bootstrap length reader value
@@ -47547,9 +47513,9 @@ private theorem bootstrapCountAfter {r r' : parse.artifact.wire.Reader} {n : Usi
 private theorem bootstrapSectionPayload {boot : Slice U8} {after afterPad afterCount modules : parse.artifact.wire.Reader}
     {start rest padded : Usize} {count : Usize} {padding ownerRaw : Slice U8}
     {header tail : List UInt8} {owners : List (Nat × Nat)}
-    (wire : bytesOfU8List boot.val =
+    (wire : MultiProcess.bytesOfU8List boot.val =
       header ++ List.replicate ((4 - header.length % 4) % 4) 0 ++ encOwners owners ++ tail)
-    (remaining : ModuleCodec.remainingBytes after = (bytesOfU8List boot.val).drop header.length)
+    (remaining : ModuleCodec.remainingBytes after = (MultiProcess.bytesOfU8List boot.val).drop header.length)
     (consumed : after.remaining_len = .ok start)
     (remainder : boot.len.wrapping_sub start % 4#usize = Result.ok rest)
     (padWidth : (4#usize : Usize).wrapping_sub rest % 4#usize = Result.ok padded)
@@ -47558,7 +47524,7 @@ private theorem bootstrapSectionPayload {boot : Slice U8} {after afterPad afterC
     (getOwners : afterCount.bytes (count.wrapping_mul 8#usize) = .ok (.Ok ownerRaw, modules))
     (fits : owners.length < 2 ^ 32) :
     count.val = owners.length ∧
-      bytesOfU8List ownerRaw.val = owners.flatMap (fun p => le32 p.1 ++ le32 p.2) ∧
+      MultiProcess.bytesOfU8List ownerRaw.val = owners.flatMap (fun p => le32 p.1 ++ le32 p.2) ∧
       ModuleCodec.remainingBytes modules = tail ∧
       modules.remaining.val.length ≤ boot.val.length ∧
       core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice U8) boot
@@ -47571,14 +47537,14 @@ private theorem bootstrapSectionPayload {boot : Slice U8} {after afterPad afterC
   have le : start.val ≤ boot.len.val := by
     rw [startEq]
     change after.remaining.val.length ≤ boot.val.length
-    simp only [ModuleCodec.remainingBytes, bytesOfU8List, List.length_map, List.length_drop] at lens
+    simp only [ModuleCodec.remainingBytes, MultiProcess.bytesOfU8List, List.length_map, List.length_drop] at lens
     omega
   have readSoFar : (boot.len.wrapping_sub start).val = header.length := by
     change (UScalar.wrapping_sub boot.len start).val = _
     rw [Leap.Refinement.Models.uscalar_wrapping_sub_val _ _ le, startEq]
     change boot.val.length - after.remaining.val.length = _
     have total := congrArg List.length wire
-    simp only [ModuleCodec.remainingBytes, bytesOfU8List, List.length_map, List.length_drop] at lens total
+    simp only [ModuleCodec.remainingBytes, MultiProcess.bytesOfU8List, List.length_map, List.length_drop] at lens total
     simp only [List.length_append] at total
     omega
   have r := Usize.rem_spec (x := boot.len.wrapping_sub start) (y := 4#usize) (by decide)
@@ -47630,8 +47596,8 @@ private theorem bootstrapSectionPayload {boot : Slice U8} {after afterPad afterC
     apply Nat.mod_eq_of_lt
     omega
   obtain ⟨_, rawEq, tailEq⟩ := ModuleCodec.bytes_split getOwners
-  have ownersEq : bytesOfU8List ownerRaw.val = records := by
-    rw [rawEq, noWrap, bytesOfU8List, List.map_take]
+  have ownersEq : MultiProcess.bytesOfU8List ownerRaw.val = records := by
+    rw [rawEq, noWrap, MultiProcess.bytesOfU8List, List.map_take]
     change (ModuleCodec.remainingBytes afterCount).take records.length = records
     rw [afterCountEq, List.take_left]
   have modulesEq : ModuleCodec.remainingBytes modules = tail := by
@@ -47641,19 +47607,19 @@ private theorem bootstrapSectionPayload {boot : Slice U8} {after afterPad afterC
     rw [afterCountEq, List.drop_left]
   have suffixLen := congrArg List.length modulesEq
   have total := congrArg List.length wire
-  simp only [ModuleCodec.remainingBytes, bytesOfU8List, List.length_map, List.length_append] at suffixLen total
-  have prefixWire : bytesOfU8List boot.val =
+  simp only [ModuleCodec.remainingBytes, MultiProcess.bytesOfU8List, List.length_map, List.length_append] at suffixLen total
+  have prefixWire : MultiProcess.bytesOfU8List boot.val =
       (header ++ List.replicate ((4 - header.length % 4) % 4) 0 ++ le32 owners.length) ++ records ++ tail := by
     rw [wire]
     simp only [encOwners, records, List.append_assoc]
   let first := header ++ List.replicate ((4 - header.length % 4) % 4) 0 ++ le32 owners.length
   have atCountLen := congrArg List.length afterCountEq
   have fullLen := congrArg List.length prefixWire
-  simp only [remainingLength, bytesOfU8List, List.length_map, List.length_append] at atCountLen fullLen
+  simp only [remainingLength, MultiProcess.bytesOfU8List, List.length_map, List.length_append] at atCountLen fullLen
   have full : boot.val.length = first.length + records.length + tail.length := by
     simpa only [first, List.length_append] using fullLen
   have ownerLen := congrArg List.length ownersEq
-  simp only [bytesOfU8List, List.length_map] at ownerLen
+  simp only [MultiProcess.bytesOfU8List, List.length_map] at ownerLen
   have startFits : afterCount.remaining.len.val ≤ boot.len.val := by
     change afterCount.remaining.val.length ≤ boot.val.length
     omega
@@ -47691,19 +47657,19 @@ private theorem loadedIdentitiesAndPayload (w64 : System.Platform.numBits = 64)
     {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize}
     {boot : Slice U8} {header tail : List UInt8} {ownersList : List (Nat × Nat)}
     (bytes : flat.Image.bootstrap img = .ok boot) (length : sections.val.length < 2 ^ 32)
-    (wire : bytesOfU8List boot.val = header ++ List.replicate ((4 - header.length % 4) % 4) 0 ++ encOwners ownersList ++ tail)
+    (wire : MultiProcess.bytesOfU8List boot.val = header ++ List.replicate ((4 - header.length % 4) % 4) 0 ++ encOwners ownersList ++ tail)
     (headerLen : header.length = bootMagic.length + 32 + 4 + sections.val.length * 37)
     (ownerFits : ownersList.length < 2 ^ 32)
     (call : parse.artifact.io.bootstrap.decode_bootstrap_registry s img sections toolchain = .ok (.Ok (), s')) :
     ∃ ids rest,
       readBootstrapIdentities sections.val.length
-        (((bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4)).take (sections.val.length * 37)) =
+        (((MultiProcess.bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4)).take (sections.val.length * 37)) =
         some (ids, rest) ∧ ids.map bootIdentityBytes = sections.val.map sectionIdentity ∧
       ∃ (owners : Slice U32) (rg : core.ops.range.Range Usize) (count : Usize)
         (modules : parse.artifact.wire.Reader) (seenInit : Slice U64),
         BootstrapRestoreTrace img toolchain owners rg count sections sections.val (ids.map BootIdentity.provenance) seenInit s modules s' ∧
           ∃ ownerRaw : Slice U8, count.val = ownersList.length ∧
-            bytesOfU8List ownerRaw.val = ownersList.flatMap (fun p => le32 p.1 ++ le32 p.2) ∧
+            MultiProcess.bytesOfU8List ownerRaw.val = ownersList.flatMap (fun p => le32 p.1 ++ le32 p.2) ∧
             ModuleCodec.remainingBytes modules = tail ∧ modules.remaining.val.length ≤ boot.val.length ∧
             core.slice.index.Slice.index (core.slice.index.SliceIndexRangeUsizeSlice U8) boot rg = .ok ownerRaw ∧
             bytemuck.cast_slice (bytemuck.no_uninit.NoUninit.Blanket U8.Insts.BytemuckPodPod)
@@ -47770,23 +47736,23 @@ private theorem loadedIdentitiesAndPayload (w64 : System.Platform.numBits = 64)
           have hdrLen : (Slice.len parse.artifact.io.bootstrap.MAGIC).val = bootMagic.length := by
             unfold parse.artifact.io.bootstrap.MAGIC bootMagic
             rfl
-          have rem : ModuleCodec.remainingBytes r₃ = (bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4) := by
+          have rem : ModuleCodec.remainingBytes r₃ = (MultiProcess.bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4) := by
             rw [dropCount]
             unfold ModuleCodec.remainingBytes
             rw [rem₂, rem₁, initial]
-            simp [bytesOfU8List, List.map_drop, List.drop_drop, hdrLen]
-          have afterAnchor : ModuleCodec.remainingBytes after = (bytesOfU8List boot.val).drop header.length := by
+            simp [MultiProcess.bytesOfU8List, List.map_drop, List.drop_drop, hdrLen]
+          have afterAnchor : ModuleCodec.remainingBytes after = (MultiProcess.bytesOfU8List boot.val).drop header.length := by
             unfold ModuleCodec.remainingBytes
             rw [afterRaw, List.map_drop, fits]
             change (ModuleCodec.remainingBytes r₃).drop (sections.val.length * 37) = _
             rw [rem, List.drop_drop, headerLen]
           obtain ⟨reader, created, call⟩ := bind_eq_ok call
           have buffer : ModuleCodec.remainingBytes reader =
-              (((bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4)).take (sections.val.length * 37)) := by
+              (((MultiProcess.bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4)).take (sections.val.length * 37)) := by
             unfold parse.artifact.wire.Reader.new at created
             cases Result.ok_injective created
-            change bytesOfU8List raw.val = _
-            rw [ra, fits, bytesOfU8List, List.map_take]
+            change MultiProcess.bytesOfU8List raw.val = _
+            rw [ra, fits, MultiProcess.bytesOfU8List, List.map_take]
             exact congrArg (List.take (sections.val.length * 37)) rem
           rw [← buffer]
           obtain ⟨i5, hi5, call⟩ := bind_eq_ok call
@@ -47905,7 +47871,7 @@ private theorem readBootstrapRowNameAt {bound n : Nat} {xs ys : List UInt8} {row
 
 private theorem bootstrapArtifactId {raw : Slice U8} (inRange : 4 ≤ raw.val.length) :
     ∃ k, storage.packed.artifact_id raw = .ok k ∧
-      k.val = u32LE ((bytesOfU8List raw.val).take 4) := by
+      k.val = u32LE ((MultiProcess.bytesOfU8List raw.val).take 4) := by
   have atByte (n : Usize) (h : n.val < raw.val.length) :
       Slice.index_usize raw n = .ok (raw.val[n.val]'h) := by
     unfold Slice.index_usize
@@ -47924,19 +47890,19 @@ private theorem bootstrapArtifactId {raw : Slice U8} (inRange : 4 ≤ raw.val.le
       simp only [List.getElem_take, List.length_cons, List.length_nil] at hi hj ⊢
       rcases (show i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 by omega) with rfl | rfl | rfl | rfl <;> rfl
   have value : ∀ bs : List U8, leValue (bs.map U8.bv) =
-      Leap.EndStatement.ModuleWire.leValue (bytesOfU8List bs) := by
+      Leap.EndStatement.ModuleWire.leValue (MultiProcess.bytesOfU8List bs) := by
     intro bs
     induction bs with
     | nil => rfl
     | cons b bs ih =>
-      simp only [List.map_cons, leValue, bytesOfU8List, Leap.EndStatement.ModuleWire.leValue,
+      simp only [List.map_cons, leValue, MultiProcess.bytesOfU8List, Leap.EndStatement.ModuleWire.leValue,
         List.foldr_cons, UInt8.toNat_ofNat'] at ih ⊢
       have hb : b.val < 2 ^ 8 := b.bv.isLt
       rw [← ih, Nat.mod_eq_of_lt hb]
       rfl
   rw [value]
-  change Leap.EndStatement.ModuleWire.leValue (bytesOfU8List [raw.val[0], raw.val[1], raw.val[2], raw.val[3]]) = _
-  rw [← exactFour, u32LE, identityWordValue, bytesOfU8List, List.map_take]
+  change Leap.EndStatement.ModuleWire.leValue (MultiProcess.bytesOfU8List [raw.val[0], raw.val[1], raw.val[2], raw.val[3]]) = _
+  rw [← exactFour, u32LE, identityWordValue, MultiProcess.bytesOfU8List, List.map_take]
   rfl
 
 private def bootstrapRangeLength (range : core.ops.range.Range Usize) : Usize :=
@@ -48064,10 +48030,10 @@ private theorem bootstrapTableLevel {image : flat.Image} {nameBound : Nat} {tabl
       have len : slice.val.length = 5 := by
         change slice.val.length = hi.val - lo.val at size
         omega
-      let payload := ((bytesOfU8List raw.val).drop table.levels.start.val).drop (i.val * 5)
-      have same : bytesOfU8List slice.val = payload.take 5 := by
+      let payload := ((MultiProcess.bytesOfU8List raw.val).drop table.levels.start.val).drop (i.val * 5)
+      have same : MultiProcess.bytesOfU8List slice.val = payload.take 5 := by
         rw [contents]
-        simp only [bytesOfU8List, List.slice, List.map_take, List.map_drop, List.drop_drop,
+        simp only [MultiProcess.bytesOfU8List, List.slice, List.map_take, List.map_drop, List.drop_drop,
           hiEq, Nat.add_sub_cancel_left, loEq, payload]
       obtain ⟨⟨observed, flag⟩, _, atLevel, modelRead⟩ := readBootstrapN_at readLevelExactly parsed i.val inside
       obtain ⟨word, last⟩ := readBootstrapLevel_fields modelRead
@@ -48087,7 +48053,7 @@ private theorem bootstrapTableLevel {image : flat.Image} {nameBound : Nat} {tabl
         have selectedFlag : ((payload.take 5)[4]?).map UInt8.toNat = (payload[4]?).map UInt8.toNat := by
           simp
         rw [selectedFlag, last] at atFlag
-        simp [bytesOfU8List, List.getElem?_eq_getElem (show 4 < slice.val.length by omega),
+        simp [MultiProcess.bytesOfU8List, List.getElem?_eq_getElem (show 4 < slice.val.length by omega),
           UInt8.toNat_ofNat', Nat.mod_eq_of_lt byteRange] at atFlag
         exact atFlag.symm
       simp only [idRead, Std.bind_ok] at call
@@ -48170,7 +48136,7 @@ private theorem bootstrapTableDeclaration {image : flat.Image} {nameBound : Nat}
     congr 1
     rw [keyValue, readBootstrapRowNameAt parsed i inside, contents]
     congr 1
-    simp only [bytesOfU8List, List.slice, List.map_take, List.map_drop, List.drop_drop,
+    simp only [MultiProcess.bytesOfU8List, List.slice, List.map_take, List.map_drop, List.drop_drop,
       hiEq, Nat.add_sub_cancel_left, List.take_take, loEq]
     rfl
   · have past : i ≥ count := by change i.val ≥ count.val; omega
@@ -48229,7 +48195,7 @@ private theorem bootstrapModuleMatchesWriter {input out : parse.Input} {image : 
     (textRead : Leap.Image.utf8 textBytes = some expectedText) (textBound : textBytes.length < 2 ^ 32)
     (directLen : direct.length < 2 ^ 32) (directBound : ∀ i ∈ direct, i < 2 ^ 32)
     (anchored : ∀ data, flat.Image.bootstrap image = .ok data →
-      ModuleCodec.remainingBytes reader = (bytesOfU8List data.val).drop (data.val.length - reader.remaining.val.length))
+      ModuleCodec.remainingBytes reader = (MultiProcess.bytesOfU8List data.val).drop (data.val.length - reader.remaining.val.length))
     (boundEq : ∀ n : Usize, flat.Image.records image flat.NAMES = .ok n → n.val = bound)
     (initial : ModuleCodec.remainingBytes reader = encModule textBytes direct encoded ++ suffix) :
     Leap.EndStatement.strToUTF8? art.name = some expectedText ∧ art.direct.val.map (·.val) = direct ∧
@@ -48255,15 +48221,15 @@ private theorem bootstrapModuleMatchesWriter {input out : parse.Input} {image : 
   rw [← readBootstrapN_mapM, ← readBootstrapDirect_eq, parsedDirect] at directRun
   obtain ⟨directEq, startTablesEq⟩ := Prod.mk.inj (Option.some.inj directRun)
   have tableAnchor (data : Slice U8) (loaded : flat.Image.bootstrap image = .ok data) :
-      ModuleCodec.remainingBytes startTables = (bytesOfU8List data.val).drop (data.val.length - startTables.remaining.val.length) := by
+      ModuleCodec.remainingBytes startTables = (MultiProcess.bytesOfU8List data.val).drop (data.val.length - startTables.remaining.val.length) := by
     have initial' : ModuleCodec.remainingBytes reader =
-        (bytesOfU8List data.val).drop ((bytesOfU8List data.val).length - (ModuleCodec.remainingBytes reader).length) := by
-      simpa only [bytesOfU8List, List.length_map, remainingLength] using anchored data loaded
+        (MultiProcess.bytesOfU8List data.val).drop ((MultiProcess.bytesOfU8List data.val).length - (ModuleCodec.remainingBytes reader).length) := by
+      simpa only [MultiProcess.bytesOfU8List, List.length_map, remainingLength] using anchored data loaded
     have splits : ModuleCodec.remainingBytes reader =
         (encBlob textBytes ++ encU32Table direct) ++ ModuleCodec.remainingBytes startTables := by
       rw [startTablesEq, initial, encModule]
       simp only [List.append_assoc]
-    simpa only [bytesOfU8List, List.length_map, remainingLength] using bootstrapSuffixOfSuffix initial' splits
+    simpa only [MultiProcess.bytesOfU8List, List.length_map, remainingLength] using bootstrapSuffixOfSuffix initial' splits
   obtain ⟨named, ord, registered, copied, ownerReads, suffixEq, tbl⟩ := bootstrapTablesMatch tables tableAnchor boundEq startTablesEq decoded
   exact ⟨nameEq ▸ parsedText, directEq, hashEq, tcEq, provEq, named, ord, nameEq ▸ registered, copied, ownerReads, suffixEq, tbl⟩
 
@@ -48278,9 +48244,9 @@ private structure BootstrapExpected (input : parse.Input) (idx : U32) (code : Na
   read : lookupArtifactMap input.views.artifacts idx = .ok (some original)
   textEq : strToUTF8? original.name = some text
   tblRead : original.rows.encoded_tables = .ok tbl
-  parsed : decodeArtifactTables (arenaLen input.env.names) (bytesOfU8List tbl.val) = some contents
+  parsed : decodeArtifactTables (arenaLen input.env.names) (MultiProcess.bytesOfU8List tbl.val) = some contents
   provenance : provenanceByte original.provenance = code
-  wire : bits = encModule text.toUTF8.toList (original.direct.val.map (·.val)) (bytesOfU8List tbl.val)
+  wire : bits = encModule text.toUTF8.toList (original.direct.val.map (·.val)) (MultiProcess.bytesOfU8List tbl.val)
   textBound : text.toUTF8.toList.length < 2 ^ 32
   importsBound : original.direct.val.length < 2 ^ 32
 
@@ -48296,8 +48262,8 @@ private structure BootstrapReplayedArtifact (image : flat.Image) (mapping : Slic
   tbl : Slice U8
   contents : List Nat × List (Nat × Nat) × List Nat × List BootRow
   oldTbl : original.rows.encoded_tables = .ok tbl
-  parsed : decodeArtifactTables (arenaLen old.env.names) (bytesOfU8List tbl.val) = some contents
-  newTbl : BootstrapTablesLayout image (arenaLen old.env.names) actual.rows (bytesOfU8List tbl.val) contents.2.1 contents.2.2.2
+  parsed : decodeArtifactTables (arenaLen old.env.names) (MultiProcess.bytesOfU8List tbl.val) = some contents
+  newTbl : BootstrapTablesLayout image (arenaLen old.env.names) actual.rows (MultiProcess.bytesOfU8List tbl.val) contents.2.1 contents.2.2.2
   named : parse.Input
   ordinal : U32
   register : parse.views.bootstrap.Input.restore_bootstrap_module before idx actual.name actual.direct.deref = .ok (.Ok ordinal, named)
@@ -48338,7 +48304,7 @@ private theorem bootstrapReplayOfTrace {old : parse.Input} {image : flat.Image} 
         items[i]? = some (idx, hash) → tags[i]? = some code → blocks[i]? = some wire →
         Nonempty (BootstrapExpected old idx code wire))
     (anchor : ∀ data, flat.Image.bootstrap image = .ok data →
-      ModuleCodec.remainingBytes reader = (bytesOfU8List data.val).drop (data.val.length - reader.remaining.val.length))
+      ModuleCodec.remainingBytes reader = (MultiProcess.bytesOfU8List data.val).drop (data.val.length - reader.remaining.val.length))
     (bytes : ModuleCodec.remainingBytes reader = blocks.flatten)
     (nameBound : ∀ n : Usize, flat.Image.records image flat.NAMES = .ok n → n.val = arenaLen old.env.names) :
     ∃ seenOut, BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out := by
@@ -48352,7 +48318,7 @@ private theorem bootstrapReplayOfTrace {old : parse.Input} {image : flat.Image} 
       have expected := corresponds 0 idx digest (provenanceByte provenance) wire rfl rfl rfl
       obtain ⟨expected⟩ := expected
       have inputBytes : ModuleCodec.remainingBytes reader = encModule expected.text.toUTF8.toList
-          (expected.original.direct.val.map (·.val)) (bytesOfU8List expected.tbl.val) ++ blocks.flatten := by
+          (expected.original.direct.val.map (·.val)) (MultiProcess.bytesOfU8List expected.tbl.val) ++ blocks.flatten := by
         rw [bytes, List.flatten_cons]
         exact congrArg (· ++ blocks.flatten) expected.wire
       have importsLen : (expected.original.direct.val.map (·.val)).length < 2 ^ 32 := by
@@ -48372,15 +48338,15 @@ private theorem bootstrapReplayOfTrace {old : parse.Input} {image : flat.Image} 
           cases x <;> cases y <;> simp only [provenanceByte, Nat.reduceEqDiff] at heq <;> rfl
         exact injective ((congrArg provenanceByte prov).trans expected.provenance.symm)
       have anchorTail (data : Slice U8) (loaded : flat.Image.bootstrap image = .ok data) :
-          ModuleCodec.remainingBytes tail = (bytesOfU8List data.val).drop (data.val.length - tail.remaining.val.length) := by
+          ModuleCodec.remainingBytes tail = (MultiProcess.bytesOfU8List data.val).drop (data.val.length - tail.remaining.val.length) := by
         have initial := anchor data loaded
         have initial' : ModuleCodec.remainingBytes reader =
-            (bytesOfU8List data.val).drop ((bytesOfU8List data.val).length - (ModuleCodec.remainingBytes reader).length) := by
-          simpa only [bytesOfU8List, List.length_map, remainingLength] using initial
+            (MultiProcess.bytesOfU8List data.val).drop ((MultiProcess.bytesOfU8List data.val).length - (ModuleCodec.remainingBytes reader).length) := by
+          simpa only [MultiProcess.bytesOfU8List, List.length_map, remainingLength] using initial
         have same : ModuleCodec.remainingBytes reader =
             encModule expected.text.toUTF8.toList (expected.original.direct.val.map (·.val))
-              (bytesOfU8List expected.tbl.val) ++ ModuleCodec.remainingBytes tail := by rw [suffix]; exact inputBytes
-        simpa only [bytesOfU8List, List.length_map, remainingLength] using bootstrapSuffixOfSuffix initial' same
+              (MultiProcess.bytesOfU8List expected.tbl.val) ++ ModuleCodec.remainingBytes tail := by rw [suffix]; exact inputBytes
+        simpa only [MultiProcess.bytesOfU8List, List.length_map, remainingLength] using bootstrapSuffixOfSuffix initial' same
       obtain ⟨seenOut, hrest⟩ := ih (by simpa only [List.length_cons, Nat.succ.injEq] using sameLength)
         (fun i idx hash tag block left mid right =>
           corresponds (i + 1) idx hash tag block (by simpa using left) (by simpa using mid) (by simpa using right))
@@ -48393,7 +48359,7 @@ private theorem bootstrapArtifactMatches {image : flat.Image} {old out before af
     {idx : U32} {hash tc : Array U8 32#usize} {seenIn seenOut : Slice U64} {actual : parse.artifact.Installed} {art : Model.Installed}
     (restored : BootstrapReplayedArtifact image mapping old idx hash tc seenIn seenOut before after actual)
     (prior : InstalledArtifactMatches old restored.original art)
-    (oldHash : restored.original.hash = hash) (tcEq : digestOfArray tc = digestOfArray restored.original.toolchain)
+    (oldHash : restored.original.hash = hash) (tcEq : MultiProcess.digestOfArray tc = MultiProcess.digestOfArray restored.original.toolchain)
     (grow : ArenasExtend old out) (names : arenaLen out.env.names = arenaLen old.env.names)
     (levels : arenaCell out.t.u.levels = arenaCell old.t.u.levels)
     (levelBound : actual.rows.level_bound.val = arenaLen out.t.u.levels)
@@ -48406,7 +48372,7 @@ private theorem bootstrapArtifactMatches {image : flat.Image} {old out before af
     rowLength, sourceRow, levelClosed⟩ := prior
   have sameBytes := Result.ok_injective (sourceRead.symm.trans restored.oldTbl)
   subst sourceBytes
-  change decodeArtifactTables (arenaLen old.env.names) (bytesOfU8List restored.tbl.val) = _ at sourceParsed
+  change decodeArtifactTables (arenaLen old.env.names) (MultiProcess.bytesOfU8List restored.tbl.val) = _ at sourceParsed
   have decoded := Option.some.inj (sourceParsed.symm.trans restored.parsed)
   obtain ⟨sameNames, rest⟩ := Prod.mk.inj decoded
   obtain ⟨sameLevels, rest⟩ := Prod.mk.inj rest
@@ -48466,7 +48432,7 @@ private theorem bootstrapArtifactMatches {image : flat.Image} {old out before af
     refine ⟨raw, restored.contents.1, restored.contents.2.1, restored.contents.2.2.1, restored.contents.2.2.2,
       atRaw, ?_, rowLength, ?_, ?_⟩
     · rw [names]
-      change decodeArtifactTables (arenaLen old.env.names) (bytesOfU8List raw.val) = _
+      change decodeArtifactTables (arenaLen old.env.names) (MultiProcess.bytesOfU8List raw.val) = _
       rw [exactBytes]
       exact restored.parsed
     · intro r inRange ru eq
@@ -48651,18 +48617,18 @@ private theorem BootstrapRegistryReplay.layout {old input out : parse.Input} {im
     (replay : BootstrapRegistryReplay old image tc mapping range count sections items seenIn seenOut input out) :
     parse.views.bootstrap.Input.bootstrap_layout_matches out sections = .ok true := by
   induction replay with
-  | done _ _ _ _ accepted => exact accepted
+  | done _ _ _ _ settledDecls => exact settledDecls
   | next _ _ _ ih => exact ih
 
 private theorem bootstrapLayoutWritable {s : parse.Input} {sections : Slice (U32 × Array U8 32#usize)}
-    (accepted : parse.views.bootstrap.Input.bootstrap_layout_matches s sections = .ok true) :
+    (settledDecls : parse.views.bootstrap.Input.bootstrap_layout_matches s sections = .ok true) :
     parse.views.bootstrap.Input.bootstrap_layout_writable s sections = .ok true := by
-  unfold parse.views.bootstrap.Input.bootstrap_layout_matches at accepted
-  obtain ⟨_, _, accepted⟩ := bind_eq_ok accepted
-  dsimp only at accepted
-  split at accepted
-  · exact accepted
-  · cases Result.ok_injective accepted
+  unfold parse.views.bootstrap.Input.bootstrap_layout_matches at settledDecls
+  obtain ⟨_, _, settledDecls⟩ := bind_eq_ok settledDecls
+  dsimp only at settledDecls
+  split at settledDecls
+  · exact settledDecls
+  · cases Result.ok_injective settledDecls
 
 private abbrev BootstrapDigest := Array U8 32#usize
 
@@ -49550,7 +49516,7 @@ private def BootstrapSourceRows (old : parse.Input) (idx : U32) (rows : List Boo
   ∃ (art : parse.artifact.Installed) (tbl : Slice U8) (names : List Nat)
     (levels : List (Nat × Nat)) (terms : List Nat),
     lookupArtifactMap old.views.artifacts idx = .ok (some art) ∧ art.rows.encoded_tables = .ok tbl ∧
-      decodeArtifactTables (arenaLen old.env.names) (bytesOfU8List tbl.val) = some (names, levels, terms, rows)
+      decodeArtifactTables (arenaLen old.env.names) (MultiProcess.bytesOfU8List tbl.val) = some (names, levels, terms, rows)
 
 private theorem BootstrapSourceRows.unique {old : parse.Input} {idx : U32} {first second : List BootRow}
     (one : BootstrapSourceRows old idx first) (two : BootstrapSourceRows old idx second) : first = second := by
@@ -49680,7 +49646,7 @@ private theorem bootstrapSourceDisplay {old : parse.Input} {k : Model.KM} {g : R
     obtain ⟨_, _, _, _, _, ⟨count, _, countLen, _, back, _, _⟩, raw, _, _, _, declared, rawRead,
       decode, rowsLen, spell, _⟩ := represents inst art actual hart
     cases Result.ok_injective (rawRead.symm.trans table)
-    change decodeArtifactTables (arenaLen old.env.names) (bytesOfU8List tbl.val) = _ at decode
+    change decodeArtifactTables (arenaLen old.env.names) (MultiProcess.bytesOfU8List tbl.val) = _ at decode
     have same : declared = rows := congrArg (·.2.2.2) (Option.some.inj (decode.symm.trans parsed))
     subst declared
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem here
@@ -50094,8 +50060,8 @@ private theorem loadedBootstrapHeaderCount {img : flat.Image} {s s' : parse.Inpu
     {boot : Slice U8}
     (bytes : flat.Image.bootstrap img = .ok boot)
     (call : parse.artifact.io.bootstrap.decode_bootstrap_registry s img sections toolchain = .ok (.Ok (), s')) :
-    ((bytesOfU8List boot.val).drop bootMagic.length).take 32 = bytesOfU8List toolchain.val ∧
-    Leap.EndStatement.ModuleWire.leValue (((bytesOfU8List boot.val).drop (bootMagic.length + 32)).take 4) =
+    ((MultiProcess.bytesOfU8List boot.val).drop bootMagic.length).take 32 = MultiProcess.bytesOfU8List toolchain.val ∧
+    Leap.EndStatement.ModuleWire.leValue (((MultiProcess.bytesOfU8List boot.val).drop (bootMagic.length + 32)).take 4) =
       sections.val.length := by
   unfold parse.artifact.io.bootstrap.decode_bootstrap_registry at call
   rw [bytes, Std.bind_ok] at call
@@ -50141,8 +50107,8 @@ private theorem loadedBootstrapHeaderCount {img : flat.Image} {s s' : parse.Inpu
         rw [← start, ← hdrLen, ← remaining]
         exact seen.symm.trans equal
       refine ⟨?_, ?_⟩
-      · simpa only [bytesOfU8List, List.map_take, List.map_drop] using
-          congrArg bytesOfU8List seen'
+      · simpa only [MultiProcess.bytesOfU8List, List.map_take, List.map_drop] using
+          congrArg MultiProcess.bytesOfU8List seen'
       simp only [Bool.false_eq_true, ↓reduceIte, bootstrapIdentityWidth, Std.bind_ok] at call
       obtain ⟨⟨r, afterCount⟩, gotCount, call⟩ := bind_eq_ok call
       cases r with
@@ -50169,10 +50135,10 @@ private theorem loadedBootstrapHeaderCount {img : flat.Image} {s s' : parse.Inpu
             split at counts
             · exact (Prod.mk.inj (Option.some.inj counts)).1
             · cases counts
-          have same : ModuleCodec.remainingBytes afterTc = (bytesOfU8List boot.val).drop (bootMagic.length + 32) := by
+          have same : ModuleCodec.remainingBytes afterTc = (MultiProcess.bytesOfU8List boot.val).drop (bootMagic.length + 32) := by
             unfold ModuleCodec.remainingBytes
             rw [afterDigest, remaining, start, hdrLen, List.drop_drop]
-            simp [bytesOfU8List, List.map_drop]
+            simp [MultiProcess.bytesOfU8List, List.map_drop]
           simpa only [same, countEq, Slice.len_val] using read
         · simp at counts
 
@@ -50183,7 +50149,7 @@ private theorem loadedSectionCountMatches {img : flat.Image} {s₀ s s' : parse.
     (hkey : SortUnstableByKeyLaw)
     (hrep : RepM s₀ k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
     (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ secsW tcW = .ok (.Ok reg))
-    (image : ImageEncodesInput img s₀ (bytesOfU8List reg.val))
+    (image : ImageEncodesInput img s₀ (MultiProcess.bytesOfU8List reg.val))
     (dec : parse.artifact.io.bootstrap.decode_bootstrap_registry s img secsL tcL = .ok (.Ok (), s')) :
     secsL.val.length = secsW.val.length := by
   obtain ⟨bs, bootRead, wire⟩ := image.bootstrapEq
@@ -50191,19 +50157,19 @@ private theorem loadedSectionCountMatches {img : flat.Image} {s₀ s s' : parse.
   have views := repM_bootstrap_views hrep hinv hq enc
   obtain ⟨ids, owners, modules, layout, lengths, _, _, _, _, fits, _⟩ :=
     encodeBootstrapLayoutSpec s₀ secsW tcW reg hkey views enc
-  let pre := bootMagic ++ bytesOfU8List tcW.val
-  have preLen : pre.length = bootMagic.length + 32 := by simp [pre, bytesOfU8List, tcW.property]
-  change bytesOfU8List reg.val = bootLayout (bytesOfU8List tcW.val) ids
+  let pre := bootMagic ++ MultiProcess.bytesOfU8List tcW.val
+  have preLen : pre.length = bootMagic.length + 32 := by simp [pre, MultiProcess.bytesOfU8List, tcW.property]
+  change MultiProcess.bytesOfU8List reg.val = bootLayout (MultiProcess.bytesOfU8List tcW.val) ids
     (owners.map fun (t : Nat × Nat × Nat) => (t.2.1, t.2.2)) modules at layout
   rw [wire, layout] at loader
   have writer :
       List.take 4 (List.drop (bootMagic.length + 32)
-        (bootLayout (bytesOfU8List tcW.val) ids (owners.map fun (t : Nat × Nat × Nat) => (t.2.1, t.2.2)) modules)) =
+        (bootLayout (MultiProcess.bytesOfU8List tcW.val) ids (owners.map fun (t : Nat × Nat × Nat) => (t.2.1, t.2.2)) modules)) =
       le32 ids.length := by
     unfold bootLayout bootHeader
     rw [← preLen]
     simp only [List.append_assoc]
-    have splitPrefix : ∀ l : List UInt8, bootMagic ++ (bytesOfU8List tcW.val ++ l) = pre ++ l :=
+    have splitPrefix : ∀ l : List UInt8, bootMagic ++ (MultiProcess.bytesOfU8List tcW.val ++ l) = pre ++ l :=
       fun l => (List.append_assoc _ _ l).symm
     rw [splitPrefix, List.drop_left]
     exact List.take_left' (le32_length ids.length)
@@ -50236,7 +50202,7 @@ private theorem loadedBootstrapHeader {img : flat.Image} {s s' : parse.Input}
     {boot : Slice U8}
     (bytes : flat.Image.bootstrap img = .ok boot)
     (call : parse.artifact.io.bootstrap.decode_bootstrap_registry s img sections toolchain = .ok (.Ok (), s')) :
-    ((bytesOfU8List boot.val).drop bootMagic.length).take 32 = bytesOfU8List toolchain.val := by
+    ((MultiProcess.bytesOfU8List boot.val).drop bootMagic.length).take 32 = MultiProcess.bytesOfU8List toolchain.val := by
   unfold parse.artifact.io.bootstrap.decode_bootstrap_registry at call
   rw [bytes, Std.bind_ok] at call
   peel call as ⟨reader, created⟩
@@ -50282,8 +50248,8 @@ private theorem loadedBootstrapHeader {img : flat.Image} {s s' : parse.Input}
       have seen' : (boot.val.drop bootMagic.length).take 32 = toolchain.val := by
         rw [← start, ← hdrLen, ← remaining]
         exact seen.symm.trans equal
-      simpa only [bytesOfU8List, List.map_take, List.map_drop] using
-        congrArg bytesOfU8List seen'
+      simpa only [MultiProcess.bytesOfU8List, List.map_take, List.map_drop] using
+        congrArg MultiProcess.bytesOfU8List seen'
 
 private theorem loadedToolchainMatches {img : flat.Image} {s₀ s s' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -50292,21 +50258,21 @@ private theorem loadedToolchainMatches {img : flat.Image} {s₀ s s' : parse.Inp
     (hkey : SortUnstableByKeyLaw)
     (hrep : RepM s₀ k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
     (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ secsW tcW = .ok (.Ok reg))
-    (image : ImageEncodesInput img s₀ (bytesOfU8List reg.val))
+    (image : ImageEncodesInput img s₀ (MultiProcess.bytesOfU8List reg.val))
     (dec : parse.artifact.io.bootstrap.decode_bootstrap_registry s img secsL tcL = .ok (.Ok (), s')) :
-    digestOfArray tcL = digestOfArray tcW := by
+    MultiProcess.digestOfArray tcL = MultiProcess.digestOfArray tcW := by
   obtain ⟨bs, bootRead, wire⟩ := image.bootstrapEq
   have loader := loadedBootstrapHeader bootRead dec
   have views := repM_bootstrap_views hrep hinv hq enc
   obtain ⟨ids, owners, modules, layout, _⟩ :=
     encodeBootstrapLayoutSpec s₀ secsW tcW reg hkey views enc
-  have tcLen : (bytesOfU8List tcW.val).length = 32 := by simp [bytesOfU8List, tcW.property]
-  change bytesOfU8List reg.val = _ at layout
+  have tcLen : (MultiProcess.bytesOfU8List tcW.val).length = 32 := by simp [MultiProcess.bytesOfU8List, tcW.property]
+  change MultiProcess.bytesOfU8List reg.val = _ at layout
   rw [wire, layout] at loader
   have writer :
       List.take 32 (List.drop bootMagic.length
-        (bootLayout (bytesOfU8List tcW.val) ids (owners.map fun (t : Nat × Nat × Nat) => (t.2.1, t.2.2)) modules)) =
-      bytesOfU8List tcW.val := by
+        (bootLayout (MultiProcess.bytesOfU8List tcW.val) ids (owners.map fun (t : Nat × Nat × Nat) => (t.2.1, t.2.2)) modules)) =
+      MultiProcess.bytesOfU8List tcW.val := by
     unfold bootLayout bootHeader
     simp only [List.append_assoc]
     rw [List.drop_left]
@@ -50335,9 +50301,9 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
     (hkey : SortUnstableByKeyLaw)
     (hrep : RepM s₀ k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
     (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ secsW tcW = .ok (.Ok reg))
-    (image : ImageEncodesInput img s₀ (bytesOfU8List reg.val))
+    (image : ImageEncodesInput img s₀ (MultiProcess.bytesOfU8List reg.val))
     (dec : parse.artifact.io.bootstrap.decode_bootstrap_registry s img secsL tcL = .ok (.Ok (), s')) :
-    secsL = secsW ∧ digestOfArray tcL = digestOfArray tcW ∧ BootstrapCoreKept s s' ∧
+    secsL = secsW ∧ MultiProcess.digestOfArray tcL = MultiProcess.digestOfArray tcW ∧ BootstrapCoreKept s s' ∧
       ∃ (owners : Slice U32) (rg : core.ops.range.Range Usize) (count : Usize) (seenInit seenOut : Slice U64),
         BootstrapRegistryReplay s₀ img tcL owners rg count secsL secsL.val seenInit seenOut s s' ∧
         ∃ (boot rawOwners : Slice U8), flat.Image.bootstrap img = .ok boot ∧
@@ -50353,7 +50319,7 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
   have count : secsL.val.length = ids.length := sectionsCount.trans idLength.symm
   have fields (i : Nat) (hi : i < ids.length) :
       ∃ (hw : i < secsW.val.length) (art : parse.artifact.Installed),
-        (ids[i]'hi) = ⟨(secsW.val[i]'hw).1.val, bytesOfU8List (secsW.val[i]'hw).2.val,
+        (ids[i]'hi) = ⟨(secsW.val[i]'hw).1.val, MultiProcess.bytesOfU8List (secsW.val[i]'hw).2.val,
           provenanceByte art.provenance⟩ := by
     have hw : i < secsW.val.length := by rwa [idLength] at hi
     obtain ⟨art, _, _, _, _, _, id, _, _, _⟩ := atIndex i hw
@@ -50363,17 +50329,17 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem mem
     obtain ⟨hw, art, fields⟩ := fields i hi
     rw [fields]
-    exact ⟨by simp [bytesOfU8List, (secsW.val[i]'hw).2.property],
+    exact ⟨by simp [MultiProcess.bytesOfU8List, (secsW.val[i]'hw).2.property],
       by change provenanceByte art.provenance ≤ 2; cases art.provenance <;> decide, (secsW.val[i]'hw).1.hBounds⟩
-  let first := bootMagic ++ bytesOfU8List tcW.val ++ le32 ids.length
+  let first := bootMagic ++ MultiProcess.bytesOfU8List tcW.val ++ le32 ids.length
   let bootHeaderBytes := first ++ ids.flatMap encIdentity
   let pairs := triples.map fun (p : Nat × Nat × Nat) => (p.2.1, p.2.2)
   have firstLen : first.length = bootMagic.length + 32 + 4 := by
-    simp [first, bytesOfU8List, tcW.property, le32_length]
+    simp [first, MultiProcess.bytesOfU8List, tcW.property, le32_length]
   have idsLen := flatMap_encIdentity_length (fun i hi => (idsBounds i hi).1)
   have prefixLen : bootHeaderBytes.length = bootMagic.length + 32 + 4 + secsL.val.length * 37 := by
     rw [List.length_append, firstLen, idsLen, count, Nat.mul_comm ids.length]
-  have format : bytesOfU8List boot.val = bootHeaderBytes ++ List.replicate ((4 - bootHeaderBytes.length % 4) % 4) 0 ++
+  have format : MultiProcess.bytesOfU8List boot.val = bootHeaderBytes ++ List.replicate ((4 - bootHeaderBytes.length % 4) % 4) 0 ++
       encOwners pairs ++ modules.flatten := by
     rw [wire]
     exact layout
@@ -50381,7 +50347,7 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
   obtain ⟨loaderIds, rest, idsRead, idsAgree, owners, rg, ownerCount, reader, seenInit, trace,
     rawOwners, ownerLen, rawBytes, modulesRead, modulesFits, ownerSlice, ownerCast⟩ :=
     loadedIdentitiesAndPayload w64 bootRead (count ▸ fits) format prefixLen pairBound dec
-  have idBytes : (((bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4)).take (secsL.val.length * 37)) =
+  have idBytes : (((MultiProcess.bytesOfU8List boot.val).drop (bootMagic.length + 32 + 4)).take (secsL.val.length * 37)) =
       ids.flatMap encIdentity := by
     rw [format, ← firstLen, count]
     simp only [bootHeaderBytes, List.append_assoc]
@@ -50402,11 +50368,11 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
     exact (List.map_inj_right (fun _ _ h => bootstrapSectionIdentityInjective h)).mp (idsAgree.symm.trans tagIdx)
   have sameToolchain := loadedToolchainMatches hkey hrep hinv hq enc image dec
   have anchor (data : Slice U8) (loaded : flat.Image.bootstrap img = .ok data) :
-      ModuleCodec.remainingBytes reader = (bytesOfU8List data.val).drop (data.val.length - reader.remaining.val.length) := by
+      ModuleCodec.remainingBytes reader = (MultiProcess.bytesOfU8List data.val).drop (data.val.length - reader.remaining.val.length) := by
     cases Result.ok_injective (loaded.symm.trans bootRead)
     have wireLen := congrArg List.length format
     have length := congrArg List.length modulesRead
-    simp only [bytesOfU8List, List.length_map, List.length_append, remainingLength] at wireLen length
+    simp only [MultiProcess.bytesOfU8List, List.length_map, List.length_append, remainingLength] at wireLen length
     have pos : boot.val.length - reader.remaining.val.length =
         ((bootHeaderBytes ++ List.replicate ((4 - bootHeaderBytes.length % 4) % 4) 0) ++ encOwners pairs).length := by
       simp only [List.length_append]
@@ -50432,7 +50398,7 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
     have tagEq : provenanceByte inst.provenance = code := by
       rw [List.getElem?_map, atId] at tag
       exact Option.some.inj tag
-    have wireEq : item = encModule text.toUTF8.toList (inst.direct.val.map (·.val)) (bytesOfU8List tbl.val) :=
+    have wireEq : item = encModule text.toUTF8.toList (inst.direct.val.map (·.val)) (MultiProcess.bytesOfU8List tbl.val) :=
       Option.some.inj (atItem.symm.trans atModule)
     exact ⟨⟨inst, text, tbl, (ns, ls, ts, rs), by change lookupArtifactInMap s₀.views.artifacts _ = _; simpa only [atKey] using read,
       by simpa only [displayView, strToUTF8?, List.map_toArray] using rawText, oldTbl, decode, tagEq, wireEq, textBound, importsBound⟩⟩
@@ -50441,7 +50407,7 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
     boot, rawOwners, bootRead, ownerSlice, ownerCast, ?_⟩
   have length := congrArg List.length rawBytes
   rw [flatMap_pair_length, ← ownerLen] at length
-  simpa only [bytesOfU8List, List.length_map, Nat.mul_comm 8] using length
+  simpa only [MultiProcess.bytesOfU8List, List.length_map, Nat.mul_comm 8] using length
 
 
 /-! ### Mapped ownership -/
@@ -50917,7 +50883,7 @@ private theorem bootstrapRepAfterViews {init out : parse.Input} {threads : NonZe
       exact quiet.2.2.2.2 m hm }
 
 
-private theorem mappedBootstrapCalls {backing : Backing}
+private theorem mappedBootstrapCalls {backing : MultiProcess.Backing}
     {sections : Slice (U32 × BootstrapDigest)} {toolchain : BootstrapDigest}
     {threads : NonZeroUsize} {out : parse.Input} {own : Option InputId}
     {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
@@ -50977,7 +50943,7 @@ private theorem mappedBootstrapCalls {backing : Backing}
           cases core.result.Result.Ok.inj (Result.ok_injective hlift)
           exact ⟨img, inp, q1, q2, q3, hImg, hq1, hInp, hq2, hDec⟩
 
-private theorem mappedBootstrapRootCalls {backing : Backing}
+private theorem mappedBootstrapRootCalls {backing : MultiProcess.Backing}
     {sections : Slice (U32 × BootstrapDigest)} {toolchain : BootstrapDigest}
     {threads : NonZeroUsize} {out : parse.Input} {root : Bool}
     {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
@@ -51161,7 +51127,7 @@ private theorem bootstrapRepViewsFromReplay (w64 : System.Platform.numBits = 64)
     (source : BootstrapViewsOK old secs) (envRows : EnvRows old.env g.rows) (noExtra : ∀ idx : U32, idx ∈ secs.val.map Prod.fst ↔
       (k.artifactOf (UInt32.ofNat idx.val)).isSome)
     (hashes : ∀ p ∈ secs.val, ∀ art, lookupArtifactMap old.views.artifacts p.1 = .ok (some art) →
-      art.hash = p.2 ∧ digestOfArray art.toolchain = digestOfArray tc)
+      art.hash = p.2 ∧ MultiProcess.digestOfArray art.toolchain = MultiProcess.digestOfArray tc)
     (grow : ArenasExtend old out) (back : ArenasExtend out old) (rootAt : out.root = root)
     (names : arenaLen out.env.names = arenaLen old.env.names)
     (levels : arenaCell out.t.u.levels = arenaCell old.t.u.levels)
@@ -51626,7 +51592,7 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     (hsizeUsize : _root_.core.mem.size_of Usize = Result.ok 8#usize)
     (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
     {s₀ s' : parse.Input} {k₀ : Model.KM} {g₀ : RepGhost}
-    {ctr₀ : Nat} {backing : Backing}
+    {ctr₀ : Nat} {backing : MultiProcess.Backing}
     {rawSecsW rawSecsL : Slice (U32 × Array Std.U8 32#usize)}
     {rawTcW rawTcL : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8}
@@ -51645,9 +51611,9 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
       ((if isRoot then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
         else Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped)
       backing rawSecsL rawTcL threads).entry q = .ok (.Ok s', rest)) :
-    (rawSecsL.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) =
-      (rawSecsW.val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) ∧
-    digestOfArray rawTcL = digestOfArray rawTcW ∧
+    (rawSecsL.val.map fun p => (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2)) =
+      (rawSecsW.val.map fun p => (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2)) ∧
+    MultiProcess.digestOfArray rawTcL = MultiProcess.digestOfArray rawTcW ∧
     ∃ g', TermsCellsEq s'.t s₀.t ∧ NamesCellsEq s'.env s₀.env ∧
       RepM s' (k₀.loadBootstrap isRoot) g' 0 := by
   obtain ⟨plain, call, rootShape⟩ := mappedBootstrapRootCalls hload
@@ -51742,10 +51708,10 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
       ← arenaVals_length hrep₀.packed.terms.phys.levels.mem, termsEq.2.2.2]
   have hashes (p : U32 × BootstrapDigest) (mem : p ∈ rawSecsW.val)
       (art : parse.artifact.Installed) (read : lookupArtifactMap s₀.views.artifacts p.1 = .ok (some art)) :
-      art.hash = p.2 ∧ digestOfArray art.toolchain = digestOfArray rawTcL := by
+      art.hash = p.2 ∧ MultiProcess.digestOfArray art.toolchain = MultiProcess.digestOfArray rawTcL := by
     obtain ⟨a, aRead, aHash, aTC⟩ := bootstrapSectionArtifacts hregEnc p mem
     have eq := Option.some.inj (Result.ok_injective (aRead.symm.trans read))
-    exact eq ▸ ⟨aHash, (congrArg digestOfArray aTC).trans toolchainEq.symm⟩
+    exact eq ▸ ⟨aHash, (congrArg MultiProcess.digestOfArray aTC).trans toolchainEq.symm⟩
   obtain ⟨keys, declLen, distinctKeys, keyDomain, keyRead, physicalKeyCount⟩ := loaded.declarationKeys
   have declRead : Layered.Session.mapLen plain.env.decls = .ok declLen := envKeep.symm ▸ keyRead
   have actualCount := effectiveRows_length_of_keys hrep₀.packed hrep₀.views hinv₀ distinctKeys keyDomain

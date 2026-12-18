@@ -153,38 +153,38 @@ def liftFree {n : Nat} (φ : Nat → Option (Var n)) : Nat → Option (Var (n + 
 query's free-variable map `φ` (empty for a declaration), at the rule set `R`. -/
 inductive Reads {ζ : Sigs} (E : Env ζ) (R : HeadRuleSet ζ) {pre : punitEnv.as ⟶ E.as}
     (ρ : Roles E pre) (ps : List Name) (hnd : ps.Nodup) :
-    {n m : Nat} → LocalTele ζ ps.length n m → (Nat → Option (Var n)) →
+    {n m : Nat} → LocalContext ζ ps.length n m → (Nat → Option (Var n)) →
     Term → Expr ζ ps.length n → Prop where
-  | bound {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {i : Nat} (h : i < n) :
+  | bound {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {i : Nat} (h : i < n) :
       Reads E R ρ ps hnd Ξ φ (.bound i) (.var ⟨n - 1 - i, by omega⟩)
-  | free {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {i : Nat} {v : Var n} :
+  | free {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {i : Nat} {v : Var n} :
       φ i = some v → Reads E R ρ ps hnd Ξ φ (.free i) (.var v)
-  | sort {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {l u} :
+  | sort {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {l u} :
       ULevel.Denotes ps l u → Reads E R ρ ps hnd Ξ φ (.sort l) (.sort u)
-  | const {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {c us ls t} :
+  | const {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {c us ls t} :
       List.Forall₂ (ULevel.Denotes ps) us ls → ρ.head c ls = some t →
       Reads E R ρ ps hnd Ξ φ (.const c us) t.wkClosed
-  | app {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {f a f' a'} :
+  | app {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {f a f' a'} :
       Reads E R ρ ps hnd Ξ φ f f' → Reads E R ρ ps hnd Ξ φ a a' →
       Reads E R ρ ps hnd Ξ φ (.app f a) (.app f' a')
-  | lam {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {d b d' b'} :
+  | lam {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {d b d' b'} :
       Reads E R ρ ps hnd Ξ φ d d' →
       Reads E R ρ ps hnd (Ξ.snocVar d') (liftFree φ) b b' →
       Reads E R ρ ps hnd Ξ φ (.lam d b) (.lam d' b')
-  | pi {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {d b d' b'} :
+  | pi {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {d b d' b'} :
       Reads E R ρ ps hnd Ξ φ d d' →
       Reads E R ρ ps hnd (Ξ.snocVar d') (liftFree φ) b b' →
       Reads E R ρ ps hnd Ξ φ (.pi d b) (.forallE d' b')
-  | letE {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {ty v b ty' v' b'} :
+  | letE {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {ty v b ty' v' b'} :
       Reads E R ρ ps hnd Ξ φ ty ty' → Reads E R ρ ps hnd Ξ φ v v' →
       Reads E R ρ ps hnd (Ξ.snocLet ty' v') (liftFree φ) b b' →
       Reads E R ρ ps hnd Ξ φ (.letE ty v b) (.letE ty' v' b')
-  | natLit {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {k t} :
+  | natLit {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {k t} :
       ρ.litN k = some t → Reads E R ρ ps hnd Ξ φ (.natLit k) t.wkClosed
-  | strLit {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ} {s t} :
+  | strLit {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ} {s t} :
       ρ.litS s = some t → Reads E R ρ ps hnd Ξ φ (.strLit s) t.wkClosed
   | proj {ι : IndSig} {η : Head ζ (.inductive ι)} {n m : Nat}
-      {Ξ : LocalTele ζ ps.length n m} {φ} {owner idx s s' sSort c hi ls v ps_raw fieldIdx d} :
+      {Ξ : LocalContext ζ ps.length n m} {φ} {owner idx s s' sSort c hi ls v ps_raw fieldIdx d} :
       ρ.coord owner = some (.ind η sSort) →
       ρ.indDecor η = some d → (∀ c' : Fin (ι.nctors sSort), c' = c) →
       (hlt : idx < ι.allCtorArity (.inl sSort) c) →
@@ -202,7 +202,7 @@ inductive Reads {ζ : Sigs} (E : Env ζ) (R : HeadRuleSet ζ) {pre : punitEnv.as
 at `T`. -/
 def TypedReads {ζ : Sigs} (E : Env ζ) (R : HeadRuleSet ζ) {pre : punitEnv.as ⟶ E.as}
     (ρ : Roles E pre) (ps : List Name) (hnd : ps.Nodup)
-    {n m : Nat} (Ξ : LocalTele ζ ps.length n m) (φ : Nat → Option (Var n))
+    {n m : Nat} (Ξ : LocalContext ζ ps.length n m) (φ : Nat → Option (Var n))
     (t : Term) (r : Expr ζ ps.length n) (T : Expr ζ ps.length m) : Prop :=
   let rd := Reads E R ρ ps hnd Ξ φ
   let σ := Ξ.letSubst
@@ -213,9 +213,9 @@ theorem TypedReads.typing_nil {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {φ : Nat → Option (Var 0)}
     {t : Term} {r T : Expr ζ ps.length 0}
     (h : TypedReads E R ρ ps hnd .nil φ t r T) : E[.nil] ⊢[R] r : T := by
-  have hσ : (LocalTele.nil : LocalTele ζ ps.length 0 0).letSubst = Subst.id :=
+  have hσ : (LocalContext.nil : LocalContext ζ ps.length 0 0).letSubst = Subst.id :=
     funext fun v => v.elim0
-  simpa [LocalTele.toCtx, hσ] using h.2.1
+  simpa [LocalContext.toCtx, hσ] using h.2.1
 
 /-! ### Projection companion -/
 
@@ -255,7 +255,7 @@ inductive ProjTeleOK {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as} (ρ :
 /-- Every `Reads` derivation carries `ProjTeleOK` directly from `TelescopeProjOK`. -/
 theorem Reads.projTeleOK {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Term} {e : Expr ζ ps.length n} (h : Reads E R ρ ps hnd Ξ φ t e) :
     ProjTeleOK E ρ t e := by
   induction h with
@@ -389,7 +389,7 @@ theorem Roles.litS_map (hext : Roles.Extends ρ₀ ρ₁ ext) {ℓ : Nat} {s : S
 
 theorem Reads.map (hext : Roles.Extends ρ₀ ρ₁ ext)
     {ps : List Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ₀ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : LocalContext ζ₀ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Term} {e : Expr ζ₀ ps.length n}
     (h : Reads E₀ .all ρ₀ ps hnd Ξ φ t e) :
     Reads E₁ .all ρ₁ ps hnd (localTeleMap ext.sigs Ξ) φ t (e.map ext.sigs) := by
@@ -470,7 +470,7 @@ def Term.NoProj : Term → Prop
 
 theorem Reads.det_noProj {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {t : Term} (hnp : t.NoProj) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
       {e₁ e₂ : Expr ζ ps.length n},
       Reads E R ρ ps hnd Ξ φ t e₁ → Reads E R ρ ps hnd Ξ φ t e₂ → e₁ = e₂ := by
   induction t with
@@ -533,11 +533,11 @@ theorem TypedReads.of_noProj {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre 
     (hr : Reads E R ρ ps hnd .nil (fun _ => none) t r)
     (hty : E[.nil] ⊢[R] r : T) :
     TypedReads E R ρ ps hnd .nil (fun _ => none) t r T := by
-  have hσ : (LocalTele.nil : LocalTele ζ ps.length 0 0).letSubst = Subst.id :=
+  have hσ : (LocalContext.nil : LocalContext ζ ps.length 0 0).letSubst = Subst.id :=
     funext fun v => v.elim0
-  refine ⟨hr, by simpa [LocalTele.toCtx, hσ] using hty, fun r' hr' => ?_⟩
+  refine ⟨hr, by simpa [LocalContext.toCtx, hσ] using hty, fun r' hr' => ?_⟩
   rw [← Reads.det_noProj hnp hr hr']
-  simpa [LocalTele.toCtx, hσ] using hty
+  simpa [LocalContext.toCtx, hσ] using hty
 
 /-! ### Oriented recursor rule RHS syntax -/
 

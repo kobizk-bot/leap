@@ -30,7 +30,7 @@ namespace Layered.Check
 below `d` at the slots `k - d + j` of `Ξ`. -/
 def QuoteFrame (W : Nbe.World) (L : LogicalWorld) (Δ' : Ctx) (d : Nat) {k n : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n) : Prop :=
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n) : Prop :=
   (L.E[Γ] ⊢ ok) ∧ CtxEquiv L.E Ξ.toCtx Γ ∧ SubstEquiv L.E Γ sub Ξ.letSubst ∧ FreeMapAgrees ρ.loc φ sub ∧
     LocalsPartialOK W L Γ ρ Δ'.locals ∧ RigidDomBelow ρ.rigid d ∧
     ∃ hdk : d ≤ k, ∀ j x (hj : j < d), ρ.rigid j = some x → sub ⟨k - d + j, by omega⟩ = .var x
@@ -38,7 +38,7 @@ def QuoteFrame (W : Nbe.World) (L : LogicalWorld) (Δ' : Ctx) (d : Nat) {k n : N
 /-- The term `r` reads under `(Ξ, φ)` as `r'` with `e ≡ r'[sub]` at every type of `e`, and every
 other reading of `r` agrees with `r'`. -/
 def ReadsBack (L : LogicalWorld) {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n)
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n)
     (r : U32) (e : Expr L.ζ L.ps.length n) : Prop :=
   ∃ r' : Expr L.ζ L.ps.length k,
     ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r' ∧
@@ -49,7 +49,7 @@ def ReadsBack (L : LogicalWorld) {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length
 
 /-- `ReadsBack` for a type, at sort types. -/
 def ReadsBackType (L : LogicalWorld) {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-    (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n)
+    (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n)
     (r : U32) (e : Expr L.ζ L.ps.length n) : Prop :=
   ∃ r' : Expr L.ζ L.ps.length k,
     ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r' ∧
@@ -68,7 +68,7 @@ def MotiveQuote (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx) (d 
     WorldAgreesC W g (fun c => CValNames W.node a c ∨ CCtxNames W.node Δ' c) L →
     L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params r →
     ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
       QuoteFrame W L Δ' d Γ ρ Ξ φ sub →
       ∀ e : Expr L.ζ L.ps.length n, RepC W L Γ ρ a e → (∃ T', L.E[Γ] ⊢ e : T') →
       ReadsBack L Γ Ξ φ sub r e
@@ -84,7 +84,7 @@ def MotiveQuoteBody (g : GenContextC) (en' : nbe.Engine) (G' : Ghost) (Δ : Ctx)
     WorldAgreesC W g (fun c => CValNames W.node a c ∨ CValNames W.node b c ∨ CCtxNames W.node Δ' c) L →
     L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params r →
     ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
       QuoteFrame W L Δ' d Γ ρ Ξ φ sub →
       (∀ (f' x' : Expr L.ζ L.ps.length n), (∃ dom σ body, a = .lam dom σ body) →
         RepC W L Γ ρ a f' → RepC W L Γ ρ b x' → (∃ T', L.E[Γ] ⊢ .app f' x' : T') →
@@ -106,7 +106,7 @@ def MotiveQuoteLoop (g : GenContextC) (en en' : nbe.Engine) (G' : Ghost) (Δ : C
       en.s.spine_args.val[start.val + j]? = some w ∧ ReadsVal (EngineRd en) w a ∧ CValNames W.node a c) L →
     L.ps = Δ.params → L.unsafe_ = false → TermLevelsIn W Δ.params e' →
     ∀ {k n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-      (Ξ : LocalTele L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n),
       QuoteFrame W L Δ' d Γ ρ Ξ φ sub →
       ∀ (pre : Expr L.ζ L.ps.length n) (rest : List (Expr L.ζ L.ps.length n)),
         rest.length = iter.«end».val - iter.start.val →
@@ -120,7 +120,7 @@ def MotiveQuoteLoop (g : GenContextC) (en en' : nbe.Engine) (G' : Ghost) (Δ : C
 section
 variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
   {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
-  {hnodup : ps.Nodup} {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
+  {hnodup : ps.Nodup} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : U32 → Option (Var k)}
   {e : U32} {r : Expr ζ ps.length k}
 
 theorem exprDenotes_nat_inv {b : num_bigint.biguint.BigUint} (hc : nodes e.val = some (.Nat b))
@@ -154,7 +154,7 @@ theorem TermLevelsIn.sort_inv {W : Nbe.World} {ps : List U32} {e l : U32} (hc : 
 
 /-- A closed reading `c` that every representation and every reading of the result agree on. -/
 theorem motiveQuote_conclusion {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     {r : U32} {e : Expr L.ζ L.ps.length n} {c : Expr L.ζ L.ps.length 0}
     (he : e = c.wkClosed)
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r c.wkClosed)
@@ -218,7 +218,7 @@ theorem motiveQuote_sort {g : GenContextC} {en' : nbe.Engine} {G' : Ghost} {Δ :
 section
 variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
   {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
-  {hnodup : ps.Nodup} {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
+  {hnodup : ps.Nodup} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : U32 → Option (Var k)}
 
 theorem exprDenotes_app_inv {e f a : U32} {r : Expr ζ ps.length k} (hc : nodes e.val = some (.App f a))
     (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e r) :
@@ -245,7 +245,7 @@ theorem app_congr_all {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx 
 
 /-- An `App` node over two read-back terms reads back as the application. -/
 theorem readsBack_app {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     {r e q : U32} {f' a' : Expr L.ζ L.ps.length n} (hc : L.nodes r.val = some (.App e q))
     (hf : ReadsBack L Γ Ξ φ sub e f') (ha : ReadsBack L Γ Ξ φ sub q a') :
     ReadsBack L Γ Ξ φ sub r (.app f' a') := by
@@ -264,7 +264,7 @@ theorem readsBack_app {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.p
 section
 variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
   {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
-  {hnodup : ps.Nodup} {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
+  {hnodup : ps.Nodup} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : U32 → Option (Var k)}
   {e : U32} {r : Expr ζ ps.length k}
 
 theorem exprDenotes_bound_inv {i : U32} (hc : nodes e.val = some (.Bound i))
@@ -286,7 +286,7 @@ end
 /-- The `Bound` node read-back writes for the rigid level `lvl` reads back as its variable. -/
 theorem readsBack_bound {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     (hfr : QuoteFrame W L Δ' d Γ ρ Ξ φ sub) {r i : U32} {lvl : Nat} {x : Var n}
     (hc : L.nodes r.val = some (.Bound i)) (hi : i.val = d - 1 - lvl) (hlvl : lvl < d)
     (hx : ρ.rigid lvl = some x) : ReadsBack L Γ Ξ φ sub r (.var x) := by
@@ -302,7 +302,7 @@ theorem readsBack_bound {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : 
 /-- The `Free` node of a local reads back as the term the frame assigns the local. -/
 theorem readsBack_free {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     (hfr : QuoteFrame W L Δ' d Γ ρ Ξ φ sub) {r fv : U32} {e : Expr L.ζ L.ps.length n}
     (hc : L.nodes r.val = some (.Free fv)) (he : ρ.loc fv.val = some e) : ReadsBack L Γ Ξ φ sub r e := by
   obtain ⟨-, -, -, hfa, -⟩ := hfr
@@ -316,7 +316,7 @@ theorem readsBack_free {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : N
 section
 variable {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
   {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ} {ps : List U32}
-  {hnodup : ps.Nodup} {k m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : U32 → Option (Var k)}
+  {hnodup : ps.Nodup} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : U32 → Option (Var k)}
   {e : U32} {r : Expr ζ ps.length k}
 
 theorem exprDenotes_const_inv {c : U32} {us : expr_ast.universe_args.UniverseArgs}
@@ -353,7 +353,7 @@ theorem univDenotes_unique {ps : List U32} {hnd : ps.Nodup} {src : Nat → Optio
 the constant the head represents. -/
 theorem readsBack_const {W : Nbe.World} {L : LogicalWorld} {k n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     {r c : U32} {ua : expr_ast.universe_args.UniverseArgs} {us : List Lvl} {cls : nbe.Class}
     {h' : Expr L.ζ L.ps.length n} (hc : L.nodes r.val = some (.Const c ua))
     (hlv : List.Forall₂ (fun j u => (∃ lv, UnivDenotes L.srcLevels L.ps L.hnodup j lv) ∧
@@ -374,7 +374,7 @@ theorem readsBack_const {W : Nbe.World} {L : LogicalWorld} {k n : Nat}
 /-- In a reading frame, a reading definitionally equal to `e` reads back `e`: every other reading agrees
 with it by `exprDenotes_unique_defeq`. -/
 theorem readsBack_of_eq {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     {r : U32} {e : Expr L.ζ L.ps.length n} {r' : Expr L.ζ L.ps.length k}
     (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
     (hden : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ r r')
@@ -386,7 +386,7 @@ theorem readsBack_of_eq {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L
 parameters are pulled back to the telescope through `localTeleEmb`. -/
 theorem readsBack_proj {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     (hfr : QuoteFrame W L Δ' d Γ ρ Ξ φ sub) {r owner idx sn : U32} {recv : CVal}
     {h' : Expr L.ζ L.ps.length n} (hc : L.nodes r.val = some (.Proj owner idx sn))
     (hh : CHeadRep W L Γ ρ (.proj owner idx.val recv) h')
@@ -440,7 +440,7 @@ theorem repC_extendRigid {W : Nbe.World} {L : LogicalWorld} {n d : Nat} {Γ : Me
 /-- The reading frame under a binder whose represented domain `Drep` reads back as `Dr'`. -/
 theorem QuoteFrame.snoc {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     (hfr : QuoteFrame W L Δ' d Γ ρ Ξ φ sub) {Drep : Expr L.ζ L.ps.length n} {Dr' : Expr L.ζ L.ps.length k}
     {u : Level L.ps.length} (hDe : L.E[Γ] ⊢ Drep ≡ Dr'.subst sub : .sort u) :
     QuoteFrame W L Δ' (d + 1) (Γ.snoc Drep) (ρ.extendRigid d) (Ξ.snocVar Dr') (liftFree φ) sub.lift := by
@@ -464,7 +464,7 @@ theorem QuoteFrame.snoc {W : Nbe.World} {L : LogicalWorld} {Δ' : Ctx} {d k n : 
 
 /-- Read-back of `e₁` reads back every `e₂` convertible to it at every type of `e₂`. -/
 theorem readsBack_trans {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     {r : U32} {e₁ e₂ : Expr L.ζ L.ps.length n} (h : ReadsBack L Γ Ξ φ sub r e₁)
     (hconv : ∀ T, L.E[Γ] ⊢ e₂ : T → L.E[Γ] ⊢ e₂ ≡ e₁ : T) : ReadsBack L Γ Ξ φ sub r e₂ := by
   obtain ⟨r', hd, hp, he, ha⟩ := h
@@ -473,7 +473,7 @@ theorem readsBack_trans {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L
 
 /-- A `Lam` node over a read-back domain and body reads back as the λ. -/
 theorem readsBack_lam {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
     {r rd rb : U32} (hc : L.nodes r.val = some (.Lam rd rb))
     {D Drep : Expr L.ζ L.ps.length n} {B : Expr L.ζ L.ps.length (n + 1)} {u : Level L.ps.length}
@@ -493,7 +493,7 @@ theorem readsBack_lam {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.p
 
 /-- A `Pi` node over a read-back domain and codomain reads back as the Π. -/
 theorem readsBack_pi {L : LogicalWorld} {k n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n}
-    {Ξ : LocalTele L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n} {φ : U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n}
     (hΓ : L.E[Γ] ⊢ ok) (hctx : CtxEquiv L.E Ξ.toCtx Γ) (hsub : SubstEquiv L.E Γ sub Ξ.letSubst)
     {r rd rb : U32} (hc : L.nodes r.val = some (.Pi rd rb))
     {D Drep : Expr L.ζ L.ps.length n} {B : Expr L.ζ L.ps.length (n + 1)} {u : Level L.ps.length}

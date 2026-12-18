@@ -637,26 +637,26 @@ theorem ArtifactsCertified.of_localStep {blake3 : List UInt8 → Digest} {emitte
 /-! ### Acyclic multi-process DAG soundness theorem -/
 
 /-- A site `(run, step)` in a finite family of `KM` runs. -/
-structure DagSite where
+structure EventPos where
   run : Nat
   step : Nat
   deriving DecidableEq, Repr
 
 /-- Lexicographic order on `DagSite`: `(r₁, s₁) < (r₂, s₂)` iff `r₁ < r₂ ∨ (r₁ = r₂ ∧ s₁ < s₂)`. -/
-def DagSite.lt (a b : DagSite) : Prop :=
+def EventPos.lt (a b : EventPos) : Prop :=
   a.run < b.run ∨ (a.run = b.run ∧ a.step < b.step)
 
 /-- `DagSite.lt` is well-founded (enabling strong induction over acyclic families).
 Proof idea: inverse image of `Prod.Lex Nat.lt Nat.lt` under `fun s => (s.run, s.step)`. -/
-theorem DagSite.lt_wf : WellFounded DagSite.lt := by
+theorem EventPos.lt_wf : WellFounded EventPos.lt := by
   refine Subrelation.wf
-    (r := InvImage (Prod.Lex (· < ·) (· < ·)) (fun s : DagSite => (s.run, s.step))) ?_
+    (r := InvImage (Prod.Lex (· < ·) (· < ·)) (fun s : EventPos => (s.run, s.step))) ?_
     (InvImage.wf _ (WellFounded.prod_lex Nat.lt_wfRel.wf Nat.lt_wfRel.wf))
   intro a b hab
   exact Prod.lex_def.mpr hab
 
 /-- Each run's steps increase in `DagSite.lt`. -/
-theorem DagSite.lt_step (r s : Nat) : DagSite.lt ⟨r, s⟩ ⟨r, s + 1⟩ :=
+theorem EventPos.lt_step (r s : Nat) : EventPos.lt ⟨r, s⟩ ⟨r, s + 1⟩ :=
   Or.inr ⟨rfl, Nat.lt_succ_self s⟩
 
 /-- One transition in a multi-process `KM` DAG, with sites ordered by `lt`: either a local `KM.Step`
@@ -665,15 +665,15 @@ load referencing an earlier site's quiescent snapshot, or a thaw referencing an 
 frozen state. -/
 inductive DagTransition (blake3 : List UInt8 → Digest)
     (emitted : List (List UInt8))
-    (lt : DagSite → DagSite → Prop)
-    (stateAt : DagSite → KM)
-    (cur : DagSite) : KM → KM → Prop where
+    (lt : EventPos → EventPos → Prop)
+    (stateAt : EventPos → KM)
+    (cur : EventPos) : KM → KM → Prop where
   | localStep {k k' : KM} {c : MCall} {o : MOutcome} :
       KM.Step blake3 k c o k' →
       (∀ M bytes h, c = .importModule M bytes h → o ≠ .ok) →
       (∀ M prov bytes h, c = .commitModule M prov → o = .section bytes h → bytes ∈ emitted) →
       DagTransition blake3 emitted lt stateAt cur k k'
-  | importFrom {src : DagSite} {k k' : KM}
+  | importFrom {src : EventPos} {k k' : KM}
       {M_W M_R : ModuleArg} {bytes : List UInt8} {hhash : Digest}
       {σ : ASection} {ν_R : Nat → Name} {new_R : List MEntry} :
       lt src cur →
@@ -699,12 +699,12 @@ inductive DagTransition (blake3 : List UInt8 → Digest)
             ⟨M_R.name, hhash, M_R.toolchain, σ.provenance, M_R.imports.map Prod.fst,
               rowNamesOf new⟩) :: k.artifacts }) →
       DagTransition blake3 emitted lt stateAt cur k k'
-  | loadBootstrapFrom {src : DagSite} {k : KM} (isRoot : Bool) :
+  | loadBootstrapFrom {src : EventPos} {k : KM} (isRoot : Bool) :
       lt src cur →
       (stateAt src).Quiescent →
       NoUnowned (stateAt src) →
       DagTransition blake3 emitted lt stateAt cur k ((stateAt src).loadBootstrap isRoot)
-  | thawFrom {src : DagSite} {k : KM} :
+  | thawFrom {src : EventPos} {k : KM} :
       lt src cur →
       (stateAt src).Quiescent →
       DagTransition blake3 emitted lt stateAt cur k (stateAt src).thaw
@@ -718,9 +718,9 @@ Proof idea: case split on `htr`:
 - `loadBootstrapFrom`: `KM.inv_loadBootstrap` + `ArtifactsCertified.of_loadBootstrap`.
 - `thawFrom`: `KM.inv_thaw` + `ArtifactsCertified.of_thaw`. -/
 theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : List (List UInt8)}
-    {lt : DagSite → DagSite → Prop} {stateAt : DagSite → KM} {cur : DagSite} {k k' : KM}
+    {lt : EventPos → EventPos → Prop} {stateAt : EventPos → KM} {cur : EventPos} {k k' : KM}
     (hnc : NoHashCollision blake3 emitted)
-    (hprev : ∀ s : DagSite, lt s cur →
+    (hprev : ∀ s : EventPos, lt s cur →
       KM.Inv (stateAt s) ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) (stateAt s))
     (hk : KM.Inv k ∧ ArtifactsCertified (secOfHashFrom blake3 emitted) k)
     (htr : DagTransition blake3 emitted lt stateAt cur k k') :
@@ -767,13 +767,13 @@ Proof idea: excluded middle on `NoHashCollision blake3 emitted`; in the collisio
 well-founded induction on `hwf` calling `KM.inv_init` / `ArtifactsCertified.of_init` at
 `step = 0` and `dag_transition_preserves` at `step + 1`, then `sound_of_inv h.base`. -/
 theorem dag_model_sound {blake3 : List UInt8 → Digest} {emitted : List (List UInt8)}
-    {stateAt : DagSite → KM} (lt : DagSite → DagSite → Prop) (hwf : WellFounded lt)
+    {stateAt : EventPos → KM} (lt : EventPos → EventPos → Prop) (hwf : WellFounded lt)
     (hrunLt : ∀ r s, lt ⟨r, s⟩ ⟨r, s + 1⟩)
     (hinit : ∀ r, ∃ isRoot, stateAt ⟨r, 0⟩ = KM.init isRoot)
     (hstep : ∀ r s, DagTransition blake3 emitted lt stateAt ⟨r, s + 1⟩
       (stateAt ⟨r, s⟩) (stateAt ⟨r, s + 1⟩)) :
     (∃ s₁ ∈ emitted, ∃ s₂ ∈ emitted, s₁ ≠ s₂ ∧ blake3 s₁ = blake3 s₂) ∨
-    (∀ site : DagSite,
+    (∀ site : EventPos,
       KM.Inv (stateAt site) ∧
       ArtifactsCertified (secOfHashFrom blake3 emitted) (stateAt site) ∧
       Sound (stateAt site).toK) := by

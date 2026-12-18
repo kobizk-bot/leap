@@ -20,7 +20,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext ExprDenotes liftFree
     denoteCoord arenaCell UnivDenotes listToFinFun publicRecrTele publicPrimaryCaseBinders publicAuxCaseBinders
     recrHeadSpecWithPerm termCell)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
@@ -294,7 +294,7 @@ theorem exprProjTeleOK_instL {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.a
 theorem levelsOK_of_exprDenotes {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
     {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnd : ps.Nodup} :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)} {h : U32}
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)} {h : U32}
       {e : Expr ζ ps.length n}, ExprDenotes E K B nodes levels ps hnd Ξ φ h e →
       ∀ {raw : RawTerm}, RawTermDenotes nodes h raw → raw.LevelsOK (fun l => ∃ u, UnivDenotes levels ps hnd l u) := by
   intro n m Ξ φ h e hd

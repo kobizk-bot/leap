@@ -23,16 +23,16 @@ open Model (Name ULevel Term)
 Which component of `E` each declared name is. `E` starts with one private entry, the seed
 `punitEnv`, which the reading of projections uses; no name has a role in it. -/
 structure Roles {ζ : Sigs} (E : Env ζ) where
-  seed : Env.Prefix punitEnv E
+  basePrefix : Env.Prefix punitEnv E
   coord : Name → Option (RoleCoord (ζ := ζ))
   indDecor : ∀ {ι} (η : Head ζ (.inductive ι)), Option (IndBlockDecor E η)
   coordInj : ∀ n₁ n₂ rc, coord n₁ = some rc → coord n₂ = some rc → n₁ = n₂
-  seedPriv : ∀ n rc, coord n = some rc →
-    rc.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map seed.sigs).position
+  disjointFromBase : ∀ n rc, coord n = some rc →
+    rc.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map basePrefix.sigs).position
 
 /-- The seed's `PUnit`, as a head of `E`. -/
-def Roles.seedHead {ζ : Sigs} {E : Env ζ} (ρ : Roles E) : Head ζ (.inductive PUnit.sig) :=
-  Head.here.map ρ.seed.sigs
+def Roles.baseEnvHead {ζ : Sigs} {E : Env ζ} (ρ : Roles E) : Head ζ (.inductive PUnit.sig) :=
+  Head.here.map ρ.basePrefix.sigs
 
 /-- The closed term of a role at universe levels `us`; `none` when the number of levels is wrong.
 A recursor that eliminates into every sort takes the motive's level first. -/
@@ -108,34 +108,34 @@ inductive ULevel.Denotes (ps : List Name) : ULevel → Level ps.length → Prop 
 /-- The tree `t` is the term `e` of `E`, under universe parameters `ps` and the local context `Ξ`.
 A tree with a free-variable node has no reading. -/
 inductive Reads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
-    {n m : Nat} → LocalTele ζ ps.length n m → Term → Expr ζ ps.length n → Prop where
-  | bound {n m} {Ξ : LocalTele ζ ps.length n m} {i : Nat} (h : i < n) :
+    {n m : Nat} → LocalContext ζ ps.length n m → Term → Expr ζ ps.length n → Prop where
+  | bound {n m} {Ξ : LocalContext ζ ps.length n m} {i : Nat} (h : i < n) :
       Reads E ρ ps Ξ (.bound i) (.var ⟨n - 1 - i, by omega⟩)
-  | sort {n m} {Ξ : LocalTele ζ ps.length n m} {l : ULevel} {u : Level ps.length} :
+  | sort {n m} {Ξ : LocalContext ζ ps.length n m} {l : ULevel} {u : Level ps.length} :
       ULevel.Denotes ps l u → Reads E ρ ps Ξ (.sort l) (.sort u)
-  | const {n m} {Ξ : LocalTele ζ ps.length n m} {c : Name} {us : List ULevel}
+  | const {n m} {Ξ : LocalContext ζ ps.length n m} {c : Name} {us : List ULevel}
       {ls : List (Level ps.length)} {t : Expr ζ ps.length 0} :
       List.Forall₂ (ULevel.Denotes ps) us ls → ρ.head c ls = some t →
       Reads E ρ ps Ξ (.const c us) t.wkClosed
-  | app {n m} {Ξ : LocalTele ζ ps.length n m} {f a : Term} {f' a' : Expr ζ ps.length n} :
+  | app {n m} {Ξ : LocalContext ζ ps.length n m} {f a : Term} {f' a' : Expr ζ ps.length n} :
       Reads E ρ ps Ξ f f' → Reads E ρ ps Ξ a a' → Reads E ρ ps Ξ (.app f a) (.app f' a')
-  | lam {n m} {Ξ : LocalTele ζ ps.length n m} {d b : Term}
+  | lam {n m} {Ξ : LocalContext ζ ps.length n m} {d b : Term}
       {d' : Expr ζ ps.length n} {b' : Expr ζ ps.length (n + 1)} :
       Reads E ρ ps Ξ d d' → Reads E ρ ps (Ξ.snocVar d') b b' →
       Reads E ρ ps Ξ (.lam d b) (.lam d' b')
-  | pi {n m} {Ξ : LocalTele ζ ps.length n m} {d b : Term}
+  | pi {n m} {Ξ : LocalContext ζ ps.length n m} {d b : Term}
       {d' : Expr ζ ps.length n} {b' : Expr ζ ps.length (n + 1)} :
       Reads E ρ ps Ξ d d' → Reads E ρ ps (Ξ.snocVar d') b b' →
       Reads E ρ ps Ξ (.pi d b) (.forallE d' b')
-  | letE {n m} {Ξ : LocalTele ζ ps.length n m} {ty v b : Term}
+  | letE {n m} {Ξ : LocalContext ζ ps.length n m} {ty v b : Term}
       {ty' v' : Expr ζ ps.length n} {b' : Expr ζ ps.length (n + 1)} :
       Reads E ρ ps Ξ ty ty' → Reads E ρ ps Ξ v v' → Reads E ρ ps (Ξ.snocLet ty' v') b b' →
       Reads E ρ ps Ξ (.letE ty v b) (.letE ty' v' b')
-  | natLit {n m} {Ξ : LocalTele ζ ps.length n m} {k : Nat} {t : Expr ζ ps.length 0} :
+  | natLit {n m} {Ξ : LocalContext ζ ps.length n m} {k : Nat} {t : Expr ζ ps.length 0} :
       ρ.litN k = some t → Reads E ρ ps Ξ (.natLit k) t.wkClosed
-  | strLit {n m} {Ξ : LocalTele ζ ps.length n m} {s : String} {t : Expr ζ ps.length 0} :
+  | strLit {n m} {Ξ : LocalContext ζ ps.length n m} {s : String} {t : Expr ζ ps.length 0} :
       ρ.litS s = some t → Reads E ρ ps Ξ (.strLit s) t.wkClosed
-  | proj {n m} {ι : IndSig} {η : Head ζ (.inductive ι)} {Ξ : LocalTele ζ ps.length n m}
+  | proj {n m} {ι : IndSig} {η : Head ζ (.inductive ι)} {Ξ : LocalContext ζ ps.length n m}
       {owner : Name} {idx : Nat} {s : Term} {s' : Expr ζ ps.length n}
       {sSort : Fin ι.nsorts} {c : Fin (ι.nctors sSort)} {hi : IsEmpty (Fin (ι.nindices sSort))}
       {ls : Fin ι.nlevels → Level ps.length} {v : Level ps.length}
@@ -146,16 +146,16 @@ inductive Reads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) :
       Reads E ρ ps Ξ s s' →
       (E[Ξ.toCtx] ⊢ s'.subst Ξ.letSubst :
         .ind η sSort ls (fun p => (psRaw p).subst Ξ.letSubst) hi.elim) →
-      TelescopeProjOK E η ρ.seedHead sSort c hi ls v
+      TelescopeProjOK E η ρ.baseEnvHead sSort c hi ls v
         (d.ctorPerm (.inl sSort) c) (d.srcFields (.inl sSort) c) ⟨idx, hlt⟩ →
       Reads E ρ ps Ξ (.proj owner idx s)
-        (canonicalProjTerm E η ρ.seedHead sSort c hi ls v psRaw
+        (canonicalProjTerm E η ρ.baseEnvHead sSort c hi ls v psRaw
           (splitFields ((d.ctorPerm (.inl sSort) c).toMeta ⟨idx, hlt⟩)) s')
 
 /-- `t` reads as `r`, `r` has type `T`, and every other reading of `t` is convertible to `r` at
 `T`. -/
 def TypedReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) {n m : Nat}
-    (Ξ : LocalTele ζ ps.length n m) (t : Term) (r : Expr ζ ps.length n)
+    (Ξ : LocalContext ζ ps.length n m) (t : Term) (r : Expr ζ ps.length n)
     (T : Expr ζ ps.length m) : Prop :=
   Reads E ρ ps Ξ t r ∧ (E[Ξ.toCtx] ⊢ r.subst Ξ.letSubst : T) ∧
   ∀ r', Reads E ρ ps Ξ t r' → (E[Ξ.toCtx] ⊢ r.subst Ξ.letSubst ≡ r'.subst Ξ.letSubst : T)
@@ -166,7 +166,7 @@ def TypedReads {ζ : Sigs} (E : Env ζ) (ρ : Roles E) (ps : List Name) {n m : N
 role coordinates, and all existing inductive decorations. -/
 def EnvExtends {ζ₀ ζ₁ : Sigs} (E₀ : Env ζ₀) (ρ₀ : Roles E₀) (E₁ : Env ζ₁) (ρ₁ : Roles E₁) : Prop :=
   ∃ ext : Env.Prefix E₀ E₁,
-    ρ₁.seed.sigs = Sigs.Prefix.trans ρ₀.seed.sigs ext.sigs ∧
+    ρ₁.basePrefix.sigs = Sigs.Prefix.trans ρ₀.basePrefix.sigs ext.sigs ∧
     (∀ n rc₀, ρ₀.coord n = some rc₀ → ρ₁.coord n = some (rc₀.map ext.sigs)) ∧
     (∀ {ι : IndSig} (η : Head ζ₀ (.inductive ι)) (d : IndBlockDecor E₀ η),
       ρ₀.indDecor η = some d → ρ₁.indDecor (η.map ext.sigs) = some (d.map ext))

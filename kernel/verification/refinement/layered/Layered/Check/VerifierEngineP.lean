@@ -9,7 +9,6 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 open Leap.Host Leap.Host.PureRun Leap.Statement
-open Leap.EndStatement (InputId)
 
 namespace Layered.Check
 

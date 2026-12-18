@@ -460,7 +460,7 @@ private theorem auxIdxEq_pub_entry_reads (P : Pred) (b : BlockDecl) (syn : Block
     (syn.registry[a]).key.abstractedParams.length = (bev.entry a).J.nparams ∧
     (∀ q : Fin (bev.entry a).J.nparams,
       Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup
-        (LocalTele.ofCtx (bev.fe.paramsUp p)) (fun _ => none)
+        (LocalContext.ofCtx (bev.fe.paramsUp p)) (fun _ => none)
         (dexprToTerm bev.priv ((syn.registry[a]).key.abstractedParams[q.val]'(by
           have h := (bev.reads.2.2.2.2.2.1 a).2.2.1
           rw [List.length_map] at h; omega)))
@@ -547,7 +547,7 @@ private theorem auxIdxEq_pub_container_spec (P : Pred) (b : BlockDecl) (syn : Bl
       DExpr.peelPis b.params fDExpr =
         some (DExpr.instTerms (syn.registry[a]).key.abstractedParams 0 copied) ∧
       Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup
-        (LocalTele.ofCtx (bev.fe.paramsUp p)) (fun _ => none)
+        (LocalContext.ofCtx (bev.fe.paramsUp p)) (fun _ => none)
         (dexprToTerm bev.priv (DExpr.instTerms (syn.registry[a]).key.abstractedParams 0 copied)) specE ∧
       (bev.fe.pubEnv[bev.fe.paramsUp p] ⊢
         specE ≡
@@ -630,14 +630,14 @@ theorem auxIdxEq_pub_ctxEquiv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
       rw [show Fin.cast rfl = Ren.id from rfl, Expr.rename_id]; rfl
     exact hA_eq'.trans (hcast (Nat.zero_add bev.fe.np) fparams' fbody').symm
   have hfpeelRd : Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup
-      (LocalTele.ofCtx fparams) (fun _ => none)
+      (LocalContext.ofCtx fparams) (fun _ => none)
       (dexprToTerm bev.priv (DExpr.instTerms (syn.registry[a]).key.abstractedParams 0 copied)) fbody := by
     have hcastRd : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂)
         (Δ : Ctx (famAxSigs P.ζ syn.universes.length p) syn.universes.length 0 n₁)
         (b : Expr (famAxSigs P.ζ syn.universes.length p) syn.universes.length n₁),
-        Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup (LocalTele.ofCtx Δ) (fun _ => none)
+        Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup (LocalContext.ofCtx Δ) (fun _ => none)
           (dexprToTerm bev.priv (DExpr.instTerms (syn.registry[a]).key.abstractedParams 0 copied)) b →
-        Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup (LocalTele.ofCtx (Δ.castEnd hn)) (fun _ => none)
+        Reads bev.fe.pubEnv .all ρpub syn.universes bev.universes_nodup (LocalContext.ofCtx (Δ.castEnd hn)) (fun _ => none)
           (dexprToTerm bev.priv (DExpr.instTerms (syn.registry[a]).key.abstractedParams 0 copied)) (b.rename (Fin.cast hn)) := by
       intro n₁ n₂ hn Δ b hr; subst hn
       rw [show Fin.cast rfl = Ren.id from rfl, Expr.rename_id]; exact hr

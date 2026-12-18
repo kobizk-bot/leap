@@ -7,17 +7,18 @@ the elaborated type and definition graph of everything its statement reaches. -/
 
 namespace ReleaseAudit.StatementAudit
 
-open Leap.Statement Leap.EndStatement
+open Leap.Statement
 
 #audit_export Leap.Statement.kernel_sound :
-    ∀ (b : BuildIdentity), auditArg% host (ExtractionAndHostPremises b) →
-      NonVacuous (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr
+    ∀ (b : BuildIdentity), auditArg% host (StdLibAndImagePremises b) →
+      AdmitsAcceptingAndRejectingRuns (Runs b) ∧ ∀ (tr : Transcript), Runs b tr → SoundTranscript tr
 
 #audit_statement_files "audit/contracts/statement-declarations.tsv"
   Leap.Statement.kernel_sound := Layered.Stateful.kernel_sound_assembled
-  Layered.Theorem LeapRefinement.Statement.KernelAPI LeapRefinement.Statement.Reads
-  LeapRefinement.Statement.Realizes LeapRefinement.Statement.Reading LeapRefinement.Statement.AnswerHolds
-  LeapRefinement.Statement.Soundness LeapRefinement.Statement.Runs LeapRefinement.Statement.Host
+  Layered.Theorem LeapRefinement.Statement.KernelAPI LeapRefinement.Statement.BuildPremises
+  LeapRefinement.Statement.Reads LeapRefinement.Statement.Realizes LeapRefinement.Statement.Reading
+  LeapRefinement.Statement.AnswerHolds LeapRefinement.Statement.Soundness
+  LeapRefinement.Statement.Runs LeapRefinement.Statement.Host
 
 #audit_contracts "audit/contracts/statement.tsv"
 

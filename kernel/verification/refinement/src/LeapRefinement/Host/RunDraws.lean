@@ -333,7 +333,7 @@ theorem DrawTrace.returned_owners_ne {A : ABI} (r : DrawTrace A) {d₁ d₂ : Na
   · exact run.ordered_return_owners_ne h h₁ h₂ ho₁ ho₂
   · exact (run.ordered_return_owners_ne h h₂ h₁ ho₂ ho₁).symm
 
-variable {b : BuildIdentity} {H : Host sessionABI}
+variable {b : Leap.Statement.BuildIdentity} {H : Host sessionABI}
 
 /-- Instantiate `ActTrace` on a session run without `WellBehavedHost`. -/
 @[reducible] def Run.toActTrace (r : Run b H) : ActTrace sessionABI where
@@ -354,7 +354,7 @@ theorem Run.nextTicket_mono (r : Run b H) {i j : Nat} (hij : i ≤ j) (hj : j �
   r.toActTrace.nextTicket_mono hij hj
 
 /-- A draw linearized for a public call comes after that call's entry. -/
-theorem Run.linearize_after_enter (r : Run b H) {e L : Nat} {owner : Activation r.p} {c : Call}
+theorem Run.linearize_after_enter (r : Run b H) {e L : Nat} {owner : Activation r.p} {c : Leap.Statement.Call}
     {args : SessionArgs c} {rec : DrawRecord r.p}
     (he : r.log[e]? = some ⟨owner, .enterABI c args⟩)
     (hL : (r.log.map Label.drawEvent)[L]? = some (some (.linearize rec)))
@@ -375,10 +375,10 @@ theorem Run.activations (r : Run b H) :
 discipline. -/
 theorem Run.no_enter_while_exclusive (r : Run b H) (hc : r.WellBehavedCaller)
     {owner : Activation r.p} {prior inner later : List (Label sessionABI r.p)}
-    {c : Call} {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret} {iid : InputId}
+    {c : Leap.Statement.Call} {args : SessionArgs c} {ret : Leap.Statement.CallReturn c} {out : SessionWriteback c args ret} {iid : Leap.Statement.InputId}
     (hlog : r.log = prior ++ ⟨owner, .enterABI c args⟩ :: (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later))
     (hacc : receiverAccess c = .exclusive iid)
-    {l : Label sessionABI r.p} {c' : Call} {args' : SessionArgs c'} (hl : l ∈ inner)
+    {l : Label sessionABI r.p} {c' : Leap.Statement.Call} {args' : SessionArgs c'} (hl : l ∈ inner)
     (hobs : l.observation = .enterABI c' args')
     (hacc' : receiverAccess c' = .exclusive iid ∨ receiverAccess c' = .shared iid) : False := by
   obtain ⟨hdisj, hbr⟩ := wellBehavedCaller_session hc
@@ -437,11 +437,11 @@ theorem Run.drawReplay (hH : WellBehavedHost H) (r : Run b H) :
 below every draw linearized for a later call on `iid`. -/
 theorem Run.sameInput_owner_lt (hH : WellBehavedHost H) (r : Run b H) (hc : r.WellBehavedCaller)
     {owner₁ : Activation r.p} {prior inner later : List (Label sessionABI r.p)}
-    {c₁ : Call} {args₁ : SessionArgs c₁} {ret₁ : CallReturn c₁} {out₁ : SessionWriteback c₁ args₁ ret₁}
-    {iid : InputId}
+    {c₁ : Leap.Statement.Call} {args₁ : SessionArgs c₁} {ret₁ : Leap.Statement.CallReturn c₁} {out₁ : SessionWriteback c₁ args₁ ret₁}
+    {iid : Leap.Statement.InputId}
     (hlog : r.log = prior ++ ⟨owner₁, .enterABI c₁ args₁⟩ :: (inner ++ ⟨owner₁, .leaveABI c₁ args₁ ret₁ out₁⟩ :: later))
     (hacc₁ : receiverAccess c₁ = .exclusive iid)
-    {e₂ : Nat} {owner₂ : Activation r.p} {c₂ : Call} {args₂ : SessionArgs c₂}
+    {e₂ : Nat} {owner₂ : Activation r.p} {c₂ : Leap.Statement.Call} {args₂ : SessionArgs c₂}
     (he₂ : r.log[e₂]? = some ⟨owner₂, .enterABI c₂ args₂⟩) (hacc₂ : receiverAccess c₂ = .exclusive iid)
     (hafter : prior.length < e₂)
     {d₁ : Nat} {rec₁ : DrawRecord r.p} (hd₁ : (r.log.map Label.drawEvent)[d₁]? = some (some (.returned rec₁)))

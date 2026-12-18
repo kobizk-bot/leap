@@ -294,7 +294,7 @@ private theorem collapseSubst_ordField (P : Pred) {ℓ₀ p r : Nat} {fe : Forme
 
 theorem reads_closedAt {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Term} {e : Expr ζ ps.length n}
     (hr : Reads E R ρ ps hnd Ξ φ t e) : t.ClosedAt n := by
   induction hr with
@@ -1903,7 +1903,7 @@ private theorem prim_ordPhase (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
           have hRdO : Reads bev.fe.expEnv .all
               (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
               syn.universes bev.universes_nodup
-              (LocalTele.ofCtx ((bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+              (LocalContext.ofCtx ((bev.fe.paramsUp (b.types.length + syn.registry.length) ++
                 teleTake ev.Φ m (Nat.le_of_succ_le hm)) ++
                 (.nil : Ctx (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) syn.universes.length (bev.fe.np + m) (bev.fe.np + m))))
               (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take m).map Prod.fst) (bev.fe.np + m))
@@ -2135,7 +2135,7 @@ private theorem prim_recExitMatch (P : Pred) (b : BlockDecl) (syn : BlockSyn b) 
         Reads bev.fe.expEnv .all
           (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
           syn.universes bev.universes_nodup
-          (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+          (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
             teleTake ev.Φ g.val g.isLt.le ++ teleTake (ev.recTele r) i.val i.isLt.le))
           (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
             ((syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).take i.val).map Prod.fst)
@@ -2146,7 +2146,7 @@ private theorem prim_recExitMatch (P : Pred) (b : BlockDecl) (syn : BlockSyn b) 
         Reads bev.fe.expEnv .all
           (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
           syn.universes bev.universes_nodup
-          (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+          (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
             teleTake ev.Φ g.val g.isLt.le ++ ev.recTele r))
           (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
             (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst)
@@ -2558,7 +2558,7 @@ private theorem prim_recPhase (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
         Reads bev.fe.expEnv .all
           (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
           syn.universes bev.universes_nodup
-          (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+          (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
             teleTake ev.Φ g.val g.isLt.le ++ teleTake (ev.recTele r) i.val i.isLt.le))
           (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
             ((syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).take i.val).map Prod.fst)
@@ -2569,7 +2569,7 @@ private theorem prim_recPhase (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
         Reads bev.fe.expEnv .all
           (expAxRoles P bev.fe bev.primNames_nodup bev.priv bev.priv_inj bev.priv_fresh bev.names_fresh)
           syn.universes bev.universes_nodup
-          (LocalTele.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
+          (LocalContext.ofCtx (bev.fe.paramsUp (b.types.length + syn.registry.length) ++
             teleTake ev.Φ g.val g.isLt.le ++ ev.recTele r))
           (localMapT (syn.P.map Prod.fst ++ ((syn.fields j cExp).take g.val).map Prod.fst ++
             (syn.args j cExp ⟨g.val, by rw [← bev.dims_ctor]; exact g.isLt⟩).map Prod.fst)

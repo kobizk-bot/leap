@@ -26,7 +26,7 @@ pub struct DependencySet {
     /// Shared advisory reader lease on `dir/.readers.lock` (None on read-only sets) preventing concurrent
     /// [`DependencySet::update`] calls from unlinking artifacts still referenced by this loaded manifest.
     #[allow(dead_code)]
-    pub(crate) reader_lease: Option<std::fs::File>,
+    pub(crate) reader_lease: Option<SetLock>,
 }
 
 const READERS_LOCK: &str = ".readers.lock";
@@ -38,7 +38,24 @@ fn deps_unique_suffix() -> String {
     format!("{}-{}", std::process::id(), DEPS_TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
 }
 
-fn lock_set_file(dir: &Path, name: &str, exclusive: bool, nonblocking: bool) -> Option<std::fs::File> {
+/// A lock on one of a set's lock files, released when its owner drops it. The lock belongs to the file's open
+/// description, which a forked child shares: a lane the build forks without exec, or any child between fork and exec.
+/// So the process that took the lock unlocks the description when it drops it, and no child keeps the set locked
+/// after; a child dropping its inherited copy only closes it, leaving the owner's lock in place.
+pub struct SetLock {
+    file: std::fs::File,
+    owner: u32,
+}
+
+impl Drop for SetLock {
+    fn drop(&mut self) {
+        if std::process::id() == self.owner {
+            let _ = self.file.unlock();
+        }
+    }
+}
+
+fn lock_set_file(dir: &Path, name: &str, exclusive: bool, nonblocking: bool) -> Option<SetLock> {
     let path = dir.join(name);
     let file = std::fs::File::options()
         .read(true)
@@ -60,7 +77,7 @@ fn lock_set_file(dir: &Path, name: &str, exclusive: bool, nonblocking: bool) -> 
             file.lock_shared()
         };
         match res {
-            Ok(()) => return Some(file),
+            Ok(()) => return Some(SetLock { file, owner: std::process::id() }),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => return None,
         }
@@ -69,19 +86,19 @@ fn lock_set_file(dir: &Path, name: &str, exclusive: bool, nonblocking: bool) -> 
 
 /// Acquire a shared reader lease on dependency set `dir` so concurrent [`DependencySet::update`] calls will not
 /// unlink replaced artifacts while this reader still references them. Returns `None` on read-only/missing sets.
-pub fn acquire_reader_lease(dir: &Path) -> Option<std::fs::File> {
+pub fn acquire_reader_lease(dir: &Path) -> Option<SetLock> {
     lock_set_file(dir, READERS_LOCK, false, false)
 }
 
 /// Try to acquire a non-blocking exclusive reader lock on dependency set `dir` (returns `None` if any reader holds a
 /// lease), used before pruning old cached workspace-prefix sets.
-pub(crate) fn try_lock_set_exclusive(dir: &Path) -> Option<std::fs::File> {
+pub(crate) fn try_lock_set_exclusive(dir: &Path) -> Option<SetLock> {
     lock_set_file(dir, READERS_LOCK, true, true)
 }
 
 /// Acquire the metadata update lock on dependency set `dir` (shared for consistent reads of `format`/`layers`/
 /// `modules.txt`, exclusive for [`DependencySet::update`]). Returns `None` on read-only/missing sets.
-pub fn lock_update(dir: &Path, exclusive: bool) -> Option<std::fs::File> {
+pub fn lock_update(dir: &Path, exclusive: bool) -> Option<SetLock> {
     lock_set_file(dir, UPDATE_LOCK, exclusive, false)
 }
 
@@ -1092,6 +1109,46 @@ mod tests {
         let ino_after = std::fs::metadata(&idx_path).unwrap().ino();
         assert_eq!(ino_before, ino_after, "unchanged update should not rewrite set-index.bin");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A child forked while the build holds set locks (a lane forked without exec, a spawn between fork and exec)
+    /// neither keeps a lock its parent released nor releases one its parent still holds.
+    #[test]
+    fn a_forked_child_neither_keeps_nor_releases_its_parents_set_locks() {
+        use super::{acquire_reader_lease, try_lock_set_exclusive};
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("leap-set-lock-fork-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (released, held) = (dir.join("released"), dir.join("held"));
+        std::fs::create_dir_all(&released).unwrap();
+        std::fs::create_dir_all(&held).unwrap();
+        let released_lease = acquire_reader_lease(&released).unwrap();
+        let held_lease = acquire_reader_lease(&held).unwrap();
+        let (mut ready_rx, mut ready_tx) = std::io::pipe().unwrap();
+        let (mut exit_rx, mut exit_tx) = std::io::pipe().unwrap();
+        match leap_sys::process::fork_process().unwrap() {
+            None => {
+                // The child keeps its copy of `released_lease` open and drops its copy of `held_lease`.
+                drop(held_lease);
+                let _ = ready_tx.write_all(b"r");
+                let mut byte = [0u8];
+                let _ = exit_rx.read_exact(&mut byte);
+                drop(released_lease);
+                leap_sys::process::exit_now(0);
+            }
+            Some(pid) => {
+                let mut byte = [0u8];
+                ready_rx.read_exact(&mut byte).unwrap();
+                assert!(try_lock_set_exclusive(&held).is_none(), "the child's drop must leave the parent's lease");
+                drop(released_lease);
+                assert!(try_lock_set_exclusive(&released).is_some(), "the child must not keep a lease its parent released");
+                drop(held_lease);
+                assert!(try_lock_set_exclusive(&held).is_some());
+                exit_tx.write_all(b"x").unwrap();
+                assert_eq!(leap_sys::process::wait(pid).map(|s| leap_sys::process::wait_status(s).code()), Ok(Some(0)));
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

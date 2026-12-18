@@ -1542,7 +1542,7 @@ private theorem exprDenotes_cTermNames_resolved {ζ : Sigs} {E : Env ζ} {K : He
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnd : ps.Nodup} {e c : U32}
     (hc : CTermNames (fun x => nodes x.val) e c) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)} {t : Expr ζ ps.length n},
+    ∀ {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)} {t : Expr ζ ps.length n},
       ExprDenotes E K B nodes levels ps hnd Ξ φ e t → ∃ occ, B.resolve c = some occ := by
   induction hc with
   | const hcell =>
@@ -1731,7 +1731,7 @@ private theorem exprDenotes_mono_levels {ζ : Sigs} {E : Env ζ} {K : HeadRuleSe
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {src₀ src₁ : Nat → Option level_ast.Univ}
     (hExt : ∀ i u, src₀ i = some u → src₁ i = some u)
-    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List U32} {hnd : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e : U32} {t : Expr ζ ps.length n}
     (h : ExprDenotes E K B nodes src₀ ps hnd Ξ φ e t) :
     ExprDenotes E K B nodes src₁ ps hnd Ξ φ e t := by
@@ -3258,7 +3258,7 @@ private theorem exprDenotes_restrict {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet �
       ∀ nm ∈ Layered.Check.natLitNames, kept nm)
     (hStr : ∀ e s, Layered.Check.NodeBelow nodes₂ root e → nodes₂ e.val = some (.Str s) →
       ∀ nm ∈ Layered.Check.strLitNames, (∃ occ, B.support nm = some occ) → kept nm) :
-    ∀ {e : U32} {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    ∀ {e : U32} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
       {t : Expr ζ ps.length n},
       Layered.Check.NodeBelow nodes₂ root e →
       ExprDenotes E K B nodes₁ src₁ ps hnd Ξ φ e t →

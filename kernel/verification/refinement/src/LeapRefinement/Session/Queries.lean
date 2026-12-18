@@ -13,7 +13,7 @@ open Aeneas Aeneas.Std
 namespace Leap.EndStatement
 
 /-- The `newInput` step from the returned input's facts: drained, with an empty declaration map. -/
-theorem step_newInput_of {p : RustPrefix} {threads : NonZeroUsize} {pre post : HostState} {ret : InputId}
+theorem step_newInput_of {p : RustPrefix} {threads : Leap.Statement.NonZeroUsize} {pre post : Leap.Statement.HostState} {ret : Leap.Statement.InputId}
     {obs : HostObs (.newInput threads)} (hstep : StepGraph (endState p) ⟨.newInput threads, pre, ret, post, obs⟩)
     (hI : SessionInv p)
     (facts : ∀ inp', Kernel.parse.Input.new threads = Result.ok inp' →
@@ -56,50 +56,50 @@ theorem step_newInput_of {p : RustPrefix} {threads : NonZeroUsize} {pre post : H
       frames := by simp }
 
 
-theorem step_newInput {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {threads : NonZeroUsize} {pre post : HostState} {ret : InputId} {obs : HostObs (.newInput threads)}
+theorem step_newInput {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {threads : Leap.Statement.NonZeroUsize} {pre post : Leap.Statement.HostState} {ret : Leap.Statement.InputId} {obs : HostObs (.newInput threads)}
     (hR : Reachable b A (p ++ [⟨.newInput threads, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.newInput threads, pre, ret, post, obs⟩ :=
   step_newInput_of hR.of_snoc.2.2.1 hI fun inp' hnew => obl.newInput p threads pre ret post obs inp' hR hnew
 
-theorem step_strName {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {pfx : U32} {s : String} {pre post : HostState} {ret : U32}
-    {obs : HostObs (.strName iid pfx s)}
-    (hR : Reachable b A (p ++ [⟨.strName iid pfx s, pre, ret, post, obs⟩])) (hI : SessionInv p) :
-    StepPhys p ⟨.strName iid pfx s, pre, ret, post, obs⟩ := by
+theorem step_strName {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {pfx : U32} {s : String} {pre post : Leap.Statement.HostState} {ret : U32}
+    {obs : HostObs (.mkStrName iid pfx s)}
+    (hR : Reachable b A (p ++ [⟨.mkStrName iid pfx s, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.mkStrName iid pfx s, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hs, hpre, hcall, hU⟩ := hstep
   obtain ⟨hHpre, hCpre⟩ := hI.frame hF
   obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
   have hpost : post.inputs iid = some inp' := by rw [hU.1]; simp
   obtain ⟨hcell, hf, hsame⟩ := obl.strName p iid pfx s pre ret post obs inp inp' hs hR hpre hcall
-  have hadv := advance_eq (journal p) ⟨.strName iid pfx s, pre, ret, post, obs⟩
+  have hadv := advance_eq (journal p) ⟨.mkStrName iid pfx s, pre, ret, post, obs⟩
   rw [journal_nextEvent] at hadv
   simp only [advanceAt, hij, hpost] at hadv
   refine ⟨SessionInv.of_step (hHpre.frameUpdate (by simp [hpre]) hU)
       (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hsame)),
     ⟨snoc_getElem_length p _, inp', hs, hpost, hcell⟩, by rw [hadv]; simp⟩
 
-theorem step_numName {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {pfx : U32} {k : BigUint} {pre post : HostState} {ret : U32}
-    {obs : HostObs (.numName iid pfx k)}
-    (hR : Reachable b A (p ++ [⟨.numName iid pfx k, pre, ret, post, obs⟩])) (hI : SessionInv p) :
-    StepPhys p ⟨.numName iid pfx k, pre, ret, post, obs⟩ := by
+theorem step_numName {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {pfx : U32} {k : Leap.Statement.BigUint} {pre post : Leap.Statement.HostState} {ret : U32}
+    {obs : HostObs (.mkNumName iid pfx k)}
+    (hR : Reachable b A (p ++ [⟨.mkNumName iid pfx k, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.mkNumName iid pfx k, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
   obtain ⟨hHpre, hCpre⟩ := hI.frame hF
   obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
   have hpost : post.inputs iid = some inp' := by rw [hU.1]; simp
   obtain ⟨hcell, hf, hsame⟩ := obl.numName p iid pfx k pre ret post obs inp inp' hR hpre hcall
-  have hadv := advance_eq (journal p) ⟨.numName iid pfx k, pre, ret, post, obs⟩
+  have hadv := advance_eq (journal p) ⟨.mkNumName iid pfx k, pre, ret, post, obs⟩
   rw [journal_nextEvent] at hadv
   simp only [advanceAt, hij, hpost] at hadv
   refine ⟨SessionInv.of_step (hHpre.frameUpdate (by simp [hpre]) hU)
       (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hsame)),
     ⟨snoc_getElem_length p _, inp', hpost, hcell⟩, by rw [hadv]; simp⟩
 
-theorem step_level {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {u : Kernel.level_ast.Univ} {pre post : HostState} {ret : U32}
+theorem step_level {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {u : Kernel.level_ast.Univ} {pre post : Leap.Statement.HostState} {ret : U32}
     {obs : HostObs (.level iid u)}
     (hR : Reachable b A (p ++ [⟨.level iid u, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.level iid u, pre, ret, post, obs⟩ := by
@@ -116,8 +116,8 @@ theorem step_level {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObliga
       (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hsame)),
     ⟨snoc_getElem_length p _, inp', hpost, hcell⟩, by rw [hadv]; simp⟩
 
-theorem step_node {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {e : Kernel.expr_ast.Node} {pre post : HostState} {ret : U32}
+theorem step_node {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {e : Kernel.expr_ast.Node} {pre post : Leap.Statement.HostState} {ret : U32}
     {obs : HostObs (.node iid e)}
     (hR : Reachable b A (p ++ [⟨.node iid e, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.node iid e, pre, ret, post, obs⟩ := by
@@ -135,7 +135,7 @@ theorem step_node {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligat
     ⟨snoc_getElem_length p _, inp', hpost, hcell⟩, by rw [hadv]; simp⟩
 
 /-- Common shape of a successful query: the queue settles and the query is observed. -/
-theorem step_queryOk {p : RustPrefix} {ev : CallEvent} {iid : InputId}
+theorem step_queryOk {p : RustPrefix} {ev : CallEvent} {iid : Leap.Statement.InputId}
     {inp inp' : Kernel.parse.Input} {ij : InputJournal} {o : Obs}
     (hHpre : HostInv ev.pre)
     (hCpre : Coupled p ev.pre (erasedJournal (journal p) ev.hostObs.droppedInputs))
@@ -162,9 +162,9 @@ theorem step_queryOk {p : RustPrefix} {ev : CallEvent} {iid : InputId}
     · exact hc.settledAt hs hpost
     · exact ho
 
-theorem step_whnf {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {params : List U32} {e : U32} {n : Usize} {pre post : HostState}
-    {ret : core.result.Result U32 KernelError} {obs : HostObs (.whnfUnder iid params e n)}
+theorem step_whnf {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {params : List U32} {e : U32} {n : Usize} {pre post : Leap.Statement.HostState}
+    {ret : core.result.Result U32 Leap.Statement.KernelError} {obs : HostObs (.whnfUnder iid params e n)}
     (hR : Reachable b A (p ++ [⟨.whnfUnder iid params e n, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.whnfUnder iid params e n, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
@@ -186,9 +186,9 @@ theorem step_whnf {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligat
     obtain ⟨hinv, hobs⟩ := step_settleOrPoison hHpre hCpre hijid hc hpre hU hpost hout hadv
     exact ⟨hinv, ⟨snoc_getElem_length p _, inp', hpost⟩, hobs⟩
 
-theorem step_infer {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {params : List U32} {e : U32} {n : Usize} {pre post : HostState}
-    {ret : core.result.Result U32 KernelError} {obs : HostObs (.inferUnder iid params e n)}
+theorem step_infer {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {params : List U32} {e : U32} {n : Usize} {pre post : Leap.Statement.HostState}
+    {ret : core.result.Result U32 Leap.Statement.KernelError} {obs : HostObs (.inferUnder iid params e n)}
     (hR : Reachable b A (p ++ [⟨.inferUnder iid params e n, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.inferUnder iid params e n, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
@@ -210,9 +210,9 @@ theorem step_infer {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObliga
     obtain ⟨hinv, hobs⟩ := step_settleOrPoison hHpre hCpre hijid hc hpre hU hpost hout hadv
     exact ⟨hinv, ⟨snoc_getElem_length p _, inp', hpost⟩, hobs⟩
 
-theorem step_defEq {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {params : List U32} {x y : U32} {n : Usize} {pre post : HostState}
-    {ret : core.result.Result Bool KernelError} {obs : HostObs (.defEqUnder iid params x y n)}
+theorem step_defEq {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {params : List U32} {x y : U32} {n : Usize} {pre post : Leap.Statement.HostState}
+    {ret : core.result.Result Bool Leap.Statement.KernelError} {obs : HostObs (.defEqUnder iid params x y n)}
     (hR : Reachable b A (p ++ [⟨.defEqUnder iid params x y n, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.defEqUnder iid params x y n, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
@@ -234,8 +234,8 @@ theorem step_defEq {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObliga
     obtain ⟨hinv, hobs⟩ := step_settleOrPoison hHpre hCpre hijid hc hpre hU hpost hout hadv
     exact ⟨hinv, ⟨snoc_getElem_length p _, inp', hpost⟩, hobs⟩
 
-theorem step_inspect {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A)
-    {p : RustPrefix} {iid : InputId} {op : InspectOp} {pre post : HostState} {ret : op.Ret}
+theorem step_inspect {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A)
+    {p : RustPrefix} {iid : Leap.Statement.InputId} {op : Leap.Statement.InspectOp} {pre post : Leap.Statement.HostState} {ret : op.Ret}
     {obs : HostObs (.inspect iid op)}
     (hR : Reachable b A (p ++ [⟨.inspect iid op, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.inspect iid op, pre, ret, post, obs⟩ := by
@@ -252,8 +252,8 @@ theorem step_inspect {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObli
       (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ rfl (MapSame.refl _))),
     ⟨snoc_getElem_length p _, inp, hpost, hspec⟩, by rw [hadv]; simp⟩
 
-theorem step_viewOp {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A)
-    {p : RustPrefix} {iid : InputId} {op : ViewCallOp} {pre post : HostState} {ret : U32}
+theorem step_viewOp {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A)
+    {p : RustPrefix} {iid : Leap.Statement.InputId} {op : Leap.Statement.ViewCallOp} {pre post : Leap.Statement.HostState} {ret : U32}
     {obs : HostObs (.viewOp iid op)}
     (hR : Reachable b A (p ++ [⟨.viewOp iid op, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.viewOp iid op, pre, ret, post, obs⟩ := by
@@ -277,21 +277,21 @@ theorem step_viewOp {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalOblig
     obtain ⟨hr, hf, hs⟩ := obl.displayName p iid n pre ret post obs inp inp' hR hpre hcall
     exact ⟨hinv hf hs, ⟨snoc_getElem_length p _, inp, inp', hpre, hpost, hr⟩, by rw [hadv]; simp⟩
 
-theorem step_releaseMem {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A)
-    {p : RustPrefix} {iid : InputId} {pre post : HostState}
-    {ret : core.result.Result Unit KernelError} {obs : HostObs (.releaseMem iid)}
-    (hR : Reachable b A (p ++ [⟨.releaseMem iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
-    StepPhys p ⟨.releaseMem iid, pre, ret, post, obs⟩ := by
+theorem step_releaseMem {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A)
+    {p : RustPrefix} {iid : Leap.Statement.InputId} {pre post : Leap.Statement.HostState}
+    {ret : core.result.Result Unit Leap.Statement.KernelError} {obs : HostObs (.releaseCheckingMemory iid)}
+    (hR : Reachable b A (p ++ [⟨.releaseCheckingMemory iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.releaseCheckingMemory iid, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', hpre, hcall, hU⟩ := hstep
   obtain ⟨hHpre, hCpre⟩ := hI.frame hF
   obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
   have hpost : post.inputs iid = some inp' := by rw [hU.1]; simp
-  have hadv := advance_eq (journal p) ⟨.releaseMem iid, pre, ret, post, obs⟩
+  have hadv := advance_eq (journal p) ⟨.releaseCheckingMemory iid, pre, ret, post, obs⟩
   rw [journal_nextEvent] at hadv
   simp only [advanceAt, hij, hpost] at hadv
   have hinv : ∀ (hf : inp'.transaction_failed = inp.transaction_failed) (hs : MapSame inp inp'),
-      SessionInv (p ++ [⟨.releaseMem iid, pre, ret, post, obs⟩]) := fun hf hs =>
+      SessionInv (p ++ [⟨.releaseCheckingMemory iid, pre, ret, post, obs⟩]) := fun hf hs =>
     SessionInv.of_step (hHpre.frameUpdate (by simp [hpre]) hU)
       (by rw [hadv]; exact hCpre.frameUpdate hU hijid (hc.keep _ hf hs))
   cases ret with
@@ -303,8 +303,8 @@ theorem step_releaseMem {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalO
     obtain ⟨hf, hs⟩ := obl.releaseMemErr p iid pre e post obs inp inp' hR hpre hcall
     exact ⟨hinv hf hs, ⟨snoc_getElem_length p _, inp', hpost⟩, by rw [hadv]; simp⟩
 
-theorem step_takeRelease {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A)
-    {p : RustPrefix} {iid : InputId} {pre post : HostState} {ret : Bool}
+theorem step_takeRelease {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A)
+    {p : RustPrefix} {iid : Leap.Statement.InputId} {pre post : Leap.Statement.HostState} {ret : Bool}
     {obs : HostObs (.takeRelease iid)}
     (hR : Reachable b A (p ++ [⟨.takeRelease iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.takeRelease iid, pre, ret, post, obs⟩ := by

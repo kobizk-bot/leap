@@ -56,13 +56,13 @@ def peelPis : Nat → Term → Option (List Term × Term)
 
 /-- Reading of peeled written λ/let binders into a `LocalTele`. -/
 inductive PeelTeleReads (P : Pred) (ps : List Name) (hnd : ps.Nodup) :
-    List (Term ⊕ (Term × Term)) → {n m : Nat} → LocalTele P.ζ ps.length n m → Prop where
+    List (Term ⊕ (Term × Term)) → {n m : Nat} → LocalContext P.ζ ps.length n m → Prop where
   | nil : PeelTeleReads P ps hnd List.nil .nil
-  | snocVar {bs n m} {Ξ : LocalTele P.ζ ps.length n m} {t A} :
+  | snocVar {bs n m} {Ξ : LocalContext P.ζ ps.length n m} {t A} :
       PeelTeleReads P ps hnd bs Ξ →
       Reads P.E .all P.ρ ps hnd Ξ (fun _ => none) t A →
       PeelTeleReads P ps hnd (bs ++ ([.inl t])) (Ξ.snocVar A)
-  | snocLet {bs n m} {Ξ : LocalTele P.ζ ps.length n m} {t v A V} :
+  | snocLet {bs n m} {Ξ : LocalContext P.ζ ps.length n m} {t v A V} :
       PeelTeleReads P ps hnd bs Ξ →
       Reads P.E .all P.ρ ps hnd Ξ (fun _ => none) t A →
       Reads P.E .all P.ρ ps hnd Ξ (fun _ => none) v V →
@@ -71,13 +71,13 @@ inductive PeelTeleReads (P : Pred) (ps : List Name) (hnd : ps.Nodup) :
 /-- Well-formedness of a let-bearing local telescope: at each prefix, `A[σ]` is a type and (for
 `snocLet`) `v[σ] : A[σ]`. -/
 inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
-    {n m : Nat} → LocalTele ζ ℓ n m → Prop where
+    {n m : Nat} → LocalContext ζ ℓ n m → Prop where
   | nil : LocalTeleWF E .nil
-  | snocVar {n m} {Ξ : LocalTele ζ ℓ n m} {A : Expr ζ ℓ n} :
+  | snocVar {n m} {Ξ : LocalContext ζ ℓ n m} {A : Expr ζ ℓ n} :
       LocalTeleWF E Ξ →
       (E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst typ) →
       LocalTeleWF E (Ξ.snocVar A)
-  | snocLet {n m} {Ξ : LocalTele ζ ℓ n m} {A v : Expr ζ ℓ n} :
+  | snocLet {n m} {Ξ : LocalContext ζ ℓ n m} {A v : Expr ζ ℓ n} :
       LocalTeleWF E Ξ →
       (E[Ξ.toCtx] ⊢ A.subst Ξ.letSubst typ) →
       (E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : A.subst Ξ.letSubst) →
@@ -85,15 +85,15 @@ inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
 
 /-- Each returned domain reads coherently and converts to the corresponding binder domain of `Ξ`. -/
 inductive ReturnedDomainsMatch (P : Pred) (ps : List Name) (hnd : ps.Nodup) :
-    {n m : Nat} → LocalTele P.ζ ps.length n m → List Term → Prop where
+    {n m : Nat} → LocalContext P.ζ ps.length n m → List Term → Prop where
   | nil : ReturnedDomainsMatch P ps hnd .nil List.nil
-  | snocVar {n m} {Ξ : LocalTele P.ζ ps.length n m} {A : Expr P.ζ ps.length n}
+  | snocVar {n m} {Ξ : LocalContext P.ζ ps.length n m} {A : Expr P.ζ ps.length n}
       {doms : List Term} {d : Term} {D : Expr P.ζ ps.length n} {u : Level ps.length} :
       ReturnedDomainsMatch P ps hnd Ξ doms →
       TypedReads P.E .all P.ρ ps hnd Ξ (fun _ => none) d D (.sort u) →
       (P.E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ A.subst Ξ.letSubst : .sort u) →
       ReturnedDomainsMatch P ps hnd (Ξ.snocVar A) (doms ++ ([d]))
-  | snocLet {n m} {Ξ : LocalTele P.ζ ps.length n m} {A v : Expr P.ζ ps.length n}
+  | snocLet {n m} {Ξ : LocalContext P.ζ ps.length n m} {A v : Expr P.ζ ps.length n}
       {doms : List Term} {d : Term} {D : Expr P.ζ ps.length n} {u : Level ps.length} :
       ReturnedDomainsMatch P ps hnd Ξ doms →
       TypedReads P.E .all P.ρ ps hnd Ξ (fun _ => none) d D (.sort u) →
@@ -108,7 +108,7 @@ def Answers (es : List Entry) (q : Query) (ans : QueryAnswer) : Prop :=
     let ps := q.params; let n := q.n
     ∃ hnd : ps.Nodup,
       ∀ bs₁ body₁, peelBinders n q.arg1 = some (bs₁, body₁) →
-      ∀ m (Ξ : LocalTele P.ζ ps.length n m),
+      ∀ m (Ξ : LocalContext P.ζ ps.length n m),
         PeelTeleReads P ps hnd bs₁ Ξ → LocalTeleWF P.E Ξ →
         match q, ans with
         | .infer _ _ _, .term res =>

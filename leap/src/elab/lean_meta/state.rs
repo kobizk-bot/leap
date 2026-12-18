@@ -2599,7 +2599,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     }
     if !moved.is_empty() {
         // Conversions of Lean's terms that mention the names are the earlier metavariables'.
-        rt.host.hs.release_conversions();
+        rt.host.hs.release_volatile_conversions();
     }
     for (key, v, _) in assigns {
         let Some(&j) = rt.host.hs.mvar_bindings().get(&NameRef(key)) else {

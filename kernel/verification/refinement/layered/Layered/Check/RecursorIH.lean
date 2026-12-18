@@ -16,7 +16,7 @@ set_option autoImplicit false
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Metalean.Checker.Value
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele ExprDenotes liftFree arenaCell UnivDenotes denoteCoord
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext ExprDenotes liftFree arenaCell UnivDenotes denoteCoord
     listToFinFun)
 open Leap.Refinement.Fixpoint Leap.Refinement.Terms Leap.Refinement.Levels
 open Layered.Terms Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
@@ -40,7 +40,7 @@ theorem BindRawDenotes.unstack {L : LogicalWorld} {k : Nat} {φ₀ : U32 → Opt
     ∀ (qs : List (U32 × RawTerm)) (clos clos' C' : List U32)
       (Γ : Metalean.Ctx L.ζ L.ps.length 0 (k + (clos ++ S).length))
       (Δ : Metalean.Ctx L.ζ L.ps.length (k + (clos ++ S).length) (k + C'.length)) {m' : Nat}
-      (Ξ' : LocalTele L.ζ L.ps.length (k + C'.length) m')
+      (Ξ' : Leap.EndStatement.LocalContext L.ζ L.ps.length (k + C'.length) m')
       (h₁ : k + (clos ++ S).length = k + S.length + clos.length)
       (h₂ : k + C'.length = k + S.length + clos'.length),
       C' = clos' ++ S →
@@ -132,7 +132,7 @@ theorem bindRaw_rename_base {L : LogicalWorld} {n₁ n₂ : Nat} {Γ₁ : Metale
     (hφ : ∀ fv v, φ₁ fv = some v → φ₂ fv = some (ρ v)) :
     ∀ (qs : List (U32 × RawTerm)) (clos clos' : List U32) (Δpre : Metalean.Ctx L.ζ L.ps.length n₁ (n₁ + clos.length))
       (Δ : Metalean.Ctx L.ζ L.ps.length (n₁ + clos.length) (n₁ + clos'.length)) {m' : Nat}
-      (Ξ' : LocalTele L.ζ L.ps.length (n₁ + clos'.length) m'),
+      (Ξ' : Leap.EndStatement.LocalContext L.ζ L.ps.length (n₁ + clos'.length) m'),
       BindRawDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup φ₁ clos (varTele (Γ₁ ++ Δpre)) qs clos' Δ Ξ' →
       L.E[(Γ₁ ++ Δpre) ++ Δ] ⊢ ok → clos.Nodup →
       (∀ q ∈ qs, q.2.maxBound = 0) → (∀ q ∈ qs, φ₂ q.1 = none) →

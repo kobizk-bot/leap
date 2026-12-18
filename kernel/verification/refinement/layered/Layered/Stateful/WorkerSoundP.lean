@@ -368,7 +368,7 @@ private theorem workerLevelParams {ps : List Lean.Name} {u : Model.ULevel} {lv :
 
 private theorem workerReadLevels {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {R : HeadRuleSet ζ} {ρ : Model.Roles E pre} {ps : List Lean.Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Model.Term} {e : Expr ζ ps.length n}
     (read : Model.Reads E R ρ ps hnd Ξ φ t e) : t.LevelsIn ps := by
   induction read with
@@ -402,7 +402,7 @@ private theorem term_levelsIn_of_rename {ν : Model.Renaming} {ps : List Model.N
 /-- Reading a renamed term bounds the universe parameters of its source. -/
 theorem workerReadLevelsOfRename {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     {R : HeadRuleSet ζ} {ρ : Model.Roles E pre} {ps : List Lean.Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {ν : Model.Renaming} {t : Model.Term} {e : Expr ζ ps.length n}
     (read : Model.Reads E R ρ ps hnd Ξ φ (t.rename ν) e) : t.LevelsIn ps :=
   term_levelsIn_of_rename _ (workerReadLevels read)
@@ -903,7 +903,7 @@ private theorem workerExprDenotesLevels {ζ : Sigs} {E : Env ζ} {K : HeadRuleSe
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {src₀ src₁ : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} (hS : ∀ l : U32, src₁ l.val = src₀ l.val)
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e : U32} {t : Expr ζ ps.length n}
     (h : ExprDenotes E K B nodes src₀ ps hnodup Ξ φ e t) :
     ExprDenotes E K B nodes src₁ ps hnodup Ξ φ e t := by

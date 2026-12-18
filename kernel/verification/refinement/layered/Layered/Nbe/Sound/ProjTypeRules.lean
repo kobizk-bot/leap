@@ -21,7 +21,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Metalean CategoryTheory
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes RawUnivDenotes fixedSpellings)
 
 namespace Layered.Nbe.Sound
@@ -90,7 +90,7 @@ theorem exprDenotes_not_mentions_avoids {ζ : Sigs} {E : Env ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
     {ps : List Std.U32} {hnd : ps.Nodup} {k m : Nat}
-    {Ξ : LocalTele ζ ps.length k m} {φ : Std.U32 → Option (Var k)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length k m} {φ : Std.U32 → Option (Var k)}
     {e : Std.U32} {e' : Expr ζ ps.length k}
     (hden : ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e e')
     (hφ : ∀ x, φ x = none)
@@ -889,7 +889,7 @@ private theorem instMany_pi_steps {W : World} {g : GenContextC} {K : Std.U32 →
     ∀ (p : Nat) (hp : p ≤ k₁)
         (xs : List CVal) (xs' : List (Expr L.ζ L.ps.length n))
         (T_cur : CVal) (e_cur : Std.U32)
-        (Ξ_cur : LocalTele L.ζ cd.params.length p p)
+        (Ξ_cur : Leap.EndStatement.LocalContext L.ζ cd.params.length p p)
         (σ_cur : CEnv) (sub_cur : Subst L.ζ L.ps.length p n) (vals_cur : Fin p → CVal),
         (hxsLen : xs.length = k₁ - p) →
         (hxsRep : List.Forall₂ (RepC W L Γ ρ) xs xs') →
@@ -1833,22 +1833,22 @@ private theorem tailPi_body_avoids {L : LogicalWorld} {cd : DeclInfo} {hndC : cd
     (hTailMc : (tailPi Θc retc (p + 1) (Nat.zero_le _) (by omega)).mentions (Fin.last p) = false)
     (b : Std.U32) (hpb : PiBodyAt L.nodes cd.ty p b) : NodesAvoids L.nodes b 0 := by
   have hpeel : ∀ (q : Nat) (hq : q ≤ p) (e₀ : Std.U32)
-      (Ξ₀ : LocalTele L.ζ cd.params.length q q),
+      (Ξ₀ : Leap.EndStatement.LocalContext L.ζ cd.params.length q q),
       (q = 0 → e₀ = cd.ty) →
       (∀ q', q = q' + 1 → PiBodyAt L.nodes cd.ty q' e₀) →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels cd.params hndC Ξ₀ (fun _ => none)
         e₀ (tailPi Θc retc q (Nat.zero_le q) (by omega)) →
-      ∃ Ξ₁ : LocalTele L.ζ cd.params.length (p + 1) (p + 1),
+      ∃ Ξ₁ : Leap.EndStatement.LocalContext L.ζ cd.params.length (p + 1) (p + 1),
         ExprDenotes L.E .all L.B L.nodes L.srcLevels cd.params hndC Ξ₁ (fun _ => none)
           b (tailPi Θc retc (p + 1) (Nat.zero_le _) (by omega)) := by
     intro q hq
     have hrec : ∀ (rem : Nat) (q : Nat) (_ : p - q = rem) (hq : q ≤ p)
-        (e₀ : Std.U32) (Ξ₀ : LocalTele L.ζ cd.params.length q q),
+        (e₀ : Std.U32) (Ξ₀ : Leap.EndStatement.LocalContext L.ζ cd.params.length q q),
         (q = 0 → e₀ = cd.ty) →
         (∀ q', q = q' + 1 → PiBodyAt L.nodes cd.ty q' e₀) →
         ExprDenotes L.E .all L.B L.nodes L.srcLevels cd.params hndC Ξ₀ (fun _ => none)
           e₀ (tailPi Θc retc q (Nat.zero_le q) (by omega)) →
-        ∃ Ξ₁ : LocalTele L.ζ cd.params.length (p + 1) (p + 1),
+        ∃ Ξ₁ : Leap.EndStatement.LocalContext L.ζ cd.params.length (p + 1) (p + 1),
           ExprDenotes L.E .all L.B L.nodes L.srcLevels cd.params hndC Ξ₁ (fun _ => none)
             b (tailPi Θc retc (p + 1) (Nat.zero_le _) (by omega)) := by
       intro rem

@@ -138,37 +138,37 @@ noncomputable def defaultIoErr : core.io.error.Error :=
 
 /-- Convert a `PureHost.Sink` into the matching `ByteBuf`. -/
 def byteBufOfSink (s : Sink) : ByteBuf :=
-  ⟨bytesOfU8List s.bytes, s.pos⟩
+  ⟨MultiProcess.bytesOfU8List s.bytes, s.pos⟩
 
 /-- Build the `flat.writer.Writer ByteBuf` matching a `BufWriter`-backed `Writer` at sink `s`. -/
 def writerOfSink (w : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File))
     (s : Sink) : flat.writer.Writer ByteBuf :=
   { w := byteBufOfSink s, current := w.current, lens := w.lens }
 
-private theorem u8OfUInt8_ofNat_u8 (b : U8) : u8OfUInt8 (UInt8.ofNat b.val) = b := by
-  unfold u8OfUInt8
+private theorem u8OfUInt8_ofNat_u8 (b : U8) : MultiProcess.u8OfUInt8 (UInt8.ofNat b.val) = b := by
+  unfold MultiProcess.u8OfUInt8
   apply UScalar.eq_of_val_eq
   change (UInt8.ofNat b.val).toNat = b.val
   rw [UInt8.toNat_ofNat', Nat.mod_eq_of_lt (by scalar_tac)]
 
-private theorem uint8_ofNat_u8OfUInt8 (b : UInt8) : UInt8.ofNat (u8OfUInt8 b).val = b := by
-  unfold u8OfUInt8
+private theorem uint8_ofNat_u8OfUInt8 (b : UInt8) : UInt8.ofNat (MultiProcess.u8OfUInt8 b).val = b := by
+  unfold MultiProcess.u8OfUInt8
   apply UInt8.toNat_inj.mp
   rw [UInt8.toNat_ofNat']
   exact Nat.mod_eq_of_lt b.toBitVec.isLt
 
 private theorem bytesOfU8List_map_u8OfUInt8 (bs : List UInt8) :
-    bytesOfU8List (bs.map u8OfUInt8) = bs := by
-  simp only [bytesOfU8List, List.map_map]
-  change List.map (fun b => UInt8.ofNat (u8OfUInt8 b).val) bs = bs
+    MultiProcess.bytesOfU8List (bs.map MultiProcess.u8OfUInt8) = bs := by
+  simp only [MultiProcess.bytesOfU8List, List.map_map]
+  change List.map (fun b => UInt8.ofNat (MultiProcess.u8OfUInt8 b).val) bs = bs
   simp [uint8_ofNat_u8OfUInt8]
 
 private theorem byteBufOfSink_write (s : Sink) (bs : List U8) :
-    (byteBufOfSink s).writeBytes (bytesOfU8List bs) = byteBufOfSink (s.write bs) := by
+    (byteBufOfSink s).writeBytes (MultiProcess.bytesOfU8List bs) = byteBufOfSink (s.write bs) := by
   cases bs with
-  | nil => simp [byteBufOfSink, ByteBuf.writeBytes, Sink.write, bytesOfU8List]
+  | nil => simp [byteBufOfSink, ByteBuf.writeBytes, Sink.write, MultiProcess.bytesOfU8List]
   | cons b tl =>
-    unfold byteBufOfSink ByteBuf.writeBytes Sink.write bytesOfU8List
+    unfold byteBufOfSink ByteBuf.writeBytes Sink.write MultiProcess.bytesOfU8List
     simp only [List.map_cons, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte,
       List.length_cons, List.length_map, List.map_append, List.map_take, List.map_drop,
       List.map_replicate, show UInt8.ofNat (0#u8).val = 0 from rfl]
@@ -229,8 +229,8 @@ private theorem byteBuf_write_all (ioErr : core.io.error.Error) (s : Sink) (sl :
     (h : s.pos + sl.val.length ≤ U64.max) :
     (ByteBuf.writeInst ioErr).write_all (byteBufOfSink s) sl =
       .ok (.Ok (), byteBufOfSink (s.write sl.val)) := by
-  have h' : (byteBufOfSink s).pos + (bytesOfU8List sl.val).length ≤ U64.max := by
-    simpa [byteBufOfSink, bytesOfU8List] using h
+  have h' : (byteBufOfSink s).pos + (MultiProcess.bytesOfU8List sl.val).length ≤ U64.max := by
+    simpa [byteBufOfSink, MultiProcess.bytesOfU8List] using h
   simp [ByteBuf.writeInst, h', byteBufOfSink_write]
 
 private theorem byteBuf_flush (ioErr : core.io.error.Error) (s : Sink) :
@@ -707,7 +707,7 @@ private theorem writer_new_sim {own : Option InputId} {σ σ_end : ReplyState}
             have hsp := byteBuf_stream_position defaultIoErr ⟨[], 0⟩ h0u64
             have hsk : (ByteBuf.seekInst defaultIoErr).seek' (byteBufOfSink ⟨[], 0⟩) (.End 0#i64) =
                 .ok (.Ok ⟨BitVec.ofNat 64 0⟩, byteBufOfSink ⟨[], 0⟩) := by
-              simp [ByteBuf.seekInst, byteBufOfSink, bytesOfU8List, h0u64I]
+              simp [ByteBuf.seekInst, byteBufOfSink, MultiProcess.bytesOfU8List, h0u64I]
             have hwr := byteBuf_write_all defaultIoErr ⟨[], 0⟩ sl hcap
             change flat.writer.Writer.new (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (byteBufOfSink ⟨[], 0⟩) = _
@@ -769,8 +769,8 @@ private theorem writer_end_section_sim {own : Option InputId} {σ σ_end : Reply
       refine ⟨_, hrel, fun w' hw' => ?_⟩
       cases hw'
       refine ⟨s.write sl.val, hs', by rw [sink_write_pos]; exact Nat.le_add_right _ _, fun hcap => ?_⟩
-      have hcap' : (byteBufOfSink s).pos + (bytesOfU8List sl.val).length ≤ U64.max := by
-        simpa [byteBufOfSink, bytesOfU8List, sink_write_pos] using hcap
+      have hcap' : (byteBufOfSink s).pos + (MultiProcess.bytesOfU8List sl.val).length ≤ U64.max := by
+        simpa [byteBufOfSink, MultiProcess.bytesOfU8List, sink_write_pos] using hcap
       have hi1Eq : i1 = i := Result.ok_injective (hi1.symm.trans hi)
       rw [hi1Eq] at hi2
       unfold flat.writer.Writer.end_section
@@ -913,8 +913,8 @@ private theorem writer_put_sim {own : Option InputId} {σ σ_end : ReplyState}
           have hmono2 : s1.pos ≤ (s1.write bytes.val).pos := by
             rw [sink_write_pos]; exact Nat.le_add_right _ _
           refine ⟨s1.write bytes.val, hs', Nat.le_trans hmono1 hmono2, fun hcap => ?_⟩
-          have hcap' : (byteBufOfSink s1).pos + (bytesOfU8List bytes.val).length ≤ U64.max := by
-            simpa [byteBufOfSink, bytesOfU8List, sink_write_pos] using hcap
+          have hcap' : (byteBufOfSink s1).pos + (MultiProcess.bytesOfU8List bytes.val).length ≤ U64.max := by
+            simpa [byteBufOfSink, MultiProcess.bytesOfU8List, sink_write_pos] using hcap
           unfold flat.writer.Writer.put
           simp only [show (writerOfSink w s).current = w.current from rfl, hge, hle, ↓reduceIte]
           rw [hloopBuf (Nat.le_trans hmono2 hcap), Std.bind_ok]
@@ -5836,11 +5836,11 @@ private theorem encode_bootstrap_registry_current_none {s : parse.Input}
     | some _ => simp [hc, core.option.Option.is_none] at hcur
 
 private theorem digestOfArray_abiDigest_wb (d : Model.Digest) :
-    digestOfArray (abiDigest d) = d := by
+    MultiProcess.digestOfArray (MultiProcess.abiDigest d) = d := by
   apply Vector.ext
   intro i hi
-  simp only [digestOfArray, abiDigest, Array.from_val, List.map_map, Vector.getElem_mk,
-    List.getElem_toArray, List.getElem_map, Function.comp_def, u8OfUInt8, UScalar.ofNatCore_val_eq]
+  simp only [MultiProcess.digestOfArray, MultiProcess.abiDigest, Array.from_val, List.map_map, Vector.getElem_mk,
+    List.getElem_toArray, List.getElem_map, Function.comp_def, MultiProcess.u8OfUInt8, UScalar.ofNatCore_val_eq]
   exact UInt8.ofNat_toNat
 
 /-- Full M6 certification bundle for a returning `.Ok ()` run of `snapshot.write_bootstrap` under
@@ -5856,15 +5856,15 @@ theorem write_bootstrap_cert_ok {own : Option InputId}
     (hrep : if k.failed then RepMFailed inp k g ctr else RepM inp k g ctr)
     (hinv : Model.KM.Inv k)
     (hrel : SimpleReplies pureClosures own σ q σ')
-    (hrun : (Twin.Body.Kernel.snapshot.write_bootstrap inp dest (abiSections secs hsecs) (abiDigest tc)).eval
-      (Twin.Body.Kernel.snapshot.write_bootstrap inp dest (abiSections secs hsecs) (abiDigest tc)).entry q =
+    (hrun : (Twin.Body.Kernel.snapshot.write_bootstrap inp dest (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).eval
+      (Twin.Body.Kernel.snapshot.write_bootstrap inp dest (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry q =
       .ok (.Ok (), [])) :
     k.failed = false ∧
     k.Quiescent ∧
     Model.NoUnowned k ∧
     Model.SectionsMatch k (secs.map fun p => (UInt32.ofNat p.1.val, p.2)) tc ∧
     RepM inp k g ctr ∧
-    (∀ bytes : List UInt8, σ'.published = some (bytes.map u8OfUInt8) →
+    (∀ bytes : List UInt8, σ'.published = some (bytes.map MultiProcess.u8OfUInt8) →
       WriteBootstrapBytes inp secs tc bytes) := by
   have hq := write_bootstrap_ensure_quiescent hrun
   obtain ⟨hroot, hjobs, htx, _, htf⟩ := ensure_quiescent_fields hq
@@ -5892,15 +5892,15 @@ theorem write_bootstrap_cert_ok {own : Option InputId}
     have hquiet : k.Quiescent :=
       ⟨hkf, hlive.views.rootEq ▸ hroot, hkMarks, hlive.views.viewMatch.1.mp hcur, hchecked⟩
     obtain ⟨hnoUn, hsecsM⟩ := encode_bootstrap_registry_sim hlive hinv hregEnc
-    have hsecsMap : ((abiSections secs hsecs).val.map fun p =>
-        (UInt32.ofNat p.1.val, digestOfArray p.2)) =
+    have hsecsMap : ((MultiProcess.abiSections secs hsecs).val.map fun p =>
+        (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2)) =
         secs.map fun p => (UInt32.ofNat p.1.val, p.2) := by
-      simp only [abiSections, abiSlice, Slice.from_val, List.map_map, Function.comp_def,
+      simp only [MultiProcess.abiSections, MultiProcess.abiSlice, Slice.from_val, List.map_map, Function.comp_def,
         digestOfArray_abiDigest_wb]
     rw [hsecsMap, digestOfArray_abiDigest_wb] at hsecsM
     refine ⟨rfl, hquiet, hnoUn, hsecsM, hlive, ?_⟩
     intro bytes hσpub
-    have hsBytes : s_end.bytes = bytes.map u8OfUInt8 := Option.some.inj (hpub.symm.trans hσpub)
+    have hsBytes : s_end.bytes = bytes.map MultiProcess.u8OfUInt8 := Option.some.inj (hpub.symm.trans hσpub)
     refine ⟨hsecs, reg, reg.property, rPtr, defaultIoErr, byteBufOfSink s_end, hq, hregEnc, ?_, ?_⟩
     · simpa only [alloc.vec.Vec.deref, snapshot.BOOTSTRAP_SOURCE] using henc
     · simp only [byteBufOfSink, hsBytes, bytesOfU8List_map_u8OfUInt8]

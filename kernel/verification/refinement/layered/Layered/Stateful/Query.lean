@@ -1481,7 +1481,7 @@ private theorem queryLevelParams {ps : List Lean.Name} {u : Model.ULevel} {lv : 
 
 private theorem queryReadLevels {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {R : HeadRuleSet ζ}
     {ρ : Model.Roles E pre} {ps : List Lean.Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : Leap.EndStatement.LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Model.Term} {e : Expr ζ ps.length n} (read : Model.Reads E R ρ ps hnd Ξ φ t e) : t.LevelsIn ps := by
   induction read with
   | bound _ | free _ | natLit _ | strLit _ => trivial
@@ -1811,7 +1811,7 @@ private theorem queryCoordInCone {k : Model.K} {P : Model.Pred}
 
 private theorem queryReadsMentions {k : Model.K} {P : Model.Pred}
     (pred : P.rows = Model.logical k.entries) {ps : List Model.Name} {nd : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele P.ζ ps.length n m} {t : Model.Term} {x : Expr P.ζ ps.length n}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ ps.length n m} {t : Model.Term} {x : Expr P.ζ ps.length n}
     (read : Model.Reads P.E .all P.ρ ps nd Ξ (fun _ => none) t x) :
     ∀ nm ∈ t.mentions, ∃ r ∈ Model.logical k.entries, r.name = nm :=
   fun nm mem => queryCoordInCone pred (Model.reads_mentions_in_dom read nm mem)
@@ -1849,7 +1849,7 @@ private theorem queryLitNZero {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.
 
 private theorem queryReadsNatZero {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {R : HeadRuleSet ζ}
     {ρ : Model.Roles E pre} {ps : List Lean.Name} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : Leap.EndStatement.LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Model.Term} {e : Expr ζ ps.length n} (read : Model.Reads E R ρ ps hnd Ξ φ t e) :
     TermHasNatTree t → ∃ rc, ρ.coord `Nat.zero = some rc := by
   induction read with
@@ -1866,7 +1866,7 @@ private theorem queryReadsToDAG {s : parse.Input} {k : Model.K} {g : RepGhost}
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
-    {e : U32} {t : Model.Term} {n m : Nat} {Ξ : LocalTele P.ζ psH.length n m}
+    {e : U32} {t : Model.Term} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m}
     {x : Expr P.ζ psH.length n}
     (tree : PhysTermTree (nodesOfWorld (engineWorld en)) (srcLevelsOfWorld (engineWorld en)) (queryDecodeName s) e t)
     (read : Model.Reads P.E .all P.ρ ps nd (params.length_eq ▸ Ξ) (fun _ => none) t (params.length_eq ▸ x)) :
@@ -1907,7 +1907,7 @@ private theorem queryReadWithProj {s : parse.Input} {k : Model.K} {g : RepGhost}
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
-    {e : U32} {t : Model.Term} {n m : Nat} {Ξ : LocalTele P.ζ psH.length n m}
+    {e : U32} {t : Model.Term} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m}
     {x : Expr P.ζ psH.length n}
     (tree : PhysTermTree (nodesOfWorld (engineWorld en)) (srcLevelsOfWorld (engineWorld en)) (queryDecodeName s) e t)
     (read : Model.Reads P.E .all P.ρ ps nd (params.length_eq ▸ Ξ) (fun _ => none) t (params.length_eq ▸ x)) :
@@ -1926,15 +1926,15 @@ private theorem queryReadWithProj {s : parse.Input} {k : Model.K} {g : RepGhost}
   exact transfer params.length_eq read.projTeleOK
 
 private theorem queryTypingCast {ζ : Sigs} {E : Env ζ} {a b n m : Nat} (h : a = b)
-    {Ξ : LocalTele ζ a n m} {x : Expr ζ a n} {T : Expr ζ a m}
+    {Ξ : Leap.EndStatement.LocalContext ζ a n m} {x : Expr ζ a n} {T : Expr ζ a m}
     (typing : E[Ξ.toCtx] ⊢ x.subst Ξ.letSubst : T) :
     E[(h ▸ Ξ).toCtx] ⊢ (h ▸ x).subst (h ▸ Ξ).letSubst : (h ▸ T) := by
   subst b
   exact typing
 
 private theorem querySubstNil {ζ : Sigs} {ℓ : Nat} (e : Expr ζ ℓ 0) :
-    e.subst (LocalTele.nil : LocalTele ζ ℓ 0 0).letSubst = e := by
-  have eq : (LocalTele.nil : LocalTele ζ ℓ 0 0).letSubst = Subst.id := funext fun v => v.elim0
+    e.subst (LocalContext.nil : Leap.EndStatement.LocalContext ζ ℓ 0 0).letSubst = e := by
+  have eq : (LocalContext.nil : Leap.EndStatement.LocalContext ζ ℓ 0 0).letSubst = Subst.id := funext fun v => v.elim0
   rw [eq, Expr.subst_id]
 
 private theorem queryDAGToReads {s : parse.Input} {k : Model.K}
@@ -1942,7 +1942,7 @@ private theorem queryDAGToReads {s : parse.Input} {k : Model.K}
     {ndH : psH.Nodup} {nd : ps.Nodup} {gen : Layered.Nbe.GenContextC}
     (hc : PhysWorldCoupled (engineWorld en) gen (queryDecodeName s) (Model.logical k.entries))
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
-    {e : U32} {t : Model.Term} {n m : Nat} {Ξ : LocalTele P.ζ psH.length n m}
+    {e : U32} {t : Model.Term} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m}
     {x : Expr P.ζ psH.length n}
     (tree : PhysTermTree (nodesOfWorld (engineWorld en)) (srcLevelsOfWorld (engineWorld en)) (queryDecodeName s) e t)
     (read : ExprDenotes P.E .all (predBindingTable P .id gen (queryDecodeName s)
@@ -1953,7 +1953,7 @@ private theorem queryDAGToReads {s : parse.Input} {k : Model.K}
     params Ξ tree read
 
 private theorem queryDefeqCast {ζ : Sigs} {E : Env ζ} {a b n m : Nat} (h : a = b)
-    {Ξ : LocalTele ζ a n m} {x y : Expr ζ a n} {T : Expr ζ a m}
+    {Ξ : Leap.EndStatement.LocalContext ζ a n m} {x y : Expr ζ a n} {T : Expr ζ a m}
     (eq : E[Ξ.toCtx] ⊢ x.subst Ξ.letSubst ≡ y.subst Ξ.letSubst : T) :
     E[(h ▸ Ξ).toCtx] ⊢ (h ▸ x).subst (h ▸ Ξ).letSubst ≡ (h ▸ y).subst (h ▸ Ξ).letSubst : (h ▸ T) := by
   subst b
@@ -1966,7 +1966,7 @@ private theorem queryTypedToModel {s : parse.Input} {k : Model.K} {g : RepGhost}
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
-    {e : U32} {t : Model.Term} {n m : Nat} {Ξ : LocalTele P.ζ psH.length n m}
+    {e : U32} {t : Model.Term} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m}
     {x : Expr P.ζ psH.length n} {T : Expr P.ζ psH.length m}
     (tree : PhysTermTree (nodesOfWorld (engineWorld en)) (srcLevelsOfWorld (engineWorld en)) (queryDecodeName s) e t)
     (typed : TypedRead P.E .all (predBindingTable P .id (queryGen s keys) (queryDecodeName s)
@@ -2043,19 +2043,19 @@ private theorem queryForall₂Snoc {α β : Type} {R : α → β → Prop} {y : 
       exact ⟨_ :: xs₀, x, rfl, .cons h rel, last⟩
 
 private theorem queryTeleCastVar {ζ : Sigs} {a b n m : Nat} (h : a = b)
-    (Ξ : LocalTele ζ a n m) (A : Expr ζ a n) :
-    (h ▸ Ξ.snocVar A : LocalTele ζ b (n + 1) (m + 1)) = (h ▸ Ξ).snocVar (h ▸ A) := by
+    (Ξ : Leap.EndStatement.LocalContext ζ a n m) (A : Expr ζ a n) :
+    (h ▸ Ξ.snocVar A : Leap.EndStatement.LocalContext ζ b (n + 1) (m + 1)) = (h ▸ Ξ).snocVar (h ▸ A) := by
   subst b
   rfl
 
-private theorem queryTeleCastCancel {ζ : Sigs} {a b n m : Nat} (h : a = b) (Ξ : LocalTele ζ b n m) :
-    (h ▸ (h.symm ▸ Ξ : LocalTele ζ a n m) : LocalTele ζ b n m) = Ξ := by
+private theorem queryTeleCastCancel {ζ : Sigs} {a b n m : Nat} (h : a = b) (Ξ : Leap.EndStatement.LocalContext ζ b n m) :
+    (h ▸ (h.symm ▸ Ξ : Leap.EndStatement.LocalContext ζ a n m) : Leap.EndStatement.LocalContext ζ b n m) = Ξ := by
   subst b
   rfl
 
 private theorem queryTeleCastLet {ζ : Sigs} {a b n m : Nat} (h : a = b)
-    (Ξ : LocalTele ζ a n m) (A v : Expr ζ a n) :
-    (h ▸ Ξ.snocLet A v : LocalTele ζ b (n + 1) m) = (h ▸ Ξ).snocLet (h ▸ A) (h ▸ v) := by
+    (Ξ : Leap.EndStatement.LocalContext ζ a n m) (A v : Expr ζ a n) :
+    (h ▸ Ξ.snocLet A v : Leap.EndStatement.LocalContext ζ b (n + 1) m) = (h ▸ Ξ).snocLet (h ▸ A) (h ▸ v) := by
   subst b
   rfl
 
@@ -2066,7 +2066,7 @@ private theorem queryPeelToDAG {s : parse.Input} {k : Model.K} {g : RepGhost}
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k)
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
-    {bs : List (Model.Term ⊕ (Model.Term × Model.Term))} {n m : Nat} {Ξ : LocalTele P.ζ ps.length n m}
+    {bs : List (Model.Term ⊕ (Model.Term × Model.Term))} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ ps.length n m}
     (read : Model.PeelTeleReads P ps nd bs Ξ)
     {raw : List (U32 ⊕ (U32 × U32))}
     (rel : List.Forall₂ (QueryBinderTree (nodesOfWorld (engineWorld en))
@@ -2102,7 +2102,7 @@ private theorem queryPeelToDAG {s : parse.Input} {k : Model.K} {g : RepGhost}
       exact .snocLet (ih pre) d.1 d.2 w.1 w.2
 
 private theorem queryTeleWF {ζ : Sigs} {E : Env ζ} {a b n m : Nat} (h : a = b)
-    {Ξ : LocalTele ζ a n m} (wf : Model.LocalTeleWF E Ξ) : LocalTeleWF E (h ▸ Ξ) := by
+    {Ξ : Leap.EndStatement.LocalContext ζ a n m} (wf : Model.LocalTeleWF E Ξ) : LocalContextWF E (h ▸ Ξ) := by
   subst b
   induction wf with
   | nil => exact .nil
@@ -2164,7 +2164,7 @@ private theorem queryReturnedDomainsToModel {s : parse.Input} {k : Model.K} {g :
     (params : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) psH ps)
     {A : CapturedArenas} (nodesEq : A.nodes = nodesOfWorld (engineWorld en))
     (levelsEq : A.levels = srcLevelsOfWorld (engineWorld en))
-    {n m : Nat} {Ξ : LocalTele P.ζ psH.length n m} {handles : List U32} {ts : List Model.Term}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m} {handles : List U32} {ts : List Model.Term}
     (domains : ReturnedDomainsMatch P.E (predBindingTable P .id (queryGen s keys) (queryDecodeName s)
       (Model.logical k.entries) hc.decodeInj) A psH ndH Ξ handles)
     (rel : List.Forall₂ (PhysTermTree (nodesOfWorld (engineWorld en))
@@ -2229,7 +2229,7 @@ private theorem queryPeeledNoFrees {nodes : Nat → Option expr_ast.Node} :
       exact .letBody cell (queryPeeledNoFrees n step i free)
 
 private theorem querySubstCast {ζ : Sigs} {a b n m : Nat} (h : a = b)
-    (Ξ : LocalTele ζ a n m) (x : Expr ζ a n) :
+    (Ξ : Leap.EndStatement.LocalContext ζ a n m) (x : Expr ζ a n) :
     (h ▸ x.subst Ξ.letSubst : Expr ζ b m) = (h ▸ x).subst (h ▸ Ξ).letSubst := by
   subst b
   rfl
@@ -2306,7 +2306,7 @@ theorem queryExprDenotesLevels {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {src₀ src₁ : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} (hS : ∀ l : U32, src₁ l.val = src₀ l.val)
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e : U32} {t : Expr ζ ps.length n}
     (h : ExprDenotes E K B nodes src₀ ps hnodup Ξ φ e t) :
     ExprDenotes E K B nodes src₁ ps hnodup Ξ φ e t := by
@@ -3043,13 +3043,13 @@ theorem query_answer_whnf_zero_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
   have treeW := queryTermTree (en := ck'.en) rfl hdenAns
   have wt' : TypedRead P.E .all L.B L.nodes L.srcLevels params.val ndH .nil (fun _ => none) ansE w (eq.symm ▸ T) := by
     refine ⟨dw, ?_, fun y readY => ?_⟩
-    · simpa only [querySubstNil, LocalTele.toCtx] using wt
-    · simpa only [querySubstNil, LocalTele.toCtx] using unique y readY
+    · simpa only [querySubstNil, LocalContext.toCtx] using wt
+    · simpa only [querySubstNil, LocalContext.toCtx] using unique y readY
   have readW := queryTypedToModel (nd := hnd) keys rows envEq coupled pred hinv aligned treeW wt'
   rw [tele_nil_cast, expr_cast_cancel eq T] at readW
   have c0 : P.E[(.nil : Ctx P.ζ params.val.length 0 0)] ⊢
-      (eq.symm ▸ x : Expr P.ζ params.val.length 0).subst LocalTele.nil.letSubst ≡
-      w.subst LocalTele.nil.letSubst : (eq.symm ▸ T) := by
+      (eq.symm ▸ x : Expr P.ζ params.val.length 0).subst LocalContext.nil.letSubst ≡
+      w.subst LocalContext.nil.letSubst : (eq.symm ▸ T) := by
     simpa only [querySubstNil] using converts
   have convert := queryDefeqCast eq (Ξ := .nil) c0
   rw [tele_nil_cast, expr_cast_cancel eq x, expr_cast_cancel eq T] at convert
@@ -3076,7 +3076,7 @@ theorem query_answer_whnf_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGho
         L.ps = params.val → L.unsafe_ = false →
         ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
           peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
-        ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+        ∀ (m : Nat) (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalContextWF L.E Ξ →
         ∀ (e₁ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
           ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
           ExprProjTeleOK L.E L.B L.nodes body₁ e₁ → (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
@@ -3107,10 +3107,10 @@ theorem query_answer_whnf_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGho
       (queryPassNative keys rows envEq ctx known hkn store levelWF inst envOK coupled pred hinv)
   have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
   obtain ⟨rawBs, rawBody, rawPeel, binderTrees, bodyTree⟩ := queryPeelBinders n.val tree peel
-  let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
+  let ΞH : Leap.EndStatement.LocalContext P.ζ params.val.length n.val m := eq.symm ▸ Ξ
   have tele : PeelTeleReads L rawBs ΞH :=
     queryPeelToDAG keys rows envEq coupled pred hinv aligned readTele binderTrees
-  have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
+  have wfH : LocalContextWF P.E ΞH := queryTeleWF eq.symm wf
   have eH := queryReadWithProj (ndH := ndH) (nd := hnd) keys rows envEq coupled pred hinv aligned bodyTree
     (Ξ := ΞH) (x := eq.symm ▸ x) (by rwa [queryTeleCastCancel eq, expr_cast_cancel eq])
   obtain ⟨ds, w, wH, peelW, domains, typed, proj, conv⟩ := sound L (agrees.of_sub (fun _ _ => trivial))
@@ -3221,7 +3221,7 @@ theorem query_answer_infer_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
         ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
           peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
           (∀ raw, RawTermDenotes L.nodes body₁ raw → ∀ i, ¬ FreeIn i raw) →
-        ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+        ∀ (m : Nat) (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalContextWF L.E Ξ →
           ∃ (piDoms : List U32) (resBody : U32) (e₀ T : Expr L.ζ L.ps.length n.val) (uT : Level L.ps.length),
             peelWrittenPis L.nodes n.val ansE = some (piDoms, resBody) ∧
             (∀ A' : CapturedArenas, A'.nodes = L.nodes → A'.levels = L.srcLevels →
@@ -3253,10 +3253,10 @@ theorem query_answer_infer_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
       (queryPassNative keys rows envEq ctx known hkn store levelWF inst envOK coupled pred hinv)
   have tree := queryTermTree (en := ck'.en) rfl (hdenE.mono grow)
   obtain ⟨rawBs, rawBody, rawPeel, binderTrees, bodyTree⟩ := queryPeelBinders n.val tree peel
-  let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
+  let ΞH : Leap.EndStatement.LocalContext P.ζ params.val.length n.val m := eq.symm ▸ Ξ
   have tele : PeelTeleReads L rawBs ΞH :=
     queryPeelToDAG keys rows envEq coupled pred hinv aligned readTele binderTrees
-  have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
+  have wfH : LocalContextWF P.E ΞH := queryTeleWF eq.symm wf
   have noFree : ∀ raw, RawTermDenotes L.nodes rawBody raw → ∀ i, ¬ FreeIn i raw := by
     obtain ⟨root, readRoot⟩ := store.terms.decodes e (queryOperandBound store grow.2.2.1 hdenE)
     have guard := has_free_at_of_extends grow.2.2.1 hnoFree
@@ -3302,7 +3302,7 @@ theorem query_answer_defeq_true_of_sem {s : parse.Input} {k : Model.K} {g : RepG
           ∃ z ∈ opened.en.locals.val, CTermNames (engineWorld opened.en).node z.1 c) L →
         ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
           peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
-        ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+        ∀ (m : Nat) (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalContextWF L.E Ξ →
         ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
           peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
         ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
@@ -3330,14 +3330,14 @@ theorem query_answer_defeq_true_of_sem {s : parse.Input} {k : Model.K} {g : RepG
   have aligned : List.Forall₂ (fun h nm => queryDecodeName s h = some nm) params.val ps :=
     hps.imp (fun _ _ h => queryDecodeName_of h)
   let eq := aligned.length_eq
-  let ΞH : LocalTele P.ζ params.val.length n.val m := eq.symm ▸ Ξ
+  let ΞH : Leap.EndStatement.LocalContext P.ζ params.val.length n.val m := eq.symm ▸ Ξ
   have treeA := queryTermTree (en := opened.en) rfl (hdenA.mono grow)
   have treeB := queryTermTree (en := opened.en) rfl (hdenB.mono grow)
   obtain ⟨rawA, rawBodyA, rawPeelA, binderTrees, bodyTreeA⟩ := queryPeelBinders n.val treeA peelA
   obtain ⟨rawB, rawBodyB, rawPeelB, _, bodyTreeB⟩ := queryPeelBinders n.val treeB peelB
   have tele : PeelTeleReads L rawA ΞH :=
     queryPeelToDAG keys rows envEq coupled pred hinv aligned readTele binderTrees
-  have wfH : LocalTeleWF P.E ΞH := queryTeleWF eq.symm wf
+  have wfH : LocalContextWF P.E ΞH := queryTeleWF eq.symm wf
   have rA := queryReadWithProj (ndH := ndH) keys rows envEq coupled pred hinv aligned bodyTreeA
     (Ξ := ΞH) (x := eq.symm ▸ x) (by rwa [queryTeleCastCancel eq, expr_cast_cancel eq])
   have rB := queryReadWithProj (ndH := ndH) keys rows envEq coupled pred hinv aligned bodyTreeB

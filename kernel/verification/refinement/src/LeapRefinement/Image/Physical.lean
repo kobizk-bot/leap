@@ -19,7 +19,7 @@ namespace Leap.Image
 open Aeneas Aeneas.Std Leap.EndStatement
 
 /-- The mapped base an input holds at an event, if any. -/
-abbrev BaseAt := Nat → InputId → Option (ByteArray × Directory)
+abbrev BaseAt := Nat → Leap.Statement.InputId → Option (ByteArray × Directory)
 
 /-- The catalogue description of an input whose journal lists `entries`. -/
 def descOf : Option (ByteArray × Directory) → List InstalledEntry → CatalogueDesc

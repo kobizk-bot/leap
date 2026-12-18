@@ -2288,7 +2288,7 @@ environment, decl-closedness, verdict-holder, store invariant, and exact cells. 
 theorem queryAuthorized_stepP
     {t terms : term.Terms} {ev : env.Environment} {kn : nbe.Known}
     {rows : U32 → Option env.Decl} {s : nbe.Store} {G : Ghost}
-    {op : U32} {accepted : Bool} {native' : NativeVerdicts}
+    {op : U32} {settledDecls : Bool} {native' : NativeVerdicts}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (phys : TermsPhysOK t) (flat : LevelMapBaseOK t)
     (envOK : EnvOK t ev synthetic.Context.LIVE rows)
@@ -2300,7 +2300,7 @@ theorem queryAuthorized_stepP
     (storeInv : StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G s ev)
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : let body := Twin.Body.Kernel.native.authorized t ev synthetic.Context.LIVE s.native op
-      body.eval body.entry q = .ok ((accepted, terms, native'), rest)) :
+      body.eval body.entry q = .ok ((settledDecls, terms, native'), rest)) :
     TermsPhysOK terms ∧ TermsPrefix t terms ∧
       TermsBackingKept t terms ∧ Layered.Session.MapKeep t terms ∧
       PackingKeep t terms ∧ LevelMapBaseOK terms ∧

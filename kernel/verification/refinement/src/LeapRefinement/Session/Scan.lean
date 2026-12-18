@@ -17,7 +17,7 @@ open Aeneas Aeneas.Std
 
 namespace Leap.EndStatement
 
-theorem Journal.setInput_nextEvent (s : Journal) (iid : InputId) (ij : InputJournal) :
+theorem Journal.setInput_nextEvent (s : Journal) (iid : Leap.Statement.InputId) (ij : InputJournal) :
     (s.setInput iid ij).nextEvent = s.nextEvent := rfl
 
 theorem advanceAt_nextEvent (s : Journal) (idx : Nat) (ev : CallEvent) :

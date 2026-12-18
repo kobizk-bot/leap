@@ -195,7 +195,7 @@ theorem whnf_pos_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
       L.ps = params.val → L.unsafe_ = false →
       ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
         peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
-      ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+      ∀ (m : Nat) (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalContextWF L.E Ξ →
       ∀ (e₁ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
         ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
         ExprProjTeleOK L.E L.B L.nodes body₁ e₁ → (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) →
@@ -377,7 +377,7 @@ theorem infer_pos_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
       ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
         peelWrittenBinders L.nodes n.val e = some (bs₁, body₁) →
         (∀ raw, RawTermDenotes L.nodes body₁ raw → ∀ i, ¬ FreeIn i raw) →
-      ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+      ∀ (m : Nat) (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalContextWF L.E Ξ →
         ∃ (piDoms : List U32) (resBody : U32) (e₀ T : Expr L.ζ L.ps.length n.val) (uT : Level L.ps.length),
           peelWrittenPis L.nodes n.val w = some (piDoms, resBody) ∧
           (∀ A' : CapturedArenas, A'.nodes = L.nodes → A'.levels = L.srcLevels →

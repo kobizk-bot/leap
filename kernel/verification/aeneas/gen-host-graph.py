@@ -1514,7 +1514,7 @@ def emit_boundary():
         arm, args, obs = match.groups()
         pat = "." + arm + args
         arg_names = args.split()
-        bound = "s.toUTF8.size ≤ Usize.max" if arm == "strName" else (
+        bound = "s.toUTF8.size ≤ Usize.max" if arm == "mkStrName" else (
             "params.length ≤ Usize.max" if arm in ("inferUnder", "whnfUnder", "defEqUnder") else None)
         first = "inp'" if arm == "newInput" else "inp"
         fields, ty = [first], input_ty
@@ -1523,12 +1523,12 @@ def emit_boundary():
         if arm == "checkpoint":
             fields.append("rawRet")
             ty += f" × (core.result.Result {cp_ty} KernelError)"
-        if arm in ("commitCp", "rollbackCp"):
+        if arm in ("commitCheckpoint", "rollbackCheckpoint"):
             fields.append("cp")
             ty += f" × {cp_ty}"
         pack = "⟨" + ", ".join(fields) + "⟩" if len(fields) > 1 else first
         if bound:
-            proof = "hs" if arm == "strName" else "hp"
+            proof = "hs" if arm == "mkStrName" else "hp"
             ty = f"Subtype (fun _ : {ty} => {bound})"
             pack = f"⟨{pack}, {proof}⟩"
             fields.append(proof)
@@ -1590,7 +1590,7 @@ meta import LeapRefinement.Host.Refused
 noncomputable section
 namespace Leap.EndStatement
 
-open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence
+open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence Leap.Statement
 
 def ArmWitness : Call → Type""")
     print("\n".join(witnesses))
@@ -2181,7 +2181,7 @@ end Leap.Statement
     (ROOT / "src/LeapRefinement/Host/Twin/Program.lean").write_text(text)
     emit_fine_programs(text, "src/LeapRefinement/Host/Twin/FineProgram.lean", ["LeapRefinement.Host.Twin.Program"],
                        ["pureWorkRun", "pureCatchRun", "pureDecodeUncached", "pureSessionImpl"])
-    m6 = source_arms(PURE_M6.read_text(), "noncomputable def m6SourceCall : (c : CallM6) → SimpleArgsM6 c → Result (SimpleOutputM6 c)\n")
+    m6 = source_arms(PURE_M6.read_text(), "noncomputable def m6SourceCall : (c : Leap.Statement.MultiProcess.Call) → SimpleArgsM6 c → Result (SimpleOutputM6 c)\n")
     lines = []
     for p, call in m6:
         if call.startswith("sessionSourceCall "):
@@ -2202,7 +2202,7 @@ namespace Leap.Statement
 open Aeneas Aeneas.Std Result Kernel Leap.Host Leap.Host.Occurrence Leap.EndStatement Layered.Host Layered.Stateful
 
 /-- A module call's entry. -/
-def pureM6Impl : (c : CallM6) → (args : SimpleArgsM6 c) → Implementation (σ := pureSignature) pureSourceCall (m6SourceCall c args)
+def pureM6Impl : (c : Leap.Statement.MultiProcess.Call) → (args : SimpleArgsM6 c) → Implementation (σ := pureSignature) pureSourceCall (m6SourceCall c args)
 {chr(10).join(lines)}
 
 /-- The pure program of the multi-process call interface. -/

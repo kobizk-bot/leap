@@ -278,6 +278,8 @@ pub const F_LET: u32 = 16;
 pub const F_PROJ: u32 = 32;
 pub const F_MDATA: u32 = 64;
 const F_WIDE_PROJ: u32 = 128;
+/// Saturated 24-bit loose bound variable range; sticky under binders so any value below this is exact.
+pub const LBR_SATURATED: u32 = 0xff_ffff;
 
 /// Cached data of a node: its hash and `(loose bvar range << 8) | flags`.
 #[derive(Clone, Copy, PartialEq, Eq, Pod, Zeroable, Debug, Default)]
@@ -1088,8 +1090,9 @@ impl Exprs {
         let lflags = |f: u8| {
             (if f & level::HAS_MVAR != 0 { F_LMVAR } else { 0 }) | (if f & level::HAS_PARAM != 0 { F_LPARAM } else { 0 })
         };
+        let under = |r: u32| if r >= LBR_SATURATED { LBR_SATURATED } else { r.saturating_sub(1) };
         let (lbr, flags) = match n.view() {
-            E::BVar(i) => (i + 1, 0),
+            E::BVar(i) => (i.saturating_add(1), 0),
             E::FVar(_) => (0, F_FVAR),
             E::MVar(_) => (0, F_MVAR),
             E::Sort(l) => (0, lflags(lv.flags(l))),
@@ -1100,11 +1103,11 @@ impl Exprs {
             }
             E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
                 let (x, y) = (self.properties(t), self.properties(b));
-                (x.lbr().max(y.lbr().saturating_sub(1)), x.flags() | y.flags())
+                (x.lbr().max(under(y.lbr())), x.flags() | y.flags())
             }
             E::Let(_, t, v, b, _) => {
                 let (x, y, z) = (self.properties(t), self.properties(v), self.properties(b));
-                (x.lbr().max(y.lbr()).max(z.lbr().saturating_sub(1)), x.flags() | y.flags() | z.flags() | F_LET)
+                (x.lbr().max(y.lbr()).max(under(z.lbr())), x.flags() | y.flags() | z.flags() | F_LET)
             }
             E::Nat(_) | E::BigNat(_) | E::Str(_) => (0, 0),
             E::Proj(_, index, x) => {
@@ -1117,7 +1120,7 @@ impl Exprs {
                 (x.lbr(), x.flags() | F_MDATA)
             }
         };
-        (lbr.min(0xff_ffff) << 8) | flags
+        (lbr.min(LBR_SATURATED) << 8) | flags
     }
 
     fn base_find(&self, n: &Node, h: u32) -> Option<Expr> {

@@ -168,7 +168,7 @@ pub(crate) struct LspSession {
     learned_dir: PathBuf,
     /// Shared reader lease on the workspace dependency set keeping restored artifacts unpruned while open.
     #[allow(dead_code)]
-    set_reader_lease: Option<std::fs::File>,
+    set_reader_lease: Option<super::deps::SetLock>,
     /// Cache lease on a preloaded workspace-prefix kernel image when `LspSession::enter` reused one.
     #[allow(dead_code)]
     ws_kernel_lease: Option<std::fs::File>,
@@ -489,7 +489,7 @@ pub(crate) struct LspBase {
     kernel_lease: Option<driver::DependencyImage>,
     /// Shared reader lease on `set_dir` keeping base artifacts unpruned while template and forked workers run.
     #[allow(dead_code)]
-    set_reader_lease: Option<std::fs::File>,
+    set_reader_lease: Option<super::deps::SetLock>,
 }
 
 /// What a template of file workers loads ([`LspBase::load`]): the base of a dependency set, the runtime's roots over
@@ -643,7 +643,7 @@ impl LspBase {
             });
         pexport.omit_empty_dependencies(&base.names().map(String::from).collect::<Vec<_>>());
 
-        // Load/save the pure-Rust base dependency parsers BEFORE `Elab::new` and before interning
+        // Load/save the base dependency parsers BEFORE `Elab::new` and before interning
         // per-file module names, keyed identically to `driver.rs` (`plan-base-v1`) with no per-file
         // runtime fingerprint so `leap build` and every open file over `base_key` share it.
         let first_base_parser_name = m.st.names.len();
@@ -688,6 +688,9 @@ impl LspBase {
             let aliases = lean_meta::parser::registered_aliases(&mut cx.e)
                 .map_err(|e| (0, format!("startup parser aliases: {e}")))?;
             cx.ps.import_aliases(aliases);
+            // A bundled base can include parsers written in Lean. Only the graph and its
+            // arguments are shared, so resolve its handles in this server's runtime.
+            crate::parse::cache::bind(&mut cx.ps, &mut Src::new(&mut cx.e, None));
         }
 
         lsp_phase("open: elab setup");

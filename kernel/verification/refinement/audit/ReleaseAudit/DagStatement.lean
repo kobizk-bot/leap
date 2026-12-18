@@ -1,30 +1,30 @@
-import Layered.Stateful.DagSim
+import Layered.MultiProcessTheorem
 import ReleaseAudit.Check
 import ReleaseAudit.StatementCheck
 
-/-! The multi-process DAG soundness theorem as built: its contract, the declarations and imports
-of the modules that state it plus its reached statement declarations, and the elaborated type and
-definition graph of everything its statement reaches.
+/-! The multi-process soundness theorem as built: its contract, the declarations and imports
+of the pure statement modules that state it plus its reached statement declarations, and the
+elaborated type and definition graph of everything its statement reaches.
 
-Unlike the session export (`ReleaseAudit.Statement`), whose nine pure statement files are checked
-by `statement-files.tsv` and `check-statement-files.py`, `Layered.Stateful.kernel_sound_dag` and
-its statement modules (`DagTypes`, `DagHost`, `PureProgramM6`, `DagSim`) carry proof bodies and
-auxiliary lemmas (`DagWiring.wf`, `DagWiring.runMono`, `receiverAccessM6_argsAt`, and the proof of
-`kernel_sound_dag`). The session file-level verifier is therefore kept strictly session-only;
-this root audits the DAG export through its elaborated declaration manifest
-(`dag-statement-declarations.tsv`) and semantic contract manifest (`dag-statement.tsv`). -/
+The pure multi-process statement files (`Layered/MultiProcessTheorem.lean`, `BuildPremises.lean`,
+`MultiProcessAPI.lean`, `MultiProcessHost.lean`, `MultiProcessSoundness.lean`) are also checked by
+`statement-files.tsv` and `check-statement-files.py`. This root additionally audits every
+project-root declaration reached by the statement (`dag-statement-declarations.tsv`) and the
+semantic contract manifest (`dag-statement.tsv`). -/
 
 namespace ReleaseAudit.DagStatementAudit
 
-open Leap.Statement Leap.EndStatement Layered.Stateful
+open Leap.Statement
 
-#audit_export Layered.Stateful.kernel_sound_dag :
-    ∀ (b : BuildIdentity), auditArg% host (ExtractionAndHostPremises b) →
-      KernelSoundDagConclusion b
+#audit_export Leap.Statement.MultiProcess.kernel_sound :
+    ∀ (b : BuildIdentity), auditArg% host (StdLibAndImagePremises b) →
+      MultiProcess.KernelSoundConclusion b
 
 #audit_reached_declarations "audit/contracts/dag-statement-declarations.tsv"
-  Layered.Stateful.kernel_sound_dag
-  Layered.Stateful.DagTypes Layered.Stateful.DagHost Layered.Host.PureProgramM6
+  Leap.Statement.MultiProcess.kernel_sound
+  Layered.MultiProcessTheorem LeapRefinement.Statement.BuildPremises
+  LeapRefinement.Statement.MultiProcessAPI LeapRefinement.Statement.MultiProcessHost
+  LeapRefinement.Statement.MultiProcessSoundness
 
 #audit_contracts "audit/contracts/dag-statement.tsv"
 

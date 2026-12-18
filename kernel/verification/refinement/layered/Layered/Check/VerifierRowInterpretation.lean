@@ -7,13 +7,13 @@ import Layered.Check.VerifierRowReads
 set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean Metalean.Checker.Value
-open Leap.EndStatement (LocalTele ExprDenotes liftFree termCell)
+open Leap.EndStatement (LocalContext ExprDenotes liftFree termCell)
 open Leap.Refinement.Terms Layered.Nbe
 
 namespace Layered.Check
 
 variable {L : LogicalWorld} {K : HeadRuleSet L.ζ} {n m : Nat}
-  {Ξ : LocalTele L.ζ L.ps.length n m} {φ : U32 → Option (Var n)}
+  {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length n m} {φ : U32 → Option (Var n)}
 
 theorem verifier_app_operand {v f : U32} {fn arg : RawTerm} {V : Expr L.ζ L.ps.length n}
     (value : RawTermDenotes L.nodes v (.app fn arg)) (operand : RawTermDenotes L.nodes f arg)

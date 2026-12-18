@@ -437,6 +437,50 @@ fn run_query(s: &Spawn) -> (Option<i32>, String) {
     res
 }
 
+/// Canonicalize `paths` equivalently to `std::fs::canonicalize(p).ok()`, caching canonicalized parent directories
+/// so symlinked package roots are resolved once per directory instead of repeating `readlink` for every file.
+fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
+    use std::path::Component;
+    if paths.len() <= 8 {
+        return super::par::map(paths, |p| std::fs::canonicalize(p).ok());
+    }
+    fn split_normal(p: &Path) -> Option<(&Path, &std::ffi::OsStr, bool)> {
+        let bytes = p.as_os_str().as_encoded_bytes();
+        let trailing_slash = bytes.ends_with(b"/");
+        let mut comps = p.components();
+        let last = comps.next_back()?;
+        let Component::Normal(name) = last else { return None };
+        let parent = comps.as_path();
+        if parent.as_os_str().is_empty() {
+            return None;
+        }
+        Some((parent, name, trailing_slash))
+    }
+    let mut unique_parents: Vec<&Path> = Vec::new();
+    let mut seen_parents: HashSet<&Path> = HashSet::new();
+    for &p in paths {
+        if let Some((parent, _, _)) = split_normal(p) && seen_parents.insert(parent) {
+            unique_parents.push(parent);
+        }
+    }
+    let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
+    let parent_map: HashMap<&Path, Option<PathBuf>> = unique_parents.into_iter().zip(resolved_parents).collect();
+    super::par::map(paths, |p| {
+        if let Some((parent, name, trailing_slash)) = split_normal(p)
+            && let Some(Some(real_parent)) = parent_map.get(parent)
+        {
+            let candidate = real_parent.join(name);
+            if let Ok(meta) = std::fs::symlink_metadata(&candidate)
+                && !meta.file_type().is_symlink()
+                && (!trailing_slash || meta.is_dir())
+            {
+                return Some(candidate);
+            }
+        }
+        std::fs::canonicalize(p).ok()
+    })
+}
+
 /// What the observations `o` of a run that made `plan` give now, the environment variables of `given` (those the run
 /// is given, not this process's) by their value there; none when the run started a process other than a query
 /// ([`is_query`]).
@@ -486,7 +530,7 @@ fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snaps
         listed,
         stat: super::par::map(&o.stat.iter().collect::<Vec<_>>(), |p| kind(std::fs::metadata(p))),
         lstat: super::par::map(&o.lstat.iter().collect::<Vec<_>>(), |p| kind(std::fs::symlink_metadata(p))),
-        real: super::par::map(&o.real.iter().collect::<Vec<_>>(), |p| std::fs::canonicalize(p).ok()),
+        real: canonicalize_paths(&o.real.iter().collect::<Vec<_>>()),
         env: o.env.iter().map(|n| given.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()).or_else(|| std::env::var(n).ok())).collect(),
         spawned: super::par::map(&o.spawned, run_query),
     })
@@ -1619,5 +1663,38 @@ mod tests {
         assert_eq!(std::fs::read(entry.join("snapshot.json")).unwrap(), snap_b_before);
         // With cfg reverted to opt = 1, looking up B's entry (recorded under opt = 2) must miss.
         assert!(lookup(&entry, &[]).is_none(), "reverted option must not serve B's plan with A's snapshot");
+    }
+
+    #[test]
+    fn canonicalize_paths_matches_std_canonicalize_across_symlinks_and_edge_cases() {
+        let dir = Dir::new("plan-canon-paths");
+        let root = dir.path();
+        let pkg = root.join("real_pkg/Sub");
+        std::fs::create_dir_all(&pkg).unwrap();
+        let mut files = Vec::new();
+        for i in 0..12 {
+            let f = pkg.join(format!("Mod{i}.lean"));
+            std::fs::write(&f, format!("def m{i} := {i}
+")).unwrap();
+            files.push(f);
+        }
+        let link_pkg = root.join("link_pkg");
+        std::os::unix::fs::symlink(root.join("real_pkg"), &link_pkg).unwrap();
+        let link_file = pkg.join("Alias.lean");
+        std::os::unix::fs::symlink(&files[0], &link_file).unwrap();
+        let broken_link = pkg.join("Broken.lean");
+        std::os::unix::fs::symlink(pkg.join("NoSuch.lean"), &broken_link).unwrap();
+
+        let mut inputs: Vec<PathBuf> = (0..12).map(|i| link_pkg.join(format!("Sub/Mod{i}.lean"))).collect();
+        inputs.push(link_pkg.join("Sub/Alias.lean"));
+        inputs.push(link_pkg.join("Sub/Broken.lean"));
+        inputs.push(link_pkg.join("Sub/Missing.lean"));
+        inputs.push(link_pkg.join("Sub/../Sub/Mod0.lean"));
+        inputs.push(PathBuf::from(format!("{}/", link_pkg.join("Sub").display())));
+        inputs.push(PathBuf::from(format!("{}/", link_pkg.join("Sub/Mod0.lean").display())));
+        let refs: Vec<&PathBuf> = inputs.iter().collect();
+        let fast = canonicalize_paths(&refs);
+        let expected: Vec<Option<PathBuf>> = inputs.iter().map(|p| std::fs::canonicalize(p).ok()).collect();
+        assert_eq!(fast, expected);
     }
 }

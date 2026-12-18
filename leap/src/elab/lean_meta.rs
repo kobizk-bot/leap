@@ -21,6 +21,7 @@ mod externs;
 mod fun_ind;
 mod reserved;
 mod lcnf;
+mod lcnf_const_fold;
 mod lcnf_impure;
 mod lcnf_mono;
 mod lcnf_simp;
@@ -1786,29 +1787,36 @@ fn startup_pack_key<'a>(sections: impl Iterator<Item = (&'a [u8; 32], usize)>) -
     *h.finalize().as_bytes()
 }
 
-/// Sibling edits can extend a packed workspace by just a few imports. Map the
-/// shared sections at their original offsets and load the delta by artifact.
+/// Reuse an existing region pack whose sections cover at least 75% of the requested sections and bytes
+/// (either a prefix subpack or a superset pack whose extra sections remain demand-paged and untouched).
 /// Verify the pack's own versioned key before using any of its packed pointers.
 fn workspace_subpack(
     dir: &std::path::Path, hashes: &rustc_hash::FxHashSet<[u8; 32]>, bytes: usize,
 ) -> Option<([u8; 32], std::path::PathBuf, std::path::PathBuf)> {
-    let mut best = None;
-    let mut covered = 0;
+    let mut best: Option<(usize, std::cmp::Reverse<usize>, ([u8; 32], std::path::PathBuf, std::path::PathBuf))> = None;
     for file in std::fs::read_dir(dir).ok()?.flatten() {
         let path = file.path();
         if path.extension().is_none_or(|ext| ext != "idx") { continue; }
         let Ok(index) = std::fs::read(&path) else { continue };
         let Ok((key, _, entries)) = bincode::deserialize::<([u8; 32], usize, Vec<([u8; 32], PackedSection)>)>(&index) else { continue };
-        if entries.len() * 4 < hashes.len() * 3 || entries.iter().any(|(hash, _)| !hashes.contains(hash)) { continue; }
-        let size = entries.iter().map(|(_, e)| e.size).sum::<usize>();
-        if size <= covered || size * 4 < bytes * 3 { continue; }
+        if entries.len() > hashes.len().saturating_mul(4) { continue; }
+        let mut matched_count = 0usize;
+        let mut matched_bytes = 0usize;
+        for (hash, e) in &entries {
+            if hashes.contains(hash) {
+                matched_count += 1;
+                matched_bytes += e.size;
+            }
+        }
+        if matched_count * 4 < hashes.len() * 3 || matched_bytes * 4 < bytes * 3 { continue; }
+        let score = (matched_bytes, std::cmp::Reverse(entries.len()));
+        if best.as_ref().is_some_and(|(b_bytes, b_len, _)| score <= (*b_bytes, *b_len)) { continue; }
         let pack = path.with_extension("pack");
         if pack.is_file() && key == startup_pack_key(entries.iter().map(|(hash, e)| (hash, e.size))) {
-            covered = size;
-            best = Some((key, pack, path));
+            best = Some((matched_bytes, std::cmp::Reverse(entries.len()), (key, pack, path)));
         }
     }
-    best
+    best.map(|(_, _, paths)| paths)
 }
 
 /// Compute the region-pack key and on-disk `.pack` / `.idx` paths for `raw` (sorts `raw` by hash).
@@ -2031,7 +2039,7 @@ fn prepare_startup_pack(roots: &[String]) -> bool {
     }
     let (key, pack_path, idx_path) = if pack_path.is_file() && idx_path.is_file() {
         (key, pack_path, idx_path)
-    } else if ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get)
+    } else if allow_create
         && let Some(paths) = workspace_subpack(pack_path.parent().expect("region-packs dir"), &seen_hashes,
             raw.iter().map(|r| r.3).sum())
     {
@@ -3426,6 +3434,14 @@ pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
     image_index::release_ir_pages(&meta.rt.host.im);
     image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
+}
+
+/// Drop code and directory pages touched by initializers before forking the build's workers.
+pub(crate) fn release_startup_pages<C: Core>(e: &mut Elab<C>) {
+    if let Some(meta) = Meta::enter(e) {
+        meta.rt.release_native_code_pages();
+        meta.rt.release_directory_pages();
+    }
 }
 
 /// Release clean `Section::Ir`, `Section::Entries`, and built-module image pages from the
@@ -5478,9 +5494,10 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     let empty = Obj::array(std::iter::empty()).persist();
     let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| {
         // `ModuleData`: imports, constNames, constants, extraConstNames, entries, constTrie?, extraConstTrie?; isModule.
+        let entries = Persistent::of(entries).expect("a mapped image's entries");
         let mut data = Obj::ctor(
             0,
-            [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_owned(), Obj::scalar(0), Obj::scalar(0)],
+            [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_obj(), Obj::scalar(0), Obj::scalar(0)],
             1,
         );
         data.set_scalar_field::<u8>(7, 0, d.is_module as u8);
@@ -8003,6 +8020,13 @@ impl<C: Core> Elab<C> {
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
     fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
         if !self.realizing.is_empty() { return; }
+        // An asynchronous proof's entry stays in its branch's local state; the main branch's is everyone's.
+        if self.async_proof {
+            let branches = self.proof_mod_uses.entry((module, exported, meta)).or_default();
+            if !branches.contains(&self.decl_name) { branches.push(self.decl_name); }
+        } else {
+            self.proof_mod_uses.remove(&(module, exported, meta));
+        }
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);
@@ -8013,7 +8037,14 @@ impl<C: Core> Elab<C> {
         self.effects.entries.push(rec);
     }
 
+    /// Whether the module's `extraModUses` has the entry in the local state of the current branch
+    /// (`getState (asyncMode := .local)`): not when only other branches' asynchronous proofs recorded it.
     fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
+        if let Some(branches) = self.proof_mod_uses.get(&(module, exported, is_meta))
+            && !(self.async_proof && branches.contains(&self.decl_name))
+        {
+            return Ok(false);
+        }
         // Corpus builds keep their native records in Info without journaling them into Lean extension states.
         if !file_build() {
             return Ok(self.m.has_extra_mod_use(module, exported, is_meta));

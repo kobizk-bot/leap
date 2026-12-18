@@ -1,6 +1,7 @@
 import LeapRefinement.Fixpoint
 import Layered.Stateful.DagTypes
 import Layered.Stateful.DagHost
+import LeapRefinement.Statement.MultiProcessSoundness
 import Layered.Host.PureProgramM6
 import Layered.Host.M6Refinement
 import Layered.Stateful.Module
@@ -27,7 +28,7 @@ Outlines M6d against the rank-based site order
 `HostSimM6`, `CertReg`, `dag_trace_sim`, and `soundDagTranscript_of_traceSim`:
 1. The serial step graph (`StepSessionM6`, `StepGraphM6`, `ExecPinnedM6`, `held_owners_distinct`), `RunsM6`
    over the concurrent host `ExecToConcurrentM6` (`Layered.Stateful.DagHost`), `thaw_in_run`, `CallM6.entry`,
-   `InventoryModeledM6`. The call surface is in `Layered.Stateful.DagTypes`.
+   `MultiProcess.ConsumerCallsCovered`. The pure call surface is in `LeapRefinement.Statement.MultiProcessAPI`.
 2. Open-checkpoint tracking (`OpenCp`, `cpStep`, `cpStackAt`, `OwnsModule`, `IsRollbackAtM6`,
    `RollsBackToM6`), rank-based causal wiring `DagWiring F`, `HasBlake3CollisionM6`, `ReadableM6`,
    `ReadableDag`, rank-terminating settled-declaration pass (`AcceptedStateM6`, `stepOwn`,
@@ -41,7 +42,7 @@ Outlines M6d against the rank-based site order
    to `Model.KM.Inv`, `QuotEqNameM6`, `Model.ArtifactsCertified`, and `AcceptedSyncM6`.
 5. Well-founded strong induction along `W.wf` (`dag_trace_sim`), settled-prefix soundness
    (`soundDagTranscript_of_traceSim`, `m6_depClosed_consistent`), and top-level assembly
-   (`pure_kernel_sound_multi_process`, `kernel_sound_dag`).
+   (`pure_kernel_sound_multi_process`, `kernel_sound_multi_process_assembled`).
 -/
 
 namespace Layered.Stateful
@@ -56,18 +57,18 @@ attribute [local instance] Classical.propDecidable
 /-- The 14 non-checkpoint session calls lifted to `HostStateM6`,
 preserving `tokens`, `nextTokenEvent`, `modTokens`, `nextModToken`, `frozens`, `nextFrozenId`,
 and `nextOwner`. -/
-def StepSessionNonCpM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : HostStateM6) :
+def StepSessionNonCpM6 (c : Call) (pre : MultiProcess.HostState) (ret : CallReturn c) (post : MultiProcess.HostState) :
     Prop :=
   match c, ret with
   | .newInput threads, retId =>
       ∃ inp', parse.Input.new threads = .ok inp' ∧ retId = pre.nextInputId ∧
         post = pre.allocInput inp'
-  | .strName iid pfx s, h =>
+  | .mkStrName iid pfx s, h =>
       ∃ (inp : parse.Input) (inp' : parse.Input) (hs : s.toUTF8.size ≤ Usize.max),
         pre.inputs iid = some inp ∧
         parse.Input.str_name inp pfx (stringToStr s hs) = .ok (h, inp') ∧
         post = pre.updateInput iid inp'
-  | .numName iid pfx k, h =>
+  | .mkNumName iid pfx k, h =>
       ∃ inp inp', pre.inputs iid = some inp ∧
         parse.Input.num_name inp pfx k = .ok (h, inp') ∧
         post = pre.updateInput iid inp'
@@ -104,7 +105,7 @@ def StepSessionNonCpM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post
   | .viewOp iid op, r =>
       ∃ inp inp', pre.inputs iid = some inp ∧ op.run inp = .ok (r, inp') ∧
         post = pre.updateInput iid inp'
-  | .releaseMem iid, r =>
+  | .releaseCheckingMemory iid, r =>
       ∃ inp inp', pre.inputs iid = some inp ∧
         parse.Input.release_checking_memory inp = .ok (r, inp') ∧
         post = pre.updateInput iid inp'
@@ -116,7 +117,7 @@ def StepSessionNonCpM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post
 
 /-- All 17 session calls on `HostStateM6`: checkpoint ownership is
 read directly from `Input.transaction` and `Checkpoint.owner`, with `checkpoint` draw-explicit. -/
-def StepSessionM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : HostStateM6) : Prop :=
+def StepSessionM6 (c : Call) (pre : MultiProcess.HostState) (ret : CallReturn c) (post : MultiProcess.HostState) : Prop :=
   match c, ret with
   | .checkpoint iid, ret =>
       ∃ inp inp1 flushRet,
@@ -136,13 +137,13 @@ def StepSessionM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : Ho
               | .Err e =>
                   ret = .Err e ∧
                   post = { pre.updateInput iid inp' with nextOwner := nextOwner' }
-  | .commitCp iid tid, ret =>
+  | .commitCheckpoint iid tid, ret =>
       ∃ inp inp' cp,
         pre.inputs iid = some inp ∧
         pre.tokens tid = some cp ∧
         parse.transaction.Input.commit_checkpoint inp cp = .ok (ret, inp') ∧
         post = pre.updateInput iid inp'
-  | .rollbackCp iid tid, ret =>
+  | .rollbackCheckpoint iid tid, ret =>
       ∃ inp inp' cp,
         pre.inputs iid = some inp ∧
         pre.tokens tid = some cp ∧
@@ -151,7 +152,7 @@ def StepSessionM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : Ho
   | c, ret => StepSessionNonCpM6 c pre ret post
 
 /-- One normally returning M6 step. -/
-def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
+def StepGraphM6 (st : MultiProcess.HostState) (ev : MultiProcess.CallEvent) : Prop :=
   ev.pre = ev.hostObs.apply st ∧
   match ev with
   | ⟨.session c, pre, ret, post, _⟩ =>
@@ -171,7 +172,7 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         (hi : imports.length ≤ Usize.max) (hm : mask.length ≤ Usize.max),
         pre.inputs iid = some inp ∧
         parse.views.Input.enter_root_view inp idx (stringToStr nm hn)
-          (abiSlice imports hi) (abiSlice mask hm) = .ok (ret, inp') ∧
+          (MultiProcess.abiSlice imports hi) (MultiProcess.abiSlice mask hm) = .ok (ret, inp') ∧
         post = pre.updateInput iid inp'
   | ⟨.beginModuleArtifact iid arg, pre, ret, post, _⟩ =>
       ∃ inp inp' rawArg draw₁ draw₂ midOwner nextOwner' rawRet,
@@ -193,10 +194,10 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         pre.modTokens cp = some rawCp ∧
         arg.AtABI rawArg ∧
         parse.artifact.io.Input.commit_module_artifact
-          inp rawCp rawArg (abiProvenance prov) = .ok (rawRet, inp') ∧
+          inp rawCp rawArg (MultiProcess.abiProvenance prov) = .ok (rawRet, inp') ∧
         post = (pre.updateInput iid inp').dropModToken cp ∧
         match rawRet with
-        | .Ok sec => ret = .Ok (bytesOfU8List sec.bytes.val, digestOfArray sec.hash)
+        | .Ok sec => ret = .Ok (MultiProcess.bytesOfU8List sec.bytes.val, MultiProcess.digestOfArray sec.hash)
         | .Err e => ret = .Err e
   | ⟨.rollbackModuleArtifact iid cp, pre, ret, post, _⟩ =>
       ∃ inp inp' rawCp,
@@ -211,10 +212,10 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         DrawOwner pre.nextOwner draw₁ midOwner ∧
         DrawOwner midOwner draw₂ nextOwner' ∧
         importModuleArtifactDraw draw₁ draw₂
-          inp rawArg (abiBytes bytes hb) (abiDigest hash) = .ok (rawRet, inp') ∧
+          inp rawArg (MultiProcess.abiBytes bytes hb) (MultiProcess.abiDigest hash) = .ok (rawRet, inp') ∧
         post = { pre.updateInput iid inp' with nextOwner := nextOwner' } ∧
         match rawRet with
-        | .Ok p => ret = .Ok (provenanceOfRaw p)
+        | .Ok p => ret = .Ok (MultiProcess.provenanceOfRaw p)
         | .Err e => ret = .Err e
   | ⟨.writeBootstrap iid _path secs tc, pre, ret, post, _⟩ =>
       ∃ inp,
@@ -224,14 +225,14 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         | .Ok bytes => WriteBootstrapBytes inp secs tc bytes
         | .Err _ => True
   | ⟨.loadBootstrapMapped bytes secs tc threads, pre, ret, post, _⟩ =>
-      ∃ (backing : Backing) (rawRet : _),
+      ∃ (backing : MultiProcess.Backing) (rawRet : _),
         BackingBytes backing bytes ∧
         LoadBootstrapStep false backing secs tc threads rawRet ∧
         match rawRet with
         | .Ok inp' => ret = .Ok pre.nextInputId ∧ post = pre.allocInput inp'
         | .Err e => ret = .Err e ∧ post = pre
   | ⟨.loadBootstrapMappedRoot bytes secs tc threads, pre, ret, post, _⟩ =>
-      ∃ (backing : Backing) (rawRet : _),
+      ∃ (backing : MultiProcess.Backing) (rawRet : _),
         BackingBytes backing bytes ∧
         LoadBootstrapStep true backing secs tc threads rawRet ∧
         match rawRet with
@@ -273,19 +274,13 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         post = (pre.updateInput iid inp').dropPool pid
 
 /-- Serial step-graph prefix pinned to build `b`. -/
-inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
+inductive ExecPinnedM6 (b : BuildIdentity) : List MultiProcess.CallEvent → Prop where
   | nil : b.kernel = extractedImage → ExecPinnedM6 b ([] : List _)
-  | snoc {p : List CallEventM6} {ev : CallEventM6} :
-      ExecPinnedM6 b p → StepGraphM6 (endStateM6 p) ev → ExecPinnedM6 b (p ++ [ev])
-
-/-- The calls and returns of one process in a multi-process build `b`, in return order, for a concurrent run whose relied-on snapshot writes satisfy `StagingUnmodifiedM6`.
-The transcripts of one process's runs of build `b`: the returns of a concurrent host run whose relied
-bootstrap writes satisfy `StagingUnmodifiedM6`. -/
-def RunsM6 (b : BuildIdentity) (relied : Nat → Prop) (tr : TranscriptM6) : Prop :=
-  ∃ pref, (∃ σ, ExecToConcurrentM6 b relied pref σ) ∧ tr = pref.map fun ev => ⟨ev.call, ev.ret⟩
+  | snoc {p : List MultiProcess.CallEvent} {ev : MultiProcess.CallEvent} :
+      ExecPinnedM6 b p → StepGraphM6 (MultiProcess.endState p) ev → ExecPinnedM6 b (p ++ [ev])
 
 /-- The owners of checkpoints the caller currently holds in `st`. -/
-def heldOwners (st : HostStateM6) (o : U64) : Prop :=
+def heldOwners (st : MultiProcess.HostState) (o : U64) : Prop :=
   (∃ tid cp, st.tokens tid = some cp ∧ cp.owner = o) ∨
   (∃ m mcp, st.modTokens m = some mcp ∧ (mcp.publication.owner = o ∨ mcp.module.owner = o))
 
@@ -1628,7 +1623,7 @@ private theorem drawOwner_some {c c' o : U64}
 
 /-- Strengthened 8-conjunct invariant on `HostStateM6` (adding parent bounds for session and module
 checkpoints so commit/rollback steps preserve conjunct 6). -/
-private def HeldOwnersInv (st : HostStateM6) : Prop :=
+private def HeldOwnersInv (st : MultiProcess.HostState) : Prop :=
   (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
   (∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
      (c₁.publication.owner = c₂.publication.owner ∨ c₁.module.owner = c₂.module.owner ∨
@@ -1642,7 +1637,7 @@ private def HeldOwnersInv (st : HostStateM6) : Prop :=
   (∀ m mc o, st.modTokens m = some mc → (mc.publication.parent = some o ∨ mc.module.parent = some o) →
      o.val ≤ st.nextOwner.val)
 
-private theorem HeldOwnersInv.empty : HeldOwnersInv HostStateM6.empty := by
+private theorem HeldOwnersInv.empty : HeldOwnersInv MultiProcess.HostState.empty := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro _ _ _ _ h; cases h
   · intro _ _ _ _ h; cases h
@@ -1653,20 +1648,20 @@ private theorem HeldOwnersInv.empty : HeldOwnersInv HostStateM6.empty := by
   · intro _ _ _ h; cases h
   · intro _ _ _ h; cases h
 
-private theorem HeldOwnersInv.hostObs {st : HostStateM6} (h : HeldOwnersInv st) (obs : HostObsM6) :
+private theorem HeldOwnersInv.hostObs {st : MultiProcess.HostState} (h : HeldOwnersInv st) (obs : MultiProcess.HostObs) :
     HeldOwnersInv (obs.apply st) := by
   have htok : ∀ t c, (obs.apply st).tokens t = some c → st.tokens t = some c := by
-    intro t c ht; unfold HostObsM6.apply at ht; dsimp only at ht
+    intro t c ht; unfold MultiProcess.HostObs.apply at ht; dsimp only at ht
     split at ht
     · cases ht
     · exact ht
   have hmod : ∀ m mc, (obs.apply st).modTokens m = some mc → st.modTokens m = some mc := by
-    intro m mc hm; unfold HostObsM6.apply at hm; dsimp only at hm
+    intro m mc hm; unfold MultiProcess.HostObs.apply at hm; dsimp only at hm
     split at hm
     · cases hm
     · exact hm
   have hinp : ∀ i inp, (obs.apply st).inputs i = some inp → st.inputs i = some inp := by
-    intro i inp hi; unfold HostObsM6.apply at hi; dsimp only at hi
+    intro i inp hi; unfold MultiProcess.HostObs.apply at hi; dsimp only at hi
     split at hi
     · cases hi
     · exact hi
@@ -1684,7 +1679,7 @@ private theorem HeldOwnersInv.hostObs {st : HostStateM6} (h : HeldOwnersInv st) 
   · intro t c o ht hp; exact h.2.2.2.2.2.2.1 t c o (htok _ _ ht) hp
   · intro m mc o hm hp; exact h.2.2.2.2.2.2.2 m mc o (hmod _ _ hm) hp
 
-private theorem HeldOwnersInv.bumpNextOwner {st : HostStateM6} {n' : U64}
+private theorem HeldOwnersInv.bumpNextOwner {st : MultiProcess.HostState} {n' : U64}
     (h : HeldOwnersInv st) (hle : st.nextOwner.val ≤ n'.val) :
     HeldOwnersInv { st with nextOwner := n' } :=
   ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1,
@@ -1693,43 +1688,43 @@ private theorem HeldOwnersInv.bumpNextOwner {st : HostStateM6} {n' : U64}
    fun t c o ht hp => (h.2.2.2.2.2.2.1 t c o ht hp).trans hle,
    fun m mc o hm hp => (h.2.2.2.2.2.2.2 m mc o hm hp).trans hle⟩
 
-private theorem HeldOwnersInv.updateInput {st : HostStateM6} (h : HeldOwnersInv st)
+private theorem HeldOwnersInv.updateInput {st : MultiProcess.HostState} (h : HeldOwnersInv st)
     (iid : InputId) (inp' : parse.Input)
     (htx : ∀ o, inp'.transaction = some o → o.val ≤ st.nextOwner.val) :
     HeldOwnersInv (st.updateInput iid inp') := by
   refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, ?_, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2⟩
   intro i inp o hi htr
-  simp only [HostStateM6.updateInput, setFnM6] at hi
+  simp only [MultiProcess.HostState.updateInput, MultiProcess.setFn] at hi
   split at hi
   · cases hi; exact htx o htr
   · exact h.2.2.2.2.2.1 i inp o hi htr
 
-private theorem HeldOwnersInv.allocInput {st : HostStateM6} (h : HeldOwnersInv st)
+private theorem HeldOwnersInv.allocInput {st : MultiProcess.HostState} (h : HeldOwnersInv st)
     (inp' : parse.Input) (hnone : inp'.transaction = none) :
     HeldOwnersInv (st.allocInput inp') := by
   refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, ?_, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2⟩
   intro i inp o hi htr
-  simp only [HostStateM6.allocInput, setFnM6] at hi
+  simp only [MultiProcess.HostState.allocInput, MultiProcess.setFn] at hi
   split at hi
   · cases hi; rw [hnone] at htr; cases htr
   · exact h.2.2.2.2.2.1 i inp o hi htr
 
-private theorem HeldOwnersInv.dropInput {st : HostStateM6} (h : HeldOwnersInv st)
+private theorem HeldOwnersInv.dropInput {st : MultiProcess.HostState} (h : HeldOwnersInv st)
     (iid : InputId) : HeldOwnersInv (st.dropInput iid) := by
   refine ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, ?_, h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2⟩
   intro i inp o hi htr
-  simp only [HostStateM6.dropInput, setFnM6] at hi
+  simp only [MultiProcess.HostState.dropInput, MultiProcess.setFn] at hi
   split at hi
   · cases hi
   · exact h.2.2.2.2.2.1 i inp o hi htr
 
-private theorem HeldOwnersInv.allocFrozen {st : HostStateM6} (h : HeldOwnersInv st)
+private theorem HeldOwnersInv.allocFrozen {st : MultiProcess.HostState} (h : HeldOwnersInv st)
     (fr : alloc.sync.Arc snapshot.thaw.Frozen) : HeldOwnersInv (st.allocFrozen fr) := h
 
-private theorem HeldOwnersInv.dropToken {st : HostStateM6} (h : HeldOwnersInv st)
+private theorem HeldOwnersInv.dropToken {st : MultiProcess.HostState} (h : HeldOwnersInv st)
     (tid : TokenId) : HeldOwnersInv (st.dropToken tid) := by
   have htok : ∀ t c, (st.dropToken tid).tokens t = some c → st.tokens t = some c := by
-    intro t c ht; simp only [HostStateM6.dropToken, setFnM6] at ht
+    intro t c ht; simp only [MultiProcess.HostState.dropToken, MultiProcess.setFn] at ht
     split at ht
     · cases ht
     · exact ht
@@ -1743,10 +1738,10 @@ private theorem HeldOwnersInv.dropToken {st : HostStateM6} (h : HeldOwnersInv st
   · exact h.2.2.2.2.1 _ (Or.inl ⟨t, c, htok _ _ ht, rfl⟩)
   · exact h.2.2.2.2.1 _ (Or.inr ⟨m, mc, hm, ho⟩)
 
-private theorem HeldOwnersInv.dropModToken {st : HostStateM6} (h : HeldOwnersInv st)
-    (mid : ModuleTokenId) : HeldOwnersInv (st.dropModToken mid) := by
+private theorem HeldOwnersInv.dropModToken {st : MultiProcess.HostState} (h : HeldOwnersInv st)
+    (mid : MultiProcess.ModuleTokenId) : HeldOwnersInv (st.dropModToken mid) := by
   have hmod : ∀ m mc, (st.dropModToken mid).modTokens m = some mc → st.modTokens m = some mc := by
-    intro m mc hm; simp only [HostStateM6.dropModToken, setFnM6] at hm
+    intro m mc hm; simp only [MultiProcess.HostState.dropModToken, MultiProcess.setFn] at hm
     split at hm
     · cases hm
     · exact hm
@@ -1760,7 +1755,7 @@ private theorem HeldOwnersInv.dropModToken {st : HostStateM6} (h : HeldOwnersInv
   · exact h.2.2.2.2.1 _ (Or.inl ⟨t, c, ht, rfl⟩)
   · exact h.2.2.2.2.1 _ (Or.inr ⟨m, mc, hmod _ _ hm, ho⟩)
 
-private theorem HeldOwnersInv.allocTokenFresh {st : HostStateM6} (h : HeldOwnersInv st)
+private theorem HeldOwnersInv.allocTokenFresh {st : MultiProcess.HostState} (h : HeldOwnersInv st)
     (cp : parse.transaction.Checkpoint) (n' : U64)
     (hlt : st.nextOwner.val < cp.owner.val)
     (hle : cp.owner.val ≤ n'.val)
@@ -1769,7 +1764,7 @@ private theorem HeldOwnersInv.allocTokenFresh {st : HostStateM6} (h : HeldOwners
   have hn : st.nextOwner.val ≤ n'.val := by omega
   refine ⟨?_, h.2.1, h.2.2.1, ?_, ?_, ?_, ?_, ?_⟩
   · intro t₁ t₂ c₁ c₂ h₁ h₂ ho
-    simp only [HostStateM6.allocToken, setFnM6] at h₁ h₂
+    simp only [MultiProcess.HostState.allocToken, MultiProcess.setFn] at h₁ h₂
     by_cases e₁ : t₁ = (st.nextTokenEvent, 0) <;> by_cases e₂ : t₂ = (st.nextTokenEvent, 0)
     · exact e₁.trans e₂.symm
     · simp only [e₁, e₂, ↓reduceIte, Option.some.injEq] at h₁ h₂
@@ -1783,7 +1778,7 @@ private theorem HeldOwnersInv.allocTokenFresh {st : HostStateM6} (h : HeldOwners
     · simp only [e₁, e₂, ↓reduceIte] at h₁ h₂
       exact h.1 t₁ t₂ c₁ c₂ h₁ h₂ ho
   · intro t c m mc ht hm
-    simp only [HostStateM6.allocToken, setFnM6] at ht
+    simp only [MultiProcess.HostState.allocToken, MultiProcess.setFn] at ht
     split at ht
     · cases ht
       have hp := h.2.2.2.2.1 mc.publication.owner (Or.inr ⟨m, mc, hm, Or.inl rfl⟩)
@@ -1791,20 +1786,20 @@ private theorem HeldOwnersInv.allocTokenFresh {st : HostStateM6} (h : HeldOwners
       exact ⟨fun he => by rw [he] at hlt; omega, fun he => by rw [he] at hlt; omega⟩
     · exact h.2.2.2.1 t c m mc ht hm
   · rintro o (⟨t, c, ht, rfl⟩ | ⟨m, mc, hm, ho⟩)
-    · simp only [HostStateM6.allocToken, setFnM6] at ht
+    · simp only [MultiProcess.HostState.allocToken, MultiProcess.setFn] at ht
       split at ht
       · cases ht; exact hle
       · exact (h.2.2.2.2.1 c.owner (Or.inl ⟨t, c, ht, rfl⟩)).trans hn
     · exact (h.2.2.2.2.1 o (Or.inr ⟨m, mc, hm, ho⟩)).trans hn
   · intro i inp o hi htr; exact (h.2.2.2.2.2.1 i inp o hi htr).trans hn
   · intro t c o ht hp
-    simp only [HostStateM6.allocToken, setFnM6] at ht
+    simp only [MultiProcess.HostState.allocToken, MultiProcess.setFn] at ht
     split at ht
     · cases ht; exact hpar o hp
     · exact (h.2.2.2.2.2.2.1 t c o ht hp).trans hn
   · intro m mc o hm hp; exact (h.2.2.2.2.2.2.2 m mc o hm hp).trans hn
 
-private theorem HeldOwnersInv.allocModTokenFresh {st : HostStateM6} (h : HeldOwnersInv st)
+private theorem HeldOwnersInv.allocModTokenFresh {st : MultiProcess.HostState} (h : HeldOwnersInv st)
     (mc : parse.artifact.ModuleCheckpoint) (n' : U64)
     (hlt1 : st.nextOwner.val < mc.publication.owner.val)
     (hlt2 : mc.publication.owner.val < mc.module.owner.val)
@@ -1815,7 +1810,7 @@ private theorem HeldOwnersInv.allocModTokenFresh {st : HostStateM6} (h : HeldOwn
   have hn : st.nextOwner.val ≤ n'.val := by omega
   refine ⟨h.1, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro m₁ m₂ c₁ c₂ h₁ h₂ ho
-    simp only [HostStateM6.allocModToken, setFnM6] at h₁ h₂
+    simp only [MultiProcess.HostState.allocModToken, MultiProcess.setFn] at h₁ h₂
     by_cases e₁ : m₁ = st.nextModToken <;> by_cases e₂ : m₂ = st.nextModToken
     · exact e₁.trans e₂.symm
     · simp only [e₁, e₂, ↓reduceIte, Option.some.injEq] at h₁ h₂
@@ -1837,12 +1832,12 @@ private theorem HeldOwnersInv.allocModTokenFresh {st : HostStateM6} (h : HeldOwn
     · simp only [e₁, e₂, ↓reduceIte] at h₁ h₂
       exact h.2.1 m₁ m₂ c₁ c₂ h₁ h₂ ho
   · intro m c hm
-    simp only [HostStateM6.allocModToken, setFnM6] at hm
+    simp only [MultiProcess.HostState.allocModToken, MultiProcess.setFn] at hm
     split at hm
     · cases hm; intro he; rw [he] at hlt2; omega
     · exact h.2.2.1 m c hm
   · intro t c m mc' ht hm
-    simp only [HostStateM6.allocModToken, setFnM6] at hm
+    simp only [MultiProcess.HostState.allocModToken, MultiProcess.setFn] at hm
     split at hm
     · cases hm
       have hct := h.2.2.2.2.1 c.owner (Or.inl ⟨t, c, ht, rfl⟩)
@@ -1850,7 +1845,7 @@ private theorem HeldOwnersInv.allocModTokenFresh {st : HostStateM6} (h : HeldOwn
     · exact h.2.2.2.1 t c m mc' ht hm
   · rintro o (⟨t, c, ht, rfl⟩ | ⟨m, mc', hm, ho⟩)
     · exact (h.2.2.2.2.1 c.owner (Or.inl ⟨t, c, ht, rfl⟩)).trans hn
-    · simp only [HostStateM6.allocModToken, setFnM6] at hm
+    · simp only [MultiProcess.HostState.allocModToken, MultiProcess.setFn] at hm
       split at hm
       · cases hm
         dsimp only
@@ -1859,7 +1854,7 @@ private theorem HeldOwnersInv.allocModTokenFresh {st : HostStateM6} (h : HeldOwn
   · intro i inp o hi htr; exact (h.2.2.2.2.2.1 i inp o hi htr).trans hn
   · intro t c o ht hp; exact (h.2.2.2.2.2.2.1 t c o ht hp).trans hn
   · intro m mc' o hm hp
-    simp only [HostStateM6.allocModToken, setFnM6] at hm
+    simp only [MultiProcess.HostState.allocModToken, MultiProcess.setFn] at hm
     split at hm
     · cases hm
       rcases hp with hp | hp
@@ -1867,16 +1862,16 @@ private theorem HeldOwnersInv.allocModTokenFresh {st : HostStateM6} (h : HeldOwn
       · exact hpar2 o hp
     · exact (h.2.2.2.2.2.2.2 m mc' o hm hp).trans hn
 
-private theorem endStateM6_snoc (p : List CallEventM6) (ev : CallEventM6) :
-    endStateM6 (p ++ [ev]) = ev.post := by
-  simp [endStateM6]
+private theorem endStateM6_snoc (p : List MultiProcess.CallEvent) (ev : MultiProcess.CallEvent) :
+    MultiProcess.endState (p ++ [ev]) = ev.post := by
+  simp [MultiProcess.endState]
 
 section StepAndMain
 variable (F : NonCpTxFrames)
 include F
 
 private theorem held_owners_inv_step
-    {st : HostStateM6} {ev : CallEventM6}
+    {st : MultiProcess.HostState} {ev : MultiProcess.CallEvent}
     (hst : HeldOwnersInv st) (hstep : StepGraphM6 st ev) :
     HeldOwnersInv ev.post := by
   obtain ⟨hpreEq, hbody⟩ := hstep
@@ -1884,7 +1879,7 @@ private theorem held_owners_inv_step
   have hload : ∀ (isRoot : Bool) backing secs tc threads inp',
       LoadBootstrapStep isRoot backing secs tc threads (.Ok inp') → inp'.transaction = none := by
     intro isRoot backing secs tc threads inp' ⟨hsecs, hcall⟩
-    have hbase : ∀ r, snapshot.load_bootstrap_mapped backing (abiSections secs hsecs) (abiDigest tc) threads = Result.ok (.Ok r) →
+    have hbase : ∀ r, snapshot.load_bootstrap_mapped backing (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc) threads = Result.ok (.Ok r) →
         r.transaction = none := by
       intro r hl
       unfold snapshot.load_bootstrap_mapped at hl
@@ -1944,11 +1939,11 @@ private theorem held_owners_inv_step
     | newInput threads =>
       obtain ⟨inp', hnew, _, rfl⟩ := hbody
       exact hpre.allocInput inp' (input_new_tx hnew)
-    | strName iid pfx s =>
+    | mkStrName iid pfx s =>
       obtain ⟨inp, inp', _, hi, hc, rfl⟩ := hbody
       exact hpre.updateInput iid inp' (fun o ho =>
         hpre.2.2.2.2.2.1 iid inp o hi ((F.str_name _ _ _ _ hc).symm.trans ho))
-    | numName iid pfx k =>
+    | mkNumName iid pfx k =>
       obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
       exact hpre.updateInput iid inp' (fun o ho =>
         hpre.2.2.2.2.2.1 iid inp o hi ((F.num_name _ _ _ _ hc).symm.trans ho))
@@ -1990,7 +1985,7 @@ private theorem held_owners_inv_step
         | displayName n => exact F.display_name _ _ _ hc
       exact hpre.updateInput iid inp' (fun o ho =>
         hpre.2.2.2.2.2.1 iid inp o hi (htx.symm.trans ho))
-    | releaseMem iid =>
+    | releaseCheckingMemory iid =>
       obtain ⟨inp, inp', hi, hc, rfl⟩ := hbody
       exact hpre.updateInput iid inp' (fun o ho =>
         hpre.2.2.2.2.2.1 iid inp o hi ((F.release_checking_memory _ _ hc).symm.trans ho))
@@ -2031,13 +2026,13 @@ private theorem held_owners_inv_step
               exact (hpre.2.2.2.2.2.1 iid inp p hi hp').trans (le_of_lt hlt))
           refine ⟨hpre_alloc.1, hpre_alloc.2.1, hpre_alloc.2.2.1, hpre_alloc.2.2.2.1,
             hpre_alloc.2.2.2.2.1, hupd.2.2.2.2.2.1, hpre_alloc.2.2.2.2.2.2.1, hpre_alloc.2.2.2.2.2.2.2⟩
-    | commitCp iid tid =>
+    | commitCheckpoint iid tid =>
       obtain ⟨inp, inp', cp, hi, ht, hc, rfl⟩ := hbody
       exact hpre.updateInput iid inp' (fun o ho => by
         rcases commit_checkpoint_tx F hc with he | he
         · exact hpre.2.2.2.2.2.1 iid inp o hi (he.symm.trans ho)
         · exact hpre.2.2.2.2.2.2.1 tid cp o ht (he.symm.trans ho))
-    | rollbackCp iid tid =>
+    | rollbackCheckpoint iid tid =>
       obtain ⟨inp, inp', cp, hi, ht, hr, rfl⟩ := hbody
       exact (hpre.updateInput iid inp' (fun o ho => by
         rcases rollback_tx hr with he | he
@@ -2158,7 +2153,7 @@ private theorem held_owners_inv_step
       hpre.2.2.2.2.2.1 iid inp o hi ho)
 
 private theorem held_owners_inv_of_exec {b p} (hrun : ExecPinnedM6 b p) :
-    HeldOwnersInv (endStateM6 p) := by
+    HeldOwnersInv (MultiProcess.endState p) := by
   induction hrun with
   | nil _ => exact HeldOwnersInv.empty
   | @snoc p ev _ hstep ih =>
@@ -2166,7 +2161,7 @@ private theorem held_owners_inv_of_exec {b p} (hrun : ExecPinnedM6 b p) :
     exact held_owners_inv_step F ih hstep
 
 theorem held_owners_distinct_of_frames {b p} (hrun : ExecPinnedM6 b p) :
-    let st := endStateM6 p
+    let st := MultiProcess.endState p
     (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
     (∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
        (c₁.publication.owner = c₂.publication.owner ∨ c₁.module.owner = c₂.module.owner ∨
@@ -2208,7 +2203,7 @@ private theorem nonCpTxFramesInst : NonCpTxFrames := {
 
 /-- Distinctness and `nextOwner` bound of all held checkpoint owners along `ExecPinnedM6`. -/
 theorem held_owners_distinct_impl {b p} (hrun : ExecPinnedM6 b p) :
-    let st := endStateM6 p
+    let st := MultiProcess.endState p
     (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
     (∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
        (c₁.publication.owner = c₂.publication.owner ∨ c₁.module.owner = c₂.module.owner ∨
@@ -2225,7 +2220,7 @@ end HeldOwnersDistinctSection
 
 /-- Distinctness and `nextOwner` bound of all held checkpoint owners along `ExecPinnedM6`. -/
 theorem held_owners_distinct {b p} (hrun : ExecPinnedM6 b p) :
-    let st := endStateM6 p
+    let st := MultiProcess.endState p
     (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
     (∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
        (c₁.publication.owner = c₂.publication.owner ∨ c₁.module.owner = c₂.module.owner ∨
@@ -2237,40 +2232,40 @@ theorem held_owners_distinct {b p} (hrun : ExecPinnedM6 b p) :
     (∀ iid inp o, st.inputs iid = some inp → inp.transaction = some o → o.val ≤ st.nextOwner.val) :=
   HeldOwnersDistinctProof.held_owners_distinct_impl hrun
 
-private def EventM6.frozen? : EventM6 → Option FrozenId
+private def _root_.Leap.Statement.MultiProcess.Event.frozen? : MultiProcess.Event → Option MultiProcess.FrozenId
   | ⟨.freeze _, .Ok fid⟩ => some fid
   | _ => none
 
-private theorem EventM6.frozen?_eq_some {ev : EventM6} {fid : FrozenId} :
+private theorem _root_.Leap.Statement.MultiProcess.Event.frozen?_eq_some {ev : MultiProcess.Event} {fid : MultiProcess.FrozenId} :
     ev.frozen? = some fid ↔ ∃ iid, ev = ⟨.freeze iid, .Ok fid⟩ := by
   cases ev with
   | mk c r =>
     cases c with
     | freeze iid =>
       cases r with
-      | Ok f => simp [EventM6.frozen?]
-      | Err e => simp [EventM6.frozen?]
-    | _ => simp [EventM6.frozen?]
+      | Ok f => simp [MultiProcess.Event.frozen?]
+      | Err e => simp [MultiProcess.Event.frozen?]
+    | _ => simp [MultiProcess.Event.frozen?]
 
-private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args : ArgsM6 c}
-    {ret : CallReturnM6 c} {out : WritebackM6 c args ret}
-    (h : m6LeaveState st c args ret out = some post) :
+private theorem m6LeaveState_frozen {st post : MultiProcess.HostState} {c : MultiProcess.Call} {args : MultiProcess.Args c}
+    {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c args ret}
+    (h : MultiProcess.leaveState st c args ret out = some post) :
     (∀ fid fr, post.frozens fid = some fr →
       st.frozens fid = some fr ∨
       (fid = st.nextFrozenId ∧ post.nextFrozenId = fid + 1 ∧
-        (⟨c, ret⟩ : EventM6).frozen? = some fid)) ∧
+        (⟨c, ret⟩ : MultiProcess.Event).frozen? = some fid)) ∧
     st.nextFrozenId ≤ post.nextFrozenId ∧
-    (∀ fid, (⟨c, ret⟩ : EventM6).frozen? = some fid →
+    (∀ fid, (⟨c, ret⟩ : MultiProcess.Event).frozen? = some fid →
       post.nextFrozenId = st.nextFrozenId + 1 ∧ fid = st.nextFrozenId) := by
   cases c <;> cases args <;> (try cases ret) <;> (try cases out) <;>
-    simp only [m6LeaveState, m6SessionLeaveState, loadLeaveState] at h <;>
+    simp only [MultiProcess.leaveState, MultiProcess.sessionLeaveState, MultiProcess.loadLeaveState] at h <;>
     (repeat' split at h) <;>
     (try (simp only [Option.some.injEq] at h)) <;>
     cases h <;>
-    simp only [HostStateM6.updateInput, HostStateM6.allocInput, HostStateM6.allocToken,
-      HostStateM6.dropToken, HostStateM6.allocModToken, HostStateM6.dropModToken,
-      HostStateM6.dropInput, HostStateM6.allocFrozen, HostStateM6.allocPool, HostStateM6.dropPool,
-      setFnM6, Nat.le_succ, le_refl, EventM6.frozen?, true_and, reduceCtorEq] <;>
+    simp only [MultiProcess.HostState.updateInput, MultiProcess.HostState.allocInput, MultiProcess.HostState.allocToken,
+      MultiProcess.HostState.dropToken, MultiProcess.HostState.allocModToken, MultiProcess.HostState.dropModToken,
+      MultiProcess.HostState.dropInput, MultiProcess.HostState.allocFrozen, MultiProcess.HostState.allocPool, MultiProcess.HostState.dropPool,
+      MultiProcess.setFn, Nat.le_succ, le_refl, MultiProcess.Event.frozen?, true_and, reduceCtorEq] <;>
     (try exact ⟨fun _ _ hfr => Or.inl hfr, fun _ h => h.elim⟩)
   case freeze.up.Ok.Ok.isTrue.refl =>
     rename_i iid0 down0 fid0 fr0 hidx
@@ -2278,8 +2273,8 @@ private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args :
     · by_cases hf : fid = st.nextFrozenId
       · right
         refine ⟨hf, by rw [hf], ?_⟩
-        change (⟨CallM6.freeze iid0, core.result.Result.Ok fid0⟩ : EventM6).frozen? = some fid
-        simp only [EventM6.frozen?]
+        change (⟨MultiProcess.Call.freeze iid0, core.result.Result.Ok fid0⟩ : MultiProcess.Event).frozen? = some fid
+        simp only [MultiProcess.Event.frozen?]
         rw [hf, ← hidx]
       · left
         rw [ite_eq_right hf] at hfr
@@ -2289,31 +2284,31 @@ private theorem m6LeaveState_frozen {st post : HostStateM6} {c : CallM6} {args :
       obtain rfl : fid = fid0 := hff.symm
       exact hidx
 
-private def eventOfM6 (ev : CallEventM6) : EventM6 := ⟨ev.call, ev.ret⟩
+private def eventOfM6 (ev : MultiProcess.CallEvent) : MultiProcess.Event := ⟨ev.call, ev.ret⟩
 
-private theorem hostObs_apply_frozens {obs : HostObsM6} {st : HostStateM6} {fid : FrozenId} {fr : _}
+private theorem hostObs_apply_frozens {obs : MultiProcess.HostObs} {st : MultiProcess.HostState} {fid : MultiProcess.FrozenId} {fr : _}
     (h : (obs.apply st).frozens fid = some fr) : st.frozens fid = some fr := by
-  unfold HostObsM6.apply at h
+  unfold MultiProcess.HostObs.apply at h
   simp only at h
   split at h
   · cases h
   · exact h
 
-private theorem hostObs_apply_next (obs : HostObsM6) (st : HostStateM6) :
+private theorem hostObs_apply_next (obs : MultiProcess.HostObs) (st : MultiProcess.HostState) :
     (obs.apply st).nextFrozenId = st.nextFrozenId := rfl
 
-private def OkFreezeAt (pref : List CallEventM6) (j : Nat) (fid : FrozenId) : Prop :=
-  ∃ ev : CallEventM6, pref[j]? = some ev ∧ (⟨ev.call, ev.ret⟩ : EventM6).frozen? = some fid
+private def OkFreezeAt (pref : List MultiProcess.CallEvent) (j : Nat) (fid : MultiProcess.FrozenId) : Prop :=
+  ∃ ev : MultiProcess.CallEvent, pref[j]? = some ev ∧ (⟨ev.call, ev.ret⟩ : MultiProcess.Event).frozen? = some fid
 
-private theorem okFreezeAt_transcript {pref : List CallEventM6} {tr : TranscriptM6}
-    (htr : tr = pref.map eventOfM6) (j : Nat) (fid : FrozenId) :
-    OkFreezeAt pref j fid ↔ ∃ iid, tr[j]? = some (⟨.freeze iid, .Ok fid⟩ : EventM6) := by
+private theorem okFreezeAt_transcript {pref : List MultiProcess.CallEvent} {tr : MultiProcess.Transcript}
+    (htr : tr = pref.map eventOfM6) (j : Nat) (fid : MultiProcess.FrozenId) :
+    OkFreezeAt pref j fid ↔ ∃ iid, tr[j]? = some (⟨.freeze iid, .Ok fid⟩ : MultiProcess.Event) := by
   subst htr
   unfold OkFreezeAt
   rw [List.getElem?_map]
   constructor
   · rintro ⟨ev, hev, hf⟩
-    obtain ⟨iid, hiid⟩ := EventM6.frozen?_eq_some.mp hf
+    obtain ⟨iid, hiid⟩ := MultiProcess.Event.frozen?_eq_some.mp hf
     exact ⟨iid, by simp only [hev, Option.map_some, hiid, eventOfM6]⟩
   · rintro ⟨iid, hiid⟩
     cases h : pref[j]? with
@@ -2324,28 +2319,28 @@ private theorem okFreezeAt_transcript {pref : List CallEventM6} {tr : Transcript
       rw [h, Option.map_some] at h1
       simp only [Option.some.injEq, eventOfM6] at h1 ⊢
       rw [h1]
-      simp [EventM6.frozen?]
+      simp [MultiProcess.Event.frozen?]
 
-private theorem okFreezeAt_of_transcript {pref : List CallEventM6} {tr : TranscriptM6}
-    (htr : tr = pref.map eventOfM6) {j : Nat} {fid : FrozenId} {iid : InputId}
-    (h : tr[j]? = some (⟨.freeze iid, .Ok fid⟩ : EventM6)) : OkFreezeAt pref j fid :=
+private theorem okFreezeAt_of_transcript {pref : List MultiProcess.CallEvent} {tr : MultiProcess.Transcript}
+    (htr : tr = pref.map eventOfM6) {j : Nat} {fid : MultiProcess.FrozenId} {iid : InputId}
+    (h : tr[j]? = some (⟨.freeze iid, .Ok fid⟩ : MultiProcess.Event)) : OkFreezeAt pref j fid :=
   (okFreezeAt_transcript htr j fid).mpr ⟨iid, h⟩
 
-private structure FrozenInv (pref : List CallEventM6) (k : Nat) : Prop where
-  alloc : ∀ (fid : FrozenId) (fr : _), (endStateM6 (pref.take k)).frozens fid = some fr →
+private structure FrozenInv (pref : List MultiProcess.CallEvent) (k : Nat) : Prop where
+  alloc : ∀ (fid : MultiProcess.FrozenId) (fr : _), (MultiProcess.endState (pref.take k)).frozens fid = some fr →
     ∃ j, j < k ∧ OkFreezeAt pref j fid
   ident : ∀ j, j < k → ∀ fid, OkFreezeAt pref j fid →
-    fid = (endStateM6 (pref.take j)).nextFrozenId
+    fid = (MultiProcess.endState (pref.take j)).nextFrozenId
   mono : ∀ j j', j ≤ j' → j' ≤ k →
-    (endStateM6 (pref.take j)).nextFrozenId ≤ (endStateM6 (pref.take j')).nextFrozenId
+    (MultiProcess.endState (pref.take j)).nextFrozenId ≤ (MultiProcess.endState (pref.take j')).nextFrozenId
   incr : ∀ j, j < k → ∀ fid, OkFreezeAt pref j fid →
-    (endStateM6 (pref.take (j + 1))).nextFrozenId =
-      (endStateM6 (pref.take j)).nextFrozenId + 1
+    (MultiProcess.endState (pref.take (j + 1))).nextFrozenId =
+      (MultiProcess.endState (pref.take j)).nextFrozenId + 1
 
-private theorem frozenInv_empty (pref : List CallEventM6) : FrozenInv pref 0 := by
+private theorem frozenInv_empty (pref : List MultiProcess.CallEvent) : FrozenInv pref 0 := by
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro fid fr hfr
-    simp [endStateM6, HostStateM6.empty] at hfr
+    simp [MultiProcess.endState, MultiProcess.HostState.empty] at hfr
   · intro j hj
     exact absurd hj (Nat.not_lt_zero j)
   · intro j j' hj hj'
@@ -2357,21 +2352,21 @@ private theorem frozenInv_empty (pref : List CallEventM6) : FrozenInv pref 0 := 
   · intro j hj
     exact absurd hj (Nat.not_lt_zero j)
 
-private theorem frozenInv_succ {b : BuildIdentity} {relied : Nat → Prop} {pref : List CallEventM6}
-    {σ : ConcurrentRuntimeM6}
-    (hexec : ExecToConcurrentM6 b relied pref σ) {k : Nat} (hk : k < pref.length)
+private theorem frozenInv_succ {b : BuildIdentity} {relied : Nat → Prop} {pref : List MultiProcess.CallEvent}
+    {σ : MultiProcess.ConcurrentRuntime}
+    (hexec : MultiProcess.ExecToConcurrent b relied pref σ) {k : Nat} (hk : k < pref.length)
     (ih : FrozenInv pref k) : FrozenInv pref (k + 1) := by
   have hev : pref[k]? = some (pref[k]'hk) := List.getElem?_eq_getElem hk
   have htake : pref.take (k + 1) = pref.take k ++ [pref[k]'hk] := by
     rw [← List.take_concat_get' pref k hk]
-  have hpost : endStateM6 (pref.take (k + 1)) = (pref[k]'hk).post := by
+  have hpost : MultiProcess.endState (pref.take (k + 1)) = (pref[k]'hk).post := by
     rw [htake]
-    simp only [endStateM6, List.getLast?_concat]
+    simp only [MultiProcess.endState, List.getLast?_concat]
   obtain ⟨heqpre, owner, prior, inner, later, args, out, hlog, hlen, hframe, hren⟩ :=
     hexec.2.2 k hk
   obtain ⟨_hargs, hleave⟩ := hframe
   obtain ⟨hfrz, hle, hid⟩ := m6LeaveState_frozen hleave
-  have hpreNext : (pref[k]'hk).pre.nextFrozenId = (endStateM6 (pref.take k)).nextFrozenId := by
+  have hpreNext : (pref[k]'hk).pre.nextFrozenId = (MultiProcess.endState (pref.take k)).nextFrozenId := by
     rw [heqpre]; exact hostObs_apply_next _ _
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro fid fr h
@@ -2396,7 +2391,7 @@ private theorem frozenInv_succ {b : BuildIdentity} {relied : Nat → Prop} {pref
     rcases Nat.lt_or_eq_of_le hjk with hj' | hj'
     · exact ih.mono j j' hj (Nat.lt_succ_iff.mp hj')
     · subst hj'
-      have hmid : (endStateM6 (pref.take k)).nextFrozenId ≤ (pref[k]'hk).post.nextFrozenId := by
+      have hmid : (MultiProcess.endState (pref.take k)).nextFrozenId ≤ (pref[k]'hk).post.nextFrozenId := by
         rw [← hpreNext]; exact hle
       rcases Nat.lt_or_eq_of_le hj with hlt | heq
       · have h1 := ih.mono j k (Nat.lt_succ_iff.mp hlt) (Nat.le_refl k)
@@ -2416,9 +2411,9 @@ private theorem frozenInv_succ {b : BuildIdentity} {relied : Nat → Prop} {pref
       rw [heq, hpost, ← hpreNext]
       exact (hid fid hf0).1
 
-private theorem frozenInv_of_exec {b : BuildIdentity} {relied : Nat → Prop} {pref : List CallEventM6}
-    {σ : ConcurrentRuntimeM6}
-    (hexec : ExecToConcurrentM6 b relied pref σ) :
+private theorem frozenInv_of_exec {b : BuildIdentity} {relied : Nat → Prop} {pref : List MultiProcess.CallEvent}
+    {σ : MultiProcess.ConcurrentRuntime}
+    (hexec : MultiProcess.ExecToConcurrent b relied pref σ) :
     ∀ k, k ≤ pref.length → FrozenInv pref k := by
   intro k
   induction k with
@@ -2427,24 +2422,24 @@ private theorem frozenInv_of_exec {b : BuildIdentity} {relied : Nat → Prop} {p
     intro hk
     exact frozenInv_succ hexec (Nat.lt_of_succ_le hk) (ih (Nat.le_of_succ_le hk))
 
-private theorem m6ArgsAt_thaw {st : HostStateM6} {c : CallM6} {args : ArgsM6 c} {fid : FrozenId}
-    {thr : NonZeroUsize} (h : m6ArgsAt st c args) (hc : c = .thaw fid thr) :
+private theorem m6ArgsAt_thaw {st : MultiProcess.HostState} {c : MultiProcess.Call} {args : MultiProcess.Args c} {fid : MultiProcess.FrozenId}
+    {thr : NonZeroUsize} (h : MultiProcess.argsAt st c args) (hc : c = .thaw fid thr) :
     ∃ fr, st.frozens fid = some fr := by
   subst hc
   exact ⟨args.down, h⟩
 
 /-- Every `thaw` in a run cites a unique earlier `Ok` `freeze` in the same run. -/
-theorem thaw_in_run {b relied tr i fid threads iid'} (hrun : RunsM6 b relied tr)
-    (hi : tr[i]? = some (⟨.thaw fid threads, iid'⟩ : EventM6)) :
-    ∃ (j : Nat) (iidF : InputId), j < i ∧ tr[j]? = some (⟨.freeze iidF, .Ok fid⟩ : EventM6) ∧
-      ∀ (j' : Nat) (iidF' : InputId), tr[j']? = some (⟨.freeze iidF', .Ok fid⟩ : EventM6) → j' = j ∧ iidF' = iidF := by
+theorem thaw_in_run {b relied tr i fid threads iid'} (hrun : MultiProcess.Runs b relied tr)
+    (hi : tr[i]? = some (⟨.thaw fid threads, iid'⟩ : MultiProcess.Event)) :
+    ∃ (j : Nat) (iidF : InputId), j < i ∧ tr[j]? = some (⟨.freeze iidF, .Ok fid⟩ : MultiProcess.Event) ∧
+      ∀ (j' : Nat) (iidF' : InputId), tr[j']? = some (⟨.freeze iidF', .Ok fid⟩ : MultiProcess.Event) → j' = j ∧ iidF' = iidF := by
   obtain ⟨pref, ⟨σ, hexec⟩, htr⟩ := hrun
-  have hi' : (pref.map eventOfM6)[i]? = some (⟨.thaw fid threads, iid'⟩ : EventM6) := by
+  have hi' : (pref.map eventOfM6)[i]? = some (⟨.thaw fid threads, iid'⟩ : MultiProcess.Event) := by
     rw [htr] at hi
     exact hi
   rw [List.getElem?_map] at hi'
-  have hsome : ∃ ev : CallEventM6, pref[i]? = some ev ∧
-      eventOfM6 ev = (⟨.thaw fid threads, iid'⟩ : EventM6) := by
+  have hsome : ∃ ev : MultiProcess.CallEvent, pref[i]? = some ev ∧
+      eventOfM6 ev = (⟨.thaw fid threads, iid'⟩ : MultiProcess.Event) := by
     cases h : pref[i]? with
     | none => rw [h] at hi'; cases hi'
     | some ev =>
@@ -2457,14 +2452,14 @@ theorem thaw_in_run {b relied tr i fid threads iid'} (hrun : RunsM6 b relied tr)
     have h1 := hev
     rw [List.getElem?_eq_getElem hlen, Option.some.injEq] at h1
     exact h1.symm
-  have hevEv' : eventOfM6 (pref[i]'hlen) = (⟨.thaw fid threads, iid'⟩ : EventM6) := by
+  have hevEv' : eventOfM6 (pref[i]'hlen) = (⟨.thaw fid threads, iid'⟩ : MultiProcess.Event) := by
     rw [← hevget]; exact hevEv
-  have hcall : (pref[i]'hlen).call = .thaw fid threads := congrArg EventM6.call hevEv'
+  have hcall : (pref[i]'hlen).call = .thaw fid threads := congrArg MultiProcess.Event.call hevEv'
   obtain ⟨heqpre, _owner, _prior, _inner, _later, args, out, _hlog, _hlenk, hframe, _hren⟩ :=
     hexec.2.2 i hlen
   obtain ⟨hargs, _hleave⟩ := hframe
   obtain ⟨fr, hargs2⟩ := m6ArgsAt_thaw hargs hcall
-  have hst : (endStateM6 (pref.take i)).frozens fid = some fr := by
+  have hst : (MultiProcess.endState (pref.take i)).frozens fid = some fr := by
     rw [heqpre] at hargs2
     exact hostObs_apply_frozens hargs2
   have hinvI : FrozenInv pref i := frozenInv_of_exec hexec i (Nat.le_of_lt hlen)
@@ -2499,88 +2494,18 @@ theorem thaw_in_run {b relied tr i fid threads iid'} (hrun : RunsM6 b relied tr)
       have hcon : fid + 1 ≤ fid := by rw [← hC]; exact hD
       exact Nat.lt_irrefl fid (Nat.lt_of_succ_le hcon)
   refine ⟨hjeq, ?_⟩
-  have h1 : (⟨.freeze iidF', .Ok fid⟩ : EventM6) = ⟨.freeze iidF, .Ok fid⟩ := by
+  have h1 : (⟨.freeze iidF', .Ok fid⟩ : MultiProcess.Event) = ⟨.freeze iidF, .Ok fid⟩ := by
     have h2 := hj'
     rw [hjeq] at h2
     exact Option.some.inj (h2.symm.trans hiF)
-  have h3 : CallM6.freeze iidF' = CallM6.freeze iidF := congrArg EventM6.call h1
+  have h3 : MultiProcess.Call.freeze iidF' = MultiProcess.Call.freeze iidF := congrArg MultiProcess.Event.call h1
   simpa using h3
 
-/-- The ABI entry a `CallM6` invokes. -/
-def CallM6.entry : CallM6 → AbiEntry
-  | .session c => c.entry
-  | .newRoot _ => .inputNewRoot
-  | .nameNativeModule .. => .nameNativeModule
-  | .enterRootView .. => .enterRootView
-  | .beginModuleArtifact .. => .beginModuleArtifact
-  | .commitModuleArtifact .. => .commitModuleArtifact
-  | .rollbackModuleArtifact .. => .rollbackModuleArtifact
-  | .importModuleArtifact .. => .importModuleArtifact
-  | .writeBootstrap .. => .snapshotWriteBootstrap
-  | .loadBootstrapMapped .. => .snapshotLoadBootstrapMapped
-  | .loadBootstrapMappedRoot .. => .snapshotLoadBootstrapMappedRoot
-  | .freeze _ => .snapshotFreeze
-  | .thaw .. => .snapshotThaw
-  | .checkerPool _ => .checkerPool
-  | .cloneCheckers _ => .checkersClone
-  | .bindCheckers .. => .bindCheckers
+/-! ### 2. Proof-side lemmas for open checkpoints, rollbacks, and `settledDeclsState` -/
 
-/-- Every `leap-kernel` entry point listed in either consumer inventory of build `b` is modeled by `CallM6`,
-except the stateless ABI-fingerprint helper `snapshot::path`. -/
-def InventoryModeledM6 (b : BuildIdentity) : Prop :=
-  ∀ e, e ∈ b.elaborator.inventory ∨ e ∈ b.cli.inventory →
-    e = .snapshotPath ∨ ∃ c : CallM6, c.entry = e
-
-/-! ### 2. Open checkpoints, rollbacks, rank-based `DagWiring`, `ReadableDag`, and `acceptedDag` -/
-
-/-- Open checkpoints tracked from a single run's transcript. -/
-inductive OpenCp where
-  | session (tid : TokenId)
-  | modOuter (cp : ModuleTokenId)
-  | modInner (cp : ModuleTokenId)
-  deriving DecidableEq
-
-/-- Effect of one event on the open checkpoint stack of `iid`, innermost first. -/
-def cpStep (iid : InputId) (ev : EventM6) (s : List OpenCp) : List OpenCp :=
-  if ev.input? ≠ some iid then s else
-  match ev.call, ev.ret with
-  | .session (.checkpoint _), .Ok tid => .session tid :: s
-  | .session (.commitCp _ tid), .Ok () | .session (.rollbackCp _ tid), .Ok () =>
-      match s with
-      | .session t :: rest => if t = tid then rest else s
-      | _ => s
-  | .beginModuleArtifact _ _, .Ok cp => .modInner cp :: .modOuter cp :: s
-  | .commitModuleArtifact _ cp _ _, _ | .rollbackModuleArtifact _ cp, .Ok () =>
-      match s with
-      | .modInner a :: .modOuter b :: rest => if a = cp ∧ b = cp then rest else s
-      | _ => s
-  | .thaw _ _, _ | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ => []
-  | _, _ => s
-
-/-- Open-checkpoint stack of kernel state `iid` just before event `i` of transcript `tr`. -/
-def cpStackAt (tr : TranscriptM6) (i : Nat) (iid : InputId) : List OpenCp :=
-  (tr.take i).foldl (fun s ev => cpStep iid ev s) ([] : List _)
-
-/-- Before event `i`, `cp` is the innermost open checkpoint of `iid`. -/
-def OwnsModule (tr : TranscriptM6) (i : Nat) (iid : InputId) (cp : ModuleTokenId) : Prop :=
-  ∃ rest, cpStackAt tr i iid = .modInner cp :: .modOuter cp :: rest
-
-/-- All section byte vectors emitted by `Ok` `commitModuleArtifact` events across `F`. -/
-def emittedSectionsM6 (F : List TranscriptM6) : List (List UInt8) :=
-  F.flatMap fun tr => tr.filterMap fun ev =>
-    match ev.call, ev.ret with
-    | .commitModuleArtifact .., .Ok (bytes, _) => some bytes
-    | _, _ => none
-
-/-- Two distinct module kernel sections committed across the process family `F` share the same BLAKE3 digest.
-Explicit BLAKE3 collision between two distinct module sections written by runs in `F`. -/
-def HasBlake3CollisionM6 (F : List TranscriptM6) : Prop :=
-  ∃ s₁ ∈ emittedSectionsM6 F, ∃ s₂ ∈ emittedSectionsM6 F,
-    s₁ ≠ s₂ ∧ blake3M6 s₁ = blake3M6 s₂
-
-theorem hasBlake3CollisionM6_iff_not_noHashCollision (F : List TranscriptM6) :
-    HasBlake3CollisionM6 F ↔ ¬ Model.NoHashCollision blake3M6 (emittedSectionsM6 F) := by
-  unfold HasBlake3CollisionM6 Model.NoHashCollision
+theorem hasBlake3CollisionM6_iff_not_noHashCollision (F : List MultiProcess.Transcript) :
+    MultiProcess.HasBlake3Collision F ↔ ¬ Model.NoHashCollision MultiProcess.blake3 (MultiProcess.emittedSections F) := by
+  unfold MultiProcess.HasBlake3Collision Model.NoHashCollision
   constructor
   · rintro ⟨s₁, h₁, s₂, h₂, hne, hEq⟩ hnc
     exact hne (hnc s₁ h₁ s₂ h₂ hEq)
@@ -2589,155 +2514,9 @@ theorem hasBlake3CollisionM6_iff_not_noHashCollision (F : List TranscriptM6) :
     obtain ⟨s₁, h₁, s₂, h₂, hEq, hne⟩ := h
     exact ⟨s₁, h₁, s₂, h₂, hne, hEq⟩
 
-/-- Whether event `i` of `tr` rolls back its input: an `Ok` session rollback, an `Ok` module
-rollback, or a refused commit of the innermost open module (`OwnsModule tr i iid cp`). -/
-def IsRollbackAtM6 (tr : TranscriptM6) (i : Nat) : Prop :=
-  ∃ ev, tr[i]? = some ev ∧
-    ((∃ iid tid, ev = ⟨.session (.rollbackCp iid tid), .Ok ()⟩) ∨
-     (∃ iid cp, ev = ⟨.rollbackModuleArtifact iid cp, .Ok ()⟩) ∨
-     (∃ iid cp M prov e, ev = ⟨.commitModuleArtifact iid cp M prov, .Err e⟩ ∧
-        OwnsModule tr i iid cp))
-
-/-- Event `i` returns its input to the state before event `j`, which opened the checkpoint. -/
-def RollsBackToM6 (tr : TranscriptM6) (i j : Nat) : Prop :=
-  ∃ ev, tr[i]? = some ev ∧
-    ((∃ iid tid, ev = ⟨.session (.rollbackCp iid tid), .Ok ()⟩ ∧
-        tr[j]? = some (⟨.session (.checkpoint iid), .Ok tid⟩ : EventM6)) ∨
-     (∃ iid cp M,
-        (ev = ⟨.rollbackModuleArtifact iid cp, .Ok ()⟩ ∨
-         ∃ M' prov e, ev = ⟨.commitModuleArtifact iid cp M' prov, .Err e⟩ ∧
-            OwnsModule tr i iid cp) ∧
-        tr[j]? = some (⟨.beginModuleArtifact iid M, .Ok cp⟩ : EventM6)))
-
-/-- Holds when no rollback on kernel state `iid` occurs in `tr` at any index `k` with `i₀ ≤ k < i`. -/
-def NoRollbackBetweenM6 (tr : TranscriptM6) (iid : InputId) (i₀ i : Nat) : Prop :=
-  ∀ (k : Nat) (ev : EventM6), i₀ ≤ k → k < i →
-    tr[k]? = some ev → ev.input? = some iid → ¬ IsRollbackAtM6 tr k
-
-/-- Holds when no rollback on kernel state `iid` occurred strictly between event `j` and index `i`. -/
-def SinceLastRollbackM6 (tr : TranscriptM6) (iid : InputId) (j i : Nat) : Prop :=
-  NoRollbackBetweenM6 tr iid (j + 1) i
-
-/-- The name-handle operand of a `ViewCallOp`. -/
-def viewCallOpOperand : ViewCallOp → U32
-  | .declarationName n => n
-  | .displayName n => n
-
-/-- Valid handle interpretation along one multi-process transcript `tr`, extending `Readable` with view-naming calls and module rollbacks.
-Single-run `ReadableM6`. -/
-structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Prop where
-  base : ∀ i iid, (ms i iid).name 0#u32 = some .anonymous ∧ (ms i iid).level 0#u32 = some .zero
-  built : ∀ (i : Nat) (c : Call) (r : CallReturn c),
-    tr[i]? = some (⟨.session c, r⟩ : EventM6) → BuilderAgrees (ms i) ⟨c, r⟩ (ms (i + 1))
-  inspected : ∀ (i : Nat) (c : Call) (r : CallReturn c),
-    tr[i]? = some (⟨.session c, r⟩ : EventM6) → InspectionAgrees (ms (i + 1)) ⟨c, r⟩
-  named : ∀ (i : Nat) (iid : InputId) (op : ViewCallOp) (n : U32),
-    tr[i]? = some (⟨.session (.viewOp iid op), n⟩ : EventM6) →
-    ((ms i iid).name (viewCallOpOperand op)).isSome →
-    ((ms (i + 1) iid).name n).isSome
-  kept : ∀ (i : Nat) (ev : EventM6) (iid : InputId), tr[i]? = some ev →
-    (ev.input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr i) → ms i iid ≤ ms (i + 1) iid
-  otherInput : ∀ (i : Nat) (ev : EventM6) (iid : InputId), tr[i]? = some ev →
-    ev.input? ≠ some iid → ms (i + 1) iid = ms i iid
-  restored : ∀ (i j : Nat) (ev : EventM6) (iid : InputId), tr[i]? = some ev →
-    ev.input? = some iid → RollsBackToM6 tr i j → ms (i + 1) iid = ms j iid
-  declared : ∀ (i : Nat) (iid : InputId) (raw : declaration.Declaration),
-    tr[i]? = some (⟨.session (.declare iid raw), .Ok ()⟩ : EventM6) →
-    ((ms i iid).readDecl raw).isSome
-
-/-- Family-wide `ReadableDag`: `ReadableM6` per run, plus exact handle-meaning inheritance across
-`thaw` and `loadBootstrapMapped{,Root}`. -/
-structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) : Prop where
-  perRun : ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → ReadableM6 tr (ms k)
-  thawInherits : ∀ (k i j : Nat) (tr : TranscriptM6) (fid : FrozenId)
-      (threads : NonZeroUsize) (iidF iid' : InputId),
-      F[k]? = some tr → j < i →
-      tr[j]? = some (⟨.freeze iidF, .Ok fid⟩ : EventM6) →
-      tr[i]? = some (⟨.thaw fid threads, iid'⟩ : EventM6) →
-      ms k (i + 1) iid' = ms k j iidF
-  loadInherits : ∀ (k i : Nat) (trK : TranscriptM6) (ev : EventM6)
-      (bytes : List UInt8) (secsL secsW : List (U32 × Model.Digest))
-      (tcL tcW : Model.Digest) (threads : NonZeroUsize) (iid' : InputId)
-      (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (pathJ : String),
-      F[k]? = some trK → trK[i]? = some ev →
-      (ev = ⟨.loadBootstrapMapped bytes secsL tcL threads, .Ok iid'⟩ ∨
-       ev = ⟨.loadBootstrapMappedRoot bytes secsL tcL threads, .Ok iid'⟩) →
-      W.snapshotSrc ⟨k, i⟩ = some t → F[t.run]? = some trJ →
-      trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6) →
-      ms k (i + 1) iid' = ms t.run t.step iidJ
-
-/-- State of the transcript pass for one input. -/
-structure AcceptedStateM6 where
-  decls : List (Model.Decl × Bool)
-  saved : List (OpenCp × List (Model.Decl × Bool))
-
-/-- Marks all pending declarations in `st` as settled (checked). -/
-def AcceptedStateM6.settle (st : AcceptedStateM6) : AcceptedStateM6 :=
-  { st with decls := st.decls.map fun (d, _) => (d, true) }
-
-/-- Produces the settled, checkpoint-free state inherited when thawing a frozen state or loading a saved image. -/
-def AcceptedStateM6.inherit (st : AcceptedStateM6) : AcceptedStateM6 :=
-  { st.settle with saved := [] }
-
-/-- Effect on `st` of an event of its own input needing nothing of the family. -/
-def stepOwn (m : Meaning) (ev : EventM6) (st : AcceptedStateM6) : AcceptedStateM6 :=
-  match ev.call, ev.ret with
-  | .session (.declare _ raw), .Ok () =>
-      match m.readDecl raw with
-      | none => st
-      | some d =>
-          let existing := st.decls.flatMap fun (d', _) => Leap.Statement.Decl.primaryNames d'
-          if (Leap.Statement.Decl.primaryNames d).all (· ∈ existing) then st
-          else { st with decls := st.decls ++ [(d, false)] }
-  | .session (.flush _), .Ok ()
-  | .session (.whnfUnder _ _ _ _), .Ok _
-  | .session (.inferUnder _ _ _ _), .Ok _
-  | .session (.defEqUnder _ _ _ _ _), .Ok _
-  | .writeBootstrap _ _ _ _, .Ok _ => st.settle
-  | .session (.checkpoint _), .Ok tid =>
-      let s := st.settle
-      { s with saved := (.session tid, s.decls) :: s.saved }
-  | .session (.commitCp _ tid), .Ok () =>
-      match st.saved with
-      | (.session t, _) :: rest => if t = tid then { st.settle with saved := rest } else st
-      | _ => st
-  | .session (.rollbackCp _ tid), .Ok () =>
-      match st.saved with
-      | (.session t, snap) :: rest => if t = tid then ⟨snap, rest⟩ else st
-      | _ => st
-  | .beginModuleArtifact _ _, .Ok cp =>
-      let s := st.settle
-      { s with saved := (.modInner cp, s.decls) :: (.modOuter cp, s.decls) :: s.saved }
-  | .commitModuleArtifact _ cp _ _, .Ok _ =>
-      match st.saved with
-      | (.modInner a, _) :: (.modOuter b, _) :: rest =>
-          if a = cp ∧ b = cp then { st.settle with saved := rest } else st
-      | _ => st
-  | .commitModuleArtifact _ cp _ _, .Err _ | .rollbackModuleArtifact _ cp, .Ok () =>
-      match st.saved with
-      | (.modInner a, _) :: (.modOuter b, snap) :: rest =>
-          if a = cp ∧ b = cp then ⟨snap, rest⟩ else st
-      | _ => st
-  | _, _ => st
-
-/-- Declarations a module commit publishes from its input's state before the commit event. -/
-def moduleDecls (stBefore : AcceptedStateM6) (cp : ModuleTokenId) : List Model.Decl :=
-  match stBefore.saved with
-  | (.modInner a, _) :: (.modOuter b, snap) :: _ =>
-      if a = cp ∧ b = cp then (stBefore.decls.drop snap.length).map (·.1) else ([] : List _)
-  | _ => []
-
-/-- The `freeze` of `tr` before event `i` that returned `fid`: its index `< i` and its input. -/
-def freezeSite (tr : TranscriptM6) (i : Nat) (fid : FrozenId) : Option (Nat × InputId) :=
-  (List.range i).findSome? fun j =>
-    match (tr[j]? : Option EventM6) with
-    | some ⟨.freeze iidF, .Ok f⟩ => if f = fid then some (j, iidF) else none
-    | _ => none
-
-theorem freezeSite_lt {tr : TranscriptM6} {i : Nat} {fid : FrozenId} {j : Nat} {iidF : InputId}
-    (h : freezeSite tr i fid = some (j, iidF)) : j < i := by
-  unfold freezeSite at h
+theorem freezeSite_lt {tr : MultiProcess.Transcript} {i : Nat} {fid : MultiProcess.FrozenId} {j : Nat} {iidF : InputId}
+    (h : MultiProcess.freezeSite tr i fid = some (j, iidF)) : j < i := by
+  unfold MultiProcess.freezeSite at h
   obtain ⟨j', hj', hval⟩ := List.exists_of_findSome?_eq_some h
   have hjlt : j' < i := List.mem_range.mp hj'
   cases hget : tr[j']? with
@@ -2751,69 +2530,12 @@ theorem freezeSite_lt {tr : TranscriptM6} {i : Nat} {fid : FrozenId} {j : Nat} {
         obtain ⟨_, rfl, _⟩ := hval
         exact hjlt
 
-/-- Settled-declaration state of input `iid` of run `k` after the first `i` events of that run,
-defined by well-founded recursion on `W.rank ⟨k, i⟩`. -/
-def acceptedDagState (F : List TranscriptM6) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) (importRen : Model.DagSite → Model.Renaming)
-    (k i : Nat) (iid : InputId) : AcceptedStateM6 :=
-  match i with
-  | 0 => ⟨[], []⟩
-  | i + 1 =>
-    let st := acceptedDagState F W ms importRen k i iid
-    match (F[k]?).bind (·[i]?) with
-    | none => st
-    | some ev =>
-      if ev.input? ≠ some iid then st else
-      match ev.call, ev.ret with
-      | .thaw fid _, _ =>
-          match hfr : (F[k]?).bind (freezeSite · i fid) with
-          | some (j, iidF) =>
-              have hlt : j < i := by
-                cases hfk : F[k]? with
-                | none => simp [hfk] at hfr
-                | some tr => simp [hfk] at hfr; exact freezeSite_lt hfr
-              (acceptedDagState F W ms importRen k j iidF).inherit
-          | none => ⟨[], []⟩
-      | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ =>
-          match hsrc : W.snapshotSrc ⟨k, i⟩ with
-          | some t =>
-              match (F[t.run]?).bind (·[t.step]?) with
-              | some ⟨.writeBootstrap iidW _ _ _, .Ok _⟩ =>
-                  (acceptedDagState F W ms importRen t.run t.step iidW).inherit
-              | _ => ⟨[], []⟩
-          | none => ⟨[], []⟩
-      | .importModuleArtifact _ _ _ _, .Ok _ =>
-          match hsrc : W.importSrc ⟨k, i⟩ with
-          | some t =>
-              match (F[t.run]?).bind (·[t.step]?) with
-              | some ⟨.commitModuleArtifact iidW cp _ _, .Ok _⟩ =>
-                  let src := acceptedDagState F W ms importRen t.run t.step iidW
-                  let new := (moduleDecls src cp).map fun d => (d.rename (importRen ⟨k, i⟩), true)
-                  { st.settle with decls := st.settle.decls ++ new }
-              | _ => st
-          | none => st
-      | _, _ => stepOwn (ms k i iid) ev st
-termination_by W.rank ⟨k, i⟩
-decreasing_by
-  all_goals first
-    | exact W.rankStep k i
-    | exact Nat.lt_trans (W.runMono k _ i hlt) (W.rankStep k i)
-    | exact Nat.lt_trans (W.acyclic ⟨k, i⟩ t (Or.inr hsrc)) (W.rankStep k i)
-    | exact Nat.lt_trans (W.acyclic ⟨k, i⟩ t (Or.inl hsrc)) (W.rankStep k i)
-
-/-- Ordered list of settled declarations on kernel state `iid` after `i` steps of run `k` across the wired process family `F`.
-Settled-declaration pass over an acyclic M6 family `F` wired under `W : DagWiring F`. -/
-def acceptedDag (F : List TranscriptM6) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) (importRen : Model.DagSite → Model.Renaming)
-    (k i : Nat) (iid : InputId) : List Model.Decl :=
-  ((acceptedDagState F W ms importRen k i iid).decls.filter (·.2)).map (·.1)
-
-private theorem cpStackAt_succ (tr : TranscriptM6) (i : Nat) (iid : InputId) :
-    cpStackAt tr (i + 1) iid =
+private theorem cpStackAt_succ (tr : MultiProcess.Transcript) (i : Nat) (iid : InputId) :
+    MultiProcess.cpStackAt tr (i + 1) iid =
       match tr[i]? with
-      | none => cpStackAt tr i iid
-      | some ev => cpStep iid ev (cpStackAt tr i iid) := by
-  unfold cpStackAt
+      | none => MultiProcess.cpStackAt tr i iid
+      | some ev => MultiProcess.cpStep iid ev (MultiProcess.cpStackAt tr i iid) := by
+  unfold MultiProcess.cpStackAt
   cases hget : tr[i]? with
   | none =>
     have hle : tr.length ≤ i := by
@@ -2825,19 +2547,19 @@ private theorem cpStackAt_succ (tr : TranscriptM6) (i : Nat) (iid : InputId) :
     rw [List.take_add_one, hget, Option.toList_some, List.foldl_append]
     rfl
 
-private theorem stepOwn_saved_map (m : Meaning) (iid : InputId) (ev : EventM6) (st : AcceptedStateM6)
+private theorem stepOwn_saved_map (m : HandleInterp) (iid : InputId) (ev : MultiProcess.Event) (st : MultiProcess.SettledState)
     (hinp : ev.input? = some iid)
     (hother : (∀ fid th r, ev ≠ ⟨.thaw fid th, r⟩) ∧
       (∀ bs secs tc th j, ev ≠ ⟨.loadBootstrapMapped bs secs tc th, .Ok j⟩) ∧
       (∀ bs secs tc th j, ev ≠ ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩)) :
-    (stepOwn m ev st).saved.map Prod.fst = cpStep iid ev (st.saved.map Prod.fst) := by
-  unfold cpStep
+    (MultiProcess.stepOwn m ev st).saved.map Prod.fst = MultiProcess.cpStep iid ev (st.saved.map Prod.fst) := by
+  unfold MultiProcess.cpStep
   rw [ite_eq_right_iff.mpr (fun h => absurd hinp h)]
   rcases st with ⟨decls, saved⟩
   rcases ev with ⟨c, ret⟩
   match c, ret with
   | .session (.declare _ raw), .Ok () =>
-    dsimp only [stepOwn]
+    dsimp only [MultiProcess.stepOwn]
     cases m.readDecl raw with
     | none => rfl
     | some d =>
@@ -2849,8 +2571,8 @@ private theorem stepOwn_saved_map (m : Meaning) (iid : InputId) (ev : EventM6) (
     rfl
   | .session (.checkpoint _), .Ok tid =>
     rfl
-  | .session (.commitCp _ tid), .Ok () =>
-    dsimp only [stepOwn]
+  | .session (.commitCheckpoint _ tid), .Ok () =>
+    dsimp only [MultiProcess.stepOwn]
     cases saved with
     | nil => rfl
     | cons p rest =>
@@ -2858,10 +2580,10 @@ private theorem stepOwn_saved_map (m : Meaning) (iid : InputId) (ev : EventM6) (
       cases oc with
       | session t =>
         simp only [List.map_cons]
-        by_cases ht : t = tid <;> simp [ht, AcceptedStateM6.settle]
+        by_cases ht : t = tid <;> simp [ht, MultiProcess.SettledState.settle]
       | modOuter _ | modInner _ => rfl
-  | .session (.rollbackCp _ tid), .Ok () =>
-    dsimp only [stepOwn]
+  | .session (.rollbackCheckpoint _ tid), .Ok () =>
+    dsimp only [MultiProcess.stepOwn]
     cases saved with
     | nil => rfl
     | cons p rest =>
@@ -2874,7 +2596,7 @@ private theorem stepOwn_saved_map (m : Meaning) (iid : InputId) (ev : EventM6) (
   | .beginModuleArtifact _ _, .Ok cp =>
     rfl
   | .commitModuleArtifact _ cp _ _, .Ok _ =>
-    dsimp only [stepOwn]
+    dsimp only [MultiProcess.stepOwn]
     cases saved with
     | nil => rfl
     | cons p₁ r₁ =>
@@ -2885,9 +2607,9 @@ private theorem stepOwn_saved_map (m : Meaning) (iid : InputId) (ev : EventM6) (
         rcases p₂ with ⟨o₂, _⟩
         cases o₁ <;> cases o₂ <;> simp only [List.map_cons]
         case modInner.modOuter a b =>
-          by_cases h : a = cp ∧ b = cp <;> simp [h, AcceptedStateM6.settle]
+          by_cases h : a = cp ∧ b = cp <;> simp [h, MultiProcess.SettledState.settle]
   | .commitModuleArtifact _ cp _ _, .Err _ | .rollbackModuleArtifact _ cp, .Ok () =>
-    dsimp only [stepOwn]
+    dsimp only [MultiProcess.stepOwn]
     cases saved with
     | nil => rfl
     | cons p₁ r₁ =>
@@ -2902,13 +2624,13 @@ private theorem stepOwn_saved_map (m : Meaning) (iid : InputId) (ev : EventM6) (
   | .thaw fid th, r => exact absurd rfl (hother.1 fid th r)
   | .loadBootstrapMapped bs secs tc th, .Ok j => exact absurd rfl (hother.2.1 bs secs tc th j)
   | .loadBootstrapMappedRoot bs secs tc th, .Ok j => exact absurd rfl (hother.2.2 bs secs tc th j)
-  | .session (.newInput _), _ | .session (.strName ..), _ | .session (.numName ..), _
+  | .session (.newInput _), _ | .session (.mkStrName ..), _ | .session (.mkNumName ..), _
   | .session (.level ..), _ | .session (.node ..), _ | .session (.declare ..), .Err _
   | .session (.flush _), .Err _ | .session (.checkpoint _), .Err _
-  | .session (.commitCp ..), .Err _ | .session (.rollbackCp ..), .Err _
+  | .session (.commitCheckpoint ..), .Err _ | .session (.rollbackCheckpoint ..), .Err _
   | .session (.whnfUnder ..), .Err _ | .session (.inferUnder ..), .Err _ | .session (.defEqUnder ..), .Err _
   | .session (.inspect ..), _ | .session (.viewOp ..), _
-  | .session (.releaseMem _), _ | .session (.takeRelease _), _
+  | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
   | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
   | .beginModuleArtifact .., .Err _ | .rollbackModuleArtifact .., .Err _
   | .importModuleArtifact .., _ | .writeBootstrap .., .Err _
@@ -2916,16 +2638,16 @@ private theorem stepOwn_saved_map (m : Meaning) (iid : InputId) (ev : EventM6) (
   | .freeze _, _ | .checkerPool _, _ | .cloneCheckers _, _ | .bindCheckers .., _ => rfl
 
 /-- The saved checkpoints of `acceptedDagState` agree with `cpStackAt` on every transcript. -/
-theorem acceptedDagState_saved (F : List TranscriptM6) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) (importRen : Model.DagSite → Model.Renaming)
-    (k i : Nat) (iid : InputId) (tr : TranscriptM6) (h : F[k]? = some tr) :
-    (acceptedDagState F W ms importRen k i iid).saved.map (·.1) = cpStackAt tr i iid := by
+theorem acceptedDagState_saved (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F)
+    (ms : Nat → Nat → InputId → HandleInterp) (importRen : Model.EventPos → Model.Renaming)
+    (k i : Nat) (iid : InputId) (tr : MultiProcess.Transcript) (h : F[k]? = some tr) :
+    (MultiProcess.settledDeclsState F W ms importRen k i iid).saved.map (·.1) = MultiProcess.cpStackAt tr i iid := by
   induction i with
   | zero =>
-    rw [acceptedDagState]; rfl
+    rw [MultiProcess.settledDeclsState]; rfl
   | succ i ih =>
     rw [cpStackAt_succ]
-    conv_lhs => rw [acceptedDagState]
+    conv_lhs => rw [MultiProcess.settledDeclsState]
     have hbind : (F[k]?).bind (·[i]?) = tr[i]? := by rw [h]; rfl
     rw [hbind]
     cases hget : tr[i]? with
@@ -2934,7 +2656,7 @@ theorem acceptedDagState_saved (F : List TranscriptM6) (W : DagWiring F)
       dsimp only
       by_cases hinp : ev.input? ≠ some iid
       · rw [ite_eq_left_iff.mpr (fun h => absurd hinp h)]
-        unfold cpStep; rw [ite_eq_left_iff.mpr (fun h => absurd hinp h)]
+        unfold MultiProcess.cpStep; rw [ite_eq_left_iff.mpr (fun h => absurd hinp h)]
         exact ih
       · rw [ite_eq_right_iff.mpr (fun h => absurd h hinp)]
         push Not at hinp
@@ -2942,29 +2664,29 @@ theorem acceptedDagState_saved (F : List TranscriptM6) (W : DagWiring F)
         match c, ret with
         | .thaw fid th, r =>
           dsimp only
-          unfold cpStep; rw [ite_eq_right_iff.mpr (fun h => absurd hinp h)]
+          unfold MultiProcess.cpStep; rw [ite_eq_right_iff.mpr (fun h => absurd hinp h)]
           dsimp only
           split <;> rfl
         | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ =>
           dsimp only
-          unfold cpStep; rw [ite_eq_right_iff.mpr (fun h => absurd hinp h)]
+          unfold MultiProcess.cpStep; rw [ite_eq_right_iff.mpr (fun h => absurd hinp h)]
           dsimp only
           split
           · split <;> rfl
           · rfl
         | .importModuleArtifact .., .Ok _ =>
           dsimp only
-          unfold cpStep; rw [ite_eq_right_iff.mpr (fun h => absurd hinp h)]
+          unfold MultiProcess.cpStep; rw [ite_eq_right_iff.mpr (fun h => absurd hinp h)]
           dsimp only
           split
           · split <;> exact ih
           · exact ih
-        | .session (.newInput _), _ | .session (.strName ..), _ | .session (.numName ..), _
+        | .session (.newInput _), _ | .session (.mkStrName ..), _ | .session (.mkNumName ..), _
         | .session (.level ..), _ | .session (.node ..), _ | .session (.declare ..), _
-        | .session (.flush _), _ | .session (.checkpoint _), _ | .session (.commitCp ..), _
-        | .session (.rollbackCp ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
+        | .session (.flush _), _ | .session (.checkpoint _), _ | .session (.commitCheckpoint ..), _
+        | .session (.rollbackCheckpoint ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
         | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
-        | .session (.releaseMem _), _ | .session (.takeRelease _), _
+        | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
         | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
         | .beginModuleArtifact .., _ | .commitModuleArtifact .., _
         | .rollbackModuleArtifact .., _ | .importModuleArtifact .., .Err _
@@ -2975,35 +2697,9 @@ theorem acceptedDagState_saved (F : List TranscriptM6) (W : DagWiring F)
           rw [stepOwn_saved_map _ _ _ _ hinp ⟨(fun _ _ _ h => by cases h),
             (fun _ _ _ _ _ h => by cases h), (fun _ _ _ _ _ h => by cases h)⟩, ih]
 
-/-- Multi-process dependency closure extending `DepClosed` so any quotient type also includes every inductive declaration of `Eq` or a copy of `Eq`.
-`DepClosed` lifted to M6: a quotient type brings every inductive declaration of `Eq` or a copy
-of `Eq` into `ds'`. -/
-def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
-  DepClosed ds ds' ∧
-  ((∃ s, Model.Decl.quotient s .type ∈ ds') →
-    ∀ d₀ ∈ ds, (∃ ps types t, d₀ = .inductive ps types ∧ t ∈ types ∧ IsEqName t.sig.name) →
-      d₀ ∈ ds')
-
-/-- M6 inspection answer specification: session inspections (`getDecl`) agree with the accepted
-environment at every later prefix since the last rollback. -/
-def InspectAnswerHoldsM6 {ζ : Metalean.Sigs} (E : Metalean.Env ζ) (ρ : Roles E)
-    (ds : List Model.Decl) (m : Meaning) (ev : EventM6) : Prop :=
-  match ev.call, ev.ret with
-  | .session c, r => InspectAnswerHolds E ρ ds m ⟨c, r⟩
-  | _, _ => True
-
-/-- M6 query and artifact-commit answer specification: session queries hold at their own
-post-state `j + 1`, and a committed module artifact's returned digest matches its bytes. -/
-def QueryAnswerHoldsM6 {ζ : Metalean.Sigs} (E : Metalean.Env ζ) (ρ : Roles E)
-    (m : Meaning) (ev : EventM6) : Prop :=
-  match ev.call, ev.ret with
-  | .commitModuleArtifact .., .Ok (bytes, hash) => hash = blake3M6 bytes
-  | .session c, r => QueryAnswerHolds E ρ m ⟨c, r⟩
-  | _, _ => True
-
 /-- Whether `ev` allocates a fresh input handle (`newInput`, `newRoot`, `thaw`, or an `Ok`
 bootstrap load). -/
-def IsAllocEventM6 (ev : EventM6) : Prop :=
+def IsAllocEventM6 (ev : MultiProcess.Event) : Prop :=
   match ev.call, ev.ret with
   | .session (.newInput _), _ => True
   | .newRoot _, _ => True
@@ -3016,7 +2712,7 @@ def IsAllocEventM6 (ev : EventM6) : Prop :=
 
 /-- Lockstep invariant between `k : Model.KM` and `st : AcceptedStateM6` (M6 analogue of
 `TraceSim.AcceptedSync`, matching `acceptedDag` to `Model.checkedPrefix k.toK.entries`). -/
-structure AcceptedSyncM6 (k : Model.KM) (st : AcceptedStateM6) : Prop where
+structure AcceptedSyncM6 (k : Model.KM) (st : MultiProcess.SettledState) : Prop where
   declsEq : st.decls.map Prod.fst = k.toK.entries.map (·.decl)
   settledPrefix : ∀ (j : Nat) (p : Model.Decl × Bool), st.decls[j]? = some p →
     (p.2 = true ↔ j < settledCount st.decls)
@@ -3152,7 +2848,7 @@ private theorem settledCount_append_false (l : List (Decl × Bool)) (d : Decl) :
   | nil => simp [settledCount]
   | cons h t ih => cases hsettled : h.2 <;> simp_all [settledCount]
 
-private theorem AcceptedSyncM6.appendPending {k : KM} {st : AcceptedStateM6}
+private theorem AcceptedSyncM6.appendPending {k : KM} {st : MultiProcess.SettledState}
     (hs : AcceptedSyncM6 k st) (e : MEntry) :
     AcceptedSyncM6 { k with entries := k.entries ++ [e] }
       { st with decls := st.decls ++ [(e.decl, false)] } := by
@@ -3190,15 +2886,15 @@ end
 /-- Per-event simulation agreement for `EventM6` at site `⟨runIdx, i⟩` on input `iid`
 (extending `TraceSim.ModelEventSim` to M6 module, bootstrap, and freeze/thaw events, keeping
 existing rows and sticky failure across every non-rollback, non-allocating step). -/
-def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meaning)
-    (runIdx i : Nat) (iid : InputId) (ev : EventM6)
+def ModelEventSimM6 (tr : MultiProcess.Transcript) (ms : Nat → Nat → InputId → HandleInterp)
+    (runIdx i : Nat) (iid : InputId) (ev : MultiProcess.Event)
     (k k' : Model.KM) : Prop :=
   if ev.input? ≠ some iid then
     k' = k
   else match ev.call, ev.ret with
   | .session (.declare _ raw), .Ok () =>
       ∃ d, (ms runIdx i iid).readDecl raw = some d ∧
-        Model.KM.Step blake3M6 k (.session (.declare d)) .ok k'
+        Model.KM.Step MultiProcess.blake3 k (.session (.declare d)) .ok k'
   | .session (.declare _ _), .Err _ =>
       k' = k ∨ k' = { k with failed := true }
   | .session (.inspect _ (.getDecl rawName)), .Ok rawRow =>
@@ -3224,10 +2920,10 @@ def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meanin
       (k'.toK.entries = k.toK.entries ∨ k'.toK.entries = k.flushed.toK.entries) ∧
       (k.failed = true → k'.failed = true ∧ k'.toK.entries = k.toK.entries)
   | .commitModuleArtifact .., .Ok (bytes, hash) =>
-      hash = blake3M6 bytes ∧ k.failed = false ∧ k'.failed = false ∧
+      hash = MultiProcess.blake3 bytes ∧ k.failed = false ∧ k'.failed = false ∧
       k'.toK.entries = k.flushed.toK.entries
   | .commitModuleArtifact _ cp _ _, .Err _ =>
-      if OwnsModule tr i iid cp then True
+      if MultiProcess.OwnsModule tr i iid cp then True
       else
         (k'.toK.entries = k.toK.entries ∨ k'.toK.entries = k.flushed.toK.entries) ∧
         (k.failed = true → k'.failed = true ∧ k'.toK.entries = k.toK.entries)
@@ -3255,13 +2951,13 @@ def ModelEventSimM6 (tr : TranscriptM6) (ms : Nat → Nat → InputId → Meanin
       k' = k
 
 /-- The accepted-declaration fold tracks both successful installs and effective-row redeclarations. -/
-theorem acceptedSyncM6_declare_ok {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
+theorem acceptedSyncM6_declare_ok {tr : MultiProcess.Transcript} {ms : Nat → Nat → InputId → HandleInterp}
     {runIdx i : Nat} {iid : InputId}
-    {raw : declaration.Declaration} {k k' : Model.KM} {st : AcceptedStateM6}
+    {raw : declaration.Declaration} {k k' : Model.KM} {st : MultiProcess.SettledState}
     (inv : Model.KM.Inv k) (sync : AcceptedSyncM6 k st)
     (event : ModelEventSimM6 tr ms runIdx i iid ⟨.session (.declare iid raw), .Ok ()⟩ k k') :
-    AcceptedSyncM6 k' (stepOwn (ms runIdx i iid) ⟨.session (.declare iid raw), .Ok ()⟩ st) := by
-  simp only [ModelEventSimM6, EventM6.input?, CallM6.targetInput, Call.targetInput,
+    AcceptedSyncM6 k' (MultiProcess.stepOwn (ms runIdx i iid) ⟨.session (.declare iid raw), .Ok ()⟩ st) := by
+  simp only [ModelEventSimM6, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
     ne_eq, not_true_eq_false, ↓reduceIte] at event
   obtain ⟨d, decoded, stepped⟩ := event
   have names : (st.decls.flatMap fun p => Decl.primaryNames p.1) =
@@ -3270,40 +2966,40 @@ theorem acceptedSyncM6_declare_ok {tr : TranscriptM6} {ms : Nat → Nat → Inpu
   cases stepped with
   | declareIdentical _ identical =>
     have present := allPresent_of_effectiveIdentical inv identical
-    simpa only [stepOwn, decoded, names, present, ↓reduceIte] using sync
+    simpa only [MultiProcess.stepOwn, decoded, names, present, ↓reduceIte] using sync
   | declareNow _ _ rows _ _ _ =>
     have absent := not_allPresent_of_rowsOf (inv_entries inv.base) rows
-    simpa only [stepOwn, decoded, names, absent, Bool.false_eq_true, ↓reduceIte] using sync.appendPending _
+    simpa only [MultiProcess.stepOwn, decoded, names, absent, Bool.false_eq_true, ↓reduceIte] using sync.appendPending _
   | declareDeferred _ _ rows _ =>
     have absent := not_allPresent_of_rowsOf (inv_entries inv.base) rows
-    simpa only [stepOwn, decoded, names, absent, Bool.false_eq_true, ↓reduceIte] using sync.appendPending _
+    simpa only [MultiProcess.stepOwn, decoded, names, absent, Bool.false_eq_true, ↓reduceIte] using sync.appendPending _
 
 /-- Certified artifact section emitted by producer site `t`'s `kW` and `acceptedDagState` `stW`. -/
-structure CertSection (emitted : List (List UInt8)) (kW : Model.KM) (stW : AcceptedStateM6)
-    (cpW : ModuleTokenId) (bytes : List UInt8) (h : Model.Digest) : Prop where
+structure CertSection (emitted : List (List UInt8)) (kW : Model.KM) (stW : MultiProcess.SettledState)
+    (cpW : MultiProcess.ModuleTokenId) (bytes : List UInt8) (h : Model.Digest) : Prop where
   mem : bytes ∈ emitted
-  hashEq : blake3M6 bytes = h
+  hashEq : MultiProcess.blake3 bytes = h
   flushOK : kW.toK.FlushOK
   invW : Model.KM.Inv kW
   notRootW : kW.isRoot = false
   quotW : QuotEqNameM6 kW
-  certW : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW
+  certW : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) kW
   witness : ∃ (MW : Model.ModuleArg) (σ : Model.ASection),
     (∀ o, o ∈ Model.closureOfAt kW MW.index ↔ o ∈ Model.closureOf kW MW) ∧
     Model.SectionOf kW.flushed MW σ ∧
     Model.Encodes σ bytes ∧
-    (kW.flushed.entries.filter (·.owner == some MW.index)).map (·.decl) = moduleDecls stW cpW
+    (kW.flushed.entries.filter (·.owner == some MW.index)).map (·.decl) = MultiProcess.moduleDecls stW cpW
 
 /-- Certified quiescent bootstrap snapshot emitted by producer site `t`'s `(kW, mW, stW)`. -/
-structure CertSnapshot (emitted : List (List UInt8)) (kW : Model.KM) (mW : Meaning)
-    (stW : AcceptedStateM6)
+structure CertSnapshot (emitted : List (List UInt8)) (kW : Model.KM) (mW : HandleInterp)
+    (stW : MultiProcess.SettledState)
     (bytes : List UInt8) (secs : List (U32 × Model.Digest)) (tc : Model.Digest) : Prop where
   quiescent : kW.Quiescent
   noUnowned : Model.NoUnowned kW
   secsMatch : Model.SectionsMatch kW (secs.map fun p => (UInt32.ofNat p.1.val, p.2)) tc
   invW : Model.KM.Inv kW
   quotW : QuotEqNameM6 kW
-  certW : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kW
+  certW : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) kW
   syncW : AcceptedSyncM6 kW stW
   witness : ∃ (sW : parse.Input) (gW : RepGhost) (ctrW : Nat),
     RepM sW kW gW ctrW ∧
@@ -3311,34 +3007,34 @@ structure CertSnapshot (emitted : List (List UInt8)) (kW : Model.KM) (mW : Meani
     WriteBootstrapBytes sW secs tc bytes
 
 /-- Certified frozen state created by an earlier `freeze` site `(kF, mF)` in the same run. -/
-structure CertFrozen (emitted : List (List UInt8)) (kF : Model.FrozenK) (mF : Meaning)
+structure CertFrozen (emitted : List (List UInt8)) (kF : Model.FrozenK) (mF : HandleInterp)
     (fr : snapshot.thaw.Frozen) : Prop where
   quiescent : kF.Quiescent
   invF : Model.KM.Inv kF
   quotF : QuotEqNameM6 kF
-  certF : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kF
+  certF : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) kF
   witness : ∃ (sF : parse.Input) (gF : RepGhost) (ctrF : Nat),
     RepM sF kF gF ctrF ∧ meaningOfInput sF = mF ∧ RepFrozen fr kF sF
 
 /-- Site-linked product registry certified at every site `t` strictly below `cur` in `W.lt`,
 binding each producer's `CertSection` / `CertSnapshot` directly to `kAt`, `ms`, and
 `acceptedDagState` at `t`. -/
-structure CertReg (F : List TranscriptM6) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) (importRen : Model.DagSite → Model.Renaming)
-    (kAt : Nat → Nat → InputId → Model.KM) (cur : Model.DagSite) : Prop where
-  sections : ∀ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (cpJ : ModuleTokenId)
-      (argJ : AbiModuleArg) (provJ : Model.Provenance) (bytes : List UInt8) (h : Model.Digest),
+structure CertReg (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F)
+    (ms : Nat → Nat → InputId → HandleInterp) (importRen : Model.EventPos → Model.Renaming)
+    (kAt : Nat → Nat → InputId → Model.KM) (cur : Model.EventPos) : Prop where
+  sections : ∀ (t : Model.EventPos) (trJ : MultiProcess.Transcript) (iidJ : InputId) (cpJ : MultiProcess.ModuleTokenId)
+      (argJ : MultiProcess.AbiModuleArg) (provJ : Model.Provenance) (bytes : List UInt8) (h : Model.Digest),
       W.lt t cur → F[t.run]? = some trJ →
-      trJ[t.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ, .Ok (bytes, h)⟩ : EventM6) →
-      CertSection (emittedSectionsM6 F) (kAt t.run t.step iidJ)
-        (acceptedDagState F W ms importRen t.run t.step iidJ) cpJ bytes h
-  snapshots : ∀ (t : Model.DagSite) (trJ : TranscriptM6) (iidJ : InputId) (pathJ : String)
+      trJ[t.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ, .Ok (bytes, h)⟩ : MultiProcess.Event) →
+      CertSection (MultiProcess.emittedSections F) (kAt t.run t.step iidJ)
+        (MultiProcess.settledDeclsState F W ms importRen t.run t.step iidJ) cpJ bytes h
+  snapshots : ∀ (t : Model.EventPos) (trJ : MultiProcess.Transcript) (iidJ : InputId) (pathJ : String)
       (secs : List (U32 × Model.Digest)) (tc : Model.Digest) (bytes : List UInt8),
       W.lt t cur → F[t.run]? = some trJ →
-      trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ : EventM6) →
-      ReliedWrite W t.run t.step →
-      CertSnapshot (emittedSectionsM6 F) (kAt t.run t.step iidJ) (ms t.run t.step iidJ)
-        (acceptedDagState F W ms importRen t.run t.step iidJ) bytes secs tc
+      trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ : MultiProcess.Event) →
+      MultiProcess.UsedSnapshotWrite W t.run t.step →
+      CertSnapshot (MultiProcess.emittedSections F) (kAt t.run t.step iidJ) (ms t.run t.step iidJ)
+        (MultiProcess.settledDeclsState F W ms importRen t.run t.step iidJ) bytes secs tc
 
 /-- Checkpoint owners currently held by live session or module tokens in a `SimpleStateM6`. -/
 def heldOwnersSimple (st : Layered.Host.SimpleStateM6) (o : U64) : Prop :=
@@ -3350,7 +3046,7 @@ def heldOwnersSimple (st : Layered.Host.SimpleStateM6) (o : U64) : Prop :=
 `tokens`, `modTokens`, `nextTokenEvent`, `nextModToken`, and the process's actual `draws`
 to each live input's `RepGhost.marks`, `ctr`, and `cpStack`. -/
 structure HostTokensM6OK (st : Layered.Host.SimpleStateM6) (draws : Draws)
-    (g : InputId → RepGhost) (cpStack : InputId → List OpenCp) (ctr : InputId → Nat) : Prop where
+    (g : InputId → RepGhost) (cpStack : InputId → List MultiProcess.OpenCheckpoint) (ctr : InputId → Nat) : Prop where
   tokenOwnerInj : ∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ →
     c₁.owner = c₂.owner → t₁ = t₂
   modOwnerInj : ∀ m₁ m₂ c₁ c₂, st.modTokens m₁ = some c₁ → st.modTokens m₂ = some c₂ →
@@ -3392,7 +3088,7 @@ def ModOuterBoundsArtifacts (k : Model.KM) : Prop :=
 
 /-- Every checkpoint or module token recorded on `cpStack` lies strictly below the host's
 monotonic allocator counters `nextTokenEvent` / `nextModToken`, even after caller drops. -/
-def CpStackTokensLt (st : Layered.Host.SimpleStateM6) (cpStack : InputId → List OpenCp) : Prop :=
+def CpStackTokensLt (st : Layered.Host.SimpleStateM6) (cpStack : InputId → List MultiProcess.OpenCheckpoint) : Prop :=
   ∀ iid oc, oc ∈ cpStack iid →
     match oc with
     | .session tid => ∃ oid, oid < st.nextTokenEvent ∧ tid = (oid, 0)
@@ -3402,8 +3098,8 @@ def CpStackTokensLt (st : Layered.Host.SimpleStateM6) (cpStack : InputId → Lis
 `ArtifactsCertified` + `ModOuterBoundsArtifacts` + `HostTokensM6OK` + site-linked certified `frozens`). -/
 structure HostSimM6 (emitted : List (List UInt8)) (st : Layered.Host.SimpleStateM6) (draws : Draws)
     (k : InputId → Model.KM) (g : InputId → RepGhost)
-    (cpStack : InputId → List OpenCp) (ctr : InputId → Nat)
-    (frozenModel : FrozenId → Model.FrozenK) (frozenMeaning : FrozenId → Meaning) : Prop where
+    (cpStack : InputId → List MultiProcess.OpenCheckpoint) (ctr : InputId → Nat)
+    (frozenModel : MultiProcess.FrozenId → Model.FrozenK) (frozenMeaning : MultiProcess.FrozenId → HandleInterp) : Prop where
   freshInputs : ∀ iid, st.nextInputId ≤ iid →
     st.inputs iid = none ∧ k iid = Model.KM.init false ∧
     (g iid).marks = [] ∧ cpStack iid = [] ∧ ctr iid = 0
@@ -3413,7 +3109,7 @@ structure HostSimM6 (emitted : List (List UInt8)) (st : Layered.Host.SimpleState
   allModelInv : ∀ iid,
     Model.KM.Inv (k iid) ∧
     QuotEqNameM6 (k iid) ∧
-    Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) (k iid)
+    Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) (k iid)
   modOuterBound : ∀ iid, ModOuterBoundsArtifacts (k iid)
   frozenCert : ∀ fid fr, st.frozens fid = some fr →
     fid < st.nextFrozenId ∧ CertFrozen emitted (frozenModel fid) (frozenMeaning fid) fr
@@ -3425,24 +3121,24 @@ structure HostSimM6 (emitted : List (List UInt8)) (st : Layered.Host.SimpleState
 from an earlier commit at `src` (`W.lt src cur`), produces `φ : Model.Renaming` with the exact
 renamed writer entries and preserves `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`, `ArenasExtend`,
 `g'.marks`, and `RepM`. -/
-theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
+theorem dag_step_import {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {importRen : Model.EventPos → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {cpJ : ModuleTokenId}
-    {argJ : AbiModuleArg} {provJ : Model.Provenance}
+    {cur src : Model.EventPos} {trJ : MultiProcess.Transcript} {iidJ : InputId} {cpJ : MultiProcess.ModuleTokenId}
+    {argJ : MultiProcess.AbiModuleArg} {provJ : Model.Provenance}
     {iid : InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawMod : parse.artifact.Module} {M : Model.ModuleArg}
     {rawBytes : Slice Std.U8} {rawHash : Array Std.U8 32#usize}
     {prov : parse.artifact.manifest.Provenance}
-    (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
+    (hnc : Model.NoHashCollision MultiProcess.blake3 (MultiProcess.emittedSections F))
     (hreg : CertReg F W ms importRen kAt cur)
     (hlt : W.lt src cur)
     (hFsrc : F[src.run]? = some trJ)
     (hevSrc : trJ[src.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ,
-      .Ok (bytesOfU8List rawBytes.val, digestOfArray rawHash)⟩ : EventM6))
+      .Ok (MultiProcess.bytesOfU8List rawBytes.val, MultiProcess.digestOfArray rawHash)⟩ : MultiProcess.Event))
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
-    (hcert : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k)
+    (hcert : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k)
     (hmod : DenotesModuleArg s rawMod M)
     (hctr : ctr = 0 ∨ ∃ v, (iid, v) ∈ rs.draws ∧ ctr ≤ v.val)
     (hq : SimpleReplies pureSessionProgram.closures (some iid) rs used rs')
@@ -3456,21 +3152,21 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
       k' = { k.flushed with
         entries := k.flushed.entries ++ new
         artifacts := (M.index, k.flushed.entries.length + new.length,
-          ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+          ⟨M.name, MultiProcess.digestOfArray rawHash, M.toolchain, σ.provenance,
             M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts } ∧
-      new.map (·.decl) = (moduleDecls (acceptedDagState F W ms importRen src.run src.step iidJ) cpJ).map
+      new.map (·.decl) = (MultiProcess.moduleDecls (MultiProcess.settledDeclsState F W ms importRen src.run src.step iidJ) cpJ).map
         (·.rename φ) ∧
       Model.KM.Inv k' ∧
       QuotEqNameM6 k' ∧
-      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
+      Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' ∧
       ArenasExtend s s' ∧
       g'.marks = g.marks.map EnterViewProof.clearMarkDeps ∧
       RepM s' k' g' ctr := by
   have hcertS := hreg.sections src trJ iidJ cpJ argJ provJ
-    (bytesOfU8List rawBytes.val) (digestOfArray rawHash) hlt hFsrc hevSrc
+    (MultiProcess.bytesOfU8List rawBytes.val) (MultiProcess.digestOfArray rawHash) hlt hFsrc hevSrc
   obtain ⟨MW, σ, hclosW, hsecW, hencW, hdeclsW⟩ := hcertS.witness
   let kW := kAt src.run src.step iidJ
-  have hsecHash : Model.secOfHashFrom blake3M6 (emittedSectionsM6 F) (digestOfArray rawHash) = some σ := by
+  have hsecHash : Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F) (MultiProcess.digestOfArray rawHash) = some σ := by
     rw [← hcertS.hashEq]
     exact Model.secOfHashFrom_of_encodes hnc hcertS.mem hencW
   have hinvWF : Model.KM.Inv kW.flushed := Model.KM.inv_flushed hcertS.invW hcertS.flushOK
@@ -3481,7 +3177,7 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
     simp only [Model.KM.flushed, List.mem_map] at he
     obtain ⟨e₀, he₀, rfl⟩ := he
     exact hcertS.quotW e₀ he₀ r hr qk fam eqName hq'
-  have hcertWF : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kW.flushed :=
+  have hcertWF : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) kW.flushed :=
     hcertS.certW.of_flushed
   have hcheckedWF : ∀ e ∈ kW.flushed.entries, e.owner = some MW.index → e.checked = true := by
     intro e he _
@@ -3505,10 +3201,10 @@ theorem dag_step_import {F : List TranscriptM6} {W : DagWiring F}
   let k' : Model.KM := { k.flushed with
     entries := k.flushed.entries ++ new
     artifacts := (M.index, k.flushed.entries.length + new.length,
-      ⟨M.name, digestOfArray rawHash, M.toolchain, σ.provenance,
+      ⟨M.name, MultiProcess.digestOfArray rawHash, M.toolchain, σ.provenance,
         M.imports.map Prod.fst, Model.rowNamesOf new⟩) :: k.artifacts }
   have hdecls : new.map (·.decl) =
-      (moduleDecls (acceptedDagState F W ms importRen src.run src.step iidJ) cpJ).map (·.rename φ) := by
+      (MultiProcess.moduleDecls (MultiProcess.settledDeclsState F W ms importRen src.run src.step iidJ) cpJ).map (·.rename φ) := by
     rw [← hdeclsW]
     dsimp only [new]
     rw [List.map_map, List.map_map]
@@ -3651,19 +3347,19 @@ private theorem meaningOfInput_cellsEq {s₁ s₂ : parse.Input}
       simp only at hname hlev hterm
       rw [hname, hlev, hterm]
 
-private theorem digestOfArray_abiDigest (d : Model.Digest) : digestOfArray (abiDigest d) = d := by
+private theorem digestOfArray_abiDigest (d : Model.Digest) : MultiProcess.digestOfArray (MultiProcess.abiDigest d) = d := by
   apply Vector.ext
   intro i hi
-  simp only [digestOfArray, abiDigest, Array.from_val, List.map_map, Vector.getElem_mk,
-    List.getElem_toArray, List.getElem_map, Function.comp_def, u8OfUInt8, UScalar.ofNatCore_val_eq]
+  simp only [MultiProcess.digestOfArray, MultiProcess.abiDigest, Array.from_val, List.map_map, Vector.getElem_mk,
+    List.getElem_toArray, List.getElem_map, Function.comp_def, MultiProcess.u8OfUInt8, UScalar.ofNatCore_val_eq]
   exact UInt8.ofNat_toNat
 
 private theorem abiSections_inj {xs ys : List (U32 × Model.Digest)}
     {hx : xs.length ≤ Usize.max} {hy : ys.length ≤ Usize.max}
-    (h : ((abiSections xs hx).val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2)) =
-      ((abiSections ys hy).val.map fun p => (UInt32.ofNat p.1.val, digestOfArray p.2))) :
+    (h : ((MultiProcess.abiSections xs hx).val.map fun p => (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2)) =
+      ((MultiProcess.abiSections ys hy).val.map fun p => (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2))) :
     xs = ys := by
-  simp only [abiSections, abiSlice, Slice.from_val, List.map_map, Function.comp_def,
+  simp only [MultiProcess.abiSections, MultiProcess.abiSlice, Slice.from_val, List.map_map, Function.comp_def,
     digestOfArray_abiDigest] at h
   have hinj : Function.Injective (fun p : U32 × Model.Digest => (UInt32.ofNat p.1.val, p.2)) := by
     intro ⟨a₁, d₁⟩ ⟨a₂, d₂⟩ heq
@@ -3682,11 +3378,11 @@ from producer site `src` (`W.lt src cur`), verifies the generated Twin run of
 `decode_bootstrap_registry` (`snapshot.rs:118-132`) and produces a fresh input at
 `(kAt src.run src.step iidJ).loadBootstrap isRoot` with
 `meaningOfInput s' = ms src.run src.step iidJ` (for `ReadableDag.loadInherits`). -/
-theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
+theorem dag_step_loadBootstrap {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {importRen : Model.EventPos → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {cur src : Model.DagSite} {trJ : TranscriptM6} {iidJ : InputId} {pathJ : String}
-    {backing : Backing} {bytes : List UInt8}
+    {cur src : Model.EventPos} {trJ : MultiProcess.Transcript} {iidJ : InputId} {pathJ : String}
+    {backing : MultiProcess.Backing} {bytes : List UInt8}
     {secsW secsL : List (U32 × Model.Digest)} {tcW tcL : Model.Digest}
     {threads : NonZeroUsize} {s' : parse.Input} {own : Option InputId}
     {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
@@ -3695,26 +3391,26 @@ theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
     (hreg : CertReg F W ms importRen kAt cur)
     (hlt : W.lt src cur)
     (hFsrc : F[src.run]? = some trJ)
-    (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6))
-    (hrel : ReliedWrite W src.run src.step)
+    (hevSrc : trJ[src.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : MultiProcess.Event))
+    (hrel : MultiProcess.UsedSnapshotWrite W src.run src.step)
     (hback : BackingBytes backing bytes)
     (hsecsL : secsL.length ≤ Usize.max)
     (hlegal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
     (hload : ((if isRoot then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
         else Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped)
-      backing (abiSections secsL hsecsL) (abiDigest tcL) threads).eval
+      backing (MultiProcess.abiSections secsL hsecsL) (MultiProcess.abiDigest tcL) threads).eval
       ((if isRoot then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
         else Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped)
-      backing (abiSections secsL hsecsL) (abiDigest tcL) threads).entry q = .ok (.Ok s', rest)) :
+      backing (MultiProcess.abiSections secsL hsecsL) (MultiProcess.abiDigest tcL) threads).entry q = .ok (.Ok s', rest)) :
     let kW := kAt src.run src.step iidJ
     secsL = secsW ∧ tcL = tcW ∧
     ∃ (g' : RepGhost),
       kW.Quiescent ∧
-      AcceptedSyncM6 kW (acceptedDagState F W ms importRen src.run src.step iidJ) ∧
+      AcceptedSyncM6 kW (MultiProcess.settledDeclsState F W ms importRen src.run src.step iidJ) ∧
       meaningOfInput s' = ms src.run src.step iidJ ∧
       Model.KM.Inv (kW.loadBootstrap isRoot) ∧
       QuotEqNameM6 (kW.loadBootstrap isRoot) ∧
-      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F))
+      Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F))
         (kW.loadBootstrap isRoot) ∧
       RepM s' (kW.loadBootstrap isRoot) g' 0 := by
   have hcert := hreg.snapshots src trJ iidJ pathJ secsW tcW bytes hlt hFsrc hevSrc hrel
@@ -3746,7 +3442,7 @@ theorem dag_step_loadBootstrap {F : List TranscriptM6} {W : DagWiring F}
 preserving quiescence, `meaningOfInput s' = mF`, `KM.Inv`, `QuotEqNameM6`, `ArtifactsCertified`,
 and `RepM`. -/
 theorem dag_step_thaw {emitted : List (List UInt8)}
-    {kF : Model.FrozenK} {mF : Meaning}
+    {kF : Model.FrozenK} {mF : HandleInterp}
     {fr : alloc.sync.Arc snapshot.thaw.Frozen} {threads : NonZeroUsize} {s' : parse.Input}
     (hcertF : CertFrozen emitted kF mF fr)
     (hcall : snapshot.thaw.thaw' fr threads = .ok s') :
@@ -3755,7 +3451,7 @@ theorem dag_step_thaw {emitted : List (List UInt8)}
       meaningOfInput s' = mF ∧
       Model.KM.Inv kF.thaw ∧
       QuotEqNameM6 kF.thaw ∧
-      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kF.thaw ∧
+      Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) kF.thaw ∧
       RepM s' kF.thaw g' 0 := by
   obtain ⟨sF, gF, ctrF, hrepF, hmeanF, hfrF⟩ := hcertF.witness
   obtain ⟨g', hcells, hnames, hrepM⟩ := thaw_sim hfrF hcall
@@ -3775,27 +3471,27 @@ at `KM.init false`, no input handle is used before the event that allocates it, 
 and on every input the model is invariant, names its quotient equalities, has its artifacts
 certified and is synchronised with what the process accepted, each event is a model step, and
 between rollbacks the settled prefix only grows. -/
-def DagTraceSimAt (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → Nat → InputId → Meaning)
-    (importRen : Model.DagSite → Model.Renaming) (kAt : Nat → Nat → InputId → Model.KM) (k : Nat)
-    (tr : TranscriptM6) : Prop :=
+def DagTraceSimAt (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F) (ms : Nat → Nat → InputId → HandleInterp)
+    (importRen : Model.EventPos → Model.Renaming) (kAt : Nat → Nat → InputId → Model.KM) (k : Nat)
+    (tr : MultiProcess.Transcript) : Prop :=
   (∀ iid, kAt k 0 iid = Model.KM.init false) ∧
-  (∀ (iid : InputId) (j₁ j₂ : Nat) (ev₁ ev₂ : EventM6), j₁ < j₂ → tr[j₁]? = some ev₁ → tr[j₂]? = some ev₂ →
+  (∀ (iid : InputId) (j₁ j₂ : Nat) (ev₁ ev₂ : MultiProcess.Event), j₁ < j₂ → tr[j₁]? = some ev₁ → tr[j₂]? = some ev₂ →
     ev₁.input? = some iid → ev₂.input? = some iid → ¬ IsAllocEventM6 ev₂) ∧
   ∀ (i : Nat) (iid : InputId), i ≤ tr.length →
     Model.KM.Inv (kAt k i iid) ∧
     QuotEqNameM6 (kAt k i iid) ∧
-    Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) (kAt k i iid) ∧
-    AcceptedSyncM6 (kAt k i iid) (acceptedDagState F W ms importRen k i iid) ∧
+    Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) (kAt k i iid) ∧
+    AcceptedSyncM6 (kAt k i iid) (MultiProcess.settledDeclsState F W ms importRen k i iid) ∧
     (∀ ev, tr[i]? = some ev →
       ModelEventSimM6 tr ms k i iid ev (kAt k i iid) (kAt k (i + 1) iid)) ∧
-    (∀ i₀, i₀ ≤ i → NoRollbackBetweenM6 tr iid i₀ i →
-      let sc := settledCount (acceptedDagState F W ms importRen k i₀ iid).decls
-      sc ≤ settledCount (acceptedDagState F W ms importRen k i iid).decls ∧
+    (∀ i₀, i₀ ≤ i → MultiProcess.NoRollbackBetween tr iid i₀ i →
+      let sc := settledCount (MultiProcess.settledDeclsState F W ms importRen k i₀ iid).decls
+      sc ≤ settledCount (MultiProcess.settledDeclsState F W ms importRen k i iid).decls ∧
       (kAt k i₀ iid).toK.entries.take sc = (kAt k i iid).toK.entries.take sc)
 
 /-- Freeze-on-drop handle meaning along a sequence of M6 simple-host states (M6 analogue of
 `Layered.Stateful.meaningAt`). -/
-noncomputable def meaningAtM6 (st : Nat → Layered.Host.SimpleStateM6) : Nat → InputId → Meaning
+noncomputable def meaningAtM6 (st : Nat → Layered.Host.SimpleStateM6) : Nat → InputId → HandleInterp
   | 0, _ => defaultMeaning
   | i + 1, iid =>
       match (st (i + 1)).inputs iid with
@@ -3804,24 +3500,24 @@ noncomputable def meaningAtM6 (st : Nat → Layered.Host.SimpleStateM6) : Nat �
 
 /-- Meaning map `m` matches `st`: live inputs denote their arenas, unallocated IDs are
 `defaultMeaning`, and every ID maps `0 ↦ .anonymous` / `.zero`. -/
-def MeaningMatchesStateM6 (st : Layered.Host.SimpleStateM6) (m : InputId → Meaning) : Prop :=
+def MeaningMatchesStateM6 (st : Layered.Host.SimpleStateM6) (m : InputId → HandleInterp) : Prop :=
   (∀ iid inp, st.inputs iid = some inp → m iid = meaningOfInput inp) ∧
   (∀ iid, st.nextInputId ≤ iid → m iid = defaultMeaning) ∧
   (∀ iid, (m iid).name 0#u32 = some .anonymous ∧ (m iid).level 0#u32 = some .zero)
 
 /-- Single-step clauses of `ReadableDag` at event `i` of run `k`. -/
-structure StepReadableM6 (F : List TranscriptM6) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) (k i : Nat) (tr : TranscriptM6) (ev : EventM6) : Prop where
+structure StepReadableM6 (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F)
+    (ms : Nat → Nat → InputId → HandleInterp) (k i : Nat) (tr : MultiProcess.Transcript) (ev : MultiProcess.Event) : Prop where
   built : ∀ (c : Call) (r : CallReturn c), ev = ⟨.session c, r⟩ →
     BuilderAgrees (ms k i) ⟨c, r⟩ (ms k (i + 1))
   inspected : ∀ (c : Call) (r : CallReturn c), ev = ⟨.session c, r⟩ →
     InspectionAgrees (ms k (i + 1)) ⟨c, r⟩
   named : ∀ (iid : InputId) (op : ViewCallOp) (n : U32), ev = ⟨.session (.viewOp iid op), n⟩ →
-    ((ms k i iid).name (viewCallOpOperand op)).isSome →
+    ((ms k i iid).name (MultiProcess.viewCallOpOperand op)).isSome →
     ((ms k (i + 1) iid).name n).isSome
-  kept : ∀ iid, (ev.input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr i) → ms k i iid ≤ ms k (i + 1) iid
+  kept : ∀ iid, (ev.input? ≠ some iid ∨ ¬ MultiProcess.IsRollbackAt tr i) → ms k i iid ≤ ms k (i + 1) iid
   otherInput : ∀ iid, ev.input? ≠ some iid → ms k (i + 1) iid = ms k i iid
-  restored : ∀ j iid, ev.input? = some iid → RollsBackToM6 tr i j →
+  restored : ∀ j iid, ev.input? = some iid → MultiProcess.RollsBackTo tr i j →
     ms k (i + 1) iid = ms k j iid
   declared : ∀ iid raw, ev = ⟨.session (.declare iid raw), .Ok ()⟩ →
     ((ms k i iid).readDecl raw).isSome
@@ -3836,8 +3532,8 @@ structure StepReadableM6 (F : List TranscriptM6) (W : DagWiring F)
 
 /-- Links every open `SavedMark` in `(g iid).marks` at prefix `i` back to the earlier `checkpoint`
 or `beginModuleArtifact` event `j < i` in `tr` that created it, with `meaningOfInput m.inpC = ms j iid`. -/
-def MarksMatchTranscriptM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning)
-    (g : InputId → RepGhost) (cpStack : InputId → List OpenCp) (i : Nat) : Prop :=
+def MarksMatchTranscriptM6 (tr : MultiProcess.Transcript) (ms : Nat → InputId → HandleInterp)
+    (g : InputId → RepGhost) (cpStack : InputId → List MultiProcess.OpenCheckpoint) (i : Nat) : Prop :=
   ∀ iid (pos : Nat) m, (g iid).marks[pos]? = some m →
     ∃ j < i, meaningOfInput m.inpC = ms j iid ∧
       match (cpStack iid)[pos]? with
@@ -3849,63 +3545,63 @@ def MarksMatchTranscriptM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning
 /-- Links every live frozen handle in `st.frozens` back to the earlier `Ok` `freeze` event `j < i`
 in `tr` that created it, with `fms fid = ms k j iidF` and `AcceptedSyncM6 (fm fid)` against the
 producing prefix's `acceptedDagState` at `⟨k, j⟩`. -/
-def FrozensMatchTranscriptM6 (F : List TranscriptM6) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) (ren : Model.DagSite → Model.Renaming)
-    (k : Nat) (tr : TranscriptM6) (st : Layered.Host.SimpleStateM6)
-    (fm : FrozenId → Model.FrozenK) (fms : FrozenId → Meaning) (i : Nat) : Prop :=
+def FrozensMatchTranscriptM6 (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F)
+    (ms : Nat → Nat → InputId → HandleInterp) (ren : Model.EventPos → Model.Renaming)
+    (k : Nat) (tr : MultiProcess.Transcript) (st : Layered.Host.SimpleStateM6)
+    (fm : MultiProcess.FrozenId → Model.FrozenK) (fms : MultiProcess.FrozenId → HandleInterp) (i : Nat) : Prop :=
   ∀ fid fr, st.frozens fid = some fr →
     ∃ j < i, ∃ iidF,
       tr[j]? = some ⟨.freeze iidF, .Ok fid⟩ ∧
       fms fid = ms k j iidF ∧
-      AcceptedSyncM6 (fm fid) (acceptedDagState F W ms ren k j iidF)
+      AcceptedSyncM6 (fm fid) (MultiProcess.settledDeclsState F W ms ren k j iidF)
 
 /-- Full single-step simulation postcondition at site `⟨k, i⟩` of process `k`'s simple-host run,
 producing the site's renaming `renAt`, post-state `(kPost, gPost, cpStackPost, ctrPost, fmPost,
 fmsPost)`, lockstep `AcceptedSyncM6`, `ModelEventSimM6`, `StepReadableM6`, mark/frozen history,
 settled-prefix preservation, and producer `CertSection` / `CertSnapshot` certifications. -/
-def DagStepPost (F : List TranscriptM6) (W : DagWiring F)
-    (ms : Nat → Nat → InputId → Meaning) (ren : Model.DagSite → Model.Renaming)
-    (k i : Nat) (tr : TranscriptM6) (ev : EventM6)
+def DagStepPost (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F)
+    (ms : Nat → Nat → InputId → HandleInterp) (ren : Model.EventPos → Model.Renaming)
+    (k i : Nat) (tr : MultiProcess.Transcript) (ev : MultiProcess.Event)
     (post : Layered.Host.SimpleStateM6) (draws' : Draws)
-    (kPre : InputId → Model.KM) (cpStackPre : InputId → List OpenCp) : Prop :=
+    (kPre : InputId → Model.KM) (cpStackPre : InputId → List MultiProcess.OpenCheckpoint) : Prop :=
   ∃ (renAt : Model.Renaming)
     (kPost : InputId → Model.KM) (gPost : InputId → RepGhost)
-    (cpStackPost : InputId → List OpenCp) (ctrPost : InputId → Nat)
-    (fmPost : FrozenId → Model.FrozenK) (fmsPost : FrozenId → Meaning),
-    let ren' : Model.DagSite → Model.Renaming := fun s => if s = ⟨k, i⟩ then renAt else ren s
-    HostSimM6 (emittedSectionsM6 F) post draws' kPost gPost cpStackPost ctrPost fmPost fmsPost ∧
-    (∀ iid, cpStackPost iid = cpStep iid ev (cpStackPre iid)) ∧
-    (∀ iid, AcceptedSyncM6 (kPost iid) (acceptedDagState F W ms ren' k (i + 1) iid)) ∧
+    (cpStackPost : InputId → List MultiProcess.OpenCheckpoint) (ctrPost : InputId → Nat)
+    (fmPost : MultiProcess.FrozenId → Model.FrozenK) (fmsPost : MultiProcess.FrozenId → HandleInterp),
+    let ren' : Model.EventPos → Model.Renaming := fun s => if s = ⟨k, i⟩ then renAt else ren s
+    HostSimM6 (MultiProcess.emittedSections F) post draws' kPost gPost cpStackPost ctrPost fmPost fmsPost ∧
+    (∀ iid, cpStackPost iid = MultiProcess.cpStep iid ev (cpStackPre iid)) ∧
+    (∀ iid, AcceptedSyncM6 (kPost iid) (MultiProcess.settledDeclsState F W ms ren' k (i + 1) iid)) ∧
     (∀ iid, ModelEventSimM6 tr ms k i iid ev (kPre iid) (kPost iid)) ∧
     StepReadableM6 F W ms k i tr ev ∧
     MarksMatchTranscriptM6 tr (ms k) gPost cpStackPost (i + 1) ∧
     FrozensMatchTranscriptM6 F W ms ren' k tr post fmPost fmsPost (i + 1) ∧
-    (∀ iid, (ev.input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr i) →
-      let sc := settledCount (acceptedDagState F W ms ren k i iid).decls
-      sc ≤ settledCount (acceptedDagState F W ms ren' k (i + 1) iid).decls ∧
+    (∀ iid, (ev.input? ≠ some iid ∨ ¬ MultiProcess.IsRollbackAt tr i) →
+      let sc := settledCount (MultiProcess.settledDeclsState F W ms ren k i iid).decls
+      sc ≤ settledCount (MultiProcess.settledDeclsState F W ms ren' k (i + 1) iid).decls ∧
       (kPre iid).toK.entries.take sc = (kPost iid).toK.entries.take sc) ∧
     (∀ iidJ cpJ argJ provJ bytes h,
       ev = ⟨.commitModuleArtifact iidJ cpJ argJ provJ, .Ok (bytes, h)⟩ →
-      CertSection (emittedSectionsM6 F) (kPre iidJ)
-        (acceptedDagState F W ms ren k i iidJ) cpJ bytes h) ∧
+      CertSection (MultiProcess.emittedSections F) (kPre iidJ)
+        (MultiProcess.settledDeclsState F W ms ren k i iidJ) cpJ bytes h) ∧
     (∀ iidJ pathJ secs tc bytes,
       ev = ⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ →
-      ReliedWrite W k i →
-      CertSnapshot (emittedSectionsM6 F) (kPre iidJ) (ms k i iidJ)
-        (acceptedDagState F W ms ren k i iidJ) bytes secs tc)
+      MultiProcess.UsedSnapshotWrite W k i →
+      CertSnapshot (MultiProcess.emittedSections F) (kPre iidJ) (ms k i iidJ)
+        (MultiProcess.settledDeclsState F W ms ren k i iidJ) bytes secs tc)
 
-private theorem acceptedDagState_succ_of_lt {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren₁ ren₂ : Model.DagSite → Model.Renaming}
+private theorem acceptedDagState_succ_of_lt {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren₁ ren₂ : Model.EventPos → Model.Renaming}
     {k i : Nat} {iid : InputId}
     (hcur : ren₁ ⟨k, i⟩ = ren₂ ⟨k, i⟩)
-    (hrec : ∀ t : Model.DagSite, W.lt t ⟨k, i + 1⟩ →
-      ∀ iid', acceptedDagState F W ms ren₁ t.run t.step iid' =
-        acceptedDagState F W ms ren₂ t.run t.step iid') :
-    acceptedDagState F W ms ren₁ k (i + 1) iid =
-      acceptedDagState F W ms ren₂ k (i + 1) iid := by
+    (hrec : ∀ t : Model.EventPos, W.lt t ⟨k, i + 1⟩ →
+      ∀ iid', MultiProcess.settledDeclsState F W ms ren₁ t.run t.step iid' =
+        MultiProcess.settledDeclsState F W ms ren₂ t.run t.step iid') :
+    MultiProcess.settledDeclsState F W ms ren₁ k (i + 1) iid =
+      MultiProcess.settledDeclsState F W ms ren₂ k (i + 1) iid := by
   have hltStep : W.lt ⟨k, i⟩ ⟨k, i + 1⟩ := W.rankStep k i
   have ihStep := hrec ⟨k, i⟩ hltStep iid
-  rw [acceptedDagState, acceptedDagState]
+  rw [MultiProcess.settledDeclsState, MultiProcess.settledDeclsState]
   cases hget : (F[k]?).bind (·[i]?) with
   | none => exact ihStep
   | some ev =>
@@ -3949,12 +3645,12 @@ private theorem acceptedDagState_succ_of_lt {F : List TranscriptM6} {W : DagWiri
             rw [ihStep, ihT, hcur]
           · exact ihStep
         · exact ihStep
-      | .session (.newInput _), _ | .session (.strName ..), _ | .session (.numName ..), _
+      | .session (.newInput _), _ | .session (.mkStrName ..), _ | .session (.mkNumName ..), _
       | .session (.level ..), _ | .session (.node ..), _ | .session (.declare ..), _
-      | .session (.flush _), _ | .session (.checkpoint _), _ | .session (.commitCp ..), _
-      | .session (.rollbackCp ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
+      | .session (.flush _), _ | .session (.checkpoint _), _ | .session (.commitCheckpoint ..), _
+      | .session (.rollbackCheckpoint ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
       | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
-      | .session (.releaseMem _), _ | .session (.takeRelease _), _
+      | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
       | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
       | .beginModuleArtifact .., _ | .commitModuleArtifact .., _
       | .rollbackModuleArtifact .., _ | .importModuleArtifact .., .Err _
@@ -3963,21 +3659,21 @@ private theorem acceptedDagState_succ_of_lt {F : List TranscriptM6} {W : DagWiri
       | .checkerPool _, _ | .cloneCheckers _, _ | .bindCheckers .., _ =>
         dsimp only; rw [ihStep]
 
-private theorem acceptedDagState_congr_lt {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren₁ ren₂ : Model.DagSite → Model.Renaming} :
-    ∀ (s : Model.DagSite) (iid : InputId),
+private theorem acceptedDagState_congr_lt {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren₁ ren₂ : Model.EventPos → Model.Renaming} :
+    ∀ (s : Model.EventPos) (iid : InputId),
       (∀ t, W.lt t s → ren₁ t = ren₂ t) →
-      acceptedDagState F W ms ren₁ s.run s.step iid =
-        acceptedDagState F W ms ren₂ s.run s.step iid := by
+      MultiProcess.settledDeclsState F W ms ren₁ s.run s.step iid =
+        MultiProcess.settledDeclsState F W ms ren₂ s.run s.step iid := by
   intro s
   refine WellFounded.induction
     (C := fun s => ∀ iid, (∀ t, W.lt t s → ren₁ t = ren₂ t) →
-      acceptedDagState F W ms ren₁ s.run s.step iid =
-        acceptedDagState F W ms ren₂ s.run s.step iid)
+      MultiProcess.settledDeclsState F W ms ren₁ s.run s.step iid =
+        MultiProcess.settledDeclsState F W ms ren₂ s.run s.step iid)
     W.wf s ?_
   intro ⟨k, i⟩ ih iid hren
   cases i with
-  | zero => rw [acceptedDagState, acceptedDagState]
+  | zero => rw [MultiProcess.settledDeclsState, MultiProcess.settledDeclsState]
   | succ i =>
     exact acceptedDagState_succ_of_lt (hren ⟨k, i⟩ (W.rankStep k i))
       fun t ht iid' => ih t ht iid' fun u hu => hren u (Nat.lt_trans hu ht)
@@ -4003,9 +3699,9 @@ private theorem meaningOfInput_base_packed {s : parse.Input} {rows : U32 → Opt
       exact absurd ⟨.zero, hdl⟩ hne
 
 private theorem bytesOfU8List_abiBytes (bs : List UInt8) (h : bs.length ≤ Usize.max) :
-    bytesOfU8List (abiBytes bs h).val = bs := by
-  simp only [bytesOfU8List, abiBytes, abiSlice, Slice.from_val, List.map_map, Function.comp_def,
-    u8OfUInt8, UScalar.ofNatCore_val_eq]
+    MultiProcess.bytesOfU8List (MultiProcess.abiBytes bs h).val = bs := by
+  simp only [MultiProcess.bytesOfU8List, MultiProcess.abiBytes, MultiProcess.abiSlice, Slice.from_val, List.map_map, Function.comp_def,
+    MultiProcess.u8OfUInt8, UScalar.ofNatCore_val_eq]
   have hid : (fun b : UInt8 => UInt8.ofNat b.toNat) = id := funext fun _ => UInt8.ofNat_toNat
   rw [hid, List.map_id]
 
@@ -4037,7 +3733,7 @@ private theorem denotesPartialAxiom_exists {s : parse.Input} {k : Model.KM} {g :
     · exact ⟨(UInt32.ofNat p.1.val, .anonymous), rfl, Or.inr ⟨hsel, Or.inr ⟨hnm, rfl⟩⟩⟩
 
 private theorem denotesModuleArg_of_atABI {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (hrep : RepM s k g ctr) {arg : AbiModuleArg} {raw : parse.artifact.Module}
+    (hrep : RepM s k g ctr) {arg : MultiProcess.AbiModuleArg} {raw : parse.artifact.Module}
     (h : arg.AtABI raw) :
     ∃ M, DenotesModuleArg s raw M := by
   classical
@@ -4050,10 +3746,10 @@ private theorem denotesModuleArg_of_atABI {s : parse.Input} {k : Model.KM} {g : 
       nameEq := abi_strToUTF8_eq arg.name hn
       toolchainEq := digestOfArray_abiDigest arg.toolchain
       importsEq := by
-        simp [abiSlice, Slice.from_val, List.map_map, Function.comp_def, digestOfArray_abiDigest]
-      axiomsLen := by simp [abiSlice, Slice.from_val]
+        simp [MultiProcess.abiSlice, Slice.from_val, List.map_map, Function.comp_def, digestOfArray_abiDigest]
+      axiomsLen := by simp [MultiProcess.abiSlice, Slice.from_val]
       axiomsDen := fun i rawPair mPair hr hm' => by
-        simp only [abiSlice, Slice.from_val] at hr
+        simp only [MultiProcess.abiSlice, Slice.from_val] at hr
         rw [List.getElem?_map, hr, Option.map_some, Option.some.injEq] at hm'
         subst hm'
         exact Classical.choose_spec (denotesPartialAxiom_exists hrep rawPair) }
@@ -4068,7 +3764,7 @@ private theorem clearMarkDeps_meaning (m : SavedMark) :
     exact ArenasExtend.refl m.inpC
   exact meaningOfInput_eq_of_mutual_arenasExtend h1 h2
 
-private theorem acceptedSyncM6_of_flushed {k : Model.KM} {st : AcceptedStateM6}
+private theorem acceptedSyncM6_of_flushed {k : Model.KM} {st : MultiProcess.SettledState}
     (hsync : AcceptedSyncM6 k st) : AcceptedSyncM6 k.flushed st := by
   have hallChecked : ∀ e ∈ k.flushed.toK.entries, e.checked = true := by
     intro e he
@@ -4102,7 +3798,7 @@ private theorem acceptedSyncM6_of_flushed {k : Model.KM} {st : AcceptedStateM6}
         · rw [hcp, hlenEq]
           exact hle.trans (Leap.Statement.checkedPrefix_length_le _) }
 
-private theorem acceptedSyncM6_of_import {k k' : Model.KM} {st : AcceptedStateM6}
+private theorem acceptedSyncM6_of_import {k k' : Model.KM} {st : MultiProcess.SettledState}
     {new : List Model.MEntry} {newDecls : List Model.Decl} {arts' : List (Model.ModIdx × Nat × Model.Installed)}
     (hsync : AcceptedSyncM6 k st)
     (hk' : k' = { k.flushed with entries := k.flushed.entries ++ new, artifacts := arts' })
@@ -4129,7 +3825,7 @@ private theorem acceptedSyncM6_of_import {k k' : Model.KM} {st : AcceptedStateM6
   have hdeclsEq : (st.settle.decls ++ newDecls.map (·, true)).map Prod.fst =
       k'.toK.entries.map (·.decl) := by
     rw [hk']
-    simp only [AcceptedStateM6.settle, Model.KM.toK, Model.KM.flushed, List.map_append,
+    simp only [MultiProcess.SettledState.settle, Model.KM.toK, Model.KM.flushed, List.map_append,
       List.map_map, Function.comp_def]
     congr 1
     · simpa only [Model.KM.toK, List.map_map, Function.comp_def] using hsync.declsEq
@@ -4164,8 +3860,8 @@ private theorem acceptedSyncM6_of_import {k k' : Model.KM} {st : AcceptedStateM6
           rw [happ, List.take_append_of_le_length (by simpa only [Model.KM.toK, Model.KM.flushed, List.length_map] using hleK),
             htakeFl]
         refine ⟨?_, ?_, htrue, ?_⟩
-        · simpa only [AcceptedStateM6.settle, hmkEq] using htag
-        · simpa only [AcceptedStateM6.settle, hmkEq, htake'] using htake
+        · simpa only [MultiProcess.SettledState.settle, hmkEq] using htag
+        · simpa only [MultiProcess.SettledState.settle, hmkEq, htake'] using htake
         · rw [hcp, hmkEq, hk']
           simp only [Model.KM.toK, Model.KM.flushed, List.length_map, List.length_append]
           have hleK' : (k.marks[r]'hr').len ≤ k.entries.length := by
@@ -4233,7 +3929,7 @@ private theorem bodyRun_of_eval_nil {β : Type} {b : Leap.Host.Occurrence.Body p
   rwa [List.append_nil]
 
 open Layered.Host in
-private theorem import_step_run {relied : Prop} {j : InputId} {arg : AbiModuleArg}
+private theorem import_step_run {relied : Prop} {j : InputId} {arg : MultiProcess.AbiModuleArg}
     {bs : List UInt8} {h : Model.Digest} {p : Model.Provenance}
     {pre post : SimpleStateM6} {draws draws' : Draws}
     (step : SimpleStepM6 pureM6Program relied draws pre ⟨.importModuleArtifact j arg bs h, .Ok p⟩ post draws') :
@@ -4245,8 +3941,8 @@ private theorem import_step_run {relied : Prop} {j : InputId} {arg : AbiModuleAr
       SimpleReplies pureClosures (some j) ⟨draws, [], none, none⟩ used rs' ∧
       rs'.draws = draws' ∧
       BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
-        s rawMod (abiBytes bs hbs) (abiDigest h)) used List.nil (.Ok rp, s') ∧
-      p = provenanceOfRaw rp ∧
+        s rawMod (MultiProcess.abiBytes bs hbs) (MultiProcess.abiDigest h)) used List.nil (.Ok rp, s') ∧
+      p = MultiProcess.provenanceOfRaw rp ∧
       post = pre.updateInput j s' := by
   classical
   cases step with
@@ -4267,7 +3963,7 @@ private theorem import_step_run {relied : Prop} {j : InputId} {arg : AbiModuleAr
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
 
 open Layered.Host in
-private theorem import_err_step_run {relied : Prop} {j : InputId} {arg : AbiModuleArg}
+private theorem import_err_step_run {relied : Prop} {j : InputId} {arg : MultiProcess.AbiModuleArg}
     {bs : List UInt8} {h : Model.Digest} {err : KernelError}
     {pre post : SimpleStateM6} {draws draws' : Draws}
     (step : SimpleStepM6 pureM6Program relied draws pre ⟨.importModuleArtifact j arg bs h, .Err err⟩ post draws') :
@@ -4278,7 +3974,7 @@ private theorem import_err_step_run {relied : Prop} {j : InputId} {arg : AbiModu
       SimpleReplies pureClosures (some j) ⟨draws, [], none, none⟩ used rs' ∧
       rs'.draws = draws' ∧
       BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
-        s rawMod (abiBytes bs hbs) (abiDigest h)) used List.nil (.Err err, s') ∧
+        s rawMod (MultiProcess.abiBytes bs hbs) (MultiProcess.abiDigest h)) used List.nil (.Err err, s') ∧
       post = pre.updateInput j s' := by
   classical
   cases step with
@@ -4302,7 +3998,7 @@ private theorem import_err_step_run {relied : Prop} {j : InputId} {arg : AbiModu
 open Layered.Host in
 private theorem load_err_step_run {relied : Prop} {isRoot : Bool}
     {bs : List UInt8} {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
-    {th : NonZeroUsize} {err : IoError}
+    {th : NonZeroUsize} {err : MultiProcess.IoError}
     {pre post : SimpleStateM6} {draws draws' : Draws}
     (step : SimpleStepM6 pureM6Program relied draws pre
       (if isRoot then ⟨.loadBootstrapMappedRoot bs secs tc th, .Err err⟩
@@ -4390,22 +4086,22 @@ private theorem new_step_run {relied : Prop} {isRoot : Bool} {th : NonZeroUsize}
         · cases hsPost
     | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
 
-private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6}
+private theorem dag_step_local_import_err {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
-    {j : InputId} {arg : AbiModuleArg} {bs : List UInt8} {h : Model.Digest} {err : KernelError}
-    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some (⟨.importModuleArtifact j arg bs h, .Err err⟩ : EventM6))
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    {j : InputId} {arg : MultiProcess.AbiModuleArg} {bs : List UInt8} {h : Model.Digest} {err : KernelError}
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some (⟨.importModuleArtifact j arg bs h, .Err err⟩ : MultiProcess.Event))
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.importModuleArtifact j arg bs h, .Err err⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.importModuleArtifact j arg bs h, .Err err⟩ post draws' kPre cpStackPre := by
@@ -4414,16 +4110,16 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
     import_err_step_run hstep
   have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := by
     intro q hq; rw [← postDraws]; exact simpleReplies_draws_sub replies q hq
-  have hrenEq : (fun site : Model.DagSite => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
+  have hrenEq : (fun site : Model.EventPos => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
     funext site; split <;> simp_all
-  have hcpEq : ∀ x, cpStep x ⟨.importModuleArtifact j arg bs h, .Err err⟩ (cpStackPre x) = cpStackPre x := by
-    intro x; unfold cpStep; split <;> rfl
-  have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
+  have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.importModuleArtifact j arg bs h, .Err err⟩ (cpStackPre x) = cpStackPre x := by
+    intro x; unfold MultiProcess.cpStep; split <;> rfl
+  have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
     intro x
-    conv_lhs => rw [acceptedDagState]
+    conv_lhs => rw [MultiProcess.settledDeclsState]
     simp only [hFk, Option.bind_some, hevAt]
     split <;> rfl
-  have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+  have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
     intro j0 ⟨ev', hev', h⟩
     rw [hevAt] at hev'; cases Option.some.inj hev'
     rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -4431,9 +4127,9 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
       ArenasExtend s s' ∧
       Model.KM.Inv k' ∧
       QuotEqNameM6 k' ∧
-      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
+      Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' ∧
       ModOuterBoundsArtifacts k' ∧
-      AcceptedSyncM6 k' (acceptedDagState F W ms ren k i j) ∧
+      AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k i j) ∧
       (g'.marks = (gPre j).marks ∨ g'.marks = (gPre j).marks.map EnterViewProof.clearMarkDeps) ∧
       (k'.toK.entries = (kPre j).toK.entries ∨ k'.toK.entries = (kPre j).flushed.toK.entries) ∧
       ((kPre j).failed = true → k'.failed = true ∧ k'.toK.entries = (kPre j).toK.entries) ∧
@@ -4453,7 +4149,7 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
       simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
       obtain ⟨M, hmod⟩ := denotesModuleArg_of_atABI hl hat
       obtain ⟨k', g', hgrow, hquot', hmarks', hkmStep, hrep'⟩ :=
-        (import_module_artifact_sim (secOfHash := Model.secOfHashFrom blake3M6 (emittedSectionsM6 F))
+        (import_module_artifact_sim (secOfHash := Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F))
           (by simpa only [hf, Bool.false_eq_true, ↓reduceIte] using hl)
           (hsim.allModelInv j).1 (hsim.allModelInv j).2.1 (hsim.allModelInv j).2.2
           hmod (hsim.tokens.ctrDrawn j) replies run).2 err rfl
@@ -4463,7 +4159,7 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
         exact ⟨kPre j, g', hgrow, hinv', hquot', (hsim.allModelInv j).2.2, hsim.modOuterBound j,
           hsync j, hmarks', Or.inl rfl, (fun h => nomatch h), hrep'⟩
       | importModuleRefusedInFlush =>
-        have hsyncF : AcceptedSyncM6 { kPre j with failed := true } (acceptedDagState F W ms ren k i j) :=
+        have hsyncF : AcceptedSyncM6 { kPre j with failed := true } (MultiProcess.settledDeclsState F W ms ren k i j) :=
           ⟨(hsync j).declsEq, (hsync j).settledPrefix, (hsync j).settledLeChecked,
             (hsync j).savedLen, (hsync j).savedAt⟩
         exact ⟨{ kPre j with failed := true }, g', hgrow, hinv', hquot',
@@ -4478,13 +4174,13 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
   have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
     intro x hne
     rw [hmsPost, hpost]
-    simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+    simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
     cases hx : pre.inputs x with
     | none => rfl
     | some inpX => exact (hmsPre.1 x inpX hx).symm
   have hmsJ : ms k (i + 1) j = meaningOfInput s' := by
     rw [hmsPost, hpost]
-    simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+    simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
   refine ⟨ren ⟨k, i⟩, Function.update kPre j k', Function.update gPre j g', cpStackPre, ctrPre, fmPre, fmsPre,
     ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · subst hpost
@@ -4493,11 +4189,11 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
           have hfx := hsim.freshInputs x hx
           have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
           refine ⟨?_, ?_, ?_, hfx.2.2.2.1, hfx.2.2.2.2⟩
-          · simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+          · simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
           · simpa only [Function.update_of_ne hne] using hfx.2.1
           · simpa only [Function.update_of_ne hne] using hfx.2.2.1
         liveInv := fun x inpX hx => by
-          simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+          simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
           by_cases hxj : x = j
           · subst x
             simp only [↓reduceIte, Option.some.injEq] at hx
@@ -4519,7 +4215,7 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
           have hpreInp : ∀ x inpX, (pre.updateInput j s').inputs x = some inpX →
               (x = j ∧ inpX = s') ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
             intro x inpX hx
-            simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+            simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
             by_cases hxj : x = j
             · subst x; simp only [↓reduceIte, Option.some.injEq] at hx; exact Or.inl ⟨rfl, hx.symm⟩
             · simp only [hxj, ↓reduceIte] at hx; exact Or.inr ⟨hxj, hx⟩
@@ -4609,11 +4305,11 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
     unfold ModelEventSimM6
     by_cases hxj : x = j
     · subst x
-      simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+      simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
         Function.update_self]
       exact ⟨hentries', hsticky'⟩
-    · have hne' : ¬ (EventM6.input? ⟨.importModuleArtifact j arg bs h, .Err err⟩ = some x) := by
-        simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+    · have hne' : ¬ (MultiProcess.Event.input? ⟨.importModuleArtifact j arg bs h, .Err err⟩ = some x) := by
+        simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
       simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
   · refine
       { built := fun _ _ h => by cases h
@@ -4622,9 +4318,9 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
         kept := fun x _ => by
           by_cases hxj : x = j
           · subst x; rw [hmsJ, hmsPre.1 j s live]; exact hmeanLe
-          · rw [hmsOther x hxj]; exact Meaning.le_refl _
+          · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
         otherInput := fun x hx => by
-          have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+          have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
           exact hmsOther x hne
         restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
         declared := fun _ _ h => by cases h
@@ -4668,26 +4364,26 @@ private theorem dag_step_local_import_err {F : List TranscriptM6} {W : DagWiring
   · intro _ _ _ _ _ _ h; cases h
   · intro _ _ _ _ _ h; cases h
 
-private theorem dag_step_local_load_err {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6}
+private theorem dag_step_local_load_err {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     {isRoot : Bool} {bs : List UInt8} {secs : List (U32 × Model.Digest)}
-    {tc : Model.Digest} {th : NonZeroUsize} {err : IoError}
+    {tc : Model.Digest} {th : NonZeroUsize} {err : MultiProcess.IoError}
     (hFk : F[k]? = some tr)
-    (hevAt : tr[i]? = some (if isRoot then (⟨.loadBootstrapMappedRoot bs secs tc th, .Err err⟩ : EventM6)
+    (hevAt : tr[i]? = some (if isRoot then (⟨.loadBootstrapMappedRoot bs secs tc th, .Err err⟩ : MultiProcess.Event)
       else ⟨.loadBootstrapMapped bs secs tc th, .Err err⟩))
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       (if isRoot then ⟨.loadBootstrapMappedRoot bs secs tc th, .Err err⟩
        else ⟨.loadBootstrapMapped bs secs tc th, .Err err⟩) post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr
@@ -4695,7 +4391,7 @@ private theorem dag_step_local_load_err {F : List TranscriptM6} {W : DagWiring F
        else ⟨.loadBootstrapMapped bs secs tc th, .Err err⟩) post draws' kPre cpStackPre := by
   classical
   obtain ⟨hpost, hdrawsSub⟩ := load_err_step_run hstep
-  have hrenEq : (fun site : Model.DagSite => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
+  have hrenEq : (fun site : Model.EventPos => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
     funext site; split <;> simp_all
   have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
     intro x
@@ -4707,12 +4403,12 @@ private theorem dag_step_local_load_err {F : List TranscriptM6} {W : DagWiring F
   cases isRoot
   all_goals
     simp only [Bool.false_eq_true, ↓reduceIte] at hevAt hstep ⊢
-    have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
+    have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
       intro x
-      conv_lhs => rw [acceptedDagState]
+      conv_lhs => rw [MultiProcess.settledDeclsState]
       simp only [hFk, Option.bind_some, hevAt]
       split <;> rfl
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -4738,14 +4434,14 @@ private theorem dag_step_local_load_err {F : List TranscriptM6} {W : DagWiring F
               inputMarks := hsim.tokens.inputMarks
               openMarkSessionDisjoint := hsim.tokens.openMarkSessionDisjoint
               openMarkModDisjoint := hsim.tokens.openMarkModDisjoint } }
-    · intro x; unfold cpStep; split <;> rfl
+    · intro x; unfold MultiProcess.cpStep; split <;> rfl
     · intro x; rw [hrenEq, haccEq x]; exact hsync x
     · intro x; unfold ModelEventSimM6; split <;> rfl
     · refine
         { built := fun _ _ h => by cases h
           inspected := fun _ _ h => by cases h
           named := fun _ _ _ h => by cases h
-          kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+          kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
           otherInput := fun x _ => hmsEq x
           restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
           declared := fun _ _ h => by cases h
@@ -4762,23 +4458,23 @@ private theorem dag_step_local_load_err {F : List TranscriptM6} {W : DagWiring F
     · intro _ _ _ _ _ _ h; cases h
     · intro _ _ _ _ _ h; cases h
 
-private theorem dag_step_local_new {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6}
+private theorem dag_step_local_new {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (isRoot : Bool) {th : NonZeroUsize} {retId : InputId}
     (hFk : F[k]? = some tr)
     (hevAt : tr[i]? = some (if isRoot then ⟨.newRoot th, retId⟩ else ⟨.session (.newInput th), retId⟩))
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       (if isRoot then ⟨.newRoot th, retId⟩ else ⟨.session (.newInput th), retId⟩) post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr
@@ -4791,22 +4487,22 @@ private theorem dag_step_local_new {F : List TranscriptM6} {W : DagWiring F}
     | false => exact new_sim hcall
   have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := by
     intro q hq; rw [← postDraws]; exact simpleReplies_draws_sub replies q hq
-  have hrenEq : (fun site : Model.DagSite => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
+  have hrenEq : (fun site : Model.EventPos => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
     funext site; split <;> simp_all
-  have hcpEq : ∀ x, cpStep x (if isRoot then ⟨.newRoot th, retId⟩ else ⟨.session (.newInput th), retId⟩)
+  have hcpEq : ∀ x, MultiProcess.cpStep x (if isRoot then ⟨.newRoot th, retId⟩ else ⟨.session (.newInput th), retId⟩)
       (cpStackPre x) = cpStackPre x := by
     intro x
     cases isRoot with
-    | true => simp only [↓reduceIte]; unfold cpStep; split <;> rfl
-    | false => simp only [Bool.false_eq_true, ↓reduceIte]; unfold cpStep; split <;> rfl
-  have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
+    | true => simp only [↓reduceIte]; unfold MultiProcess.cpStep; split <;> rfl
+    | false => simp only [Bool.false_eq_true, ↓reduceIte]; unfold MultiProcess.cpStep; split <;> rfl
+  have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
     intro x
-    conv_lhs => rw [acceptedDagState]
+    conv_lhs => rw [MultiProcess.settledDeclsState]
     simp only [hFk, Option.bind_some, hevAt]
     cases isRoot with
     | true => simp only [↓reduceIte]; split <;> rfl
     | false => simp only [Bool.false_eq_true, ↓reduceIte]; split <;> rfl
-  have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+  have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
     intro j0 ⟨ev', hev', h⟩
     rw [hevAt] at hev'; cases Option.some.inj hev'
     cases isRoot with
@@ -4834,20 +4530,20 @@ private theorem dag_step_local_new {F : List TranscriptM6} {W : DagWiring F}
   have hmsOther : ∀ x, x ≠ pre.nextInputId → ms k (i + 1) x = ms k i x := by
     intro x hne
     rw [hmsPost, hpost]
-    simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6, hne, ↓reduceIte]
+    simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn, hne, ↓reduceIte]
     cases hx : pre.inputs x with
     | none => rfl
     | some inpX => exact (hmsPre.1 x inpX hx).symm
   have hmsNew : ms k (i + 1) pre.nextInputId = meaningOfInput s' := by
     rw [hmsPost, hpost]
-    simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6, ↓reduceIte]
-  have hsyncInit : AcceptedSyncM6 (Model.KM.init isRoot) (acceptedDagState F W ms ren k i pre.nextInputId) := by
+    simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn, ↓reduceIte]
+  have hsyncInit : AcceptedSyncM6 (Model.KM.init isRoot) (MultiProcess.settledDeclsState F W ms ren k i pre.nextInputId) := by
     have h0 := hsync pre.nextInputId
     rw [hfreshK] at h0
     exact ⟨h0.declsEq, h0.settledPrefix, h0.settledLeChecked, h0.savedLen, h0.savedAt⟩
   have hinvInit : Model.KM.Inv (Model.KM.init isRoot) := Model.KM.inv_init isRoot
   have hquotInit : QuotEqNameM6 (Model.KM.init isRoot) := fun _ h => by cases h
-  have hcertInit : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) (Model.KM.init isRoot) :=
+  have hcertInit : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) (Model.KM.init isRoot) :=
     fun _ _ _ h => by cases h
   have hmodBInit : ModOuterBoundsArtifacts (Model.KM.init isRoot) := fun _ h => by cases h
   subst hret
@@ -4863,11 +4559,11 @@ private theorem dag_step_local_new {F : List TranscriptM6} {W : DagWiring F}
           have hne : x ≠ pre.nextInputId := Nat.ne_of_gt hgt
           have hfx := hsim.freshInputs x (Nat.le_of_lt hgt)
           refine ⟨?_, ?_, ?_, hfx.2.2.2.1, hfx.2.2.2.2⟩
-          · simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+          · simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
           · simpa only [Function.update_of_ne hne] using hfx.2.1
           · simpa only [Function.update_of_ne hne] using hfx.2.2.1
         liveInv := fun x inpX hx => by
-          simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6] at hx
+          simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn] at hx
           by_cases hxn : x = pre.nextInputId
           · subst x
             simp only [↓reduceIte, Option.some.injEq] at hx
@@ -4890,7 +4586,7 @@ private theorem dag_step_local_new {F : List TranscriptM6} {W : DagWiring F}
           have hpreInp : ∀ x inpX, (pre.allocInput s').inputs x = some inpX →
               (x = pre.nextInputId ∧ inpX = s') ∨ (x ≠ pre.nextInputId ∧ pre.inputs x = some inpX) := by
             intro x inpX hx
-            simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6] at hx
+            simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn] at hx
             by_cases hxn : x = pre.nextInputId
             · subst x; simp only [↓reduceIte, Option.some.injEq] at hx; exact Or.inl ⟨rfl, hx.symm⟩
             · simp only [hxn, ↓reduceIte] at hx; exact Or.inr ⟨hxn, hx⟩
@@ -4938,21 +4634,21 @@ private theorem dag_step_local_new {F : List TranscriptM6} {W : DagWiring F}
       simp only [↓reduceIte]
       by_cases hxn : x = pre.nextInputId
       · subst x
-        simp only [EventM6.input?, ne_eq, not_true_eq_false, ↓reduceIte, Function.update_self]
+        simp only [MultiProcess.Event.input?, ne_eq, not_true_eq_false, ↓reduceIte, Function.update_self]
         trivial
-      · have hne' : ¬ (EventM6.input? ⟨.newRoot th, pre.nextInputId⟩ = some x) := by
-          simp [EventM6.input?, Ne.symm hxn]
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.newRoot th, pre.nextInputId⟩ = some x) := by
+          simp [MultiProcess.Event.input?, Ne.symm hxn]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxn]
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte]
       by_cases hxn : x = pre.nextInputId
       · subst x
-        simp only [EventM6.input?, ne_eq, not_true_eq_false, ↓reduceIte, Function.update_self]
+        simp only [MultiProcess.Event.input?, ne_eq, not_true_eq_false, ↓reduceIte, Function.update_self]
         refine ⟨[], [], ?_⟩
         simp only [ModelEventSim, Call.targetInput, ne_eq, reduceCtorEq, not_false_eq_true, ↓reduceIte,
           hfreshK, and_true]
-      · have hne' : ¬ (EventM6.input? ⟨.session (.newInput th), pre.nextInputId⟩ = some x) := by
-          simp [EventM6.input?, Ne.symm hxn]
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.newInput th), pre.nextInputId⟩ = some x) := by
+          simp [MultiProcess.Event.input?, Ne.symm hxn]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxn]
   · refine
       { built := fun _ _ h => by
@@ -4967,9 +4663,9 @@ private theorem dag_step_local_new {F : List TranscriptM6} {W : DagWiring F}
         kept := fun x _ => by
           by_cases hxn : x = pre.nextInputId
           · subst x; rw [hmsNew, hmsPre.2.1 pre.nextInputId le_rfl]; exact hdefLe
-          · rw [hmsOther x hxn]; exact Meaning.le_refl _
+          · rw [hmsOther x hxn]; exact HandleInterp.le_refl _
         otherInput := fun x hx => by
-          have hne : x ≠ pre.nextInputId := fun heq => hx (by cases isRoot <;> simp [EventM6.input?, heq])
+          have hne : x ≠ pre.nextInputId := fun heq => hx (by cases isRoot <;> simp [MultiProcess.Event.input?, heq])
           exact hmsOther x hne
         restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
         declared := fun _ _ h => by cases isRoot <;> (simp only [Bool.false_eq_true, ↓reduceIte] at h; cases h)
@@ -4999,22 +4695,20 @@ private theorem dag_step_local_new {F : List TranscriptM6} {W : DagWiring F}
 
 /-- If `jF < i` is the unique earlier `freeze` returning `fid` in `tr`, then `freezeSite tr i fid`
 returns `some (jF, iidF)`. -/
-private theorem freezeSite_eq_some_of_uniq {tr : TranscriptM6} {i jF : Nat}
-    {fid : FrozenId} {iidF : InputId}
-    (hjF : jF < i) (hevF : tr[jF]? = some (⟨.freeze iidF, .Ok fid⟩ : EventM6))
+private theorem freezeSite_eq_some_of_uniq {tr : MultiProcess.Transcript} {i jF : Nat}
+    {fid : MultiProcess.FrozenId} {iidF : InputId}
+    (hjF : jF < i) (hevF : tr[jF]? = some (⟨.freeze iidF, .Ok fid⟩ : MultiProcess.Event))
     (huniqF : ∀ j₁ j₂ iidF₁ iidF₂, j₁ < i → j₂ < i →
-      tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : EventM6) →
-      tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : EventM6) → j₁ = j₂ ∧ iidF₁ = iidF₂) :
-    freezeSite tr i fid = some (jF, iidF) := by
-  unfold freezeSite
-  cases hfs : (List.range i).findSome? (fun j =>
-      match (tr[j]? : Option EventM6) with
-      | some ⟨.freeze iid0, .Ok f⟩ => if f = fid then some (j, iid0) else none
-      | _ => none) with
+      tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : MultiProcess.Event) →
+      tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : MultiProcess.Event) → j₁ = j₂ ∧ iidF₁ = iidF₂) :
+    MultiProcess.freezeSite tr i fid = some (jF, iidF) := by
+  cases hfs : MultiProcess.freezeSite tr i fid with
   | none =>
+    unfold MultiProcess.freezeSite at hfs
     have hnone := List.findSome?_eq_none_iff.mp hfs jF (List.mem_range.mpr hjF)
     simp [hevF] at hnone
   | some p =>
+    unfold MultiProcess.freezeSite at hfs
     obtain ⟨j0, hj0, hval⟩ := List.exists_of_findSome?_eq_some hfs
     have hj0Lt : j0 < i := List.mem_range.mp hj0
     cases hget : tr[j0]? with
@@ -5031,7 +4725,7 @@ private theorem freezeSite_eq_some_of_uniq {tr : TranscriptM6} {i jF : Nat}
 
 /-- `AcceptedSyncM6` transfers from a quiescent frozen model `kF` and its accepted state `st` to
 `kF.thaw` and `st.inherit`. -/
-private theorem acceptedSyncM6_of_thaw {kF : Model.FrozenK} {st : AcceptedStateM6}
+private theorem acceptedSyncM6_of_thaw {kF : Model.FrozenK} {st : MultiProcess.SettledState}
     (hq : kF.Quiescent) (hsync : AcceptedSyncM6 kF st) :
     AcceptedSyncM6 kF.thaw st.inherit := by
   have hallChecked : ∀ e ∈ kF.thaw.toK.entries, e.checked = true := by
@@ -5043,12 +4737,12 @@ private theorem acceptedSyncM6_of_thaw {kF : Model.FrozenK} {st : AcceptedStateM
     Leap.Statement.takeWhile_eq_self_of_all hallChecked
   have hallTrue : ∀ p ∈ st.inherit.decls, p.2 = true := by
     intro p hp
-    simp only [AcceptedStateM6.inherit, AcceptedStateM6.settle, List.mem_map] at hp
+    simp only [MultiProcess.SettledState.inherit, MultiProcess.SettledState.settle, List.mem_map] at hp
     obtain ⟨q, _, rfl⟩ := hp; rfl
   have hsc : settledCount st.inherit.decls = st.inherit.decls.length :=
     Leap.Statement.settledCount_of_all hallTrue
   have hdecls : st.inherit.decls.map Prod.fst = kF.thaw.toK.entries.map (·.decl) := by
-    simpa only [AcceptedStateM6.inherit, AcceptedStateM6.settle, Model.KM.thaw, Model.KM.toK,
+    simpa only [MultiProcess.SettledState.inherit, MultiProcess.SettledState.settle, Model.KM.thaw, Model.KM.toK,
       List.map_map, Function.comp_def] using hsync.declsEq
   have hlenEq : st.inherit.decls.length = kF.thaw.toK.entries.length := by
     have := congrArg List.length hdecls
@@ -5060,12 +4754,12 @@ private theorem acceptedSyncM6_of_thaw {kF : Model.FrozenK} {st : AcceptedStateM
         exact ⟨fun _ => (List.getElem?_eq_some_iff.mp hp).1,
           fun _ => hallTrue p (List.mem_of_getElem? hp)⟩
       settledLeChecked := by rw [hsc, hcp, hlenEq]
-      savedLen := by simp [AcceptedStateM6.inherit, Model.KM.thaw, hq.2.2.1]
+      savedLen := by simp [MultiProcess.SettledState.inherit, Model.KM.thaw, hq.2.2.1]
       savedAt := fun r hr => by simp [Model.KM.thaw, hq.2.2.1] at hr }
 
 /-- `AcceptedSyncM6` transfers from a quiescent writer model `kW` and its accepted state `st` to
 `kW.loadBootstrap isRoot` and `st.inherit`. -/
-private theorem acceptedSyncM6_of_loadBootstrap (isRoot : Bool) {kW : Model.KM} {st : AcceptedStateM6}
+private theorem acceptedSyncM6_of_loadBootstrap (isRoot : Bool) {kW : Model.KM} {st : MultiProcess.SettledState}
     (hq : kW.Quiescent) (hsync : AcceptedSyncM6 kW st) :
     AcceptedSyncM6 (kW.loadBootstrap isRoot) st.inherit := by
   have hallChecked : ∀ e ∈ (kW.loadBootstrap isRoot).toK.entries, e.checked = true := by
@@ -5077,12 +4771,12 @@ private theorem acceptedSyncM6_of_loadBootstrap (isRoot : Bool) {kW : Model.KM} 
     Leap.Statement.takeWhile_eq_self_of_all hallChecked
   have hallTrue : ∀ p ∈ st.inherit.decls, p.2 = true := by
     intro p hp
-    simp only [AcceptedStateM6.inherit, AcceptedStateM6.settle, List.mem_map] at hp
+    simp only [MultiProcess.SettledState.inherit, MultiProcess.SettledState.settle, List.mem_map] at hp
     obtain ⟨q, _, rfl⟩ := hp; rfl
   have hsc : settledCount st.inherit.decls = st.inherit.decls.length :=
     Leap.Statement.settledCount_of_all hallTrue
   have hdecls : st.inherit.decls.map Prod.fst = (kW.loadBootstrap isRoot).toK.entries.map (·.decl) := by
-    simpa only [AcceptedStateM6.inherit, AcceptedStateM6.settle, Model.KM.loadBootstrap, Model.KM.toK,
+    simpa only [MultiProcess.SettledState.inherit, MultiProcess.SettledState.settle, Model.KM.loadBootstrap, Model.KM.toK,
       List.map_map, Function.comp_def] using hsync.declsEq
   have hlenEq : st.inherit.decls.length = (kW.loadBootstrap isRoot).toK.entries.length := by
     have := congrArg List.length hdecls
@@ -5094,26 +4788,26 @@ private theorem acceptedSyncM6_of_loadBootstrap (isRoot : Bool) {kW : Model.KM} 
         exact ⟨fun _ => (List.getElem?_eq_some_iff.mp hp).1,
           fun _ => hallTrue p (List.mem_of_getElem? hp)⟩
       settledLeChecked := by rw [hsc, hcp, hlenEq]
-      savedLen := by simp [AcceptedStateM6.inherit, Model.KM.loadBootstrap]
+      savedLen := by simp [MultiProcess.SettledState.inherit, Model.KM.loadBootstrap]
       savedAt := fun r hr => by simp [Model.KM.loadBootstrap] at hr }
 
 /-- Every `.modInner a` in an `OpenCp` stack sits immediately above `.modOuter a`. -/
-private inductive CpStackModPaired : List OpenCp → Prop where
+private inductive CpStackModPaired : List MultiProcess.OpenCheckpoint → Prop where
   | nil : CpStackModPaired []
-  | session {tid : TokenId} {rest : List OpenCp} :
+  | session {tid : TokenId} {rest : List MultiProcess.OpenCheckpoint} :
       CpStackModPaired rest → CpStackModPaired (.session tid :: rest)
-  | modPair {cp : ModuleTokenId} {rest : List OpenCp} :
+  | modPair {cp : MultiProcess.ModuleTokenId} {rest : List MultiProcess.OpenCheckpoint} :
       CpStackModPaired rest → CpStackModPaired (.modInner cp :: .modOuter cp :: rest)
 
-private theorem cpStep_modPaired (iid : InputId) (ev : EventM6) {s : List OpenCp}
-    (hs : CpStackModPaired s) : CpStackModPaired (cpStep iid ev s) := by
-  unfold cpStep
+private theorem cpStep_modPaired (iid : InputId) (ev : MultiProcess.Event) {s : List MultiProcess.OpenCheckpoint}
+    (hs : CpStackModPaired s) : CpStackModPaired (MultiProcess.cpStep iid ev s) := by
+  unfold MultiProcess.cpStep
   split
   · exact hs
   · rcases ev with ⟨c, r⟩
     match c, r with
     | .session (.checkpoint _), .Ok tid => exact .session hs
-    | .session (.commitCp _ tid), .Ok () | .session (.rollbackCp _ tid), .Ok () =>
+    | .session (.commitCheckpoint _ tid), .Ok () | .session (.rollbackCheckpoint _ tid), .Ok () =>
       cases hs with
       | nil => exact .nil
       | session hrest => dsimp only; split <;> [exact hrest; exact .session hrest]
@@ -5125,13 +4819,13 @@ private theorem cpStep_modPaired (iid : InputId) (ev : EventM6) {s : List OpenCp
       | session hrest => exact .session hrest
       | modPair hrest => dsimp only; split <;> [exact hrest; exact .modPair hrest]
     | .thaw _ _, _ | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ => exact .nil
-    | .session (.newInput _), _ | .session (.strName ..), _ | .session (.numName ..), _
+    | .session (.newInput _), _ | .session (.mkStrName ..), _ | .session (.mkNumName ..), _
     | .session (.level ..), _ | .session (.node ..), _ | .session (.declare ..), _
     | .session (.flush _), _ | .session (.checkpoint _), .Err _
-    | .session (.commitCp ..), .Err _ | .session (.rollbackCp ..), .Err _
+    | .session (.commitCheckpoint ..), .Err _ | .session (.rollbackCheckpoint ..), .Err _
     | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
     | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
-    | .session (.releaseMem _), _ | .session (.takeRelease _), _
+    | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
     | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
     | .beginModuleArtifact .., .Err _ | .rollbackModuleArtifact .., .Err _
     | .importModuleArtifact .., _ | .writeBootstrap .., _
@@ -5139,8 +4833,8 @@ private theorem cpStep_modPaired (iid : InputId) (ev : EventM6) {s : List OpenCp
     | .checkerPool _, _ | .cloneCheckers _, _ | .bindCheckers .., _ =>
       exact hs
 
-private theorem cpStackAt_modPaired (tr : TranscriptM6) (i : Nat) (iid : InputId) :
-    CpStackModPaired (cpStackAt tr i iid) := by
+private theorem cpStackAt_modPaired (tr : MultiProcess.Transcript) (i : Nat) (iid : InputId) :
+    CpStackModPaired (MultiProcess.cpStackAt tr i iid) := by
   induction i with
   | zero => exact .nil
   | succ i ih =>
@@ -5152,17 +4846,17 @@ private theorem cpStackAt_modPaired (tr : TranscriptM6) (i : Nat) (iid : InputId
 /-- When a live input `s` has `s.transaction = some mcp.module.owner` for a live module token
 `cp ↦ mcp`, `HostTokensM6OK` + `MarksPaired` + `CpStackModPaired` force `cp` to be the innermost
 paired `(modInner, modOuter)` mark on `kPre`, `gPre`, and `cpStackPre`. -/
-private theorem mod_tx_owner_implies_top_pair {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {pre : Layered.Host.SimpleStateM6} {draws : Draws}
+private theorem mod_tx_owner_implies_top_pair {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {pre : Layered.Host.SimpleStateM6} {draws : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    {j : InputId} {s : parse.Input} {cp : ModuleTokenId} {mcp : parse.artifact.ModuleCheckpoint}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    {j : InputId} {s : parse.Input} {cp : MultiProcess.ModuleTokenId} {mcp : parse.artifact.ModuleCheckpoint}
     (hFk : F[k]? = some tr)
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
-    (hsync : AcceptedSyncM6 (kPre j) (acceptedDagState F W ms ren k i j))
-    (hcp : cpStackPre j = cpStackAt tr i j)
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hsync : AcceptedSyncM6 (kPre j) (MultiProcess.settledDeclsState F W ms ren k i j))
+    (hcp : cpStackPre j = MultiProcess.cpStackAt tr i j)
     (live : pre.inputs j = some s) (hmodTok : pre.modTokens cp = some mcp)
     (htx : s.transaction = some mcp.module.owner) :
     ∃ mIn mOut ms0 smIn smOut srest cpRest,
@@ -5215,17 +4909,17 @@ private theorem mod_tx_owner_implies_top_pair {F : List TranscriptM6} {W : DagWi
               cases hmp with
               | session hmInS _ =>
                 exfalso
-                have hlenSaved : (acceptedDagState F W ms ren k i j).saved.length = (kPre j).marks.length :=
+                have hlenSaved : (MultiProcess.settledDeclsState F W ms ren k i j).saved.length = (kPre j).marks.length :=
                   hsync.savedLen
                 have h0 := (hsync.savedAt 0 (by rw [hkm]; simp)).1
-                have hsv0 : (acceptedDagState F W ms ren k i j).saved[0]? =
-                    some ((acceptedDagState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)) :=
+                have hsv0 : (MultiProcess.settledDeclsState F W ms ren k i j).saved[0]? =
+                    some ((MultiProcess.settledDeclsState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)) :=
                   List.getElem?_eq_getElem _
-                have hmap0 : ((acceptedDagState F W ms ren k i j).saved.map Prod.fst)[0]? =
-                    some ((acceptedDagState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)).1 := by
+                have hmap0 : ((MultiProcess.settledDeclsState F W ms ren k i j).saved.map Prod.fst)[0]? =
+                    some ((MultiProcess.settledDeclsState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)).1 := by
                   rw [List.getElem?_map, hsv0]; rfl
                 rw [acceptedDagState_saved F W ms ren k i j tr hFk, ← hcp, hcpList] at hmap0
-                have htag : ((acceptedDagState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)).1 =
+                have htag : ((MultiProcess.settledDeclsState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)).1 =
                     .modInner cp := Option.some.inj hmap0.symm
                 have hmk0 : ((kPre j).marks[0]'(by rw [hkm]; simp)).kind = .session := by
                   simp [hkm, hmInS]
@@ -5238,22 +4932,22 @@ private theorem mod_tx_owner_implies_top_pair {F : List TranscriptM6} {W : DagWi
               hmInK, hmOutK, hsmInCp.symm, hsmOutCp.symm⟩
 
 /-- Simple-host single-step proof for `.nameNativeModule` (both `Ok` and `Err`, poisoned or healthy). -/
-private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {idx : U32} {nm : String}
-    {ret : CallReturnM6 (.nameNativeModule j idx nm)}
+private theorem dag_step_local_nameNative {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {idx : U32} {nm : String}
+    {ret : MultiProcess.CallReturn (.nameNativeModule j idx nm)}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.nameNativeModule j idx nm, ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.nameNativeModule j idx nm, ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.nameNativeModule j idx nm, ret⟩ post draws' kPre cpStackPre := by
@@ -5272,7 +4966,7 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
         k'.entries = (kPre j).entries ∧ k'.marks = (kPre j).marks ∧
         k'.artifacts = (kPre j).artifacts ∧ k'.failed = (kPre j).failed ∧
         Model.KM.Inv k' ∧ QuotEqNameM6 k' ∧
-        Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
+        Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' ∧
         ModOuterBoundsArtifacts k' ∧
         ArenasExtend s out ∧
         (if k'.failed then RepMFailed out k' (gPre j) (ctrPre j)
@@ -5292,11 +4986,11 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
           (fun fm hf => by rw [hl.views.nativeIndicesFlatNone] at hf; cases hf)
           (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
         obtain ⟨k', hExtF, _, hstepK, hrep'⟩ :=
-          name_native_module_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 (abi_strToUTF8_eq nm hn) hcall
+          name_native_module_sim (blake3 := MultiProcess.blake3) hl (hsim.allModelInv j).1 (abi_strToUTF8_eq nm hn) hcall
         have hinv' : Model.KM.Inv k' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
         have hstepInfo : k'.entries = (kPre j).entries ∧ k'.marks = (kPre j).marks ∧
             k'.artifacts = (kPre j).artifacts ∧ k'.failed = false ∧ k'.isRoot = (kPre j).isRoot ∧
-            Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' := by
+            Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' := by
           have hcert := (hsim.allModelInv j).2.2
           cases ret with
           | Ok u =>
@@ -5316,26 +5010,26 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
     obtain ⟨k', hkEnt, hkMks, hkArt, hkFail, hinv', hquot', hcert', hmodB', hExtF, hrep'⟩ := hstepCore
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hcpEq : ∀ x, cpStep x ⟨.nameNativeModule j idx nm, ret⟩ (cpStackPre x) = cpStackPre x := by
-      intro x; unfold cpStep; split <;> rfl
-    have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-      intro x; conv_lhs => rw [acceptedDagState]
-      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, stepOwn]
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.nameNativeModule j idx nm, ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep; split <;> rfl
+    have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, MultiProcess.stepOwn]
       by_cases h : ¬ (some j = some x) <;> simp [h]
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
     have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
       intro x hne
       rw [hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
-    have hsync' : AcceptedSyncM6 k' (acceptedDagState F W ms ren k i j) := by
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
+    have hsync' : AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k i j) := by
       have hs0 := hsync j
       have htoK : k'.toK.entries = (kPre j).toK.entries := by simp [Model.KM.toK, hkEnt]
       exact
@@ -5355,7 +5049,7 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
       have hpreInp : ∀ x inpX, (pre.updateInput j out).inputs x = some inpX →
           ∃ inp0, pre.inputs x = some inp0 := by
         intro x inpX hx
-        simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+        simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
         by_cases hxj : x = j
         · subst hxj; exact ⟨s, live⟩
         · simp only [hxj, ↓reduceIte] at hx; exact ⟨inpX, hx⟩
@@ -5364,10 +5058,10 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
             have hfx := hsim.freshInputs x hx
             have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
             refine ⟨?_, ?_, hfx.2.2.1, hfx.2.2.2.1, hfx.2.2.2.2⟩
-            · simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+            · simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
             · simpa only [Function.update_of_ne hne] using hfx.2.1
           liveInv := fun x inpX hx => by
-            simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+            simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
             by_cases hxj : x = j
             · subst hxj; simp only [↓reduceIte] at hx; cases Option.some.inj hx
               simpa only [Function.update_self] using hrep'
@@ -5413,11 +5107,11 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
     · intro x; unfold ModelEventSimM6
       by_cases hxj : x = j
       · subst x
-        simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+        simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
           Function.update_self, Model.KM.toK, hkEnt, hkFail]
         exact ⟨trivial, id⟩
-      · have hne' : ¬ (EventM6.input? ⟨.nameNativeModule j idx nm, ret⟩ = some x) := by
-          simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.nameNativeModule j idx nm, ret⟩ = some x) := by
+          simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
     · refine
         { built := fun _ _ h => by cases h
@@ -5426,9 +5120,9 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
           kept := fun x _ => by
             by_cases hxj : x = j
             · subst x; rw [hmsJ, hmsPre.1 j s live]; exact meaningOfInput_le_of_arenasExtend hExtF
-            · rw [hmsOther x hxj]; exact Meaning.le_refl _
+            · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
           otherInput := fun x hx => by
-            have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+            have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
             exact hmsOther x hne
           restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
           declared := fun _ _ h => by cases h
@@ -5450,23 +5144,23 @@ private theorem dag_step_local_nameNative {F : List TranscriptM6} {W : DagWiring
     · intro _ _ _ _ _ h; cases h
 
 /-- Simple-host single-step proof for `.enterRootView` (both `Ok` and `Err`, poisoned or healthy). -/
-private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {idx : U32} {nm : String}
+private theorem dag_step_local_enterRootView {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {idx : U32} {nm : String}
     {imports : List U32} {mask : List (U32 × U32)}
-    {ret : CallReturnM6 (.enterRootView j idx nm imports mask)}
+    {ret : MultiProcess.CallReturn (.enterRootView j idx nm imports mask)}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.enterRootView j idx nm imports mask, ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.enterRootView j idx nm imports mask, ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.enterRootView j idx nm imports mask, ret⟩ post draws' kPre cpStackPre := by
@@ -5482,12 +5176,12 @@ private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWir
     have hrun' := run
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     obtain ⟨k', g', axioms, hExtF, _, hgMarksRel, hstepK, hrep'⟩ :=
-      enter_root_view_twin_sim (blake3 := blake3M6) (hsim.liveInv j s live) (hsim.allModelInv j).1
+      enter_root_view_twin_sim (blake3 := MultiProcess.blake3) (hsim.liveInv j s live) (hsim.allModelInv j).1
         (abi_strToUTF8_eq nm hn) (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
     have hinv' : Model.KM.Inv k' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
     have hstepInfo : k'.entries = (kPre j).entries ∧ k'.marks = (kPre j).marks ∧
         k'.artifacts = (kPre j).artifacts ∧ k'.failed = (kPre j).failed ∧ k'.isRoot = (kPre j).isRoot ∧
-        Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' := by
+        Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' := by
       have hcert := (hsim.allModelInv j).2.2
       cases ret with
       | Ok u =>
@@ -5505,26 +5199,26 @@ private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWir
       rw [hkMks] at hm0; rw [hkArt] at hp; exact hsim.modOuterBound j m hm0 hk p hp
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hcpEq : ∀ x, cpStep x ⟨.enterRootView j idx nm imports mask, ret⟩ (cpStackPre x) = cpStackPre x := by
-      intro x; unfold cpStep; split <;> rfl
-    have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-      intro x; conv_lhs => rw [acceptedDagState]
-      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, stepOwn]
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.enterRootView j idx nm imports mask, ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep; split <;> rfl
+    have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, MultiProcess.stepOwn]
       by_cases h : ¬ (some j = some x) <;> simp [h]
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
     have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
       intro x hne
       rw [hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
-    have hsync' : AcceptedSyncM6 k' (acceptedDagState F W ms ren k i j) := by
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
+    have hsync' : AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k i j) := by
       have hs0 := hsync j
       have htoK : k'.toK.entries = (kPre j).toK.entries := by simp [Model.KM.toK, hkEnt]
       exact
@@ -5563,7 +5257,7 @@ private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWir
       have hpreInp : ∀ x inpX, (pre.updateInput j out).inputs x = some inpX →
           (x = j ∧ inpX = out) ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
         intro x inpX hx
-        simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+        simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
         by_cases hxj : x = j
         · subst hxj; simp only [↓reduceIte] at hx; exact Or.inl ⟨rfl, (Option.some.inj hx).symm⟩
         · simp only [hxj, ↓reduceIte] at hx; exact Or.inr ⟨hxj, hx⟩
@@ -5572,7 +5266,7 @@ private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWir
             have hfx := hsim.freshInputs x hx
             have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
             refine ⟨?_, ?_, ?_, hfx.2.2.2.1, hfx.2.2.2.2⟩
-            · simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+            · simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
             · simpa only [Function.update_of_ne hne] using hfx.2.1
             · simpa only [Function.update_of_ne hne] using hfx.2.2.1
           liveInv := fun x inpX hx => by
@@ -5645,11 +5339,11 @@ private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWir
     · intro x; unfold ModelEventSimM6
       by_cases hxj : x = j
       · subst x
-        simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+        simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
           Function.update_self, Model.KM.toK, hkEnt, hkFail]
         exact ⟨trivial, id⟩
-      · have hne' : ¬ (EventM6.input? ⟨.enterRootView j idx nm imports mask, ret⟩ = some x) := by
-          simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.enterRootView j idx nm imports mask, ret⟩ = some x) := by
+          simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
     · refine
         { built := fun _ _ h => by cases h
@@ -5658,9 +5352,9 @@ private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWir
           kept := fun x _ => by
             by_cases hxj : x = j
             · subst x; rw [hmsJ, hmsPre.1 j s live]; exact meaningOfInput_le_of_arenasExtend hExtF
-            · rw [hmsOther x hxj]; exact Meaning.le_refl _
+            · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
           otherInput := fun x hx => by
-            have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+            have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
             exact hmsOther x hne
           restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
           declared := fun _ _ h => by cases h
@@ -5689,9 +5383,9 @@ private theorem dag_step_local_enterRootView {F : List TranscriptM6} {W : DagWir
 
 /-- `AcceptedSyncM6` after popping the top paired `(modInner, modOuter)` checkpoints by truncating
 to `mOut.len` (shared by `rollbackModuleArtifact Ok` and owned `commitModuleArtifact Err`). -/
-private theorem acceptedSyncM6_of_modRollback {k : Model.KM} {st : AcceptedStateM6}
+private theorem acceptedSyncM6_of_modRollback {k : Model.KM} {st : MultiProcess.SettledState}
     {mIn mOut : Model.Mark} {ms0 : List Model.Mark}
-    {sv0 sv1 : OpenCp × List (Model.Decl × Bool)} {restSv : List (OpenCp × List (Model.Decl × Bool))}
+    {sv0 sv1 : MultiProcess.OpenCheckpoint × List (Model.Decl × Bool)} {restSv : List (MultiProcess.OpenCheckpoint × List (Model.Decl × Bool))}
     (hsync : AcceptedSyncM6 k st)
     (hkm : k.marks = mIn :: mOut :: ms0)
     (hdesc : (k.marks.map (·.len)).Pairwise (· ≥ ·))
@@ -5763,27 +5457,27 @@ private theorem acceptedSyncM6_of_modRollback {k : Model.KM} {st : AcceptedState
 
 /-- Simple-host single-step proof for `.rollbackModuleArtifact` (both `Ok ()` double-rollback
 and `Err` unowned refusal). -/
-private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {cp : ModuleTokenId}
-    {ret : CallReturnM6 (.rollbackModuleArtifact j cp)}
+private theorem dag_step_local_rollbackModule {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {cp : MultiProcess.ModuleTokenId}
+    {ret : MultiProcess.CallReturn (.rollbackModuleArtifact j cp)}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.rollbackModuleArtifact j cp, ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.rollbackModuleArtifact j cp, ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
-    (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
+    (hcp : ∀ iid, cpStackPre iid = MultiProcess.cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
-    (huniqRoll : ∀ j₁ j₂ iid, (⟨.rollbackModuleArtifact j cp, ret⟩ : EventM6).input? = some iid →
-      RollsBackToM6 tr i j₁ → RollsBackToM6 tr i j₂ → j₁ = j₂) :
+    (huniqRoll : ∀ j₁ j₂ iid, (⟨.rollbackModuleArtifact j cp, ret⟩ : MultiProcess.Event).input? = some iid →
+      MultiProcess.RollsBackTo tr i j₁ → MultiProcess.RollsBackTo tr i j₂ → j₁ = j₂) :
     DagStepPost F W ms ren k i tr ⟨.rollbackModuleArtifact j cp, ret⟩ post draws' kPre cpStackPre := by
   classical
   cases hstep with
@@ -5814,19 +5508,19 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
       intro x hne
       rw [hmsPost, hpost]
       simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-        setFnM6, hne, ↓reduceIte]
+        MultiProcess.setFn, hne, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
       rw [hmsPost, hpost]
       simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-        setFnM6, ↓reduceIte]
+        MultiProcess.setFn, ↓reduceIte]
     have hmodDrop : ∀ m c, ((pre.updateInput j out).dropModToken cp).modTokens m = some c →
         pre.modTokens m = some c := by
       intro m c hm
       simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-        setFnM6] at hm
+        MultiProcess.setFn] at hm
       by_cases hmc : m = cp
       · simp [hmc] at hm
       · simp only [hmc, ↓reduceIte] at hm; exact hm
@@ -5838,17 +5532,17 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
       · exact .inr ⟨m, mc, hmodDrop m mc hm, heq⟩
     cases ret with
     | Err e =>
-      obtain ⟨_, _, _, herr⟩ := rollback_module_artifact_sim (blake3 := blake3M6)
+      obtain ⟨_, _, _, herr⟩ := rollback_module_artifact_sim (blake3 := MultiProcess.blake3)
         (hsim.liveInv j s live) (hsim.allModelInv j).1 hkind hcall
       obtain ⟨_, houtEq⟩ := herr e rfl
       rw [houtEq] at hpost hmsJ hmodDrop hheldDrop
-      have hcpEq : ∀ x, cpStep x ⟨.rollbackModuleArtifact j cp, .Err e⟩ (cpStackPre x) = cpStackPre x := by
-        intro x; unfold cpStep; split <;> rfl
-      have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-        intro x; conv_lhs => rw [acceptedDagState]
-        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, stepOwn]
+      have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.rollbackModuleArtifact j cp, .Err e⟩ (cpStackPre x) = cpStackPre x := by
+        intro x; unfold MultiProcess.cpStep; split <;> rfl
+      have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+        intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+        simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, MultiProcess.stepOwn]
         by_cases h : ¬ (some j = some x) <;> simp [h]
-      have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+      have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
         intro j0 ⟨ev', hev', h⟩
         rw [hevAt] at hev'; cases Option.some.inj hev'
         rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -5859,7 +5553,7 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
             pre.inputs x = some inpX := by
           intro x inpX hx
           simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-            setFnM6] at hx
+            MultiProcess.setFn] at hx
           by_cases hxj : x = j
           · subst hxj; simp only [↓reduceIte, Option.some.injEq] at hx; subst hx; exact live
           · simp only [hxj, ↓reduceIte] at hx; exact hx
@@ -5869,7 +5563,7 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
               have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
               refine ⟨?_, hfx.2.1, hfx.2.2.1, hfx.2.2.2.1, hfx.2.2.2.2⟩
               simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-                setFnM6, hne, ↓reduceIte]
+                MultiProcess.setFn, hne, ↓reduceIte]
               exact hfx.1
             liveInv := fun x inpX hx => hsim.liveInv x inpX (hpreInp x inpX hx)
             allModelInv := hsim.allModelInv
@@ -5912,10 +5606,10 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
             named := fun _ _ _ h => by cases h
             kept := fun x _ => by
               by_cases hxj : x = j
-              · subst x; rw [hmsJ, hmsPre.1 j s live]; exact Meaning.le_refl _
-              · rw [hmsOther x hxj]; exact Meaning.le_refl _
+              · subst x; rw [hmsJ, hmsPre.1 j s live]; exact HandleInterp.le_refl _
+              · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
             otherInput := fun x hx => by
-              have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+              have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
               exact hmsOther x hne
             restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
             declared := fun _ _ h => by cases h
@@ -5947,7 +5641,7 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
       obtain ⟨mIn, mOut, ms0, smIn, smOut, srest, cpRest, hkm, hgm, hcpList, hmInK, hmOutK, hsmInCp, hsmOutCp⟩ :=
         mod_tx_owner_implies_top_pair hFk hsim (hsync j) (hcp j) live hmodTok htx
       obtain ⟨_, hExtFwd, hExtBwd, g', hg'Marks, hrep'⟩ :=
-        rollback_module_artifact_exact (blake3 := blake3M6) (hsim.liveInv j s live) (hsim.allModelInv j).1
+        rollback_module_artifact_exact (blake3 := MultiProcess.blake3) (hsim.liveInv j s live) (hsim.allModelInv j).1
           hkm hgm hmInK hmOutK hsmInCp hsmOutCp hrb1 hcall2
       let k' : Model.KM :=
         { kPre j with
@@ -5957,12 +5651,12 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
           failed := false
           view := mOut.view
           masked := mOut.masked }
-      have hstepK : Model.KM.Step blake3M6 (kPre j) .rollbackModule .ok k' :=
+      have hstepK : Model.KM.Step MultiProcess.blake3 (kPre j) .rollbackModule .ok k' :=
         Model.KM.Step.rollbackModule hkm hmInK hmOutK
       have hinv' : Model.KM.Inv k' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
       have hquot' : QuotEqNameM6 k' := fun e he =>
         (hsim.allModelInv j).2.1 e (List.mem_of_mem_take he)
-      have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' :=
+      have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' :=
         (hsim.allModelInv j).2.2.of_truncate (hsim.allModelInv j).1
           (by rw [hkm]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..))
       have hmodB' : ModOuterBoundsArtifacts k' := by
@@ -5972,21 +5666,21 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
         exact hsim.modOuterBound j m hm0 hk p hp0
       have hmeanEq : meaningOfInput out = meaningOfInput smOut.inpC :=
         meaningOfInput_eq_of_mutual_arenasExtend hExtBwd hExtFwd
-      have hcpPost : ∀ x, cpStep x ⟨.rollbackModuleArtifact j cp, .Ok ()⟩ (cpStackPre x) =
+      have hcpPost : ∀ x, MultiProcess.cpStep x ⟨.rollbackModuleArtifact j cp, .Ok ()⟩ (cpStackPre x) =
           Function.update cpStackPre j cpRest x := by
         intro x
         by_cases hxj : x = j
         · subst x
-          simp only [cpStep, EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+          simp only [MultiProcess.cpStep, MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
             hcpList, Function.update_self, and_self]
-        · have hne' : ¬ (EventM6.input? ⟨.rollbackModuleArtifact j cp, .Ok ()⟩ = some x) := by
-            simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
-          simp only [cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
+        · have hne' : ¬ (MultiProcess.Event.input? ⟨.rollbackModuleArtifact j cp, .Ok ()⟩ = some x) := by
+            simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
+          simp only [MultiProcess.cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
       -- Unpack `st.saved` at `j` from `acceptedDagState_saved`
-      have hsavedMap : (acceptedDagState F W ms ren k i j).saved.map Prod.fst =
+      have hsavedMap : (MultiProcess.settledDeclsState F W ms ren k i j).saved.map Prod.fst =
           .modInner cp :: .modOuter cp :: cpRest := by
         rw [acceptedDagState_saved F W ms ren k i j tr hFk, ← hcp j, hcpList]
-      cases hstSaved : (acceptedDagState F W ms ren k i j).saved with
+      cases hstSaved : (MultiProcess.settledDeclsState F W ms ren k i j).saved with
       | nil => rw [hstSaved] at hsavedMap; cases hsavedMap
       | cons sv0 restSv1 =>
         cases restSv1 with
@@ -5995,19 +5689,19 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
           rw [hstSaved] at hsavedMap
           simp only [List.map_cons, List.cons.injEq] at hsavedMap
           obtain ⟨hsv0Fst, hsv1Fst, hrestSvMap⟩ := hsavedMap
-          have haccJ : acceptedDagState F W ms ren k (i + 1) j = ⟨sv1.2, restSv⟩ := by
-            conv_lhs => rw [acceptedDagState]
-            simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
-              ne_eq, not_true_eq_false, ↓reduceIte, stepOwn, hstSaved]
+          have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = ⟨sv1.2, restSv⟩ := by
+            conv_lhs => rw [MultiProcess.settledDeclsState]
+            simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
+              ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn, hstSaved]
             rcases sv0 with ⟨a0, b0⟩; rcases sv1 with ⟨a1, b1⟩
             dsimp only at hsv0Fst hsv1Fst
             rw [hsv0Fst, hsv1Fst]
             simp
-          have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-              acceptedDagState F W ms ren k i x := by
+          have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+              MultiProcess.settledDeclsState F W ms ren k i x := by
             intro x hne
-            conv_lhs => rw [acceptedDagState]
-            simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+            conv_lhs => rw [MultiProcess.settledDeclsState]
+            simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
               ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
           have hsync' : AcceptedSyncM6 k' ⟨sv1.2, restSv⟩ := by
             have hdesc : ((kPre j).marks.map (·.len)).Pairwise (· ≥ ·) := by
@@ -6016,7 +5710,7 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
               · exact hl.marks.model.markDesc
               · exact hl.marks.model.markDesc
             exact acceptedSyncM6_of_modRollback (hsync j) hkm hdesc hstSaved
-          have hisRoll : IsRollbackAtM6 tr i :=
+          have hisRoll : MultiProcess.IsRollbackAt tr i :=
             ⟨_, hevAt, Or.inr (Or.inl ⟨j, cp, rfl⟩)⟩
           refine ⟨ren ⟨k, i⟩, Function.update kPre j k', Function.update gPre j g',
             Function.update cpStackPre j cpRest, ctrPre, fmPre, fmsPre,
@@ -6026,7 +5720,7 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
                 (x = j ∧ inpX = out) ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
               intro x inpX hx
               simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-                setFnM6] at hx
+                MultiProcess.setFn] at hx
               by_cases hxj : x = j
               · subst hxj; simp only [↓reduceIte] at hx; exact .inl ⟨rfl, (Option.some.inj hx).symm⟩
               · simp only [hxj, ↓reduceIte] at hx; exact .inr ⟨hxj, hx⟩
@@ -6036,7 +5730,7 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
                   have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
                   refine ⟨?_, ?_, ?_, ?_, hfx.2.2.2.2⟩
                   · simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-                      setFnM6, hne, ↓reduceIte]; exact hfx.1
+                      MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
                   · simpa only [Function.update_of_ne hne] using hfx.2.1
                   · simpa only [Function.update_of_ne hne] using hfx.2.2.1
                   · simpa only [Function.update_of_ne hne] using hfx.2.2.2.1
@@ -6118,9 +5812,9 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
             · rw [Function.update_of_ne hxj, haccOther x hxj]; exact hsync x
           · intro x; unfold ModelEventSimM6
             by_cases hxj : x = j
-            · subst x; simp [EventM6.input?, CallM6.targetInput]
-            · have hne' : ¬ (EventM6.input? ⟨.rollbackModuleArtifact j cp, .Ok ()⟩ = some x) := by
-                simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+            · subst x; simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput]
+            · have hne' : ¬ (MultiProcess.Event.input? ⟨.rollbackModuleArtifact j cp, .Ok ()⟩ = some x) := by
+                simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
               simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
           · refine
               { built := fun _ _ h => by cases h
@@ -6130,19 +5824,19 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
                   by_cases hxj : x = j
                   · subst x
                     rcases hx with hne | hnoR
-                    · exact absurd (by simp [EventM6.input?, CallM6.targetInput]) hne
+                    · exact absurd (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput]) hne
                     · exact absurd hisRoll hnoR
-                  · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                  · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
                 otherInput := fun x hx => by
-                  have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+                  have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
                   exact hmsOther x hne
                 restored := fun j0 iid hinp hroll0 => by
-                  have hxj : iid = j := Option.some.inj (by simpa [EventM6.input?, CallM6.targetInput] using hinp.symm)
+                  have hxj : iid = j := Option.some.inj (by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput] using hinp.symm)
                   subst iid
                   obtain ⟨j1, hj1, hm1, hcp1⟩ := hmarks j 1 smOut (by rw [hgm]; rfl)
                   rw [hcpList] at hcp1
                   obtain ⟨M1, htr1⟩ := hcp1
-                  have hroll1 : RollsBackToM6 tr i j1 :=
+                  have hroll1 : MultiProcess.RollsBackTo tr i j1 :=
                     ⟨_, hevAt, Or.inr ⟨j, cp, M1, Or.inl rfl, htr1⟩⟩
                   have hjEq : j0 = j1 := huniqRoll j0 j1 j hinp hroll0 hroll1
                   subst hjEq
@@ -6171,7 +5865,7 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
             by_cases hxj : x = j
             · subst x
               rcases hx with hne | hnoR
-              · exact absurd (by simp [EventM6.input?, CallM6.targetInput]) hne
+              · exact absurd (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput]) hne
               · exact absurd hisRoll hnoR
             · rw [Function.update_of_ne hxj, haccOther x hxj]; exact ⟨le_rfl, rfl⟩
           · intro _ _ _ _ _ _ h; cases h
@@ -6179,22 +5873,22 @@ private theorem dag_step_local_rollbackModule {F : List TranscriptM6} {W : DagWi
 
 /-- Simple-host single-step proof for `.beginModuleArtifact` (both `Ok mid` opening the paired
 `(modInner, modOuter)` checkpoints and `Err` refusal across all three refusal exits / poisoned input). -/
-private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {arg : AbiModuleArg}
-    {ret : CallReturnM6 (.beginModuleArtifact j arg)}
+private theorem dag_step_local_beginModule {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {arg : MultiProcess.AbiModuleArg}
+    {ret : MultiProcess.CallReturn (.beginModuleArtifact j arg)}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.beginModuleArtifact j arg, ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.beginModuleArtifact j arg, ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (hlt : CpStackTokensLt pre cpStackPre) :
@@ -6212,7 +5906,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -6227,13 +5921,13 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
           have hpost : post = pre.updateInput j s' := (Option.some.inj leave).symm
           have herrCore : ∃ k' g',
               Model.KM.Inv k' ∧ QuotEqNameM6 k' ∧
-              Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
+              Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' ∧
               ModOuterBoundsArtifacts k' ∧
-              AcceptedSyncM6 k' (acceptedDagState F W ms ren k i j) ∧
+              AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k i j) ∧
               (k'.toK.entries = (kPre j).toK.entries ∨ k'.toK.entries = (kPre j).flushed.toK.entries) ∧
               ((kPre j).failed = true → k'.failed = true ∧ k'.toK.entries = (kPre j).toK.entries) ∧
-              (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-                k'.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) ∧
+              (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+                k'.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) ∧
               ArenasExtend s s' ∧
               (g'.marks = (gPre j).marks ∨ g'.marks = (gPre j).marks.map EnterViewProof.clearMarkDeps) ∧
               (if k'.failed then RepMFailed s' k' g' (ctrPre j) else RepM s' k' g' (ctrPre j)) := by
@@ -6251,7 +5945,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
               simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
               obtain ⟨M, hmod⟩ := denotesModuleArg_of_atABI hl hat
               obtain ⟨k', g', ctr', _, hExt, _, herr⟩ :=
-                begin_module_artifact_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 hmod
+                begin_module_artifact_sim (blake3 := MultiProcess.blake3) hl (hsim.allModelInv j).1 hmod
                   (hsim.tokens.ctrDrawn j) replies hrun'
               obtain ⟨hctrEq, hgm, hstepK, hokRep, hfailRep⟩ := herr e rfl
               subst hctrEq
@@ -6265,7 +5959,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                 exact ⟨kPre j, g', hinv', (hsim.allModelInv j).2.1, (hsim.allModelInv j).2.2, hsim.modOuterBound j,
                   hsync j, .inl rfl, (fun h => nomatch h), rfl, hExt, hgm, hrep'⟩
               | beginModuleRefusedInFlush =>
-                have hsyncF : AcceptedSyncM6 { kPre j with failed := true } (acceptedDagState F W ms ren k i j) :=
+                have hsyncF : AcceptedSyncM6 { kPre j with failed := true } (MultiProcess.settledDeclsState F W ms ren k i j) :=
                   ⟨(hsync j).declsEq, (hsync j).settledPrefix, (hsync j).settledLeChecked,
                     (hsync j).savedLen, (hsync j).savedAt⟩
                 exact ⟨{ kPre j with failed := true }, g', hinv', (hsim.allModelInv j).2.1, (hsim.allModelInv j).2.2,
@@ -6277,8 +5971,8 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                   simp only [Model.KM.flushed, List.mem_map] at he0
                   obtain ⟨e1, he1, rfl⟩ := he0
                   exact (hsim.allModelInv j).2.1 e1 he1
-                have htakeFl : (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-                    (kPre j).flushed.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) := by
+                have htakeFl : (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+                    (kPre j).flushed.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) := by
                   rw [Model.KM.toK_flushed]
                   exact (Leap.Statement.flushed_take_of_le (hsync j).settledLeChecked).symm
                 exact ⟨(kPre j).flushed, g', hinv', hquotFl, (hsim.allModelInv j).2.2.of_flushed,
@@ -6286,20 +5980,20 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                   (fun h => nomatch h), htakeFl, hExt, hgm, hrep'⟩
           obtain ⟨k', g', hinv', hquot', hcert', hmodB', hsync', hentDisj, hfailPres, htakeEq, hExt, hgm, hrep'⟩ :=
             herrCore
-          have hcpEq : ∀ x, cpStep x ⟨.beginModuleArtifact j arg, .Err e⟩ (cpStackPre x) = cpStackPre x := by
-            intro x; unfold cpStep; split <;> rfl
-          have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-            intro x; conv_lhs => rw [acceptedDagState]
-            simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, stepOwn]
+          have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.beginModuleArtifact j arg, .Err e⟩ (cpStackPre x) = cpStackPre x := by
+            intro x; unfold MultiProcess.cpStep; split <;> rfl
+          have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+            intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+            simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, MultiProcess.stepOwn]
             by_cases h : ¬ (some j = some x) <;> simp [h]
           have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
             intro x hne; rw [hmsPost, hpost]
-            simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+            simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
             cases hx : pre.inputs x with
             | none => rfl
             | some inpX => exact (hmsPre.1 x inpX hx).symm
           have hmsJ : ms k (i + 1) j = meaningOfInput s' := by
-            rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+            rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
           have hgMarkAt : ∀ (pos : Nat) (m : SavedMark), g'.marks[pos]? = some m →
               ∃ m0 : SavedMark, (gPre j).marks[pos]? = some m0 ∧ m.cp = m0.cp ∧ m.tokenId = m0.tokenId ∧
                 meaningOfInput m.inpC = meaningOfInput m0.inpC := by
@@ -6322,7 +6016,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
             have hpreInp : ∀ x inpX, (pre.updateInput j s').inputs x = some inpX →
                 (x = j ∧ inpX = s') ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
               intro x inpX hx
-              simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+              simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
               by_cases hxj : x = j
               · subst hxj; simp only [↓reduceIte] at hx; exact .inl ⟨rfl, (Option.some.inj hx).symm⟩
               · simp only [hxj, ↓reduceIte] at hx; exact .inr ⟨hxj, hx⟩
@@ -6331,7 +6025,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                   have hfx := hsim.freshInputs x hx
                   have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
                   refine ⟨?_, ?_, ?_, hfx.2.2.2.1, hfx.2.2.2.2⟩
-                  · simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+                  · simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
                   · simpa only [Function.update_of_ne hne] using hfx.2.1
                   · simpa only [Function.update_of_ne hne] using hfx.2.2.1
                 liveInv := fun x inpX hx => by
@@ -6405,11 +6099,11 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
           · intro x; unfold ModelEventSimM6
             by_cases hxj : x = j
             · subst x
-              simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+              simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
                 Function.update_self]
               exact ⟨hentDisj, hfailPres⟩
-            · have hne' : ¬ (EventM6.input? ⟨.beginModuleArtifact j arg, .Err e⟩ = some x) := by
-                simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+            · have hne' : ¬ (MultiProcess.Event.input? ⟨.beginModuleArtifact j arg, .Err e⟩ = some x) := by
+                simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
               simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
           · refine
               { built := fun _ _ h => by cases h
@@ -6418,9 +6112,9 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                 kept := fun x _ => by
                   by_cases hxj : x = j
                   · subst x; rw [hmsJ, hmsPre.1 j s live]; exact meaningOfInput_le_of_arenasExtend hExt
-                  · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                  · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
                 otherInput := fun x hx => by
-                  have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+                  have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
                   exact hmsOther x hne
                 restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
                 declared := fun _ _ h => by cases h
@@ -6468,7 +6162,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
             simpa only [hnotFailed, Bool.false_eq_true, ↓reduceIte] using hl
           obtain ⟨M, hmod⟩ := denotesModuleArg_of_atABI hrep hat
           obtain ⟨k', g', ctr', _, hExt, hok, _⟩ :=
-            begin_module_artifact_sim (blake3 := blake3M6) hrep (hsim.allModelInv j).1 hmod
+            begin_module_artifact_sim (blake3 := MultiProcess.blake3) hrep (hsim.allModelInv j).1 hmod
               (hsim.tokens.ctrDrawn j) replies hrun'
           obtain ⟨hfreshOut, hfreshIn, hltOwn, hinOut, hinIn, hctr'Eq,
             ⟨smIn, smOut, hg'Marks, hsmInCp, hsmOutCp, hExtOutF, hExtOutB, hExtInF, hExtInB⟩,
@@ -6484,7 +6178,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                             (kPre j).view, (kPre j).masked⟩ :: (kPre j).marks
                 view := some ⟨M.index, Model.closureOf (kPre j) M, false⟩
                 masked := Model.maskOf (kPre j).flushed M.partialAxioms }
-            have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kNew :=
+            have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) kNew :=
               (hsim.allModelInv j).2.2.of_flushed
             have hquot' : QuotEqNameM6 kNew := by
               intro e0 he0
@@ -6504,40 +6198,40 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
             have hmeanIn : meaningOfInput smIn.inpC = ms k i j := by
               rw [hmsPre.1 j s live]
               exact meaningOfInput_eq_of_mutual_arenasExtend hExtInB hExtInF
-            let cpJ' : List OpenCp := .modInner pre.nextModToken :: .modOuter pre.nextModToken :: cpStackPre j
-            have hcpPost : ∀ x, cpStep x ⟨.beginModuleArtifact j arg, .Ok pre.nextModToken⟩ (cpStackPre x) =
+            let cpJ' : List MultiProcess.OpenCheckpoint := .modInner pre.nextModToken :: .modOuter pre.nextModToken :: cpStackPre j
+            have hcpPost : ∀ x, MultiProcess.cpStep x ⟨.beginModuleArtifact j arg, .Ok pre.nextModToken⟩ (cpStackPre x) =
                 Function.update cpStackPre j cpJ' x := by
               intro x
               by_cases hxj : x = j
-              · subst x; simp [cpStep, EventM6.input?, CallM6.targetInput, cpJ']
-              · have hne' : ¬ (EventM6.input? ⟨.beginModuleArtifact j arg, .Ok pre.nextModToken⟩ = some x) := by
-                  simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
-                simp only [cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
-            have haccJ : acceptedDagState F W ms ren k (i + 1) j =
-                let st := (acceptedDagState F W ms ren k i j).settle
+              · subst x; simp [MultiProcess.cpStep, MultiProcess.Event.input?, MultiProcess.Call.targetInput, cpJ']
+              · have hne' : ¬ (MultiProcess.Event.input? ⟨.beginModuleArtifact j arg, .Ok pre.nextModToken⟩ = some x) := by
+                  simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
+                simp only [MultiProcess.cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
+            have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j =
+                let st := (MultiProcess.settledDeclsState F W ms ren k i j).settle
                 { st with saved := (.modInner pre.nextModToken, st.decls) ::
                     (.modOuter pre.nextModToken, st.decls) :: st.saved } := by
-              conv_lhs => rw [acceptedDagState]
-              simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
-                ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
-            have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-                acceptedDagState F W ms ren k i x := by
+              conv_lhs => rw [MultiProcess.settledDeclsState]
+              simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
+                ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
+            have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+                MultiProcess.settledDeclsState F W ms ren k i x := by
               intro x hne
-              conv_lhs => rw [acceptedDagState]
-              simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+              conv_lhs => rw [MultiProcess.settledDeclsState]
+              simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
                 ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
             have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
               intro x hne; rw [hmsPost, hpost]
               simp only [Layered.Host.SimpleStateM6.allocModToken, Layered.Host.SimpleStateM6.updateInput,
-                setFnM6, hne, ↓reduceIte]
+                MultiProcess.setFn, hne, ↓reduceIte]
               cases hx : pre.inputs x with
               | none => rfl
               | some inpX => exact (hmsPre.1 x inpX hx).symm
             have hmsJ : ms k (i + 1) j = meaningOfInput s' := by
               rw [hmsPost, hpost]
               simp only [Layered.Host.SimpleStateM6.allocModToken, Layered.Host.SimpleStateM6.updateInput,
-                setFnM6, ↓reduceIte]
-            have hsync' : AcceptedSyncM6 kNew (acceptedDagState F W ms ren k (i + 1) j) := by
+                MultiProcess.setFn, ↓reduceIte]
+            have hsync' : AcceptedSyncM6 kNew (MultiProcess.settledDeclsState F W ms ren k (i + 1) j) := by
               rw [haccJ]
               have hs0 := hsync j
               have hallChecked : ∀ e ∈ kNew.toK.entries, e.checked = true := by
@@ -6546,18 +6240,18 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                 obtain ⟨_, ⟨_, _, rfl⟩, rfl⟩ := he; rfl
               have hcpNew : Model.checkedPrefix kNew.toK.entries = kNew.toK.entries :=
                 Leap.Statement.takeWhile_eq_self_of_all hallChecked
-              have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+              have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
                 intro p hp
-                simp only [AcceptedStateM6.settle, List.mem_map] at hp
+                simp only [MultiProcess.SettledState.settle, List.mem_map] at hp
                 obtain ⟨_, _, rfl⟩ := hp; rfl
-              have hsc : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-                  (acceptedDagState F W ms ren k i j).settle.decls.length :=
+              have hsc : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+                  (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls.length :=
                 Leap.Statement.settledCount_of_all hallTrue
-              have hdecls' : (acceptedDagState F W ms ren k i j).settle.decls.map Prod.fst =
+              have hdecls' : (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls.map Prod.fst =
                   kNew.toK.entries.map (·.decl) := by
-                simpa only [kNew, AcceptedStateM6.settle, Model.KM.toK, Model.KM.flushed,
+                simpa only [kNew, MultiProcess.SettledState.settle, Model.KM.toK, Model.KM.flushed,
                   List.map_map, Function.comp_def] using hs0.declsEq
-              have hlenNew : (acceptedDagState F W ms ren k i j).settle.decls.length =
+              have hlenNew : (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls.length =
                   kNew.toK.entries.length := by
                 have := congrArg List.length hdecls'; simpa only [List.length_map] using this
               have hlenKNew : kNew.toK.entries.length = (kPre j).entries.length := by
@@ -6569,18 +6263,18 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                     exact ⟨fun _ => (List.getElem?_eq_some_iff.mp hp).1,
                       fun _ => hallTrue p (List.mem_of_getElem? hp)⟩
                   settledLeChecked := by rw [hsc, hcpNew, hlenNew]
-                  savedLen := by simp [kNew, AcceptedStateM6.settle, hs0.savedLen]
+                  savedLen := by simp [kNew, MultiProcess.SettledState.settle, hs0.savedLen]
                   savedAt := fun r hr => by
                     match r with
                     | 0 =>
                       refine ⟨trivial, ?_, hallTrue, ?_⟩
-                      · change (acceptedDagState F W ms ren k i j).settle.decls.map Prod.fst =
+                      · change (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls.map Prod.fst =
                             (kNew.toK.entries.take (kPre j).entries.length).map (·.decl)
                         rw [List.take_of_length_le (by rw [hlenKNew])]; exact hdecls'
                       · simp [kNew, hcpNew, hlenKNew]
                     | 1 =>
                       refine ⟨trivial, ?_, hallTrue, ?_⟩
-                      · change (acceptedDagState F W ms ren k i j).settle.decls.map Prod.fst =
+                      · change (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls.map Prod.fst =
                             (kNew.toK.entries.take (kPre j).entries.length).map (·.decl)
                         rw [List.take_of_length_le (by rw [hlenKNew])]; exact hdecls'
                       · simp [kNew, hcpNew, hlenKNew]
@@ -6594,7 +6288,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                         rw [Model.KM.toK_flushed]
                         exact Leap.Statement.flushed_take_of_le hle
                       refine ⟨htag, ?_, htrue, ?_⟩
-                      · change ((acceptedDagState F W ms ren k i j).saved[r]'(hs0.savedLen ▸ hr0)).2.map Prod.fst =
+                      · change ((MultiProcess.settledDeclsState F W ms ren k i j).saved[r]'(hs0.savedLen ▸ hr0)).2.map Prod.fst =
                             (kNew.toK.entries.take ((kPre j).marks[r]'hr0).len).map (·.decl)
                         rw [htakeFl]; exact htake
                       · rw [hcpNew, hlenKNew]
@@ -6633,7 +6327,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                   (x = j ∧ inpX = s') ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
                 intro x inpX hx
                 simp only [Layered.Host.SimpleStateM6.allocModToken, Layered.Host.SimpleStateM6.updateInput,
-                  setFnM6] at hx
+                  MultiProcess.setFn] at hx
                 by_cases hxj : x = j
                 · subst hxj; simp only [↓reduceIte] at hx; exact .inl ⟨rfl, (Option.some.inj hx).symm⟩
                 · simp only [hxj, ↓reduceIte] at hx; exact .inr ⟨hxj, hx⟩
@@ -6641,7 +6335,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                   (m = pre.nextModToken ∧ c = mcp) ∨ (m ≠ pre.nextModToken ∧ pre.modTokens m = some c) := by
                 intro m c hm
                 simp only [Layered.Host.SimpleStateM6.allocModToken, Layered.Host.SimpleStateM6.updateInput,
-                  setFnM6] at hm
+                  MultiProcess.setFn] at hm
                 by_cases hmn : m = pre.nextModToken
                 · subst hmn; simp only [↓reduceIte] at hm; exact .inl ⟨rfl, (Option.some.inj hm).symm⟩
                 · simp only [hmn, ↓reduceIte] at hm; exact .inr ⟨hmn, hm⟩
@@ -6651,7 +6345,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                     have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
                     refine ⟨?_, ?_, ?_, ?_, ?_⟩
                     · simp only [Layered.Host.SimpleStateM6.allocModToken, Layered.Host.SimpleStateM6.updateInput,
-                        setFnM6, hne, ↓reduceIte]; exact hfx.1
+                        MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
                     · simpa only [Function.update_of_ne hne] using hfx.2.1
                     · simpa only [Function.update_of_ne hne] using hfx.2.2.1
                     · simpa only [Function.update_of_ne hne] using hfx.2.2.2.1
@@ -6751,7 +6445,7 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                             match pos with
                             | 0 =>
                               simp only [cpJ', List.getElem?_cons_zero, Option.some.injEq,
-                                OpenCp.modInner.injEq] at a1
+                                MultiProcess.OpenCheckpoint.modInner.injEq] at a1
                               subst a1
                               simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
                                 Option.some.injEq] at hmIn hmOut
@@ -6854,10 +6548,10 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
             · intro x; unfold ModelEventSimM6
               by_cases hxj : x = j
               · subst x
-                simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+                simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
                   Function.update_self, kNew, Model.KM.flushed, Model.KM.toK, hnotFailed, and_self]
-              · have hne' : ¬ (EventM6.input? ⟨.beginModuleArtifact j arg, .Ok pre.nextModToken⟩ = some x) := by
-                  simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+              · have hne' : ¬ (MultiProcess.Event.input? ⟨.beginModuleArtifact j arg, .Ok pre.nextModToken⟩ = some x) := by
+                  simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
                 simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
             · refine
                 { built := fun _ _ h => by cases h
@@ -6866,9 +6560,9 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
                   kept := fun x _ => by
                     by_cases hxj : x = j
                     · subst x; rw [hmsJ, hmsPre.1 j s live]; exact meaningOfInput_le_of_arenasExtend hExt
-                    · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                    · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
                   otherInput := fun x hx => by
-                    have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+                    have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
                     exact hmsOther x hne
                   restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
                   declared := fun _ _ h => by cases h
@@ -6909,15 +6603,15 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
               by_cases hxj : x = j
               · subst x
                 rw [Function.update_self, haccJ]
-                have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+                have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
                   intro p hp
-                  simp only [AcceptedStateM6.settle, List.mem_map] at hp
+                  simp only [MultiProcess.SettledState.settle, List.mem_map] at hp
                   obtain ⟨_, _, rfl⟩ := hp; rfl
-                have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-                    (acceptedDagState F W ms ren k i j).decls.length := by
-                  rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
-                have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-                    (acceptedDagState F W ms ren k i j).decls.length :=
+                have hscPost : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+                    (MultiProcess.settledDeclsState F W ms ren k i j).decls.length := by
+                  rw [Leap.Statement.settledCount_of_all hallTrue]; simp [MultiProcess.SettledState.settle]
+                have hscLe : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+                    (MultiProcess.settledDeclsState F W ms ren k i j).decls.length :=
                   List.Sublist.length_le (List.takeWhile_sublist _)
                 refine ⟨hscPost ▸ hscLe, ?_⟩
                 change (kPre j).toK.entries.take _ = (kPre j).flushed.toK.entries.take _
@@ -6931,15 +6625,15 @@ private theorem dag_step_local_beginModule {F : List TranscriptM6} {W : DagWirin
 /-- At an active module view bounded by paired `(modInner, modOuter)` checkpoints, the declarations
 owned by `M.index` in `k.flushed.entries` are exactly `moduleDecls st cp` (the entries added after
 `mOut.len`). -/
-private theorem moduleDecls_eq_owner_filter {k : Model.KM} {st : AcceptedStateM6}
+private theorem moduleDecls_eq_owner_filter {k : Model.KM} {st : MultiProcess.SettledState}
     {v : Model.View} {M : Model.ModuleArg} {mIn mOut : Model.Mark} {ms0 : List Model.Mark}
-    {cp : ModuleTokenId} {snapIn snapOut : List (Model.Decl × Bool)}
-    {restSv : List (OpenCp × List (Model.Decl × Bool))}
+    {cp : MultiProcess.ModuleTokenId} {snapIn snapOut : List (Model.Decl × Bool)}
+    {restSv : List (MultiProcess.OpenCheckpoint × List (Model.Decl × Bool))}
     (hinv : Model.KM.Inv k) (hmodB : ModOuterBoundsArtifacts k) (hsync : AcceptedSyncM6 k st)
     (hview : k.view = some v) (hvMod : v.module = M.index)
     (hkm : k.marks = mIn :: mOut :: ms0) (hmInK : mIn.kind = .modInner) (hmOutK : mOut.kind = .modOuter)
     (hstSaved : st.saved = (.modInner cp, snapIn) :: (.modOuter cp, snapOut) :: restSv) :
-    (k.flushed.entries.filter (·.owner == some M.index)).map (·.decl) = moduleDecls st cp := by
+    (k.flushed.entries.filter (·.owner == some M.index)).map (·.decl) = MultiProcess.moduleDecls st cp := by
   have hmOutView : mOut.view = none := by
     cases hv : mOut.view with
     | none => rfl
@@ -6961,8 +6655,8 @@ private theorem moduleDecls_eq_owner_filter {k : Model.KM} {st : AcceptedStateM6
     have := congrArg List.length hsv1Decls
     simp only [Model.KM.toK, List.length_map, List.length_take] at this
     omega
-  have hmodDecls : moduleDecls st cp = (k.entries.drop mOut.len).map (·.decl) := by
-    simp only [moduleDecls, hstSaved, and_self, ↓reduceIte, hsnapLen]
+  have hmodDecls : MultiProcess.moduleDecls st cp = (k.entries.drop mOut.len).map (·.decl) := by
+    simp only [MultiProcess.moduleDecls, hstSaved, and_self, ↓reduceIte, hsnapLen]
     have hdecls : st.decls.map Prod.fst = k.entries.map (·.decl) := by
       simpa only [Model.KM.toK, List.map_map, Function.comp_def] using hsync.declsEq
     change (st.decls.drop mOut.len).map Prod.fst = (k.entries.drop mOut.len).map (·.decl)
@@ -7017,9 +6711,9 @@ private theorem moduleDecls_eq_owner_filter {k : Model.KM} {st : AcceptedStateM6
 private theorem hostSim_commit_unowned
     {emitted : List (List UInt8)} {pre : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    {j : InputId} {s : parse.Input} {cp : ModuleTokenId}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    {j : InputId} {s : parse.Input} {cp : MultiProcess.ModuleTokenId}
     (hsim : HostSimM6 emitted pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (live : pre.inputs j = some s)
     (hdrawsSub : ∀ q, q ∈ draws → q ∈ draws')
@@ -7033,7 +6727,7 @@ private theorem hostSim_commit_unowned
       pre.inputs x = some inpX := by
     intro x inpX hx
     simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-      setFnM6] at hx
+      MultiProcess.setFn] at hx
     by_cases hxj : x = j
     · subst hxj; simp only [↓reduceIte, Option.some.injEq] at hx; subst hx; exact live
     · simp only [hxj, ↓reduceIte] at hx; exact hx
@@ -7043,7 +6737,7 @@ private theorem hostSim_commit_unowned
         have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
         refine ⟨?_, hfx.2.1, hfx.2.2.1, hfx.2.2.2.1, hfx.2.2.2.2⟩
         simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-          setFnM6, hne, ↓reduceIte]
+          MultiProcess.setFn, hne, ↓reduceIte]
         exact hfx.1
       liveInv := fun x inpX hx => hsim.liveInv x inpX (hpreInp x inpX hx)
       allModelInv := hsim.allModelInv
@@ -7079,9 +6773,9 @@ private theorem hostSim_commit_unowned
 private theorem hostSim_commit_rollback
     {emitted : List (List UInt8)} {pre : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    {j : InputId} {s s' : parse.Input} {cp : ModuleTokenId}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    {j : InputId} {s s' : parse.Input} {cp : MultiProcess.ModuleTokenId}
     (hsim : HostSimM6 emitted pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (live : pre.inputs j = some s)
     (hdrawsSub : ∀ q, q ∈ draws → q ∈ draws')
@@ -7089,7 +6783,7 @@ private theorem hostSim_commit_rollback
         pre.modTokens m = some c)
     (hheldDrop : ∀ o, heldOwnersSimple ((pre.updateInput j s').dropModToken cp) o →
         heldOwnersSimple pre o)
-    {kFinal : Model.KM} {g' : RepGhost} {cpRest : List OpenCp}
+    {kFinal : Model.KM} {g' : RepGhost} {cpRest : List MultiProcess.OpenCheckpoint}
     {smIn smOut : SavedMark} {srest0 : List SavedMark}
     (hgm : (gPre j).marks = smIn :: smOut :: srest0)
     (hcpList : cpStackPre j = .modInner cp :: .modOuter cp :: cpRest)
@@ -7099,7 +6793,7 @@ private theorem hostSim_commit_rollback
     (hgMarkLen : g'.marks.length = srest0.length)
     (hrep' : if kFinal.failed then RepMFailed s' kFinal g' (ctrPre j) else RepM s' kFinal g' (ctrPre j))
     (hinv' : Model.KM.Inv kFinal) (hquot' : QuotEqNameM6 kFinal)
-    (hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) kFinal)
+    (hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) kFinal)
     (hmodB' : ModOuterBoundsArtifacts kFinal) :
     HostSimM6 emitted ((pre.updateInput j s').dropModToken cp) draws'
       (Function.update kPre j kFinal) (Function.update gPre j g')
@@ -7108,7 +6802,7 @@ private theorem hostSim_commit_rollback
       (x = j ∧ inpX = s') ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
     intro x inpX hx
     simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-      setFnM6] at hx
+      MultiProcess.setFn] at hx
     by_cases hxj : x = j
     · subst hxj; simp only [↓reduceIte] at hx; exact .inl ⟨rfl, (Option.some.inj hx).symm⟩
     · simp only [hxj, ↓reduceIte] at hx; exact .inr ⟨hxj, hx⟩
@@ -7118,7 +6812,7 @@ private theorem hostSim_commit_rollback
         have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
         refine ⟨?_, ?_, ?_, ?_, hfx.2.2.2.2⟩
         · simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-            setFnM6, hne, ↓reduceIte]; exact hfx.1
+            MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
         · simpa only [Function.update_of_ne hne] using hfx.2.1
         · simpa only [Function.update_of_ne hne] using hfx.2.2.1
         · simpa only [Function.update_of_ne hne] using hfx.2.2.2.1
@@ -7207,23 +6901,23 @@ private theorem hostSim_commit_rollback
                 (hmodDrop mId mc htok) } }
 
 private theorem stepReadable_commit_rollback
-    {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {k i : Nat} {tr : TranscriptM6}
-    {j : InputId} {cp : ModuleTokenId} {arg : AbiModuleArg} {prov : Model.Provenance}
+    {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {k i : Nat} {tr : MultiProcess.Transcript}
+    {j : InputId} {cp : MultiProcess.ModuleTokenId} {arg : MultiProcess.AbiModuleArg} {prov : Model.Provenance}
     {e : error_ast.Error error.Diagnostic}
-    {gPre : InputId → RepGhost} {cpStackPre : InputId → List OpenCp}
-    {smIn smOut : SavedMark} {srest : List SavedMark} {cpRest : List OpenCp}
+    {gPre : InputId → RepGhost} {cpStackPre : InputId → List MultiProcess.OpenCheckpoint}
+    {smIn smOut : SavedMark} {srest : List SavedMark} {cpRest : List MultiProcess.OpenCheckpoint}
     {s' : parse.Input}
     (hevAt : tr[i]? = some ⟨.commitModuleArtifact j cp arg prov, .Err e⟩)
-    (howns : OwnsModule tr i j cp) (hisRoll : IsRollbackAtM6 tr i)
+    (howns : MultiProcess.OwnsModule tr i j cp) (hisRoll : MultiProcess.IsRollbackAt tr i)
     (hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x)
     (hmsJ : ms k (i + 1) j = meaningOfInput s')
     (hmeanEq : meaningOfInput s' = meaningOfInput smOut.inpC)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hgm : (gPre j).marks = smIn :: smOut :: srest)
     (hcpList : cpStackPre j = .modInner cp :: .modOuter cp :: cpRest)
-    (huniqRoll : ∀ j₁ j₂ iid, (⟨.commitModuleArtifact j cp arg prov, .Err e⟩ : EventM6).input? = some iid →
-      RollsBackToM6 tr i j₁ → RollsBackToM6 tr i j₂ → j₁ = j₂) :
+    (huniqRoll : ∀ j₁ j₂ iid, (⟨.commitModuleArtifact j cp arg prov, .Err e⟩ : MultiProcess.Event).input? = some iid →
+      MultiProcess.RollsBackTo tr i j₁ → MultiProcess.RollsBackTo tr i j₂ → j₁ = j₂) :
     StepReadableM6 F W ms k i tr ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ := by
   refine
     { built := fun _ _ h => by cases h
@@ -7233,20 +6927,20 @@ private theorem stepReadable_commit_rollback
         by_cases hxj : x = j
         · subst x
           rcases hx with hne | hnoR
-          · exact absurd (by simp [EventM6.input?, CallM6.targetInput]) hne
+          · exact absurd (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput]) hne
           · exact absurd hisRoll hnoR
-        · rw [hmsOther x hxj]; exact Meaning.le_refl _
+        · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
       otherInput := fun x hx => by
-        have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+        have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
         exact hmsOther x hne
       restored := fun j0 iid hinp hroll0 => by
         have hxj : iid = j := Option.some.inj
-          (by simpa [EventM6.input?, CallM6.targetInput] using hinp.symm)
+          (by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput] using hinp.symm)
         subst iid
         obtain ⟨j1, hj1, hm1, hcp1⟩ := hmarks j 1 smOut (by rw [hgm]; rfl)
         rw [hcpList] at hcp1
         obtain ⟨M1, htr1⟩ := hcp1
-        have hroll1 : RollsBackToM6 tr i j1 :=
+        have hroll1 : MultiProcess.RollsBackTo tr i j1 :=
           ⟨_, hevAt, Or.inr ⟨j, cp, M1, Or.inr ⟨arg, prov, e, rfl, howns⟩, htr1⟩⟩
         have hjEq : j0 = j1 := huniqRoll j0 j1 j hinp hroll0 hroll1
         subst hjEq
@@ -7256,9 +6950,9 @@ private theorem stepReadable_commit_rollback
       loadInherits := fun _ _ _ _ _ _ _ _ _ _ _ h => by rcases h with h | h <;> cases h }
 
 private theorem marksMatch_commit_rollback
-    {tr : TranscriptM6} {ms : Nat → InputId → Meaning} {i : Nat}
-    {j : InputId} {cp : ModuleTokenId} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {g' : RepGhost} {cpRest : List OpenCp}
+    {tr : MultiProcess.Transcript} {ms : Nat → InputId → HandleInterp} {i : Nat}
+    {j : InputId} {cp : MultiProcess.ModuleTokenId} {gPre : InputId → RepGhost}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {g' : RepGhost} {cpRest : List MultiProcess.OpenCheckpoint}
     {smIn smOut : SavedMark} {srest : List SavedMark}
     (hmarks : MarksMatchTranscriptM6 tr ms gPre cpStackPre i)
     (hgm : (gPre j).marks = smIn :: smOut :: srest)
@@ -7282,29 +6976,29 @@ private theorem marksMatch_commit_rollback
 /-- Simple-host single-step proof for `.commitModuleArtifact` (`Ok (bytes, hash)` publishing a
 certified `CertSection`, unowned `Err` leaving state untouched, and owned `Err` rolling back
 both `(modInner, modOuter)` checkpoints). -/
-private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {cp : ModuleTokenId}
-    {arg : AbiModuleArg} {prov : Model.Provenance}
-    {ret : CallReturnM6 (.commitModuleArtifact j cp arg prov)}
+private theorem dag_step_local_commitModule {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {cp : MultiProcess.ModuleTokenId}
+    {arg : MultiProcess.AbiModuleArg} {prov : Model.Provenance}
+    {ret : MultiProcess.CallReturn (.commitModuleArtifact j cp arg prov)}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.commitModuleArtifact j cp arg prov, ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.commitModuleArtifact j cp arg prov, ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hnc : Model.NoHashCollision MultiProcess.blake3 (MultiProcess.emittedSections F))
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
-    (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
+    (hcp : ∀ iid, cpStackPre iid = MultiProcess.cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
-    (huniqRoll : ∀ j₁ j₂ iid, (⟨.commitModuleArtifact j cp arg prov, ret⟩ : EventM6).input? = some iid →
-      RollsBackToM6 tr i j₁ → RollsBackToM6 tr i j₂ → j₁ = j₂) :
+    (huniqRoll : ∀ j₁ j₂ iid, (⟨.commitModuleArtifact j cp arg prov, ret⟩ : MultiProcess.Event).input? = some iid →
+      MultiProcess.RollsBackTo tr i j₁ → MultiProcess.RollsBackTo tr i j₂ → j₁ = j₂) :
     DagStepPost F W ms ren k i tr ⟨.commitModuleArtifact j cp arg prov, ret⟩ post draws' kPre cpStackPre := by
   classical
   cases hstep with
@@ -7314,7 +7008,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
     obtain ⟨live, hmodTok⟩ := hargs
     rcases out with ⟨s', raw⟩
     have hrun' : BodyRun (Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
-        s mcp rawMod (abiProvenance prov)) used List.nil (raw, s') := by
+        s mcp rawMod (MultiProcess.abiProvenance prov)) used List.nil (raw, s') := by
       dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
         Leap.Host.Implementation.core, Layered.Host.simplePackM6, Layered.Host.SimpleOutputM6] at run
       simpa only [BodyRun, List.append_nil] using run
@@ -7339,7 +7033,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
         obtain ⟨M, hmod⟩ := denotesModuleArg_of_atABI hl hat
         exact ⟨M, fun _ => hmod⟩
     obtain ⟨M, hmod⟩ := hMEx
-    have hboot : (kPre j).failed = false → abiProvenance prov ≠ .StockBootstrap →
+    have hboot : (kPre j).failed = false → MultiProcess.abiProvenance prov ≠ .StockBootstrap →
         ∀ h ∈ s.views.installed_blocks.val.flatMap (·.val),
           ∀ d, (gPre j).rows h = some d → NotBootstrapInductiveDecl d := by
       intro hnf _ h _ d hd ⟨hkindAx, np, ni, cs, all, nst, rec, refl, hid⟩
@@ -7355,7 +7049,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
         pre.modTokens m = some c := by
       intro m c hm
       simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-        setFnM6] at hm
+        MultiProcess.setFn] at hm
       by_cases hmc : m = cp
       · simp [hmc] at hm
       · simp only [hmc, ↓reduceIte] at hm; exact hm
@@ -7386,11 +7080,11 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
             rename_i htl
             exact (List.cons.inj htl).2.symm
           rw [hsrestEq] at hg'Marks
-          have hmemEmit : bytesOfU8List sec.bytes.val ∈ emittedSectionsM6 F := by
+          have hmemEmit : MultiProcess.bytesOfU8List sec.bytes.val ∈ MultiProcess.emittedSections F := by
             refine List.mem_flatMap.mpr ⟨tr, List.mem_of_getElem? hFk, ?_⟩
             exact List.mem_filterMap.mpr ⟨_, List.mem_of_getElem? hevAt, rfl⟩
           have hinv' : Model.KM.Inv k' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
-          have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' :=
+          have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' :=
             Model.ArtifactsCertified.of_localStep hnc (hsim.allModelInv j).1 (hsim.allModelInv j).2.2
               hstepK (fun _ _ _ h => by cases h) (fun _ _ _ _ _ ho => by cases ho; exact hmemEmit)
           cases hstepK with
@@ -7414,7 +7108,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
             have hquot' : QuotEqNameM6 { (kPre j).flushed with
                 marks := ms0, view := mOut.view, masked := mOut.masked,
                 artifacts := (M.index, (kPre j).entries.length,
-                  ⟨M.name, digestOfArray sec.hash, M.toolchain, provenanceOfRaw (abiProvenance prov),
+                  ⟨M.name, MultiProcess.digestOfArray sec.hash, M.toolchain, MultiProcess.provenanceOfRaw (MultiProcess.abiProvenance prov),
                     M.imports.map Prod.fst,
                     Model.rowNamesOf ((kPre j).flushed.entries.filter (·.owner == some M.index))⟩) ::
                   (kPre j).artifacts } := by
@@ -7425,29 +7119,29 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
             have hmodB' : ModOuterBoundsArtifacts { (kPre j).flushed with
                 marks := ms0, view := mOut.view, masked := mOut.masked,
                 artifacts := (M.index, (kPre j).entries.length,
-                  ⟨M.name, digestOfArray sec.hash, M.toolchain, provenanceOfRaw (abiProvenance prov),
+                  ⟨M.name, MultiProcess.digestOfArray sec.hash, M.toolchain, MultiProcess.provenanceOfRaw (MultiProcess.abiProvenance prov),
                     M.imports.map Prod.fst,
                     Model.rowNamesOf ((kPre j).flushed.entries.filter (·.owner == some M.index))⟩) ::
                   (kPre j).artifacts } := by
               intro m hm hk
               have hses := hinv'.modMarksNeedView (by simp only [hmOutView]) m hm
               rw [hses] at hk; cases hk
-            have hcpPost : ∀ x, cpStep x
-                ⟨.commitModuleArtifact j cp arg prov, .Ok (bytesOfU8List sec.bytes.val, digestOfArray sec.hash)⟩
+            have hcpPost : ∀ x, MultiProcess.cpStep x
+                ⟨.commitModuleArtifact j cp arg prov, .Ok (MultiProcess.bytesOfU8List sec.bytes.val, MultiProcess.digestOfArray sec.hash)⟩
                 (cpStackPre x) = Function.update cpStackPre j cpRest x := by
               intro x
               by_cases hxj : x = j
               · subst x
-                simp only [cpStep, EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+                simp only [MultiProcess.cpStep, MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
                   hcpList, Function.update_self, and_self]
-              · have hne' : ¬ (EventM6.input?
-                    ⟨.commitModuleArtifact j cp arg prov, .Ok (bytesOfU8List sec.bytes.val, digestOfArray sec.hash)⟩ = some x) := by
-                  simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
-                simp only [cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
-            have hsavedMap : (acceptedDagState F W ms ren k i j).saved.map Prod.fst =
+              · have hne' : ¬ (MultiProcess.Event.input?
+                    ⟨.commitModuleArtifact j cp arg prov, .Ok (MultiProcess.bytesOfU8List sec.bytes.val, MultiProcess.digestOfArray sec.hash)⟩ = some x) := by
+                  simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
+                simp only [MultiProcess.cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
+            have hsavedMap : (MultiProcess.settledDeclsState F W ms ren k i j).saved.map Prod.fst =
                 .modInner cp :: .modOuter cp :: cpRest := by
               rw [acceptedDagState_saved F W ms ren k i j tr hFk, ← hcp j, hcpList]
-            cases hstSaved : (acceptedDagState F W ms ren k i j).saved with
+            cases hstSaved : (MultiProcess.settledDeclsState F W ms ren k i j).saved with
             | nil => rw [hstSaved] at hsavedMap; cases hsavedMap
             | cons sv0 restSv1 =>
               cases restSv1 with
@@ -7459,25 +7153,25 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                 rcases sv0 with ⟨a0, snapIn⟩; rcases sv1 with ⟨a1, snapOut⟩
                 dsimp only at hsv0Fst hsv1Fst
                 subst hsv0Fst; subst hsv1Fst
-                have haccJ : acceptedDagState F W ms ren k (i + 1) j =
-                    { (acceptedDagState F W ms ren k i j).settle with saved := restSv } := by
-                  conv_lhs => rw [acceptedDagState]
-                  simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
-                    ne_eq, not_true_eq_false, ↓reduceIte, stepOwn, hstSaved, and_self]
-                have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-                    acceptedDagState F W ms ren k i x := by
+                have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j =
+                    { (MultiProcess.settledDeclsState F W ms ren k i j).settle with saved := restSv } := by
+                  conv_lhs => rw [MultiProcess.settledDeclsState]
+                  simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
+                    ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn, hstSaved, and_self]
+                have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+                    MultiProcess.settledDeclsState F W ms ren k i x := by
                   intro x hne
-                  conv_lhs => rw [acceptedDagState]
-                  simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+                  conv_lhs => rw [MultiProcess.settledDeclsState]
+                  simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
                     ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
                 let kFinal : Model.KM := { (kPre j).flushed with
                   marks := ms0, view := mOut.view, masked := mOut.masked,
                   artifacts := (M.index, (kPre j).entries.length,
-                    ⟨M.name, digestOfArray sec.hash, M.toolchain, provenanceOfRaw (abiProvenance prov),
+                    ⟨M.name, MultiProcess.digestOfArray sec.hash, M.toolchain, MultiProcess.provenanceOfRaw (MultiProcess.abiProvenance prov),
                       M.imports.map Prod.fst,
                       Model.rowNamesOf ((kPre j).flushed.entries.filter (·.owner == some M.index))⟩) ::
                     (kPre j).artifacts }
-                have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+                have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
                   intro p hp
                   obtain ⟨q, _, rfl⟩ := List.mem_map.mp hp; rfl
                 have hallChecked : ∀ e ∈ kFinal.toK.entries, e.checked = true := by
@@ -7486,17 +7180,17 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                   obtain ⟨e0, ⟨e1, _, rfl⟩, rfl⟩ := he; rfl
                 have hcpK' : Model.checkedPrefix kFinal.toK.entries = kFinal.toK.entries :=
                   Leap.Statement.takeWhile_eq_self_of_all hallChecked
-                have hscSettle : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-                    (acceptedDagState F W ms ren k i j).settle.decls.length :=
+                have hscSettle : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+                    (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls.length :=
                   Leap.Statement.settledCount_of_all hallTrue
                 have hsync' : AcceptedSyncM6 kFinal
-                    { (acceptedDagState F W ms ren k i j).settle with saved := restSv } := by
+                    { (MultiProcess.settledDeclsState F W ms ren k i j).settle with saved := restSv } := by
                   have hs0 := hsync j
-                  have hdecls' : (acceptedDagState F W ms ren k i j).settle.decls.map Prod.fst =
+                  have hdecls' : (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls.map Prod.fst =
                       kFinal.toK.entries.map (·.decl) := by
-                    simpa only [AcceptedStateM6.settle, kFinal, Model.KM.toK, Model.KM.flushed,
+                    simpa only [MultiProcess.SettledState.settle, kFinal, Model.KM.toK, Model.KM.flushed,
                       List.map_map, Function.comp_def] using hs0.declsEq
-                  have hlenEq : (acceptedDagState F W ms ren k i j).settle.decls.length =
+                  have hlenEq : (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls.length =
                       kFinal.toK.entries.length := by
                     have := congrArg List.length hdecls'; simpa only [List.length_map] using this
                   have hlenRest : restSv.length = ms0.length := by
@@ -7516,7 +7210,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                           rw [hkm]; simp only [List.length_cons]; omega
                         obtain ⟨htag, htake, htrue, hle⟩ := hs0.savedAt (r + 2) hr2
                         have hmkR : (kPre j).marks[r + 2]'hr2 = ms0[r]'hr0 := by simp [hkm]
-                        have hsvR : (acceptedDagState F W ms ren k i j).saved[r + 2]'(hs0.savedLen ▸ hr2) =
+                        have hsvR : (MultiProcess.settledDeclsState F W ms ren k i j).saved[r + 2]'(hs0.savedLen ▸ hr2) =
                             restSv[r]'(hlenRest ▸ hr0) := by simp [hstSaved]
                         rw [hmkR] at htag htake hle
                         rw [hsvR] at htag htake htrue
@@ -7530,8 +7224,8 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                         · rw [hcpK']
                           have hleLen := hle.trans (Leap.Statement.checkedPrefix_length_le _)
                           simpa only [kFinal, Model.KM.toK, Model.KM.flushed, List.length_map] using hleLen }
-                have hcertSec : CertSection (emittedSectionsM6 F) (kPre j)
-                    (acceptedDagState F W ms ren k i j) cp (bytesOfU8List sec.bytes.val) (digestOfArray sec.hash) := by
+                have hcertSec : CertSection (MultiProcess.emittedSections F) (kPre j)
+                    (MultiProcess.settledDeclsState F W ms ren k i j) cp (MultiProcess.bytesOfU8List sec.bytes.val) (MultiProcess.digestOfArray sec.hash) := by
                   refine
                     { mem := hmemEmit
                       hashEq := hblake
@@ -7548,15 +7242,15 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                 have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
                   intro x hne; rw [hmsPost, hpost]
                   simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-                    setFnM6, hne, ↓reduceIte]
+                    MultiProcess.setFn, hne, ↓reduceIte]
                   cases hx : pre.inputs x with
                   | none => rfl
                   | some inpX => exact (hmsPre.1 x inpX hx).symm
                 have hmsJ : ms k (i + 1) j = meaningOfInput s' := by
                   rw [hmsPost, hpost]
                   simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-                    setFnM6, ↓reduceIte]
-                have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+                    MultiProcess.setFn, ↓reduceIte]
+                have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
                   intro j0 ⟨ev', hev', h⟩
                   rw [hevAt] at hev'; cases Option.some.inj hev'
                   rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -7568,7 +7262,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                       (x = j ∧ inpX = s') ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
                     intro x inpX hx
                     simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-                      setFnM6] at hx
+                      MultiProcess.setFn] at hx
                     by_cases hxj : x = j
                     · subst hxj; simp only [↓reduceIte] at hx; exact .inl ⟨rfl, (Option.some.inj hx).symm⟩
                     · simp only [hxj, ↓reduceIte] at hx; exact .inr ⟨hxj, hx⟩
@@ -7578,7 +7272,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                         have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
                         refine ⟨?_, ?_, ?_, ?_, hfx.2.2.2.2⟩
                         · simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-                            setFnM6, hne, ↓reduceIte]; exact hfx.1
+                            MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
                         · simpa only [Function.update_of_ne hne] using hfx.2.1
                         · simpa only [Function.update_of_ne hne] using hfx.2.2.1
                         · simpa only [Function.update_of_ne hne] using hfx.2.2.2.1
@@ -7689,10 +7383,10 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                 · intro x; unfold ModelEventSimM6
                   by_cases hxj : x = j
                   · subst x
-                    simp [EventM6.input?, CallM6.targetInput, kFinal, Model.KM.flushed, Model.KM.toK, hfail, hblake]
-                  · have hne' : ¬ (EventM6.input?
-                        ⟨.commitModuleArtifact j cp arg prov, .Ok (bytesOfU8List sec.bytes.val, digestOfArray sec.hash)⟩ = some x) := by
-                      simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+                    simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, kFinal, Model.KM.flushed, Model.KM.toK, hfail, hblake]
+                  · have hne' : ¬ (MultiProcess.Event.input?
+                        ⟨.commitModuleArtifact j cp arg prov, .Ok (MultiProcess.bytesOfU8List sec.bytes.val, MultiProcess.digestOfArray sec.hash)⟩ = some x) := by
+                      simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
                     simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
                 · refine
                     { built := fun _ _ h => by cases h
@@ -7701,9 +7395,9 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                       kept := fun x _ => by
                         by_cases hxj : x = j
                         · subst x; rw [hmsJ, hmsPre.1 j s live]; exact meaningOfInput_le_of_arenasExtend hExt
-                        · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                        · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
                       otherInput := fun x hx => by
-                        have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+                        have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
                         exact hmsOther x hne
                       restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
                       declared := fun _ _ h => by cases h
@@ -7736,26 +7430,26 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                   · subst x
                     rw [Function.update_self, haccJ]
                     refine ⟨?_, ?_⟩
-                    · change settledCount (acceptedDagState F W ms ren k i j).decls ≤
-                          settledCount (acceptedDagState F W ms ren k i j).settle.decls
+                    · change settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+                          settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls
                       rw [hscSettle]
                       have hle := (hsync j).settledLeChecked.trans (Leap.Statement.checkedPrefix_length_le _)
-                      have hlen : (acceptedDagState F W ms ren k i j).decls.length = (kPre j).toK.entries.length := by
+                      have hlen : (MultiProcess.settledDeclsState F W ms ren k i j).decls.length = (kPre j).toK.entries.length := by
                         have := congrArg List.length (hsync j).declsEq; simpa only [List.length_map] using this
-                      simpa only [AcceptedStateM6.settle, List.length_map, hlen] using hle
+                      simpa only [MultiProcess.SettledState.settle, List.length_map, hlen] using hle
                     · change (kPre j).toK.entries.take _ = (kPre j).flushed.toK.entries.take _
                       rw [Model.KM.toK_flushed]
                       exact (Leap.Statement.flushed_take_of_le (hsync j).settledLeChecked).symm
                   · rw [Function.update_of_ne hxj, haccOther x hxj]; exact ⟨le_rfl, rfl⟩
                 · intro iidJ cpJ argJ provJ bsJ hJ hevEq
-                  have hcallEq : CallM6.commitModuleArtifact j cp arg prov =
-                      CallM6.commitModuleArtifact iidJ cpJ argJ provJ := congrArg EventM6.call hevEq
+                  have hcallEq : MultiProcess.Call.commitModuleArtifact j cp arg prov =
+                      MultiProcess.Call.commitModuleArtifact iidJ cpJ argJ provJ := congrArg MultiProcess.Event.call hevEq
                   have hretEq : (⟨.commitModuleArtifact j cp arg prov,
-                      .Ok (bytesOfU8List sec.bytes.val, digestOfArray sec.hash)⟩ : EventM6) =
+                      .Ok (MultiProcess.bytesOfU8List sec.bytes.val, MultiProcess.digestOfArray sec.hash)⟩ : MultiProcess.Event) =
                       ⟨.commitModuleArtifact iidJ cpJ argJ provJ, .Ok (bsJ, hJ)⟩ := hevEq
                   cases hcallEq
-                  have hretInj : (core.result.Result.Ok (bytesOfU8List sec.bytes.val, digestOfArray sec.hash) :
-                      CallReturnM6 (.commitModuleArtifact j cp arg prov)) = .Ok (bsJ, hJ) := by
+                  have hretInj : (core.result.Result.Ok (MultiProcess.bytesOfU8List sec.bytes.val, MultiProcess.digestOfArray sec.hash) :
+                      MultiProcess.CallReturn (.commitModuleArtifact j cp arg prov)) = .Ok (bsJ, hJ) := by
                     simpa using hretEq
                   cases core.result.Result.Ok.inj hretInj
                   exact hcertSec
@@ -7772,21 +7466,21 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
           have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
             intro x hne; rw [hmsPost, hpost]
             simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-              setFnM6, hne, ↓reduceIte]
+              MultiProcess.setFn, hne, ↓reduceIte]
             cases hx : pre.inputs x with
             | none => rfl
             | some inpX => exact (hmsPre.1 x inpX hx).symm
           have hmsJ : ms k (i + 1) j = meaningOfInput s' := by
             rw [hmsPost, hpost]
             simp only [Layered.Host.SimpleStateM6.dropModToken, Layered.Host.SimpleStateM6.updateInput,
-              setFnM6, ↓reduceIte]
+              MultiProcess.setFn, ↓reduceIte]
           rcases herr e rfl with
             ⟨hunown, rfl, rfl, hs'Eq, _, _⟩ |
             ⟨_, htx, ⟨mIn0, mOut0, ms00, hkm0, _, _, hk'Eq⟩,
               ⟨smIn0, smOut0, srest0, hgMarks0, hg'Marks, hExtF, hExtB⟩, hstepK, hrep'⟩
           · -- Unowned refusal: `¬ OwnsModule tr i j cp`, state unchanged
             subst s'
-            have hnotOwns : ¬ OwnsModule tr i j cp := by
+            have hnotOwns : ¬ MultiProcess.OwnsModule tr i j cp := by
               rintro ⟨rest, howns⟩
               rw [← hcp j] at howns
               obtain ⟨hlen, _, hmodM⟩ := hsim.tokens.inputMarks j s live
@@ -7816,27 +7510,27 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                         rw [← hrootEq, (hmRep.constant smIn (by rw [hgm]; simp)).2.1, hrootTrue]
                       have hmInSes : mIn.kind = .session :=
                         (hsim.allModelInv j).1.rootNoModMarks hsRootEq mIn (by rw [hkm]; simp)
-                      have hsavedMap : (acceptedDagState F W ms ren k i j).saved.map Prod.fst =
+                      have hsavedMap : (MultiProcess.settledDeclsState F W ms ren k i j).saved.map Prod.fst =
                           .modInner cp :: .modOuter cp :: rest := by
                         rw [acceptedDagState_saved F W ms ren k i j tr hFk, ← hcp j, howns]
-                      cases hstSaved : (acceptedDagState F W ms ren k i j).saved with
+                      cases hstSaved : (MultiProcess.settledDeclsState F W ms ren k i j).saved with
                       | nil => rw [hstSaved] at hsavedMap; cases hsavedMap
                       | cons sv0 _ =>
                         rw [hstSaved] at hsavedMap
                         have hfst : sv0.1 = .modInner cp := (List.cons.inj hsavedMap).1
                         have htag := ((hsync j).savedAt 0 (by rw [hkm]; simp)).1
-                        have hsv0Eq : (acceptedDagState F W ms ren k i j).saved[0]'((hsync j).savedLen ▸ (by rw [hkm]; simp)) = sv0 := by
+                        have hsv0Eq : (MultiProcess.settledDeclsState F W ms ren k i j).saved[0]'((hsync j).savedLen ▸ (by rw [hkm]; simp)) = sv0 := by
                           simp [hstSaved]
                         have hmk0Eq : (kPre j).marks[0]'(by rw [hkm]; simp) = mIn := by simp [hkm]
                         rw [hsv0Eq, hmk0Eq, hfst, hmInSes] at htag
                         cases htag
                   · exact htxNe htxEq
-            have hcpEq : ∀ x, cpStep x ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ (cpStackPre x) =
+            have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ (cpStackPre x) =
                 cpStackPre x := by
               intro x
               by_cases hxj : x = j
               · subst x
-                simp only [cpStep, EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+                simp only [MultiProcess.cpStep, MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
                 cases hcpL : cpStackPre j with
                 | nil => rfl
                 | cons o1 r1 =>
@@ -7854,17 +7548,17 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                         · rename_i hab; obtain ⟨rfl, rfl⟩ := hab
                           exact (hnotOwns ⟨rest, (hcp j) ▸ hcpL⟩).elim
                         · rfl
-              · have hne' : ¬ (EventM6.input? ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ = some x) := by
-                  simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
-                simp only [cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte]
-            have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
+              · have hne' : ¬ (MultiProcess.Event.input? ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ = some x) := by
+                  simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
+                simp only [MultiProcess.cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte]
+            have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
               intro x
-              conv_lhs => rw [acceptedDagState]
-              simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput]
+              conv_lhs => rw [MultiProcess.settledDeclsState]
+              simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput]
               by_cases hxj : x = j
               · subst x
-                simp only [ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
-                cases hstS : (acceptedDagState F W ms ren k i j).saved with
+                simp only [ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
+                cases hstS : (MultiProcess.settledDeclsState F W ms ren k i j).saved with
                 | nil => rfl
                 | cons p1 r1 =>
                   rcases p1 with ⟨o1, _⟩
@@ -7887,7 +7581,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                         · rfl
               · have hne' : ¬ (some j = some x) := fun h => hxj (Option.some.inj h).symm
                 simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte]
-            have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+            have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
               intro j0 ⟨ev', hev', h⟩
               rw [hevAt] at hev'; cases Option.some.inj hev'
               rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, howns⟩, _⟩
@@ -7903,9 +7597,9 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
             · intro x; unfold ModelEventSimM6
               by_cases hxj : x = j
               · subst x
-                simp [EventM6.input?, CallM6.targetInput, hnotOwns]
-              · have hne' : ¬ (EventM6.input? ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ = some x) := by
-                  simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+                simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, hnotOwns]
+              · have hne' : ¬ (MultiProcess.Event.input? ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ = some x) := by
+                  simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
                 simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte]
             · refine
                 { built := fun _ _ h => by cases h
@@ -7913,10 +7607,10 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                   named := fun _ _ _ h => by cases h
                   kept := fun x _ => by
                     by_cases hxj : x = j
-                    · subst x; rw [hmsJ, hmsPre.1 j s live]; exact Meaning.le_refl _
-                    · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                    · subst x; rw [hmsJ, hmsPre.1 j s live]; exact HandleInterp.le_refl _
+                    · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
                   otherInput := fun x hx => by
-                    have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+                    have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
                     exact hmsOther x hne
                   restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
                   declared := fun _ _ h => by cases h
@@ -7945,8 +7639,8 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
               rw [hkm] at hkm0
               exact List.cons.inj (List.cons.inj hkm0).2.symm
             obtain ⟨rfl, rfl⟩ := hkmEq
-            have howns : OwnsModule tr i j cp := ⟨cpRest, (hcp j) ▸ hcpList⟩
-            have hisRoll : IsRollbackAtM6 tr i :=
+            have howns : MultiProcess.OwnsModule tr i j cp := ⟨cpRest, (hcp j) ▸ hcpList⟩
+            have hisRoll : MultiProcess.IsRollbackAt tr i :=
               ⟨_, hevAt, Or.inr (Or.inr ⟨j, cp, arg, prov, e, rfl, howns⟩)⟩
             have hinv' : Model.KM.Inv k' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
             subst hk'Eq
@@ -7960,7 +7654,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                   masked := mOut0.masked }
             have hquot' : QuotEqNameM6 kFinal := fun e0 he0 =>
               (hsim.allModelInv j).2.1 e0 (List.mem_of_mem_take he0)
-            have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) kFinal :=
+            have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) kFinal :=
               (hsim.allModelInv j).2.2.of_truncate (hsim.allModelInv j).1
                 (by rw [hkm]; exact List.mem_cons_of_mem _ (List.mem_cons_self ..))
             have hmodB' : ModOuterBoundsArtifacts kFinal := by
@@ -7986,20 +7680,20 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
               rcases hg'Marks with hEq | hMap
               · rw [hEq]
               · rw [hMap, List.length_map]
-            have hcpPost : ∀ x, cpStep x ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ (cpStackPre x) =
+            have hcpPost : ∀ x, MultiProcess.cpStep x ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ (cpStackPre x) =
                 Function.update cpStackPre j cpRest x := by
               intro x
               by_cases hxj : x = j
               · subst x
-                simp only [cpStep, EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+                simp only [MultiProcess.cpStep, MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
                   hcpList, Function.update_self, and_self]
-              · have hne' : ¬ (EventM6.input? ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ = some x) := by
-                  simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
-                simp only [cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
-            have hsavedMap : (acceptedDagState F W ms ren k i j).saved.map Prod.fst =
+              · have hne' : ¬ (MultiProcess.Event.input? ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ = some x) := by
+                  simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
+                simp only [MultiProcess.cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
+            have hsavedMap : (MultiProcess.settledDeclsState F W ms ren k i j).saved.map Prod.fst =
                 .modInner cp :: .modOuter cp :: cpRest := by
               rw [acceptedDagState_saved F W ms ren k i j tr hFk, ← hcp j, hcpList]
-            cases hstSaved : (acceptedDagState F W ms ren k i j).saved with
+            cases hstSaved : (MultiProcess.settledDeclsState F W ms ren k i j).saved with
             | nil => rw [hstSaved] at hsavedMap; cases hsavedMap
             | cons sv0 restSv1 =>
               cases restSv1 with
@@ -8008,18 +7702,18 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                 rw [hstSaved] at hsavedMap
                 simp only [List.map_cons, List.cons.injEq] at hsavedMap
                 obtain ⟨hsv0Fst, hsv1Fst, _⟩ := hsavedMap
-                have haccJ : acceptedDagState F W ms ren k (i + 1) j = ⟨sv1.2, restSv⟩ := by
-                  conv_lhs => rw [acceptedDagState]
-                  simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
-                    ne_eq, not_true_eq_false, ↓reduceIte, stepOwn, hstSaved]
+                have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = ⟨sv1.2, restSv⟩ := by
+                  conv_lhs => rw [MultiProcess.settledDeclsState]
+                  simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
+                    ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn, hstSaved]
                   rcases sv0 with ⟨a0, b0⟩; rcases sv1 with ⟨a1, b1⟩
                   dsimp only at hsv0Fst hsv1Fst
                   rw [hsv0Fst, hsv1Fst]; simp
-                have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-                    acceptedDagState F W ms ren k i x := by
+                have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+                    MultiProcess.settledDeclsState F W ms ren k i x := by
                   intro x hne
-                  conv_lhs => rw [acceptedDagState]
-                  simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+                  conv_lhs => rw [MultiProcess.settledDeclsState]
+                  simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
                     ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
                 have hsync' : AcceptedSyncM6 kFinal ⟨sv1.2, restSv⟩ := by
                   have hdesc : ((kPre j).marks.map (·.len)).Pairwise (· ≥ ·) := by
@@ -8043,10 +7737,10 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                 · intro x; unfold ModelEventSimM6
                   by_cases hxj : x = j
                   · subst x
-                    simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+                    simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
                       howns]
-                  · have hne' : ¬ (EventM6.input? ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ = some x) := by
-                      simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+                  · have hne' : ¬ (MultiProcess.Event.input? ⟨.commitModuleArtifact j cp arg prov, .Err e⟩ = some x) := by
+                      simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
                     simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
                 · exact stepReadable_commit_rollback hevAt howns hisRoll hmsOther hmsJ hmeanEq
                     hmarks hgm hcpList huniqRoll
@@ -8064,7 +7758,7 @@ private theorem dag_step_local_commitModule {F : List TranscriptM6} {W : DagWiri
                   by_cases hxj : x = j
                   · subst x
                     rcases hx with hne | hnoR
-                    · exact absurd (by simp [EventM6.input?, CallM6.targetInput]) hne
+                    · exact absurd (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput]) hne
                     · exact absurd hisRoll hnoR
                   · rw [Function.update_of_ne hxj, haccOther x hxj]; exact ⟨le_rfl, rfl⟩
                 · intro _ _ _ _ _ _ h; cases h
@@ -8080,7 +7774,7 @@ private theorem quotEqNameM6_of_flushed {k : Model.KM} (h : QuotEqNameM6 k) :
   exact h e0 he0
 
 /-- `AcceptedSyncM6` lifts from `(k, st)` to `(k.flushed, st.settle)`. -/
-private theorem acceptedSyncM6_of_settle {k : Model.KM} {st : AcceptedStateM6}
+private theorem acceptedSyncM6_of_settle {k : Model.KM} {st : MultiProcess.SettledState}
     (hsync : AcceptedSyncM6 k st) :
     AcceptedSyncM6 k.flushed st.settle := by
   have hallTrue : ∀ p ∈ st.settle.decls, p.2 = true := by
@@ -8094,7 +7788,7 @@ private theorem acceptedSyncM6_of_settle {k : Model.KM} {st : AcceptedStateM6}
   have hsc : settledCount st.settle.decls = st.settle.decls.length :=
     Leap.Statement.settledCount_of_all hallTrue
   have hdecls : st.settle.decls.map Prod.fst = k.flushed.toK.entries.map (·.decl) := by
-    simpa only [AcceptedStateM6.settle, Model.KM.toK, Model.KM.flushed,
+    simpa only [MultiProcess.SettledState.settle, Model.KM.toK, Model.KM.flushed,
       List.map_map, Function.comp_def] using hsync.declsEq
   have hlenEq : st.settle.decls.length = k.flushed.toK.entries.length := by
     have := congrArg List.length hdecls; simpa only [List.length_map] using this
@@ -8126,7 +7820,7 @@ private theorem acceptedSyncM6_of_settle {k : Model.KM} {st : AcceptedStateM6}
 private theorem kmStep_toK_session {k k' : Model.KM} {c : Model.Call} {o : Model.MOutcome}
     {o' : Model.Outcome}
     (ho : match o with | .ok => o' = .ok | .err => o' = .err | .answer a => o' = .answer a | _ => False)
-    (hstep : Model.KM.Step blake3M6 k (.session c) o k')
+    (hstep : Model.KM.Step MultiProcess.blake3 k (.session c) o k')
     (hc : c = .flush ∨ (∃ q, c = .query q) ∨ c = .checkpoint ∨ c = .commit) :
     Model.Step k.toK c o' k'.toK := by
   cases hstep with
@@ -8182,8 +7876,8 @@ checkpoint and token identifier at the same stack position. -/
 private theorem hostSimM6_updateInput_markTokens
     {emitted : List (List UInt8)} {pre : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
     {j : InputId} {s s' : parse.Input} {k' : Model.KM} {g' : RepGhost}
     (hsim : HostSimM6 emitted pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (live : pre.inputs j = some s)
@@ -8193,14 +7887,14 @@ private theorem hostSimM6_updateInput_markTokens
       ∃ old : SavedMark, (gPre j).marks[pos]? = some old ∧ m.cp = old.cp ∧ m.tokenId = old.tokenId)
     (hrep' : if k'.failed then RepMFailed s' k' g' (ctrPre j) else RepM s' k' g' (ctrPre j))
     (hinv' : Model.KM.Inv k') (hquot' : QuotEqNameM6 k')
-    (hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) k')
+    (hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) k')
     (hmodB' : ModOuterBoundsArtifacts k') :
     HostSimM6 emitted (pre.updateInput j s') draws'
       (Function.update kPre j k') (Function.update gPre j g') cpStackPre ctrPre fmPre fmsPre := by
   have hpreInp : ∀ x inpX, (pre.updateInput j s').inputs x = some inpX →
       (x = j ∧ inpX = s') ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
     intro x inpX hx
-    simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+    simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
     by_cases hxj : x = j
     · subst hxj; simp only [↓reduceIte] at hx; exact .inl ⟨rfl, (Option.some.inj hx).symm⟩
     · simp only [hxj, ↓reduceIte] at hx; exact .inr ⟨hxj, hx⟩
@@ -8209,7 +7903,7 @@ private theorem hostSimM6_updateInput_markTokens
         have hfx := hsim.freshInputs x hx
         have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
         refine ⟨?_, ?_, ?_, hfx.2.2.2.1, hfx.2.2.2.2⟩
-        · simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+        · simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
         · simpa only [Function.update_of_ne hne] using hfx.2.1
         · simpa only [Function.update_of_ne hne] using hfx.2.2.1
       liveInv := fun x inpX hx => by
@@ -8280,8 +7974,8 @@ private theorem hostSimM6_updateInput_markTokens
 private theorem hostSimM6_updateInput_sameMarks
     {emitted : List (List UInt8)} {pre : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
     {j : InputId} {s s' : parse.Input} {k' : Model.KM} {g' : RepGhost}
     (hsim : HostSimM6 emitted pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (live : pre.inputs j = some s)
@@ -8289,7 +7983,7 @@ private theorem hostSimM6_updateInput_sameMarks
     (hgm : g'.marks = (gPre j).marks)
     (hrep' : if k'.failed then RepMFailed s' k' g' (ctrPre j) else RepM s' k' g' (ctrPre j))
     (hinv' : Model.KM.Inv k') (hquot' : QuotEqNameM6 k')
-    (hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) k')
+    (hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) k')
     (hmodB' : ModOuterBoundsArtifacts k') :
     HostSimM6 emitted (pre.updateInput j s') draws'
       (Function.update kPre j k') (Function.update gPre j g') cpStackPre ctrPre fmPre fmsPre :=
@@ -8406,22 +8100,22 @@ private theorem repM_set_head_tokenId {s : parse.Input} {k : Model.KM} {g : RepG
         · exact hm1.rootView pos x mk hx' hmk hv }
 
 /-- Simple-host single-step proof for `.session (.flush j)` (both `Ok ()` and `Err`). -/
-private theorem dag_step_local_session_flush {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId}
-    {ret : CallReturnM6 (.session (.flush j))}
+private theorem dag_step_local_session_flush {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId}
+    {ret : MultiProcess.CallReturn (.session (.flush j))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.flush j), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.flush j), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.flush j), ret⟩ post draws' kPre cpStackPre := by
@@ -8442,25 +8136,25 @@ private theorem dag_step_local_session_flush {F : List TranscriptM6} {W : DagWir
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hcpEq : ∀ x, cpStep x ⟨.session (.flush j), ret⟩ (cpStackPre x) = cpStackPre x := by
-      intro x; unfold cpStep; split <;> rfl
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.flush j), ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep; split <;> rfl
     have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
       intro x hne; rw [hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
     have hcore : ∃ k',
-        Model.KM.Step blake3M6 (kPre j) (.session .flush) (match ret with | .Ok _ => .ok | .Err _ => .err) k' ∧
+        Model.KM.Step MultiProcess.blake3 (kPre j) (.session .flush) (match ret with | .Ok _ => .ok | .Err _ => .err) k' ∧
         ArenasExtend s out ∧
         QuotEqNameM6 k' ∧
-        Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
+        Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' ∧
         ModOuterBoundsArtifacts k' ∧
         (if k'.failed then RepMFailed out k' (gPre j) (ctrPre j) else RepM out k' (gPre j) (ctrPre j)) ∧
         (ret = .Ok () → k' = (kPre j).flushed) ∧
@@ -8482,7 +8176,7 @@ private theorem dag_step_local_session_flush {F : List TranscriptM6} {W : DagWir
       | false =>
         simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
         obtain ⟨k', hstepK, hExt, hok, herr⟩ :=
-          flush_repM_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 replies hrun'
+          flush_repM_sim (blake3 := MultiProcess.blake3) hl (hsim.allModelInv j).1 replies hrun'
         cases ret with
         | Ok u =>
           cases u
@@ -8498,42 +8192,42 @@ private theorem dag_step_local_session_flush {F : List TranscriptM6} {W : DagWir
             (fun h => by cases h), fun _ _ => rfl⟩
     obtain ⟨k', hstepK, hExt, hquot', hcert', hmodB', hrep', hokK, herrK⟩ := hcore
     have hinv' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
-    have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-        acceptedDagState F W ms ren k i x := by
-      intro x hne; conv_lhs => rw [acceptedDagState]
-      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
+    have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+        MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x hne; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
         ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
-    have hsyncJ : AcceptedSyncM6 k' (acceptedDagState F W ms ren k (i + 1) j) ∧
-        (settledCount (acceptedDagState F W ms ren k i j).decls ≤
-          settledCount (acceptedDagState F W ms ren k (i + 1) j).decls ∧
-        (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-          k'.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls)) := by
+    have hsyncJ : AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k (i + 1) j) ∧
+        (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+          settledCount (MultiProcess.settledDeclsState F W ms ren k (i + 1) j).decls ∧
+        (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+          k'.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls)) := by
       cases ret with
       | Ok u =>
         cases u
         have hk'Eq := hokK rfl; subst hk'Eq
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = (acceptedDagState F W ms ren k i j).settle := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = (MultiProcess.settledDeclsState F W ms ren k i j).settle := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
         rw [haccJ]
-        have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+        have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
           intro p hp; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp; rfl
-        have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-            (acceptedDagState F W ms ren k i j).decls.length := by
-          rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
-        have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-            (acceptedDagState F W ms ren k i j).decls.length :=
+        have hscPost : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+            (MultiProcess.settledDeclsState F W ms ren k i j).decls.length := by
+          rw [Leap.Statement.settledCount_of_all hallTrue]; simp [MultiProcess.SettledState.settle]
+        have hscLe : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+            (MultiProcess.settledDeclsState F W ms ren k i j).decls.length :=
           List.Sublist.length_le (List.takeWhile_sublist _)
         refine ⟨acceptedSyncM6_of_settle (hsync j), hscPost ▸ hscLe, ?_⟩
         rw [Model.KM.toK_flushed]
         exact (Leap.Statement.flushed_take_of_le (hsync j).settledLeChecked).symm
       | Err e =>
         have hk'Eq := herrK e rfl; subst hk'Eq
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
         rw [haccJ]
         exact ⟨⟨(hsync j).declsEq, (hsync j).settledPrefix, (hsync j).settledLeChecked,
           (hsync j).savedLen, (hsync j).savedAt⟩, le_rfl, rfl⟩
@@ -8550,7 +8244,7 @@ private theorem dag_step_local_session_flush {F : List TranscriptM6} {W : DagWir
     · intro x; unfold ModelEventSimM6
       by_cases hxj : x = j
       · subst x
-        simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
+        simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
           ↓reduceIte, Function.update_self]
         refine ⟨[], [], ?_⟩
         cases ret with
@@ -8561,8 +8255,8 @@ private theorem dag_step_local_session_flush {F : List TranscriptM6} {W : DagWir
         | Err e =>
           simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, and_true]
           exact kmStep_toK_session rfl hstepK (.inl rfl)
-      · have hne' : ¬ (EventM6.input? ⟨.session (.flush j), ret⟩ = some x) := by
-          simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.flush j), ret⟩ = some x) := by
+          simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
     · refine
         { built := fun _ _ h => by cases h; trivial
@@ -8571,9 +8265,9 @@ private theorem dag_step_local_session_flush {F : List TranscriptM6} {W : DagWir
           kept := fun x _ => by
             by_cases hxj : x = j
             · subst x; rw [hmsJ, hmsPre.1 j s hlive]; exact meaningOfInput_le_of_arenasExtend hExt
-            · rw [hmsOther x hxj]; exact Meaning.le_refl _
+            · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
           otherInput := fun x hx => by
-            have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+            have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
             exact hmsOther x hne
           restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
           declared := fun _ _ h => by cases h
@@ -8596,23 +8290,23 @@ private theorem dag_step_local_session_flush {F : List TranscriptM6} {W : DagWir
 
 /-- Simple-host single-step proof for `.session (.declare j raw)` (both `Ok ()` and `Err`).
 Connects the live DAG dispatcher directly to `declare_repM_runP` and `failedDeclareRun`. -/
-private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {raw : declaration.Declaration}
-    {ret : CallReturnM6 (.session (.declare j raw))}
+private theorem dag_step_local_session_declare {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {raw : declaration.Declaration}
+    {ret : MultiProcess.CallReturn (.session (.declare j raw))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.declare j raw), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.declare j raw), ret⟩ post draws')
-    (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
+    (hnc : Model.NoHashCollision MultiProcess.blake3 (MultiProcess.emittedSections F))
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.declare j raw), ret⟩ post draws' kPre cpStackPre := by
@@ -8634,17 +8328,17 @@ private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagW
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hcpEq : ∀ x, cpStep x ⟨.session (.declare j raw), ret⟩ (cpStackPre x) = cpStackPre x := by
-      intro x; unfold cpStep; split <;> rfl
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.declare j raw), ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep; split <;> rfl
     have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
       intro x hne; rw [hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -8653,11 +8347,11 @@ private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagW
         ArenasExtend s out ∧
         Model.KM.Inv k' ∧
         QuotEqNameM6 k' ∧
-        Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
+        Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' ∧
         ModOuterBoundsArtifacts k' ∧
         (if k'.failed then RepMFailed out k' g' (ctrPre j) else RepM out k' g' (ctrPre j)) ∧
         (ret = .Ok () → ∃ d, DenotesDeclaration s raw d ∧
-          Model.KM.Step blake3M6 (kPre j) (.session (.declare d)) .ok k') ∧
+          Model.KM.Step MultiProcess.blake3 (kPre j) (.session (.declare d)) .ok k') ∧
         (∀ e, ret = .Err e → k' = kPre j ∨ k' = { kPre j with failed := true }) := by
       have hl := hsim.liveInv j s hlive
       cases hf : (kPre j).failed with
@@ -8671,7 +8365,7 @@ private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagW
       | false =>
         simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
         obtain ⟨k', g', hmarksEq, hExt, hok, herr⟩ :=
-          declare_repM_runP (blake3 := blake3M6) hl (hsim.allModelInv j).1 (hsim.allModelInv j).2.1
+          declare_repM_runP (blake3 := MultiProcess.blake3) hl (hsim.allModelInv j).1 (hsim.allModelInv j).2.1
             (Leap.Host.PureRun.SimpleReplies.allLegal replies) (Leap.Host.PureRun.bodyAt_of hrun0)
         cases ret with
         | Ok u =>
@@ -8709,29 +8403,29 @@ private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagW
           exact ⟨k', g', hmarksEq, hExt, hinv', hquot', hcert', hmodB', hrep',
             (fun h => by cases h), fun _ _ => hor⟩
     obtain ⟨k', g', hmarksEq, hExt, hinv', hquot', hcert', hmodB', hrep', hokK, herrK⟩ := hcore
-    have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-        acceptedDagState F W ms ren k i x := by
-      intro x hne; conv_lhs => rw [acceptedDagState]
-      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
+    have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+        MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x hne; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
         ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
     have hmodelJ : ModelEventSimM6 tr ms k i j ⟨.session (.declare j raw), ret⟩ (kPre j) k' := by
       unfold ModelEventSimM6
-      simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases ret with
       | Ok u =>
         cases u
         obtain ⟨d, hden, hstepK⟩ := hokK rfl
         exact ⟨d, by rw [hmsPre.1 j s hlive]; exact meaningOfInput_readDecl_iff.mpr hden, hstepK⟩
       | Err e => exact herrK e rfl
-    have hsyncJ : AcceptedSyncM6 k' (acceptedDagState F W ms ren k (i + 1) j) ∧
-        (settledCount (acceptedDagState F W ms ren k i j).decls ≤
-          settledCount (acceptedDagState F W ms ren k (i + 1) j).decls ∧
-        (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-          k'.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls)) := by
-      have haccJ : acceptedDagState F W ms ren k (i + 1) j =
-          stepOwn (ms k i j) ⟨.session (.declare j raw), ret⟩ (acceptedDagState F W ms ren k i j) := by
-        conv_lhs => rw [acceptedDagState]
-        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
+    have hsyncJ : AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k (i + 1) j) ∧
+        (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+          settledCount (MultiProcess.settledDeclsState F W ms ren k (i + 1) j).decls ∧
+        (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+          k'.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls)) := by
+      have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j =
+          MultiProcess.stepOwn (ms k i j) ⟨.session (.declare j raw), ret⟩ (MultiProcess.settledDeclsState F W ms ren k i j) := by
+        conv_lhs => rw [MultiProcess.settledDeclsState]
+        simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
           ne_eq, not_true_eq_false, ↓reduceIte]
       rw [haccJ]
       cases ret with
@@ -8741,24 +8435,24 @@ private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagW
         obtain ⟨d, hden, hstepK⟩ := hokK rfl
         have hread : (ms k i j).readDecl raw = some d := by
           rw [hmsPre.1 j s hlive]; exact meaningOfInput_readDecl_iff.mpr hden
-        have hnames : ((acceptedDagState F W ms ren k i j).decls.flatMap fun p => Decl.primaryNames p.1) =
+        have hnames : ((MultiProcess.settledDeclsState F W ms ren k i j).decls.flatMap fun p => Decl.primaryNames p.1) =
             (kPre j).toK.entries.flatMap (fun e => Decl.primaryNames e.decl) := by
           simpa [List.flatMap_map] using congrArg (List.flatMap Decl.primaryNames) (hsync j).declsEq
-        have hlenCut : settledCount (acceptedDagState F W ms ren k i j).decls ≤ (kPre j).toK.entries.length :=
+        have hlenCut : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤ (kPre j).toK.entries.length :=
           (hsync j).settledLeChecked.trans (Leap.Statement.checkedPrefix_length_le _)
         cases hstepK with
         | declareIdentical _ identical =>
           have hpres := allPresent_of_effectiveIdentical (hsim.allModelInv j).1 identical
-          simp only [stepOwn, hread, hnames, hpres, ↓reduceIte, le_rfl, and_self]
+          simp only [MultiProcess.stepOwn, hread, hnames, hpres, ↓reduceIte, le_rfl, and_self]
         | declareNow _ _ rows _ _ _ | declareDeferred _ _ rows _ =>
           have habs := not_allPresent_of_rowsOf (Leap.Statement.inv_entries (hsim.allModelInv j).1.base) rows
-          simp only [stepOwn, hread, hnames, habs, Bool.false_eq_true, ↓reduceIte]
+          simp only [MultiProcess.stepOwn, hread, hnames, habs, Bool.false_eq_true, ↓reduceIte]
           rw [settledCount_append_false]
           refine ⟨le_rfl, ?_⟩
           simp only [Model.KM.toK, List.map_append, List.map_cons, List.map_nil]
           exact (List.take_append_of_le_length hlenCut).symm
       | Err e =>
-        simp only [stepOwn]
+        simp only [MultiProcess.stepOwn]
         rcases herrK e rfl with rfl | rfl
         · exact ⟨hsync j, le_rfl, rfl⟩
         · exact ⟨⟨(hsync j).declsEq, (hsync j).settledPrefix, (hsync j).settledLeChecked,
@@ -8776,8 +8470,8 @@ private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagW
       by_cases hxj : x = j
       · subst x; rw [Function.update_self]; exact hmodelJ
       · unfold ModelEventSimM6
-        have hne' : ¬ (EventM6.input? ⟨.session (.declare j raw), ret⟩ = some x) := by
-          simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+        have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.declare j raw), ret⟩ = some x) := by
+          simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
     · refine
         { built := fun _ _ h => by cases h; trivial
@@ -8786,9 +8480,9 @@ private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagW
           kept := fun x _ => by
             by_cases hxj : x = j
             · subst x; rw [hmsJ, hmsPre.1 j s hlive]; exact meaningOfInput_le_of_arenasExtend hExt
-            · rw [hmsOther x hxj]; exact Meaning.le_refl _
+            · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
           otherInput := fun x hx => by
-            have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+            have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
             exact hmsOther x hne
           restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
           declared := fun iid0 raw0 h => by
@@ -8820,17 +8514,17 @@ private theorem dag_step_local_session_declare {F : List TranscriptM6} {W : DagW
 
 /-- Ownership of a live session token `tid` implies the top mark on `kPre j`, `gPre j`,
 and `cpStackPre j` is that `.session tid` checkpoint. -/
-private theorem session_tx_owner_implies_top {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {pre : Layered.Host.SimpleStateM6} {draws : Draws}
+private theorem session_tx_owner_implies_top {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {pre : Layered.Host.SimpleStateM6} {draws : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
     {j : InputId} {s : parse.Input} {tid : TokenId} {cp : parse.transaction.Checkpoint}
     (hFk : F[k]? = some tr)
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
-    (hsync : AcceptedSyncM6 (kPre j) (acceptedDagState F W ms ren k i j))
-    (hcp : cpStackPre j = cpStackAt tr i j)
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hsync : AcceptedSyncM6 (kPre j) (MultiProcess.settledDeclsState F W ms ren k i j))
+    (hcp : cpStackPre j = MultiProcess.cpStackAt tr i j)
     (live : pre.inputs j = some s) (htok : pre.tokens tid = some cp)
     (htx : s.transaction = some cp.owner) :
     ∃ m ms0 sm srest cpRest,
@@ -8865,17 +8559,17 @@ private theorem session_tx_owner_implies_top {F : List TranscriptM6} {W : DagWir
       | nil => rw [hkm] at hlenK; simp at hlenK
       | cons m ms0 =>
         have hmKind : m.kind = .session := by
-          have hlenSaved : (acceptedDagState F W ms ren k i j).saved.length = (kPre j).marks.length :=
+          have hlenSaved : (MultiProcess.settledDeclsState F W ms ren k i j).saved.length = (kPre j).marks.length :=
             hsync.savedLen
           have h0 := (hsync.savedAt 0 (by rw [hkm]; simp)).1
-          have hsv0 : (acceptedDagState F W ms ren k i j).saved[0]? =
-              some ((acceptedDagState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)) :=
+          have hsv0 : (MultiProcess.settledDeclsState F W ms ren k i j).saved[0]? =
+              some ((MultiProcess.settledDeclsState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)) :=
             List.getElem?_eq_getElem _
-          have hmap0 : ((acceptedDagState F W ms ren k i j).saved.map Prod.fst)[0]? =
-              some ((acceptedDagState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)).1 := by
+          have hmap0 : ((MultiProcess.settledDeclsState F W ms ren k i j).saved.map Prod.fst)[0]? =
+              some ((MultiProcess.settledDeclsState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)).1 := by
             rw [List.getElem?_map, hsv0]; rfl
           rw [acceptedDagState_saved F W ms ren k i j tr hFk, ← hcp, hcpList] at hmap0
-          have htag : ((acceptedDagState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)).1 =
+          have htag : ((MultiProcess.settledDeclsState F W ms ren k i j).saved[0]'(by rw [hlenSaved, hkm]; simp)).1 =
               .session tid := Option.some.inj hmap0.symm
           have hmk0 : ((kPre j).marks[0]'(by rw [hkm]; simp)).kind = m.kind := by simp [hkm]
           rw [htag, hmk0] at h0
@@ -8886,40 +8580,40 @@ private theorem session_tx_owner_implies_top {F : List TranscriptM6} {W : DagWir
 
 /-- `AcceptedSyncM6` preservation on a session `commitCp .Ok ()` (settle + pop top session mark). -/
 private theorem acceptedSyncM6_of_sessionCommit {k : Model.KM} {m : Model.Mark} {ms : List Model.Mark}
-    {st : AcceptedStateM6} {tid : TokenId} {snap : List (Model.Decl × Bool)}
-    {restSv : List (OpenCp × List (Model.Decl × Bool))}
+    {st : MultiProcess.SettledState} {tid : TokenId} {snap : List (Model.Decl × Bool)}
+    {restSv : List (MultiProcess.OpenCheckpoint × List (Model.Decl × Bool))}
     (hs : AcceptedSyncM6 k st) (hkm : k.marks = m :: ms)
     (hsaved : st.saved = (.session tid, snap) :: restSv) :
     AcceptedSyncM6 { k.flushed with marks := ms } { st.settle with saved := restSv } := by
   have hset := acceptedSyncM6_of_settle hs
   refine ⟨hset.declsEq, hset.settledPrefix, hset.settledLeChecked, ?_, ?_⟩
   · have hlen := hset.savedLen
-    simpa only [AcceptedStateM6.settle, hsaved, Model.KM.flushed, hkm, List.length_cons,
+    simpa only [MultiProcess.SettledState.settle, hsaved, Model.KM.flushed, hkm, List.length_cons,
       Nat.add_right_cancel_iff] using hlen
   · intro r hr
     have hlt : r + 1 < ({ k.flushed with marks := k.marks } : Model.KM).marks.length := by
       simpa only [hkm, List.length_cons] using Nat.succ_lt_succ hr
     have hsat := hset.savedAt (r + 1) (by simpa only [Model.KM.flushed] using hlt)
-    simpa only [AcceptedStateM6.settle, hsaved, Model.KM.flushed, Model.KM.toK, hkm, List.getElem_cons_succ] using hsat
+    simpa only [MultiProcess.SettledState.settle, hsaved, Model.KM.flushed, Model.KM.toK, hkm, List.getElem_cons_succ] using hsat
 
 /-- Simple-host single-step proof for `.session (.inspect j op)` (all 11 `InspectOp` constructors,
 healthy or poisoned). -/
-private theorem dag_step_local_session_inspect {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {op : InspectOp}
-    {ret : CallReturnM6 (.session (.inspect j op))}
+private theorem dag_step_local_session_inspect {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {op : InspectOp}
+    {ret : MultiProcess.CallReturn (.session (.inspect j op))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.inspect j op), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.inspect j op), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.inspect j op), ret⟩ post draws' kPre cpStackPre := by
@@ -8936,18 +8630,18 @@ private theorem dag_step_local_session_inspect {F : List TranscriptM6} {W : DagW
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hcpEq : ∀ x, cpStep x ⟨.session (.inspect j op), ret⟩ (cpStackPre x) = cpStackPre x := by
-      intro x; unfold cpStep; split <;> rfl
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.inspect j op), ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep; split <;> rfl
     have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
       intro x; rw [hmsPost, hpost]; dsimp only
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
-    have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-      intro x; conv_lhs => rw [acceptedDagState]
-      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput, stepOwn]
+    have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, MultiProcess.stepOwn]
       by_cases h : ¬ (some j = some x) <;> simp [h]
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -8987,7 +8681,7 @@ private theorem dag_step_local_session_inspect {F : List TranscriptM6} {W : DagW
     · intro x; unfold ModelEventSimM6
       by_cases hxj : x = j
       · subst x
-        simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+        simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
         cases op with
         | getDecl rawName =>
           cases ret with
@@ -9042,8 +8736,8 @@ private theorem dag_step_local_session_inspect {F : List TranscriptM6} {W : DagW
         | nameKey _ | nameText _ | nameCount | getLevel _ | getNode _ | termCounts
         | visibleConstant _ | declared _ | repeated _ | viewGeneration =>
           exact ⟨[], [], by simp [ModelEventSim, Call.targetInput]⟩
-      · have hne' : ¬ (EventM6.input? ⟨.session (.inspect j op), ret⟩ = some x) := by
-          simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.inspect j op), ret⟩ = some x) := by
+          simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte]
     · refine
         { built := fun _ _ h => by cases h; trivial
@@ -9131,7 +8825,7 @@ private theorem dag_step_local_session_inspect {F : List TranscriptM6} {W : DagW
             | getDecl _ | nameText _ | nameCount | termCounts | visibleConstant _
             | declared _ | repeated _ | viewGeneration => simp only [InspectionAgrees]
           named := fun _ _ _ h => by cases h
-          kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+          kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
           otherInput := fun x _ => hmsEq x
           restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
           declared := fun _ _ h => by cases h
@@ -9150,25 +8844,25 @@ private theorem dag_step_local_session_inspect {F : List TranscriptM6} {W : DagW
 
 /-- Shared post-step assembly for session builder calls (`strName`, `numName`, `level`, `node`),
 which preserve `kPre`, `gPre`, `cpStackPre`, and extend `s` to `out`. -/
-private theorem dag_step_local_session_builder_finish {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {c : Call} {ret : CallReturn c}
+private theorem dag_step_local_session_builder_finish {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {c : Call} {ret : CallReturn c}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
     {s out : parse.Input}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session c, ret⟩)
     (htgt : Call.targetInput c = some j)
-    (hbCall : (∃ pfx str, c = .strName j pfx str) ∨ (∃ pfx num, c = .numName j pfx num) ∨
+    (hbCall : (∃ pfx str, c = .mkStrName j pfx str) ∨ (∃ pfx num, c = .mkNumName j pfx num) ∨
       (∃ u, c = .level j u) ∨ (∃ e, c = .node j e))
     (hlive : pre.inputs j = some s) (hpost : post = pre.updateInput j out)
     (hdrawsSub : ∀ q, q ∈ draws → q ∈ draws')
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (hExt : ArenasExtend s out)
@@ -9178,24 +8872,24 @@ private theorem dag_step_local_session_builder_finish {F : List TranscriptM6} {W
     DagStepPost F W ms ren k i tr ⟨.session c, ret⟩ post draws' kPre cpStackPre := by
   have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
     funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-  have hcpEq : ∀ x, cpStep x ⟨.session c, ret⟩ (cpStackPre x) = cpStackPre x := by
+  have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session c, ret⟩ (cpStackPre x) = cpStackPre x := by
     intro x
     rcases hbCall with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-      (unfold cpStep; split <;> rfl)
+      (unfold MultiProcess.cpStep; split <;> rfl)
   have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
     intro x hne; rw [hmsPost, hpost]
-    simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+    simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
     cases hx : pre.inputs x with
     | none => rfl
     | some inpX => exact (hmsPre.1 x inpX hx).symm
   have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-    rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
-  have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-    intro x; conv_lhs => rw [acceptedDagState]
+    rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
+  have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+    intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
     rcases hbCall with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-      (simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput, stepOwn];
+      (simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, MultiProcess.stepOwn];
        by_cases h : ¬ (some j = some x) <;> simp [h])
-  have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+  have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
     intro j0 ⟨ev', hev', h⟩
     rw [hevAt] at hev'; cases Option.some.inj hev'
     rcases hbCall with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
@@ -9223,11 +8917,11 @@ private theorem dag_step_local_session_builder_finish {F : List TranscriptM6} {W
         kept := fun x _ => by
           by_cases hxj : x = j
           · subst x; rw [hmsJ, hmsPre.1 j s hlive]; exact meaningOfInput_le_of_arenasExtend hExt
-          · rw [hmsOther x hxj]; exact Meaning.le_refl _
+          · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
         otherInput := fun x hx => by
           have hne : x ≠ j := fun heq => hx (by
             rcases hbCall with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;>
-              simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+              simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
           exact hmsOther x hne
         restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
         declared := fun _ _ h => by
@@ -9247,25 +8941,25 @@ private theorem dag_step_local_session_builder_finish {F : List TranscriptM6} {W
   · intro _ _ _ _ _ h; cases h
 
 /-- Simple-host single-step proof for `.session (.strName j pfx text)` (healthy or poisoned). -/
-private theorem dag_step_local_session_strName {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {pfx : U32} {text : String}
-    {ret : CallReturnM6 (.session (.strName j pfx text))}
+private theorem dag_step_local_session_strName {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {pfx : U32} {text : String}
+    {ret : MultiProcess.CallReturn (.session (.mkStrName j pfx text))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
-    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.strName j pfx text), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
-      ⟨.session (.strName j pfx text), ret⟩ post draws')
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.mkStrName j pfx text), ret⟩)
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
+      ⟨.session (.mkStrName j pfx text), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
-    DagStepPost F W ms ren k i tr ⟨.session (.strName j pfx text), ret⟩ post draws' kPre cpStackPre := by
+    DagStepPost F W ms ren k i tr ⟨.session (.mkStrName j pfx text), ret⟩ post draws' kPre cpStackPre := by
   classical
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
@@ -9321,35 +9015,35 @@ private theorem dag_step_local_session_strName {F : List TranscriptM6} {W : DagW
     obtain ⟨p, hpfx⟩ := denotesName_total_of_wf hpacked.keys.keys hpfxLt
     have hden' : DenotesName { s with env := ev' } i0 (.str p text) :=
       .str hcell hutf (hpfx.mono hExt)
-    have hbuilt : BuilderAgrees (ms k i) ⟨.strName j pfx text, i0⟩ (ms k (i + 1)) := by
+    have hbuilt : BuilderAgrees (ms k i) ⟨.mkStrName j pfx text, i0⟩ (ms k (i + 1)) := by
       dsimp only [BuilderAgrees]
       rw [hmsPre.1 j s hlive, hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
       exact ⟨p, meaningOfInput_name_iff.mpr hpfx, meaningOfInput_name_iff.mpr hden'⟩
     exact dag_step_local_session_builder_finish hFk hevAt rfl (.inl ⟨pfx, text, rfl⟩)
       hlive hpost (simpleReplies_draws_sub replies) hsim hmsPre hmsPost hsync hmarks hfrozens
       hExt hrep' hbuilt
 
 /-- Simple-host single-step proof for `.session (.numName j pfx num)` (healthy or poisoned). -/
-private theorem dag_step_local_session_numName {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {pfx : U32} {num : num_bigint.biguint.BigUint}
-    {ret : CallReturnM6 (.session (.numName j pfx num))}
+private theorem dag_step_local_session_numName {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {pfx : U32} {num : num_bigint.biguint.BigUint}
+    {ret : MultiProcess.CallReturn (.session (.mkNumName j pfx num))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
-    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.numName j pfx num), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
-      ⟨.session (.numName j pfx num), ret⟩ post draws')
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.mkNumName j pfx num), ret⟩)
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
+      ⟨.session (.mkNumName j pfx num), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
-    DagStepPost F W ms ren k i tr ⟨.session (.numName j pfx num), ret⟩ post draws' kPre cpStackPre := by
+    DagStepPost F W ms ren k i tr ⟨.session (.mkNumName j pfx num), ret⟩ post draws' kPre cpStackPre := by
   classical
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
@@ -9396,10 +9090,10 @@ private theorem dag_step_local_session_numName {F : List TranscriptM6} {W : DagW
     obtain ⟨p, hpfx⟩ := denotesName_total_of_wf hpacked.keys.keys hpfxLt
     have hden' : DenotesName { s with env := ev' } i0 (.num p num.val) :=
       .num hcell (hpfx.mono hExt)
-    have hbuilt : BuilderAgrees (ms k i) ⟨.numName j pfx num, i0⟩ (ms k (i + 1)) := by
+    have hbuilt : BuilderAgrees (ms k i) ⟨.mkNumName j pfx num, i0⟩ (ms k (i + 1)) := by
       dsimp only [BuilderAgrees]
       rw [hmsPre.1 j s hlive, hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
       exact ⟨p, meaningOfInput_name_iff.mpr hpfx, meaningOfInput_name_iff.mpr hden'⟩
     exact dag_step_local_session_builder_finish hFk hevAt rfl (.inr (.inl ⟨pfx, num, rfl⟩))
       hlive hpost (simpleReplies_draws_sub replies) hsim hmsPre hmsPost hsync hmarks hfrozens
@@ -9471,22 +9165,22 @@ private theorem repM_of_terms_growth {s : parse.Input} {t' : term.Terms}
         closuresFlatOK := hrep.closuresFlatOK }
 
 /-- Simple-host single-step proof for `.session (.level j u)` (healthy or poisoned). -/
-private theorem dag_step_local_session_level {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {u : level_ast.Univ}
-    {ret : CallReturnM6 (.session (.level j u))}
+private theorem dag_step_local_session_level {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {u : level_ast.Univ}
+    {ret : MultiProcess.CallReturn (.session (.level j u))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.level j u), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.level j u), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.level j u), ret⟩ post draws' kPre cpStackPre := by
@@ -9538,29 +9232,29 @@ private theorem dag_step_local_session_level {F : List TranscriptM6} {W : DagWir
     have hbuilt : BuilderAgrees (ms k i) ⟨.level j u, ret⟩ (ms k (i + 1)) := by
       dsimp only [BuilderAgrees]
       rw [hmsPre.1 j s hlive, hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
       exact terms_level_builder_agrees hda hExt hu htl
     exact dag_step_local_session_builder_finish hFk hevAt rfl (.inr (.inr (.inl ⟨u, rfl⟩)))
       hlive hpost (simpleReplies_draws_sub replies) hsim hmsPre hmsPost hsync hmarks hfrozens
       hExt hrep' hbuilt
 
 /-- Simple-host single-step proof for `.session (.node j nd)` (healthy or poisoned). -/
-private theorem dag_step_local_session_node {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {nd : expr_ast.Node}
-    {ret : CallReturnM6 (.session (.node j nd))}
+private theorem dag_step_local_session_node {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {nd : expr_ast.Node}
+    {ret : MultiProcess.CallReturn (.session (.node j nd))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.node j nd), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.node j nd), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.node j nd), ret⟩ post draws' kPre cpStackPre := by
@@ -9599,16 +9293,16 @@ private theorem dag_step_local_session_node {F : List TranscriptM6} {W : DagWiri
     have hbuilt : BuilderAgrees (ms k i) ⟨.node j nd, ret⟩ (ms k (i + 1)) := by
       dsimp only [BuilderAgrees]
       rw [hmsPre.1 j s hlive, hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
       exact terms_node_builder_agrees hda hExt hnd htn
     exact dag_step_local_session_builder_finish hFk hevAt rfl (.inr (.inr (.inr ⟨nd, rfl⟩)))
       hlive hpost (simpleReplies_draws_sub replies) hsim hmsPre hmsPost hsync hmarks hfrozens
       hExt hrep' hbuilt
 
 /-- `AcceptedSyncM6` after popping the top session checkpoint by truncating to `m.len`. -/
-private theorem acceptedSyncM6_of_sessionRollback {k : Model.KM} {st : AcceptedStateM6}
+private theorem acceptedSyncM6_of_sessionRollback {k : Model.KM} {st : MultiProcess.SettledState}
     {m : Model.Mark} {ms0 : List Model.Mark}
-    {sv0 : OpenCp × List (Model.Decl × Bool)} {restSv : List (OpenCp × List (Model.Decl × Bool))}
+    {sv0 : MultiProcess.OpenCheckpoint × List (Model.Decl × Bool)} {restSv : List (MultiProcess.OpenCheckpoint × List (Model.Decl × Bool))}
     (hsync : AcceptedSyncM6 k st)
     (hkm : k.marks = m :: ms0)
     (hdesc : (k.marks.map (·.len)).Pairwise (· ≥ ·))
@@ -9682,8 +9376,8 @@ under removing an entry from `tokens`). -/
 private theorem hostSimM6_dropToken {emitted : List (List UInt8)}
     {st : Layered.Host.SimpleStateM6} {draws : Draws}
     {k : InputId → Model.KM} {g : InputId → RepGhost}
-    {cpStack : InputId → List OpenCp} {ctr : InputId → Nat}
-    {fm : FrozenId → Model.FrozenK} {fms : FrozenId → Meaning}
+    {cpStack : InputId → List MultiProcess.OpenCheckpoint} {ctr : InputId → Nat}
+    {fm : MultiProcess.FrozenId → Model.FrozenK} {fms : MultiProcess.FrozenId → HandleInterp}
     (tid : TokenId)
     (hsim : HostSimM6 emitted st draws k g cpStack ctr fm fms) :
     HostSimM6 emitted (st.withSession (st.toSession.dropToken tid)) draws k g cpStack ctr fm fms := by
@@ -9727,28 +9421,28 @@ private theorem hostSimM6_dropToken {emitted : List (List UInt8)}
 
 /-- Simple-host single-step proof for `.session (.rollbackCp j tid)` (both `Ok ()` on idle or
 active views and `Err` unowned refusal, healthy or poisoned). -/
-private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {tid : TokenId}
-    {ret : CallReturnM6 (.session (.rollbackCp j tid))}
+private theorem dag_step_local_session_rollbackCp {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {tid : TokenId}
+    {ret : MultiProcess.CallReturn (.session (.rollbackCheckpoint j tid))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
-    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.rollbackCp j tid), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
-      ⟨.session (.rollbackCp j tid), ret⟩ post draws')
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.rollbackCheckpoint j tid), ret⟩)
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
+      ⟨.session (.rollbackCheckpoint j tid), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
-    (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
+    (hcp : ∀ iid, cpStackPre iid = MultiProcess.cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
-    (huniqRoll : ∀ j₁ j₂ iid, (⟨.session (.rollbackCp j tid), ret⟩ : EventM6).input? = some iid →
-      RollsBackToM6 tr i j₁ → RollsBackToM6 tr i j₂ → j₁ = j₂) :
-    DagStepPost F W ms ren k i tr ⟨.session (.rollbackCp j tid), ret⟩ post draws' kPre cpStackPre := by
+    (huniqRoll : ∀ j₁ j₂ iid, (⟨.session (.rollbackCheckpoint j tid), ret⟩ : MultiProcess.Event).input? = some iid →
+      MultiProcess.RollsBackTo tr i j₁ → MultiProcess.RollsBackTo tr i j₂ → j₁ = j₂) :
+    DagStepPost F W ms ren k i tr ⟨.session (.rollbackCheckpoint j tid), ret⟩ post draws' kPre cpStackPre := by
   classical
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
@@ -9781,12 +9475,12 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
     have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
       intro x hne; rw [hmsPost, hpostInp]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpostInp]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+      rw [hmsPost, hpostInp]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
     have hkind : s.transaction = some cp.owner →
         ∃ m ms0 sm srest, (kPre j).marks = m :: ms0 ∧ (gPre j).marks = sm :: srest ∧
           m.kind = .session ∧ sm.cp = cp := by
@@ -9799,16 +9493,16 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
         (by rw [List.append_nil]; exact Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
     cases ret with
     | Err e =>
-      obtain ⟨_, _, _, herr⟩ := rollback_repM_sim (blake3 := blake3M6)
+      obtain ⟨_, _, _, herr⟩ := rollback_repM_sim (blake3 := MultiProcess.blake3)
         (hsim.liveInv j s hlive) (hsim.allModelInv j).1 hkind hcall
       obtain ⟨_, houtEq⟩ := herr e rfl
-      have hcpEq : ∀ x, cpStep x ⟨.session (.rollbackCp j tid), .Err e⟩ (cpStackPre x) = cpStackPre x := by
-        intro x; unfold cpStep; split <;> rfl
-      have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-        intro x; conv_lhs => rw [acceptedDagState]
-        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput, stepOwn]
+      have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.rollbackCheckpoint j tid), .Err e⟩ (cpStackPre x) = cpStackPre x := by
+        intro x; unfold MultiProcess.cpStep; split <;> rfl
+      have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+        intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+        simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, MultiProcess.stepOwn]
         by_cases h : ¬ (some j = some x) <;> simp [h]
-      have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+      have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
         intro j0 ⟨ev', hev', h⟩
         rw [hevAt] at hev'; cases Option.some.inj hev'
         rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -9824,12 +9518,12 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
       · intro x; unfold ModelEventSimM6
         by_cases hxj : x = j
         · subst x
-          simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+          simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
           exact ⟨[], [], by
             simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, and_true]
             exact Model.Step.rollbackRefused⟩
-        · have hne' : ¬ (EventM6.input? ⟨.session (.rollbackCp j tid), .Err e⟩ = some x) := by
-            simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+        · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.rollbackCheckpoint j tid), .Err e⟩ = some x) := by
+            simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
           simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte]
       · refine
           { built := fun _ _ h => by cases h; trivial
@@ -9837,10 +9531,10 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
             named := fun _ _ _ h => by cases h
             kept := fun x _ => by
               by_cases hxj : x = j
-              · subst x; rw [hmsJ, houtEq, hmsPre.1 j s hlive]; exact Meaning.le_refl _
-              · rw [hmsOther x hxj]; exact Meaning.le_refl _
+              · subst x; rw [hmsJ, houtEq, hmsPre.1 j s hlive]; exact HandleInterp.le_refl _
+              · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
             otherInput := fun x hx => by
-              have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+              have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
               exact hmsOther x hne
             restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
             declared := fun _ _ h => by cases h
@@ -9874,17 +9568,17 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
         · exact hrep_g.marks
         · exact hrep_g.marks
       have hcallSm : parse.transaction.Input.rollback s sm.cp = .ok (.Ok (), out) := hsmCp.symm ▸ hcall
-      obtain ⟨rows', hrep', hExtFwd, hExtBwd, _⟩ := rollback_session_exact (blake3 := blake3M6)
+      obtain ⟨rows', hrep', hExtFwd, hExtBwd, _⟩ := rollback_session_exact (blake3 := MultiProcess.blake3)
         hrep_g (hsim.allModelInv j).1 hkm hmK
         (fun m0 hm0 => hmarks0.owners.2 m0 (List.mem_cons_of_mem _ hm0)) hcallSm
       let k' : Model.KM := ModuleRollbackProof.rollbackModel (kPre j) m ms0
       let g' : RepGhost := ⟨rows', srest⟩
-      have hstepK : Model.KM.Step blake3M6 (kPre j) (.session .rollback) .ok k' :=
+      have hstepK : Model.KM.Step MultiProcess.blake3 (kPre j) (.session .rollback) .ok k' :=
         Model.KM.Step.rollback hkm hmK
       have hinv' : Model.KM.Inv k' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
       have hquot' : QuotEqNameM6 k' := fun e he =>
         (hsim.allModelInv j).2.1 e (List.mem_of_mem_take he)
-      have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' :=
+      have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' :=
         (hsim.allModelInv j).2.2.of_truncate (hsim.allModelInv j).1
           (by rw [hkm]; exact List.mem_cons_self ..)
       have hmodB' : ModOuterBoundsArtifacts k' := by
@@ -9894,40 +9588,40 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
         exact hsim.modOuterBound j m0 hmIn hk p hpIn
       have hmeanEq : meaningOfInput out = meaningOfInput sm.inpC :=
         meaningOfInput_eq_of_mutual_arenasExtend hExtBwd hExtFwd
-      have hcpPost : ∀ x, cpStep x ⟨.session (.rollbackCp j tid), .Ok ()⟩ (cpStackPre x) =
+      have hcpPost : ∀ x, MultiProcess.cpStep x ⟨.session (.rollbackCheckpoint j tid), .Ok ()⟩ (cpStackPre x) =
           Function.update cpStackPre j cpRest x := by
         intro x
         by_cases hxj : x = j
         · subst x
-          simp only [cpStep, EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq,
+          simp only [MultiProcess.cpStep, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq,
             not_true_eq_false, ↓reduceIte, hcpList, Function.update_self]
-        · have hne' : ¬ (EventM6.input? ⟨.session (.rollbackCp j tid), .Ok ()⟩ = some x) := by
-            simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
-          simp only [cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
-      have hsavedMap : (acceptedDagState F W ms ren k i j).saved.map Prod.fst =
+        · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.rollbackCheckpoint j tid), .Ok ()⟩ = some x) := by
+            simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
+          simp only [MultiProcess.cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
+      have hsavedMap : (MultiProcess.settledDeclsState F W ms ren k i j).saved.map Prod.fst =
           .session tid :: cpRest := by
         rw [acceptedDagState_saved F W ms ren k i j tr hFk, ← hcp j, hcpList]
-      cases hstSaved : (acceptedDagState F W ms ren k i j).saved with
+      cases hstSaved : (MultiProcess.settledDeclsState F W ms ren k i j).saved with
       | nil => rw [hstSaved] at hsavedMap; cases hsavedMap
       | cons sv0 restSv =>
         rw [hstSaved] at hsavedMap
         simp only [List.map_cons, List.cons.injEq] at hsavedMap
         obtain ⟨hsv0Fst, _⟩ := hsavedMap
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = ⟨sv0.2, restSv⟩ := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn, hstSaved]
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = ⟨sv0.2, restSv⟩ := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn, hstSaved]
           rcases sv0 with ⟨a0, b0⟩
           dsimp only at hsv0Fst
           rw [hsv0Fst]; simp
-        have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-            acceptedDagState F W ms ren k i x := by
-          intro x hne; conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
+        have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+            MultiProcess.settledDeclsState F W ms ren k i x := by
+          intro x hne; conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
             ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
         have hsync' : AcceptedSyncM6 k' ⟨sv0.2, restSv⟩ :=
           acceptedSyncM6_of_sessionRollback (hsync j) hkm hmarks0.model.markDesc hstSaved
-        have hisRoll : IsRollbackAtM6 tr i :=
+        have hisRoll : MultiProcess.IsRollbackAt tr i :=
           ⟨_, hevAt, Or.inl ⟨j, tid, rfl⟩⟩
         refine ⟨ren ⟨k, i⟩, Function.update kPre j k', Function.update gPre j g',
           Function.update cpStackPre j cpRest, ctrPre, fmPre, fmsPre,
@@ -9937,7 +9631,7 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
           have hpreInp : ∀ x inpX, (pre.updateInput j out).inputs x = some inpX →
               (x = j ∧ inpX = out) ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
             intro x inpX hx
-            simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+            simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
             by_cases hxj : x = j
             · subst hxj; simp only [↓reduceIte] at hx; exact Or.inl ⟨rfl, (Option.some.inj hx).symm⟩
             · simp only [hxj, ↓reduceIte] at hx; exact Or.inr ⟨hxj, hx⟩
@@ -9946,7 +9640,7 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
                 have hfx := hsim.freshInputs x hx
                 have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at hlive; cases hlive
                 refine ⟨?_, ?_, ?_, ?_, hfx.2.2.2.2⟩
-                · simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+                · simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
                 · simpa only [Function.update_of_ne hne] using hfx.2.1
                 · simpa only [Function.update_of_ne hne] using hfx.2.2.1
                 · simpa only [Function.update_of_ne hne] using hfx.2.2.2.1
@@ -10019,7 +9713,7 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
         · intro x; unfold ModelEventSimM6
           by_cases hxj : x = j
           · subst x
-            simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
+            simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
               ↓reduceIte, Function.update_self]
             exact ⟨[tid], [], by
               simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
@@ -10028,8 +9722,8 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
                 simp only [Model.KM.toK, hkm, List.map_cons]
               simpa only [k', ModuleRollbackProof.rollbackModel, Model.KM.toK, List.map_take] using
                 Model.Step.rollback hmkToK⟩
-          · have hne' : ¬ (EventM6.input? ⟨.session (.rollbackCp j tid), .Ok ()⟩ = some x) := by
-              simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+          · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.rollbackCheckpoint j tid), .Ok ()⟩ = some x) := by
+              simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
             simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
         · refine
             { built := fun _ _ h => by cases h; trivial
@@ -10039,21 +9733,21 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
                 by_cases hxj : x = j
                 · subst x
                   rcases hx with hne | hnoR
-                  · exact absurd (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput]) hne
+                  · exact absurd (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput]) hne
                   · exact absurd hisRoll hnoR
-                · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
               otherInput := fun x hx => by
-                have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+                have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
                 exact hmsOther x hne
               restored := fun j0 iid hinp hroll0 => by
-                have hxj : iid = j := Option.some.inj (by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp.symm)
+                have hxj : iid = j := Option.some.inj (by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp.symm)
                 subst iid
                 obtain ⟨jCp, hjCp, hmjCp, htrCp⟩ := hmarks j 0 sm (by rw [hgm]; rfl)
                 rw [hcpList] at htrCp
-                have hrollCp : RollsBackToM6 tr i jCp :=
-                  ⟨⟨.session (.rollbackCp j tid), .Ok ()⟩, hevAt,
+                have hrollCp : MultiProcess.RollsBackTo tr i jCp :=
+                  ⟨⟨.session (.rollbackCheckpoint j tid), .Ok ()⟩, hevAt,
                     Or.inl ⟨j, tid, rfl, htrCp⟩⟩
-                have hjEq : j0 = jCp := huniqRoll j0 jCp j (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput]) hroll0 hrollCp
+                have hjEq : j0 = jCp := huniqRoll j0 jCp j (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput]) hroll0 hrollCp
                 subst hjEq
                 rw [hmsJ, hmeanEq, hmjCp]
               declared := fun _ _ h => by cases h
@@ -10078,7 +9772,7 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
           by_cases hxj : x = j
           · subst x
             rcases hx with hne | hnoR
-            · exact absurd (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput]) hne
+            · exact absurd (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput]) hne
             · exact absurd hisRoll hnoR
           · rw [Function.update_of_ne hxj, haccOther x hxj]; exact ⟨le_rfl, rfl⟩
         · intro _ _ _ _ _ _ h; cases h
@@ -10086,27 +9780,27 @@ private theorem dag_step_local_session_rollbackCp {F : List TranscriptM6} {W : D
 
 /-- Simple-host single-step proof for `.session (.commitCp j tid)` (both `Ok ()` and `Err`,
 healthy or poisoned). -/
-private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {tid : TokenId}
-    {ret : CallReturnM6 (.session (.commitCp j tid))}
+private theorem dag_step_local_session_commitCp {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {tid : TokenId}
+    {ret : MultiProcess.CallReturn (.session (.commitCheckpoint j tid))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
-    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.commitCp j tid), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
-      ⟨.session (.commitCp j tid), ret⟩ post draws')
-    (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.commitCheckpoint j tid), ret⟩)
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
+      ⟨.session (.commitCheckpoint j tid), ret⟩ post draws')
+    (hnc : Model.NoHashCollision MultiProcess.blake3 (MultiProcess.emittedSections F))
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
-    (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
+    (hcp : ∀ iid, cpStackPre iid = MultiProcess.cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
-    DagStepPost F W ms ren k i tr ⟨.session (.commitCp j tid), ret⟩ post draws' kPre cpStackPre := by
+    DagStepPost F W ms ren k i tr ⟨.session (.commitCheckpoint j tid), ret⟩ post draws' kPre cpStackPre := by
   classical
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
@@ -10138,13 +9832,13 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
     have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
       intro x hne; rw [hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -10155,10 +9849,10 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
       obtain ⟨m, ms0, sm, srest, _, hkm, hgm, _, hmK, hsmCp⟩ :=
         session_tx_owner_implies_top hFk hsim (hsync j) (hcp j) hlive htok htx
       exact ⟨m, ms0, sm, srest, hkm, hgm, hmK, hsmCp⟩
-    have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-        acceptedDagState F W ms ren k i x := by
-      intro x hne; conv_lhs => rw [acceptedDagState]
-      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
+    have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+        MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x hne; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
         ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
     have hl := hsim.liveInv j s hlive
     cases hf : (kPre j).failed with
@@ -10166,13 +9860,13 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
       simp only [hf, ↓reduceIte] at hl
       obtain ⟨⟨err, hretEq⟩, houtEq⟩ := failedCommitCheckpointRun hl.failed.1 hrun'
       subst hretEq
-      have hcpEq : ∀ x, cpStep x ⟨.session (.commitCp j tid), .Err err⟩ (cpStackPre x) = cpStackPre x := by
-        intro x; unfold cpStep; split <;> rfl
-      have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-        conv_lhs => rw [acceptedDagState]
-        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-          ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
-      have hstepK : Model.KM.Step blake3M6 (kPre j) (.session .commit) .err (kPre j) :=
+      have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.commitCheckpoint j tid), .Err err⟩ (cpStackPre x) = cpStackPre x := by
+        intro x; unfold MultiProcess.cpStep; split <;> rfl
+      have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+        conv_lhs => rw [MultiProcess.settledDeclsState]
+        simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+          ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
+      have hstepK : Model.KM.Step MultiProcess.blake3 (kPre j) (.session .commit) .err (kPre j) :=
         .sessionRefusedBefore (.inr (.inr (.inr (.inl rfl))))
       refine ⟨ren ⟨k, i⟩, kPre, gPre, cpStackPre, ctrPre, fmPre, fmsPre,
         ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
@@ -10189,12 +9883,12 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
       · intro x; unfold ModelEventSimM6
         by_cases hxj : x = j
         · subst x
-          simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+          simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
           exact ⟨[], [], by
             simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, and_true]
             exact kmStep_toK_session rfl hstepK (.inr (.inr (.inr rfl)))⟩
-        · have hne' : ¬ (EventM6.input? ⟨.session (.commitCp j tid), .Err err⟩ = some x) := by
-            simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+        · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.commitCheckpoint j tid), .Err err⟩ = some x) := by
+            simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
           simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte]
       · refine
           { built := fun _ _ h => by cases h; trivial
@@ -10202,10 +9896,10 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
             named := fun _ _ _ h => by cases h
             kept := fun x _ => by
               by_cases hxj : x = j
-              · subst x; rw [hmsJ, houtEq, hmsPre.1 j s hlive]; exact Meaning.le_refl _
-              · rw [hmsOther x hxj]; exact Meaning.le_refl _
+              · subst x; rw [hmsJ, houtEq, hmsPre.1 j s hlive]; exact HandleInterp.le_refl _
+              · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
             otherInput := fun x hx => by
-              have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+              have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
               exact hmsOther x hne
             restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
             declared := fun _ _ h => by cases h
@@ -10228,7 +9922,7 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
     | false =>
       simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
       obtain ⟨k', g', hExt, hok, herr⟩ :=
-        commit_checkpoint_repM_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 replies hkind hrun'
+        commit_checkpoint_repM_sim (blake3 := MultiProcess.blake3) hl (hsim.allModelInv j).1 replies hkind hrun'
       cases ret with
       | Err err =>
         obtain ⟨hmarksEq, hstepK, hokF, hfailF⟩ := herr err rfl
@@ -10247,15 +9941,15 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
           cases hkf : k'.failed with
           | false => simp only [Bool.false_eq_true, ↓reduceIte]; exact (hokF hkf).2
           | true => simp only [↓reduceIte]; exact (hfailF hkf).2
-        have hcpEq : ∀ x, cpStep x ⟨.session (.commitCp j tid), .Err err⟩ (cpStackPre x) = cpStackPre x := by
-          intro x; unfold cpStep; split <;> rfl
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
-        have hsyncJ : AcceptedSyncM6 k' (acceptedDagState F W ms ren k i j) ∧
-            (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-              k'.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) := by
+        have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.commitCheckpoint j tid), .Err err⟩ (cpStackPre x) = cpStackPre x := by
+          intro x; unfold MultiProcess.cpStep; split <;> rfl
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
+        have hsyncJ : AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k i j) ∧
+            (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+              k'.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) := by
           cases hkf : k'.failed with
           | false => rw [(hokF hkf).1]; exact ⟨hsync j, rfl⟩
           | true =>
@@ -10274,13 +9968,13 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
         · intro x; unfold ModelEventSimM6
           by_cases hxj : x = j
           · subst x
-            simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
+            simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
               ↓reduceIte, Function.update_self]
             exact ⟨[], [], by
               simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, and_true]
               exact kmStep_toK_session rfl hstepK (.inr (.inr (.inr rfl)))⟩
-          · have hne' : ¬ (EventM6.input? ⟨.session (.commitCp j tid), .Err err⟩ = some x) := by
-              simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+          · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.commitCheckpoint j tid), .Err err⟩ = some x) := by
+              simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
             simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
         · refine
             { built := fun _ _ h => by cases h; trivial
@@ -10289,9 +9983,9 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
               kept := fun x _ => by
                 by_cases hxj : x = j
                 · subst x; rw [hmsJ, hmsPre.1 j s hlive]; exact meaningOfInput_le_of_arenasExtend hExt
-                · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
               otherInput := fun x hx => by
-                have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+                have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
                 exact hmsOther x hne
               restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
               declared := fun _ _ h => by cases h
@@ -10333,19 +10027,19 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
           intro mk hmk hkindMk p hp
           rw [hk'Exact] at hmk hp
           exact hsim.modOuterBound j mk (by rw [hkm]; exact List.mem_cons_of_mem _ hmk) hkindMk p hp
-        have hcpPost : ∀ x, cpStep x ⟨.session (.commitCp j tid), .Ok ()⟩ (cpStackPre x) =
+        have hcpPost : ∀ x, MultiProcess.cpStep x ⟨.session (.commitCheckpoint j tid), .Ok ()⟩ (cpStackPre x) =
             Function.update cpStackPre j cpRest x := by
           intro x
           by_cases hxj : x = j
           · subst x
-            simp only [cpStep, EventM6.input?, CallM6.targetInput, Call.targetInput,
+            simp only [MultiProcess.cpStep, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
               ne_eq, not_true_eq_false, ↓reduceIte, hcpList, Function.update_self]
-          · have hne' : ¬ (EventM6.input? ⟨.session (.commitCp j tid), .Ok ()⟩ = some x) := by
-              simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
-            simp only [cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
-        have hsavedMap : (acceptedDagState F W ms ren k i j).saved.map Prod.fst = .session tid :: cpRest := by
+          · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.commitCheckpoint j tid), .Ok ()⟩ = some x) := by
+              simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
+            simp only [MultiProcess.cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
+        have hsavedMap : (MultiProcess.settledDeclsState F W ms ren k i j).saved.map Prod.fst = .session tid :: cpRest := by
           rw [acceptedDagState_saved F W ms ren k i j tr hFk, ← hcp j, hcpList]
-        cases hstSaved : (acceptedDagState F W ms ren k i j).saved with
+        cases hstSaved : (MultiProcess.settledDeclsState F W ms ren k i j).saved with
         | nil => rw [hstSaved] at hsavedMap; cases hsavedMap
         | cons sv0 restSv =>
           rw [hstSaved] at hsavedMap
@@ -10353,18 +10047,18 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
           obtain ⟨hsv0Fst, _⟩ := hsavedMap
           rcases sv0 with ⟨a0, snap⟩
           dsimp only at hsv0Fst; subst hsv0Fst
-          have haccJ : acceptedDagState F W ms ren k (i + 1) j =
-              { (acceptedDagState F W ms ren k i j).settle with saved := restSv } := by
-            conv_lhs => rw [acceptedDagState]
-            simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-              ne_eq, not_true_eq_false, ↓reduceIte, stepOwn, hstSaved]
-          have hsyncJ : AcceptedSyncM6 k' (acceptedDagState F W ms ren k (i + 1) j) := by
+          have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j =
+              { (MultiProcess.settledDeclsState F W ms ren k i j).settle with saved := restSv } := by
+            conv_lhs => rw [MultiProcess.settledDeclsState]
+            simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+              ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn, hstSaved]
+          have hsyncJ : AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k (i + 1) j) := by
             rw [hk'Exact, haccJ]
             exact acceptedSyncM6_of_sessionCommit (hsync j) hkm hstSaved
           have hpreInp : ∀ x inpX, (pre.updateInput j out).inputs x = some inpX →
               (x = j ∧ inpX = out) ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
             intro x inpX hx
-            simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+            simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
             by_cases hxj : x = j
             · subst hxj; simp only [↓reduceIte] at hx; exact .inl ⟨rfl, (Option.some.inj hx).symm⟩
             · simp only [hxj, ↓reduceIte] at hx; exact .inr ⟨hxj, hx⟩
@@ -10377,7 +10071,7 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
                   have hfx := hsim.freshInputs x hx
                   have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at hlive; cases hlive
                   refine ⟨?_, ?_, ?_, ?_, hfx.2.2.2.2⟩
-                  · simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+                  · simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
                   · simpa only [Function.update_of_ne hne] using hfx.2.1
                   · simpa only [Function.update_of_ne hne] using hfx.2.2.1
                   · simpa only [Function.update_of_ne hne] using hfx.2.2.2.1
@@ -10449,13 +10143,13 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
           · intro x; unfold ModelEventSimM6
             by_cases hxj : x = j
             · subst x
-              simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
+              simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
                 ↓reduceIte, Function.update_self]
               exact ⟨[tid], [], by
                 simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
                 exact ⟨[], rfl, kmStep_toK_session rfl hstepK (.inr (.inr (.inr rfl))), rfl⟩⟩
-            · have hne' : ¬ (EventM6.input? ⟨.session (.commitCp j tid), .Ok ()⟩ = some x) := by
-                simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+            · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.commitCheckpoint j tid), .Ok ()⟩ = some x) := by
+                simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
               simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
           · refine
               { built := fun _ _ h => by cases h; trivial
@@ -10464,9 +10158,9 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
                 kept := fun x _ => by
                   by_cases hxj : x = j
                   · subst x; rw [hmsJ, hmsPre.1 j s hlive]; exact meaningOfInput_le_of_arenasExtend hExt
-                  · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                  · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
                 otherInput := fun x hx => by
-                  have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+                  have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
                   exact hmsOther x hne
                 restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
                 declared := fun _ _ h => by cases h
@@ -10491,13 +10185,13 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
             by_cases hxj : x = j
             · subst x
               rw [Function.update_self, hk'Exact, haccJ]
-              have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+              have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
                 intro p hp; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp; rfl
-              have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-                  (acceptedDagState F W ms ren k i j).decls.length := by
-                rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
-              have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-                  (acceptedDagState F W ms ren k i j).decls.length :=
+              have hscPost : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+                  (MultiProcess.settledDeclsState F W ms ren k i j).decls.length := by
+                rw [Leap.Statement.settledCount_of_all hallTrue]; simp [MultiProcess.SettledState.settle]
+              have hscLe : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+                  (MultiProcess.settledDeclsState F W ms ren k i j).decls.length :=
                 List.Sublist.length_le (List.takeWhile_sublist _)
               refine ⟨hscPost ▸ hscLe, ?_⟩
               have htoK : ({ (kPre j).flushed with marks := ms0 } : Model.KM).toK.entries =
@@ -10507,13 +10201,13 @@ private theorem dag_step_local_session_commitCp {F : List TranscriptM6} {W : Dag
             · rw [Function.update_of_ne hxj, haccOther x hxj]; exact ⟨le_rfl, rfl⟩
           · intro _ _ _ _ _ _ h; cases h
           · intro _ _ _ _ _ h; cases h
-private theorem dag_step_local_session_query_finish {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {c : Call} {ret : CallReturn c}
+private theorem dag_step_local_session_query_finish {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {c : Call} {ret : CallReturn c}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
     {s out : parse.Input} {k' : Model.KM}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session c, ret⟩)
     (htgt : Call.targetInput c = some j)
@@ -10521,46 +10215,46 @@ private theorem dag_step_local_session_query_finish {F : List TranscriptM6} {W :
       (∃ ps a b n, c = .defEqUnder j ps a b n))
     (hlive : pre.inputs j = some s) (hpost : post = pre.updateInput j out)
     (hdrawsSub : ∀ q, q ∈ draws → q ∈ draws')
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (hExt : ArenasExtend s out)
     (hinv' : Model.KM.Inv k') (hquot' : QuotEqNameM6 k')
-    (hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k')
+    (hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k')
     (hmodB' : ModOuterBoundsArtifacts k')
     (hrep' : if k'.failed then RepMFailed out k' (gPre j) (ctrPre j) else RepM out k' (gPre j) (ctrPre j))
-    (hsyncJ : AcceptedSyncM6 k' (acceptedDagState F W ms ren k (i + 1) j))
-    (hmonoJ : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-        settledCount (acceptedDagState F W ms ren k (i + 1) j).decls ∧
-      (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-        k'.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls))
+    (hsyncJ : AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k (i + 1) j))
+    (hmonoJ : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+        settledCount (MultiProcess.settledDeclsState F W ms ren k (i + 1) j).decls ∧
+      (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+        k'.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls))
     (hmesJ : ModelEventSim (ms k) j i ⟨c, ret⟩ (kPre j).toK k'.toK ([] : List TokenId) ([] : List TokenId)) :
     DagStepPost F W ms ren k i tr ⟨.session c, ret⟩ post draws' kPre cpStackPre := by
   have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
     funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-  have hinpEq : EventM6.input? ⟨.session c, ret⟩ = some j := by
+  have hinpEq : MultiProcess.Event.input? ⟨.session c, ret⟩ = some j := by
     rcases hqCall with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;> rfl
-  have hcpEq : ∀ x, cpStep x ⟨.session c, ret⟩ (cpStackPre x) = cpStackPre x := by
+  have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session c, ret⟩ (cpStackPre x) = cpStackPre x := by
     intro x; rcases hqCall with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;>
-      (unfold cpStep; split <;> rfl)
-  have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-      acceptedDagState F W ms ren k i x := by
-    intro x hne; conv_lhs => rw [acceptedDagState]
+      (unfold MultiProcess.cpStep; split <;> rfl)
+  have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+      MultiProcess.settledDeclsState F W ms ren k i x := by
+    intro x hne; conv_lhs => rw [MultiProcess.settledDeclsState]
     simp only [hFk, Option.bind_some, hevAt, hinpEq, ne_eq, Option.some.injEq, hne.symm,
       not_false_eq_true, ↓reduceIte]
   have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
     intro x hne; rw [hmsPost, hpost]
-    simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+    simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
     cases hx : pre.inputs x with
     | none => rfl
     | some inpX => exact (hmsPre.1 x inpX hx).symm
   have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-    rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
-  have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
+  have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
     intro j0 ⟨ev', hev', h⟩
     rw [hevAt] at hev'; cases Option.some.inj hev'
     rcases hqCall with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;>
@@ -10579,10 +10273,10 @@ private theorem dag_step_local_session_query_finish {F : List TranscriptM6} {W :
     by_cases hxj : x = j
     · subst x
       rcases hqCall with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ <;>
-        (simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq,
+        (simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq,
           not_true_eq_false, ↓reduceIte, Function.update_self];
          exact ⟨[], [], hmesJ⟩)
-    · have hne' : ¬ (EventM6.input? ⟨.session c, ret⟩ = some x) := by
+    · have hne' : ¬ (MultiProcess.Event.input? ⟨.session c, ret⟩ = some x) := by
         rw [hinpEq]; exact fun h => hxj (Option.some.inj h).symm
       simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
   · refine
@@ -10592,7 +10286,7 @@ private theorem dag_step_local_session_query_finish {F : List TranscriptM6} {W :
         kept := fun x _ => by
           by_cases hxj : x = j
           · subst x; rw [hmsJ, hmsPre.1 j s hlive]; exact meaningOfInput_le_of_arenasExtend hExt
-          · rw [hmsOther x hxj]; exact Meaning.le_refl _
+          · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
         otherInput := fun x hx => by
           have hne : x ≠ j := fun heq => hx (by rw [hinpEq, heq])
           exact hmsOther x hne
@@ -10619,13 +10313,13 @@ private theorem dag_step_local_session_query_finish {F : List TranscriptM6} {W :
 
 /-- Derive `k'` properties for a query refusal step `Model.KM.Step blake3M6 k (.session (.query q)) .err k'`. -/
 private theorem query_err_km_props {emitted : List (List UInt8)} {k k' : Model.KM}
-    {st : AcceptedStateM6} {q : Model.Query}
+    {st : MultiProcess.SettledState} {q : Model.Query}
     (hinv : Model.KM.Inv k) (hquot : QuotEqNameM6 k)
-    (hcert : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) k)
+    (hcert : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) k)
     (hmodB : ModOuterBoundsArtifacts k) (hsync : AcceptedSyncM6 k st)
-    (hstep : Model.KM.Step blake3M6 k (.session (.query q)) .err k') :
+    (hstep : Model.KM.Step MultiProcess.blake3 k (.session (.query q)) .err k') :
     Model.KM.Inv k' ∧ QuotEqNameM6 k' ∧
-      Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 emitted) k' ∧
+      Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 emitted) k' ∧
       ModOuterBoundsArtifacts k' ∧ AcceptedSyncM6 k' st ∧
       k.toK.entries.take (settledCount st.decls) = k'.toK.entries.take (settledCount st.decls) := by
   have hinv' := Model.KM.inv_step hinv hstep
@@ -10652,22 +10346,22 @@ private theorem queryArgs_live {pre : Layered.Host.SimpleStateM6} {j : InputId}
   simpa only [he] using hx
 
 /-- Simple-host single-step proof for `.session (.whnfUnder j ps e n)`. -/
-private theorem dag_step_local_session_whnf {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {ps : List U32} {e : U32} {n : Usize}
-    {ret : CallReturnM6 (.session (.whnfUnder j ps e n))}
+private theorem dag_step_local_session_whnf {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {ps : List U32} {e : U32} {n : Usize}
+    {ret : MultiProcess.CallReturn (.session (.whnfUnder j ps e n))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.whnfUnder j ps e n), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.whnfUnder j ps e n), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.whnfUnder j ps e n), ret⟩ post draws' kPre cpStackPre := by
@@ -10688,7 +10382,7 @@ private theorem dag_step_local_session_whnf {F : List TranscriptM6} {W : DagWiri
       simpa only [BodyRun, List.append_nil] using run
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
     have hl := hsim.liveInv j s hlive
     cases hf : (kPre j).failed with
     | true =>
@@ -10700,10 +10394,10 @@ private theorem dag_step_local_session_whnf {F : List TranscriptM6} {W : DagWiri
       cases ret with
       | Ok _ => cases hretEq
       | Err err' =>
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
         exact dag_step_local_session_query_finish hFk hevAt rfl (.inl ⟨ps, e, n, rfl⟩) hlive hpost hdrawsSub
           hsim hmsPre hmsPost hsync hmarks hfrozens (houtEq ▸ ArenasExtend.refl s) (hsim.allModelInv j).1
           (hsim.allModelInv j).2.1 (hsim.allModelInv j).2.2 (hsim.modOuterBound j)
@@ -10713,26 +10407,26 @@ private theorem dag_step_local_session_whnf {F : List TranscriptM6} {W : DagWiri
     | false =>
       simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
       obtain ⟨k', hExt, hok, herr⟩ :=
-        whnf_under_repM_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 replies hrun'
+        whnf_under_repM_sim (blake3 := MultiProcess.blake3) hl (hsim.allModelInv j).1 replies hrun'
       cases ret with
       | Ok res =>
         obtain ⟨psM, tm, resTm, hps, _, htm, hresTm, hstepK, hrep'⟩ := hok res rfl
         have hk'Eq : k' = (kPre j).flushed := by cases hstepK; rfl
         have hinv' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = (acceptedDagState F W ms ren k i j).settle := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
-        have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = (MultiProcess.settledDeclsState F W ms ren k i j).settle := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
+        have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
           intro p hp0; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp0; rfl
-        have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-            (acceptedDagState F W ms ren k i j).decls.length := by
-          rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
-        have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-            (acceptedDagState F W ms ren k i j).decls.length :=
+        have hscPost : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+            (MultiProcess.settledDeclsState F W ms ren k i j).decls.length := by
+          rw [Leap.Statement.settledCount_of_all hallTrue]; simp [MultiProcess.SettledState.settle]
+        have hscLe : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+            (MultiProcess.settledDeclsState F W ms ren k i j).decls.length :=
           List.Sublist.length_le (List.takeWhile_sublist _)
-        have htakeFl : (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-            k'.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) := by
+        have htakeFl : (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+            k'.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) := by
           rw [hk'Eq, Model.KM.toK_flushed]
           exact (Leap.Statement.flushed_take_of_le (hsync j).settledLeChecked).symm
         exact dag_step_local_session_query_finish hFk hevAt rfl (.inl ⟨ps, e, n, rfl⟩) hlive hpost hdrawsSub
@@ -10749,10 +10443,10 @@ private theorem dag_step_local_session_whnf {F : List TranscriptM6} {W : DagWiri
                 kmStep_toK_session rfl hstepK (.inr (.inl ⟨_, rfl⟩))⟩)
       | Err err =>
         obtain ⟨⟨q, hstepK⟩, hokRep, hfailRep⟩ := herr err rfl
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
         obtain ⟨hinv', hquot', hcert', hmodB', hsync', htake'⟩ :=
           query_err_km_props (hsim.allModelInv j).1 (hsim.allModelInv j).2.1
             (hsim.allModelInv j).2.2 (hsim.modOuterBound j) (hsync j) hstepK
@@ -10767,22 +10461,22 @@ private theorem dag_step_local_session_whnf {F : List TranscriptM6} {W : DagWiri
               exact ⟨q, kmStep_toK_session rfl hstepK (.inr (.inl ⟨q, rfl⟩))⟩)
 
 /-- Simple-host single-step proof for `.session (.inferUnder j ps e n)`. -/
-private theorem dag_step_local_session_infer {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {ps : List U32} {e : U32} {n : Usize}
-    {ret : CallReturnM6 (.session (.inferUnder j ps e n))}
+private theorem dag_step_local_session_infer {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {ps : List U32} {e : U32} {n : Usize}
+    {ret : MultiProcess.CallReturn (.session (.inferUnder j ps e n))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.inferUnder j ps e n), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.inferUnder j ps e n), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.inferUnder j ps e n), ret⟩ post draws' kPre cpStackPre := by
@@ -10803,7 +10497,7 @@ private theorem dag_step_local_session_infer {F : List TranscriptM6} {W : DagWir
       simpa only [BodyRun, List.append_nil] using run
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
     have hl := hsim.liveInv j s hlive
     cases hf : (kPre j).failed with
     | true =>
@@ -10815,10 +10509,10 @@ private theorem dag_step_local_session_infer {F : List TranscriptM6} {W : DagWir
       cases ret with
       | Ok _ => cases hretEq
       | Err err' =>
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
         exact dag_step_local_session_query_finish hFk hevAt rfl (.inr (.inl ⟨ps, e, n, rfl⟩)) hlive hpost hdrawsSub
           hsim hmsPre hmsPost hsync hmarks hfrozens (houtEq ▸ ArenasExtend.refl s) (hsim.allModelInv j).1
           (hsim.allModelInv j).2.1 (hsim.allModelInv j).2.2 (hsim.modOuterBound j)
@@ -10828,26 +10522,26 @@ private theorem dag_step_local_session_infer {F : List TranscriptM6} {W : DagWir
     | false =>
       simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
       obtain ⟨k', hExt, hok, herr⟩ :=
-        infer_under_repM_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 replies hrun'
+        infer_under_repM_sim (blake3 := MultiProcess.blake3) hl (hsim.allModelInv j).1 replies hrun'
       cases ret with
       | Ok res =>
         obtain ⟨psM, tm, resTm, hps, _, htm, hresTm, hstepK, hrep'⟩ := hok res rfl
         have hk'Eq : k' = (kPre j).flushed := by cases hstepK; rfl
         have hinv' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = (acceptedDagState F W ms ren k i j).settle := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
-        have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = (MultiProcess.settledDeclsState F W ms ren k i j).settle := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
+        have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
           intro p hp0; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp0; rfl
-        have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-            (acceptedDagState F W ms ren k i j).decls.length := by
-          rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
-        have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-            (acceptedDagState F W ms ren k i j).decls.length :=
+        have hscPost : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+            (MultiProcess.settledDeclsState F W ms ren k i j).decls.length := by
+          rw [Leap.Statement.settledCount_of_all hallTrue]; simp [MultiProcess.SettledState.settle]
+        have hscLe : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+            (MultiProcess.settledDeclsState F W ms ren k i j).decls.length :=
           List.Sublist.length_le (List.takeWhile_sublist _)
-        have htakeFl : (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-            k'.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) := by
+        have htakeFl : (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+            k'.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) := by
           rw [hk'Eq, Model.KM.toK_flushed]
           exact (Leap.Statement.flushed_take_of_le (hsync j).settledLeChecked).symm
         exact dag_step_local_session_query_finish hFk hevAt rfl (.inr (.inl ⟨ps, e, n, rfl⟩)) hlive hpost hdrawsSub
@@ -10864,10 +10558,10 @@ private theorem dag_step_local_session_infer {F : List TranscriptM6} {W : DagWir
                 kmStep_toK_session rfl hstepK (.inr (.inl ⟨_, rfl⟩))⟩)
       | Err err =>
         obtain ⟨⟨q, hstepK⟩, hokRep, hfailRep⟩ := herr err rfl
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
         obtain ⟨hinv', hquot', hcert', hmodB', hsync', htake'⟩ :=
           query_err_km_props (hsim.allModelInv j).1 (hsim.allModelInv j).2.1
             (hsim.allModelInv j).2.2 (hsim.modOuterBound j) (hsync j) hstepK
@@ -10882,22 +10576,22 @@ private theorem dag_step_local_session_infer {F : List TranscriptM6} {W : DagWir
               exact ⟨q, kmStep_toK_session rfl hstepK (.inr (.inl ⟨q, rfl⟩))⟩)
 
 /-- Simple-host single-step proof for `.session (.defEqUnder j ps a b n)`. -/
-private theorem dag_step_local_session_defEq {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {ps : List U32} {a b : U32} {n : Usize}
-    {ret : CallReturnM6 (.session (.defEqUnder j ps a b n))}
+private theorem dag_step_local_session_defEq {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {ps : List U32} {a b : U32} {n : Usize}
+    {ret : MultiProcess.CallReturn (.session (.defEqUnder j ps a b n))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.defEqUnder j ps a b n), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.defEqUnder j ps a b n), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.defEqUnder j ps a b n), ret⟩ post draws' kPre cpStackPre := by
@@ -10918,7 +10612,7 @@ private theorem dag_step_local_session_defEq {F : List TranscriptM6} {W : DagWir
       simpa only [BodyRun, List.append_nil] using run
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
     have hl := hsim.liveInv j s hlive
     cases hf : (kPre j).failed with
     | true =>
@@ -10930,10 +10624,10 @@ private theorem dag_step_local_session_defEq {F : List TranscriptM6} {W : DagWir
       cases ret with
       | Ok _ => cases hretEq
       | Err err' =>
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
         exact dag_step_local_session_query_finish hFk hevAt rfl (.inr (.inr ⟨ps, a, b, n, rfl⟩)) hlive hpost hdrawsSub
           hsim hmsPre hmsPost hsync hmarks hfrozens (houtEq ▸ ArenasExtend.refl s) (hsim.allModelInv j).1
           (hsim.allModelInv j).2.1 (hsim.allModelInv j).2.2 (hsim.modOuterBound j)
@@ -10943,26 +10637,26 @@ private theorem dag_step_local_session_defEq {F : List TranscriptM6} {W : DagWir
     | false =>
       simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
       obtain ⟨k', hExt, hok, herr⟩ :=
-        is_def_eq_under_repM_sim (blake3 := blake3M6) hl (hsim.allModelInv j).1 replies hrun'
+        is_def_eq_under_repM_sim (blake3 := MultiProcess.blake3) hl (hsim.allModelInv j).1 replies hrun'
       cases ret with
       | Ok eqFlag =>
         obtain ⟨psM, ta, tb, hps, _, hta, htb, hstepK, hrep'⟩ := hok eqFlag rfl
         have hk'Eq : k' = (kPre j).flushed := by cases hstepK; rfl
         have hinv' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = (acceptedDagState F W ms ren k i j).settle := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
-        have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = (MultiProcess.settledDeclsState F W ms ren k i j).settle := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
+        have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
           intro p hp0; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp0; rfl
-        have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-            (acceptedDagState F W ms ren k i j).decls.length := by
-          rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
-        have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-            (acceptedDagState F W ms ren k i j).decls.length :=
+        have hscPost : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+            (MultiProcess.settledDeclsState F W ms ren k i j).decls.length := by
+          rw [Leap.Statement.settledCount_of_all hallTrue]; simp [MultiProcess.SettledState.settle]
+        have hscLe : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+            (MultiProcess.settledDeclsState F W ms ren k i j).decls.length :=
           List.Sublist.length_le (List.takeWhile_sublist _)
-        have htakeFl : (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-            k'.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) := by
+        have htakeFl : (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+            k'.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) := by
           rw [hk'Eq, Model.KM.toK_flushed]
           exact (Leap.Statement.flushed_take_of_le (hsync j).settledLeChecked).symm
         exact dag_step_local_session_query_finish hFk hevAt rfl (.inr (.inr ⟨ps, a, b, n, rfl⟩)) hlive hpost hdrawsSub
@@ -10979,10 +10673,10 @@ private theorem dag_step_local_session_defEq {F : List TranscriptM6} {W : DagWir
                 kmStep_toK_session rfl hstepK (.inr (.inl ⟨_, rfl⟩))⟩)
       | Err err =>
         obtain ⟨⟨q, hstepK⟩, hokRep, hfailRep⟩ := herr err rfl
-        have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-          conv_lhs => rw [acceptedDagState]
-          simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-            ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+        have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+          conv_lhs => rw [MultiProcess.settledDeclsState]
+          simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+            ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
         obtain ⟨hinv', hquot', hcert', hmodB', hsync', htake'⟩ :=
           query_err_km_props (hsim.allModelInv j).1 (hsim.allModelInv j).2.1
             (hsim.allModelInv j).2.2 (hsim.modOuterBound j) (hsync j) hstepK
@@ -10997,22 +10691,22 @@ private theorem dag_step_local_session_defEq {F : List TranscriptM6} {W : DagWir
               exact ⟨q, kmStep_toK_session rfl hstepK (.inr (.inl ⟨q, rfl⟩))⟩)
 
 /-- Simple-host single-step proof for `.session (.checkpoint j)` (both `Ok tid` and `Err`). -/
-private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId}
-    {ret : CallReturnM6 (.session (.checkpoint j))}
+private theorem dag_step_local_session_checkpoint {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId}
+    {ret : MultiProcess.CallReturn (.session (.checkpoint j))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.checkpoint j), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.checkpoint j), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (hlt : CpStackTokensLt pre cpStackPre) :
@@ -11033,7 +10727,7 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -11049,14 +10743,14 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
           have hpost : post = pre.updateInput j s' := by
             have hsEq := (Option.some.inj hsPost).symm; subst hsEq; exact hwith.symm
           have herrCore : ∃ k',
-              Model.KM.Step blake3M6 (kPre j) (.session .checkpoint) .err k' ∧
+              Model.KM.Step MultiProcess.blake3 (kPre j) (.session .checkpoint) .err k' ∧
               ArenasExtend s s' ∧
               Model.KM.Inv k' ∧ QuotEqNameM6 k' ∧
-              Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' ∧
+              Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' ∧
               ModOuterBoundsArtifacts k' ∧
-              AcceptedSyncM6 k' (acceptedDagState F W ms ren k i j) ∧
-              (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-                k'.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) ∧
+              AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k i j) ∧
+              (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+                k'.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) ∧
               (if k'.failed then RepMFailed s' k' (gPre j) (ctrPre j) else RepM s' k' (gPre j) (ctrPre j)) := by
             have hl := hsim.liveInv j s hlive
             cases hf : (kPre j).failed with
@@ -11078,7 +10772,7 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
             | false =>
               simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
               obtain ⟨k', g', ctr', _, hExt, _, hgRows, _, herr⟩ :=
-                checkpoint_repM_sim_strong (blake3 := blake3M6) hl (hsim.allModelInv j).1
+                checkpoint_repM_sim_strong (blake3 := MultiProcess.blake3) hl (hsim.allModelInv j).1
                   (hsim.tokens.ctrDrawn j) replies hrun'
               obtain ⟨hctrEq, hgm, hstepK, hokRep, hfailRep⟩ := herr e rfl
               subst hctrEq
@@ -11109,20 +10803,20 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
                 rw [Model.KM.toK_flushed]
                 exact (Leap.Statement.flushed_take_of_le (hsync j).settledLeChecked).symm
           obtain ⟨k', hstepK, hExt, hinv', hquot', hcert', hmodB', hsync', htake', hrep'⟩ := herrCore
-          have hcpEq : ∀ x, cpStep x ⟨.session (.checkpoint j), .Err e⟩ (cpStackPre x) = cpStackPre x := by
-            intro x; unfold cpStep; split <;> rfl
-          have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-            intro x; conv_lhs => rw [acceptedDagState]
-            simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput, stepOwn]
+          have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.checkpoint j), .Err e⟩ (cpStackPre x) = cpStackPre x := by
+            intro x; unfold MultiProcess.cpStep; split <;> rfl
+          have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+            intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+            simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, MultiProcess.stepOwn]
             by_cases h : ¬ (some j = some x) <;> simp [h]
           have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
             intro x hne; rw [hmsPost, hpost]
-            simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+            simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
             cases hx : pre.inputs x with
             | none => rfl
             | some inpX => exact (hmsPre.1 x inpX hx).symm
           have hmsJ : ms k (i + 1) j = meaningOfInput s' := by
-            rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
+            rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
           refine ⟨ren ⟨k, i⟩, Function.update kPre j k', gPre, cpStackPre, ctrPre, fmPre, fmsPre,
             ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
           · subst hpost
@@ -11136,13 +10830,13 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
           · intro x; unfold ModelEventSimM6
             by_cases hxj : x = j
             · subst x
-              simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
+              simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
                 ↓reduceIte, Function.update_self]
               refine ⟨[], [], ?_⟩
               simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte, and_true]
               exact kmStep_toK_session rfl hstepK (.inr (.inr (.inl rfl)))
-            · have hne' : ¬ (EventM6.input? ⟨.session (.checkpoint j), .Err e⟩ = some x) := by
-                simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+            · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.checkpoint j), .Err e⟩ = some x) := by
+                simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
               simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
           · refine
               { built := fun _ _ h => by cases h; trivial
@@ -11151,9 +10845,9 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
                 kept := fun x _ => by
                   by_cases hxj : x = j
                   · subst x; rw [hmsJ, hmsPre.1 j s hlive]; exact meaningOfInput_le_of_arenasExtend hExt
-                  · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                  · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
                 otherInput := fun x hx => by
-                  have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+                  have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
                   exact hmsOther x hne
                 restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
                 declared := fun _ _ h => by cases h
@@ -11204,7 +10898,7 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
             have hl := hsim.liveInv j s hlive
             simpa only [hnotFailed, Bool.false_eq_true, ↓reduceIte] using hl
           obtain ⟨k', g'0, ctr', _, hExt, _, _, hok, _⟩ :=
-            checkpoint_repM_sim_strong (blake3 := blake3M6) hrep (hsim.allModelInv j).1
+            checkpoint_repM_sim_strong (blake3 := MultiProcess.blake3) hrep (hsim.allModelInv j).1
               (hsim.tokens.ctrDrawn j) replies hrun'
           obtain ⟨hfresh, hinDraws, hctr'Eq, hExtBack, _, ⟨m0, hg'0Marks, hm0Cp, _, _, hs'Eq⟩,
             hk'Eq, _, hstepK, hrep'0⟩ := hok cp rfl
@@ -11215,7 +10909,7 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
           have hinv' := Model.KM.inv_step (hsim.allModelInv j).1 hstepK
           have hquot' : QuotEqNameM6 k' := by
             rw [hk'Eq]; exact quotEqNameM6_of_flushed (hsim.allModelInv j).2.1
-          have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) k' := by
+          have hcert' : Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) k' := by
             rw [hk'Eq]; exact (hsim.allModelInv j).2.2.of_flushed
           have hmodB' : ModOuterBoundsArtifacts k' := by
             intro mk hmk hkind
@@ -11223,32 +10917,32 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
             rcases List.mem_cons.mp hmk with rfl | htl
             · cases hkind
             · simpa only [hk'Eq, Model.KM.flushed] using hsim.modOuterBound j mk htl hkind
-          let cpJ' : List OpenCp := .session newTid :: cpStackPre j
-          have hcpPost : ∀ x, cpStep x ⟨.session (.checkpoint j), .Ok newTid⟩ (cpStackPre x) =
+          let cpJ' : List MultiProcess.OpenCheckpoint := .session newTid :: cpStackPre j
+          have hcpPost : ∀ x, MultiProcess.cpStep x ⟨.session (.checkpoint j), .Ok newTid⟩ (cpStackPre x) =
               Function.update cpStackPre j cpJ' x := by
             intro x
             by_cases hxj : x = j
             · subst x
-              simp only [cpStep, EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq,
+              simp only [MultiProcess.cpStep, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq,
                 not_true_eq_false, ↓reduceIte, Function.update_self, cpJ']
-            · have hne' : ¬ (EventM6.input? ⟨.session (.checkpoint j), .Ok newTid⟩ = some x) := by
-                simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
-              simp only [cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
-          have haccJ : acceptedDagState F W ms ren k (i + 1) j =
-              { (acceptedDagState F W ms ren k i j).settle with
-                saved := (.session newTid, (acceptedDagState F W ms ren k i j).settle.decls) ::
-                  (acceptedDagState F W ms ren k i j).settle.saved } := by
-            conv_lhs => rw [acceptedDagState]
-            simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
-              ne_eq, not_true_eq_false, ↓reduceIte, stepOwn, newTid, Layered.Host.SimpleStateM6.toSession]
-          have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-              acceptedDagState F W ms ren k i x := by
-            intro x hne; conv_lhs => rw [acceptedDagState]
-            simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput,
+            · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.checkpoint j), .Ok newTid⟩ = some x) := by
+                simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
+              simp only [MultiProcess.cpStep, ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
+          have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j =
+              { (MultiProcess.settledDeclsState F W ms ren k i j).settle with
+                saved := (.session newTid, (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls) ::
+                  (MultiProcess.settledDeclsState F W ms ren k i j).settle.saved } := by
+            conv_lhs => rw [MultiProcess.settledDeclsState]
+            simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
+              ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn, newTid, Layered.Host.SimpleStateM6.toSession]
+          have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+              MultiProcess.settledDeclsState F W ms ren k i x := by
+            intro x hne; conv_lhs => rw [MultiProcess.settledDeclsState]
+            simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput,
               ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
-          have hsync' : AcceptedSyncM6 k' (acceptedDagState F W ms ren k (i + 1) j) := by
+          have hsync' : AcceptedSyncM6 k' (MultiProcess.settledDeclsState F W ms ren k (i + 1) j) := by
             have hsSet := acceptedSyncM6_of_settle (hsync j)
-            have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+            have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
               intro p hp0; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp0; rfl
             have hallChecked : ∀ e ∈ (kPre j).flushed.toK.entries, e.checked = true := by
               intro e he
@@ -11266,7 +10960,7 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
                   cases r with
                   | zero =>
                     refine ⟨trivial, ?_, hallTrue, ?_⟩
-                    · change (acceptedDagState F W ms ren k i j).settle.decls.map Prod.fst =
+                    · change (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls.map Prod.fst =
                           ((kPre j).flushed.toK.entries.take (kPre j).entries.length).map (·.decl)
                       have htakeAll : (kPre j).flushed.toK.entries.take (kPre j).entries.length =
                           (kPre j).flushed.toK.entries :=
@@ -11422,7 +11116,7 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
                           cases pos with
                           | zero =>
                             simp only [cpJ', List.getElem?_cons_zero, Option.some.injEq,
-                              OpenCp.session.injEq] at hcpP
+                              MultiProcess.OpenCheckpoint.session.injEq] at hcpP
                             simp only [g', List.getElem?_cons_zero, Option.some.injEq] at hmP
                             subst hcpP; subst hmP
                             refine ⟨rfl, fun c hc => ?_⟩
@@ -11496,12 +11190,12 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
           · intro x; unfold ModelEventSimM6
             by_cases hxj : x = j
             · subst x
-              simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
+              simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false,
                 ↓reduceIte, Function.update_self]
               refine ⟨[], [newTid], ?_⟩
               simp only [ModelEventSim, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
               exact ⟨kmStep_toK_session rfl hstepK (.inr (.inr (.inl rfl))), rfl⟩
-            · simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, Option.some.injEq,
+            · simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, Option.some.injEq,
                 Ne.symm hxj, not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
           · refine
               { built := fun _ _ h => by cases h; trivial
@@ -11510,9 +11204,9 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
                 kept := fun x _ => by
                   by_cases hxj : x = j
                   · subst x; rw [hmsJ, hmsPre.1 j s hlive]; exact meaningOfInput_le_of_arenasExtend hExt
-                  · rw [hmsOther x hxj]; exact Meaning.le_refl _
+                  · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
                 otherInput := fun x hx => by
-                  have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+                  have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
                   exact hmsOther x hne
                 restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
                 declared := fun _ _ h => by cases h
@@ -11544,13 +11238,13 @@ private theorem dag_step_local_session_checkpoint {F : List TranscriptM6} {W : D
             by_cases hxj : x = j
             · subst x
               rw [Function.update_self, haccJ, hk'Eq]
-              have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+              have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
                 intro p hp0; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp0; rfl
-              have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-                  (acceptedDagState F W ms ren k i j).decls.length := by
-                rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
-              have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-                  (acceptedDagState F W ms ren k i j).decls.length :=
+              have hscPost : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+                  (MultiProcess.settledDeclsState F W ms ren k i j).decls.length := by
+                rw [Leap.Statement.settledCount_of_all hallTrue]; simp [MultiProcess.SettledState.settle]
+              have hscLe : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+                  (MultiProcess.settledDeclsState F W ms ren k i j).decls.length :=
                 List.Sublist.length_le (List.takeWhile_sublist _)
               refine ⟨hscPost ▸ hscLe, ?_⟩
               change (kPre j).toK.entries.take _ = (kPre j).flushed.toK.entries.take _
@@ -11608,22 +11302,22 @@ private theorem repM_with_large_checking_release {s : parse.Input} {k : Model.KM
 
 /-- Simple-host single-step proof for `.session (.takeRelease j)` (takes `large_checking_release`
 flag only; leaves all arenas, marks, views, and model state unchanged). -/
-private theorem dag_step_local_session_takeRelease {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId}
-    {ret : CallReturnM6 (.session (.takeRelease j))}
+private theorem dag_step_local_session_takeRelease {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId}
+    {ret : MultiProcess.CallReturn (.session (.takeRelease j))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.takeRelease j), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.takeRelease j), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.takeRelease j), ret⟩ post draws' kPre cpStackPre := by
@@ -11650,15 +11344,15 @@ private theorem dag_step_local_session_takeRelease {F : List TranscriptM6} {W : 
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hcpEq : ∀ x, cpStep x ⟨.session (.takeRelease j), ret⟩ (cpStackPre x) = cpStackPre x := by
-      intro x; unfold cpStep; split <;> rfl
-    have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-      intro x; conv_lhs => rw [acceptedDagState]
-      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput, stepOwn]
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.takeRelease j), ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep; split <;> rfl
+    have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, MultiProcess.stepOwn]
       by_cases h : ¬ (some j = some x) <;> simp [h]
     have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
       intro x; rw [hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn]
       by_cases hxj : x = j
       · subst x; simp only [↓reduceIte]
         exact (meaningOfInput_eq_of_mutual_arenasExtend (s₀ := { s with large_checking_release := b1 })
@@ -11667,7 +11361,7 @@ private theorem dag_step_local_session_takeRelease {F : List TranscriptM6} {W : 
         cases hx : pre.inputs x with
         | none => rfl
         | some inpX => exact (hmsPre.1 x inpX hx).symm
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -11683,16 +11377,16 @@ private theorem dag_step_local_session_takeRelease {F : List TranscriptM6} {W : 
     · intro x; unfold ModelEventSimM6
       by_cases hxj : x = j
       · subst x
-        simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+        simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
         exact ⟨[], [], by simp [ModelEventSim, Call.targetInput]⟩
-      · have hne' : ¬ (EventM6.input? ⟨.session (.takeRelease j), ret⟩ = some x) := by
-          simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.takeRelease j), ret⟩ = some x) := by
+          simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte]
     · refine
         { built := fun _ _ h => by cases h; trivial
           inspected := fun _ _ h => by cases h; trivial
           named := fun _ _ _ h => by cases h
-          kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+          kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
           otherInput := fun x _ => hmsEq x
           restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
           declared := fun _ _ h => by cases h
@@ -11711,25 +11405,25 @@ private theorem dag_step_local_session_takeRelease {F : List TranscriptM6} {W : 
     · intro _ _ _ _ _ h; cases h
 
 /-- Releasing checking memory leaves the accepted state and handle meaning unchanged. -/
-private theorem dag_step_local_session_releaseMem {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId}
-    {ret : CallReturnM6 (.session (.releaseMem j))}
+private theorem dag_step_local_session_releaseMem {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId}
+    {ret : MultiProcess.CallReturn (.session (.releaseCheckingMemory j))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
-    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.releaseMem j), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
-      ⟨.session (.releaseMem j), ret⟩ post draws')
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.releaseCheckingMemory j), ret⟩)
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
+      ⟨.session (.releaseCheckingMemory j), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
-    DagStepPost F W ms ren k i tr ⟨.session (.releaseMem j), ret⟩ post draws' kPre cpStackPre := by
+    DagStepPost F W ms ren k i tr ⟨.session (.releaseCheckingMemory j), ret⟩ post draws' kPre cpStackPre := by
   classical
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
@@ -11751,15 +11445,15 @@ private theorem dag_step_local_session_releaseMem {F : List TranscriptM6} {W : D
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hcpEq : ∀ x, cpStep x ⟨.session (.releaseMem j), ret⟩ (cpStackPre x) = cpStackPre x := by
-      intro x; unfold cpStep; split <;> rfl
-    have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-      intro x; conv_lhs => rw [acceptedDagState]
-      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput, stepOwn]
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.releaseCheckingMemory j), ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep; split <;> rfl
+    have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, MultiProcess.stepOwn]
       by_cases h : ¬ (some j = some x) <;> simp [h]
     have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
       intro x; rw [hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn]
       by_cases hxj : x = j
       · subst x; simp only [↓reduceIte]
         exact (meaningOfInput_eq_of_mutual_arenasExtend back grow).trans (hmsPre.1 j s hlive).symm
@@ -11767,7 +11461,7 @@ private theorem dag_step_local_session_releaseMem {F : List TranscriptM6} {W : D
         cases hx : pre.inputs x with
         | none => rfl
         | some inpX => exact (hmsPre.1 x inpX hx).symm
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -11786,16 +11480,16 @@ private theorem dag_step_local_session_releaseMem {F : List TranscriptM6} {W : D
     · intro x; unfold ModelEventSimM6
       by_cases hxj : x = j
       · subst x
-        simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+        simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
         cases ret <;> exact ⟨[], [], by simp [ModelEventSim, Call.targetInput]⟩
-      · have hne' : ¬ (EventM6.input? ⟨.session (.releaseMem j), ret⟩ = some x) := by
-          simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.releaseCheckingMemory j), ret⟩ = some x) := by
+          simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte]
     · refine
         { built := fun _ _ h => by cases h; trivial
           inspected := fun _ _ h => by cases h; trivial
           named := fun _ _ _ h => by cases h
-          kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+          kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
           otherInput := fun x _ => hmsEq x
           restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
           declared := fun _ _ h => by cases h
@@ -11823,22 +11517,22 @@ private theorem dag_step_local_session_releaseMem {F : List TranscriptM6} {W : D
 
 /-- Simple-host single-step proof for `.session (.viewOp j op)` (`declaration_name` and
 `display_name`, healthy or poisoned). -/
-private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {op : ViewCallOp}
-    {ret : CallReturnM6 (.session (.viewOp j op))}
+private theorem dag_step_local_session_viewOp {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {op : ViewCallOp}
+    {ret : MultiProcess.CallReturn (.session (.viewOp j op))}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.session (.viewOp j op), ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.session (.viewOp j op), ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.session (.viewOp j op), ret⟩ post draws' kPre cpStackPre := by
@@ -11862,7 +11556,7 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
         (if (kPre j).failed then RepMFailed out (kPre j) (gPre j) (ctrPre j)
           else RepM out (kPre j) (gPre j) (ctrPre j)) ∧
         ArenasExtend s out ∧
-        ((viewCallOpOperand op).val < arenaLen s.env.names → ret.val < arenaLen out.env.names) := by
+        ((MultiProcess.viewCallOpOperand op).val < arenaLen s.env.names → ret.val < arenaLen out.env.names) := by
       cases op with
       | declarationName n =>
         have hrun' : (Leap.Host.Twin.Body.Kernel.parse.views.Input.declaration_name s n).eval
@@ -11901,21 +11595,21 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
     have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hcpEq : ∀ x, cpStep x ⟨.session (.viewOp j op), ret⟩ (cpStackPre x) = cpStackPre x := by
-      intro x; unfold cpStep; split <;> rfl
-    have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
-      intro x; conv_lhs => rw [acceptedDagState]
-      simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput, Call.targetInput, stepOwn]
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.session (.viewOp j op), ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep; split <;> rfl
+    have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, MultiProcess.stepOwn]
       by_cases h : ¬ (some j = some x) <;> simp [h]
     have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
       intro x hne; rw [hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
     have hmsJ : ms k (i + 1) j = meaningOfInput out := by
-      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+      rw [hmsPost, hpost]; simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -11930,10 +11624,10 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
     · intro x; unfold ModelEventSimM6
       by_cases hxj : x = j
       · subst x
-        simp only [EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+        simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
         exact ⟨[], [], by simp [ModelEventSim, Call.targetInput]⟩
-      · have hne' : ¬ (EventM6.input? ⟨.session (.viewOp j op), ret⟩ = some x) := by
-          simp [EventM6.input?, CallM6.targetInput, Call.targetInput, Ne.symm hxj]
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.session (.viewOp j op), ret⟩ = some x) := by
+          simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, Ne.symm hxj]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte]
     · refine
         { built := fun _ _ h => by cases h; trivial
@@ -11943,7 +11637,7 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
             rw [hmsPre.1 j s hlive] at hpre
             obtain ⟨nm, hnm⟩ := Option.isSome_iff_exists.mp hpre
             have hden := meaningOfInput_name_iff.mp hnm
-            have hn : (viewCallOpOperand op).val < arenaLen s.env.names :=
+            have hn : (MultiProcess.viewCallOpOperand op).val < arenaLen s.env.names :=
               display_parent_bound hpacked.keys.keys hden
             have hretLt : ret.val < arenaLen out.env.names := hretBd hn
             have hpacked' : RepPacked out (gPre j).rows := by
@@ -11957,10 +11651,10 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
           kept := fun x _ => by
             by_cases hxj : x = j
             · subst x; rw [hmsJ, hmsPre.1 j s hlive]; exact meaningOfInput_le_of_arenasExtend hExt
-            · rw [hmsOther x hxj]; exact Meaning.le_refl _
+            · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
           otherInput := fun x hx => by
             have hne : x ≠ j := fun heq => hx (by
-              simp [EventM6.input?, CallM6.targetInput, Call.targetInput, heq])
+              simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, heq])
             exact hmsOther x hne
           restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
           declared := fun _ _ h => by cases h
@@ -11981,7 +11675,7 @@ private theorem dag_step_local_session_viewOp {F : List TranscriptM6} {W : DagWi
 open Layered.Host in
 /-- The simple-host freeze step gives the generated run and the corresponding handle update. -/
 private theorem freeze_step_run {relied : Prop} {iid : InputId} {pre post : SimpleStateM6}
-    {ret : CallReturnM6 (.freeze iid)} {draws draws' : Draws}
+    {ret : MultiProcess.CallReturn (.freeze iid)} {draws draws' : Draws}
     (step : SimpleStepM6 pureM6Program relied draws pre ⟨.freeze iid, ret⟩ post draws') :
     ∃ s raw used rs',
       pre.inputs iid = some s ∧
@@ -12022,28 +11716,28 @@ private theorem freeze_step_run {relied : Prop} {iid : InputId} {pre post : Simp
         · cases leave
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
 
-private theorem dag_step_local_freeze_ok {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {iid : InputId}
+private theorem dag_step_local_freeze_ok {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {iid : InputId}
     {pre : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
     {inp : parse.Input} {frozen : alloc.sync.Arc snapshot.thaw.Frozen}
     (hevAt : tr[i]? = some ⟨.freeze iid, .Ok pre.nextFrozenId⟩)
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun x => match ((pre.dropInput iid).allocFrozen frozen).inputs x with
       | some inp => meaningOfInput inp | none => ms k i x)
-    (hsync : ∀ x, AcceptedSyncM6 (kPre x) (acceptedDagState F W ms ren k i x))
+    (hsync : ∀ x, AcceptedSyncM6 (kPre x) (MultiProcess.settledDeclsState F W ms ren k i x))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (live : pre.inputs iid = some inp)
-    (hrenEq : (fun s : Model.DagSite => if s = ⟨k, i⟩ then ren ⟨k, i⟩ else ren s) = ren)
+    (hrenEq : (fun s : Model.EventPos => if s = ⟨k, i⟩ then ren ⟨k, i⟩ else ren s) = ren)
     (hdrawsSub : ∀ p, p ∈ draws → p ∈ draws')
-    (hcpFreeze : ∀ x, cpStep x ⟨.freeze iid, .Ok pre.nextFrozenId⟩ (cpStackPre x) = cpStackPre x)
-    (haccFreeze : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x)
-    (hnoRollTo : ∀ j, ¬ RollsBackToM6 tr i j)
+    (hcpFreeze : ∀ x, MultiProcess.cpStep x ⟨.freeze iid, .Ok pre.nextFrozenId⟩ (cpStackPre x) = cpStackPre x)
+    (haccFreeze : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x)
+    (hnoRollTo : ∀ j, ¬ MultiProcess.RollsBackTo tr i j)
     (ready : (kPre iid).failed = false) (quiet : (kPre iid).Quiescent)
     (physical : RepFrozen frozen (kPre iid) inp) :
     DagStepPost F W ms ren k i tr ⟨.freeze iid, .Ok pre.nextFrozenId⟩
@@ -12056,7 +11750,7 @@ private theorem dag_step_local_freeze_ok {F : List TranscriptM6} {W : DagWiring 
     intro x
     rw [hmsPost]
     simp only [Layered.Host.SimpleStateM6.allocFrozen, Layered.Host.SimpleStateM6.dropInput,
-      setFnM6]
+      MultiProcess.setFn]
     by_cases hxi : x = iid
     · subst hxi; simp
     · simp only [hxi, ↓reduceIte]
@@ -12071,13 +11765,13 @@ private theorem dag_step_local_freeze_ok {F : List TranscriptM6} {W : DagWiring 
           have hfx := hsim.freshInputs x hx
           refine ⟨?_, hfx.2.1, hfx.2.2.1, hfx.2.2.2.1, hfx.2.2.2.2⟩
           simp only [Layered.Host.SimpleStateM6.allocFrozen, Layered.Host.SimpleStateM6.dropInput,
-            setFnM6]
+            MultiProcess.setFn]
           split
           · rfl
           · exact hfx.1
         liveInv := fun x inpX hx => by
           simp only [Layered.Host.SimpleStateM6.allocFrozen, Layered.Host.SimpleStateM6.dropInput,
-            setFnM6] at hx
+            MultiProcess.setFn] at hx
           split at hx
           · cases hx
           · exact hsim.liveInv x inpX hx
@@ -12085,7 +11779,7 @@ private theorem dag_step_local_freeze_ok {F : List TranscriptM6} {W : DagWiring 
         modOuterBound := hsim.modOuterBound
         frozenCert := fun fid fr hfr => by
           simp only [Layered.Host.SimpleStateM6.allocFrozen, Layered.Host.SimpleStateM6.dropInput,
-            setFnM6] at hfr
+            MultiProcess.setFn] at hfr
           by_cases hfid : fid = pre.nextFrozenId
           · subst hfid
             simp only [↓reduceIte, Option.some.injEq] at hfr
@@ -12105,7 +11799,7 @@ private theorem dag_step_local_freeze_ok {F : List TranscriptM6} {W : DagWiring 
               pre.inputs x = some inpX := by
             intro x inpX hx
             simp only [Layered.Host.SimpleStateM6.allocFrozen, Layered.Host.SimpleStateM6.dropInput,
-              setFnM6] at hx
+              MultiProcess.setFn] at hx
             split at hx
             · cases hx
             · exact hx
@@ -12136,7 +11830,7 @@ private theorem dag_step_local_freeze_ok {F : List TranscriptM6} {W : DagWiring 
       { built := fun _ _ h => by cases h
         inspected := fun _ _ h => by cases h
         named := fun _ _ _ h => by cases h
-        kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+        kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
         otherInput := fun x _ => hmsEq x
         restored := fun j _ _ h => (hnoRollTo j h).elim
         declared := fun _ _ h => by cases h
@@ -12148,7 +11842,7 @@ private theorem dag_step_local_freeze_ok {F : List TranscriptM6} {W : DagWiring 
   · intro fid fr hfr
     rw [hrenEq]
     simp only [Layered.Host.SimpleStateM6.allocFrozen, Layered.Host.SimpleStateM6.dropInput,
-      setFnM6] at hfr
+      MultiProcess.setFn] at hfr
     by_cases hfid : fid = pre.nextFrozenId
     · subst hfid
       simp only [↓reduceIte, Option.some.injEq] at hfr
@@ -12163,27 +11857,27 @@ private theorem dag_step_local_freeze_ok {F : List TranscriptM6} {W : DagWiring 
   · intro _ _ _ _ _ _ h; cases h
   · intro _ _ _ _ _ h; cases h
 
-private theorem dag_step_local_freeze_err {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {iid : InputId}
+private theorem dag_step_local_freeze_err {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {iid : InputId}
     {pre : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
     {inp returned : parse.Input} {err : core.io.error.Error}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun x => match (pre.updateInput iid returned).inputs x with
       | some inp => meaningOfInput inp | none => ms k i x)
-    (hsync : ∀ x, AcceptedSyncM6 (kPre x) (acceptedDagState F W ms ren k i x))
+    (hsync : ∀ x, AcceptedSyncM6 (kPre x) (MultiProcess.settledDeclsState F W ms ren k i x))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (live : pre.inputs iid = some inp)
-    (hrenEq : (fun s : Model.DagSite => if s = ⟨k, i⟩ then ren ⟨k, i⟩ else ren s) = ren)
+    (hrenEq : (fun s : Model.EventPos => if s = ⟨k, i⟩ then ren ⟨k, i⟩ else ren s) = ren)
     (hdrawsSub : ∀ p, p ∈ draws → p ∈ draws')
-    (hcpFreeze : ∀ x, cpStep x ⟨.freeze iid, .Err err⟩ (cpStackPre x) = cpStackPre x)
-    (haccFreeze : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x)
-    (hnoRollTo : ∀ j, ¬ RollsBackToM6 tr i j)
+    (hcpFreeze : ∀ x, MultiProcess.cpStep x ⟨.freeze iid, .Err err⟩ (cpStackPre x) = cpStackPre x)
+    (haccFreeze : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x)
+    (hnoRollTo : ∀ j, ¬ MultiProcess.RollsBackTo tr i j)
     (physical : if (kPre iid).failed then RepMFailed returned (kPre iid) (gPre iid) (ctrPre iid)
       else RepM returned (kPre iid) (gPre iid) (ctrPre iid))
     (grows : ArenasExtend inp returned) (readsBack : ArenasExtend returned inp) :
@@ -12195,7 +11889,7 @@ private theorem dag_step_local_freeze_err {F : List TranscriptM6} {W : DagWiring
   have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
     intro x
     rw [hmsPost]
-    simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6]
+    simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn]
     by_cases hxi : x = iid
     · simp only [hxi, ↓reduceIte, hmeanRet]
       exact (hmsPre.1 iid inp live).symm
@@ -12211,10 +11905,10 @@ private theorem dag_step_local_freeze_err {F : List TranscriptM6} {W : DagWiring
           have hne : x ≠ iid := by
             intro heq; subst heq; rw [hfx.1] at live; cases live
           refine ⟨?_, hfx.2.1, hfx.2.2.1, hfx.2.2.2.1, hfx.2.2.2.2⟩
-          simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+          simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
           exact hfx.1
         liveInv := fun x inpX hx => by
-          simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+          simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
           by_cases hxi : x = iid
           · subst hxi
             simp only [↓reduceIte, Option.some.injEq] at hx
@@ -12230,7 +11924,7 @@ private theorem dag_step_local_freeze_err {F : List TranscriptM6} {W : DagWiring
           have hpreInp : ∀ x inpX, (pre.updateInput iid returned).inputs x = some inpX →
               ∃ inp0, pre.inputs x = some inp0 := by
             intro x inpX hx
-            simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+            simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
             by_cases hxi : x = iid
             · subst hxi; exact ⟨inp, live⟩
             · simp only [hxi, ↓reduceIte] at hx; exact ⟨inpX, hx⟩
@@ -12268,7 +11962,7 @@ private theorem dag_step_local_freeze_err {F : List TranscriptM6} {W : DagWiring
       { built := fun _ _ h => by cases h
         inspected := fun _ _ h => by cases h
         named := fun _ _ _ h => by cases h
-        kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+        kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
         otherInput := fun x _ => hmsEq x
         restored := fun j _ _ h => (hnoRollTo j h).elim
         declared := fun _ _ h => by cases h
@@ -12285,44 +11979,44 @@ private theorem dag_step_local_freeze_err {F : List TranscriptM6} {W : DagWiring
   · intro _ _ _ _ _ _ h; cases h
   · intro _ _ _ _ _ h; cases h
 
-private theorem dag_step_local_freeze {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {iid : InputId} {ret : CallReturnM6 (.freeze iid)}
+private theorem dag_step_local_freeze {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {iid : InputId} {ret : MultiProcess.CallReturn (.freeze iid)}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.freeze iid, ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.freeze iid, ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun x => match post.inputs x with
       | some inp => meaningOfInput inp | none => ms k i x)
-    (hsync : ∀ x, AcceptedSyncM6 (kPre x) (acceptedDagState F W ms ren k i x))
+    (hsync : ∀ x, AcceptedSyncM6 (kPre x) (MultiProcess.settledDeclsState F W ms ren k i x))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.freeze iid, ret⟩ post draws' kPre cpStackPre := by
   classical
   obtain ⟨inp, raw, _, _, live, replies, postDraws, run, leave⟩ := freeze_step_run hstep
   have result := freeze_sim (hsim.liveInv iid inp live) (hsim.allModelInv iid).1 replies run
-  have hrenEq : (fun s : Model.DagSite => if s = ⟨k, i⟩ then ren ⟨k, i⟩ else ren s) = ren := by
+  have hrenEq : (fun s : Model.EventPos => if s = ⟨k, i⟩ then ren ⟨k, i⟩ else ren s) = ren := by
     funext s; split <;> simp_all
   have hdrawsSub : ∀ p, p ∈ draws → p ∈ draws' := by
     intro p hp
     rw [← postDraws]
     exact simpleReplies_draws_sub replies p hp
-  have hcpFreeze : ∀ x, cpStep x ⟨.freeze iid, ret⟩ (cpStackPre x) = cpStackPre x := by
-    intro x; unfold cpStep; split <;> rfl
-  have haccFreeze : ∀ x, acceptedDagState F W ms ren k (i + 1) x =
-      acceptedDagState F W ms ren k i x := by
+  have hcpFreeze : ∀ x, MultiProcess.cpStep x ⟨.freeze iid, ret⟩ (cpStackPre x) = cpStackPre x := by
+    intro x; unfold MultiProcess.cpStep; split <;> rfl
+  have haccFreeze : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+      MultiProcess.settledDeclsState F W ms ren k i x := by
     intro x
-    conv_lhs => rw [acceptedDagState]
+    conv_lhs => rw [MultiProcess.settledDeclsState]
     simp only [hFk, Option.bind_some, hevAt]
     split
     · rfl
     · cases ret <;> rfl
-  have hnoRollTo : ∀ j, ¬ RollsBackToM6 tr i j := by
+  have hnoRollTo : ∀ j, ¬ MultiProcess.RollsBackTo tr i j := by
     intro j ⟨ev', hev', h⟩
     rw [hevAt] at hev'; cases Option.some.inj hev'
     rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
@@ -12353,73 +12047,73 @@ private theorem km_flushed_eq_of_allChecked {k : Model.KM} (hc : Model.AllChecke
       | mk te o imp => cases te; simp_all
     simpa only [List.map_id] using hmap
 
-private theorem dag_step_local_writeBootstrap_common {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {path : String}
+private theorem dag_step_local_writeBootstrap_common {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {path : String}
     {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
-    {ret : CallReturnM6 (.writeBootstrap j path secs tc)}
+    {ret : MultiProcess.CallReturn (.writeBootstrap j path secs tc)}
     {pre : Layered.Host.SimpleStateM6} {draws : Draws}
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.writeBootstrap j path secs tc, ret⟩)
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match pre.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (hok : ∀ bytes, ret = .Ok bytes →
       (kPre j).failed = false ∧ Model.AllChecked (kPre j) ∧
-      (ReliedWrite W k i →
-        CertSnapshot (emittedSectionsM6 F) (kPre j) (ms k i j)
-          (acceptedDagState F W ms ren k i j) bytes secs tc)) :
+      (MultiProcess.UsedSnapshotWrite W k i →
+        CertSnapshot (MultiProcess.emittedSections F) (kPre j) (ms k i j)
+          (MultiProcess.settledDeclsState F W ms ren k i j) bytes secs tc)) :
     DagStepPost F W ms ren k i tr ⟨.writeBootstrap j path secs tc, ret⟩ pre draws kPre cpStackPre := by
   classical
   have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
     funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-  have hcpEq : ∀ x, cpStep x ⟨.writeBootstrap j path secs tc, ret⟩ (cpStackPre x) = cpStackPre x := by
-    intro x; unfold cpStep; split <;> rfl
+  have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.writeBootstrap j path secs tc, ret⟩ (cpStackPre x) = cpStackPre x := by
+    intro x; unfold MultiProcess.cpStep; split <;> rfl
   have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
     intro x; rw [hmsPost]; dsimp only
     cases hx : pre.inputs x with
     | none => rfl
     | some inpX => exact (hmsPre.1 x inpX hx).symm
-  have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+  have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
     intro j0 ⟨ev', hev', h⟩
     rw [hevAt] at hev'; cases Option.some.inj hev'
     rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
-  have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren k (i + 1) x =
-      acceptedDagState F W ms ren k i x := by
-    intro x hne; conv_lhs => rw [acceptedDagState]
-    simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+  have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+      MultiProcess.settledDeclsState F W ms ren k i x := by
+    intro x hne; conv_lhs => rw [MultiProcess.settledDeclsState]
+    simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
       ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
-  have hsyncJ : AcceptedSyncM6 (kPre j) (acceptedDagState F W ms ren k (i + 1) j) ∧
-      settledCount (acceptedDagState F W ms ren k i j).decls ≤
-        settledCount (acceptedDagState F W ms ren k (i + 1) j).decls := by
+  have hsyncJ : AcceptedSyncM6 (kPre j) (MultiProcess.settledDeclsState F W ms ren k (i + 1) j) ∧
+      settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+        settledCount (MultiProcess.settledDeclsState F W ms ren k (i + 1) j).decls := by
     cases ret with
     | Err e =>
-      have haccJ : acceptedDagState F W ms ren k (i + 1) j = acceptedDagState F W ms ren k i j := by
-        conv_lhs => rw [acceptedDagState]
-        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
-          ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+      have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = MultiProcess.settledDeclsState F W ms ren k i j := by
+        conv_lhs => rw [MultiProcess.settledDeclsState]
+        simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
+          ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
       rw [haccJ]; exact ⟨hsync j, le_rfl⟩
     | Ok bytes =>
       obtain ⟨_, hallChk, _⟩ := hok bytes rfl
       have hfl := km_flushed_eq_of_allChecked hallChk
-      have haccJ : acceptedDagState F W ms ren k (i + 1) j = (acceptedDagState F W ms ren k i j).settle := by
-        conv_lhs => rw [acceptedDagState]
-        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
-          ne_eq, not_true_eq_false, ↓reduceIte, stepOwn]
+      have haccJ : MultiProcess.settledDeclsState F W ms ren k (i + 1) j = (MultiProcess.settledDeclsState F W ms ren k i j).settle := by
+        conv_lhs => rw [MultiProcess.settledDeclsState]
+        simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
+          ne_eq, not_true_eq_false, ↓reduceIte, MultiProcess.stepOwn]
       rw [haccJ]
-      have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls, p.2 = true := by
+      have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls, p.2 = true := by
         intro p hp; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp; rfl
-      have hscPost : settledCount (acceptedDagState F W ms ren k i j).settle.decls =
-          (acceptedDagState F W ms ren k i j).decls.length := by
-        rw [Leap.Statement.settledCount_of_all hallTrue]; simp [AcceptedStateM6.settle]
-      have hscLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-          (acceptedDagState F W ms ren k i j).decls.length :=
+      have hscPost : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls =
+          (MultiProcess.settledDeclsState F W ms ren k i j).decls.length := by
+        rw [Leap.Statement.settledCount_of_all hallTrue]; simp [MultiProcess.SettledState.settle]
+      have hscLe : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+          (MultiProcess.settledDeclsState F W ms ren k i j).decls.length :=
         List.Sublist.length_le (List.takeWhile_sublist _)
       exact ⟨hfl ▸ acceptedSyncM6_of_settle (hsync j), hscPost ▸ hscLe⟩
   refine ⟨ren ⟨k, i⟩, kPre, gPre, cpStackPre, ctrPre, fmPre, fmsPre,
@@ -12432,20 +12126,20 @@ private theorem dag_step_local_writeBootstrap_common {F : List TranscriptM6} {W 
   · intro x; unfold ModelEventSimM6
     by_cases hxj : x = j
     · subst x
-      simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+      simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
       cases ret with
       | Err _ => trivial
       | Ok bytes =>
         obtain ⟨hkf, hallChk, _⟩ := hok bytes rfl
         have hfl := km_flushed_eq_of_allChecked hallChk
         exact ⟨hkf, hkf, by rw [hfl]⟩
-    · simp only [EventM6.input?, CallM6.targetInput, ne_eq, Option.some.injEq,
+    · simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, Option.some.injEq,
         Ne.symm hxj, not_false_eq_true, ↓reduceIte]
   · refine
       { built := fun _ _ h => by cases h
         inspected := fun _ _ h => by cases h
         named := fun _ _ _ h => by cases h
-        kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+        kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
         otherInput := fun x _ => hmsEq x
         restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
         declared := fun _ _ h => by cases h
@@ -12467,23 +12161,23 @@ private theorem dag_step_local_writeBootstrap_common {F : List TranscriptM6} {W 
     cases heq
     exact (hok bytesJ rfl).2.2 hrel
 
-private theorem dag_step_local_writeBootstrap {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {j : InputId} {path : String}
+private theorem dag_step_local_writeBootstrap {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {path : String}
     {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
-    {ret : CallReturnM6 (.writeBootstrap j path secs tc)}
+    {ret : MultiProcess.CallReturn (.writeBootstrap j path secs tc)}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.writeBootstrap j path secs tc, ret⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.writeBootstrap j path secs tc, ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.writeBootstrap j path secs tc, ret⟩ post draws' kPre cpStackPre := by
@@ -12495,11 +12189,11 @@ private theorem dag_step_local_writeBootstrap {F : List TranscriptM6} {W : DagWi
     refine dag_step_local_writeBootstrap_common hFk hevAt hsim hmsPre hmsPost hsync hmarks hfrozens ?_
     intro bytes hret
     subst hret
-    have hnotRel : ¬ ReliedWrite W k i := by
+    have hnotRel : ¬ MultiProcess.UsedSnapshotWrite W k i := by
       rcases hunrel with h | h
       · exact h
-      · simp [EventM6.published] at h
-    obtain ⟨inp, hlive, htf, hjobs⟩ := hokPre (by simp [EventM6.published])
+      · simp [MultiProcess.Event.published] at h
+    obtain ⟨inp, hlive, htf, hjobs⟩ := hokPre (by simp [MultiProcess.Event.published])
     have hl := hsim.liveInv j inp hlive
     cases hkf : (kPre j).failed with
     | true =>
@@ -12551,21 +12245,21 @@ private theorem dag_step_local_writeBootstrap {F : List TranscriptM6} {W : DagWi
           (hsim.allModelInv j).2.2, hsync j,
           ⟨s, gPre j, ctrPre j, hrep, (hmsPre.1 j s live).symm, hwb bytes (hpub hrel)⟩⟩
 
-private theorem dag_step_local_pool_noInput {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
+private theorem dag_step_local_pool_noInput {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {ev : MultiProcess.Event}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
     (hpool : (∃ nm ret, ev = ⟨.checkerPool nm, ret⟩) ∨ (∃ pid ret, ev = ⟨.cloneCheckers pid, ret⟩))
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
@@ -12584,7 +12278,7 @@ private theorem dag_step_local_pool_noInput {F : List TranscriptM6} {W : DagWiri
         by_cases hr : ret = pre.nextPoolId <;> simp [hr] at leave
         exact ⟨⟨out, leave.symm⟩, hsub⟩
   obtain ⟨⟨ch, hpost⟩, hdrawsSub⟩ := hstepInfo
-  have hrenEq : (fun site : Model.DagSite => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
+  have hrenEq : (fun site : Model.EventPos => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
     funext site; split <;> simp_all
   have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
     intro x
@@ -12595,11 +12289,11 @@ private theorem dag_step_local_pool_noInput {F : List TranscriptM6} {W : DagWiri
     | some inpX => exact (hmsPre.1 x inpX hx).symm
   have hinpNone : ev.input? = none := by
     rcases hpool with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
-  have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
+  have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
     intro x
-    conv_lhs => rw [acceptedDagState]
+    conv_lhs => rw [MultiProcess.settledDeclsState]
     simp only [hFk, Option.bind_some, hevAt, hinpNone, ne_eq, reduceCtorEq, not_false_eq_true, ↓reduceIte]
-  have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+  have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
     intro j0 ⟨ev', hev', h⟩
     rw [hevAt] at hev'; cases Option.some.inj hev'
     rcases hpool with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;>
@@ -12626,14 +12320,14 @@ private theorem dag_step_local_pool_noInput {F : List TranscriptM6} {W : DagWiri
             inputMarks := hsim.tokens.inputMarks
             openMarkSessionDisjoint := hsim.tokens.openMarkSessionDisjoint
             openMarkModDisjoint := hsim.tokens.openMarkModDisjoint } }
-  · intro x; unfold cpStep; simp only [hinpNone, ne_eq, reduceCtorEq, not_false_eq_true, ↓reduceIte]
+  · intro x; unfold MultiProcess.cpStep; simp only [hinpNone, ne_eq, reduceCtorEq, not_false_eq_true, ↓reduceIte]
   · intro x; rw [hrenEq, haccEq x]; exact hsync x
   · intro x; unfold ModelEventSimM6; simp only [hinpNone, ne_eq, reduceCtorEq, not_false_eq_true, ↓reduceIte]
   · refine
       { built := fun _ _ h => by rcases hpool with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases h
         inspected := fun _ _ h => by rcases hpool with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases h
         named := fun _ _ _ h => by rcases hpool with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases h
-        kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+        kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
         otherInput := fun x _ => hmsEq x
         restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
         declared := fun _ _ h => by rcases hpool with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases h
@@ -12697,21 +12391,21 @@ private theorem repM_with_checkers {s : parse.Input} {k : Model.KM} {g : RepGhos
         localFlatNone := h.localFlatNone
         closuresFlatOK := h.closuresFlatOK }
 
-private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {iid : InputId} {pid : PoolId}
+private theorem dag_step_local_bindCheckers {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {iid : InputId} {pid : MultiProcess.PoolId}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.bindCheckers iid pid, ()⟩)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
       ⟨.bindCheckers iid pid, ()⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid' => match post.inputs iid' with
       | some inp => meaningOfInput inp | none => ms k i iid')
-    (hsync : ∀ iid', AcceptedSyncM6 (kPre iid') (acceptedDagState F W ms ren k i iid'))
+    (hsync : ∀ iid', AcceptedSyncM6 (kPre iid') (MultiProcess.settledDeclsState F W ms ren k i iid'))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
     DagStepPost F W ms ren k i tr ⟨.bindCheckers iid pid, ()⟩ post draws' kPre cpStackPre := by
@@ -12736,12 +12430,12 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
       exact ⟨args.down.1, args.down.2, hlive, hpost, hsub⟩
   obtain ⟨inp, ch, hlive, hpost, hdrawsSub⟩ := hstepInfo
   let inp' : parse.Input := { inp with checkers := ch }
-  have hrenEq : (fun site : Model.DagSite => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
+  have hrenEq : (fun site : Model.EventPos => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
     funext site; split <;> simp_all
   have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
     intro x
     rw [hmsPost, hpost]
-    dsimp only [Layered.Host.SimpleStateM6.dropPool, Layered.Host.SimpleStateM6.updateInput, setFnM6]
+    dsimp only [Layered.Host.SimpleStateM6.dropPool, Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn]
     by_cases hxi : x = iid
     · subst hxi
       simp only [↓reduceIte]
@@ -12751,23 +12445,23 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
-  have haccEq : ∀ x, acceptedDagState F W ms ren k (i + 1) x = acceptedDagState F W ms ren k i x := by
+  have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
     intro x
-    conv_lhs => rw [acceptedDagState]
+    conv_lhs => rw [MultiProcess.settledDeclsState]
     simp only [hFk, Option.bind_some, hevAt]
     split <;> rfl
-  have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+  have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
     intro j0 ⟨ev', hev', h⟩
     rw [hevAt] at hev'; cases Option.some.inj hev'
     rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
-  have hupdSim : HostSimM6 (emittedSectionsM6 F) (pre.updateInput iid inp') draws'
+  have hupdSim : HostSimM6 (MultiProcess.emittedSections F) (pre.updateInput iid inp') draws'
       (Function.update kPre iid (kPre iid)) (Function.update gPre iid (gPre iid))
       cpStackPre ctrPre fmPre fmsPre := by
     have hall := hsim.allModelInv iid
     exact hostSimM6_updateInput_markTokens hsim hlive hdrawsSub rfl
       (fun pos m hm => ⟨m, hm, rfl, rfl⟩)
       (repM_with_checkers ch (hsim.liveInv iid inp hlive)) hall.1 hall.2.1 hall.2.2 (hsim.modOuterBound iid)
-  have hupdSim' : HostSimM6 (emittedSectionsM6 F) post draws'
+  have hupdSim' : HostSimM6 (MultiProcess.emittedSections F) post draws'
       kPre gPre cpStackPre ctrPre fmPre fmsPre := by
     rw [Function.update_eq_self, Function.update_eq_self] at hupdSim
     subst hpost
@@ -12792,14 +12486,14 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
             openMarkModDisjoint := hupdSim.tokens.openMarkModDisjoint } }
   refine ⟨ren ⟨k, i⟩, kPre, gPre, cpStackPre, ctrPre, fmPre, fmsPre,
     hupdSim', ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro x; unfold cpStep; split <;> rfl
+  · intro x; unfold MultiProcess.cpStep; split <;> rfl
   · intro x; rw [hrenEq, haccEq x]; exact hsync x
   · intro x; unfold ModelEventSimM6; split <;> rfl
   · refine
       { built := fun _ _ h => by cases h
         inspected := fun _ _ h => by cases h
         named := fun _ _ _ h => by cases h
-        kept := fun x _ => by rw [hmsEq x]; exact Meaning.le_refl _
+        kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
         otherInput := fun x _ => hmsEq x
         restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
         declared := fun _ _ h => by cases h
@@ -12819,24 +12513,24 @@ private theorem dag_step_local_bindCheckers {F : List TranscriptM6} {W : DagWiri
 
 /-- Simple-host single-step leaf for local (non-import, non-bootstrap-load, non-thaw) M6 calls
 over `SimpleStepM6 pureM6Program (ReliedWrite W k i)`. -/
-theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
+theorem dag_step_local_simple {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
+    {k i : Nat} {tr : MultiProcess.Transcript} {ev : MultiProcess.Event}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (_laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hnc : Model.NoHashCollision MultiProcess.blake3 (MultiProcess.emittedSections F))
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
-    (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
+    (hcp : ∀ iid, cpStackPre iid = MultiProcess.cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (_hreg : CertReg F W ms ren kAt ⟨k, i⟩)
@@ -12846,11 +12540,11 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
       (∀ bs secs tc th j, ev ≠ ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩) ∧
       (∀ fid th j, ev ≠ ⟨.thaw fid th, j⟩))
     (huniqRoll : ∀ j₁ j₂ iid, ev.input? = some iid →
-      RollsBackToM6 tr i j₁ → RollsBackToM6 tr i j₂ → j₁ = j₂)
+      MultiProcess.RollsBackTo tr i j₁ → MultiProcess.RollsBackTo tr i j₂ → j₁ = j₂)
     (hlt : CpStackTokensLt pre cpStackPre) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
   classical
-  by_cases isFreeze : ∃ (iid : InputId) (ret : CallReturnM6 (.freeze iid)), ev = ⟨.freeze iid, ret⟩
+  by_cases isFreeze : ∃ (iid : InputId) (ret : MultiProcess.CallReturn (.freeze iid)), ev = ⟨.freeze iid, ret⟩
   · obtain ⟨iid, ret, rfl⟩ := isFreeze
     exact dag_step_local_freeze hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
   · by_cases isImportErr : ∃ j arg bs h err, ev = ⟨.importModuleArtifact j arg bs h, .Err err⟩
@@ -12904,13 +12598,13 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     by_cases isInspect : ∃ j op ret, ev = ⟨.session (.inspect j op), ret⟩
     · obtain ⟨j, op, ret, rfl⟩ := isInspect
       exact dag_step_local_session_inspect hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
-    by_cases isStrName : ∃ j pfx text ret, ev = ⟨.session (.strName j pfx text), ret⟩
+    by_cases isStrName : ∃ j pfx text ret, ev = ⟨.session (.mkStrName j pfx text), ret⟩
     · obtain ⟨j, pfx, text, ret, rfl⟩ := isStrName
       exact dag_step_local_session_strName hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
-    by_cases isNumName : ∃ j pfx num ret, ev = ⟨.session (.numName j pfx num), ret⟩
+    by_cases isNumName : ∃ j pfx num ret, ev = ⟨.session (.mkNumName j pfx num), ret⟩
     · obtain ⟨j, pfx, num, ret, rfl⟩ := isNumName
       exact dag_step_local_session_numName hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
-    by_cases isCommitCp : ∃ j tid ret, ev = ⟨.session (.commitCp j tid), ret⟩
+    by_cases isCommitCp : ∃ j tid ret, ev = ⟨.session (.commitCheckpoint j tid), ret⟩
     · obtain ⟨j, tid, ret, rfl⟩ := isCommitCp
       exact dag_step_local_session_commitCp hFk hevAt hstep hnc hsim hmsPre hmsPost hsync hcp hmarks hfrozens
     by_cases isLevel : ∃ j u ret, ev = ⟨.session (.level j u), ret⟩
@@ -12919,7 +12613,7 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     by_cases isNode : ∃ j nd ret, ev = ⟨.session (.node j nd), ret⟩
     · obtain ⟨j, nd, ret, rfl⟩ := isNode
       exact dag_step_local_session_node hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
-    by_cases isRbCp : ∃ j tid ret, ev = ⟨.session (.rollbackCp j tid), ret⟩
+    by_cases isRbCp : ∃ j tid ret, ev = ⟨.session (.rollbackCheckpoint j tid), ret⟩
     · obtain ⟨j, tid, ret, rfl⟩ := isRbCp
       exact dag_step_local_session_rollbackCp hFk hevAt hstep hsim hmsPre hmsPost hsync hcp hmarks hfrozens huniqRoll
     by_cases isEnterRoot : ∃ j idx nm imports mask ret, ev = ⟨.enterRootView j idx nm imports mask, ret⟩
@@ -12928,7 +12622,7 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     by_cases isViewOp : ∃ j op ret, ev = ⟨.session (.viewOp j op), ret⟩
     · obtain ⟨j, op, ret, rfl⟩ := isViewOp
       exact dag_step_local_session_viewOp hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
-    by_cases isReleaseMem : ∃ j ret, ev = ⟨.session (.releaseMem j), ret⟩
+    by_cases isReleaseMem : ∃ j ret, ev = ⟨.session (.releaseCheckingMemory j), ret⟩
     · obtain ⟨j, ret, rfl⟩ := isReleaseMem
       exact dag_step_local_session_releaseMem hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
     by_cases isWriteBoot : ∃ j path secs tc ret, ev = ⟨.writeBootstrap j path secs tc, ret⟩
@@ -12945,21 +12639,21 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
     | session c =>
       cases c with
       | newInput th => exact isNewInput ⟨th, ret, rfl⟩
-      | strName j pfx text => exact isStrName ⟨j, pfx, text, ret, rfl⟩
-      | numName j pfx num => exact isNumName ⟨j, pfx, num, ret, rfl⟩
+      | mkStrName j pfx text => exact isStrName ⟨j, pfx, text, ret, rfl⟩
+      | mkNumName j pfx num => exact isNumName ⟨j, pfx, num, ret, rfl⟩
       | level j u => exact isLevel ⟨j, u, ret, rfl⟩
       | node j nd => exact isNode ⟨j, nd, ret, rfl⟩
       | declare j raw => exact isDeclare ⟨j, raw, ret, rfl⟩
       | flush j => exact isFlush ⟨j, ret, rfl⟩
       | checkpoint j => exact isCp ⟨j, ret, rfl⟩
-      | commitCp j tid => exact isCommitCp ⟨j, tid, ret, rfl⟩
-      | rollbackCp j tid => exact isRbCp ⟨j, tid, ret, rfl⟩
+      | commitCheckpoint j tid => exact isCommitCp ⟨j, tid, ret, rfl⟩
+      | rollbackCheckpoint j tid => exact isRbCp ⟨j, tid, ret, rfl⟩
       | whnfUnder j ps e n => exact isWhnf ⟨j, ps, e, n, ret, rfl⟩
       | inferUnder j ps e n => exact isInfer ⟨j, ps, e, n, ret, rfl⟩
       | defEqUnder j ps a b n => exact isDefEq ⟨j, ps, a, b, n, ret, rfl⟩
       | inspect j op => exact isInspect ⟨j, op, ret, rfl⟩
       | viewOp j op => exact isViewOp ⟨j, op, ret, rfl⟩
-      | releaseMem j => exact isReleaseMem ⟨j, ret, rfl⟩
+      | releaseCheckingMemory j => exact isReleaseMem ⟨j, ret, rfl⟩
       | takeRelease j => exact isTakeRel ⟨j, ret, rfl⟩
     | newRoot th => exact isNewRoot ⟨th, ret, rfl⟩
     | nameNativeModule j idx nm => exact isNameNat ⟨j, idx, nm, ret, rfl⟩
@@ -12988,26 +12682,26 @@ theorem dag_step_local_simple {F : List TranscriptM6} {W : DagWiring F}
 
 /-- Simple-host single-step leaf for an `Ok` `importModuleArtifact` event (wrapping `dag_step_import`
 and `W.importMatch` on `SimpleStepM6 pureM6Program`). -/
-theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
+theorem dag_step_import_simple {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
+    {k i : Nat} {tr : MultiProcess.Transcript} {ev : MultiProcess.Event}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hnc : Model.NoHashCollision MultiProcess.blake3 (MultiProcess.emittedSections F))
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
-    {j : InputId} {arg : AbiModuleArg} {bs : List UInt8} {h : Model.Digest} {p : Model.Provenance}
+    {j : InputId} {arg : MultiProcess.AbiModuleArg} {bs : List UInt8} {h : Model.Digest} {p : Model.Provenance}
     (hev : ev = ⟨.importModuleArtifact j arg bs h, .Ok p⟩) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
   classical
@@ -13032,7 +12726,7 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
     W.importMatch k i tr j arg bs h p hFk hevAt
   have hlt : W.lt src ⟨k, i⟩ := W.acyclic ⟨k, i⟩ src (Or.inl hsrc)
   have hevSrc' : trJ[src.step]? = some (⟨.commitModuleArtifact iidJ cpJ argJ provJ,
-      .Ok (bytesOfU8List (abiBytes bs hbs).val, digestOfArray (abiDigest h))⟩ : EventM6) := by
+      .Ok (MultiProcess.bytesOfU8List (MultiProcess.abiBytes bs hbs).val, MultiProcess.digestOfArray (MultiProcess.abiDigest h))⟩ : MultiProcess.Event) := by
     simpa only [bytesOfU8List_abiBytes, digestOfArray_abiDigest] using hevSrc
   obtain ⟨φ, MW, σ, k', g', hk', hdecls, hinv', hquot', hcert', hgrow, hmarks', hrep'⟩ :=
     dag_step_import hnc hreg hlt hFsrc hevSrc'
@@ -13051,41 +12745,41 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
     intro q hq
     rw [← postDraws]
     exact simpleReplies_draws_sub replies q hq
-  let ren' : Model.DagSite → Model.Renaming := fun site => if site = ⟨k, i⟩ then φ else ren site
+  let ren' : Model.EventPos → Model.Renaming := fun site => if site = ⟨k, i⟩ then φ else ren site
   have hrenLt : ∀ t, W.lt t ⟨k, i⟩ → ren' t = ren t := by
     intro t ht
     have hne : t ≠ ⟨k, i⟩ := fun heq => Nat.lt_irrefl _ (heq ▸ ht)
     simp only [ren', hne, ↓reduceIte]
-  have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+  have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
     intro j0 ⟨ev', hev', h⟩
     rw [hevAt] at hev'; cases Option.some.inj hev'
     rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
-  have hcpImp : ∀ x, cpStep x ⟨.importModuleArtifact j arg bs h, .Ok p⟩ (cpStackPre x) = cpStackPre x := by
-    intro x; unfold cpStep; split <;> rfl
+  have hcpImp : ∀ x, MultiProcess.cpStep x ⟨.importModuleArtifact j arg bs h, .Ok p⟩ (cpStackPre x) = cpStackPre x := by
+    intro x; unfold MultiProcess.cpStep; split <;> rfl
   have hmeanLe : meaningOfInput s ≤ meaningOfInput s' := meaningOfInput_le_of_arenasExtend hgrow
   have hmsOther : ∀ x, x ≠ j → ms k (i + 1) x = ms k i x := by
     intro x hne
     rw [hmsPost, hpost]
-    simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]
+    simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]
     cases hx : pre.inputs x with
     | none => rfl
     | some inpX => exact (hmsPre.1 x inpX hx).symm
   have hmsJ : ms k (i + 1) j = meaningOfInput s' := by
     rw [hmsPost, hpost]
-    simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, ↓reduceIte]
-  have haccOther : ∀ x, x ≠ j → acceptedDagState F W ms ren' k (i + 1) x =
-      acceptedDagState F W ms ren k i x := by
+    simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, ↓reduceIte]
+  have haccOther : ∀ x, x ≠ j → MultiProcess.settledDeclsState F W ms ren' k (i + 1) x =
+      MultiProcess.settledDeclsState F W ms ren k i x := by
     intro x hne
-    conv_lhs => rw [acceptedDagState]
-    simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+    conv_lhs => rw [MultiProcess.settledDeclsState]
+    simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
       ne_eq, Option.some.injEq, hne.symm, not_false_eq_true, ↓reduceIte]
     exact acceptedDagState_congr_lt ⟨k, i⟩ x hrenLt
-  have haccJ : acceptedDagState F W ms ren' k (i + 1) j =
-      let st := acceptedDagState F W ms ren k i j
-      let srcSt := acceptedDagState F W ms ren src.run src.step iidJ
-      { st.settle with decls := st.settle.decls ++ (moduleDecls srcSt cpJ).map fun d => (d.rename φ, true) } := by
-    conv_lhs => rw [acceptedDagState]
-    simp only [hFk, Option.bind_some, hevAt, EventM6.input?, CallM6.targetInput,
+  have haccJ : MultiProcess.settledDeclsState F W ms ren' k (i + 1) j =
+      let st := MultiProcess.settledDeclsState F W ms ren k i j
+      let srcSt := MultiProcess.settledDeclsState F W ms ren src.run src.step iidJ
+      { st.settle with decls := st.settle.decls ++ (MultiProcess.moduleDecls srcSt cpJ).map fun d => (d.rename φ, true) } := by
+    conv_lhs => rw [MultiProcess.settledDeclsState]
+    simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput,
       ne_eq, not_true_eq_false, ↓reduceIte]
     split
     · rename_i t ht
@@ -13112,11 +12806,11 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
           have hfx := hsim.freshInputs x hx
           have hne : x ≠ j := by intro heq; subst heq; rw [hfx.1] at live; cases live
           refine ⟨?_, ?_, ?_, hfx.2.2.2.1, hfx.2.2.2.2⟩
-          · simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+          · simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
           · simpa only [Function.update_of_ne hne] using hfx.2.1
           · simpa only [Function.update_of_ne hne] using hfx.2.2.1
         liveInv := fun x inpX hx => by
-          simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+          simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
           by_cases hxj : x = j
           · subst hxj
             simp only [↓reduceIte, Option.some.injEq] at hx
@@ -13141,7 +12835,7 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
           have hpreInp : ∀ x inpX, (pre.updateInput j s').inputs x = some inpX →
               (x = j ∧ inpX = s') ∨ (x ≠ j ∧ pre.inputs x = some inpX) := by
             intro x inpX hx
-            simp only [Layered.Host.SimpleStateM6.updateInput, setFnM6] at hx
+            simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn] at hx
             by_cases hxj : x = j
             · subst hxj; simp only [↓reduceIte] at hx; exact Or.inl ⟨rfl, (Option.some.inj hx).symm⟩
             · simp only [hxj, ↓reduceIte] at hx; exact Or.inr ⟨hxj, hx⟩
@@ -13230,11 +12924,11 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
     unfold ModelEventSimM6
     by_cases hxj : x = j
     · subst x
-      simp only [EventM6.input?, CallM6.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
+      simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
         Function.update_self, hnotFailed, hk', Model.KM.flushed, Model.KM.toK, List.map_append]
       exact ⟨trivial, trivial, _, rfl⟩
-    · have hne' : ¬ (EventM6.input? ⟨.importModuleArtifact j arg bs h, .Ok p⟩ = some x) := by
-        simp [EventM6.input?, CallM6.targetInput, Ne.symm hxj]
+    · have hne' : ¬ (MultiProcess.Event.input? ⟨.importModuleArtifact j arg bs h, .Ok p⟩ = some x) := by
+        simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
       simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
   · refine
       { built := fun _ _ h => by cases h
@@ -13245,9 +12939,9 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
           · subst x
             rw [hmsJ, hmsPre.1 j s live]
             exact hmeanLe
-          · rw [hmsOther x hxj]; exact Meaning.le_refl _
+          · rw [hmsOther x hxj]; exact HandleInterp.le_refl _
         otherInput := fun x hx => by
-          have hne : x ≠ j := fun heq => hx (by simp [EventM6.input?, CallM6.targetInput, heq])
+          have hne : x ≠ j := fun heq => hx (by simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, heq])
           exact hmsOther x hne
         restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
         declared := fun _ _ h => by cases h
@@ -13278,31 +12972,31 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
     by_cases hxj : x = j
     · subst x
       rw [Function.update_self, haccJ]
-      have hallTrue : ∀ p ∈ (acceptedDagState F W ms ren k i j).settle.decls ++
-          (moduleDecls (acceptedDagState F W ms ren src.run src.step iidJ) cpJ).map fun d => (d.rename φ, true),
+      have hallTrue : ∀ p ∈ (MultiProcess.settledDeclsState F W ms ren k i j).settle.decls ++
+          (MultiProcess.moduleDecls (MultiProcess.settledDeclsState F W ms ren src.run src.step iidJ) cpJ).map fun d => (d.rename φ, true),
           p.2 = true := by
         intro p hp
         rcases List.mem_append.mp hp with h1 | h2
         · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h1; rfl
         · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h2; rfl
-      have hscPreLe : settledCount (acceptedDagState F W ms ren k i j).decls ≤
-          (acceptedDagState F W ms ren k i j).decls.length :=
+      have hscPreLe : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤
+          (MultiProcess.settledDeclsState F W ms ren k i j).decls.length :=
         List.Sublist.length_le (List.takeWhile_sublist _)
-      have hscPost : settledCount ((acceptedDagState F W ms ren k i j).settle.decls ++
-          (moduleDecls (acceptedDagState F W ms ren src.run src.step iidJ) cpJ).map fun d => (d.rename φ, true)) =
-          ((acceptedDagState F W ms ren k i j).settle.decls ++
-            (moduleDecls (acceptedDagState F W ms ren src.run src.step iidJ) cpJ).map fun d => (d.rename φ, true)).length :=
+      have hscPost : settledCount ((MultiProcess.settledDeclsState F W ms ren k i j).settle.decls ++
+          (MultiProcess.moduleDecls (MultiProcess.settledDeclsState F W ms ren src.run src.step iidJ) cpJ).map fun d => (d.rename φ, true)) =
+          ((MultiProcess.settledDeclsState F W ms ren k i j).settle.decls ++
+            (MultiProcess.moduleDecls (MultiProcess.settledDeclsState F W ms ren src.run src.step iidJ) cpJ).map fun d => (d.rename φ, true)).length :=
         Leap.Statement.settledCount_of_all hallTrue
       refine ⟨?_, ?_⟩
       · rw [hscPost, List.length_append]
-        simp only [AcceptedStateM6.settle, List.length_map]
+        simp only [MultiProcess.SettledState.settle, List.length_map]
         exact hscPreLe.trans (Nat.le_add_right _ _)
       · have hleCP := (hsync j).settledLeChecked
-        have hleK : settledCount (acceptedDagState F W ms ren k i j).decls ≤ (kPre j).entries.length := by
+        have hleK : settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls ≤ (kPre j).entries.length := by
           have := hleCP.trans (Leap.Statement.checkedPrefix_length_le _)
           simpa only [Model.KM.toK, List.length_map] using this
-        have htakeFl : (kPre j).flushed.toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) =
-            (kPre j).toK.entries.take (settledCount (acceptedDagState F W ms ren k i j).decls) := by
+        have htakeFl : (kPre j).flushed.toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) =
+            (kPre j).toK.entries.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i j).decls) := by
           rw [Model.KM.toK_flushed]
           exact Leap.Statement.flushed_take_of_le hleCP
         have happ : k'.toK.entries = (kPre j).flushed.toK.entries ++
@@ -13318,22 +13012,22 @@ theorem dag_step_import_simple {F : List TranscriptM6} {W : DagWiring F}
 
 /-- Simple-host single-step leaf for an `Ok` `loadBootstrapMapped{,Root}` event (wrapping
 `dag_step_loadBootstrap` and `W.snapshotMatch` on `SimpleStepM6 pureM6Program`). -/
-theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
+theorem dag_step_loadBootstrap_simple {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
+    {k i : Nat} {tr : MultiProcess.Transcript} {ev : MultiProcess.Event}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
@@ -13351,8 +13045,8 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
         ev = ⟨.loadBootstrapMappedRoot bs secs tc th, .Ok j⟩ := by
       cases isRoot <;> simp [hevEq]
     have hIsLoad : ev.IsOkLoad := by
-      cases isRoot <;> simp [hevEq, EventM6.IsOkLoad]
-    have hstepCore : ∃ (backing : Backing) (hback : BackingBytes backing bs)
+      cases isRoot <;> simp [hevEq, MultiProcess.Event.IsOkLoad]
+    have hstepCore : ∃ (backing : MultiProcess.Backing) (hback : BackingBytes backing bs)
         (hsecsL : secs.length ≤ Usize.max) (used : Cursor pureSignature) (s' : parse.Input),
         j = pre.nextInputId ∧
         post = pre.allocInput s' ∧
@@ -13360,10 +13054,10 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
         (∀ q, q ∈ draws → q ∈ draws') ∧
         ((if isRoot then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
           else Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped)
-          backing (abiSections secs hsecsL) (abiDigest tc) th).eval
+          backing (MultiProcess.abiSections secs hsecsL) (MultiProcess.abiDigest tc) th).eval
           ((if isRoot then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
             else Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped)
-          backing (abiSections secs hsecsL) (abiDigest tc) th).entry used = .ok (.Ok s', []) := by
+          backing (MultiProcess.abiSections secs hsecsL) (MultiProcess.abiDigest tc) th).entry used = .ok (.Ok s', []) := by
       subst hevEq
       cases isRoot with
       | false =>
@@ -13401,7 +13095,7 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
     obtain ⟨src, trJ, iidJ, pathJ, secsW, tcW, hsrc, hFsrc, hevSrc⟩ :=
       W.snapshotMatch k i tr ev bs secs tc th pre.nextInputId hFk hevAt hevOr
     have hlt : W.lt src ⟨k, i⟩ := W.acyclic ⟨k, i⟩ src (.inr hsrc)
-    have hrel : ReliedWrite W src.run src.step := ⟨⟨k, i⟩, tr, ev, hsrc, hFk, hevAt, hIsLoad⟩
+    have hrel : MultiProcess.UsedSnapshotWrite W src.run src.step := ⟨⟨k, i⟩, tr, ev, hsrc, hFk, hevAt, hIsLoad⟩
     obtain ⟨_, _, g', hqW, hsyncW, hmean', hinv', hquot', hcert', hrep'⟩ :=
       dag_step_loadBootstrap laws isRoot hreg hlt hFsrc hevSrc hrel hback hsecsL hlegal hrun'
     let kNew := (kAt src.run src.step iidJ).loadBootstrap isRoot
@@ -13410,32 +13104,32 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
     have ⟨hfreshInp, hfreshK, hfreshG, hfreshCp, _⟩ := hsim.freshInputs pre.nextInputId le_rfl
-    have hevInp : EventM6.input? ev = some pre.nextInputId := by
+    have hevInp : MultiProcess.Event.input? ev = some pre.nextInputId := by
       cases isRoot <;> (simp only [Bool.false_eq_true, ↓reduceIte] at hevEq; rw [hevEq]; rfl)
-    have hcpEq : ∀ x, cpStep x ev (cpStackPre x) = cpStackPre x := by
-      intro x; unfold cpStep
+    have hcpEq : ∀ x, MultiProcess.cpStep x ev (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep
       by_cases hxn : x = pre.nextInputId
       · subst x; rw [hevInp, hfreshCp]
         cases isRoot <;> (simp only [Bool.false_eq_true, ↓reduceIte] at hevEq; rw [hevEq]; simp)
-      · have hne' : ¬ (EventM6.input? ev = some x) := by
+      · have hne' : ¬ (MultiProcess.Event.input? ev = some x) := by
           rw [hevInp]; simp [Ne.symm hxn]
         simp [hne']
-    have haccNew : acceptedDagState F W ms ren k (i + 1) pre.nextInputId =
-        (acceptedDagState F W ms ren src.run src.step iidJ).inherit := by
-      conv_lhs => rw [acceptedDagState]
+    have haccNew : MultiProcess.settledDeclsState F W ms ren k (i + 1) pre.nextInputId =
+        (MultiProcess.settledDeclsState F W ms ren src.run src.step iidJ).inherit := by
+      conv_lhs => rw [MultiProcess.settledDeclsState]
       simp only [hFk, Option.bind_some, hevAt, hevInp, ne_eq, not_true_eq_false, ↓reduceIte]
       cases isRoot <;> (simp only [Bool.false_eq_true, ↓reduceIte] at hevEq; rw [hevEq]; dsimp only; rw [hsrc]; dsimp only; rw [hFsrc, Option.bind_some, hevSrc])
-    have haccOther : ∀ x, x ≠ pre.nextInputId → acceptedDagState F W ms ren k (i + 1) x =
-        acceptedDagState F W ms ren k i x := by
+    have haccOther : ∀ x, x ≠ pre.nextInputId → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+        MultiProcess.settledDeclsState F W ms ren k i x := by
       intro x hne
-      conv_lhs => rw [acceptedDagState]
+      conv_lhs => rw [MultiProcess.settledDeclsState]
       simp only [hFk, Option.bind_some, hevAt, hevInp, ne_eq, Option.some.injEq,
         hne.symm, not_false_eq_true, ↓reduceIte]
     have hmsNew : ms k (i + 1) pre.nextInputId = meaningOfInput s' := by
-      rw [hmsPost, hpost]; simp [Layered.Host.SimpleStateM6.allocInput, setFnM6]
+      rw [hmsPost, hpost]; simp [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn]
     have hmsOther : ∀ x, x ≠ pre.nextInputId → ms k (i + 1) x = ms k i x := by
       intro x hne; rw [hmsPost, hpost]
-      simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6, hne, ↓reduceIte]
+      simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn, hne, ↓reduceIte]
       cases hx : pre.inputs x with
       | none => rfl
       | some inpX => exact (hmsPre.1 x inpX hx).symm
@@ -13453,20 +13147,20 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
         · rename_i h0; subst h0; cases Option.some.inj hl; exact hbaseS'.2
         · cases hl
       · simp [defaultMeaning] at he
-    have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
       intro j0 ⟨ev', hev', h⟩
       rw [hevAt] at hev'; cases Option.some.inj hev'
       cases isRoot <;> rw [hevEq] at h <;>
         (rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h)
     have hg'Marks : g'.marks = [] :=
       List.eq_nil_of_length_eq_zero (by rw [hrep'.marks.model.lenEq]; simp [Model.KM.loadBootstrap])
-    have hsyncNew : AcceptedSyncM6 kNew (acceptedDagState F W ms ren src.run src.step iidJ).inherit :=
+    have hsyncNew : AcceptedSyncM6 kNew (MultiProcess.settledDeclsState F W ms ren src.run src.step iidJ).inherit :=
       acceptedSyncM6_of_loadBootstrap isRoot hqW hsyncW
-    have hscPreNew : settledCount (acceptedDagState F W ms ren k i pre.nextInputId).decls = 0 := by
+    have hscPreNew : settledCount (MultiProcess.settledDeclsState F W ms ren k i pre.nextInputId).decls = 0 := by
       have hlen := congrArg List.length (hsync pre.nextInputId).declsEq
       rw [hfreshK] at hlen
       simp only [Model.KM.init, Model.KM.toK, List.length_map, List.length_nil] at hlen
-      have hnil : (acceptedDagState F W ms ren k i pre.nextInputId).decls = [] :=
+      have hnil : (MultiProcess.settledDeclsState F W ms ren k i pre.nextInputId).decls = [] :=
         List.eq_nil_of_length_eq_zero hlen
       simp [hnil, settledCount]
     refine ⟨ren ⟨k, i⟩, Function.update kPre pre.nextInputId kNew,
@@ -13476,7 +13170,7 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
       have hpreInp : ∀ x inpX, (pre.allocInput s').inputs x = some inpX →
           (x = pre.nextInputId ∧ inpX = s') ∨ (x ≠ pre.nextInputId ∧ pre.inputs x = some inpX) := by
         intro x inpX hx
-        simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6] at hx
+        simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn] at hx
         by_cases hxn : x = pre.nextInputId
         · subst x; simp only [↓reduceIte] at hx; exact .inl ⟨rfl, (Option.some.inj hx).symm⟩
         · simp only [hxn, ↓reduceIte] at hx; exact .inr ⟨hxn, hx⟩
@@ -13486,7 +13180,7 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
             have hne : x ≠ pre.nextInputId := Nat.ne_of_gt hx
             have hfx := hsim.freshInputs x (Nat.le_of_succ_le hx)
             refine ⟨?_, ?_, ?_, hfx.2.2.2.1, ?_⟩
-            · simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+            · simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
             · simpa only [Function.update_of_ne hne] using hfx.2.1
             · simpa only [Function.update_of_ne hne] using hfx.2.2.1
             · simpa only [Function.update_of_ne hne] using hfx.2.2.2.2
@@ -13548,7 +13242,7 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
       by_cases hxn : x = pre.nextInputId
       · subst x; rw [hevInp]
         cases isRoot <;> (simp only [Bool.false_eq_true, ↓reduceIte] at hevEq; rw [hevEq]; simp)
-      · have hne' : ¬ (EventM6.input? ev = some x) := by
+      · have hne' : ¬ (MultiProcess.Event.input? ev = some x) := by
           rw [hevInp]; simp [Ne.symm hxn]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxn]
     · refine
@@ -13558,7 +13252,7 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
           kept := fun x _ => by
             by_cases hxn : x = pre.nextInputId
             · subst x; rw [hmsNew, hmsPre.2.1 pre.nextInputId le_rfl]; exact hdefLe
-            · rw [hmsOther x hxn]; exact Meaning.le_refl _
+            · rw [hmsOther x hxn]; exact HandleInterp.le_refl _
           otherInput := fun x hx => by
             have hne : x ≠ pre.nextInputId := fun heq => hx (by rw [hevInp, heq])
             exact hmsOther x hne
@@ -13599,27 +13293,27 @@ theorem dag_step_loadBootstrap_simple {F : List TranscriptM6} {W : DagWiring F}
 
 /-- Simple-host single-step leaf for a `thaw` event (wrapping `thaw_body_to_src`, `dag_step_thaw`,
 and `FrozensMatchTranscriptM6` on `SimpleStepM6 pureM6Program`). -/
-theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
+theorem dag_step_thaw_simple {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {ev : MultiProcess.Event}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
-    {fid : FrozenId} {th : NonZeroUsize} {j : InputId}
+    {fid : MultiProcess.FrozenId} {th : NonZeroUsize} {j : InputId}
     (hev : ev = ⟨.thaw fid th, j⟩)
     (huniqF : ∀ j₁ j₂ iidF₁ iidF₂, j₁ < i → j₂ < i →
-      tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : EventM6) →
-      tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : EventM6) → j₁ = j₂ ∧ iidF₁ = iidF₂) :
+      tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : MultiProcess.Event) →
+      tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : MultiProcess.Event) → j₁ = j₂ ∧ iidF₁ = iidF₂) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
   classical
   subst hev
@@ -13637,7 +13331,7 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
       obtain ⟨_, hcertF⟩ := hsim.frozenCert fid fr hfrLive
       obtain ⟨sF, gF, ctrF, hrepF, hmeanF, hfrF⟩ := hcertF.witness
       obtain ⟨frOut, hfrOut, hcall⟩ := thaw_body_to_src hfrF (Leap.Host.PureRun.SimpleReplies.allLegal replies) hrun'
-      let hcertOut : CertFrozen (emittedSectionsM6 F) (fmPre fid) (fmsPre fid) frOut :=
+      let hcertOut : CertFrozen (MultiProcess.emittedSections F) (fmPre fid) (fmsPre fid) frOut :=
         { hcertF with witness := ⟨sF, gF, ctrF, hrepF, hmeanF, hfrOut⟩ }
       obtain ⟨g', hqF, hmean', hinv', hquot', hcert', hrep'⟩ :=
         dag_step_thaw hcertOut hcall
@@ -13646,20 +13340,20 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
       have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
       have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
         funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-      have hfs : freezeSite tr i fid = some (jF, iidF) :=
+      have hfs : MultiProcess.freezeSite tr i fid = some (jF, iidF) :=
         freezeSite_eq_some_of_uniq hjF hevF huniqF
       have ⟨hfreshInp, hfreshK, hfreshG, hfreshCp, _⟩ := hsim.freshInputs pre.nextInputId le_rfl
-      have hcpEq : ∀ x, cpStep x ⟨.thaw fid th, pre.nextInputId⟩ (cpStackPre x) = cpStackPre x := by
-        intro x; unfold cpStep
+      have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.thaw fid th, pre.nextInputId⟩ (cpStackPre x) = cpStackPre x := by
+        intro x; unfold MultiProcess.cpStep
         by_cases hxn : x = pre.nextInputId
-        · subst x; simp [EventM6.input?, hfreshCp]
-        · have hne' : ¬ (EventM6.input? ⟨.thaw fid th, pre.nextInputId⟩ = some x) := by
-            simp [EventM6.input?, Ne.symm hxn]
+        · subst x; simp [MultiProcess.Event.input?, hfreshCp]
+        · have hne' : ¬ (MultiProcess.Event.input? ⟨.thaw fid th, pre.nextInputId⟩ = some x) := by
+            simp [MultiProcess.Event.input?, Ne.symm hxn]
           simp [hne']
-      have haccNew : acceptedDagState F W ms ren k (i + 1) pre.nextInputId =
-          (acceptedDagState F W ms ren k jF iidF).inherit := by
-        conv_lhs => rw [acceptedDagState]
-        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, ne_eq, not_true_eq_false, ↓reduceIte]
+      have haccNew : MultiProcess.settledDeclsState F W ms ren k (i + 1) pre.nextInputId =
+          (MultiProcess.settledDeclsState F W ms ren k jF iidF).inherit := by
+        conv_lhs => rw [MultiProcess.settledDeclsState]
+        simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, ne_eq, not_true_eq_false, ↓reduceIte]
         split
         · rename_i j0 iid0 hbind
           rw [hFk, Option.bind_some, hfs] at hbind
@@ -13667,17 +13361,17 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
           rfl
         · rename_i hnone
           rw [hFk, Option.bind_some, hfs] at hnone; cases hnone
-      have haccOther : ∀ x, x ≠ pre.nextInputId → acceptedDagState F W ms ren k (i + 1) x =
-          acceptedDagState F W ms ren k i x := by
+      have haccOther : ∀ x, x ≠ pre.nextInputId → MultiProcess.settledDeclsState F W ms ren k (i + 1) x =
+          MultiProcess.settledDeclsState F W ms ren k i x := by
         intro x hne
-        conv_lhs => rw [acceptedDagState]
-        simp only [hFk, Option.bind_some, hevAt, EventM6.input?, ne_eq, Option.some.injEq,
+        conv_lhs => rw [MultiProcess.settledDeclsState]
+        simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, ne_eq, Option.some.injEq,
           hne.symm, not_false_eq_true, ↓reduceIte]
       have hmsNew : ms k (i + 1) pre.nextInputId = meaningOfInput s' := by
-        rw [hmsPost, hpost]; simp [Layered.Host.SimpleStateM6.allocInput, setFnM6]
+        rw [hmsPost, hpost]; simp [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn]
       have hmsOther : ∀ x, x ≠ pre.nextInputId → ms k (i + 1) x = ms k i x := by
         intro x hne; rw [hmsPost, hpost]
-        simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6, hne, ↓reduceIte]
+        simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn, hne, ↓reduceIte]
         cases hx : pre.inputs x with
         | none => rfl
         | some inpX => exact (hmsPre.1 x inpX hx).symm
@@ -13695,19 +13389,19 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
           · rename_i h0; subst h0; cases Option.some.inj hl; exact hbaseS'.2
           · cases hl
         · simp [defaultMeaning] at he
-      have hnoRollTo : ∀ j0, ¬ RollsBackToM6 tr i j0 := by
+      have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
         intro j0 ⟨ev', hev', h⟩
         rw [hevAt] at hev'; cases Option.some.inj hev'
         rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
       have hg'Marks : g'.marks = [] :=
         List.eq_nil_of_length_eq_zero (by rw [hrep'.marks.model.lenEq]; simp [Model.KM.thaw, hqF.2.2.1])
-      have hsyncNew : AcceptedSyncM6 (fmPre fid).thaw (acceptedDagState F W ms ren k jF iidF).inherit :=
+      have hsyncNew : AcceptedSyncM6 (fmPre fid).thaw (MultiProcess.settledDeclsState F W ms ren k jF iidF).inherit :=
         acceptedSyncM6_of_thaw hqF hsyncF
-      have hscPreNew : settledCount (acceptedDagState F W ms ren k i pre.nextInputId).decls = 0 := by
+      have hscPreNew : settledCount (MultiProcess.settledDeclsState F W ms ren k i pre.nextInputId).decls = 0 := by
         have hlen := congrArg List.length (hsync pre.nextInputId).declsEq
         rw [hfreshK] at hlen
         simp only [Model.KM.init, Model.KM.toK, List.length_map, List.length_nil] at hlen
-        have hnil : (acceptedDagState F W ms ren k i pre.nextInputId).decls = [] :=
+        have hnil : (MultiProcess.settledDeclsState F W ms ren k i pre.nextInputId).decls = [] :=
           List.eq_nil_of_length_eq_zero hlen
         simp [hnil, settledCount]
       refine ⟨ren ⟨k, i⟩, Function.update kPre pre.nextInputId (fmPre fid).thaw,
@@ -13717,7 +13411,7 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
         have hpreInp : ∀ x inpX, (pre.allocInput s').inputs x = some inpX →
             (x = pre.nextInputId ∧ inpX = s') ∨ (x ≠ pre.nextInputId ∧ pre.inputs x = some inpX) := by
           intro x inpX hx
-          simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6] at hx
+          simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn] at hx
           by_cases hxn : x = pre.nextInputId
           · subst x; simp only [↓reduceIte] at hx; exact .inl ⟨rfl, (Option.some.inj hx).symm⟩
           · simp only [hxn, ↓reduceIte] at hx; exact .inr ⟨hxn, hx⟩
@@ -13727,7 +13421,7 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
               have hne : x ≠ pre.nextInputId := Nat.ne_of_gt hx
               have hfx := hsim.freshInputs x (Nat.le_of_succ_le hx)
               refine ⟨?_, ?_, ?_, hfx.2.2.2.1, ?_⟩
-              · simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6, hne, ↓reduceIte]; exact hfx.1
+              · simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn, hne, ↓reduceIte]; exact hfx.1
               · simpa only [Function.update_of_ne hne] using hfx.2.1
               · simpa only [Function.update_of_ne hne] using hfx.2.2.1
               · simpa only [Function.update_of_ne hne] using hfx.2.2.2.2
@@ -13786,9 +13480,9 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
         · rw [Function.update_of_ne hxn, haccOther x hxn]; exact hsync x
       · intro x; unfold ModelEventSimM6
         by_cases hxn : x = pre.nextInputId
-        · subst x; simp [EventM6.input?]
-        · have hne' : ¬ (EventM6.input? ⟨.thaw fid th, pre.nextInputId⟩ = some x) := by
-            simp [EventM6.input?, Ne.symm hxn]
+        · subst x; simp [MultiProcess.Event.input?]
+        · have hne' : ¬ (MultiProcess.Event.input? ⟨.thaw fid th, pre.nextInputId⟩ = some x) := by
+            simp [MultiProcess.Event.input?, Ne.symm hxn]
           simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxn]
       · refine
           { built := fun _ _ h => by cases h
@@ -13797,9 +13491,9 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
             kept := fun x _ => by
               by_cases hxn : x = pre.nextInputId
               · subst x; rw [hmsNew, hmsPre.2.1 pre.nextInputId le_rfl]; exact hdefLe
-              · rw [hmsOther x hxn]; exact Meaning.le_refl _
+              · rw [hmsOther x hxn]; exact HandleInterp.le_refl _
             otherInput := fun x hx => by
-              have hne : x ≠ pre.nextInputId := fun heq => hx (by simp [EventM6.input?, heq])
+              have hne : x ≠ pre.nextInputId := fun heq => hx (by simp [MultiProcess.Event.input?, heq])
               exact hmsOther x hne
             restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
             declared := fun _ _ h => by cases h
@@ -13829,32 +13523,32 @@ theorem dag_step_thaw_simple {F : List TranscriptM6} {W : DagWiring F}
 
 /-- Exhaustive single-step simple-host M6 dispatcher: splits any step `⟨k, i⟩` into the four
 simple-host leaves (`dag_step_{import,loadBootstrap,thaw,local}_simple`). -/
-theorem dag_step_simple {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
+theorem dag_step_simple {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
     {kAt : Nat → Nat → InputId → Model.KM}
-    {k i : Nat} {tr : TranscriptM6} {ev : EventM6}
+    {k i : Nat} {tr : MultiProcess.Transcript} {ev : MultiProcess.Event}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
     (laws : StdLibraryLaws)
     (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ev)
-    (hstep : Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k i) draws pre ev post draws')
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre ev post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
-    {cpStackPre : InputId → List OpenCp} {ctrPre : InputId → Nat}
-    {fmPre : FrozenId → Model.FrozenK} {fmsPre : FrozenId → Meaning}
-    (hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F))
-    (hsim : HostSimM6 (emittedSectionsM6 F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hnc : Model.NoHashCollision MultiProcess.blake3 (MultiProcess.emittedSections F))
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
     (hmsPre : MeaningMatchesStateM6 pre (ms k i))
     (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
       | some inp => meaningOfInput inp | none => ms k i iid)
-    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (acceptedDagState F W ms ren k i iid))
-    (hcp : ∀ iid, cpStackPre iid = cpStackAt tr i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
+    (hcp : ∀ iid, cpStackPre iid = MultiProcess.cpStackAt tr i iid)
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i)
     (hreg : CertReg F W ms ren kAt ⟨k, i⟩)
     (huniqF : ∀ fid j₁ j₂ iidF₁ iidF₂, j₁ < i → j₂ < i →
-      tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : EventM6) →
-      tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : EventM6) → j₁ = j₂ ∧ iidF₁ = iidF₂)
+      tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : MultiProcess.Event) →
+      tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : MultiProcess.Event) → j₁ = j₂ ∧ iidF₁ = iidF₂)
     (huniqRoll : ∀ j₁ j₂ iid, ev.input? = some iid →
-      RollsBackToM6 tr i j₁ → RollsBackToM6 tr i j₂ → j₁ = j₂)
+      MultiProcess.RollsBackTo tr i j₁ → MultiProcess.RollsBackTo tr i j₂ → j₁ = j₂)
     (hlt : CpStackTokensLt pre cpStackPre) :
     DagStepPost F W ms ren k i tr ev post draws' kPre cpStackPre := by
   by_cases himp : ∃ j arg bs h p, ev = ⟨.importModuleArtifact j arg bs h, .Ok p⟩
@@ -13876,16 +13570,16 @@ theorem dag_step_simple {F : List TranscriptM6} {W : DagWiring F}
      fun fid th j hev => hth ⟨fid, th, j, hev⟩⟩
     huniqRoll hlt
 
-private theorem acceptedDagState_succ_congr {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren₁ ren₂ : Model.DagSite → Model.Renaming}
+private theorem acceptedDagState_succ_congr {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren₁ ren₂ : Model.EventPos → Model.Renaming}
     {k i : Nat} {iid : InputId}
     (hcur : ren₁ ⟨k, i⟩ = ren₂ ⟨k, i⟩)
     (hlt : ∀ t, W.lt t ⟨k, i⟩ → ren₁ t = ren₂ t) :
-    acceptedDagState F W ms ren₁ k (i + 1) iid =
-      acceptedDagState F W ms ren₂ k (i + 1) iid := by
-  have ihStep : acceptedDagState F W ms ren₁ k i iid = acceptedDagState F W ms ren₂ k i iid :=
+    MultiProcess.settledDeclsState F W ms ren₁ k (i + 1) iid =
+      MultiProcess.settledDeclsState F W ms ren₂ k (i + 1) iid := by
+  have ihStep : MultiProcess.settledDeclsState F W ms ren₁ k i iid = MultiProcess.settledDeclsState F W ms ren₂ k i iid :=
     acceptedDagState_congr_lt ⟨k, i⟩ iid hlt
-  rw [acceptedDagState, acceptedDagState]
+  rw [MultiProcess.settledDeclsState, MultiProcess.settledDeclsState]
   cases hget : (F[k]?).bind (·[i]?) with
   | none => exact ihStep
   | some ev =>
@@ -13932,12 +13626,12 @@ private theorem acceptedDagState_succ_congr {F : List TranscriptM6} {W : DagWiri
             rw [ihStep, ihT, hcur]
           · exact ihStep
         · exact ihStep
-      | .session (.newInput _), _ | .session (.strName ..), _ | .session (.numName ..), _
+      | .session (.newInput _), _ | .session (.mkStrName ..), _ | .session (.mkNumName ..), _
       | .session (.level ..), _ | .session (.node ..), _ | .session (.declare ..), _
-      | .session (.flush _), _ | .session (.checkpoint _), _ | .session (.commitCp ..), _
-      | .session (.rollbackCp ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
+      | .session (.flush _), _ | .session (.checkpoint _), _ | .session (.commitCheckpoint ..), _
+      | .session (.rollbackCheckpoint ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
       | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
-      | .session (.releaseMem _), _ | .session (.takeRelease _), _
+      | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
       | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
       | .beginModuleArtifact .., _ | .commitModuleArtifact .., _
       | .rollbackModuleArtifact .., _ | .importModuleArtifact .., .Err _
@@ -13946,7 +13640,7 @@ private theorem acceptedDagState_succ_congr {F : List TranscriptM6} {W : DagWiri
       | .checkerPool _, _ | .cloneCheckers _, _ | .bindCheckers .., _ =>
         dsimp only; rw [ihStep]
 
-private theorem maxRankOf (F : List TranscriptM6) (W : DagWiring F) :
+private theorem maxRankOf (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F) :
     ∃ R : Nat, ∀ k tr, F[k]? = some tr → ∀ i < tr.length, W.rank ⟨k, i⟩ < R := by
   have hrun : ∀ (k n : Nat), ∃ R : Nat, ∀ i < n, W.rank ⟨k, i⟩ < R := by
     intro k n
@@ -13989,7 +13683,7 @@ private theorem hostSimM6_empty (emitted : List (List UInt8)) :
   liveInv := fun _ _ h => by simp [Layered.Host.SimpleStateM6.empty] at h
   allModelInv := fun _ =>
     ⟨Model.KM.inv_init false, QuotEqNameM6.init false,
-     Model.ArtifactsCertified.of_init (Model.secOfHashFrom blake3M6 emitted) false⟩
+     Model.ArtifactsCertified.of_init (Model.secOfHashFrom MultiProcess.blake3 emitted) false⟩
   modOuterBound := fun _ _ hm => by simp [Model.KM.init] at hm
   frozenCert := fun _ _ h => by simp [Layered.Host.SimpleStateM6.empty] at h
   tokens :=
@@ -14010,8 +13704,8 @@ private theorem hostSimM6_empty (emitted : List (List UInt8)) :
 private theorem hostSimM6_afterCallerOps {emitted : List (List UInt8)}
     {st pre : Layered.Host.SimpleStateM6} {draws : Draws}
     {k : InputId → Model.KM} {g : InputId → RepGhost}
-    {cpStack : InputId → List OpenCp} {ctr : InputId → Nat}
-    {fm : FrozenId → Model.FrozenK} {fms : FrozenId → Meaning}
+    {cpStack : InputId → List MultiProcess.OpenCheckpoint} {ctr : InputId → Nat}
+    {fm : MultiProcess.FrozenId → Model.FrozenK} {fms : MultiProcess.FrozenId → HandleInterp}
     (hdrops : st.AfterCallerOps pre)
     (hsim : HostSimM6 emitted st draws k g cpStack ctr fm fms) :
     HostSimM6 emitted pre draws k g cpStack ctr fm fms := by
@@ -14056,17 +13750,17 @@ private theorem hostSimM6_afterCallerOps {emitted : List (List UInt8)}
             hsim.tokens.openMarkModDisjoint iid inp pos m mId mcp (hIn _ _ h1) h2 (hMt _ _ h3) } }
 
 private theorem meaningMatchesStateM6_afterCallerOps {st pre : Layered.Host.SimpleStateM6}
-    {m : InputId → Meaning} (hdrops : st.AfterCallerOps pre)
+    {m : InputId → HandleInterp} (hdrops : st.AfterCallerOps pre)
     (hms : MeaningMatchesStateM6 st m) :
     MeaningMatchesStateM6 pre m :=
   ⟨fun iid inp h => hms.1 iid inp (hdrops.2.2.2.2.2.1 iid inp h),
    fun iid hle => hms.2.1 iid (hdrops.1 ▸ hle),
    hms.2.2⟩
 
-private theorem frozensMatchTranscriptM6_afterCallerOps {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {ren : Model.DagSite → Model.Renaming}
-    {k i : Nat} {tr : TranscriptM6} {st pre : Layered.Host.SimpleStateM6}
-    {fm : FrozenId → Model.FrozenK} {fms : FrozenId → Meaning}
+private theorem frozensMatchTranscriptM6_afterCallerOps {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {st pre : Layered.Host.SimpleStateM6}
+    {fm : MultiProcess.FrozenId → Model.FrozenK} {fms : MultiProcess.FrozenId → HandleInterp}
     (hdrops : st.AfterCallerOps pre)
     (hf : FrozensMatchTranscriptM6 F W ms ren k tr st fm fms i) :
     FrozensMatchTranscriptM6 F W ms ren k tr pre fm fms i :=
@@ -14081,7 +13775,7 @@ private theorem acceptedSyncM6_init :
   savedAt := fun _ hr => absurd hr (Nat.not_lt_zero _)
 
 private theorem simpleStepM6_nextInputId_le {relied : Prop} {draws draws' : Draws}
-    {pre post : Layered.Host.SimpleStateM6} {ev : EventM6}
+    {pre post : Layered.Host.SimpleStateM6} {ev : MultiProcess.Event}
     (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ev post draws') :
     pre.nextInputId ≤ post.nextInputId := by
   rcases hstep with ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ | ⟨_, _, _, _, _, _, _, _, rfl, _⟩
@@ -14163,7 +13857,7 @@ private theorem simpleStepM6_nextInputId_le {relied : Prop} {draws draws' : Draw
     rw [← Option.some.inj hleave]; exact le_rfl
 
 private theorem simpleStepM6_alloc_nextInputId {relied : Prop} {draws draws' : Draws}
-    {pre post : Layered.Host.SimpleStateM6} {ev : EventM6}
+    {pre post : Layered.Host.SimpleStateM6} {ev : MultiProcess.Event}
     (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ev post draws')
     (ha : IsAllocEventM6 ev) :
     ev.input? = some pre.nextInputId ∧ post.nextInputId = pre.nextInputId + 1 := by
@@ -14177,16 +13871,16 @@ private theorem simpleStepM6_alloc_nextInputId {relied : Prop} {draws draws' : D
       simp only [Layered.Host.simpleLeaveStateM6, Option.map_eq_some_iff, simpleLeaveState] at hleave
       obtain ⟨s', hs', rfl⟩ := hleave
       by_cases hr : ret = pre.toSession.nextInputId <;> simp [hr] at hs'
-      rw [← hs']; exact ⟨by simp [EventM6.input?, hr, Layered.Host.SimpleStateM6.toSession], rfl⟩
+      rw [← hs']; exact ⟨by simp [MultiProcess.Event.input?, hr, Layered.Host.SimpleStateM6.toSession], rfl⟩
     | _ => simp [IsAllocEventM6] at ha
   | newRoot _ =>
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     by_cases hr : ret = pre.nextInputId <;> simp [hr] at hleave
-    rw [← hleave]; exact ⟨by simp [EventM6.input?, hr], rfl⟩
+    rw [← hleave]; exact ⟨by simp [MultiProcess.Event.input?, hr], rfl⟩
   | thaw _ _ =>
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     by_cases hr : ret = pre.nextInputId <;> simp [hr] at hleave
-    rw [← hleave]; exact ⟨by simp [EventM6.input?, hr], rfl⟩
+    rw [← hleave]; exact ⟨by simp [MultiProcess.Event.input?, hr], rfl⟩
   | loadBootstrapMapped _ _ _ _ =>
     cases ret with
     | Err _ => simp [IsAllocEventM6] at ha
@@ -14196,7 +13890,7 @@ private theorem simpleStepM6_alloc_nextInputId {relied : Prop} {draws draws' : D
       | Err _ => cases hleave
       | Ok inp' =>
         by_cases hr : j = pre.nextInputId <;> simp [hr] at hleave
-        rw [← hleave]; exact ⟨by simp [EventM6.input?, hr], rfl⟩
+        rw [← hleave]; exact ⟨by simp [MultiProcess.Event.input?, hr], rfl⟩
   | loadBootstrapMappedRoot _ _ _ _ =>
     cases ret with
     | Err _ => simp [IsAllocEventM6] at ha
@@ -14206,11 +13900,11 @@ private theorem simpleStepM6_alloc_nextInputId {relied : Prop} {draws draws' : D
       | Err _ => cases hleave
       | Ok inp' =>
         by_cases hr : j = pre.nextInputId <;> simp [hr] at hleave
-        rw [← hleave]; exact ⟨by simp [EventM6.input?, hr], rfl⟩
+        rw [← hleave]; exact ⟨by simp [MultiProcess.Event.input?, hr], rfl⟩
   | _ => simp [IsAllocEventM6] at ha
 
 private theorem simpleStepM6_input_lt_post {relied : Prop} {draws draws' : Draws}
-    {pre post : Layered.Host.SimpleStateM6} {ev : EventM6}
+    {pre post : Layered.Host.SimpleStateM6} {ev : MultiProcess.Event}
     (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ev post draws')
     (hpreLt : ∀ j inp, pre.inputs j = some inp → j < pre.nextInputId)
     {iid : InputId} (hinp : ev.input? = some iid) :
@@ -14223,7 +13917,7 @@ private theorem simpleStepM6_input_lt_post {relied : Prop} {draws draws' : Draws
     cases hstep with
     | writeBootstrapUnrelied iid' _ _ _ hcall _ hne _ hpost _ =>
       rcases ev with ⟨c, ret⟩; dsimp only at hcall; subst hcall; rw [hpost]
-      have hi : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+      have hi : iid' = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput] using hinp
       subst hi
       cases hpi : pre.inputs iid' with
       | none => exact absurd hpi hne
@@ -14235,57 +13929,57 @@ private theorem simpleStepM6_input_lt_post {relied : Prop} {draws draws' : Draws
       | session sc =>
         cases sc with
         | newInput _ => exact absurd trivial ha
-        | strName i _ s =>
-          have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+        | mkStrName i _ s =>
+          have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
           subst hi; simp only [Layered.Host.simpleArgsAtM6, simpleArgsAt, Layered.Host.SimpleStateM6.toSession] at hargs
           cases hpi : pre.inputs i with | none => simp [hpi] at hargs | some inp => exact ⟨inp, rfl⟩
         | whnfUnder i ps _ _ =>
-          have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+          have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
           subst hi; simp only [Layered.Host.simpleArgsAtM6, simpleArgsAt, Layered.Host.SimpleStateM6.toSession] at hargs
           cases hpi : pre.inputs i with | none => simp [hpi] at hargs | some inp => exact ⟨inp, rfl⟩
         | inferUnder i ps _ _ =>
-          have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+          have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
           subst hi; simp only [Layered.Host.simpleArgsAtM6, simpleArgsAt, Layered.Host.SimpleStateM6.toSession] at hargs
           cases hpi : pre.inputs i with | none => simp [hpi] at hargs | some inp => exact ⟨inp, rfl⟩
         | defEqUnder i ps _ _ _ =>
-          have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+          have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
           subst hi; simp only [Layered.Host.simpleArgsAtM6, simpleArgsAt, Layered.Host.SimpleStateM6.toSession] at hargs
           cases hpi : pre.inputs i with | none => simp [hpi] at hargs | some inp => exact ⟨inp, rfl⟩
-        | commitCp i t =>
-          have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+        | commitCheckpoint i t =>
+          have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
           subst hi; simp only [Layered.Host.simpleArgsAtM6, simpleArgsAt, Layered.Host.SimpleStateM6.toSession] at hargs
           cases hpi : pre.inputs i with | none => simp [hpi] at hargs | some inp => exact ⟨inp, rfl⟩
-        | rollbackCp i t =>
-          have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+        | rollbackCheckpoint i t =>
+          have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
           subst hi; simp only [Layered.Host.simpleArgsAtM6, simpleArgsAt, Layered.Host.SimpleStateM6.toSession] at hargs
           cases hpi : pre.inputs i with | none => simp [hpi] at hargs | some inp => exact ⟨inp, rfl⟩
-        | numName i _ _ | level i _ | node i _ | declare i _ | flush i
-        | checkpoint i | inspect i _ | viewOp i _ | releaseMem i | takeRelease i =>
-          have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+        | mkNumName i _ _ | level i _ | node i _ | declare i _ | flush i
+        | checkpoint i | inspect i _ | viewOp i _ | releaseCheckingMemory i | takeRelease i =>
+          have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
           subst hi; exact ⟨_, hargs⟩
       | newRoot _ => exact absurd trivial ha
       | thaw _ _ => exact absurd trivial ha
       | loadBootstrapMapped _ _ _ _ =>
-        cases ret with | Ok _ => exact absurd trivial ha | Err _ => simp [EventM6.input?, CallM6.targetInput] at hinp
+        cases ret with | Ok _ => exact absurd trivial ha | Err _ => simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput] at hinp
       | loadBootstrapMappedRoot _ _ _ _ =>
-        cases ret with | Ok _ => exact absurd trivial ha | Err _ => simp [EventM6.input?, CallM6.targetInput] at hinp
+        cases ret with | Ok _ => exact absurd trivial ha | Err _ => simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput] at hinp
       | nameNativeModule i _ _ | enterRootView i _ _ _ _ | beginModuleArtifact i _
       | importModuleArtifact i _ _ _ | writeBootstrap i _ _ _ | freeze i =>
-        have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+        have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput] using hinp
         subst hi; exact ⟨_, hargs⟩
       | commitModuleArtifact i _ _ _ | rollbackModuleArtifact i _ =>
-        have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+        have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput] using hinp
         subst hi; exact ⟨_, hargs.1⟩
       | checkerPool _ | cloneCheckers _ =>
-        simp [EventM6.input?, CallM6.targetInput] at hinp
+        simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput] at hinp
       | bindCheckers i _ =>
-        have hi : i = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+        have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput] using hinp
         subst hi; exact ⟨_, hargs.1⟩
     obtain ⟨inp, hpi⟩ := hlive
     exact Nat.lt_of_lt_of_le (hpreLt iid inp hpi) hle
 
 private theorem simpleStepM6_inputs_lt_post {relied : Prop} {draws draws' : Draws}
-    {pre post : Layered.Host.SimpleStateM6} {ev : EventM6}
+    {pre post : Layered.Host.SimpleStateM6} {ev : MultiProcess.Event}
     (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ev post draws')
     (hpreLt : ∀ j inp, pre.inputs j = some inp → j < pre.nextInputId) :
     ∀ j inp, post.inputs j = some inp → j < post.nextInputId := by
@@ -14306,7 +14000,7 @@ private theorem simpleStepM6_inputs_lt_post {relied : Prop} {draws draws' : Draw
   have halloc : ∀ (x : parse.Input), post = pre.allocInput x → j < post.nextInputId := by
     intro x hpost
     rw [hpost] at hj ⊢
-    simp only [Layered.Host.SimpleStateM6.allocInput, setFnM6] at hj ⊢
+    simp only [Layered.Host.SimpleStateM6.allocInput, MultiProcess.setFn] at hj ⊢
     by_cases hij : j = pre.nextInputId
     · rw [hij]; exact Nat.lt_succ_self _
     · rw [ite_eq_right_iff.mpr (fun h => absurd h hij)] at hj
@@ -14341,16 +14035,16 @@ private theorem simpleStepM6_inputs_lt_post {relied : Prop} {draws draws' : Draw
       cases raw <;> cases ret <;> simp at hs'
       · exact hupdLive i inp' args.down hargs (by rw [hpostIn, ← hs'.2]; rfl)
       · exact hupdLive i inp' args.down hargs (by rw [hpostIn, ← hs'.2]; rfl)
-    | strName i _ _ | whnfUnder i _ _ _ | inferUnder i _ _ _ | defEqUnder i _ _ _ _
-    | commitCp i _ | rollbackCp i _ =>
+    | mkStrName i _ _ | whnfUnder i _ _ _ | inferUnder i _ _ _ | defEqUnder i _ _ _ _
+    | commitCheckpoint i _ | rollbackCheckpoint i _ =>
       simp only [simpleLeaveState] at hs'
       have hsEq := Option.some.inj hs'
       simp only [Layered.Host.simpleArgsAtM6, simpleArgsAt, Layered.Host.SimpleStateM6.toSession] at hargs
       cases hpi : pre.inputs i with
       | none => simp [hpi] at hargs
       | some old => exact hupdLive i out old hpi (by rw [hpostIn, ← hsEq]; rfl)
-    | numName i _ _ | level i _ | node i _ | declare i _ | flush i
-    | viewOp i _ | releaseMem i | takeRelease i =>
+    | mkNumName i _ _ | level i _ | node i _ | declare i _ | flush i
+    | viewOp i _ | releaseCheckingMemory i | takeRelease i =>
       simp only [simpleLeaveState] at hs'
       exact hupdLive i out args.down hargs (by rw [hpostIn, ← Option.some.inj hs']; rfl)
   | newRoot _ =>
@@ -14399,7 +14093,7 @@ private theorem simpleStepM6_inputs_lt_post {relied : Prop} {draws draws' : Draw
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     cases ret <;> cases out <;> simp at hleave
     · rw [← hleave.2] at hj ⊢
-      simp only [Layered.Host.SimpleStateM6.allocFrozen, Layered.Host.SimpleStateM6.dropInput, setFnM6] at hj ⊢
+      simp only [Layered.Host.SimpleStateM6.allocFrozen, Layered.Host.SimpleStateM6.dropInput, MultiProcess.setFn] at hj ⊢
       by_cases hij : j = i
       · simp [hij] at hj
       · rw [ite_eq_right_iff.mpr (fun h => absurd h hij)] at hj; exact hpreLt j inp hj
@@ -14415,7 +14109,7 @@ private theorem simpleStepM6_inputs_lt_post {relied : Prop} {draws draws' : Draw
 /-- Unfold a `SimpleStepsM6` chain into an indexed sequence of post-states and draw logs
 (freezing at the terminal state for indices beyond the transcript length). -/
 private theorem simpleStepsM6_trace {relied : Nat → Prop} {i₀ : Nat}
-    {st₀ : Layered.Host.SimpleStateM6} {dr₀ : Draws} {rest : TranscriptM6}
+    {st₀ : Layered.Host.SimpleStateM6} {dr₀ : Draws} {rest : MultiProcess.Transcript}
     (hsteps : Layered.Host.SimpleStepsM6 pureM6Program relied i₀ st₀ dr₀ rest) :
     ∃ (st : Nat → Layered.Host.SimpleStateM6) (dr : Nat → Draws),
       st 0 = st₀ ∧ dr 0 = dr₀ ∧
@@ -14449,7 +14143,7 @@ private theorem simpleStepsM6_trace {relied : Nat → Prop} {i₀ : Nat}
         have ht' : rest.length ≤ t' := Nat.le_of_succ_le_succ ht
         simpa using hfreezeT t' ht'
 
-private theorem simpleTrace_nextInputId_mono {relied : Nat → Prop} {tr : TranscriptM6}
+private theorem simpleTrace_nextInputId_mono {relied : Nat → Prop} {tr : MultiProcess.Transcript}
     {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
     (hstepAt : ∀ t (ht : t < tr.length),
       ∃ pre, (st t).AfterCallerOps pre ∧
@@ -14464,7 +14158,7 @@ private theorem simpleTrace_nextInputId_mono {relied : Nat → Prop} {tr : Trans
     obtain ⟨pre, hdrops, hstep⟩ := hstepAt c hk
     exact (ih (by omega)).trans (hdrops.1 ▸ simpleStepM6_nextInputId_le hstep)
 
-private theorem simpleTrace_inputs_lt {relied : Nat → Prop} {tr : TranscriptM6}
+private theorem simpleTrace_inputs_lt {relied : Nat → Prop} {tr : MultiProcess.Transcript}
     {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
     (hst0 : st 0 = Layered.Host.SimpleStateM6.empty)
     (hstepAt : ∀ t (ht : t < tr.length),
@@ -14482,14 +14176,14 @@ private theorem simpleTrace_inputs_lt {relied : Nat → Prop} {tr : TranscriptM6
     rw [hdrops.1]
     exact ih (by omega) j inp (hdrops.2.2.2.2.2.1 j inp hj)
 
-private theorem simpleTrace_no_alloc_after_use {relied : Nat → Prop} {tr : TranscriptM6}
+private theorem simpleTrace_no_alloc_after_use {relied : Nat → Prop} {tr : MultiProcess.Transcript}
     {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
     (hst0 : st 0 = Layered.Host.SimpleStateM6.empty)
     (hstepAt : ∀ t (ht : t < tr.length),
       ∃ pre, (st t).AfterCallerOps pre ∧
         Layered.Host.SimpleStepM6 pureM6Program (relied t) (dr t) pre (tr[t]'ht)
           (st (t + 1)) (dr (t + 1))) :
-    ∀ (iid : InputId) (j₁ j₂ : Nat) (ev₁ ev₂ : EventM6), j₁ < j₂ →
+    ∀ (iid : InputId) (j₁ j₂ : Nat) (ev₁ ev₂ : MultiProcess.Event), j₁ < j₂ →
       tr[j₁]? = some ev₁ → tr[j₂]? = some ev₂ →
       ev₁.input? = some iid → ev₂.input? = some iid → ¬ IsAllocEventM6 ev₂ := by
   intro iid j₁ j₂ ev₁ ev₂ hlt h₁ h₂ hinp₁ hinp₂ halloc
@@ -14507,7 +14201,7 @@ private theorem simpleTrace_no_alloc_after_use {relied : Nat → Prop} {tr : Tra
   exact Nat.lt_irrefl _ (hEq ▸ Nat.lt_of_lt_of_le hlt1 (hdrops₂.1.symm ▸ hmono))
 
 private theorem simpleStepM6_counters_le {relied : Prop} {draws draws' : Draws}
-    {pre post : Layered.Host.SimpleStateM6} {ev : EventM6}
+    {pre post : Layered.Host.SimpleStateM6} {ev : MultiProcess.Event}
     (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ev post draws') :
     pre.nextTokenEvent ≤ post.nextTokenEvent ∧
     pre.nextModToken ≤ post.nextModToken ∧
@@ -14581,7 +14275,7 @@ private theorem simpleStepM6_counters_le {relied : Prop} {draws draws' : Draws}
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     rw [← Option.some.inj hleave]; exact ⟨le_rfl, le_rfl, le_rfl⟩
 
-private theorem simpleTrace_counters_mono {relied : Nat → Prop} {tr : TranscriptM6}
+private theorem simpleTrace_counters_mono {relied : Nat → Prop} {tr : MultiProcess.Transcript}
     {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
     (hstepAt : ∀ t (ht : t < tr.length),
       ∃ pre, (st t).AfterCallerOps pre ∧
@@ -14601,7 +14295,7 @@ private theorem simpleTrace_counters_mono {relied : Nat → Prop} {tr : Transcri
     exact ⟨h1.trans (hdrops.2.1 ▸ s1), h2.trans (hdrops.2.2.1 ▸ s2), h3.trans (hdrops.2.2.2.1 ▸ s3)⟩
 
 private theorem simpleStepM6_freeze_ok {relied : Prop} {draws draws' : Draws}
-    {pre post : Layered.Host.SimpleStateM6} {iid : InputId} {fid : FrozenId}
+    {pre post : Layered.Host.SimpleStateM6} {iid : InputId} {fid : MultiProcess.FrozenId}
     (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre ⟨.freeze iid, .Ok fid⟩ post draws') :
     fid = pre.nextFrozenId ∧ post.nextFrozenId = pre.nextFrozenId + 1 := by
   rcases hstep with ⟨args, q, out, staged', published, _, _, _, _, hleave⟩ | ⟨_, _, _, _, hcall, _, _, _, _, _⟩
@@ -14630,7 +14324,7 @@ private theorem simpleStepM6_checkpoint_ok {relied : Prop} {draws draws' : Draws
   | Err _ => simp [simpleLeaveState] at hs'
 
 private theorem simpleStepM6_beginMod_ok {relied : Prop} {draws draws' : Draws}
-    {pre post : Layered.Host.SimpleStateM6} {iid : InputId} {arg : AbiModuleArg} {cp : ModuleTokenId}
+    {pre post : Layered.Host.SimpleStateM6} {iid : InputId} {arg : MultiProcess.AbiModuleArg} {cp : MultiProcess.ModuleTokenId}
     (hstep : Layered.Host.SimpleStepM6 pureM6Program relied draws pre
       ⟨.beginModuleArtifact iid arg, .Ok cp⟩ post draws') :
     cp = pre.nextModToken ∧ post.nextModToken = pre.nextModToken + 1 := by
@@ -14644,19 +14338,19 @@ private theorem simpleStepM6_beginMod_ok {relied : Prop} {draws draws' : Draws}
     exact ⟨hleave.1, by rw [← hleave.2]; rfl⟩
   | Err _ => cases hleave
 
-private theorem simpleTrace_freeze_unique {relied : Nat → Prop} {tr : TranscriptM6}
+private theorem simpleTrace_freeze_unique {relied : Nat → Prop} {tr : MultiProcess.Transcript}
     {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
     (hstepAt : ∀ t (ht : t < tr.length),
       ∃ pre, (st t).AfterCallerOps pre ∧
         Layered.Host.SimpleStepM6 pureM6Program (relied t) (dr t) pre (tr[t]'ht)
           (st (t + 1)) (dr (t + 1)))
-    {fid : FrozenId} {j₁ j₂ : Nat} {iid₁ iid₂ : InputId}
-    (h₁ : tr[j₁]? = some (⟨.freeze iid₁, .Ok fid⟩ : EventM6))
-    (h₂ : tr[j₂]? = some (⟨.freeze iid₂, .Ok fid⟩ : EventM6)) :
+    {fid : MultiProcess.FrozenId} {j₁ j₂ : Nat} {iid₁ iid₂ : InputId}
+    (h₁ : tr[j₁]? = some (⟨.freeze iid₁, .Ok fid⟩ : MultiProcess.Event))
+    (h₂ : tr[j₂]? = some (⟨.freeze iid₂, .Ok fid⟩ : MultiProcess.Event)) :
     j₁ = j₂ ∧ iid₁ = iid₂ := by
   have hlt_absurd : ∀ {a b : Nat} {ia ib : InputId}, a < b →
-      tr[a]? = some (⟨.freeze ia, .Ok fid⟩ : EventM6) →
-      tr[b]? = some (⟨.freeze ib, .Ok fid⟩ : EventM6) → False := by
+      tr[a]? = some (⟨.freeze ia, .Ok fid⟩ : MultiProcess.Event) →
+      tr[b]? = some (⟨.freeze ib, .Ok fid⟩ : MultiProcess.Event) → False := by
     intro a b ia ib hab ha hb
     obtain ⟨haLen, haEq⟩ := List.getElem?_eq_some_iff.mp ha
     obtain ⟨hbLen, hbEq⟩ := List.getElem?_eq_some_iff.mp hb
@@ -14677,28 +14371,28 @@ private theorem simpleTrace_freeze_unique {relied : Nat → Prop} {tr : Transcri
     · exact absurd (hlt_absurd hgt h₂ h₁) id
   subst hj
   have hev := Option.some.inj (h₁.symm.trans h₂)
-  have hcall : (⟨.freeze iid₁, .Ok fid⟩ : EventM6).call = (⟨.freeze iid₂, .Ok fid⟩ : EventM6).call :=
-    congrArg EventM6.call hev
+  have hcall : (⟨.freeze iid₁, .Ok fid⟩ : MultiProcess.Event).call = (⟨.freeze iid₂, .Ok fid⟩ : MultiProcess.Event).call :=
+    congrArg MultiProcess.Event.call hev
   exact ⟨rfl, by cases hcall; rfl⟩
 
-private theorem simpleTrace_rollback_unique {relied : Nat → Prop} {tr : TranscriptM6}
+private theorem simpleTrace_rollback_unique {relied : Nat → Prop} {tr : MultiProcess.Transcript}
     {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
     (hstepAt : ∀ t (ht : t < tr.length),
       ∃ pre, (st t).AfterCallerOps pre ∧
         Layered.Host.SimpleStepM6 pureM6Program (relied t) (dr t) pre (tr[t]'ht)
           (st (t + 1)) (dr (t + 1)))
     {i j₁ j₂ : Nat}
-    (h₁ : RollsBackToM6 tr i j₁) (h₂ : RollsBackToM6 tr i j₂) : j₁ = j₂ := by
+    (h₁ : MultiProcess.RollsBackTo tr i j₁) (h₂ : MultiProcess.RollsBackTo tr i j₂) : j₁ = j₂ := by
   obtain ⟨ev₁, hev₁, hbody₁⟩ := h₁
   obtain ⟨ev₂, hev₂, hbody₂⟩ := h₂
   obtain rfl : ev₁ = ev₂ := Option.some.inj (hev₁.symm.trans hev₂)
   rcases hbody₁ with ⟨iid₁, tid₁, rfl, hcp₁⟩ | ⟨iid₁, cp₁, M₁, hmod₁, hbeg₁⟩
   · rcases hbody₂ with ⟨iid₂, tid₂, heq, hcp₂⟩ | ⟨iid₂, cp₂, M₂, hmod₂, _⟩
-    · have hcall := congrArg EventM6.call heq
+    · have hcall := congrArg MultiProcess.Event.call heq
       cases hcall
       have hlt_absurd : ∀ {a b : Nat}, a < b →
-          tr[a]? = some (⟨.session (.checkpoint iid₁), .Ok tid₁⟩ : EventM6) →
-          tr[b]? = some (⟨.session (.checkpoint iid₁), .Ok tid₁⟩ : EventM6) → False := by
+          tr[a]? = some (⟨.session (.checkpoint iid₁), .Ok tid₁⟩ : MultiProcess.Event) →
+          tr[b]? = some (⟨.session (.checkpoint iid₁), .Ok tid₁⟩ : MultiProcess.Event) → False := by
         intro a b hab ha hb
         obtain ⟨haLen, haEq⟩ := List.getElem?_eq_some_iff.mp ha
         obtain ⟨hbLen, hbEq⟩ := List.getElem?_eq_some_iff.mp hb
@@ -14716,16 +14410,16 @@ private theorem simpleTrace_rollback_unique {relied : Nat → Prop} {tr : Transc
       · exact absurd (hlt_absurd hlt hcp₁ hcp₂) id
       · exact heq
       · exact absurd (hlt_absurd hgt hcp₂ hcp₁) id
-    · rcases hmod₂ with h | ⟨_, _, _, h, _⟩ <;> cases congrArg EventM6.call h
+    · rcases hmod₂ with h | ⟨_, _, _, h, _⟩ <;> cases congrArg MultiProcess.Event.call h
   · rcases hbody₂ with ⟨_, _, heq, _⟩ | ⟨iid₂, cp₂, M₂, hmod₂, hbeg₂⟩
-    · rcases hmod₁ with h | ⟨_, _, _, h, _⟩ <;> cases congrArg EventM6.call (h.symm.trans heq)
+    · rcases hmod₁ with h | ⟨_, _, _, h, _⟩ <;> cases congrArg MultiProcess.Event.call (h.symm.trans heq)
     · have hcpEq : cp₁ = cp₂ := by
         rcases hmod₁ with h1 | ⟨_, _, _, h1, _⟩ <;> rcases hmod₂ with h2 | ⟨_, _, _, h2, _⟩ <;>
-          have hc := congrArg EventM6.call (h1.symm.trans h2) <;> cases hc <;> rfl
+          have hc := congrArg MultiProcess.Event.call (h1.symm.trans h2) <;> cases hc <;> rfl
       subst hcpEq
-      have hlt_absurd : ∀ {a b : Nat} {ia ib : InputId} {Ma Mb : AbiModuleArg}, a < b →
-          tr[a]? = some (⟨.beginModuleArtifact ia Ma, .Ok cp₁⟩ : EventM6) →
-          tr[b]? = some (⟨.beginModuleArtifact ib Mb, .Ok cp₁⟩ : EventM6) → False := by
+      have hlt_absurd : ∀ {a b : Nat} {ia ib : InputId} {Ma Mb : MultiProcess.AbiModuleArg}, a < b →
+          tr[a]? = some (⟨.beginModuleArtifact ia Ma, .Ok cp₁⟩ : MultiProcess.Event) →
+          tr[b]? = some (⟨.beginModuleArtifact ib Mb, .Ok cp₁⟩ : MultiProcess.Event) → False := by
         intro a b ia ib Ma Mb hab ha hb
         obtain ⟨haLen, haEq⟩ := List.getElem?_eq_some_iff.mp ha
         obtain ⟨hbLen, hbEq⟩ := List.getElem?_eq_some_iff.mp hb
@@ -14744,24 +14438,24 @@ private theorem simpleTrace_rollback_unique {relied : Nat → Prop} {tr : Transc
       · exact heq
       · exact absurd (hlt_absurd hgt hbeg₂ hbeg₁) id
 
-private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : TranscriptM6}
+private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : MultiProcess.Transcript}
     {st : Nat → Layered.Host.SimpleStateM6} {dr : Nat → Draws}
     (hstepAt : ∀ t (ht : t < tr.length),
       ∃ pre, (st t).AfterCallerOps pre ∧
         Layered.Host.SimpleStepM6 pureM6Program (relied t) (dr t) pre (tr[t]'ht)
           (st (t + 1)) (dr (t + 1)))
     (n : Nat) (hn : n ≤ tr.length) :
-    CpStackTokensLt (st n) (cpStackAt tr n) := by
+    CpStackTokensLt (st n) (MultiProcess.cpStackAt tr n) := by
   induction n with
   | zero =>
     intro iid oc hoc
-    simp [cpStackAt] at hoc
+    simp [MultiProcess.cpStackAt] at hoc
   | succ n ih =>
     have hn' : n < tr.length := by omega
     obtain ⟨pre, hdrops, hstep⟩ := hstepAt n hn'
     obtain ⟨hleT, hleM, _⟩ := simpleStepM6_counters_le hstep
     have hprev := ih (by omega)
-    have hltOfPrev : ∀ iid oc, oc ∈ cpStackAt tr n iid →
+    have hltOfPrev : ∀ iid oc, oc ∈ MultiProcess.cpStackAt tr n iid →
         match oc with
         | .session tid => ∃ oid, oid < (st (n + 1)).nextTokenEvent ∧ tid = (oid, 0)
         | .modOuter m | .modInner m => m < (st (n + 1)).nextModToken := by
@@ -14779,7 +14473,7 @@ private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : Transc
     have hstepEv : Layered.Host.SimpleStepM6 pureM6Program (relied n) (dr n) pre (tr[n]'hn')
         (st (n + 1)) (dr (n + 1)) := hstep
     generalize hev : tr[n]'hn' = ev at hoc hstepEv
-    unfold cpStep at hoc
+    unfold MultiProcess.cpStep at hoc
     split at hoc
     · exact hltOfPrev iid oc hoc
     · rcases ev with ⟨c, ret⟩
@@ -14796,10 +14490,10 @@ private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : Transc
               exact ⟨pre.nextTokenEvent, by omega, htid⟩
             · exact hltOfPrev iid oc htail
           | Err _ => exact hltOfPrev iid oc hoc
-        | commitCp _ tid | rollbackCp _ tid =>
+        | commitCheckpoint _ tid | rollbackCheckpoint _ tid =>
           cases ret with
           | Ok _ =>
-            cases hst : cpStackAt tr n iid with
+            cases hst : MultiProcess.cpStackAt tr n iid with
             | nil => simp [hst] at hoc
             | cons hd tl =>
               rw [hst] at hoc
@@ -14822,7 +14516,7 @@ private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : Transc
           · exact hltOfPrev iid oc htail
         | Err _ => exact hltOfPrev iid oc hoc
       | commitModuleArtifact _ cp _ _ =>
-        cases hst : cpStackAt tr n iid with
+        cases hst : MultiProcess.cpStackAt tr n iid with
         | nil => simp [hst] at hoc
         | cons hd tl =>
           rw [hst] at hoc
@@ -14842,7 +14536,7 @@ private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : Transc
       | rollbackModuleArtifact _ cp =>
         cases ret with
         | Ok _ =>
-          cases hst : cpStackAt tr n iid with
+          cases hst : MultiProcess.cpStackAt tr n iid with
           | nil => simp [hst] at hoc
           | cons hd tl =>
             rw [hst] at hoc
@@ -14868,10 +14562,10 @@ private theorem simpleTrace_cpStackTokensLt {relied : Nat → Prop} {tr : Transc
       | _ => exact hltOfPrev iid oc hoc
 
 private theorem meaningMatchesStateM6_step {emitted : List (List UInt8)}
-    {st post : Layered.Host.SimpleStateM6} {draws' : Draws} {mPre : InputId → Meaning}
+    {st post : Layered.Host.SimpleStateM6} {draws' : Draws} {mPre : InputId → HandleInterp}
     {k' : InputId → Model.KM} {g' : InputId → RepGhost}
-    {cpStack' : InputId → List OpenCp} {ctr' : InputId → Nat}
-    {fm' : FrozenId → Model.FrozenK} {fms' : FrozenId → Meaning}
+    {cpStack' : InputId → List MultiProcess.OpenCheckpoint} {ctr' : InputId → Nat}
+    {fm' : MultiProcess.FrozenId → Model.FrozenK} {fms' : MultiProcess.FrozenId → HandleInterp}
     (hms : MeaningMatchesStateM6 st mPre)
     (hnext : st.nextInputId ≤ post.nextInputId)
     (hsim : HostSimM6 emitted post draws' k' g' cpStack' ctr' fm' fms') :
@@ -14901,10 +14595,10 @@ private structure DagStepWitness where
   renAt : Model.Renaming
   kP : InputId → Model.KM
   gP : InputId → RepGhost
-  cpP : InputId → List OpenCp
+  cpP : InputId → List MultiProcess.OpenCheckpoint
   ctrP : InputId → Nat
-  fmP : FrozenId → Model.FrozenK
-  fmsP : FrozenId → Meaning
+  fmP : MultiProcess.FrozenId → Model.FrozenK
+  fmsP : MultiProcess.FrozenId → HandleInterp
 
 private def DagStepWitness.default : DagStepWitness where
   renAt := Model.Renaming.id
@@ -14915,60 +14609,60 @@ private def DagStepWitness.default : DagStepWitness where
   fmP := fun _ => Model.KM.init false
   fmsP := fun _ => defaultMeaning
 
-private def kAtOf (kPost : Model.DagSite → InputId → Model.KM) (r j : Nat) (iid : InputId) :
+private def kAtOf (kPost : Model.EventPos → InputId → Model.KM) (r j : Nat) (iid : InputId) :
     Model.KM :=
   match j with
   | 0 => Model.KM.init false
   | j' + 1 => kPost ⟨r, j'⟩ iid
 
 /-- Per-site simulation invariant up to rank `R` used inside `dag_trace_sim`. -/
-private def DagSiteOK (F : List TranscriptM6) (W : DagWiring F)
+private def DagSiteOK (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F)
     (stOf : Nat → Nat → Layered.Host.SimpleStateM6) (drOf : Nat → Nat → Draws)
-    (ms : Nat → Nat → InputId → Meaning)
-    (ren : Model.DagSite → Model.Renaming)
-    (kPost : Model.DagSite → InputId → Model.KM)
-    (gPost : Model.DagSite → InputId → RepGhost)
-    (cpStackPost : Model.DagSite → InputId → List OpenCp)
-    (ctrPost : Model.DagSite → InputId → Nat)
-    (fmPost : Model.DagSite → FrozenId → Model.FrozenK)
-    (fmsPost : Model.DagSite → FrozenId → Meaning)
-    (k i : Nat) (tr : TranscriptM6) (hi : i < tr.length) : Prop :=
+    (ms : Nat → Nat → InputId → HandleInterp)
+    (ren : Model.EventPos → Model.Renaming)
+    (kPost : Model.EventPos → InputId → Model.KM)
+    (gPost : Model.EventPos → InputId → RepGhost)
+    (cpStackPost : Model.EventPos → InputId → List MultiProcess.OpenCheckpoint)
+    (ctrPost : Model.EventPos → InputId → Nat)
+    (fmPost : Model.EventPos → MultiProcess.FrozenId → Model.FrozenK)
+    (fmsPost : Model.EventPos → MultiProcess.FrozenId → HandleInterp)
+    (k i : Nat) (tr : MultiProcess.Transcript) (hi : i < tr.length) : Prop :=
   let ev := tr[i]'hi
   let kPre := kAtOf kPost k i
-  HostSimM6 (emittedSectionsM6 F) (stOf k (i + 1)) (drOf k (i + 1)) (kPost ⟨k, i⟩) (gPost ⟨k, i⟩)
+  HostSimM6 (MultiProcess.emittedSections F) (stOf k (i + 1)) (drOf k (i + 1)) (kPost ⟨k, i⟩) (gPost ⟨k, i⟩)
     (cpStackPost ⟨k, i⟩) (ctrPost ⟨k, i⟩) (fmPost ⟨k, i⟩) (fmsPost ⟨k, i⟩) ∧
-  (∀ iid, cpStackPost ⟨k, i⟩ iid = cpStackAt tr (i + 1) iid) ∧
-  (∀ iid, AcceptedSyncM6 (kPost ⟨k, i⟩ iid) (acceptedDagState F W ms ren k (i + 1) iid)) ∧
+  (∀ iid, cpStackPost ⟨k, i⟩ iid = MultiProcess.cpStackAt tr (i + 1) iid) ∧
+  (∀ iid, AcceptedSyncM6 (kPost ⟨k, i⟩ iid) (MultiProcess.settledDeclsState F W ms ren k (i + 1) iid)) ∧
   (∀ iid, ModelEventSimM6 tr ms k i iid ev (kPre iid) (kPost ⟨k, i⟩ iid)) ∧
   StepReadableM6 F W ms k i tr ev ∧
   MarksMatchTranscriptM6 tr (ms k) (gPost ⟨k, i⟩) (cpStackPost ⟨k, i⟩) (i + 1) ∧
   FrozensMatchTranscriptM6 F W ms ren k tr (stOf k (i + 1)) (fmPost ⟨k, i⟩) (fmsPost ⟨k, i⟩) (i + 1) ∧
-  (∀ iid, (ev.input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr i) →
-    let sc := settledCount (acceptedDagState F W ms ren k i iid).decls
-    sc ≤ settledCount (acceptedDagState F W ms ren k (i + 1) iid).decls ∧
+  (∀ iid, (ev.input? ≠ some iid ∨ ¬ MultiProcess.IsRollbackAt tr i) →
+    let sc := settledCount (MultiProcess.settledDeclsState F W ms ren k i iid).decls
+    sc ≤ settledCount (MultiProcess.settledDeclsState F W ms ren k (i + 1) iid).decls ∧
     (kPre iid).toK.entries.take sc = (kPost ⟨k, i⟩ iid).toK.entries.take sc) ∧
   (∀ iidJ cpJ argJ provJ bytes h,
     ev = ⟨.commitModuleArtifact iidJ cpJ argJ provJ, .Ok (bytes, h)⟩ →
-    CertSection (emittedSectionsM6 F) (kPre iidJ)
-      (acceptedDagState F W ms ren k i iidJ) cpJ bytes h) ∧
+    CertSection (MultiProcess.emittedSections F) (kPre iidJ)
+      (MultiProcess.settledDeclsState F W ms ren k i iidJ) cpJ bytes h) ∧
   (∀ iidJ pathJ secs tc bytes,
     ev = ⟨.writeBootstrap iidJ pathJ secs tc, .Ok bytes⟩ →
-    ReliedWrite W k i →
-    CertSnapshot (emittedSectionsM6 F) (kPre iidJ) (ms k i iidJ)
-      (acceptedDagState F W ms ren k i iidJ) bytes secs tc) ∧
+    MultiProcess.UsedSnapshotWrite W k i →
+    CertSnapshot (MultiProcess.emittedSections F) (kPre iidJ) (ms k i iidJ)
+      (MultiProcess.settledDeclsState F W ms ren k i iidJ) bytes secs tc) ∧
   MeaningMatchesStateM6 (stOf k (i + 1)) (ms k (i + 1))
 
-private theorem dagSiteOK_congr {F : List TranscriptM6} {W : DagWiring F}
+private theorem dagSiteOK_congr {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
     {stOf : Nat → Nat → Layered.Host.SimpleStateM6} {drOf : Nat → Nat → Draws}
-    {ms : Nat → Nat → InputId → Meaning}
-    {ren₁ ren₂ : Model.DagSite → Model.Renaming}
-    {kPost₁ kPost₂ : Model.DagSite → InputId → Model.KM}
-    {gPost₁ gPost₂ : Model.DagSite → InputId → RepGhost}
-    {cpStackPost₁ cpStackPost₂ : Model.DagSite → InputId → List OpenCp}
-    {ctrPost₁ ctrPost₂ : Model.DagSite → InputId → Nat}
-    {fmPost₁ fmPost₂ : Model.DagSite → FrozenId → Model.FrozenK}
-    {fmsPost₁ fmsPost₂ : Model.DagSite → FrozenId → Meaning}
-    {k i : Nat} {tr : TranscriptM6} {hi : i < tr.length}
+    {ms : Nat → Nat → InputId → HandleInterp}
+    {ren₁ ren₂ : Model.EventPos → Model.Renaming}
+    {kPost₁ kPost₂ : Model.EventPos → InputId → Model.KM}
+    {gPost₁ gPost₂ : Model.EventPos → InputId → RepGhost}
+    {cpStackPost₁ cpStackPost₂ : Model.EventPos → InputId → List MultiProcess.OpenCheckpoint}
+    {ctrPost₁ ctrPost₂ : Model.EventPos → InputId → Nat}
+    {fmPost₁ fmPost₂ : Model.EventPos → MultiProcess.FrozenId → Model.FrozenK}
+    {fmsPost₁ fmsPost₂ : Model.EventPos → MultiProcess.FrozenId → HandleInterp}
+    {k i : Nat} {tr : MultiProcess.Transcript} {hi : i < tr.length}
     (hrenCur : ren₁ ⟨k, i⟩ = ren₂ ⟨k, i⟩)
     (hrenLt : ∀ t, W.lt t ⟨k, i⟩ → ren₁ t = ren₂ t)
     (hkPre : kAtOf kPost₁ k i = kAtOf kPost₂ k i)
@@ -14980,9 +14674,9 @@ private theorem dagSiteOK_congr {F : List TranscriptM6} {W : DagWiring F}
     (hfmsPost : fmsPost₁ ⟨k, i⟩ = fmsPost₂ ⟨k, i⟩)
     (h : DagSiteOK F W stOf drOf ms ren₁ kPost₁ gPost₁ cpStackPost₁ ctrPost₁ fmPost₁ fmsPost₁ k i tr hi) :
     DagSiteOK F W stOf drOf ms ren₂ kPost₂ gPost₂ cpStackPost₂ ctrPost₂ fmPost₂ fmsPost₂ k i tr hi := by
-  have haccI : ∀ iid, acceptedDagState F W ms ren₁ k i iid = acceptedDagState F W ms ren₂ k i iid :=
+  have haccI : ∀ iid, MultiProcess.settledDeclsState F W ms ren₁ k i iid = MultiProcess.settledDeclsState F W ms ren₂ k i iid :=
     fun iid => acceptedDagState_congr_lt ⟨k, i⟩ iid hrenLt
-  have haccS : ∀ iid, acceptedDagState F W ms ren₁ k (i + 1) iid = acceptedDagState F W ms ren₂ k (i + 1) iid :=
+  have haccS : ∀ iid, MultiProcess.settledDeclsState F W ms ren₁ k (i + 1) iid = MultiProcess.settledDeclsState F W ms ren₂ k (i + 1) iid :=
     fun iid => acceptedDagState_succ_congr hrenCur hrenLt
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ := h
   refine ⟨?_, ?_, ?_, ?_, h5, ?_, ?_, ?_, ?_, ?_, h11⟩
@@ -14993,7 +14687,7 @@ private theorem dagSiteOK_congr {F : List TranscriptM6} {W : DagWiring F}
   · rwa [← hgPost, ← hcpPost]
   · intro fid fr hfr
     obtain ⟨j, hj, iidF, htrJ, hfmsJ, hsyncJ⟩ := h7 fid fr hfr
-    have haccJ : acceptedDagState F W ms ren₁ k j iidF = acceptedDagState F W ms ren₂ k j iidF := by
+    have haccJ : MultiProcess.settledDeclsState F W ms ren₁ k j iidF = MultiProcess.settledDeclsState F W ms ren₂ k j iidF := by
       rcases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hj) with hltJ | rfl
       · exact acceptedDagState_congr_lt ⟨k, j⟩ iidF fun t ht =>
           hrenLt t (Nat.lt_trans ht (W.runMono k j i hltJ))
@@ -15009,16 +14703,16 @@ private theorem dagSiteOK_congr {F : List TranscriptM6} {W : DagWiring F}
 `SimpleSystem.RunsOf pureM6Program F W`: either `F` exhibits an explicit BLAKE3 collision,
 or there exist handle meanings `ms`, import renamings `importRen`, and per-site `KM` states
 satisfying `ReadableDag` and `DagTraceSimAt` on every process in `F`. -/
-theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
+theorem dag_trace_sim {F : List MultiProcess.Transcript} (W : MultiProcess.ArtifactProvenance F)
     (laws : StdLibraryLaws)
     (hruns : Layered.Host.SimpleSystem.RunsOf pureM6Program F W) :
-    HasBlake3CollisionM6 F ∨
-    ∃ (ms : Nat → Nat → InputId → Meaning)
-      (importRen : Model.DagSite → Model.Renaming)
+    MultiProcess.HasBlake3Collision F ∨
+    ∃ (ms : Nat → Nat → InputId → HandleInterp)
+      (importRen : Model.EventPos → Model.Renaming)
       (kAt : Nat → Nat → InputId → Model.KM),
-      ReadableDag F W ms ∧
-      ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → DagTraceSimAt F W ms importRen kAt k tr := by
-  by_cases hnc : Model.NoHashCollision blake3M6 (emittedSectionsM6 F)
+      MultiProcess.ValidFamilyInterp F W ms ∧
+      ∀ (k : Nat) (tr : MultiProcess.Transcript), F[k]? = some tr → DagTraceSimAt F W ms importRen kAt k tr := by
+  by_cases hnc : Model.NoHashCollision MultiProcess.blake3 (MultiProcess.emittedSections F)
   · right
     have hrunOpt : ∀ k : Nat, ∃ p : (Nat → Layered.Host.SimpleStateM6) × (Nat → Draws),
         ∀ tr, F[k]? = some tr →
@@ -15027,7 +14721,7 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
           (∀ t (ht : t < tr.length),
             ∃ pre : Layered.Host.SimpleStateM6,
               (p.1 t).AfterCallerOps pre ∧
-              Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k t) (p.2 t) pre (tr[t]'ht)
+              Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k t) (p.2 t) pre (tr[t]'ht)
                 (p.1 (t + 1)) (p.2 (t + 1))) ∧
           (∀ t, tr.length ≤ t → p.1 t = p.1 tr.length) := by
       intro k
@@ -15047,11 +14741,11 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
         (∀ t (ht : t < tr.length),
           ∃ pre : Layered.Host.SimpleStateM6,
             (stOf k t).AfterCallerOps pre ∧
-            Layered.Host.SimpleStepM6 pureM6Program (ReliedWrite W k t) (drOf k t) pre (tr[t]'ht)
+            Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k t) (drOf k t) pre (tr[t]'ht)
               (stOf k (t + 1)) (drOf k (t + 1))) ∧
         (∀ t, tr.length ≤ t → stOf k t = stOf k tr.length) :=
       fun k tr hFk => Classical.choose_spec (hrunOpt k) tr hFk
-    let ms : Nat → Nat → InputId → Meaning :=
+    let ms : Nat → Nat → InputId → HandleInterp :=
       fun k i iid => meaningAtM6 (stOf k) i iid
     have hms0 : ∀ k tr, F[k]? = some tr → MeaningMatchesStateM6 (stOf k 0) (ms k 0) := by
       intro k tr hFk
@@ -15063,13 +14757,13 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
       intro k i; funext iid; rfl
     -- Rank induction up to `R`: construct step witnesses for every site with `W.rank ⟨k, i⟩ < R`.
     have hrankInd : ∀ R : Nat,
-        ∃ (ren : Model.DagSite → Model.Renaming)
-          (kPost : Model.DagSite → InputId → Model.KM)
-          (gPost : Model.DagSite → InputId → RepGhost)
-          (cpStackPost : Model.DagSite → InputId → List OpenCp)
-          (ctrPost : Model.DagSite → InputId → Nat)
-          (fmPost : Model.DagSite → FrozenId → Model.FrozenK)
-          (fmsPost : Model.DagSite → FrozenId → Meaning),
+        ∃ (ren : Model.EventPos → Model.Renaming)
+          (kPost : Model.EventPos → InputId → Model.KM)
+          (gPost : Model.EventPos → InputId → RepGhost)
+          (cpStackPost : Model.EventPos → InputId → List MultiProcess.OpenCheckpoint)
+          (ctrPost : Model.EventPos → InputId → Nat)
+          (fmPost : Model.EventPos → MultiProcess.FrozenId → Model.FrozenK)
+          (fmsPost : Model.EventPos → MultiProcess.FrozenId → HandleInterp),
           ∀ k tr, F[k]? = some tr → ∀ i (hi : i < tr.length),
             W.rank ⟨k, i⟩ < R →
             DagSiteOK F W stOf drOf ms ren kPost gPost cpStackPost ctrPost fmPost fmsPost k i tr hi := by
@@ -15082,7 +14776,7 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
           fun _ _ _ _ _ hlt => absurd hlt (Nat.not_lt_zero _)⟩
       | succ R ih =>
         obtain ⟨ren, kPost, gPost, cpStackPost, ctrPost, fmPost, fmsPost, hOK⟩ := ih
-        have hstepAt : ∀ s : Model.DagSite,
+        have hstepAt : ∀ s : Model.EventPos,
             ∃ w : DagStepWitness,
               ∀ tr (hFk : F[s.run]? = some tr) (hi : s.step < tr.length),
                 W.rank s = R →
@@ -15122,15 +14816,15 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
                       Option.some.inj ((List.getElem?_eq_getElem htLen).symm.trans hevT)
                     exact hT.2.2.2.2.2.2.2.2.2.1 iidJ pathJ secs tc bytes hevEq hrel
                 -- Assemble pre-state invariants at `(s.run, s.step)` (either `0` or from `s.step - 1`).
-                have hpre : ∃ (gPre : InputId → RepGhost) (cpPre : InputId → List OpenCp)
-                    (ctrPre : InputId → Nat) (fmPre : FrozenId → Model.FrozenK)
-                    (fmsPre : FrozenId → Meaning),
-                    HostSimM6 (emittedSectionsM6 F) (stOf s.run s.step) (drOf s.run s.step)
+                have hpre : ∃ (gPre : InputId → RepGhost) (cpPre : InputId → List MultiProcess.OpenCheckpoint)
+                    (ctrPre : InputId → Nat) (fmPre : MultiProcess.FrozenId → Model.FrozenK)
+                    (fmsPre : MultiProcess.FrozenId → HandleInterp),
+                    HostSimM6 (MultiProcess.emittedSections F) (stOf s.run s.step) (drOf s.run s.step)
                       (kAtOf kPost s.run s.step) gPre cpPre ctrPre fmPre fmsPre ∧
                     MeaningMatchesStateM6 (stOf s.run s.step) (ms s.run s.step) ∧
                     (∀ iid, AcceptedSyncM6 (kAtOf kPost s.run s.step iid)
-                      (acceptedDagState F W ms ren s.run s.step iid)) ∧
-                    (∀ iid, cpPre iid = cpStackAt tr s.step iid) ∧
+                      (MultiProcess.settledDeclsState F W ms ren s.run s.step iid)) ∧
+                    (∀ iid, cpPre iid = MultiProcess.cpStackAt tr s.step iid) ∧
                     MarksMatchTranscriptM6 tr (ms s.run) gPre cpPre s.step ∧
                     FrozensMatchTranscriptM6 F W ms ren s.run tr
                       (stOf s.run s.step) fmPre fmsPre s.step := by
@@ -15142,7 +14836,7 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
                       by rw [hst0, hdr0]; exact hostSimM6_empty _, hms0 k tr hFk, fun _ => ?_,
                       fun _ => rfl, fun _ _ _ hm => by simp at hm,
                       fun _ _ hf => by rw [hst0] at hf; simp [Layered.Host.SimpleStateM6.empty] at hf⟩
-                    rw [acceptedDagState]; exact acceptedSyncM6_init
+                    rw [MultiProcess.settledDeclsState]; exact acceptedSyncM6_init
                   | succ i' =>
                     have hltPrev : W.rank ⟨k, i'⟩ < R := by
                       rw [← hR]; exact W.rankStep k i'
@@ -15156,11 +14850,11 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
                 have hmsPre := meaningMatchesStateM6_afterCallerOps hdrops hmsSt
                 have hfrPre := frozensMatchTranscriptM6_afterCallerOps hdrops hfrSt
                 have huniqF : ∀ fid j₁ j₂ iidF₁ iidF₂, j₁ < s.step → j₂ < s.step →
-                    tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : EventM6) →
-                    tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : EventM6) → j₁ = j₂ ∧ iidF₁ = iidF₂ :=
+                    tr[j₁]? = some (⟨.freeze iidF₁, .Ok fid⟩ : MultiProcess.Event) →
+                    tr[j₂]? = some (⟨.freeze iidF₂, .Ok fid⟩ : MultiProcess.Event) → j₁ = j₂ ∧ iidF₁ = iidF₂ :=
                   fun _ _ _ _ _ _ _ h₁ h₂ => simpleTrace_freeze_unique hstepS h₁ h₂
                 have huniqRoll : ∀ j₁ j₂ iid, (tr[s.step]'hi).input? = some iid →
-                    RollsBackToM6 tr s.step j₁ → RollsBackToM6 tr s.step j₂ → j₁ = j₂ :=
+                    MultiProcess.RollsBackTo tr s.step j₁ → MultiProcess.RollsBackTo tr s.step j₂ → j₁ = j₂ :=
                   fun _ _ _ _ h₁ h₂ => simpleTrace_rollback_unique hstepS h₁ h₂
                 have hltPre : CpStackTokensLt pre cpPre := by
                   intro iid oc hoc
@@ -15181,7 +14875,7 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
                 have hmsP : MeaningMatchesStateM6 (stOf s.run (s.step + 1)) (ms s.run (s.step + 1)) := by
                   rw [hmsStepEq s.run s.step]
                   exact meaningMatchesStateM6_step hmsPre hnextLe hsimP
-                have hcpStackS : ∀ iid, cpP iid = cpStackAt tr (s.step + 1) iid := by
+                have hcpStackS : ∀ iid, cpP iid = MultiProcess.cpStackAt tr (s.step + 1) iid := by
                   intro iid
                   rw [hcpP iid, hcpPre iid, cpStackAt_succ, List.getElem?_eq_getElem hi]
                 refine ⟨⟨renAt, kP, gP, cpP, ctrP, fmP, fmsP⟩, fun tr' hFk' hi' _ => ?_⟩
@@ -15192,13 +14886,13 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
                   cases i with
                   | zero => rfl
                   | succ i' =>
-                    have hne : (⟨k, i'⟩ : Model.DagSite) ≠ ⟨k, i' + 1⟩ := by
-                      intro h; have := congrArg Model.DagSite.step h; exact Nat.ne_of_lt (Nat.lt_succ_self i') this
+                    have hne : (⟨k, i'⟩ : Model.EventPos) ≠ ⟨k, i' + 1⟩ := by
+                      intro h; have := congrArg Model.EventPos.step h; exact Nat.ne_of_lt (Nat.lt_succ_self i') this
                     funext iid
                     simp [kAtOf, hne]
                 have haccIEq : ∀ iid,
-                    acceptedDagState F W ms (fun x => if x = s then renAt else ren x) s.run s.step iid =
-                    acceptedDagState F W ms ren s.run s.step iid := by
+                    MultiProcess.settledDeclsState F W ms (fun x => if x = s then renAt else ren x) s.run s.step iid =
+                    MultiProcess.settledDeclsState F W ms ren s.run s.step iid := by
                   intro iid
                   refine acceptedDagState_congr_lt s iid fun t hlt => ?_
                   have hne : t ≠ s := fun h => by subst h; exact Nat.lt_irrefl _ hlt
@@ -15221,20 +14915,20 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
                   exact absurd hi' hi⟩
           · exact ⟨DagStepWitness.default, fun _ _ _ hR' => absurd hR' hR⟩
         -- Stitch the new rank-`R` layer on top of the `< R` functions using a single `pick`.
-        let pick : Model.DagSite → DagStepWitness := fun s => Classical.choose (hstepAt s)
-        let ren' : Model.DagSite → Model.Renaming := fun s =>
+        let pick : Model.EventPos → DagStepWitness := fun s => Classical.choose (hstepAt s)
+        let ren' : Model.EventPos → Model.Renaming := fun s =>
           if W.rank s < R then ren s else if W.rank s = R then (pick s).renAt else Model.Renaming.id
-        let kPost' : Model.DagSite → InputId → Model.KM := fun s =>
+        let kPost' : Model.EventPos → InputId → Model.KM := fun s =>
           if W.rank s < R then kPost s else if W.rank s = R then (pick s).kP else fun _ => Model.KM.init false
-        let gPost' : Model.DagSite → InputId → RepGhost := fun s =>
+        let gPost' : Model.EventPos → InputId → RepGhost := fun s =>
           if W.rank s < R then gPost s else if W.rank s = R then (pick s).gP else fun _ => ⟨fun _ => none, []⟩
-        let cpPost' : Model.DagSite → InputId → List OpenCp := fun s =>
+        let cpPost' : Model.EventPos → InputId → List MultiProcess.OpenCheckpoint := fun s =>
           if W.rank s < R then cpStackPost s else if W.rank s = R then (pick s).cpP else fun _ => []
-        let ctrPost' : Model.DagSite → InputId → Nat := fun s =>
+        let ctrPost' : Model.EventPos → InputId → Nat := fun s =>
           if W.rank s < R then ctrPost s else if W.rank s = R then (pick s).ctrP else fun _ => 0
-        let fmPost' : Model.DagSite → FrozenId → Model.FrozenK := fun s =>
+        let fmPost' : Model.EventPos → MultiProcess.FrozenId → Model.FrozenK := fun s =>
           if W.rank s < R then fmPost s else if W.rank s = R then (pick s).fmP else fun _ => Model.KM.init false
-        let fmsPost' : Model.DagSite → FrozenId → Meaning := fun s =>
+        let fmsPost' : Model.EventPos → MultiProcess.FrozenId → HandleInterp := fun s =>
           if W.rank s < R then fmsPost s else if W.rank s = R then (pick s).fmsP else fun _ => defaultMeaning
         refine ⟨ren', kPost', gPost', cpPost', ctrPost', fmPost', fmsPost', ?_⟩
         intro k tr hFk i hi hltSucc
@@ -15271,8 +14965,8 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
           | zero => rfl
           | succ i' =>
             have hlt' : W.rank ⟨k, i'⟩ < R := hEq ▸ W.rankStep k i'
-            have hne : (⟨k, i'⟩ : Model.DagSite) ≠ ⟨k, i' + 1⟩ := by
-              intro h; have := congrArg Model.DagSite.step h; exact Nat.ne_of_lt (Nat.lt_succ_self i') this
+            have hne : (⟨k, i'⟩ : Model.EventPos) ≠ ⟨k, i' + 1⟩ := by
+              intro h; have := congrArg Model.EventPos.step h; exact Nat.ne_of_lt (Nat.lt_succ_self i') this
             funext iid; simp only [kAtOf, kPost', hlt', hne, ↓reduceIte]
     obtain ⟨Rmax, hRmax⟩ := maxRankOf F W
     obtain ⟨ren, kPost, gPost, cpStackPost, ctrPost, fmPost, fmsPost, hOK⟩ := hrankInd Rmax
@@ -15335,13 +15029,13 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
       intro i iid hi
       have hModelAndSync : Model.KM.Inv (kAtOf kPost k i iid) ∧
           QuotEqNameM6 (kAtOf kPost k i iid) ∧
-          Model.ArtifactsCertified (Model.secOfHashFrom blake3M6 (emittedSectionsM6 F)) (kAtOf kPost k i iid) ∧
-          AcceptedSyncM6 (kAtOf kPost k i iid) (acceptedDagState F W ms ren k i iid) := by
+          Model.ArtifactsCertified (Model.secOfHashFrom MultiProcess.blake3 (MultiProcess.emittedSections F)) (kAtOf kPost k i iid) ∧
+          AcceptedSyncM6 (kAtOf kPost k i iid) (MultiProcess.settledDeclsState F W ms ren k i iid) := by
         cases i with
         | zero =>
           refine ⟨Model.KM.inv_init false, QuotEqNameM6.init false,
             Model.ArtifactsCertified.of_init _ false, ?_⟩
-          rw [acceptedDagState]; exact acceptedSyncM6_init
+          rw [MultiProcess.settledDeclsState]; exact acceptedSyncM6_init
         | succ i' =>
           have hS := hSiteAll k tr hFk i' (by omega)
           obtain ⟨hI, hQ, hC⟩ := hS.1.allModelInv iid
@@ -15359,18 +15053,18 @@ theorem dag_trace_sim {F : List TranscriptM6} (W : DagWiring F)
           obtain ⟨hscale, htakeEq⟩ := ih (by omega)
             (fun kk ev hk1 hk2 => hnr kk ev hk1 (by omega))
           have hevT : tr[t]? = some (tr[t]'htLen) := List.getElem?_eq_getElem htLen
-          have hcond : (tr[t]'htLen).input? ≠ some iid ∨ ¬ IsRollbackAtM6 tr t := by
+          have hcond : (tr[t]'htLen).input? ≠ some iid ∨ ¬ MultiProcess.IsRollbackAt tr t := by
             by_cases hinp : (tr[t]'htLen).input? = some iid
             · exact .inr (hnr t _ hlt (Nat.lt_succ_self t) hevT hinp)
             · exact .inl hinp
           obtain ⟨hstepSc, hstepTake⟩ := (hSiteAll k tr hFk t htLen).2.2.2.2.2.2.2.1 iid hcond
           refine ⟨hscale.trans hstepSc, ?_⟩
-          have hTakeComp := congrArg (List.take (settledCount (acceptedDagState F W ms ren k i₀ iid).decls)) hstepTake
+          have hTakeComp := congrArg (List.take (settledCount (MultiProcess.settledDeclsState F W ms ren k i₀ iid).decls)) hstepTake
           simp only [List.take_take, Nat.min_eq_left hscale] at hTakeComp
           exact htakeEq.trans hTakeComp
   · exact .inl ((hasBlake3CollisionM6_iff_not_noHashCollision F).mpr hnc)
 
-/-! ### 6. M6d per-part consistency & top-level `kernel_sound_dag` -/
+/-! ### 6. M6d per-part consistency & top-level `kernel_sound_multi_process_assembled` -/
 
 private theorem canonicalQuotTypeAt_fam_mem {qk : Model.QuotKind} {fam mkName eqName : Model.Name}
     {ps : List Model.Name} (hne : qk ≠ .type) (hlen : ps.length = Model.quotArity qk) :
@@ -15484,7 +15178,7 @@ private theorem decl_is_ind_type_of_former {es : List Model.Entry}
 
 private theorem owner_mem_of_nonInd_ref_m6 {es : List Model.Entry} {ds' : List Model.Decl}
     (h : Model.Inv ⟨es, List.nil, false⟩) (hquotEq : QuotEqName es)
-    (hdep : DepClosedM6 (es.map (·.decl)) ds')
+    (hdep : MultiProcess.DependencyClosed (es.map (·.decl)) ds')
     (hsubm : ∀ d ∈ ds', d ∈ es.map (·.decl))
     {P : Model.Pred} (hP : P.rows = Model.logical es)
     (hR : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
@@ -15497,7 +15191,7 @@ private theorem owner_mem_of_nonInd_ref_m6 {es : List Model.Entry} {ds' : List M
   have hrows := h.rows j _ (List.getElem?_eq_getElem hj)
   have hment : row.name ∈ (es[j]).decl.mentions → (es[k]).decl ∈ ds' :=
     fun hm => Leap.Statement.owner_mem_of_mention h hdep.1 hsubm hds₀ hsafe₀ hk hrowE hm
-  have hkind_eq : ∀ qk fam eqName, x.kind = .quotient qk fam eqName → IsEqName eqName :=
+  have hkind_eq : ∀ qk fam eqName, x.kind = .quotient qk fam eqName → MultiProcess.IsEqName eqName :=
     fun qk fam eqName hqk => hquotEq _ (List.getElem_mem hj) x hxE qk fam eqName hqk
   generalize hd : (es[j]).decl = d at hrows hsafe₀ hnotInd hds₀ hment
   simp only [Model.Row.refs, List.mem_append] at hn
@@ -15572,7 +15266,7 @@ private theorem owner_mem_of_nonInd_ref_m6 {es : List Model.Entry} {ds' : List M
         subst hrowEq
         obtain ⟨ps, types, t, hind_k, ht_mem, ht_name⟩ :=
           decl_is_ind_type_of_former h hP hR hk hrowE hrowL hrEqKind
-        have hisEq : IsEqName t.sig.name := by
+        have hisEq : MultiProcess.IsEqName t.sig.name := by
           rw [ht_name, hrEqName]
           exact hkind_eq qk fam eqName rfl
         exact hdep.2 hexQT (es[k]).decl (List.mem_map_of_mem (List.getElem_mem hk))
@@ -15618,7 +15312,7 @@ private theorem coneStep_unpack_safe_m6 {es esSafe : List Model.Entry} {ds' : Li
 
 private theorem coneStep_ind_ref_in_safe_m6 {es esSafe : List Model.Entry} {ds' : List Model.Decl}
     (h : Model.Inv ⟨es, List.nil, false⟩)
-    (hdep : DepClosed (es.map (·.decl)) ds')
+    (hdep : DependencyClosed (es.map (·.decl)) ds')
     (hsubm : ∀ d ∈ ds', d ∈ es.map (·.decl))
     (idx : Fin esSafe.length → Fin es.length)
     (heq : ∀ r : Fin esSafe.length, esSafe[r] = es[idx r])
@@ -15686,7 +15380,7 @@ private theorem coneStep_indSiblings_in_safe_m6 {es esSafe : List Model.Entry} {
 
 private theorem coneStep_closed_in_safe_m6 {es esSafe : List Model.Entry} {ds' : List Model.Decl}
     (h : Model.Inv ⟨es, List.nil, false⟩) (hquotEq : QuotEqName es)
-    (hdep : DepClosedM6 (es.map (·.decl)) ds') (hsub : ds'.Sublist (es.map (·.decl)))
+    (hdep : MultiProcess.DependencyClosed (es.map (·.decl)) ds') (hsub : ds'.Sublist (es.map (·.decl)))
     {P : Model.Pred} (hP : P.rows = Model.logical es)
     (hR : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
     (idx : Fin esSafe.length → Fin es.length) (hmono : StrictMono idx)
@@ -15731,7 +15425,7 @@ private theorem depClosedSublist_of_depClosed_m6 {es : List Model.Entry}
     {P : Model.Pred} (hP : P.rows = Model.logical es)
     (hR : Realizes P.E (Roles.ofModel P.ρ) (es.map (·.decl)))
     {ds' : List Model.Decl} (hsub : ds'.Sublist (es.map (·.decl)))
-    (hdep : DepClosedM6 (es.map (·.decl)) ds') :
+    (hdep : MultiProcess.DependencyClosed (es.map (·.decl)) ds') :
     ∃ (esSafe : List Model.Entry),
       Nonempty (Model.DepClosedSublist es esSafe) ∧
       esSafe.map (·.decl) = ds'.filter Decl.safe ∧
@@ -15856,7 +15550,7 @@ theorem m6_depClosed_consistent_take {k : Model.KM} (hinv : Model.KM.Inv k)
     (hn : n ≤ (Model.checkedPrefix k.toK.entries).length)
     {ds' : List Model.Decl}
     (hsub : ds'.Sublist ((k.toK.entries.take n).map (·.decl)))
-    (hdep : DepClosedM6 ((k.toK.entries.take n).map (·.decl)) ds')
+    (hdep : MultiProcess.DependencyClosed ((k.toK.entries.take n).map (·.decl)) ds')
     (hstd : StandardAxioms ds') :
     ∃ (ζ' : Metalean.Sigs) (E' : Metalean.Env ζ') (ρ' : Roles E'),
       Metalean.EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E' := by
@@ -15919,7 +15613,7 @@ theorem m6_depClosed_consistent {k : Model.KM} (hinv : Model.KM.Inv k)
     (hquotEq : QuotEqNameM6 k)
     {ds' : List Model.Decl}
     (hsub : ds'.Sublist ((Model.checkedPrefix k.toK.entries).map (·.decl)))
-    (hdep : DepClosedM6 ((Model.checkedPrefix k.toK.entries).map (·.decl)) ds')
+    (hdep : MultiProcess.DependencyClosed ((Model.checkedPrefix k.toK.entries).map (·.decl)) ds')
     (hstd : StandardAxioms ds') :
     ∃ (ζ' : Metalean.Sigs) (E' : Metalean.Env ζ') (ρ' : Roles E'),
       Metalean.EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E' := by
@@ -16097,18 +15791,18 @@ private theorem filter_snd_eq_take_of_prefix {α : Type} :
       (h (j + 1) p (by simpa using hj)).trans ⟨Nat.lt_of_succ_lt_succ, Nat.succ_lt_succ⟩
     simp [ha, ht]
 
-private theorem AcceptedSyncM6.accepted_eq {k : Model.KM} {st : AcceptedStateM6}
+private theorem AcceptedSyncM6.accepted_eq {k : Model.KM} {st : MultiProcess.SettledState}
     (hs : AcceptedSyncM6 k st) :
     (st.decls.filter (·.2)).map Prod.fst =
       (k.toK.entries.take (settledCount st.decls)).map (·.decl) := by
   rw [filter_snd_eq_take_of_prefix st.decls (settledCount st.decls) hs.settledPrefix,
     List.map_take, hs.declsEq, ← List.map_take]
 
-private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
+private theorem modelEventSimM6_allRows {tr : MultiProcess.Transcript} {ms : Nat → Nat → InputId → HandleInterp}
     {runIdx i : Nat} {iid : InputId}
-    {ev : EventM6} {k k' : Model.KM}
+    {ev : MultiProcess.Event} {k k' : Model.KM}
     (hsim : ModelEventSimM6 tr ms runIdx i iid ev k k')
-    (hnr : ¬ IsRollbackAtM6 tr i) (hna : ¬ IsAllocEventM6 ev)
+    (hnr : ¬ MultiProcess.IsRollbackAt tr i) (hna : ¬ IsAllocEventM6 ev)
     (hev : tr[i]? = some ev) :
     ∀ r ∈ Model.allRows k.toK.entries, r ∈ Model.allRows k'.toK.entries := by
   unfold ModelEventSimM6 at hsim
@@ -16134,16 +15828,16 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
           exact List.mem_append_left _ inEntries)
     | .session (.newInput _), _ =>
       exact absurd trivial hna
-    | .session (.rollbackCp iid' tid), .Err _ =>
+    | .session (.rollbackCheckpoint iid' tid), .Err _ =>
       obtain ⟨tids, tids', hs⟩ := hsim
       exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
-    | .session (.rollbackCp iid' tid), .Ok () =>
+    | .session (.rollbackCheckpoint iid' tid), .Ok () =>
       exact absurd ⟨_, hev, .inl ⟨iid', tid, rfl⟩⟩ hnr
     | .session (.inspect _ (.getDecl _)), .Ok _ =>
       rw [hsim.1]; exact fun _ h => h
-    | .session (.strName ..), _ | .session (.numName ..), _ | .session (.level ..), _
+    | .session (.mkStrName ..), _ | .session (.mkNumName ..), _ | .session (.level ..), _
     | .session (.node ..), _ | .session (.flush _), _ | .session (.checkpoint _), _
-    | .session (.commitCp ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
+    | .session (.commitCheckpoint ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
     | .session (.defEqUnder ..), _ | .session (.inspect _ (.getDecl _)), .Err _
     | .session (.inspect _ (.nameKey _)), _ | .session (.inspect _ (.nameText _)), _
     | .session (.inspect _ .nameCount), _ | .session (.inspect _ (.getLevel _)), _
@@ -16151,7 +15845,7 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
     | .session (.inspect _ (.visibleConstant _)), _ | .session (.inspect _ (.declared _)), _
     | .session (.inspect _ (.repeated _)), _ | .session (.inspect _ .viewGeneration), _
     | .session (.viewOp ..), _
-    | .session (.releaseMem _), _ | .session (.takeRelease _), _ =>
+    | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _ =>
       obtain ⟨tids, tids', hs⟩ := hsim
       exact Leap.Statement.modelEventSim_allRows hs (fun ⟨_, h⟩ => by cases h)
     | .newRoot _, _ | .thaw _ _, _ =>
@@ -16172,9 +15866,9 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
     | .commitModuleArtifact iid' cp M prov, .Ok (bytes, hash) =>
       rw [hsim.2.2.2, Model.allRows_flushed]; exact fun _ h => h
     | .commitModuleArtifact iid' cp M prov, .Err e =>
-      have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+      have hiid : iid' = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput] using hinp
       subst hiid
-      have hnoOwn : ¬ OwnsModule tr i iid' cp :=
+      have hnoOwn : ¬ MultiProcess.OwnsModule tr i iid' cp :=
         fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
       dsimp only at hsim
       rw [ite_eq_right hnoOwn] at hsim
@@ -16205,11 +15899,11 @@ private theorem modelEventSimM6_allRows {tr : TranscriptM6} {ms : Nat → Nat �
       · rw [h]; exact fun _ h => h
       · rw [h, Model.allRows_flushed]; exact fun _ h => h
 
-private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → Nat → InputId → Meaning}
+private theorem modelEventSimM6_failed_frozen {tr : MultiProcess.Transcript} {ms : Nat → Nat → InputId → HandleInterp}
     {runIdx i : Nat} {iid : InputId}
-    {ev : EventM6} {k k' : Model.KM}
+    {ev : MultiProcess.Event} {k k' : Model.KM}
     (hsim : ModelEventSimM6 tr ms runIdx i iid ev k k')
-    (hnr : ¬ IsRollbackAtM6 tr i) (hna : ¬ IsAllocEventM6 ev)
+    (hnr : ¬ MultiProcess.IsRollbackAt tr i) (hna : ¬ IsAllocEventM6 ev)
     (hev : tr[i]? = some ev) (hf : k.failed = true) :
     k'.failed = true ∧ k'.toK.entries = k.toK.entries := by
   unfold ModelEventSimM6 at hsim
@@ -16228,16 +15922,16 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
         cases hf.symm.trans live
     | .session (.newInput _), _ =>
       exact absurd trivial hna
-    | .session (.rollbackCp iid' tid), .Err _ =>
+    | .session (.rollbackCheckpoint iid' tid), .Err _ =>
       obtain ⟨tids, tids', hs⟩ := hsim
       exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
-    | .session (.rollbackCp iid' tid), .Ok () =>
+    | .session (.rollbackCheckpoint iid' tid), .Ok () =>
       exact absurd ⟨_, hev, .inl ⟨iid', tid, rfl⟩⟩ hnr
     | .session (.inspect _ (.getDecl _)), .Ok _ =>
       rw [hsim.1]; exact ⟨hf, rfl⟩
-    | .session (.strName ..), _ | .session (.numName ..), _ | .session (.level ..), _
+    | .session (.mkStrName ..), _ | .session (.mkNumName ..), _ | .session (.level ..), _
     | .session (.node ..), _ | .session (.flush _), _ | .session (.checkpoint _), _
-    | .session (.commitCp ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
+    | .session (.commitCheckpoint ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
     | .session (.defEqUnder ..), _ | .session (.inspect _ (.getDecl _)), .Err _
     | .session (.inspect _ (.nameKey _)), _ | .session (.inspect _ (.nameText _)), _
     | .session (.inspect _ .nameCount), _ | .session (.inspect _ (.getLevel _)), _
@@ -16245,7 +15939,7 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
     | .session (.inspect _ (.visibleConstant _)), _ | .session (.inspect _ (.declared _)), _
     | .session (.inspect _ (.repeated _)), _ | .session (.inspect _ .viewGeneration), _
     | .session (.viewOp ..), _
-    | .session (.releaseMem _), _ | .session (.takeRelease _), _ =>
+    | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _ =>
       obtain ⟨tids, tids', hs⟩ := hsim
       exact Leap.Statement.modelEventSim_failed_frozen hs (fun ⟨_, h⟩ => by cases h) hf
     | .newRoot _, _ | .thaw _ _, _ =>
@@ -16264,9 +15958,9 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
     | .commitModuleArtifact iid' cp M prov, .Ok (bytes, hash) =>
       rw [hf] at hsim; cases hsim.2.1
     | .commitModuleArtifact iid' cp M prov, .Err e =>
-      have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput] using hinp
+      have hiid : iid' = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput] using hinp
       subst hiid
-      have hnoOwn : ¬ OwnsModule tr i iid' cp :=
+      have hnoOwn : ¬ MultiProcess.OwnsModule tr i iid' cp :=
         fun ho => hnr ⟨_, hev, .inr (.inr ⟨iid', cp, M, prov, e, rfl, ho⟩)⟩
       dsimp only at hsim
       rw [ite_eq_right hnoOwn] at hsim
@@ -16288,13 +15982,13 @@ private theorem modelEventSimM6_failed_frozen {tr : TranscriptM6} {ms : Nat → 
     | .freeze _, .Err _ =>
       exact hsim.2 hf
 
-private theorem allRows_subset_of_noRollback_m6 {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
-    {kAt : Nat → Nat → InputId → Model.KM} {k : Nat} {tr : TranscriptM6}
+private theorem allRows_subset_of_noRollback_m6 {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {importRen : Model.EventPos → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM} {k : Nat} {tr : MultiProcess.Transcript}
     (hsim : DagTraceSimAt F W ms importRen kAt k tr)
     {j i : Nat} {iid : InputId} (hji : j + 1 ≤ i) (hi : i ≤ tr.length)
-    {evJ : EventM6} (hevJ : tr[j]? = some evJ) (hinpJ : evJ.input? = some iid)
-    (hno : NoRollbackBetweenM6 tr iid (j + 1) i) :
+    {evJ : MultiProcess.Event} (hevJ : tr[j]? = some evJ) (hinpJ : evJ.input? = some iid)
+    (hno : MultiProcess.NoRollbackBetween tr iid (j + 1) i) :
     ∀ r ∈ Model.allRows (kAt k (j + 1) iid).toK.entries,
       r ∈ Model.allRows (kAt k i iid).toK.entries := by
   induction i, hji using Nat.le_induction with
@@ -16306,7 +16000,7 @@ private theorem allRows_subset_of_noRollback_m6 {F : List TranscriptM6} {W : Dag
     have hevt : tr[t]? = some tr[t] := List.getElem?_eq_getElem ht
     have hstep := (hsim.2.2 t iid (by omega)).2.2.2.2.1 tr[t] hevt
     by_cases hinpt : tr[t].input? = some iid
-    · have hnr : ¬ IsRollbackAtM6 tr t := hno t tr[t] hjt (by omega) hevt hinpt
+    · have hnr : ¬ MultiProcess.IsRollbackAt tr t := hno t tr[t] hjt (by omega) hevt hinpt
       have hna : ¬ IsAllocEventM6 tr[t] := hsim.2.1 iid j t evJ tr[t] (by omega) hevJ hevt hinpJ hinpt
       exact modelEventSimM6_allRows hstep hnr hna hevt r ih'
     · unfold ModelEventSimM6 at hstep
@@ -16314,13 +16008,13 @@ private theorem allRows_subset_of_noRollback_m6 {F : List TranscriptM6} {W : Dag
       rw [hstep]
       exact ih'
 
-private theorem entries_frozen_of_noRollback_m6 {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
-    {kAt : Nat → Nat → InputId → Model.KM} {k : Nat} {tr : TranscriptM6}
+private theorem entries_frozen_of_noRollback_m6 {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {importRen : Model.EventPos → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM} {k : Nat} {tr : MultiProcess.Transcript}
     (hsim : DagTraceSimAt F W ms importRen kAt k tr)
     {j i : Nat} {iid : InputId} (hji : j + 1 ≤ i) (hi : i ≤ tr.length)
-    {evJ : EventM6} (hevJ : tr[j]? = some evJ) (hinpJ : evJ.input? = some iid)
-    (hno : NoRollbackBetweenM6 tr iid (j + 1) i) (hf : (kAt k (j + 1) iid).failed = true) :
+    {evJ : MultiProcess.Event} (hevJ : tr[j]? = some evJ) (hinpJ : evJ.input? = some iid)
+    (hno : MultiProcess.NoRollbackBetween tr iid (j + 1) i) (hf : (kAt k (j + 1) iid).failed = true) :
     (kAt k i iid).failed = true ∧ (kAt k i iid).toK.entries = (kAt k (j + 1) iid).toK.entries := by
   induction i, hji using Nat.le_induction with
   | base => exact ⟨hf, rfl⟩
@@ -16330,7 +16024,7 @@ private theorem entries_frozen_of_noRollback_m6 {F : List TranscriptM6} {W : Dag
     have hevt : tr[t]? = some tr[t] := List.getElem?_eq_getElem ht
     have hstep := (hsim.2.2 t iid (by omega)).2.2.2.2.1 tr[t] hevt
     by_cases hinpt : tr[t].input? = some iid
-    · have hnr : ¬ IsRollbackAtM6 tr t := hno t tr[t] hjt (by omega) hevt hinpt
+    · have hnr : ¬ MultiProcess.IsRollbackAt tr t := hno t tr[t] hjt (by omega) hevt hinpt
       have hna : ¬ IsAllocEventM6 tr[t] := hsim.2.1 iid j t evJ tr[t] (by omega) hevJ hevt hinpJ hinpt
       obtain ⟨hf'', he''⟩ := modelEventSimM6_failed_frozen hstep hnr hna hevt hf'
       exact ⟨hf'', he''.trans he'⟩
@@ -16339,58 +16033,14 @@ private theorem entries_frozen_of_noRollback_m6 {F : List TranscriptM6} {W : Dag
       rw [hstep]
       exact ⟨hf', he'⟩
 
-/-- What process `k` accepted on each input of its transcript `tr` is realized by a well-formed
-environment that answers every inspection since the last rollback and every query at its own
-post-state as the transcript says (with committed artifact digests matching their bytes), extends
-between rollbacks, and realizes every dependency-closed part using only the standard axioms in a
-well-formed consistent environment. -/
-def SoundDagTranscript (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → Nat → InputId → Meaning)
-    (importRen : Model.DagSite → Model.Renaming) (k : Nat) (tr : TranscriptM6) : Prop :=
-  ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId →
-      Σ ζ : Metalean.Sigs, Σ E : Metalean.Env ζ, Roles E),
-    (∀ i (hi : i ≤ tr.length) iid,
-      let E := (envAt i hi iid).2.1
-      let ρ := (envAt i hi iid).2.2
-      Metalean.EnvWF E ∧
-      Realizes E ρ (acceptedDag F W ms importRen k i iid) ∧
-      (∀ j ev, j < i → tr[j]? = some ev → ev.input? = some iid →
-        SinceLastRollbackM6 tr iid j i →
-        InspectAnswerHoldsM6 E ρ (acceptedDag F W ms importRen k i iid)
-          (ms k (j + 1) iid) ev) ∧
-      (∀ ds', ds'.Sublist (acceptedDag F W ms importRen k i iid) →
-        DepClosedM6 (acceptedDag F W ms importRen k i iid) ds' →
-        StandardAxioms ds' →
-        ∃ (ζ' : Metalean.Sigs) (E' : Metalean.Env ζ') (ρ' : Roles E'),
-          Metalean.EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
-    (∀ j (hj : j < tr.length) ev iid, tr[j]? = some ev → ev.input? = some iid →
-      QueryAnswerHoldsM6 (envAt (j + 1) hj iid).2.1 (envAt (j + 1) hj iid).2.2
-        (ms k (j + 1) iid) ev) ∧
-    (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
-      i₀ ≤ i → NoRollbackBetweenM6 tr iid i₀ i →
-      EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
-        (envAt i hi iid).2.1 (envAt i hi iid).2.2)
-
-/-- Conclusion of the multi-process soundness theorem: single-session runs are non-vacuous, and every wired family of runs either has a BLAKE3 collision between committed sections or makes every process transcript sound.
-Conclusion of the unconditional multi-process DAG soundness theorem over rank-based
-`DagWiring`. -/
-def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
-  NonVacuous (Runs b) ∧
-  ∀ (F : List TranscriptM6) (W : DagWiring F),
-    (∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b (ReliedWrite W k) tr) →
-    HasBlake3CollisionM6 F ∨
-    ∃ (ms : Nat → Nat → InputId → Meaning)
-      (importRen : Model.DagSite → Model.Renaming),
-      ReadableDag F W ms ∧
-      ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → SoundDagTranscript F W ms importRen k tr
-
 /-- A model trajectory that simulates process `k`'s transcript gives its soundness. -/
-theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
-    {ms : Nat → Nat → InputId → Meaning} {importRen : Model.DagSite → Model.Renaming}
-    {kAt : Nat → Nat → InputId → Model.KM} {k : Nat} {tr : TranscriptM6}
+theorem soundDagTranscript_of_traceSim {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {importRen : Model.EventPos → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM} {k : Nat} {tr : MultiProcess.Transcript}
     (hk : F[k]? = some tr)
-    (hsim : DagTraceSimAt F W ms importRen kAt k tr) : SoundDagTranscript F W ms importRen k tr := by
+    (hsim : DagTraceSimAt F W ms importRen kAt k tr) : MultiProcess.SoundProcessTranscript F W ms importRen k tr := by
   let scAt : Nat → InputId → Nat := fun i iid =>
-    settledCount (acceptedDagState F W ms importRen k i iid).decls
+    settledCount (MultiProcess.settledDeclsState F W ms importRen k i iid).decls
   let esAt : Nat → InputId → List Model.Entry := fun i iid =>
     (kAt k i iid).toK.entries.take (scAt i iid)
   have hinvFull : ∀ i, i ≤ tr.length → ∀ iid,
@@ -16412,16 +16062,16 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
     ?_, ?_, ?_⟩
   · intro i hi iid
     obtain ⟨hI, hQ, -, hSync, -, -⟩ := hsim.2.2 i iid hi
-    have hacc : acceptedDag F W ms importRen k i iid = (esAt i iid).map (·.decl) :=
+    have hacc : MultiProcess.settledDecls F W ms importRen k i iid = (esAt i iid).map (·.decl) :=
       hSync.accepted_eq
     refine ⟨(P i hi iid).wf, ?_, ?_, ?_⟩
     · change Realizes (P i hi iid).E (Roles.ofModel (P i hi iid).ρ)
-        (acceptedDag F W ms importRen k i iid)
+        (MultiProcess.settledDecls F W ms importRen k i iid)
       rw [hacc]
       exact canonPred_realizes (esAt i iid) (hinvAt i hi iid) (hckAt i hi iid)
     · intro j ev hji hev hinp hsince
-      change InspectAnswerHoldsM6 (P i hi iid).E (Roles.ofModel (P i hi iid).ρ)
-        (acceptedDag F W ms importRen k i iid) (ms k (j + 1) iid) ev
+      change MultiProcess.InspectAnswerHolds (P i hi iid).E (Roles.ofModel (P i hi iid).ρ)
+        (MultiProcess.settledDecls F W ms importRen k i iid) (ms k (j + 1) iid) ev
       rcases ev with ⟨c, ret⟩
       cases c with
       | session sc =>
@@ -16432,11 +16082,11 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
             cases ret with
             | Err _ => exact trivial
             | Ok rawRow =>
-              have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+              have hiid : iid' = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
               subst hiid
               have hstepJ := (hsim.2.2 j iid' (by omega)).2.2.2.2.1 _ hev
               have hinvJ := (hsim.2.2 j iid' (by omega)).1
-              simp only [ModelEventSimM6, EventM6.input?, CallM6.targetInput, Call.targetInput, ne_eq,
+              simp only [ModelEventSimM6, MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput, ne_eq,
                 not_true_eq_false, ↓reduceIte] at hstepJ
               obtain ⟨hkeq, nm, row, hnm, hread, hname, hin, hex⟩ := hstepJ
               have hmaskName : ∀ (masked : List Model.MaskedDef) (r : Model.Row),
@@ -16486,7 +16136,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
                       hr hr₁i (hmn.symm.trans hr₁n.symm)
                   exact hpart
               change InspectAnswerHolds (P i hi iid').E (Roles.ofModel (P i hi iid').ρ)
-                (acceptedDag F W ms importRen k i iid') (ms k (j + 1) iid')
+                (MultiProcess.settledDecls F W ms importRen k i iid') (ms k (j + 1) iid')
                 ⟨.inspect iid' (.getDecl rawName), .Ok rawRow⟩
               rw [hacc]
               refine ⟨nm, row, hnm, hread, hname, fun rc hrc => ?_, ?_⟩
@@ -16531,13 +16181,13 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
       rw [hacc] at hsub hdep
       exact m6_depClosed_consistent_take hI hQ hSync.settledLeChecked hsub hdep hax
   · intro j hj ev iid hev hinp
-    change QueryAnswerHoldsM6 (P (j + 1) hj iid).E (Roles.ofModel (P (j + 1) hj iid).ρ)
+    change MultiProcess.CallAnswerHolds (P (j + 1) hj iid).E (Roles.ofModel (P (j + 1) hj iid).ρ)
       (ms k (j + 1) iid) ev
     have hstepJ := (hsim.2.2 j iid (by omega)).2.2.2.2.1 ev hev
     have hSync1 := (hsim.2.2 (j + 1) iid hj).2.2.2.1
     have hProws1 : (P (j + 1) hj iid).rows = Model.logical (esAt (j + 1) iid) :=
       canonPred_rows (esAt (j + 1) iid) (hinvAt (j + 1) hj iid) (hckAt (j + 1) hj iid)
-    have hrows_full : (∀ p ∈ (acceptedDagState F W ms importRen k (j + 1) iid).decls, p.2 = true) →
+    have hrows_full : (∀ p ∈ (MultiProcess.settledDeclsState F W ms importRen k (j + 1) iid).decls, p.2 = true) →
         (P (j + 1) hj iid).rows = Model.logical (kAt k (j + 1) iid).toK.entries := by
       intro hall
       have hsc_len : scAt (j + 1) iid = (kAt k (j + 1) iid).toK.entries.length := by
@@ -16563,7 +16213,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
         cases ret with
         | Err _ => exact trivial
         | Ok res =>
-          have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+          have hiid : iid' = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
           subst hiid
           simp only [ModelEventSimM6, hinp, ne_eq, not_true_eq_false, ↓reduceIte] at hstepJ
           obtain ⟨tids, tids', hsJ⟩ := hstepJ
@@ -16573,10 +16223,10 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
           generalize hk2 : (kAt k (j + 1) iid').toK = k2 at hst
           cases hst with
           | query _ _ hAns =>
-            have hall : ∀ p ∈ (acceptedDagState F W ms importRen k (j + 1) iid').decls, p.2 = true := by
-              rw [acceptedDagState]
+            have hall : ∀ p ∈ (MultiProcess.settledDeclsState F W ms importRen k (j + 1) iid').decls, p.2 = true := by
+              rw [MultiProcess.settledDeclsState]
               simp only [hk, Option.bind_some, hev, hinp, ne_eq, not_true_eq_false, ↓reduceIte,
-                stepOwn, AcceptedStateM6.settle, List.mem_map]
+                MultiProcess.stepOwn, MultiProcess.SettledState.settle, List.mem_map]
               rintro _ ⟨⟨_, _⟩, -, rfl⟩; rfl
             have hrows' := hrows_full hall
             rw [hk2] at hrows'
@@ -16585,7 +16235,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
         cases ret with
         | Err _ => exact trivial
         | Ok res =>
-          have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+          have hiid : iid' = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
           subst hiid
           simp only [ModelEventSimM6, hinp, ne_eq, not_true_eq_false, ↓reduceIte] at hstepJ
           obtain ⟨tids, tids', hsJ⟩ := hstepJ
@@ -16595,10 +16245,10 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
           generalize hk2 : (kAt k (j + 1) iid').toK = k2 at hst
           cases hst with
           | query _ _ hAns =>
-            have hall : ∀ p ∈ (acceptedDagState F W ms importRen k (j + 1) iid').decls, p.2 = true := by
-              rw [acceptedDagState]
+            have hall : ∀ p ∈ (MultiProcess.settledDeclsState F W ms importRen k (j + 1) iid').decls, p.2 = true := by
+              rw [MultiProcess.settledDeclsState]
               simp only [hk, Option.bind_some, hev, hinp, ne_eq, not_true_eq_false, ↓reduceIte,
-                stepOwn, AcceptedStateM6.settle, List.mem_map]
+                MultiProcess.stepOwn, MultiProcess.SettledState.settle, List.mem_map]
               rintro _ ⟨⟨_, _⟩, -, rfl⟩; rfl
             have hrows' := hrows_full hall
             rw [hk2] at hrows'
@@ -16610,7 +16260,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
           cases flag with
           | false => exact trivial
           | true =>
-            have hiid : iid' = iid := by simpa [EventM6.input?, CallM6.targetInput, Call.targetInput] using hinp
+            have hiid : iid' = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Call.targetInput] using hinp
             subst hiid
             simp only [ModelEventSimM6, hinp, ne_eq, not_true_eq_false, ↓reduceIte] at hstepJ
             obtain ⟨tids, tids', hsJ⟩ := hstepJ
@@ -16620,10 +16270,10 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
             generalize hk2 : (kAt k (j + 1) iid').toK = k2 at hst
             cases hst with
             | query _ _ hAns =>
-              have hall : ∀ p ∈ (acceptedDagState F W ms importRen k (j + 1) iid').decls, p.2 = true := by
-                rw [acceptedDagState]
+              have hall : ∀ p ∈ (MultiProcess.settledDeclsState F W ms importRen k (j + 1) iid').decls, p.2 = true := by
+                rw [MultiProcess.settledDeclsState]
                 simp only [hk, Option.bind_some, hev, hinp, ne_eq, not_true_eq_false, ↓reduceIte,
-                  stepOwn, AcceptedStateM6.settle, List.mem_map]
+                  MultiProcess.stepOwn, MultiProcess.SettledState.settle, List.mem_map]
                 rintro _ ⟨⟨_, _⟩, -, rfl⟩; rfl
               have hrows' := hrows_full hall
               rw [hk2] at hrows'
@@ -16656,13 +16306,13 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
 every wired family of simple-host runs of `pureM6Program` either exhibits an explicit BLAKE3 collision
 or admits handle meanings and import renamings making every process transcript sound. -/
 theorem pure_kernel_sound_multi_process (lib : StdLibraryLaws)
-    {F : List TranscriptM6} (W : DagWiring F)
+    {F : List MultiProcess.Transcript} (W : MultiProcess.ArtifactProvenance F)
     (hruns : Layered.Host.SimpleSystem.RunsOf pureM6Program F W) :
-    HasBlake3CollisionM6 F ∨
-    ∃ (ms : Nat → Nat → InputId → Meaning)
-      (importRen : Model.DagSite → Model.Renaming),
-      ReadableDag F W ms ∧
-      ∀ (k : Nat) (tr : TranscriptM6), F[k]? = some tr → SoundDagTranscript F W ms importRen k tr := by
+    MultiProcess.HasBlake3Collision F ∨
+    ∃ (ms : Nat → Nat → InputId → HandleInterp)
+      (importRen : Model.EventPos → Model.Renaming),
+      MultiProcess.ValidFamilyInterp F W ms ∧
+      ∀ (k : Nat) (tr : MultiProcess.Transcript), F[k]? = some tr → MultiProcess.SoundProcessTranscript F W ms importRen k tr := by
   rcases dag_trace_sim W lib hruns with hcoll | ⟨ms, importRen, kAt, hread, hsim⟩
   · exact .inl hcoll
   · exact .inr ⟨ms, importRen, hread, fun k tr hk => soundDagTranscript_of_traceSim hk (hsim k tr hk)⟩
@@ -16672,25 +16322,23 @@ every concurrent M6 run of build `b` refines a simple-host run of `pureM6Program
 `relied` write predicate (supplying `relied → published = ev.published`, page-cache / reference-count /
 file reply rules, and draw freshness). -/
 theorem runsM6_to_simpleHost {b : BuildIdentity}
-    {relied : Nat → Prop} {tr : TranscriptM6}
-    (hrun : RunsM6 b relied tr) :
+    {relied : Nat → Prop} {tr : MultiProcess.Transcript}
+    (hrun : MultiProcess.Runs b relied tr) :
     Layered.Host.SimpleHost.RunsM6Of pureM6Program relied tr := by
   obtain ⟨pref, ⟨σ, hconc⟩, rfl⟩ := hrun
   exact Layered.Host.M6Refinement.execToConcurrentM6_to_simpleHost hconc
 
 /-- Family-level Layer (B) seam specializing `runsM6_to_simpleHost` at `relied := ReliedWrite W k`. -/
 theorem runsM6_to_simpleSystem {b : BuildIdentity}
-    {F : List TranscriptM6} (W : DagWiring F)
-    (hruns : ∀ (k : Nat) tr, F[k]? = some tr → RunsM6 b (ReliedWrite W k) tr) :
+    {F : List MultiProcess.Transcript} (W : MultiProcess.ArtifactProvenance F)
+    (hruns : ∀ (k : Nat) tr, F[k]? = some tr → MultiProcess.Runs b (MultiProcess.UsedSnapshotWrite W k) tr) :
     Layered.Host.SimpleSystem.RunsOf pureM6Program F W :=
   fun k tr hk => runsM6_to_simpleHost (hruns k tr hk)
 
-/-- Main multi-process soundness theorem establishing `KernelSoundDagConclusion b` under `StdLibraryLaws` and `b.kernel = extractedImage`.
-Unconditional multi-process DAG soundness theorem over rank-based
-`DagWiring`, composed from Layer (B) (`runsM6_to_simpleSystem`) and Layer (A)
-(`pure_kernel_sound_multi_process`). -/
-theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :
-    KernelSoundDagConclusion b :=
+/-- Assembled proof of the main multi-process soundness theorem (`Leap.Statement.MultiProcess.kernel_sound`),
+composed from Layer (B) (`runsM6_to_simpleSystem`) and Layer (A) (`pure_kernel_sound_multi_process`). -/
+theorem kernel_sound_multi_process_assembled (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+    MultiProcess.KernelSoundConclusion b :=
   ⟨non_vacuous_of_host host, fun _ W hruns =>
     pure_kernel_sound_multi_process host.toStdLibraryLaws W (runsM6_to_simpleSystem W hruns)⟩
 

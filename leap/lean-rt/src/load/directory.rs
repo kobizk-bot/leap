@@ -56,6 +56,12 @@ pub(crate) struct FunctionIndex {
 }
 
 impl FunctionIndex {
+    pub(crate) fn release_pages(&self) {
+        if let FunctionSlots::Mapped(bytes) = &self.slots {
+            crate::region::release_arena_slice(bytes);
+        }
+    }
+
     pub(crate) fn new_prefix<H: Host>(fns: &Functions<H>, count: usize) -> Self {
         let hashes: Vec<u64> = fns.iter().take(count).map(|fun| FxBuildHasher.hash_one(crate::name::hash(fun.name()))).collect();
         Self::from_hashes(&hashes)
@@ -174,11 +180,17 @@ pub(crate) struct MappedRows {
     rows: &'static [u8],
     regions: Box<[Region]>,
     sig_table: u16,
-    sig_len: usize,
+    signatures: &'static [u8],
     len: usize,
 }
 
 impl MappedRows {
+    /// Both sidecars are whole, permanent, read-only file mappings.
+    pub(crate) fn release_pages(&self) {
+        crate::region::release_arena_slice(self.rows);
+        crate::region::release_arena_slice(self.signatures);
+    }
+
     #[inline]
     pub(crate) fn len(&self) -> usize {
         self.len
@@ -237,7 +249,7 @@ impl MappedRows {
         let decl_offset = u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]);
         let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]);
         let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
-        assert!((signature as usize) < self.sig_len, "ir-rows signature offset out of bounds");
+        assert!((signature as usize) < self.signatures.len(), "ir-rows signature offset out of bounds");
         let name = self.resolve_raw(name_region, name_offset).expect("ir-rows name location");
         let source = self.resolve_raw(decl_region, decl_offset).expect("ir-rows decl location");
         assert!(!source.is_scalar(), "ir-rows decl is scalar");
@@ -482,7 +494,7 @@ impl Cache {
                 rows: rows_bytes,
                 regions: regions.ordered.into_boxed_slice(),
                 sig_table,
-                sig_len: signatures.len(),
+                signatures,
                 len: n,
             };
             let mut registered = FxHashMap::with_capacity_and_hasher(dir.registered_ids.len(), Default::default());

@@ -865,6 +865,20 @@ impl<C: Core> Elab<C> {
         None
     }
 
+    /// Lean's `realizeConst` keyed on `n` when an earlier declaration's asynchronous proof realized it, off this
+    /// branch: the realization context's result replayed into the branch, which makes no constant again.
+    pub(in crate::elab) fn replay_found_realization(&mut self, n: Name) {
+        self.replay_realization_of(n);
+        if let Some(made) = self.realization_of(n) {
+            for &c in made.iter() {
+                self.note_realized(c);
+                self.replayed.push(c);
+            }
+        }
+        self.note_realized(n);
+        self.aux_name_idx += 1;
+    }
+
     /// Lean's reserved name actions for `n` when it is not a constant yet: realize the lemmas it names.
     pub(in crate::elab) fn realize_reserved(&mut self, n: Name) -> R<()> {
         if self.contains_on_branch(n) {
@@ -872,15 +886,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         if self.m.find(n).is_some() {
-            self.replay_realization_of(n);
-            if let Some(made) = self.realization_of(n) {
-                for &c in made.iter() {
-                    self.note_realized(c);
-                    self.replayed.push(c);
-                }
-            }
-            self.note_realized(n);
-            self.aux_name_idx += 1;
+            self.replay_found_realization(n);
             return Ok(());
         }
         match self.reserved_name(n) {

@@ -163,7 +163,7 @@ start_proof restore_ctor_term_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn b
       restoreExprT syn.genP M.template M.recName cv = some g_cv ∧
       g_cv.ClosedAt 0 ∧
       GenTerm.toTerm? g_cv = some t_cv ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_cv e_cv ∧
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx) t_cv e_cv ∧
       (E₁[Γ_tgt] ⊢ e_cv ≡ publicCtorApp E₁ .here rLs psVar sSort c fdsVar recFdsVar : T_cv) := by
   intro I E₁ ρ₁ dec ι rLs hnd_rec M arity blockLs cv psVar fdsVar recFdsVar
   have hE₁ : EnvWF E₁ := blockOf_envWF P b syn bev hlay
@@ -192,18 +192,18 @@ start_proof restore_ctor_term_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h1; trivial
     · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h2; trivial
   have hpsRd : ∀ q : Fin bev.fe.np,
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
         (.free (syn.genP[q.val]'(by omega)).1) (psVar q) := by
     intro q
     have hlm := localMapT_getElem_nodup hndPref hlen ⟨q.val, by have := q.isLt; omega⟩
     rw [hprefP q] at hlm
     simpa [localTele_ofCtx_letSubst, Expr.subst_id, psVar] using
       Reads.free (E := E₁) (R := .all) (ρ := ρ₁) (ps := syn.recUniverses) (hnd := hnd_rec)
-        (Ξ := LocalTele.ofCtx Γ) (φ := localMapT pref n_ctx) hlm
+        (Ξ := LocalContext.ofCtx Γ) (φ := localMapT pref n_ctx) hlm
   let pubFieldsVar : Fin arity → Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length n_ctx :=
     fun f => .var ⟨n_base + f.val, by have hf := f.isLt; dsimp only [arity, ι] at hf ⊢; omega⟩
   have hfRd : ∀ f : Fin arity,
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
         (.free (gc.fields[f.val]'(by omega)).1) (pubFieldsVar f) := by
     intro f
     have hf := f.isLt
@@ -211,7 +211,7 @@ start_proof restore_ctor_term_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn b
     rw [hprefF f] at hlm
     simpa [localTele_ofCtx_letSubst, Expr.subst_id, pubFieldsVar] using
       Reads.free (E := E₁) (R := .all) (ρ := ρ₁) (ps := syn.recUniverses) (hnd := hnd_rec)
-        (Ξ := LocalTele.ofCtx Γ) (φ := localMapT pref n_ctx) hlm
+        (Ξ := LocalContext.ofCtx Γ) (φ := localMapT pref n_ctx) hlm
   have hSubPubEq : (fun v : Var (ι.nparams + arity) =>
         if hv : v.val < ι.nparams then
           (.var ⟨v.val, by have hnp : ι.nparams = bev.fe.np := rfl; omega⟩ : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length n_ctx)
@@ -270,13 +270,13 @@ resume_proof restore_ctor_term_parts := by
     have hls : (fun i : Fin (blockSig P b syn bev).nlevels => (List.ofFn rLs)[i.val]'(by simp)) = rLs := by
       funext i; simp
     rw [hls]
-  have hhdRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+  have hhdRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
       (.const ((b.types[s]).ctors[c.val]'hcLt).sig.name blockLs) H.term.wkClosed :=
     .const (blockLevels_denotes P b syn bev hlay) hhd
   clear * - s hcLt H hhdRd hrestEq hcvCl htoT hE₁ hSubPub' hPlen hFlen hpsRd hfRd
 
 resume_proof restore_ctor_term_parts := by
-  have hargsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+  have hargsRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
       (((syn.genP.map fun p => Term.free p.1) ++ (gc.fields.map fun p => Term.free p.1)).foldl
         Term.app (.const ((b.types[s]).ctors[c.val]'hcLt).sig.name blockLs))
       (H.term.wkClosed.apps (Fin.append psVar pubFieldsVar)) := by
@@ -330,8 +330,8 @@ resume_proof restore_ctor_term_parts := by
       Nat.add_sub_cancel_left, a.isLt, ↓reduceIte, c_exp, toExpCtorIdx, Fin.val_cast,
       Option.some.injEq] at h1
     exact h1
-  have hPsub_Γ : E₁[(LocalTele.ofCtx Γ).toCtx] ⊢
-      (fun q => (psVar q).subst (LocalTele.ofCtx Γ).letSubst) ⊣ (E₁.get .here).block.params{rLs} := by
+  have hPsub_Γ : E₁[(LocalContext.ofCtx Γ).toCtx] ⊢
+      (fun q => (psVar q).subst (LocalContext.ofCtx Γ).letSubst) ⊣ (E₁.get .here).block.params{rLs} := by
     rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst]
     intro q
     have h1 := hSubPub' (Fin.castAdd arity q)
@@ -349,11 +349,11 @@ resume_proof restore_ctor_term_parts := by
     simpa only [Expr.subst_id] using ctxEquiv_toLeft hEq h1
   obtain ⟨hcLen, _, hauxRd⟩ := auxTemplate_reads_ctor P b syn bev hlay ctorNames hctorRows a c
   have hpsRd_aux : ∀ q : Fin bev.fe.np,
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
         ((syn.genP.map fun p => Term.free p.1)[q.val]'(by simp [hPlen])) (psVar q) := fun q => by
     simpa using hpsRd q
   obtain ⟨g_hd, t_hd, hinst, ht_hd, hrd_hd⟩ := hauxRd
-    (Ξ := LocalTele.ofCtx Γ) (φ := localMapT pref n_ctx)
+    (Ξ := LocalContext.ofCtx Γ) (φ := localMapT pref n_ctx)
     (vs := OpenTermH.vars syn.genP) (ts := syn.genP.map fun p => Term.free p.1)
     (by simp [OpenTermH.vars, hPlen]) (genTerm_toTerm?_free_vars syn.genP)
     (by rwa [localTele_ofCtx_toCtx]) hpsRd_aux hPsub_Γ
@@ -393,7 +393,7 @@ resume_proof restore_ctor_term_parts := by
     genTerm_toTerm?_apps ht_hd (genTerm_toTerm?_mapM_free_vars gc.fields)
   let auxPs : Fin e.J.nparams → Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length n_ctx :=
     fun q => ((auxParams P b syn bev a q){rLs}).subst psVar
-  have hrd_all : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx)
+  have hrd_all : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx)
       ((gc.fields.map fun p => Term.free p.1).foldl Term.app t_hd)
       (H.term.wkClosed.apps (Fin.append auxPs pubFieldsVar)) := by
     rw [Expr.apps_append]
@@ -600,7 +600,7 @@ theorem restore_ctor_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : B
       restoreExprT syn.genP M.template M.recName cv = some g_cv ∧
       g_cv.ClosedAt 0 ∧
       GenTerm.toTerm? g_cv = some t_cv ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_cv e_cv ∧
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx) t_cv e_cv ∧
       (E₁[Γ_tgt] ⊢ e_cv ≡ publicCtorApp E₁ .here rLs psVar sSort c fdsVar recFdsVar : T_cv) :=
   restore_ctor_term_parts P b syn bev hlay ctorNames hctorRows sSort c gc hgc hlen hndPref hnp_le
     hfields_le hprefP hprefF hEq hΓ hSubPub
@@ -663,7 +663,7 @@ theorem restore_result_indices (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
         ∃ (t_i : Term) (e_i T_i : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length n_ctx),
           (resIdx'[i.val]'(by omega)).ClosedAt 0 ∧
           GenTerm.toTerm? (resIdx'[i.val]'(by omega)) = some t_i ∧
-          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_i e_i ∧
+          Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx) t_i e_i ∧
           (E₁[Γ_tgt] ⊢ e_i ≡ E₁.allTargetIndex .here rLs psVar sSort c fdsVar i : T_i) := by
   intro I E₁ ρ₁ dec ι rLs hnd_rec arity psVar fdsVar
   have hE₁ : EnvWF E₁ := blockOf_envWF P b syn bev hlay
@@ -1059,7 +1059,7 @@ start_proof restore_minor_ih_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     ∃ (tA : Term) (A' : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity)),
       ihRest.ClosedAt 0 ∧
       GenTerm.toTerm? ihRest = some tA ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f))
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f))
         (localMapT (pref ++ fields'.map Prod.fst) (n_ctx + arity)) tA A' ∧
       (E₁[Γ_tgt ++ pubFields] ⊢ A' ≡
         (allIhType E₁ .here rLs psBase msBase sSort c (publicIhCoreIdx dec sSort c k)).subst fieldPermSubst typ) := by
@@ -1240,7 +1240,7 @@ resume_proof restore_minor_ih_parts := by
     recArity targetSort psVar msVar fdsVar recFdsVar ihFieldVar
 
 resume_proof restore_minor_ih_parts := by
-  have hfxHeadRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_args))
+  have hfxHeadRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_args))
       (localMapT pref_args (n_ctx + arity + recArity)) (.free (gc.fields[ih.field]).1)
       (.var (ihFieldVar.castAdd recArity)) := by
     have hlm := localMapT_getElem_nodup hndArgs hlen_args (ihFieldVar.castAdd recArity)
@@ -1265,7 +1265,7 @@ resume_proof restore_minor_ih_parts := by
     rw [hget] at hlm
     exact .free hlm
   have hfxArgsRd : ∀ r : Fin recArity,
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_args))
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_args))
         (localMapT pref_args (n_ctx + arity + recArity))
         ((ih.args.map fun p => Term.free p.1)[r.val]'(by
           have hr := r.isLt; rw [List.length_map, ← List.length_map Prod.fst, ← hargsNames, List.length_map]; omega))
@@ -1291,7 +1291,7 @@ resume_proof restore_minor_ih_parts := by
     hfxHeadRd hfxArgsRd recArity targetSort psVar msVar fdsVar recFdsVar ihFieldVar
 
 resume_proof restore_minor_ih_parts := by
-  have hfxRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_args))
+  have hfxRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_args))
       (localMapT pref_args (n_ctx + arity + recArity))
       ((ih.args.map fun p => Term.free p.1).foldl Term.app (.free (gc.fields[ih.field]).1))
       ((Expr.var ihFieldVar).applyBound recArity) := by
@@ -1300,7 +1300,7 @@ resume_proof restore_minor_ih_parts := by
       (es := fun r : Fin recArity => Expr.var (Fin.natAdd (n_ctx + arity) r))
       (by rw [List.length_map, ← List.length_map Prod.fst, ← hargsNames, List.length_map]; omega)
       hfxHeadRd hfxArgsRd
-  have hmotRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_args))
+  have hmotRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_args))
       (localMapT pref_args (n_ctx + arity + recArity))
       (.free (syn.genSorts ih.target).motiveId) ((msVar targetSort).wkN recArity) := by
     let vMot : Var (n_ctx + arity + recArity) :=
@@ -1336,7 +1336,7 @@ finish_proof restore_minor_ih_parts := by
   have hidxSpec : ∀ i : Fin (ι.allNindices targetSort),
       (indices'[i.val]'(by have hi := i.isLt; dsimp only [targetSort, ι] at hidxLen' hi ⊢; omega)).ClosedAt 0 ∧
       GenTerm.toTerm? (indices'[i.val]'(by have hi := i.isLt; dsimp only [targetSort, ι] at hidxLen' hi ⊢; omega)) = some (tIdx i) ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_args))
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_args))
         (localMapT pref_args (n_ctx + arity + recArity)) (tIdx i) (eIdx i) ∧
       ∃ T_i, E₁[Γ_tgt ++ pubFields ++ allIhArgTele E₁ .here rLs psVar sSort c fdsVar recFdsVar k] ⊢
         eIdx i ≡ allIhArgIndices E₁ .here rLs psVar sSort c fdsVar recFdsVar k i : T_i := fun i => by
@@ -1357,7 +1357,7 @@ finish_proof restore_minor_ih_parts := by
     rw [list_mapM_append_iff]
     refine ⟨List.ofFn tIdx, [tFx], hidxMapT, ?_, rfl⟩
     rw [List.mapM_cons, hfxTerm, List.mapM_nil]; rfl
-  have hbodyRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_args))
+  have hbodyRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_args))
       (localMapT pref_args (n_ctx + arity + recArity))
       ((List.ofFn tIdx ++ [tFx]).foldl Term.app (.free (syn.genSorts ih.target).motiveId))
       ((((msVar targetSort).wkN recArity).apps eIdx).app ((Expr.var ihFieldVar).applyBound recArity)) := by
@@ -1493,7 +1493,7 @@ theorem restore_minor_ih (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
     ∃ (tA : Term) (A' : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity)),
       ihRest.ClosedAt 0 ∧
       GenTerm.toTerm? ihRest = some tA ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f))
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f))
         (localMapT (pref ++ fields'.map Prod.fst) (n_ctx + arity)) tA A' ∧
       (E₁[Γ_tgt ++ pubFields] ⊢ A' ≡
         (allIhType E₁ .here rLs psBase msBase sSort c (publicIhCoreIdx dec sSort c k)).subst fieldPermSubst typ) :=
@@ -1585,7 +1585,7 @@ start_proof restore_minor_term_parts (P : Pred) (b : BlockDecl) (syn : BlockSyn 
     ∃ (t_min : Term) (e_min : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length n_ctx),
       minRest.ClosedAt 0 ∧
       GenTerm.toTerm? minRest = some t_min ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_min e_min ∧
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx) t_min e_min ∧
       (E₁[Γ_tgt] ⊢ e_min ≡ publicCaseType E₁ .here rLs psBase msBase dec sSort c typ) := by
   intro I E₁ ρ₁ dec ι rLs hnd_rec psBase msBase
   let M := restoreMaps b syn ctorNames
@@ -1747,7 +1747,7 @@ resume_proof restore_minor_term_parts := by
       ∃ (tA : Term) (A' : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (n_ctx + arity)),
         (hs'[k.val]'(by omega)).2.ClosedAt 0 ∧
         GenTerm.toTerm? (hs'[k.val]'(by omega)).2 = some tA ∧
-        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f)) (localMapT pref_f (n_ctx + arity)) tA A' ∧
+        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f)) (localMapT pref_f (n_ctx + arity)) tA A' ∧
         (E₁[Γ_tgt ++ pubFields] ⊢ A' ≡ pubBaseIh k typ) := by
     intro k
     have hih_lt : k.val < gc.ihs.length := by omega
@@ -1846,7 +1846,7 @@ resume_proof restore_minor_term_parts := by
   have hcvEq : cv' = g_cv := Option.some.inj (hcv_rest.symm.trans hrest_cv)
   subst hcvEq
   -- Read motive `.free (syn.genSorts j).motiveId` in `Γ ++ Δ_f ++ Δ_ihs`:
-  have hmotCaseRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_ihs))
+  have hmotCaseRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_ihs))
       (localMapT pref_case (n_ctx + arity + nIhs))
       (.free (syn.genSorts j).motiveId) (((msBase sSort).wkN arity).wkN nIhs) := by
     let vMot : Var (n_ctx + arity + nIhs) :=
@@ -1889,7 +1889,7 @@ finish_proof restore_minor_term_parts := by
   have hresSpec : ∀ i : Fin (ι.allNindices sSort),
       (resIdx'[i.val]'(by have hi := i.isLt; dsimp only [ι] at hresIdxLen hi ⊢; omega)).ClosedAt 0 ∧
       GenTerm.toTerm? (resIdx'[i.val]'(by have hi := i.isLt; dsimp only [ι] at hresIdxLen hi ⊢; omega)) = some (tRes i) ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_ihs))
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_ihs))
         (localMapT pref_case (n_ctx + arity + nIhs)) (tRes i) (eRes i) ∧
       ∃ T_i, E₁[(Γ_tgt ++ pubFields) ++ Ctx.ofTypes pubBaseIh] ⊢
         eRes i ≡ E₁.allTargetIndex .here rLs psCase sSort c fdsCase i : T_i := fun i => by
@@ -1913,7 +1913,7 @@ finish_proof restore_minor_term_parts := by
     rw [list_mapM_append_iff]
     refine ⟨List.ofFn tRes, [t_cv], hresMapT, ?_, rfl⟩
     rw [List.mapM_cons, ht_cv, List.mapM_nil]; rfl
-  have htgtRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ Δ_f ++ Δ_ihs))
+  have htgtRd : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ Δ_f ++ Δ_ihs))
       (localMapT pref_case (n_ctx + arity + nIhs))
       ((List.ofFn tRes ++ [t_cv]).foldl Term.app (.free (syn.genSorts j).motiveId))
       (((((msBase sSort).wkN arity).wkN nIhs).apps eRes).app e_cv) := by
@@ -1963,7 +1963,7 @@ finish_proof restore_minor_term_parts := by
   -- 5. Wrap `fields' ++ hs'` around `target'`:
   have htr_case : TeleReads E₁ .all ρ₁ syn.recUniverses hnd_rec pref hlen Γ (fields' ++ hs') (Δ_f ++ Δ_ihs) :=
     htr_f.append (by simpa only [pref_f] using htr_ihs)
-  have htr_body : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ ++ (Δ_f ++ Δ_ihs)))
+  have htr_body : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ ++ (Δ_f ++ Δ_ihs)))
       (localMapT (pref ++ (fields' ++ hs').map Prod.fst) (n_ctx + arity + nIhs))
       ((List.ofFn tRes ++ [t_cv]).foldl Term.app (.free (syn.genSorts j).motiveId))
       (((((msBase sSort).wkN arity).wkN nIhs).apps eRes).app e_cv) := by
@@ -2070,7 +2070,7 @@ theorem restore_minor_term (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : 
     ∃ (t_min : Term) (e_min : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length n_ctx),
       minRest.ClosedAt 0 ∧
       GenTerm.toTerm? minRest = some t_min ∧
-      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ) (localMapT pref n_ctx) t_min e_min ∧
+      Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ) (localMapT pref n_ctx) t_min e_min ∧
       (E₁[Γ_tgt] ⊢ e_min ≡ publicCaseType E₁ .here rLs psBase msBase dec sSort c typ) :=
   restore_minor_term_parts P b syn bev hlay ctorNames hctorRows sSort c gc hgc hlen hmot_le
     hndPref hprefPM hfresh hfresh_ih hEq hΓ hpsBase hmsBase minRest hrest
@@ -2724,7 +2724,7 @@ resume_proof restore_prefix_tele_parts := by
       ∃ (tA : Term) (A' : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length ι.motivesEnd),
         (m_prim_rest[tag.val]'(by omega)).2.ClosedAt 0 ∧
         GenTerm.toTerm? (m_prim_rest[tag.val]'(by omega)).2 = some tA ∧
-        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx Γ_PM) (localMapT pref_PM ι.motivesEnd) tA A' ∧
+        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx Γ_PM) (localMapT pref_PM ι.motivesEnd) tA A' ∧
         (E₁[Γ_PM_tgt] ⊢ A' ≡
           (let ⟨s₀, c⟩ := Fin.decodeSigma ι.nctors tag
            publicCaseType E₁ .here rLs ps_PM ms_PM dec (.inl s₀) c) typ) := by
@@ -2828,7 +2828,7 @@ finish_proof restore_prefix_tele_parts := by
       ∃ (tA : Term) (A' : Expr (P.ζ.snoc (.inductive ι)) syn.recUniverses.length (ι.motivesEnd + Fin.sum ι.nctors)),
         (m_aux_rest[tag.val]'(by omega)).2.ClosedAt 0 ∧
         GenTerm.toTerm? (m_aux_rest[tag.val]'(by omega)).2 = some tA ∧
-        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalTele.ofCtx (Γ_PM ++ Δ_mp))
+        Reads E₁ .all ρ₁ syn.recUniverses hnd_rec (LocalContext.ofCtx (Γ_PM ++ Δ_mp))
           (localMapT pref_PMp (ι.motivesEnd + Fin.sum ι.nctors)) tA A' ∧
         (E₁[Γ_PMp_tgt] ⊢ A' ≡
           (let ⟨a, c⟩ := Fin.decodeSigma ι.auxNctors tag

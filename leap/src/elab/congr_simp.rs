@@ -153,6 +153,10 @@ impl<C: Core> Elab<C> {
         if !self.can_realize_for(c) || !self.realizes(name) {
             return Ok(());
         }
+        if self.m.find(name).is_some() {
+            self.replay_found_realization(name);
+            return Ok(());
+        }
         let Some((fc, lparams)) = self.congr_simp_generic_head(c) else { return Ok(()) };
         let transparency = self.m.transparency();
         self.m.set_transparency(crate::meta::Transparency::Default);
@@ -184,6 +188,10 @@ impl<C: Core> Elab<C> {
     /// with its argument kinds, nothing when it fails.
     pub(super) fn realize_hcongr_const(&mut self, c: Name, name: Name, arity: usize) -> R<()> {
         if !self.can_realize_for(c) || !self.realizes(name) {
+            return Ok(());
+        }
+        if self.m.find(name).is_some() {
+            self.replay_found_realization(name);
             return Ok(());
         }
         let Some((fc, lparams)) = self.congr_simp_generic_head(c) else { return Ok(()) };

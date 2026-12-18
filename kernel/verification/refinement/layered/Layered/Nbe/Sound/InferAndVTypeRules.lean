@@ -20,7 +20,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Metalean
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes RawUnivDenotes fixedSpellings)
 open Leap.SessionTheory (CtxEquiv SubstEquiv ctxEquiv_toLeft substEquiv_lift)
 
@@ -1508,13 +1508,13 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
       | last =>
         right
         rw [Subst.extend_last]
-        simp only [LocalTele.letSubst, Subst.extend_last]
+        simp only [LocalContext.letSubst, Subst.extend_last]
         have hvXi : L.E[Γ] ⊢ v'.subst sub ≡ v'.subst Ξ.letSubst : t'.subst sub :=
           Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq hvTyT
         exact ⟨t'.subst sub, hxEq'.symm.trans hvXi⟩
       | cast w0 =>
         rw [Subst.extend_castSucc]
-        simp only [LocalTele.letSubst, Subst.extend_castSucc]
+        simp only [LocalContext.letSubst, Subst.extend_castSucc]
         exact hsubEq w0
     obtain ⟨hτB, b', T', hbDen, hbpt, hTRep, hbTy, hbAlt⟩ :=
       ihB.2 hu L hLB hps hLu dep Γ ρ (Ξ.snocLet t' v') (Leap.EndStatement.liftFree φ) (sub.extend x')
@@ -1544,13 +1544,13 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
         | last =>
           right
           rw [Subst.extend_last]
-          simp only [LocalTele.letSubst, Subst.extend_last]
+          simp only [LocalContext.letSubst, Subst.extend_last]
           have hv2Xi : L.E[Γ] ⊢ v₂.subst sub ≡ v₂.subst Ξ.letSubst : t'.subst sub :=
             Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq hvEq2.right
           exact ⟨t'.subst sub, (hxEq'.symm.trans hvEq2).trans hv2Xi⟩
         | cast w0 =>
           rw [Subst.extend_castSucc]
-          simp only [LocalTele.letSubst, Subst.extend_castSucc]
+          simp only [LocalContext.letSubst, Subst.extend_castSucc]
           exact hsubEq w0
       obtain ⟨_, b₂', T₂', _, _, _, _, hb2Alt⟩ :=
         ihB.2 hu L hLB hps hLu dep Γ ρ (Ξ.snocLet t₂ v₂) (Leap.EndStatement.liftFree φ) (sub.extend x')

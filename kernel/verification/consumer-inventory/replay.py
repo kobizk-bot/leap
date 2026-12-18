@@ -12,7 +12,7 @@ import subprocess
 TARGETS = {"leap-elab": ("leap_elab", "src/main.rs", "bin"),
            "leap-elab-lib": ("leap_elab", "src/lib.rs", "lib"),
            "leap-launch": ("leap_launch", "src/bin/leap-launch.rs", "bin")}
-REVISION = "58cf8f9c35b355199727627d07ae34a4e2846d67"
+REVISION = "0ef1bc386059596dada8fb65b50425aab2ea637a"
 BUILD_ENV_KEYS = {
     "KERNEL_BASE_ABI", "LEAN_TOOLCHAIN", "LEAN_VERSION", "LEAN_VERSION_MAJOR", "LEAN_VERSION_MINOR",
     "LEAN_VERSION_PATCH", "LEAN_ELAN", "LEAN_GITHASH", "LEAP_META_KEY", "LEAP_BUILD_ID",
@@ -63,22 +63,31 @@ def commands(log):
 
 def compiler_environment(argv, root, package):
     name = argv[argv.index("--crate-name") + 1]
-    suffix, = (arg.split("=", 1)[1] for arg in argv if arg.startswith("extra-filename="))
+    # Cargo 1.100 passes exactly one `extra-filename` to a library and none to a binary.
+    suffixes = [arg.split("=", 1)[1] for arg in argv if arg.startswith("extra-filename=")]
+    kind = argv[argv.index("--crate-type") + 1]
+    if len(suffixes) != (1 if kind == "lib" else 0):
+        raise ValueError(f"{name} ({kind}): unexpected extra-filename arguments {suffixes}")
+    suffix = suffixes[0] if suffixes else ""
     deps = Path(argv[argv.index("--out-dir") + 1])
     dep_info = deps / f"{name}{suffix}.d"
     env = {"CARGO_MANIFEST_DIR": str(root)}
     # Cargo's build script output records the exact values rustc received for env!().
     # Retain only public build identity settings in the audit record.
-    scripts = list((deps.parent / "build").glob(f"{package}-*/output"))
-    if len(scripts) != 1:
-        raise ValueError(f"the release target must contain one {package} build-script result")
-    for line in scripts[0].read_text().splitlines():
+    # Cargo 1.100's build directory: build/PACKAGE/HASH/{out,run}, a build script's output in run/stdout.
+    if deps.name != "out" or deps.parent.parent.name != package or deps.parent.parent.parent.name != "build":
+        raise ValueError(f"{name}: output directory {deps} is not build/{package}/HASH/out")
+    scripts = list(deps.parent.parent.glob("*/run/stdout"))
+    if len(scripts) != (root / "build.rs").exists():
+        raise ValueError(f"{package}: {len(scripts)} build-script results for {root}")
+    for line in (scripts[0].read_text().splitlines() if scripts else ()):
         if line.startswith(("cargo:rustc-env=", "cargo::rustc-env=")):
             key, value = line.split("rustc-env=", 1)[1].split("=", 1)
             if key not in BUILD_ENV_KEYS:
                 raise ValueError(f"unclassified build-script setting for rustc: {key}")
             env[key] = value
-    env["OUT_DIR"] = str(scripts[0].parent / "out")
+    if scripts:
+        env["OUT_DIR"] = str(scripts[0].parent.parent / "out")
     for line in dep_info.read_text().splitlines():
         if line.startswith("# env-dep:"):
             key, sep, value = line.removeprefix("# env-dep:").partition("=")

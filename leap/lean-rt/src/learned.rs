@@ -37,9 +37,9 @@ static LEARNING: AtomicBool = AtomicBool::new(false);
 static DECODED: Mutex<Vec<Vec<u8>>> = Mutex::new(Vec::new());
 
 /// A signature decoded from declaration `decl` (`Head`'s first `Deref`): recorded while learning.
-pub(crate) fn note_decoded(decl: Ref<'_, IrDecl>) {
+pub(crate) fn note_decoded<'a>(decl: impl FnOnce() -> Ref<'a, IrDecl>) {
     if LEARNING.load(Ordering::Relaxed) {
-        let name = match decl.view() {
+        let name = match decl().view() {
             IrDeclView::Fdecl(x) => x.f(),
             IrDeclView::Extern(x) => x.f(),
         };

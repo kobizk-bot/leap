@@ -43,7 +43,7 @@ theorem reads_unique_defeq_gen {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre}
     {ps : List Name} {hnd : ps.Nodup} {k n : Nat}
     {Γ : Ctx ζ ps.length 0 n}
-    {Ξ₁ Ξ₂ : LocalTele ζ ps.length k n}
+    {Ξ₁ Ξ₂ : LocalContext ζ ps.length k n}
     {sub₁ sub₂ : Subst ζ ps.length k n}
     {φ₁ φ₂ : Nat → Option (Var k)} {t : Term} {e₁ e₂ : Expr ζ ps.length k}
     {T : Expr ζ ps.length n}
@@ -253,26 +253,26 @@ theorem reads_unique_defeq_gen {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       exact Defeq.retype hE hΓ hcongr hty
 
 theorem localTele_ofCtx_letSubst {ζ : Sigs} {ℓ : Nat} :
-    ∀ {n : Nat} (Γ : Ctx ζ ℓ 0 n), (LocalTele.ofCtx Γ).letSubst = Subst.id
+    ∀ {n : Nat} (Γ : Ctx ζ ℓ 0 n), (LocalContext.ofCtx Γ).letSubst = Subst.id
   | 0, .nil => funext fun v => v.elim0
   | _ + 1, .snoc Γ _ => by
-    change Subst.lift (LocalTele.ofCtx Γ).letSubst = Subst.id
+    change Subst.lift (LocalContext.ofCtx Γ).letSubst = Subst.id
     rw [localTele_ofCtx_letSubst Γ]
     exact Subst.lift_id
 
 theorem localTele_ofCtx_toCtx {ζ : Sigs} {ℓ : Nat} :
-    ∀ {n : Nat} (Γ : Ctx ζ ℓ 0 n), (LocalTele.ofCtx Γ).toCtx = Γ
+    ∀ {n : Nat} (Γ : Ctx ζ ℓ 0 n), (LocalContext.ofCtx Γ).toCtx = Γ
   | 0, .nil => rfl
   | _ + 1, .snoc Γ A => by
-    change (LocalTele.ofCtx Γ).toCtx.snoc (A.subst (LocalTele.ofCtx Γ).letSubst) = Γ.snoc A
+    change (LocalContext.ofCtx Γ).toCtx.snoc (A.subst (LocalContext.ofCtx Γ).letSubst) = Γ.snoc A
     rw [localTele_ofCtx_toCtx Γ, localTele_ofCtx_letSubst Γ, Expr.subst_id]
 
 theorem localTeleMap_ofCtx {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) {ℓ : Nat} :
     ∀ {n : Nat} (Γ : Ctx ζ₁ ℓ 0 n),
-      localTeleMap pre (LocalTele.ofCtx Γ) = LocalTele.ofCtx (Γ.map pre)
+      localTeleMap pre (LocalContext.ofCtx Γ) = LocalContext.ofCtx (Γ.map pre)
   | 0, .nil => rfl
   | _ + 1, .snoc Γ A => by
-    change (localTeleMap pre (LocalTele.ofCtx Γ)).snocVar (A.map pre) = _
+    change (localTeleMap pre (LocalContext.ofCtx Γ)).snocVar (A.map pre) = _
     rw [localTeleMap_ofCtx pre Γ]; rfl
 
 /-- Convenient coherence for `LocalTele.ofCtx` contexts related by `CtxEquiv`. -/
@@ -282,8 +282,8 @@ theorem reads_unique_defeq_ctx {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {Γ₁ Γ₂ : Ctx ζ ps.length 0 n} {φ : Nat → Option (Var n)}
     {t : Term} {e₁ e₂ T : Expr ζ ps.length n}
     (hΓ₁ : E[Γ₁] ⊢ ok) (hctx : CtxEquiv E Γ₂ Γ₁)
-    (h1 : Reads E .all ρ ps hnd (LocalTele.ofCtx Γ₁) φ t e₁)
-    (h2 : Reads E .all ρ ps hnd (LocalTele.ofCtx Γ₂) φ t e₂)
+    (h1 : Reads E .all ρ ps hnd (LocalContext.ofCtx Γ₁) φ t e₁)
+    (h2 : Reads E .all ρ ps hnd (LocalContext.ofCtx Γ₂) φ t e₂)
     (hty : E[Γ₁] ⊢ e₁ : T) :
     E[Γ₁] ⊢ e₁ ≡ e₂ : T := by
   have h1' := reads_unique_defeq_gen hE hΓ₁
@@ -434,10 +434,10 @@ theorem reads_peelPis {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     ∀ (k : Nat) {n : Nat} {Γ : Ctx ζ ps.length 0 n} {d body : DExpr SessionHead}
       {e : Expr ζ ps.length n},
       DExpr.peelPis k d = some body →
-      Reads E R ρ ps hnd (LocalTele.ofCtx Γ) (fun _ => none) (dexprToTerm priv d) e →
+      Reads E R ρ ps hnd (LocalContext.ofCtx Γ) (fun _ => none) (dexprToTerm priv d) e →
       ∃ (Δ : Ctx ζ ps.length n (n + k)) (bodyE : Expr ζ ps.length (n + k)),
         e = Δ.pi bodyE ∧
-        Reads E R ρ ps hnd (LocalTele.ofCtx (Γ ++ Δ)) (fun _ => none)
+        Reads E R ρ ps hnd (LocalContext.ofCtx (Γ ++ Δ)) (fun _ => none)
           (dexprToTerm priv body) bodyE
   | 0, _, Γ, d, body, e, hpeel, hrd => by
     cases hpeel
@@ -458,8 +458,8 @@ theorem reads_peelPis {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
         · rw [ctxCons_append]
           have hcast : ∀ {m₁ m₂ : Nat} (hm : m₁ = m₂) (Θ : Ctx ζ ps.length 0 m₁)
               (x : Expr ζ ps.length m₁),
-              Reads E R ρ ps hnd (LocalTele.ofCtx Θ) (fun _ => none) (dexprToTerm priv body) x →
-              Reads E R ρ ps hnd (LocalTele.ofCtx (Θ.castEnd hm)) (fun _ => none)
+              Reads E R ρ ps hnd (LocalContext.ofCtx Θ) (fun _ => none) (dexprToTerm priv body) x →
+              Reads E R ρ ps hnd (LocalContext.ofCtx (Θ.castEnd hm)) (fun _ => none)
                 (dexprToTerm priv body) (x.rename (Fin.cast hm)) := by
             intro m₁ m₂ hm Θ x hr; subst hm
             rw [show Fin.cast rfl = Ren.id from rfl, Expr.rename_id]
@@ -765,26 +765,26 @@ theorem univCopy_denotes {psC psB : List Name} (hndC : psC.Nodup) (hndB : psB.No
 
 /-- Instantiate levels in a `LocalTele`. -/
 def localTeleInstL {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ') :
-    {n m : Nat} → LocalTele ζ ℓ n m → LocalTele ζ ℓ' n m
+    {n m : Nat} → LocalContext ζ ℓ n m → LocalContext ζ ℓ' n m
   | _, _, .nil => .nil
   | _, _, .snocVar Ξ A => (localTeleInstL ls Ξ).snocVar A{ls}
   | _, _, .snocLet Ξ A v => (localTeleInstL ls Ξ).snocLet A{ls} v{ls}
 
 theorem localTeleInstL_ofCtx {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ') :
     ∀ {n : Nat} (Γ : Ctx ζ ℓ 0 n),
-      localTeleInstL ls (LocalTele.ofCtx Γ) = LocalTele.ofCtx Γ{ls}
+      localTeleInstL ls (LocalContext.ofCtx Γ) = LocalContext.ofCtx Γ{ls}
   | 0, .nil => rfl
   | _ + 1, .snoc Γ A => by
-    change (localTeleInstL ls (LocalTele.ofCtx Γ)).snocVar A{ls} = _
+    change (localTeleInstL ls (LocalContext.ofCtx Γ)).snocVar A{ls} = _
     rw [localTeleInstL_ofCtx ls Γ]; rfl
 
 theorem localTeleInstL_letSubst {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ') :
-    ∀ {n m : Nat} (Ξ : LocalTele ζ ℓ n m),
+    ∀ {n m : Nat} (Ξ : LocalContext ζ ℓ n m),
       (localTeleInstL ls Ξ).letSubst = fun v => (Ξ.letSubst v){ls}
   | _, _, .nil => funext fun v => v.elim0
   | _, _, .snocVar Ξ _ => by
     funext v
-    simp only [localTeleInstL, LocalTele.letSubst]
+    simp only [localTeleInstL, LocalContext.letSubst]
     cases v using Fin.lastCases with
     | last => simp [Subst.lift_last]
     | cast w =>
@@ -792,7 +792,7 @@ theorem localTeleInstL_letSubst {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ →
       rw [localTeleInstL_letSubst ls Ξ, Expr.instL_wk]
   | _, _, .snocLet Ξ _ v => by
     funext w
-    simp only [localTeleInstL, LocalTele.letSubst]
+    simp only [localTeleInstL, LocalContext.letSubst]
     cases w using Fin.lastCases with
     | last =>
       simp only [Subst.extend_last]
@@ -802,7 +802,7 @@ theorem localTeleInstL_letSubst {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ →
       rw [localTeleInstL_letSubst ls Ξ]
 
 theorem localTeleInstL_toCtx {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ') :
-    ∀ {n m : Nat} (Ξ : LocalTele ζ ℓ n m),
+    ∀ {n m : Nat} (Ξ : LocalContext ζ ℓ n m),
       (localTeleInstL ls Ξ).toCtx = Ξ.toCtx{ls}
   | _, _, .nil => rfl
   | _, _, .snocVar Ξ A => by
@@ -1096,7 +1096,7 @@ theorem reads_copyLevels {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as} {
     {ls : List RawUniv} {us : Fin psC.length → Level psB.length}
     (hlen : ls.length = psC.length)
     (hus : ∀ i : Fin psC.length, ULevel.Denotes psB (ULevel.ofRaw (ls[i.val]'(by omega))) (us i)) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ psC.length n m} {φ : Nat → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : LocalContext ζ psC.length n m} {φ : Nat → Option (Var n)}
       {d d' : DExpr SessionHead} {e : Expr ζ psC.length n},
       DExpr.copyLevels psC ls d = some d' →
       Reads E .all ρ psC hndC Ξ φ (dexprToTerm priv d) e →
@@ -1197,13 +1197,13 @@ Here we work with a direct relation `LocalTeleSubst`: `Ξ₁` (depth `n₁`, ctx
 (depth `n₂`, ctx `m₂`) related by `σ : Subst ζ ℓ n₁ n₂` and `τ : Subst ζ ℓ m₁ m₂` such that
 `E[Ξ₂.toCtx] ⊢ τ ⊣ Ξ₁.toCtx` and `Ξ₁.letSubst.comp τ = σ.comp Ξ₂.letSubst`! -/
 structure LocalTeleSubst {ζ : Sigs} (E : Env ζ) {ℓ n₁ m₁ n₂ m₂ : Nat}
-    (Ξ₁ : LocalTele ζ ℓ n₁ m₁) (Ξ₂ : LocalTele ζ ℓ n₂ m₂)
+    (Ξ₁ : LocalContext ζ ℓ n₁ m₁) (Ξ₂ : LocalContext ζ ℓ n₂ m₂)
     (σ : Subst ζ ℓ n₁ n₂) (τ : Subst ζ ℓ m₁ m₂) : Prop where
   ctx_wf : E[Ξ₂.toCtx] ⊢ τ ⊣ Ξ₁.toCtx
   comm : ∀ v : Var n₁, (Ξ₁.letSubst v).subst τ = (σ v).subst Ξ₂.letSubst
 
 theorem LocalTeleSubst.snocVar {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {Ξ₂ : LocalTele ζ ℓ n₂ m₂}
+    {Ξ₁ : LocalContext ζ ℓ n₁ m₁} {Ξ₂ : LocalContext ζ ℓ n₂ m₂}
     {σ : Subst ζ ℓ n₁ n₂} {τ : Subst ζ ℓ m₁ m₂}
     (h : LocalTeleSubst E Ξ₁ Ξ₂ σ τ) (A : Expr ζ ℓ n₁)
     (hA : E[Ξ₂.toCtx] ⊢ (A.subst σ).subst Ξ₂.letSubst typ) :
@@ -1235,7 +1235,7 @@ theorem LocalTeleSubst.snocVar {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂
       | cast w => simp [Subst.extend_castSucc, Subst.lift_castSucc]
     rwa [hfun] at hext
   comm v := by
-    simp only [LocalTele.letSubst]
+    simp only [LocalContext.letSubst]
     cases v using Fin.lastCases with
     | last => simp [Subst.lift_last]
     | cast w =>
@@ -1243,13 +1243,13 @@ theorem LocalTeleSubst.snocVar {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂
       rw [Expr.wk_subst_lift, Expr.wk_subst_lift, h.comm w]
 
 theorem LocalTeleSubst.snocLet {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {Ξ₂ : LocalTele ζ ℓ n₂ m₂}
+    {Ξ₁ : LocalContext ζ ℓ n₁ m₁} {Ξ₂ : LocalContext ζ ℓ n₂ m₂}
     {σ : Subst ζ ℓ n₁ n₂} {τ : Subst ζ ℓ m₁ m₂}
     (h : LocalTeleSubst E Ξ₁ Ξ₂ σ τ) (A v : Expr ζ ℓ n₁) :
     LocalTeleSubst E (Ξ₁.snocLet A v) (Ξ₂.snocLet (A.subst σ) (v.subst σ)) σ.lift τ where
   ctx_wf := h.ctx_wf
   comm w := by
-    simp only [LocalTele.letSubst]
+    simp only [LocalContext.letSubst]
     cases w using Fin.lastCases with
     | last =>
       simp only [Subst.extend_last, Subst.lift_last]
@@ -1264,7 +1264,7 @@ theorem LocalTeleSubst.snocLet {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂
       rw [hx, Subst.extend_castSucc]
 
 theorem LocalTeleSubst.wkRight {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {Ξ₂ : LocalTele ζ ℓ n₂ m₂}
+    {Ξ₁ : LocalContext ζ ℓ n₁ m₁} {Ξ₂ : LocalContext ζ ℓ n₂ m₂}
     {σ : Subst ζ ℓ n₁ n₂} {τ : Subst ζ ℓ m₁ m₂}
     (h : LocalTeleSubst E Ξ₁ Ξ₂ σ τ) (A : Expr ζ ℓ n₂) :
     LocalTeleSubst E Ξ₁ (Ξ₂.snocVar A) (fun v => (σ v).wk) (fun v => (τ v).wk) where
@@ -1277,18 +1277,18 @@ theorem LocalTeleSubst.wkRight {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂
     have h1 : (Ξ₁.letSubst v).subst (fun w => (τ w).wk) = ((Ξ₁.letSubst v).subst τ).wk := by
       simp only [Expr.wk, Expr.wkFrom, Expr.subst_rename]; rfl
     rw [h1, h.comm v]
-    simp only [LocalTele.letSubst]
+    simp only [LocalContext.letSubst]
     exact (Expr.wk_subst_lift Ξ₂.letSubst (σ v)).symm
 
 theorem LocalTeleSubst.snocLetRight {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {Ξ₂ : LocalTele ζ ℓ n₂ m₂}
+    {Ξ₁ : LocalContext ζ ℓ n₁ m₁} {Ξ₂ : LocalContext ζ ℓ n₂ m₂}
     {σ : Subst ζ ℓ n₁ n₂} {τ : Subst ζ ℓ m₁ m₂}
     (h : LocalTeleSubst E Ξ₁ Ξ₂ σ τ) (A v : Expr ζ ℓ n₂) :
     LocalTeleSubst E Ξ₁ (Ξ₂.snocLet A v) (fun w => (σ w).wk) τ where
   ctx_wf := h.ctx_wf
   comm w := by
     rw [h.comm w]
-    simp only [LocalTele.letSubst, Expr.wk, Expr.wkFrom_subst]
+    simp only [LocalContext.letSubst, Expr.wk, Expr.wkFrom_subst]
     congr 1; funext x
     have hx : Ren.wkFrom n₂ x = x.castSucc := by ext; simp [Ren.wkFrom, show x.val < n₂ by omega]
     rw [hx, Subst.extend_castSucc]
@@ -1317,8 +1317,8 @@ theorem reads_lift_dexpr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre}
     {ps : List Name} {hnd : ps.Nodup} (priv : Nat → Name) :
     ∀ {d : DExpr SessionHead} {a depth inner m₁ m₂ : Nat}
-      {Ξ₁ : LocalTele ζ ps.length (a + inner) m₁}
-      {Ξ₂ : LocalTele ζ ps.length (a + depth + inner) m₂}
+      {Ξ₁ : LocalContext ζ ps.length (a + inner) m₁}
+      {Ξ₂ : LocalContext ζ ps.length (a + depth + inner) m₂}
       {τ : Subst ζ ps.length m₁ m₂}
       {e : Expr ζ ps.length (a + inner)} {T : Expr ζ ps.length m₁},
       (E[Ξ₁.toCtx] ⊢ ok) →
@@ -1461,7 +1461,7 @@ theorem reads_lift_dexpr {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rename_i t' v' b'
       obtain ⟨r, ⟨uT, htSort⟩, hvTy, hbInst, _⟩ := Defeq.letE_inv hty hΓ₁
       have hbSub : E[Ξ₁.toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : r := by
-        simpa [LocalTele.letSubst, subst_lift_inst] using hbInst
+        simpa [LocalContext.letSubst, subst_lift_inst] using hbInst
       have hsub' := hsub.snocLet t' v'
       rw [Expr.subst_vars, Expr.subst_vars] at hsub'
       have hliftFun : Subst.lift (fun v : Var (a + inner) => Expr.var (Ren.liftN (Fin.castAdd (n := a) depth) inner v)) =
@@ -1521,18 +1521,18 @@ theorem reads_instTerms {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     {ds : List (DExpr SessionHead)} (hdsLen : ds.length = np_c)
     {δ : Subst ζ ps.length np_c a}
     (hdsRd : ∀ q : Fin np_c,
-      Reads E .all ρ ps hnd (LocalTele.ofCtx Γ_base) (fun _ => none)
+      Reads E .all ρ ps hnd (LocalContext.ofCtx Γ_base) (fun _ => none)
         (dexprToTerm priv (ds[q.val]'(by omega))) (δ q))
     (hdsTy : ∀ q : Fin np_c, ∃ Tq : Expr ζ ps.length a, E[Γ_base] ⊢ δ q : Tq) :
     ∀ {d : DExpr SessionHead} {depth m₁ m₂ : Nat}
-      {Ξ₁ : LocalTele ζ ps.length (np_c + depth) m₁}
-      {Ξ₂ : LocalTele ζ ps.length (a + depth) m₂}
+      {Ξ₁ : LocalContext ζ ps.length (np_c + depth) m₁}
+      {Ξ₂ : LocalContext ζ ps.length (a + depth) m₂}
       {τ : Subst ζ ps.length m₁ m₂}
       {τ_base : Subst ζ ps.length a m₂}
       {e : Expr ζ ps.length (np_c + depth)} {T : Expr ζ ps.length m₁},
       (E[Ξ₁.toCtx] ⊢ ok) →
       LocalTeleSubst E Ξ₁ Ξ₂ (δ.liftN depth) τ →
-      LocalTeleSubst E (LocalTele.ofCtx Γ_base) Ξ₂ (fun v => .var (Fin.castAdd depth v)) τ_base →
+      LocalTeleSubst E (LocalContext.ofCtx Γ_base) Ξ₂ (fun v => .var (Fin.castAdd depth v)) τ_base →
       Reads E .all ρ ps hnd Ξ₁ (fun _ => none) (dexprToTerm priv d) e →
       (E[Ξ₁.toCtx] ⊢ e.subst Ξ₁.letSubst : T) →
       Reads E .all ρ ps hnd Ξ₂ (fun _ => none) (dexprToTerm priv (DExpr.instTerms ds depth d))
@@ -1568,7 +1568,7 @@ theorem reads_instTerms {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
           simp only [hqEq]
           obtain ⟨Tq, hTq⟩ := hdsTy q
           exact reads_lift_dexpr hE priv (a := a) (depth := depth) (inner := 0)
-            (Ξ₁ := LocalTele.ofCtx Γ_base) (Ξ₂ := Ξ₂) (τ := τ_base)
+            (Ξ₁ := LocalContext.ofCtx Γ_base) (Ξ₂ := Ξ₂) (τ := τ_base)
             (by rw [localTele_ofCtx_toCtx]; exact hΓ_base) hbase (hdsRd q)
             (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id]; exact hTq)
         · omega
@@ -1658,7 +1658,7 @@ theorem reads_instTerms {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rename_i t' v' b'
       obtain ⟨r, ⟨uT, htSort⟩, hvTy, hbInst, _⟩ := Defeq.letE_inv hty hΓ₁
       have hbSub : E[Ξ₁.toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : r := by
-        simpa [LocalTele.letSubst, subst_lift_inst] using hbInst
+        simpa [LocalContext.letSubst, subst_lift_inst] using hbInst
       have hsub' := hsub.snocLet t' v'
       have hbase' := hbase.snocLetRight (t'.subst (δ.liftN depth)) (v'.subst (δ.liftN depth))
       have hbaseFun : (fun v : Var a => (Expr.var (Fin.castAdd depth v) : Expr ζ ps.length (a + depth)).wk) =
@@ -1712,7 +1712,7 @@ theorem reads_specialize_dexpr {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : E
     {Γ_base : Ctx ζ₁ psB.length 0 a} (hΓ_base : E₁[Γ_base] ⊢ ok)
     {δ : Subst ζ₁ psB.length np_c a}
     (hdsRd : ∀ q : Fin np_c,
-      Reads E₁ .all ρ₁ psB hndB (LocalTele.ofCtx Γ_base) (fun _ => none)
+      Reads E₁ .all ρ₁ psB hndB (LocalContext.ofCtx Γ_base) (fun _ => none)
         (dexprToTerm priv (ds[q.val]'(by omega))) (δ q))
     {cparams : Ctx ζ₀ psC.length 0 np_c} {body : Expr ζ₀ psC.length np_c}
     {uBody : Level psC.length}
@@ -1722,7 +1722,7 @@ theorem reads_specialize_dexpr {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : E
     (hΓc : E₀[cparams] ⊢ ok)
     (hbodyTy : E₀[cparams] ⊢ body : .sort uBody)
     (hδ_wf : E₁[Γ_base] ⊢ δ ⊣ (cparams.map ext.sigs){us}) :
-    Reads E₁ .all ρ₁ psB hndB (LocalTele.ofCtx Γ_base) (fun _ => none)
+    Reads E₁ .all ρ₁ psB hndB (LocalContext.ofCtx Γ_base) (fun _ => none)
       (dexprToTerm priv (DExpr.instTerms ds 0 copied))
       (((body.map ext.sigs){us}).subst δ) := by
   have ⟨cparams', body', hpiEq, hpeelRd⟩ :=
@@ -1752,12 +1752,12 @@ theorem reads_specialize_dexpr {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : E
       rw [show Fin.cast rfl = Ren.id from rfl, Expr.rename_id]; rfl
     rw [hcast (Nat.zero_add np_c)]; exact hpiEq
   have ⟨hcEq, hbEq⟩ := hpiInj (n := np_c) hpiEq'
-  have hpeelRd' : Reads E₀ .all ρ₀ psC hndC (LocalTele.ofCtx cparams) (fun _ => none)
+  have hpeelRd' : Reads E₀ .all ρ₀ psC hndC (LocalContext.ofCtx cparams) (fun _ => none)
       (dexprToTerm priv peeled) body := by
     rw [Tele.nil_append] at hpeelRd
     have hcastRd : ∀ {n₁ n₂ : Nat} (hn : n₁ = n₂) (Δ : Ctx ζ₀ psC.length 0 n₁) (b : Expr ζ₀ psC.length n₁),
-        Reads E₀ .all ρ₀ psC hndC (LocalTele.ofCtx Δ) (fun _ => none) (dexprToTerm priv peeled) b →
-        Reads E₀ .all ρ₀ psC hndC (LocalTele.ofCtx (Δ.castEnd hn)) (fun _ => none)
+        Reads E₀ .all ρ₀ psC hndC (LocalContext.ofCtx Δ) (fun _ => none) (dexprToTerm priv peeled) b →
+        Reads E₀ .all ρ₀ psC hndC (LocalContext.ofCtx (Δ.castEnd hn)) (fun _ => none)
           (dexprToTerm priv peeled) (b.rename (Fin.cast hn)) := by
       intro n₁ n₂ hn Δ b hr; subst hn
       rw [show Fin.cast rfl = Ren.id from rfl, Expr.rename_id]; exact hr
@@ -1772,12 +1772,12 @@ theorem reads_specialize_dexpr {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : E
   have hbodyTy1 : E₁[(cparams.map ext.sigs){us}] ⊢ (body.map ext.sigs){us} : .sort uBody{us} :=
     (hbodyTy.map ext).instLevel us
   have hdsTy : ∀ q : Fin np_c, ∃ Tq, E₁[Γ_base] ⊢ δ q : Tq := fun q => ⟨_, hδ_wf q⟩
-  have hsub : LocalTeleSubst E₁ (LocalTele.ofCtx (cparams.map ext.sigs){us})
-      (LocalTele.ofCtx Γ_base) (δ.liftN 0) δ := by
+  have hsub : LocalTeleSubst E₁ (LocalContext.ofCtx (cparams.map ext.sigs){us})
+      (LocalContext.ofCtx Γ_base) (δ.liftN 0) δ := by
     refine ⟨?_, ?_⟩
     · rw [localTele_ofCtx_toCtx, localTele_ofCtx_toCtx]; exact hδ_wf
     · intro v; rw [localTele_ofCtx_letSubst, localTele_ofCtx_letSubst, Expr.subst_id]; rfl
-  have hbase : LocalTeleSubst E₁ (LocalTele.ofCtx Γ_base) (LocalTele.ofCtx Γ_base)
+  have hbase : LocalTeleSubst E₁ (LocalContext.ofCtx Γ_base) (LocalContext.ofCtx Γ_base)
       (fun v => .var (Fin.castAdd 0 v)) Subst.id := by
     refine ⟨?_, ?_⟩
     · rw [localTele_ofCtx_toCtx]; exact SubstWF.id hΓ_base
@@ -2322,8 +2322,8 @@ private theorem reads_collapse_gen_proj (P : Pred) {ℓ₀ k : Nat} {fe : Former
     {ps : List Name} {hnd : ps.Nodup}
     {o : Name} {idx : Nat} {s : Term}
     {d n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele (famAxSigs P.ζ ℓ₀ k) ps.length n₁ m₁}
-    {Ξ₂ : LocalTele P.ζ ps.length n₂ m₂}
+    {Ξ₁ : LocalContext (famAxSigs P.ζ ℓ₀ k) ps.length n₁ m₁}
+    {Ξ₂ : LocalContext P.ζ ps.length n₂ m₂}
     {σ : Subst P.ζ ps.length n₁ n₂}
     {τ : Subst P.ζ ps.length m₁ m₂}
     {φ₁ : Nat → Option (Var n₁)} {φ₂ : Nat → Option (Var n₂)}
@@ -2336,8 +2336,8 @@ private theorem reads_collapse_gen_proj (P : Pred) {ℓ₀ k : Nat} {fe : Former
         axMap Sigs.Prefix.refl (collapseTerm P fe) e₂ :
         axMap Sigs.Prefix.refl (collapseTerm P fe) ty))
     (ihs : ∀ {d n₁ m₁ n₂ m₂ : Nat}
-      {Ξ₁ : LocalTele (famAxSigs P.ζ ℓ₀ k) ps.length n₁ m₁}
-      {Ξ₂ : LocalTele P.ζ ps.length n₂ m₂}
+      {Ξ₁ : LocalContext (famAxSigs P.ζ ℓ₀ k) ps.length n₁ m₁}
+      {Ξ₂ : LocalContext P.ζ ps.length n₂ m₂}
       {σ : Subst P.ζ ps.length n₁ n₂}
       {τ : Subst P.ζ ps.length m₁ m₂}
       {φ₁ : Nat → Option (Var n₁)} {φ₂ : Nat → Option (Var n₂)}
@@ -2456,8 +2456,8 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
     {names : Fin k → Name} {hinj : Function.Injective names} {hfresh : ∀ j, P.ρ.coord (names j) = none}
     {ps : List Name} {hnd : ps.Nodup} :
     ∀ {t : Term} {d n₁ m₁ n₂ m₂ : Nat}
-      {Ξ₁ : LocalTele (famAxSigs P.ζ ℓ₀ k) ps.length n₁ m₁}
-      {Ξ₂ : LocalTele P.ζ ps.length n₂ m₂}
+      {Ξ₁ : LocalContext (famAxSigs P.ζ ℓ₀ k) ps.length n₁ m₁}
+      {Ξ₂ : LocalContext P.ζ ps.length n₂ m₂}
       {σ : Subst P.ζ ps.length n₁ n₂}
       {τ : Subst P.ζ ps.length m₁ m₂}
       {φ₁ : Nat → Option (Var n₁)} {φ₂ : Nat → Option (Var n₂)}
@@ -2601,7 +2601,7 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
           (mapE ((Ξ₁.snocVar t').letSubst v)).subst τ.lift =
             (σ.lift v).subst (Ξ₂.snocVar ((mapE t').subst σ)).letSubst := by
         intro v
-        simp only [LocalTele.letSubst]
+        simp only [LocalContext.letSubst]
         cases v using Fin.lastCases with
         | last =>
           rw [Subst.lift_last, Subst.lift_last]
@@ -2700,7 +2700,7 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
           (mapE ((Ξ₁.snocVar t').letSubst v)).subst τ.lift =
             (σ.lift v).subst (Ξ₂.snocVar ((mapE t').subst σ)).letSubst := by
         intro v
-        simp only [LocalTele.letSubst]
+        simp only [LocalContext.letSubst]
         cases v using Fin.lastCases with
         | last =>
           rw [Subst.lift_last, Subst.lift_last]
@@ -2760,20 +2760,20 @@ theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀
       rename_i t' v' b'
       obtain ⟨r, ⟨uT, htSort⟩, hvTy, hbInst, _⟩ := Defeq.letE_inv hty hΓ₁
       have hbSub : (axEnv P.E fe.A)[Ξ₁.toCtx] ⊢ b'.subst (Ξ₁.snocLet t' v').letSubst : r := by
-        simpa [LocalTele.letSubst, subst_lift_inst] using hbInst
+        simpa [LocalContext.letSubst, subst_lift_inst] using hbInst
       have hcomm' : ∀ w : Var (n₁ + 1),
           (mapE ((Ξ₁.snocLet t' v').letSubst w)).subst τ =
             (σ.lift w).subst (Ξ₂.snocLet ((mapE t').subst σ) ((mapE v').subst σ)).letSubst := by
         intro w
         cases w using Fin.lastCases with
         | last =>
-          simp only [LocalTele.letSubst, Subst.lift_last, Subst.extend_last]
+          simp only [LocalContext.letSubst, Subst.lift_last, Subst.extend_last]
           rw [Expr.subst_var, Subst.extend_last]
           dsimp only [mapE]
           rw [← axMap_subst, Expr.subst_subst, Expr.subst_subst]
           exact congrArg (Expr.subst · (mapE v')) (funext hcomm)
         | cast u =>
-          simp only [LocalTele.letSubst, Subst.lift_castSucc, Subst.extend_castSucc]
+          simp only [LocalContext.letSubst, Subst.lift_castSucc, Subst.extend_castSucc]
           rw [hcomm u]
           simp only [Expr.wk, Expr.wkFrom_subst]
           congr 1; funext x

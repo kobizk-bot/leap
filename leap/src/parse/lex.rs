@@ -38,6 +38,7 @@ pub struct LexError {
 }
 
 type R<T> = Result<T, LexError>;
+pub(super) type IdentParts = smallvec::SmallVec<[(usize, usize); 2]>;
 
 pub struct Lexer<'a> {
     pub src: &'a str,
@@ -136,6 +137,11 @@ impl<'a> Lexer<'a> {
 
     /// The token at `i` (Lean's `tokenFn`).
     pub fn token(&self, i: usize) -> R<Tok> {
+        self.token_with_parts(i, &mut IdentParts::new())
+    }
+
+    /// Retain the identifier spans from longest match, including when trailing whitespace raises an error.
+    pub(super) fn token_with_parts(&self, i: usize, parts: &mut IdentParts) -> R<Tok> {
         let Some(c) = self.get(i) else { return Self::err(i, "unexpected end of input") };
         if c == '"' {
             let stop = self.str_lit(i + 1, i)?;
@@ -145,7 +151,7 @@ impl<'a> Lexer<'a> {
         } else if c.is_ascii_digit() {
             self.number(i)
         } else if c == '`' && self.get_next(i).is_some_and(|d| is_id_first(d) || d == ID_BEGIN_ESCAPE) {
-            let (stop, _) = self.ident_parts(i + 1)?;
+            let stop = self.ident_end(i + 1, parts)?;
             self.mk(Kind::Name, i, stop)
         } else if c == 'r' && self.is_raw_str_start(i + 1) {
             let stop = self.raw_str(i)?;
@@ -153,7 +159,7 @@ impl<'a> Lexer<'a> {
         } else {
             let tk = self.tokens.longest_match(self.src.as_bytes(), i);
             if is_id_first(c) || c == ID_BEGIN_ESCAPE {
-                let (stop, _) = self.ident_parts(i)?;
+                let stop = self.ident_end(i, parts)?;
                 // A token at least as long as the identifier (a keyword) is the token.
                 match tk {
                     Some(n) if n >= stop - i => self.mk(Kind::Atom, i, i + n),
@@ -170,8 +176,8 @@ impl<'a> Lexer<'a> {
     }
 
     /// The parts of a (dotted) identifier from `i`, and where it stops (Lean's `identFnAux`).
-    pub fn ident_parts(&self, mut i: usize) -> R<(usize, Vec<(usize, usize)>)> {
-        let mut parts = Vec::new();
+    pub(super) fn ident_end(&self, mut i: usize, parts: &mut IdentParts) -> R<usize> {
+        parts.clear();
         loop {
             match self.get(i) {
                 Some(ID_BEGIN_ESCAPE) => {
@@ -198,7 +204,7 @@ impl<'a> Lexer<'a> {
             if self.get(i) == Some('.') && self.get(i + 1).is_some_and(|d| is_id_first(d) || d == ID_BEGIN_ESCAPE) {
                 i += 1;
             } else {
-                return Ok((i, parts));
+                return Ok(i);
             }
         }
     }
@@ -380,5 +386,24 @@ impl<'a> Lexer<'a> {
             }
             _ => self.mk(Kind::Num, start, i),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifier_parts_survive_trailing_whitespace_errors() {
+        let mut tokens = TokenTable::default();
+        tokens.insert("if");
+        let src = "if.α.«x.y» /- unfinished";
+        let mut parts = IdentParts::new();
+        let error = Lexer::new(src, &tokens).token_with_parts(0, &mut parts).unwrap_err();
+        let token = error.token.unwrap();
+        assert_eq!(error.msg, "unterminated comment");
+        assert_eq!(token.kind, Kind::Ident);
+        assert_eq!(token.stop, "if.α.«x.y»".len());
+        assert_eq!(parts.iter().map(|&(a, b)| &src[a..b]).collect::<Vec<_>>(), ["if", "α", "x.y"]);
     }
 }

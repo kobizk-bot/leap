@@ -34,8 +34,8 @@ theorem DeclareInnerPost.source {s s₁ : parse.Input} {k : Model.K} {g : RepGho
     (∀ err, result = .Err err → IndFailCore s k g ctr s₁) := by
   obtain ⟨extend, success, refused⟩ := h
   refine ⟨extend, ?_, refused⟩
-  intro accepted
-  obtain ⟨d, k', g', denotes, quotient, step, _, rep⟩ := success accepted
+  intro settledDecls
+  obtain ⟨d, k', g', denotes, quotient, step, _, rep⟩ := success settledDecls
   exact ⟨d, k', g', denotes, quotient, step, rep⟩
 
 section

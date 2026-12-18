@@ -13,7 +13,7 @@ Design documents for parts of leap, and directions we mean to pursue.
 ## Kernel soundness
 
 - [What Leap's kernel guarantee covers](kernel-soundness/production-applicability.md): the scope of the kernel's soundness theorems, call alphabet, and release-coverage checklist.
-- [The kernel's end statement in leap's terms](kernel-soundness/kernel-end-statement-leap.md): the single-session (`kernel_sound`) and multi-process (`kernel_sound_dag`) soundness theorems stated in terms of Leap's calls and metalean's typing rules.
+- [The kernel's end statement in leap's terms](kernel-soundness/kernel-end-statement-leap.md): the single-session (`Leap.Statement.kernel_sound`) and multi-process (`Leap.Statement.MultiProcess.kernel_sound`) soundness theorems stated in terms of Leap's calls and metalean's typing rules.
 - [Kernel soundness: trusted base and assumptions](kernel-soundness/stateful-layer-premises.md): what remains trusted outside the proof and the conditions required to apply the theorems.
 - [A derivation contract for the value-based kernel](kernel-soundness/kernel-contract.md): how safe declaration checking yields derivations while keeping closures, numeral computation, and sharing.
 - [The calculus boundary for a value-based Lean kernel](kernel-soundness/calculus-boundary.md): how native arithmetic, projections, and partially applied recursors cross into metalean's typing derivations.

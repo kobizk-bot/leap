@@ -329,3 +329,15 @@ fn extra_mod_uses_of_a_callback_environment() {
     let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap();
     assert_eq!(messages, include_str!("../fixtures/extra_mod_uses_callback_environment.messages"));
 }
+
+/// A theorem's proof and a definition after it record the same extra module use, each in the local state of its own
+/// branch (the proof's asynchronous one, the main one): the module exports both entries, as stock does.
+#[test]
+fn a_proof_branch_s_extra_mod_use_is_recorded_again_on_the_main_branch() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/proof_branch_mod_use_a.lean")),
+        ("CompPoly", include_str!("../fixtures/proof_branch_mod_use_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert!(messages.contains("private Init.Omega uses 2"), "{messages}");
+}

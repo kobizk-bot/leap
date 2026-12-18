@@ -21,7 +21,7 @@ import LeapRefinement.Host.WriteBootstrapPublication
 
 Layer (B) refinement for the multi-process M6 call surface:
 connects `RunsM6 b relied tr` to `SimpleHost.RunsM6Of pureM6Program relied tr`
-(`runsM6_to_simpleHost`, consumed by `DagSim.runsM6_to_simpleSystem` → `kernel_sound_dag`).
+(`runsM6_to_simpleHost`, consumed by `DagSim.runsM6_to_simpleSystem` → `Leap.Statement.MultiProcess.kernel_sound`).
 
 Components:
 - Public-state, argument, writeback, leave-state, and caller-drop bridge (`HostStateM6.toSimple`,
@@ -54,7 +54,7 @@ open Leap.Statement Leap.EndStatement Layered.Host Layered.Stateful
 /-! ### 1. Public-state, argument, writeback, leave-state, and caller-drop bridge -/
 
 /-- Forget the internal `nextOwner` counter and thread limits of `HostStateM6`. -/
-def _root_.Layered.Stateful.HostStateM6.toSimple (st : HostStateM6) : SimpleStateM6 where
+def _root_.Leap.Statement.MultiProcess.HostState.toSimple (st : MultiProcess.HostState) : SimpleStateM6 where
   inputs := st.inputs
   nextInputId := st.nextInputId
   tokens := st.tokens
@@ -66,46 +66,46 @@ def _root_.Layered.Stateful.HostStateM6.toSimple (st : HostStateM6) : SimpleStat
   pools := st.pools
   nextPoolId := st.nextPoolId
 
-theorem hostStateM6_empty_toSimple : HostStateM6.empty.toSimple = SimpleStateM6.empty := rfl
+theorem hostStateM6_empty_toSimple : MultiProcess.HostState.empty.toSimple = SimpleStateM6.empty := rfl
 
 /-- Applying caller drops and limit updates between M6 calls satisfies `SimpleStateM6.AfterCallerOps`. -/
-theorem hostObsM6_apply_afterCallerOps (obs : HostObsM6) (st : HostStateM6) :
+theorem hostObsM6_apply_afterCallerOps (obs : MultiProcess.HostObs) (st : MultiProcess.HostState) :
     SimpleStateM6.AfterCallerOps st.toSimple (obs.apply st).toSimple := by
   refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_⟩
   · intro i inp hi
-    simp only [HostStateM6.toSimple, HostObsM6.apply] at hi
+    simp only [MultiProcess.HostState.toSimple, MultiProcess.HostObs.apply] at hi
     split at hi
     · cases hi
     · exact hi
   · intro t cp ht
-    simp only [HostStateM6.toSimple, HostObsM6.apply] at ht
+    simp only [MultiProcess.HostState.toSimple, MultiProcess.HostObs.apply] at ht
     split at ht
     · cases ht
     · exact ht
   · intro m mcp hm
-    simp only [HostStateM6.toSimple, HostObsM6.apply] at hm
+    simp only [MultiProcess.HostState.toSimple, MultiProcess.HostObs.apply] at hm
     split at hm
     · cases hm
     · exact hm
   · intro f fr hf
-    simp only [HostStateM6.toSimple, HostObsM6.apply] at hf
+    simp only [MultiProcess.HostState.toSimple, MultiProcess.HostObs.apply] at hf
     split at hf
     · cases hf
     · exact hf
   · intro p ch hp
-    simp only [HostStateM6.toSimple, HostObsM6.apply] at hp
+    simp only [MultiProcess.HostState.toSimple, MultiProcess.HostObs.apply] at hp
     split at hp
     · cases hp
     · exact hp
 
 /-- `MappedBytes` coincides with `BackingBytes` by unfolding `Kernel.flat.mapped_bytes`. -/
-theorem mappedBytes_to_backingBytes {backing : Backing} {bytes : List UInt8}
-    (h : MappedBytes backing bytes) : BackingBytes backing bytes := by
+theorem mappedBytes_to_backingBytes {backing : MultiProcess.Backing} {bytes : List UInt8}
+    (h : MultiProcess.MappedBytes backing bytes) : BackingBytes backing bytes := by
   rcases h with ⟨s, hs, hb⟩
   exact ⟨s, hs, hb⟩
 
 /-- Convert fine M6 entry arguments to simple-host M6 entry arguments. -/
-def argsM6ToSimple : (c : CallM6) → ArgsM6 c → SimpleArgsM6 c
+def argsM6ToSimple : (c : MultiProcess.Call) → MultiProcess.Args c → SimpleArgsM6 c
   | .session c, a => PLift.up (SessionArgs.toSimple c a.down)
   | .newRoot _, _ => PUnit.unit
   | .nameNativeModule .., a => PLift.up a.down
@@ -124,8 +124,8 @@ def argsM6ToSimple : (c : CallM6) → ArgsM6 c → SimpleArgsM6 c
   | .bindCheckers .., a => PLift.up a.down
 
 /-- Convert fine M6 writebacks to simple-host M6 writebacks. -/
-def writebackM6ToSimple : (c : CallM6) → (a : ArgsM6 c) → (ret : CallReturnM6 c) →
-    WritebackM6 c a ret → SimpleWritebackM6 c (argsM6ToSimple c a) ret
+def writebackM6ToSimple : (c : MultiProcess.Call) → (a : MultiProcess.Args c) → (ret : MultiProcess.CallReturn c) →
+    MultiProcess.Writeback c a ret → SimpleWritebackM6 c (argsM6ToSimple c a) ret
   | .session c, a, ret, w => SessionWriteback.toSimple c a.down ret w
   | .newRoot _, _, _, w => w
   | .nameNativeModule .., _, _, w => w
@@ -144,97 +144,97 @@ def writebackM6ToSimple : (c : CallM6) → (a : ArgsM6 c) → (ret : CallReturnM
   | .bindCheckers .., _, _, w => w
 
 /-- Fine M6 argument resolution maps directly to `simpleArgsAtM6` on `st.toSimple`. -/
-theorem m6ArgsAt_toSimple {st : HostStateM6} {c : CallM6} {a : ArgsM6 c}
-    (h : m6ArgsAt st c a) : simpleArgsAtM6 st.toSimple c (argsM6ToSimple c a) := by
+theorem m6ArgsAt_toSimple {st : MultiProcess.HostState} {c : MultiProcess.Call} {a : MultiProcess.Args c}
+    (h : MultiProcess.argsAt st c a) : simpleArgsAtM6 st.toSimple c (argsM6ToSimple c a) := by
   cases c with
   | session sc =>
     cases sc <;>
-      simp only [m6ArgsAt, sessionArgsAtM6, simpleArgsAtM6, simpleArgsAt,
-        HostStateM6.toSimple, SimpleStateM6.toSession, argsM6ToSimple, SessionArgs.toSimple] at h ⊢ <;>
+      simp only [MultiProcess.argsAt, MultiProcess.sessionArgsAt, simpleArgsAtM6, simpleArgsAt,
+        MultiProcess.HostState.toSimple, SimpleStateM6.toSession, argsM6ToSimple, SessionArgs.toSimple] at h ⊢ <;>
       exact h
   | _ => exact h
 
-private theorem m6SessionLeaveState_toSimple {st st' : HostStateM6} {c : Call} {a : SessionArgs c}
+private theorem m6SessionLeaveState_toSimple {st st' : MultiProcess.HostState} {c : Call} {a : SessionArgs c}
     {ret : CallReturn c} {out : SessionWriteback c a ret}
-    (h : m6SessionLeaveState st c a ret out = some st') :
+    (h : MultiProcess.sessionLeaveState st c a ret out = some st') :
     (simpleLeaveState st.toSimple.toSession c (SessionArgs.toSimple c a) ret
       (SessionWriteback.toSimple c a ret out)).map st.toSimple.withSession = some st'.toSimple := by
   cases c with
   | inspect _ _ =>
-    simp only [m6SessionLeaveState] at h
+    simp only [MultiProcess.sessionLeaveState] at h
     cases h
     rfl
   | _ =>
-    simp only [m6SessionLeaveState] at h
+    simp only [MultiProcess.sessionLeaveState] at h
     repeat' split at h
     all_goals cases h
-    all_goals simp_all [simpleLeaveState, HostStateM6.toSimple, HostStateM6.allocInput,
-      HostStateM6.updateInput, HostStateM6.allocToken, HostStateM6.dropToken,
+    all_goals simp_all [simpleLeaveState, MultiProcess.HostState.toSimple, MultiProcess.HostState.allocInput,
+      MultiProcess.HostState.updateInput, MultiProcess.HostState.allocToken, MultiProcess.HostState.dropToken,
       SimpleStateM6.toSession, SimpleStateM6.withSession, SimpleState.allocInput,
       SimpleState.updateInput, SimpleState.allocToken, SimpleState.dropToken,
       SessionArgs.toSimple, SessionWriteback.toSimple]
     all_goals first | rfl | exact ⟨rfl, rfl⟩
 
 /-- Fine M6 leave state updates `st.toSimple` identically to `simpleLeaveStateM6`. -/
-theorem m6LeaveState_toSimple {st st' : HostStateM6} {c : CallM6} {a : ArgsM6 c}
-    {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
-    (h : m6LeaveState st c a ret out = some st') :
+theorem m6LeaveState_toSimple {st st' : MultiProcess.HostState} {c : MultiProcess.Call} {a : MultiProcess.Args c}
+    {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
+    (h : MultiProcess.leaveState st c a ret out = some st') :
     simpleLeaveStateM6 st.toSimple c (argsM6ToSimple c a) ret (writebackM6ToSimple c a ret out) =
       some st'.toSimple := by
   cases c with
   | session sc => exact m6SessionLeaveState_toSimple h
   | loadBootstrapMapped _ _ _ _ =>
-    simp only [m6LeaveState, loadLeaveState] at h
+    simp only [MultiProcess.leaveState, MultiProcess.loadLeaveState] at h
     cases ret <;> cases out <;> simp only at h <;> (try cases h)
     · split at h
       · cases h
-        simp_all [simpleLeaveStateM6, simpleLoadLeaveState, HostStateM6.toSimple,
-          HostStateM6.allocInput, SimpleStateM6.allocInput, writebackM6ToSimple]
+        simp_all [simpleLeaveStateM6, simpleLoadLeaveState, MultiProcess.HostState.toSimple,
+          MultiProcess.HostState.allocInput, SimpleStateM6.allocInput, writebackM6ToSimple]
       · cases h
     · split at h
       · cases h
         simp_all [simpleLeaveStateM6, simpleLoadLeaveState, writebackM6ToSimple]
       · cases h
   | loadBootstrapMappedRoot _ _ _ _ =>
-    simp only [m6LeaveState, loadLeaveState] at h
+    simp only [MultiProcess.leaveState, MultiProcess.loadLeaveState] at h
     cases ret <;> cases out <;> simp only at h <;> (try cases h)
     · split at h
       · cases h
-        simp_all [simpleLeaveStateM6, simpleLoadLeaveState, HostStateM6.toSimple,
-          HostStateM6.allocInput, SimpleStateM6.allocInput, writebackM6ToSimple]
+        simp_all [simpleLeaveStateM6, simpleLoadLeaveState, MultiProcess.HostState.toSimple,
+          MultiProcess.HostState.allocInput, SimpleStateM6.allocInput, writebackM6ToSimple]
       · cases h
     · split at h
       · cases h
         simp_all [simpleLeaveStateM6, simpleLoadLeaveState, writebackM6ToSimple]
       · cases h
   | checkerPool _ | cloneCheckers _ =>
-    simp only [m6LeaveState] at h
+    simp only [MultiProcess.leaveState] at h
     split at h
     · cases h
-      simp_all [simpleLeaveStateM6, HostStateM6.toSimple, HostStateM6.allocPool,
+      simp_all [simpleLeaveStateM6, MultiProcess.HostState.toSimple, MultiProcess.HostState.allocPool,
         SimpleStateM6.allocPool, writebackM6ToSimple]
     · cases h
   | bindCheckers _ _ =>
     cases ret
-    simp only [m6LeaveState] at h
+    simp only [MultiProcess.leaveState] at h
     cases Option.some.inj h
-    simp [simpleLeaveStateM6, HostStateM6.toSimple, HostStateM6.updateInput, HostStateM6.dropPool,
+    simp [simpleLeaveStateM6, MultiProcess.HostState.toSimple, MultiProcess.HostState.updateInput, MultiProcess.HostState.dropPool,
       SimpleStateM6.updateInput, SimpleStateM6.dropPool, writebackM6ToSimple]
   | _ =>
-    simp only [m6LeaveState] at h
+    simp only [MultiProcess.leaveState] at h
     repeat' split at h
     all_goals try cases h
-    all_goals simp_all [simpleLeaveStateM6, HostStateM6.toSimple, HostStateM6.allocInput,
-      HostStateM6.updateInput, HostStateM6.dropInput, HostStateM6.allocModToken,
-      HostStateM6.dropModToken, HostStateM6.allocFrozen, SimpleStateM6.allocInput,
+    all_goals simp_all [simpleLeaveStateM6, MultiProcess.HostState.toSimple, MultiProcess.HostState.allocInput,
+      MultiProcess.HostState.updateInput, MultiProcess.HostState.dropInput, MultiProcess.HostState.allocModToken,
+      MultiProcess.HostState.dropModToken, MultiProcess.HostState.allocFrozen, SimpleStateM6.allocInput,
       SimpleStateM6.updateInput, SimpleStateM6.dropInput, SimpleStateM6.allocModToken,
       SimpleStateM6.dropModToken, SimpleStateM6.allocFrozen, argsM6ToSimple, writebackM6ToSimple]
 
 /-! ### 2. Coarse M6 entries, `SameHistories`, `ReadsWithin`, and `writeBootstrap` quiescence -/
 
 /-- The coarse (`pureSignature`) body for each M6 call arm. -/
-noncomputable def m6CoarseBody (c : CallM6) (args : ArgsM6 c) :
-    Body pureSignature (m6EntryCode c args).Output :=
+noncomputable def m6CoarseBody (c : MultiProcess.Call) (args : MultiProcess.Args c) :
+    Body pureSignature (MultiProcess.entryCode c args).Output :=
   match c, args with
   | .session c, args => (coarseEntry c args.down).body
   | .newRoot threads, _ => Leap.Host.Twin.Body.Kernel.parse.Input.new_root threads
@@ -244,29 +244,29 @@ noncomputable def m6CoarseBody (c : CallM6) (args : ArgsM6 c) :
   | .enterRootView _ idx nm imports mask, args =>
       Leap.Host.Twin.Body.Kernel.parse.views.Input.enter_root_view args.down.val idx
         (stringToStr nm args.down.property.1)
-        (Layered.Stateful.abiSlice imports args.down.property.2.1)
-        (Layered.Stateful.abiSlice mask args.down.property.2.2)
+        (Leap.Statement.MultiProcess.abiSlice imports args.down.property.2.1)
+        (Leap.Statement.MultiProcess.abiSlice mask args.down.property.2.2)
   | .beginModuleArtifact _ _, args =>
       Leap.Host.Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact args.down.1 args.down.2.val
   | .commitModuleArtifact _ _ _ prov, args =>
       Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
-        args.down.1 args.down.2.1 args.down.2.2.val (abiProvenance prov)
+        args.down.1 args.down.2.1 args.down.2.2.val (MultiProcess.abiProvenance prov)
   | .rollbackModuleArtifact _ _, args =>
       Leap.Host.Twin.Body.Kernel.parse.artifact.Input.rollback_module_artifact args.down.1 args.down.2
   | .importModuleArtifact _ _ bytes hash, args =>
       Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
         args.down.1 args.down.2.1.val
-        (Layered.Stateful.abiBytes bytes args.down.2.2.down)
-        (Layered.Stateful.abiDigest hash)
+        (Leap.Statement.MultiProcess.abiBytes bytes args.down.2.2.down)
+        (Leap.Statement.MultiProcess.abiDigest hash)
   | .writeBootstrap _ path secs tc, args =>
-      Leap.Host.Twin.Body.Kernel.snapshot.write_bootstrap args.down.1 (pathOfString path)
-        (abiSections secs args.down.2.down) (Layered.Stateful.abiDigest tc)
+      Leap.Host.Twin.Body.Kernel.snapshot.write_bootstrap args.down.1 (MultiProcess.pathOfString path)
+        (MultiProcess.abiSections secs args.down.2.down) (Leap.Statement.MultiProcess.abiDigest tc)
   | .loadBootstrapMapped _ secs tc threads, args =>
       Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped args.1.val
-        (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
+        (MultiProcess.abiSections secs args.2.down) (Leap.Statement.MultiProcess.abiDigest tc) threads
   | .loadBootstrapMappedRoot _ secs tc threads, args =>
       Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root args.1.val
-        (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
+        (MultiProcess.abiSections secs args.2.down) (Leap.Statement.MultiProcess.abiDigest tc) threads
   | .freeze _, args =>
       Leap.Host.Twin.Body.Kernel.snapshot.thaw.freeze args.down
   | .thaw _ threads, args =>
@@ -279,103 +279,103 @@ noncomputable def m6CoarseBody (c : CallM6) (args : ArgsM6 c) :
       Body.lift (parse.Input.bind_checkers args.down.1 args.down.2)
 
 private theorem m6CoarseBody_pure_newRoot (threads : NonZeroUsize)
-    (args : ArgsM6 (.newRoot threads)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.newRoot threads)) (out : WritebackM6 (.newRoot threads) args ret)
+    (args : MultiProcess.Args (.newRoot threads)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.newRoot threads)) (out : MultiProcess.Writeback (.newRoot threads) args ret)
     (h : (m6CoarseBody (.newRoot threads) args).eval (m6CoarseBody (.newRoot threads) args).entry cs =
-      .ok ((m6EntryCode (.newRoot threads) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.newRoot threads) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.newRoot threads) (argsM6ToSimple (.newRoot threads) args) cs =
       .ok (simplePackM6 (.newRoot threads) (argsM6ToSimple (.newRoot threads) args) ret
         (writebackM6ToSimple (.newRoot threads) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_nameNativeModule (iid : InputId) (idx : U32) (nm : String)
-    (args : ArgsM6 (.nameNativeModule iid idx nm)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.nameNativeModule iid idx nm)) (out : WritebackM6 (.nameNativeModule iid idx nm) args ret)
+    (args : MultiProcess.Args (.nameNativeModule iid idx nm)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.nameNativeModule iid idx nm)) (out : MultiProcess.Writeback (.nameNativeModule iid idx nm) args ret)
     (h : (m6CoarseBody (.nameNativeModule iid idx nm) args).eval (m6CoarseBody (.nameNativeModule iid idx nm) args).entry cs =
-      .ok ((m6EntryCode (.nameNativeModule iid idx nm) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.nameNativeModule iid idx nm) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.nameNativeModule iid idx nm) (argsM6ToSimple (.nameNativeModule iid idx nm) args) cs =
       .ok (simplePackM6 (.nameNativeModule iid idx nm) (argsM6ToSimple (.nameNativeModule iid idx nm) args) ret
         (writebackM6ToSimple (.nameNativeModule iid idx nm) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_enterRootView (iid : InputId) (idx : U32) (nm : String) (imports : List U32) (mask : List (U32 × U32))
-    (args : ArgsM6 (.enterRootView iid idx nm imports mask)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.enterRootView iid idx nm imports mask)) (out : WritebackM6 (.enterRootView iid idx nm imports mask) args ret)
+    (args : MultiProcess.Args (.enterRootView iid idx nm imports mask)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.enterRootView iid idx nm imports mask)) (out : MultiProcess.Writeback (.enterRootView iid idx nm imports mask) args ret)
     (h : (m6CoarseBody (.enterRootView iid idx nm imports mask) args).eval (m6CoarseBody (.enterRootView iid idx nm imports mask) args).entry cs =
-      .ok ((m6EntryCode (.enterRootView iid idx nm imports mask) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.enterRootView iid idx nm imports mask) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.enterRootView iid idx nm imports mask) (argsM6ToSimple (.enterRootView iid idx nm imports mask) args) cs =
       .ok (simplePackM6 (.enterRootView iid idx nm imports mask) (argsM6ToSimple (.enterRootView iid idx nm imports mask) args) ret
         (writebackM6ToSimple (.enterRootView iid idx nm imports mask) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
-private theorem m6CoarseBody_pure_beginModuleArtifact (iid : InputId) (arg : AbiModuleArg)
-    (args : ArgsM6 (.beginModuleArtifact iid arg)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.beginModuleArtifact iid arg)) (out : WritebackM6 (.beginModuleArtifact iid arg) args ret)
+private theorem m6CoarseBody_pure_beginModuleArtifact (iid : InputId) (arg : MultiProcess.AbiModuleArg)
+    (args : MultiProcess.Args (.beginModuleArtifact iid arg)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.beginModuleArtifact iid arg)) (out : MultiProcess.Writeback (.beginModuleArtifact iid arg) args ret)
     (h : (m6CoarseBody (.beginModuleArtifact iid arg) args).eval (m6CoarseBody (.beginModuleArtifact iid arg) args).entry cs =
-      .ok ((m6EntryCode (.beginModuleArtifact iid arg) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.beginModuleArtifact iid arg) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.beginModuleArtifact iid arg) (argsM6ToSimple (.beginModuleArtifact iid arg) args) cs =
       .ok (simplePackM6 (.beginModuleArtifact iid arg) (argsM6ToSimple (.beginModuleArtifact iid arg) args) ret
         (writebackM6ToSimple (.beginModuleArtifact iid arg) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
-private theorem m6CoarseBody_pure_commitModuleArtifact_source (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
-    (args : ArgsM6 (.commitModuleArtifact iid cp arg .source)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg .source)) (out : WritebackM6 (.commitModuleArtifact iid cp arg .source) args ret)
+private theorem m6CoarseBody_pure_commitModuleArtifact_source (iid : InputId) (cp : MultiProcess.ModuleTokenId) (arg : MultiProcess.AbiModuleArg)
+    (args : MultiProcess.Args (.commitModuleArtifact iid cp arg .source)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.commitModuleArtifact iid cp arg .source)) (out : MultiProcess.Writeback (.commitModuleArtifact iid cp arg .source) args ret)
     (h : (m6CoarseBody (.commitModuleArtifact iid cp arg .source) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg .source) args).entry cs =
-      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg .source) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.commitModuleArtifact iid cp arg .source) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.commitModuleArtifact iid cp arg .source) (argsM6ToSimple (.commitModuleArtifact iid cp arg .source) args) cs =
       .ok (simplePackM6 (.commitModuleArtifact iid cp arg .source) (argsM6ToSimple (.commitModuleArtifact iid cp arg .source) args) ret
         (writebackM6ToSimple (.commitModuleArtifact iid cp arg .source) args ret out), List.nil) := by
   rcases args with ⟨⟨inp, mcp, rawMod⟩⟩
   rcases out with ⟨inp', raw⟩
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
-    Layered.Stateful.abiProvenance] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
+    Leap.Statement.MultiProcess.abiProvenance] at h ⊢
   exact h
 
-private theorem m6CoarseBody_pure_commitModuleArtifact_standIn (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
-    (args : ArgsM6 (.commitModuleArtifact iid cp arg .standIn)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg .standIn)) (out : WritebackM6 (.commitModuleArtifact iid cp arg .standIn) args ret)
+private theorem m6CoarseBody_pure_commitModuleArtifact_standIn (iid : InputId) (cp : MultiProcess.ModuleTokenId) (arg : MultiProcess.AbiModuleArg)
+    (args : MultiProcess.Args (.commitModuleArtifact iid cp arg .standIn)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.commitModuleArtifact iid cp arg .standIn)) (out : MultiProcess.Writeback (.commitModuleArtifact iid cp arg .standIn) args ret)
     (h : (m6CoarseBody (.commitModuleArtifact iid cp arg .standIn) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg .standIn) args).entry cs =
-      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg .standIn) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.commitModuleArtifact iid cp arg .standIn) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.commitModuleArtifact iid cp arg .standIn) (argsM6ToSimple (.commitModuleArtifact iid cp arg .standIn) args) cs =
       .ok (simplePackM6 (.commitModuleArtifact iid cp arg .standIn) (argsM6ToSimple (.commitModuleArtifact iid cp arg .standIn) args) ret
         (writebackM6ToSimple (.commitModuleArtifact iid cp arg .standIn) args ret out), List.nil) := by
   rcases args with ⟨⟨inp, mcp, rawMod⟩⟩
   rcases out with ⟨inp', raw⟩
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
-    Layered.Stateful.abiProvenance] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
+    Leap.Statement.MultiProcess.abiProvenance] at h ⊢
   exact h
 
-private theorem m6CoarseBody_pure_commitModuleArtifact_stockBootstrap (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg)
-    (args : ArgsM6 (.commitModuleArtifact iid cp arg .stockBootstrap)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg .stockBootstrap)) (out : WritebackM6 (.commitModuleArtifact iid cp arg .stockBootstrap) args ret)
+private theorem m6CoarseBody_pure_commitModuleArtifact_stockBootstrap (iid : InputId) (cp : MultiProcess.ModuleTokenId) (arg : MultiProcess.AbiModuleArg)
+    (args : MultiProcess.Args (.commitModuleArtifact iid cp arg .stockBootstrap)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.commitModuleArtifact iid cp arg .stockBootstrap)) (out : MultiProcess.Writeback (.commitModuleArtifact iid cp arg .stockBootstrap) args ret)
     (h : (m6CoarseBody (.commitModuleArtifact iid cp arg .stockBootstrap) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg .stockBootstrap) args).entry cs =
-      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg .stockBootstrap) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.commitModuleArtifact iid cp arg .stockBootstrap) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.commitModuleArtifact iid cp arg .stockBootstrap) (argsM6ToSimple (.commitModuleArtifact iid cp arg .stockBootstrap) args) cs =
       .ok (simplePackM6 (.commitModuleArtifact iid cp arg .stockBootstrap) (argsM6ToSimple (.commitModuleArtifact iid cp arg .stockBootstrap) args) ret
         (writebackM6ToSimple (.commitModuleArtifact iid cp arg .stockBootstrap) args ret out), List.nil) := by
   rcases args with ⟨⟨inp, mcp, rawMod⟩⟩
   rcases out with ⟨inp', raw⟩
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
-    Layered.Stateful.abiProvenance] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6, SimpleOutputM6,
+    Leap.Statement.MultiProcess.abiProvenance] at h ⊢
   exact h
 
-private theorem m6CoarseBody_pure_commitModuleArtifact (iid : InputId) (cp : ModuleTokenId) (arg : AbiModuleArg) (prov : Model.Provenance)
-    (args : ArgsM6 (.commitModuleArtifact iid cp arg prov)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.commitModuleArtifact iid cp arg prov)) (out : WritebackM6 (.commitModuleArtifact iid cp arg prov) args ret)
+private theorem m6CoarseBody_pure_commitModuleArtifact (iid : InputId) (cp : MultiProcess.ModuleTokenId) (arg : MultiProcess.AbiModuleArg) (prov : Model.Provenance)
+    (args : MultiProcess.Args (.commitModuleArtifact iid cp arg prov)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.commitModuleArtifact iid cp arg prov)) (out : MultiProcess.Writeback (.commitModuleArtifact iid cp arg prov) args ret)
     (h : (m6CoarseBody (.commitModuleArtifact iid cp arg prov) args).eval (m6CoarseBody (.commitModuleArtifact iid cp arg prov) args).entry cs =
-      .ok ((m6EntryCode (.commitModuleArtifact iid cp arg prov) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.commitModuleArtifact iid cp arg prov) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.commitModuleArtifact iid cp arg prov) (argsM6ToSimple (.commitModuleArtifact iid cp arg prov) args) cs =
       .ok (simplePackM6 (.commitModuleArtifact iid cp arg prov) (argsM6ToSimple (.commitModuleArtifact iid cp arg prov) args) ret
         (writebackM6ToSimple (.commitModuleArtifact iid cp arg prov) args ret out), List.nil) := by
@@ -384,133 +384,133 @@ private theorem m6CoarseBody_pure_commitModuleArtifact (iid : InputId) (cp : Mod
   | standIn => exact m6CoarseBody_pure_commitModuleArtifact_standIn iid cp arg args cs ret out h
   | stockBootstrap => exact m6CoarseBody_pure_commitModuleArtifact_stockBootstrap iid cp arg args cs ret out h
 
-private theorem m6CoarseBody_pure_rollbackModuleArtifact (iid : InputId) (cp : ModuleTokenId)
-    (args : ArgsM6 (.rollbackModuleArtifact iid cp)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.rollbackModuleArtifact iid cp)) (out : WritebackM6 (.rollbackModuleArtifact iid cp) args ret)
+private theorem m6CoarseBody_pure_rollbackModuleArtifact (iid : InputId) (cp : MultiProcess.ModuleTokenId)
+    (args : MultiProcess.Args (.rollbackModuleArtifact iid cp)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.rollbackModuleArtifact iid cp)) (out : MultiProcess.Writeback (.rollbackModuleArtifact iid cp) args ret)
     (h : (m6CoarseBody (.rollbackModuleArtifact iid cp) args).eval (m6CoarseBody (.rollbackModuleArtifact iid cp) args).entry cs =
-      .ok ((m6EntryCode (.rollbackModuleArtifact iid cp) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.rollbackModuleArtifact iid cp) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.rollbackModuleArtifact iid cp) (argsM6ToSimple (.rollbackModuleArtifact iid cp) args) cs =
       .ok (simplePackM6 (.rollbackModuleArtifact iid cp) (argsM6ToSimple (.rollbackModuleArtifact iid cp) args) ret
         (writebackM6ToSimple (.rollbackModuleArtifact iid cp) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
-private theorem m6CoarseBody_pure_importModuleArtifact (iid : InputId) (arg : AbiModuleArg) (bytes : List UInt8) (hash : Model.Digest)
-    (args : ArgsM6 (.importModuleArtifact iid arg bytes hash)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.importModuleArtifact iid arg bytes hash)) (out : WritebackM6 (.importModuleArtifact iid arg bytes hash) args ret)
+private theorem m6CoarseBody_pure_importModuleArtifact (iid : InputId) (arg : MultiProcess.AbiModuleArg) (bytes : List UInt8) (hash : Model.Digest)
+    (args : MultiProcess.Args (.importModuleArtifact iid arg bytes hash)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.importModuleArtifact iid arg bytes hash)) (out : MultiProcess.Writeback (.importModuleArtifact iid arg bytes hash) args ret)
     (h : (m6CoarseBody (.importModuleArtifact iid arg bytes hash) args).eval (m6CoarseBody (.importModuleArtifact iid arg bytes hash) args).entry cs =
-      .ok ((m6EntryCode (.importModuleArtifact iid arg bytes hash) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.importModuleArtifact iid arg bytes hash) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.importModuleArtifact iid arg bytes hash) (argsM6ToSimple (.importModuleArtifact iid arg bytes hash) args) cs =
       .ok (simplePackM6 (.importModuleArtifact iid arg bytes hash) (argsM6ToSimple (.importModuleArtifact iid arg bytes hash) args) ret
         (writebackM6ToSimple (.importModuleArtifact iid arg bytes hash) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_writeBootstrap (iid : InputId) (path : String) (secs : List (U32 × Model.Digest)) (tc : Model.Digest)
-    (args : ArgsM6 (.writeBootstrap iid path secs tc)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.writeBootstrap iid path secs tc)) (out : WritebackM6 (.writeBootstrap iid path secs tc) args ret)
+    (args : MultiProcess.Args (.writeBootstrap iid path secs tc)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.writeBootstrap iid path secs tc)) (out : MultiProcess.Writeback (.writeBootstrap iid path secs tc) args ret)
     (h : (m6CoarseBody (.writeBootstrap iid path secs tc) args).eval (m6CoarseBody (.writeBootstrap iid path secs tc) args).entry cs =
-      .ok ((m6EntryCode (.writeBootstrap iid path secs tc) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.writeBootstrap iid path secs tc) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.writeBootstrap iid path secs tc) (argsM6ToSimple (.writeBootstrap iid path secs tc) args) cs =
       .ok (simplePackM6 (.writeBootstrap iid path secs tc) (argsM6ToSimple (.writeBootstrap iid path secs tc) args) ret
         (writebackM6ToSimple (.writeBootstrap iid path secs tc) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_loadBootstrapMapped (bytes : List UInt8) (secs : List (U32 × Model.Digest)) (tc : Model.Digest) (threads : NonZeroUsize)
-    (args : ArgsM6 (.loadBootstrapMapped bytes secs tc threads)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.loadBootstrapMapped bytes secs tc threads)) (out : WritebackM6 (.loadBootstrapMapped bytes secs tc threads) args ret)
+    (args : MultiProcess.Args (.loadBootstrapMapped bytes secs tc threads)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.loadBootstrapMapped bytes secs tc threads)) (out : MultiProcess.Writeback (.loadBootstrapMapped bytes secs tc threads) args ret)
     (h : (m6CoarseBody (.loadBootstrapMapped bytes secs tc threads) args).eval (m6CoarseBody (.loadBootstrapMapped bytes secs tc threads) args).entry cs =
-      .ok ((m6EntryCode (.loadBootstrapMapped bytes secs tc threads) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.loadBootstrapMapped bytes secs tc threads) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.loadBootstrapMapped bytes secs tc threads) (argsM6ToSimple (.loadBootstrapMapped bytes secs tc threads) args) cs =
       .ok (simplePackM6 (.loadBootstrapMapped bytes secs tc threads) (argsM6ToSimple (.loadBootstrapMapped bytes secs tc threads) args) ret
         (writebackM6ToSimple (.loadBootstrapMapped bytes secs tc threads) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_loadBootstrapMappedRoot (bytes : List UInt8) (secs : List (U32 × Model.Digest)) (tc : Model.Digest) (threads : NonZeroUsize)
-    (args : ArgsM6 (.loadBootstrapMappedRoot bytes secs tc threads)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.loadBootstrapMappedRoot bytes secs tc threads)) (out : WritebackM6 (.loadBootstrapMappedRoot bytes secs tc threads) args ret)
+    (args : MultiProcess.Args (.loadBootstrapMappedRoot bytes secs tc threads)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.loadBootstrapMappedRoot bytes secs tc threads)) (out : MultiProcess.Writeback (.loadBootstrapMappedRoot bytes secs tc threads) args ret)
     (h : (m6CoarseBody (.loadBootstrapMappedRoot bytes secs tc threads) args).eval (m6CoarseBody (.loadBootstrapMappedRoot bytes secs tc threads) args).entry cs =
-      .ok ((m6EntryCode (.loadBootstrapMappedRoot bytes secs tc threads) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.loadBootstrapMappedRoot bytes secs tc threads) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.loadBootstrapMappedRoot bytes secs tc threads) (argsM6ToSimple (.loadBootstrapMappedRoot bytes secs tc threads) args) cs =
       .ok (simplePackM6 (.loadBootstrapMappedRoot bytes secs tc threads) (argsM6ToSimple (.loadBootstrapMappedRoot bytes secs tc threads) args) ret
         (writebackM6ToSimple (.loadBootstrapMappedRoot bytes secs tc threads) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_freeze (iid : InputId)
-    (args : ArgsM6 (.freeze iid)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.freeze iid)) (out : WritebackM6 (.freeze iid) args ret)
+    (args : MultiProcess.Args (.freeze iid)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.freeze iid)) (out : MultiProcess.Writeback (.freeze iid) args ret)
     (h : (m6CoarseBody (.freeze iid) args).eval (m6CoarseBody (.freeze iid) args).entry cs =
-      .ok ((m6EntryCode (.freeze iid) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.freeze iid) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.freeze iid) (argsM6ToSimple (.freeze iid) args) cs =
       .ok (simplePackM6 (.freeze iid) (argsM6ToSimple (.freeze iid) args) ret
         (writebackM6ToSimple (.freeze iid) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
-private theorem m6CoarseBody_pure_thaw (fid : FrozenId) (threads : NonZeroUsize)
-    (args : ArgsM6 (.thaw fid threads)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.thaw fid threads)) (out : WritebackM6 (.thaw fid threads) args ret)
+private theorem m6CoarseBody_pure_thaw (fid : MultiProcess.FrozenId) (threads : NonZeroUsize)
+    (args : MultiProcess.Args (.thaw fid threads)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.thaw fid threads)) (out : MultiProcess.Writeback (.thaw fid threads) args ret)
     (h : (m6CoarseBody (.thaw fid threads) args).eval (m6CoarseBody (.thaw fid threads) args).entry cs =
-      .ok ((m6EntryCode (.thaw fid threads) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.thaw fid threads) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.thaw fid threads) (argsM6ToSimple (.thaw fid threads) args) cs =
       .ok (simplePackM6 (.thaw fid threads) (argsM6ToSimple (.thaw fid threads) args) ret
         (writebackM6ToSimple (.thaw fid threads) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
 private theorem m6CoarseBody_pure_checkerPool (nm : String)
-    (args : ArgsM6 (.checkerPool nm)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.checkerPool nm)) (out : WritebackM6 (.checkerPool nm) args ret)
+    (args : MultiProcess.Args (.checkerPool nm)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.checkerPool nm)) (out : MultiProcess.Writeback (.checkerPool nm) args ret)
     (h : (m6CoarseBody (.checkerPool nm) args).eval (m6CoarseBody (.checkerPool nm) args).entry cs =
-      .ok ((m6EntryCode (.checkerPool nm) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.checkerPool nm) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.checkerPool nm) (argsM6ToSimple (.checkerPool nm) args) cs =
       .ok (simplePackM6 (.checkerPool nm) (argsM6ToSimple (.checkerPool nm) args) ret
         (writebackM6ToSimple (.checkerPool nm) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
-private theorem m6CoarseBody_pure_cloneCheckers (pid : PoolId)
-    (args : ArgsM6 (.cloneCheckers pid)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.cloneCheckers pid)) (out : WritebackM6 (.cloneCheckers pid) args ret)
+private theorem m6CoarseBody_pure_cloneCheckers (pid : MultiProcess.PoolId)
+    (args : MultiProcess.Args (.cloneCheckers pid)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.cloneCheckers pid)) (out : MultiProcess.Writeback (.cloneCheckers pid) args ret)
     (h : (m6CoarseBody (.cloneCheckers pid) args).eval (m6CoarseBody (.cloneCheckers pid) args).entry cs =
-      .ok ((m6EntryCode (.cloneCheckers pid) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.cloneCheckers pid) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.cloneCheckers pid) (argsM6ToSimple (.cloneCheckers pid) args) cs =
       .ok (simplePackM6 (.cloneCheckers pid) (argsM6ToSimple (.cloneCheckers pid) args) ret
         (writebackM6ToSimple (.cloneCheckers pid) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, Implementation.lift,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   rw [← Body.lift_eval]
   exact h
 
-private theorem m6CoarseBody_pure_bindCheckers (iid : InputId) (pid : PoolId)
-    (args : ArgsM6 (.bindCheckers iid pid)) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 (.bindCheckers iid pid)) (out : WritebackM6 (.bindCheckers iid pid) args ret)
+private theorem m6CoarseBody_pure_bindCheckers (iid : InputId) (pid : MultiProcess.PoolId)
+    (args : MultiProcess.Args (.bindCheckers iid pid)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.bindCheckers iid pid)) (out : MultiProcess.Writeback (.bindCheckers iid pid) args ret)
     (h : (m6CoarseBody (.bindCheckers iid pid) args).eval (m6CoarseBody (.bindCheckers iid pid) args).entry cs =
-      .ok ((m6EntryCode (.bindCheckers iid pid) args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode (.bindCheckers iid pid) args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry (.bindCheckers iid pid) (argsM6ToSimple (.bindCheckers iid pid) args) cs =
       .ok (simplePackM6 (.bindCheckers iid pid) (argsM6ToSimple (.bindCheckers iid pid) args) ret
         (writebackM6ToSimple (.bindCheckers iid pid) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, Implementation.lift,
-    m6CoarseBody, m6EntryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   rw [← Body.lift_eval]
   exact h
 
 /-- Evaluating `m6CoarseBody` yields an evaluation of `pureM6Program.entry`. -/
-theorem m6CoarseBody_pure (c : CallM6) (args : ArgsM6 c) (cs : Cursor pureSignature)
-    (ret : CallReturnM6 c) (out : WritebackM6 c args ret)
+theorem m6CoarseBody_pure (c : MultiProcess.Call) (args : MultiProcess.Args c) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn c) (out : MultiProcess.Writeback c args ret)
     (h : (m6CoarseBody c args).eval (m6CoarseBody c args).entry cs =
-      .ok ((m6EntryCode c args).pack ⟨ret, out⟩, List.nil)) :
+      .ok ((MultiProcess.entryCode c args).pack ⟨ret, out⟩, List.nil)) :
     pureM6Program.entry c (argsM6ToSimple c args) cs =
       .ok (simplePackM6 c (argsM6ToSimple c args) ret (writebackM6ToSimple c args ret out), List.nil) := by
   cases c with
@@ -532,15 +532,15 @@ theorem m6CoarseBody_pure (c : CallM6) (args : ArgsM6 c) (cs : Cursor pureSignat
   | bindCheckers iid pid => exact m6CoarseBody_pure_bindCheckers iid pid args cs ret out h
 
 /-- Every M6 entry body admits the same histories as its expanded coarse body. -/
-theorem m6Entry_sameHistories (c : CallM6) (args : ArgsM6 c) :
-    Body.SameHistories (m6EntryCode c args).body ((m6CoarseBody c args).expand Twin.fineOp) := by
+theorem m6Entry_sameHistories (c : MultiProcess.Call) (args : MultiProcess.Args c) :
+    Body.SameHistories (MultiProcess.entryCode c args).body ((m6CoarseBody c args).expand Twin.fineOp) := by
   cases c with
   | session sc => exact sessionEntry_sameHistories sc args.down
   | cloneCheckers _ =>
-    dsimp only [m6EntryCode, m6CoarseBody]
+    dsimp only [MultiProcess.entryCode, m6CoarseBody]
     exact (Body.expand_lift _ Twin.fineOp).symm
   | bindCheckers _ _ =>
-    dsimp only [m6EntryCode, m6CoarseBody]
+    dsimp only [MultiProcess.entryCode, m6CoarseBody]
     exact (Body.expand_lift _ Twin.fineOp).symm
   | _ => same_histories
 
@@ -551,7 +551,7 @@ def m6NonFileSite : PureSite → Bool
   | _ => true
 
 /-- Every M6 entry other than `writeBootstrap` reads no file-staging or rename sites. -/
-theorem m6CoarseBody_nonFile (c : CallM6) (args : ArgsM6 c)
+theorem m6CoarseBody_nonFile (c : MultiProcess.Call) (args : MultiProcess.Args c)
     (h : ∀ iid p secs tc, c ≠ .writeBootstrap iid p secs tc) :
     (m6CoarseBody c args).ReadsWithin (fun s => m6NonFileSite s = true) := by
   cases c with
@@ -570,14 +570,14 @@ theorem m6CoarseBody_nonFile (c : CallM6) (args : ArgsM6 c)
   | _ => reads_within
 
 /-- Every M6 entry with `CallM6.targetInput c = none` reads no `.nextCheckpoint` site. -/
-theorem m6CoarseBody_noTarget_noDraw (c : CallM6) (args : ArgsM6 c)
-    (h : CallM6.targetInput c = none) :
+theorem m6CoarseBody_noTarget_noDraw (c : MultiProcess.Call) (args : MultiProcess.Args c)
+    (h : MultiProcess.Call.targetInput c = none) :
     (m6CoarseBody c args).ReadsWithin (fun (s : PureSite) => s ≠ .nextCheckpoint) := by
   cases c with
   | session sc =>
     cases sc with
     | newInput _ => reads_within
-    | _ => simp only [CallM6.targetInput, Leap.Statement.Call.targetInput] at h; cases h
+    | _ => simp only [MultiProcess.Call.targetInput, Leap.Statement.Call.targetInput] at h; cases h
   | newRoot _ => reads_within
   | loadBootstrapMapped _ _ _ _ => reads_within
   | loadBootstrapMappedRoot _ _ _ _ => reads_within
@@ -586,7 +586,7 @@ theorem m6CoarseBody_noTarget_noDraw (c : CallM6) (args : ArgsM6 c)
   | cloneCheckers _ =>
     dsimp only [m6CoarseBody]
     exact Body.ReadsWithin.lift _
-  | _ => simp [CallM6.targetInput] at h
+  | _ => simp [MultiProcess.Call.targetInput] at h
 
 /-- `write_bootstrap`'s fine body reads no `.atomicUpdate` site. -/
 theorem writeBootstrap_noAtomicUpdate (inp : parse.Input) (dest : std.path.Path)
@@ -650,19 +650,19 @@ theorem writeBootstrap_ok_quiescent {inp : parse.Input} {dest : std.path.Path}
 /-! ### 3. Replayed `ConcurrentRuntimeM6` states, realized coarse cursor, and `FineRowOK` -/
 
 /-- The sequence of `Resources` along a `ConcurrentRuntimeM6`'s boundary replay. -/
-noncomputable def m6States (σ : ConcurrentRuntimeM6) : Nat → Resources σ.code σ.p :=
+noncomputable def m6States (σ : MultiProcess.ConcurrentRuntime) : Nat → Resources σ.code σ.p :=
   Classical.choose σ.replay.states
 
-theorem m6States_zero (σ : ConcurrentRuntimeM6) : m6States σ 0 = σ.base :=
+theorem m6States_zero (σ : MultiProcess.ConcurrentRuntime) : m6States σ 0 = σ.base :=
   (Classical.choose_spec σ.replay.states).1
 
-theorem m6States_step (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length) :
-    BoundaryStep (m6PublicOps σ.p) σ.atom (σ.log.take j) (m6States σ j) σ.log[j] (m6States σ (j + 1)) := by
+theorem m6States_step (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length) :
+    BoundaryStep (MultiProcess.publicOps σ.p) σ.atom (σ.log.take j) (m6States σ j) σ.log[j] (m6States σ (j + 1)) := by
   unfold m6States
   simpa using (Classical.choose_spec σ.replay.states).2 j hj
 
 /-- Activation stack history along `σ.log.take j`. -/
-theorem m6History (σ : ConcurrentRuntimeM6) : ∀ j, j ≤ σ.log.length →
+theorem m6History (σ : MultiProcess.ConcurrentRuntime) : ∀ j, j ≤ σ.log.length →
     ActivationHistory (σ.log.take j) (m6States σ j).activations := by
   intro j
   induction j with
@@ -676,8 +676,8 @@ theorem m6History (σ : ConcurrentRuntimeM6) : ∀ j, j ≤ σ.log.length →
     exact (ih (by omega)).step (m6States_step σ (by omega)).stack
 
 /-- At a `leaveABI` label `σ.log[j]`, the returning activation's `.abi` frame sits on its lane stack. -/
-theorem m6AbiMemAtLeave (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+theorem m6AbiMemAtLeave (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
     ∃ anc f u drops, ⟨owner, anc, .abi c a, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane := by
   have hstep := (m6States_step σ hj).stack
@@ -687,7 +687,7 @@ theorem m6AbiMemAtLeave (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.le
   generalize (m6States σ j).activations.stack owner.lane = st at hcur
   generalize (m6States σ (j + 1)).activations.stack owner.lane = af at hcur
   generalize (m6States σ (j + 1)).activations.nextTicket = nx at hcur
-  generalize hop : (some (.leave c a ret out) : Option (Bracket m6ABI σ.p)) = op at hcur
+  generalize hop : (some (.leave c a ret out) : Option (Bracket MultiProcess.abi σ.p)) = op at hcur
   cases hcur with
   | leave _ =>
     cases hop
@@ -695,11 +695,11 @@ theorem m6AbiMemAtLeave (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.le
   | _ => cases hop
 
 /-- At a `leaveABI` label `σ.log[j]`, the pinned M6 entry code finished on `owner`'s binds before `j`. -/
-theorem m6FinishedAtLeave (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+theorem m6FinishedAtLeave (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
-    (m6EntryCode c a).body.finished (bindEvents owner (σ.log.take j))
-      ((m6EntryCode c a).pack ⟨ret, out⟩) := by
+    (MultiProcess.entryCode c a).body.finished (bindEvents owner (σ.log.take j))
+      ((MultiProcess.entryCode c a).pack ⟨ret, out⟩) := by
   have step := (m6States_step σ hj).stack
   rw [hl] at step
   have h := step.finished_abi (m6History σ j (Nat.le_of_lt hj))
@@ -708,10 +708,10 @@ theorem m6FinishedAtLeave (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.
   simpa [Entry.events, Entry.resourceLeaf] using h
 
 /-- Realized coarse cursor of a returning M6 call at `σ.log[j]`. -/
-theorem m6CoarseCursor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+theorem m6CoarseCursor (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
-    ∃ cs, (m6CoarseBody c a).eval (m6CoarseBody c a).entry cs = .ok ((m6EntryCode c a).pack ⟨ret, out⟩, List.nil) ∧
+    ∃ cs, (m6CoarseBody c a).eval (m6CoarseBody c a).entry cs = .ok ((MultiProcess.entryCode c a).pack ⟨ret, out⟩, List.nil) ∧
       RealizedBy Twin.fineOp (cursorFor owner (σ.log.take j)) cs List.nil := by
   have hfin := (m6Entry_sameHistories c a).finished_iff.1 (m6FinishedAtLeave σ hj hl)
   have hev := Body.finished_eval hfin List.nil
@@ -720,7 +720,7 @@ theorem m6CoarseCursor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.len
   exact Body.expand_split hev
 
 /-- Every fine reply in `cursorFor owner (σ.log.take j)` satisfies `FineRowOK`. -/
-theorem m6Cursor_fineRowOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j ≤ σ.log.length)
+theorem m6Cursor_fineRowOK (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j ≤ σ.log.length)
     (owner : Activation σ.p) : AllReplies FineRowOK (cursorFor owner (σ.log.take j)) := by
   intro rep hmem
   unfold cursorFor at hmem
@@ -749,16 +749,16 @@ theorem m6Cursor_fineRowOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j ≤ σ.l
 /-! ### 4. M6 leave/enter positions, checkpoint draws, and `SimpleStepsM6` fold -/
 
 /-- Whether a label is an M6 `leaveABI`. -/
-def isLeaveM6 {p : Nat} : Option (Label m6ABI p) → Bool
+def isLeaveM6 {p : Nat} : Option (Label MultiProcess.abi p) → Bool
   | some ⟨_, .leaveABI ..⟩ => true
   | _ => false
 
 /-- Position in `σ.log` of the `k`-th `leaveABI` label. -/
-def m6LeavePos (σ : ConcurrentRuntimeM6) (k : Nat) : Nat :=
+def m6LeavePos (σ : MultiProcess.ConcurrentRuntime) (k : Nat) : Nat :=
   ((List.range σ.log.length).filter fun j => isLeaveM6 σ.log[j]?).getD k 0
 
 /-- Position of the matching `enterABI` for the M6 call leaving at `j`. -/
-def m6EnterPos (σ : ConcurrentRuntimeM6) (j : Nat) : Nat :=
+def m6EnterPos (σ : MultiProcess.ConcurrentRuntime) (j : Nat) : Nat :=
   ((List.range j).filter fun e =>
     match σ.log[e]?, σ.log[j]? with
     | some l, some l' =>
@@ -768,10 +768,10 @@ def m6EnterPos (σ : ConcurrentRuntimeM6) (j : Nat) : Nat :=
     | _, _ => false).getLastD 0
 
 /-- Successful checkpoint draws of the M6 call leaving at position `j`, in log order. -/
-def m6CallDraws (σ : ConcurrentRuntimeM6) (j : Nat) : Draws :=
+def m6CallDraws (σ : MultiProcess.ConcurrentRuntime) (j : Nat) : Draws :=
   match σ.log[j]? with
   | some ⟨owner, .leaveABI c _ _ _⟩ =>
-    match CallM6.targetInput c with
+    match MultiProcess.Call.targetInput c with
     | some iid =>
       ((σ.log.take j).drop (m6EnterPos σ j + 1)).filterMap fun l =>
         match l.drawEvent with
@@ -782,18 +782,18 @@ def m6CallDraws (σ : ConcurrentRuntimeM6) (j : Nat) : Draws :=
   | _ => []
 
 /-- Draws of all M6 calls returning before the `k`-th, newest first. -/
-def m6DrawsBefore (σ : ConcurrentRuntimeM6) : Nat → Draws
+def m6DrawsBefore (σ : MultiProcess.ConcurrentRuntime) : Nat → Draws
   | 0 => []
   | k + 1 => (m6CallDraws σ (m6LeavePos σ k)).reverse ++ m6DrawsBefore σ k
 
 /-- `projectLeaveReturnsM6` splits additively over append. -/
-private theorem projectLeaveReturnsM6_append {p : Nat} (xs ys : List (Label m6ABI p)) :
-    projectLeaveReturnsM6 (xs ++ ys) = projectLeaveReturnsM6 xs ++ projectLeaveReturnsM6 ys := by
-  unfold projectLeaveReturnsM6
+private theorem projectLeaveReturnsM6_append {p : Nat} (xs ys : List (Label MultiProcess.abi p)) :
+    MultiProcess.projectLeaveReturns (xs ++ ys) = MultiProcess.projectLeaveReturns xs ++ MultiProcess.projectLeaveReturns ys := by
+  unfold MultiProcess.projectLeaveReturns
   exact List.filterMap_append
 
-private theorem projectLeaveReturnsM6_length {p : Nat} (log : List (Label m6ABI p)) :
-    (projectLeaveReturnsM6 log).length = ((List.range log.length).filter fun j => isLeaveM6 log[j]?).length := by
+private theorem projectLeaveReturnsM6_length {p : Nat} (log : List (Label MultiProcess.abi p)) :
+    (MultiProcess.projectLeaveReturns log).length = ((List.range log.length).filter fun j => isLeaveM6 log[j]?).length := by
   induction log using List.reverseRecOn with
   | nil => rfl
   | append_singleton l x ih =>
@@ -812,10 +812,10 @@ private theorem projectLeaveReturnsM6_length {p : Nat} (log : List (Label m6ABI 
 
 /-- If `σ.log = pre ++ [l] ++ post` with `isLeaveM6 (some l) = true` and `(projectLeaveReturnsM6 pre).length = k`,
 then `m6LeavePos σ k = pre.length`. -/
-private theorem m6LeavePos_of_split (σ : ConcurrentRuntimeM6) {pre post : List (Label m6ABI σ.p)}
-    {l : Label m6ABI σ.p} {k : Nat}
+private theorem m6LeavePos_of_split (σ : MultiProcess.ConcurrentRuntime) {pre post : List (Label MultiProcess.abi σ.p)}
+    {l : Label MultiProcess.abi σ.p} {k : Nat}
     (hsplit : σ.log = pre ++ l :: post) (hl : isLeaveM6 (some l) = true)
-    (hk : (projectLeaveReturnsM6 pre).length = k) :
+    (hk : (MultiProcess.projectLeaveReturns pre).length = k) :
     m6LeavePos σ k = pre.length := by
   unfold m6LeavePos
   have hlen : σ.log.length = pre.length + 1 + post.length := by
@@ -845,16 +845,16 @@ private theorem m6LeavePos_of_split (σ : ConcurrentRuntimeM6) {pre post : List 
   simp [hk_eq]
 
 /-- `endStateM6 (pref.take (k + 1)) = pref[k].post`. -/
-private theorem endStateM6_take_succ {pref : List CallEventM6} {k : Nat} (hk : k < pref.length) :
-    endStateM6 (pref.take (k + 1)) = (pref[k]'hk).post := by
-  unfold endStateM6
+private theorem endStateM6_take_succ {pref : List MultiProcess.CallEvent} {k : Nat} (hk : k < pref.length) :
+    MultiProcess.endState (pref.take (k + 1)) = (pref[k]'hk).post := by
+  unfold MultiProcess.endState
   rw [List.take_succ_eq_append_getElem hk, List.getLast?_append_of_ne_nil _ (List.cons_ne_nil _ _)]
   rfl
 
 /-- Fold per-event `SimpleStepM6` proofs along `pref` into `SimpleHost.RunsM6Of pureM6Program relied`. -/
 theorem execToConcurrentM6_runsOf_of_steps {b : BuildIdentity} {relied : Nat → Prop}
-    {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
-    (hconc : ExecToConcurrentM6 b relied pref σ)
+    {pref : List MultiProcess.CallEvent} {σ : MultiProcess.ConcurrentRuntime}
+    (hconc : MultiProcess.ExecToConcurrent b relied pref σ)
     (hstep : ∀ (k : Nat) (hk : k < pref.length),
       SimpleStepM6 pureM6Program (relied k)
         (m6DrawsBefore σ k) (pref[k]'hk).pre.toSimple
@@ -862,8 +862,8 @@ theorem execToConcurrentM6_runsOf_of_steps {b : BuildIdentity} {relied : Nat →
         (pref[k]'hk).post.toSimple (m6DrawsBefore σ (k + 1))) :
     SimpleHost.RunsM6Of pureM6Program relied (pref.map fun ev => ⟨ev.call, ev.ret⟩) := by
   have suffix : ∀ m k, k + m = pref.length →
-      SimpleStepsM6 pureM6Program relied k (endStateM6 (pref.take k)).toSimple (m6DrawsBefore σ k)
-        ((pref.map fun ev => (⟨ev.call, ev.ret⟩ : EventM6)).drop k) := by
+      SimpleStepsM6 pureM6Program relied k (MultiProcess.endState (pref.take k)).toSimple (m6DrawsBefore σ k)
+        ((pref.map fun ev => (⟨ev.call, ev.ret⟩ : MultiProcess.Event)).drop k) := by
     intro m
     induction m with
     | zero =>
@@ -873,22 +873,22 @@ theorem execToConcurrentM6_runsOf_of_steps {b : BuildIdentity} {relied : Nat →
     | succ m ih =>
       intro k hk
       have hlt : k < pref.length := by omega
-      have hdrop : (pref.map fun ev => (⟨ev.call, ev.ret⟩ : EventM6)).drop k =
+      have hdrop : (pref.map fun ev => (⟨ev.call, ev.ret⟩ : MultiProcess.Event)).drop k =
           ⟨(pref[k]'hlt).call, (pref[k]'hlt).ret⟩ ::
-          ((pref.map fun ev => (⟨ev.call, ev.ret⟩ : EventM6)).drop (k + 1)) := by
+          ((pref.map fun ev => (⟨ev.call, ev.ret⟩ : MultiProcess.Event)).drop (k + 1)) := by
         rw [List.drop_eq_getElem_cons (by simp; omega)]
         simp
       rw [hdrop]
-      have hpre_eq : (pref[k]'hlt).pre = (pref[k]'hlt).hostObs.apply (endStateM6 (pref.take k)) :=
+      have hpre_eq : (pref[k]'hlt).pre = (pref[k]'hlt).hostObs.apply (MultiProcess.endState (pref.take k)) :=
         (hconc.2.2 k hlt).1
-      have hops : SimpleStateM6.AfterCallerOps (endStateM6 (pref.take k)).toSimple (pref[k]'hlt).pre.toSimple := by
+      have hops : SimpleStateM6.AfterCallerOps (MultiProcess.endState (pref.take k)).toSimple (pref[k]'hlt).pre.toSimple := by
         rw [hpre_eq]
         exact hostObsM6_apply_afterCallerOps _ _
       refine .cons hops (hstep k hlt) ?_
       have htail := ih (k + 1) (by omega)
       rwa [endStateM6_take_succ hlt] at htail
   have h0 := suffix pref.length 0 (by omega)
-  simp only [List.take_zero, endStateM6, List.getLast?_nil, hostStateM6_empty_toSimple,
+  simp only [List.take_zero, MultiProcess.endState, List.getLast?_nil, hostStateM6_empty_toSimple,
     m6DrawsBefore, List.drop_zero] at h0
   exact h0
 
@@ -1008,7 +1008,7 @@ private theorem m6StepsTo_expand_op_done {σ τ : Signature} {α : Type} {b : Bo
 /-! ### 6. Live worker-handle provenance (`M6LiveHandle`) and `.checkersRun` -/
 
 /-- The mutex cell counter never decreases along a `ConcurrentRuntimeM6` replay. -/
-theorem m6MutexNext_mono (σ : ConcurrentRuntimeM6) {i j : Nat} (hij : i ≤ j) (hj : j ≤ σ.log.length) :
+theorem m6MutexNext_mono (σ : MultiProcess.ConcurrentRuntime) {i j : Nat} (hij : i ≤ j) (hj : j ≤ σ.log.length) :
     (m6States σ i).cells.stdMutexes.nextId ≤ (m6States σ j).cells.stdMutexes.nextId := by
   induction j, hij using Nat.le_induction with
   | base => exact Nat.le_refl _
@@ -1030,7 +1030,7 @@ private theorem cellStep_mutexNew_handle {A : ABI} {p : Nat} {atom : AtomicExecu
   simpa [StdMutexState.alloc, StdMutexState.set] using this
 
 /-- Two pool handles created at different log positions in `σ` hold distinct mutex cells. -/
-theorem m6Handle_cells_ne (σ : ConcurrentRuntimeM6) {i j : Nat} (hij : i < j)
+theorem m6Handle_cells_ne (σ : MultiProcess.ConcurrentRuntime) {i j : Nat} (hij : i < j)
     {act₁ act₂ : Activation σ.p} {a₁ a₂ : Arg (.mutexNew .handle)}
     {m₁ m₂ : Reply (.mutexNew .handle)} {tk₁ tk₂ : Nat}
     (h₁ : σ.log[i]? = some ⟨act₁, .returnSite ⟨.mutexNew .handle, a₁, m₁, tk₁⟩⟩)
@@ -1049,7 +1049,7 @@ theorem m6Handle_cells_ne (σ : ConcurrentRuntimeM6) {i j : Nat} (hij : i < j)
 
 /-- Provenance witness for a live worker handle `(h, work)` created by `owner`'s `.checkersRun`
 inside `(m6CoarseBody c0 a0).expand Twin.fineOp`. -/
-structure M6LiveHandle (σ : ConcurrentRuntimeM6) (owner : Activation σ.p) (c0 : CallM6) (a0 : ArgsM6 c0)
+structure M6LiveHandle (σ : MultiProcess.ConcurrentRuntime) (owner : Activation σ.p) (c0 : MultiProcess.Call) (a0 : MultiProcess.Args c0)
     (h : WorkHandle) (work : parse.Work) where
   channelPos : Nat
   mutexPos : Nat
@@ -1073,9 +1073,9 @@ structure M6LiveHandle (σ : ConcurrentRuntimeM6) (owner : Activation σ.p) (c0 
     (.inOp .checkersRun (checkers, work) cont (Twin.fineOp .checkersRun (checkers, work)).entry) List.nil
 
 /-- Construct an `M6LiveHandle` witness and advance `p_cur` at a `.checkersRun` returning `.Ok h`. -/
-theorem m6CheckersRun_liveHandle (σ : ConcurrentRuntimeM6)
+theorem m6CheckersRun_liveHandle (σ : MultiProcess.ConcurrentRuntime)
     {j p_cur : Nat} (hpj : p_cur ≤ j) (hj : j ≤ σ.log.length)
-    {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
+    {owner : Activation σ.p} {c0 : MultiProcess.Call} {a0 : MultiProcess.Args c0}
     {c : parse.checkers.Checkers} {work : parse.Work}
     {res : PureSite.Reply .checkersRun → (m6CoarseBody c0 a0).Frame}
     (hsteps_cur : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step
@@ -1102,9 +1102,9 @@ theorem m6CheckersRun_liveHandle (σ : ConcurrentRuntimeM6)
     show p_cur ≤ p_mx by omega, Nat.lt_succ_self p_mx, by omega, hrem_mx⟩
 
 /-- M6 `(B)` at `.checkersRun`: `ReplyOK.runOk` (handle freshness via `m6Handle_cells_ne`) and `ReplyOK.runErr`. -/
-theorem m6CheckersRun_replyOK (σ : ConcurrentRuntimeM6)
+theorem m6CheckersRun_replyOK (σ : MultiProcess.ConcurrentRuntime)
     {j p_cur : Nat} (hpj : p_cur ≤ j) (hj : j ≤ σ.log.length)
-    {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
+    {owner : Activation σ.p} {c0 : MultiProcess.Call} {a0 : MultiProcess.Args c0}
     {c : parse.checkers.Checkers} {work : parse.Work}
     {res : PureSite.Reply .checkersRun → (m6CoarseBody c0 a0).Frame}
     (hsteps_cur : StepsTo ((m6CoarseBody c0 a0).expand Twin.fineOp).step
@@ -1150,22 +1150,22 @@ theorem m6CheckersRun_replyOK (σ : ConcurrentRuntimeM6)
 /-! ### `PagesABI` instance for `m6ABI` -/
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private def m6HostStateOK (P : PagesPred) (st : HostStateM6) : Prop :=
+private def m6HostStateOK (P : PagesPred) (st : MultiProcess.HostState) : Prop :=
   (∀ iid inp, st.inputs iid = some inp → InputOK P inp) ∧
   (∀ fid fr, st.frozens fid = some fr → FrozenOK P fr)
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6HostStateOK_empty (P : PagesPred) : m6HostStateOK P HostStateM6.empty :=
+private theorem m6HostStateOK_empty (P : PagesPred) : m6HostStateOK P MultiProcess.HostState.empty :=
   ⟨fun _ _ h => (by cases h), fun _ _ h => (by cases h)⟩
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6HostStateOK_mono {P Q : PagesPred} (h : PagesPred.Le P Q) {st : HostStateM6}
+private theorem m6HostStateOK_mono {P Q : PagesPred} (h : PagesPred.Le P Q) {st : MultiProcess.HostState}
     (hs : m6HostStateOK P st) : m6HostStateOK Q st :=
   ⟨fun iid inp hi => InputOK.mono h (hs.1 iid inp hi),
    fun fid fr hf => FrozenOK.mono h (hs.2 fid fr hf)⟩
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private def m6ArgsOK (P : PagesPred) : (c : CallM6) → ArgsM6 c → Prop
+private def m6ArgsOK (P : PagesPred) : (c : MultiProcess.Call) → MultiProcess.Args c → Prop
   | .session c, args => sessionArgsOK P c args.down
   | .newRoot _, _ => True
   | .nameNativeModule .., args => InputOK P args.down.val
@@ -1185,7 +1185,7 @@ private def m6ArgsOK (P : PagesPred) : (c : CallM6) → ArgsM6 c → Prop
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
 private theorem m6ArgsOK_mono {P Q : PagesPred} (h : PagesPred.Le P Q)
-    {c : CallM6} {args : ArgsM6 c} (ha : m6ArgsOK P c args) :
+    {c : MultiProcess.Call} {args : MultiProcess.Args c} (ha : m6ArgsOK P c args) :
     m6ArgsOK Q c args := by
   cases c with
   | session sc => exact sessionArgsOK_mono h ha
@@ -1196,7 +1196,7 @@ private theorem m6ArgsOK_mono {P Q : PagesPred} (h : PagesPred.Le P Q)
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
 private def m6RetOK (P : PagesPred) :
-    (c : CallM6) → (args : ArgsM6 c) → (m6EntryCode c args).Output → Prop
+    (c : MultiProcess.Call) → (args : MultiProcess.Args c) → (MultiProcess.entryCode c args).Output → Prop
   | .session c, args, v => sessionRetOK P c args.down v
   | .newRoot _, _, inp => InputOK P inp
   | .nameNativeModule .., _, p => InputOK P p.2
@@ -1215,7 +1215,7 @@ private def m6RetOK (P : PagesPred) :
   | .bindCheckers .., _, inp => InputOK P inp
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6Entry_relOK (P : PagesPred) (c : CallM6) (args : ArgsM6 c)
+private theorem m6Entry_relOK (P : PagesPred) (c : MultiProcess.Call) (args : MultiProcess.Args c)
     (ha : m6ArgsOK P c args) :
     Body.RelOK (A_coarse P) (R_coarse P) (m6RetOK P c args) (m6CoarseBody c args) := by
   cases c with
@@ -1230,8 +1230,8 @@ private theorem m6Entry_relOK (P : PagesPred) (c : CallM6) (args : ArgsM6 c)
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.views.Input.enter_root_view P
         args.down.val ha idx (stringToStr nm args.down.property.1)
-        (Layered.Stateful.abiSlice imports args.down.property.2.1)
-        (Layered.Stateful.abiSlice mask args.down.property.2.2))
+        (Leap.Statement.MultiProcess.abiSlice imports args.down.property.2.1)
+        (Leap.Statement.MultiProcess.abiSlice mask args.down.property.2.2))
   | beginModuleArtifact _ _ =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.artifact.Input.begin_module_artifact P
@@ -1239,7 +1239,7 @@ private theorem m6Entry_relOK (P : PagesPred) (c : CallM6) (args : ArgsM6 c)
   | commitModuleArtifact _ _ _ prov =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.artifact.io.Input.commit_module_artifact P
-        args.down.1 ha args.down.2.1 args.down.2.2.val (abiProvenance prov))
+        args.down.1 ha args.down.2.1 args.down.2.2.val (MultiProcess.abiProvenance prov))
   | rollbackModuleArtifact _ _ =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.artifact.Input.rollback_module_artifact P
@@ -1248,19 +1248,19 @@ private theorem m6Entry_relOK (P : PagesPred) (c : CallM6) (args : ArgsM6 c)
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.artifact.io.Input.import_module_artifact P
         args.down.1 ha args.down.2.1.val
-        (Layered.Stateful.abiBytes bytes args.down.2.2.down)
-        (Layered.Stateful.abiDigest hash))
+        (Leap.Statement.MultiProcess.abiBytes bytes args.down.2.2.down)
+        (Leap.Statement.MultiProcess.abiDigest hash))
   | writeBootstrap _ path secs tc =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ _ => trivial)
       (Leap.Host.PagesRel.Body.Kernel.snapshot.write_bootstrap P
-        args.down.1 ha (pathOfString path)
-        (abiSections secs args.down.2.down) (Layered.Stateful.abiDigest tc))
+        args.down.1 ha (MultiProcess.pathOfString path)
+        (MultiProcess.abiSections secs args.down.2.down) (Leap.Statement.MultiProcess.abiDigest tc))
   | loadBootstrapMapped _ secs tc threads =>
     exact Leap.Host.PagesRel.Body.Kernel.snapshot.load_bootstrap_mapped P
-      args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
+      args.1.val (MultiProcess.abiSections secs args.2.down) (Leap.Statement.MultiProcess.abiDigest tc) threads
   | loadBootstrapMappedRoot _ secs tc threads =>
     exact Leap.Host.PagesRel.Body.Kernel.snapshot.load_bootstrap_mapped_root P
-      args.1.val (abiSections secs args.2.down) (Layered.Stateful.abiDigest tc) threads
+      args.1.val (MultiProcess.abiSections secs args.2.down) (Leap.Statement.MultiProcess.abiDigest tc) threads
   | freeze _ =>
     exact Leap.Host.PagesRel.Body.Kernel.snapshot.thaw.freeze P args.down ha
   | thaw _ threads =>
@@ -1278,75 +1278,75 @@ private theorem m6Entry_relOK (P : PagesPred) (c : CallM6) (args : ArgsM6 c)
       exact ha
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6HostStateOK_updateInput {P : PagesPred} {st : HostStateM6}
+private theorem m6HostStateOK_updateInput {P : PagesPred} {st : MultiProcess.HostState}
     (hs : m6HostStateOK P st) {iid : InputId} {inp : parse.Input} (hi : InputOK P inp) :
     m6HostStateOK P (st.updateInput iid inp) := by
   refine ⟨fun j x hj => ?_, hs.2⟩
-  unfold HostStateM6.updateInput setFnM6 at hj
+  unfold MultiProcess.HostState.updateInput MultiProcess.setFn at hj
   by_cases hje : j = iid
   · simp only [hje, ↓reduceIte] at hj; cases Option.some.inj hj; exact hi
   · simp only [hje, ↓reduceIte] at hj; exact hs.1 j x hj
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6HostStateOK_allocInput {P : PagesPred} {st : HostStateM6}
+private theorem m6HostStateOK_allocInput {P : PagesPred} {st : MultiProcess.HostState}
     (hs : m6HostStateOK P st) {inp : parse.Input} (hi : InputOK P inp) :
     m6HostStateOK P (st.allocInput inp) := by
   refine ⟨fun j x hj => ?_, hs.2⟩
-  unfold HostStateM6.allocInput setFnM6 at hj
+  unfold MultiProcess.HostState.allocInput MultiProcess.setFn at hj
   by_cases hje : j = st.nextInputId
   · simp only [hje, ↓reduceIte] at hj; cases Option.some.inj hj; exact hi
   · simp only [hje, ↓reduceIte] at hj; exact hs.1 j x hj
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6HostStateOK_dropInput {P : PagesPred} {st : HostStateM6}
+private theorem m6HostStateOK_dropInput {P : PagesPred} {st : MultiProcess.HostState}
     (hs : m6HostStateOK P st) {iid : InputId} :
     m6HostStateOK P (st.dropInput iid) := by
   refine ⟨fun j x hj => ?_, hs.2⟩
-  unfold HostStateM6.dropInput setFnM6 at hj
+  unfold MultiProcess.HostState.dropInput MultiProcess.setFn at hj
   by_cases hje : j = iid
   · simp only [hje, ↓reduceIte] at hj; cases hj
   · simp only [hje, ↓reduceIte] at hj; exact hs.1 j x hj
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6HostStateOK_allocFrozen {P : PagesPred} {st : HostStateM6}
+private theorem m6HostStateOK_allocFrozen {P : PagesPred} {st : MultiProcess.HostState}
     (hs : m6HostStateOK P st) {fr : alloc.sync.Arc snapshot.thaw.Frozen} (hf : FrozenOK P fr) :
     m6HostStateOK P (st.allocFrozen fr) := by
   refine ⟨hs.1, fun j x hj => ?_⟩
-  unfold HostStateM6.allocFrozen setFnM6 at hj
+  unfold MultiProcess.HostState.allocFrozen MultiProcess.setFn at hj
   by_cases hje : j = st.nextFrozenId
   · simp only [hje, ↓reduceIte] at hj; cases Option.some.inj hj; exact hf
   · simp only [hje, ↓reduceIte] at hj; exact hs.2 j x hj
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6SessionEnter_ok (P : PagesPred) {st : HostStateM6} {c : Call} {args : SessionArgs c}
-    (hs : m6HostStateOK P st) (hat : sessionArgsAtM6 st c = some args) :
+private theorem m6SessionEnter_ok (P : PagesPred) {st : MultiProcess.HostState} {c : Call} {args : SessionArgs c}
+    (hs : m6HostStateOK P st) (hat : MultiProcess.sessionArgsAt st c = some args) :
     sessionArgsOK P c args := by
   cases c with
   | newInput _ => trivial
-  | strName iid _ s =>
-    simp only [sessionArgsAtM6, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
+  | mkStrName iid _ s =>
+    simp only [MultiProcess.sessionArgsAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
     obtain ⟨x, hx, hsub⟩ := hat
     split at hsub
     · cases Option.some.inj hsub; exact hs.1 iid x hx
     · cases hsub
   | whnfUnder iid ps _ _ | inferUnder iid ps _ _ | defEqUnder iid ps _ _ _ =>
-    simp only [sessionArgsAtM6, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
+    simp only [MultiProcess.sessionArgsAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
     obtain ⟨x, hx, hsub⟩ := hat
     split at hsub
     · cases Option.some.inj hsub; exact hs.1 iid x hx
     · cases hsub
-  | commitCp iid _ | rollbackCp iid _ =>
-    simp only [sessionArgsAtM6, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
+  | commitCheckpoint iid _ | rollbackCheckpoint iid _ =>
+    simp only [MultiProcess.sessionArgsAt, Option.bind_eq_bind, Option.bind_eq_some_iff] at hat
     obtain ⟨x, hx, _, _, hpair⟩ := hat
     cases Option.some.inj hpair
     exact hs.1 iid x hx
-  | numName iid _ _ | level iid _ | node iid _ | declare iid _ | flush iid
-  | checkpoint iid | releaseMem iid | inspect iid _ | viewOp iid _ | takeRelease iid =>
+  | mkNumName iid _ _ | level iid _ | node iid _ | declare iid _ | flush iid
+  | checkpoint iid | releaseCheckingMemory iid | inspect iid _ | viewOp iid _ | takeRelease iid =>
     exact hs.1 iid args hat
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6Enter_ok (P : PagesPred) {st : HostStateM6} {c : CallM6} {args : ArgsM6 c}
-    (hs : m6HostStateOK P st) (hat : m6ArgsAt st c args) :
+private theorem m6Enter_ok (P : PagesPred) {st : MultiProcess.HostState} {c : MultiProcess.Call} {args : MultiProcess.Args c}
+    (hs : m6HostStateOK P st) (hat : MultiProcess.argsAt st c args) :
     m6ArgsOK P c args := by
   cases c with
   | session sc => exact m6SessionEnter_ok P hs hat
@@ -1364,15 +1364,15 @@ private theorem m6Enter_ok (P : PagesPred) {st : HostStateM6} {c : CallM6} {args
   | bindCheckers iid _ => exact hs.1 iid args.down.1 hat.1
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6SessionLeave_ok (P : PagesPred) {st st' : HostStateM6} {c : Call}
+private theorem m6SessionLeave_ok (P : PagesPred) {st st' : MultiProcess.HostState} {c : Call}
     {args : SessionArgs c} {ret : CallReturn c} {out : SessionWriteback c args ret}
     (hs : m6HostStateOK P st)
     (hret : sessionRetOK P c args ((sessionEntryCode c args).pack ⟨ret, out⟩))
-    (hlv : m6SessionLeaveState st c args ret out = some st') :
+    (hlv : MultiProcess.sessionLeaveState st c args ret out = some st') :
     m6HostStateOK P st' := by
   cases c with
   | newInput _ =>
-    dsimp only [m6SessionLeaveState] at hlv
+    dsimp only [MultiProcess.sessionLeaveState] at hlv
     split at hlv
     · cases Option.some.inj hlv; exact m6HostStateOK_allocInput hs hret
     · cases hlv
@@ -1384,7 +1384,7 @@ private theorem m6SessionLeave_ok (P : PagesPred) {st st' : HostStateM6} {c : Ca
       rcases out with ⟨inp', raw⟩
       cases raw with
       | Ok cp =>
-        dsimp only [m6SessionLeaveState] at hlv
+        dsimp only [MultiProcess.sessionLeaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
         · cases hlv
@@ -1394,35 +1394,35 @@ private theorem m6SessionLeave_ok (P : PagesPred) {st st' : HostStateM6} {c : Ca
       cases raw with
       | Ok _ => cases hlv
       | Err e₂ =>
-        dsimp only [m6SessionLeaveState] at hlv
+        dsimp only [MultiProcess.sessionLeaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
         · cases hlv
-  | commitCp iid _ =>
+  | commitCheckpoint iid _ =>
     cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
-  | rollbackCp iid _ =>
+  | rollbackCheckpoint iid _ =>
     cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
   | viewOp iid op =>
     cases op with
     | declarationName _ | displayName _ =>
       cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
-  | strName _ _ _ | numName _ _ _ | level _ _ | node _ _ | declare _ _ | flush _
-  | whnfUnder _ _ _ _ | inferUnder _ _ _ _ | defEqUnder _ _ _ _ _ | releaseMem _ | takeRelease _ =>
+  | mkStrName _ _ _ | mkNumName _ _ _ | level _ _ | node _ _ | declare _ _ | flush _
+  | whnfUnder _ _ _ _ | inferUnder _ _ _ _ | defEqUnder _ _ _ _ _ | releaseCheckingMemory _ | takeRelease _ =>
     cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem loadLeaveState_ok (P : PagesPred) {st st' : HostStateM6}
-    {ret : core.result.Result InputId IoError}
-    {raw : core.result.Result parse.Input IoError}
+private theorem loadLeaveState_ok (P : PagesPred) {st st' : MultiProcess.HostState}
+    {ret : core.result.Result InputId MultiProcess.IoError}
+    {raw : core.result.Result parse.Input MultiProcess.IoError}
     (hs : m6HostStateOK P st)
     (hret : CoreResultOK (InputOK P) (fun _ => True) raw)
-    (hlv : loadLeaveState st ret raw = some st') :
+    (hlv : MultiProcess.loadLeaveState st ret raw = some st') :
     m6HostStateOK P st' := by
   cases ret with
   | Ok j =>
     cases raw with
     | Ok inp' =>
-      dsimp only [loadLeaveState] at hlv
+      dsimp only [MultiProcess.loadLeaveState] at hlv
       split at hlv
       · cases Option.some.inj hlv; exact m6HostStateOK_allocInput hs hret
       · cases hlv
@@ -1431,22 +1431,22 @@ private theorem loadLeaveState_ok (P : PagesPred) {st st' : HostStateM6}
     cases raw with
     | Ok _ => cases hlv
     | Err e' =>
-      dsimp only [loadLeaveState] at hlv
+      dsimp only [MultiProcess.loadLeaveState] at hlv
       split at hlv
       · cases Option.some.inj hlv; exact hs
       · cases hlv
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
-    {args : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c args ret}
+private theorem m6Leave_ok (P : PagesPred) {st st' : MultiProcess.HostState} {c : MultiProcess.Call}
+    {args : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c args ret}
     (hs : m6HostStateOK P st)
-    (hret : m6RetOK P c args ((m6EntryCode c args).pack ⟨ret, out⟩))
-    (hlv : m6LeaveState st c args ret out = some st') :
+    (hret : m6RetOK P c args ((MultiProcess.entryCode c args).pack ⟨ret, out⟩))
+    (hlv : MultiProcess.leaveState st c args ret out = some st') :
     m6HostStateOK P st' := by
   cases c with
   | session sc => exact m6SessionLeave_ok P hs hret hlv
   | newRoot _ | thaw _ _ =>
-    dsimp only [m6LeaveState] at hlv
+    dsimp only [MultiProcess.leaveState] at hlv
     split at hlv
     · cases Option.some.inj hlv; exact m6HostStateOK_allocInput hs hret
     · cases hlv
@@ -1458,7 +1458,7 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
     | Ok m =>
       cases raw with
       | Ok cp =>
-        dsimp only [m6LeaveState] at hlv
+        dsimp only [MultiProcess.leaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
         · cases hlv
@@ -1467,7 +1467,7 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
       cases raw with
       | Ok _ => cases hlv
       | Err e' =>
-        dsimp only [m6LeaveState] at hlv
+        dsimp only [MultiProcess.leaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
         · cases hlv
@@ -1477,7 +1477,7 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
     | Ok r =>
       cases raw with
       | Ok sec =>
-        dsimp only [m6LeaveState] at hlv
+        dsimp only [MultiProcess.leaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
         · cases hlv
@@ -1486,7 +1486,7 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
       cases raw with
       | Ok _ => cases hlv
       | Err e' =>
-        dsimp only [m6LeaveState] at hlv
+        dsimp only [MultiProcess.leaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
         · cases hlv
@@ -1496,7 +1496,7 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
     | Ok p =>
       cases raw with
       | Ok rp =>
-        dsimp only [m6LeaveState] at hlv
+        dsimp only [MultiProcess.leaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
         · cases hlv
@@ -1505,7 +1505,7 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
       cases raw with
       | Ok _ => cases hlv
       | Err e' =>
-        dsimp only [m6LeaveState] at hlv
+        dsimp only [MultiProcess.leaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
         · cases hlv
@@ -1519,7 +1519,7 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
       cases out with
       | Ok _ => cases hlv
       | Err e' =>
-        dsimp only [m6LeaveState] at hlv
+        dsimp only [MultiProcess.leaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact hs
         · cases hlv
@@ -1530,7 +1530,7 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
     | Ok fid =>
       cases out with
       | Ok fr =>
-        dsimp only [m6LeaveState] at hlv
+        dsimp only [MultiProcess.leaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv
           exact m6HostStateOK_allocFrozen (m6HostStateOK_dropInput hs) hret
@@ -1541,12 +1541,12 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
       | Ok _ => cases hlv
       | Err p =>
         rcases p with ⟨e', inp'⟩
-        dsimp only [m6LeaveState] at hlv
+        dsimp only [MultiProcess.leaveState] at hlv
         split at hlv
         · cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
         · cases hlv
   | checkerPool _ | cloneCheckers _ =>
-    dsimp only [m6LeaveState] at hlv
+    dsimp only [MultiProcess.leaveState] at hlv
     split at hlv
     · cases Option.some.inj hlv; exact hs
     · cases hlv
@@ -1556,8 +1556,8 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : HostStateM6} {c : CallM6}
     exact m6HostStateOK_updateInput hs hret
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
-private theorem m6Drop_ok (P : PagesPred) {st : HostStateM6} {d : DropM6}
-    (hs : m6HostStateOK P st) : m6HostStateOK P (m6DropState st d) := by
+private theorem m6Drop_ok (P : PagesPred) {st : MultiProcess.HostState} {d : MultiProcess.Drop}
+    (hs : m6HostStateOK P st) : m6HostStateOK P (MultiProcess.dropState st d) := by
   cases d with
   | input iid => exact m6HostStateOK_dropInput hs
   | token _ => exact hs
@@ -1565,14 +1565,14 @@ private theorem m6Drop_ok (P : PagesPred) {st : HostStateM6} {d : DropM6}
   | pool _ => exact hs
   | frozen fid =>
     refine ⟨hs.1, fun j x hj => ?_⟩
-    unfold m6DropState setFnM6 at hj
+    unfold MultiProcess.dropState MultiProcess.setFn at hj
     by_cases hje : j = fid
     · simp only [hje, ↓reduceIte] at hj; cases hj
     · simp only [hje, ↓reduceIte] at hj; exact hs.2 j x hj
 
 open Leap.Host.PagesRel Leap.Host.PageCacheReplies Leap.Host.SessionPagesABI in
 private noncomputable def m6PagesABI (p : Nat) :
-    PagesABI m6ABI p (m6PublicOps p) m6EntryCode where
+    PagesABI MultiProcess.abi p (MultiProcess.publicOps p) MultiProcess.entryCode where
   StateOK := m6HostStateOK
   stateOK_mono := fun h hs => m6HostStateOK_mono h hs
   ArgsOK := m6ArgsOK
@@ -1582,7 +1582,7 @@ private noncomputable def m6PagesABI (p : Nat) :
   sameHistories := m6Entry_sameHistories
   relOK := m6Entry_relOK
   enter_ok P _ _ _ c args s t hs hent := by
-    dsimp only [m6PublicOps] at hent
+    dsimp only [MultiProcess.publicOps] at hent
     split at hent
     · rename_i hat
       cases Option.some.inj hent
@@ -1591,7 +1591,7 @@ private noncomputable def m6PagesABI (p : Nat) :
   leave_ok P _ _ c args ret out s t hs hret hlv :=
     m6Leave_ok P hs hret hlv
   drop_ok P _ _ d s t hs hd := by
-    dsimp only [m6PublicOps] at hd
+    dsimp only [MultiProcess.publicOps] at hd
     cases d with
     | pool pid =>
       by_cases hpool : (s.pools pid).isSome
@@ -1607,7 +1607,7 @@ private noncomputable def m6PagesABI (p : Nat) :
 along any activation `owner` (ABI, caught closure, or worker thread) at log prefix
 `σ.log.take p_start .. σ.log.take p_end`, the returned value satisfies
 `ReplyOK pureM6Program.closures own s ⟨.pagesGet k, arg, reply, tk⟩ s`. -/
-theorem m6_pagesGet_replyOK (σ : ConcurrentRuntimeM6) {p_start p_end : Nat}
+theorem m6_pagesGet_replyOK (σ : MultiProcess.ConcurrentRuntime) {p_start p_end : Nat}
     {owner : Activation σ.p} {k : PageRecordKind}
     {arg : PureSite.Arg (.pagesGet k)} {reply : PureSite.Reply (.pagesGet k)} {tk : Nat}
     {pre_op : Cursor Generated.signature}
@@ -1629,27 +1629,27 @@ private theorem sessionEntry_noFileSite (c : Call) (args : SessionArgs c) :
   | _ => reads_within
 
 private theorem threadEntry_noFileSite (start : ThreadStart) :
-    (threadEntryCode (A := m6ABI) start).body.ReadsWithin
+    (threadEntryCode (A := MultiProcess.abi) start).body.ReadsWithin
       (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
   reads_within
 
 private theorem siteEntry_noFileSite (k : Generated.Site) (a : Generated.Arg k) :
-    (siteEntryCode (A := m6ABI) k a).body.ReadsWithin
+    (siteEntryCode (A := MultiProcess.abi) k a).body.ReadsWithin
       (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
   cases k with
   | onceLockGetOrInit rk lv => cases rk <;> cases lv <;> reads_within
   | _ => reads_within
 
-private theorem m6NonWriteBootstrap_noFileSite (c : CallM6) (args : ArgsM6 c)
+private theorem m6NonWriteBootstrap_noFileSite (c : MultiProcess.Call) (args : MultiProcess.Args c)
     (h : ∀ iid p secs tc, c ≠ .writeBootstrap iid p secs tc) :
-    (m6EntryCode c args).body.ReadsWithin
+    (MultiProcess.entryCode c args).body.ReadsWithin
       (fun (s : Generated.Site) => Leap.Host.WriteBootstrapPublication.isFileGenSite s = false) := by
   cases c with
   | session sc => exact sessionEntry_noFileSite sc args.down
   | writeBootstrap iid p secs tc => exact (h iid p secs tc rfl).elim
   | _ => reads_within
 
-private theorem m6Code_fileDisciplined (σ : ConcurrentRuntimeM6) :
+private theorem m6Code_fileDisciplined (σ : MultiProcess.ConcurrentRuntime) :
     Leap.Host.WriteBootstrapPublication.FileDisciplinedCode σ.code := by
   constructor
   · intro e hnot
@@ -1677,53 +1677,53 @@ private theorem m6Code_fileDisciplined (σ : ConcurrentRuntimeM6) :
   · intro path
     rw [σ.pinned.stagedDrop]
     intro evs rep final hpref
-    have hrem := ((stagedDropEntry_readsWithin (A := m6ABI) path).prefix hpref).2 rep (by simp)
+    have hrem := ((stagedDropEntry_readsWithin (A := MultiProcess.abi) path).prefix hpref).2 rep (by simp)
     constructor <;> (intro h; rw [hrem] at h; cases h)
 
-private theorem envFilePreservesStaging_to_envFilePreserves {code : CodeTable m6ABI} {p : Nat}
+private theorem envFilePreservesStaging_to_envFilePreserves {code : CodeTable MultiProcess.abi} {p : Nat}
     {atom : AtomicExecution p} {src : List U8} {i : Nat}
-    {history : List (Label m6ABI p)} {r : Resources code p}
-    {steps : List (Label m6ABI p)} {rEnd : Resources code p}
-    (h : EnvFilePreservesStaging atom src i history r steps rEnd) :
-    Leap.Host.WriteBootstrapPublication.EnvFilePreserves (m6PublicOps p) atom src i history r steps rEnd := by
+    {history : List (Label MultiProcess.abi p)} {r : Resources code p}
+    {steps : List (Label MultiProcess.abi p)} {rEnd : Resources code p}
+    (h : MultiProcess.EnvFilePreservesStaging atom src i history r steps rEnd) :
+    Leap.Host.WriteBootstrapPublication.EnvFilePreserves (MultiProcess.publicOps p) atom src i history r steps rEnd := by
   induction h with
   | nil history r => exact .nil history r
   | cons head pres _ ih => exact .cons head pres ih
 
 private theorem bytesOfU8List_map_u8OfUInt8 (bs : List U8) :
-    (bytesOfU8List bs).map u8OfUInt8 = bs := by
+    (MultiProcess.bytesOfU8List bs).map MultiProcess.u8OfUInt8 = bs := by
   induction bs with
   | nil => rfl
   | cons b tl ih =>
     refine congrArg₂ List.cons ?_ ih
     apply UScalar.eq_of_val_eq
     have hb : b.val < 256 := b.hBounds
-    simp only [u8OfUInt8, UScalar.ofNatCore_val_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hb]
+    simp only [MultiProcess.u8OfUInt8, UScalar.ofNatCore_val_eq, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hb]
 
 /-- Relied `writeBootstrap` publication:
 given the coarse evaluation `hcs`, fine realization `hreal`, and
 `RenamedContentM6` for a relied `.Ok bytes` `writeBootstrap` call, its coarse cursor obeys
 `SimpleReplies` from `⟨draws, [], none, none⟩` to a state with `published = some (bytes.map u8OfUInt8)`. -/
-theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
-    {owner : Activation σ.p} {prior inner later : List (Label m6ABI σ.p)}
+theorem m6_writeBootstrap_relied_replies (σ : MultiProcess.ConcurrentRuntime)
+    {owner : Activation σ.p} {prior inner later : List (Label MultiProcess.abi σ.p)}
     {iid : InputId} {path : String} {secs : List (U32 × Model.Digest)} {tc : Model.Digest}
     {bytes : List UInt8}
-    {args : ArgsM6 (.writeBootstrap iid path secs tc)}
-    {out : WritebackM6 (.writeBootstrap iid path secs tc) args (.Ok bytes)}
+    {args : MultiProcess.Args (.writeBootstrap iid path secs tc)}
+    {out : MultiProcess.Writeback (.writeBootstrap iid path secs tc) args (.Ok bytes)}
     {cs : Cursor pureSignature} (draws : Draws)
     (hsplit : σ.log = prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ ::
       (inner ++ ⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later))
     (hcs : (m6CoarseBody (.writeBootstrap iid path secs tc) args).eval
       (m6CoarseBody (.writeBootstrap iid path secs tc) args).entry cs =
-      .ok ((m6EntryCode (.writeBootstrap iid path secs tc) args).pack ⟨.Ok bytes, out⟩, List.nil))
+      .ok ((MultiProcess.entryCode (.writeBootstrap iid path secs tc) args).pack ⟨.Ok bytes, out⟩, List.nil))
     (hreal : RealizedBy Twin.fineOp
       (cursorFor owner (σ.log.take (prior.length + 1 + inner.length))) cs List.nil)
-    (hrenamed : RenamedContentM6 σ owner (prior ++ [⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩])
+    (hrenamed : MultiProcess.RenamedContent σ owner (prior ++ [⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩])
       inner (⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later)
-      (pathOfString path) bytes True) :
+      (MultiProcess.pathOfString path) bytes True) :
     ∃ staged',
       SimpleReplies pureM6Program.closures (some iid) ⟨draws, [], none, none⟩ cs
-        ⟨draws, [], staged', some (bytes.map u8OfUInt8)⟩ := by
+        ⟨draws, [], staged', some (bytes.map MultiProcess.u8OfUInt8)⟩ := by
   have hout : out = .Ok () := by
     have hlog_eq : σ.log = (prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ :: inner) ++
         ⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later := by
@@ -1734,7 +1734,7 @@ theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
     have hpub := hstep.publicEffect
     cases out with
     | Ok u => cases u; rfl
-    | Err _ => simp [PublicStep, m6PublicOps, m6LeaveState] at hpub
+    | Err _ => simp [PublicStep, MultiProcess.publicOps, MultiProcess.leaveState] at hpub
   subst hout
   have htake : σ.log.take (prior.length + 1 + inner.length) =
       prior ++ ⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩ :: inner := by
@@ -1750,12 +1750,12 @@ theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
   obtain ⟨before, after, src, tRen, rRen, iRen, content, hinner_split, -, -, hpaths_ren, hinodes_ren, hbytes_eq, hstag⟩ := hrenamed
   obtain ⟨preOpen, mid, opts, fOpen, tOpen, r0, rPre, iSrc, hbefore_split, hcreate_new,
     hrep0, hpath_src0, henv_mid, hstep_ren, hrep_tail⟩ := hstag trivial
-  have hbytes_map : bytes.map u8OfUInt8 = content := by
+  have hbytes_map : bytes.map MultiProcess.u8OfUInt8 = content := by
     rw [hbytes_eq]
     exact bytesOfU8List_map_u8OfUInt8 content
   rw [hbytes_map]
-  refine Leap.Host.WriteBootstrapPublication.writeBootstrap_relied_replies (A := m6ABI)
-    (ops := m6PublicOps σ.p) (atom := σ.atom) (H0 := HostStateM6.empty)
+  refine Leap.Host.WriteBootstrapPublication.writeBootstrap_relied_replies (A := MultiProcess.abi)
+    (ops := MultiProcess.publicOps σ.p) (atom := σ.atom) (H0 := MultiProcess.HostState.empty)
     (closures := pureM6Program.closures) (own := some iid)
     (draws := draws) σ.start (m6Code_fileDisciplined σ) hcs hreal
     hinner_split hpaths_ren hinodes_ren hbefore_split hcreate_new
@@ -1776,7 +1776,7 @@ theorem m6_writeBootstrap_relied_replies (σ : ConcurrentRuntimeM6)
 
 /-- M6 counterpart of `coarseEntry_handlesBalanced` (`Host/SessionPoolHandles.lean`):
 every non-`writeBootstrap` M6 coarse entry balances its worker-pool handles. -/
-theorem m6_coarseEntry_handlesBalanced (c : CallM6) (a : ArgsM6 c)
+theorem m6_coarseEntry_handlesBalanced (c : MultiProcess.Call) (a : MultiProcess.Args c)
     (h : ∀ iid p secs tc, c ≠ .writeBootstrap iid p secs tc) :
     HandlesBalanced (m6CoarseBody c a) := by
   cases c with
@@ -1837,16 +1837,16 @@ theorem m6_coarseEntry_handlesBalanced (c : CallM6) (a : ArgsM6 c)
 
 /-! #### 7b. M6 `catch_worker` reply rule -/
 
-private theorem m6Finished_catchSite (σ : ConcurrentRuntimeM6) {p : Nat} (hp : p < σ.log.length)
+private theorem m6Finished_catchSite (σ : MultiProcess.ConcurrentRuntime) {p : Nat} (hp : p < σ.log.length)
     {owner : Activation σ.p} {site : Generated.Site} {a : Generated.Arg site} {v : Generated.Reply site} {t : Nat}
     (hl : σ.log[p] = ⟨owner, .returnSite ⟨site, a, v, t⟩⟩)
     (hnotInit : isOnceLockGetOrInit site = false)
     (hnotErr : isCatchErr ⟨site, a, v, t⟩ = false)
     (hri : returnInputs ⟨site, a, v, t⟩ = [])
-    (hleaf : (Entry.site (A := m6ABI) site a).resourceLeaf = false) :
-    (siteEntryCode (A := m6ABI) site a).body.eval (siteEntryCode (A := m6ABI) site a).body.entry
+    (hleaf : (Entry.site (A := MultiProcess.abi) site a).resourceLeaf = false) :
+    (siteEntryCode (A := MultiProcess.abi) site a).body.eval (siteEntryCode (A := MultiProcess.abi) site a).body.entry
       (cursorFor ⟨owner.lane, ⟨t⟩⟩ (σ.log.take p)) =
-      .ok ((siteEntryCode (A := m6ABI) site a).pack v, []) := by
+      .ok ((siteEntryCode (A := MultiProcess.abi) site a).pack v, []) := by
   have hist := m6History σ p (Nat.le_of_lt hp)
   have step := (m6States_step σ hp).stack
   rw [hl] at step
@@ -1877,7 +1877,7 @@ private theorem m6Finished_catchSite (σ : ConcurrentRuntimeM6) {p : Nat} (hp : 
       rw [List.append_nil, bindEvents_replies] at hev
       exact hev
 
-private theorem m6Finished_catchOk (σ : ConcurrentRuntimeM6) {p : Nat} (hp : p < σ.log.length)
+private theorem m6Finished_catchOk (σ : MultiProcess.ConcurrentRuntime) {p : Nat} (hp : p < σ.log.length)
     {owner : Activation σ.p} {k : CatchKind} {a : k.Arg} {val : k.OkVal} {out' : parse.Progress} {t : Nat}
     (hl : σ.log[p] = ⟨owner, .returnSite (catchReply k a (.Ok val, out') t)⟩) :
     (catchFineBody k a).eval (catchFineBody k a).entry (cursorFor ⟨owner.lane, ⟨t⟩⟩ (σ.log.take p)) =
@@ -1920,7 +1920,7 @@ private theorem m6Finished_catchOk (σ : ConcurrentRuntimeM6) {p : Nat} (hp : p 
     cases hok
     exact h1
 
-private theorem m6CatchOk_realized (σ : ConcurrentRuntimeM6) {p : Nat} (hp : p < σ.log.length)
+private theorem m6CatchOk_realized (σ : MultiProcess.ConcurrentRuntime) {p : Nat} (hp : p < σ.log.length)
     {owner : Activation σ.p} {k : CatchKind} {a : k.Arg} {val : k.OkVal} {out' : parse.Progress} {t : Nat}
     (hl : σ.log[p] = ⟨owner, .returnSite (catchReply k a (.Ok val, out') t)⟩) :
     ∃ cs, pureM6Program.closures.catchRun k a cs = .ok ((val, out'), []) ∧
@@ -1953,7 +1953,7 @@ private theorem m6KeepsReplyState_of_catchCoarseSite {s : PureSite} (h : catchCo
 `.catchWorker ck` step on a suffix of `owner`'s cursor up to `j` obeys `ReplyOK.catchOk`
 or `ReplyOK.catchErr`, leaving `s` unchanged (delegating any `.pagesGet` inside the caught
 closure to `m6_pagesGet_replyOK`). -/
-theorem m6_catchWorker_replyOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j ≤ σ.log.length)
+theorem m6_catchWorker_replyOK (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j ≤ σ.log.length)
     {owner : Activation σ.p} {ck : CatchKind}
     {arg : PureSite.Arg (.catchWorker ck)} {reply : PureSite.Reply (.catchWorker ck)} {tk : Nat}
     {q mid : Cursor Generated.signature}
@@ -2031,7 +2031,7 @@ theorem m6_catchWorker_replyOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j ≤ 
 /-! #### 7c. M6 checkpoint draws (`m6_writeBootstrap_noDraws`, `m6_fineDraws_cursorFor`, `m6_callDraws_fresh`) -/
 
 /-- Instantiate the shared ABI-polymorphic `DrawTrace` on `ConcurrentRuntimeM6`. -/
-@[reducible] private noncomputable def m6ToDrawTrace (σ : ConcurrentRuntimeM6) : DrawTrace m6ABI where
+@[reducible] private noncomputable def m6ToDrawTrace (σ : MultiProcess.ConcurrentRuntime) : DrawTrace MultiProcess.abi where
   p := σ.p
   code := σ.code
   log := σ.log
@@ -2042,21 +2042,21 @@ theorem m6_catchWorker_replyOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j ≤ 
   stepAct := fun i hi => (m6States_step σ hi).stack
   stepDraw := fun i hi => (m6States_step σ hi).cells.draw
 
-private theorem openPublicM6_append {p : Nat} (xs ys : List (Label m6ABI p)) :
-    OpenPublicM6 (xs ++ ys) = ys.foldl openPublicStepM6 (OpenPublicM6 xs) :=
+private theorem openPublicM6_append {p : Nat} (xs ys : List (Label MultiProcess.abi p)) :
+    MultiProcess.OpenPublic (xs ++ ys) = ys.foldl MultiProcess.openPublicStep (MultiProcess.OpenPublic xs) :=
   List.foldl_append
 
-private theorem openPublicM6_mem_of_enter {p : Nat} {pre : List (Label m6ABI p)}
-    {owner : Activation p} {c : CallM6} {args : ArgsM6 c} :
-    (owner, receiverAccessM6 c) ∈ OpenPublicM6 (pre ++ [⟨owner, .enterABI c args⟩]) := by
+private theorem openPublicM6_mem_of_enter {p : Nat} {pre : List (Label MultiProcess.abi p)}
+    {owner : Activation p} {c : MultiProcess.Call} {args : MultiProcess.Args c} :
+    (owner, MultiProcess.receiverAccess c) ∈ MultiProcess.OpenPublic (pre ++ [⟨owner, .enterABI c args⟩]) := by
   rw [openPublicM6_append]
-  simp [openPublicStepM6]
+  simp [MultiProcess.openPublicStep]
 
-private theorem openPublicM6_mem_preserved {p : Nat} {xs : List (Label m6ABI p)}
+private theorem openPublicM6_mem_preserved {p : Nat} {xs : List (Label MultiProcess.abi p)}
     {acc : List (Activation p × ReceiverAccess)} {owner : Activation p} {a : ReceiverAccess}
     (hmem : (owner, a) ∈ acc)
     (hno : ∀ l ∈ xs, l.activation = owner → l.isABI = false) :
-    (owner, a) ∈ xs.foldl openPublicStepM6 acc := by
+    (owner, a) ∈ xs.foldl MultiProcess.openPublicStep acc := by
   induction xs generalizing acc with
   | nil => exact hmem
   | cons l ls ih =>
@@ -2064,25 +2064,25 @@ private theorem openPublicM6_mem_preserved {p : Nat} {xs : List (Label m6ABI p)}
     have hl : l.activation = owner → l.isABI = false := hno l (List.mem_cons_self ..)
     cases hobs : l.observation with
     | enterABI c args =>
-      simp only [openPublicStepM6, hobs]
+      simp only [MultiProcess.openPublicStep, hobs]
       exact List.mem_cons_of_mem _ hmem
     | leaveABI c args ret out =>
-      simp only [openPublicStepM6, hobs, List.mem_filter, decide_eq_true_eq]
+      simp only [MultiProcess.openPublicStep, hobs, List.mem_filter, decide_eq_true_eq]
       refine ⟨hmem, fun heq => ?_⟩
       have hfalse := hl heq.symm
       simp [Label.isABI, hobs] at hfalse
     | leaveUnwoundABI c args =>
-      simp only [openPublicStepM6, hobs, List.mem_filter, decide_eq_true_eq]
+      simp only [MultiProcess.openPublicStep, hobs, List.mem_filter, decide_eq_true_eq]
       refine ⟨hmem, fun heq => ?_⟩
       have hfalse := hl heq.symm
       simp [Label.isABI, hobs] at hfalse
     | _ =>
-      simp only [openPublicStepM6, hobs]
+      simp only [MultiProcess.openPublicStep, hobs]
       exact hmem
 
-private theorem m6Inner_no_owner_abi (σ : ConcurrentRuntimeM6)
-    {owner : Activation σ.p} {prior inner later : List (Label m6ABI σ.p)}
-    {c : CallM6} {args : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c args ret}
+private theorem m6Inner_no_owner_abi (σ : MultiProcess.ConcurrentRuntime)
+    {owner : Activation σ.p} {prior inner later : List (Label MultiProcess.abi σ.p)}
+    {c : MultiProcess.Call} {args : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c args ret}
     (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
       (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later)) :
     ∀ l' ∈ inner, l'.activation = owner → l'.isABI = false := by
@@ -2137,8 +2137,8 @@ private theorem m6Inner_no_owner_abi (σ : ConcurrentRuntimeM6)
       exact List.mem_append_left _ (List.mem_of_getElem? hat)
     exact no_enter_same_owner_after hact _ hmem c args rfl
 
-private theorem m6EnterPos_matches (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {act : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+private theorem m6EnterPos_matches (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {act : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     (hl : σ.log[j] = ⟨act, .leaveABI c a ret out⟩) :
     m6EnterPos σ j < j ∧ σ.log[m6EnterPos σ j]? = some ⟨act, .enterABI c a⟩ ∧
       ∀ e, m6EnterPos σ j < e → e < j → ∀ l, σ.log[e]? = some l → l.activation = act → l.isABI = false := by
@@ -2203,8 +2203,8 @@ private theorem m6EnterPos_matches (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j 
   rw [henter_eq]
   exact ⟨hlen, henter, hbetween⟩
 
-private theorem m6Log_split_call (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+private theorem m6Log_split_call (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
     σ.log = σ.log.take (m6EnterPos σ j) ++
       ⟨owner, .enterABI c a⟩ :: (((σ.log.take j).drop (m6EnterPos σ j + 1)) ++
@@ -2221,18 +2221,18 @@ private theorem m6Log_split_call (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < 
   rw [List.drop_eq_getElem_cons hlen_t, List.getElem_take, hle]
   simp [List.append_assoc]
 
-private theorem m6No_enter_same_lane (σ : ConcurrentRuntimeM6)
-    {owner : Activation σ.p} {prior inner later : List (Label m6ABI σ.p)}
-    {c : CallM6} {args : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c args ret}
+private theorem m6No_enter_same_lane (σ : MultiProcess.ConcurrentRuntime)
+    {owner : Activation σ.p} {prior inner later : List (Label MultiProcess.abi σ.p)}
+    {c : MultiProcess.Call} {args : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c args ret}
     (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
       (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later))
-    {l : Label m6ABI σ.p} (hl : l ∈ inner) {c' : CallM6} {args' : ArgsM6 c'}
+    {l : Label MultiProcess.abi σ.p} (hl : l ∈ inner) {c' : MultiProcess.Call} {args' : MultiProcess.Args c'}
     (hobs : l.observation = .enterABI c' args') (hlane : l.activation.lane = owner.lane) : False := by
   have hno := m6Inner_no_owner_abi σ hlog
   obtain ⟨xs, ys, rfl⟩ := List.append_of_mem hl
   have hxsNo : ∀ l' ∈ xs, l'.activation = owner → l'.isABI = false :=
     fun l' hl' => hno l' (List.mem_append_left _ hl')
-  have hOwnerIn : (owner, receiverAccessM6 c) ∈ OpenPublicM6 (prior ++ ⟨owner, .enterABI c args⟩ :: xs) := by
+  have hOwnerIn : (owner, MultiProcess.receiverAccess c) ∈ MultiProcess.OpenPublic (prior ++ ⟨owner, .enterABI c args⟩ :: xs) := by
     rw [show prior ++ ⟨owner, .enterABI c args⟩ :: xs =
       (prior ++ [⟨owner, .enterABI c args⟩]) ++ xs by simp [List.append_assoc]]
     rw [openPublicM6_append]
@@ -2240,25 +2240,25 @@ private theorem m6No_enter_same_lane (σ : ConcurrentRuntimeM6)
   have hPref : (prior ++ ⟨owner, .enterABI c args⟩ :: xs) ++ [l] <+: σ.log := by
     rw [hlog]
     exact ⟨ys ++ ⟨owner, .leaveABI c args ret out⟩ :: later, by simp [List.append_assoc]⟩
-  have hd := (σ.disjoint.1 _ l hPref c' args' hobs).1 owner.ticket (receiverAccessM6 c)
+  have hd := (σ.disjoint.1 _ l hPref c' args' hobs).1 owner.ticket (MultiProcess.receiverAccess c)
   rw [hlane] at hd
   exact hd hOwnerIn
 
-private theorem m6No_enter_while_exclusive (σ : ConcurrentRuntimeM6)
-    {owner : Activation σ.p} {prior inner later : List (Label m6ABI σ.p)}
-    {c : CallM6} {args : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c args ret}
+private theorem m6No_enter_while_exclusive (σ : MultiProcess.ConcurrentRuntime)
+    {owner : Activation σ.p} {prior inner later : List (Label MultiProcess.abi σ.p)}
+    {c : MultiProcess.Call} {args : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c args ret}
     {iid : InputId}
     (hlog : σ.log = prior ++ ⟨owner, .enterABI c args⟩ ::
       (inner ++ ⟨owner, .leaveABI c args ret out⟩ :: later))
-    (hacc : receiverAccessM6 c = .exclusive iid)
-    {l : Label m6ABI σ.p} (hl : l ∈ inner) {c' : CallM6} {args' : ArgsM6 c'}
+    (hacc : MultiProcess.receiverAccess c = .exclusive iid)
+    {l : Label MultiProcess.abi σ.p} (hl : l ∈ inner) {c' : MultiProcess.Call} {args' : MultiProcess.Args c'}
     (hobs : l.observation = .enterABI c' args')
-    (hacc' : receiverAccessM6 c' = .exclusive iid ∨ receiverAccessM6 c' = .shared iid) : False := by
+    (hacc' : MultiProcess.receiverAccess c' = .exclusive iid ∨ MultiProcess.receiverAccess c' = .shared iid) : False := by
   have hno := m6Inner_no_owner_abi σ hlog
   obtain ⟨xs, ys, rfl⟩ := List.append_of_mem hl
   have hxsNo : ∀ l' ∈ xs, l'.activation = owner → l'.isABI = false :=
     fun l' hl' => hno l' (List.mem_append_left _ hl')
-  have hOwnerIn : (owner, .exclusive iid) ∈ OpenPublicM6 (prior ++ ⟨owner, .enterABI c args⟩ :: xs) := by
+  have hOwnerIn : (owner, .exclusive iid) ∈ MultiProcess.OpenPublic (prior ++ ⟨owner, .enterABI c args⟩ :: xs) := by
     rw [← hacc]
     rw [show prior ++ ⟨owner, .enterABI c args⟩ :: xs =
       (prior ++ [⟨owner, .enterABI c args⟩]) ++ xs by simp [List.append_assoc]]
@@ -2272,10 +2272,10 @@ private theorem m6No_enter_while_exclusive (σ : ConcurrentRuntimeM6)
   · rw [h1] at hd; exact (hd owner).1 hOwnerIn
   · rw [h2] at hd; exact hd owner hOwnerIn
 
-private theorem m6SameLane_disjoint (σ : ConcurrentRuntimeM6) {j' j : Nat}
+private theorem m6SameLane_disjoint (σ : MultiProcess.ConcurrentRuntime) {j' j : Nat}
     (hjj : j' < j) (hj : j < σ.log.length)
-    {owner' owner : Activation σ.p} {c' c : CallM6} {a' : ArgsM6 c'} {a : ArgsM6 c}
-    {ret' : CallReturnM6 c'} {ret : CallReturnM6 c} {out' : WritebackM6 c' a' ret'} {out : WritebackM6 c a ret}
+    {owner' owner : Activation σ.p} {c' c : MultiProcess.Call} {a' : MultiProcess.Args c'} {a : MultiProcess.Args c}
+    {ret' : MultiProcess.CallReturn c'} {ret : MultiProcess.CallReturn c} {out' : MultiProcess.Writeback c' a' ret'} {out : MultiProcess.Writeback c a ret}
     (hl' : σ.log[j'] = ⟨owner', .leaveABI c' a' ret' out'⟩)
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩)
     (hlane : owner'.lane = owner.lane) : j' < m6EnterPos σ j := by
@@ -2314,13 +2314,13 @@ private theorem m6SameLane_disjoint (σ : ConcurrentRuntimeM6) {j' j : Nat}
   · rw [heq_ej', List.getElem?_eq_getElem hj', hl'] at hen
     simp at hen
 
-private theorem m6Exclusive_enter_lt (σ : ConcurrentRuntimeM6) {j' j : Nat}
+private theorem m6Exclusive_enter_lt (σ : MultiProcess.ConcurrentRuntime) {j' j : Nat}
     (hjj : j' < j) (hj : j < σ.log.length)
-    {owner' owner : Activation σ.p} {c' c : CallM6} {a' : ArgsM6 c'} {a : ArgsM6 c}
-    {ret' : CallReturnM6 c'} {ret : CallReturnM6 c} {out' : WritebackM6 c' a' ret'} {out : WritebackM6 c a ret}
+    {owner' owner : Activation σ.p} {c' c : MultiProcess.Call} {a' : MultiProcess.Args c'} {a : MultiProcess.Args c}
+    {ret' : MultiProcess.CallReturn c'} {ret : MultiProcess.CallReturn c} {out' : MultiProcess.Writeback c' a' ret'} {out : MultiProcess.Writeback c a ret}
     (hl' : σ.log[j'] = ⟨owner', .leaveABI c' a' ret' out'⟩)
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩)
-    {iid : InputId} (hacc' : receiverAccessM6 c' = .exclusive iid) (hacc : receiverAccessM6 c = .exclusive iid) :
+    {iid : InputId} (hacc' : MultiProcess.receiverAccess c' = .exclusive iid) (hacc : MultiProcess.receiverAccess c = .exclusive iid) :
     m6EnterPos σ j' < m6EnterPos σ j := by
   have hj' : j' < σ.log.length := by omega
   obtain ⟨he'j', hen', -⟩ := m6EnterPos_matches σ hj' hl'
@@ -2343,14 +2343,14 @@ private theorem m6Exclusive_enter_lt (σ : ConcurrentRuntimeM6) {j' j : Nat}
     have habi := hbet j' (by omega) hjj _ (by rw [List.getElem?_eq_getElem hj', hl']) hact
     simp [Label.isABI] at habi
 
-private theorem m6SameInput_owner_lt (σ : ConcurrentRuntimeM6)
-    {owner₁ : Activation σ.p} {prior inner later : List (Label m6ABI σ.p)}
-    {c₁ : CallM6} {args₁ : ArgsM6 c₁} {ret₁ : CallReturnM6 c₁} {out₁ : WritebackM6 c₁ args₁ ret₁}
+private theorem m6SameInput_owner_lt (σ : MultiProcess.ConcurrentRuntime)
+    {owner₁ : Activation σ.p} {prior inner later : List (Label MultiProcess.abi σ.p)}
+    {c₁ : MultiProcess.Call} {args₁ : MultiProcess.Args c₁} {ret₁ : MultiProcess.CallReturn c₁} {out₁ : MultiProcess.Writeback c₁ args₁ ret₁}
     {iid : InputId}
     (hlog : σ.log = prior ++ ⟨owner₁, .enterABI c₁ args₁⟩ :: (inner ++ ⟨owner₁, .leaveABI c₁ args₁ ret₁ out₁⟩ :: later))
-    (hacc₁ : receiverAccessM6 c₁ = .exclusive iid)
-    {e₂ : Nat} {owner₂ : Activation σ.p} {c₂ : CallM6} {args₂ : ArgsM6 c₂}
-    (he₂ : σ.log[e₂]? = some ⟨owner₂, .enterABI c₂ args₂⟩) (hacc₂ : receiverAccessM6 c₂ = .exclusive iid)
+    (hacc₁ : MultiProcess.receiverAccess c₁ = .exclusive iid)
+    {e₂ : Nat} {owner₂ : Activation σ.p} {c₂ : MultiProcess.Call} {args₂ : MultiProcess.Args c₂}
+    (he₂ : σ.log[e₂]? = some ⟨owner₂, .enterABI c₂ args₂⟩) (hacc₂ : MultiProcess.receiverAccess c₂ = .exclusive iid)
     (hafter : prior.length < e₂)
     {d₁ : Nat} {rec₁ : DrawRecord σ.p} (hd₁ : (σ.log.map Label.drawEvent)[d₁]? = some (some (.returned rec₁)))
     (hin₁ : d₁ < prior.length + 1 + inner.length)
@@ -2380,7 +2380,7 @@ private theorem m6SameInput_owner_lt (σ : ConcurrentRuntimeM6)
       simp at he₂
   exact run.linearize_owner_lt (by omega : L₁ < L₂) hL₁ hL₂ ha hb
 
-private theorem m6Stack_tail_not_resourceLeaf (σ : ConcurrentRuntimeM6) :
+private theorem m6Stack_tail_not_resourceLeaf (σ : MultiProcess.ConcurrentRuntime) :
     ∀ (i : Nat), i ≤ σ.log.length → ∀ lane top rest,
       (m6States σ i).activations.stack lane = top :: rest →
       ∀ fr ∈ rest, fr.entry.resourceLeaf = false := by
@@ -2398,10 +2398,10 @@ private theorem m6Stack_tail_not_resourceLeaf (σ : ConcurrentRuntimeM6) :
     · rw [hstep.otherLanes lane hlane] at h
       exact ih (by omega) lane top rest h fr hfr
 
-private theorem m6ReturnSite_prefix (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
+private theorem m6ReturnSite_prefix (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {rep : ReplyAt Generated.signature}
     (hl : σ.log[j] = ⟨owner, .returnSite rep⟩) :
-    ∃ (ancestor : Option (Activation σ.p)) (e : Entry m6ABI) (f : (σ.code e).body.Frame)
+    ∃ (ancestor : Option (Activation σ.p)) (e : Entry MultiProcess.abi) (f : (σ.code e).body.Frame)
       (g : CursorState (σ.code e).body.Frame) (u : Bool) (drops : List DropItem),
       e.resourceLeaf = false ∧
       ⟨owner, ancestor, e, .waiting f rep.ticket, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane ∧
@@ -2431,8 +2431,8 @@ private theorem m6ReturnSite_prefix (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j
     have hsusp := stackHistory_second hhist
     exact ⟨_, _, _, _, _, _, hleaf, List.mem_cons_of_mem _ List.mem_cons_self, hsusp.append resume⟩
 
-private theorem m6Stack_abi_span (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+private theorem m6Stack_abi_span (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
     ∀ d, m6EnterPos σ j < d → d ≤ j →
       ∃ (sites : List (Saved σ.code σ.p)) (f : CursorState (σ.code (.abi c a)).body.Frame)
@@ -2487,9 +2487,9 @@ private theorem m6Stack_abi_span (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < 
     · rw [show m6EnterPos σ j + 1 + (m + 1) = t + 1 by omega, hstep.otherLanes owner.lane hlane]
       exact ⟨sites, f, u, drops, hstack, hsites⟩
 
-private theorem m6Entry_noAtomicUpdate_of_nonExclusive (c : CallM6) (a : ArgsM6 c)
-    (hno : ∀ iid, receiverAccessM6 c ≠ .exclusive iid) :
-    (m6EntryCode c a).body.ReadsWithin (fun s : Generated.Site => s ≠ .atomicUpdate) := by
+private theorem m6Entry_noAtomicUpdate_of_nonExclusive (c : MultiProcess.Call) (a : MultiProcess.Args c)
+    (hno : ∀ iid, MultiProcess.receiverAccess c ≠ .exclusive iid) :
+    (MultiProcess.entryCode c a).body.ReadsWithin (fun s : Generated.Site => s ≠ .atomicUpdate) := by
   cases c with
   | session sc =>
     exact sessionEntry_noAtomicUpdate_of_nonExclusive sc a.down (fun iid h => hno iid h)
@@ -2507,29 +2507,29 @@ private theorem m6Entry_noAtomicUpdate_of_nonExclusive (c : CallM6) (a : ArgsM6 
   | freeze iid => exact (hno iid rfl).elim
   | checkerPool _ => reads_within
   | cloneCheckers _ =>
-    dsimp only [m6EntryCode]
+    dsimp only [MultiProcess.entryCode]
     exact Body.ReadsWithin.lift _
   | bindCheckers iid _ => exact (hno iid rfl).elim
 
-private theorem m6TargetInput_of_receiverAccess_exclusive {c : CallM6} {iid : InputId}
-    (h : receiverAccessM6 c = .exclusive iid) : CallM6.targetInput c = some iid := by
+private theorem m6TargetInput_of_receiverAccess_exclusive {c : MultiProcess.Call} {iid : InputId}
+    (h : MultiProcess.receiverAccess c = .exclusive iid) : MultiProcess.Call.targetInput c = some iid := by
   cases c with
   | session sc => exact targetInput_of_receiverAccess_exclusive h
-  | _ => simp_all [receiverAccessM6, CallM6.targetInput]
+  | _ => simp_all [MultiProcess.receiverAccess, MultiProcess.Call.targetInput]
 
-private theorem m6DrawEvent_returned_label {p : Nat} {l : Label m6ABI p} {rec : DrawRecord p}
+private theorem m6DrawEvent_returned_label {p : Nat} {l : Label MultiProcess.abi p} {rec : DrawRecord p}
     (h : l.drawEvent = some (.returned rec)) :
     ∃ v, l = ⟨⟨rec.call.lane, rec.call.parent⟩, .returnSite ⟨.atomicUpdate, rec.call.arg, v, rec.call.ticket.serial⟩⟩ := by
   obtain ⟨v, hl, -⟩ := drawEvent_returned h
   exact ⟨v, hl⟩
 
-private theorem m6DrawsByCaller (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+private theorem m6DrawsByCaller (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩)
     {d : Nat} {rec : DrawRecord σ.p} (hed : m6EnterPos σ j < d) (hdj : d < j)
     (hd_ret : (σ.log.map Label.drawEvent)[d]? = some (some (.returned rec)))
     (hlane : rec.call.lane = owner.lane) :
-    rec.call.parent = owner.ticket ∧ ∃ iid, receiverAccessM6 c = .exclusive iid := by
+    rec.call.parent = owner.ticket ∧ ∃ iid, MultiProcess.receiverAccess c = .exclusive iid := by
   have hd : d < σ.log.length := by omega
   rw [List.getElem?_map, List.getElem?_eq_getElem hd, Option.map_some] at hd_ret
   obtain ⟨v, hld⟩ := m6DrawEvent_returned_label (Option.some.inj hd_ret)
@@ -2547,7 +2547,7 @@ private theorem m6DrawsByCaller (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < �
         intro hk
         subst hk
         simp [Entry.resourceLeaf, isResourceSite] at hleaf
-      have hnoSite : (siteEntryCode (A := m6ABI) k' arg').body.ReadsWithin (fun s : Generated.Site => s ≠ .atomicUpdate) := by
+      have hnoSite : (siteEntryCode (A := MultiProcess.abi) k' arg').body.ReadsWithin (fun s : Generated.Site => s ≠ .atomicUpdate) := by
         have hk0 := siteEntry_noAtomicUpdate k' arg' hne
         cases k' with
         | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
@@ -2565,13 +2565,13 @@ private theorem m6DrawsByCaller (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < �
     subst he_eq
     refine ⟨hpar, ?_⟩
     by_contra hno
-    have hno' : ∀ iid, receiverAccessM6 c ≠ .exclusive iid := fun iid h => hno ⟨iid, h⟩
+    have hno' : ∀ iid, MultiProcess.receiverAccess c ≠ .exclusive iid := fun iid h => hno ⟨iid, h⟩
     exact absurd rfl (readsWithin_of_eq_entry (σ.pinned.abi c a) hpref
       (m6Entry_noAtomicUpdate_of_nonExclusive c a hno') hleave_mem)
 
-private theorem m6CallDraws_eq (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
-    (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) {iid : InputId} (hti : CallM6.targetInput c = some iid) :
+private theorem m6CallDraws_eq (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
+    (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) {iid : InputId} (hti : MultiProcess.Call.targetInput c = some iid) :
     m6CallDraws σ j = ((σ.log.take j).drop (m6EnterPos σ j + 1)).filterMap (callDrawOf owner iid) := by
   unfold m6CallDraws
   rw [List.getElem?_eq_getElem hj, hl]
@@ -2585,7 +2585,7 @@ private theorem m6CallDraws_eq (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ
   | none => rfl
   | some e => cases e <;> rfl
 
-private theorem m6Span_getElem (σ : ConcurrentRuntimeM6) {j i : Nat} (hj : j ≤ σ.log.length)
+private theorem m6Span_getElem (σ : MultiProcess.ConcurrentRuntime) {j i : Nat} (hj : j ≤ σ.log.length)
     (hi : i < ((σ.log.take j).drop (m6EnterPos σ j + 1)).length) :
     ((σ.log.take j).drop (m6EnterPos σ j + 1))[i] = σ.log[m6EnterPos σ j + 1 + i]'(by
       simp only [List.length_drop, List.length_take] at hi; omega) ∧ m6EnterPos σ j + 1 + i < j := by
@@ -2593,7 +2593,7 @@ private theorem m6Span_getElem (σ : ConcurrentRuntimeM6) {j i : Nat} (hj : j �
   rw [List.getElem_drop, List.getElem_take]
   exact ⟨rfl, by omega⟩
 
-private theorem m6CallDraw_at (σ : ConcurrentRuntimeM6) {j i : Nat} (hj : j < σ.log.length)
+private theorem m6CallDraw_at (σ : MultiProcess.ConcurrentRuntime) {j i : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {iid : InputId}
     (hi : i < ((σ.log.take j).drop (m6EnterPos σ j + 1)).length) {x : InputId × U64}
     (hx : callDrawOf owner iid ((σ.log.take j).drop (m6EnterPos σ j + 1))[i] = some x) :
@@ -2606,15 +2606,15 @@ private theorem m6CallDraw_at (σ : ConcurrentRuntimeM6) {j i : Nat} (hj : j < �
   refine ⟨rec, o, by omega, hlt, ?_, hlane, ho, rfl⟩
   rw [List.getElem?_map, List.getElem?_eq_getElem (by omega), Option.map_some, hev]
 
-private theorem m6ReturnSite_ticket_lt (σ : ConcurrentRuntimeM6) {p : Nat} (hp : p < σ.log.length)
+private theorem m6ReturnSite_ticket_lt (σ : MultiProcess.ConcurrentRuntime) {p : Nat} (hp : p < σ.log.length)
     {owner : Activation σ.p} {rep : ReplyAt Generated.signature}
     (hl : σ.log[p] = ⟨owner, .returnSite rep⟩) :
     owner.ticket.serial < (m6States σ p).activations.nextTicket := by
   obtain ⟨_, _, _, _, _, _, _, hmem, _⟩ := m6ReturnSite_prefix σ hp hl
   exact ((m6ToDrawTrace σ).ticketsBelow p (Nat.le_of_lt hp) owner.lane _ hmem).1
 
-private theorem m6CursorFor_eq_span (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+private theorem m6CursorFor_eq_span (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
     cursorFor owner (σ.log.take j) = cursorFor owner ((σ.log.take j).drop (m6EnterPos σ j + 1)) := by
   obtain ⟨hej, hen, -⟩ := m6EnterPos_matches σ hj hl
@@ -2653,32 +2653,32 @@ private theorem m6CursorFor_eq_span (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j
   rw [hnil, List.nil_append]
   rfl
 
-private theorem m6LeavePos_lt_len (σ : ConcurrentRuntimeM6) {k j : Nat} (hj : j < σ.log.length)
+private theorem m6LeavePos_lt_len (σ : MultiProcess.ConcurrentRuntime) {k j : Nat} (hj : j < σ.log.length)
     (hjk : j = m6LeavePos σ k)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩) :
     k < ((List.range σ.log.length).filter fun idx => isLeaveM6 σ.log[idx]?).length := by
   by_contra hnot
   have hj0 : j = 0 := by
     rw [hjk, m6LeavePos, List.getD_eq_default _ _ (Nat.le_of_not_lt hnot)]
   subst hj0
-  have hpre : ([] : List (Label m6ABI σ.p)) ++ [σ.log[0]] <+: σ.log := by
+  have hpre : ([] : List (Label MultiProcess.abi σ.p)) ++ [σ.log[0]] <+: σ.log := by
     refine ⟨σ.log.drop 1, ?_⟩
     rw [List.nil_append, List.singleton_append, ← List.drop_eq_getElem_cons hj, List.drop_zero]
   obtain ⟨hmem, -⟩ := σ.bracketed.1 [] σ.log[0] hpre c a ret out (by rw [hl])
-  simp [OpenPublicM6] at hmem
+  simp [MultiProcess.OpenPublic] at hmem
 
-private theorem m6LeavePos_lt_of_lt (σ : ConcurrentRuntimeM6) {k' k : Nat} (hlt : k' < k)
+private theorem m6LeavePos_lt_of_lt (σ : MultiProcess.ConcurrentRuntime) {k' k : Nat} (hlt : k' < k)
     (hk : k < ((List.range σ.log.length).filter fun idx => isLeaveM6 σ.log[idx]?).length) :
     m6LeavePos σ k' < m6LeavePos σ k := by
   unfold m6LeavePos
   rw [List.getD_eq_getElem _ _ (by omega), List.getD_eq_getElem _ _ hk]
   exact List.pairwise_iff_getElem.mp (List.Pairwise.filter _ List.pairwise_lt_range) k' k (by omega) hk hlt
 
-private theorem m6LeavePos_isLeave (σ : ConcurrentRuntimeM6) {k : Nat}
+private theorem m6LeavePos_isLeave (σ : MultiProcess.ConcurrentRuntime) {k : Nat}
     (hk : k < ((List.range σ.log.length).filter fun idx => isLeaveM6 σ.log[idx]?).length) :
-    ∃ (h : m6LeavePos σ k < σ.log.length) (owner : Activation σ.p) (c : CallM6) (a : ArgsM6 c)
-      (ret : CallReturnM6 c) (out : WritebackM6 c a ret),
+    ∃ (h : m6LeavePos σ k < σ.log.length) (owner : Activation σ.p) (c : MultiProcess.Call) (a : MultiProcess.Args c)
+      (ret : MultiProcess.CallReturn c) (out : MultiProcess.Writeback c a ret),
       σ.log[m6LeavePos σ k]'h = ⟨owner, .leaveABI c a ret out⟩ := by
   have hmem := List.mem_filter.mp (List.getElem_mem hk)
   have heq : m6LeavePos σ k = ((List.range σ.log.length).filter fun idx => isLeaveM6 σ.log[idx]?)[k]'hk :=
@@ -2691,7 +2691,7 @@ private theorem m6LeavePos_isLeave (σ : ConcurrentRuntimeM6) {k : Nat}
   cases obs <;> simp [isLeaveM6] at his
   case leaveABI c a ret out => exact ⟨hlt, owner, c, a, ret, out, hlv⟩
 
-private theorem m6Mem_drawsBefore (σ : ConcurrentRuntimeM6) {k : Nat} {p : InputId × U64} :
+private theorem m6Mem_drawsBefore (σ : MultiProcess.ConcurrentRuntime) {k : Nat} {p : InputId × U64} :
     p ∈ m6DrawsBefore σ k ↔ ∃ k' < k, p ∈ m6CallDraws σ (m6LeavePos σ k') := by
   induction k with
   | zero => simp [m6DrawsBefore]
@@ -2708,11 +2708,11 @@ private theorem m6Mem_drawsBefore (σ : ConcurrentRuntimeM6) {k : Nat} {p : Inpu
 
 /-- A `writeBootstrap` call performs no `.atomicUpdate` (`writeBootstrap_noAtomicUpdate`),
 so its `m6CallDraws` is empty. -/
-theorem m6_writeBootstrap_noDraws (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
+theorem m6_writeBootstrap_noDraws (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {iid : InputId} {path : String} {secs : List (U32 × Model.Digest)}
-    {tc : Model.Digest} {args : ArgsM6 (.writeBootstrap iid path secs tc)}
-    {ret : CallReturnM6 (.writeBootstrap iid path secs tc)}
-    {out : WritebackM6 (.writeBootstrap iid path secs tc) args ret}
+    {tc : Model.Digest} {args : MultiProcess.Args (.writeBootstrap iid path secs tc)}
+    {ret : MultiProcess.CallReturn (.writeBootstrap iid path secs tc)}
+    {out : MultiProcess.Writeback (.writeBootstrap iid path secs tc) args ret}
     (hl : σ.log[j] = ⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args ret out⟩) :
     m6CallDraws σ j = [] := by
   rw [m6CallDraws_eq σ hj hl rfl, List.filterMap_eq_nil_iff]
@@ -2724,15 +2724,15 @@ theorem m6_writeBootstrap_noDraws (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j <
     obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
     obtain ⟨rec, o, hed, hdj, hd_ret, hlane, -, -⟩ := m6CallDraw_at σ hj hi hx
     obtain ⟨-, iid', hacc⟩ := m6DrawsByCaller σ hj hl hed hdj hd_ret hlane
-    simp [receiverAccessM6] at hacc
+    simp [MultiProcess.receiverAccess] at hacc
 
 /-- M6 counterpart of `Run.fineDraws_cursorFor` (`Host/SessionDraws.lean`): the draws recorded in
 `owner`'s fine cursor up to `leaveABI` equal `m6CallDraws σ j`. -/
-theorem m6_fineDraws_cursorFor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+theorem m6_fineDraws_cursorFor (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     {iid : InputId}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩)
-    (hti : CallM6.targetInput c = some iid) :
+    (hti : MultiProcess.Call.targetInput c = some iid) :
     fineDraws iid (cursorFor owner (σ.log.take j)) = m6CallDraws σ j := by
   rw [m6CursorFor_eq_span σ hj hl, m6CallDraws_eq σ hj hl hti]
   unfold fineDraws cursorFor
@@ -2775,12 +2775,12 @@ theorem m6_fineDraws_cursorFor (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ
 
 /-- M6 counterpart of `Run.callDraws_fresh` (`Host/SessionDraws.lean`): every draw in `m6CallDraws`
 at leave `k` is fresh against earlier draws of this call and all draws of calls returning before `k`. -/
-theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
+theorem m6_callDraws_fresh (σ : MultiProcess.ConcurrentRuntime) {k : Nat}
     {j : Nat} (hj : j < σ.log.length) (hjk : j = m6LeavePos σ k)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c} {ret : CallReturnM6 c} {out : WritebackM6 c a ret}
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c} {ret : MultiProcess.CallReturn c} {out : MultiProcess.Writeback c a ret}
     {iid : InputId}
     (hl : σ.log[j] = ⟨owner, .leaveABI c a ret out⟩)
-    (hti : CallM6.targetInput c = some iid)
+    (hti : MultiProcess.Call.targetInput c = some iid)
     {m : Nat} {o : U64} (hm : (m6CallDraws σ j)[m]? = some (iid, o)) :
     FreshDraw (((m6CallDraws σ j).take m).reverse ++ m6DrawsBefore σ k) iid o := by
   have hk := m6LeavePos_lt_len σ hj hjk hl
@@ -2835,7 +2835,7 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
       set j' := m6LeavePos σ k'
       obtain ⟨hj', owner', c', a', ret', out', hl'⟩ := m6LeavePos_isLeave σ hk'_tr
       have hjj : j' < j := hjk ▸ m6LeavePos_lt_of_lt σ hk' hk
-      cases hti' : CallM6.targetInput c' with
+      cases hti' : MultiProcess.Call.targetInput c' with
       | none =>
         unfold m6CallDraws at hp'
         rw [List.getElem?_eq_getElem hj', hl'] at hp'
@@ -2881,7 +2881,7 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
       set j' := m6LeavePos σ k'
       obtain ⟨hj', owner', c', a', ret', out', hl'⟩ := m6LeavePos_isLeave σ hk'_tr
       have hjj : j' < j := hjk ▸ m6LeavePos_lt_of_lt σ hk' hk
-      cases hti' : CallM6.targetInput c' with
+      cases hti' : MultiProcess.Call.targetInput c' with
       | none =>
         unfold m6CallDraws at hp'
         rw [List.getElem?_eq_getElem hj', hl'] at hp'
@@ -2913,7 +2913,7 @@ theorem m6_callDraws_fresh (σ : ConcurrentRuntimeM6) {k : Nat}
 private theorem m6SiteEntry_readsWithin {P : Generated.Site → Prop}
     (h : ∀ k a, (siteEntryCode (A := sessionABI) k a).body.ReadsWithin P)
     (k : Generated.Site) (a : Generated.Arg k) :
-    (siteEntryCode (A := m6ABI) k a).body.ReadsWithin P := by
+    (siteEntryCode (A := MultiProcess.abi) k a).body.ReadsWithin P := by
   have hk0 := h k a
   cases k with
   | catchWorker_parse_worker_entry_0 | catchWorker_parse_worker_entry_1
@@ -2923,37 +2923,37 @@ private theorem m6SiteEntry_readsWithin {P : Generated.Site → Prop}
     rcases a with ⟨_, _⟩; exact hk0
   | _ => exact hk0
 
-private theorem m6Entry_noHandleOrResultClone (c : CallM6) (a : ArgsM6 c) :
-    (m6EntryCode c a).body.ReadsWithin
+private theorem m6Entry_noHandleOrResultClone (c : MultiProcess.Call) (a : MultiProcess.Args c) :
+    (MultiProcess.entryCode c a).body.ReadsWithin
       (fun (s : Generated.Site) =>
         s ≠ .mutexLock .handle ∧ s ≠ .mutexUnlock .handle ∧ s ≠ .senderClone .result) := by
   cases c with
   | session sc => exact sessionEntry_noHandleOrResultClone sc a.down
   | cloneCheckers _ =>
-    dsimp only [m6EntryCode]
+    dsimp only [MultiProcess.entryCode]
     exact Body.ReadsWithin.lift _
   | bindCheckers _ _ =>
-    dsimp only [m6EntryCode]
+    dsimp only [MultiProcess.entryCode]
     exact Body.ReadsWithin.lift _
   | _ => reads_within
 
-private theorem m6Entry_noSendResult (c : CallM6) (a : ArgsM6 c) :
-    (m6EntryCode c a).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .send .result) := by
+private theorem m6Entry_noSendResult (c : MultiProcess.Call) (a : MultiProcess.Args c) :
+    (MultiProcess.entryCode c a).body.ReadsWithin (fun (s : Generated.Site) => s ≠ .send .result) := by
   cases c with
   | session sc => exact sessionEntry_noSendResult sc a.down
   | cloneCheckers _ =>
-    dsimp only [m6EntryCode]
+    dsimp only [MultiProcess.entryCode]
     exact Body.ReadsWithin.lift _
   | bindCheckers _ _ =>
-    dsimp only [m6EntryCode]
+    dsimp only [MultiProcess.entryCode]
     exact Body.ReadsWithin.lift _
   | _ => reads_within
 
-private theorem m6ReturnSite_readsWithin (σ : ConcurrentRuntimeM6) {P : Generated.Site → Prop}
-    (habi : ∀ c a, (m6EntryCode c a).body.ReadsWithin P)
-    (hthr : ∀ start, (threadEntryCode (A := m6ABI) start).body.ReadsWithin P)
-    (hsite : ∀ k a, (siteEntryCode (A := m6ABI) k a).body.ReadsWithin P)
-    (hstaged : ∀ path, (stagedDropEntryCode (A := m6ABI) path).body.ReadsWithin P)
+private theorem m6ReturnSite_readsWithin (σ : MultiProcess.ConcurrentRuntime) {P : Generated.Site → Prop}
+    (habi : ∀ c a, (MultiProcess.entryCode c a).body.ReadsWithin P)
+    (hthr : ∀ start, (threadEntryCode (A := MultiProcess.abi) start).body.ReadsWithin P)
+    (hsite : ∀ k a, (siteEntryCode (A := MultiProcess.abi) k a).body.ReadsWithin P)
+    (hstaged : ∀ path, (stagedDropEntryCode (A := MultiProcess.abi) path).body.ReadsWithin P)
     {j : Nat} (hj : j < σ.log.length) {owner : Activation σ.p} {rep : ReplyAt Generated.signature}
     (hl : σ.log[j] = ⟨owner, .returnSite rep⟩) : P rep.site := by
   obtain ⟨_, e, _, _, _, _, _, _, hpref⟩ := m6ReturnSite_prefix σ hj hl
@@ -2965,7 +2965,7 @@ private theorem m6ReturnSite_readsWithin (σ : ConcurrentRuntimeM6) {P : Generat
   | site k a => exact readsWithin_of_eq_entry (σ.pinned.site k a) hpref (hsite k a) hmem
   | stagedDrop path => exact readsWithin_of_eq_entry (σ.pinned.stagedDrop path) hpref (hstaged path) hmem
 
-@[reducible] private noncomputable def m6ToPoolCellTrace (σ : ConcurrentRuntimeM6) : PoolCellTrace m6ABI where
+@[reducible] private noncomputable def m6ToPoolCellTrace (σ : MultiProcess.ConcurrentRuntime) : PoolCellTrace MultiProcess.abi where
   p := σ.p
   atom := σ.atom
   log := σ.log
@@ -2987,7 +2987,7 @@ private theorem m6ReturnSite_readsWithin (σ : ConcurrentRuntimeM6) {P : Generat
       (m6SiteEntry_readsWithin siteEntry_noHandleOrResultClone)
       (fun path => stagedDropEntry_noHandleOrResultClone path) hj hl).2.2
 
-private theorem m6SendTaskReplyOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j ≤ σ.log.length)
+private theorem m6SendTaskReplyOK (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j ≤ σ.log.length)
     (owner : Activation σ.p) : SendTaskReplyOK (cursorFor owner (σ.log.take j)) := by
   intro th task back tk hmem
   obtain ⟨l, hl_mem, hdr⟩ := List.mem_filterMap.mp hmem
@@ -3020,9 +3020,9 @@ private theorem m6SendTaskReplyOK (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j �
       · cases hmatch
     · cases hdr
 
-private theorem m6Abi_entry_at_enter (σ : ConcurrentRuntimeM6) :
+private theorem m6Abi_entry_at_enter (σ : MultiProcess.ConcurrentRuntime) :
     ∀ (i : Nat) (hi : i ≤ σ.log.length),
-      ∀ {owner : Activation σ.p} {anc : Option (Activation σ.p)} {c : CallM6} {a : ArgsM6 c}
+      ∀ {owner : Activation σ.p} {anc : Option (Activation σ.p)} {c : MultiProcess.Call} {a : MultiProcess.Args c}
         {f : CursorState (σ.code (.abi c a)).body.Frame} {u : Bool} {drops : List DropItem},
         ⟨owner, anc, .abi c a, f, u, drops⟩ ∈ (m6States σ i).activations.stack owner.lane →
         ∃ (e : Nat) (he : e < i), σ.log[e]'(Nat.lt_of_lt_of_le he hi) = ⟨owner, .enterABI c a⟩ := by
@@ -3054,8 +3054,8 @@ private theorem m6Abi_entry_at_enter (σ : ConcurrentRuntimeM6) :
       obtain ⟨e, he, hle⟩ := ih (by omega) hmem
       exact ⟨e, Nat.lt_succ_of_lt he, hle⟩
 
-private theorem m6EnterABI_nextTicket (σ : ConcurrentRuntimeM6) {e : Nat} (he : e < σ.log.length)
-    {owner : Activation σ.p} {c : CallM6} {a : ArgsM6 c}
+private theorem m6EnterABI_nextTicket (σ : MultiProcess.ConcurrentRuntime) {e : Nat} (he : e < σ.log.length)
+    {owner : Activation σ.p} {c : MultiProcess.Call} {a : MultiProcess.Args c}
     (hl : σ.log[e] = ⟨owner, .enterABI c a⟩) :
     owner.ticket.serial = (m6States σ e).activations.nextTicket ∧
     (m6States σ (e + 1)).activations.nextTicket = (m6States σ e).activations.nextTicket + 1 := by
@@ -3066,15 +3066,15 @@ private theorem m6EnterABI_nextTicket (σ : ConcurrentRuntimeM6) {e : Nat} (he :
   generalize (m6States σ e).activations.stack owner.lane = st at hcur
   generalize (m6States σ (e + 1)).activations.stack owner.lane = af at hcur
   generalize hnx : (m6States σ (e + 1)).activations.nextTicket = next at hcur
-  generalize hop : (some (.enter c a) : Option (Bracket m6ABI σ.p)) = op at hcur
+  generalize hop : (some (.enter c a) : Option (Bracket MultiProcess.abi σ.p)) = op at hcur
   cases hcur with
   | enter hfr => cases hop; exact ⟨hfr, rfl⟩
   | _ => cases hop
 
-private theorem m6Abi_entry_unique (σ : ConcurrentRuntimeM6) {i₁ i₂ : Nat}
+private theorem m6Abi_entry_unique (σ : MultiProcess.ConcurrentRuntime) {i₁ i₂ : Nat}
     (hi₁ : i₁ ≤ σ.log.length) (hi₂ : i₂ ≤ σ.log.length)
-    {owner : Activation σ.p} {anc₁ anc₂ : Option (Activation σ.p)} {c₁ c₂ : CallM6}
-    {a₁ : ArgsM6 c₁} {a₂ : ArgsM6 c₂}
+    {owner : Activation σ.p} {anc₁ anc₂ : Option (Activation σ.p)} {c₁ c₂ : MultiProcess.Call}
+    {a₁ : MultiProcess.Args c₁} {a₂ : MultiProcess.Args c₂}
     {f₁ : CursorState (σ.code (.abi c₁ a₁)).body.Frame} {f₂ : CursorState (σ.code (.abi c₂ a₂)).body.Frame}
     {u₁ u₂ : Bool} {d₁ d₂ : List DropItem}
     (hm₁ : ⟨owner, anc₁, .abi c₁ a₁, f₁, u₁, d₁⟩ ∈ (m6States σ i₁).activations.stack owner.lane)
@@ -3094,10 +3094,10 @@ private theorem m6Abi_entry_unique (σ : ConcurrentRuntimeM6) {i₁ i₂ : Nat}
   cases hle₂
   exact ⟨rfl, .rfl⟩
 
-private theorem m6ReturnSite_shows_read (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
+private theorem m6ReturnSite_shows_read (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
     {owner : Activation σ.p} {rep : ReplyAt Generated.signature}
     (hl : σ.log[j] = ⟨owner, .returnSite rep⟩) :
-    ∃ (ancestor : Option (Activation σ.p)) (e : Entry m6ABI) (evs0 : List BindEvent)
+    ∃ (ancestor : Option (Activation σ.p)) (e : Entry MultiProcess.abi) (evs0 : List BindEvent)
       (f : (σ.code e).body.Frame) (res : Generated.Reply rep.site → (σ.code e).body.Frame)
       (u : Bool) (drops : List DropItem),
       e.resourceLeaf = false ∧
@@ -3163,12 +3163,12 @@ private theorem m6ReturnSite_shows_read (σ : ConcurrentRuntimeM6) {j : Nat} (hj
     exact ⟨_, _, evs0, _, res, _, _, htail _ _ rfl _ List.mem_cons_self, List.mem_cons_of_mem _ List.mem_cons_self,
       hrep, hpref, hread⟩
 
-private theorem m6Abi_sendTask_origin (σ : ConcurrentRuntimeM6)
+private theorem m6Abi_sendTask_origin (σ : MultiProcess.ConcurrentRuntime)
     {p_tsend : Nat} (hp : p_tsend < σ.log.length)
     {act : Activation σ.p} {th : std.sync.mpsc.Sender parse.checkers.Task}
     {work' : parse.Work} {tx : std.sync.mpsc.Sender WorkerValue} {tk_s : Nat}
     (hl : σ.log[p_tsend] = ⟨act, .returnSite ⟨.send .task, (th, .Check work' tx), .Ok (), tk_s⟩⟩) :
-    ∃ (c1 : CallM6) (a1 : ArgsM6 c1) (anc1 : Option (Activation σ.p))
+    ∃ (c1 : MultiProcess.Call) (a1 : MultiProcess.Args c1) (anc1 : Option (Activation σ.p))
       (f1 : CursorState (σ.code (.abi c1 a1)).body.Frame)
       (p_ch' : Nat) (_ : p_ch' < p_tsend)
       (rx' : std.sync.mpsc.Receiver WorkerValue) (t_ch' : Nat)
@@ -3196,7 +3196,7 @@ private theorem m6Abi_sendTask_origin (σ : ConcurrentRuntimeM6)
     exact absurd rfl ((hst.readsWithin (stagedDropEntry_noPoolCreateOrSendTask path) hread').2.2)
   | abi c1 a1 =>
     obtain ⟨f', res', hpref', hread'⟩ := stepsTo_of_eq_entry (σ.pinned.abi c1 a1) hpref hread
-    have hshows : (m6EntryCode c1 a1).body.Shows evs0 (.read (.send .task) (th, .Check work' tx)) :=
+    have hshows : (MultiProcess.entryCode c1 a1).body.Shows evs0 (.read (.send .task) (th, .Check work' tx)) :=
       ⟨f', hpref', .inl ⟨0, f', .refl f', by simp [hread', Next.shown]⟩⟩
     obtain ⟨f_exp, hpref_exp, hobs⟩ := (m6Entry_sameHistories c1 a1 evs0 _).1 hshows
     rcases hobs with ⟨n, g_exp, hred, hshown⟩ | ⟨hc, _⟩
@@ -3265,9 +3265,9 @@ private theorem m6WorkRunCoarseSite_cases {s : PureSite} (h : workRunCoarseSite 
   | catchWorker k => exact .inr (.inl ⟨k, rfl⟩)
   | _ => exact .inl (by simp [workRunCoarseSite, keepsReplyState] at h ⊢)
 
-private theorem m6WaitOk_workRun (σ : ConcurrentRuntimeM6)
+private theorem m6WaitOk_workRun (σ : MultiProcess.ConcurrentRuntime)
     {j p_cur : Nat} (hpj : p_cur ≤ j) (hj : j ≤ σ.log.length)
-    {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
+    {owner : Activation σ.p} {c0 : MultiProcess.Call} {a0 : MultiProcess.Args c0}
     (habi_owner : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane)
     {h : WorkHandle} {work : parse.Work}
     (lh : M6LiveHandle σ owner c0 a0 h work) (hlh_lt : lh.mutexPos < p_cur)
@@ -3417,9 +3417,9 @@ private theorem m6WaitOk_workRun (σ : ConcurrentRuntimeM6)
 /-- M6 counterpart of `Run.handleWait_replyOK` (`Host/SessionPoolBody.lean`): both `waitOk` and
 `waitLost` at a realized `.handleWait` step whose handle `(h, work)` carries an `M6LiveHandle`
 registered strictly before `p_cur`. -/
-theorem m6_handleWait_replyOK (σ : ConcurrentRuntimeM6) {p_cur j : Nat}
+theorem m6_handleWait_replyOK (σ : MultiProcess.ConcurrentRuntime) {p_cur j : Nat}
     (hpj : p_cur ≤ j) (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
+    {owner : Activation σ.p} {c0 : MultiProcess.Call} {a0 : MultiProcess.Args c0}
     (habi : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane)
     {h : WorkHandle} {work : parse.Work}
     (lh : M6LiveHandle σ owner c0 a0 h work) (hlh_lt : lh.mutexPos < p_cur)
@@ -3443,8 +3443,8 @@ theorem m6_handleWait_replyOK (σ : ConcurrentRuntimeM6) {p_cur j : Nat}
 /-- One non-draw, non-file coarse reply along a non-`writeBootstrap` M6 entry satisfies `ReplyOK`,
 advancing the log prefix `p_cur → p_next`, the pool-handle list `hs → hs'`, and the live-handle
 provenance invariant. -/
-private theorem m6NonDraw_step (σ : ConcurrentRuntimeM6) {p_cur j : Nat} (hpj : p_cur ≤ j)
-    (hj : j < σ.log.length) {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
+private theorem m6NonDraw_step (σ : MultiProcess.ConcurrentRuntime) {p_cur j : Nat} (hpj : p_cur ≤ j)
+    (hj : j < σ.log.length) {owner : Activation σ.p} {c0 : MultiProcess.Call} {a0 : MultiProcess.Args c0}
     (habi : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane)
     {key : PureSite} (hne : key ≠ .nextCheckpoint) (hsite : m6NonFileSite key = true)
     {arg : PureSite.Arg key} {reply : PureSite.Reply key} {tk : Nat}
@@ -3557,8 +3557,8 @@ private theorem m6NonDraw_step (σ : ConcurrentRuntimeM6) {p_cur j : Nat} (hpj :
     | _ => simp [keepsReplyState] at hks
 
 /-- Cursor walk for non-`writeBootstrap` calls with no target input (hence no `.nextCheckpoint` reads). -/
-private theorem m6SimpleReplies_of_noTarget (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0}
+private theorem m6SimpleReplies_of_noTarget (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c0 : MultiProcess.Call} {a0 : MultiProcess.Args c0}
     (habi : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane)
     {q : Cursor Generated.signature} {cs : Cursor pureSignature}
     (hreal : RealizedBy Twin.fineOp q cs List.nil)
@@ -3612,8 +3612,8 @@ private theorem m6SimpleReplies_of_noTarget (σ : ConcurrentRuntimeM6) {j : Nat}
           h2 hrem hcoarse_next hexp_next hpool_tail hlives_next rfl)
 
 /-- Cursor walk for non-`writeBootstrap` calls targeting input `iid` (tracking draws and pool handles). -/
-private theorem m6SimpleReplies_of_draws (σ : ConcurrentRuntimeM6) {j : Nat} (hj : j < σ.log.length)
-    {owner : Activation σ.p} {c0 : CallM6} {a0 : ArgsM6 c0} {iid : InputId}
+private theorem m6SimpleReplies_of_draws (σ : MultiProcess.ConcurrentRuntime) {j : Nat} (hj : j < σ.log.length)
+    {owner : Activation σ.p} {c0 : MultiProcess.Call} {a0 : MultiProcess.Args c0} {iid : InputId}
     (habi : ∃ anc f u drops, ⟨owner, anc, .abi c0 a0, f, u, drops⟩ ∈ (m6States σ j).activations.stack owner.lane)
     {q : Cursor Generated.signature} {cs : Cursor pureSignature}
     (hreal : RealizedBy Twin.fineOp q cs List.nil)
@@ -3715,8 +3715,8 @@ private theorem m6SimpleReplies_of_draws (σ : ConcurrentRuntimeM6) {j : Nat} (h
 
 /-- Every event `pref[k]` of `ExecToConcurrentM6 b relied pref σ` is a `SimpleStepM6` of `pureM6Program`. -/
 theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop}
-    {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
-    (hconc : ExecToConcurrentM6 b relied pref σ)
+    {pref : List MultiProcess.CallEvent} {σ : MultiProcess.ConcurrentRuntime}
+    (hconc : MultiProcess.ExecToConcurrent b relied pref σ)
     {k : Nat} (hk : k < pref.length) :
     SimpleStepM6 pureM6Program (relied k)
       (m6DrawsBefore σ k) (pref[k]'hk).pre.toSimple
@@ -3760,27 +3760,27 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
     by_cases hrelOk : relied k ∧ ∃ bytes, ret = .Ok bytes
     · rcases hrelOk with ⟨hrel, bytes, rfl⟩
       have hrenamed := hwb iid path secs tc bytes rfl
-      have hrenTrue : RenamedContentM6 σ owner
+      have hrenTrue : MultiProcess.RenamedContent σ owner
           (prior ++ [⟨owner, .enterABI (.writeBootstrap iid path secs tc) args⟩])
           inner (⟨owner, .leaveABI (.writeBootstrap iid path secs tc) args (.Ok bytes) out⟩ :: later)
-          (pathOfString path) bytes True := by
+          (MultiProcess.pathOfString path) bytes True := by
         obtain ⟨bef, aft, src, tk, r, i, cont, h1, h2, h3, h4, h5, h6, h7⟩ := hrenamed
         exact ⟨bef, aft, src, tk, r, i, cont, h1, h2, h3, h4, h5, h6, fun _ => h7 hrel⟩
       obtain ⟨staged', hreplies⟩ :=
         m6_writeBootstrap_relied_replies σ (m6DrawsBefore σ k) hsplit hcs hreal hrenTrue
       exact SimpleStepM6.intro (argsM6ToSimple _ args) cs (writebackM6ToSimple _ args _ out)
-        staged' (some (bytes.map u8OfUInt8)) hargs hpure hreplies (fun _ => rfl) hleave
-    · have hcase : ¬ relied k ∨ (⟨.writeBootstrap iid path secs tc, ret⟩ : EventM6).published = none := by
+        staged' (some (bytes.map MultiProcess.u8OfUInt8)) hargs hpure hreplies (fun _ => rfl) hleave
+    · have hcase : ¬ relied k ∨ (⟨.writeBootstrap iid path secs tc, ret⟩ : MultiProcess.Event).published = none := by
         cases ret with
         | Err _ => exact Or.inr rfl
         | Ok bytes =>
           exact Or.inl fun hr => hrelOk ⟨hr, bytes, rfl⟩
       have hlive : pre.toSimple.inputs iid ≠ none := by
         have hin : pre.inputs iid = some args.down.1 := hframe.1
-        simp [HostStateM6.toSimple, hin]
+        simp [MultiProcess.HostState.toSimple, hin]
       have hpostEq : post.toSimple = pre.toSimple := by
         have hl' := hframe.2
-        simp only [m6LeaveState] at hl'
+        simp only [MultiProcess.leaveState] at hl'
         cases ret <;> cases out <;> simp only at hl' <;> (try cases hl')
         · rfl
         · split at hl'
@@ -3789,11 +3789,11 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
       refine SimpleStepM6.writeBootstrapUnrelied iid path secs tc rfl hcase hlive ?_ hpostEq rfl
       intro hpub
       cases ret with
-      | Err _ => simp [EventM6.published] at hpub
+      | Err _ => simp [MultiProcess.Event.published] at hpub
       | Ok bytes =>
         have houtOk : out = .Ok () := by
           have hl' := hframe.2
-          simp only [m6LeaveState] at hl'
+          simp only [MultiProcess.leaveState] at hl'
           cases out <;> simp at hl'
           rfl
         subst houtOk
@@ -3817,18 +3817,18 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
       exact .refl _ _
     have hlives0 : ∀ hw ∈ (List.nil : List (WorkHandle × parse.Work)),
         ∃ lh : M6LiveHandle σ owner ev.call args hw.1 hw.2, lh.mutexPos < 0 := fun _ h => by cases h
-    have hpubNone : (⟨ev.call, ev.ret⟩ : EventM6).published = none := by
-      have : ∀ (c : CallM6) (ret : CallReturnM6 c),
+    have hpubNone : (⟨ev.call, ev.ret⟩ : MultiProcess.Event).published = none := by
+      have : ∀ (c : MultiProcess.Call) (ret : MultiProcess.CallReturn c),
           (∀ iid path secs tc, c ≠ .writeBootstrap iid path secs tc) →
-          (⟨c, ret⟩ : EventM6).published = none := by
+          (⟨c, ret⟩ : MultiProcess.Event).published = none := by
         intro c ret hne
-        cases c <;> simp [EventM6.published]
+        cases c <;> simp [MultiProcess.Event.published]
         case writeBootstrap iid path secs tc => exact (hne iid path secs tc rfl).elim
       exact this ev.call ev.ret hneWB
     refine SimpleStepM6.intro (argsM6ToSimple ev.call args) cs (writebackM6ToSimple ev.call args ev.ret out)
       none none hargs hpure ?_ (fun _ => hpubNone.symm) hleave
     rw [hdraws_succ]
-    cases hti : CallM6.targetInput ev.call with
+    cases hti : MultiProcess.Call.targetInput ev.call with
     | none =>
       have hcd_nil : m6CallDraws σ j = [] := by
         unfold m6CallDraws
@@ -3851,8 +3851,8 @@ theorem execToConcurrentM6_simpleStep {b : BuildIdentity} {relied : Nat → Prop
 every concurrent M6 execution `ExecToConcurrentM6 b relied pref σ` refines a simple-host run of
 `pureM6Program` (`SimpleHost.RunsM6Of pureM6Program relied (pref.map fun ev => ⟨ev.call, ev.ret⟩)`). -/
 theorem execToConcurrentM6_to_simpleHost {b : BuildIdentity} {relied : Nat → Prop}
-    {pref : List CallEventM6} {σ : ConcurrentRuntimeM6}
-    (hconc : ExecToConcurrentM6 b relied pref σ) :
+    {pref : List MultiProcess.CallEvent} {σ : MultiProcess.ConcurrentRuntime}
+    (hconc : MultiProcess.ExecToConcurrent b relied pref σ) :
     SimpleHost.RunsM6Of pureM6Program relied (pref.map fun ev => ⟨ev.call, ev.ret⟩) :=
   execToConcurrentM6_runsOf_of_steps hconc (fun _ hk => execToConcurrentM6_simpleStep hconc hk)
 

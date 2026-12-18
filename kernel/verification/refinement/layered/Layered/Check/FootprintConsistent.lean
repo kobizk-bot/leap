@@ -3631,7 +3631,7 @@ private theorem eq_block_map {ζ₁ ζ₂ : Sigs} (f : ζ₁ ⟶ ζ₂) :
   · funext a; exact Fin.elim0 a
 
 private theorem inv_denotes_pi {L : LogicalWorld} {ps : List U32} {hps : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele L.ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e d b : U32} {t : Expr L.ζ ps.length n}
     (hnd : L.nodes e.val = some (.Pi d b))
     (h : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps hps Ξ φ e t) :
@@ -3645,7 +3645,7 @@ private theorem inv_denotes_pi {L : LogicalWorld} {ps : List U32} {hps : ps.Nodu
   | letE h1 _ _ _ | natLit h1 _ | strLit h1 _ | proj h1 _ _ _ _ _ _ _ _ => rw [hnd] at h1; cases h1
 
 private theorem inv_denotes_app {L : LogicalWorld} {ps : List U32} {hps : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele L.ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e f a : U32} {t : Expr L.ζ ps.length n}
     (hnd : L.nodes e.val = some (.App f a))
     (h : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps hps Ξ φ e t) :
@@ -3659,7 +3659,7 @@ private theorem inv_denotes_app {L : LogicalWorld} {ps : List U32} {hps : ps.Nod
   | letE h1 _ _ _ | natLit h1 _ | strLit h1 _ | proj h1 _ _ _ _ _ _ _ _ => rw [hnd] at h1; cases h1
 
 private theorem inv_denotes_bound {L : LogicalWorld} {ps : List U32} {hps : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele L.ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e idx : U32} {t : Expr L.ζ ps.length n}
     (hnd : L.nodes e.val = some (.Bound idx))
     (h : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps hps Ξ φ e t) :
@@ -3670,7 +3670,7 @@ private theorem inv_denotes_bound {L : LogicalWorld} {ps : List U32} {hps : ps.N
   | letE h1 _ _ _ | natLit h1 _ | strLit h1 _ | proj h1 _ _ _ _ _ _ _ _ => rw [hnd] at h1; cases h1
 
 private theorem inv_denotes_sortParam {L : LogicalWorld} {ps : List U32} {hps : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele L.ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e l p : U32} {j₀ : Fin ps.length} {t : Expr L.ζ ps.length n}
     (hnd : L.nodes e.val = some (.«Sort» l))
     (hsl : L.srcLevels l.val = some (.Param p))
@@ -3691,7 +3691,7 @@ private theorem inv_denotes_sortParam {L : LogicalWorld} {ps : List U32} {hps : 
   | letE h1 _ _ _ | natLit h1 _ | strLit h1 _ | proj h1 _ _ _ _ _ _ _ _ => rw [hnd] at h1; cases h1
 
 private theorem inv_denotes_sortU {L : LogicalWorld} {hps : (List.cons pU List.nil).Nodup}
-    {n m : Nat} {Ξ : LocalTele L.ζ (List.cons pU List.nil).length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ (List.cons pU List.nil).length n m} {φ : U32 → Option (Var n)}
     {t : Expr L.ζ (List.cons pU List.nil).length n}
     (hnd : L.nodes eSortU.val = some (.«Sort» lParamU))
     (hsl : L.srcLevels lParamU.val = some (.Param pU))
@@ -3701,7 +3701,7 @@ private theorem inv_denotes_sortU {L : LogicalWorld} {hps : (List.cons pU List.n
     (fun j _ => Fin.ext (by have := j.isLt; simp at this; dsimp; omega)) h
 
 private theorem inv_denotes_prop {L : LogicalWorld} {ps : List U32} {hps : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele L.ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ps.length n m} {φ : U32 → Option (Var n)}
     {t : Expr L.ζ ps.length n}
     (hnd : L.nodes eProp.val = some (.«Sort» lZero))
     (hsl : L.srcLevels lZero.val = some .Zero)
@@ -3718,7 +3718,7 @@ private theorem inv_denotes_prop {L : LogicalWorld} {ps : List U32} {hps : ps.No
   | letE h1 _ _ _ | natLit h1 _ | strLit h1 _ | proj h1 _ _ _ _ _ _ _ _ => rw [hnd] at h1; cases h1
 
 private theorem inv_denotes_quotConst {L : LogicalWorld} {ps : List U32} {hps : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele L.ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ ps.length n m} {φ : U32 → Option (Var n)}
     {ηq : Head L.ζ .quot} {j₀ : Fin ps.length} {t : Expr L.ζ ps.length n}
     (hnd : L.nodes eQuotConst.val = some (.Const nQuot (some (vec1 lParamU))))
     (hsl : L.srcLevels lParamU.val = some (.Param pU))
@@ -3752,7 +3752,7 @@ private theorem inv_denotes_quotConst {L : LogicalWorld} {ps : List U32} {hps : 
   | letE h1 _ _ _ | natLit h1 _ | strLit h1 _ | proj h1 _ _ _ _ _ _ _ _ => rw [hnd] at h1; cases h1
 
 private theorem inv_denotes_eqConstV {L : LogicalWorld} {hps : (List.cons pU (List.cons pV List.nil)).Nodup}
-    {n m : Nat} {Ξ : LocalTele L.ζ (List.cons pU (List.cons pV List.nil)).length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ (List.cons pU (List.cons pV List.nil)).length n m} {φ : U32 → Option (Var n)}
     {ηeq : Head L.ζ (.inductive Eq.sig)} {t : Expr L.ζ (List.cons pU (List.cons pV List.nil)).length n}
     (hnd : L.nodes eEqV.val = some (.Const nEq (some (vec1 lParamV))))
     (hsl : L.srcLevels lParamV.val = some (.Param pV))
@@ -3787,7 +3787,7 @@ private theorem inv_denotes_eqConstV {L : LogicalWorld} {hps : (List.cons pU (Li
   | letE h1 _ _ _ | natLit h1 _ | strLit h1 _ | proj h1 _ _ _ _ _ _ _ _ => rw [hnd] at h1; cases h1
 
 private theorem inv_denotes_quotMkConst {L : LogicalWorld} {hps : (List.cons pU List.nil).Nodup}
-    {n m : Nat} {Ξ : LocalTele L.ζ (List.cons pU List.nil).length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ (List.cons pU List.nil).length n m} {φ : U32 → Option (Var n)}
     {ηq : Head L.ζ .quot} {t : Expr L.ζ (List.cons pU List.nil).length n}
     (hnd : L.nodes eQuotMkConst.val = some (.Const nQuotMk (some (vec1 lParamU))))
     (hsl : L.srcLevels lParamU.val = some (.Param pU))
@@ -3835,7 +3835,7 @@ private theorem eqBlockWF_of_open (W₁_cur : World) (L₀ : LogicalWorld)
     LogicalWorld.mk L₀.ζ L₀.E L₀.hE L₀.pre L₀.B L₀.nodes L₀.srcLevels (List.cons pU List.nil) (List.nodup_singleton pU) false false
   let Γ₁ : Metalean.Ctx L₀.ζ 1 0 1 := #t[.sort (.param 0)]
   let ρ₁ : VarMap L₀.ζ 1 1 := ⟨fun i => if i = 0 then some ⟨0, by decide⟩ else none, fun _ => none⟩
-  let Ξ₁ : LocalTele L₀.ζ 1 1 1 := LocalTele.nil.snocVar (.sort (.param 0))
+  let Ξ₁ : Leap.EndStatement.LocalContext L₀.ζ 1 1 1 := LocalContext.nil.snocVar (.sort (.param 0))
   have hΓ₁ : L₀.E[Γ₁] ⊢ ok := Tele.Forall.snoc .nil ⟨_, .sortDF⟩
   have hCtxEq : CtxEquiv L₀.E Ξ₁.toCtx Γ₁ := .snoc .nil (Relation.TransGen.single ⟨_, .sortDF⟩)
   have hSubEq : SubstEquiv L₀.E Γ₁ Subst.id Ξ₁.letSubst := fun v => Or.inl (by fin_cases v; rfl)
@@ -4570,7 +4570,7 @@ private theorem tr4_headTy_denote (L₀ : LogicalWorld) (ηq : Head L₀.ζ .quo
     (hECo : L₀.B.coord occEq = some (.ind (L₀.E.get ηq).eqHead ⟨0, by decide⟩))
     (ty₀ : Expr L₀.ζ 2 0)
     (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels (List.cons pU (List.cons pV List.nil))
-      (by decide) LocalTele.nil (fun _ => none) eQuotLiftTy ty₀) :
+      (by decide) LocalContext.nil (fun _ => none) eQuotLiftTy ty₀) :
     ty₀ = tr4_tyLift L₀ ηq := by
   have hUniqU : ∀ j : Fin ([pU, pV] : List U32).length, ([pU, pV] : List U32)[j.val] = pU → j = ⟨0, by decide⟩ := fun j hj => by
     fin_cases j
@@ -4660,7 +4660,7 @@ private theorem tr4_headTy (L₀ : LogicalWorld) (ηq : Head L₀.ζ .quot)
     (hECo : L₀.B.coord occEq = some (.ind (L₀.E.get ηq).eqHead ⟨0, by decide⟩))
     (ty₀ : Expr L₀.ζ 2 0)
     (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels (List.cons pU (List.cons pV List.nil))
-      (by decide) LocalTele.nil (fun _ => none) eQuotLiftTy ty₀)
+      (by decide) LocalContext.nil (fun _ => none) eQuotLiftTy ty₀)
     {ℓ : Nat} (lu lv : Level ℓ) :
     ∃ H : HeadSpec L₀.ζ ℓ,
       quotHeadSpec L₀.E ηq .lift (List.cons lu (List.cons lv List.nil)) = some H ∧
@@ -4815,7 +4815,7 @@ private theorem tr5_headTy_denote (L₀ : LogicalWorld) (ηq : Head L₀.ζ .quo
     (hMkCo : L₀.B.coord occQuotMk = some (.quotMk ηq))
     (ty₀ : Expr L₀.ζ 1 0)
     (htyD : ExprDenotes L₀.E .all L₀.B L₀.nodes L₀.srcLevels (List.cons pU List.nil)
-      (by decide) LocalTele.nil (fun _ => none) eQuotIndTy ty₀) :
+      (by decide) LocalContext.nil (fun _ => none) eQuotIndTy ty₀) :
     ty₀ = tr5_tyInd (ℓ := 1) L₀ ηq (.param ⟨0, by decide⟩) := by
   obtain ⟨d1, b1, rfl, hd1, hb1⟩ := inv_denotes_pi (d := eSortU) (b := eIndPi1) (by rw [hnd]; rfl) htyD
   obtain ⟨d2, b2, rfl, hd2, hb2⟩ := inv_denotes_pi (d := eRelPi) (b := eIndPi2) (by rw [hnd]; rfl) hb1

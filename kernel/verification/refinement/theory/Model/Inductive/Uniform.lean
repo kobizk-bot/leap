@@ -1427,7 +1427,7 @@ private theorem ulevel_denotes_param_eq {ps : List Name} (hnd : ps.Nodup) :
 
 private theorem reads_term_apps_inv {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {f : Term} {xs : List Term} {e : Expr ζ ps.length n}
     (hr : Reads E R ρ ps hnd Ξ φ (Term.apps f xs) e) :
     ∃ f' xs', e = xs'.foldl Expr.app f' ∧
@@ -1566,7 +1566,7 @@ private theorem uniformOccs_primMap_occ
     {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {bev : BlockEv P b syn}
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {d' m : Nat} {nm : Name} (hnm : nm ∈ b.types.map (·.sig.name))
-    {Ξ : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + d') (bev.fe.np + m)}
     {e_pub : Expr (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + d')}
@@ -1718,7 +1718,7 @@ private theorem uniformOccs_primMap_occ
 private theorem uniformOccs_primMap_proj
     {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {bev : BlockEv P b syn}
     {d' m : Nat} {owner : Name} {idx : Nat} {s : Term}
-    {Ξ : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + d') (bev.fe.np + m)}
     {e_pub : Expr (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + d')}
@@ -1881,7 +1881,7 @@ theorem uniformOccs_primMap_selfUniformNoRec
     {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {bev : BlockEv P b syn}
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
     {d m : Nat}
-    {Ξ : LocalTele (famAxSigs P.ζ syn.universes.length b.types.length)
+    {Ξ : LocalContext (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + d) (bev.fe.np + m)}
     {t : Term} {e_pub : Expr (famAxSigs P.ζ syn.universes.length b.types.length)
       syn.universes.length (bev.fe.np + d)}
@@ -1928,7 +1928,7 @@ theorem uniformOccs_primMap_selfUniformNoRec
         intro q
         have hq : (⟨q.val, by omega⟩ : Var (bev.fe.np + d' + 1)) = (⟨q.val, by omega⟩ : Var (bev.fe.np + d')).castSucc :=
           Fin.ext rfl
-        rw [hq, LocalTele.letSubst, Subst.lift_castSucc, hP_let q]
+        rw [hq, LocalContext.letSubst, Subst.lift_castSucc, hP_let q]
         dsimp only [Expr.wk, Expr.wkFrom]
         rw [Expr.rename.var]
         simp only [Ren.wkFrom, show q.val < bev.fe.np + m by omega]
@@ -1944,7 +1944,7 @@ theorem uniformOccs_primMap_selfUniformNoRec
           rw [hlast]
           exact .of_selfUniform trivial
         | cast w =>
-          simp only [LocalTele.letSubst, Subst.lift_castSucc, primMap, axMap_wk, primMapCtx]
+          simp only [LocalContext.letSubst, Subst.lift_castSucc, primMap, axMap_wk, primMapCtx]
           exact (hletUnif w).wk _
       have hlf : liftFree (fun _ : Nat => (none : Option (Var (bev.fe.np + d')))) = fun _ => none := by
         funext x; rfl
@@ -1960,7 +1960,7 @@ theorem uniformOccs_primMap_selfUniformNoRec
         intro q
         have hq : (⟨q.val, by omega⟩ : Var (bev.fe.np + d' + 1)) = (⟨q.val, by omega⟩ : Var (bev.fe.np + d')).castSucc :=
           Fin.ext rfl
-        rw [hq, LocalTele.letSubst, Subst.lift_castSucc, hP_let q]
+        rw [hq, LocalContext.letSubst, Subst.lift_castSucc, hP_let q]
         dsimp only [Expr.wk, Expr.wkFrom]
         rw [Expr.rename.var]
         simp only [Ren.wkFrom, show q.val < bev.fe.np + m by omega]
@@ -1976,7 +1976,7 @@ theorem uniformOccs_primMap_selfUniformNoRec
           rw [hlast]
           exact .of_selfUniform trivial
         | cast w =>
-          simp only [LocalTele.letSubst, Subst.lift_castSucc, primMap, axMap_wk, primMapCtx]
+          simp only [LocalContext.letSubst, Subst.lift_castSucc, primMap, axMap_wk, primMapCtx]
           exact (hletUnif w).wk _
       have hlf : liftFree (fun _ : Nat => (none : Option (Var (bev.fe.np + d')))) = fun _ => none := by
         funext x; rfl
@@ -1992,7 +1992,7 @@ theorem uniformOccs_primMap_selfUniformNoRec
         intro q
         have hq : (⟨q.val, by omega⟩ : Var (bev.fe.np + d' + 1)) = (⟨q.val, by omega⟩ : Var (bev.fe.np + d')).castSucc :=
           Fin.ext rfl
-        rw [hq, LocalTele.letSubst, Subst.extend_castSucc]
+        rw [hq, LocalContext.letSubst, Subst.extend_castSucc]
         exact hP_let q
       have hlet' : ∀ v : Var (bev.fe.np + (d' + 1)),
           (primMap P b syn bev ((Ξ.snocLet ty' v').letSubst v)).SelfUniformNoRec P.E I
@@ -2004,15 +2004,15 @@ theorem uniformOccs_primMap_selfUniformNoRec
             Subst.extend_last Ξ.letSubst (v'.subst Ξ.letSubst)
           rw [hlast]
           exact hvU
-        | cast w => simpa only [LocalTele.letSubst, LocalTele.toCtx, Subst.extend_castSucc] using hletUnif w
+        | cast w => simpa only [LocalContext.letSubst, LocalContext.toCtx, Subst.extend_castSucc] using hletUnif w
       have hbTy : bev.fe.pubEnv[(Ξ.snocLet ty' v').toCtx] ⊢ b'.subst (Ξ.snocLet ty' v').letSubst : rT := by
-        simpa only [LocalTele.toCtx, LocalTele.letSubst, ← Expr.inst_subst_lift] using hinstTy
+        simpa only [LocalContext.toCtx, LocalContext.letSubst, ← Expr.inst_subst_lift] using hinstTy
       have hlf : liftFree (fun _ : Nat => (none : Option (Var (bev.fe.np + d')))) = fun _ => none := by
         funext x; rfl
       rw [hlf] at hb
       have hbU := ihb (Ξ := Ξ.snocLet ty' v') hΓ hP' hlet' hb hbTy
       refine .letE ?_
-      simpa only [primMap, ← axMap_inst, LocalTele.letSubst, LocalTele.toCtx, ← Expr.inst_subst_lift] using hbU
+      simpa only [primMap, ← axMap_inst, LocalContext.letSubst, LocalContext.toCtx, ← Expr.inst_subst_lift] using hbU
   | proj _ _ ihs =>
     exact uniformOccs_primMap_proj (fun hs hsty => ihs hΓ hP_let hletUnif hs hsty) hrd hty
   | bound =>
@@ -2119,7 +2119,7 @@ theorem blockOf_primAuxParamsUniform
     simp only [List.getElem_map]
     exact openTerm_ofDExpr_toClosedDExpr_toOpen bev.priv ht_q
   rw [hcloseEq] at hrd_q
-  have hΓ : bev.fe.pubEnv[(LocalTele.ofCtx (bev.fe.paramsUp b.types.length)).toCtx] ⊢ ok := by
+  have hΓ : bev.fe.pubEnv[(LocalContext.ofCtx (bev.fe.paramsUp b.types.length)).toCtx] ⊢ ok := by
     rw [localTele_ofCtx_toCtx]
     let hpre := axEnvPrefix P.E (fun s => bev.fe.A (Fin.castAdd syn.registry.length s)) b.types.length (Nat.le_refl _)
     have hsigs := axEnvPrefix_sigs P.E (fun s => bev.fe.A (Fin.castAdd syn.registry.length s)) b.types.length (Nat.le_refl _)
@@ -2131,13 +2131,13 @@ theorem blockOf_primAuxParamsUniform
   rw [← Expr.subst_id ((bev.entry a).d q),
     ← localTele_ofCtx_letSubst (Γ := bev.fe.paramsUp b.types.length)] at hty_q
   have hres := uniformOccs_primMap_selfUniformNoRec (d := 0) (m := 0)
-    (Ξ := LocalTele.ofCtx (bev.fe.paramsUp b.types.length)) hlay hu_q hΓ
+    (Ξ := LocalContext.ofCtx (bev.fe.paramsUp b.types.length)) hlay hu_q hΓ
     (fun p => by simp [localTele_ofCtx_letSubst, Subst.id])
     (fun v => by
       rw [localTele_ofCtx_letSubst]
       exact .of_selfUniform trivial)
     hrd_q.1 (by rw [localTele_ofCtx_toCtx]; exact hty_q)
-  have hctxEq : primMapCtx P b syn bev (LocalTele.ofCtx (bev.fe.paramsUp b.types.length)).toCtx =
+  have hctxEq : primMapCtx P b syn bev (LocalContext.ofCtx (bev.fe.paramsUp b.types.length)).toCtx =
       I.params.map (.step .refl) := by
     rw [localTele_ofCtx_toCtx, Leap.SessionTheory.FormerEv.paramsUp, primMapCtx, axMapCtx_of_prefix]
     rfl

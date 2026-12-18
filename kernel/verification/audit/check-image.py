@@ -10,7 +10,7 @@ ROOT = "kernel/verification/refinement"
 STAMP = ROOT + "/generated/Kernel/Generated.stamp"
 TRANSLATE = "kernel/verification/aeneas/translate.sh"
 SELECTION = "kernel/verification/aeneas/selection.txt"
-CALLS = ROOT + "/src/LeapRefinement/EndStatement/Calls.lean"
+CALLS = ROOT + "/src/LeapRefinement/Statement/BuildPremises.lean"
 FIELDS = {"sourceDigest": "sources", "generatedDigest": "generated",
           "charon": "charon", "aeneas": "aeneas", "lean": "lean"}
 HEADER = "def extractedImage : KernelImage where"

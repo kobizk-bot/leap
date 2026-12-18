@@ -43,7 +43,7 @@ theorem hostStep_refHost {A : ABI} {p : Nat} {code : CodeTable A} {ops : PublicO
   ⟨h.publicEffect, h.cells, h.stack⟩
 
 /-- A replayed runtime of build `b` is a run of `b` on the reference host. -/
-def ConcurrentRuntime.toRun (σ : ConcurrentRuntime) (b : BuildIdentity) : Run b (refHost sessionABI) where
+def ConcurrentRuntime.toRun (σ : ConcurrentRuntime) (b : Leap.Statement.BuildIdentity) : Run b (refHost sessionABI) where
   p := σ.p
   code := σ.code
   atom := σ.atom
@@ -55,19 +55,19 @@ def ConcurrentRuntime.toRun (σ : ConcurrentRuntime) (b : BuildIdentity) : Run b
     exact σ.start
   pinned := σ.pinned
 
-theorem ConcurrentRuntime.toRun_log (σ : ConcurrentRuntime) (b : BuildIdentity) : (σ.toRun b).log = σ.log := rfl
+theorem ConcurrentRuntime.toRun_log (σ : ConcurrentRuntime) (b : Leap.Statement.BuildIdentity) : (σ.toRun b).log = σ.log := rfl
 
 /-- The run shows the runtime's returned calls. -/
-theorem ConcurrentRuntime.toRun_transcript (σ : ConcurrentRuntime) (b : BuildIdentity) :
+theorem ConcurrentRuntime.toRun_transcript (σ : ConcurrentRuntime) (b : Leap.Statement.BuildIdentity) :
     (σ.toRun b).transcript = (projectLeaveReturns σ.log).map fun x => (⟨x.1, x.2⟩ : Leap.Statement.Event) := rfl
 
 /-- The run's caller is the runtime's caller. -/
-theorem ConcurrentRuntime.toRun_caller (σ : ConcurrentRuntime) (b : BuildIdentity) :
+theorem ConcurrentRuntime.toRun_caller (σ : ConcurrentRuntime) (b : Leap.Statement.BuildIdentity) :
     (σ.toRun b).WellBehavedCaller := σ.caller
 
 /-- Every return-ordered projection of a concurrent pinned execution is a `Runs` transcript on the
 reference host. -/
-theorem runs_of_execPinnedConcurrent {b : BuildIdentity} {pref : RustPrefix}
+theorem runs_of_execPinnedConcurrent {b : Leap.Statement.BuildIdentity} {pref : RustPrefix}
     (h : ExecPinnedConcurrent b pref) :
     Leap.Statement.Runs b (pref.map fun ev => (⟨ev.call, ev.ret⟩ : Leap.Statement.Event)) := by
   obtain ⟨σ, hconc⟩ := h

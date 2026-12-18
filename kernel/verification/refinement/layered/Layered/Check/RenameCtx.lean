@@ -60,7 +60,7 @@ theorem exprDenotes_maxBound_le {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : U32 → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : U32 → Option (Var n)}
     {e : U32} {e' : Expr ζ ps.length n}
     (hd : ExprDenotes E K B nodes levels ps hnodup Ξ φ e e') :
     ∀ {r : RawTerm}, RawTermDenotes nodes e r → r.maxBound ≤ n := by
@@ -205,7 +205,7 @@ theorem exprProjTeleOK_letE_inv {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ 
   | _ => rw [hc] at *; simp_all only [Option.some.injEq, reduceCtorEq]
 
 private theorem renameCtx_commExpr {ζ : Sigs} {ℓ n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {Ξ₂ : LocalTele ζ ℓ n₂ m₂}
+    {Ξ₁ : Leap.EndStatement.LocalContext ζ ℓ n₁ m₁} {Ξ₂ : Leap.EndStatement.LocalContext ζ ℓ n₂ m₂}
     {ρ : Ren n₁ n₂} {σ_ctx : Subst ζ ℓ m₁ m₂}
     (hComm : ∀ v : Var n₁, (Expr.var (ρ v)).subst Ξ₂.letSubst = (Ξ₁.letSubst v).subst σ_ctx)
     (x : Expr ζ ℓ n₁) :
@@ -214,17 +214,17 @@ private theorem renameCtx_commExpr {ζ : Sigs} {ℓ n₁ m₁ n₂ m₂ : Nat}
   exact congrArg (fun s => x.subst s) (funext fun v => by simpa [Subst.precomp, Subst.comp] using hComm v)
 
 private theorem renameCtx_commLift {ζ : Sigs} {ℓ n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {Ξ₂ : LocalTele ζ ℓ n₂ m₂}
+    {Ξ₁ : Leap.EndStatement.LocalContext ζ ℓ n₁ m₁} {Ξ₂ : Leap.EndStatement.LocalContext ζ ℓ n₂ m₂}
     {ρ : Ren n₁ n₂} {σ_ctx : Subst ζ ℓ m₁ m₂} {t' : Expr ζ ℓ n₁}
     (hComm : ∀ v : Var n₁, (Expr.var (ρ v)).subst Ξ₂.letSubst = (Ξ₁.letSubst v).subst σ_ctx)
     (v : Var (n₁ + 1)) :
     (Expr.var (ρ.lift v)).subst (Ξ₂.snocVar (t'.rename ρ)).letSubst =
     ((Ξ₁.snocVar t').letSubst v).subst σ_ctx.lift := by
   cases v using Fin.lastCases with
-  | last => simp [Ren.lift, LocalTele.letSubst, Subst.lift]
+  | last => simp [Ren.lift, LocalContext.letSubst, Subst.lift]
   | cast j =>
     rw [Ren.lift_castSucc, Expr.subst_var]
-    simp only [LocalTele.letSubst, Subst.lift_castSucc, Expr.wk_subst_lift]
+    simp only [LocalContext.letSubst, Subst.lift_castSucc, Expr.wk_subst_lift]
     exact congrArg Expr.wk (hComm j)
 
 private theorem renameCtx_boundLift {n₁ n₂ d : Nat} {ρ : Ren n₁ n₂}
@@ -250,7 +250,7 @@ private theorem renameCtx_freeLift {n₁ n₂ : Nat} {φ₁ : U32 → Option (Va
   exact ⟨ρ v₀, hφ fv v₀ hv₀, (Ren.lift_castSucc ρ v₀).symm⟩
 
 private theorem renameCtx_commLet {ζ : Sigs} {ℓ n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {Ξ₂ : LocalTele ζ ℓ n₂ m₂}
+    {Ξ₁ : Leap.EndStatement.LocalContext ζ ℓ n₁ m₁} {Ξ₂ : Leap.EndStatement.LocalContext ζ ℓ n₂ m₂}
     {ρ : Ren n₁ n₂} {σ_ctx : Subst ζ ℓ m₁ m₂} {t' v' : Expr ζ ℓ n₁}
     (hComm : ∀ v : Var n₁, (Expr.var (ρ v)).subst Ξ₂.letSubst = (Ξ₁.letSubst v).subst σ_ctx)
     (x : Var (n₁ + 1)) :
@@ -259,27 +259,27 @@ private theorem renameCtx_commLet {ζ : Sigs} {ℓ n₁ m₁ n₂ m₂ : Nat}
   cases x using Fin.lastCases with
   | last =>
     rw [Ren.lift_last, Expr.subst_var]
-    simp only [LocalTele.letSubst, Subst.extend_last]
+    simp only [LocalContext.letSubst, Subst.extend_last]
     exact renameCtx_commExpr hComm v'
   | cast j =>
     rw [Ren.lift_castSucc, Expr.subst_var]
-    simp only [LocalTele.letSubst, Subst.extend_castSucc]
+    simp only [LocalContext.letSubst, Subst.extend_castSucc]
     exact hComm j
 
 private theorem renameCtx_subLetEq {ζ : Sigs} {ℓ n₁ m₁ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {t' v' : Expr ζ ℓ n₁} (b' : Expr ζ ℓ (n₁ + 1)) :
+    {Ξ₁ : Leap.EndStatement.LocalContext ζ ℓ n₁ m₁} {t' v' : Expr ζ ℓ n₁} (b' : Expr ζ ℓ (n₁ + 1)) :
     (b'.subst Ξ₁.letSubst.lift).inst (v'.subst Ξ₁.letSubst) =
     b'.subst (Ξ₁.snocLet t' v').letSubst := by
   rw [Expr.inst, Expr.subst_subst]
   refine congrArg (fun s => b'.subst s) (funext fun x => ?_)
   cases x using Fin.lastCases with
-  | last => simp [Subst.comp, Subst.lift, LocalTele.letSubst, Subst.extend_last]
+  | last => simp [Subst.comp, Subst.lift, LocalContext.letSubst, Subst.extend_last]
   | cast j =>
-    simp [Subst.comp, Subst.lift_castSucc, LocalTele.letSubst, Subst.extend_castSucc,
+    simp [Subst.comp, Subst.lift_castSucc, LocalContext.letSubst, Subst.extend_castSucc,
       Expr.wk, Expr.wkFrom_subst, Expr.subst_id]
 
 private theorem renameCtx_proj_type {ζ : Sigs} {E : Env ζ} {ℓ n₁ m₁ n₂ m₂ : Nat}
-    {Ξ₁ : LocalTele ζ ℓ n₁ m₁} {Ξ₂ : LocalTele ζ ℓ n₂ m₂}
+    {Ξ₁ : Leap.EndStatement.LocalContext ζ ℓ n₁ m₁} {Ξ₂ : Leap.EndStatement.LocalContext ζ ℓ n₂ m₂}
     {ρ : Ren n₁ n₂} {σ_ctx : Subst ζ ℓ m₁ m₂}
     {ι : IndSig} {η : Head ζ (.inductive ι)} {sSort : Fin ι.nsorts}
     {hi : IsEmpty (Fin (ι.nindices sSort))} {ls : Fin ι.nlevels → Level ℓ}
@@ -323,11 +323,11 @@ theorem exprDenotes_rename_ctx {ζ : Sigs} {E : Env ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} :
-    ∀ {n₁ m₁ : Nat} {Ξ₁ : LocalTele ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
+    ∀ {n₁ m₁ : Nat} {Ξ₁ : Leap.EndStatement.LocalContext ζ ps.length n₁ m₁} {φ₁ : U32 → Option (Var n₁)}
       {e : U32} {e' : Expr ζ ps.length n₁},
       ExprDenotes E .all B nodes levels ps hnodup Ξ₁ φ₁ e e' →
       ExprProjTeleOK E B nodes e e' →
-      ∀ {n₂ m₂ : Nat} (Ξ₂ : LocalTele ζ ps.length n₂ m₂) (φ₂ : U32 → Option (Var n₂))
+      ∀ {n₂ m₂ : Nat} (Ξ₂ : Leap.EndStatement.LocalContext ζ ps.length n₂ m₂) (φ₂ : U32 → Option (Var n₂))
         (ρ : Ren n₁ n₂) (σ_ctx : Subst ζ ps.length m₁ m₂) (d : Nat) (r : RawTerm),
         RawTermDenotes nodes e r →
         r.maxBound ≤ d →
@@ -392,7 +392,7 @@ theorem exprDenotes_rename_ctx {ζ : Sigs} {E : Env ζ}
     obtain ⟨⟨uT, hTSort⟩, _⟩ := Defeq.forallE_inv hPiSort
     obtain ⟨dt, pt⟩ := iht hpt' Ξ₂ φ₂ ρ σ_ctx d rt hrt hmb.1 hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, hTSort⟩
     have hσLift : E[(Ξ₂.snocVar (t'.rename ρ)).toCtx] ⊢ σ_ctx.lift ⊣ (Ξ₁.snocVar t').toCtx := by
-      simp only [LocalTele.toCtx, renameCtx_commExpr hComm t']
+      simp only [LocalContext.toCtx, renameCtx_commExpr hComm t']
       exact SubstWF.lift ⟨uT, hTSort⟩ hσWF
     obtain ⟨db, pb⟩ := ihb hpb (Ξ₂.snocVar (t'.rename ρ)) (liftFree φ₂) ρ.lift σ_ctx.lift
       (d + 1) rb hrb (by omega) (by omega) (by omega) (renameCtx_boundLift hd₁ hd₂ hρb)
@@ -407,7 +407,7 @@ theorem exprDenotes_rename_ctx {ζ : Sigs} {E : Env ζ}
     obtain ⟨⟨uT, hTSort⟩, ⟨_, hBSort⟩⟩ := Defeq.forallE_inv hTy
     obtain ⟨dt, pt⟩ := iht hpt' Ξ₂ φ₂ ρ σ_ctx d rt hrt hmb.1 hd₁ hd₂ hρb hφ hComm hσWF hok₁ ⟨_, hTSort⟩
     have hσLift : E[(Ξ₂.snocVar (t'.rename ρ)).toCtx] ⊢ σ_ctx.lift ⊣ (Ξ₁.snocVar t').toCtx := by
-      simp only [LocalTele.toCtx, renameCtx_commExpr hComm t']
+      simp only [LocalContext.toCtx, renameCtx_commExpr hComm t']
       exact SubstWF.lift ⟨uT, hTSort⟩ hσWF
     obtain ⟨db, pb⟩ := ihb hpb (Ξ₂.snocVar (t'.rename ρ)) (liftFree φ₂) ρ.lift σ_ctx.lift
       (d + 1) rb hrb (by omega) (by omega) (by omega) (renameCtx_boundLift hd₁ hd₂ hρb)

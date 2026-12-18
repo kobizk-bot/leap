@@ -35,7 +35,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Result Kernel Metalean CategoryTheory
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes fixedSpellings arenaCell)
 open Leap.Refinement.Terms Leap.Refinement.Levels Leap.Refinement.Fixpoint
 open Layered.Nbe Layered.Nbe.Physical Layered.Nbe.Sound
@@ -851,7 +851,7 @@ private theorem litS_coord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
 
 theorem reads_stringCoord {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {R : HeadRuleSet ζ} {ρ : Model.Roles E pre} {ps : List Lean.Name} {hnd : ps.Nodup}
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Model.Term} {e : Expr ζ ps.length n} (read : Model.Reads E R ρ ps hnd Ξ φ t e)
     {text : String} :
     TermHasString text t → ∀ sp ∈ stringLiteralHeads text, ∃ rc, ρ.coord sp = some rc := by
@@ -1654,18 +1654,18 @@ section Casts
 variable {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
   {ρ : Model.Roles E pre} {ps : List Model.Name} {hnd : ps.Nodup}
 
-private theorem reads_cast_bound {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)} {i : Nat}
+private theorem reads_cast_bound {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)} {i : Nat}
     (hi : i < n) :
     Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.bound i)
       (h ▸ (Expr.var ⟨n - 1 - i, by omega⟩ : Expr ζ a n)) := by
   subst h; exact .bound hi
 
-private theorem reads_cast_sort {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_cast_sort {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {l : Model.ULevel} {u : Level a} (hd : Model.ULevel.Denotes ps l (h ▸ u)) :
     Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.sort l) (h ▸ (Expr.sort u : Expr ζ a n)) := by
   subst h; exact .sort hd
 
-private theorem reads_cast_const {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_cast_const {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {c : Model.Name} {us : List Model.ULevel} {ls : List (Level a)} {rc : RoleCoord (ζ := ζ)}
     {t : Expr ζ a 0}
     (hls : List.Forall₂ (fun u (x : Level a) => Model.ULevel.Denotes ps u (h ▸ x)) us ls)
@@ -1675,28 +1675,28 @@ private theorem reads_cast_const {a n m : Nat} (h : a = ps.length) {Ξ : LocalTe
   subst h
   exact .const hls (by simp [Model.Roles.head, hco, hden])
 
-private theorem reads_cast_app {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_cast_app {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {f x : Model.Term} {f' x' : Expr ζ a n}
     (hf : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ f (h ▸ f'))
     (hx : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ x (h ▸ x')) :
     Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.app f x) (h ▸ Expr.app f' x') := by
   subst h; exact .app hf hx
 
-private theorem reads_cast_lam {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_cast_lam {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {d b : Model.Term} {d' : Expr ζ a n} {b' : Expr ζ a (n + 1)}
     (hd : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ d (h ▸ d'))
     (hb : Model.Reads E R ρ ps hnd (h ▸ Ξ.snocVar d') (Model.liftFree ψ) b (h ▸ b')) :
     Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.lam d b) (h ▸ Expr.lam d' b') := by
   subst h; exact .lam hd hb
 
-private theorem reads_cast_pi {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_cast_pi {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {d b : Model.Term} {d' : Expr ζ a n} {b' : Expr ζ a (n + 1)}
     (hd : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ d (h ▸ d'))
     (hb : Model.Reads E R ρ ps hnd (h ▸ Ξ.snocVar d') (Model.liftFree ψ) b (h ▸ b')) :
     Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.pi d b) (h ▸ Expr.forallE d' b') := by
   subst h; exact .pi hd hb
 
-private theorem reads_cast_letE {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_cast_letE {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {t v b : Model.Term} {t' v' : Expr ζ a n} {b' : Expr ζ a (n + 1)}
     (ht : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ t (h ▸ t'))
     (hv : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ v (h ▸ v'))
@@ -1704,17 +1704,17 @@ private theorem reads_cast_letE {a n m : Nat} (h : a = ps.length) {Ξ : LocalTel
     Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.letE t v b) (h ▸ Expr.letE t' v' b') := by
   subst h; exact .letE ht hv hb
 
-private theorem reads_cast_natLit {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_cast_natLit {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {k : Nat} {t : Expr ζ a 0} (hl : ρ.litN k = some t) :
     Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.natLit k) (h ▸ (t.wkClosed : Expr ζ a n)) := by
   subst h; exact .natLit hl
 
-private theorem reads_cast_strLit {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_cast_strLit {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {text : String} {t : Expr ζ a 0} (hl : ρ.litS text = some t) :
     Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.strLit text) (h ▸ (t.wkClosed : Expr ζ a n)) := by
   subst h; exact .strLit hl
 
-private theorem reads_cast_proj {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_cast_proj {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {ι : IndSig} {η : Head ζ (.inductive ι)} {owner : Model.Name} {idx : Nat} {s : Model.Term}
     {s' : Expr ζ a n} {sSort c hi ls v ps_raw fieldIdx d}
     (hco : ρ.coord owner = some (.ind η sSort)) (hdec : ρ.indDecor η = some d)
@@ -1734,7 +1734,7 @@ private theorem reads_cast_proj {a n m : Nat} (h : a = ps.length) {Ξ : LocalTel
   exact .proj hco hdec huniq hlt hf hs hty hst htp
 
 
-private theorem reads_cast_free {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m}
+private theorem reads_cast_free {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m}
     {ψ : Nat → Option (Var n)} {i : Nat} {v : Var n} (hit : ψ i = some v) :
     Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.free i) (h ▸ (Expr.var v : Expr ζ a n)) := by
   subst h; exact .free hit
@@ -1755,7 +1755,7 @@ theorem exprDenotes_to_reads_stage {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as �
     {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
     (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
     (support : ∀ sp ∈ fixedSpellings, sp ∈ Model.fixedNames → ∀ occ, B.support sp = some occ → B.coord occ = ρ.coord sp)
-    {n m : Nat} (Ξ : LocalTele ζ psH.length n m)
+    {n m : Nat} (Ξ : Leap.EndStatement.LocalContext ζ psH.length n m)
     {φ : U32 → Option (Var n)} {ψ : Nat → Option (Var n)}
     (agree : ∀ i, φ i = ψ i.val)
     {e : U32} {t : Model.OpenTerm} {e' : Expr ζ psH.length n}
@@ -1886,7 +1886,7 @@ theorem exprDenotes_to_reads_open {P : Model.Pred} {ν : Model.Renaming} {W : La
     (hc : PhysWorldCoupled W g decodeName C)
     {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
     (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
-    {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
+    {n m : Nat} (Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m)
     {φ : U32 → Option (Var n)} {ψ : Nat → Option (Var n)}
     (agree : ∀ i, φ i = ψ i.val)
     {e : U32} {t : Model.Term} {e' : Expr P.ζ psH.length n}
@@ -1936,7 +1936,7 @@ theorem exprDenotes_to_reads {P : Model.Pred} {ν : Model.Renaming} {W : Layered
     (hc : PhysWorldCoupled W g decodeName C)
     {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
     (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
-    {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
+    {n m : Nat} (Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m)
     {e : U32} {t : Model.Term} {e' : Expr P.ζ psH.length n}
     (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
     (hden : ExprDenotes P.E .all (predBindingTable P ν g decodeName C hc.decodeInj)
@@ -2048,25 +2048,25 @@ section Inv
 variable {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
   {ρ : Model.Roles E pre} {ps : List Model.Name} {hnd : ps.Nodup}
 
-private theorem reads_inv_bound {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)} {i : Nat}
+private theorem reads_inv_bound {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)} {i : Nat}
     {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.bound i) (h ▸ e')) :
     ∃ hi : i < n, e' = .var ⟨n - 1 - i, by omega⟩ := by
   subst h; cases hr with | bound hi => exact ⟨hi, rfl⟩
 
-private theorem reads_inv_free {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)} {i : Nat}
+private theorem reads_inv_free {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)} {i : Nat}
     {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.free i) (h ▸ e')) :
     ∃ v, ψ i = some v ∧ e' = .var v := by
   subst h; cases hr with | free hv => exact ⟨_, hv, rfl⟩
 
-private theorem reads_inv_sort {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_inv_sort {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {l : Model.ULevel} {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.sort l) (h ▸ e')) :
     ∃ u : Level a, e' = .sort u ∧ Model.ULevel.Denotes ps l (h ▸ u) := by
   subst h; cases hr with | sort hd => exact ⟨_, rfl, hd⟩
 
-private theorem reads_inv_const {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_inv_const {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {c : Model.Name} {us : List Model.ULevel} {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.const c us) (h ▸ e')) :
     ∃ (ls : List (Level a)) (t : Expr ζ a 0), e' = t.wkClosed ∧
@@ -2074,14 +2074,14 @@ private theorem reads_inv_const {a n m : Nat} (h : a = ps.length) {Ξ : LocalTel
       ρ.head c ls = some t := by
   subst h; cases hr with | const hls hhead => exact ⟨_, _, rfl, hls, hhead⟩
 
-private theorem reads_inv_app {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_inv_app {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {f x : Model.Term} {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.app f x) (h ▸ e')) :
     ∃ f' x', e' = .app f' x' ∧ Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ f (h ▸ f') ∧
       Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ x (h ▸ x') := by
   subst h; cases hr with | app hf hx => exact ⟨_, _, rfl, hf, hx⟩
 
-private theorem reads_inv_lam {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_inv_lam {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {d b : Model.Term} {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.lam d b) (h ▸ e')) :
     ∃ d' b', e' = .lam d' b' ∧ Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ d (h ▸ d') ∧
@@ -2090,7 +2090,7 @@ private theorem reads_inv_lam {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele 
   cases hr with
   | lam hd hb => exact ⟨_, _, rfl, hd, hb⟩
 
-private theorem reads_inv_pi {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_inv_pi {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {d b : Model.Term} {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.pi d b) (h ▸ e')) :
     ∃ d' b', e' = .forallE d' b' ∧ Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ d (h ▸ d') ∧
@@ -2099,7 +2099,7 @@ private theorem reads_inv_pi {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele �
   cases hr with
   | pi hd hb => exact ⟨_, _, rfl, hd, hb⟩
 
-private theorem reads_inv_letE {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_inv_letE {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {t v b : Model.Term} {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.letE t v b) (h ▸ e')) :
     ∃ t' v' b', e' = .letE t' v' b' ∧ Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ t (h ▸ t') ∧
@@ -2109,19 +2109,19 @@ private theorem reads_inv_letE {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele
   cases hr with
   | letE ht hv hb => exact ⟨_, _, _, rfl, ht, hv, hb⟩
 
-private theorem reads_inv_natLit {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_inv_natLit {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {k : Nat} {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.natLit k) (h ▸ e')) :
     ∃ t : Expr ζ a 0, e' = t.wkClosed ∧ ρ.litN k = some t := by
   subst h; cases hr with | natLit hl => exact ⟨_, rfl, hl⟩
 
-private theorem reads_inv_strLit {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_inv_strLit {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {text : String} {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.strLit text) (h ▸ e')) :
     ∃ t : Expr ζ a 0, e' = t.wkClosed ∧ ρ.litS text = some t := by
   subst h; cases hr with | strLit hl => exact ⟨_, rfl, hl⟩
 
-private theorem reads_inv_proj {a n m : Nat} (h : a = ps.length) {Ξ : LocalTele ζ a n m} {ψ : Nat → Option (Var n)}
+private theorem reads_inv_proj {a n m : Nat} (h : a = ps.length) {Ξ : Leap.EndStatement.LocalContext ζ a n m} {ψ : Nat → Option (Var n)}
     {owner : Model.Name} {idx : Nat} {s : Model.Term} {e' : Expr ζ a n}
     (hr : Model.Reads E R ρ ps hnd (h ▸ Ξ) ψ (.proj owner idx s) (h ▸ e')) :
     ∃ (ι : IndSig) (η : Head ζ (.inductive ι)) (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort))
@@ -2182,7 +2182,7 @@ theorem reads_to_exprDenotes_open {P : Model.Pred} {ν : Model.Renaming} {W : La
     (hc : PhysWorldCoupled W g decodeName C)
     {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
     (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
-    {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
+    {n m : Nat} (Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m)
     {φ : U32 → Option (Var n)} {ψ : Nat → Option (Var n)}
     (agree : ∀ i, φ i = ψ i.val)
     {e : U32} {t : Model.Term} {e' : Expr P.ζ psH.length n}
@@ -2276,7 +2276,7 @@ theorem reads_to_exprDenotes {P : Model.Pred} {ν : Model.Renaming} {W : Layered
     (hc : PhysWorldCoupled W g decodeName C)
     {psH : List U32} {psN : List Model.Name} {hndH : psH.Nodup} {hndN : psN.Nodup}
     (hps : List.Forall₂ (fun h nm => decodeName h = some nm) psH psN)
-    {n m : Nat} (Ξ : LocalTele P.ζ psH.length n m)
+    {n m : Nat} (Ξ : Leap.EndStatement.LocalContext P.ζ psH.length n m)
     {e : U32} {t : Model.Term} {e' : Expr P.ζ psH.length n}
     (ht : PhysTermTree (nodesOfWorld W) (srcLevelsOfWorld W) decodeName e t)
     (hmentions : ∀ nm ∈ t.mentions, ∃ r ∈ C, r.name = nm)
@@ -2826,7 +2826,7 @@ section RowCast
 variable {ζ : Sigs} {E : Env ζ}
 
 theorem tele_nil_cast {a b : Nat} (h : a = b) :
-    (h ▸ (LocalTele.nil : LocalTele ζ a 0 0) : LocalTele ζ b 0 0) = .nil := by
+    (h ▸ (LocalContext.nil : Leap.EndStatement.LocalContext ζ a 0 0) : Leap.EndStatement.LocalContext ζ b 0 0) = .nil := by
   subst h; rfl
 
 theorem expr_cast_cancel {a b n : Nat} (h : a = b) (x : Expr ζ b n) :
@@ -2855,7 +2855,7 @@ theorem denote_cast {a b : Nat} (h : b = a) {ty₀ : Expr ζ b 0}
 theorem reads_cast_nil {R : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as} {ρ : Model.Roles E pre}
     {ps : List Model.Name} {hnd : ps.Nodup} {a : Nat} (h : a = ps.length) {t : Model.Term}
     {x : Expr ζ ps.length 0} (hr : Model.Reads E R ρ ps hnd .nil (fun _ => none) t x) :
-    Model.Reads E R ρ ps hnd (h ▸ (LocalTele.nil : LocalTele ζ a 0 0)) (fun _ => none) t
+    Model.Reads E R ρ ps hnd (h ▸ (LocalContext.nil : Leap.EndStatement.LocalContext ζ a 0 0)) (fun _ => none) t
       (h ▸ (h.symm ▸ x : Expr ζ a 0)) := by
   subst h; exact hr
 
@@ -3463,8 +3463,8 @@ theorem stringKnownKept_of_cone {W : Layered.Nbe.World} {g : GenContextC}
     fun n hn => key `List.cons (by decide) n (by rw [← hc.knownMatch.list_cons]; exact hn)⟩
 
 private theorem subst_nil_tele {ζ : Sigs} {ℓ : Nat} (e : Expr ζ ℓ 0) :
-    e.subst (LocalTele.nil : LocalTele ζ ℓ 0 0).letSubst = e := by
-  have heq : (LocalTele.nil : LocalTele ζ ℓ 0 0).letSubst = Subst.id := funext fun v => v.elim0
+    e.subst (LocalContext.nil : Leap.EndStatement.LocalContext ζ ℓ 0 0).letSubst = e := by
+  have heq : (LocalContext.nil : Leap.EndStatement.LocalContext ζ ℓ 0 0).letSubst = Subst.id := funext fun v => v.elim0
   rw [heq, Expr.subst_id]
 
 private theorem defeq_cast_cancel {ζ : Sigs} {E : Env ζ} {a b : Nat} (h : b = a) {x T : Expr ζ b 0}
@@ -3581,13 +3581,13 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
   · have hr := exprDenotes_to_reads (Ξ := .nil) (hndN := hndN) hc hps hty hden
     rw [tele_nil_cast] at hr
     exact hr
-  · change P.E[.nil] ⊢ (hlen ▸ ty' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst :
+  · change P.E[.nil] ⊢ (hlen ▸ ty' : Expr P.ζ sig.params.length 0).subst (LocalContext.nil).letSubst :
       .sort (hlen ▸ lv)
     rw [subst_nil_tele]
     exact typing_cast hlen htyp
   · intro r' hr'
-    change P.E[.nil] ⊢ (hlen ▸ ty' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst ≡
-      r'.subst (LocalTele.nil).letSubst : .sort (hlen ▸ lv)
+    change P.E[.nil] ⊢ (hlen ▸ ty' : Expr P.ζ sig.params.length 0).subst (LocalContext.nil).letSubst ≡
+      r'.subst (LocalContext.nil).letSubst : .sort (hlen ▸ lv)
     rw [subst_nil_tele]; erw [subst_nil_tele]
     have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hps hty hmentT hlvT
       (fun hn => hnatTy (tree_hasNat hty hn))
@@ -3614,13 +3614,13 @@ theorem constCheckEv_of_derives {P : Model.Pred} {ν : Model.Renaming} {W : Laye
       · have hr := exprDenotes_to_reads (Ξ := .nil) (hndN := hndN) hc hps hpt hdenV
         rw [tele_nil_cast] at hr
         exact hr
-      · change P.E[.nil] ⊢ (hlen ▸ v' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst :
+      · change P.E[.nil] ⊢ (hlen ▸ v' : Expr P.ζ sig.params.length 0).subst (LocalContext.nil).letSubst :
           (hlen ▸ ty' : Expr P.ζ sig.params.length 0)
         rw [subst_nil_tele]
         exact typing_cast' hlen htypV
       · intro r' hr'
-        change P.E[.nil] ⊢ (hlen ▸ v' : Expr P.ζ sig.params.length 0).subst (LocalTele.nil).letSubst ≡
-          r'.subst (LocalTele.nil).letSubst : (hlen ▸ ty' : Expr P.ζ sig.params.length 0)
+        change P.E[.nil] ⊢ (hlen ▸ v' : Expr P.ζ sig.params.length 0).subst (LocalContext.nil).letSubst ≡
+          r'.subst (LocalContext.nil).letSubst : (hlen ▸ ty' : Expr P.ζ sig.params.length 0)
         rw [subst_nil_tele]; erw [subst_nil_tele]
         have hd2 := reads_to_exprDenotes (Ξ := .nil) (hndH := hndH) (hndN := hndN) hc hps hpt hmentV hlvV
           (fun hn => hnat (tree_hasNat hpt hn))

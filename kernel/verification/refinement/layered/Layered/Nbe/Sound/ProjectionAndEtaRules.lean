@@ -25,7 +25,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Metalean CategoryTheory
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes RawUnivDenotes fixedSpellings)
 open Leap.SessionTheory (ctxEquiv_toLeft substEquiv_symm canonicalProjTerm_typing_inv)
 
@@ -320,8 +320,8 @@ theorem exprDenotes_cross_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
     (hs₁ : SubstDenotesC ps₁ L.ps s ls₁)
     (hs₂ : SubstDenotesC ps₂ L.ps s ls₂)
     {k₁ m₁ k₂ m₂ n : Nat}
-    {Ξ₁ : LocalTele L.ζ ps₁.length k₁ m₁}
-    {Ξ₂ : LocalTele L.ζ ps₂.length k₂ m₂}
+    {Ξ₁ : Leap.EndStatement.LocalContext L.ζ ps₁.length k₁ m₁}
+    {Ξ₂ : Leap.EndStatement.LocalContext L.ζ ps₂.length k₂ m₂}
     {φ₁ : Std.U32 → Option (Var k₁)} {φ₂ : Std.U32 → Option (Var k₂)}
     {e : Std.U32} {e₁' : Expr L.ζ ps₁.length k₁} {e₂' : Expr L.ζ ps₂.length k₂}
     (hd₁ : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₁ hnd₁ Ξ₁ φ₁ e e₁')
@@ -578,7 +578,7 @@ private theorem uniqueLamType {W : World} {g : GenContextC} {K : Std.U32 → Pro
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
     {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     (hΓ : L.E[Γ] ⊢ ok) :
-    ∀ {dom body σ ps₁ hnd₁ k₁ m₁'} {Ξ₁' : LocalTele L.ζ ps₁.length (k₁ + 1) m₁'}
+    ∀ {dom body σ ps₁ hnd₁ k₁ m₁'} {Ξ₁' : Leap.EndStatement.LocalContext L.ζ ps₁.length (k₁ + 1) m₁'}
     {φ₁ : Std.U32 → Option (Var k₁)} {ls₁ sub₁ D₁ b₁ B₁} (vals₁ : Fin k₁ → CVal)
     (hdom1 : RepC W L Γ ρ dom D₁) (hs₁ : SubstDenotesC ps₁ L.ps σ.subst ls₁)
     (hET₁ : Metalean.Checker.Value.EnvTyped L.E Γ sub₁)
@@ -793,7 +793,7 @@ theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
         (fun i hi1 hi2 Ta Tb hta htb =>
           ihArgs i (hlen₁ ▸ hi1) (hargs2 i (hlen₁ ▸ hi1)) hta htb)
         (fun Tf1 Tf2 hf1 hf2 => ihH hh2 hf1 hf2) h1 h2
-  have c_lam : ∀ {dom body σ ps₁ hnd₁ k₁ m₁} {Ξ₁ : LocalTele L.ζ ps₁.length k₁ m₁}
+  have c_lam : ∀ {dom body σ ps₁ hnd₁ k₁ m₁} {Ξ₁ : Leap.EndStatement.LocalContext L.ζ ps₁.length k₁ m₁}
       {φ₁ : Std.U32 → Option (Var k₁)} {ls₁ sub₁ d₁ b₁}
       (vals₁ : Fin k₁ → CVal)
       (hs₁ : SubstDenotesC ps₁ L.ps σ.subst ls₁)
@@ -866,7 +866,7 @@ theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
           .forallE ((d₁{ls₁}).subst sub₁) B₁ :=
         Defeq.lamDF hdEq hB₁Sort (Defeq.snocConv hdEq hB₁Sort) hbEq (Defeq.snocConv hdEq hbEq)
       exact hT1.symm.conv hlamEq
-  have c_pi : ∀ {dom body σ ps₁ hnd₁ k₁ m₁} {Ξ₁ : LocalTele L.ζ ps₁.length k₁ m₁}
+  have c_pi : ∀ {dom body σ ps₁ hnd₁ k₁ m₁} {Ξ₁ : Leap.EndStatement.LocalContext L.ζ ps₁.length k₁ m₁}
       {φ₁ : Std.U32 → Option (Var k₁)} {ls₁ sub₁ d₁ b₁}
       (vals₁ : Fin k₁ → CVal)
       (hs₁ : SubstDenotesC ps₁ L.ps σ.subst ls₁)

@@ -625,7 +625,7 @@ private theorem workerDeclarationLoop_key
     obtain ⟨⟨verdicts, writeBack⟩, writeBackRun, run⟩ := bind_lift_ok run
     unfold nbe.Store.verdicts at writeBackRun
     cases Result.ok_injective writeBackRun
-    obtain ⟨⟨accepted, terms, native⟩, mid, authorized, run⟩ := bind_body_ok run
+    obtain ⟨⟨settledDecls, terms, native⟩, mid, authorized, run⟩ := bind_body_ok run
     obtain ⟨_, cut⟩ := body_prefix _ _ authorized
     exact (ih () _ mid out rest (MBody.evalWith_call_ok run) dead
       (allReplies_suffix (cut ▸ legal)) checkedKey).trans (checkedKey.trans inputKey.symm)
@@ -1193,7 +1193,7 @@ environment, verdict-holder, and store invariants across `Twin.Body.Kernel.nativ
 private theorem workerAuthorized_stepP
     {t terms : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {s : nbe.Store} {G : Ghost}
-    {op : U32} {accepted : Bool} {native' : NativeVerdicts}
+    {op : U32} {settledDecls : Bool} {native' : NativeVerdicts}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (dead : ctx.live = false) (phys : TermsPhysOK t) (flat : LevelMapBaseOK t)
     (envOK : EnvOK t ev ctx rows)
@@ -1204,7 +1204,7 @@ private theorem workerAuthorized_stepP
     (storeInv : StoreInv (staticWorld t ev ctx ctx.known) G s ev)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (run : let body := Twin.Body.Kernel.native.authorized t ev ctx s.native op
-      body.eval body.entry q = .ok ((accepted, terms, native'), rest)) :
+      body.eval body.entry q = .ok ((settledDecls, terms, native'), rest)) :
     TermsPhysOK terms ∧ TermsPrefix t terms ∧
       Layered.Stateful.TermsBackingKept t terms ∧ Layered.Session.MapKeep t terms ∧
       LevelMapBaseOK terms ∧ EnvOK terms ev ctx rows ∧ DeclsClosed terms ev ∧
@@ -1543,7 +1543,7 @@ private theorem workerDeclarationLoop_cert_coreP
     obtain ⟨⟨verdicts, writeBack⟩, writeBackRun, run⟩ := bind_lift_ok run
     unfold nbe.Store.verdicts at writeBackRun
     cases Result.ok_injective writeBackRun
-    obtain ⟨⟨accepted, terms, native'⟩, mid, authorized, run⟩ := bind_body_ok run
+    obtain ⟨⟨settledDecls, terms, native'⟩, mid, authorized, run⟩ := bind_body_ok run
     obtain ⟨_, cut⟩ := body_prefix _ _ authorized
     have legalNext := allReplies_suffix (cut ▸ legalAfterTyped)
     have checkedKey : checked.s.verdict_known = ctx.known :=
@@ -2012,7 +2012,7 @@ private theorem workerDeclarationLoop_full_postP
     obtain ⟨⟨verdicts, writeBack⟩, writeBackRun, run⟩ := bind_lift_ok run
     unfold nbe.Store.verdicts at writeBackRun
     cases Result.ok_injective writeBackRun
-    obtain ⟨⟨accepted, terms, native'⟩, mid, authorized, run⟩ := bind_body_ok run
+    obtain ⟨⟨settledDecls, terms, native'⟩, mid, authorized, run⟩ := bind_body_ok run
     obtain ⟨_, cut⟩ := body_prefix _ _ authorized
     have legalNext := allReplies_suffix (cut ▸ legalAfterTyped)
     have checkedKey : checked.s.verdict_known = ctx.known :=
@@ -9037,7 +9037,7 @@ theorem query_loop_simP
     obtain ⟨⟨hm, vback⟩, hVerd, run⟩ := bind_lift_ok run
     unfold nbe.Store.verdicts at hVerd
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hVerd)
-    obtain ⟨⟨accepted, t2, hm1⟩, mid3, hAuth, run⟩ := bind_body_ok run
+    obtain ⟨⟨settledDecls, t2, hm1⟩, mid3, hAuth, run⟩ := bind_body_ok run
     obtain ⟨_, hcutAuth⟩ := body_prefix _ _ hAuth
     have hlegAfterAuth : AllReplies (LegalReply pureSessionProgram.closures o) mid3 :=
       allReplies_suffix (hcutAuth ▸ hlegAfterAns)
@@ -9199,17 +9199,6 @@ private theorem query_forall_denotesName {s : parse.Input} :
     obtain ⟨nm, hnm⟩ := h x (by simp)
     obtain ⟨ps, hps⟩ := query_forall_denotesName xs (fun y hy => h y (by simp [hy]))
     exact ⟨nm :: ps, .cons hnm hps⟩
-
-private theorem query_params_nodup_denotes {s : parse.Input} (keys : NameKeysOK s.env) :
-    ∀ {xs : List U32} {ps : List Model.Name},
-      List.Forall₂ (DenotesName s) xs ps → xs.Nodup → ps.Nodup
-  | [], [], .nil, _ => .nil
-  | x :: xs, p :: ps, .cons hp htail, hnd => by
-    obtain ⟨hx, hnd'⟩ := List.nodup_cons.mp hnd
-    refine List.nodup_cons.mpr ⟨?_, query_params_nodup_denotes keys htail hnd'⟩
-    intro hmem
-    obtain ⟨x', hx', hp'⟩ := List.Forall₂.mem_right htail p hmem
-    exact hx ((DenotesName.inj keys hp hp') ▸ hx')
 
 private theorem flushPhysical_denotationArenas {s : parse.Input} {rows : U32 → Option env.Decl}
     (hp : FlushPhysical s rows) : DenotationArenasOK s :=
@@ -9711,7 +9700,7 @@ start_proof query_simP_proof {o : Option InputId} {used rest : Cursor pureSignat
               have hndU : params.val.Nodup := by
                 have h := has_duplicates_false (hbF ▸ hb)
                 simpa only [vec_deref_val] using h
-              exact ⟨(fun _ h => by cases h; exact ⟨rfl, query_params_nodup_denotes hrep1.phys.keys hps1 hndU⟩),
+              exact ⟨(fun _ h => by cases h; exact ⟨rfl, DenotesName.nodup hrep1.phys.keys hps1 hndU⟩),
                 (fun _ _ h => by cases h)⟩
           · replace s2Run := (evalWith_dite_neg hlen).symm.trans s2Run
             obtain ⟨done, _⟩ := MBody.evalWith_lift_ok s2Run
@@ -9726,7 +9715,7 @@ start_proof query_simP_proof {o : Option InputId} {used rest : Cursor pureSignat
                 cases tl with
                 | nil => exact List.nodup_singleton a
                 | cons b tl' => rw [hlst] at hle; simp at hle
-            exact ⟨(fun _ h => by cases h; exact ⟨rfl, query_params_nodup_denotes hrep1.phys.keys hps1 hndU⟩),
+            exact ⟨(fun _ h => by cases h; exact ⟨rfl, DenotesName.nodup hrep1.phys.keys hps1 hndU⟩),
               (fun _ _ h => by cases h)⟩
         cases s2
         case inr p =>

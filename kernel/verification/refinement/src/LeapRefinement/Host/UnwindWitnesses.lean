@@ -2802,8 +2802,8 @@ theorem commitCp_unwind_admits_token_drop_and_bans_input_reuse
     let l1 : Label sessionABI 0 := ⟨wAct 0, .leaveABI (.newInput threads) () (0 : InputId) inp0⟩
     let l2 : Label sessionABI 0 := ⟨wAct 1, .enterABI (.checkpoint 0) inp0⟩
     let l3 : Label sessionABI 0 := ⟨wAct 1, .leaveABI (.checkpoint 0) inp0 (.Ok (0, 0)) (inp1, .Ok cp)⟩
-    let l4 : Label sessionABI 0 := ⟨wAct 2, .enterABI (.commitCp 0 (0, 0)) (inp1, cp)⟩
-    let l5 : Label sessionABI 0 := ⟨wAct 2, .leaveUnwoundABI (.commitCp 0 (0, 0)) (inp1, cp)⟩
+    let l4 : Label sessionABI 0 := ⟨wAct 2, .enterABI (.commitCheckpoint 0 (0, 0)) (inp1, cp)⟩
+    let l5 : Label sessionABI 0 := ⟨wAct 2, .leaveUnwoundABI (.commitCheckpoint 0 (0, 0)) (inp1, cp)⟩
     let l6 : Label sessionABI 0 := ⟨wAct 3, .dropPublic (.token (0, 0))⟩
     let l7 : Label sessionABI 0 := ⟨wAct 4, .dropPublic (.input 0)⟩
     WellBehavedCaller sessionDiscipline [l0, l1, l2, l3, l4, l5, l6, l7] ∧
@@ -2936,7 +2936,7 @@ theorem commitCp_unwind_admits_token_drop_and_bans_input_reuse
       · rcases List.mem_singleton.mp hl' with rfl; intro _ _ ho; cases ho
   · intro hno
     have hforbid := hno [l0, l1, l2, l3, l4] l5 [l6, ⟨wAct 5, .enterABI (.flush 0) inp1⟩] rfl
-      (.commitCp 0 (0, 0)) (inp1, cp) rfl (.input 0)
+      (.commitCheckpoint 0 (0, 0)) (inp1, cp) rfl (.input 0)
       (List.mem_singleton.mpr rfl)
       ⟨wAct 5, .enterABI (.flush 0) inp1⟩ (List.mem_cons_of_mem _ (List.mem_singleton.mpr rfl))
       (.flush 0) inp1 rfl .exclusive
@@ -2950,16 +2950,16 @@ theorem rollbackCp_unwind_keeps_moved_token_unusable
     let l1 : Label sessionABI 0 := ⟨wAct 0, .leaveABI (.newInput threads) () (0 : InputId) inp0⟩
     let l2 : Label sessionABI 0 := ⟨wAct 1, .enterABI (.checkpoint 0) inp0⟩
     let l3 : Label sessionABI 0 := ⟨wAct 1, .leaveABI (.checkpoint 0) inp0 (.Ok (0, 0)) (inp1, .Ok cp)⟩
-    let l4 : Label sessionABI 0 := ⟨wAct 2, .enterABI (.rollbackCp 0 (0, 0)) (inp1, cp)⟩
-    let l5 : Label sessionABI 0 := ⟨wAct 2, .leaveUnwoundABI (.rollbackCp 0 (0, 0)) (inp1, cp)⟩
+    let l4 : Label sessionABI 0 := ⟨wAct 2, .enterABI (.rollbackCheckpoint 0 (0, 0)) (inp1, cp)⟩
+    let l5 : Label sessionABI 0 := ⟨wAct 2, .leaveUnwoundABI (.rollbackCheckpoint 0 (0, 0)) (inp1, cp)⟩
     let l6 : Label sessionABI 0 := ⟨wAct 3, .dropPublic (.token (0, 0))⟩
-    ¬ Borrowing sessionDiscipline [l0, l1, l2, l3, l4, l5, l6] := by
+    ¬ CallerBorrowing sessionDiscipline [l0, l1, l2, l3, l4, l5, l6] := by
   intro l0 l1 l2 l3 l4 l5 l6 hbor
   have hlive : Live sessionDiscipline [l0, l1, l2, l3, l4, l5] (.token (0, 0)) :=
     (hbor.2 [l0, l1, l2, l3, l4, l5] l6 ⟨[], rfl⟩ (.token (0, 0)) rfl).1
   exact moved_handle_stays_consumed_after_unwind sessionDiscipline
     (pre := [l0, l1, l2, l3]) (mid := []) (post := []) (act := wAct 2)
-    (c := .rollbackCp 0 (0, 0)) (args := (inp1, cp))
+    (c := .rollbackCheckpoint 0 (0, 0)) (args := (inp1, cp))
     (h := .token (0, 0)) (List.mem_cons_of_mem _ List.mem_cons_self)
     (fun _ h => nomatch h) hlive
 

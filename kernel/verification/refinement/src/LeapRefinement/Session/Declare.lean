@@ -16,9 +16,9 @@ theorem SessionInv.of_step {p : RustPrefix} {ev : CallEvent} (hH : HostInv ev.po
     (hC : Coupled (p ++ [ev]) ev.post (advance (journal p) ev).1) : SessionInv (p ++ [ev]) :=
   ⟨by rw [endState_snoc]; exact hH, by rw [endState_snoc, journal_snoc]; exact hC⟩
 
-theorem step_declare {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {d : Kernel.declaration.Declaration} {pre post : HostState}
-    {ret : core.result.Result Unit KernelError} {obs : HostObs (.declare iid d)}
+theorem step_declare {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {d : Kernel.declaration.Declaration} {pre post : Leap.Statement.HostState}
+    {ret : core.result.Result Unit Leap.Statement.KernelError} {obs : HostObs (.declare iid d)}
     (hR : Reachable b A (p ++ [⟨.declare iid d, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.declare iid d, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc

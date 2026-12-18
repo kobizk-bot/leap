@@ -193,7 +193,7 @@ impl Meta {
 
     fn revive_kernel(&mut self, why: &str) {
         eprintln!("kernel process {why}: starting one from its sources");
-        let deferred: rustc_hash::FxHashSet<u32> = self.kernel_deferred.iter().map(|(m, _, _)| m.index).collect();
+        let deferred: rustc_hash::FxHashSet<u32> = self.kernel_deferred.iter().map(|&(index, _, _)| index).collect();
         let imported: Vec<_> = self.kernel_imported_sections()
             .into_iter()
             .filter(|(m, _)| !deferred.contains(&m.index))
@@ -201,7 +201,7 @@ impl Meta {
         let new = crate::kernel::worker::BuildKernel::from_sources(&self.root_kernels.sources, imported.clone())
             .unwrap_or_else(|e| panic!("restarting the build's kernel: {e}"));
         self.kernel.as_mut().expect("the build's kernel").replace_lost(new);
-        self.kernel_replayed = imported.into_iter().map(|(m, at)| (m, at, false)).collect();
+        self.kernel_replayed = imported.into_iter().map(|(m, at)| (m.index, at, false)).collect();
     }
 
     pub fn environment_checkpoint(&self) -> Checkpoint {

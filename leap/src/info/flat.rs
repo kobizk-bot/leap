@@ -2111,7 +2111,7 @@ impl InstVec {
     }
 
     #[inline]
-    pub(super) fn base_len(&self) -> usize {
+    pub(crate) fn base_len(&self) -> usize {
         self.base_len
     }
 

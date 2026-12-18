@@ -158,7 +158,7 @@ theorem auxTemplate_reads_ctor (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (be
     ∃ (hcLen : c.val < (ctorNames a).length),
       (ρ₁.coord ((ctorNames a)[c.val]'hcLen) = some (.ctor (.there e.η) e.sort c)) ∧
       (∀ {n_ctx m_ctx : Nat}
-        {Ξ : LocalTele (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n_ctx m_ctx}
+        {Ξ : LocalContext (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length n_ctx m_ctx}
         {φ : Nat → Option (Var n_ctx)}
         {vs : List GenTerm} {ts : List Term}
         (_hvsLen : vs.length = bev.fe.np)
@@ -966,7 +966,7 @@ theorem genSort_noPriv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bloc
     rw [hEq]
     obtain ⟨D, _, hrd, _⟩ := hfr.1.2 ⟨i, by rw [← hfr.1.1]; exact hi⟩ hndRec rLs hrLs
     have hrd' : Reads P.E .all P.ρ syn.recUniverses hndRec
-        (LocalTele.ofCtx ((teleTake (closedTele bev.fe.params) i (by rw [← hfr.1.1]; exact Nat.le_of_lt hi)){rLs}))
+        (LocalContext.ofCtx ((teleTake (closedTele bev.fe.params) i (by rw [← hfr.1.1]; exact Nat.le_of_lt hi)){rLs}))
         (localMapT ((syn.genP.take i).map Prod.fst) (0 + i))
         (OpenTerm.close bev.priv (P'[i]'hiP').2) D := by
       simpa only [hEq, GenTerm.close_toGen] using hrd.1
@@ -983,7 +983,7 @@ theorem genSort_noPriv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bloc
     obtain ⟨hIlen, hIrd⟩ := hfr.2 j
     obtain ⟨D, _, hrd, _⟩ := hIrd ⟨i, by rw [← hIlen]; exact hi⟩ hndRec rLs hrLs
     have hrd' : Reads P.E .all P.ρ syn.recUniverses hndRec
-        (LocalTele.ofCtx ((bev.fe.params ++ teleTake (bev.fe.indices j) i (by rw [← hIlen]; exact Nat.le_of_lt hi)){rLs}))
+        (LocalContext.ofCtx ((bev.fe.params ++ teleTake (bev.fe.indices j) i (by rw [← hIlen]; exact Nat.le_of_lt hi)){rLs}))
         (localMapT (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take i).map Prod.fst) (bev.fe.np + i))
         (OpenTerm.close bev.priv (idx'[i]'hiI').2) D := by
       simpa only [hEq, GenTerm.close_toGen] using hrd.1
@@ -1540,7 +1540,7 @@ inductive TeleReads {ζ : Sigs} (E : Env ζ) (R : HeadRuleSet ζ)
   | cons {n : Nat} pref hlen Γ x A bs {m : Nat} A' {Δ : Ctx ζ ps.length (n + 1) m}
       (hx : x ∉ pref) (hclA : A.ClosedAt 0)
       {tA : Term} (htA : GenTerm.toTerm? A = some tA)
-      (hrA : Reads E R ρ ps hnd (LocalTele.ofCtx Γ) (localMapT pref n) tA A')
+      (hrA : Reads E R ρ ps hnd (LocalContext.ofCtx Γ) (localMapT pref n) tA A')
       (hrest : TeleReads E R ρ ps hnd (pref ++ [x]) (by simp [hlen]) (Γ.snoc A') bs Δ) :
       TeleReads E R ρ ps hnd pref hlen Γ ((x, A) :: bs) (Tele.snoc .nil A' ++ Δ)
 
@@ -1600,7 +1600,7 @@ theorem TeleReads.snoc {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {x : Nat} {A : GenTerm} {tA : Term} {A' : Expr ζ ps.length m}
     (hx : x ∉ pref ++ bs.map Prod.fst) (hclA : A.ClosedAt 0)
     (htA : GenTerm.toTerm? A = some tA)
-    (hrA : Reads E R ρ ps hnd (LocalTele.ofCtx (Γ ++ Δ))
+    (hrA : Reads E R ρ ps hnd (LocalContext.ofCtx (Γ ++ Δ))
       (localMapT (pref ++ bs.map Prod.fst) m) tA A') :
     TeleReads E R ρ ps hnd pref hlen Γ (bs ++ [(x, A)]) (Δ.snoc A') := by
   have hlen1 : (pref ++ bs.map Prod.fst).length = m := by simp [hlen, h₁.length_eq]
@@ -1633,10 +1633,10 @@ theorem TeleReads.bindRaw {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     (h : TeleReads E R ρ ps hnd pref hlen Γ bs Δ)
     (hclBody : body.ClosedAt 0)
     (htBody : GenTerm.toTerm? body = some tBody)
-    (hrBody : Reads E R ρ ps hnd (LocalTele.ofCtx (Γ ++ Δ))
+    (hrBody : Reads E R ρ ps hnd (LocalContext.ofCtx (Γ ++ Δ))
       (localMapT (pref ++ bs.map Prod.fst) m) tBody B') :
     ∃ tFull : Term, GenTerm.toTerm? (OpenTermH.bindRaw isLam bs body) = some tFull ∧
-      Reads E R ρ ps hnd (LocalTele.ofCtx Γ) (localMapT pref n) tFull
+      Reads E R ρ ps hnd (LocalContext.ofCtx Γ) (localMapT pref n) tFull
         (if isLam then Δ.lam B' else Δ.pi B') := by
   induction h with
   | nil pref hlen Γ =>
@@ -1647,7 +1647,7 @@ theorem TeleReads.bindRaw {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
       rw [← Tele.append_assoc]; rfl
     have hprefEq : pref ++ ((x, A) :: bs).map Prod.fst = (pref ++ [x]) ++ bs.map Prod.fst := by
       simp [List.append_assoc]
-    have hrBody' : Reads E R ρ ps hnd (LocalTele.ofCtx (Γ.snoc A' ++ Δ'))
+    have hrBody' : Reads E R ρ ps hnd (LocalContext.ofCtx (Γ.snoc A' ++ Δ'))
         (localMapT ((pref ++ [x]) ++ bs.map Prod.fst) m₀) tBody B' := by
       rwa [← hΓeq, ← hprefEq]
     obtain ⟨tRest, htRest, hrRest⟩ := ih hrBody'

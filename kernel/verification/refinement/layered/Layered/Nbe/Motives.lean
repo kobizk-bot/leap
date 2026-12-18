@@ -53,7 +53,7 @@ set_option autoImplicit false
 
 open Aeneas Aeneas.Std Kernel Metalean CategoryTheory
 open Leap.EndStatement
-  (Occurrence RoleCoord IndBlockDecor BindingTable LocalTele denoteCoord litC litN litL litS
+  (Occurrence RoleCoord IndBlockDecor BindingTable LocalContext denoteCoord litC litN litL litS
    StageOwnerOK splitFields ExprDenotes UnivDenotes fixedSpellings)
 open Leap.SessionTheory (CtxEquiv SubstEquiv)
 
@@ -519,7 +519,7 @@ mutual
         (∀ (i : Nat) (hi : i < args.length),
           RepC W L Γ ρ (args[i]'hi) (args'[i]'(hlen ▸ hi))) →
         RepC W L Γ ρ (.neutral h args) (applyArgs h' args')
-    | lam {dom body σ ps₀ hnd₀ k m} {Ξ : LocalTele L.ζ ps₀.length k m}
+    | lam {dom body σ ps₀ hnd₀ k m} {Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m}
         {φ : Std.U32 → Option (Var k)} {ls sub d b}
         (vals : Fin k → CVal) :
         SubstDenotesC ps₀ L.ps σ.subst ls →
@@ -536,7 +536,7 @@ mutual
           (Leap.EndStatement.liftFree φ) body b →
         ExprProjTeleOK L.E L.B L.nodes body b →
         RepC W L Γ ρ (.lam dom σ body) (.lam ((d{ls}).subst sub) ((b{ls}).subst sub.lift))
-    | pi {dom body σ ps₀ hnd₀ k m} {Ξ : LocalTele L.ζ ps₀.length k m}
+    | pi {dom body σ ps₀ hnd₀ k m} {Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m}
         {φ : Std.U32 → Option (Var k)} {ls sub d b}
         (vals : Fin k → CVal) :
         SubstDenotesC ps₀ L.ps σ.subst ls →
@@ -553,7 +553,7 @@ mutual
           (Leap.EndStatement.liftFree φ) body b →
         ExprProjTeleOK L.E L.B L.nodes body b →
         RepC W L Γ ρ (.pi dom σ body) (.forallE ((d{ls}).subst sub) ((b{ls}).subst sub.lift))
-    | lamType {dom body σ ps₀ hnd₀ k m'} {Ξ' : LocalTele L.ζ ps₀.length (k + 1) m'}
+    | lamType {dom body σ ps₀ hnd₀ k m'} {Ξ' : Leap.EndStatement.LocalContext L.ζ ps₀.length (k + 1) m'}
         {φ : Std.U32 → Option (Var k)} {ls sub D b B}
         (vals : Fin k → CVal) :
         RepC W L Γ ρ dom D →
@@ -587,7 +587,7 @@ def LocalsPartialOK (W : World) (L : LogicalWorld) {n : Nat}
     (∃ T, RepC W L Γ ρ l.ty T ∧ (L.E[Γ] ⊢ e : T)) ∧
     ∀ eVal, l.value = some eVal →
       (∀ j, Avoids W eVal j) ∧
-      ∃ (k m : Nat) (Ξ : LocalTele L.ζ L.ps.length k m)
+      ∃ (k m : Nat) (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m)
         (φ : Std.U32 → Option (Var k)) (sub : Subst L.ζ L.ps.length k n)
         (v' : Expr L.ζ L.ps.length k) (T : Expr L.ζ L.ps.length n),
         Metalean.Checker.Value.EnvTyped L.E Γ sub ∧
@@ -663,7 +663,7 @@ mutual
         HeadScoped W L Γ ρ h →
         (∀ (i : Nat) (hi : i < args.length), ValScoped W L Γ ρ (args[i]'hi)) →
         ValScoped W L Γ ρ (.neutral h args)
-    | lam {dom σ body k sub} {Ξ : LocalTele L.ζ L.ps.length k n}
+    | lam {dom σ body k sub} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n}
         {φ : Std.U32 → Option (Var k)} :
         σ.noSubst = true →
         CtxEquiv L.E Ξ.toCtx Γ →
@@ -672,7 +672,7 @@ mutual
         CEnvRepOn W L Γ ρ σ L.ps L.hnodup k Level.param sub
           (fun i => ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
         ValScoped W L Γ ρ (.lam dom σ body)
-    | pi {dom σ body k sub} {Ξ : LocalTele L.ζ L.ps.length k n}
+    | pi {dom σ body k sub} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n}
         {φ : Std.U32 → Option (Var k)} :
         σ.noSubst = true →
         CtxEquiv L.E Ξ.toCtx Γ →
@@ -681,7 +681,7 @@ mutual
         CEnvRepOn W L Γ ρ σ L.ps L.hnodup k Level.param sub
           (fun i => ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
         ValScoped W L Γ ρ (.pi dom σ body)
-    | lamType {dom σ body k m' sub D b B} {Ξ' : LocalTele L.ζ L.ps.length (k + 1) m'}
+    | lamType {dom σ body k m' sub D b B} {Ξ' : Leap.EndStatement.LocalContext L.ζ L.ps.length (k + 1) m'}
         {φ : Std.U32 → Option (Var k)} :
         ValScoped W L Γ ρ dom →
         RepC W L Γ ρ dom D →
@@ -970,7 +970,7 @@ def MotiveEval (W : World) (g : GenContextC) (Δ : Ctx) (σ : CEnv) (e : Std.U32
   (∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.eval σ e v)) L →
      ∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
        (ps₀ : List Std.U32) (hnd₀ : ps₀.Nodup) (k : Nat) {m : Nat}
-       (Ξ : LocalTele L.ζ ps₀.length k m) (φ : Std.U32 → Option (Var k))
+       (Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m) (φ : Std.U32 → Option (Var k))
        (ls : Param ps₀.length → Level L.ps.length) (sub : Subst L.ζ L.ps.length k n)
        (e' : Expr L.ζ ps₀.length k),
        (L.E[Γ] ⊢ ok) →
@@ -1064,7 +1064,7 @@ def MotiveInferIO (W : World) (g : GenContextC) (Δ : Ctx) (σ : CEnv) (e : Std.
   (∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.infer .io σ e τ)) L →
      ∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
        (ps₀ : List Std.U32) (hnd₀ : ps₀.Nodup) (k : Nat) {m : Nat}
-       (Ξ : LocalTele L.ζ ps₀.length k m) (φ : Std.U32 → Option (Var k))
+       (Ξ : Leap.EndStatement.LocalContext L.ζ ps₀.length k m) (φ : Std.U32 → Option (Var k))
        (ls : Param ps₀.length → Level L.ps.length) (sub : Subst L.ζ L.ps.length k n)
        (e' : Expr L.ζ ps₀.length k),
        (L.E[Γ] ⊢ ok) →
@@ -1095,7 +1095,7 @@ def MotiveInferFull (W : World) (g : GenContextC) (Δ : Ctx) (σ : CEnv) (e : St
    ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.infer .full σ e τ)) L →
      L.ps = Δ.params → L.unsafe_ = false →
      ∀ (d : Nat) {n k : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-       (Ξ : LocalTele L.ζ L.ps.length k n) (φ : Std.U32 → Option (Var k))
+       (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n) (φ : Std.U32 → Option (Var k))
        (sub : Subst L.ζ L.ps.length k n),
        (L.E[Γ] ⊢ ok) →
        CtxEquiv L.E Ξ.toCtx Γ →
@@ -1489,8 +1489,8 @@ def MotiveCheckValue (W : World) (g : GenContextC) (Δ : Ctx)
   ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.checkValue allSame σ v t)) L →
     L.ps = Δ.params → L.unsafe_ = false →
     ∀ (d : Nat) {n k mt : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-      (Ξ : LocalTele L.ζ L.ps.length k n)
-      (Ξ_t : LocalTele L.ζ L.ps.length k mt)
+      (Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k n)
+      (Ξ_t : Leap.EndStatement.LocalContext L.ζ L.ps.length k mt)
       (φ : Std.U32 → Option (Var k))
       (sub : Subst L.ζ L.ps.length k n) (t' : Expr L.ζ L.ps.length k) (u : Level L.ps.length),
       (L.E[Γ] ⊢ ok) →

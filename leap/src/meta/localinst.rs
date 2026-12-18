@@ -61,7 +61,10 @@ impl Meta {
     }
 
     pub(crate) fn initialize_instance_view(&mut self) {
-        self.local = LocalInsts::imported(&self.info);
+        // The name and namespace indexes in XCache survive a view change. The mapped
+        // prefix is immutable, whereas registrations in the tail may have been undone.
+        let base = self.local.base.min(self.info.instances.base_len());
+        self.local = LocalInsts { base, ..LocalInsts::imported(&self.info) };
         self.inst_trie = self.info.inst_trie.clone();
         self.active_ns.clear();
         self.local_insts.clear();

@@ -14,7 +14,7 @@ namespace Leap.EndStatement
 
 /-- Common shape of a call on one live input that either settles the queue or poisons the input
 and records no further observation: the journal result is the settled or retained entry. -/
-theorem step_settleOrPoison {p : RustPrefix} {ev : CallEvent} {iid : InputId}
+theorem step_settleOrPoison {p : RustPrefix} {ev : CallEvent} {iid : Leap.Statement.InputId}
     {inp inp' : Kernel.parse.Input} {ij : InputJournal}
     (hHpre : HostInv ev.pre)
     (hCpre : Coupled p ev.pre (erasedJournal (journal p) ev.hostObs.droppedInputs))
@@ -58,8 +58,8 @@ theorem step_settleOrPoison {p : RustPrefix} {ev : CallEvent} {iid : InputId}
       subst ho
       exact hc.retainedAt hpo.2 hpost
 
-theorem step_flush {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {pre post : HostState} {ret : core.result.Result Unit KernelError}
+theorem step_flush {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {pre post : Leap.Statement.HostState} {ret : core.result.Result Unit Leap.Statement.KernelError}
     {obs : HostObs (.flush iid)}
     (hR : Reachable b A (p ++ [⟨.flush iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.flush iid, pre, ret, post, obs⟩ := by
@@ -87,8 +87,8 @@ theorem step_flush {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObliga
       (step_settleOrPoison hHpre hCpre hijid hc hpre hU hpost (.inr hpo) ?_).2⟩ <;>
     · rw [hadv, hnd]; rfl
 
-theorem step_checkpoint {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {pre post : HostState} {ret : core.result.Result TokenId KernelError}
+theorem step_checkpoint {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {pre post : Leap.Statement.HostState} {ret : core.result.Result Leap.Statement.TokenId Leap.Statement.KernelError}
     {obs : HostObs (.checkpoint iid)}
     (hR : Reachable b A (p ++ [⟨.checkpoint iid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
     StepPhys p ⟨.checkpoint iid, pre, ret, post, obs⟩ := by
@@ -156,8 +156,8 @@ theorem step_checkpoint {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalO
     · exact .inr hpo.1
 
 /-- The journal's top frame is the one the presented token opened. -/
-theorem InputCoupled.topFrame {p : RustPrefix} {st : HostState} {iid : InputId} {ij : InputJournal}
-    {inp : Kernel.parse.Input} {tid : TokenId} (hH : HostInv st)
+theorem InputCoupled.topFrame {p : RustPrefix} {st : Leap.Statement.HostState} {iid : Leap.Statement.InputId} {ij : InputJournal}
+    {inp : Kernel.parse.Input} {tid : Leap.Statement.TokenId} (hH : HostInv st)
     (hc : InputCoupled p (st.activeOwnerIds iid) ij inp) (hown : OwnsActiveCheckpoint st iid tid) :
     ∃ fr rest, ij.frames = fr :: rest ∧ fr.tokenId = tid ∧
       rest.map FrameState.ownerId = (st.activeOwnerIds iid).tail := by
@@ -172,17 +172,17 @@ theorem InputCoupled.topFrame {p : RustPrefix} {st : HostState} {iid : InputId} 
     refine ⟨fr, rest, rfl, ?_, by rw [hact]; exact hmap.2⟩
     rw [hfok.1, hmap.1, hH.tokensNamed tid oid htok]
 
-theorem step_commit {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {tid : TokenId} {pre post : HostState}
-    {ret : core.result.Result Unit KernelError} {obs : HostObs (.commitCp iid tid)}
-    (hR : Reachable b A (p ++ [⟨.commitCp iid tid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
-    StepPhys p ⟨.commitCp iid tid, pre, ret, post, obs⟩ := by
+theorem step_commit {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {tid : Leap.Statement.TokenId} {pre post : Leap.Statement.HostState}
+    {ret : core.result.Result Unit Leap.Statement.KernelError} {obs : HostObs (.commitCheckpoint iid tid)}
+    (hR : Reachable b A (p ++ [⟨.commitCheckpoint iid tid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.commitCheckpoint iid tid, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', cp, hpre, hcp, hcall, -, hin, hnext, htok, hnt, htown, hlim, hret⟩ := hstep
   obtain ⟨hHpre, hCpre⟩ := hI.frame hF
   obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
   have hpost : post.inputs iid = some inp' := by rw [hin]; simp
-  have hadv := advance_eq (journal p) ⟨.commitCp iid tid, pre, ret, post, obs⟩
+  have hadv := advance_eq (journal p) ⟨.commitCheckpoint iid tid, pre, ret, post, obs⟩
   rw [journal_nextEvent] at hadv
   simp only [advanceAt, hij, hpost] at hadv
   cases ret with
@@ -217,10 +217,10 @@ theorem step_commit {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalOblig
     have hHpost : HostInv post :=
       hHpre.update (by simp [hpre]) hin hnext (fun t o ht => .inl (htown ▸ ht))
         (fun j _ => by rw [hact])
-    have hcoup : InputCoupled (p ++ [⟨.commitCp iid tid, pre, .Err e, post, obs⟩])
+    have hcoup : InputCoupled (p ++ [⟨.commitCheckpoint iid tid, pre, .Err e, post, obs⟩])
         (post.activeOwnerIds iid)
         { ij with failed := inp'.transaction_failed, arenas := captureArenas inp' } inp' ∧
-        PhysicalAt (p ++ [⟨.commitCp iid tid, pre, .Err e, post, obs⟩])
+        PhysicalAt (p ++ [⟨.commitCheckpoint iid tid, pre, .Err e, post, obs⟩])
           (.retainedPrefix p.length iid ij.H (captureArenas inp')) := by
       rw [hact]
       by_cases hown : OwnsActiveCheckpoint pre iid tid
@@ -238,17 +238,17 @@ theorem step_commit {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalOblig
       subst ho
       exact hcoup.2
 
-theorem step_rollback {b : BuildIdentity} {A : Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
-    {iid : InputId} {tid : TokenId} {pre post : HostState}
-    {ret : core.result.Result Unit KernelError} {obs : HostObs (.rollbackCp iid tid)}
-    (hR : Reachable b A (p ++ [⟨.rollbackCp iid tid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
-    StepPhys p ⟨.rollbackCp iid tid, pre, ret, post, obs⟩ := by
+theorem step_rollback {b : Leap.Statement.BuildIdentity} {A : Leap.Statement.Call → Prop} (obl : PhysicalObligations b A) {p : RustPrefix}
+    {iid : Leap.Statement.InputId} {tid : Leap.Statement.TokenId} {pre post : Leap.Statement.HostState}
+    {ret : core.result.Result Unit Leap.Statement.KernelError} {obs : HostObs (.rollbackCheckpoint iid tid)}
+    (hR : Reachable b A (p ++ [⟨.rollbackCheckpoint iid tid, pre, ret, post, obs⟩])) (hI : SessionInv p) :
+    StepPhys p ⟨.rollbackCheckpoint iid tid, pre, ret, post, obs⟩ := by
   obtain ⟨-, -, hstep, -⟩ := hR.of_snoc
   obtain ⟨hF, inp, inp', cp, hpre, hcp, hcall, -, hin, hnext, htok, hnt, htown, hlim, hret⟩ := hstep
   obtain ⟨hHpre, hCpre⟩ := hI.frame hF
   obtain ⟨ij, hij, hijid, hc⟩ := hCpre.entry hpre
   have hpost : post.inputs iid = some inp' := by rw [hin]; simp
-  have hadv := advance_eq (journal p) ⟨.rollbackCp iid tid, pre, ret, post, obs⟩
+  have hadv := advance_eq (journal p) ⟨.rollbackCheckpoint iid tid, pre, ret, post, obs⟩
   rw [journal_nextEvent] at hadv
   simp only [advanceAt, hij, hpost] at hadv
   have htown' : ∀ t o, post.tokenOwnerIds t = some o → pre.tokenOwnerIds t = some o ∨ t = (o, 0) := by

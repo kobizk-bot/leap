@@ -813,7 +813,7 @@ open Metalean Metalean.Checker.Value CategoryTheory Layered.Nbe Layered.Nbe.Soun
 theorem exprDenotes_maxBound {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {B : BindingTable E pre}
     {nodes : Nat → Option expr_ast.Node} {levels : Nat → Option level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {n m : Nat} {Ξ : LocalTele ζ ps.length n m}
+    {ps : List U32} {hnodup : ps.Nodup} {n m : Nat} {Ξ : Leap.EndStatement.LocalContext ζ ps.length n m}
     {φ : U32 → Option (Var n)} {e : U32} {e' : Expr ζ ps.length n}
     (h : ExprDenotes E K B nodes levels ps hnodup Ξ φ e e') :
     ∀ {rb : RawTerm}, RawTermDenotes nodes e rb → rb.maxBound ≤ n := by
@@ -953,15 +953,15 @@ theorem extendFreeStack_none_getElem {ids : List U32} (hnd : ids.Nodup) (p : Nat
 /-- The binders `open` peels, read as a telescope: each entry's type, and value for a let, with
 well-formed projections. -/
 inductive PeelTeleReads (L : LogicalWorld) :
-    List (U32 ⊕ (U32 × U32)) → {k m : Nat} → LocalTele L.ζ L.ps.length k m → Prop
+    List (U32 ⊕ (U32 × U32)) → {k m : Nat} → Leap.EndStatement.LocalContext L.ζ L.ps.length k m → Prop
   | nil : PeelTeleReads L List.nil .nil
-  | snocVar {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m} {t : U32}
+  | snocVar {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m} {t : U32}
       {A : Expr L.ζ L.ps.length k} :
       PeelTeleReads L bs Ξ →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) t A →
       ExprProjTeleOK L.E L.B L.nodes t A →
       PeelTeleReads L (bs ++ [.inl t]) (Ξ.snocVar A)
-  | snocLet {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m} {t v : U32}
+  | snocLet {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m} {t v : U32}
       {A V : Expr L.ζ L.ps.length k} :
       PeelTeleReads L bs Ξ →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) t A →
@@ -1035,7 +1035,7 @@ theorem peelWrittenBinders_raw {nodes : Nat → Option expr_ast.Node} :
       | _ => cases h
 
 theorem PeelTeleReads.length {L : LogicalWorld} {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat}
-    {Ξ : LocalTele L.ζ L.ps.length k m} (h : PeelTeleReads L bs Ξ) : bs.length = k := by
+    {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m} (h : PeelTeleReads L bs Ξ) : bs.length = k := by
   induction h with
   | nil => rfl
   | snocVar _ _ _ ih => simp [ih]
@@ -1062,9 +1062,9 @@ theorem openedTele_sound {W : Nbe.World} {g : GenContextC} {T : LocalTable} {Δ 
       Replays W T Δ (.eval CEnv.empty tyExpr l.ty))
     (hKctx : ∀ c, CCtxNames W.node { Δ with locals := T Δ.context } c → K c)
     (hKz : ∀ z ∈ zsF, ∀ c, CTermNames W.node z.1 c → K c)
-    {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat} {Ξ : LocalTele L.ζ L.ps.length k m}
+    {bs : List (U32 ⊕ (U32 × U32))} {k m : Nat} {Ξ : Leap.EndStatement.LocalContext L.ζ L.ps.length k m}
     (hP : PeelTeleReads L bs Ξ) :
-    LocalTeleWF L.E Ξ →
+    LocalContextWF L.E Ξ →
     ∀ {ids : List U32} {zs : List (U32 × Option U32)} (hlen : ids.length = k),
       OpenedBinders L.nodes List.nil 0 bs ids zs → zs <+: zsF →
       ∃ ρ : VarMap L.ζ L.ps.length m,
@@ -1105,7 +1105,7 @@ theorem openedTele_sound {W : Nbe.World} {g : GenContextC} {T : LocalTable} {Δ 
       simp [show k - zs'.length = 0 by omega]
     have hnd' := (OpenedBinders.ids_ge hob').2
     have hΓ' : L.E[Ξ.toCtx.snoc (A.subst Ξ.letSubst)] ⊢ ok := hΓ.snoc ⟨u, hA⟩
-    simp only [LocalTele.toCtx, LocalTele.letSubst]
+    simp only [LocalContext.toCtx, LocalContext.letSubst]
     refine ⟨ρ.wk.extendLoc k (.var (Fin.last m)), hΓ', ?_, ?_, ?_, ?_, ?_⟩
     · intro v
       cases v using Fin.lastCases with
@@ -1193,7 +1193,7 @@ theorem openedTele_sound {W : Nbe.World} {g : GenContextC} {T : LocalTable} {Δ 
       rw [← hrest, List.append_assoc, List.getElem?_append_right (by omega)]
       simp [show k - zs'.length = 0 by omega]
     have hnd' := (OpenedBinders.ids_ge hob').2
-    simp only [LocalTele.toCtx, LocalTele.letSubst]
+    simp only [LocalContext.toCtx, LocalContext.letSubst]
     refine ⟨ρ.extendLoc k (V.subst Ξ.letSubst), hΓ, ?_, ?_, ?_, ?_, ?_⟩
     · intro w
       cases w using Fin.lastCases with

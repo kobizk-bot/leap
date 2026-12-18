@@ -1781,26 +1781,6 @@ private theorem openTerm_mapVars_shift_cv {f g : Nat → Nat → OpenTerm} :
     simp only [OpenTermH.mapVars, openTerm_mapVars_shift_cv t k₁ k₂, openTerm_mapVars_shift_cv v k₁ k₂, hb]
   | .proj _ _ s, k₁, k₂ => congrArg (OpenTermH.proj _ _) (openTerm_mapVars_shift_cv s k₁ k₂)
 
-private theorem openAtDepth_pi_cv (cb : Nat) (xs : List Nat) (A B : OpenTerm) :
-    openAtDepth cb xs (.pi A B) = .pi (openAtDepth cb xs A) (openAtDepth (cb + 1) xs B) := by
-  unfold openAtDepth
-  simp only [OpenTermH.mapVars]
-  congr 1
-  have h := openTerm_mapVars_shift_cv
-    (f := fun d i => if h : cb + d ≤ i ∧ i - (cb + d) < xs.length then
-        .free (xs[xs.length - 1 - (i - (cb + d))]'(by omega)) else .bound i)
-    (g := fun _ x => .free x) B 1 0
-  have heq : (fun d i =>
-      if h : cb + (1 + d) ≤ i ∧ i - (cb + (1 + d)) < xs.length then
-        (OpenTermH.free (Hd := SessionHead) (xs[xs.length - 1 - (i - (cb + (1 + d)))]'(by omega)))
-      else .bound i) =
-    (fun d i =>
-      if h : (cb + 1) + d ≤ i ∧ i - ((cb + 1) + d) < xs.length then
-        (OpenTermH.free (Hd := SessionHead) (xs[xs.length - 1 - (i - ((cb + 1) + d))]'(by omega)))
-      else .bound i) := by
-    funext d i; simp only [Nat.add_assoc]
-  rw [← h, heq]
-
 private theorem openAtDepth_append_cv (xs ys : List Nat) :
     ∀ (t : OpenTerm) (cb : Nat),
       openAtDepth cb (xs ++ ys) t = openAtDepth cb ys (openAtDepth (cb + ys.length) xs t) := by
@@ -1842,7 +1822,7 @@ private theorem openAtDepth_append_cv (xs ys : List Nat) :
     rw [hlam, hlam, hlam, iht cb, ihb (cb + 1), show cb + 1 + ys.length = cb + ys.length + 1 by omega]
   | pi t b iht ihb =>
     intro cb
-    rw [openAtDepth_pi_cv, openAtDepth_pi_cv, openAtDepth_pi_cv, iht cb, ihb (cb + 1),
+    rw [openAtDepth_pi, openAtDepth_pi, openAtDepth_pi, iht cb, ihb (cb + 1),
       show cb + 1 + ys.length = cb + ys.length + 1 by omega]
   | letE t v b iht ihv ihb =>
     intro cb
@@ -1957,7 +1937,7 @@ private theorem bindRaw_peel_extract :
     | pi dA r' =>
       have hpi : openAtDepth 0 pref (dexprToOpen (DExpr.pi dA r')) =
           .pi (openAtDepth 0 pref (dexprToOpen dA)) (openAtDepth 1 pref (dexprToOpen r')) :=
-        openAtDepth_pi_cv 0 pref (dexprToOpen dA) (dexprToOpen r')
+        openAtDepth_pi 0 pref (dexprToOpen dA) (dexprToOpen r')
       rw [hpi] at hEq
       change OpenTermH.pi _ _ = OpenTermH.pi A ((OpenTermH.bindRaw false xs body).abstractOne x) at hEq
       injection hEq with hA hr'
@@ -2137,7 +2117,7 @@ private theorem partialRepl_openAtDepth_aux {P : List OpenBinderT} {lsB : List U
     exact .lam (partialRepl_openAtDepth_aux hregClosed cb xs ht)
       (partialRepl_openAtDepth_aux hregClosed (cb + 1) xs hb)
   | .pi ht hb =>
-    rw [openAtDepth_pi_cv, openAtDepth_pi_cv]
+    rw [openAtDepth_pi, openAtDepth_pi]
     exact .pi (partialRepl_openAtDepth_aux hregClosed cb xs ht)
       (partialRepl_openAtDepth_aux hregClosed (cb + 1) xs hb)
   | .letE ht hv hb =>
@@ -3154,7 +3134,7 @@ private theorem localMapT_append_singleton_other {xs : List Nat} {n i y : Nat}
 private theorem reads_substOne_freshVar_gen {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {priv : Nat → Name}
     (n0 i : Nat) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ₁ φ₂ : Nat → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ₁ φ₂ : Nat → Option (Var n)}
       {B : OpenTerm} {d : Nat} {e : Expr ζ ps.length n} (hn : n = n0 + 1 + d),
       B.ClosedAt (d + 1) →
       φ₁ i = none → φ₂ i = some ⟨n0, by omega⟩ →
@@ -3220,7 +3200,7 @@ private theorem reads_substOne_freshVar_gen {ζ : Sigs} {E : Env ζ} {pre : puni
 private theorem reads_abstractOne_freshVar_gen {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup} {priv : Nat → Name}
     (n0 i : Nat) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ₁ φ₂ : Nat → Option (Var n)}
+    ∀ {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ₁ φ₂ : Nat → Option (Var n)}
       {t : OpenTerm} {d : Nat} {e : Expr ζ ps.length n} (hn : n = n0 + 1 + d),
       t.ClosedAt d →
       φ₁ i = none → φ₂ i = some ⟨n0, by omega⟩ →
@@ -3703,7 +3683,7 @@ theorem openAtDepth_lift_closed (xs : List Nat) (amount : Nat) :
   | pi t b iht ihb =>
     intro cutoff ⟨ht, hb⟩
     change openAtDepth (cutoff + amount) xs (.pi _ _) = openAtDepth cutoff xs (.pi _ _)
-    rw [openAtDepth_pi_cv, openAtDepth_pi_cv, iht cutoff ht]
+    rw [openAtDepth_pi, openAtDepth_pi, iht cutoff ht]
     have hb' : (dexprToOpen b).ClosedAt ((cutoff + 1) + xs.length) := by
       rwa [show cutoff + 1 + xs.length = cutoff + xs.length + 1 by omega]
     have hcomm : cutoff + amount + 1 = (cutoff + 1) + amount := by omega
@@ -3833,7 +3813,7 @@ private theorem abstractParam_copyLevels_instTerms_gen
     obtain ⟨tc, htc, bc, hbc, rfl⟩ := hca
     obtain ⟨tqc, htqc, bqc, hbqc, rfl⟩ := hcq
     change openAtDepth (cb + inner) (P.map Prod.fst) (.pi _ _) = openAtDepth inner (P.map Prod.fst) (.pi _ _)
-    rw [openAtDepth_pi_cv, openAtDepth_pi_cv, iht inner htq htc htqc]
+    rw [openAtDepth_pi, openAtDepth_pi, iht inner htq htc htqc]
     have hcomm : cb + inner + 1 = cb + (inner + 1) := by omega
     rw [hcomm, ihb (inner + 1) hbq hbc hbqc]
   | letE t v b iht ihv ihb =>
@@ -4032,7 +4012,7 @@ theorem dexprOpenAt_inj {P : List OpenBinderT} (hnd : (P.map Prod.fst).Nodup) :
       split at heq <;> cases heq
     | pi t₂ b₂ =>
       change openAtDepth cb (P.map Prod.fst) (.pi _ _) = openAtDepth cb (P.map Prod.fst) (.pi _ _) at heq
-      rw [openAtDepth_pi_cv, openAtDepth_pi_cv] at heq
+      rw [openAtDepth_pi, openAtDepth_pi] at heq
       injection heq with ht hb
       have hb1 : (dexprToOpen b₁).ClosedAt ((cb + 1) + P.length) := by
         have := h1.2; rwa [show cb + 1 + P.length = cb + P.length + 1 by omega]
@@ -4460,7 +4440,7 @@ private theorem openAtDepth_of_closedAt (xs : List Nat) :
     rw [hlam, iht cb ht, ihb (cb + 1) hb]
   | pi t b iht ihb =>
     intro cb ⟨ht, hb⟩
-    rw [openAtDepth_pi_cv, iht cb ht, ihb (cb + 1) hb]
+    rw [openAtDepth_pi, iht cb ht, ihb (cb + 1) hb]
   | letE t v b iht ihv ihb =>
     intro cb ⟨ht, hv, hb⟩
     have hlet : openAtDepth cb xs (.letE t v b) =
@@ -4505,7 +4485,7 @@ private theorem dexprOpenAt_closedAt {P : List OpenBinderT} {d : DExpr SessionHe
     exact ⟨iht cb ht, ihb (cb + 1) (by rwa [show cb + 1 + P.length = cb + P.length + 1 by omega])⟩
   | pi t b iht ihb =>
     intro cb ⟨ht, hb⟩
-    rw [openAtDepth_pi_cv]
+    rw [openAtDepth_pi]
     exact ⟨iht cb ht, ihb (cb + 1) (by rwa [show cb + 1 + P.length = cb + P.length + 1 by omega])⟩
   | letE t v b iht ihv ihb =>
     intro cb ⟨ht, hv, hb⟩
@@ -4748,7 +4728,7 @@ private theorem specOrigin_of_dexprUnif
     simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hcopy
     obtain ⟨tc, htc, bc, hbc, rfl⟩ := hcopy
     change SpecOrigin _ _ _ _ _ _ _ _ _ _ (openAtDepth inner _ (.pi _ _)) (openAtDepth inner _ (.pi _ _))
-    rw [openAtDepth_pi_cv, openAtDepth_pi_cv]
+    rw [openAtDepth_pi, openAtDepth_pi]
     have hbCl : (dexprToOpen b).ClosedAt (extra_K.length + (inner + 1) + P_K.length) := by
       have := hcl.2; rwa [show extra_K.length + (inner + 1) + P_K.length = extra_K.length + inner + P_K.length + 1 by omega]
     exact .pi (iht hcl.1 htc hcb) (ihb (inner := inner + 1) hbCl hbc (by omega))
@@ -5264,7 +5244,7 @@ private theorem specOrigin_of_replaceBodyAt
     simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hcopy
     obtain ⟨Ac, hAc, Bc, hBc, rfl⟩ := hcopy
     change SpecOrigin _ _ _ _ _ _ _ _ _ _ (openAtDepth inner _ (.pi _ _)) (openAtDepth inner _ (.pi _ _))
-    rw [openAtDepth_pi_cv, openAtDepth_pi_cv]
+    rw [openAtDepth_pi, openAtDepth_pi]
     have hbCl : (dexprToOpen B).ClosedAt (cb + 1 + P_K.length) := by
       have := hcl.2; rwa [show cb + 1 + P_K.length = cb + P_K.length + 1 by omega]
     exact .pi (ihA hcb hσ hτ_pre huA hcl.1 hAc) (ihB (inner := inner + 1) (by omega) hτ_pre hυ huB hbCl hBc)
@@ -6359,7 +6339,7 @@ private theorem ulevel_denotes_levelsIn {ps : List Name} {l : ULevel} {u : Level
 private theorem reads_term_invariants {ζ : Sigs} {E : Env ζ} {R : HeadRuleSet ζ}
     {pre : punitEnv.as ⟶ E.as} {ρ : Roles E pre} {ps : List Name} {hnd : ps.Nodup}
     {N : List Name} (hfresh : ∀ n ∈ N, ρ.coord n = none)
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : Nat → Option (Var n)}
+    {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {φ : Nat → Option (Var n)}
     {t : Term} {e : Expr ζ ps.length n} (hr : Reads E R ρ ps hnd Ξ φ t e) :
     Term.LevelsIn ps t ∧ t.NoConstIn N ∧ (φ = (fun _ => none) → ∀ z, t.toOpen.freeIn z = false) := by
   induction hr with

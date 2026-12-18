@@ -19,18 +19,18 @@ open Model (Name ULevel Term)
 /-- Convert `Model.Roles` into statement-level `Leap.Statement.Roles`. -/
 def Roles.ofModel {ζ : Sigs} {E : Env ζ} {pre : Env.Prefix punitEnv E}
     (ρ : Model.Roles E pre) : Roles E where
-  seed := pre
+  basePrefix := pre
   coord := ρ.coord
   indDecor := ρ.indDecor
   coordInj := ρ.coordInj
-  seedPriv := ρ.seedPriv
+  disjointFromBase := ρ.seedPriv
 
 /-- Convert statement-level `Leap.Statement.Roles` back into `Model.Roles`. -/
-def Roles.toModel {ζ : Sigs} {E : Env ζ} (ρ : Roles E) : Model.Roles E ρ.seed where
+def Roles.toModel {ζ : Sigs} {E : Env ζ} (ρ : Roles E) : Model.Roles E ρ.basePrefix where
   coord := ρ.coord
   indDecor := ρ.indDecor
   coordInj := ρ.coordInj
-  seedPriv := ρ.seedPriv
+  seedPriv := ρ.disjointFromBase
 
 /-- Proof idea: witness `Env.Prefix.refl`. -/
 private theorem env_prefix_trans_sigs {ζ₀ ζ₁ ζ₂ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
@@ -268,7 +268,7 @@ private theorem roles_litS_eq_model {ζ : Sigs} {E : Env ζ} (ρ : Roles E) {ℓ
   simp only [Roles.litS, Model.Roles.litS, roles_head_eq_model, roles_litL_eq_model]
 
 theorem reads_iff_model {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List Name} (hnd : ps.Nodup)
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {t : Term} {e : Expr ζ ps.length n} :
+    {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {t : Term} {e : Expr ζ ps.length n} :
     Reads E ρ ps Ξ t e ↔ Model.Reads E .all ρ.toModel ps hnd Ξ (fun _ => none) t e := by
   constructor
   · intro h
@@ -312,7 +312,7 @@ theorem reads_iff_model {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List Name}
       exact .proj hlt hco hdec huniq (ihs hφ) hsty hgp
 
 theorem typedReads_iff_model {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List Name} (hnd : ps.Nodup)
-    {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {t : Term} {r : Expr ζ ps.length n}
+    {n m : Nat} {Ξ : LocalContext ζ ps.length n m} {t : Term} {r : Expr ζ ps.length n}
     {T : Expr ζ ps.length m} :
     TypedReads E ρ ps Ξ t r T ↔
       Model.TypedReads E .all ρ.toModel ps hnd Ξ (fun _ => none) t r T := by
@@ -320,13 +320,13 @@ theorem typedReads_iff_model {ζ : Sigs} {E : Env ζ} {ρ : Roles E} {ps : List 
 
 /-- Map a `LocalTele` along a signature prefix. -/
 def localTeleMap {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ : Nat} :
-    {n m : Nat} → LocalTele ζ₀ ℓ n m → LocalTele ζ₁ ℓ n m
+    {n m : Nat} → LocalContext ζ₀ ℓ n m → LocalContext ζ₁ ℓ n m
   | _, _, .nil => .nil
   | _, _, .snocVar Ξ d => (localTeleMap pre Ξ).snocVar (d.map pre)
   | _, _, .snocLet Ξ ty v => (localTeleMap pre Ξ).snocLet (ty.map pre) (v.map pre)
 
 private theorem localTeleMap_eq_layered {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ₁) {ℓ n m : Nat}
-    (Ξ : LocalTele ζ₀ ℓ n m) :
+    (Ξ : LocalContext ζ₀ ℓ n m) :
     localTeleMap pre Ξ = Layered.Check.localTeleMap pre Ξ := by
   induction Ξ with
   | nil => rfl
@@ -335,7 +335,7 @@ private theorem localTeleMap_eq_layered {ζ₀ ζ₁ : Sigs} (pre : ζ₀ ⟶ ζ
 
 theorem Reads.map {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {ρ₀ : Roles E₀} {E₁ : Env ζ₁} {ρ₁ : Roles E₁}
     {ext : Env.Prefix E₀ E₁} (hext : Model.Roles.Extends ρ₀.toModel ρ₁.toModel ext)
-    {ps : List Name} (hnd : ps.Nodup) {n m : Nat} {Ξ : LocalTele ζ₀ ps.length n m}
+    {ps : List Name} (hnd : ps.Nodup) {n m : Nat} {Ξ : LocalContext ζ₀ ps.length n m}
     {t : Term} {e : Expr ζ₀ ps.length n}
     (h : Reads E₀ ρ₀ ps Ξ t e) :
     Reads E₁ ρ₁ ps (localTeleMap ext.sigs Ξ) t (e.map ext.sigs) := by

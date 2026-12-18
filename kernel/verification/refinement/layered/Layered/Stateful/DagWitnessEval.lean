@@ -110,7 +110,7 @@ private theorem QDEval.read_draw {p : Nat} {tls : ThreadLocal p} {c0 cNext : UIn
     ([⟨DrawSite, a, drawReply ans, 0⟩] ++ rest)
   rw [this]; simp [takeReply]
 
-@[expose] public def witnessOneThread : Leap.EndStatement.NonZeroUsize :=
+@[expose] public def witnessOneThread : Leap.Statement.NonZeroUsize :=
   core.num.nonzero.NonZero.mkUsize ⟨1#usize, by decide⟩
 
 public theorem strM_fits : ("M" : String).toUTF8.size ≤ Usize.max := by
@@ -118,7 +118,7 @@ public theorem strM_fits : ("M" : String).toUTF8.size ≤ Usize.max := by
   rw [this]; scalar_tac
 
 @[expose] public def strM : Str :=
-  Leap.EndStatement.stringToStr "M" strM_fits
+  Leap.Statement.stringToStr "M" strM_fits
 
 @[expose] public def witnessToolchainArr : Array U8 32#usize :=
   Array.make 32#usize (List.replicate 32 0#u8) (by decide)
@@ -168,7 +168,7 @@ private theorem qdeval_nameNativeModule {p : Nat} {tls : ThreadLocal p} :
     simp [parse.transaction.Input.transaction_ready, witnessInp0]))
   simp only [witnessInp0, core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceDIte]
   apply QDEval.bind (QDEval.lift (v := false) (by
-    simp [core.str.Str.is_empty, strM, Leap.EndStatement.stringToStr]; decide))
+    simp [core.str.Str.is_empty, strM, Leap.Statement.stringToStr]; decide))
   simp only [Bool.false_eq_true, ↓reduceDIte]
   -- contains_key modules 0#u32 = false
   apply QDEval.bind (a := false)
@@ -2159,7 +2159,7 @@ private theorem manifest_write_witness :
   have h56 := witnessManifestPrefixBytes_len
   unfold parse.artifact.manifest.write
   have hstrM_bytes : core.str.Str.as_bytes strM = .ok (Slice.from [77#u8] (by simp only [List.length_cons, List.length_nil]; omega)) := by
-    unfold strM Leap.EndStatement.stringToStr core.str.Str.as_bytes
+    unfold strM Leap.Statement.stringToStr core.str.Str.as_bytes
     exact congrArg Result.ok (slice_from_eq (show List.map (fun b => UScalar.ofNatCore b.toNat (UInt8.toNat_lt b)) "M".toUTF8.data.toList = [77#u8] by decide))
   have hwi_loop : ∀ w, parse.artifact.manifest.write_imports_loop
       (Slice.from ([] : List (alloc.sync.Arc parse.artifact.Installed)) (by simp)) w 0#usize = .ok (.inr w) := by
@@ -2608,7 +2608,7 @@ private theorem manifest_read_witness :
     rfl (by simp only [List.length_cons, List.length_nil]; omega) (by omega)
     (by change s_m.length ≤ Usize.max; omega)
   have hutf8 : ∀ h, core.str.converts.from_utf8 (Slice.from [77#u8] h) = Result.ok (core.result.Result.Ok strM) := fun h => by
-    unfold core.str.converts.from_utf8 strM Leap.EndStatement.stringToStr
+    unfold core.str.converts.from_utf8 strM Leap.Statement.stringToStr
     simp only [Slice.from_val]
     have hok : StdModel.utf8Error [77#u8] 0 = none := by decide
     rw [hok]

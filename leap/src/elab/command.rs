@@ -437,9 +437,10 @@ impl<C: Core> Elab<C> {
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.trace_floor = outer_floor;
         self.flush_traces(&reference, traces)?;
-        // A file command reports its tasks after the command's own messages. A nested command returns
-        // its tasks to its caller.
+        // A file command reports its tasks after the command's own messages, the output of its isolated streams last
+        // among them (`doElab`). A nested command returns its tasks to its caller.
         if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
+            self.finish_output(None)?;
             self.report_task_logs(tasks)?;
         }
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
