@@ -135,7 +135,7 @@ impl Meta {
         self.whnf_memo.clear();
         self.config_stash = [const { None }; 8];
         self.dq.transient.clear();
-        self.xcache.clear_answers();
+        self.xcache.drop_consulted_hints();
         self.synth.clear_answers();
     }
 

@@ -4107,11 +4107,25 @@ lean_rt::prim! {
     }
 }
 
+/// Whether `e` is an `Expr.fvar` (as a Lean object or a `K_EXPR` handle).
+fn is_fvar_expr(e: Ref<'_, lean::Expr>) -> bool {
+    e.erase()
+        .external_word()
+        .map_or(e.erase().obj_tag(), |(k, _)| handles::handle_tag(k))
+        == handles::tags::FVAR
+}
+
+/// Whether `m`'s `localInstances` are all `Expr.fvar`s (e.g. `Lean.Meta.Deriving` pushes metavariable
+/// local instances, which fall back to Lean's `synthInstance?` where non-fvar local instances are supported).
+fn local_instances_are_fvars(m: MetaRefs<'_>) -> bool {
+    m.ctx.local_instances().iter().all(|inst| is_fvar_expr(inst.fvar()))
+}
+
 lean_rt::prim! {
     /// `synthInstance? (type) (maxResultSize?)` and `synthInstanceCore?` in `MetaM`.
     fn synth_instance[C: Core](rt: H<C>) for lean_rt::overrides::MetaSynthInstance => (ty, max, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::Expr>>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
+        if !m.native(rt) || !local_instances_are_fvars(m) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
         synth_instance_of(rt, ty.borrow(), m)
     }
 }
@@ -4120,7 +4134,7 @@ lean_rt::prim! {
     /// `synthInstanceCore? (type) (maxResultSize?)` in `MetaM`.
     fn synth_instance_core[C: Core](rt: H<C>) for lean_rt::overrides::MetaSynthInstanceCore => (ty, max, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::Expr>>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
+        if !m.native(rt) || !local_instances_are_fvars(m) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
         synth_instance_of(rt, ty.borrow(), m)
     }
 }
