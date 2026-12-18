@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-PIN = Path(__file__).resolve().parents[2] / "verification/refinement/lean-toolchain"
+PIN = Path(__file__).resolve().parents[3] / "leap/lean-meta/lean-toolchain"
 TOOLCHAIN = PIN.read_text().strip()
 
 

@@ -171,7 +171,7 @@ def odd {n : Nat} (e : Expr ζ 0 n) : Expr ζ 0 n :=
   ap₂ (w Bh.decide) (X.eqNat P em (P.L 1)) (ap₂ (w X.decEqNat) em (P.L 1))
 def step {n : Nat} (g x y r h : Expr ζ 0 n) : Expr ζ 0 n :=
   let call := ap r ([X.pair P (ap₂ (w Bh.div) x (P.L 2)) (ap₂ (w Bh.div) y (P.L 2)),
-                    ap (w Bh.proof) ([x, y, h])])
+                    ap (w Bh.proof) ([x, h])])
   let twice := ap₂ (w Bh.add) call call
   X.ifTrue P Bl L (ap g ([Bh.odd P X x, Bh.odd P X y])) (ap₂ (w Bh.add) twice (P.L 1)) twice
 def right {n : Nat} (g x y r h : Expr ζ 0 n) : Expr ζ 0 n :=
@@ -246,7 +246,7 @@ structure BitsSchS {ζ : Sigs} {E : Env ζ} (S : SchemaPred ζ) (P : Peano E) (B
                    (F.ltApp P
                      (X.mu P (X.pair P (ap₂ (w Bh.div) (v 0) (P.L 2)) (ap₂ (w Bh.div) (v 1) (P.L 2))))
                      (X.mu P (X.pair P (v 0) (v 1))))
-                   (ap (w Bh.proof) ([v 0, v 1, v 2])) (ap (w Bh.proof) ([v 0, v 1, v 2]))
+                   (ap (w Bh.proof) ([v 0, v 2])) (ap (w Bh.proof) ([v 0, v 2]))
   -- `bits_function_schemas` (`:1936-1975`, 9 schemas = 5 + 4 truth-table equations)
   fApp         : S (tele3 (BitsHeads.boolArrow2 Bl) Bl.B Bl.B) Bl.B
                    (ap (v 0) ([v 1, v 2])) (ap (v 0) ([v 1, v 2]))
@@ -380,14 +380,14 @@ theorem bits_body_eval {ζ : Sigs} {E : Env ζ} {P : Peano E} {Bl : Bools E} {L 
         X.pair P (P.lit ((a + 1) / 2)) (P.lit (b / 2)) : X.sig P := by
       have h := inst2 hFix.pairCongr (hdiv (a + 1) 2) (hdiv b 2)
       simpa [HDiv.hDiv, Div.div] using h
-    have hq : E[(.nil : Ctx ζ 0 0 0)] ⊢ ap Bh.proof ([P.lit (a + 1), P.lit b, p]) :
+    have hq : E[(.nil : Ctx ζ 0 0 0)] ⊢ ap Bh.proof ([P.lit (a + 1), p]) :
         F.ltApp P
           (X.mu P (X.pair P (ap₂ Bh.div (P.lit (a + 1)) (P.lit 2)) (ap₂ Bh.div (P.lit b) (P.lit 2))))
           (X.mu P (X.pair P (P.lit (a + 1)) (P.lit b))) := by
       simpa using inst3 hBits.recLemmaType (P.litTy (a + 1)) (P.litTy b) (by simpa using hp)
     have hcall : E[(.nil : Ctx ζ 0 0 0)] ⊢
         ap R ([X.pair P (ap₂ Bh.div (P.lit (a + 1)) (P.lit 2)) (ap₂ Bh.div (P.lit b) (P.lit 2)),
-               ap Bh.proof ([P.lit (a + 1), P.lit b, p])]) ≡
+               ap Bh.proof ([P.lit (a + 1), p])]) ≡
         P.lit (Nat.bitwise tbl ((a + 1) / 2) (b / 2)) : P.nat :=
       hrec (Nat.div_lt_self (Nat.succ_pos a) (by decide)) hy hq
     have hdbl := bits_add_eval hBits hadd hcall hcall

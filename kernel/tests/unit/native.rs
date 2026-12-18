@@ -238,16 +238,53 @@ mod tests {
     }
 
     /// The library lemmas the definitions' private proofs use are not consulted: a root without them has every
-    /// operation.
+    /// operation. (`Nat.bitwise_rec_lemma` is referenced directly by `Nat.bitwise._unary` in Lean 4.37, not behind a
+    /// private `_proof_1` wrapper, so it is tested separately below.)
     #[test]
     fn library_lemmas_are_not_needed() {
         let mut input = init();
-        for text in ["Nat.mod_lt", "Nat.zero_lt_of_ne_zero", "Nat.lt_of_lt_of_le", "Nat.le_of_lt_succ", "Nat.bitwise_rec_lemma"] {
+        for text in ["Nat.mod_lt", "Nat.zero_lt_of_ne_zero", "Nat.lt_of_lt_of_le", "Nat.le_of_lt_succ"] {
             if let Some(&n) = input.env.name_map().get(text) {
                 input.env.decls_mut().remove(&n);
             }
         }
         assert_eq!(native(&mut input), OPERATIONS);
+    }
+
+    /// In Lean 4.37, `Nat.bitwise._unary` references `Nat.bitwise_rec_lemma` directly with two arguments `(n, h)` and
+    /// emits no private `_proof_1`; `Nat.land`, `Nat.lor`, and `Nat.xor` authorize directly via that lemma.
+    #[test]
+    fn bitwise_authorizes_via_direct_two_argument_proof() {
+        let mut input = init();
+        assert!(!input.env.name_map().keys().any(|k| k.ends_with("Nat.bitwise._unary._proof_1")));
+        assert!(input.env.name_map().contains_key("Nat.bitwise_rec_lemma"));
+        for op in ["Nat.land", "Nat.lor", "Nat.xor"] {
+            let n = input.env.name_map()[op];
+            assert!(verdict(&mut input.t, &input.env, &Context::LIVE, n), "{op}");
+        }
+    }
+
+    /// Without `Nat.bitwise_rec_lemma`, `Nat.land`, `Nat.lor`, and `Nat.xor` do not authorize.
+    #[test]
+    fn missing_bitwise_rec_lemma_disables_bitwise_ops() {
+        let mut input = init();
+        let n = input.env.name_map()["Nat.bitwise_rec_lemma"];
+        input.env.decls_mut().remove(&n);
+        assert_eq!(native(&mut input), except(&["land", "lor", "xor"]));
+    }
+
+    /// A mistyped `Nat.bitwise_rec_lemma` fails the descent schema and disables `Nat.land`, `Nat.lor`, and `Nat.xor`.
+    #[test]
+    fn mistyped_bitwise_rec_lemma_disables_bitwise_ops() {
+        let mut input = init();
+        replace(&mut input, "Nat.bitwise_rec_lemma", |t, d| {
+            // Keep `(n : Nat) (h : ¬(n = 0))` binders, replace the descent conclusion with `Nat`.
+            let crate::term::NodeView::Pi(n_ty, rest) = t.view_node(d.ty) else { panic!() };
+            let crate::term::NodeView::Pi(h_ty, _) = t.view_node(rest) else { panic!() };
+            let inner = t.node(Node::Pi(h_ty, n_ty));
+            d.ty = t.node(Node::Pi(n_ty, inner));
+        });
+        assert_eq!(native(&mut input), except(&["land", "lor", "xor"]));
     }
 
     /// Without `Bool`, the operations whose schemas involve no boolean stay native.

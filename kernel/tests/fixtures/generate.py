@@ -34,9 +34,10 @@ def generate(root: Path):
 
 def cache():
     digest = hashlib.sha256()
+    repo = KERNEL.parent
     inputs = [PIN, *(KERNEL / "tests").rglob("*.lean"), *(KERNEL / "tests/fixtures").glob("*.py")]
     for path in sorted(inputs):
-        digest.update(str(path.relative_to(KERNEL)).encode() + b"\0")
+        digest.update(str(path.relative_to(repo)).encode() + b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     return CACHE / digest.hexdigest()
 

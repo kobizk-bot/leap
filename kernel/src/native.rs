@@ -1814,14 +1814,14 @@ impl Verifier<'_> {
         let d = self.app2(b.x.dec_eq_nat, em, one);
         self.app2(b.decide, p, d)
     }
-    /// `if _ : g (odd n) (odd m) = true then r + r + 1 else r + r`, for `r = R ⟨n / 2, m / 2⟩ (proof n m h)`.
+    /// `if _ : g (odd n) (odd m) = true then r + r + 1 else r + r`, for `r = R ⟨n / 2, m / 2⟩ (proof n h)`.
     fn bits_step(&mut self, b: Bits, g: Expr, [n, m, r, h]: [Expr; 4]) -> Option<Expr> {
         let (one, two) = (self.lit(1), self.lit(2));
         let n2 = self.app2(b.div, n, two);
         let m2 = self.app2(b.div, m, two);
         let next = self.pair(b.x, n2, m2);
         let pc = self.c(b.proof);
-        let lemma = self.app(pc, &[n, m, h]);
+        let lemma = self.app(pc, &[n, h]);
         let call = self.app(r, &[next, lemma]);
         let on = self.odd(b, n);
         let om = self.odd(b, m);
@@ -1909,14 +1909,14 @@ impl Verifier<'_> {
         let n0 = self.eq_nat(x, n, zero);
         let nn0 = self.not(l, n0);
         self.holds(&[ctx[0], ctx[1], ctx[2], ctx[3], (ph, nn0)], nat, lhs, rhs)?;
-        // (n m) (h : ¬(n = 0)) ⊢ proof n m h : μ ⟨n / 2, m / 2⟩ < μ ⟨n, m⟩
+        // (n m) (h : ¬(n = 0)) ⊢ proof n h : μ ⟨n / 2, m / 2⟩ < μ ⟨n, m⟩
         let (pn, n) = self.hole();
         let (pm, m) = self.hole();
         let (ph, h) = self.hole();
         let n0 = self.eq_nat(x, n, zero);
         let nn0 = self.not(l, n0);
         let pc = self.c(b.proof);
-        let lemma = self.app(pc, &[n, m, h]);
+        let lemma = self.app(pc, &[n, h]);
         let n2 = self.app2(b.div, n, two);
         let m2 = self.app2(b.div, m, two);
         let next = self.pair(x, n2, m2);
@@ -1984,7 +1984,7 @@ impl Verifier<'_> {
             div: c.get("Nat.div")?,
             add: c.get("Nat.add")?,
             decide: c.get("Decidable.decide")?,
-            proof: c.get("Nat.bitwise._unary._proof_1")?,
+            proof: c.get("Nat.bitwise_rec_lemma")?,
         };
         let (domain, functional) = fix_functional(&self.en.t, env, unary, true)?;
         let functional = self.en.t.node(Node::Lam(domain?, functional));
