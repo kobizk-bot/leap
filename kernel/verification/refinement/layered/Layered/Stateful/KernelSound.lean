@@ -23,4 +23,11 @@ theorem kernel_sound_assembled (b : BuildIdentity) (host : StdLibAndImagePremise
   rintro tr ⟨H, hH, r, -, hc, rfl⟩
   exact pure_kernel_sound (kernel_refines_simple hH r hc)
 
+/-- Composes `kernel_refines_simple` (`Host/SessionRefinement.lean`) and `pure_kernel_consistent`
+(`Layered.Stateful.PureSim`) to prove the conclusion `Layered.Theorem` exports as `kernel_consistent`. -/
+theorem kernel_consistent_assembled (b : BuildIdentity) :
+    ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr := by
+  rintro tr ⟨H, hH, r, -, hc, rfl⟩
+  exact pure_kernel_consistent (kernel_refines_simple hH r hc)
+
 end Layered.Stateful

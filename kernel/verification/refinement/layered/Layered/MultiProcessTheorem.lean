@@ -28,4 +28,11 @@ theorem kernel_sound (b : BuildIdentity) (host : StdLibAndImagePremises b) :
     KernelSoundConclusion b :=
   Layered.Stateful.kernel_sound_multi_process_assembled b host
 
+/-- Multi-process consistency theorem: under `StdLibAndImagePremises b`, every wired family of runs of `b` is
+consistent (`ConsistentFamily`). -/
+theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+    ∀ (F : List Transcript) (W : ArtifactProvenance F),
+      (∀ (k : Nat) tr, F[k]? = some tr → Runs b (UsedSnapshotWrite W k) tr) → ConsistentFamily F W :=
+  Layered.Stateful.kernel_consistent_multi_process_assembled b host
+
 end Leap.Statement.MultiProcess

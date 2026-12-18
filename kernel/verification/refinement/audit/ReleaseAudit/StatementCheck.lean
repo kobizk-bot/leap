@@ -55,18 +55,23 @@ def statementRows (mod : Name) : MetaM (Array String) := do
     rows := rows.push s!"{mod}\t{← kindOf name ci}\t{user}\t{visibility}"
   return rows
 
+/-- A statement theorem and the proof it forwards to. -/
+syntax auditForwarding := ident " := " ident
+
 /-- Compare the declarations and imports of the statement modules, read from the built environment, with the
-reviewed table at `path`, and require that the theorem `thmId` is the forwarding proof `prfId` applied to its binders. A
+reviewed table at `path`, and require that each listed theorem is its forwarding proof applied to its binders. A
 mismatch leaves the current table beside the build artifacts. -/
-elab "#audit_statement_files " path:str thmId:ident " := " prfId:ident mods:ident* : command => do
+elab "#audit_statement_files " path:str fwds:auditForwarding,+ mods:ident* : command => do
   let rows ← liftTermElabM do
-    let thm ← realizeGlobalConstNoOverloadWithInfo thmId
-    let prf ← realizeGlobalConstNoOverloadWithInfo prfId
-    let ci ← getConstInfo thm
-    unless ci.isTheorem do throwErrorAt thmId "expected a theorem: {thm}"
-    let some value := ci.value? (allowOpaque := true) | throwErrorAt thmId "no value for {thm}"
-    unless value.eta.isConstOf prf do
-      throwErrorAt prfId "{thm} is not the forwarding proof {prf}: {value}"
+    for fwd in fwds.getElems do
+      let `(auditForwarding| $thmId:ident := $prfId:ident) := fwd | throwUnsupportedSyntax
+      let thm ← realizeGlobalConstNoOverloadWithInfo thmId
+      let prf ← realizeGlobalConstNoOverloadWithInfo prfId
+      let ci ← getConstInfo thm
+      unless ci.isTheorem do throwErrorAt thmId "expected a theorem: {thm}"
+      let some value := ci.value? (allowOpaque := true) | throwErrorAt thmId "no value for {thm}"
+      unless value.eta.isConstOf prf do
+        throwErrorAt prfId "{thm} is not the forwarding proof {prf}: {value}"
     let mut rows := #[]
     for m in mods do
       rows := rows ++ (← statementRows m.getId)

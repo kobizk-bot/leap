@@ -328,11 +328,9 @@ pub struct Handles {
     term_mvars: FxHashMap<Expr, std::rc::Rc<(Vec<u32>, Vec<u32>)>>,
     level_seen: Option<(Option<u64>, std::rc::Rc<FxHashSet<u32>>)>,
     scoped_aliases: Option<ScopedAliases>,
-    /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable, and the
-    /// names of those metavariables: only those assignments carry a Lean-object identity to preserve across
-    /// `instantiateMVars` (grind's pointer-keyed tables).
+    /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable: until one
+    /// has, no term Lean code instantiates can hold a value of its own whose identity Lean's `instantiateMVars` keeps.
     pub lean_assigned_values: bool,
-    pub lean_assigned_names: lean_rt::name::NameSet,
     pub lmvar_name: FxHashMap<u32, NameKey>,
     pub(super) named_levels: NamedLevels,
     /// Lean's constructors of `Expr` (by tag) and `Level`, which compute `data`.
@@ -574,10 +572,6 @@ impl Handles {
         crate::shared::clear_map(&mut self.term_mvars);
         self.level_seen = None;
         self.lean_assigned_values = false;
-        self.lean_assigned_names.clear();
-        if self.lean_assigned_names.capacity() > 64 {
-            self.lean_assigned_names = lean_rt::name::NameSet::default();
-        }
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_name_map(&mut self.metavariable_names.levels);
         crate::shared::clear_vec(&mut self.named_levels.log);

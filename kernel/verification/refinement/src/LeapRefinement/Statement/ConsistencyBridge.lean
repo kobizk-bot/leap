@@ -845,4 +845,25 @@ theorem consistent_of_part {es : List Entry}
       exact (List.mem_filter.mp hs).1
     exact K_consistent hinv' P (by rw [hcp]; exact hP) hstd
 
+/-- Whole-history consistency: a checked invariant history `es` whose safe axioms are all standard is realized by
+a well-formed, consistent environment.
+Proof idea: fold `realizes_fold_depClosedSublist` over the identity `DepClosedSublist es es`, then
+`standardAxioms_to_pred` and `Model.K_consistent`. -/
+theorem consistent_of_whole {es : List Entry}
+    (h : Inv ⟨es, List.nil, false⟩) (hck : ∀ e ∈ es, e.checked = true)
+    (hax : StandardAxioms (es.map (·.decl))) :
+    ∃ (ζ : Sigs) (E : Env ζ) (ρ : Roles E),
+      EnvWF E ∧ Realizes E ρ (es.map (·.decl)) ∧ Consistent E := by
+  have hsub : DepClosedSublist es es :=
+    { idx := id
+      strictMono := strictMono_id
+      entryEq := fun _ => rfl
+      coneIn := fun _ _ hr => (Model.cone_sublist _ _ _ _).subset hr }
+  obtain ⟨P, hP, hR⟩ := realizes_fold_depClosedSublist h hsub hck
+  have hcp : Model.checkedPrefix es = es := by
+    unfold Model.checkedPrefix
+    exact takeWhile_eq_self_of_all hck
+  exact ⟨P.ζ, P.E, Roles.ofModel P.ρ, P.wf, hR,
+    K_consistent h P (by rw [hcp]; exact hP) (standardAxioms_to_pred h hP hax)⟩
+
 end Leap.Statement

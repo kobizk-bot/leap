@@ -3,6 +3,7 @@ Layered.Theorem	import	Layered.Stateful.KernelSound	-
 Layered.Theorem	import	LeapRefinement.Statement.BuildPremises	-
 Layered.Theorem	import	LeapRefinement.Statement.Runs	-
 Layered.Theorem	import	LeapRefinement.Statement.Soundness	-
+Layered.Theorem	theorem	Leap.Statement.kernel_consistent	public
 Layered.Theorem	theorem	Leap.Statement.kernel_sound	public
 LeapRefinement.Statement.AnswerHolds	abbrev	Leap.Statement.RecursorRuleRhs	public
 LeapRefinement.Statement.AnswerHolds	abbrev	Leap.Statement.globalMinorIdx	public
@@ -319,6 +320,7 @@ LeapRefinement.Statement.Soundness	constructor	Leap.Statement.SettledState.mk	pu
 LeapRefinement.Statement.Soundness	constructor	Leap.Statement.ValidHandleInterp.mk	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.AdmitsAcceptingAndRejectingRuns	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Consistent	public
+LeapRefinement.Statement.Soundness	def	Leap.Statement.ConsistentTranscript	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Decl.declaresRec	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.DependencyClosed	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Event.IsOkRollback	public

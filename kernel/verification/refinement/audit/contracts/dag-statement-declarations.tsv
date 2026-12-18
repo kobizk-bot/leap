@@ -6477,6 +6477,7 @@ Layered.MultiProcessTheorem	import	Init	-
 Layered.MultiProcessTheorem	import	Layered.Stateful.DagSim	-
 Layered.MultiProcessTheorem	import	LeapRefinement.Statement.BuildPremises	-
 Layered.MultiProcessTheorem	import	LeapRefinement.Statement.MultiProcessSoundness	-
+Layered.MultiProcessTheorem	theorem	Leap.Statement.MultiProcess.kernel_consistent	public
 Layered.MultiProcessTheorem	theorem	Leap.Statement.MultiProcess.kernel_sound	public
 LeapRefinement.Decode	def	Leap.EndStatement.UniverseArgs.toList	public
 LeapRefinement.Decode	def	Leap.EndStatement.strToUTF8?	public
@@ -10059,6 +10060,7 @@ LeapRefinement.Statement.MultiProcessSoundness	constructor	Leap.Statement.MultiP
 LeapRefinement.Statement.MultiProcessSoundness	constructor	Leap.Statement.MultiProcess.ValidFamilyInterp.mk	public
 LeapRefinement.Statement.MultiProcessSoundness	constructor	Leap.Statement.MultiProcess.ValidHandleInterp.mk	public
 LeapRefinement.Statement.MultiProcessSoundness	def	Leap.Statement.MultiProcess.CallAnswerHolds	public
+LeapRefinement.Statement.MultiProcessSoundness	def	Leap.Statement.MultiProcess.ConsistentFamily	public
 LeapRefinement.Statement.MultiProcessSoundness	def	Leap.Statement.MultiProcess.DependencyClosed	public
 LeapRefinement.Statement.MultiProcessSoundness	def	Leap.Statement.MultiProcess.HasBlake3Collision	public
 LeapRefinement.Statement.MultiProcessSoundness	def	Leap.Statement.MultiProcess.InspectAnswerHolds	public

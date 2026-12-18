@@ -428,7 +428,8 @@ fn example_section_variables_take_scope_universes() {
 }
 
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
-/// metavariable occurs (grind's pointer-keyed tables rely on it).
+/// metavariable occurs, and once Lean code has assigned a value of its own, a term's own subterms and the values the
+/// unifier assigned stay the objects Lean holds (grind's pointer-keyed tables rely on it).
 #[test]
 fn instantiate_mvars_sharing() {
     check_project(&[("CompPoly", include_str!("../fixtures/instantiate_mvars_sharing.lean"))]);

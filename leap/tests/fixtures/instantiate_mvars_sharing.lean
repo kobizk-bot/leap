@@ -44,3 +44,26 @@ info: theorem body lhs arg: shared
 info: theorem body rhs arg: shared
 -/
 #guard_msgs in #eval run
+
+unsafe def runEngine : MetaM Unit := do
+  let nat := mkConst ``Nat
+  let m0 ← mkFreshExprMVar nat
+  m0.mvarId!.assign (mkNatLit 1)
+  let k ← mkFreshExprMVar nat
+  let _ ← isDefEq k (mkApp2 (mkConst ``Nat.add) (mkNatLit 2) (mkNatLit 3))
+  let some kv ← getExprMVarAssignment? k.mvarId! | throwError "unassigned"
+  let a ← instantiateMVars (mkApp (mkConst ``Nat.succ) k)
+  same "instantiateMVars unifier-assigned value" a.appArg! kv
+  let f := mkApp (mkConst ``Nat.succ) (mkNatLit 7)
+  let b ← instantiateMVars (mkApp2 (mkConst ``Nat.add) f k)
+  same "instantiateMVars keeps the term's own subterm" b.appFn!.appArg! f
+  same "instantiateMVars unifier-assigned value across calls" b.appArg! a.appArg!
+
+/--
+info: instantiateMVars unifier-assigned value: shared
+---
+info: instantiateMVars keeps the term's own subterm: shared
+---
+info: instantiateMVars unifier-assigned value across calls: shared
+-/
+#guard_msgs in #eval runEngine

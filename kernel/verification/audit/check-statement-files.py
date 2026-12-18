@@ -10,9 +10,9 @@ in `statement-files.tsv`, and every listed declaration must be present; no comma
 Declarations carry no attributes, and `axiom`, `opaque` and the other commands outside this
 grammar are rejected. Each file's git blob id must be the one the manifest records at sign-off,
 so any change to a statement file needs a reviewed manifest change. The only theorems are
-`kernel_sound` in `Layered/Theorem.lean` and `Layered/MultiProcessTheorem.lean`, each public,
-with the reviewed statement and a proof that names the assembled proof. No statement file
-mentions `sorry` or `native_decide`.
+`kernel_sound` and `kernel_consistent` in `Layered/Theorem.lean` and `Layered/MultiProcessTheorem.lean`,
+each public, with the reviewed statement and a proof that names the assembled proof. No statement
+file mentions `sorry` or `native_decide`.
 """
 import argparse
 import csv
@@ -115,9 +115,22 @@ MULTI_PROCESS_KERNEL_SOUND = """theorem kernel_sound (b : BuildIdentity) (host :
     KernelSoundConclusion b :=
   Layered.Stateful.kernel_sound_multi_process_assembled b host"""
 
+KERNEL_CONSISTENT = """theorem kernel_consistent (b : BuildIdentity) :
+    ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr :=
+  Layered.Stateful.kernel_consistent_assembled b"""
+
+MULTI_PROCESS_KERNEL_CONSISTENT = """theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+    ∀ (F : List Transcript) (W : ArtifactProvenance F),
+      (∀ (k : Nat) tr, F[k]? = some tr → Runs b (UsedSnapshotWrite W k) tr) → ConsistentFamily F W :=
+  Layered.Stateful.kernel_consistent_multi_process_assembled b host"""
+
+# Each theorem file's theorems, by name.
 THEOREMS = {
-    THEOREM: KERNEL_SOUND,
-    MULTI_PROCESS_THEOREM: MULTI_PROCESS_KERNEL_SOUND,
+    THEOREM: {"kernel_sound": KERNEL_SOUND, "kernel_consistent": KERNEL_CONSISTENT},
+    MULTI_PROCESS_THEOREM: {
+        "kernel_sound": MULTI_PROCESS_KERNEL_SOUND,
+        "kernel_consistent": MULTI_PROCESS_KERNEL_CONSISTENT,
+    },
 }
 
 FORBIDDEN = ("sorry", "native_decide")
@@ -235,19 +248,20 @@ def check(read):
             if (file, kind, name) not in reviewed:
                 raise ValueError(f"{file}: unreviewed declaration {kind} {name}")
             if kind.split()[-1] in ("theorem", "lemma", "example"):
-                if file not in THEOREMS or (kind, name) != ("theorem", "kernel_sound"):
+                if file not in THEOREMS or kind != "theorem" or name not in THEOREMS[file]:
                     raise ValueError(f"{file}: theorem {name} in a statement file")
-                theorems[file] = cmd
+                theorems[(file, name)] = cmd
             present.add((file, kind, name))
         blobs[path] = blob_id(data)
     if seen != set(FILES):
         raise ValueError(f"statement files not reached from theorem roots: {sorted(set(FILES) - seen)}")
     if missing := {row for row in reviewed if row[1] != "blob"} - present:
         raise ValueError(f"missing reviewed declarations: {sorted(missing)}")
-    for path, expected_cmd in THEOREMS.items():
-        got = theorems.get(path)
-        if got is None or " ".join(got.split()) != " ".join(expected_cmd.split()):
-            raise ValueError(f"{path}: kernel_sound differs from the reviewed statement and forwarding proof")
+    for path, expected in THEOREMS.items():
+        for name, expected_cmd in expected.items():
+            got = theorems.get((path, name))
+            if got is None or " ".join(got.split()) != " ".join(expected_cmd.split()):
+                raise ValueError(f"{path}: {name} differs from the reviewed statement and forwarding proof")
     blob_rows = [(row[0], row[2]) for row in manifest_rows[1:] if row[1] == "blob"]
     reviewed_blobs = dict(blob_rows)
     if len(blob_rows) != len(reviewed_blobs) or set(reviewed_blobs) != set(FILES):

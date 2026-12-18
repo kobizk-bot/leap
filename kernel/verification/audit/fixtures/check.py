@@ -126,6 +126,10 @@ for row in ["StatementFixture.Defs\tdef\tStatementFixture.size\tpublic",
     if row not in base.splitlines():
         raise SystemExit(f"statement-table: missing row {row!r} in {base!r}")
 statement_arm("positive", STATEMENT_DEFS, STATEMENT_CHECK, base)
+statement_arm("second-forwarding", STATEMENT_DEFS, STATEMENT_CHECK.replace(
+    "StatementFixture.sound := StatementFixture.assembled",
+    "StatementFixture.sound := StatementFixture.assembled, StatementFixture.other := StatementFixture.assembled"),
+    base, ["not the forwarding proof"])
 statement_mutations = [
     ("other-proof", "theorem sound : True := assembled", "theorem sound : True := other", "not the forwarding proof"),
     ("renamed", "def size : Nat := 1", "def size' : Nat := 1", statement_error),

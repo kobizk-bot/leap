@@ -20,6 +20,12 @@ open Leap.Statement
     ∀ (b : BuildIdentity), auditArg% host (StdLibAndImagePremises b) →
       MultiProcess.KernelSoundConclusion b
 
+#audit_export Leap.Statement.MultiProcess.kernel_consistent :
+    ∀ (b : BuildIdentity), auditArg% host (StdLibAndImagePremises b) →
+      ∀ (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F),
+        (∀ (k : Nat) tr, F[k]? = some tr → MultiProcess.Runs b (MultiProcess.UsedSnapshotWrite W k) tr) →
+          MultiProcess.ConsistentFamily F W
+
 #audit_reached_declarations "audit/contracts/dag-statement-declarations.tsv"
   Leap.Statement.MultiProcess.kernel_sound
   Layered.MultiProcessTheorem LeapRefinement.Statement.BuildPremises

@@ -16302,6 +16302,42 @@ theorem soundDagTranscript_of_traceSim {F : List MultiProcess.Transcript} {W : M
     rw [← hcongr]
     exact hext
 
+/-- Whole-list consistency of one process transcript from its trace simulation: at every prefix and on every input
+whose settled declarations use only the standard axioms, they are realized by a well-formed, consistent
+environment (`Leap.Statement.consistent_of_whole`). -/
+theorem consistentDag_of_traceSim {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {importRen : Model.EventPos → Model.Renaming}
+    {kAt : Nat → Nat → InputId → Model.KM} {k : Nat} {tr : MultiProcess.Transcript}
+    (hsim : DagTraceSimAt F W ms importRen kAt k tr) :
+    ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
+      StandardAxioms (MultiProcess.settledDecls F W ms importRen k i iid) →
+      ∃ (ζ : Metalean.Sigs) (E : Metalean.Env ζ) (ρ : Roles E),
+        Metalean.EnvWF E ∧ Realizes E ρ (MultiProcess.settledDecls F W ms importRen k i iid) ∧
+          Consistent E := by
+  intro i hi iid hax
+  obtain ⟨hI, -, -, hSync, -, -⟩ := hsim.2.2 i iid hi
+  have hinv : Model.Inv ⟨(kAt k i iid).toK.entries, List.nil, false⟩ :=
+    ⟨hI.base.rows, hI.base.checks, hI.base.spelled, hI.base.refsInCone,
+      ⟨List.Pairwise.nil, fun _ hm => by cases hm⟩⟩
+  have hacc : MultiProcess.settledDecls F W ms importRen k i iid =
+      ((kAt k i iid).toK.entries.take
+        (settledCount (MultiProcess.settledDeclsState F W ms importRen k i iid).decls)).map (·.decl) :=
+    hSync.accepted_eq
+  rw [hacc] at hax ⊢
+  refine Leap.Statement.consistent_of_whole (Leap.Statement.inv_take hinv _) (fun e he => ?_) hax
+  rw [← Leap.Statement.checkedPrefix_take hSync.settledLeChecked] at he
+  exact Leap.Statement.pred_of_mem_takeWhile he
+
+/-- Layer (A) pure multi-process consistency: every wired family of simple-host runs of `pureM6Program` either
+exhibits an explicit BLAKE3 collision or is consistent (`MultiProcess.ConsistentFamily`). -/
+theorem pure_kernel_consistent_multi_process (lib : StdLibraryLaws)
+    {F : List MultiProcess.Transcript} (W : MultiProcess.ArtifactProvenance F)
+    (hruns : Layered.Host.SimpleSystem.RunsOf pureM6Program F W) :
+    MultiProcess.ConsistentFamily F W := by
+  rcases dag_trace_sim W lib hruns with hcoll | ⟨ms, importRen, kAt, hread, hsim⟩
+  · exact .inl hcoll
+  · exact .inr ⟨ms, importRen, hread, fun k tr hk => consistentDag_of_traceSim (hsim k tr hk)⟩
+
 /-- Layer (A) pure multi-process soundness:
 every wired family of simple-host runs of `pureM6Program` either exhibits an explicit BLAKE3 collision
 or admits handle meanings and import renamings making every process transcript sound. -/
@@ -16341,5 +16377,14 @@ theorem kernel_sound_multi_process_assembled (b : BuildIdentity) (host : StdLibA
     MultiProcess.KernelSoundConclusion b :=
   ⟨non_vacuous_of_host host, fun _ W hruns =>
     pure_kernel_sound_multi_process host.toStdLibraryLaws W (runsM6_to_simpleSystem W hruns)⟩
+
+/-- Assembled proof of the multi-process consistency theorem (`Leap.Statement.MultiProcess.kernel_consistent`),
+composed from Layer (B) (`runsM6_to_simpleSystem`) and Layer (A) (`pure_kernel_consistent_multi_process`). -/
+theorem kernel_consistent_multi_process_assembled (b : BuildIdentity) (host : StdLibAndImagePremises b) :
+    ∀ (F : List MultiProcess.Transcript) (W : MultiProcess.ArtifactProvenance F),
+      (∀ (k : Nat) tr, F[k]? = some tr → MultiProcess.Runs b (MultiProcess.UsedSnapshotWrite W k) tr) →
+        MultiProcess.ConsistentFamily F W :=
+  fun _ W hruns =>
+    pure_kernel_consistent_multi_process host.toStdLibraryLaws W (runsM6_to_simpleSystem W hruns)
 
 end Layered.Stateful

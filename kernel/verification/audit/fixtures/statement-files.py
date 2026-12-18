@@ -67,6 +67,12 @@ reject("mp other proof", {MULTI_PROCESS_THEOREM: replaced(
 reject("mp helper theorem", {MULTI_PROCESS_SOUNDNESS: lambda t: end_of(t, "Leap.Statement.MultiProcess")(
     "theorem helper : True := trivial\n")},
     "unreviewed declaration theorem helper")
+reject("consistent other proof", {THEOREM: replaced("Layered.Stateful.kernel_consistent_assembled b\n",
+                                                    "Layered.Stateful.kernel_consistent_assembled b |> id\n")},
+       "kernel_consistent differs from the reviewed statement")
+reject("mp consistent weaker statement", {MULTI_PROCESS_THEOREM: replaced(
+    "→ ConsistentFamily F W :=", "→ True ∨ ConsistentFamily F W :=")},
+    "kernel_consistent differs from the reviewed statement")
 reject("private kernel_sound", {THEOREM: replaced("theorem kernel_sound", "private theorem kernel_sound")},
        "unreviewed declaration private theorem kernel_sound")
 reject("helper theorem", {READS: lambda t: end_of(t)("theorem helper : True := trivial\n")},

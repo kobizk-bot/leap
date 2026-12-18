@@ -2609,10 +2609,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
             return trap(format!("assignment of unknown metavariable {}", key.to_string()));
         };
         let ctx = rt.elab().m.mdecl(j).lctx;
-        if !v.is_external() {
-            rt.host.hs.lean_assigned_values = true;
-            rt.host.hs.lean_assigned_names.insert(NameKey::of(key));
-        }
+        rt.host.hs.lean_assigned_values |= !v.is_external();
         let v = to_expr_moved(rt, ctx, v.erase(), &moved)?;
         rt.elab().m.set_assignment(j, v);
         open.remove(&j);

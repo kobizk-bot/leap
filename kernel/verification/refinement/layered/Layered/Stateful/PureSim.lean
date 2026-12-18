@@ -3035,4 +3035,11 @@ theorem pure_kernel_sound {tr : Transcript}
   obtain ⟨ms, hread, k, tids, hinit, hstep⟩ := pure_session_trace_sim hrun
   exact ⟨ms, hread, kernel_sound_of_trace_sim tr ms k tids hinit hstep⟩
 
+/-- Pure consistency: every transcript the simple host produces with the generated session program is
+consistent (`ConsistentTranscript`). Assembled through `pure_session_trace_sim` and `consistent_of_trace_sim`. -/
+theorem pure_kernel_consistent {tr : Transcript}
+    (hrun : SimpleHost.RunsOf pureSessionProgram tr) : ConsistentTranscript tr := by
+  obtain ⟨ms, hread, k, tids, hinit, hstep⟩ := pure_session_trace_sim hrun
+  exact ⟨ms, hread, consistent_of_trace_sim tr ms k tids hinit hstep⟩
+
 end Layered.Stateful
