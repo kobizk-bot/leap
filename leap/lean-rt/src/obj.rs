@@ -956,11 +956,12 @@ pub(crate) unsafe fn closure_args(o: O) -> *mut O {
 
 /// The `other` byte of a cell with a context word (`cell_context`).
 pub const CELL_CONTEXT_MARK: u8 = 0xc7;
+/// A cooperative task shares the cell's contents without sharing the cell across OS threads.
+/// A raw context with this bit set cannot match a native invocation, so compiled reference
+/// writes take the runtime path and propagate sharing to the new value.
+const TASK_SHARED_CELL: usize = 1 << (usize::BITS - 1);
 /// A cell whose contents may be read outside the native context that created it.
-pub const ESCAPED_CONTEXT: usize = usize::MAX;
-/// Context of a local `THUNK` captured by a spawned cooperative task: treated as escaped by storage checks
-/// and as shared for Lean 4.37's `lean_thunk_get_core` heartbeat isolation.
-pub const TASK_SHARED_THUNK_CONTEXT: usize = ESCAPED_CONTEXT - 2;
+pub const ESCAPED_CONTEXT: usize = TASK_SHARED_CELL - 1;
 
 static GLOBAL_HAS_IMPURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1019,7 +1020,10 @@ const OBSERVED_PENDING_TASK: O = std::ptr::without_provenance_mut(2);
 const CONVERTED_TASK_RESULT: usize = 1;
 const STABLE_TASK_RESULT: usize = 2;
 const SHARED_PROMISE_RESOLVER: usize = 4;
-const TASK_OWNER_SHIFT: u32 = 3;
+/// `Task.pure` keeps a local value until the task itself escapes. Scheduled tasks and
+/// promises share their results when they resolve (`task_manager::resolve_core`).
+const LOCAL_TASK_RESULT: usize = 8;
+const TASK_OWNER_SHIFT: u32 = 4;
 pub(crate) const MAX_RUNTIME_ID: usize = usize::MAX >> TASK_OWNER_SHIFT;
 
 /// Result of attempting to publish a local task result before another runtime observes the task.
@@ -1257,7 +1261,7 @@ impl Obj {
     pub fn completed_task(value: Obj, owner: usize) -> Obj {
         assert!(owner > 0 && owner <= MAX_RUNTIME_ID, "a completed task has a runtime owner");
         let converted = value.borrow().is_scalar() || value.borrow().is_persistent();
-        let ctx = (owner << TASK_OWNER_SHIFT) | if converted { CONVERTED_TASK_RESULT } else { 0 };
+        let ctx = (owner << TASK_OWNER_SHIFT) | LOCAL_TASK_RESULT | if converted { CONVERTED_TASK_RESULT } else { 0 };
         alloc_cell(TASK, Some(value), Some(Obj::scalar(0)), ctx, false)
     }
     /// A pending task holding `action`, owned by `owner`. Stays single-threaded until `mark_mt` or
@@ -3347,7 +3351,7 @@ mod tests {
         for _ in 0..2 {
             root.borrow().mark_task_thunks_shared();
             for cell in [&leaf, &forced, &nested] {
-                assert!(cell.borrow().is_task_shared_thunk());
+                assert!(cell.borrow().is_task_shared_cell());
                 assert_eq!(cell.borrow().ref_count(), 2);
             }
             assert_eq!(dag.borrow().ref_count(), refs);
@@ -3362,8 +3366,36 @@ mod tests {
             root = Obj::new_cell_in(THUNK, root, Obj::scalar(0), 11);
         }
         root.borrow().mark_task_thunks_shared();
-        assert!(leaf.borrow().is_task_shared_thunk());
+        assert!(leaf.borrow().is_task_shared_cell());
         assert_eq!(leaf.borrow().ref_count(), 2);
+    }
+
+    #[test]
+    fn captured_reference_keeps_its_context_and_shares_future_values() {
+        let cell = Obj::new_cell_in(REF, Obj::scalar(0), Obj::scalar(0), 23);
+        let r = cell.borrow();
+        r.mark_task_thunks_shared();
+        assert_eq!(r.cell_context(), 23);
+        assert!(r.is_task_shared_cell());
+        let leaf = Obj::new_thunk_in(Obj::closure(0, 1), 23);
+        r.set_local_ref(leaf.clone());
+        assert!(leaf.borrow().is_task_shared_cell());
+        r.set_cell_context(ESCAPED_CONTEXT);
+        assert_eq!(r.cell_context(), ESCAPED_CONTEXT);
+        let next = Obj::new_thunk_in(Obj::closure(0, 1), 24);
+        assert!(r.swap_local_ref(next.clone()).borrow().same(leaf.borrow()));
+        assert!(next.borrow().is_task_shared_cell());
+    }
+
+    #[test]
+    fn discarded_resolution_does_not_share_the_unused_value() {
+        let task = Obj::pending_task(Obj::scalar(0), 1);
+        let first = Obj::new_thunk_in(Obj::closure(0, 1), 25);
+        let second = Obj::new_thunk_in(Obj::closure(0, 1), 25);
+        assert!(matches!(task.borrow().task_try_publish_local(first.clone()), TaskLocalPublish::Published));
+        assert!(first.borrow().is_task_shared_cell());
+        assert!(matches!(task.borrow().task_try_publish_local(second.clone()), TaskLocalPublish::AlreadyResolved));
+        assert!(!second.borrow().is_task_shared_cell());
     }
 
     #[test]
@@ -4913,18 +4945,16 @@ impl<'a> Ref<'a> {
     /// now on (an empty one stays empty).
     pub fn escape_cell(self, value: Option<Obj>, fun: Option<Obj>) {
         assert!(matches!(self.object_kind(), ObjKind::Ref | ObjKind::Thunk) && !self.is_shared_cell(), "an unshared cell");
-        if self.cell_context() != TASK_SHARED_THUNK_CONTEXT {
-            self.set_cell_context(ESCAPED_CONTEXT);
-        }
+        self.set_cell_context(ESCAPED_CONTEXT);
         for (slot, new) in [self.local_cell_val(), self.local_cell_fun()].into_iter().zip([value, fun]) {
             let old = slot.replace(new.map_or(std::ptr::null_mut(), Obj::into_raw));
             if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
         }
     }
-    /// Whether this local thunk has been captured by a spawned cooperative task (`TASK_SHARED_THUNK_CONTEXT`).
+    /// Whether this local thunk or reference has crossed a cooperative task boundary.
     #[inline(always)]
-    pub fn is_task_shared_thunk(self) -> bool {
-        self.cell_context() == TASK_SHARED_THUNK_CONTEXT
+    pub fn is_task_shared_cell(self) -> bool {
+        self.cell_context_atomic().is_some_and(|c| c.load(Ordering::Relaxed) & TASK_SHARED_CELL != 0)
     }
     /// Mark every unshared `Thunk` reachable from `self` as shared across tasks so forcing it does not count
     /// toward the forcing task's heartbeats (matching Lean 4.37's `alloc_task` -> `mark_mt` on thunks without
@@ -4948,10 +4978,15 @@ impl<'a> Ref<'a> {
                         if !c.is_scalar() { todo.push(c); }
                     }
                 }
-                GraphNode::Thunk => {
-                    if r.is_task_shared_thunk() { continue; }
-                    r.set_cell_context(TASK_SHARED_THUNK_CONTEXT);
-                    // The local thunk owns both slots throughout this walk. No Lean code
+                GraphNode::Thunk | GraphNode::Ref => {
+                    let ctx = r.cell_context_atomic().expect("a local cell has a context");
+                    let old = ctx.load(Ordering::Relaxed);
+                    if old & TASK_SHARED_CELL != 0 { continue; }
+                    // A thunk may first be forced outside its creating invocation. A reference
+                    // keeps its provenance for undo tracking and conversion on writes.
+                    let context = if r.tag() == THUNK { ESCAPED_CONTEXT } else { old };
+                    ctx.store(context | TASK_SHARED_CELL, Ordering::Relaxed);
+                    // The local cell owns both slots throughout this walk. No Lean code
                     // runs and no task switches, so neither slot can be taken or replaced.
                     for child in [r.local_cell_val().get(), r.local_cell_fun().get()] {
                         if !child.is_null() && !is_scalar(child) {
@@ -4959,7 +4994,16 @@ impl<'a> Ref<'a> {
                         }
                     }
                 }
-                GraphNode::Promise | GraphNode::Ref | GraphNode::Task | GraphNode::External | GraphNode::Leaf => {}
+                GraphNode::Task => {
+                    let ctx = r.task_context_atomic().expect("a local task has a context");
+                    let old = ctx.load(Ordering::Relaxed);
+                    if old & LOCAL_TASK_RESULT != 0 {
+                        ctx.store(old & !LOCAL_TASK_RESULT, Ordering::Relaxed);
+                        if let Some(value) = r.task_result() && !value.is_scalar() { todo.push(value); }
+                    }
+                }
+                // A promise's result task shares its value at resolution.
+                GraphNode::Promise | GraphNode::External | GraphNode::Leaf => {}
             }
         }
     }
@@ -5031,6 +5075,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn set_local_ref(self, value: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
+        if self.is_task_shared_cell() { value.borrow().mark_task_thunks_shared(); }
         let old = self.local_cell_val().replace(value.into_raw());
         if !old.is_null() { drop(Obj::<Any>(old, std::marker::PhantomData)); }
     }
@@ -5038,6 +5083,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn swap_local_ref(self, value: Obj) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
+        if self.is_task_shared_cell() { value.borrow().mark_task_thunks_shared(); }
         let previous = self.local_cell_val().replace(value.into_raw());
         assert!(!previous.is_null(), "an empty reference");
         Obj(previous, std::marker::PhantomData)
@@ -5054,6 +5100,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn restore_local_ref(self, value: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Ref) && !self.is_shared_cell(), "a local reference cell");
+        if self.is_task_shared_cell() { value.borrow().mark_task_thunks_shared(); }
         self.local_cell_val().set(value.into_raw());
     }
     /// Borrow a local `REF` cell's value while its runtime is borrowed.
@@ -5097,6 +5144,7 @@ impl<'a> Ref<'a> {
     #[inline(always)]
     pub fn thunk_set_local_value(self, value: Obj) -> Obj {
         assert!(matches!(self.object_kind(), ObjKind::Thunk) && !self.is_shared_cell(), "a local thunk");
+        if self.is_task_shared_cell() { value.borrow().mark_task_thunks_shared(); }
         let copy = value.clone();
         self.local_cell_val().set(value.into_raw());
         copy
@@ -5188,7 +5236,12 @@ impl<'a> Ref<'a> {
         let v = value.into_raw();
         let res = self.cell_val_atomic().compare_exchange(ptr::null_mut(), v, Ordering::Release, Ordering::Acquire);
         match res {
-            Ok(_) => TaskLocalPublish::Published,
+            Ok(_) => {
+                // Only a successful local resolution shares the result with cooperative tasks.
+                // A foreign observer takes the conversion and mark_mt path instead.
+                self.task_result().expect("a resolved task").mark_task_thunks_shared();
+                TaskLocalPublish::Published
+            }
             Err(current) if current == OBSERVED_PENDING_TASK => TaskLocalPublish::Observed(Obj(v, std::marker::PhantomData)),
             Err(_) => { drop(Obj::<Any>(v, std::marker::PhantomData)); TaskLocalPublish::AlreadyResolved }
         }
@@ -5371,13 +5424,13 @@ impl Ref<'_> {
     }
     /// A cell's context (`set_cell_context`).
     pub fn cell_context(self) -> usize {
-        self.cell_context_atomic().map_or(ESCAPED_CONTEXT, |c| c.load(Ordering::Relaxed))
+        self.cell_context_atomic().map_or(ESCAPED_CONTEXT, |c| c.load(Ordering::Relaxed) & !TASK_SHARED_CELL)
     }
     /// Set a cell's context to `context`.
     pub fn set_cell_context(self, context: usize) {
         assert!(matches!(self.heap_tag(), Some(REF | THUNK)), "a cell");
         if let Some(c) = self.cell_context_atomic() {
-            c.store(context, Ordering::Relaxed);
+            c.store(context | (c.load(Ordering::Relaxed) & TASK_SHARED_CELL), Ordering::Relaxed);
         }
     }
 }

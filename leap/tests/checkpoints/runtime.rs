@@ -661,3 +661,9 @@ fn nat_shift_left_and_pow_fast_paths() {
 fn dynamic_extern_links_imported_export_symbol() {
     check_project(&[("Aeneas", include_str!("../fixtures/export_extern_link.lean"))]);
 }
+
+/// Shared thunks retain heartbeat isolation through mutable references, tasks and promises.
+#[test]
+fn task_thunk_sharing() {
+    check_project(&[("CompPoly", include_str!("../fixtures/task_thunk_sharing.lean"))]);
+}
