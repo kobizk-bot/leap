@@ -1727,6 +1727,34 @@ for sub in ("natives-check", "stock-check"):
 PY
 }
 
+# Run the task-sharing fixture with its updates compiled by lean-native.
+task_edits="$w/task-edits"
+mkdir -p "$task_edits/CompPoly/Bivariate"
+cp leap/lean-meta/lean-toolchain "$task_edits/"
+cp leap/tests/fixtures/task_thunk_edits.lean "$task_edits/CompPoly/Bivariate/Bytes.lean"
+cp leap/tests/fixtures/task_thunk_sharing.lean "$task_edits/CompPoly.lean"
+cat > "$task_edits/lakefile.toml" <<'E'
+name = "CompPoly"
+[[lean_lib]]
+name = "CompPoly"
+precompileModules = true
+E
+if ! (cd "$task_edits" && "$TC/lake" build CompPoly) > "$out/task-edits-lake.log" 2>&1; then
+  row native-task-edits 0 "stock build failed, see task-edits-lake.log"
+elif ! LEAP_NATIVE_REPORT=1 build task-edits "$task_edits" --no-olean --offline CompPoly; then
+  row native-task-edits 0 "leap build failed, see task-edits.log"
+else
+  cat "$task_edits"/.lake/leap/build/lanes/*.log >> "$out/task-edits.log"
+  if grep -Fq 'CompPoly.Bivariate.Bytes (precompiled)' "$out/task-edits.log" &&
+     grep -Eq 'ran from IR: .*delayedLength' "$out/task-edits.log" &&
+     ! grep -Eq 'ran from IR: .*TaskThunkEdits\.edit' "$out/task-edits.log"; then
+    row native-task-edits 1 "shared thunks after compiled array and structure updates"
+  else
+    row native-task-edits 0 "expected native edit and interpreted delayedLength, see task-edits.log"
+  fi
+fi
+rm -rf "$task_edits" "$w/home-task-edits"
+
 make_native_fixture "$w/native-base" || {
   row native-olean-only 0 "lake build of native fixture failed"
   row lsp-native-never-always 0 "lake build of native fixture failed"
@@ -2471,6 +2499,19 @@ HOME_NAME=la-scratch la_run_lean la-scr-noimp-warm "$w/la-scratch" ScratchNoImp.
 HOME_NAME=la-scratch la_run_lean la-scr-wimp-warm "$w/la-scratch" ScratchWithImp.lean; c_la_swiw=$?
 HOME_NAME=la-scratch la_run_lean la-scr-hb-noimp "$w/la-scratch" ScratchHbNoImp.lean; c_la_shni=$?
 HOME_NAME=la-scratch la_run_lean la-scr-hb-wimp "$w/la-scratch" ScratchHbWithImp.lean; c_la_shwi=$?
+# An incomplete import in a scratch file gets Lake's scanner error or Lean's parser error.
+mkdir -p "$w/la-scratch/sub"
+printf 'import' > "$w/la-scratch/sub/BadImport.lean"
+HOME_NAME=la-scratch la_run_lean la-bad-import "$w/la-scratch" ./sub/BadImport.lean; lake_error=$?
+(cd "$w/la-scratch" && HOME="$w/home-la-scratch" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  bash -c 'exec -a leap "$0" env lean ./sub/BadImport.lean' "$BIN") > "$out/la-raw-import.log" 2>&1; raw_error=$?
+if [ "$lake_error" = 1 ] && [ "$raw_error" = 1 ] &&
+   grep -Fxq 'error: ./sub/BadImport.lean:1:6: unexpected end of input' "$out/la-bad-import.log" &&
+   grep -Fxq './sub/BadImport.lean:1:6: error: unexpected end of input; expected identifier' "$out/la-raw-import.log"; then
+  row scratch-import 1 "Lake and raw Lean diagnostics"
+else
+  row scratch-import 0 "Lake exit $lake_error, raw exit $raw_error, see la-bad-import.log and la-raw-import.log"
+fi
 # True standalone outside any Lake workspace must keep default 200k / no workspace options.
 HOME_NAME=la-standalone la_run_lean la-standalone-1 "$w/la-standalone" PureStandalone.lean; c_la_std=$?
 
@@ -4008,34 +4049,40 @@ for mod in plan_data.get("modules", []):
         mod["olean"] = str(ws / ".lake/build/lib/lean/TightHb/OkAfter.olean")
 u_plan = tmp / "unsupervised-plan.json"
 u_plan.write_text(json.dumps(plan_data))
-unsupervised_out = tmp / "unsupervised-out"
-unsupervised_out.mkdir(parents=True, exist_ok=True)
 u_env = base_env.copy()
 u_env["LEAP_TOOLCHAIN"] = str(TC_SET)
 u_env["LEAP_TEST_OLEAN_FAULT"] = "post-commit-store:DefaultLim.Heavy"
 u_env.pop("LEAP_BUILD_RECOVERY", None)
 u_env.pop("LEAP_BUILD_STRIPE", None)
 u_env.pop("LEAP_BUILD_CHECKPOINTS", None)
-u_proc = sp.run(
-    [
-        str(BIN), "build-worker",
-        "--plan", str(u_plan),
-        str(TC_SET),
-        str(unsupervised_out),
-        "DefaultLim.Heavy",
-        "TightHb.OkAfter",
-    ],
-    cwd=ws, env=u_env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT,
-)
-assert u_proc.returncode == 0, f"build-worker crashed:\n{u_proc.stdout}"
-u_rows = read_rows(unsupervised_out / "status.jsonl")
-ur = u_rows.get("DefaultLim.Heavy")
-assert ur is not None and ur["status"] == "failed" and ur["stage"] == "olean", (ur, u_proc.stdout)
-assert "injected post-commit-store failure" in ur["reason"], ur
-ur2 = u_rows.get("TightHb.OkAfter")
-assert ur2 is not None and ur2["status"] == "failed" and "kernel tainted" in ur2["reason"], (ur2, u_proc.stdout)
+
+def direct_build(case, *targets):
+    out = tmp / case
+    p = sp.run(
+        [str(BIN), "build-worker", "--plan", str(u_plan), str(TC_SET), str(out), *targets],
+        cwd=ws, env=u_env, text=True, stdout=sp.PIPE, stderr=sp.STDOUT,
+    )
+    assert p.returncode == 0, f"build-worker crashed:\n{p.stdout}"
+    return read_rows(out / "status.jsonl")
+
+def check_retirement(case):
+    rows = direct_build(case, "DefaultLim.Heavy", "TightHb.OkAfter")
+    failed = rows["DefaultLim.Heavy"]
+    assert failed["status"] == "failed" and failed["stage"] == "olean", failed
+    assert "injected post-commit-store failure" in failed["reason"], failed
+    sibling = rows["TightHb.OkAfter"]
+    assert sibling["status"] == "failed" and "kernel tainted" in sibling["reason"], sibling
+    assert not sibling.get("cached"), sibling
+
+check_retirement("unsupervised-out")
 assert not (home / ".cache/leap/modules").exists() or not any((home / ".cache/leap/modules").rglob("*")), "unsupervised post-commit failure wrote user cache"
 assert not (home / ".cache/leap/index").exists() or not any((home / ".cache/leap/index").rglob("*")), "unsupervised post-commit failure wrote user index"
+
+# 6d. Even a warm sibling needs a live kernel to restore its cached section.
+direct_build("prime", "TightHb.OkAfter")
+hit = direct_build("warm", "TightHb.OkAfter")["TightHb.OkAfter"]
+assert hit["status"] == "built" and hit.get("cached"), hit
+check_retirement("unsupervised-warm")
 
 print("ok (0/0+default convert, timeout+maxRecDepth typed refusal & source retry, zero option leakage, post-commit supervised recovery & unsupervised fail-closed)")
 PY

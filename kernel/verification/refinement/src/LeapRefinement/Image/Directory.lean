@@ -174,7 +174,7 @@ def Directory.rangeOf (d : Directory) (id : Nat) : Nat × Nat :=
 
 /-- The count relations `Image::load` checks after the directory. -/
 def countsOK (c : Nat → Nat) (u32Max : Nat) : Bool :=
-  c EXTRA ≤ u32Max ∧ c LEVEL_ARGS < 2 ^ 31 ∧ c WIDE_MASKS < 2 ^ 31 - 1 ∧
+  c EXTRA ≤ u32Max ∧ c LEVEL_ARGS < 2 ^ 31 ∧ c WIDE_MASKS < 2 ^ 31 ∧
     c NATS ≤ u32Max ∧ c STRS ≤ u32Max ∧ c FREE_BOUNDS ≤ c PACKED_NODES ∧
     c DECL_INDEX = c NAMES ∧ c LEVELS ≠ 0 ∧ c NAMES ≠ 0 ∧ c DECLS ≤ c NAMES ∧
     c PACKED_NODES < u32Max ∧ c NAMES ≤ u32Max ∧ c LEVELS ≤ u32Max

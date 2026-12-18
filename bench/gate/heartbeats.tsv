@@ -9,6 +9,8 @@
 # reason: realizations (realizeConst, equation generation, and compiling realized definitions) run in their own heartbeat budget and restore the caller's counter on exit, matching stock Lean's Environment.realizeValue and Meta.realizeConst (rule 5 of ideas/heartbeats.md): enter_realization_heartbeats and leave_realization_heartbeats
 # reason: remove the Meta::uncounted_match interim exemption via visibility-gated trie pruning on shared InstTrie/SimpMatchTree, and charge previously uncounted native traversals, discrimination-tree cached key hits and visible trie walks, simp/dsimp loops, tactic steps, and omega elimination (rules 3, 4 and 6 of ideas/heartbeats.md)
 # reason: forcing a shared or persistent thunk does not count toward the forcing thread's heartbeats, matching Lean 4.37 lean_thunk_get_core (src/runtime/object.cpp:558-571) and rules 5-6 of lab/ideas/heartbeats.md: force_shared_thunk saves and restores heartbeats
+# reason: the native Lean.parseImports' scanner charges scanned header blocks at their measured Scan cost (rules 3 and 4 of lab/ideas/heartbeats.md)
+# reason: header reuse charges the source blocks inspected at their measured Compare cost (rules 3 and 4 of lab/ideas/heartbeats.md)
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 leap/lean-rt/src/externs.rs	table	read		1
 leap/lean-rt/src/externs.rs	table	set		1
@@ -30,6 +32,8 @@ leap/lean-rt/src/tasks/mod.rs	with_task	read		1
 leap/lean-rt/src/tasks/mod.rs	with_task	set	0	1
 leap/lean-rt/src/tasks/mod.rs	with_task	set	heartbeats	1
 leap/src/build/driver.rs	profile_command	read		1
+leap/src/build/plan.rs	parse_header	blocks	crate::units::Path::Scan, bytes	1
+leap/src/build/plan.rs	same_header_input	blocks	crate::units::Path::Compare, bytes	1
 leap/src/core.rs	heartbeats	read	self	1
 leap/src/core.rs	set_heartbeats	set	self, n	1
 leap/src/elab/decl.rs	add_on_branch	read		1

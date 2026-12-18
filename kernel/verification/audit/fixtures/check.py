@@ -330,6 +330,50 @@ reached_arm(
     reached_base,
     ["duplicate audited root"],
 )
+# Negative control 3f: an #audit_export placed after #audit_reached_declarations and before #audit_contracts must fail.
+reached_one_table = reached_arm(
+    "one-root-table",
+    STATEMENT_DEFS,
+    REACHED_HELPER,
+    """import ReleaseAudit.Check
+import ReleaseAudit.StatementCheck
+import StatementFixture.Defs
+import Layered.ReachedFixture
+
+#audit_export Layered.ReachedFixture.exportThm :
+  ∀ (p : StatementFixture.Pair), Layered.ReachedFixture.predicate p ∨ ¬ Layered.ReachedFixture.predicate p
+
+#audit_reached_declarations "reached.tsv"
+  Layered.ReachedFixture.exportThm := Layered.ReachedFixture.exportThm_assembled
+  StatementFixture.Defs
+""",
+    "",
+    [statement_error],
+)
+reached_arm(
+    "late-export-after-reached",
+    STATEMENT_DEFS,
+    REACHED_HELPER,
+    """import ReleaseAudit.Check
+import ReleaseAudit.StatementCheck
+import StatementFixture.Defs
+import Layered.ReachedFixture
+
+#audit_export Layered.ReachedFixture.exportThm :
+  ∀ (p : StatementFixture.Pair), Layered.ReachedFixture.predicate p ∨ ¬ Layered.ReachedFixture.predicate p
+
+#audit_reached_declarations "reached.tsv"
+  Layered.ReachedFixture.exportThm := Layered.ReachedFixture.exportThm_assembled
+  StatementFixture.Defs
+
+#audit_export Layered.ReachedFixture.exportThm2 :
+  ∀ (p : StatementFixture.Pair), Layered.ReachedFixture.predicate2 p ∨ ¬ Layered.ReachedFixture.predicate2 p
+
+#audit_contracts "contracts.tsv"
+""",
+    reached_one_table,
+    ["exports registered after #audit_reached_declarations"],
+)
 # Negative control 4: reached declaration in an unclassified library root must fail closed.
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)

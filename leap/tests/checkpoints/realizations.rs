@@ -481,3 +481,10 @@ fn a_constant_realized_twice_has_one_exported_axioms_entry() {
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
     assert!(messages.contains("names 1, constants 1, axiom entries 1"), "{messages}");
 }
+
+/// The splitter an attribute realizes after its definition compiles (`@[grind]`'s equations of an overlapping match)
+/// compiles, as within stock's realization, and code that uses it compiles.
+#[test]
+fn attribute_realized_splitter_compiles() {
+    check_project(&[("CompPoly", include_str!("../fixtures/attr_realized_splitter.lean"))]);
+}

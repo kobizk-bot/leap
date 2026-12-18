@@ -196,7 +196,7 @@ impl<C: Core> Elab<C> {
                     }
                     let rhs = me.m.mk_lambda(&xs, rhs)?;
                     let ty = me.mk_eq(f, rhs)?;
-                    let value = if me.try_urefl(f, rhs).unwrap_or(false) {
+                    let value = if me.try_urefl(f, rhs)? {
                         me.mk_eq_refl(f)?
                     } else {
                         let us = info.lparams.iter().map(|&n| me.m.st().lv.param(n)).collect::<Vec<_>>();
@@ -398,7 +398,7 @@ impl<C: Core> Elab<C> {
             Ok(true) => return Ok(true),
             Ok(false) => { self.restore_elab(&s); }
             Err(ex) if !ex.is_runtime() => { self.restore_elab(&s); }
-            Err(ex) => { self.restore_elab(&s); return Err(ex); }
+            Err(ex) => return Err(ex),
         }
         let s = self.save_elab();
         match prove(self) {
@@ -416,9 +416,24 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `tryURefl`: `Eq.refl` proves `l = r`, with smart unfolding off.
+    /// Lean's `tryURefl` check: `Eq.refl` proves `l = r`, with smart unfolding off.
+    /// Non-runtime errors (e.g. `smartUnfolding := false` exposing an unreduced nested recursor
+    /// projection) restore meta state and return `Ok(false)`; runtime exceptions propagate.
     fn try_urefl(&mut self, l: Expr, r: Expr) -> R<bool> {
-        self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r)))
+        let saved = self.m.save();
+        let res = self.m.with_smart_unfolding(false, |m| m.with_transparency(Transparency::Default, |m| m.is_def_eq(l, r)));
+        match res {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                self.m.restore(saved);
+                Ok(false)
+            }
+            Err(ex) if !ex.is_runtime() => {
+                self.m.restore(saved);
+                Ok(false)
+            }
+            Err(ex) => Err(ex),
+        }
     }
 
     /// `∀ xs, c xs = body` for the value `fun xs => body` (with `letToHave` left out: realized statements keep
@@ -431,7 +446,7 @@ impl<C: Core> Elab<C> {
             let f = self.cnst(c, &us);
             let lhs = self.m.st().apps(f, &xs);
             let eq = self.mk_eq(lhs, body)?;
-            let rfl = self.try_urefl(lhs, body).unwrap_or(false);
+            let rfl = self.try_urefl(lhs, body)?;
             Ok((self.m.mk_forall(&xs, eq)?, rfl))
         })();
         self.m.set_lctx(saved);
@@ -791,7 +806,25 @@ impl<C: Core> Elab<C> {
     /// `tryURefl`: the goal's sides definitionally equal, closed by `Eq.refl`.
     /// When both sides are applications of a function in `decl_names`, uses `Eq.refl` of `lhs`
     /// delta-unfolded once so the kernel does not compare recursive arguments first.
+    /// Matches Lean's `tryURefl` (`EqnsUtils.lean:56-70`): non-runtime errors restore state and
+    /// return `Ok(false)`; runtime exceptions propagate.
     fn eqn_goal_refl(&mut self, g: u32, decl_names: &[Name]) -> R<bool> {
+        let saved = self.save_elab();
+        match self.eqn_goal_refl_core(g, decl_names) {
+            Ok(true) => Ok(true),
+            Ok(false) => {
+                self.restore_elab(&saved);
+                Ok(false)
+            }
+            Err(ex) if !ex.is_runtime() => {
+                self.restore_elab(&saved);
+                Ok(false)
+            }
+            Err(ex) => Err(ex),
+        }
+    }
+
+    fn eqn_goal_refl_core(&mut self, g: u32, decl_names: &[Name]) -> R<bool> {
         let target = self.goal_type(g);
         let Some((alpha, l, r)) = self.match_eq(target)? else { return Ok(false) };
         let l = self.m.instantiate_mvars(l);
@@ -823,13 +856,7 @@ impl<C: Core> Elab<C> {
         while let Some(g) = pending.pop() {
             if !self.m.tick() { return Err(self.m.limit_error("mkEqnProof")); }
             let rfl_ok = if structural.is_none() {
-                let s = self.save_elab();
-                match self.without_string_lit_to_ctor(|me| me.eqn_goal_refl(g, &[])) {
-                    Ok(true) => true,
-                    Ok(false) => { self.restore_elab(&s); false }
-                    Err(ex) if !ex.is_runtime() => { self.restore_elab(&s); false }
-                    Err(ex) => { self.restore_elab(&s); return Err(ex); }
-                }
+                self.without_string_lit_to_ctor(|me| me.eqn_goal_refl(g, &[]))?
             } else {
                 self.eqn_goal_refl(g, &[])?
             };
@@ -999,5 +1026,39 @@ mod equation_finalizer_tests {
         assert_eq!(e.m.st.names.display(hn), "x_1");
         assert!(matches!(e.m.st.get(body), E::BVar(1)));
         assert!(e.m.is_type_correct(value));
+    }
+
+    #[test]
+    fn eqn_goal_refl_catches_non_runtime_error_and_restores_state() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        for decl in ["Nat", "Eq"] {
+            let name = e.m.n(decl);
+            e.m.env.push(Const {
+                name,
+                ty: prop,
+                lparams: Vec::new(),
+                unsafe_: false,
+                kind: Kind::Axiom,
+            });
+        }
+        let nat = e.m.st.cnst(e.m.k.nat, &[]);
+        let xn = e.m.n("x");
+        let x = e.m.push_local(xn, nat, None, BI::Default, false);
+        let unk = e.m.n("unknown_applied_fn");
+        let unk_c = e.m.st.cnst(unk, &[]);
+        let lhs = e.m.st.app(unk_c, x);
+        let one = e.m.st.lv.succ(crate::level::LevelStore::ZERO);
+        let eq_c = e.m.st.cnst(e.m.k.eq, &[one]);
+        let goal_ty = e.m.st.apps(eq_c, &[nat, lhs, x]);
+        let mv = e.m.new_mvar(goal_ty, crate::meta::MKind::SyntheticOpaque);
+        let g = e.mvar_id(mv);
+
+        // `whnf` throws a non-runtime `UnknownConstant` error on `unknown_applied_fn x`;
+        // both `try_urefl` and `eqn_goal_refl` must catch it and return `Ok(false)`,
+        // leaving the goal metavariable unassigned (matching Lean's `tryURefl`).
+        assert_eq!(e.try_urefl(lhs, x).unwrap(), false);
+        assert_eq!(e.eqn_goal_refl(g, &[]).unwrap(), false);
+        assert!(!e.m.is_assigned(g));
     }
 }

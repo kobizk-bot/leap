@@ -52,8 +52,7 @@ exact same directory. -/
 theorem loadDirectory_formatOfWith (boot : Bool) (source : U64 × U64) (fp : U64) (b : ByteArray) :
     loadDirectory (formatOfWith boot source fp) b = loadDirectory (formatOf source fp) b := rfl
 
-/-- Acceptance by `loadDirectory` directly establishes `DirChecks` (discharging the `WIDE_MASKS`
-`< 2 ^ 31 - 1` check without assuming it as an input invariant). -/
+/-- Acceptance by `loadDirectory` directly establishes `DirChecks`. -/
 theorem dirChecks_of_loadDirectory {f : ImageFormat} {b : ByteArray} {d : Directory}
     (h : loadDirectory f b = .ok d) : DirChecks d b := by
   unfold loadDirectory at h
@@ -799,8 +798,8 @@ structure HintChainsOK (s : scope_backend.Storage) : Prop where
 
 /-- Flat-aware invariants of the writer's input stores (`RepM` + `Layered.Terms.TermStoreOK` at the
 caller), allowing both in-memory (`base.flat = none`) and flat-backed (`base.flat = some _`) tables.
-Keeps only genuine input invariants (`wide_masks < 2 ^ 31`, not the loader's `< 2 ^ 31 - 1` check,
-per C1) and reuses `Layered.Terms.CellMetaOK` directly for packed-node metadata. -/
+Keeps only genuine input invariants (`wide_masks < 2 ^ 31`) and reuses `Layered.Terms.CellMetaOK`
+directly for packed-node metadata. -/
 structure WriterStoreOK (input : parse.Input) : Prop where
   packedBound : arenaLen input.t.scope.packed ≤ U32.max
   termStoreWF : Leap.Refinement.Terms.TermStoreWF input.t.scope

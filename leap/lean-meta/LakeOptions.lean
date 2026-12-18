@@ -150,7 +150,10 @@ def resolveModuleFacet (ws : Workspace) (mod : Lake.Module) (facet : Name)
       throw <| IO.userError s!"'{mod.pkg.baseName}/{mod.name}:{facet.toString false}' is not a build target (perhaps you meant 'lake query'?)"
     unless facet == `olean || facet == `leanArts || facet == `elabArts || facet == `irArts do
       throw <| IO.userError s!"unsupported module facet `{facet.toString false}` in leap (leap builds Lean module artifacts: olean, leanArts, elabArts, irArts)"
-  let row := (Json.mkObj [("target", mod.name.toString), ("modules", toJson #[mod.name]), ("exe", Json.null)], #[mod])
+  -- `olean` and `elabArts` build the module's elaboration artifacts alone, without its IR (`irArts`).
+  let elabOnly := facet == `olean || facet == `elabArts
+  let row := (Json.mkObj [("target", mod.name.toString), ("modules", toJson #[mod.name]), ("exe", Json.null),
+    ("elabOnly", toJson elabOnly)], #[mod])
   return (#[row], #[])
 
 /-- Validate a library target and optional `:facet` against Lake's facet configs and Leap's library artifacts. -/
@@ -164,7 +167,12 @@ def resolveLibFacet (ws : Workspace) (lib : LeanLib) (facet : Name)
     unless facet == `default || facet == `leanArts || facet == `elabArts || facet == `irArts do
       throw <| IO.userError s!"unsupported {LeanLib.facetKind} facet `{facet.toString false}` in leap (leap builds Lean library artifacts: default, leanArts, elabArts, irArts)"
   let mods ← lib.getModuleArray
-  let row := (Json.mkObj [("target", lib.name.toString), ("modules", toJson (mods.map (·.name))), ("exe", Json.null)], mods)
+  -- `elabArts` builds the modules' elaboration artifacts alone, without their IR (`irArts`); so does `default` when
+  -- the library's default facets are `elabArts` alone.
+  let facets := if facet.isAnonymous || facet == `default then lib.defaultFacets else #[LeanLib.facetKind ++ facet]
+  let elabOnly := facets.all (· == LeanLib.elabArtsFacet)
+  let row := (Json.mkObj [("target", lib.name.toString), ("modules", toJson (mods.map (·.name))), ("exe", Json.null),
+    ("elabOnly", toJson elabOnly)], mods)
   return (#[row], #[])
 
 /-- Validate an executable target and optional `:facet` against Lake's facet configs. -/
@@ -440,6 +448,7 @@ def pkgConfigJ (pkg : Package) (lakeOpts : NameMap String) : Json :=
     ("globs", Json.arr (lib.config.globs.map globJ)),
     ("precompileModules", toJson lib.config.precompileModules),
     ("hasExtraDeps", toJson (!lib.config.needs.isEmpty || !lib.extraDepTargets.isEmpty)),
+    ("elabOnlyDefault", toJson (lib.defaultFacets.all (· == LeanLib.elabArtsFacet))),
     ("lean", leanCfgJ lib.config.toLeanConfig)
   ]
   let exes := pkg.leanExes.map fun exe => Json.mkObj [
@@ -745,7 +754,8 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
         ("precompile", toJson lib.precompileModules),
         ("allowNonModules", toJson lib.allowNonModules),
         ("requiresModuleSystem", toJson lib.requiresModuleSystem),
-        ("hasNatives", toJson (hasNatives lib))
+        ("hasNatives", toJson (hasNatives lib)),
+        ("elabOnlyDefault", toJson (lib.defaultFacets.all (· == LeanLib.elabArtsFacet)))
       ]
     for exe in pkg.leanExes.reverse do
       exes := exes.push <| Json.mkObj [
@@ -758,6 +768,11 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
       ]
   let env := ws.augmentedEnvVars.map fun (name, value) => Json.arr #[toJson name, toJson value]
   let customTargets := custom.map fun (pkg, target) => Json.mkObj [("package", toJson pkg), ("target", toJson target)]
+  -- The modules the targets build without their IR: requested only through `elabOnly` targets.
+  let isElabOnly (row : Json) := (row.getObjValAs? Bool "elabOnly").toOption == some true
+  let irMods : NameSet := targets.foldl (init := {}) fun acc (row, mods) =>
+    if isElabOnly row then acc else mods.foldl (·.insert ·.name) acc
+  let elabOnlyMods := (targets.filter (isElabOnly ·.1)).flatMap (·.2.map (·.name)) |>.filter (!irMods.contains ·)
   let payload := (Json.mkObj [
     ("root", toJson ws.root.id?),
     ("rootBaseName", toJson ws.root.baseName),
@@ -769,6 +784,7 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     ("packages", Json.arr packages),
     ("env", Json.arr env),
     ("customTargets", Json.arr customTargets),
+    ("elabOnlyTargets", toJson elabOnlyMods),
     ("rootLeanOptions", leanOptionsJ frontend ws.leanOptions),
     ("rootLeanArgs", toJson ws.leanArgs),
     ("moreGlobalServerArgs", toJson ws.root.moreGlobalServerArgs),

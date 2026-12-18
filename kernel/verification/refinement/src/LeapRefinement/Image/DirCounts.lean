@@ -36,7 +36,7 @@ def EncodeDirChecks : Prop :=
     Leap.EndStatement.arenaLen input.t.scope.packed ≤ Usize.max →
     Leap.EndStatement.arenaLen input.t.scope.extra ≤ U32.max →
     Leap.EndStatement.arenaLen input.t.scope.level_args < 2 ^ 31 →
-    Leap.EndStatement.arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1 →
+    Leap.EndStatement.arenaLen input.t.scope.wide_masks < 2 ^ 31 →
     Leap.EndStatement.arenaLen input.t.scope.nats ≤ U32.max →
     Leap.EndStatement.arenaLen input.t.scope.strs ≤ U32.max →
     Leap.EndStatement.arenaLen input.t.u.levels ≤ Usize.max →

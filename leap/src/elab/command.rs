@@ -562,6 +562,10 @@ impl<C: Core> Elab<C> {
             last = Some((ctx.aux_name_base, ctx.aux_name_parents, self.aux_name_idx));
             (self.decl_attrs, self.check_deprecated, self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = saved;
             r?;
+            // What the attribute realized: `realizeConst` compiles the declarations it makes within the realization.
+            if !self.compile_queue.is_empty() {
+                self.lean_meta_compile()?;
+            }
             self.publish_pending_entries();
         }
         for (decl, reference) in std::mem::take(&mut self.class_def_checks) {

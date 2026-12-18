@@ -228,7 +228,7 @@ pub(crate) fn read_directory(all: &[u8], source: (u64, u64), fingerprint: u64) -
     if end != file_len
         || counts[EXTRA - 1] > u32::MAX as usize
         || counts[LEVEL_ARGS - 1] >= (1 << 31)
-        || counts[WIDE_MASKS - 1] >= (1 << 31) - 1
+        || counts[WIDE_MASKS - 1] >= (1 << 31)
         || counts[NATS - 1] > u32::MAX as usize
         || counts[STRS - 1] > u32::MAX as usize
         || counts[FREE_BOUNDS - 1] > counts[PACKED_NODES - 1]

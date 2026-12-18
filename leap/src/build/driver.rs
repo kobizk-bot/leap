@@ -21,6 +21,7 @@ use super::checkpoint::Stripe;
 use super::module_data::ModuleData;
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
+use crate::kernel::worker::RequestError;
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::json;
@@ -701,7 +702,7 @@ fn build_with(
         (Some(parser_cache), restored, ps)
     };
     startup_phase("parser tables", &mut phase);
-    let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
+    let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, supervised: recovery.active(), reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     let defer_dep_parsers = lanes.is_some() && parser_cache.is_none() && !toolchain;
@@ -908,6 +909,7 @@ fn build_with(
         lane_out = lanes.root.join(index.to_string());
         cx.out = lane_out.clone();
         recovery = Recovery::start();
+        cx.supervised = recovery.active();
         let track_lane_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !matches!(inputs, super::Inputs::Plan { .. });
         memory = track_lane_mem.then(|| super::memory::Tracker::start_after_fork(&lane_out));
         // The zygote's kernel worker stays the zygote's: the lane takes the one it forked for this process.
@@ -1011,7 +1013,7 @@ fn build_with(
         }
         if let Some(row) = &cached {
             // A built module, or a stand-in, from its artifact.
-            if failure.is_none_or(|f| f.restore.is_none()) {
+            if cx.unloaded.is_none() && failure.is_none_or(|f| f.restore.is_none()) {
                 recovery.enter(m, Phase::Restore);
                 let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
                 let restored = stripe.as_ref().unwrap().install(&mut cx, &layout, k, row, &mut held) == super::checkpoint::Install::Installed;
@@ -1049,6 +1051,9 @@ fn build_with(
         let cached_stand_in = cached.as_ref().filter(|r| r["standIn"] == true);
         let s = if let Some(j) = blocker {
             Status::Blocked { by: layout.names[j].clone() }
+        } else if let Some(reason) = &cx.unloaded {
+            // A direct worker without a kernel cannot install even a cache hit.
+            Status::Failed { stage: "check", command: None, line: None, kind: None, reason: reason.clone() }
         } else if let Some(cause) = prior_fault {
             let reason = if failure.is_some_and(|f| f.build.is_some()) {
                 cause.reason()
@@ -1171,18 +1176,8 @@ fn build_with(
                                 None
                             }
                             Err(OleanError::Irreversible { kind, reason }) => {
-                                if recovery.active() {
-                                    // Kernel state was already committed or rollback failed: never retry from source
-                                    // on this tainted worker. Panic before `recovery.leave()` so `Phase::Olean`
-                                    // clean-process recovery discards this worker/kernel and replays in a fresh
-                                    // process (without caching any stand-in artifact).
-                                    panic!("irreversible stock .olean conversion failure for {m}: {reason}");
-                                }
+                                cx.retire_kernel(format!("irreversible stock .olean conversion failure for {m}: {reason}"));
                                 recovery.leave();
-                                // Unsupervised direct worker: poison the kernel and propagate failure without
-                                // retrying from source or writing any cache entry.
-                                cx.e.m.kernel = None;
-                                cx.unloaded = Some(format!("kernel tainted after irreversible .olean failure in {m}: {reason}"));
                                 eprintln!("{m}: its stock .olean conversion failed irreversibly: {reason}");
                                 olean_error = Some(OleanError::Irreversible { kind, reason });
                                 None
@@ -1300,7 +1295,9 @@ fn build_with(
         // reference has no stand-in: its importers are blocked.
         if cx.reference.is_some() && (!crate::tactic_dump::enabled() || layout.sourceless[k])
             && matches!(s, Status::Failed { .. } | Status::Incompatible { .. }) {
-            let r = if let Some(cause) = failure.and_then(|f| f.stand_in.as_ref()) {
+            let r = if let Some(reason) = &cx.unloaded {
+                Err(reason.clone())
+            } else if let Some(cause) = failure.and_then(|f| f.stand_in.as_ref()) {
                 Err(format!("{} installing stock stand-in: {}", cause.stage(), cause.reason()))
             } else {
                 recovery.enter(m, Phase::StandIn);
@@ -2227,8 +2224,10 @@ pub(super) struct Cx {
     pub(super) ps: Lent<crate::parse::parsers::Parsers>,
     pub(super) parser_boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
     pub(super) export: crate::parse::state::Export,
-    /// Why the kernel did not load, if it did not.
+    /// Why the kernel is unavailable, if it failed to load or was retired.
     pub(super) unloaded: Option<String>,
+    /// A supervisor can restart this worker at its recorded module and phase.
+    pub(super) supervised: bool,
     /// Stock's build of the project's modules, which a file build compares its own with; none for a plan's build.
     pub(super) reference: Option<Reference>,
     /// The dependency set's checked pairs of stock and own auxiliary declarations, agreed across its modules.
@@ -2251,6 +2250,16 @@ pub(super) struct Cx {
     pub(super) out: std::path::PathBuf,
     /// The build's module artifacts.
     pub(super) artifacts: super::artifacts::Artifacts,
+}
+
+impl Cx {
+    /// A failed installation cannot be rolled back. Supervised workers restart from their
+    /// recovery position. A direct build records the failure without reusing the kernel.
+    fn retire_kernel(&mut self, reason: String) {
+        if self.supervised { panic!("{reason}"); }
+        self.e.m.kernel = None;
+        self.unloaded = Some(format!("kernel tainted: {reason}"));
+    }
 }
 
 /// Module `k`'s module key in the user's cache over the toolchain's set of key `base`: its source and its Lake settings
@@ -2435,13 +2444,21 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
     let i0 = crate::instr::count_with_workers();
-    if let Some(kernel) = &mut e.m.kernel {
-        let modules = e.m.modules.as_ref().expect("the build's modules");
-        if let Err(reason) = kernel.begin_module(e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
+    if let Some(kernel) = &mut cx.e.m.kernel {
+        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
+        if let Err(error) = kernel.begin_module(cx.e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
+            let reason = match error {
+                RequestError::Refused(reason) => reason,
+                RequestError::Irreversible(reason) => {
+                    cx.retire_kernel(reason.clone());
+                    reason
+                }
+            };
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
     stages.check += crate::instr::count_with_workers() - i0;
+    let e = &mut cx.e;
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
@@ -2887,7 +2904,7 @@ enum OleanError {
         kind: Option<&'static str>,
         reason: String,
     },
-    /// Failed after `kernel.commit_module` already succeeded, or `kernel.rollback_module()` itself failed:
+    /// The kernel was lost, an installation failed after commit, or rollback itself failed:
     /// in-process worker/kernel state is not guaranteed clean, so in-process retry is forbidden.
     Irreversible {
         kind: Option<&'static str>,
@@ -2915,9 +2932,10 @@ impl OleanError {
         Self::Irreversible { kind, reason }
     }
 
-    fn into_reason(self) -> String {
-        match self {
-            Self::Retryable { reason, .. } | Self::Irreversible { reason, .. } => reason,
+    fn transaction(error: RequestError) -> Self {
+        match error {
+            RequestError::Refused(reason) => Self::retryable(reason),
+            RequestError::Irreversible(reason) => Self::irreversible(None, reason),
         }
     }
 }
@@ -3004,7 +3022,13 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     assert!(cx.reference.is_some(), "reference-only stand-in requires cx.reference");
     install_stand_in(cx, m, k, StandIn { consts, wf: wf.into_iter().collect(), wf_packers: Vec::new(), structural: structural.into_iter().collect(),
         visibility, records: Records::Lines(lines), parse, regions }, &crate::kernel::worker::Limits::NONE, stages, true, false)
-        .map_err(OleanError::into_reason)
+        .map_err(|error| match error {
+            OleanError::Retryable { reason, .. } => reason,
+            OleanError::Irreversible { reason, .. } => {
+                cx.retire_kernel(format!("irreversible stock stand-in failure for {m}: {reason}"));
+                reason
+            }
+        })
 }
 
 /// Module `m` (the `k`-th) from its `.olean` of stock's build at `olean`, which Lake's build takes as up to date, as a
@@ -3657,21 +3681,15 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         let section = match (&mut meta.kernel, &cx.unloaded) {
             (Some(kernel), _) => {
                 let res = kernel.begin_module(meta.root_kernels.sources.image_module(native))
-                    .map_err(OleanError::retryable)
+                    .map_err(OleanError::transaction)
                     .and_then(|()| kernel.check_stand_in(&meta.st, &meta.env, &added, limits).map_err(OleanError::kernel))
-                    .and_then(|()| kernel.commit_module(crate::kernel::worker::Provenance::StandIn).map_err(OleanError::retryable));
+                    .and_then(|()| kernel.commit_module(crate::kernel::worker::Provenance::StandIn).map_err(OleanError::transaction));
                 match res {
-                    Ok(section) => Ok(section),
-                    Err(err) => {
-                        if let Err(rb_err) = kernel.rollback_module() {
-                            let (kind, reason) = match err {
-                                OleanError::Retryable { kind, reason } | OleanError::Irreversible { kind, reason } => (kind, reason),
-                            };
-                            Err(OleanError::irreversible(kind, format!("{reason} (kernel rollback failed: {rb_err})")))
-                        } else {
-                            Err(err)
-                        }
-                    }
+                    Err(OleanError::Retryable { kind, reason }) => match kernel.rollback_module() {
+                        Ok(()) => Err(OleanError::Retryable { kind, reason }),
+                        Err(rb_err) => Err(OleanError::irreversible(kind, format!("{reason} (kernel rollback failed: {rb_err})"))),
+                    },
+                    other => other,
                 }
             }
             (None, e) => Err(OleanError::retryable(e.clone().unwrap_or_else(|| "no kernel".into()))),
@@ -4013,20 +4031,29 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     Status::Built { compared: Some(Compared { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_compatible, ir_difference }) }
 }
 
-/// Commit module `m`, module `k` of the build, to the kernel and store its artifact ([`write_artifact`]): the failure's
-/// status, if either fails.
+/// Commit module `m` and store its artifact. Only pre-commit failures return to in-process recovery.
 #[allow(clippy::too_many_arguments)]
 fn commit_module(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module,
     our_parser: &serde_json::Value, our_visibility: &serde_json::Value, region: Option<crate::elab::lean_meta::ExportedRegions>, terminal_single: bool, stages: &mut Stages) -> Result<(), Status> {
     let i0 = crate::instr::count_with_workers();
     let section = match cx.e.m.kernel.as_mut().map(|kernel| kernel.commit_module(crate::kernel::worker::Provenance::Source)) {
         Some(Ok(section)) => section,
-        Some(Err(reason)) => return Err(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
+        Some(Err(error)) => {
+            let reason = match error {
+                RequestError::Refused(reason) => reason,
+                RequestError::Irreversible(reason) => {
+                    cx.retire_kernel(format!("irreversible kernel commit failure for {m}: {reason}"));
+                    reason
+                }
+            };
+            return Err(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+        }
         None => return Err(Status::Failed { stage: "check", command: None, line: None, kind: None, reason: cx.unloaded.clone().unwrap_or_else(|| "no kernel".into()) }),
     };
     stages.check += crate::instr::count_with_workers() - i0;
     let i0 = crate::instr::raw();
     if let Err(reason) = write_artifact(cx, m, k, start, consts, records, parser, our_parser, our_visibility, region, section, terminal_single) {
+        cx.retire_kernel(format!("writing {m} after kernel commit: {reason}"));
         return Err(Status::Failed { stage: "write", command: None, line: None, kind: None, reason });
     }
     stages.write += crate::instr::raw() - i0;

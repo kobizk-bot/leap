@@ -41077,6 +41077,66 @@ impl Obj<DeprecationHint> {
     }
 }
 
+/// `Lean.ModuleHeader`
+pub enum ModuleHeader {}
+
+impl Shape for ModuleHeader {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 1, size } if size >= 17 => { todo.push::<Array<Import>>(o, 0); Ok(()) }
+            c => Err(crate::verified::bad_shape("a Lean.ModuleHeader", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, ModuleHeader> {
+    /// `imports : Array Lean.Import`
+    #[inline(always)]
+    pub fn imports(self) -> Ref<'a, Array<Import>> { unsafe { self.obj_field(0, 1, 0) } }
+    /// `is_module : Bool`
+    #[inline(always)]
+    pub fn is_module(self) -> bool { self.scalar_at(0, 1, 1, 0) }
+}
+
+impl Obj<ModuleHeader> {
+    /// `Lean.ModuleHeader.mk`
+    pub fn new(imports: Obj<Array<Import>>, is_module: bool) -> Self {
+        let mut o = Obj::ctor::<1>(0, [imports.erase()], 1);
+        o.set_scalar_field(1, 0, is_module);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.ModuleHeader.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct ModuleHeaderMut(Obj<ModuleHeader>);
+
+impl ModuleHeaderMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ModuleHeader> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ModuleHeader> { self.0 }
+    /// `imports : Array Lean.Import`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_imports(&mut self, v: Obj<Array<Import>>) -> Obj<Array<Import>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `imports : Array Lean.Import`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_imports(&mut self, f: impl FnOnce(Obj<Array<Import>>) -> Obj<Array<Import>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `imports : Array Lean.Import`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_imports<E>(mut self, f: impl FnOnce(Obj<Array<Import>>) -> Result<Obj<Array<Import>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_imports(&mut self, v: Obj<Array<Import>>) { self.0.set_field(0, v.erase()) }
+    #[inline(always)]
+    pub fn set_is_module(&mut self, v: bool) { self.0.set_scalar_at(1, 0, v) }
+}
+
+impl Obj<ModuleHeader> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ModuleHeaderMut { ModuleHeaderMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -41656,4 +41716,5 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Linter.DeprecationHint.none", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.Linter.DeprecationHint.ident", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.Linter.DeprecationHint.custom", cidx: 2, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.ModuleHeader.mk", cidx: 0, size: 1, usize: 0, ssize: 1 },
 ];
