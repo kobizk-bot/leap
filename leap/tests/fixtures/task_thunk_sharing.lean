@@ -41,3 +41,24 @@
   let eager ← cost immediate.get (n + 8)
   return (localCost > baseline && eager > baseline,
     [captured, written, pureResult, nested, returned, pending, resolved, marked].map (· == baseline))
+
+/-- info: [true, true, true, true, true] -/
+#guard_msgs in
+#eval show IO _ from do
+  let n := (← IO.getRandomBytes 0).size + 10000
+  let ref ← IO.mkRef (delayedLength n)
+  discard <| IO.wait <| Task.spawn fun _ => ref
+  discard <| cost (← ref.get) n
+  let prior ← ref.swap (delayedLength (n + 1))
+  let swapped ← cost (← ref.get) (n + 1)
+  ref.modify fun _ => delayedLength (n + 2)
+  let modified ← cost (← ref.get) (n + 2)
+  let chain := (Task.pure n).bind fun k => Task.pure (delayedLength (k + 3))
+  let bound ← cost (← IO.wait chain) (n + 3)
+  let job ← BaseIO.asTask (pure (delayedLength (n + 4)))
+  let submitted ← cost (← IO.wait job) (n + 4)
+  let next ← BaseIO.mapTask (fun _ => pure (delayedLength (n + 5))) job
+  let mapped ← cost (← IO.wait next) (n + 5)
+  discard (cost prior n)
+  let baseline ← cost prior n
+  return [swapped, modified, bound, submitted, mapped].map (· == baseline)
