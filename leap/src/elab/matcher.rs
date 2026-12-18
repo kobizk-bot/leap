@@ -2898,6 +2898,17 @@ mod tests {
     #[test]
     fn bitvec_value_rejects_unsafe_widths() {
         let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st().sort(Level(0));
+        for decl in ["Nat", "BitVec", "OfNat.ofNat"] {
+            let name = el.m.n(decl);
+            el.m.env.push(crate::env::Const {
+                name,
+                ty: prop,
+                lparams: Vec::new(),
+                unsafe_: false,
+                kind: Kind::Axiom,
+            });
+        }
         let z = crate::level::LevelStore::ZERO;
         let mk_bv_of_nat = |el: &mut Elab<Meta>, w: u64, k: u64| {
             let we = el.mk_nat_lit(w);
