@@ -2608,6 +2608,10 @@ fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> 
     h.elab_held();
     let aux = match resolve(&h.elab_ref().m, n)? {
         Resolved::Indexed { i, axiom } => {
+            // The kernel never received an asynchronous theorem whose `commitConst` was never reached.
+            if KERNEL && h.elab_ref().m.is_commit_abandoned(i) {
+                return None;
+            }
             if let Some((c, _)) = h.exts.preliminary_consts.get(&i) {
                 return Some(c.clone());
             }
@@ -4282,6 +4286,15 @@ fn find_form_miss<C: Core>(
     }
     read_grind_constant(rt, name, value.as_ref().map(State::ref_handle));
     let Some(constant) = value.map(Constant::from) else { return Ok(Obj::scalar(0)) };
+    // An asynchronous theorem whose `commitConst` was never reached: its signature stays, its full information is
+    // `mkFallbackConstInfo`'s. The exported view (an axiom at the signature) and the signature need no full view.
+    if !matches!(form, Form::Val) && !public && commit_abandoned(&rt.host, n) {
+        let fallback = Constant::from(fallback_theorem_info(&mut rt.host, n));
+        return Ok(match form {
+            Form::Info => make_form(rt, fallback, Form::Info),
+            _ => some_obj(abandoned_async_constant_info(rt.tasks.owner_id(), &constant, &fallback)),
+        });
+    }
     let o = if slot.is_some() {
         super::handles::uncounted(|| make_form(rt, constant, form))
     } else {
@@ -5191,6 +5204,8 @@ lean_rt::prim! {
             None
         } else {
             with_kernel_environment(rt, checked_env, |rt| {
+                // The kernel never received an asynchronous theorem whose `commitConst` was never reached.
+                if commit_abandoned(&rt.host, n) { return Ok(Some(Obj::scalar(0))); }
                 if hidden(rt, checked_env, n) || rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
                 if let Some(&gid) = rt.elab().realized_kernel_group_of.get(&n) {
                     let status = rt.elab().realized_kernel_groups[gid].checked;
@@ -5258,8 +5273,8 @@ lean_rt::prim! {
         if !checked_env.engine() || has_lean_async(checked_env) {
             return rt.fallback_fn((env, name, skip_realize));
         }
-        let _meter = super::meters::enter(super::meters::Kind::Environment);
-        let r = find_constant(rt, checked_env, name.borrow())?;
+        // `Task (Option AsyncConstantInfo)`.
+        let r = find_form(rt, checked_env, name.borrow(), Form::Async)?;
         Ok(Obj::completed_task(r, rt.tasks.owner_id()))
     }
 }
@@ -5281,6 +5296,41 @@ fn async_constant_info(owner: usize, constant: &Constant) -> Obj {
     let mut o = Obj::ctor(0, [cv.field(0).to_owned(), sig, ci], 1);
     o.set_scalar_field::<u8>(3, 0, info_kind(c) as u8);
     o
+}
+
+/// The `AsyncConstantInfo` of an asynchronous theorem whose `commitConst` was never reached: its committed signature
+/// (`constant`'s), and `fallback` (`mkFallbackConstInfo`) as its full information.
+fn abandoned_async_constant_info(owner: usize, constant: &Constant, fallback: &Constant) -> Obj {
+    let cv = constant_val(constant.ref_handle());
+    let (sig, ci) = (Obj::completed_task(cv.to_owned(), owner), Obj::completed_task(fallback.ref_handle().to_owned(), owner));
+    let mut o = Obj::ctor(0, [cv.field(0).to_owned(), sig, ci], 1);
+    o.set_scalar_field::<u8>(3, 0, info_kind(fallback.ref_handle()) as u8);
+    o
+}
+
+/// Whether the constant `n` the elaborator sees is an asynchronous theorem whose `commitConst` was never reached.
+fn commit_abandoned<C: Core>(h: &H<C>, n: Name) -> bool {
+    let m = &h.elab_ref().m;
+    matches!(C::resolve(m, n), Some(Resolved::Indexed { i, .. }) if m.is_commit_abandoned(i))
+}
+
+/// Lean's `mkFallbackConstInfo n .thm`: a theorem without universe parameters of type `sorryAx Prop true`, proved
+/// by `sorryAx (sorryAx Prop true) true`.
+fn fallback_theorem_info<C: Core>(h: &mut H<C>, n: Name) -> State {
+    let c = {
+        let st = h.elab_held().m.st();
+        let sorry = st.names.of("sorryAx");
+        let tt = st.names.of("Bool.true");
+        let tt = st.cnst(tt, &[]);
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let f = st.cnst(sorry, &[one]);
+        let prop = st.prop();
+        let ty = st.apps(f, &[prop, tt]);
+        let f = st.cnst(sorry, &[crate::level::LevelStore::ZERO]);
+        let value = st.apps(f, &[ty, tt]);
+        Const { name: n, lparams: Vec::new(), ty, kind: Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false }
+    };
+    State::from(encode_constant_info(h, &c))
 }
 
 /// Lean's `ConstantKind` of a `ConstantInfo` constructor.

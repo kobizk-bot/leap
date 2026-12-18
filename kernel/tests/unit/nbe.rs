@@ -2042,6 +2042,193 @@ mod tests {
     }
 
     #[test]
+    fn whnf_walk_detects_direct_and_multi_step_cycles() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let one = t.succ(0);
+        let prop = t.node(Node::Sort(0));
+        let type0 = t.node(Node::Sort(one));
+        // 1-cycle: loop1 := loop1
+        let loop1 = env.str_name(0, "loop1");
+        let loop1_e = t.constant(loop1, &[]);
+        env.insert(Decl {
+            name: loop1,
+            params: vec![],
+            ty: type0,
+            kind: Kind::Definition { value: loop1_e, hints: Hints::Regular(0) },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        // Stem + 3-cycle: s0 -> s1 -> c0 -> c1 -> c2 -> c0
+        let s0 = env.str_name(0, "s0");
+        let s1 = env.str_name(0, "s1");
+        let c0 = env.str_name(0, "c0");
+        let c1 = env.str_name(0, "c1");
+        let c2 = env.str_name(0, "c2");
+        let s0_e = t.constant(s0, &[]);
+        let s1_e = t.constant(s1, &[]);
+        let c0_e = t.constant(c0, &[]);
+        let c1_e = t.constant(c1, &[]);
+        let c2_e = t.constant(c2, &[]);
+        for (name, value) in [(s0, s1_e), (s1, c0_e), (c0, c1_e), (c1, c2_e), (c2, c0_e)] {
+            env.insert(Decl {
+                name,
+                params: vec![],
+                ty: type0,
+                kind: Kind::Definition { value, hints: Hints::Regular(0) },
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap();
+        }
+        let b0 = t.node(Node::Bound(0));
+        // `f (x : Type 0) : Type 0 := (fun _ => Prop) x` mentions `x` so argument 0 is not
+        // marked absent, forcing `conv`'s argument probe to inspect `loop1 =?= Prop` before unfolding `f`.
+        let inner_lam = t.node(Node::Lam(type0, prop));
+        let ignore_body = t.node(Node::App(inner_lam, b0));
+        let ignore_f = env.str_name(0, "ignore_f");
+        env.insert(Decl {
+            name: ignore_f,
+            params: vec![],
+            ty: t.node(Node::Pi(type0, type0)),
+            kind: Kind::Definition {
+                value: t.node(Node::Lam(type0, ignore_body)),
+                hints: Hints::Regular(0),
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let ignore_f_e = t.constant(ignore_f, &[]);
+        let f_loop = t.node(Node::App(ignore_f_e, loop1_e));
+        let f_prop = t.node(Node::App(ignore_f_e, prop));
+        t.freeze();
+        let mut en = Engine::new(
+            t,
+            None,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        for expr in [loop1_e, s0_e] {
+            let v = en.eval(ROOT, expr).ok().unwrap();
+            // Run twice: first populates `slot.red`, second walks cached `slot.red` edges.
+            for _ in 0..2 {
+                assert!(en.whnf(v).is_err());
+                let Failure::Error(err) = en.take_failure() else {
+                    panic!("expected Error::Unsupported on whnf cycle");
+                };
+                assert!(
+                    matches!(err, Error::Unsupported(_))
+                        && err.to_string().contains("non-terminating weak-head reduction"),
+                    "unexpected error: {err}"
+                );
+            }
+        }
+        // Direct probe check: with `self.probe = Some(_)`, a detected cycle sets `self.aborted`.
+        let loop1_v = en.eval(ROOT, loop1_e).ok().unwrap();
+        en.probe = Some(PROBE_BUDGET);
+        assert!(en.whnf(loop1_v).is_err());
+        assert!(en.aborted);
+        en.aborted = false;
+        en.probe = None;
+        let _ = en.take_failure();
+        // End-to-end argument probe: `ignore_f loop1 =?= ignore_f Prop` aborts the probe and
+        // falls back to unfolding `ignore_f`, returning `Ok(true)` even under a finite budget.
+        en.budget = crate::limits::Budget::fixed(10_000);
+        let fl_v = en.eval(ROOT, f_loop).ok().unwrap();
+        let fp_v = en.eval(ROOT, f_prop).ok().unwrap();
+        assert_eq!(en.conv(fl_v, fp_v).ok(), Some(true));
+        assert!(!en.budget.spent());
+        // With a finite heartbeat limit and no active probe, a detected cycle reports the
+        // same `DeterministicTimeout` error as exhausting the heartbeat budget.
+        assert!(en.whnf(loop1_v).is_err());
+        assert!(en.budget.spent());
+        let Failure::Error(timeout_err) = en.take_failure() else {
+            panic!("expected DeterministicTimeout on whnf cycle under finite budget");
+        };
+        assert!(
+            matches!(timeout_err.exception(), KernelException::DeterministicTimeout),
+            "unexpected error under finite budget: {timeout_err}"
+        );
+    }
+
+    #[test]
+    fn conv_caps_long_visited_trails() {
+        let len = CONV_VISITED_LIMIT + 100;
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let one = t.succ(0);
+        let prop = t.node(Node::Sort(0));
+        let type0 = t.node(Node::Sort(one));
+        let mut a_exprs = Vec::with_capacity(len);
+        let mut b_exprs = Vec::with_capacity(len);
+        for k in 0..len {
+            let an = env.str_name(0, &format!("a{k}"));
+            let bn = env.str_name(0, &format!("b{k}"));
+            a_exprs.push((an, t.constant(an, &[])));
+            b_exprs.push((bn, t.constant(bn, &[])));
+        }
+        for k in 0..len {
+            let next_a = if k + 1 < len { a_exprs[k + 1].1 } else { prop };
+            let next_b = if k + 1 < len { b_exprs[k + 1].1 } else { prop };
+            env.insert(Decl {
+                name: a_exprs[k].0,
+                params: vec![],
+                ty: type0,
+                kind: Kind::Definition { value: next_a, hints: Hints::Regular((len - k) as u32) },
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap();
+            env.insert(Decl {
+                name: b_exprs[k].0,
+                params: vec![],
+                ty: type0,
+                kind: Kind::Definition { value: next_b, hints: Hints::Regular((len - k) as u32) },
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap();
+        }
+        t.freeze();
+        // 1. `conv` walks > CONV_VISITED_LIMIT lazy-delta steps without unbounded `visited` / `equal`.
+        let mut en = Engine::new(
+            t,
+            None,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        let a0 = en.eval(ROOT, a_exprs[0].1).ok().unwrap();
+        let b0 = en.eval(ROOT, b_exprs[0].1).ok().unwrap();
+        assert_eq!(en.conv(a0, b0).ok(), Some(true));
+        let key0 = if a0 < b0 { pack(a0.0, b0.0) } else { pack(b0.0, a0.0) };
+        assert!(en.s.equal[0].get(key0).is_some());
+        assert!(en.s.equal[0].len() <= CONV_VISITED_LIMIT);
+        // 2. `whnf_walk` still stamps every node on a terminating walk past CONV_VISITED_LIMIT.
+        en.s.clear();
+        let a0_2 = en.eval(ROOT, a_exprs[0].1).ok().unwrap();
+        let prop_v = en.eval(ROOT, prop).ok().unwrap();
+        assert_eq!(en.whnf(a0_2).ok(), Some(prop_v));
+        assert_eq!(en.s.vals[a0_2.0 as usize].whnf_or_domain, prop_v.0);
+        let mid_v = en.eval(ROOT, a_exprs[CONV_VISITED_LIMIT + 10].1).ok().unwrap();
+        assert_eq!(en.s.vals[mid_v.0 as usize].whnf_or_domain, prop_v.0);
+    }
+
+    #[test]
     fn nbe_result_stays_compact() {
         assert_eq!(std::mem::size_of::<Fail>(), 0);
         assert_eq!(std::mem::size_of::<Result<V>>(), 8);

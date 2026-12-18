@@ -263,11 +263,7 @@ impl Artifacts {
 
     /// The dependency set's modules, whose kernel sections are `placed`, as the kernel's bootstrap replay takes them.
     pub(super) fn bootstrap_sections(&self, placed: &[SectionAt], modules: &crate::modules::Modules) -> BootstrapSections {
-        let sections = placed.iter().enumerate().map(|(k, at)| {
-            let seen = seen_by_module(&self.partial_axioms, modules, k as u32).into_iter().map(|i| i as u32).collect();
-            (self.native_with(k, seen), at.clone())
-        }).collect();
-        BootstrapSections { partial_axioms: self.partial_axioms.clone(), sections }
+        bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms, placed, modules, 0)
     }
 
     fn native_with<A>(&self, k: usize, partial_axioms: Vec<A>) -> NativeModule<A> {
@@ -276,6 +272,39 @@ impl Artifacts {
         }).collect();
         NativeModule { index: k as u32, name: self.names[k].clone(), imports, partial_axioms }
     }
+}
+
+/// Build [`BootstrapSections`] directly from module names, direct import indices, exported partial axioms,
+/// placed kernel sections, and module visibility (usable before [`Artifacts`] or the full snapshot are loaded).
+pub(super) fn bootstrap_sections_from<T>(
+    names: &[String],
+    direct: &[Vec<(usize, T)>],
+    partial_axioms: &[(u32, WireName)],
+    placed: &[SectionAt],
+    modules: &crate::modules::Modules,
+    start: usize,
+) -> BootstrapSections {
+    let sections = placed.iter().enumerate().map(|(k, at)| {
+        if k < start {
+            let native = NativeModule {
+                index: k as u32,
+                name: String::new(),
+                imports: Vec::new(),
+                partial_axioms: Vec::new(),
+            };
+            return (native, at.clone());
+        }
+        let seen = seen_by_module(partial_axioms, modules, k as u32).into_iter().map(|i| i as u32).collect();
+        let imports = direct[k].iter().map(|&(j, _)| (j as u32, placed[j].hash)).collect();
+        let native = NativeModule {
+            index: k as u32,
+            name: names[k].clone(),
+            imports,
+            partial_axioms: seen,
+        };
+        (native, at.clone())
+    }).collect();
+    BootstrapSections { partial_axioms: partial_axioms.to_vec(), sections }
 }
 
 /// The exported partial axioms `all` the build's module `k` sees as axioms.

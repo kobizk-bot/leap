@@ -109,6 +109,7 @@ fn command() {
         Some("meta-export") => std::process::exit(cli::meta_export(&args[2..])),
         Some("lake-options") => std::process::exit(cli::lake_options_command(&args[2..])),
         Some("bundle-programs") => std::process::exit(cli::bundle_programs_command(&args[2..])),
+        Some("cache-identity") => std::process::exit(cli::cache_identity_command()),
         Some("compare-artifacts") => {
             assert_eq!(args.len(), 8, "compare-artifacts SET STATUS STOCK_EXPORT STOCK_META STOCK_PARSE OUT");
             let p = |i: usize| std::path::Path::new(&args[i]);

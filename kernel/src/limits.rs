@@ -95,6 +95,11 @@ impl Budget {
         self.left = 0;
     }
 
+    /// Whether this budget enforces a finite heartbeat limit.
+    pub(crate) fn is_limited(&self) -> bool {
+        self.left != u64::MAX
+    }
+
     /// Whether every heartbeat fails from now on: the budget is spent, stopped or cancelled.
     pub(crate) fn spent(&self) -> bool {
         self.left == 0 || self.reached.is_some()

@@ -143,6 +143,11 @@ const DEPTH_LIMIT: u32 = 500_000;
 /// Conversion steps an argument-by-argument comparison may take before the
 /// heads are unfolded instead.
 const PROBE_BUDGET: u32 = 2048;
+/// Cap on the memoization trail recorded by `conv`.
+/// The initial pair is always recorded; long lazy-delta sequences still cache
+/// their prefix without growing an unbounded `visited` vector or polluting
+/// `equal`/`unequal` with millions of transient pairs.
+const CONV_VISITED_LIMIT: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub(crate) struct V(u32);
@@ -4038,6 +4043,9 @@ impl<'a> Engine<'a> {
 
     fn whnf_walk(&mut self, v: V, scanning_nat: bool) -> Result<V> {
         let mut cur = v;
+        let mut tortoise = v;
+        let mut power: usize = 1;
+        let mut steps: usize = 0;
         let mut trail = SmallVec::<[V; 8]>::new();
         loop {
             if self.s.vals[cur.0 as usize].whnf_or_domain != NONE {
@@ -4057,7 +4065,28 @@ impl<'a> Engine<'a> {
             }
             match self.step(cur, true)? {
                 Some(r) if matches!(self.view().val(r), Val::Neutral(..)) => {
+                    if r == tortoise {
+                        if self.probe.is_some() {
+                            self.aborted = true;
+                            return Err(self.fail(Error::Unsupported(
+                                "non-terminating weak-head reduction".into(),
+                            )));
+                        }
+                        if self.budget.is_limited() {
+                            self.budget.stop();
+                            self.heartbeat()?;
+                        }
+                        return Err(self.fail(Error::Unsupported(
+                            "non-terminating weak-head reduction".into(),
+                        )));
+                    }
                     trail.push(cur);
+                    steps = steps.saturating_add(1);
+                    if steps == power {
+                        tortoise = r;
+                        power = power.saturating_mul(2);
+                        steps = 0;
+                    }
                     cur = r;
                 }
                 Some(r) => {
@@ -5814,7 +5843,9 @@ impl<'a> Engine<'a> {
             if self.s.unequal[eager].get(key).is_some() {
                 break false;
             }
-            visited.push(key);
+            if visited.len() < CONV_VISITED_LIMIT {
+                visited.push(key);
+            }
             match self.guarded(|en| en.conv_step(x, y))? {
                 Step::Done(r) => break r,
                 Step::Next(a, b) => (x, y) = (a, b),
