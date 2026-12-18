@@ -12801,14 +12801,25 @@ pub(super) fn imported_parser_first_tokens<C: Core>(
         return Ok(None);
     };
     let current = rt.elab().module;
-    let src_opt = {
-        let Ok(imp) = imported(rt, current) else {
-            return Ok(None);
-        };
+    if owner == current {
+        return Ok(None);
+    }
+    let src_opt = if current != Name::ANON
+        && let Ok(imp) = imported(rt, current)
+    {
         imp.by_native_module.get(&owner).copied().and_then(|k| {
             let (src, level) = imp.srcs[k];
             level.map(|lvl| (src, lvl == OLeanLevel::Private))
         })
+    } else {
+        let owner_str = rt.elab().m.st_ref().names.display(owner);
+        if let Some(&id) = rt.host.exts.module_names.ids.get(&owner_str) {
+            Some((Src::Build(owner, id), true))
+        } else if let Some(&i) = rt.host.exts.module_indices.get(&owner_str) {
+            Some((Src::Image(i as u32), true))
+        } else {
+            None
+        }
     };
     let mut arrays: smallvec::SmallVec<[Ref<'static>; 2]> = smallvec::SmallVec::new();
     match src_opt {
