@@ -203,10 +203,16 @@ impl<C: Core> Elab<C> {
         let heq = self.m.n("HEq");
         let (alpha, a, b, is_heq) = match self.m.st_ref().const_name(f) {
             Some(n) if n == heq && args.len() == 4 => {
-                if !self.m.is_def_eq(args[0], args[2])? {
+                // `MVarId.hrefl`: `apply HEq.refl`, which unifies `HEq α a α a` with the target, so the types are
+                // compared as implicit arguments (`isDefEqArgs`' transparency bump), and then `a` with `b`.
+                let u = self.m.get_level(args[0])?;
+                let refl_ty = self.mk_const_app("HEq", &[u], &[args[0], args[1], args[0], args[1]]);
+                if !self.m.is_def_eq(refl_ty, t)? {
                     return Ok(false);
                 }
-                (args[0], args[1], args[3], true)
+                let p = self.mk_const_app("HEq.refl", &[u], &[args[0], args[1]]);
+                self.m.assign(g, p);
+                return Ok(true);
             }
             _ => match self.match_eq(t)? {
                 Some((alpha, a, b)) => (alpha, a, b, false),
@@ -230,8 +236,11 @@ impl<C: Core> Elab<C> {
             return Ok(false);
         }
         let s = self.m.save();
-        let (alpha, a, beta, b) = (args[0], args[1], args[2], args[3]);
-        if !self.m.is_def_eq(alpha, beta)? {
+        let (alpha, a, b) = (args[0], args[1], args[3]);
+        // `apply heq_of_eq` unifies `HEq α a α b` with the target: the types as implicit arguments.
+        let u = self.m.get_level(alpha)?;
+        let pattern = self.mk_const_app("HEq", &[u], &[alpha, a, alpha, b]);
+        if !self.m.is_def_eq(pattern, t)? {
             self.m.restore(s);
             return Ok(false);
         }
