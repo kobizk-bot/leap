@@ -3268,9 +3268,9 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
 /// Advance the meta layer's import-lifetime plan in the build zygote after restoring `module`,
 /// and clear transient per-module state left behind if parser entries were pre-decoded so forked
 /// lanes do not inherit and CoW-drop it.
-pub fn on_zygote_restore<C: Core>(e: &Elab<C>, module: &str, warmed_parser: bool) {
+pub fn on_zygote_restore<C: Core>(e: &Elab<C>, module: &str, warmed_keyed: bool) {
     if let Some(mut m) = Meta::<C>::enter_alone() {
-        env::on_zygote_restore(&mut m.rt, module, warmed_parser);
+        env::on_zygote_restore(&mut m.rt, module, warmed_keyed);
     }
 }
 
@@ -6702,18 +6702,16 @@ impl<C: Core> Elab<C> {
         if let Err(Trap(t)) = r { eprintln!("the lanes' {ext_name} prefix: {t}"); }
     }
 
-    /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of a restored build module once in the
-    /// zygote ([`env::lifetimes::warm_module_parser_decodes`]). Returns true when any entry was warmed.
-    pub(crate) fn lean_meta_warm_module_parser_decodes(&mut self, module: &str, has_parser_entries: bool) -> bool {
+    /// Pre-decode a restored module's keyed declarations once in the zygote.
+    pub(crate) fn lean_meta_warm_module_keyed_decodes(&mut self, module: &str) -> bool {
         let Some(mut meta) = Meta::enter(self) else { return false };
-        env::lifetimes::warm_module_parser_decodes(&mut meta.rt, module, has_parser_entries).unwrap_or(false)
+        env::lifetimes::warm_restored_keyed_decodes(&mut meta.rt, module).unwrap_or(false)
     }
 
-    /// Pre-decode `Lean.Parser.parserExtension` `OLeanEntry.parser` entries of dependency images visible in the
-    /// current view once in the zygote ([`env::lifetimes::warm_image_parser_decodes`]).
-    pub(crate) fn lean_meta_warm_image_parser_decodes(&mut self) {
+    /// Pre-decode keyed declarations in dependency images visible in the current view.
+    pub(crate) fn lean_meta_warm_image_keyed_decodes(&mut self) {
         let Some(mut meta) = Meta::enter(self) else { return };
-        let _ = env::lifetimes::warm_image_parser_decodes(&mut meta.rt);
+        let _ = env::lifetimes::warm_image_keyed_decodes(&mut meta.rt);
     }
 
     /// Fold hot `source_map` extensions (`Lean.classExtension`, `Lean.Meta.Match.Extension.extension`) over the

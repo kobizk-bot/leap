@@ -15,7 +15,7 @@ initialize customScope : SimpleScopedEnvExtension Nat Nat ←
   registerSimpleScopedEnvExtension {
     initial := 0
     addEntry := fun s n => 10 * s + n
-    importGlobals := ScopedEnvExtension.addImportedGlobals (pure 100) (fun _ n => pure n)
+    importGlobals := ScopedEnvExtension.addImportedGlobals (pure 100) (fun s n => pure (s + n))
       (fun s n => 10 * s + n)
   }
 

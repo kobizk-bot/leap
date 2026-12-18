@@ -531,6 +531,21 @@ pub(super) fn freeze_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.imports.freeze();
 }
 
+/// Only identity decodes and cached `KeyedDeclsAttribute` decodes are independent of the global
+/// accumulator. Keep that initial stretch as a map and the remaining entries in reverse import
+/// order. A longer import chain can give the same deferred entries different meanings.
+struct ScopedPrefix {
+    global: State,
+    scoped: State,
+    deferred: State,
+}
+
+impl ScopedPrefix {
+    fn roots(&self) -> [State; 3] {
+        [self.global.clone(), self.scoped.clone(), self.deferred.clone()]
+    }
+}
+
 /// The accumulator of `ScopedEnvExtension.addImportedFn`, before `finalizeImport` runs. Keeping the raw
 /// accumulator makes sharing valid even for extensions whose finalization changes the state.
 struct ScopedImports {
@@ -539,11 +554,7 @@ struct ScopedImports {
     template: State,
     insert: u32,
     pure_closures: bool,
-    /// By entry key, the global accumulator and the scoped entries in reverse import order.
-    /// Decoding a scoped entry needs the complete global state, which can differ between readers.
-    states: FxHashMap<usize, (State, State)>,
-    /// Superset of `Name.hash` values of `inv != 0` `SimpOrigin.decl` entries in each checkpoint's `lemmaNames`.
-    simp_inv1: FxHashMap<usize, rustc_hash::FxHashSet<u64>>,
+    states: FxHashMap<usize, ScopedPrefix>,
     finalized: FxHashMap<usize, State>,
     published_layer: Option<usize>,
     lifetime: lifetimes::ScopedPlan,
@@ -1176,8 +1187,7 @@ pub struct Exts {
     lane_ignore_zygote_deps: bool,
     lane_invalidated_deps: rustc_hash::FxHashSet<usize>,
     lane_dependency_states: FxHashMap<(usize, usize), State>,
-    lane_scoped_states: FxHashMap<(usize, usize), (State, State)>,
-    lane_simp_inv1: FxHashMap<(usize, usize), rustc_hash::FxHashSet<u64>>,
+    lane_scoped_states: FxHashMap<(usize, usize), ScopedPrefix>,
     lane_scoped_finalized: FxHashMap<(usize, usize), State>,
     lane_published_layer: FxHashMap<usize, usize>,
     lane_entry_keys: FxHashMap<usize, lifetimes::LayerKeys>,
@@ -1265,16 +1275,6 @@ pub struct Exts {
     /// Per-view inverted index `ext_id -> [(ModuleId, non-empty array)]` for non-cold `module_entries`,
     /// built lazily once per module view so `build_state` / `lean_entries` avoid O(modules × extensions) scans.
     project_ext_index: Option<ProjectExtIndex>,
-    /// Decoded `Lean.Parser.parserExtension` `OLeanEntry.parser` results pre-computed once in the zygote,
-    /// keyed by immutable `OLeanEntry` address and marked persistent/published so lanes share them without CoW.
-    cached_parser_decodes: FxHashMap<usize, State>,
-    /// Zygote's running `ParserExtension.State` (tracking syntax categories) and `(ext_idx, decode, add)` for
-    /// pre-decoding built modules' `OLeanEntry.parser` entries.
-    zygote_parser_decode: Option<(usize, State, State, State)>,
-    /// Dependency `(image, private)` slices whose `OLeanEntry.parser` entries were already pre-decoded in the zygote.
-    warmed_parser_images: rustc_hash::FxHashSet<(usize, bool)>,
-    /// Dependency images where at least one `OLeanEntry.parser` entry failed pre-decoding before pending initializers ran.
-    unwarmable_parser_images: rustc_hash::FxHashSet<usize>,
     /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
     empty_import_states: crate::shared::LaneMap<usize, State>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
@@ -1307,10 +1307,6 @@ pub struct Exts {
     warmed_keyed_images: rustc_hash::FxHashSet<(usize, bool)>,
     /// Dependency images where at least one `KeyedDeclsAttribute` entry failed pre-decoding before pending initializers ran.
     unwarmable_keyed_images: rustc_hash::FxHashSet<usize>,
-    /// Verified static `addEntry` closure addresses for `mkSimpExt` and `instanceExtension`, allowing
-    /// `scoped_state` to invoke their native Rust fast paths directly without interpreter dispatch.
-    simp_add_fn: Option<usize>,
-    inst_add_fn: Option<usize>,
     /// Persistent extension indices verified to export empty arrays when the module has not modified them.
     unmodified_export_empty: rustc_hash::FxHashSet<usize>,
     warmed_unmodified_pexts: usize,
@@ -1514,9 +1510,6 @@ impl Exts {
             self.lane_scoped_states.retain(|&(_, key), _| {
                 !project_keys.contains(&key) && !lane_project_keys.contains(&key)
             });
-            self.lane_simp_inv1.retain(|&(_, key), _| {
-                !project_keys.contains(&key) && !lane_project_keys.contains(&key)
-            });
             self.lane_scoped_finalized.retain(|&(_, key), _| {
                 !project_keys.contains(&key) && !lane_project_keys.contains(&key)
             });
@@ -1526,7 +1519,6 @@ impl Exts {
         for imports in self.scoped_imports.values_mut() {
             let lifetime = &imports.lifetime;
             imports.states.retain(|key, _| !self.project_entry_keys.contains(key) || lifetime.planned_key(*key));
-            imports.simp_inv1.retain(|key, _| imports.states.contains_key(key));
             imports.finalized.retain(|key, _| !self.project_entry_keys.contains(key) || lifetime.planned_view(*key));
         }
     }
@@ -8219,10 +8211,8 @@ fn ensure_scoped_descrs<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
                 let ext_name = lean_rt::name::to_string(ext_name);
                 if ext_name == "Lean.Meta.instanceExtension" {
                     inst_decode = Some(descr.field(2).addr());
-                    rt.host.exts.inst_add_fn = Some(descr.field(5).addr());
                 } else if ext_name == "Lean.Meta.simpExtension" {
                     simp_decode = Some(descr.field(2).addr());
-                    rt.host.exts.simp_add_fn = Some(descr.field(5).addr());
                 } else if ext_name == "Lean.Elab.macroAttribute" {
                     macro_decode = descr.field(2).closure_info().map(|(f, _, _)| f);
                     macro_add = descr.field(5).closure_info().and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then_some(f));
@@ -8293,12 +8283,10 @@ fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr
         && realize::is_immutable_graph(rt, descr.field(6));
     let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
     let mut states = FxHashMap::default();
-    states.insert(0, (state, State::from(Obj::scalar(0))));
-    let mut simp_inv1 = FxHashMap::default();
-    simp_inv1.insert(0, rustc_hash::FxHashSet::default());
+    states.insert(0, ScopedPrefix { global: state, scoped, deferred: State::from(Obj::scalar(0)) });
     rt.host.exts.scoped_imports.insert(i, ScopedImports {
         global_decode: State::of(decode), global_add: State::of(add), template, insert, pure_closures,
-        states, simp_inv1, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default(),
+        states, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default(),
     });
     if !crate::build::recovery::in_lane() {
         lifetimes::plan_scoped(rt, i, p)?;
@@ -8404,58 +8392,29 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         prefix = rt.host.exts.entry_source(prefix).0;
     }
     let imports = &rt.host.exts.scoped_imports[&i];
-    let (state, deferred) = if in_lane
+    let saved = if in_lane
         && let Some(saved) = rt.host.exts.lane_scoped_states.get(&(i, prefix))
     {
         saved
     } else {
         &imports.states[&prefix]
     };
-    let mut state = state.clone().into_obj();
-    let mut deferred = deferred.clone().into_obj().downcast::<lean_rt::view::List<Any>>().map_err(Trap)?;
+    let mut state = saved.global.clone().into_obj();
+    let mut scoped = saved.scoped.clone().into_obj();
+    let mut deferred = saved.deferred.clone().into_obj().downcast::<lean_rt::view::List<Any>>().map_err(Trap)?;
     let (template, insert, pure_closures) = (imports.template.clone(), imports.insert, imports.pure_closures);
     let decode = imports.global_decode.clone().into_obj();
     let add = imports.global_add.clone().into_obj();
-    let add_addr = add.borrow().addr();
+    let of_olean = descr.field(2);
+    let identity = rt.host.exts.simple_scoped_decode == Some(of_olean.addr());
+    let keyed = of_olean.closure_info().is_some_and(|(f, _, _)| Some(f) == rt.host.exts.keyed_decls_decode_fn);
     let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
-    let is_keyed_decode = decode.borrow().same(descr.field(2)) && decode.borrow().closure_info()
-        .is_some_and(|(f, _, _)| Some(f) == rt.host.exts.keyed_decls_decode_fn);
-    #[derive(Clone, Copy)]
-    enum FastAdd { Simp, Instance, KeyedDecls, Direct(u32), Closure }
-    let fast_add = if rt.host.exts.simp_add_fn == Some(add_addr) {
-        FastAdd::Simp
-    } else if rt.host.exts.inst_add_fn == Some(add_addr) {
-        FastAdd::Instance
-    } else {
-        match add.borrow().closure_info() {
-            Some((fun_id, 2, 0)) => {
-                if Some(fun_id) == rt.find_str("Lean.Meta.SimpTheorems.addSimpEntry") {
-                    FastAdd::Simp
-                } else if Some(fun_id) == rt.find_str("Lean.Meta.addImportedInstanceEntry") {
-                    FastAdd::Instance
-                } else if Some(fun_id) == rt.host.exts.keyed_decls_add_fn {
-                    FastAdd::KeyedDecls
-                } else {
-                    FastAdd::Direct(fun_id)
-                }
-            }
-            _ => FastAdd::Closure,
-        }
-    };
-    let mut inv1_hashes: Option<rustc_hash::FxHashSet<u64>> = if matches!(fast_add, FastAdd::Simp) {
-        if in_lane {
-            rt.host.exts.lane_simp_inv1.get(&(i, prefix))
-                .or_else(|| rt.host.exts.scoped_imports[&i].simp_inv1.get(&prefix))
-                .cloned()
-        } else {
-            rt.host.exts.scoped_imports[&i].simp_inv1.get(&prefix).cloned()
-        }
-    } else {
-        None
-    };
+    let is_keyed_decode = keyed && decode.borrow().same(of_olean);
+    let direct_add = add.borrow().closure_info().and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then_some(f));
     let mut pure = !lean_rt::obj::global_has_impure()
         && pure_closures
         && realize::is_certified(rt, state.borrow())
+        && realize::is_certified(rt, scoped.borrow())
         && realize::is_certified(rt, deferred.borrow().erase());
     let mut epoch = lean_rt::obj::impure_epoch();
     let fast_parser = is_parser
@@ -8472,7 +8431,24 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         for k in 0..entries.array_size() {
             let entry = entries.array_get(k);
             if entry.obj_tag() != 0 {
-                deferred = Obj::<lean_rt::view::List<Any>>::cons(entry.to_owned(), deferred);
+                let alpha = entry.field(1);
+                // Keep insertion order even when only some keyed entries have been decoded.
+                // A cache miss can fail, so run it only after the global fold succeeds.
+                let ready = if !deferred.borrow().is_scalar() {
+                    None
+                } else if identity {
+                    Some(alpha.to_owned())
+                } else if keyed {
+                    rt.host.exts.cached_keyed_decodes.get(&(i, alpha.addr())).cloned().map(State::into_obj)
+                } else {
+                    None
+                };
+                if let Some(beta) = ready {
+                    if pure && !identity && !realize::is_certified(rt, beta.borrow()) { pure = false; }
+                    scoped = helper_obj(rt, insert, [scoped, entry.field(0).to_owned(), beta])?;
+                } else {
+                    deferred = Obj::<lean_rt::view::List<Any>>::cons(entry.to_owned(), deferred);
+                }
                 continue;
             }
             let alpha = entry.field(0);
@@ -8481,53 +8457,14 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     state = super::parser_ext::add_parser_entry_direct(rt, &add, state, alpha, seen)?;
                     continue;
                 }
-                if let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr()).cloned() {
-                    if pure && !realize::is_certified(rt, cached.ref_handle()) {
-                        pure = false;
-                    }
-                    let typed_state = state.downcast::<lean::ParserExtensionState>().map_err(Trap)?;
-                    let typed_entry = cached.ref_handle().downcast::<lean::ParserExtensionEntry>().map_err(Trap)?;
-                    match super::parser_ext::add_entry_core(typed_state, typed_entry, Some(seen))? {
-                        Ok(next) => { state = next.erase(); continue; }
-                        Err(s) => {
-                            let beta = cached.clone().into_obj();
-                            state = rt.apply_obj(add.clone(), [s.erase(), beta])?;
-                            if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
-                            continue;
-                        }
-                    }
-                }
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let beta = est_value_obj(rt, out, "scoped imported entry")?;
                 state = super::parser_ext::add_parser_entry_direct(rt, &add, state, beta.borrow(), seen)?;
                 pure = false;
                 continue;
             }
-            if simple_decode {
-                match fast_add {
-                    FastAdd::Simp => {
-                        rt.host.exts.lazy_tries.folding = true;
-                        let added = super::simp::trie::map::add_simp_entry_direct(rt, state, alpha, inv1_hashes.as_mut());
-                        rt.host.exts.lazy_tries.folding = false;
-                        state = added?;
-                        continue;
-                    }
-                    FastAdd::Instance => {
-                        rt.host.exts.lazy_tries.folding = true;
-                        let added = super::simp::trie::map::add_instance_entry_direct(rt, state, alpha);
-                        rt.host.exts.lazy_tries.folding = false;
-                        state = added?;
-                        continue;
-                    }
-                    _ => {}
-                }
-            }
             let beta = if simple_decode || (is_parser && alpha.obj_tag() < 3) {
                 alpha.to_owned()
-            } else if is_parser
-                && let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr())
-            {
-                cached.clone().into_obj()
             } else if is_keyed_decode
                 && let Some(cached) = rt.host.exts.cached_keyed_decodes.get(&(i, alpha.addr())).cloned()
             {
@@ -8536,6 +8473,8 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 }
                 cached.into_obj()
             } else {
+                // A verified decode may advance the epoch, but it does not certify the preceding insertion.
+                if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let decoded = est_value_obj(rt, out, "scoped imported entry")?;
                 if !single_use && is_keyed_decode && realize::is_certified(rt, alpha) {
@@ -8566,15 +8505,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     decoded
                 }
             };
-            // A simp set's theorem tries take the entry as a lazy subtree: the accumulator is the fold's alone
-            // until it is kept below, and `decode` does not read it.
             rt.host.exts.lazy_tries.folding = true;
-            let added = match fast_add {
-                FastAdd::Simp => super::simp::trie::map::add_simp_entry_direct(rt, state, beta.borrow(), inv1_hashes.as_mut()),
-                FastAdd::Instance => super::simp::trie::map::add_instance_entry_direct(rt, state, beta.borrow()),
-                FastAdd::KeyedDecls => super::keyed_decls::add_entry_direct(rt, &add, state, beta),
-                FastAdd::Direct(f) => rt.call_objs(f, vec![state, beta]),
-                FastAdd::Closure => rt.apply_obj(add.clone(), [state, beta]),
+            let added = match direct_add {
+                Some(f) if Some(f) == rt.host.exts.keyed_decls_add_fn => super::keyed_decls::add_entry_direct(rt, &add, state, beta),
+                Some(f) => rt.call_objs(f, vec![state, beta]),
+                None => rt.apply_obj(add.clone(), [state, beta]),
             };
             rt.host.exts.lazy_tries.folding = false;
             state = added?;
@@ -8582,46 +8517,28 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         if pure && lean_rt::obj::impure_epoch() != epoch {
             pure = false;
         }
-        if in_lane {
-            if next == key && !do_finalize {
-                super::simp::trie::lazy::seal(rt)?;
-                if pure && !lean_rt::obj::global_has_impure() {
-                    realize::certify_pure_root(rt, state.borrow());
-                    realize::certify_pure_root(rt, deferred.borrow().erase());
-                }
-                rt.host.exts.lane_scoped_states.insert((i, next), (State::from(state.clone()), State::from(deferred.clone().erase())));
-                if let Some(set) = &inv1_hashes {
-                    rt.host.exts.lane_simp_inv1.insert((i, next), set.clone());
-                }
-            }
-        } else if rt.host.exts.single_module_mode {
-            if next == key && !do_finalize {
-                super::simp::trie::lazy::seal(rt)?;
-                if pure && !lean_rt::obj::global_has_impure() {
-                    realize::certify_pure_root(rt, state.borrow());
-                    realize::certify_pure_root(rt, deferred.borrow().erase());
-                }
-                let saved = (State::from(state.clone()), State::from(deferred.clone().erase()));
-                let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
-                imports.states.insert(next, saved);
-                if let Some(set) = &inv1_hashes {
-                    imports.simp_inv1.insert(next, set.clone());
-                }
-            }
-        } else if next == key
-            || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.is_planned())
+        let checkpoint = if single_use {
+            next == key && !do_finalize
+        } else {
+            next == key || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.is_planned())
                 && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth))
-        {
+        };
+        if checkpoint {
             super::simp::trie::lazy::seal(rt)?;
             if pure && !lean_rt::obj::global_has_impure() {
                 realize::certify_pure_root(rt, state.borrow());
+                realize::certify_pure_root(rt, scoped.borrow());
                 realize::certify_pure_root(rt, deferred.borrow().erase());
             }
-            let saved = (State::from(state.clone()), State::from(deferred.clone().erase()));
-            let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
-            imports.states.insert(next, saved);
-            if let Some(set) = &inv1_hashes {
-                imports.simp_inv1.insert(next, set.clone());
+            let saved = ScopedPrefix {
+                global: State::of(state.borrow()),
+                scoped: State::of(scoped.borrow()),
+                deferred: State::of(deferred.borrow().erase()),
+            };
+            if in_lane {
+                rt.host.exts.lane_scoped_states.insert((i, next), saved);
+            } else {
+                rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, saved);
             }
         }
     }
@@ -8629,18 +8546,19 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         return Ok((State::from(Obj::scalar(0)), pure));
     }
     super::simp::trie::lazy::seal(rt)?;
-    let mut scoped = template.ref_handle().field(1).to_owned();
-    let of_olean = descr.field(2);
-    let identity = rt.host.exts.simple_scoped_decode == Some(of_olean.addr());
     let entries: Vec<_> = deferred.borrow().iter().collect();
     for entry in entries.into_iter().rev() {
         let alpha = entry.field(1);
-        let beta = if identity {
-            alpha.to_owned()
+        let beta = if keyed && let Some(cached) = rt.host.exts.cached_keyed_decodes.get(&(i, alpha.addr())).cloned() {
+            if pure && !realize::is_certified(rt, cached.ref_handle()) { pure = false; }
+            cached.into_obj()
         } else {
             let out = rt.apply_obj(of_olean.to_owned(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
             let decoded = est_value_obj(rt, out, "scoped imported entry")?;
-            if pure && !realize::is_immutable_graph(rt, decoded.borrow()) { pure = false; }
+            if pure {
+                pure = realize::is_immutable_graph(rt, decoded.borrow());
+                epoch = lean_rt::obj::impure_epoch();
+            }
             decoded
         };
         scoped = helper_obj(rt, insert, [scoped, entry.field(0).to_owned(), beta])?;
@@ -9077,9 +8995,9 @@ pub fn finish_terminal_lane_write<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
     forget_record_entries(rt);
 }
 
-pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser: bool) {
+pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_keyed: bool) {
     rt.host.exts.advance_import_plan(module);
-    if !warmed_parser {
+    if !warmed_keyed {
         return;
     }
     rt.host.hs.release_conversions();

@@ -2072,6 +2072,7 @@ fn scoped_imports_decode_after_globals_before_finalization() {
     check_project(&[
         ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/scoped_import_definitions.lean")),
         ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/scoped_import_entries.lean")),
+        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/scoped_import_more.lean")),
         ("CompPoly", include_str!("../fixtures/scoped_import_consumer.lean")),
     ]);
 }

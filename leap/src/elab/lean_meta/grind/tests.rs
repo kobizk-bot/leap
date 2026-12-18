@@ -190,6 +190,20 @@ fn completed_simprocs_match_lean_and_follow_environment_inputs() {
             let next = rt.call_values(f, mk_args(&ctx)).unwrap();
             assert!(same_obj(expected.borrow(), next.borrow()));
             assert!(previous.borrow().field(0).same(next.borrow().field(0)));
+            // A recorded miss for a non-builtin must invalidate the same cache on introduction.
+            let absent = Obj::<lean::Name>::of_str("TestGrindSimproc.missing");
+            rt.host.grind_simprocs.last.as_mut().unwrap().constants.push(super::simprocs::ConstantRead {
+                name: absent.clone(), value: None,
+            });
+            let unchanged = rt.call_values(f, mk_args(&ctx)).unwrap();
+            assert!(next.borrow().field(0).same(unchanged.borrow().field(0)));
+            let name = super::super::syntax::native_name_ref(&mut rt.host, absent.borrow());
+            let ty = rt.elab().m.st.prop();
+            rt.elab().m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+            super::super::env::added_constants(rt, &[name], core_state.borrow()).unwrap();
+            let rebuilt = rt.call_values(f, mk_args(&ctx)).unwrap();
+            assert!(same_obj(expected.borrow(), rebuilt.borrow()));
+            assert!(!unchanged.borrow().field(0).same(rebuilt.borrow().field(0)));
             rt.host.grind_simprocs.clear();
         });
     }).unwrap().join().unwrap();

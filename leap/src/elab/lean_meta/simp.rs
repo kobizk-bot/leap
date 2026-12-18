@@ -1789,7 +1789,7 @@ fn contextual_theorems<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut SimpCtx, e: &SimpEn
         }
     };
     for thm in callback_theorems(rt, ctx, start, roots)? {
-        first = trie::map::add_theorem_ref(rt, first, thm.borrow(), None)?;
+        first = trie::map::add_theorem_ref(rt, first, thm.borrow())?;
     }
     let mut full = base.clone();
     if full.borrow().is_empty() {
