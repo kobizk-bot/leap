@@ -12813,9 +12813,9 @@ pub(super) fn imported_parser_first_tokens<C: Core>(
         })
     } else {
         let owner_str = rt.elab().m.st_ref().names.display(owner);
-        if let Some(&id) = rt.host.exts.module_names.ids.get(&owner_str) {
+        if let Some(&id) = rt.host.exts.module_names.ids.get(owner_str.as_str()) {
             Some((Src::Build(owner, id), true))
-        } else if let Some(&i) = rt.host.exts.module_indices.get(&owner_str) {
+        } else if let Some(&i) = rt.host.exts.module_indices.get(owner_str.as_str()) {
             Some((Src::Image(i as u32), true))
         } else {
             None
