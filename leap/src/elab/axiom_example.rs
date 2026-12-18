@@ -177,6 +177,8 @@ impl<C: Core> Elab<C> {
         self.set_exporting(false);
         self.with_discarded_environment(|me| {
             me.in_example = true;
+            let errors_before = me.messages.own_errors();
+            let had_error_before = me.has_errors()?;
             let r = f(me).and_then(|()| me.after_compilation());
             // Check an elaborated example before discarding its environment, matching Lean's `elabMutualDef` +
             // `addDecl` (which still runs kernel checking unless `debug.skipKernelTC` is set, even when earlier
@@ -186,10 +188,14 @@ impl<C: Core> Elab<C> {
             r.and_then(|()| {
                 if !check {
                     Ok(())
-                } else if me.m.opts().elab_async {
-                    me.in_task_log(|me| me.report_command_kernel_refusals(0))
                 } else {
-                    me.report_command_kernel_refusals(0)
+                    let prior_example_error =
+                        me.messages.own_errors() > errors_before || (!had_error_before && me.has_errors()?);
+                    if me.m.opts().elab_async {
+                        me.in_task_log(|me| me.report_command_kernel_refusals_with_prior(0, prior_example_error))
+                    } else {
+                        me.report_command_kernel_refusals_with_prior(0, prior_example_error)
+                    }
                 }
             })
         })

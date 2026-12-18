@@ -739,7 +739,7 @@ impl<C: Core> Elab<C> {
         match self.mvar_refl(g) {
             Ok(()) => Ok(None),
             Err(e) => {
-                let _ = e.into_caught()?;
+                let _ = e.into_caught().map_err(crate::meta::Runtime::raise)?;
                 self.restore_elab(&saved);
                 Ok(Some(g))
             }

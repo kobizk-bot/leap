@@ -581,12 +581,18 @@ impl<C: Core> Elab<C> {
     /// checking task, whose kernel error is the command's message. Each is logged at its declaration (not after a
     /// parse error, whose log discards it) and replaced in the command's constants as at the module's kernel mark.
     pub(crate) fn report_command_kernel_refusals(&mut self, from: usize) -> R<()> {
+        self.report_command_kernel_refusals_with_prior(from, false)
+    }
+
+    /// Like [`Self::report_command_kernel_refusals`], carrying whether an enclosing `example` already logged an
+    /// elaboration error before an isolated `Elab.async` task log reset `own_errors()` to 0.
+    pub(crate) fn report_command_kernel_refusals_with_prior(&mut self, from: usize, prior_example_error: bool) -> R<()> {
         let names: Vec<crate::name::Name> = self.effects.consts.get(from..).unwrap_or_default().iter().map(|c| c.name).collect();
         if names.is_empty() {
             return Ok(());
         }
         let refusals = self.m.kernel_refusals_of(&names)?;
-        self.report_command_kernel_refusal_list(refusals)
+        self.report_command_kernel_refusal_list(refusals, prior_example_error)
     }
 
     /// Log and apply fallbacks for a command's drained kernel refusals. If a non-suppressed refusal
@@ -598,7 +604,11 @@ impl<C: Core> Elab<C> {
     /// in exit 0 or a published artifact. Restoring the message log after the error was logged
     /// (as `#guard_msgs` does when asserting a refusal) leaves it out of
     /// `suppressed_kernel_refusals`, while `#print axioms` still shows the fallback axiom.
-    fn report_command_kernel_refusal_list(&mut self, refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
+    fn report_command_kernel_refusal_list(
+        &mut self,
+        refusals: Vec<crate::kernel::worker::Refusal>,
+        prior_example_error: bool,
+    ) -> R<()> {
         for r in refusals {
             let name = r.name(self.m.st());
             if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
@@ -609,9 +619,9 @@ impl<C: Core> Elab<C> {
                 self.realized_kernel_groups[gid].reported = true;
             }
             let before_errors = self.messages.own_errors();
+            let had_own_error = before_errors > 0 || (self.in_example && prior_example_error);
             if !self.suppressed_decls.contains(&name) {
                 let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
-                let had_own_error = before_errors > 0;
                 let logged = match &r.report {
                     Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
                     None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
@@ -620,7 +630,7 @@ impl<C: Core> Elab<C> {
                     self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?;
                 }
             }
-            if self.messages.own_errors() == before_errors && (!self.in_example || before_errors == 0) {
+            if self.messages.own_errors() == before_errors && !(self.in_example && had_own_error) {
                 let summary = format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message);
                 self.messages.push_suppressed_kernel_refusal(summary);
             }
@@ -916,11 +926,40 @@ mod tests {
             report: Some(report),
             fallback: Fallback::AtType,
         }];
-        el.report_command_kernel_refusal_list(refusals).unwrap();
+        el.report_command_kernel_refusal_list(refusals, false).unwrap();
         assert_eq!(el.messages.own_errors(), 1, "forwarded command refusal must log an error in its own log");
         let logged: Vec<_> = el.messages.iter().collect();
         assert_eq!(logged[0].text(), "(kernel) type mismatch");
         assert!(matches!(el.effects.consts[0].kind, crate::env::Kind::Axiom));
+    }
+
+    #[test]
+    fn report_command_kernel_refusals_respects_prior_example_error_in_isolated_task_log() {
+        use crate::kernel::worker::{Fallback, Refusal, wire_name};
+        use crate::syntax::{Info, Node};
+        let mut el = elab();
+        let prop = el.m.st.prop();
+        let at = Syntax::with_info(Node::Atom("example".into()), Info::Synth { pos: 2, end: 9, canonical: true });
+        let n = el.m.st.names.of("_example");
+        el.in_example = true;
+        el.decl_refs.insert(n, at);
+        el.effects.consts.push(crate::env::Const { name: n, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone }, unsafe_: false });
+        // Simulate an isolated async task log (`own_errors() == 0`) where `log_at` suppressed the refusal.
+        el.suppress_elab_errors = true;
+        let wire = wire_name(&el.m.st.names, n);
+        let mk_refusal = || Refusal {
+            name: wire.clone(),
+            message: "type mismatch".into(),
+            report: None,
+            fallback: Fallback::AtType,
+        };
+        el.report_command_kernel_refusal_list(vec![mk_refusal()], true).unwrap();
+        assert_eq!(el.messages.own_errors(), 0);
+        assert!(el.messages.suppressed_kernel_refusals.is_empty(), "prior example error must not push suppressed refusal");
+
+        // Without a prior example error, a suppressed refusal must still be recorded.
+        el.report_command_kernel_refusal_list(vec![mk_refusal()], false).unwrap();
+        assert_eq!(el.messages.suppressed_kernel_refusals.len(), 1);
     }
 
 }
