@@ -128,7 +128,7 @@ impl<C: Core> Elab<C> {
         self.mk_const_app("And", &[], &[a, b])
     }
 
-    fn and_proj(&mut self, i: u32, e: Expr) -> Expr {
+    fn str_lit_and_proj(&mut self, i: u32, e: Expr) -> Expr {
         let and = self.m.n("And");
         self.m.st().mk(E::Proj(and, ProjIndex::Small(i), e))
     }
@@ -177,10 +177,10 @@ impl<C: Core> Elab<C> {
         loop {
             let Some(args) = self.match_app(ty, and, 2) else { break };
             let (lit, n) = self.str_lit_code_of_fact(args[0]);
-            let p0 = self.and_proj(0, proof);
+            let p0 = self.str_lit_and_proj(0, proof);
             codes.insert(lit, (n, p0));
             ty = args[1];
-            proof = self.and_proj(1, proof);
+            proof = self.str_lit_and_proj(1, proof);
         }
         let (lit, n) = self.str_lit_code_of_fact(ty);
         codes.insert(lit, (n, proof));
@@ -497,10 +497,10 @@ impl<C: Core> Elab<C> {
                 let lit2 = chain.lits[j].clone();
                 let b = self.mk_str_lit(&lit2);
                 let ne = self.mk_str_lit_ne_proof(&codes, a, b, &lit, &lit2)?;
-                let p1 = self.and_proj(1, proof);
+                let p1 = self.str_lit_and_proj(1, proof);
                 proof = self.m.st().app(p1, ne);
             }
-            let p0 = self.and_proj(0, proof);
+            let p0 = self.str_lit_and_proj(0, proof);
             let refl = self.mk_eq_refl(a)?;
             let v = self.m.st().app(p0, refl);
             self.m.assign(g, v);
@@ -533,7 +533,7 @@ impl<C: Core> Elab<C> {
         }
         let mut proof = mk_chain_thm(self)?;
         for h in hs {
-            let p1 = self.and_proj(1, proof);
+            let p1 = self.str_lit_and_proj(1, proof);
             proof = self.m.st().app(p1, h);
         }
         self.m.assign(g, proof);
