@@ -84,7 +84,6 @@ pub(super) struct ScopedPlan {
 }
 
 impl ScopedPlan {
-    pub(super) fn is_planned(&self) -> bool { self.planned }
     pub(super) fn checkpoint(&self, key: usize, depth: usize) -> bool {
         if self.planned { self.checkpoints.contains(&key) } else { depth % 32 == 0 }
     }
@@ -269,7 +268,7 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     let before: FxHashSet<usize> = rt.host.exts.scoped_imports.get(&i)
         .map(|im| im.states.keys().copied().collect())
         .unwrap_or_default();
-    let (fin, _) = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, true, |_, m, private| {
+    let (fin, _) = import_work(rt, |rt| scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.ref_handle(), layer, |_, m, private| {
         Ok(table.get(m, private).unwrap_or_else(Persistent::empty_array).get())
     }))?;
     if let Some(last) = rt.host.exts.import_plan.last_reader(layer) {
@@ -362,7 +361,7 @@ pub(in crate::elab::lean_meta) fn warm_source_map_base<C: Core>(rt: &mut Rt<H<C>
 
 /// Select a small covering set of targets from `targets` whose views together cover all dependency images
 /// exporting `Lean.Parser.parserExtension` entries that are imported by at least two targets.
-pub(in crate::elab::lean_meta) fn parser_decode_cover_targets<C: Core>(
+pub(in crate::elab::lean_meta) fn shared_image_cover_targets<C: Core>(
     rt: &mut Rt<H<C>>,
     e: &crate::elab::Elab<crate::meta::Meta>,
     targets: &[u32],
@@ -952,7 +951,7 @@ mod tests {
                     for &(module, private) in order {
                         target = rt.host.exts.imports.extend(target, ImportSource::Image(rt.host.exts.module_indices[module], private));
                     }
-                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, true, |_, m, private| {
+                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.ref_handle(), target, |_, m, private| {
                         Ok(table.get(m, private).expect("test entries").get())
                     }).unwrap();
                     let entries = Obj::array(arrays.iter().map(|p| p.get().to_owned()));

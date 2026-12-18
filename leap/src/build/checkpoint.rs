@@ -1596,7 +1596,7 @@ impl<'a> Zygote<'a> {
             crate::elab::lean_meta::warm_import_settings(&mut self.cx.e, common);
         }
         let mut entered_target = None;
-        for target in crate::elab::lean_meta::parser_decode_cover_targets(&self.cx.e, &unpublished) {
+        for target in crate::elab::lean_meta::shared_image_cover_targets(&self.cx.e, &unpublished) {
             if entered_target != Some(target) {
                 let mod_name = self.cx.e.m.modules.as_ref().expect("the build's modules").name(target);
                 super::driver::enter_module_name(self.cx, mod_name);

@@ -3375,10 +3375,10 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
 
 /// Target views covering shared dependency images with parser entries. The zygote uses these
 /// views to prepare keyed declarations and source maps.
-pub fn parser_decode_cover_targets(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<u32> {
+pub fn shared_image_cover_targets(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<u32> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
-    env::lifetimes::parser_decode_cover_targets(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
-        eprintln!("the lanes' parser decode cover: {t}");
+    env::lifetimes::shared_image_cover_targets(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
+        eprintln!("the lanes' shared image cover: {t}");
         Vec::new()
     })
 }

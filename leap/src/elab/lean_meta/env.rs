@@ -1187,7 +1187,6 @@ pub struct Exts {
     lane_ignore_zygote_deps: bool,
     lane_invalidated_deps: rustc_hash::FxHashSet<usize>,
     lane_dependency_states: FxHashMap<(usize, usize), State>,
-    lane_scoped_states: FxHashMap<(usize, usize), ScopedPrefix>,
     lane_scoped_finalized: FxHashMap<(usize, usize), State>,
     lane_published_layer: FxHashMap<usize, usize>,
     lane_entry_keys: FxHashMap<usize, lifetimes::LayerKeys>,
@@ -1507,9 +1506,6 @@ impl Exts {
             });
             let project_keys = &self.project_entry_keys;
             let lane_project_keys = &self.lane_project_entry_keys;
-            self.lane_scoped_states.retain(|&(_, key), _| {
-                !project_keys.contains(&key) && !lane_project_keys.contains(&key)
-            });
             self.lane_scoped_finalized.retain(|&(_, key), _| {
                 !project_keys.contains(&key) && !lane_project_keys.contains(&key)
             });
@@ -8303,7 +8299,7 @@ fn scoped_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
 fn scoped_globals<'a, C: Core>(rt: &Rt<H<C>>, descr: Ref<'a>) -> Option<[Ref<'a>; 3]> {
     let globals = descr.field(9);
     let (f, 9, 6) = globals.closure_info()? else { return None };
-    if rt.find_str("Lean.ScopedEnvExtension.addImportedGlobals._boxed") != Some(f) {
+    if f != rt.find_str("Lean.ScopedEnvExtension.addImportedGlobals._boxed").expect("scoped global fold") {
         return None;
     }
     let [_, _, _, initial, decode, add] = globals.children_slice() else { return None };
@@ -8347,9 +8343,9 @@ fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr
 
 /// Lean's `ScopedEnvExtension.addImportedFn`: fold globals, decode the scoped entries against that
 /// completed accumulator, then finalize. A prefix can share the raw scoped entries across import views.
-fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref<'_>, target: usize, do_finalize: bool, mut image: impl FnMut(&mut Rt<H<C>>, usize, bool) -> R<Ref<'static>>) -> R<(State, bool)> {
+fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref<'_>, target: usize, mut image: impl FnMut(&mut Rt<H<C>>, usize, bool) -> R<Ref<'static>>) -> R<(State, bool)> {
     let i = ext_idx(p.field(0));
-    if do_finalize && let Some(state) = rt.host.exts.dependency_state_get((target, i)) {
+    if let Some(state) = rt.host.exts.dependency_state_get((target, i)) {
         let pure = realize::is_certified(rt, state.ref_handle());
         return Ok((state, pure));
     }
@@ -8424,7 +8420,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         }
         key
     };
-    if do_finalize && let Some(state) = rt.host.exts.lane_scoped_finalized.get(&(i, key))
+    if let Some(state) = rt.host.exts.lane_scoped_finalized.get(&(i, key))
         .or_else(|| rt.host.exts.scoped_imports[&i].finalized.get(&key)).cloned()
     {
         rt.host.exts.dependency_state_insert((target, i), state.clone());
@@ -8435,20 +8431,12 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     // 32nd non-empty source. Intermediate folds can update exclusive accumulators as Lean's addImportedFn does.
     let mut pending = Vec::new();
     let mut prefix = key;
-    while !rt.host.exts.scoped_imports[&i].states.contains_key(&prefix)
-        && (!in_lane || !rt.host.exts.lane_scoped_states.contains_key(&(i, prefix)))
-    {
+    let imports = &rt.host.exts.scoped_imports[&i];
+    while !imports.states.contains_key(&prefix) {
         pending.push(prefix);
         prefix = rt.host.exts.entry_source(prefix).0;
     }
-    let imports = &rt.host.exts.scoped_imports[&i];
-    let saved = if in_lane
-        && let Some(saved) = rt.host.exts.lane_scoped_states.get(&(i, prefix))
-    {
-        saved
-    } else {
-        &imports.states[&prefix]
-    };
+    let saved = &imports.states[&prefix];
     let mut state = saved.global.clone().into_obj();
     let mut scoped = saved.scoped.clone().into_obj();
     let mut deferred = saved.deferred.clone().into_obj().downcast::<lean_rt::view::List<Any>>().map_err(Trap)?;
@@ -8458,7 +8446,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     let of_olean = descr.field(2);
     let identity = rt.host.exts.simple_scoped_decode == Some(of_olean.addr());
     let keyed = of_olean.closure_info().is_some_and(|(f, _, _)| Some(f) == rt.host.exts.keyed_decls_decode_fn);
-    let simple_decode = rt.host.exts.simple_scoped_decode == Some(decode.borrow().addr());
     let is_keyed_decode = keyed && decode.borrow().same(of_olean);
     let direct_add = add.borrow().closure_info().and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then_some(f));
     let mut pure = !lean_rt::obj::global_has_impure()
@@ -8513,9 +8500,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 pure = false;
                 continue;
             }
-            let beta = if simple_decode || (is_parser && alpha.obj_tag() < 3) {
-                alpha.to_owned()
-            } else if is_keyed_decode
+            let beta = if is_keyed_decode
                 && let Some(cached) = rt.host.exts.cached_keyed_decodes.get(&(i, alpha.addr())).cloned()
             {
                 if pure && !realize::is_certified(rt, cached.ref_handle()) {
@@ -8567,13 +8552,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         if pure && lean_rt::obj::impure_epoch() != epoch {
             pure = false;
         }
-        let checkpoint = if single_use {
-            next == key && !do_finalize
-        } else {
-            next == key || ((do_finalize || rt.host.exts.scoped_imports[&i].lifetime.is_planned())
-                && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth))
-        };
-        if checkpoint {
+        if !single_use && (next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth)) {
             super::simp::trie::lazy::seal(rt)?;
             if pure && !lean_rt::obj::global_has_impure() {
                 realize::certify_pure_root(rt, state.borrow());
@@ -8585,15 +8564,8 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 scoped: State::of(scoped.borrow()),
                 deferred: State::of(deferred.borrow().erase()),
             };
-            if in_lane {
-                rt.host.exts.lane_scoped_states.insert((i, next), saved);
-            } else {
-                rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, saved);
-            }
+            rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, saved);
         }
-    }
-    if !do_finalize {
-        return Ok((State::from(Obj::scalar(0)), pure));
     }
     super::simp::trie::lazy::seal(rt)?;
     let entries: Vec<_> = deferred.borrow().iter().collect();
@@ -8603,6 +8575,8 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             if pure && !realize::is_certified(rt, cached.ref_handle()) { pure = false; }
             cached.into_obj()
         } else {
+            // A successful decode only certifies its own output. Check the preceding insertion first.
+            if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
             let out = rt.apply_obj(of_olean.to_owned(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
             let decoded = est_value_obj(rt, out, "scoped imported entry")?;
             if pure {
@@ -8835,7 +8809,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     let (mut st, mut pure) = if let Some(descr) = fold {
         let target = scoped_layer.expect("scoped import layer");
         let empty = Persistent::empty_array().get();
-        let (st, pure) = scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.borrow(), target, true, |_, m, private| {
+        let (st, pure) = scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.borrow(), target, |_, m, private| {
             Ok(image_table.get(m, private).map_or(empty, Persistent::get))
         })?;
         (st.into_obj(), pure)
@@ -12835,7 +12809,6 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     let parser_i = rt.host.exts.parser_ext_idx;
     if let Some(pi) = parser_i {
         rt.host.exts.scoped_imports.remove(&pi);
-        rt.host.exts.lane_scoped_states.retain(|&(j, _), _| j != pi);
         rt.host.exts.lane_scoped_finalized.retain(|&(j, _), _| j != pi);
         rt.host.exts.lane_published_layer.remove(&pi);
     }
@@ -14423,7 +14396,7 @@ mod import_tests {
         }
     }
 
-    /// Whether `a` and `b` are equal values: the same constructors, scalars, arrays, strings and numbers.
+    /// Whether `a` and `b` are equal values: the same constructors, scalars, arrays, closures, strings and numbers.
     pub(super) fn same(a: Ref<'_>, b: Ref<'_>) -> bool {
         let mut todo = vec![(a, b)];
         while let Some((a, b)) = todo.pop() {
@@ -14438,6 +14411,10 @@ mod import_tests {
                 (ObjKind::Array, ObjKind::Array) => {
                     if a.array_size() != b.array_size() { return false; }
                     for i in 0..a.array_size() { todo.push((a.array_get(i), b.array_get(i))); }
+                }
+                (ObjKind::Closure, ObjKind::Closure) => {
+                    if a.closure_info() != b.closure_info() { return false; }
+                    todo.extend(a.children().zip(b.children()));
                 }
                 (ObjKind::String, ObjKind::String) => if a.str() != b.str() { return false },
                 (ObjKind::BigNum, ObjKind::BigNum) => {
@@ -14564,6 +14541,109 @@ mod import_tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn scoped_prefix_replays_deferred_entries_against_the_completed_state() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            // The IR comes from the toolchain. Give evalConstCheck the matching declaration types.
+            let tactics = ["Lean.Elab.Tactic.evalSkip", "Lean.Elab.Tactic.evalDone", "Lean.Elab.Tactic.evalAssumption"];
+            let tactic = e.m.st.names.of("Lean.Elab.Tactic.Tactic");
+            let ty = e.m.st.cnst(tactic, &[]);
+            for decl in tactics {
+                let name = e.m.st.names.of(decl);
+                e.m.add_const(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+            }
+            layer.rt.with_test_elab(&mut e, |rt| {
+                let registered = lean_rt::calls::pexts_ref(rt).unwrap().borrow().get_owned().erase();
+                let registered = registered.borrow();
+                let ext = |name: &str| (0..registered.array_size()).map(|k| registered.array_get(k))
+                    .find(|p| name_text(p.field(1)) == name).expect("test extension");
+                let env = environment(rt, Name::ANON).unwrap();
+                let opts = lean_rt::calls::options_empty(rt).unwrap();
+                let ctx = Obj::ctor(0, [env.into_obj(), opts.erase()], 0);
+                let first = rt.host.exts.imports.extend(0, ImportSource::Image(0, false));
+                let second = rt.host.exts.imports.extend(first, ImportSource::Image(1, false));
+                let ns = Obj::<lean::Name>::of_str("ImportTest");
+                let scoped = |e| Obj::<lean::ScopedEntry<Any>>::scoped(ns.clone(), e).erase();
+                let global = |e| Obj::<lean::ScopedEntry<Any>>::global(e).erase();
+
+                // A lazy scoped parser captures the category table of the complete global fold.
+                let p = ext("Lean.Parser.parserExtension");
+                let i = ext_idx(p.field(0));
+                let descr = scoped_descr(rt, i).unwrap().unwrap();
+                let to_entry = descr.ref_handle().field(3);
+                let info = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0), Obj::<lean::FirstTokens>::unknown().erase()], 0);
+                let parser = Obj::<lean::ParserExtensionEntry>::parser(Obj::of_str("term"), Obj::of_str("ImportTest.parser"),
+                    true, Obj::ctor(0, [info, Obj::scalar(0)], 0), Obj::small(1024));
+                let category = Obj::<lean::ParserExtensionEntry>::category(Obj::of_str("newCategory"), Obj::of_str("ImportTest.newCategory"), 0);
+                let a = Obj::array([scoped(rt.apply_obj(to_entry.to_owned(), [parser.erase()]).unwrap())].into_iter()).persist();
+                let b = Obj::array([global(rt.apply_obj(to_entry.to_owned(), [category.erase()]).unwrap())].into_iter()).persist();
+                let image = |_: &mut Rt<H<Native>>, m: usize, _| Ok([a, b][m]);
+                let mut previous = None;
+                for target in [first, second] {
+                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), target, image).unwrap();
+                    let key = rt.host.exts.cached_entry_key(i, target).unwrap();
+                    let prefix = &rt.host.exts.scoped_imports[&i].states[&key];
+                    let deferred = prefix.deferred.ref_handle();
+                    assert!(deferred.field(0).same(a.array_get(0)) && deferred.field(1).is_scalar());
+                    let categories = prefix.global.ref_handle().downcast::<lean::ParserExtensionState>().unwrap().categories();
+                    assert_ne!(previous.replace(categories.addr()), Some(categories.addr()));
+                    let mut todo = vec![got.ref_handle().field(1)];
+                    let mut captures = 0;
+                    while let Some(node) = todo.pop() {
+                        if let GraphNode::Thunk = node.graph_node() {
+                            let (_, fun) = node.cell_contents().unwrap();
+                            assert!(fun.unwrap().borrow().children().any(|o| o.same(categories.erase())));
+                            captures += 1;
+                        } else {
+                            todo.extend(node.children());
+                        }
+                    }
+                    assert!(captures > 0);
+                }
+
+                // A keyed cache hit after a miss must not be inserted ahead of the deferred entry.
+                let p = ext("Lean.Elab.Tactic.tacticElabAttribute");
+                let i = ext_idx(p.field(0));
+                let descr = scoped_descr(rt, i).unwrap().unwrap();
+                let [_, decode, _] = scoped_globals(rt, descr.ref_handle()).unwrap();
+                assert!(decode.same(descr.ref_handle().field(2)));
+                assert_eq!(Some(decode.closure_info().unwrap().0), rt.host.exts.keyed_decls_decode_fn);
+                let alpha = |decl| Obj::ctor(0, [ns.clone().erase(), Obj::<lean::Name>::of_str(decl).erase()], 0);
+                let a = Obj::array([scoped(alpha(tactics[0])), scoped(alpha(tactics[1]))].into_iter()).persist();
+                let b = Obj::array([scoped(alpha(tactics[2]))].into_iter()).persist();
+                for entry in [a.array_get(0), b.array_get(0)] {
+                    let value = entry.field(1);
+                    let out = rt.apply_obj(decode.to_owned(), [Obj::scalar(0), value.to_owned(), ctx.clone(), Obj::scalar(0)]).unwrap();
+                    let decoded = est_value_obj(rt, out, "keyed decode").unwrap();
+                    rt.host.exts.cached_keyed_decodes.insert((i, value.addr()), State::from(decoded));
+                }
+                let image = |_: &mut Rt<H<Native>>, m: usize, _| Ok([a, b][m]);
+                let mut tail = None;
+                for target in [first, second] {
+                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), target, image).unwrap();
+                    let key = rt.host.exts.cached_entry_key(i, target).unwrap();
+                    let deferred = rt.host.exts.scoped_imports[&i].states[&key].deferred.ref_handle();
+                    if target == first {
+                        assert!(deferred.field(0).same(a.array_get(1)) && deferred.field(1).is_scalar());
+                        tail = Some(deferred.addr());
+                    } else {
+                        assert!(deferred.field(0).same(b.array_get(0)));
+                        assert_eq!(Some(deferred.field(1).addr()), tail);
+                    }
+                    let entries = Obj::array([a, b].into_iter().take(if target == first { 1 } else { 2 }).map(|x| x.to_owned()));
+                    let out = rt.apply_obj(p.field(2).to_owned(), [entries, ctx.clone(), Obj::scalar(0)]).unwrap();
+                    let expected = est_value_obj(rt, out, "keyed import").unwrap();
+                    assert!(same(got.ref_handle().field(1), expected.borrow().field(1)));
+                }
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn scoped_import_prefixes_equal_lean_import_callback() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
@@ -14607,7 +14687,7 @@ mod import_tests {
                     for (target, arrays) in [(first, vec![a]), (second, vec![a, b]), (alternate, vec![a]),
                         (after_gap, vec![a, b]), (reverse, vec![b, a])] {
                         rt.host.exts.dependency_layer = target;
-                        let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
+                        let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, image).unwrap();
                         if target == first { first_state = Some(got.clone()); }
                         if target == alternate { assert_eq!(Some(got.addr()), first_state.as_ref().map(|s| s.addr())); }
                         let expected = reference(rt, &arrays, "reference import");
@@ -14624,7 +14704,7 @@ mod import_tests {
                     for (target, count, extra) in [(prefixes[128], 128, false), (prefixes[103], 103, false), (branch, 99, true)] {
                         let mut arrays: Vec<_> = (0..count).map(|k| if k % 2 == 0 { a } else { b }).collect();
                         if extra { arrays.push(a); }
-                        let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, true, image).unwrap();
+                        let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, target, image).unwrap();
                         let expected = reference(rt, &arrays, "reference long import");
                         assert!(same(got.ref_handle(), expected.borrow()));
                     }
@@ -14634,14 +14714,14 @@ mod import_tests {
                     let module = rt.host.exts.intern_module("ImportTest.project");
                     rt.host.exts.module_entries.insert(module, [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
                     let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
-                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
+                    let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, image).unwrap();
                     let dependency = rt.host.exts.dependency_states[&(second, i)].addr();
                     let expected = reference(rt, &[a, b, b], "reference project import");
                     rt.host.exts.forget_project_imports();
                     assert_eq!(rt.host.exts.dependency_states[&(second, i)].addr(), dependency);
                     assert!(!rt.host.exts.dependency_states.contains_key(&(project, i)));
                     assert!(same(got.ref_handle(), expected.borrow()));
-                    let (rebuilt, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
+                    let (rebuilt, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, image).unwrap();
                     assert!(same(rebuilt.ref_handle(), expected.borrow()));
                 }
             });
