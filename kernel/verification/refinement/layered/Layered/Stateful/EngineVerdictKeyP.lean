@@ -40,6 +40,8 @@ instance : Fits nbe.Engine.conv_lambdas.closure :=
   ⟨fun k c => Fits.fits k c.2.2.1⟩
 instance : Fits nbe.Engine.conv_pis.closure :=
   ⟨fun k c => Fits.fits k c.2.2.1⟩
+instance : Fits nbe.Engine.conv_structure_eta.closure :=
+  ⟨fun k c => Fits.fits k c.2.2.2.2.2.1⟩
 
 abbrev EIn := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 abbrev EOut := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out

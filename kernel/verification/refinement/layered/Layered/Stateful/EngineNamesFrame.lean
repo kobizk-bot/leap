@@ -39,9 +39,15 @@ instance : KeepsNames nbe.diagnostic.PendingDiagnostic := ⟨fun c d => DiagKind
 instance : KeepsNames nbe.reduction.ReductionCheckpoint := ⟨fun c cp => SlotNamesIn c.count cp.vals⟩
 instance : KeepsNames nbe.Engine.conv_lambdas.closure := ⟨fun c x => KeepsNames.keeps c x.2.2.1⟩
 instance : KeepsNames nbe.Engine.conv_pis.closure := ⟨fun c x => KeepsNames.keeps c x.2.2.1⟩
+/-- The structure-eta closure keeps its engine and the structure's name. -/
+def StructureEtaClosureNamesIn (c : NamesFrameContext) (x : nbe.Engine.conv_structure_eta.closure) : Prop :=
+  KeepsNames.keeps c x.2.2.2.2.2.1 ∧ x.2.2.2.2.2.2.2.1.val < c.count
+instance : KeepsNames nbe.Engine.conv_structure_eta.closure := ⟨StructureEtaClosureNamesIn⟩
 instance : KeepsNames (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) :=
   ⟨fun c f => ∀ x, KeepsNames.keeps c x → KeepsNames.keeps c (f x)⟩
 instance : KeepsNames (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) :=
+  ⟨fun c f => ∀ x, KeepsNames.keeps c x → KeepsNames.keeps c (f x)⟩
+instance : KeepsNames (nbe.Engine.conv_structure_eta.closure → nbe.Engine.conv_structure_eta.closure) :=
   ⟨fun c f => ∀ x, KeepsNames.keeps c x → KeepsNames.keeps c (f x)⟩
 instance {α β : Type} [KeepsNames α] [KeepsNames β] : KeepsNames (α × β) :=
   ⟨fun c p => KeepsNames.keeps c p.1 ∧ KeepsNames.keeps c p.2⟩
@@ -135,7 +141,9 @@ def nameArgs : List (Name × List Nat) :=
    (`Proof.Core.major_premise_loop, [3]),
    (`Proof.Core.structure_eta, [1]),
    (`Proof.Core.structure_eta_loop, [2]),
-   (`Proof.Core.conv_structure_eta_loop, [3]),
+   (`Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop, [3]),
+   (`Proof.Core.conv_structure_fields_loop, [3]),
+   (`Proof.Core.conv_structure_fields, [3]),
    (`Proof.Core.iota, [1]),
    (`Proof.Core.quot, [1])]
 
@@ -267,7 +275,7 @@ theorem engine_names_decl_fact (c : NamesFrameContext) {e e' : nbe.Engine} {n : 
 macro "names_simp" loc:(Lean.Parser.Tactic.location)? : tactic =>
   `(tactic| simp only [KeepsNames.keeps, NameResultIn, EngineNamesIn, ViewNamesIn,
     StoreNamesIn, ValNamesIn, HeadNamesIn, UnivNamesIn, DeclNamesIn, FailureNamesOK, DiagKindNamesOK,
-    DiagExprProjIn, Sum.elim_inl, Sum.elim_inr, true_and, and_true, forall_const, implies_true,
+    DiagExprProjIn, StructureEtaClosureNamesIn, Sum.elim_inl, Sum.elim_inr, true_and, and_true, forall_const, implies_true,
     Option.some.injEq, forall_eq', reduceCtorEq, false_implies, Option.getD_some,
     or_false, false_or, Prod.fst, Prod.snd] $[$loc]?)
 

@@ -1762,6 +1762,160 @@ private theorem restrict_checkValueLamDiff_arm {W₀ : Nbe.World} {N : Nat}
     (fun h => (ih5 h hLoc ⟨p_d3.2, p_d4.2⟩).1) (fun h => (ih6 h hLoc ⟨p_d4.2, p_d3.2⟩).1)
     h10 h11 (ih7 hLoc ⟨inBaseEnv_push hσ (inBaseVal_rigidVar p_d3.2), hbodyLt, htbLt⟩).1, trivial⟩
 
+private theorem restrict_spinesApp_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx}
+    {h : CHead} {xs ys : List CVal} {a b : CVal} {dir : Bool}
+    (hLoc : LocalsInBase N Δ) (hh : InBaseHead N h) (hxs : InBaseList N (xs ++ [a]))
+    (hys : InBaseList N (ys ++ [b]))
+    (ih1 : LocalsInBase N Δ → InBaseHead N h ∧ InBaseList N xs ∧ InBaseList N ys →
+      Derives W₀ Δ (.spines h xs ys) ∧ True)
+    (ih2 : dir = true → LocalsInBase N Δ → InBaseVal N a ∧ InBaseVal N b → Derives W₀ Δ (.conv a b) ∧ True)
+    (ih3 : dir = false → LocalsInBase N Δ → InBaseVal N b ∧ InBaseVal N a → Derives W₀ Δ (.conv b a) ∧ True) :
+    Derives W₀ Δ (.spines h (xs ++ [a]) (ys ++ [b])) := by
+  have hxs' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hxs z (List.mem_append_left _ hz)
+  have ha := inBaseList_iff.mp hxs _ (List.mem_append_right _ (.head _))
+  have hys' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hys z (List.mem_append_left _ hz)
+  have hb := inBaseList_iff.mp hys _ (List.mem_append_right _ (.head _))
+  exact .spinesApp (ih1 hLoc ⟨hh, hxs', hys'⟩).1 (fun ht => (ih2 ht hLoc ⟨ha, hb⟩).1)
+    (fun hf => (ih3 hf hLoc ⟨hb, ha⟩).1)
+
+private theorem restrict_convProof_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx} {x y tx ty : CVal} {dir : Bool}
+    (hLoc : LocalsInBase N Δ) (hin : InBaseVal N x ∧ InBaseVal N y)
+    (h1 : ¬ IsTypeOrLit x) (h2 : ¬ IsTypeOrLit y)
+    (ih1 : LocalsInBase N Δ → InBaseVal N x → Derives W₀ Δ (.vtype .io x tx) ∧ InBaseVal N tx)
+    (ih2 : LocalsInBase N Δ → InBaseVal N tx → Derives W₀ Δ (.isProp tx true) ∧ True)
+    (ih3 : LocalsInBase N Δ → InBaseVal N y → Derives W₀ Δ (.vtype .io y ty) ∧ InBaseVal N ty)
+    (ih4 : dir = true → LocalsInBase N Δ → InBaseVal N tx ∧ InBaseVal N ty → Derives W₀ Δ (.conv tx ty) ∧ True)
+    (ih5 : dir = false → LocalsInBase N Δ → InBaseVal N ty ∧ InBaseVal N tx → Derives W₀ Δ (.conv ty tx) ∧ True) :
+    Derives W₀ Δ (.conv x y) := by
+  have p_d1 := ih1 hLoc hin.1
+  have p_d2 := ih2 hLoc p_d1.2
+  have p_d3 := ih3 hLoc hin.2
+  exact .convProof h1 h2 p_d1.1 p_d2.1 p_d3.1 (fun ht => (ih4 ht hLoc ⟨p_d1.2, p_d3.2⟩).1)
+    (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d1.2⟩).1)
+
+private theorem restrict_etaConvFieldsCons_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx}
+    {x : CVal} {induct : U32} {f : Nat} {a p : CVal} {rest : List CVal} {dir : Bool}
+    (hLoc : LocalsInBase N Δ) (hx : InBaseVal N x) (ha : InBaseVal N a) (hrest : InBaseList N rest)
+    (ih1 : LocalsInBase N Δ → InBaseVal N x → Derives W₀ Δ (.project x induct f p) ∧ InBaseVal N p)
+    (ih2 : dir = true → LocalsInBase N Δ → InBaseVal N p ∧ InBaseVal N a → Derives W₀ Δ (.conv p a) ∧ True)
+    (ih3 : dir = false → LocalsInBase N Δ → InBaseVal N a ∧ InBaseVal N p → Derives W₀ Δ (.conv a p) ∧ True)
+    (ih4 : LocalsInBase N Δ → InBaseVal N x ∧ InBaseList N rest →
+      Derives W₀ Δ (.etaConvFields x induct (f + 1) rest) ∧ True) :
+    Derives W₀ Δ (.etaConvFields x induct f (a :: rest)) := by
+  have p_d1 := ih1 hLoc hx
+  exact .etaConvFieldsCons p_d1.1 (fun ht => (ih2 ht hLoc ⟨p_d1.2, ha⟩).1)
+    (fun hf => (ih3 hf hLoc ⟨ha, p_d1.2⟩).1) (ih4 hLoc ⟨hx, hrest⟩).1
+
+private theorem restrict_convUnit_arm {W₁ : Nbe.World} {nd₀ : U32 → Option expr_ast.Node}
+    {sl₀ : U32 → Option level_ast.Univ} {lv₀ : U32 → Option Lvl} {N : Nat} {Δ : Ctx}
+    {x y t : CVal} {i : U32} {is : List Lvl} {targs : List CVal} {d : DeclInfo} {np ni : Usize}
+    {ctors : alloc.vec.Vec U32} {rec refl : Bool} {nst : Usize} {all : alloc.vec.Vec U32} {res idx : U32}
+    {ctor : U32} {cd : DeclInfo} {cparent : U32} {cparams : Usize} {ty : CVal} {dir : Bool}
+    (hLoc : LocalsInBase N Δ) (hin : InBaseVal N x ∧ InBaseVal N y)
+    (h1 : ¬ IsTypeV x) (h2 : ¬ IsTypeV y)
+    (h5 : NonrecStructure W₁ i) (h6 : W₁.decl i = some d)
+    (h7 : d.kind = .Inductive np ni ctors rec refl nst all res idx) (h8 : targs.length = np.val)
+    (h9 : ctors.val[0]? = some ctor) (h10 : W₁.decl ctor = some cd)
+    (h11 : cd.kind = .Constructor cparent cparams 0#usize)
+    (ih1 : LocalsInBase N Δ → InBaseVal N x → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io x t) ∧ InBaseVal N t)
+    (ih2 : LocalsInBase N Δ → InBaseVal N t →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.whnf t (.neutral (.const i is .Inductive) targs)) ∧
+        InBaseVal N (.neutral (.const i is .Inductive) targs))
+    (ih3 : LocalsInBase N Δ → InBaseVal N y → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io y ty) ∧ InBaseVal N ty)
+    (ih4 : dir = true → LocalsInBase N Δ →
+      InBaseVal N (.neutral (.const i is .Inductive) targs) ∧ InBaseVal N ty →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv (.neutral (.const i is .Inductive) targs) ty) ∧ True)
+    (ih5 : dir = false → LocalsInBase N Δ →
+      InBaseVal N ty ∧ InBaseVal N (.neutral (.const i is .Inductive) targs) →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv ty (.neutral (.const i is .Inductive) targs)) ∧ True) :
+    Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv x y) := by
+  have p_d1 := ih1 hLoc hin.1
+  have p_d2 := ih2 hLoc p_d1.2
+  have p_d3 := ih3 hLoc hin.2
+  exact .convUnit h1 h2 p_d1.1 p_d2.1 h5 h6 h7 h8 h9 h10 h11 p_d3.1
+    (fun ht => (ih4 ht hLoc ⟨p_d2.2, p_d3.2⟩).1) (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d2.2⟩).1)
+
+private theorem restrict_etaConv_arm {W₁ : Nbe.World} {nd₀ : U32 → Option expr_ast.Node} {sl₀ : U32 → Option level_ast.Univ}
+    {lv₀ : U32 → Option Lvl} {N : Nat} {Δ : Ctx}
+    {x : CVal} {c : U32} {cus : List Lvl} {yargs : List CVal} {cd : DeclInfo} {induct : U32}
+    {params fields : Usize} {tx ty : CVal} {dir : Bool}
+    (hLoc : LocalsInBase N Δ)
+    (hin : InBaseVal N x ∧ InBaseVal N (.neutral (.const c cus .Constructor) yargs))
+    (h1 : ¬ IsTypeV x) (h2 : W₁.decl c = some cd) (h3 : cd.kind = .Constructor induct params fields)
+    (h4 : NonrecStructure W₁ induct) (h5 : yargs.length = params.val + fields.val)
+    (ih1 : LocalsInBase N Δ → InBaseVal N x → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io x tx) ∧ InBaseVal N tx)
+    (ih2 : LocalsInBase N Δ → InBaseVal N (.neutral (.const c cus .Constructor) yargs) →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty) ∧ InBaseVal N ty)
+    (ih3 : dir = true → LocalsInBase N Δ → InBaseVal N tx ∧ InBaseVal N ty → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv tx ty) ∧ True)
+    (ih4 : dir = false → LocalsInBase N Δ → InBaseVal N ty ∧ InBaseVal N tx → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv ty tx) ∧ True)
+    (ih5 : LocalsInBase N Δ → InBaseVal N x ∧ InBaseList N (yargs.drop params.val) →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConvFields x induct 0 (yargs.drop params.val)) ∧ True) :
+    Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConv x (.neutral (.const c cus .Constructor) yargs)) := by
+  have p_d1 := ih1 hLoc hin.1
+  have p_d2 := ih2 hLoc hin.2
+  exact .etaConv h1 h2 h3 h4 h5 p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1)
+    (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1) (ih5 hLoc ⟨hin.1, inBaseList_drop _ hin.2.2⟩).1
+
+private theorem restrict_etaConvPartial_arm {W₁ : Nbe.World} {nd₀ : U32 → Option expr_ast.Node} {sl₀ : U32 → Option level_ast.Univ}
+    {lv₀ : U32 → Option Lvl} {N : Nat} {Δ : Ctx}
+    {x : CVal} {c : U32} {cus : List Lvl} {yargs : List CVal} {cd : DeclInfo} {induct : U32}
+    {params fields : Usize} {tx ty : CVal} {dir : Bool}
+    (hLoc : LocalsInBase N Δ)
+    (hin : InBaseVal N x ∧ InBaseVal N (.neutral (.const c cus .Constructor) yargs))
+    (h1 : ¬ IsTypeV x) (h2 : W₁.decl c = some cd) (h3 : cd.kind = .Constructor induct params fields)
+    (h4 : NonrecStructure W₁ induct) (h5 : yargs.length < params.val + fields.val)
+    (ih1 : LocalsInBase N Δ → InBaseVal N x → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io x tx) ∧ InBaseVal N tx)
+    (ih2 : LocalsInBase N Δ → InBaseVal N (.neutral (.const c cus .Constructor) yargs) →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty) ∧ InBaseVal N ty)
+    (ih3 : dir = true → LocalsInBase N Δ → InBaseVal N tx ∧ InBaseVal N ty → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv tx ty) ∧ True)
+    (ih4 : dir = false → LocalsInBase N Δ → InBaseVal N ty ∧ InBaseVal N tx → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv ty tx) ∧ True)
+    (ih5 : LocalsInBase N Δ →
+      InBaseVal N x ∧ InBaseVal N (.neutral (.const c cus .Constructor) yargs) ∧ InBaseVal N ty →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConvUnder x (.neutral (.const c cus .Constructor) yargs) ty) ∧ True) :
+    Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConv x (.neutral (.const c cus .Constructor) yargs)) := by
+  have p_d1 := ih1 hLoc hin.1
+  have p_d2 := ih2 hLoc hin.2
+  exact .etaConvPartial h1 h2 h3 h4 h5 p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1)
+    (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1) (ih5 hLoc ⟨hin.1, hin.2, p_d2.2⟩).1
+
+private theorem restrict_etaConvUnderStep_arm {W₁ : Nbe.World} {nd₀ : U32 → Option expr_ast.Node} {sl₀ : U32 → Option level_ast.Univ}
+    {lv₀ : U32 → Option Lvl} {N : Nat} {Δ : Ctx}
+    {x y t P D : CVal} {k : Nat} {x' y' t' : CVal}
+    (hLoc : LocalsInBase N Δ) (hin : InBaseVal N x ∧ InBaseVal N y ∧ InBaseVal N t)
+    (ih1 : LocalsInBase N Δ → InBaseVal N t → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.whnf t P) ∧ InBaseVal N P)
+    (h2 : IsPi P)
+    (ih2 : LocalsInBase N Δ → InBaseVal N P → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.dom P D) ∧ InBaseVal N D)
+    (h4 : x.Below k) (h5 : y.Below k) (h6 : t.Below k) (h7 : P.Below k) (h8 : D.Below k)
+    (ih3 : LocalsInBase N Δ → InBaseVal N x ∧ InBaseVal N (.rigidVar k D) →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.apply x (.rigidVar k D) x') ∧ InBaseVal N x')
+    (ih4 : LocalsInBase N Δ → InBaseVal N y ∧ InBaseVal N (.rigidVar k D) →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.apply y (.rigidVar k D) y') ∧ InBaseVal N y')
+    (ih5 : LocalsInBase N Δ → InBaseVal N P ∧ InBaseVal N (.rigidVar k D) →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.inst P (.rigidVar k D) t') ∧ InBaseVal N t')
+    (ih6 : LocalsInBase N Δ → InBaseVal N x' ∧ InBaseVal N y' ∧ InBaseVal N t' →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConvUnder x' y' t') ∧ True) :
+    Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConvUnder x y t) := by
+  have p_d1 := ih1 hLoc hin.2.2
+  have p_d2 := ih2 hLoc p_d1.2
+  have p_d3 := ih3 hLoc ⟨hin.1, inBaseVal_rigidVar p_d2.2⟩
+  have p_d4 := ih4 hLoc ⟨hin.2.1, inBaseVal_rigidVar p_d2.2⟩
+  have p_d5 := ih5 hLoc ⟨p_d1.2, inBaseVal_rigidVar p_d2.2⟩
+  exact .etaConvUnderStep p_d1.1 h2 p_d2.1 h4 h5 h6 h7 h8 p_d3.1 p_d4.1 p_d5.1
+    (ih6 hLoc ⟨p_d3.2, p_d4.2, p_d5.2⟩).1
+
+private theorem restrict_etaConvUnderDone_arm {W₁ : Nbe.World} {nd₀ : U32 → Option expr_ast.Node} {sl₀ : U32 → Option level_ast.Univ}
+    {lv₀ : U32 → Option Lvl} {N : Nat} {Δ : Ctx}
+    {x : CVal} {c : U32} {cus : List Lvl} {yargs : List CVal} {cd : DeclInfo} {induct : U32}
+    {params fields : Usize} {t : CVal}
+    (hLoc : LocalsInBase N Δ)
+    (hin : InBaseVal N x ∧ InBaseVal N (.neutral (.const c cus .Constructor) yargs) ∧ InBaseVal N t)
+    (h1 : W₁.decl c = some cd) (h2 : cd.kind = .Constructor induct params fields)
+    (h3 : NonrecStructure W₁ induct) (h4 : yargs.length = params.val + fields.val)
+    (ih1 : LocalsInBase N Δ → InBaseVal N x ∧ InBaseList N (yargs.drop params.val) →
+      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConvFields x induct 0 (yargs.drop params.val)) ∧ True) :
+    Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConvUnder x (.neutral (.const c cus .Constructor) yargs) t) :=
+  .etaConvUnderDone h1 h2 h3 h4 (ih1 hLoc ⟨hin.1, inBaseList_drop _ hin.2.1.2⟩).1
+
 private theorem derives_restrict_core {W₁ : Nbe.World}
     {nd₀ : U32 → Option expr_ast.Node}
     {sl₀ : U32 → Option level_ast.Univ}
@@ -2174,11 +2328,8 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have hpy := inBaseVal_natPredV h2 hy
     exact ⟨.convNatPred h1 h2 (fun ht => (ih1 ht hLoc ⟨hpx, hpy⟩).1) (fun hf => (ih2 hf hLoc ⟨hpy, hpx⟩).1), trivial⟩
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
-    intro hLoc ⟨hx, hy⟩
-    have p_d1 := ih1 hLoc hx
-    have p_d2 := ih2 hLoc p_d1.2
-    have p_d3 := ih3 hLoc hy
-    exact ⟨.convProof h1 h2 p_d1.1 p_d2.1 p_d3.1 (fun ht => (ih4 ht hLoc ⟨p_d1.2, p_d3.2⟩).1) (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d1.2⟩).1), trivial⟩
+    intro hLoc hin
+    exact ⟨restrict_convProof_arm hLoc hin h1 h2 ih1 ih2 ih3 ih4 ih5, trivial⟩
   | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
     intro hLoc ⟨hl, hn⟩
     exact ⟨(restrict_convEta_arm hLoc hl hn ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14).1, trivial⟩
@@ -2206,51 +2357,29 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
   | convStructEta _ ih => intro hLoc hxy; exact ⟨.convStructEta (ih hLoc hxy).1, trivial⟩
   | convStructEtaR _ ih => intro hLoc ⟨hx, hy⟩; exact ⟨.convStructEtaR (ih hLoc ⟨hy, hx⟩).1, trivial⟩
   | convUnit h1 h2 _ _ h5 h6 h7 h8 h9 h10 h11 _ _ _ ih1 ih2 ih3 ih4 ih5 =>
-    intro hLoc ⟨hx, hy⟩
-    have p_d1 := ih1 hLoc hx
-    have p_d2 := ih2 hLoc p_d1.2
-    have p_d3 := ih3 hLoc hy
-    exact ⟨.convUnit h1 h2 p_d1.1 p_d2.1 h5 h6 h7 h8 h9 h10 h11 p_d3.1
-      (fun ht => (ih4 ht hLoc ⟨p_d2.2, p_d3.2⟩).1) (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d2.2⟩).1), trivial⟩
+    intro hLoc hin
+    exact ⟨restrict_convUnit_arm (nd₀ := nd₀) (sl₀ := sl₀) (lv₀ := lv₀) hLoc hin h1 h2 h5 h6 h7 h8 h9 h10 h11
+      ih1 ih2 ih3 ih4 ih5, trivial⟩
   | etaConv h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
-    intro hLoc ⟨hx, hy⟩
-    have p_d1 := ih1 hLoc hx
-    have p_d2 := ih2 hLoc hy
-    exact ⟨.etaConv h1 h2 h3 h4 h5 p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1)
-      (ih5 hLoc ⟨hx, inBaseList_drop _ hy.2⟩).1, trivial⟩
+    intro hLoc hin
+    exact ⟨restrict_etaConv_arm (nd₀ := nd₀) (sl₀ := sl₀) (lv₀ := lv₀) hLoc hin h1 h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5, trivial⟩
   | etaConvFieldsNil => intro _ _; exact ⟨.etaConvFieldsNil, trivial⟩
   | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 =>
     intro hLoc ⟨hx, ha, hrest⟩
-    have p_d1 := ih1 hLoc hx
-    exact ⟨.etaConvFieldsCons p_d1.1 (fun ht => (ih2 ht hLoc ⟨p_d1.2, ha⟩).1) (fun hf => (ih3 hf hLoc ⟨ha, p_d1.2⟩).1)
-      (ih4 hLoc ⟨hx, hrest⟩).1, trivial⟩
+    exact ⟨restrict_etaConvFieldsCons_arm hLoc hx ha hrest ih1 ih2 ih3 ih4, trivial⟩
   | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
-    intro hLoc ⟨hx, hy⟩
-    have p_d1 := ih1 hLoc hx
-    have p_d2 := ih2 hLoc hy
-    exact ⟨.etaConvPartial h1 h2 h3 h4 h5 p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1)
-      (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1) (ih5 hLoc ⟨hx, hy, p_d2.2⟩).1, trivial⟩
+    intro hLoc hin
+    exact ⟨restrict_etaConvPartial_arm (nd₀ := nd₀) (sl₀ := sl₀) (lv₀ := lv₀) hLoc hin h1 h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5, trivial⟩
   | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
-    intro hLoc ⟨hx, hy, ht⟩
-    have p_d1 := ih1 hLoc ht
-    have p_d2 := ih2 hLoc p_d1.2
-    have p_d3 := ih3 hLoc ⟨hx, inBaseVal_rigidVar p_d2.2⟩
-    have p_d4 := ih4 hLoc ⟨hy, inBaseVal_rigidVar p_d2.2⟩
-    have p_d5 := ih5 hLoc ⟨p_d1.2, inBaseVal_rigidVar p_d2.2⟩
-    exact ⟨.etaConvUnderStep p_d1.1 h2 p_d2.1 h4 h5 h6 h7 h8 p_d3.1 p_d4.1 p_d5.1
-      (ih6 hLoc ⟨p_d3.2, p_d4.2, p_d5.2⟩).1, trivial⟩
+    intro hLoc hin
+    exact ⟨restrict_etaConvUnderStep_arm (nd₀ := nd₀) (sl₀ := sl₀) (lv₀ := lv₀) hLoc hin ih1 h2 ih2 h4 h5 h6 h7 h8 ih3 ih4 ih5 ih6, trivial⟩
   | etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
-    intro hLoc ⟨hx, hy, _⟩
-    exact ⟨.etaConvUnderDone h1 h2 h3 h4 (ih1 hLoc ⟨hx, inBaseList_drop _ hy.2⟩).1, trivial⟩
+    intro hLoc hin
+    exact ⟨restrict_etaConvUnderDone_arm (nd₀ := nd₀) (sl₀ := sl₀) (lv₀ := lv₀) hLoc hin h1 h2 h3 h4 ih1, trivial⟩
   | spinesNil => intro _ _; exact ⟨.spinesNil, trivial⟩
   | spinesApp _ _ _ ih1 ih2 ih3 =>
     intro hLoc ⟨hh, hxs, hys⟩
-    have hxs' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hxs z (List.mem_append_left _ hz)
-    have ha := inBaseList_iff.mp hxs _ (List.mem_append_right _ (.head _))
-    have hys' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hys z (List.mem_append_left _ hz)
-    have hb := inBaseList_iff.mp hys _ (List.mem_append_right _ (.head _))
-    exact ⟨.spinesApp (ih1 hLoc ⟨hh, hxs', hys'⟩).1 (fun ht => (ih2 ht hLoc ⟨ha, hb⟩).1)
-      (fun hf => (ih3 hf hLoc ⟨hb, ha⟩).1), trivial⟩
+    exact ⟨restrict_spinesApp_arm hLoc hh hxs hys ih1 ih2 ih3, trivial⟩
   | spinesProof _ h2 _ ih1 ih2 =>
     intro hLoc ⟨hh, hxs, hys⟩
     have hxs' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hxs z (List.mem_append_left _ hz)

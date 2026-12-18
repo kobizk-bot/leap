@@ -256,9 +256,12 @@ instance : KeepsPhys nbe.reduction.Evaluation := ⟨fun t ev => ev.expr.val < te
 /-- A conversion closure keeps its engine; a function rebuilding it from a kept closure keeps it too. -/
 instance : KeepsPhys nbe.Engine.conv_lambdas.closure := ⟨fun t c => KeepsPhys.keeps t c.2.2.1⟩
 instance : KeepsPhys nbe.Engine.conv_pis.closure := ⟨fun t c => KeepsPhys.keeps t c.2.2.1⟩
+instance : KeepsPhys nbe.Engine.conv_structure_eta.closure := ⟨fun t c => KeepsPhys.keeps t c.2.2.2.2.2.1⟩
 instance : KeepsPhys (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) :=
   ⟨fun t f => ∀ c, KeepsPhys.keeps t c → KeepsPhys.keeps t (f c)⟩
 instance : KeepsPhys (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) :=
+  ⟨fun t f => ∀ c, KeepsPhys.keeps t c → KeepsPhys.keeps t (f c)⟩
+instance : KeepsPhys (nbe.Engine.conv_structure_eta.closure → nbe.Engine.conv_structure_eta.closure) :=
   ⟨fun t f => ∀ c, KeepsPhys.keeps t c → KeepsPhys.keeps t (f c)⟩
 instance {α β : Type} [KeepsPhys α] [KeepsPhys β] : KeepsPhys (α × β) :=
   ⟨fun t p => KeepsPhys.keeps t p.1 ∧ KeepsPhys.keeps t p.2⟩

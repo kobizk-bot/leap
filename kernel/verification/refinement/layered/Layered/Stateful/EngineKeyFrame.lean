@@ -45,10 +45,16 @@ private instance : KeepsKey nbe.Engine.conv_lambdas.closure :=
 private instance : KeepsKey nbe.Engine.conv_pis.closure :=
   ⟨fun k c => KeepsKey.keeps k c.2.2.1⟩
 
+private instance : KeepsKey nbe.Engine.conv_structure_eta.closure :=
+  ⟨fun k c => KeepsKey.keeps k c.2.2.2.2.2.1⟩
+
 private instance : KeepsKey (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) :=
   ⟨fun k f => ∀ x, KeepsKey.keeps k x → KeepsKey.keeps k (f x)⟩
 
 private instance : KeepsKey (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) :=
+  ⟨fun k f => ∀ x, KeepsKey.keeps k x → KeepsKey.keeps k (f x)⟩
+
+private instance : KeepsKey (nbe.Engine.conv_structure_eta.closure → nbe.Engine.conv_structure_eta.closure) :=
   ⟨fun k f => ∀ x, KeepsKey.keeps k x → KeepsKey.keeps k (f x)⟩
 
 private def keyHeadBeta (e : Expr) : Expr :=

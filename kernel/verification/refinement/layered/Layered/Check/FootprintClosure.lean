@@ -1450,7 +1450,7 @@ theorem derives_swap_nat_known
     obtain ⟨ct, d5⟩ := ih5 hLoc ⟨cP, ⟨cD, trivial⟩⟩
     exact ⟨trivial, .etaConvUnderStep d1 h2 d2 h4 h5 h6 h7 h8 d3 d4 d5 (ih6 hLoc ⟨cx, cy, ct⟩).2⟩
   | etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
-    have hfi := hW.1 _ _ _ h1 hin.2.1.1 (.ctorInduct h1 h2)
+    have hfi := hW.1 _ _ _ h1 hin.2.1.1.1 (.ctorInduct h1 h2)
     exact ⟨trivial, .etaConvUnderDone (hDecl ▸ h1) h2 (hnrs _ h3) h4
       (ih1 hLoc ⟨hin.1, hfi, noNatSpine_drop hin.2.1.2 _⟩).2⟩
   | spinesNil => exact ⟨trivial, .spinesNil⟩
