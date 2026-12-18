@@ -2918,18 +2918,16 @@ mod tests {
             el.mk_const_app("OfNat.ofNat", &[z], &[ty, rk, inst])
         };
 
-        assert_eq!(el.bitvec_value(mk_of_nat_bv(&mut el, 8, 257)).unwrap(), Some((8, 1)));
-        assert_eq!(
-            el.bitvec_value(mk_of_nat_bv(&mut el, u64::from(u32::MAX), 1)).unwrap(),
-            Some((u64::from(u32::MAX), 1))
-        );
+        let small = mk_of_nat_bv(&mut el, 8, 257);
+        assert_eq!(el.bitvec_value(small).unwrap(), Some((8, 1)));
+        let max_safe = mk_of_nat_bv(&mut el, u64::from(u32::MAX), 1);
+        assert_eq!(el.bitvec_value(max_safe).unwrap(), Some((u64::from(u32::MAX), 1)));
 
         let unsafe_w = 1u64 << 32;
-        for e in [
-            mk_bv_of_nat(&mut el, unsafe_w, 1),
-            mk_bv_of_nat_lt(&mut el, unsafe_w, 1),
-            mk_of_nat_bv(&mut el, unsafe_w, 1),
-        ] {
+        let bv_of_nat = mk_bv_of_nat(&mut el, unsafe_w, 1);
+        let bv_of_nat_lt = mk_bv_of_nat_lt(&mut el, unsafe_w, 1);
+        let of_nat_bv = mk_of_nat_bv(&mut el, unsafe_w, 1);
+        for e in [bv_of_nat, bv_of_nat_lt, of_nat_bv] {
             assert_eq!(el.bitvec_value(e).unwrap(), None);
         }
     }

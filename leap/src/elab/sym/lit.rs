@@ -336,12 +336,16 @@ mod tests {
         assert!(el.sym_is_val(&s, max_safe));
 
         // Width 2^32 (4294967296) is unsafe across all three forms.
+        // `sym_is_val` short-circuits on `sym_nat_value`, which matches any `OfNat.ofNat _ <raw> _`
+        // (matching Lean 4.37's `Sym.isNatValue`/`Cbv.Util.isVal`), while the two explicit `BitVec`
+        // forms are no longer treated as values once `sym_bitvec_value` rejects the width.
         let unsafe_w = 1u64 << 32;
-        for e in [
-            mk_of_nat_bv(&mut el, unsafe_w, 1),
-            mk_bv_of_nat(&mut el, unsafe_w, 1),
-            mk_bv_of_nat_lt(&mut el, unsafe_w, 1),
-        ] {
+        let unsafe_of_nat = mk_of_nat_bv(&mut el, unsafe_w, 1);
+        let unsafe_bv_of_nat = mk_bv_of_nat(&mut el, unsafe_w, 1);
+        let unsafe_bv_of_nat_lt = mk_bv_of_nat_lt(&mut el, unsafe_w, 1);
+        assert_eq!(el.sym_bitvec_value(&s, unsafe_of_nat), None);
+        assert!(el.sym_is_val(&s, unsafe_of_nat));
+        for e in [unsafe_bv_of_nat, unsafe_bv_of_nat_lt] {
             assert_eq!(el.sym_bitvec_value(&s, e), None);
             assert!(!el.sym_is_val(&s, e));
         }
