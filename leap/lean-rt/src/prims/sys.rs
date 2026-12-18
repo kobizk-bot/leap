@@ -131,7 +131,7 @@ crate::prim! {
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
     mark_impure();
-    if t.is_shared_cell() { return force_shared_thunk(rt, t); }
+    if t.is_shared_cell() || t.is_task_shared_thunk() { return force_shared_thunk(rt, t); }
     if let Some(v) = t.thunk_value_owned() { return Ok(v); }
     let f = t.thunk_take_local_closure();
     let v = rt.apply_obj::<Obj>(f, [Obj::scalar(0)])?;
@@ -143,21 +143,34 @@ pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
 fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
     loop {
         if let Some(v) = thunk.thunk_value_owned() { return Ok(v); }
-        let Some(function) = thunk.thunk_take_shared_closure() else {
-            std::thread::yield_now();
-            continue;
+        let shared = thunk.is_shared_cell();
+        let function = if shared {
+            let Some(f) = thunk.thunk_take_shared_closure() else {
+                std::thread::yield_now();
+                continue;
+            };
+            f
+        } else {
+            thunk.thunk_take_local_closure()
         };
         // Which thread first forces a shared or persistent thunk depends on scheduling, so its evaluation
         // does not count toward that thread's heartbeats (Lean 4.37 `lean_thunk_get_core`, object.cpp:558-571).
         let beats = H::heartbeats(rt);
         // The application consumes its reference to the closure. Keep one to restore on a runtime trap.
         let result = rt.apply_obj::<Obj>(function.clone(), [Obj::scalar(0)])
-            .and_then(|value| retain_stored(rt, value, bx(0) as usize));
+            .and_then(|value| if shared { retain_stored(rt, value, bx(0) as usize) } else { stored(rt, thunk, value) });
         H::set_heartbeats(rt, beats);
+        let now_shared = thunk.is_shared_cell();
         match result {
-            Ok(value) => return Ok(thunk.thunk_publish_shared_value(value)),
+            Ok(value) => return Ok(if now_shared {
+                thunk.thunk_publish_shared_value(value)
+            } else {
+                thunk.thunk_set_local_value(value)
+            }),
             Err(error) => {
-                thunk.thunk_restore_shared_closure(function);
+                if now_shared {
+                    thunk.thunk_restore_shared_closure(function);
+                }
                 return Err(error);
             }
         }
