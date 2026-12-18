@@ -6257,8 +6257,21 @@ impl<'a> Engine<'a> {
         }
         match (self.view().val(x), self.view().val(y)) {
             (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
-            (Val::Lam(..), Val::Neutral(..)) => return self.conv_eta(x, y).map(Step::Done),
-            (Val::Neutral(..), Val::Lam(..)) => return self.conv_eta(y, x).map(Step::Done),
+            // Eta for functions first; when it fails, eta for structures, as
+            // stock's `is_def_eq_core` orders `try_eta_expansion` and
+            // `try_eta_struct`.
+            (Val::Lam(..), Val::Neutral(..)) => {
+                if self.conv_eta(x, y)? {
+                    return Ok(Step::Done(true));
+                }
+                return self.conv_structure_eta(x, y).map(Step::Done);
+            }
+            (Val::Neutral(..), Val::Lam(..)) => {
+                if self.conv_eta(y, x)? {
+                    return Ok(Step::Done(true));
+                }
+                return self.conv_structure_eta(y, x).map(Step::Done);
+            }
             (Val::Nat(_), Val::Neutral(..)) => {
                 let c = self.nat_constructor(x)?;
                 return Ok(Step::Next(c, y));
@@ -6540,8 +6553,11 @@ impl<'a> Engine<'a> {
         })
     }
 
-    /// Eta for structures: a constructor application `y` against any `x` of
-    /// the same structure type.
+    /// Eta for structures: a constructor application `y`, applied to at most
+    /// its parameters and fields, against any `x` of the same type. When `y`
+    /// is under-applied, `x` and `y` are both applied to fresh variables for
+    /// `y`'s remaining binders before the fields are compared
+    /// (`try_eta_struct_core`).
     fn conv_structure_eta(&mut self, x: V, y: V) -> Result<bool> {
         let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(y) else {
             return Ok(false);
@@ -6557,12 +6573,47 @@ impl<'a> Engine<'a> {
         else {
             return Ok(false);
         };
-        if !self.view().nonrec_structure(induct) || self.view().spine_len(sp) as usize != add_arity(params, fields) {
+        let arity = add_arity(params, fields);
+        let applied = self.view().spine_len(sp) as usize;
+        if !self.view().nonrec_structure(induct) || applied > arity {
             return Ok(false);
         }
         let tx = self.value_type(x)?;
         let ty = self.value_type(y)?;
         if !self.conv_types(tx, ty)? {
+            return Ok(false);
+        }
+        let saved_d = self.d;
+        let res = (|| -> Result<bool> {
+            let (mut x, mut y, mut t) = (x, y, ty);
+            for _ in applied..arity {
+                if self.depth + (self.d - saved_d) >= self.depth_limit {
+                    return Err(self.fail_depth_limit());
+                }
+                t = self.whnf(t)?;
+                if !self.view().is_pi(t) {
+                    return Ok(false);
+                }
+                let dom = self.lam_domain(t)?;
+                let v = self.fresh(self.d, dom);
+                self.d += 1;
+                x = self.apply(x, v)?;
+                y = self.apply(y, v)?;
+                t = self.instantiate(t, v)?;
+            }
+            self.conv_structure_fields(x, y, induct, params, fields)
+        })();
+        self.d = saved_d;
+        res
+    }
+
+    /// The fields of the saturated constructor application `y` against the
+    /// projections of `x`.
+    fn conv_structure_fields(&mut self, x: V, y: V, induct: Name, params: usize, fields: usize) -> Result<bool> {
+        let Val::Neutral(_, sp) = self.view().val(y) else {
+            return Ok(false);
+        };
+        if self.view().spine_len(sp) as usize != add_arity(params, fields) {
             return Ok(false);
         }
         let start = self.s.spines[sp as usize].start as usize;
