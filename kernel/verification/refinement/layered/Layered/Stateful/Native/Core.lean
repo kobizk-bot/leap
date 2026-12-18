@@ -800,6 +800,11 @@ theorem derives_mono_known {W : Layered.Nbe.World} {knW : nbe.Known}
     exact .etaConv h1 h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5
   | etaConvFieldsNil => exact .etaConvFieldsNil
   | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 => exact .etaConvFieldsCons ih1 ih2 ih3 ih4
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    exact .etaConvPartial h1 h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    exact .etaConvUnderStep ih1 h2 ih2 h4 h5 h6 h7 h8 ih3 ih4 ih5 ih6
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 => exact .etaConvUnderDone h1 h2 h3 h4 ih1
   | spinesNil => exact .spinesNil
   | spinesApp _ _ _ ih1 ih2 ih3 => exact .spinesApp ih1 ih2 ih3
   | spinesProof _ h2 _ ih1 ih2 => exact .spinesProof ih1 h2 ih2

@@ -1346,6 +1346,7 @@ def FormInBase (N : Nat) : Form → Prop
   | .teleArg T _ _ => InBaseVal N T
   | .etaConv x y => InBaseVal N x ∧ InBaseVal N y
   | .etaConvFields x _ _ args => InBaseVal N x ∧ InBaseList N args
+  | .etaConvUnder x y t => InBaseVal N x ∧ InBaseVal N y ∧ InBaseVal N t
   | .dom v _ => InBaseVal N v
   | .constType _ _ _ => True
   | .headTy _ h _ => InBaseHead N h
@@ -2223,6 +2224,24 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d1 := ih1 hLoc hx
     exact ⟨.etaConvFieldsCons p_d1.1 (fun ht => (ih2 ht hLoc ⟨p_d1.2, ha⟩).1) (fun hf => (ih3 hf hLoc ⟨ha, p_d1.2⟩).1)
       (ih4 hLoc ⟨hx, hrest⟩).1, trivial⟩
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro hLoc ⟨hx, hy⟩
+    have p_d1 := ih1 hLoc hx
+    have p_d2 := ih2 hLoc hy
+    exact ⟨.etaConvPartial h1 h2 h3 h4 h5 p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1)
+      (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1) (ih5 hLoc ⟨hx, hy, p_d2.2⟩).1, trivial⟩
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro hLoc ⟨hx, hy, ht⟩
+    have p_d1 := ih1 hLoc ht
+    have p_d2 := ih2 hLoc p_d1.2
+    have p_d3 := ih3 hLoc ⟨hx, inBaseVal_rigidVar p_d2.2⟩
+    have p_d4 := ih4 hLoc ⟨hy, inBaseVal_rigidVar p_d2.2⟩
+    have p_d5 := ih5 hLoc ⟨p_d1.2, inBaseVal_rigidVar p_d2.2⟩
+    exact ⟨.etaConvUnderStep p_d1.1 h2 p_d2.1 h4 h5 h6 h7 h8 p_d3.1 p_d4.1 p_d5.1
+      (ih6 hLoc ⟨p_d3.2, p_d4.2, p_d5.2⟩).1, trivial⟩
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
+    intro hLoc ⟨hx, hy, _⟩
+    exact ⟨.etaConvUnderDone h1 h2 h3 h4 (ih1 hLoc ⟨hx, inBaseList_drop _ hy.2⟩).1, trivial⟩
   | spinesNil => intro _ _; exact ⟨.spinesNil, trivial⟩
   | spinesApp _ _ _ ih1 ih2 ih3 =>
     intro hLoc ⟨hh, hxs, hys⟩

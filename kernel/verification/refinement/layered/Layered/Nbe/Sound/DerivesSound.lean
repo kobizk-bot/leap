@@ -134,6 +134,10 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | etaConv _ h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 => exact sound_etaConv h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5
   | etaConvFieldsNil => exact sound_etaConvFieldsNil
   | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 => exact sound_etaConvFieldsCons ih1 ih2 ih3 ih4
+  | etaConvPartial _ _ _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 => exact sound_etaConvPartial ih1 ih2 ih3 ih4 ih5
+  | etaConvUnderStep _ h2 _ h4 h5 _ h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    exact sound_etaConvUnderStep ih1 h2 ih2 h4 h5 h7 h8 ih3 ih4 ih5 ih6
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 => exact sound_etaConvUnderDone h1 h2 h3 h4 ih1
   | spinesNil => exact sound_spinesNil
   | spinesApp _ _ _ ih1 ih2 ih3 => exact sound_spinesApp ih1 ih2 ih3
   | spinesProof _ _ _ ih1 ih2 => exact sound_spinesProof ih1 ih2

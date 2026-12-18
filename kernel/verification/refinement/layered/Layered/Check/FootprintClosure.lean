@@ -772,6 +772,7 @@ def NoNatInputs (W : World) (S_drop : U32 → Bool) (F_ok : Nat → Prop) : Form
   | .teleArg T _ _ => NoNatVal W S_drop F_ok T
   | .etaConv x y => NoNatVal W S_drop F_ok x ∧ NoNatVal W S_drop F_ok y
   | .etaConvFields x induct _ args => NoNatVal W S_drop F_ok x ∧ S_drop induct = false ∧ NoNatSpine W S_drop F_ok args
+  | .etaConvUnder x y t => NoNatVal W S_drop F_ok x ∧ NoNatVal W S_drop F_ok y ∧ NoNatVal W S_drop F_ok t
   | .dom v _ => NoNatVal W S_drop F_ok v
   | .constType n _ _ => S_drop n = false
   | .headTy _ h _ => NoNatHead W S_drop F_ok h
@@ -974,6 +975,7 @@ theorem noNatInputs_maskForm {W : World} {S_drop : U32 → Bool} {F_ok : Nat →
   | teleArg T _ _ => exact hv T h
   | etaConv x y => exact ⟨hv x h.1, hv y h.2⟩
   | etaConvFields x _ _ args => exact ⟨hv x h.1, h.2.1, hsp args h.2.2⟩
+  | etaConvUnder x y t => exact ⟨hv x h.1, hv y h.2.1, hv t h.2.2⟩
   | dom v _ => exact hv v h
   | constType _ _ _ => exact h
   | headTy _ hd _ => exact hh hd h
@@ -1434,6 +1436,23 @@ theorem derives_swap_nat_known
     obtain ⟨cp, d1⟩ := ih1 hLoc ⟨hin.1, hin.2.1⟩
     exact ⟨trivial, .etaConvFieldsCons d1 (fun hd => (ih2 hd hLoc ⟨cp, hin.2.2.1⟩).2)
       (fun hd => (ih3 hd hLoc ⟨hin.2.2.1, cp⟩).2) (ih4 hLoc ⟨hin.1, hin.2.1, hin.2.2.2⟩).2⟩
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    obtain ⟨ctx, d1⟩ := ih1 hLoc hin.1
+    obtain ⟨cty, d2⟩ := ih2 hLoc hin.2
+    exact ⟨trivial, .etaConvPartial h1 (hDecl ▸ h2) h3 (hnrs _ h4) h5 d1 d2
+      (fun hd => (ih3 hd hLoc ⟨ctx, cty⟩).2) (fun hd => (ih4 hd hLoc ⟨cty, ctx⟩).2)
+      (ih5 hLoc ⟨hin.1, hin.2, cty⟩).2⟩
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    obtain ⟨cP, d1⟩ := ih1 hLoc hin.2.2
+    obtain ⟨cD, d2⟩ := ih2 hLoc cP
+    obtain ⟨cx, d3⟩ := ih3 hLoc ⟨hin.1, ⟨cD, trivial⟩⟩
+    obtain ⟨cy, d4⟩ := ih4 hLoc ⟨hin.2.1, ⟨cD, trivial⟩⟩
+    obtain ⟨ct, d5⟩ := ih5 hLoc ⟨cP, ⟨cD, trivial⟩⟩
+    exact ⟨trivial, .etaConvUnderStep d1 h2 d2 h4 h5 h6 h7 h8 d3 d4 d5 (ih6 hLoc ⟨cx, cy, ct⟩).2⟩
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
+    have hfi := hW.1 _ _ _ h1 hin.2.1.1 (.ctorInduct h1 h2)
+    exact ⟨trivial, .etaConvUnderDone (hDecl ▸ h1) h2 (hnrs _ h3) h4
+      (ih1 hLoc ⟨hin.1, hfi, noNatSpine_drop hin.2.1.2 _⟩).2⟩
   | spinesNil => exact ⟨trivial, .spinesNil⟩
   | spinesApp _ _ _ ih1 ih2 ih3 =>
     have cxs := noNatSpine_append_left hin.2.1
@@ -1912,6 +1931,7 @@ theorem noNatInputs_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {F_ok 
   | teleArg T _ _ => exact hSame T h
   | etaConv x y => exact ⟨hSame x h.1, hSame y h.2⟩
   | etaConvFields x _ _ args => exact ⟨hSame x h.1, h.2.1, hS args h.2.2⟩
+  | etaConvUnder x y t => exact ⟨hSame x h.1, hSame y h.2.1, hSame t h.2.2⟩
   | dom v _ => exact hSame v h
   | constType _ _ _ => exact h
   | headTy _ hd _ => exact hH hd h

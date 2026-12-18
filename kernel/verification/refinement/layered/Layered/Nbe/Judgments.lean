@@ -404,6 +404,7 @@ inductive Form where
   | teleArg (T : CVal) (j k : Nat)
   | etaConv (x y : CVal)
   | etaConvFields (x : CVal) (induct : Std.U32) (f : Nat) (args : List CVal)
+  | etaConvUnder (x y t : CVal)
   | dom (v D : CVal)
   | constType (n : Std.U32) (us : List Lvl) (T : CVal)
   | headTy (g : Grade) (h : CHead) (τ : CVal)
@@ -761,6 +762,26 @@ inductive Derives (W : World) : Ctx → Form → Prop
       (dir = true → Derives W Δ (.conv p a)) → (dir = false → Derives W Δ (.conv a p)) →
       Derives W Δ (.etaConvFields x induct (f + 1) rest) →
       Derives W Δ (.etaConvFields x induct f (a :: rest))
+  | etaConvPartial {Δ x c cus yargs cd induct params fields tx ty dir} : ¬ IsTypeV x →
+      W.decl c = some cd → cd.kind = .Constructor induct params fields →
+      NonrecStructure W induct → yargs.length < params.val + fields.val →
+      Derives W Δ (.vtype .io x tx) →
+      Derives W Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty) →
+      (dir = true → Derives W Δ (.conv tx ty)) → (dir = false → Derives W Δ (.conv ty tx)) →
+      Derives W Δ (.etaConvUnder x (.neutral (.const c cus .Constructor) yargs) ty) →
+      Derives W Δ (.etaConv x (.neutral (.const c cus .Constructor) yargs))
+  | etaConvUnderStep {Δ x y t P D k x' y' t'} :
+      Derives W Δ (.whnf t P) → IsPi P → Derives W Δ (.dom P D) →
+      x.Below k → y.Below k → t.Below k → P.Below k → D.Below k →
+      Derives W Δ (.apply x (.rigidVar k D) x') → Derives W Δ (.apply y (.rigidVar k D) y') →
+      Derives W Δ (.inst P (.rigidVar k D) t') →
+      Derives W Δ (.etaConvUnder x' y' t') →
+      Derives W Δ (.etaConvUnder x y t)
+  | etaConvUnderDone {Δ x c cus yargs cd induct params fields t} :
+      W.decl c = some cd → cd.kind = .Constructor induct params fields →
+      NonrecStructure W induct → yargs.length = params.val + fields.val →
+      Derives W Δ (.etaConvFields x induct 0 (yargs.drop params.val)) →
+      Derives W Δ (.etaConvUnder x (.neutral (.const c cus .Constructor) yargs) t)
   /- Spines and signatures (flat spines) -/
   | spinesNil {Δ h} : Derives W Δ (.spines h [] [])
   | spinesApp {Δ h xs ys a b dir} : Derives W Δ (.spines h xs ys) →
@@ -1165,6 +1186,13 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | etaConvFieldsNil => intro _ _; exact .etaConvFieldsNil
   | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 =>
     intro _ hE; exact .etaConvFieldsCons (ih1 hE) (fun hd => ih2 hd hE) (fun hd => ih3 hd hE) (ih4 hE)
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hE
+    exact .etaConvPartial h1 h2 h3 h4 h5 (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE) (ih5 hE)
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro _ hE
+    exact .etaConvUnderStep (ih1 hE) h2 (ih2 hE) h4 h5 h6 h7 h8 (ih3 hE) (ih4 hE) (ih5 hE) (ih6 hE)
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 => intro _ hE; exact .etaConvUnderDone h1 h2 h3 h4 (ih1 hE)
   | spinesNil => intro _ _; exact .spinesNil
   | spinesApp _ _ _ ih1 ih2 ih3 => intro _ hE; exact .spinesApp (ih1 hE) (fun hd => ih2 hd hE) (fun hd => ih3 hd hE)
   | spinesProof _ h2 _ ih1 ih2 => intro _ hE; exact .spinesProof (ih1 hE) h2 (ih2 hE)

@@ -138,6 +138,7 @@ def LitInputs (W : World) (g : LitGate) (F : Nat → Prop) : Form → Prop
   | .teleArg T _ _ => LitVal W g F T
   | .etaConv x y => LitVal W g F x ∧ LitVal W g F y
   | .etaConvFields x _ _ args => LitVal W g F x ∧ LitSpine W g F args
+  | .etaConvUnder x y t => LitVal W g F x ∧ LitVal W g F y ∧ LitVal W g F t
   | .dom v _ => LitVal W g F v
   | .constType _ _ _ => True
   | .headTy _ h _ => LitHead W g F h
@@ -192,6 +193,7 @@ def LitOutputs (W : World) (g : LitGate) (F : Nat → Prop) : Form → Prop
   | .teleArg .. => True
   | .etaConv .. => True
   | .etaConvFields .. => True
+  | .etaConvUnder .. => True
   | .dom _ D => LitVal W g F D
   | .constType _ _ T => LitVal W g F T
   | .headTy _ _ τ => LitVal W g F τ
