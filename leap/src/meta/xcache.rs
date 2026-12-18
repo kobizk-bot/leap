@@ -1410,11 +1410,80 @@ mod invalidation_tests {
                 stored: 0,
                 class_sigs: smallvec::SmallVec::new(),
                 consulted_hints: false,
+                read_pending_depth: None,
+                hints_sig: 0,
+                overlay_red_hash: 0,
+                branch_view: None,
+                has_custom_unfold: false,
             }]);
         }
         c.keep_older_than(7);
         let mut kept: Vec<u32> = c.map.keys().map(|k| k[0]).collect();
         kept.sort();
         assert_eq!(kept, [1, 2]);
+    }
+
+    #[test]
+    fn alpha_xkey_bails_on_let_and_unassigned_mvar_type_without_fallback() {
+        use super::super::{MKind, Meta};
+        use crate::env::{Env, Store};
+        use crate::expr::{BI, E};
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let (nc, nat, one_n, n_name, aux_n) = (m.n("C"), m.n("Nat"), m.n("one"), m.n("n"), m.n("Aux"));
+        let cls = m.st.cnst(nc, &[]);
+        let ty_nat = m.st.cnst(nat, &[]);
+        let val_one = m.st.cnst(one_n, &[]);
+        let aux_c = m.st.cnst(aux_n, &[]);
+        // Dependent let-bound fvar bails under alpha_ok = true.
+        let fv_let = m.push_local(n_name, ty_nat, Some(val_one), BI::Default, false);
+        let q_let = m.st.app(cls, fv_let);
+        assert!(m.xkey(q_let, &[], true).is_none());
+        // Nondependent `have` fvar normalizes under alpha_ok = true.
+        let fv_have = m.push_local(n_name, ty_nat, Some(val_one), BI::Default, true);
+        let q_have = m.st.app(cls, fv_have);
+        assert!(m.xkey(q_have, &[], true).is_some());
+        // Local instance with unassigned mvar in its type bails under alpha_ok = true.
+        let mv = m.new_mvar(ty_nat, MKind::Natural);
+        let aux_ty = m.st.app(aux_c, mv);
+        let aux_fv = m.push_local(aux_n, aux_ty, None, BI::Inst, false);
+        let E::FVar(aux_id) = m.st.get(aux_fv) else { unreachable!() };
+        assert!(m.xkey(cls, &[aux_id], true).is_none());
+    }
+
+    #[test]
+    fn recorded_pending_depth_and_overlay_reducibility_validation() {
+        use super::super::Meta;
+        use super::super::synth::{Cached, SynthDeps};
+        use crate::env::{Const, Env, Kind, Store};
+        use crate::info::Red;
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let (nc, existing, fresh, inst) = (m.n("C"), m.n("Existing"), m.n("Fresh"), m.n("inst"));
+        let sort0 = m.st.sort(crate::level::Level(0));
+        m.env.push(Const { name: existing, lparams: vec![], ty: sort0, kind: Kind::Axiom, unsafe_: false });
+        let goal = m.st.cnst(nc, &[]);
+        let expr = m.st.cnst(inst, &[]);
+        let k1 = m.xkey(goal, &[], true).unwrap();
+        // Entry without recorded `maxSynthPendingDepth` hits even when option changes.
+        m.xcache_put_sized(k1, &Some(Cached { expr, num_mvars: 0, lparams: vec![] }), 1, u64::MAX, &SynthDeps::default());
+        m.opts.max_synth_pending_depth = 2;
+        let k2 = m.xkey(goal, &[], true).unwrap();
+        assert_eq!(m.xcache_get(&k2).flatten().unwrap().expr, expr);
+        // Entry with recorded `maxSynthPendingDepth = 2` misses when changed to 3.
+        m.xcache.clear_answers();
+        let deps = SynthDeps { read_pending_depth: Some(2), ..Default::default() };
+        let k5 = m.xkey(goal, &[], true).unwrap();
+        m.xcache_put_sized(k5, &Some(Cached { expr, num_mvars: 0, lparams: vec![] }), 1, u64::MAX, &deps);
+        m.opts.max_synth_pending_depth = 3;
+        let k6 = m.xkey(goal, &[], true).unwrap();
+        assert!(m.xcache_get(&k6).is_none());
+        // Overlay reducibility on a newly added constant keeps the older entry; on an existing one invalidates it.
+        m.opts.max_synth_pending_depth = 2;
+        m.env.push(Const { name: fresh, lparams: vec![], ty: sort0, kind: Kind::Axiom, unsafe_: false });
+        m.push_overlay_reducibility(&[(fresh, Red::Reducible)]);
+        let k7 = m.xkey(goal, &[], true).unwrap();
+        assert_eq!(m.xcache_get(&k7).flatten().unwrap().expr, expr);
+        m.push_overlay_reducibility(&[(existing, Red::Reducible)]);
+        let k8 = m.xkey(goal, &[], true).unwrap();
+        assert!(m.xcache_get(&k8).is_none());
     }
 }
