@@ -6076,6 +6076,22 @@ fn ensure_is_artifact_module<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.is_artifact_module = flags;
 }
 
+fn summary_exporter<C: Core>(rt: &Rt<H<C>>) -> u32 {
+    rt.find_str("Lean.registerSimpleScopedEnvExtensionWithSummaries._redArg._lam_5")
+        .expect("scoped extension summary exporter")
+}
+
+/// The summary exporter captures the scoped extension it summarizes. Lean appends
+/// `moduleSummary` before any macro scopes, and unrelated extensions can use that suffix.
+fn summarized_extension(exporter: u32, export: Ref<'_>) -> Option<Ref<'_>> {
+    if export.closure_info() != Some((exporter, 5, 3)) {
+        return None;
+    }
+    let [ext, _, _] = export.children_slice() else { unreachable!() };
+    let ext = ext.downcast::<lean::ScopedEnvExtension<Any, Any, Any>>().expect("summarized scoped extension");
+    Some(ext.ext().erase())
+}
+
 /// Probe currently registered unmodified non-scoped, non-decoded persistent extensions once in the zygote so
 /// forked lanes skip the `Leap.recordsExportUnsafe(..., #[])` probe on ~130 core extensions during `module_export`.
 pub fn warm_unmodified_export_empty<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
@@ -6083,32 +6099,30 @@ pub fn warm_unmodified_export_empty<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     let env_root = environment(rt, module)?;
     let env = env_root.ref_handle();
     let r = lean_rt::calls::pexts_ref(rt)?;
-    let pexts = r.borrow().get_owned().erase();
+    let pexts = r.borrow().get_owned();
     let extra_uses = super::extra_mod_uses_name(rt)?;
     let empty = Obj::<lean_rt::view::Array<Any>>::array_of(std::iter::empty());
     let pexts = pexts.borrow();
-    let n = pexts.array_size();
+    let n = pexts.len();
     let start = rt.host.exts.warmed_unmodified_pexts;
     if n <= start {
         return Ok(());
     }
-    for k in start..n {
-        let p_ref = pexts.array_get(k);
-        let ext = p_ref.field(0);
-        let i = ext_idx(ext);
+    let exporter = summary_exporter(rt);
+    for p in pexts.iter().skip(start) {
+        let i = ext_idx(p.to_env_extension().erase());
         if rt.host.exts.unmodified_export_empty.contains(&i) {
             continue;
         }
-        let name = name_text(p_ref.field(1));
+        let name = name_text(p.name().erase());
         if name == EXPORTED_AXIOMS
-            || name.ends_with(".moduleSummary")
+            || summarized_extension(exporter, p.export_entries_fn()).is_some()
             || (extra_uses != name && decoded(rt, &name)?)
             || scoped_descr(rt, i)?.is_some()
         {
             continue;
         }
-        let Ok(p_ext) = p_ref.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>() else { continue };
-        let Ok(out) = lean_rt::calls::records_export_unsafe(rt, env.to_owned(), p_ext.to_owned(), empty.borrow(), Erased) else { continue };
+        let Ok(out) = lean_rt::calls::records_export_unsafe(rt, env.to_owned(), p.to_owned(), empty.borrow(), Erased) else { continue };
         let Ok(out) = est_value_obj(rt, out.erase(), "zygote unmodified export probe") else { continue };
         let out_r = out.borrow();
         let all_empty = (0..3).all(|j| out_r.field(j).array_size() == 0);
@@ -8458,8 +8472,15 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         && matches!(
             add.borrow().closure_info(),
             Some((fun_id, 2, 0)) if Some(fun_id) == rt.find_str("Lean.Parser.ParserExtension.addEntryImpl")
+        )
+        && matches!(
+            decode.borrow().closure_info(),
+            Some((f, 4, 0)) if Some(f) == rt.find_str("_private.Lean.Parser.Extension.0.Lean.Parser.ParserExtension.OLeanEntry.toEntry._boxed")
         );
-    let mut seen_tokens = if fast_parser { Some(super::parser_ext::SeenTokens::default()) } else { None };
+    // Lazy imported parsers use aliases and category membership in compileParserDescrCore.
+    // Aliases are fixed at initialization. Only category declarations change membership.
+    // Share that view so thunks don't retain each intermediate version of the parser tables.
+    let mut parser = fast_parser.then(|| (state.clone(), super::parser_ext::SeenTokens::default()));
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
         if pure && !realize::is_certified(rt, entries) {
@@ -8489,12 +8510,13 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 continue;
             }
             let alpha = entry.field(0);
-            if let Some(seen) = seen_tokens.as_mut() {
+            if let Some((view, seen)) = parser.as_mut() {
                 if alpha.obj_tag() < 3 {
                     state = super::parser_ext::add_parser_entry_direct(rt, &add, state, alpha, seen)?;
+                    if alpha.obj_tag() == 2 { *view = state.clone(); }
                     continue;
                 }
-                let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
+                let out = rt.apply_obj(decode.clone(), [view.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let beta = est_value_obj(rt, out, "scoped imported entry")?;
                 state = super::parser_ext::add_parser_entry_direct(rt, &add, state, beta.borrow(), seen)?;
                 pure = false;
@@ -9357,7 +9379,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let env_root = environment(rt, module)?;
     let env = env_root.ref_handle();
     let r = lean_rt::calls::pexts_ref(rt)?;
-    let pexts = r.borrow().get_owned().erase();
+    let pexts = r.borrow().get_owned();
     let extra_uses = super::extra_mod_uses_name(rt)?;
     let mut levels: [Vec<(String, Obj)>; 3] = Default::default();
     let mut cold_levels: [Vec<(String, Obj)>; 3] = Default::default();
@@ -9379,12 +9401,11 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
         if !lean_states(exts) { Some(exts_version(exts)?) } else { None }
     };
     let empty_entries = Obj::<lean_rt::view::Array<Any>>::array_of(std::iter::empty());
-    let pexts = pexts.borrow();
-    for k in 0..pexts.array_size() {
-        let p = pexts.array_get(k);
-        let ext = p.field(0);
+    let exporter = summary_exporter(rt);
+    for p in pexts.borrow().iter() {
+        let ext = p.to_env_extension().erase();
         let i = ext_idx(ext);
-        let ext_name = p.field(1);
+        let ext_name = p.name().erase();
         let name: std::rc::Rc<str> = match persistent_ext_name(rt, i)? {
             Some(n) => n,
             None => std::rc::Rc::from(name_text(ext_name)),
@@ -9405,26 +9426,18 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
                 continue;
             };
             let entries = Obj::<lean_rt::view::Array<Any>>::array_of(entries.iter().map(|s| s.ref_handle().to_owned()));
-            let ext = p.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
+            let ext = p.to_owned();
             let out = lean_rt::calls::records_export_unsafe(rt, env.to_owned(), ext, entries.borrow(), Erased)?;
             let out = est_value_obj(rt, out.erase(), "a module's export of its records' entries")?;
             let out = out.borrow();
             [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
-        } else if let Some(main_name) = name_str.strip_suffix(".moduleSummary") {
-            // Companion summary extension (`registerSimpleScopedEnvExtensionWithSummaries`): its own state is
-            // `Unit` and `exportEntriesFnEx` summarizes `main_name`'s state in `env`. Never cache it in
-            // `unmodified_export_empty`.
-            let main_p = (0..pexts.array_size()).find_map(|j| {
-                let mp = pexts.array_get(j);
-                let mi = ext_idx(mp.field(0));
-                let matches = persistent_ext_name(rt, mi).ok().flatten()
-                    .map_or_else(|| name_text(mp.field(1)) == main_name, |n| n.as_ref() == main_name);
-                matches.then_some(mp)
-            });
-            let Some(main_p) = main_p else { continue; };
+        } else if let Some(main_p) = summarized_extension(exporter, p.export_entries_fn()) {
+            // The companion's own state is Unit. Its export depends on the main extension.
             let main_ext = main_p.field(0);
             let main_i = ext_idx(main_ext);
-            let summary_ext = p.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
+            let main_name = persistent_ext_name(rt, main_i)?.expect("main extension registered before its summary");
+            let main_name = main_name.as_ref();
+            let summary_ext = p.to_owned();
             let out = if extra_uses != main_name && decoded(rt, main_name)? {
                 let Some(entries) = by_extension.get(main_name).filter(|es| !es.is_empty()) else {
                     continue;
@@ -9470,7 +9483,7 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             if unmodified && rt.host.exts.unmodified_export_empty.contains(&i) {
                 continue;
             }
-            let ext = p.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
+            let ext = p.to_owned();
             if unmodified {
                 // Probe O(1) export from empty imported entries (never forces `build_state` over all imports).
                 let out = lean_rt::calls::records_export_unsafe(rt, env.to_owned(), ext, empty_entries.borrow(), Erased)?;
@@ -14536,6 +14549,27 @@ mod import_tests {
                 let actual = super::super::handles::to_expr(&mut rt.host, replacement_ty).unwrap();
                 assert_eq!(actual, rt.elab().m.st.persist(prop).unwrap());
             });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn summary_exporters_capture_their_scoped_extensions() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let registered = lean_rt::calls::pexts_ref(rt).unwrap().borrow().get_owned();
+            let ext = |name: &str| registered.borrow().iter()
+                .find(|p| name_text(p.name().erase()) == name).expect("test extension");
+            let exporter = summary_exporter(rt);
+            for name in ["Lean.Meta.instanceExtension", "Lean.Meta.simpExtension"] {
+                let main = ext(name);
+                let summary = ext(&format!("{name}.moduleSummary"));
+                let captured = summarized_extension(exporter, summary.export_entries_fn()).unwrap();
+                assert_eq!(ext_idx(captured.field(0)), ext_idx(main.to_env_extension().erase()));
+                assert!(summarized_extension(exporter, main.export_entries_fn()).is_none());
+            }
         }).unwrap().join().unwrap();
     }
 
