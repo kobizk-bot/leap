@@ -173,7 +173,8 @@ impl<C: Core> Elab<C> {
             }
         };
         let key = self.m.meta_config_key();
-        let saved = self.m.enter_meta_config(key, Default::default(), false, false, false, Some(p));
+        let id = std::rc::Rc::as_ptr(&p) as *const () as usize as u64;
+        let saved = self.m.enter_meta_config(key, Default::default(), false, false, false, Some((p, id)));
         let old = self.m.transparency();
         self.m.set_transparency(tr);
         let r = f(self);

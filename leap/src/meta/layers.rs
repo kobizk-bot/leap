@@ -169,6 +169,12 @@ impl Meta {
                 kept.keep_older_than(cut);
                 kept
             }
+            Take::Entry(Record::UnificationHint { .. }) => {
+                let mut kept = self.xcache.clone();
+                kept.drop_consulted_hints();
+                kept
+            }
+            Take::Entry(Record::Instance { .. }) => self.xcache.clone(),
             _ => self.xcache.environment(),
         }
     }
@@ -230,6 +236,10 @@ impl Meta {
                         let cut = self.env.index_of(*name).unwrap_or_else(|| self.env.len());
                         kept.keep_older_than(cut);
                     }
+                    (Take::Entry(Record::UnificationHint { .. }), Some(kept)) => {
+                        kept.drop_consulted_hints();
+                    }
+                    (Take::Entry(Record::Instance { .. }), Some(_)) => {}
                     (_, None) => layered = Some(self.layer_xcache(t)),
                     _ => {
                         layered = Some(self.xcache.environment());

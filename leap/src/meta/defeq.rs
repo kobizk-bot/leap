@@ -2622,10 +2622,15 @@ impl Meta {
         if let Some(s2) = self.unstuck(s)? {
             return self.defeq(t, s2);
         }
-        if !self.cfg.no_unification_hints
-            && !(self.info.unification_hints.entries.is_empty() && self.unification_hint_scope.is_empty() && self.hint_overlay.is_none())
-        {
-            return Ok(self.try_unification_hints(t, s)? || self.try_unification_hints(s, t)?);
+        if !self.cfg.no_unification_hints {
+            if self.searching > 0
+                && (!matches!(self.st.get(t), E::MVar(_)) || !matches!(self.st.get(s), E::MVar(_)))
+            {
+                self.synth.deps.hints = true;
+            }
+            if !(self.info.unification_hints.entries.is_empty() && self.unification_hint_scope.is_empty() && self.hint_overlay.is_none()) {
+                return Ok(self.try_unification_hints(t, s)? || self.try_unification_hints(s, t)?);
+            }
         }
         Ok(false)
     }

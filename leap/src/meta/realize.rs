@@ -108,6 +108,8 @@ pub struct Environment {
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
     hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
+    overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
+    overlay_red_hash: u64,
     local_instances: Vec<(Name, u32)>,
     erased: Vec<Name>,
 }
@@ -123,6 +125,8 @@ pub struct Checkpoint {
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
     hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
+    overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
+    overlay_red_hash: u64,
     instances: Vec<(Name, u32)>,
     erased: Vec<Name>,
     pending: crate::shared::Shared<Vec<Name>>,
@@ -225,8 +229,10 @@ impl Meta {
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             unification_hint_scope: self.unification_hint_scope.clone(),
             hint_overlay: self.hint_overlay.clone(),
+            overlay_red_changes: self.overlay_red_changes.clone(),
+            overlay_red_hash: self.overlay_red_hash,
             pending: self.kernel_pending.clone(), aux: self.aux.len(), limit: self.environment_limit,
-            branch: super::BranchState { view: self.branch_view.clone(), aux_revision: self.branch_aux_revision },
+            branch: super::BranchState { view: self.branch_view.clone(), aux_revision: self.branch_aux_revision, found: None },
             overlay: self.overlay_entries.iter().map(Vec::len).collect(),
             journals: self.entry_journals.clone(),
         }
@@ -307,6 +313,9 @@ impl Meta {
         self.active_ns = saved.active.clone();
         self.unification_hint_scope.clone_from(&saved.unification_hint_scope);
         self.hint_overlay.clone_from(&saved.hint_overlay);
+        self.overlay_hints_sig = Self::compute_overlay_hints_sig(self.hint_overlay.as_deref());
+        self.overlay_red_changes.clone_from(&saved.overlay_red_changes);
+        self.overlay_red_hash = saved.overlay_red_hash;
         self.local_insts = saved.instances.clone();
         self.erased_insts = saved.erased.clone();
         self.environment_limit = saved.limit;
@@ -374,6 +383,8 @@ impl Meta {
             active: if imported { Vec::new() } else { self.active_ns.clone() },
             unification_hint_scope: if imported { Default::default() } else { self.unification_hint_scope.clone() },
             hint_overlay: if imported { None } else { self.hint_overlay.clone() },
+            overlay_red_changes: if imported { smallvec::SmallVec::new() } else { self.overlay_red_changes.clone() },
+            overlay_red_hash: if imported { 0 } else { self.overlay_red_hash },
             local_instances: if imported { Vec::new() } else { self.local_insts.clone() },
             erased: if imported { Vec::new() } else { self.erased_insts.clone() },
         }
@@ -407,7 +418,8 @@ impl Meta {
             visible: Some(visible), loaded: Some(loaded),
             hidden: Vec::new(), hidden_instances: Default::default(), import_all_modules,
             aux: super::aux::Snapshot::default(), opts: self.project_opts, active: Vec::new(),
-            unification_hint_scope: Default::default(), hint_overlay: None, local_instances: Vec::new(), erased: Vec::new(),
+            unification_hint_scope: Default::default(), hint_overlay: None,
+            overlay_red_changes: smallvec::SmallVec::new(), overlay_red_hash: 0, local_instances: Vec::new(), erased: Vec::new(),
         }
     }
 
@@ -453,6 +465,9 @@ impl Meta {
         inner.active_ns = env.active.clone();
         inner.unification_hint_scope.clone_from(&env.unification_hint_scope);
         inner.hint_overlay.clone_from(&env.hint_overlay);
+        inner.overlay_hints_sig = Self::compute_overlay_hints_sig(inner.hint_overlay.as_deref());
+        inner.overlay_red_changes.clone_from(&env.overlay_red_changes);
+        inner.overlay_red_hash = env.overlay_red_hash;
         inner.local_insts = env.local_instances.clone();
         inner.erased_insts = env.erased.clone();
         inner.data_names = self.data_names;

@@ -20,6 +20,10 @@ thread_local! {
     static SNAPSHOTS: Cell<u64> = const { Cell::new(0) };
     static SMART_UNFOLDING: Obj<lean::Name> = Obj::<lean::Name>::of_str("smartUnfolding");
     static IGNORE_BORROW_ANNOTATION: Obj<lean::Name> = Obj::<lean::Name>::str(Obj::<lean::Name>::of_str("compiler"), Obj::string_of("ignoreBorrowAnnotation"));
+    static CHECK_CACHE_HITS: Obj<lean::Name> = Obj::<lean::Name>::str(
+        Obj::<lean::Name>::str(Obj::<lean::Name>::of_str("debug"), Obj::string_of("synthInstance")),
+        Obj::string_of("checkCacheHits"),
+    );
 }
 
 /// The options Lean code's snapshot installs while native work runs, with where its source scope starts.
@@ -41,6 +45,10 @@ pub(super) fn core_diag(core: Ref<'_, lean::CoreContext>) -> bool {
 
 pub(super) fn ignore_borrow_annotation(core: Ref<'_, lean::CoreContext>) -> bool {
     IGNORE_BORROW_ANNOTATION.with(|key| bool_in(core.to_cold().options(), key.borrow(), false))
+}
+
+pub(super) fn check_cache_hits(core: Ref<'_, lean::CoreContext>) -> bool {
+    CHECK_CACHE_HITS.with(|key| bool_in(core.to_cold().options(), key.borrow(), false))
 }
 
 /// `Core.Context.optionFlags.smartUnfolding`.

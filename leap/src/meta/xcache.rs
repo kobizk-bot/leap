@@ -57,14 +57,44 @@ impl LayeredSet {
     }
 }
 
+#[derive(Clone)]
+struct XEntry {
+    answer: Option<XAnswer>,
+    subtree_classes: u64,
+    found: super::Found,
+    consts: u32,
+    stored: u64,
+    /// `(class, class_sig)` for every class consulted during the search (or `(Name::ANON, all_classes_sig)`
+    /// when none were recorded, e.g. direct test seeding).
+    class_sigs: smallvec::SmallVec<[(Name, u64); 4]>,
+    consulted_hints: bool,
+    /// `maxSynthPendingDepth` value if the search actually read it via `synthPending`.
+    read_pending_depth: Option<u32>,
+    /// `Meta::overlay_hints_sig` when the entry was stored.
+    hints_sig: u64,
+    /// `Meta::overlay_red_hash` when the entry was stored (0 when no overlay reducibility changes were active).
+    overlay_red_hash: u64,
+    /// Active `branch_view` when the entry was stored (`None` when not branch-viewing).
+    branch_view: Option<super::BranchView>,
+    /// Whether the entry was computed under a custom `canUnfold` predicate (cleared at command end).
+    has_custom_unfold: bool,
+}
+
+#[derive(Clone)]
+struct RelevantEntry {
+    classes: smallvec::SmallVec<[Name; 8]>,
+    rel_toks: Vec<u32>,
+    entry: XEntry,
+}
+
 #[derive(Clone, Default)]
 pub struct XCache {
-    /// Answers by key, with the class-head mask of subgoals touched in its subtree (`u64::MAX` if not reusable as a
-    /// subgoal inside a larger search), the constants looked up by the declaration that found each, and the number of
-    /// constants the environment had when it was stored.
-    /// Cached answers, keyed by normalized goal tokens, with their subtree classes, found deps,
-    /// constant count at store time, and store sequence number ([`XCache::stored`]).
-    map: FxHashMap<Vec<u32>, (Option<XAnswer>, u64, super::Found, u32, u64)>,
+    /// Cached answers keyed by normalized goal + local-instance tokens, with a small bucket per key so entries
+    /// under distinct per-class instance signatures (e.g. before/after `open N`) coexist.
+    map: FxHashMap<Vec<u32>, smallvec::SmallVec<[XEntry; 2]>>,
+    /// Type-only index for `.noMVars` queries (Lean 4.37's `relevant` tier): answers keyed by the goal type alone
+    /// and checked against only the local instances whose classes the search consulted.
+    relevant: FxHashMap<Vec<u32>, smallvec::SmallVec<[RelevantEntry; 4]>>,
     /// Monotonic count of answers stored: environment checkpoints and rollbacks drop answers stored after them.
     pub(crate) stored: u64,
     /// The version of the reducibility statuses (`info::Reducibility::version`) the answers were found under.
@@ -110,11 +140,43 @@ impl XCache {
     /// reducibility leaves them valid, as stock's persistent tier keeps an entry whose logged declaration changes are
     /// all about declarations added after it (`Environment.checkDeclChangeLog`).
     pub(crate) fn keep_older_than(&mut self, index: usize) {
-        self.map.retain(|_, (_, _, _, consts, _)| *consts as usize <= index);
+        self.map.retain(|_, entries| {
+            entries.retain(|e| e.consts as usize <= index);
+            !entries.is_empty()
+        });
+        self.relevant.retain(|_, entries| {
+            entries.retain(|r| r.entry.consts as usize <= index);
+            !entries.is_empty()
+        });
+    }
+    /// Drop only the cached answers whose search consulted unification hints (Lean 4.37's
+    /// `unificationHintsExtension` dependency tracking).
+    pub(crate) fn drop_consulted_hints(&mut self) {
+        self.map.retain(|_, entries| {
+            entries.retain(|e| !e.consulted_hints);
+            !entries.is_empty()
+        });
+        self.relevant.retain(|_, entries| {
+            entries.retain(|r| !r.entry.consulted_hints);
+            !entries.is_empty()
+        });
+    }
+    /// Drop entries computed under a custom `canUnfold` predicate (called at command end so closure
+    /// addresses cannot be reused across commands).
+    pub(crate) fn clear_custom_unfold(&mut self) {
+        self.map.retain(|_, entries| {
+            entries.retain(|e| !e.has_custom_unfold);
+            !entries.is_empty()
+        });
+        self.relevant.retain(|_, entries| {
+            entries.retain(|r| !r.entry.has_custom_unfold);
+            !entries.is_empty()
+        });
     }
     /// Drop the answers kept for later declarations.
     pub fn clear_answers(&mut self) {
         self.map.clear();
+        self.relevant.clear();
         self.shapes.clear();
         self.shape_info.clear();
         self.shape_generation += 1;
@@ -133,6 +195,7 @@ struct XAnswer {
 
 /// A problem's key, and its variables in key order: free variables and metavariables (`true` for free
 /// variables), and universe metavariables.
+#[derive(Clone)]
 pub struct XKey {
     /// The generation of the shapes `toks` names.
     generation: u32,
@@ -236,15 +299,11 @@ impl Meta {
     }
 
     pub(crate) fn xkey(&mut self, key_ty: Expr, insts: &[u32], alpha_ok: bool) -> Option<XKey> {
-        // Stock 4.36 persists and normalizes `.noMVars` top-level queries (no expression/level metavariables before
-        // out-param erasure, and no let-bound fvars) with `BEq` (alpha-equivalence, ignoring binder names/info and fvar
-        // BinderInfo). Match that tier with alpha keys, and keep exact binder keys for queries stock does not normalize.
-        if alpha_ok {
-            if let Some(k) = self.xkey_mode(key_ty, insts, true) {
-                return Some(k);
-            }
-        }
-        self.xkey_mode(key_ty, insts, false)
+        // Stock 4.36/4.37 persists and normalizes `.noMVars` top-level queries (no expression/level metavariables
+        // before out-param erasure, and no let-bound fvars or unassigned-mvar fvar types) with `BEq`. If a
+        // `.noMVars` query cannot be normalized (bails on let-bound fvar or unassigned mvar in fvar type), stock
+        // does not share it across contexts either — do not fall back to `alpha = false`.
+        self.xkey_mode(key_ty, insts, alpha_ok)
     }
 
     fn xkey_mode(&mut self, key_ty: Expr, insts: &[u32], alpha: bool) -> Option<XKey> {
@@ -306,8 +365,6 @@ impl Meta {
         }
         toks.push(u32::MAX - 1);
         toks.push(self.synth.pending_depth);
-        // Whether synthPending may nest further depends on the option as well as the depth.
-        toks.push(self.opts.max_synth_pending_depth as u32);
         toks.push(self.cfg.bits());
         // Whether a let variable of the context unfolds.
         toks.push(self.zeta_delta as u32);
@@ -316,48 +373,12 @@ impl Meta {
         // is not answered by one that was not.
         toks.extend([self.opts.synth_max_size as u32, (self.opts.synth_max_size >> 32) as u32]);
         toks.push(self.opts.trace_meta.enabled(super::trace::Class::Synth) as u32);
-        // Effective scope events in activation order with their `after` positions relative to module-local instance
-        // registrations (order breaks priority ties). A `View` change clears `xcache`, so remaining entries share any
-        // `View` events and are distinguished by effective `Open` (with scoped instances), `Local`, and `Erase`.
-        let scoped = &self.xcache.scoped;
-        let scope_len_pos = toks.len();
-        toks.push(0);
-        let mut seen_open: smallvec::SmallVec<[Name; 8]> = smallvec::SmallVec::new();
-        let mut has_view = false;
-        for event in self.local.scope.iter() {
-            match &event.action {
-                crate::info::InstanceScopeAction::Open(ns) => {
-                    if scoped.contains(ns) && !seen_open.contains(ns) {
-                        seen_open.push(*ns);
-                        toks.extend([1, event.after as u32, ns.0]);
-                    }
-                }
-                crate::info::InstanceScopeAction::Local(n, prio) => {
-                    toks.extend([2, event.after as u32, n.0, *prio]);
-                }
-                crate::info::InstanceScopeAction::Erase(n) => {
-                    toks.extend([3, n.0]);
-                }
-                crate::info::InstanceScopeAction::View(_) => {
-                    has_view = true;
-                }
-            }
+        if self.can_unfold_id != 0 {
+            toks.extend([self.can_unfold_id as u32, (self.can_unfold_id >> 32) as u32]);
         }
-        if has_view {
-            toks.push(4);
-            for n in &self.active_ns {
-                if scoped.contains(n) {
-                    toks.push(n.0);
-                }
-            }
-            toks.push(u32::MAX - 3);
-            for &(n, prio) in &self.local_insts {
-                toks.extend([n.0, prio]);
-            }
-            toks.push(u32::MAX - 3);
-            toks.extend(self.erased_insts.iter().map(|n| n.0));
-        }
-        toks[scope_len_pos] = (toks.len() - scope_len_pos - 1) as u32;
+        // Per-class instance changes (`Open`, `Local`, `Erase`, `View`, global registrations) are validated against
+        // each entry's consulted `class_sigs`; unresolved erasures and non-const-head view leaves bump `global_sig`.
+        toks.extend([self.local.global_sig as u32, (self.local.global_sig >> 32) as u32]);
         toks.push(self.public_scope() as u32);
         toks.push(alpha as u32);
         Some(XKey { generation: self.xcache.shape_generation, alpha, toks, vars, lvars })
@@ -373,11 +394,11 @@ impl Meta {
             if fv {
                 let decl_id = if self.st.fvar_alias.is_empty() { i } else { self.local_fvar(self.lctx, i).unwrap_or(i) };
                 let d = &self.fvars[decl_id as usize];
-                let (ty, has_val, bi) = (d.ty, d.val.is_some(), d.bi);
-                if alpha && has_val {
+                let (ty, has_dep_val, has_any_val, bi) = (d.ty, d.val.is_some() && !d.nondep, d.val.is_some(), d.bi);
+                if alpha && has_dep_val {
                     return None;
                 }
-                let val = if has_val { self.fvar_val(decl_id) } else { None };
+                let val = if !alpha && has_any_val { self.fvar_val(decl_id) } else { None };
                 let ty = self.instantiate_mvars(ty);
                 if alpha && self.st.ex.has_any_mvar(ty) {
                     return None;
@@ -410,6 +431,91 @@ impl Meta {
         Some(())
     }
 
+    fn entry_class_sigs_match(&self, e: &XEntry) -> bool {
+        e.class_sigs.iter().all(|&(cls, sig)| {
+            if cls == Name::ANON {
+                self.local.all_classes_sig == sig
+            } else {
+                self.local.class_sig(cls) == sig
+            }
+        })
+    }
+
+    fn build_class_sigs(&self, deps: &super::synth::SynthDeps) -> smallvec::SmallVec<[(Name, u64); 4]> {
+        if deps.classes.is_empty() {
+            smallvec::smallvec![(Name::ANON, self.local.all_classes_sig)]
+        } else {
+            deps.classes.iter().map(|&cls| (cls, self.local.class_sig(cls))).collect()
+        }
+    }
+
+    fn branch_views_same(a: Option<&super::BranchView>, b: Option<&super::BranchView>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(x), Some(y)) => std::sync::Arc::ptr_eq(x, y) || x == y,
+            _ => false,
+        }
+    }
+
+    /// Validate an `XEntry` against the current per-class instance signatures, hint/reducibility overlays,
+    /// recorded options, hidden constants, and branch view. Returns `(valid, refused_by_visibility)`.
+    fn entry_valid(&self, e: &XEntry) -> (bool, bool) {
+        if !self.entry_class_sigs_match(e) {
+            return (false, false);
+        }
+        if e.consulted_hints && e.hints_sig != self.overlay_hints_sig {
+            return (false, false);
+        }
+        if let Some(d) = e.read_pending_depth && d != self.opts.max_synth_pending_depth {
+            return (false, false);
+        }
+        if e.overlay_red_hash != self.overlay_red_hash {
+            if e.overlay_red_hash != 0
+                || !self.overlay_red_changes.iter().all(|&(name, _)| {
+                    self.env.index_of(name).is_none_or(|idx| idx >= e.consts as usize)
+                        && self.env.copies(name).is_none_or(|cs| cs.iter().all(|&c| c >= e.consts))
+                })
+            {
+                return (false, false);
+            }
+        }
+        let f = e.found.borrow();
+        if self.hidden_names().any(|h| f.contains(h)) {
+            return (false, true);
+        }
+        let readable = match (&e.branch_view, self.branch_viewing) {
+            (None, false) => true,
+            (None, true) => self.branch_view.iter().all(|(&n, &ov)| {
+                !f.contains(n) || match ov {
+                    None => self.env.index_of(n).is_none_or(|i| i >= e.consts as usize)
+                        && self.env.copies(n).is_none_or(|cs| cs.iter().all(|&c| c >= e.consts)),
+                    Some(old) => old < e.consts && self.env.index_of(n).is_some_and(|i| i >= e.consts as usize),
+                }
+            }),
+            (Some(ebv), true) if std::sync::Arc::ptr_eq(ebv, &self.branch_view) || ebv == &self.branch_view => true,
+            (Some(ebv), false) => !ebv.keys().any(|&n| f.contains(n)),
+            (Some(ebv), true) => !ebv.keys().any(|&n| f.contains(n)) && !self.branch_view.keys().any(|&n| f.contains(n)),
+        };
+        if !readable {
+            return (false, true);
+        }
+        (true, false)
+    }
+
+    fn merge_entry_deps(&mut self, e: &XEntry) {
+        for &(cls, _) in &e.class_sigs {
+            if cls != Name::ANON {
+                self.synth.record_class(cls);
+            }
+        }
+        if e.consulted_hints {
+            self.synth.deps.hints = true;
+        }
+        if e.read_pending_depth.is_some() {
+            self.synth.deps.read_pending_depth = e.read_pending_depth;
+        }
+    }
+
     pub(crate) fn xcache_get(&mut self, k: &XKey) -> Option<Option<Cached>> {
         self.xcache_get_sized(k).map(|(o, _)| o.map(|(c, _)| c))
     }
@@ -418,15 +524,27 @@ impl Meta {
         if k.generation != self.xcache.shape_generation {
             return None;
         }
-        let (a, subtree_classes, found, _, _) = self.xcache.map.get(&k.toks)?;
-        // Only searches that read no auxiliary declaration store answers (`searched_hidden`), so one the declaration
-        // read before or after them does not matter.
-        if !self.shared_readable_without_aux(found) {
-            self.xcache.refused += 1;
-            return None;
+        let entries = self.xcache.map.get(&k.toks)?;
+        let mut refused = false;
+        let mut matched: Option<XEntry> = None;
+        for e in entries {
+            let (ok, ref_vis) = self.entry_valid(e);
+            if !ok {
+                refused |= ref_vis;
+                continue;
+            }
+            matched = Some(e.clone());
+            break;
         }
-        let a = a.clone();
-        let subtree_classes = *subtree_classes;
+        let Some(e) = matched else {
+            if refused {
+                self.xcache.refused += 1;
+            }
+            return None;
+        };
+        self.merge_entry_deps(&e);
+        let a = e.answer;
+        let subtree_classes = e.subtree_classes;
         self.xcache.hits += 1;
         Some((
             a.map(|a| {
@@ -438,21 +556,89 @@ impl Meta {
         ))
     }
 
-    pub(crate) fn xcache_put(&mut self, k: XKey, v: &Option<Cached>) {
-        self.xcache_put_sized(k, v, 1, u64::MAX);
+    /// Look up a `.noMVars` query by its type alone, matching entries whose consulted classes agree on the
+    /// relevant subset of local instances (Lean 4.37's `findRelevantResult?`).
+    pub(crate) fn xcache_get_relevant(&mut self, key_ty: Expr, insts: &[u32]) -> super::R<Option<Option<Cached>>> {
+        let Some(base_key) = self.xkey_mode(key_ty, &[], true) else {
+            return Ok(None);
+        };
+        if base_key.generation != self.xcache.shape_generation {
+            return Ok(None);
+        }
+        let candidates: smallvec::SmallVec<[RelevantEntry; 4]> = {
+            let Some(bucket) = self.xcache.relevant.get(&base_key.toks) else {
+                return Ok(None);
+            };
+            bucket.iter()
+                .filter(|r| self.entry_valid(&r.entry).0)
+                .cloned()
+                .collect()
+        };
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let mut inst_classes: Option<smallvec::SmallVec<[(u32, Option<Name>); 8]>> = None;
+        for r in candidates {
+            let rel_insts: smallvec::SmallVec<[u32; 8]> = if insts.is_empty() {
+                smallvec::SmallVec::new()
+            } else {
+                if inst_classes.is_none() {
+                    let mut v = smallvec::SmallVec::with_capacity(insts.len());
+                    for &x in insts {
+                        let decl_id = if self.st.fvar_alias.is_empty() { x } else { self.local_fvar(self.lctx, x).unwrap_or(x) };
+                        let xt = self.fvars[decl_id as usize].ty;
+                        let cls = self.is_class(xt)?;
+                        v.push((x, cls));
+                    }
+                    inst_classes = Some(v);
+                }
+                inst_classes.as_ref().expect("inst_classes").iter()
+                    .filter_map(|&(x, cls)| cls.is_some_and(|c| r.classes.contains(&c)).then_some(x))
+                    .collect()
+            };
+            let rel_key = if rel_insts.is_empty() {
+                Some(&base_key)
+            } else {
+                None
+            };
+            let owned_rel;
+            let rk = match rel_key {
+                Some(bk) => bk,
+                None => {
+                    let Some(k) = self.xkey_mode(key_ty, &rel_insts, true) else {
+                        continue;
+                    };
+                    owned_rel = k;
+                    &owned_rel
+                }
+            };
+            if rk.toks != r.rel_toks {
+                continue;
+            }
+            self.merge_entry_deps(&r.entry);
+            self.xcache.hits += 1;
+            let res = r.entry.answer.map(|a| {
+                let mut p = 0;
+                let expr = self.deser(&a.expr, &mut p, &rk.vars, &rk.lvars);
+                Cached { expr, num_mvars: a.num_mvars, lparams: a.lparams }
+            });
+            return Ok(Some(res));
+        }
+        Ok(None)
     }
 
-    pub(crate) fn xcache_put_sized(&mut self, k: XKey, v: &Option<Cached>, size: u32, subtree_classes: u64) {
-        // A key made before the answers were cleared names forgotten shapes, which later ones may have taken.
-        if k.generation != self.xcache.shape_generation {
-            return;
-        }
-        let a = match v {
-            None => None,
+    pub(crate) fn xcache_put(&mut self, k: XKey, v: &Option<Cached>) {
+        let deps = super::synth::SynthDeps::default();
+        self.xcache_put_sized(k, v, 1, u64::MAX, &deps);
+    }
+
+    fn serialize_answer(&mut self, k: &XKey, v: &Option<Cached>, size: u32) -> Option<Option<XAnswer>> {
+        match v {
+            None => Some(None),
             Some(c) => {
                 // An answer mentioning a metavariable of the problem depends on how it is solved.
                 if self.st.has_mvar(c.expr) {
-                    return;
+                    return None;
                 }
                 let mut toks = Vec::with_capacity(64);
                 let mut vars = k.vars.clone();
@@ -460,16 +646,142 @@ impl Meta {
                 let (n, ln) = (vars.len(), lvars.len());
                 // An answer mentioning variables the key does not determine is not reused.
                 if self.ser(c.expr, &mut toks, &mut vars, &mut lvars, MAX_KEY_TOKENS).is_none() || vars.len() > n || lvars.len() > ln {
-                    return;
+                    return None;
                 }
-                Some(XAnswer { expr: toks, num_mvars: c.num_mvars, lparams: c.lparams.clone(), size })
+                Some(Some(XAnswer { expr: toks, num_mvars: c.num_mvars, lparams: c.lparams.clone(), size }))
             }
+        }
+    }
+
+    pub(crate) fn xcache_put_sized(&mut self, k: XKey, v: &Option<Cached>, size: u32, subtree_classes: u64, deps: &super::synth::SynthDeps) {
+        // A key made before the answers were cleared names forgotten shapes, which later ones may have taken.
+        if k.generation != self.xcache.shape_generation {
+            return;
+        }
+        let Some(a) = self.serialize_answer(&k, v, size) else {
+            return;
         };
+        let class_sigs = self.build_class_sigs(deps);
         self.xcache.stores += 1;
         let found = self.found.clone();
         let consts = self.env.len() as u32;
         self.xcache.stored += 1;
-        self.xcache.map.insert(k.toks, (a, subtree_classes, found, consts, self.xcache.stored));
+        let branch_view = self.branch_viewing.then(|| self.branch_view.clone());
+        let entry = XEntry {
+            answer: a,
+            subtree_classes,
+            found,
+            consts,
+            stored: self.xcache.stored,
+            class_sigs,
+            consulted_hints: deps.hints,
+            read_pending_depth: deps.read_pending_depth,
+            hints_sig: self.overlay_hints_sig,
+            overlay_red_hash: self.overlay_red_hash,
+            branch_view,
+            has_custom_unfold: self.can_unfold_custom.is_some(),
+        };
+        let bucket = self.xcache.map.entry(k.toks).or_default();
+        if let Some(slot) = bucket.iter_mut().find(|e| {
+            e.class_sigs == entry.class_sigs
+                && e.overlay_red_hash == entry.overlay_red_hash
+                && e.hints_sig == entry.hints_sig
+                && e.read_pending_depth == entry.read_pending_depth
+                && Self::branch_views_same(e.branch_view.as_ref(), entry.branch_view.as_ref())
+        }) {
+            *slot = entry;
+        } else {
+            if bucket.len() >= 8 {
+                bucket.remove(0);
+            }
+            bucket.push(entry);
+        }
+    }
+
+    /// Store a `.noMVars` search answer under its type-only key with only the relevant local instances
+    /// (Lean 4.37's `cacheRelevantResult`).
+    pub(crate) fn xcache_put_relevant(
+        &mut self,
+        key_ty: Expr,
+        insts: &[u32],
+        v: &Option<Cached>,
+        size: u32,
+        subtree_classes: u64,
+        deps: &super::synth::SynthDeps,
+    ) -> super::R<()> {
+        if deps.classes.is_empty() {
+            return Ok(());
+        }
+        let Some(base_key) = self.xkey_mode(key_ty, &[], true) else {
+            return Ok(());
+        };
+        if base_key.generation != self.xcache.shape_generation {
+            return Ok(());
+        }
+        let mut rel_insts: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::new();
+        for &x in insts {
+            let decl_id = if self.st.fvar_alias.is_empty() { x } else { self.local_fvar(self.lctx, x).unwrap_or(x) };
+            let xt = self.fvars[decl_id as usize].ty;
+            if self.is_class(xt)?.is_some_and(|c| deps.classes.contains(&c)) {
+                rel_insts.push(x);
+            }
+        }
+        let rel_key = if rel_insts.is_empty() {
+            base_key.clone()
+        } else {
+            let Some(k) = self.xkey_mode(key_ty, &rel_insts, true) else {
+                return Ok(());
+            };
+            k
+        };
+        if rel_key.generation != self.xcache.shape_generation {
+            return Ok(());
+        }
+        let Some(a) = self.serialize_answer(&rel_key, v, size) else {
+            return Ok(());
+        };
+        let class_sigs = self.build_class_sigs(deps);
+        let found = self.found.clone();
+        let consts = self.env.len() as u32;
+        self.xcache.stored += 1;
+        let branch_view = self.branch_viewing.then(|| self.branch_view.clone());
+        let entry = XEntry {
+            answer: a,
+            subtree_classes,
+            found,
+            consts,
+            stored: self.xcache.stored,
+            class_sigs,
+            consulted_hints: deps.hints,
+            read_pending_depth: deps.read_pending_depth,
+            hints_sig: self.overlay_hints_sig,
+            overlay_red_hash: self.overlay_red_hash,
+            branch_view,
+            has_custom_unfold: self.can_unfold_custom.is_some(),
+        };
+        let rel_entry = RelevantEntry {
+            classes: deps.classes.clone(),
+            rel_toks: rel_key.toks,
+            entry,
+        };
+        let bucket = self.xcache.relevant.entry(base_key.toks).or_default();
+        if let Some(slot) = bucket.iter_mut().find(|r| {
+            r.classes == rel_entry.classes
+                && r.rel_toks == rel_entry.rel_toks
+                && r.entry.class_sigs == rel_entry.entry.class_sigs
+                && r.entry.overlay_red_hash == rel_entry.entry.overlay_red_hash
+                && r.entry.hints_sig == rel_entry.entry.hints_sig
+                && r.entry.read_pending_depth == rel_entry.entry.read_pending_depth
+                && Self::branch_views_same(r.entry.branch_view.as_ref(), rel_entry.entry.branch_view.as_ref())
+        }) {
+            *slot = rel_entry;
+        } else {
+            if bucket.len() >= 16 {
+                bucket.remove(0);
+            }
+            bucket.push(rel_entry);
+        }
+        Ok(())
     }
 
     #[inline]
@@ -877,7 +1189,14 @@ impl XCache {
     }
     /// Drop the answers stored after the first `stored` ones.
     pub(crate) fn keep_stored_by(&mut self, stored: u64) {
-        self.map.retain(|_, (_, _, _, _, at)| *at <= stored);
+        self.map.retain(|_, entries| {
+            entries.retain(|e| e.stored <= stored);
+            !entries.is_empty()
+        });
+        self.relevant.retain(|_, entries| {
+            entries.retain(|r| r.entry.stored <= stored);
+            !entries.is_empty()
+        });
     }
     pub(crate) fn environment(&self) -> Self {
         Self { red_version: self.red_version, inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone(), stored: self.stored, ..Self::default() }
@@ -1077,13 +1396,21 @@ mod tests {
 
 #[cfg(test)]
 mod invalidation_tests {
-    use super::XCache;
+    use super::{XCache, XEntry};
 
     #[test]
     fn a_reducibility_change_keeps_the_answers_found_before_its_constant_existed() {
         let mut c = XCache::default();
         for (key, consts) in [(1u32, 5u32), (2, 7), (3, 10)] {
-            c.map.insert(vec![key], (None, 0, Default::default(), consts, 0));
+            c.map.insert(vec![key], smallvec::smallvec![XEntry {
+                answer: None,
+                subtree_classes: 0,
+                found: Default::default(),
+                consts,
+                stored: 0,
+                class_sigs: smallvec::SmallVec::new(),
+                consulted_hints: false,
+            }]);
         }
         c.keep_older_than(7);
         let mut kept: Vec<u32> = c.map.keys().map(|k| k[0]).collect();
