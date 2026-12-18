@@ -177,14 +177,7 @@ impl<C: Core> Elab<C> {
             return Ok(g);
         };
         let lhs = self.m.whnf_core(original_lhs)?;
-        let g = if lhs == original_lhs && self.m.mdecl(g).ty == target {
-            g
-        } else {
-            let normalized = self.mk_eq(lhs, rhs)?;
-            let ng = self.new_goal_of(g, normalized);
-            self.m.assign(g, ng);
-            self.mvar_id(ng)
-        };
+        let g = self.modify_target_eq_lhs(g, lhs, rhs)?;
         let target = self.goal_type(g);
         let (eq_fn, eq_args) = self.m.st_ref().app_args(target);
         let E::Const(eq_name, eq_us_id) = self.m.st_ref().get(eq_fn) else { return Ok(g) };
@@ -241,19 +234,28 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(mvar_new))
     }
 
+    /// `MVarId.modifyTargetEqLHS`' `replaceTargetDefEq`: the goal `lhs = rhs` in place of `g`'s target when it differs,
+    /// `g` assigned the new goal under `mkExpectedTypeHint` of its own target.
+    fn modify_target_eq_lhs(&mut self, g: u32, lhs: Expr, rhs: Expr) -> R<u32> {
+        let target = self.m.mdecl(g).ty;
+        let new_target = self.mk_eq(lhs, rhs)?;
+        if new_target == target {
+            return Ok(g);
+        }
+        let ng = self.new_goal_of(g, new_target);
+        let u = self.m.get_level(target)?;
+        let v = self.mk_const_app("id", &[u], &[target, ng]);
+        self.m.assign(g, v);
+        Ok(self.mvar_id(ng))
+    }
+
     fn conditional_equation_step(&mut self, g: u32, matcher: Name, codes: &super::match_str_lits::StrLitCodes) -> R<Goals> {
         let target = self.goal_type(g);
         let Some((_, original_lhs, rhs)) = self.match_eq(target)? else {
             return self.throw_tactic_ex("modifyTargetEqLHS", g, crate::md!["equality expected", crate::meta::msg_data::MsgData::Indent(target)]);
         };
-        let raw_ty = self.m.mdecl(g).ty;
         let lhs = self.m.whnf_core(original_lhs)?;
-        let g = if lhs == original_lhs && raw_ty == target { g } else {
-            let normalized = self.mk_eq(lhs, rhs)?;
-            let ng = self.new_goal_of(g, normalized);
-            self.m.assign(g, ng);
-            self.mvar_id(ng)
-        };
+        let g = self.modify_target_eq_lhs(g, lhs, rhs)?;
         let mut gs = vec![g];
         if let Some(g2) = self.rw_string_lit_dite(codes, g)? {
             return Ok(vec![g2]);
