@@ -274,6 +274,87 @@ mod branch_body_tests {
         assert_eq!(target.st.names.display(copied_nat), "Nat");
         assert!(copied.fork);
     }
+
+    #[test]
+    fn check_staged_aux_probes_candidate_with_staged_dependency_and_rolls_back() {
+        let mut m = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        m.kernel = Some(crate::kernel::worker::BuildKernel::Local(
+            crate::kernel::Kernel::empty(std::num::NonZeroUsize::MIN),
+        ));
+        let mut el = Elab::new(m);
+
+        let prop = el.m.st().prop();
+        let b0 = el.m.st().bvar(0);
+        let b1 = el.m.st().bvar(1);
+        let body_ty = el.m.st().pi(Name::ANON, BI::Default, b0, b1);
+        let id_ty = el.m.st().pi(Name::ANON, BI::Default, prop, body_ty);
+        let body = el.m.st().lam(Name::ANON, BI::Default, b0, b0);
+        let id_val = el.m.st().lam(Name::ANON, BI::Default, prop, body);
+
+        let dep_name = el.m.n("Test._proof_1");
+        let cand_name = el.m.n("Test._proof_2");
+        let bad_name = el.m.n("Test._proof_3");
+
+        // Stage the dependency aux lemma (not yet submitted to the kernel).
+        el.add_aux_decl(AuxDecl {
+            name: dep_name,
+            lparams: vec![],
+            ty: id_ty,
+            value: id_val,
+            kind: AuxKind::Thm,
+            exported: crate::modules::Exported::AsIs,
+            unsafe_: false,
+            partial: false,
+            check_limit: None,
+            kernel_replacement: None,
+            all: crate::env::Block::Alone,
+        }, None, None).unwrap();
+
+        // Stage a candidate aux lemma referencing `dep_name` (matching `mk_aux_lemma_kind` in `decide +kernel`).
+        let dep_expr = el.m.st().cnst(dep_name, &[]);
+        el.add_aux_decl(AuxDecl {
+            name: cand_name,
+            lparams: vec![],
+            ty: id_ty,
+            value: dep_expr,
+            kind: AuxKind::Thm,
+            exported: crate::modules::Exported::AsIs,
+            unsafe_: false,
+            partial: false,
+            check_limit: None,
+            kernel_replacement: None,
+            all: crate::env::Block::Alone,
+        }, None, None).unwrap();
+
+        let cand = el.m.find(cand_name).cloned().unwrap();
+        // Direct check_declarations fails because `dep_name` is only staged in `aux_decls`.
+        assert!(el.m.check_declarations(&[&cand]).is_err());
+        // `check_staged_aux` includes `dep_name` in the probe prefix and excludes `cand` from the prefix.
+        el.check_staged_aux(&[&cand], false, &crate::kernel::worker::Limits::NONE).unwrap();
+
+        // A type-incorrect candidate referencing `dep_name` is refused.
+        el.add_aux_decl(AuxDecl {
+            name: bad_name,
+            lparams: vec![],
+            ty: prop,
+            value: dep_expr,
+            kind: AuxKind::Thm,
+            exported: crate::modules::Exported::AsIs,
+            unsafe_: false,
+            partial: false,
+            check_limit: None,
+            kernel_replacement: None,
+            all: crate::env::Block::Alone,
+        }, None, None).unwrap();
+        let bad = el.m.find(bad_name).cloned().unwrap();
+        assert!(el.check_staged_aux(&[&bad], false, &crate::kernel::worker::Limits::NONE).is_err());
+
+        // Neither the staged dependency nor any probed candidate is committed to the kernel.
+        let kernel = el.m.kernel.as_mut().unwrap();
+        assert!(!kernel.declared(&el.m.st, dep_name));
+        assert!(!kernel.declared(&el.m.st, cand_name));
+        assert!(!kernel.declared(&el.m.st, bad_name));
+    }
 }
 
 /// The command branch's data for checking and recording an asynchronous proof result.
@@ -755,7 +836,7 @@ impl<C: Core> Elab<C> {
             return self.m.check_staged_declaration_batch(&[], cs, mutual, limits);
         }
         let by_name: rustc_hash::FxHashMap<_, _> = self.aux_decls.iter().enumerate()
-            .filter(|(_, d)| !self.m.branch_hides(d.name))
+            .filter(|(_, d)| !self.m.branch_hides(d.name) && !cs.iter().any(|c| c.name == d.name))
             .map(|(i, d)| (d.name, i)).collect();
         let mut reached = rustc_hash::FxHashSet::default();
         let mut todo: Vec<_> = cs.iter().flat_map(|c| std::iter::once(c.ty).chain(self.m.const_value(c))).collect();

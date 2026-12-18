@@ -855,6 +855,10 @@ impl BuildKernel {
                     let all = pending.iter().copied().chain(staged.iter().map(|(c, _)| c)).chain(candidates.iter().copied());
                     w.settle_absent(st, env, &all.collect::<Vec<_>>(), &[]);
                 }
+                if (limits.cancelled)() {
+                    w.report = Some(super::report::Report::without_terms(super::report::Exception::Interrupted));
+                    return Err("interrupted".into());
+                }
                 let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
                 w.kept.resolve(env);
                 let pending = w.kept.with_parked(st, env, pending);
@@ -865,7 +869,7 @@ impl BuildKernel {
                 batch.extend_from_slice(candidates);
                 let (packet, budget) = w.budgeted_packet(st, env, &batch, staged, candidates, limits);
                 w.request(&Request::Probe(packet, budget, mutual));
-                let bytes = w.done()?;
+                let bytes = w.done_unless(limits.cancelled)?;
                 if bytes.is_empty() { return Ok(Vec::new()) }
                 Ok(bincode::deserialize(&bytes).unwrap_or_else(|e| panic!("{}", w.retire(format!("kernel probe refusals: {e}")))))
             }

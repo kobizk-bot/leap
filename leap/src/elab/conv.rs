@@ -69,8 +69,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// The sides of the conversion goal `g`, in its context.
+    ///
+    /// Matches Lean's `getLhsRhsCore` (`mvarId.getType`): keeps `rhs` uninstantiated so
+    /// downstream tactics such as `pattern` still see its bare metavariable even after `ext`
+    /// has assigned it to a lifted metavariable application.
     fn conv_sides(&mut self, g: u32) -> R<(Expr, Expr)> {
-        let t = self.goal_type(g);
+        let t = self.raw_goal_type(g);
         let t = self.cleanup_annotations(t);
         let Some((_, lhs, rhs)) = self.match_eq(t)? else { return err("conv: invalid conv goal") };
         Ok((self.m.instantiate_mvars(lhs), rhs))
@@ -620,7 +624,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `markAsConvGoal`: `g` with its target annotated as a conversion goal.
     fn conv_mark(&mut self, g: u32) -> R<u32> {
-        let t = self.goal_type(g);
+        let t = self.raw_goal_type(g);
         let kind = self.m.n("_lhsGoal");
         if self.annotation(kind, t).is_some() {
             return Ok(g);
@@ -642,7 +646,7 @@ impl<C: Core> Elab<C> {
         self.prune(goals);
         for i in 0..goals.len() {
             let g = goals[i];
-            let t = self.goal_type(g);
+            let t = self.raw_goal_type(g);
             let Some((_, _, rhs)) = self.match_eq(t)? else { continue };
             let head = self.m.st_ref().app_fn(rhs);
             if matches!(self.m.st_ref().get(head), E::MVar(_)) {
@@ -674,5 +678,151 @@ impl<C: Core> Elab<C> {
             return self.throw_msg(md![format!("`{tactic}` conv tactic failed, equality expected")]);
         };
         self.conv_resolve_rhs(tactic, rhs, rhs2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Const, Env, Kind, Store};
+    use crate::expr::BI;
+    use crate::info::Info;
+    use crate::level::LevelStore;
+    use crate::meta::Meta;
+
+    fn conv_test_elab() -> Elab<Meta> {
+        let mut st = Store::empty();
+        let u = st.names.of("u");
+        let lu = st.lv.param(u);
+        let sort_u = st.sort(lu);
+        let prop = st.prop();
+        let b0 = st.bvar(0);
+        let b1 = st.bvar(1);
+        let b2 = st.bvar(2);
+        let b3 = st.bvar(3);
+        let b4 = st.bvar(4);
+
+        // Eq.{u} : {α : Sort u} → α → α → Prop
+        let eq_name = st.names.of("Eq");
+        let eq_t2 = st.pi(Name::ANON, BI::Default, b1, prop);
+        let eq_t1 = st.pi(Name::ANON, BI::Default, b0, eq_t2);
+        let eq_ty = st.pi(Name::ANON, BI::Implicit, sort_u, eq_t1);
+        let eq_const = Const {
+            name: eq_name,
+            lparams: vec![u],
+            ty: eq_ty,
+            kind: Kind::Axiom,
+            unsafe_: false,
+        };
+
+        // Eq.refl.{u} : {α : Sort u} → (a : α) → Eq.{u} α a a
+        let refl_name = st.names.of("Eq.refl");
+        let eq_u = st.cnst(eq_name, &[lu]);
+        let refl_ret = st.apps(eq_u, &[b1, b0, b0]);
+        let refl_t1 = st.pi(Name::ANON, BI::Default, b0, refl_ret);
+        let refl_ty = st.pi(Name::ANON, BI::Implicit, sort_u, refl_t1);
+        let refl_const = Const {
+            name: refl_name,
+            lparams: vec![u],
+            ty: refl_ty,
+            kind: Kind::Axiom,
+            unsafe_: false,
+        };
+
+        // Eq.trans.{u} : {α : Sort u} → {a b c : α} → Eq α a b → Eq α b c → Eq α a c
+        let trans_name = st.names.of("Eq.trans");
+        let b5 = st.bvar(5);
+        let eq_ac = st.apps(eq_u, &[b5, b4, b2]);
+        let eq_bc = st.apps(eq_u, &[b4, b2, b1]);
+        let eq_ab = st.apps(eq_u, &[b3, b2, b1]);
+        let trans_t = st.pi(Name::ANON, BI::Default, eq_bc, eq_ac);
+        let trans_t = st.pi(Name::ANON, BI::Default, eq_ab, trans_t);
+        let trans_t = st.pi(Name::ANON, BI::Implicit, b2, trans_t);
+        let trans_t = st.pi(Name::ANON, BI::Implicit, b1, trans_t);
+        let trans_t = st.pi(Name::ANON, BI::Implicit, b0, trans_t);
+        let trans_ty = st.pi(Name::ANON, BI::Implicit, sort_u, trans_t);
+        let trans_const = Const {
+            name: trans_name,
+            lparams: vec![u],
+            ty: trans_ty,
+            kind: Kind::Axiom,
+            unsafe_: false,
+        };
+
+        // forall_congr.{u} : {α : Sort u} → {p q : α → Prop} → (∀ a, Eq p a q a) → Eq (∀ a, p a) (∀ a, q a)
+        let fc_name = st.names.of("forall_congr");
+        let one = st.lv.succ(LevelStore::ZERO);
+        let eq_prop = st.cnst(eq_name, &[one]);
+        let pred_ty = st.pi(Name::ANON, BI::Default, b0, prop);
+        let pred_ty_1 = st.pi(Name::ANON, BI::Default, b1, prop);
+        let p_a = st.app(b2, b0);
+        let q_a = st.app(b1, b0);
+        let eq_pa_qa = st.apps(eq_prop, &[prop, p_a, q_a]);
+        let h_ty = st.pi(Name::ANON, BI::Default, b2, eq_pa_qa);
+        let p_b0 = st.app(b3, b0);
+        let fa_p = st.pi(Name::ANON, BI::Default, b3, p_b0);
+        let q_b0 = st.app(b2, b0);
+        let fa_q = st.pi(Name::ANON, BI::Default, b3, q_b0);
+        let fc_ret = st.apps(eq_prop, &[prop, fa_p, fa_q]);
+        let fc_t = st.pi(Name::ANON, BI::Default, h_ty, fc_ret);
+        let fc_t = st.pi(Name::ANON, BI::Implicit, pred_ty_1, fc_t);
+        let fc_t = st.pi(Name::ANON, BI::Implicit, pred_ty, fc_t);
+        let fc_ty = st.pi(Name::ANON, BI::Implicit, sort_u, fc_t);
+        let fc_const = Const {
+            name: fc_name,
+            lparams: vec![u],
+            ty: fc_ty,
+            kind: Kind::Axiom,
+            unsafe_: false,
+        };
+
+        let env = Env::new(vec![eq_const, refl_const, trans_const, fc_const]);
+        Elab::new(Meta::new(st, env, Info::default()))
+    }
+
+    #[test]
+    fn conv_keeps_uninstantiated_rhs_mvar_after_ext() {
+        let mut el = conv_test_elab();
+        let prop = el.m.st().prop();
+        let b0 = el.m.st().bvar(0);
+        let p_name = el.m.n("p");
+        let forall_p = el.m.st().pi(p_name, BI::Default, prop, b0);
+        let (_rhs0, g0) = el.conv_goal_for(forall_p).unwrap();
+        let mut gs = vec![el.mvar_id(g0)];
+
+        el.conv_ext(None, &mut gs).unwrap();
+        let (lhs, rhs_after_ext) = el.conv_sides(gs[0]).unwrap();
+        let E::MVar(rhs_id) = el.m.st_ref().get(rhs_after_ext) else {
+            panic!("expected bare rhs mvar after conv_ext");
+        };
+        assert!(el.m.is_assigned(rhs_id), "conv_ext assigns the inner rhs mvar to a lifted application");
+        let rhs_inst = el.m.instantiate_mvars(rhs_after_ext);
+        assert!(matches!(el.m.st_ref().get(rhs_inst), E::App(..)));
+
+        // `updateLhs` (`rw`) must preserve the raw rhs metavariable instead of baking in `?m p`.
+        let refl = el.mk_eq_refl(lhs).unwrap();
+        el.conv_update_lhs(lhs, refl, &mut gs).unwrap();
+        let (_, rhs_after_update) = el.conv_sides(gs[0]).unwrap();
+        assert_eq!(rhs_after_update, rhs_after_ext);
+
+        // `changeLhs` must preserve it too.
+        el.conv_change_lhs(lhs, &mut gs).unwrap();
+        let (_, rhs_after_change) = el.conv_sides(gs[0]).unwrap();
+        assert_eq!(rhs_after_change, rhs_after_ext);
+
+        // `markAsConvGoal` and `remarkAsConvGoal` must also preserve the raw rhs metavariable.
+        let raw = el.raw_goal_type(gs[0]);
+        let bare = el.cleanup_annotations(raw);
+        gs[0] = el.replace_target_def_eq(gs[0], bare).unwrap();
+        gs[0] = el.conv_mark(gs[0]).unwrap();
+        let (_, rhs_after_mark) = el.conv_sides(gs[0]).unwrap();
+        assert_eq!(rhs_after_mark, rhs_after_ext);
+
+        let raw = el.raw_goal_type(gs[0]);
+        let bare = el.cleanup_annotations(raw);
+        gs[0] = el.replace_target_def_eq(gs[0], bare).unwrap();
+        el.conv_remark(&mut gs).unwrap();
+        let (_, rhs_after_remark) = el.conv_sides(gs[0]).unwrap();
+        assert_eq!(rhs_after_remark, rhs_after_ext);
     }
 }
