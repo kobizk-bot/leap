@@ -364,7 +364,7 @@ private theorem Worker.Engine.whnf_walk (own : Option InputId) (t : term.Terms) 
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨step, mid, loop, run⟩ := bind_call_ok run
   have post := (ih _ _ _ _ _ loop).2 legal
-    ⟨ready.1, trivial, trivial, trivial, trivial, ready.1.2.1, ready.1.2.2.1⟩
+    ⟨ready.1, trivial, trivial, trivial, trivial, trivial, trivial, trivial, ready.1.2.1, ready.1.2.2.1⟩
   cases step with
   | inr step =>
     obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
@@ -372,7 +372,7 @@ private theorem Worker.Engine.whnf_walk (own : Option InputId) (t : term.Terms) 
     exact ⟨post.2.1, fun ctx ht hk h => post.2.2.1 ctx ht hk h h.2.1,
       fun k h => post.2.2.2 k h (congrArg Prod.fst h) (congrArg (fun x => x.2.2.1) h)⟩
   | inl step =>
-    obtain ⟨en₁, _, visited, _⟩ := step
+    obtain ⟨en₁, _, _, _, _, visited, _⟩ := step
     obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok run
     cases b with
     | true =>
@@ -4859,12 +4859,40 @@ private theorem worker_probe_kept {en next : nbe.Engine} {r : core.result.Result
     cases Result.ok_injective ret
     exact kept
 
-local macro "worker_walk_stop " kept:ident : tactic => `(tactic| (
-  exact ⟨fun t ht h => ⟨$kept.1 t ht h, trivial, trivial, trivial⟩,
-    fun ctx ht hk h _ => ⟨$kept.2.1 ctx ht hk h, trivial, trivial, trivial⟩,
-    fun k h _ _ => ⟨$kept.2.2.trans h, trivial, trivial, trivial⟩⟩))
+private theorem worker_fail_unsupported_kept {e0 e1 : nbe.Engine} {d : error.Diagnostic}
+    {f : nbe.Fail} {s : Str}
+    (msg : core.convert.IntoFrom.into error.Diagnostic.Insts.CoreConvertFromShared0Str s = .ok d)
+    (failRun : nbe.Engine.fail (core.convert.IntoFrom nbe.Failure.Insts.CoreConvertFromErrorDiagnostic)
+      e0 (error_ast.Error.Unsupported d) = .ok (f, e1)) :
+    WorkerKept e0 e1 :=
+  ⟨fun t ht h => (nbe.Engine.fail.phys_kept t _ _ _ _ failRun ht h
+      (fun _ conv => by cases Result.ok_injective conv; exact diagnostic_str_fact t msg)).2,
+    fun ctx ht hk h => (nbe.Engine.fail.names_kept ctx _ _ _ _ failRun ht hk h
+      (fun _ conv => names_from_error conv)).2,
+    (nbe.Engine.fail.key_kept _ _ _ _ _ failRun rfl).2⟩
 
-worker_member Engine.whnf_walk_loop0 (en, v, b, cur, trail, ev, ctx) ih legal ready run =>
+worker_member Engine.whnf_walk_loop0 (en, v, b, cur, tort, power, steps, trail, ev, ctx) ih legal ready run =>
+  have walkStop : ∀ {next : nbe.Engine} {a1 a2 : nbe.V} {a3 a4 : Usize}
+      {a5 : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V} {a6 : U32},
+      WorkerKept en next →
+      let out : Out Engine.whnf_walk_loop0.index := .inl (next, a1, a2, a3, a4, a5, a6)
+      workerPhys Engine.whnf_walk_loop0.index (en, v, b, cur, tort, power, steps, trail, ev, ctx) out ∧
+      workerNames Engine.whnf_walk_loop0.index (en, v, b, cur, tort, power, steps, trail, ev, ctx) out ∧
+      workerKey Engine.whnf_walk_loop0.index (en, v, b, cur, tort, power, steps, trail, ev, ctx) out :=
+    fun kept =>
+      ⟨fun t ht h => ⟨kept.1 t ht h, trivial, trivial, trivial, trivial, trivial, trivial⟩,
+       fun ctx ht hk h _ => ⟨kept.2.1 ctx ht hk h, trivial, trivial, trivial, trivial, trivial, trivial⟩,
+       fun k h _ _ => ⟨kept.2.2.trans h, trivial, trivial, trivial, trivial, trivial, trivial⟩⟩
+  have walkFail : ∀ {next : nbe.Engine} {e : nbe.Fail},
+      WorkerKept en next →
+      let out : Out Engine.whnf_walk_loop0.index := .inr (.Err e, next)
+      workerPhys Engine.whnf_walk_loop0.index (en, v, b, cur, tort, power, steps, trail, ev, ctx) out ∧
+      workerNames Engine.whnf_walk_loop0.index (en, v, b, cur, tort, power, steps, trail, ev, ctx) out ∧
+      workerKey Engine.whnf_walk_loop0.index (en, v, b, cur, tort, power, steps, trail, ev, ctx) out :=
+    fun kept =>
+      ⟨fun t ht h => ⟨trivial, kept.1 t ht h⟩,
+       fun ctx ht hk h _ => ⟨trivial, kept.2.1 ctx ht hk h⟩,
+       fun k h _ _ => ⟨trivial, kept.2.2.trans h⟩⟩
   obtain ⟨_, _, run⟩ := bind_lift_ok run
   obtain ⟨slot, _, run⟩ := bind_lift_ok run
   obtain ⟨s, after, walk, tail⟩ := MBody.evalWith_bind_ok run
@@ -4874,66 +4902,70 @@ worker_member Engine.whnf_walk_loop0 (en, v, b, cur, trail, ev, ctx) ih legal re
     cases Result.ok_injective finish
     obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok tail
     cases Result.ok_injective finish
-    have kept := WorkerKept.refl en
-    worker_walk_stop kept
+    exact walkStop (WorkerKept.refl en)
   replace walk := (evalWith_dite_neg cached).symm.trans walk
   obtain ⟨s2, qg, gate, walk⟩ := MBody.evalWith_bind_ok walk
+  clear run
   have hgate : s2 = .inl en.known ∨ ∃ next p, s2 = .inr p ∧ WorkerKept en next ∧
       (p = .inl (next, cur, trail, nbe.NONE) ∨ ∃ e2, p = .inr (.Err e2, next)) := by
+    clear walk tail walkStop walkFail
     cases b with
     | false =>
-      rw [evalWith_dite_neg (p := (false = true)) (by decide)] at gate
-      obtain ⟨gv, -⟩ := MBody.evalWith_lift_ok gate
+      obtain ⟨gv, -⟩ := MBody.evalWith_lift_ok
+        ((evalWith_dite_neg (p := (false = true)) (by decide)).symm.trans gate)
       exact .inl (Result.ok_injective gv).symm
     | true =>
-      rw [evalWith_dite_pos (p := (true = true)) rfl] at gate
+      replace gate := (evalWith_dite_pos (p := (true = true)) rfl).symm.trans gate
       obtain ⟨_, -, gate⟩ := bind_lift_ok gate
       obtain ⟨v3, -, gate⟩ := bind_lift_ok gate
-      cases v3 <;> try (obtain ⟨gv, -⟩ := MBody.evalWith_lift_ok gate
-                        exact .inl (Result.ok_injective gv).symm)
-      rename_i hd3 sp3
-      cases hd3 <;> try (obtain ⟨gv, -⟩ := MBody.evalWith_lift_ok gate
-                         exact .inl (Result.ok_injective gv).symm)
-      rename_i n3 l3 c3
-      cases c3 <;> try (obtain ⟨gv, -⟩ := MBody.evalWith_lift_ok gate
-                        exact .inl (Result.ok_injective gv).symm)
+      have leaf : ∀ {x calls q},
+          (MBody.lift (I := Fin 147) (In := In) (Out := Out) (Result.ok (Sum.inl x))).evalWith calls
+          (MBody.lift (I := Fin 147) (In := In) (Out := Out) (Result.ok (Sum.inl x))).entry q = .ok (s2, qg) →
+          s2 = .inl x := fun g => by
+        obtain ⟨gv, -⟩ := MBody.evalWith_lift_ok g
+        exact (Result.ok_injective gv).symm
+      rcases v3 with ⟨hd3, sp3⟩ | _ | _ | _ | _ | _ | _ | _
+      rotate_left
+      all_goals try exact .inl (leaf gate)
+      rcases hd3 with _ | _ | _ | ⟨n3, l3, c3⟩
+      rotate_left 3
+      all_goals try exact .inl (leaf gate)
+      cases c3
+      all_goals try exact .inl (leaf gate)
       obtain ⟨bs, -, gate⟩ := bind_lift_ok gate
       obtain ⟨s3, q3, g3, gate⟩ := MBody.evalWith_bind_ok gate
       obtain ⟨gv, -⟩ := MBody.evalWith_lift_ok gate
-      cases bs with
-      | false =>
-        rw [evalWith_dite_neg (p := (false = true)) (by decide)] at g3
-        obtain ⟨g3v, -⟩ := MBody.evalWith_lift_ok g3
+      by_cases hsucc : bs = true
+      case neg =>
+        obtain ⟨g3v, -⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg hsucc).symm.trans g3)
         cases Result.ok_injective g3v
         exact .inl (Result.ok_injective gv).symm
-      | true =>
-        rw [evalWith_dite_pos (p := (true = true)) rfl] at g3
-        obtain ⟨_, -, g3⟩ := bind_lift_ok g3
-        obtain ⟨len, -, g3⟩ := bind_lift_ok g3
-        by_cases hlen : len = 1#u32
-        · rw [evalWith_dite_pos (p := (len = 1#u32)) hlen] at g3
-          obtain ⟨_, -, g3⟩ := bind_lift_ok g3
-          obtain ⟨s4, -, g3⟩ := bind_lift_ok g3
-          by_cases hred : s4.red = nbe.NONE
-          · rw [evalWith_dite_pos (p := (s4.red = nbe.NONE)) hred] at g3
-            obtain ⟨⟨rp, en1⟩, qp, hcp, g3⟩ := bind_body_ok g3
-            have kp := worker_probe_kept hcp
-            obtain ⟨g3v, -⟩ := MBody.evalWith_lift_ok g3
-            cases rp with
-            | Ok _ =>
-              cases Result.ok_injective g3v
-              exact .inr ⟨en1, _, (Result.ok_injective gv).symm, kp, .inl rfl⟩
-            | Err e2 =>
-              cases Result.ok_injective g3v
-              exact .inr ⟨en1, _, (Result.ok_injective gv).symm, kp, .inr ⟨e2, rfl⟩⟩
-          · rw [evalWith_dite_neg (p := (s4.red = nbe.NONE)) hred] at g3
-            obtain ⟨g3v, -⟩ := MBody.evalWith_lift_ok g3
-            cases Result.ok_injective g3v
-            exact .inr ⟨en, _, (Result.ok_injective gv).symm, WorkerKept.refl en, .inl rfl⟩
-        · rw [evalWith_dite_neg (p := (len = 1#u32)) hlen] at g3
-          obtain ⟨g3v, -⟩ := MBody.evalWith_lift_ok g3
-          cases Result.ok_injective g3v
-          exact .inl (Result.ok_injective gv).symm
+      replace g3 := (evalWith_dite_pos hsucc).symm.trans g3
+      obtain ⟨_, -, g3⟩ := bind_lift_ok g3
+      obtain ⟨len, -, g3⟩ := bind_lift_ok g3
+      by_cases hlen : len = 1#u32
+      case neg =>
+        obtain ⟨g3v, -⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg hlen).symm.trans g3)
+        cases Result.ok_injective g3v
+        exact .inl (Result.ok_injective gv).symm
+      replace g3 := (evalWith_dite_pos hlen).symm.trans g3
+      obtain ⟨_, -, g3⟩ := bind_lift_ok g3
+      obtain ⟨s4, -, g3⟩ := bind_lift_ok g3
+      by_cases hred : s4.red = nbe.NONE
+      case neg =>
+        obtain ⟨g3v, -⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg hred).symm.trans g3)
+        cases Result.ok_injective g3v
+        exact .inr ⟨en, _, (Result.ok_injective gv).symm, WorkerKept.refl en, .inl rfl⟩
+      obtain ⟨⟨rp, en1⟩, qp, hcp, g3⟩ := bind_body_ok ((evalWith_dite_pos hred).symm.trans g3)
+      have kp := worker_probe_kept hcp
+      obtain ⟨g3v, -⟩ := MBody.evalWith_lift_ok g3
+      cases rp with
+      | Ok _ =>
+        cases Result.ok_injective g3v
+        exact .inr ⟨en1, _, (Result.ok_injective gv).symm, kp, .inl rfl⟩
+      | Err e2 =>
+        cases Result.ok_injective g3v
+        exact .inr ⟨en1, _, (Result.ok_injective gv).symm, kp, .inr ⟨e2, rfl⟩⟩
   rcases hgate with rfl | ⟨next, p, rfl, kept, hp⟩
   rotate_left
   · obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok walk
@@ -4941,56 +4973,115 @@ worker_member Engine.whnf_walk_loop0 (en, v, b, cur, trail, ev, ctx) ih legal re
     · cases Result.ok_injective finish
       obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok tail
       cases Result.ok_injective finish
-      worker_walk_stop kept
+      exact walkStop kept
     · cases Result.ok_injective finish
       obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok tail
       cases Result.ok_injective finish
-      exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h⟩, fun ctx ht hk h _ => ⟨trivial, kept.2.1 ctx ht hk h⟩,
-        fun k h _ _ => ⟨trivial, kept.2.2.trans h⟩⟩
+      exact walkFail kept
   obtain ⟨u, hu⟩ := member_prefix (fun i x q w mid h => (ih i x q w mid h).1) _ _ gate
+  clear gate
   replace legal := allReplies_suffix (hu ▸ legal)
   obtain ⟨⟨r, next⟩, mid, step, walk⟩ := bind_call_ok walk
   have child := ih _ _ _ _ _ step
+  clear step
   have post := child.2 legal ⟨ready.1, trivial, trivial⟩
   have kept : WorkerKept en next :=
     ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
       (post.2.2.2 _ rfl).2⟩
-  obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok walk
   cases r with
   | Err _ =>
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok walk
     cases Result.ok_injective finish
     obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok tail
     cases Result.ok_injective finish
-    exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h⟩, fun ctx ht hk h _ => ⟨trivial, kept.2.1 ctx ht hk h⟩,
-      fun k h _ _ => ⟨trivial, kept.2.2.trans h⟩⟩
+    exact walkFail kept
   | Ok value =>
     obtain ⟨_, cut⟩ := child.1
-    obtain ⟨choice, selected, finish⟩ := bind_eq_ok finish
+    clear child
+    obtain ⟨choice, afterChoice, selected, finish⟩ := MBody.evalWith_bind_ok walk
+    clear walk
+    obtain ⟨finishVal, hfinEq⟩ := MBody.evalWith_lift_ok finish
+    clear finish
+    subst hfinEq
     cases value with
     | none =>
-      obtain ⟨_, _, selected⟩ := bind_eq_ok selected
-      cases Result.ok_injective selected
-      cases Result.ok_injective finish
-      obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok tail
-      cases Result.ok_injective finish
-      worker_walk_stop kept
+      dsimp only at selected
+      obtain ⟨selVal, hselEq⟩ := MBody.evalWith_lift_ok selected
+      subst hselEq
+      obtain ⟨_, _, selVal⟩ := bind_eq_ok selVal
+      cases Result.ok_injective selVal
+      cases Result.ok_injective finishVal
+      obtain ⟨finish2, same⟩ := MBody.evalWith_lift_ok tail
+      cases Result.ok_injective finish2
+      exact walkStop kept
     | some val =>
-      iterate 3 obtain ⟨_, _, selected⟩ := bind_eq_ok selected
-      split at selected
-      · obtain ⟨trail', _, selected⟩ := bind_eq_ok selected
-        cases Result.ok_injective selected
-        cases Result.ok_injective finish
-        have recPost := (ih _ _ _ _ _ (MBody.evalWith_call_ok tail)).2 (allReplies_suffix (cut ▸ legal))
-          ⟨post.1.2, ready.2⟩
-        exact ⟨fun t ht h => recPost.2.1 t ht (kept.1 t ht h),
-          fun ctx ht hk h => recPost.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h),
-          fun k h => recPost.2.2.2 k (kept.2.2.trans h)⟩
-      · obtain ⟨_, _, selected⟩ := bind_eq_ok selected
-        cases Result.ok_injective selected
-        cases Result.ok_injective finish
-        obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok tail
-        cases Result.ok_injective finish
-        worker_walk_stop kept
+      obtain ⟨_, _, selected⟩ := bind_lift_ok selected
+      obtain ⟨_, _, selected⟩ := bind_lift_ok selected
+      obtain ⟨isNeuB, _, selected⟩ := bind_lift_ok selected
+      by_cases isNeu : isNeuB = true
+      · replace selected := (evalWith_dite_pos isNeu).symm.trans selected
+        obtain ⟨eqTort, _, selected⟩ := bind_lift_ok selected
+        by_cases cyc : eqTort = true
+        · replace selected := (evalWith_dite_pos cyc).symm.trans selected
+          have hcyc : ∃ f last, choice = .inr (.inr (.Err f, last)) ∧ WorkerKept en last := by
+            clear tail finishVal walkStop walkFail
+            by_cases probing : core.option.Option.is_some next.probe = true
+            · obtain ⟨selVal, -⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos probing).symm.trans selected)
+              obtain ⟨_, msg, selVal⟩ := bind_eq_ok selVal
+              obtain ⟨⟨f, last⟩, failRun, selVal⟩ := bind_eq_ok selVal
+              have keptAb : WorkerKept en { next with aborted := true } := kept
+              exact ⟨f, last, (Result.ok_injective selVal).symm, keptAb.trans (worker_fail_unsupported_kept msg failRun)⟩
+            · replace selected := (evalWith_dite_neg probing).symm.trans selected
+              obtain ⟨lim, _, selected⟩ := bind_lift_ok selected
+              by_cases isLim : lim = true
+              · replace selected := (evalWith_dite_pos isLim).symm.trans selected
+                obtain ⟨b4, _, selected⟩ := bind_lift_ok selected
+                obtain ⟨⟨r2, nextH⟩, _, beat, selected⟩ := bind_body_ok selected
+                have keptB : WorkerKept en { next with budget := b4 } := kept
+                have keptH := keptB.trans (worker_heartbeat_kept (en := { next with budget := b4 }) beat)
+                obtain ⟨selVal, -⟩ := MBody.evalWith_lift_ok selected
+                cases r2 with
+                | Ok _ =>
+                  obtain ⟨_, msg, selVal⟩ := bind_eq_ok selVal
+                  obtain ⟨⟨f, last⟩, failRun, selVal⟩ := bind_eq_ok selVal
+                  exact ⟨f, last, (Result.ok_injective selVal).symm, keptH.trans (worker_fail_unsupported_kept msg failRun)⟩
+                | Err e2 =>
+                  exact ⟨e2, nextH, (Result.ok_injective selVal).symm, keptH⟩
+              · obtain ⟨selVal, -⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg isLim).symm.trans selected)
+                obtain ⟨_, msg, selVal⟩ := bind_eq_ok selVal
+                obtain ⟨⟨f, last⟩, failRun, selVal⟩ := bind_eq_ok selVal
+                exact ⟨f, last, (Result.ok_injective selVal).symm, kept.trans (worker_fail_unsupported_kept msg failRun)⟩
+          obtain ⟨f, last, rfl, keptL⟩ := hcyc
+          cases Result.ok_injective finishVal
+          obtain ⟨finish2, -⟩ := MBody.evalWith_lift_ok tail
+          cases Result.ok_injective finish2
+          exact walkFail keptL
+        · obtain ⟨selVal, hselEq⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg cyc).symm.trans selected)
+          subst hselEq
+          obtain ⟨trail', _, selVal⟩ := bind_eq_ok selVal
+          obtain ⟨steps1, _, selVal⟩ := bind_eq_ok selVal
+          have hrec : ∃ tort1 pow1 stp1,
+              choice = .inr (.inl (next, v, b, val, tort1, pow1, stp1, trail', ev, ctx)) := by
+            by_cases hpow : steps1 = power
+            · simp only [hpow, ↓reduceIte] at selVal
+              obtain ⟨power1, _, selVal⟩ := bind_eq_ok selVal
+              exact ⟨val, power1, 0#usize, (Result.ok_injective selVal).symm⟩
+            · simp only [hpow, ↓reduceIte] at selVal
+              exact ⟨tort, power, steps1, (Result.ok_injective selVal).symm⟩
+          obtain ⟨tort1, pow1, stp1, rfl⟩ := hrec
+          cases Result.ok_injective finishVal
+          have recPost := (ih _ _ _ _ _ (MBody.evalWith_call_ok tail)).2 (allReplies_suffix (cut ▸ legal))
+            ⟨post.1.2, ready.2⟩
+          exact ⟨fun t ht h => recPost.2.1 t ht (kept.1 t ht h),
+            fun ctx ht hk h h1 => recPost.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h) h1,
+            fun k h h1 h2 => recPost.2.2.2 k (kept.2.2.trans h) h1 h2⟩
+      · obtain ⟨selVal, -⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg isNeu).symm.trans selected)
+        obtain ⟨_, _, selVal⟩ := bind_eq_ok selVal
+        cases Result.ok_injective selVal
+        cases Result.ok_injective finishVal
+        obtain ⟨finish2, same⟩ := MBody.evalWith_lift_ok tail
+        cases Result.ok_injective finish2
+        exact walkStop kept
 
 private theorem Worker.Engine.step (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.step.index) :
@@ -6868,6 +6959,7 @@ private theorem Worker.Engine.conv_loop0 (own : Option InputId) (t : term.Terms)
       · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos no).symm.trans probe)).1
         exact front
       obtain ⟨_, _, probe⟩ := bind_lift_ok ((evalWith_dite_neg no).symm.trans probe)
+      obtain ⟨_, _, probe⟩ := bind_lift_ok probe
       obtain ⟨⟨r, last⟩, _, guardRun, probe⟩ := MBody.evalWith_bind_ok probe
       have guarded : WorkerKept en last ∧ TEUCFrame.holds t ev c last := by
         obtain ⟨depth, _, guardRun⟩ := bind_lift_ok guardRun

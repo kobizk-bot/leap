@@ -101,6 +101,27 @@ mod tests {
     }
 
     #[test]
+    fn from_import_graph_matches_add_module_visibility() {
+        let edges = vec![
+            vec![],
+            vec![(0, true, false, false)],
+            vec![(1, false, true, false)],
+            vec![(1, true, false, false), (2, true, false, false)],
+        ];
+        let is_mod = vec![true, true, true, false];
+        let graph = Modules::from_import_graph(&edges, &is_mod);
+        let mut st = Store::empty();
+        let mut manual = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), state_gen: next_module_id() };
+        for (k, (imps, &m)) in edges.iter().zip(&is_mod).enumerate() {
+            manual.add_module(st.names.of(&format!("M{k}")), imps, m);
+        }
+        for m in 0..edges.len() as u32 {
+            assert_eq!(graph.visible(m), manual.visible(m), "module {m}");
+        }
+    }
+
+    #[test]
     fn imported_realization_scope_matches_its_module_instance_view() {
         use crate::{info::Info, meta::Meta};
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
@@ -1539,6 +1560,33 @@ impl Modules {
             adopted_bits: Vec::new().into(),
             state_gen: next_module_id(),
         }
+    }
+
+    /// Build a minimal module graph (imports and `is_module` flags only) for visibility queries
+    /// before the full dependency snapshot is loaded.
+    pub fn from_import_graph(imports: &[Vec<(u32, bool, bool, bool)>], is_module: &[bool]) -> Self {
+        assert_eq!(imports.len(), is_module.len(), "module import graph and flags length mismatch");
+        let mut modules = Self {
+            current: None,
+            closures: Default::default(),
+            headers: Default::default(),
+            server: Default::default(),
+            by_module: Default::default(),
+            names: Vec::with_capacity(imports.len()).into(),
+            by_name: FxHashMap::with_capacity_and_hasher(imports.len(), Default::default()).into(),
+            imports: Vec::with_capacity(imports.len()).into(),
+            is_module: Vec::with_capacity(imports.len()).into(),
+            of_const: Vec::new().into(),
+            form: Vec::new().into(),
+            axioms: FxHashMap::default().into(),
+            adopted: FxHashMap::default().into(),
+            adopted_bits: Vec::new().into(),
+            state_gen: next_module_id(),
+        };
+        for (k, (imps, &is_mod)) in imports.iter().zip(is_module).enumerate() {
+            modules.add_module(Name(k as u32 + 1), imps, is_mod);
+        }
+        modules
     }
 
     pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {

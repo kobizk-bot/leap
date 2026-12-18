@@ -136,6 +136,12 @@ theorem budget_stop_tok (b : limits.Budget) (r : limits.Budget)
   unfold limits.Budget.stop at h ⊢
   cases Result.ok_injective h; rfl
 
+theorem budget_is_limited_tok (b : limits.Budget) (r : Bool)
+    (h : limits.Budget.is_limited b = Result.ok r) (tok₀ : limits.CancelToken) :
+    limits.Budget.is_limited (withTokenBudget tok₀ b) = Result.ok r := by
+  unfold limits.Budget.is_limited at h ⊢
+  exact h
+
 theorem engine_view_tok (en : nbe.Engine) (tok₀ : limits.CancelToken) :
     nbe.Engine.view (withToken tok₀ en) = nbe.Engine.view en := rfl
 
@@ -366,6 +372,12 @@ meta def solveTokOkStep (recurse : FVarId → MVarId → TermElabM Unit)
     if fnName == ``limits.Budget.stop then
       let rVal := (hTy.getArg! 2).appArg!
       let prf ← mkAppM ``budget_stop_tok #[lhs.getArg! 0, rVal, mkFVar h, tok₀]
+      if ← isDefEq (← inferType prf) gTy then
+        goal.assign prf
+        return
+    if fnName == ``limits.Budget.is_limited then
+      let rVal := (hTy.getArg! 2).appArg!
+      let prf ← mkAppM ``budget_is_limited_tok #[lhs.getArg! 0, rVal, mkFVar h, tok₀]
       if ← isDefEq (← inferType prf) gTy then
         goal.assign prf
         return

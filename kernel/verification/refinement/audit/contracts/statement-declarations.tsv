@@ -1593,6 +1593,7 @@ Kernel.Funs	def	Kernel.limits.Budget.beat	public
 Kernel.Funs	def	Kernel.limits.Budget.finish	public
 Kernel.Funs	def	Kernel.limits.Budget.fixed	public
 Kernel.Funs	def	Kernel.limits.Budget.from	public
+Kernel.Funs	def	Kernel.limits.Budget.is_limited	public
 Kernel.Funs	def	Kernel.limits.Budget.spent	public
 Kernel.Funs	def	Kernel.limits.Budget.stop	public
 Kernel.Funs	def	Kernel.limits.Budget.unlimited	public
@@ -1750,6 +1751,7 @@ Kernel.Funs	def	Kernel.native.spelling_loop2	public
 Kernel.Funs	def	Kernel.native.table	public
 Kernel.Funs	def	Kernel.native.yes	public
 Kernel.Funs	def	Kernel.nbe.ANY_SCOPE	public
+Kernel.Funs	def	Kernel.nbe.CONV_VISITED_LIMIT	public
 Kernel.Funs	def	Kernel.nbe.Class.Insts.CoreCmpPartialEqClass.eq	public
 Kernel.Funs	def	Kernel.nbe.DEPTH_LIMIT	public
 Kernel.Funs	def	Kernel.nbe.EAGER_REDUCE_NAME	public

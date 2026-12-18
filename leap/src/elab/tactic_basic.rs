@@ -1023,10 +1023,11 @@ impl<C: Core> Elab<C> {
             let made = self.module_aux_lemmas.len();
             let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
             // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's, though our
-            // build checks the command's declarations after it (the lemma is checked here, then left to that check).
+            // build checks the command's declarations after it (the lemma is checked here via a staged probe, then left
+            // to that check).
             if self.module_aux_lemmas.len() > made && let Some(c) = self.m.find(n).cloned() {
-                let verdict = self.m.check_declarations(&[&c]);
-                self.m.retract_declarations(&[n])?;
+                let limits = crate::kernel::worker::Limits::from_options(self.m.opts());
+                let verdict = self.check_staged_aux(&[&c], false, &limits);
                 if let Err(e) = verdict {
                     let report = self.m.take_kernel_report();
                     self.restore_env(&saved);

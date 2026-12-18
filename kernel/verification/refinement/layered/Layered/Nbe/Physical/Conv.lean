@@ -2499,16 +2499,23 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
                     (fun _ _ hc => by cases hc)⟩
                 | none =>
                   dsimp only [core.option.Option.is_some, Option.isSome, Bool.false_eq_true, ↓reduceIte] at hsMid
+                  obtain ⟨iLen, _, hsMid⟩ := bind_eq_ok hsMid
                   obtain ⟨visited1, hpush, hsMid⟩ := bind_eq_ok hsMid
-                  have hvis1Data : visited1.data.val = visited.data.val ++ [key] := smallvec_push_val_c2 hpush
+                  have hvis1Cases : visited1.data.val = visited.data.val ++ [key] ∨
+                      visited1.data.val = visited.data.val := by
+                    by_cases hlt : iLen < nbe.CONV_VISITED_LIMIT
+                    · simp only [hlt, ↓reduceIte] at hpush; exact .inl (smallvec_push_val_c2 hpush)
+                    · simp only [hlt, ↓reduceIte] at hpush; cases Result.ok_injective hpush; exact .inr rfl
                   have vis1Live : ∀ k ∈ visited1.data.val, k ≠ core.num.U64.MAX := by
                     intro k hk
-                    rw [hvis1Data, List.mem_append, List.mem_singleton] at hk
-                    rcases hk with old | rfl
-                    · exact visitedLive k old
-                    · rcases hpack with ⟨_, packed⟩ | ⟨_, packed⟩
-                      · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hx1R))
-                      · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hy1R))
+                    rcases hvis1Cases with hvis1Data | hvis1Eq
+                    · rw [hvis1Data, List.mem_append, List.mem_singleton] at hk
+                      rcases hk with old | rfl
+                      · exact visitedLive k old
+                      · rcases hpack with ⟨_, packed⟩ | ⟨_, packed⟩
+                        · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hx1R))
+                        · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hy1R))
+                    · exact visitedLive k (hvis1Eq ▸ hk)
                   obtain ⟨⟨r2, e3⟩, hguard, hsMid⟩ := bind_eq_ok hsMid
                   let PStep (G3 : Ghost) (e3' : nbe.Engine) (st : nbe.Step) : Prop :=
                     match st with
@@ -2547,8 +2554,11 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
                       cases hc
                       refine ⟨G3, hp3, vis1Live, fun hr3 => ?_⟩
                       have hev3 := hstP hr3
-                      exact ⟨hev3, visited_done_push hx1R hy1R hx1A hy1A hp3 hpack hvis1Data hev3
-                        (hVisDone hp3 hev3)⟩
+                      refine ⟨hev3, ?_⟩
+                      rcases hvis1Cases with hvis1Data | hvis1Eq
+                      · exact visited_done_push hx1R hy1R hx1A hy1A hp3 hpack hvis1Data hev3
+                          (hVisDone hp3 hev3)
+                      · intro k hk; exact hVisDone hp3 hev3 k (hvis1Eq ▸ hk)
                     | Next a b4 =>
                       cases Result.ok_injective hsMid
                       obtain ⟨va, vb, haR, hb4R, hvaB, hvbB, haUs, hbUs, hbackAB⟩ := hstP
@@ -2558,8 +2568,11 @@ theorem conv_loop0_step {W : World} {fs : Proof.Core.Functions}
                       refine ⟨(fun _ _ _ hc => by cases hc), fun _ _ _ _ _ _ _ _ _ hc => ?_, (fun _ _ hc => by cases hc)⟩
                       cases hc
                       refine ⟨G3, va, vb, hp3, haR, hb4R, hvaB, hvbB, haUs, hbUs, hbackAB, fun k hk => ?_⟩
-                      rw [hvis1Data, List.mem_append, List.mem_singleton] at hk
-                      rcases hk with hkOld | rfl
+                      have hkMem : k ∈ visited.data.val ∨ k = key := by
+                        rcases hvis1Cases with hvis1Data | hvis1Eq
+                        · rw [hvis1Data, List.mem_append, List.mem_singleton] at hk; exact hk
+                        · exact .inl (hvis1Eq ▸ hk)
+                      rcases hkMem with hkOld | rfl
                       · obtain ⟨vx, vy, vc, vd, hkV, hvxR, hvyR, hUsOld, hbackOld⟩ := hVis k hkOld
                         have hG3vx : G3.handles.val vx = G.handles.val vx := hp3.ghost.valOrigin hvxR
                         have hG3vy : G3.handles.val vy = G.handles.val vy := hp3.ghost.valOrigin hvyR
@@ -5375,16 +5388,23 @@ theorem conv_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
                     (fun _ _ hc => by cases hc)⟩
                 | none =>
                   replace hsMid := (evalWith_dite_neg (show ¬ (core.option.Option.is_some (none : Option Unit) = true) by decide)).symm.trans hsMid
+                  obtain ⟨iLen, _, hsMid⟩ := bind_lift_ok hsMid
                   obtain ⟨visited1, hpush, hsMid⟩ := bind_lift_ok hsMid
-                  have hvis1Data : visited1.data.val = visited.data.val ++ [key] := smallvec_push_val_c2 hpush
+                  have hvis1Cases : visited1.data.val = visited.data.val ++ [key] ∨
+                      visited1.data.val = visited.data.val := by
+                    by_cases hlt : iLen < nbe.CONV_VISITED_LIMIT
+                    · simp only [hlt, ↓reduceIte] at hpush; exact .inl (smallvec_push_val_c2 hpush)
+                    · simp only [hlt, ↓reduceIte] at hpush; cases Result.ok_injective hpush; exact .inr rfl
                   have vis1Live : ∀ k ∈ visited1.data.val, k ≠ core.num.U64.MAX := by
                     intro k hk
-                    rw [hvis1Data, List.mem_append, List.mem_singleton] at hk
-                    rcases hk with old | rfl
-                    · exact visitedLive k old
-                    · rcases hpack with ⟨_, packed⟩ | ⟨_, packed⟩
-                      · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hx1R))
-                      · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hy1R))
+                    rcases hvis1Cases with hvis1Data | hvis1Eq
+                    · rw [hvis1Data, List.mem_append, List.mem_singleton] at hk
+                      rcases hk with old | rfl
+                      · exact visitedLive k old
+                      · rcases hpack with ⟨_, packed⟩ | ⟨_, packed⟩
+                        · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hx1R))
+                        · exact table_key_pair_live packed (.inl (val_read_lt_max hinv.clearable hy1R))
+                    · exact visitedLive k (hvis1Eq ▸ hk)
                   obtain ⟨⟨r2, e3⟩, qG, hguard, hsMid⟩ := MBody.evalWith_bind_ok hsMid
                   let PStep (G3 : Ghost) (e3' : nbe.Engine) (st : nbe.Step) : Prop :=
                     match st with
@@ -5446,8 +5466,11 @@ theorem conv_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
                       cases hc
                       refine ⟨G3, hp3, vis1Live, fun hr3 => ?_⟩
                       have hev3 := hstP hr3
-                      exact ⟨hev3, visited_done_push hx1R hy1R hx1A hy1A hp3 hpack hvis1Data hev3
-                        (hVisDone hp3 hev3)⟩
+                      refine ⟨hev3, ?_⟩
+                      rcases hvis1Cases with hvis1Data | hvis1Eq
+                      · exact visited_done_push hx1R hy1R hx1A hy1A hp3 hpack hvis1Data hev3
+                          (hVisDone hp3 hev3)
+                      · intro k hk; exact hVisDone hp3 hev3 k (hvis1Eq ▸ hk)
                     | Next a b4 =>
                       cases Result.ok_injective hsMid'
                       obtain ⟨va, vb, haR, hb4R, hvaB, hvbB, haUs, hbUs, hbackAB⟩ := hstP
@@ -5457,8 +5480,11 @@ theorem conv_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
                       refine ⟨hqMidEq ▸ hqG, (fun _ _ _ hc => by cases hc), fun _ _ _ _ _ _ _ _ _ hc => ?_, (fun _ _ hc => by cases hc)⟩
                       cases hc
                       refine ⟨G3, va, vb, hp3, haR, hb4R, hvaB, hvbB, haUs, hbUs, hbackAB, fun k hk => ?_⟩
-                      rw [hvis1Data, List.mem_append, List.mem_singleton] at hk
-                      rcases hk with hkOld | rfl
+                      have hkMem : k ∈ visited.data.val ∨ k = key := by
+                        rcases hvis1Cases with hvis1Data | hvis1Eq
+                        · rw [hvis1Data, List.mem_append, List.mem_singleton] at hk; exact hk
+                        · exact .inl (hvis1Eq ▸ hk)
+                      rcases hkMem with hkOld | rfl
                       · obtain ⟨vx, vy, vc, vd, hkV, hvxR, hvyR, hUsOld, hbackOld⟩ := hVis k hkOld
                         have hG3vx : G3.handles.val vx = G.handles.val vx := hp3.ghost.valOrigin hvxR
                         have hG3vy : G3.handles.val vy = G.handles.val vy := hp3.ghost.valOrigin hvyR

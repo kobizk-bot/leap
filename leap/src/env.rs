@@ -1315,6 +1315,9 @@ pub struct Env {
     repeated: rustc_hash::FxHashMap<Name, Vec<u32>>,
     /// Local installations kept by the kernel but absent from the declaring module's elaboration environment.
     kernel_only: rustc_hash::FxHashSet<usize>,
+    /// Local installations of asynchronous theorems whose signature was committed and whose `commitConst` was never
+    /// reached: the elaborator has their signature, Lean's `find?` its fallback constant, the kernel nothing.
+    commit_abandoned: rustc_hash::FxHashSet<usize>,
 }
 
 impl Env {
@@ -1357,7 +1360,7 @@ impl Env {
             wf: Default::default(), structural: Default::default(), wf_lazy: Default::default(),
             structural_lazy: Default::default(), lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None,
             revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
-            kernel_only: Default::default() }
+            kernel_only: Default::default(), commit_abandoned: Default::default() }
     }
 
     /// Enable per-lane side caches for lazy decoding after `fork()` so lanes do not CoW inherited zygote slot arrays.
@@ -1504,6 +1507,14 @@ impl Env {
     pub(crate) fn has_kernel_only(&self) -> bool {
         !self.kernel_only.is_empty()
     }
+    pub(crate) fn mark_commit_abandoned(&mut self, i: usize) {
+        self.commit_abandoned.insert(i);
+    }
+
+    pub(crate) fn is_commit_abandoned(&self, i: usize) -> bool {
+        !self.commit_abandoned.is_empty() && self.commit_abandoned.contains(&i)
+    }
+
     #[inline(always)]
     pub(crate) fn kernel_only_len(&self) -> usize {
         self.kernel_only.len()
@@ -2493,7 +2504,7 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
         mapped, index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
         structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
         structural_lazy, lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
-        revision: 0, last_walk: None, repeated, kernel_only: Default::default() };
+        revision: 0, last_walk: None, repeated, kernel_only: Default::default(), commit_abandoned: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0, aliased_root_events: Vec::new() }, env, stamp)
 }
 

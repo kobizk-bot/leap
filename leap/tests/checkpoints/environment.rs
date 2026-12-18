@@ -2064,3 +2064,21 @@ fn inductive_declaration_terms_are_checked_first() {
 fn inductive_declaration_loose_bound_variables_are_checked_first() {
     check_project(&[("Aeneas", include_str!("../fixtures/inductive_loose_bvar_checks.lean"))]);
 }
+
+/// An asynchronous theorem whose proof never reaches `commitConst` (its type is not a proposition; its proof has
+/// universe parameters its signature lacks; a runtime error) keeps the signature `commitSignature` committed and its
+/// attributes: `#check`, `findConstVal?` and `findTask`'s signature show it, `find?` gives `mkFallbackConstInfo`, and
+/// the kernel has no declaration, so `collectAxioms` finds none and a later proof using it fails there, its error before
+/// the next command's messages, as stock's.
+#[test]
+fn abandoned_async_theorem_keeps_its_signature() {
+    // The module fails, so it is no reference of its own: it is compared with the pinned project's module of its name.
+    let module = "CompPoly.Data.Classes.LawfulBEq";
+    let project = fixture_on_stock(&[(module, include_str!("../fixtures/async_theorem_abandoned.lean"))], &[module]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, module, &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+    let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap();
+    assert_eq!(messages, include_str!("../fixtures/async_theorem_abandoned.messages"));
+}
