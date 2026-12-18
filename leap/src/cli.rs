@@ -1040,6 +1040,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 print_build_help();
                 return 0;
             }
+            leap_sys::allocator::configure_build_allocator();
             targets.extend(extra);
             let ws = workspace_at(&opts.workspace_dir().0);
             let cfg = BuildCfg::new(LogStream::Build, &opts);
