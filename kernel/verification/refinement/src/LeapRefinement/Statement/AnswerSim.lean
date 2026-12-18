@@ -753,25 +753,23 @@ theorem kernel_sound_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Ha
     (hinit : ∀ iid, k 0 iid = K.init ∧ tids 0 iid = [])
     (hstep : ∀ i ev iid, tr[i]? = some ev →
       ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid)) :
-    ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
+    ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → InterpretedEnv),
       (∀ i (hi : i ≤ tr.length) iid,
-        let E := (envAt i hi iid).2.1
-        let ρ := (envAt i hi iid).2.2
-        EnvWF E ∧
-        Realizes E ρ (settledDecls (tr.take i) ms iid) ∧
+        let e := envAt i hi iid
+        let ds := settledDecls (tr.take i) ms iid
+        EnvWF e.env ∧
+        Realizes e.env e.roles ds ∧
         (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
-          InspectAnswerHolds E ρ (settledDecls (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧
-        (∀ ds', ds'.Sublist (settledDecls (tr.take i) ms iid) →
-          DependencyClosed (settledDecls (tr.take i) ms iid) ds' → StandardAxioms ds' →
-          ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'),
-            EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
+          InspectAnswerHolds e.env e.roles ds (ms (j + 1) iid) ev) ∧
+        SubenvConsistent DependencyClosed ds) ∧
       (∀ j (hj : j < tr.length) ev, tr[j]? = some ev →
-        QueryAnswerHolds (envAt (j + 1) hj ev.input).2.1 (envAt (j + 1) hj ev.input).2.2
-          (ms (j + 1) ev.input) ev) ∧
+        let e := envAt (j + 1) hj ev.input
+        QueryAnswerHolds e.env e.roles (ms (j + 1) ev.input) ev) ∧
       (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
         i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
-        EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
-          (envAt i hi iid).2.1 (envAt i hi iid).2.2) := by
+        let e₀ := envAt i₀ hi₀ iid
+        let e₁ := envAt i hi iid
+        EnvExtends e₀.env e₀.roles e₁.env e₁.roles) := by
   obtain ⟨chain, hTI, hmono⟩ := trace_sim_core tr ms k tids hinit hstep
   have hbound : ∀ i, i ≤ tr.length → ∀ iid,
       settledCount (settledDeclsState (tr.take i) ms iid).decls < (chain i iid).length := by
@@ -817,10 +815,14 @@ theorem kernel_sound_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Ha
       | _ => exact trivial
     · intro ds' hsub hdep hax
       rw [hacc] at hsub hdep
-      refine consistent_of_part (inv_take (inv_entries hinv) _)
-        (fun e he => hsq e (List.mem_of_mem_take he)) (fun e he => ?_) hsub hdep hax
-      rw [← checkedPrefix_take hs.settledLeChecked] at he
-      exact pred_of_mem_takeWhile he
+      obtain ⟨ζ', E', ρ', hwf', hreal', hcon'⟩ :=
+        consistent_of_part (inv_take (inv_entries hinv) _)
+          (fun e he => hsq e (List.mem_of_mem_take he))
+          (fun e he => by
+            rw [← checkedPrefix_take hs.settledLeChecked] at he
+            exact pred_of_mem_takeWhile he)
+          hsub hdep hax
+      exact ⟨⟨ζ', E', ρ'⟩, hwf', hreal', hcon'⟩
   · intro j hj ev hev
     obtain ⟨-, -, hc, hs⟩ := hTI (j + 1) hj ev.input
     exact queryAnswerHolds_of_modelEventSim rfl (hstep j ev ev.input hev) (acceptedState_succ hev)

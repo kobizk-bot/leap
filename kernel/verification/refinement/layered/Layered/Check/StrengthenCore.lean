@@ -1345,7 +1345,6 @@ private theorem strengthen_neutralApp
     {S_new : U32 → Bool}
     {F_ok : Nat → Prop}
     (hSub : WorldSubClosed W₀ W S_new)
-    (hk : W₀.known = W.known)
     {h_ : CHead}
     {args : List CVal}
     {a : CVal}
@@ -1359,18 +1358,13 @@ private theorem strengthen_neutralApp
     (maskVal W₀ S_new F_ok a)
     (.neutral (maskHead W₀ S_new F_ok h_) (maskSpine W₀ S_new F_ok (args ++ [a]))))
   rw [maskSpine_append, maskSpine, maskSpine]
-  refine .neutralApp ⟨?_, ?_⟩
-  · rintro ⟨n, us, k, hkn, hhd, hsp, ha⟩
-    have hhd0 : h_ = .const n us .Constructor := by cases h_ <;> simp [maskHead] at hhd; rcases hhd with ⟨rfl, rfl, rfl⟩; rfl
-    have hsp0 : args = [] := by cases args <;> simp [maskSpine] at hsp; rfl
-    have ha0 : a = .nat k := by cases a <;> simp [maskVal] at ha; subst ha; rfl
-    exact h1.1 ⟨n, us, k, hk ▸ hkn, hhd0, hsp0, ha0⟩
-  · intro n us k hhd hsp ha
-    have hhd0 : h_ = .const n us .Constructor := by cases h_ <;> simp [maskHead] at hhd; rcases hhd with ⟨rfl, rfl, rfl⟩; rfl
-    have hsp0 : args = [] := by cases args <;> simp [maskSpine] at hsp; rfl
-    have ha0 : a = .nat k := by cases a <;> simp [maskVal] at ha; subst ha; rfl
-    subst hhd0
-    exact hSub.classIs_of_clean hin.1.1 (h1.2 n us k rfl hsp0 ha0)
+  refine .neutralApp ?_
+  intro n us k hhd hsp ha
+  have hhd0 : h_ = .const n us .Constructor := by cases h_ <;> simp [maskHead] at hhd; rcases hhd with ⟨rfl, rfl, rfl⟩; rfl
+  have hsp0 : args = [] := by cases args <;> simp [maskSpine] at hsp; rfl
+  have ha0 : a = .nat k := by cases a <;> simp [maskVal] at ha; subst ha; rfl
+  subst hhd0
+  exact hSub.classIs_of_clean hin.1.1 (h1 n us k rfl hsp0 ha0)
 
 private theorem strengthen_ctorProjNever
     {W₀ : World}
@@ -4390,7 +4384,7 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
     exact ⟨cr, .beta dr⟩
   | succLit h1 => exact ⟨trivial, .succLit (hk.symm ▸ h1)⟩
   | @neutralApp _ h_ args a h1 =>
-    exact strengthen_neutralApp hSub hk h1 hin
+    exact strengthen_neutralApp hSub h1 hin
   | applySpineNil => exact ⟨hin.1, .applySpineNil⟩
   | applySpineCons _ _ ih1 ih2 =>
     obtain ⟨cf', df'⟩ := ih1 hLoc ⟨hin.1, hin.2.1⟩

@@ -1,6 +1,6 @@
 # Agents
 
-Notes for coding agents, and people, working on leap. [CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests and their checks.
+Notes for coding agents, and people, working on leap. [CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests and their checks. [POLICIES.md](POLICIES.md) covers versions, branches and compatibility with Lean.
 
 ## Build
 

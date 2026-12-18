@@ -1759,6 +1759,9 @@ pub struct Meta {
     /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
     /// which Lean code changes per context, `setBinderInfosD`), by node.
     ctx_bis: FxHashMap<u32, BI>,
+    /// Context nodes whose local-instance chain (`last_inst`) differs from their declarations' `FVarDecl.inst`
+    /// flags (e.g. `withLCtx lctx #[]` omitting local instances while keeping the fvars in scope).
+    pub(super) custom_inst_ctxs: FxHashSet<u32>,
     pub lctx: Ctx,
     pub mvars: Vec<MVarDecl>,
     pub(super) lazy_mvar_tys: LazyMVarTys,
@@ -2123,6 +2126,7 @@ impl Meta {
             alias_events: Vec::new(),
             ctx_names: Default::default(),
             ctx_bis: Default::default(),
+            custom_inst_ctxs: Default::default(),
             lctx: Ctx(0),
             mvars: Vec::new(),
             lazy_mvar_tys: LazyMVarTys::default(),
@@ -2277,6 +2281,7 @@ impl Meta {
         self.clear_ctx_membership();
         crate::shared::clear_map(&mut self.ctx_names);
         crate::shared::clear_map(&mut self.ctx_bis);
+        crate::shared::clear_set(&mut self.custom_inst_ctxs);
         self.lctx = Ctx(0);
         crate::shared::clear_vec(&mut self.mvars);
         self.lazy_mvar_tys.clear();
@@ -2762,14 +2767,28 @@ impl Meta {
     }
     /// `prev` extended by `fvar` under the user name `name` (the declaration's, or another context's renaming).
     pub fn push_named(&mut self, prev: Ctx, fvar: u32, name: Name) -> Ctx {
+        let is_inst = self.fvars[fvar as usize].inst;
+        self.push_named_inst(prev, fvar, name, is_inst)
+    }
+    fn push_named_inst(&mut self, prev: Ctx, fvar: u32, name: Name, is_inst: bool) -> Ctx {
         let p = self.ctx_nodes[prev.0 as usize];
         let id = Ctx(self.ctx_nodes.len() as u32);
-        let last_inst = if self.fvars[fvar as usize].inst { id } else { p.last_inst };
+        let last_inst = if is_inst { id } else { p.last_inst };
         let max_root = p.max_root.max(self.st.fvar_root(fvar));
         let mut node = CtxNode { fvar, name, prev, len: p.len + 1, last_inst, run: id, jump: Ctx(0), max_root };
         node.index(&self.ctx_nodes, id);
         self.ctx_nodes.push(node);
+        if is_inst != self.fvars[fvar as usize].inst
+            || (!self.custom_inst_ctxs.is_empty() && self.custom_inst_ctxs.contains(&prev.0))
+        {
+            self.custom_inst_ctxs.insert(id.0);
+        }
         id
+    }
+    /// Whether `c` has a filtered local-instance chain that differs from its declarations' `FVarDecl.inst` flags.
+    #[inline]
+    pub fn is_custom_inst_ctx(&self, c: Ctx) -> bool {
+        !self.custom_inst_ctxs.is_empty() && self.custom_inst_ctxs.contains(&c.0)
     }
     /// Add a local declaration to the current context; returns the fvar.
     /// Value of local declaration `id`, instantiating a lazy `infer_lambda` `let` value on first read.
@@ -3221,14 +3240,15 @@ impl Meta {
                 continue;
             }
             let bi = self.local_bi(original, node.fvar);
+            let was_inst = node.last_inst == original;
             if ty == decl.ty && val == decl.val {
-                prefix = self.push_named_bi(prefix, node.fvar, node.name, bi);
+                prefix = self.push_named_bi_inst(prefix, node.fvar, node.name, bi, was_inst);
             } else {
                 let local = self.fvars.len() as u32;
                 let root = self.st.fvar_root(node.fvar);
                 self.fvars.push(FVarDecl { name: node.name, ty, val, bi, ..decl });
                 self.record_fvar_alias(local, root);
-                prefix = self.push_node(prefix, local);
+                prefix = self.push_named_inst(prefix, local, node.name, was_inst);
                 self.fvars[local as usize].home = prefix;
                 changed_lo = changed_lo.min(self.st.fvar_lower_bound(root));
                 changed.insert(root, local);
@@ -3293,7 +3313,11 @@ impl Meta {
     }
     /// `prev` extended by `fvar` under the user name `name` and binder info `bi` (another context's change).
     pub fn push_named_bi(&mut self, prev: Ctx, fvar: u32, name: Name, bi: BI) -> Ctx {
-        let c = self.push_named(prev, fvar, name);
+        let is_inst = self.fvars[fvar as usize].inst;
+        self.push_named_bi_inst(prev, fvar, name, bi, is_inst)
+    }
+    fn push_named_bi_inst(&mut self, prev: Ctx, fvar: u32, name: Name, bi: BI, is_inst: bool) -> Ctx {
+        let c = self.push_named_inst(prev, fvar, name, is_inst);
         if bi != self.fvars[fvar as usize].bi {
             self.ctx_bis.insert(c.0, bi);
         }
@@ -3368,6 +3392,39 @@ impl Meta {
         }
         v
     }
+    /// A context with the same local declarations (names, binder infos, order, and scoping) as `c`,
+    /// but with its local-instance chain (`last_inst`) restricted to fvars whose root is in `allowed_roots`.
+    pub fn ctx_filter_insts(&mut self, c: Ctx, allowed_roots: &[u32]) -> Ctx {
+        let mut earliest = Ctx(0);
+        let mut n = self.ctx_nodes[c.0 as usize].last_inst;
+        while n.0 != 0 {
+            let node = self.ctx_nodes[n.0 as usize];
+            if !allowed_roots.contains(&self.st.fvar_root(node.fvar)) {
+                earliest = n;
+            }
+            n = self.ctx_nodes[node.prev.0 as usize].last_inst;
+        }
+        if earliest.0 == 0 {
+            return c;
+        }
+        let mut suffix = Vec::new();
+        let mut cur = c;
+        while cur.0 != 0 && cur.0 >= earliest.0 {
+            let node = self.ctx_nodes[cur.0 as usize];
+            let bi_override = if self.ctx_bis.is_empty() { None } else { self.ctx_bis.get(&cur.0).copied() };
+            suffix.push((node.fvar, node.name, node.last_inst == cur, bi_override));
+            cur = node.prev;
+        }
+        let mut out = cur;
+        for (fvar, name, was_inst, bi_override) in suffix.into_iter().rev() {
+            let keep_inst = was_inst && allowed_roots.contains(&self.st.fvar_root(fvar));
+            out = self.push_named_inst(out, fvar, name, keep_inst);
+            if let Some(bi) = bi_override {
+                self.ctx_bis.insert(out.0, bi);
+            }
+        }
+        out
+    }
     /// A context with the given fvars removed.
     pub fn ctx_erase(&mut self, c: Ctx, xs: &[u32]) -> Ctx {
         // The context's declarations of `xs`: a variable an alias names is its root's, which is older than the alias.
@@ -3380,12 +3437,21 @@ impl Meta {
         // A prefix older than every erased variable cannot contain any of them.
         while n.0 != 0 && n.0 >= first {
             let node = self.ctx_nodes[n.0 as usize];
-            if if aliased { roots.contains(&self.st.fvar_root(node.fvar)) } else { xs.contains(&node.fvar) } { changed = true; }
-            else { suffix.push((node.fvar, node.name)); }
+            if if aliased { roots.contains(&self.st.fvar_root(node.fvar)) } else { xs.contains(&node.fvar) } {
+                changed = true;
+            } else {
+                let bi_override = if self.ctx_bis.is_empty() { None } else { self.ctx_bis.get(&n.0).copied() };
+                suffix.push((node.fvar, node.name, node.last_inst == n, bi_override));
+            }
             n = node.prev;
         }
         if !changed { return c; }
-        for (x, name) in suffix.into_iter().rev() { n = self.push_named(n, x, name); }
+        for (x, name, was_inst, bi_override) in suffix.into_iter().rev() {
+            n = self.push_named_inst(n, x, name, was_inst);
+            if let Some(bi) = bi_override {
+                self.ctx_bis.insert(n.0, bi);
+            }
+        }
         n
     }
 

@@ -247,14 +247,9 @@ theorem NatPredV.mono_world (hX : WorldExtends W W') {v r : CVal} (h : NatPredV 
   unfold NatPredV at h ⊢
   split at h <;> (try rw [hX.known]) <;> exact h
 
-theorem SuccLit.world_iff (hX : WorldExtends W W') {h : CHead} {args : List CVal} {a : CVal} :
-    SuccLit W' h args a ↔ SuccLit W h args a := by
-  unfold SuccLit; rw [hX.known]
-
 theorem NeutralApplication.mono_world (hX : WorldExtends W W') {h : CHead} {args : List CVal} {a : CVal}
     (hn : NeutralApplication W h args a) : NeutralApplication W' h args a :=
-  ⟨fun hs => hn.1 ((SuccLit.world_iff hX).mp hs),
-    fun n us k h1 h2 h3 => (hn.2 n us k h1 h2 h3).mono_world hX⟩
+  fun n us k h1 h2 h3 => (hn n us k h1 h2 h3).mono_world hX
 
 theorem ProjStuck.mono_world (hX : WorldExtends W W') {s : CVal} {n : Std.U32} {i : Nat}
     (h : ProjStuck W s n i) : ProjStuck W' s n i := by

@@ -761,6 +761,7 @@ derive_teuc_wf Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
 derive_teuc_wf Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
 derive_teuc_wf Kernel.nbe.Engine.nat_predecessor
 derive_teuc_wf Kernel.nbe.Engine.native_count
+derive_teuc_wf Kernel.nbe.Engine.oversized_nat
 derive_teuc_wf Kernel.nbe.Engine.neutral_proj
 derive_teuc_wf Kernel.nbe.Engine.projection_error
 derive_teuc_wf Kernel.nbe.Engine.collect_values_pushed
@@ -769,6 +770,7 @@ derive_teuc_wf Kernel.nbe.Engine.sort
 derive_teuc_wf Kernel.nbe.Engine.take_error_if_msg
 derive_teuc_wf Kernel.nbe.Engine.value_type_expected
 derive_teuc_wf Kernel.nbe.Engine.whnf_walk_loop1
+derive_teuc_wf Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_teuc_wf Kernel.nbe.diagnostic.Engine.binder_failure
 derive_teuc_wf Kernel.nbe.diagnostic.Engine.replace_invalid_proj
 derive_teuc_wf Kernel.nbe.diagnostic.Engine.source_binder

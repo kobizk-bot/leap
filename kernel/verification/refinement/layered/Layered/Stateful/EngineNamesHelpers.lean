@@ -75,11 +75,32 @@ theorem Kernel.nbe.Engine.whnf_walk_loop1.names_kept : Kernel.nbe.Engine.whnf_wa
     obtain ⟨het, he, hp, hx, hs, hf⟩ := hen
     exact ⟨het, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 hidx rfl⟩, hf⟩
 
+helper_names_type Kernel.nbe.Engine.nat_from_whnf_loop1
+theorem Kernel.nbe.Engine.nat_from_whnf_loop1.names_kept : Kernel.nbe.Engine.nat_from_whnf_loop1.NamesFrame := by
+  unfold Kernel.nbe.Engine.nat_from_whnf_loop1.NamesFrame
+  intro c
+  partial_induct Kernel.nbe.Engine.nat_from_whnf_loop1
+  intro loop ih pending en out h ht hk hen
+  dsimp only at h
+  obtain ⟨⟨o, pending1⟩, -, h⟩ := bind_eq_ok h
+  cases o with
+  | none => cases Result.ok_injective h; exact hen
+  | some node =>
+    simp only [lift, bind_ok] at h
+    obtain ⟨s, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
+      obtain ⟨_, -, h⟩ := bind_eq_ok h
+      refine ih _ _ _ h ht hk ?_
+      obtain ⟨het, he, hp, hx, hs, hf⟩ := hen
+      exact ⟨het, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 hidx rfl⟩, hf⟩
+    · exact ih _ _ _ h ht hk hen
+
 helper_names_type Kernel.nbe.Engine.finish_increment_pending_loop
 theorem Kernel.nbe.Engine.finish_increment_pending_loop.names_kept :
     Kernel.nbe.Engine.finish_increment_pending_loop.NamesFrame := by
   unfold Kernel.nbe.Engine.finish_increment_pending_loop.NamesFrame
-  intro c
+  intro c byN isOne
   partial_induct Kernel.nbe.Engine.finish_increment_pending_loop
   intro loop ih pending en number out h ht hk hen
   dsimp only at h

@@ -50,7 +50,7 @@ See the [project build comparison](bench/projects/README.md) for pinned revision
 | [`bench/`](bench/) | CI gates, validation lanes, benchmarks, and regressions |
 | [`lab/`](lab/) | Design notes, literature references, discussions, prototypes, and exploratory write-ups |
 
-[Changelog](CHANGELOG.md) · [Published Lean versions](release/versions.txt) · [Release list](https://github.com/zksecurity/leap/releases) · [Contributing](CONTRIBUTING.md)
+[Changelog](CHANGELOG.md) · [Published Lean versions](release/versions.txt) · [Release list](https://github.com/zksecurity/leap/releases) · [Contributing](CONTRIBUTING.md) · [Policies](POLICIES.md)
 
 ## License
 

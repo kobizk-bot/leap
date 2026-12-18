@@ -695,10 +695,7 @@ theorem derives_mono_known {W : Layered.Nbe.World} {knW : nbe.Known}
   | proj h1 _ _ ih1 ih2 => exact .proj h1 ih1 ih2
   | beta _ ih => exact .beta ih
   | succLit h1 => exact .succLit (hExt.nat_succ.trans h1)
-  | neutralApp h1 =>
-    refine .neutralApp ⟨fun hs => h1.1 ?_, h1.2⟩
-    obtain ⟨n, us, k, hns, h2, h3, h4⟩ := hs
-    exact ⟨n, us, k, hExt.nat_succ.symm.trans hns, h2, h3, h4⟩
+  | neutralApp h1 => exact .neutralApp h1
   | applySpineNil => exact .applySpineNil
   | applySpineCons _ _ ih1 ih2 => exact .applySpineCons ih1 ih2
   | ctorProjNever h1 h2 h3 h4 h5 => exact .ctorProjNever h1 h2 h3 h4 h5

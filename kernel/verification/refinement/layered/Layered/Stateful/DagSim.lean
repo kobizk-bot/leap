@@ -16179,7 +16179,9 @@ theorem soundDagTranscript_of_traceSim {F : List MultiProcess.Transcript} {W : M
       | _ => exact trivial
     · intro ds' hsub hdep hax
       rw [hacc] at hsub hdep
-      exact m6_depClosed_consistent_take hI hQ hSync.settledLeChecked hsub hdep hax
+      obtain ⟨ζ', E', ρ', hwf', hreal', hcon'⟩ :=
+        m6_depClosed_consistent_take hI hQ hSync.settledLeChecked hsub hdep hax
+      exact ⟨⟨ζ', E', ρ'⟩, hwf', hreal', hcon'⟩
   · intro j hj ev iid hev hinp
     change MultiProcess.CallAnswerHolds (P (j + 1) hj iid).E (Roles.ofModel (P (j + 1) hj iid).ρ)
       (ms k (j + 1) iid) ev
@@ -16310,11 +16312,12 @@ theorem consistentDag_of_traceSim {F : List MultiProcess.Transcript} {W : MultiP
     {kAt : Nat → Nat → InputId → Model.KM} {k : Nat} {tr : MultiProcess.Transcript}
     (hsim : DagTraceSimAt F W ms importRen kAt k tr) :
     ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
-      StandardAxioms (MultiProcess.settledDecls F W ms importRen k i iid) →
-      ∃ (ζ : Metalean.Sigs) (E : Metalean.Env ζ) (ρ : Roles E),
-        Metalean.EnvWF E ∧ Realizes E ρ (MultiProcess.settledDecls F W ms importRen k i iid) ∧
-          Consistent E := by
-  intro i hi iid hax
+      let ds := MultiProcess.settledDecls F W ms importRen k i iid
+      StandardAxioms ds →
+      ∃ e : InterpretedEnv, Metalean.EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env := by
+  intro i hi iid
+  dsimp only
+  intro hax
   obtain ⟨hI, -, -, hSync, -, -⟩ := hsim.2.2 i iid hi
   have hinv : Model.Inv ⟨(kAt k i iid).toK.entries, List.nil, false⟩ :=
     ⟨hI.base.rows, hI.base.checks, hI.base.spelled, hI.base.refsInCone,
@@ -16324,9 +16327,13 @@ theorem consistentDag_of_traceSim {F : List MultiProcess.Transcript} {W : MultiP
         (settledCount (MultiProcess.settledDeclsState F W ms importRen k i iid).decls)).map (·.decl) :=
     hSync.accepted_eq
   rw [hacc] at hax ⊢
-  refine Leap.Statement.consistent_of_whole (Leap.Statement.inv_take hinv _) (fun e he => ?_) hax
-  rw [← Leap.Statement.checkedPrefix_take hSync.settledLeChecked] at he
-  exact Leap.Statement.pred_of_mem_takeWhile he
+  obtain ⟨ζ, E, ρ, hwf, hreal, hcon⟩ :=
+    Leap.Statement.consistent_of_whole (Leap.Statement.inv_take hinv _)
+      (fun e he => by
+        rw [← Leap.Statement.checkedPrefix_take hSync.settledLeChecked] at he
+        exact Leap.Statement.pred_of_mem_takeWhile he)
+      hax
+  exact ⟨⟨ζ, E, ρ⟩, hwf, hreal, hcon⟩
 
 /-- Layer (A) pure multi-process consistency: every wired family of simple-host runs of `pureM6Program` either
 exhibits an explicit BLAKE3 collision or is consistent (`MultiProcess.ConsistentFamily`). -/

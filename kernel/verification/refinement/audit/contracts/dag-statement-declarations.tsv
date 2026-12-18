@@ -429,7 +429,6 @@ Kernel.Funs	abbrev	Kernel.nbe.Engine.extend.closure.Insts.CoreOpsFunctionFnTuple
 Kernel.Funs	abbrev	Kernel.nbe.Engine.extend.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32	public
 Kernel.Funs	abbrev	Kernel.nbe.Engine.extend.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32	public
 Kernel.Funs	abbrev	Kernel.nbe.Engine.extend.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32	public
-Kernel.Funs	abbrev	Kernel.nbe.Engine.finish_increment_pending	public
 Kernel.Funs	abbrev	Kernel.nbe.Engine.intern_frame.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool	public
 Kernel.Funs	abbrev	Kernel.nbe.Engine.intern_frame.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool	public
 Kernel.Funs	abbrev	Kernel.nbe.Engine.intern_frame.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool	public
@@ -2068,7 +2067,9 @@ Kernel.Funs	def	Kernel.nbe.Engine.fast_key_env_inline	public
 Kernel.Funs	def	Kernel.nbe.Engine.fast_key_env_slow	public
 Kernel.Funs	def	Kernel.nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.fields_are_proofs_open	public
+Kernel.Funs	def	Kernel.nbe.Engine.finish_increment_pending	public
 Kernel.Funs	def	Kernel.nbe.Engine.finish_increment_pending_loop	public
+Kernel.Funs	def	Kernel.nbe.Engine.finish_increment_pending_loop.mutual	public
 Kernel.Funs	def	Kernel.nbe.Engine.fresh	public
 Kernel.Funs	def	Kernel.nbe.Engine.guarded	public
 Kernel.Funs	def	Kernel.nbe.Engine.head_type_open	public
@@ -2126,6 +2127,7 @@ Kernel.Funs	def	Kernel.nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnMutTupleSh
 Kernel.Funs	def	Kernel.nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnOnceTupleShared3Shared1RuleBool.call_once	public
 Kernel.Funs	def	Kernel.nbe.Engine.iota_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.is_level_zero	public
+Kernel.Funs	def	Kernel.nbe.Engine.is_nat_succ	public
 Kernel.Funs	def	Kernel.nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.is_prop_type_open	public
@@ -2151,7 +2153,8 @@ Kernel.Funs	def	Kernel.nbe.Engine.masked_key	public
 Kernel.Funs	def	Kernel.nbe.Engine.named	public
 Kernel.Funs	def	Kernel.nbe.Engine.nat	public
 Kernel.Funs	def	Kernel.nbe.Engine.nat_constructor	public
-Kernel.Funs	def	Kernel.nbe.Engine.nat_from_whnf_loop_open	public
+Kernel.Funs	def	Kernel.nbe.Engine.nat_from_whnf_loop0_open	public
+Kernel.Funs	def	Kernel.nbe.Engine.nat_from_whnf_loop1	public
 Kernel.Funs	def	Kernel.nbe.Engine.nat_from_whnf_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.nat_predecessor	public
 Kernel.Funs	def	Kernel.nbe.Engine.native_arithmetic_open	public
@@ -2181,6 +2184,7 @@ Kernel.Funs	def	Kernel.nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleSh
 Kernel.Funs	def	Kernel.nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322.call_once	public
 Kernel.Funs	def	Kernel.nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta.call_once	public
 Kernel.Funs	def	Kernel.nbe.Engine.observe_whnf_open	public
+Kernel.Funs	def	Kernel.nbe.Engine.oversized_nat	public
 Kernel.Funs	def	Kernel.nbe.Engine.pi_apply_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.pi_domain_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.pi_uses_binder	public
@@ -8593,7 +8597,7 @@ LeapRefinement.Host.Generated.Bodies.L014_0	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L014_0	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.major_premise_loop.member	public
 LeapRefinement.Host.Generated.Bodies.L014_0	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.make_local.member	public
 LeapRefinement.Host.Generated.Bodies.L014_0	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.nat_from_whnf.member	public
-LeapRefinement.Host.Generated.Bodies.L014_0	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.nat_from_whnf_loop.member	public
+LeapRefinement.Host.Generated.Bodies.L014_0	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.nat_from_whnf_loop0.member	public
 LeapRefinement.Host.Generated.Bodies.L014_0	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.native_arithmetic.member	public
 LeapRefinement.Host.Generated.Bodies.L014_0	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.native_operands.member	public
 LeapRefinement.Host.Generated.Bodies.L014_0	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.observe_whnf.member	public
@@ -10190,11 +10194,13 @@ LeapRefinement.Statement.Realizes	def	Leap.Statement.ownLevels	public
 LeapRefinement.Statement.Realizes	def	Leap.Statement.quotRole	public
 LeapRefinement.Statement.Realizes	inductive	Leap.Statement.Realizes	public
 LeapRefinement.Statement.Runs	def	Leap.Statement.Runs	public
+LeapRefinement.Statement.Soundness	constructor	Leap.Statement.InterpretedEnv.mk	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.AdmitsAcceptingAndRejectingRuns	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Consistent	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Decl.declaresRec	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.DependencyClosed	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.StandardAxioms	public
+LeapRefinement.Statement.Soundness	def	Leap.Statement.SubenvConsistent	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.app2	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.app3	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.cTerm	public
@@ -10202,6 +10208,10 @@ LeapRefinement.Statement.Soundness	def	Leap.Statement.choiceType	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.propTerm	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.propextType	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.quotSoundType	public
+LeapRefinement.Statement.Soundness	field	Leap.Statement.InterpretedEnv.env	public
+LeapRefinement.Statement.Soundness	field	Leap.Statement.InterpretedEnv.roles	public
+LeapRefinement.Statement.Soundness	field	Leap.Statement.InterpretedEnv.sigs	public
+LeapRefinement.Statement.Soundness	inductive	Leap.Statement.InterpretedEnv	public
 Metalean.Checker.Value.PartialHead	constructor	Metalean.Checker.Value.HeadSpec.mk	public
 Metalean.Checker.Value.PartialHead	constructor	Metalean.Checker.Value.KQuotKind.ind	public
 Metalean.Checker.Value.PartialHead	constructor	Metalean.Checker.Value.KQuotKind.lift	public

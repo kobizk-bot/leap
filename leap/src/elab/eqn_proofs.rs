@@ -832,14 +832,10 @@ impl<C: Core> Elab<C> {
         if s == "else_eq" {
             return self.m.info().sparse_cases_on.contains_key(&p).then_some(Reserved::SparseCasesOnEq(p));
         }
-        if let Some(k) = s.strip_prefix("congr_eq_")
-            && !k.is_empty()
-            && k.bytes().all(|b| b.is_ascii_digit())
-            && let Ok(idx) = k.parse::<usize>()
-        {
+        if let Some(idx) = s.strip_prefix("congr_eq_").and_then(slice_to_nat) {
             return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p, idx));
         }
-        let eqn = s.strip_prefix("eq_").is_some_and(|idx| !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()));
+        let eqn = s.strip_prefix("eq_").is_some_and(|idx| slice_to_nat(idx).is_some());
         if !eqn && !matches!(s.as_str(), "eq_def" | "eq_unfold" | "splitter") {
             return None;
         }
@@ -903,8 +899,10 @@ impl<C: Core> Elab<C> {
                 self.match_eqns(m)?;
             }
             Some(Reserved::MatchCongrEq(m, idx)) => {
-                if let Some(alt_idx) = idx.checked_sub(1) {
-                    self.match_congr_eqn(m, alt_idx)?;
+                // `registerReservedNameAction`'s: a name past the matcher's alternatives is not realized.
+                let num_alts = self.m.info().matchers.get(&m).map_or(0, |mi| mi.alt_num_params.len());
+                if 0 < idx && idx <= num_alts {
+                    self.match_congr_eqn(m, idx - 1)?;
                 }
             }
             Some(Reserved::FunInd(d, unfolding)) => {
@@ -939,4 +937,25 @@ impl<C: Core> Elab<C> {
         }
         Ok(())
     }
+}
+
+/// Lean's `String.Slice.toNat?`: decimal digits with `_` separators between them, the separators ignored. A value
+/// past `usize` saturates, which no index reaches.
+fn slice_to_nat(s: &str) -> Option<usize> {
+    let mut last_was_digit = false;
+    let mut n: usize = 0;
+    for c in s.chars() {
+        if c == '_' {
+            if !last_was_digit {
+                return None;
+            }
+            last_was_digit = false;
+        } else if let Some(d) = c.to_digit(10) {
+            last_was_digit = true;
+            n = n.saturating_mul(10).saturating_add(d as usize);
+        } else {
+            return None;
+        }
+    }
+    last_was_digit.then_some(n)
 }

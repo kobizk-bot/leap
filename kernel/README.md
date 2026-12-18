@@ -52,6 +52,8 @@ The tests require Python 3.10+ and the stock Lean toolchain installed by `elan t
 
 The kernel does not have to match Lean's kernel exactly: the goal is a kernel that is sound, complete and practically as powerful as Lean's. Being stricter than Lean on inputs no elaborator produces is fine; rejecting anything real code needs is not.
 
+As in stock Lean, inspecting only the head of a `Nat.succ` chain whose predecessor values contain no bound variables (`Head::Var`) can require an initial pass over the whole chain. After a successful scan, Leap marks the visited successors so that peeling the chain can reuse the check, while a fresh prefix still counts the full suffix.
+
 ## Rust library API
 
 Leap calls `leap-kernel` directly through its typed Rust interface without export indices or JSON:
