@@ -629,7 +629,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// Return a completed native task to its Lean caller as a snapshot task.
-    pub(in crate::elab) fn append_native_snapshot_task(&mut self, task: MessageLog) -> R<()> {
+    pub(in crate::elab) fn append_native_snapshot_task(&mut self, mut task: MessageLog) -> R<()> {
+        self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut task.suppressed_kernel_refusals));
         let mut meta = Meta::enter(self).expect("a Lean snapshot task belongs to a live runtime");
         let rt = &mut meta.rt;
         let log = task.lean.expect("a Lean snapshot task has a Lean log");
@@ -657,9 +658,10 @@ impl<C: Core> Elab<C> {
     }
 
     fn append_with(
-        &mut self, branch: MessageLog,
+        &mut self, mut branch: MessageLog,
         append: fn(&mut Rt<MetaHost<C>>, Obj<lean::MessageLog>, Obj<lean::MessageLog>) -> RuntimeResult<Obj<lean::MessageLog>>,
     ) -> R<()> {
+        self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut branch.suppressed_kernel_refusals));
         if branch.len() == 0 {
             return Ok(());
         }
