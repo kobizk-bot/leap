@@ -400,7 +400,7 @@ pub(crate) fn blocks(
         let reader = std::thread::Builder::new()
             .name("read".into())
             .spawn_scoped(scope, move || read_blocks(input, block_tx, spent_rx))
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| crate::error::Error::Internal(format!("cannot create reader thread: {e}").into()))?;
         let result = (|| {
             for block in &block_rx {
                 let bytes = block.strip_suffix(b"\n").unwrap_or(&block);

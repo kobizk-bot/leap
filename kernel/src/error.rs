@@ -325,12 +325,12 @@ impl Error {
     }
     fn diagnostic(&self) -> &Diagnostic {
         match self {
-            Self::Invalid(d) | Self::Unsupported(d) => d,
+            Self::Invalid(d) | Self::Unsupported(d) | Self::Internal(d) => d,
         }
     }
     pub(crate) fn diagnostic_mut(&mut self) -> &mut Diagnostic {
         match self {
-            Self::Invalid(d) | Self::Unsupported(d) => d,
+            Self::Invalid(d) | Self::Unsupported(d) | Self::Internal(d) => d,
         }
     }
     #[cold]

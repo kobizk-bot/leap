@@ -472,6 +472,11 @@ fn names_and_exit_classes_are_structured_without_changing_cli_text() {
     assert!(
         matches!(unsupported.exception(), KernelException::Other(message) if message == "unsupported feature")
     );
+    let internal = Error::Internal("cannot create checker thread: resource unavailable".into());
+    assert_eq!(internal.exit_code(), 3);
+    assert!(
+        matches!(internal.exception(), KernelException::Other(message) if message == "cannot create checker thread: resource unavailable")
+    );
 }
 
 #[test]

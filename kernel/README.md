@@ -37,7 +37,7 @@ python3 tests/regress.py                            # regression oracle
 python3 tests/threads.py                            # same output with one checking thread and several
 ```
 
-The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject, 2 to decline, or 3 on startup errors or panics.
+The command-line checker reads a [lean4export](https://github.com/leanprover/lean4export) NDJSON stream on standard input and exits 0 to accept, 1 to reject, 2 to decline, or 3 on startup errors, thread-creation failures, or panics.
 
 Unsafe and partial definition records whose `all` list names several constants form one mutual block (like `Declaration::MutualDefinitions`), with their records following each other consecutively in `all` order. Safe definition records sharing an `all` list are separate declarations, as in Lean.
 

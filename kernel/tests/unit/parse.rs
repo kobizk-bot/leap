@@ -1121,8 +1121,8 @@ mod tests {
         }
     }
 
-    /// A batch whose first or second checking thread cannot start fails with that error and leaves nothing pending:
-    /// a rollback to the checkpoint before it succeeds, and so does a checkpoint after the rollback.
+    /// A batch whose first or second checking thread cannot start fails with an internal error (status 3)
+    /// and leaves nothing pending: a rollback to the checkpoint before it succeeds, and so does a checkpoint after.
     #[test]
     fn a_failed_dispatch_leaves_the_input_to_roll_back() {
         for starts in [0, 1] {
@@ -1130,12 +1130,46 @@ mod tests {
             let checkpoint = input.checkpoint().unwrap();
             declare_identities(&mut input, &format!("rb{starts}_"), 8);
             checkers::tests::plan_starts(starts);
-            let error = input.flush().unwrap_err().to_string();
+            let err = input.flush().unwrap_err();
             checkers::tests::end_plan();
-            assert!(error.contains("refused by the test"), "{error}");
+            assert!(matches!(err, crate::error::Error::Internal(_)), "{err:?}");
+            assert_eq!(err.exit_code(), 3);
+            assert_eq!(crate::verified_driver::status(Some(&err)), 3);
+            let error = err.to_string();
+            assert!(error.contains("cannot create checker thread:") && error.contains("refused by the test"), "{error}");
             assert!(!input.t.leased() && !input.env.held());
             input.rollback(checkpoint).unwrap();
             input.checkpoint().unwrap();
+        }
+    }
+
+    /// Through `read_and_check`, a failed inner checker thread start produces CLI exit status 3, not a rejection.
+    #[test]
+    fn a_failed_inner_thread_start_exits_with_status_3_through_read_and_check() {
+        let stream = concat!(
+            r#"{"meta":{"format":{"version":"3.1.0"}}}"#, "\n",
+            r#"{"in":1,"str":{"pre":0,"str":"A"}}"#, "\n",
+            r#"{"in":2,"str":{"pre":0,"str":"d1"}}"#, "\n",
+            r#"{"in":3,"str":{"pre":0,"str":"d2"}}"#, "\n",
+            r#"{"ie":0,"sort":0}"#, "\n",
+            r#"{"ie":1,"const":{"name":1,"us":[]}}"#, "\n",
+            r#"{"ie":2,"bvar":0}"#, "\n",
+            r#"{"ie":3,"forall":{"name":1,"type":1,"body":1,"binderInfo":"default"}}"#, "\n",
+            r#"{"ie":4,"lam":{"name":1,"type":1,"body":2,"binderInfo":"default"}}"#, "\n",
+            r#"{"axiom":{"name":1,"levelParams":[],"type":0}}"#, "\n",
+            r#"{"def":{"name":2,"levelParams":[],"type":3,"value":4,"hints":{"regular":1},"all":[2]}}"#, "\n",
+            r#"{"def":{"name":3,"levelParams":[],"type":3,"value":4,"hints":{"regular":1},"all":[3]}}"#, "\n",
+        );
+        for starts in [0, 1] {
+            let input = Input::new(std::num::NonZeroUsize::new(2).unwrap());
+            checkers::tests::plan_starts(starts);
+            let (r, _) = input.read_and_check(stream.as_bytes(), None);
+            checkers::tests::end_plan();
+            let err = r.unwrap_err();
+            assert!(matches!(err, crate::error::Error::Internal(_)), "starts={starts}: {err:?}");
+            assert_eq!(crate::verified_driver::status(Some(&err)), 3);
+            let message = err.to_string();
+            assert!(message.contains("cannot create checker thread:") && message.contains("refused by the test"), "{message}");
         }
     }
 

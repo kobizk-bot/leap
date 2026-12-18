@@ -2779,7 +2779,7 @@ impl Input {
             Ok(dispatched) => dispatched,
             Err(e) => {
                 self.release_batch(batch);
-                return Err(e.into());
+                return Err(crate::error::Error::Internal(format!("cannot create checker thread: {e}").into()));
             }
         };
         Ok((dispatched, batch))
