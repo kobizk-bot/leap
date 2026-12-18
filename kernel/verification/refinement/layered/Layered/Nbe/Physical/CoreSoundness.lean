@@ -183,8 +183,11 @@ theorem core_body_step (W : World)
   conv_lambdas := conv_lambdas_step hc
   conv_eta_c := conv_eta_closure_step hc
   conv_eta := conv_eta_step hc
-  conv_structure_eta_loop := conv_structure_eta_loop_step hc
   conv_structure_eta := conv_structure_eta_step hc
+  conv_structure_eta_loop := conv_structure_eta_loop_step hc
+  conv_structure_eta_c := conv_structure_eta_closure_step hc
+  conv_structure_fields_loop := conv_structure_fields_loop_step hc
+  conv_structure_fields := conv_structure_fields_step hc
   conv_unit := conv_unit_step hc
   conv_cold := conv_cold_step hc
   conv_delta := conv_delta_step hc

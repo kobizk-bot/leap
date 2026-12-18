@@ -16,7 +16,7 @@ import LeapRefinement.Host.Twin.Bodies.L027_0
 # Shared Evaluator False-Poll Simulation, Cancellation, Physical Frame, and Name Preservation Interface (`EvalPollSim`)
 
 Specification and helper module (placed strictly below `Layered.Stateful.Inductive`) for the
-shared `Body.mutual_spec` run induction over the 147-member evaluator mutual group
+shared `Body.mutual_spec` run induction over the 150-member evaluator mutual group
 (`Leap.Host.Twin.Body.Kernel.nbe.*`, `L014_0`), the `check.Checker` wrappers above it, and the
 four polling `check.Checker.telescope` instantiations.
 
@@ -29,11 +29,11 @@ four polling `check.Checker.telescope` instantiations.
    (`EngineEqModToken` / `CheckerEqModToken` / `InEqModToken` / `OutEqModToken`), preserving
    `EvalTransferWF`, `TermsPrefix`, `env`, `context`, and `RecordedModeOK`. No entry restriction on
    `probe`/`aborted`/`wanted`/`native`.
-3. **Token comparison across the 147-member group (`InEqModToken` / `OutEqModToken`):**
+3. **Token comparison across the 150-member group (`InEqModToken` / `OutEqModToken`):**
    - `limits.CancelToken` sits only at `budget.cancel` within `nbe.Engine` / `check.Checker`, and
      inside the two `def` closure aliases `conv_pis.closure` and `conv_lambdas.closure`. Explicit `EqModToken` instances on both closure aliases cover all
-     147 member inputs (`InEqModToken`).
-   - For 145 of the 147 member outputs, `OutEqModToken` is structural `EqModToken.rel` synthesized
+     150 member inputs (`InEqModToken`).
+   - For 145 of the 150 member outputs, `OutEqModToken` is structural `EqModToken.rel` synthesized
      at each concrete member type, matching `Result`, `Option`, and all 20 `Sum` outputs tagwise
      (including `probe_spines_loop`'s `.inl` engine and `.inr` flattened `limits.Budget`, and the
      6 range-loop identity writebacks).
@@ -290,7 +290,7 @@ private abbrev EvaluatorIn := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.sc
 private abbrev EvaluatorOut := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 
 /-- Structural token equality on each concrete evaluator input type. -/
-def InEqModToken (i : Fin 147) :
+def InEqModToken (i : Fin 150) :
     EvaluatorIn i →
     EvaluatorIn i → Prop :=
   @EqModToken.rel _ ((key_carrier% EqModToken
@@ -298,7 +298,7 @@ def InEqModToken (i : Fin 147) :
 
 /-- Structural token equality on evaluator outputs, with the `back2` relations
 for the two conversion closure writebacks. -/
-def OutEqModToken (i : Fin 147) :
+def OutEqModToken (i : Fin 150) :
     EvaluatorOut i →
     EvaluatorOut i → Prop :=
   if h : i = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index then

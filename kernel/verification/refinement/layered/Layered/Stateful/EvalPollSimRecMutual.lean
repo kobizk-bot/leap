@@ -19,10 +19,10 @@ theorem l014_rec_knot_step (own : Option InputId) (t₀ : term.Terms) (env₀ : 
     ∀ i x, MBodySpec (L014RecSpec own t₀ env₀ ctx₀) (L014RecSpec own t₀ env₀ ctx₀ i x) (members i x) := by
   l014_step_family Layered.Stateful.EvalPollSim.RecL014.Rec [own, t₀, env₀, ctx₀, hst]
 
-/-- Unconditional TEUCFrame and HasRecMode for all 147 members of L014_0 on any legal cursor. -/
+/-- Unconditional TEUCFrame and HasRecMode for all 150 members of L014_0 on any legal cursor. -/
 theorem l014_rec_uncond (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (hst : StaticTransferWF t₀ env₀)
-    (i : Fin 147) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature)
+    (i : Fin 150) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature)
     (run : (Body.mutual members i x).eval (Body.mutual members i x).entry q = Result.ok (w, rest)) :
     L014RecSpec own t₀ env₀ ctx₀ i x q w rest :=
   Body.mutual_spec (spec := L014RecSpec own t₀ env₀ ctx₀) members

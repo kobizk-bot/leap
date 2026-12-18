@@ -20,7 +20,7 @@ import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 /-!
 # External-Callee Adapters & Polling Primitives for `EvalPollSim` (`EvalPollSimExt`)
 
-Zero-`sorry` foundation for the 147-member `L014_0` false-poll simulation:
+Zero-`sorry` foundation for the 150-member `L014_0` false-poll simulation:
 1. Token replacement (`withTokenBudget`, `withToken`, `withTokenChecker`) and `EvalTransferWF`
    transport lemmas.
 2. Sealed-source `CancelToken.poll`, `Budget.beat`, `Engine.heartbeat`, and `Engine.charge_probe`

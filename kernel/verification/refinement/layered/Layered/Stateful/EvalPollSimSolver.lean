@@ -1006,11 +1006,11 @@ private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : 
 private meta def startSimProof (splitLifts : Bool) (parts : ProofParts) (owner : Name) : TermElabM (Expr × Expr) := do
   let memName := owner ++ `member
   let srcName := owner.replacePrefix `Leap.Host.Twin.Body .anonymous
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let kFin := mkConst (owner ++ `index)
   let outK := mkApp (mkConst ``Out) kFin
   let memK := mkApp (mkConst ``members) kFin
-  let ccTy ← withLocalDeclD `i fin147 fun i => do
+  let ccTy ← withLocalDeclD `i fin150 fun i => do
     mkForallFVars #[i] (← mkArrow (mkApp (mkConst ``In) i)
       (mkApp2 (mkConst ``Core) (mkConst ``pureSignature) (mkApp (mkConst ``Out) i)))
   let thmTy ←
@@ -1023,7 +1023,7 @@ private meta def startSimProof (splitLifts : Bool) (parts : ProofParts) (owner :
     withLocalDeclD `x (mkApp (mkConst ``In) kFin) fun x =>
     withLocalDeclD `cc ccTy fun cc => do
       let hccTy ←
-        withLocalDeclD `j fin147 fun j =>
+        withLocalDeclD `j fin150 fun j =>
         withLocalDeclD `y (mkApp (mkConst ``In) j) fun y =>
         withLocalDeclD `q (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun q =>
         withLocalDeclD `w (mkApp (mkConst ``Out) j) fun w =>

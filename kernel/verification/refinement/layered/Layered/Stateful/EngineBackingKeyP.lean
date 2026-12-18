@@ -3,7 +3,7 @@ import Layered.Stateful.TermsBackingP
 
 /-! # Evaluator and wrapper term-store backing preservation on Twin runs
 
-Proves term-store backing and level-map flat preservation (`TermsFit`) across all 147 mutual
+Proves term-store backing and level-map flat preservation (`TermsFit`) across all 150 mutual
 members of `nbe.reduction.Engine.scoped_whnf`, all 4 mutual members of `nbe.Engine.quote`, and
 the six `nbe.Engine` entry wrappers (`eval_term`, `types_agree`, `infer_term`, `read_back`,
 `check_decl_type`, `check_decl_value`). Because `TermsBackingInternal` is not opened here,
@@ -49,11 +49,11 @@ abbrev EIn := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 abbrev EOut := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 abbrev eMembers := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
 
-@[instance_reducible] def memberInput (i : Fin 147) : Fits (EIn i) := (key_carrier% Fits EIn) i
-@[instance_reducible] def memberOutput (i : Fin 147) : Fits (EOut i) := (key_carrier% Fits EOut) i
+@[instance_reducible] def memberInput (i : Fin 150) : Fits (EIn i) := (key_carrier% Fits EIn) i
+@[instance_reducible] def memberOutput (i : Fin 150) : Fits (EOut i) := (key_carrier% Fits EOut) i
 
 
-def MemberSpec (o : Option InputId) (i : Fin 147) (x : EIn i) (q : Cursor pureSignature)
+def MemberSpec (o : Option InputId) (i : Fin 150) (x : EIn i) (q : Cursor pureSignature)
     (out : EOut i) (rest : Cursor pureSignature) : Prop :=
   (∃ u, q = u ++ rest) ∧
   (AllReplies (LegalReply pureClosures o) q →
@@ -118,7 +118,7 @@ elab "derive_backing_members " membersName:ident specName:ident inputName:ident 
         key_member_run run $body x
         keep_backing_member run ih legal k))
 
-derive_backing_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 147
+derive_backing_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 150
 
 elab "close_scoped_backing_members " group:ident : tactic => withMainContext do
   let oExpr ← getFVarFromUserName `o

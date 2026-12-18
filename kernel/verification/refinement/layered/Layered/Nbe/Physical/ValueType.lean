@@ -712,7 +712,7 @@ updates, which are definitionally the twin's field-by-field literals (`rfl`), an
 member's `Sum.casesOn` arm by `rfl` at the use site. -/
 private noncomputable abbrev valueTypeCacheBody (en : nbe.Engine) (v : nbe.V) (sp : U32)
     (hd : nbe.Head) :
-    MBody Twin.signature (Fin 147)
+    MBody Twin.signature (Fin 150)
       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
       (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=

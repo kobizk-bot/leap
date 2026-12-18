@@ -1365,7 +1365,7 @@ private theorem checked_type_closure_stepP_lam {W : World} {cl : PureClosures} {
           obtain ⟨G4, en3', x, d1, r3', en4', qMid, hp4, hxR, hGx, hd1Val, hinvD1, hcc, hfin⟩ :=
             under_evalWith_spec (cc := cc)
               (call := fun e d xv => MBody.call
-                (I := Fin 147)
+                (I := Fin 150)
                 (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
                 (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
                 Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
@@ -1539,7 +1539,7 @@ private theorem checked_type_closure_stepP_pi {W : World} {cl : PureClosures} {o
           obtain ⟨G4, en3', x, d1, r3', en4', qMid, hp4, hxR, hGx, hd1Val, hinvD1, hcc, hfin⟩ :=
             under_evalWith_spec (cc := cc)
               (call := fun e d xv => MBody.call
-                (I := Fin 147)
+                (I := Fin 150)
                 (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
                 (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
                 Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index
@@ -1689,7 +1689,7 @@ private theorem checked_type_closure_stepP_lamtype {W : World} {cl : PureClosure
         obtain ⟨G3, en2', x, d1, r2', en3', qMid, hp3, hxR, hGx, hd1Val, hinvD1, hcc, hfin⟩ :=
           under_evalWith_spec (cc := cc)
             (call := fun e d xv => MBody.call
-              (I := Fin 147)
+              (I := Fin 150)
               (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
               (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
               Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index
@@ -2072,7 +2072,7 @@ theorem checked_type_stepP {W : World} {cl : PureClosures} {own : Option InputId
             ScopedEvidence W G1 (G.handles.val v) Δ.scope (.vtype .full a τ) := by
       rcases guarded_evalWith_spec (cc := cc)
           (call := fun d => MBody.call
-            (I := Fin 147)
+            (I := Fin 150)
             (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
             (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
             Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index

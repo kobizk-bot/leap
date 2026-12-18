@@ -295,7 +295,7 @@ private partial def cancelExitOf (owner : Name) (type out : Expr) : MetaM Expr :
 open Lean Meta in
 private meta def cancelTable (family result : Name) (extract : Name → Expr → Expr → MetaM Expr) :
     MetaM Expr := do
-  let iTy := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let iTy := mkApp (mkConst ``Fin) (mkNatLit 150)
   let family := mkConst family
   let motive ← withLocalDeclD `i iTy fun i => do
     mkLambdaFVars #[i] (← mkArrow (mkApp family i) (mkConst result))
@@ -319,10 +319,10 @@ local elab "cancel_exit_table" : term =>
   cancelTable ``Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out ``CancelMemberExit cancelExitOf
 
 -- Synthesize the live engine projection for each generated member argument.
-private def cancelInputAborted : (i : Fin 147) → In i → Bool := cancel_input_table
+private def cancelInputAborted : (i : Fin 150) → In i → Bool := cancel_input_table
 
 -- Synthesize the result and live state projection for each generated member exit.
-private def cancelMemberExit : (i : Fin 147) → Out i → CancelMemberExit := cancel_exit_table
+private def cancelMemberExit : (i : Fin 150) → Out i → CancelMemberExit := cancel_exit_table
 
 example (en : nbe.Engine) (ck : Bool) (env₁ : nbe.EnvId) (e : U32) :
     cancelInputAborted Engine.infer.index (en, ck, env₁, e) = en.aborted := rfl
@@ -339,7 +339,7 @@ private def CancelMemberPost (exit : CancelMemberExit)
         ∃ diagnostic, limits.exceeded .Cancelled = .ok (.Unsupported diagnostic) ∧
           exit.failure = some (.Error (.Unsupported diagnostic))
 
-private def L014CancelSpec (own : Option InputId) (i : Fin 147) (x : In i)
+private def L014CancelSpec (own : Option InputId) (i : Fin 150) (x : In i)
     (q : Cursor pureSignature) (out : Out i) (rest : Cursor pureSignature) : Prop :=
   (∃ used, q = used ++ rest) ∧
     (AllReplies (LegalReply pureClosures own) q → cancelInputAborted i x = false →
@@ -2441,7 +2441,7 @@ local elab "infer_kind_body" : term => do
 
 private noncomputable def inferKind :
     In Engine.infer.index → nbe.View → scope_backend.PackedNode → scope_backend.PackedKind →
-      MBody pureSignature (Fin 147) In Out (Out Engine.infer.index) := infer_kind_body
+      MBody pureSignature (Fin 150) In Out (Out Engine.infer.index) := infer_kind_body
 
 private theorem infer_free_cancel (own : Option InputId) (x : In Engine.infer.index)
     (view : nbe.View) (packed : scope_backend.PackedNode) :
@@ -2515,7 +2515,7 @@ private theorem infer_bound_cancel (own : Option InputId) (x : In Engine.infer.i
       | _ => exact (checked (MBody.evalWith_call_ok run)).2 legal live
 
 private abbrev InferAnswer := core.result.Result nbe.V nbe.Fail × nbe.Engine
-private abbrev InferBody := MBody pureSignature (Fin 147) In Out InferAnswer
+private abbrev InferBody := MBody pureSignature (Fin 150) In Out InferAnswer
 
 -- The three inference closures share the depth check and restore depth
 -- without changing the result, failure, budget or cancellation flag.
@@ -2558,7 +2558,7 @@ private theorem infer_guard_cancel {en : nbe.Engine} {child : nbe.Engine → Inf
 
 private noncomputable def inferLocal (en : nbe.Engine) (env₁ : nbe.EnvId)
     (e : U32) (packed : scope_backend.PackedNode) (free checked : Bool) (bound : U16) :
-    MBody pureSignature (Fin 147) In Out ((nbe.Engine × Bool) ⊕ InferAnswer) :=
+    MBody pureSignature (Fin 150) In Out ((nbe.Engine × Bool) ⊕ InferAnswer) :=
   if _ : (!free) = true then MBody.lift (.ok (.inl (en, decide (bound = 0#u16))))
   else if _ : checked = true then
     if _ : bound = 0#u16 then
@@ -3731,7 +3731,7 @@ private theorem l014_cancel_whnf_step (own : Option InputId) (x : In Engine.whnf
         (MBody.evalWith_call_ok ((evalWith_dite_pos nested).symm.trans run))).2 legal ready
     replace run := (evalWith_dite_neg nested).symm.trans run
     let active := { en with in_whnf := true }
-    let walk : MBody pureSignature (Fin 147) In Out (Out Engine.whnf.index) :=
+    let walk : MBody pureSignature (Fin 150) In Out (Out Engine.whnf.index) :=
       (MBody.call Engine.whnf_walk.index (active, v, false)).bind fun pair =>
         MBody.lift (Result.ok (pair.1, { pair.2 with in_whnf := false }))
     have walked : walk.evalWith calls walk.entry q = .ok (out, rest) →
@@ -3838,8 +3838,8 @@ private theorem l014_cancel_whnf_walk_loop_step (own : Option InputId) (x : In E
       rw [evalWith_dite_pos (p := (true = true)) rfl] at gate
       obtain ⟨_, _, gate⟩ := bind_lift_ok gate
       obtain ⟨v3, _, gate⟩ := bind_lift_ok gate
-      have leaf : ∀ {x}, (MBody.lift (I := Fin 147) (In := In) (Out := Out) (Result.ok (Sum.inl x))).evalWith calls
-          (MBody.lift (I := Fin 147) (In := In) (Out := Out) (Result.ok (Sum.inl x))).entry q = .ok (s2, qg) →
+      have leaf : ∀ {x}, (MBody.lift (I := Fin 150) (In := In) (Out := Out) (Result.ok (Sum.inl x))).evalWith calls
+          (MBody.lift (I := Fin 150) (In := In) (Out := Out) (Result.ok (Sum.inl x))).entry q = .ok (s2, qg) →
           s2 = .inl x ∧ qg = q := fun gate => by
         obtain ⟨gv, gq⟩ := MBody.evalWith_lift_ok gate
         exact ⟨(Result.ok_injective gv).symm, gq⟩
@@ -6503,7 +6503,7 @@ local elab "compound_kind_body" : term => do
 
 private noncomputable def compoundKind :
     In Engine.infer_compound.index → scope_backend.PackedKind →
-      MBody pureSignature (Fin 147) In Out (Out Engine.infer_compound.index) := compound_kind_body
+      MBody pureSignature (Fin 150) In Out (Out Engine.infer_compound.index) := compound_kind_body
 
 private def CompoundArm (own : Option InputId) (kind : scope_backend.PackedKind) : Prop :=
   ∀ x : In Engine.infer_compound.index,
@@ -9741,7 +9741,7 @@ private def incrementNext (s : IncrementAnswer ⊕ IncrementInput) :=
   s.elim incrementFinal (fun p => cancelExit false p.1)
 
 private theorem increment_scan_same (x : IncrementInput) (head : nbe.Head) (sp : U32) (slot : nbe.Slot)
-    (calls : (i : Fin 147) → In i → Core pureSignature (Out i)) (q rest : Cursor pureSignature)
+    (calls : (i : Fin 150) → In i → Core pureSignature (Out i)) (q rest : Cursor pureSignature)
     (next : IncrementInput)
     (run : (incrementScan x head sp slot).evalWith calls (incrementScan x head sp slot).entry q =
       .ok (.inr next, rest)) : next.1 = x.1 ∧ rest = q := by
@@ -12536,7 +12536,7 @@ local elab "cancel_dispatch " own:ident " with " entries:(ident " => " ident),+ 
     replaceMainGoal []
 
 private theorem l014_cancel_member_steps (own : Option InputId) :
-    ∀ (i : Fin 147) (x : In i), MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
+    ∀ (i : Fin 150) (x : In i), MBodySpec (L014CancelSpec own) (L014CancelSpec own i x) (members i x) := by
   cancel_dispatch own with
     Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once => l014_cancel_step_closure_step,
     Engine.step => l014_cancel_reduction_step,
@@ -12686,7 +12686,7 @@ private theorem l014_cancel_member_steps (own : Option InputId) :
     Engine.apply => l014_cancel_apply_step,
     Engine.infer_compound_loop1 => l014_cancel_infer_pi_step
 
-private theorem l014_cancel_run {own : Option InputId} (i : Fin 147) (x : In i)
+private theorem l014_cancel_run {own : Option InputId} (i : Fin 150) (x : In i)
     {q rest : Cursor pureSignature} {out : Out i}
     (legal : AllReplies (LegalReply pureClosures own) q) (ready : cancelInputAborted i x = false)
     (run : (Body.mutual members i x).eval (Body.mutual members i x).entry q = .ok (out, rest)) :

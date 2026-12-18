@@ -4328,7 +4328,7 @@ theorem fields_are_proofs_stepP {W : World} {cl : PureClosures} {own : Option In
             obtain ⟨G4, en4, x, d1, r0c, en5, qMid, hp4, hxR, hxO, hd1, hinv4d, hcall, hfinish⟩ :=
               under_evalWith_spec (cc := cc)
                 (call := fun e d xv => MBody.call
-                  (I := Fin 147)
+                  (I := Fin 150)
                   (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
                   (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
                   Leap.Host.Twin.Body.Kernel.nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once.index

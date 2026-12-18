@@ -1930,7 +1930,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 147, In i → Core pureSignature (Out i)
+  ∀ i : Fin 150, In i → Core pureSignature (Out i)
 
 private theorem iota_apply_tailP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hApplyMany : ∀ q, AllReplies (LegalReply cl own) q →
@@ -1981,7 +1981,7 @@ private theorem iota_apply_tailP {W : World} {cl : PureClosures} {own : Option I
     (hrhsO : G8.handles.val rhsV = .independent)
     (hrhsEv : Evidence W G8.locals .independent (.eval σ₀ rule.rhs rhs))
     (htail :
-      let m : MBody pureSignature (Fin 147) In Out (core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine) :=
+      let m : MBody pureSignature (Fin 150) In Out (core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine) :=
         (MBody.lift (smallvec.SmallVec.new (ArrayT16.Insts.SmallvecArray nbe.V))).bind fun applied =>
         (MBody.lift (nbe.Engine.view en8)).bind fun v7 =>
         (MBody.lift (nbe.View.args v7 sp)).bind fun args =>
