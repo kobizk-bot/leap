@@ -665,5 +665,8 @@ fn dynamic_extern_links_imported_export_symbol() {
 /// Shared thunks retain heartbeat isolation through mutable references, tasks and promises.
 #[test]
 fn task_thunk_sharing() {
-    check_project(&[("CompPoly", include_str!("../fixtures/task_thunk_sharing.lean"))]);
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/task_thunk_edits.lean")),
+        ("CompPoly", include_str!("../fixtures/task_thunk_sharing.lean")),
+    ]);
 }

@@ -1,3 +1,5 @@
+import CompPoly.Bivariate.Bytes
+
 /- A thunk crossing a task boundary excludes its evaluation from the forcing thread's heartbeats. -/
 @[noinline] def delayedLength (n : Nat) : Thunk Nat := .mk fun _ => (List.range n).length
 
@@ -62,3 +64,16 @@
   discard (cost prior n)
   let baseline ← cost prior n
   return [swapped, modified, bound, submitted, mapped].map (· == baseline)
+
+/-- info: [true, true, true] -/
+#guard_msgs in
+#eval show IO _ from do
+  let n := (← IO.getRandomBytes 0).size + 10000
+  let (pushed, replaced, updated) ← TaskThunkEdits.edit n
+  let forced := delayedLength n
+  discard <| cost forced n
+  let baseline ← cost forced n
+  let a ← cost pushed (n + 1)
+  let b ← cost replaced (n + 2)
+  let c ← cost updated (n + 3)
+  return [a, b, c].map (· == baseline)
