@@ -1390,7 +1390,15 @@ impl<C: Core> Elab<C> {
             }
         }
     }
+    /// `mvarId.withContext`: the new goal is made in `g`'s context, which keeps the substituted variable.
     fn intro_subst_eq_core(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
+        let saved = self.m.lctx();
+        self.m.set_lctx(self.m.mdecl(g).lctx);
+        let r = self.intro_subst_eq_in_context(g, subst_lhs);
+        self.m.set_lctx(saved);
+        r
+    }
+    fn intro_subst_eq_in_context(&mut self, g: u32, subst_lhs: bool) -> R<(FVarSubst, u32)> {
         let gt = self.goal_type(g);
         let gt = self.m.whnf(gt)?;
         let E::Pi(_, _, heq, body) = self.m.st_ref().get(gt) else { return err("not an arrow type") };

@@ -329,9 +329,11 @@ impl<C: Core> Elab<C> {
     /// Lean 4.37 `genMatchCongrEqnImpl`: realize the congruence equation `m.congr_eq_{alt_idx+1}` for a single
     /// alternative `alt_idx`.
     pub fn match_congr_eqn(&mut self, m: Name, alt_idx: usize) -> R<Name> {
-        let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else { return err("not a matcher") };
+        let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else {
+            return err(format!("`{}` is not a matcher function", self.m.st_ref().names.display(m)));
+        };
         if alt_idx >= mi.alt_num_params.len() {
-            return err("matcher does not have this alternative");
+            return err(format!("`{}` does not have alternative {}", self.m.st_ref().names.display(m), alt_idx + 1));
         }
         let thm_name = self.m.st().names.str(m, &format!("congr_eq_{}", alt_idx + 1));
         if self.m.find(thm_name).is_some() {

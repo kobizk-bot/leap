@@ -903,8 +903,10 @@ impl<C: Core> Elab<C> {
                 self.match_eqns(m)?;
             }
             Some(Reserved::MatchCongrEq(m, idx)) => {
-                if let Some(alt_idx) = idx.checked_sub(1) {
-                    self.match_congr_eqn(m, alt_idx)?;
+                // `registerReservedNameAction`'s: a name past the matcher's alternatives is not realized.
+                let num_alts = self.m.info().matchers.get(&m).map_or(0, |mi| mi.alt_num_params.len());
+                if 0 < idx && idx <= num_alts {
+                    self.match_congr_eqn(m, idx - 1)?;
                 }
             }
             Some(Reserved::FunInd(d, unfolding)) => {
