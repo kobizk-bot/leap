@@ -9254,7 +9254,28 @@ pub(crate) fn resolve_lsp_document_with_progress(
 fn retain_plan_dependencies(plan: &mut Plan, native_keys: &mut std::collections::HashMap<String, String>) {
     let keep_deps: rustc_hash::FxHashSet<String> =
         plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
-    plan.modules.retain(|m| keep_deps.contains(&m.name));
+    // Preserve at most one root and one external ad-hoc override sentinel so `dependency_set_match` still sees
+    // the exact same `has_any_override` and `has_external_override` flags for memo suppression on `-D` builds.
+    let mut kept_root_override = false;
+    let mut kept_ext_override = false;
+    let root = plan.root.as_deref();
+    plan.modules.retain(|m| {
+        if keep_deps.contains(&m.name) {
+            return true;
+        }
+        if m.is_ad_hoc_override() {
+            if m.package.as_deref() == root {
+                if !kept_root_override {
+                    kept_root_override = true;
+                    return true;
+                }
+            } else if !kept_ext_override {
+                kept_ext_override = true;
+                return true;
+            }
+        }
+        false
+    });
     plan.modules.shrink_to_fit();
     native_keys.retain(|k, _| keep_deps.contains(k));
     native_keys.shrink_to_fit();
@@ -11522,9 +11543,9 @@ package dep
 
     #[test]
     fn retain_plan_dependencies_drops_root_and_tainted_modules_preserving_deps_and_settings() {
-        let mk_mod = |name: &str, pkg: &str, imps: &[&str], by_src_owner: bool| crate::build::plan::Module {
+        let mk_mod = |name: &str, pkg: &str, imps: &[&str], skip_stock_olean: bool| crate::build::plan::Module {
             name: name.into(),
-            file: PathBuf::from(format!("/tmp/{name}.lean")),
+            file: std::path::PathBuf::from(format!("/tmp/{name}.lean")),
             package: Some(pkg.into()),
             module: false,
             imports: imps.iter().map(|i| crate::build::plan::Import { module: (*i).into(), import_all: false, is_exported: true, is_meta: false }).collect(),
@@ -11535,10 +11556,10 @@ package dep
             lean_args: Vec::new(),
             weak_lean_args: Vec::new(),
             server_options: None,
-            skip_stock_olean: false,
+            skip_stock_olean,
             cli_defines: Vec::new(),
             raw_lean: false,
-            by_src_owner,
+            by_src_owner: false,
         };
         let mut plan = crate::build::plan::Plan {
             root: Some("mathlib".into()),
@@ -11546,10 +11567,12 @@ package dep
             modules: vec![
                 mk_mod("Dep.A", "dep", &[], false),
                 mk_mod("Dep.B", "dep", &["Dep.A"], false),
-                mk_mod("Dep.Override", "dep", &[], true),
-                mk_mod("Dep.Tainted", "dep", &["Dep.Override"], false),
+                mk_mod("Dep.Override1", "dep", &[], true),
+                mk_mod("Dep.Override2", "dep", &[], true),
+                mk_mod("Dep.Tainted", "dep", &["Dep.Override1"], false),
                 mk_mod("Mathlib.Root1", "mathlib", &["Dep.B"], false),
-                mk_mod("Mathlib.Root2", "mathlib", &["Mathlib.Root1"], false),
+                mk_mod("Mathlib.RootOverride1", "mathlib", &["Dep.B"], true),
+                mk_mod("Mathlib.RootOverride2", "mathlib", &["Dep.B"], true),
             ],
             env: Vec::new(),
             natives: Vec::new(),
@@ -11576,6 +11599,8 @@ package dep
             .filter(|(k, _)| deps_before.contains(k))
             .map(|(k, v)| (k, v.get().to_owned()))
             .collect();
+        let any_override_before = plan.modules.iter().any(|m| m.is_ad_hoc_override());
+        let ext_override_before = plan.modules.iter().any(|m| m.package != plan.root && m.is_ad_hoc_override());
 
         super::retain_plan_dependencies(&mut plan, &mut native_keys);
 
@@ -11583,13 +11608,19 @@ package dep
         let settings_after: std::collections::HashMap<String, String> = plan
             .settings()
             .into_iter()
+            .filter(|(k, _)| deps_after.contains(k))
             .map(|(k, v)| (k, v.get().to_owned()))
             .collect();
+        let any_override_after = plan.modules.iter().any(|m| m.is_ad_hoc_override());
+        let ext_override_after = plan.modules.iter().any(|m| m.package != plan.root && m.is_ad_hoc_override());
 
         assert_eq!(deps_before, vec!["Dep.A", "Dep.B"]);
         assert_eq!(deps_after, deps_before);
-        assert_eq!(plan.modules.len(), 2);
+        // 2 retained deps + 1 external override sentinel + 1 root override sentinel (duplicates and tainted/root dropped).
+        assert_eq!(plan.modules.len(), 4);
         assert_eq!(settings_after, settings_before);
+        assert_eq!(any_override_after, any_override_before);
+        assert_eq!(ext_override_after, ext_override_before);
         assert_eq!(native_keys.len(), 2);
         assert!(native_keys.contains_key("Dep.A") && native_keys.contains_key("Dep.B"));
     }
