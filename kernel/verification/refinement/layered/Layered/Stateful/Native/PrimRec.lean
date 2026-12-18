@@ -7,8 +7,7 @@ import Layered.Stateful.Native.Core
 Mechanical per-operation schema soundness theorems connecting Twin runs of
 `Twin.Body.Kernel.native.Verifier.{add, sub, beq, ble, power, shift_left, shift_right}`
 to `Model.Native.{AddSchC, SubSchC, BeqSchC, BleSchC, PowerSchC, ShlSchC, ShrSchC}`
-(`theory/Model/Native/PrimRec.lean`), following `ideas/kernel-soundness/host-native-refinement.md`
-(V7/V10).
+(`theory/Model/Native/PrimRec.lean`).
 -/
 
 set_option autoImplicit false

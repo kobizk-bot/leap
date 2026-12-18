@@ -5,7 +5,7 @@ public import Model.Const
 public import SessionTheory.Inductive.Evidence
 
 /-!
-# Typed evidence of an inductive block (milestone 1c §§1.3.1–1.3.3)
+# Typed evidence of an inductive block
 
 Closing open trees (`OpenTerm.close`, `GenTerm.close`, `exists_fresh_names`), roles over a
 family-axiom world (`axPre`, `axRoles`, `axRoles_coord_none`, `axRoles_coord_fam`,
@@ -529,19 +529,28 @@ def EntryReadsT (entry : (a : Fin syn.registry.length) → EntryEv fe a) : Prop 
         (fun _ => none) (OpenTerm.close priv (args[i.val]'(by rw [hargs]; exact i.isLt))) ((entry a).d i)
 
 def FormerReadsT : Prop :=
-  (∃ hP : syn.genP.length = fe.np, ∀ i : Fin fe.np, ∃ D u,
-    CertReads P.E P.ρ syn.universes hnd (LocalTele.ofCtx (teleTake (closedTele fe.params) i i.isLt.le))
-      (localMapT ((syn.genP.take i.val).map Prod.fst) (0 + i.val))
-      (GenTerm.close priv (syn.genP[i.val]'(by rw [hP]; exact i.isLt)).2) D ∧
-    (P.E[teleTake (closedTele fe.params) i i.isLt.le] ⊢ D ≡ teleAt (closedTele fe.params) i : .sort u)) ∧
+  (∃ hP : syn.genP.length = fe.np, ∀ i : Fin fe.np,
+    ∀ (hndRec : syn.recUniverses.Nodup) (rLs : Param syn.universes.length → Level syn.recUniverses.length),
+      (∀ a : Fin syn.universes.length, ULevel.Denotes syn.recUniverses (.param syn.universes[a]) (rLs a)) →
+      ∃ D u,
+        CertReads P.E P.ρ syn.recUniverses hndRec
+          (LocalTele.ofCtx ((teleTake (closedTele fe.params) i i.isLt.le){rLs}))
+          (localMapT ((syn.genP.take i.val).map Prod.fst) (0 + i.val))
+          (GenTerm.close priv (syn.genP[i.val]'(by rw [hP]; exact i.isLt)).2) D ∧
+        (P.E[(teleTake (closedTele fe.params) i i.isLt.le){rLs}] ⊢
+          D ≡ (teleAt (closedTele fe.params) i){rLs} : .sort u)) ∧
   ∀ j : Fin (memberCountT b syn.registry),
-    ∃ hI : (syn.genSorts j).indices.length = fe.nidx j, ∀ i : Fin (fe.nidx j), ∃ D u,
-      CertReads P.E P.ρ syn.universes hnd
-        (LocalTele.ofCtx (fe.params ++ teleTake (fe.indices j) i i.isLt.le))
-        (localMapT (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take i.val).map Prod.fst)
-          (fe.np + i.val))
-        (GenTerm.close priv ((syn.genSorts j).indices[i.val]'(by rw [hI]; exact i.isLt)).2) D ∧
-      (P.E[fe.params ++ teleTake (fe.indices j) i i.isLt.le] ⊢ D ≡ teleAt (fe.indices j) i : .sort u)
+    ∃ hI : (syn.genSorts j).indices.length = fe.nidx j, ∀ i : Fin (fe.nidx j),
+      ∀ (hndRec : syn.recUniverses.Nodup) (rLs : Param syn.universes.length → Level syn.recUniverses.length),
+        (∀ a : Fin syn.universes.length, ULevel.Denotes syn.recUniverses (.param syn.universes[a]) (rLs a)) →
+        ∃ D u,
+          CertReads P.E P.ρ syn.recUniverses hndRec
+            (LocalTele.ofCtx ((fe.params ++ teleTake (fe.indices j) i i.isLt.le){rLs}))
+            (localMapT (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take i.val).map Prod.fst)
+              (fe.np + i.val))
+            (GenTerm.close priv ((syn.genSorts j).indices[i.val]'(by rw [hI]; exact i.isLt)).2) D ∧
+          (P.E[(fe.params ++ teleTake (fe.indices j) i i.isLt.le){rLs}] ⊢
+            D ≡ (teleAt (fe.indices j) i){rLs} : .sort u)
 
 def SupportReadsT
     (ctor : (j : Fin (memberCountT b syn.registry)) → Fin (ctorsOfT syn.outss j.val) → CtorEv fe j)
@@ -579,7 +588,7 @@ def SupportReadsT
 
 end ReadingPreds
 
-/-- Typed check evidence of a safe inductive block over host `P` (milestone 1c §1.3.3). -/
+/-- Typed check evidence of a safe inductive block over host `P`. -/
 structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
   universes_nodup : syn.universes.Nodup
   primNames_nodup : (b.types.map (·.sig.name)).Nodup
@@ -627,7 +636,7 @@ structure BlockEv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) : Type where
     ReturnReadsT P syn universes_nodup primNames_nodup priv priv_inj priv_fresh names_fresh fe ctor ∧
     PublicReadsT P syn universes_nodup primNames_nodup priv names_fresh fe pubCtor ∧
     EntryReadsT P syn universes_nodup primNames_nodup priv names_fresh fe entry ∧
-    FormerReadsT P syn universes_nodup priv fe
+    FormerReadsT P syn priv fe
   restrictedReads :
     SupportReadsT P syn universes_nodup primNames_nodup priv priv_inj priv_fresh names_fresh fe ctor
       pubCtor dims_prim_ctors nf_eq support inc

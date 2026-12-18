@@ -100,8 +100,8 @@ def main():
     errors = []
     if missing or (required - names - host_cases):
         errors.append("missing Rust comparisons for values or literal bodies: " + ", ".join(sorted(set(missing) | (required - names - host_cases))))
-    if stamp["commit"] != "2b47e6351d2e1f9e96cd180055bf497a4a991adc" or stamp["patches"] != "none":
-        errors.append("the signed map reserve row is scoped to the unpatched Rust 2b47e6351d image; see reserve-classes.tsv for its exact mismatches")
+    if stamp["sources"] != "6545f6c4fb2b64e33599b8d626a42c1f346c0e44cae6772e20d17b4ab9a4ceb7":
+        errors.append("the signed map reserve row requires its reviewed source digest; see reserve-classes.tsv")
     lean = output / "ExternalValues.lean"
     prelude = probe.with_name("prelude.lean").read_text()
     lean.write_text(prelude + "\n" + "".join(lean_comparison(name, equation) + "\n" for name, equation in records))
@@ -126,20 +126,20 @@ def main():
         name for index, (name, _) in enumerate(records, first) if index not in diagnostics}
     verified.update(loader)
     helper_errors, helper_kinds, projected = helpers.check(output, inventory, verified, {name for name, _ in decls},
-                                                           stamp["commit"])
+                                                           stamp["sources"])
     errors += helper_errors
     fixtures = {dep for deps in coverage.FIXTURES.values() for dep in deps}
-    plan = subprocess.check_output(["git", "show", f"{stamp['commit']}:ideas/kernel-soundness/host-refinement.md"],
-                                   cwd=ROOT, text=True)
+    with probe.with_name("host-rows.tsv").open() as stream:
+        host_rows = [(name, theorem) for name, theorem in csv.reader(stream, delimiter="\t")]
     errors += classes.check(output, inventory, verified, {name for name, _ in decls}, fixtures,
                             (probe.parent / "BoundaryDelegations.lean").read_text(),
                             (ROOT / "src/LeapRefinement/Models/Host.lean").read_text(),
-                            (probe.parent / "TypeFields.lean").read_text(), references, plan)
+                            (probe.parent / "TypeFields.lean").read_text(), references, host_rows)
     errors += coverage.resolve(output, coverage_rows, helper_kinds, projected)
     print(f"Rust comparison elaboration exit={result.returncode} across {len(records)} equations", flush=True)
     if errors:
         sys.exit("\n".join(errors))
-    print(f"{stamp['commit']} passed {len(records)} generic equations and the loader replay for {len(loader)} direct "
+    print(f"{stamp['sources']} passed {len(records)} generic equations and the loader replay for {len(loader)} direct "
           f"declarations. {row} passed its separate normal-return inclusion test (reserve-classes.tsv).")
 
 

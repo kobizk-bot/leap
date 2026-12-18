@@ -18,9 +18,8 @@ referenced record holding the key, `absent` at an empty slot or when the `len` s
 when a needed slot or record does not decode or a slot whose hash matches references record `0`. Where the bytes
 agree with the projection (`Image/Index.lean`), `absent` is returned exactly for the keys no record holds.
 
-This file defines part of the format that the end statement's external-bytes premise reads (`decode` of
-`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface change
-and needs both reviewers' signatures.
+This file defines part of the format that the end statement's external-bytes premise reads.
+It is statement text: a change to it is an interface change and needs both reviewers' signatures.
 -/
 
 @[expose] public section

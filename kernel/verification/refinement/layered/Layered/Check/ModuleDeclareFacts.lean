@@ -5,7 +5,6 @@ import Layered.Check.CallFacts
 import Layered.Check.ModuleLocalPlacement
 import Layered.Check.ModulePayloadStore
 import Layered.Check.ModulePayloadWrites
-import LeapRefinement.EndStatement.ModulePlans
 
 /-!
 # Module Declaration Facts

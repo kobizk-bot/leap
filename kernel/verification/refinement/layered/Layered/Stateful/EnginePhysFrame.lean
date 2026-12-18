@@ -23,7 +23,7 @@ open Layered.Terms Layered.Check Leap.Refinement.Fixpoint
 
 namespace Layered.Stateful
 
-/-! ### Pure physical `Store`, `Engine`, `Error`, and `Failure` predicates (`stateful-layer-frame.md` §3.1) -/
+/-! ### Pure physical `Store`, `Engine`, `Error`, and `Failure` predicates -/
 
 /-- Every term handle a value holds (a string literal, a closure's domain and body, a typed
 lambda's body) is below `N`. -/

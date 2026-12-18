@@ -5,7 +5,7 @@ public import LeapRefinement.Host.ProcessStart
 public import LeapRefinement.Statement.Host
 
 /-!
-# Concurrent host layer over `Leap.Host.Occurrence` (milestone 5.0b, `host-interface.md`)
+# Concurrent host layer over `Leap.Host.Occurrence`
 
 Extends the serial session host graph to overlapping public spans on distinct receivers under
 the caller's discipline (`Leap.Statement.WellBehavedCaller sessionDiscipline`), instantiating
@@ -22,7 +22,7 @@ open Aeneas Aeneas.Std Kernel Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
 attribute [local instance] Classical.propDecidable
 
-/-! ### Receiver aliasing classification (`host-interface.md:117-152`) -/
+/-! ### Receiver aliasing classification -/
 
 /-- Rust aliasing access mode of a public kernel call on its receiver `InputId`. -/
 inductive ReceiverAccess where
@@ -84,12 +84,12 @@ def openPublicStep {p : Nat} (openActs : List (Activation p × ReceiverAccess))
   | _ => openActs
 
 /-- Unmatched `(activation, receiverAccess)` pairs whose `enterABI` has no subsequent matching
-`leaveABI` in `log` (`host-interface.md:131-133`). -/
+`leaveABI` in `log`. -/
 def OpenPublic {p : Nat} (log : List (Label sessionABI p)) :
     List (Activation p × ReceiverAccess) :=
   log.foldl openPublicStep []
 
-/-- The input part of the caller's discipline (`host-interface.md:135-144`), which the replay proofs use:
+/-- The input part of the caller's discipline, which the replay proofs use:
 - at most one live public activation per caller lane;
 - on each `InputId`, either at most one exclusive activation or any number of shared activations,
   never both;
@@ -108,7 +108,7 @@ def DisjointLivePublic {p : Nat} (log : List (Label sessionABI p)) : Prop :=
     ∀ id, l.observation = .dropPublic (.input id) →
       ∀ act', (act', .exclusive id) ∉ OpenPublic pre ∧ (act', .shared id) ∉ OpenPublic pre)
 
-/-- Bracketed entry/leave pairing and per-invocation lane affinity (`host-interface.md:146-152`). -/
+/-- Bracketed entry/leave pairing and per-invocation lane affinity. -/
 def PublicWellBracketed {p : Nat} (log : List (Label sessionABI p)) : Prop :=
   (∀ pre l, pre ++ [l] <+: log →
     ∀ c args ret out, l.observation = .leaveABI c args ret out →
@@ -385,7 +385,7 @@ def projectLeaveReturns {p : Nat} (log : List (Label sessionABI p)) :
 
 /-- A `RustPrefix` `pref` corresponds to the chronological `leaveABI` returns of `σ.log` when
 each entry `pref[k]` records the call, return, pre/post host states, and boundary frame of the
-`k`-th `leaveABI` in `σ.log` (`host-interface.md:320-328`). -/
+`k`-th `leaveABI` in `σ.log`. -/
 def ExecToConcurrent (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentRuntime) : Prop :=
   b.kernel = extractedImage ∧
   pref.map (fun ev => (⟨ev.call, ev.ret⟩ : (c : Call) × CallReturn c)) =
@@ -400,7 +400,7 @@ def ExecToConcurrent (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentRun
       (projectLeaveReturns (prior ++ ⟨owner, .enterABI ev.call args⟩ :: inner)).length = k ∧
       RetainedFrame ev (sessionArmWitness ev.call args ev.ret out)
 
-/-- Concurrent pinned execution predicate (`host-interface.md:327-328`). -/
+/-- Concurrent pinned execution predicate. -/
 def ExecPinnedConcurrent (b : BuildIdentity) (pref : RustPrefix) : Prop :=
   ∃ σ : ConcurrentRuntime, ExecToConcurrent b pref σ
 
@@ -1084,8 +1084,7 @@ theorem DisjointLivePublic.shared_input_preserved {σ : ConcurrentRuntime}
   input_preserved_during_span hlog (Or.inr hacc)
 
 /-- Every returning call at index `k < pref.length` of an `ExecToConcurrent` runtime satisfies
-its pre-state host frame, `RetainedFrame`, and `BodyEq` on the cursor replayed in `σ.log`
-(`host-interface.md:320-340`). -/
+its pre-state host frame, `RetainedFrame`, and `BodyEq` on the cursor replayed in `σ.log`. -/
 theorem ExecToConcurrent.to_bodyEq {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (h : ExecToConcurrent b pref σ) {k : Nat} (hk : k < pref.length) :
     ∃ (w : ArmWitness (pref[k]'hk).call) (q : Cursor signature),
@@ -1098,19 +1097,19 @@ theorem ExecToConcurrent.to_bodyEq {b : BuildIdentity} {pref : RustPrefix} {σ :
     sessionEntry_replay_bodyEq (pref[k]'hk) args out (σ.pinned.abi _ _) (hlog ▸ σ.replay)
       σ.start.act⟩
 
-/-! ### Serial execution embedding (`host-interface.md:274,330`) and `NonVacuous` replay helpers -/
+/-! ### Serial execution embedding and `NonVacuous` replay helpers -/
 
 /-- A process log is serial when no other public invocation is open at any `enterABI`. -/
 def SerialLog {p : Nat} (log : List (Label sessionABI p)) : Prop :=
   ∀ pre l, pre ++ [l] <+: log →
     ∀ c args, l.observation = .enterABI c args → OpenPublic pre = []
 
-/-- Serial pinned runtime execution (`host-interface.md:274,330`): a `ConcurrentRuntime` whose
+/-- Serial pinned runtime execution: a `ConcurrentRuntime` whose
 process log has no overlapping public spans. -/
 def ExecToSerial (b : BuildIdentity) (pref : RustPrefix) (σ : ConcurrentRuntime) : Prop :=
   ExecToConcurrent b pref σ ∧ SerialLog σ.log
 
-/-- Serial `ExecToSerial` embeds directly into `ExecToConcurrent` (`host-interface.md:330`). -/
+/-- Serial `ExecToSerial` embeds directly into `ExecToConcurrent`. -/
 theorem ExecToSerial.toConcurrent {b : BuildIdentity} {pref : RustPrefix} {σ : ConcurrentRuntime}
     (h : ExecToSerial b pref σ) : ExecToConcurrent b pref σ :=
   h.1

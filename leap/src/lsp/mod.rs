@@ -1,4 +1,4 @@
-//! Lean 4.35 Language Server Protocol implementation (`ideas/language-server.md`).
+//! Lean 4.35 Language Server Protocol implementation.
 //!
 //! Architecture:
 //! - Watchdog (`watchdog.rs`): owns client stdio JSON-RPC framing, `initialize`/`initialized`,

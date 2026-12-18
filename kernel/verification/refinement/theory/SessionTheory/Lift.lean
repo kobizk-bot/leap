@@ -3,11 +3,7 @@ module
 public import SessionTheory.Tables
 
 /-!
-# Row readings along a table extension
-
-`rowReads_lift` (theory paper §3): a row's reading in a logical world moves along an
-environment prefix with a table extension, to larger cells, when the target's decorations of
-old heads are the mapped old ones.
+# Lifting readings and projection companions along an environment prefix
 -/
 
 @[expose] public section
@@ -174,16 +170,6 @@ theorem rawSupport_iff {ℓ n : Nat} {t : H} {ty : Expr ζ ℓ n}
 
 end Raw
 
-theorem rawUnivEval_mono {src₀ src₁ : Nat → Option (LevelView H)}
-    (hlev : ∀ l u, src₀ l = some u → src₁ l = some u) {l : H} {u : Lvl H}
-    (h : RawUnivEval index src₀ l u) : RawUnivEval index src₁ l u := by
-  induction h with
-  | zero hc => exact .zero (hlev _ _ hc)
-  | param hc => exact .param (hlev _ _ hc)
-  | succ hc _ ih => exact .succ (hlev _ _ hc) ih
-  | max hc _ _ ih1 ih2 => exact .max (hlev _ _ hc) ih1 ih2
-  | imax hc _ _ ih1 ih2 => exact .imax (hlev _ _ hc) ih1 ih2
-
 /-! ### Semantic pieces along a prefix -/
 
 section Map
@@ -220,7 +206,6 @@ theorem ren_toSubst_map {ℓ m n : Nat} (ρ : Ren m n) (e : Expr ζ₀ ℓ m) :
   rw [Expr.map_subst]; rfl
 
 end Map
-
 
 theorem ctx_split_map {ζ₁ ζ₂ : Sigs} (pre : ζ₁ ⟶ ζ₂) {ℓ a b : Nat} (hab : a ≤ b) (k : Nat) :
     ∀ (Δ : Ctx ζ₁ ℓ a (b + k)),
@@ -299,7 +284,6 @@ theorem rowFieldExchange_map {ι : IndSig} {η : Head ζ₀ (.inductive ι)} {de
 
 end MapRow
 
-
 section MapCtor
 
 variable {ζ₀ ζ₁ : Sigs} {E₀ : Env ζ₀} {E₁ : Env ζ₁} {ext : E₀.as ⟶ E₁.as}
@@ -371,146 +355,5 @@ theorem writtenCtorTele_lift (hext : TableExt B₀ B₁ ext) {nodes₀ nodes₁ 
     exact this
 
 end MapCtor
-
-/-- `rowReads_lift`: a row's reading moves along an environment prefix with a table extension,
-to larger cells, when the target decorates old heads only by mapped old decorations. -/
-theorem rowReads_lift {L₀ L₁ : LogicalWorld H} (ext : L₀.E.as ⟶ L₁.E.as)
-    (hext : TableExt L₀.B L₁.B ext)
-    (hnd : ∀ e nd, L₀.nodes e = some nd → L₁.nodes e = some nd)
-    (hlev : ∀ l u, L₀.srcLevels l = some u → L₁.srcLevels l = some u)
-    (hdecInj : ∀ {ι : IndSig} (η : Head L₀.ζ (.inductive ι)) (dec₁ : IndBlockDecor L₁.E (η.map ext.sigs)),
-      L₁.B.indDecor (η.map ext.sigs) = some dec₁ →
-      ∃ dec₀ : IndBlockDecor L₀.E η, L₀.B.indDecor η = some dec₀ ∧ dec₁ = dec₀.map ext)
-    {d : RowView H} {occ : Placement}
-    (hr : RowReads index L₀ d occ) :
-    RowReads index L₁ d occ := by
-  obtain ⟨rc, hndp, ty₀, u, hco, htyD, htyP, htyTy, hdenAll, hdef, hind, hctor, hrec, hquot⟩ := hr
-  refine ⟨rc.map ext.sigs, hndp, ty₀.map ext.sigs, u,
-    hext.coord_mono occ rc hco,
-    reads_map index hext hnd hlev htyD,
-    projTeleOK_map index hext hnd htyP,
-    by simpa using htyTy.map ext,
-    ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro ℓ ls hlen
-    obtain ⟨t, hdt, hty⟩ := hdenAll ls hlen
-    refine ⟨t.map ext.sigs, denoteCoord_map hext hdt, ?_⟩
-    have hty' := hty.map ext
-    rwa [Expr.map_instL] at hty'
-  · intro val hints hk hs₁ hs₂
-    obtain ⟨v₀, hvD, hvP, hvTy, hunf⟩ := hdef val hints hk hs₁ hs₂
-    refine ⟨v₀.map ext.sigs, reads_map index hext hnd hlev hvD,
-      projTeleOK_map index hext hnd hvP, by simpa using hvTy.map ext, ?_⟩
-    intro ℓ ls hlen t
-    dsimp only
-    intro hdt
-    obtain ⟨t₀, hdt₀, _⟩ := hdenAll ls hlen
-    have hdt₁ := denoteCoord_map hext hdt₀
-    rw [hdt] at hdt₁; cases hdt₁
-    have hEq := (hunf ls hlen t₀ hdt₀).map ext
-    rwa [Expr.map_instL, Expr.map_instL] at hEq
-  · intro np ni ctors rec refl nst all res idx hk
-    obtain ⟨ι, η, sSort, dec, rfl, hdec, hnp, hni, hall, ⟨hct, hctors⟩, hnorec, hfx, hnonprop,
-      ⟨u_res, hEq, hraw, hlvD⟩⟩ := hind np ni ctors rec refl nst all res idx hk
-    have hblk := block_map ext η
-    refine ⟨ι, η.map ext.sigs, sSort, dec.map ext, rfl,
-      hext.indDecor_mono η dec hdec, hnp, hni, hall, ⟨hct, ?_⟩, hnorec,
-      fun c => rowFieldExchange_map ext (hfx c), ?_,
-      ⟨u_res, hEq, rawUnivEval_mono index hlev hraw, by simpa [hblk, Inductive.map] using hlvD⟩⟩
-    · intro j hj
-      obtain ⟨occC, hresC, hcoC⟩ := hctors j hj
-      exact ⟨occC, hext.resolve_mono _ _ hresC, hext.coord_mono _ _ hcoC⟩
-    · intro hne0
-      have hne0' : (L₀.E.get η).block.level ≠ .zero := by simpa [hblk, Inductive.map] using hne0
-      obtain ⟨hord, hrecf⟩ := hnonprop hne0'
-      refine ⟨fun s' c f => by simpa [hblk, Inductive.map, Ctor.map, Field.map] using hord s' c f,
-        fun s' c r => ?_⟩
-      obtain ⟨u_r, hty_r, hle_r⟩ := hrecf s' c r
-      have hty_r' := hty_r.map ext
-      refine ⟨u_r, ?_, by simpa [hblk, Inductive.map] using hle_r⟩
-      rw [recFieldBaseType_map ext] at hty_r'
-      simpa [hblk, Inductive.map, Ctor.map, Ctor.ordinaryTele_map, Ctx.map_append] using hty_r'
-  · intro ind np nf hk
-    obtain ⟨ι, η, sSort, c, occInd, rfl, hresInd, hcoInd, hnp, hnf, hprop⟩ := hctor ind np nf hk
-    have hblk := block_map ext η
-    refine ⟨ι, η.map ext.sigs, sSort, c, occInd, rfl,
-      hext.resolve_mono _ _ hresInd, hext.coord_mono _ _ hcoInd, hnp, hnf, ?_⟩
-    intro hl0 huniq hi dec₁ hdec₁
-    obtain ⟨dec₀, hdec₀, rfl⟩ := hdecInj η dec₁ hdec₁
-    obtain ⟨hEq, hw⟩ := hprop (by simpa [hblk, Inductive.map] using hl0) huniq hi dec₀ hdec₀
-    refine ⟨hEq, ?_⟩
-    have hcast : ∀ {nl : Nat} (hE : ι.nlevels = nl) (e : Expr L₀.ζ nl 0),
-        (hE ▸ e.map ext.sigs : Expr L₁.ζ ι.nlevels 0) = (hE ▸ e : Expr L₀.ζ ι.nlevels 0).map ext.sigs := by
-      intro nl hE e; subst hE; rfl
-    have := writtenCtorTele_lift index hext hnd htyP hw
-    rw [← hcast hEq ty₀] at this
-    exact this
-  · intro np ni nm nmin rules k ind hk
-    obtain ⟨ι, η, sSort, dec, occInd, hpsLen, rfl, hdec, hresInd, hcoInd, hnp, hni, hnm, hnmin,
-      hkProp, hrules⟩ := hrec np ni nm nmin rules k ind hk
-    have hblk := block_map ext η
-    refine ⟨ι, η.map ext.sigs, sSort, dec.map ext, occInd, hpsLen, rfl,
-      hext.indDecor_mono η dec hdec, hext.resolve_mono _ _ hresInd, ?_, hnp, hni, hnm, hnmin,
-      by simpa [hblk, Inductive.map] using hkProp, ?_⟩
-    · cases sSort with
-      | inl s => exact hext.coord_mono _ _ hcoInd
-      | inr a =>
-        have hco' := hext.coord_mono _ _ hcoInd
-        change L₁.B.coord occInd = some (.ind ((L₁.E.get (η.map ext.sigs)).block.auxSorts a).head
-          ((L₁.E.get (η.map ext.sigs)).block.auxSorts a).sort)
-        rw [hblk]; exact hco'
-    · dsimp only
-      intro r hr_mem
-      obtain ⟨c, occC, rhs₀, hnf, hresC, hcoC, hrhsD, hrhsP, hrhsTy, hrhsEq⟩ := hrules r hr_mem
-      refine ⟨c, occC, rhs₀.map ext.sigs, hnf, hext.resolve_mono _ _ hresC, ?_,
-        reads_map index hext hnd hlev hrhsD,
-        projTeleOK_map index hext hnd hrhsP, ?_, ?_⟩
-      · cases sSort with
-        | inl s => exact hext.coord_mono _ _ hcoC
-        | inr a =>
-          obtain ⟨hcoC1, haux⟩ := hcoC
-          have hcoC1' := hext.coord_mono _ _ hcoC1
-          have hAuxLift : ∀ (B₁ : Inductive L₁.ζ ι),
-              B₁ = (L₀.E.get η).block.map ext.sigs →
-              let aux := B₁.auxSorts a
-              let c_aux := c.cast aux.nctors_eq.symm
-              L₁.B.coord occC = some (.ctor aux.head aux.sort c_aux) ∧
-              ∀ dec_aux, L₁.B.indDecor aux.head = some dec_aux →
-                (∀ (j : Fin (ι.allCtorArity (.inr a) c)),
-                  (((dec.map ext).ctorPerm (.inr a) c).toMeta j).val =
-                    ((dec_aux.ctorPerm (.inl aux.sort) c_aux).toMeta ⟨j.val, by
-                      have hj := j.isLt; have h := aux.ctorArity_eq c
-                      dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, c_aux] at hj h ⊢
-                      omega⟩).val) ∧
-                ((dec.map ext).srcFields (.inr a) c =
-                  (Ctx.substN (B₁.auxParams (η.map ext.sigs) a Level.param .var)
-                    (aux.containerSig.allCtorArity (.inl aux.sort) c_aux)
-                    ((dec_aux.srcFields (.inl aux.sort) c_aux){B₁.auxLevels a Level.param})).castEnd
-                    (by
-                      have h := aux.ctorArity_eq c
-                      dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, c_aux] at h ⊢
-                      omega)) := by
-            intro B₁ hB₁; subst hB₁
-            refine ⟨hcoC1', fun dec_aux₁ hdec_aux₁ => ?_⟩
-            obtain ⟨dec_aux₀, hdec_aux₀, rfl⟩ := hdecInj ((L₀.E.get η).block.auxSorts a).head dec_aux₁ hdec_aux₁
-            obtain ⟨hperm, hsrc⟩ := haux dec_aux₀ hdec_aux₀
-            refine ⟨fun j => hperm j, ?_⟩
-            simp only [IndBlockDecor.map, hsrc]
-            rw [Ctx.map, Tele.map_castEnd]
-            congr 1
-            change (Ctx.substN _ _ _).map ext.sigs = _
-            rw [ctx_map_substN, Ctx.map_instL]
-            simp only [Inductive.auxParams_map]
-            rfl
-          exact hAuxLift (L₁.E.get (η.map ext.sigs)).block hblk
-      · have hty' := hrhsTy.map ext
-        rwa [publicRuleRedexPiType_map_env ext] at hty'
-      · have hEq' := hrhsEq.map ext
-        rw [publicRuleRedexCtx_map_env ext, publicRuleRedexRet_map_env ext,
-          publicRuleSaturatedRedex_map_env ext, Expr.map_apps, Expr.map_wkClosed] at hEq'
-        exact hEq'
-  · intro q hk
-    obtain ⟨η, h1, h2, h3, h4⟩ := hquot q hk
-    exact ⟨η.map ext.sigs, fun h => by rw [h1 h]; rfl, fun h => by rw [h2 h]; rfl,
-      fun h => by rw [h3 h]; rfl, fun h => by rw [h4 h]; rfl⟩
 
 end Leap.SessionTheory

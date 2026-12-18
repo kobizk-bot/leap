@@ -1607,7 +1607,8 @@ theorem infer_sort_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧ ∃ τ u,
       LvlEval (arenaCell ck'.en.t.u.levels) l u ∧
       Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty e τ) ∧
-      Replays (engineWorld ck'.en) G'.locals Δ (.whnf τ (.sort u)) := by
+      Replays (engineWorld ck'.en) G'.locals Δ (.whnf τ (.sort u)) ∧
+      ck'.en.locals = ck.en.locals := by
   have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
   obtain ⟨G1, en1, t1, hp1, hls1, rfl, τ, u, hlv, hce⟩ := infer_sort_sound (engineWorld ck.en) hinv h
   have hq1 := QuotePost.of_engine ho hp1
@@ -1615,7 +1616,7 @@ theorem infer_sort_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U
   have hq := hq1.trans (QuotePost.of_terms hinv1 ho1 (by rw [hsc1]; exact TermArenasExtend.refl _) hxL1 hX1)
   have heA : (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e).Allows Δ :=
     evalOrigin_allows_of_env hrootA
-  refine ⟨G1, hq, rfl, τ, u, hlv, ?_, ?_⟩
+  refine ⟨G1, hq, rfl, τ, u, hlv, ?_, ?_, hp1.sameLocalsVec⟩
   · exact (Replays.of_frames (fun Δ' hf => (hce Δ' hf).1) heA).mono hq.wx (fun _ _ _ h => h)
   · exact (Replays.of_frames (fun Δ' hf => (hce Δ' hf).2) heA).mono hq.wx (fun _ _ _ h => h)
 
@@ -1625,26 +1626,27 @@ theorem certify_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (h : check.Checker.certify ck e w = Result.ok (.Ok (), ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
-      (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) := by
+      (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
+      ck'.en.locals = ck.en.locals := by
   unfold check.Checker.certify at h
   split at h
   · rename_i hwe
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, QuotePost.refl hinv ho, rfl, .inl hwe⟩
+    exact ⟨G, QuotePost.refl hinv ho, rfl, .inl hwe, rfl⟩
   · obtain ⟨⟨r0, ck1⟩, hs1, h⟩ := bind_eq_ok h
     cases r0 with
     | Err _ =>
       have := (Prod.mk.inj (Result.ok_injective h)).1
       cases this
     | Ok l1 =>
-      obtain ⟨G1, hq1, hck1, τe, ue, -, hre1, hre2⟩ := infer_sort_post hinv ho hs1
+      obtain ⟨G1, hq1, hck1, τe, ue, -, hre1, hre2, hloc1⟩ := infer_sort_post hinv ho hs1
       obtain ⟨⟨r1, ck2⟩, hs2, h⟩ := bind_eq_ok h
       cases r1 with
       | Err _ =>
         have := (Prod.mk.inj (Result.ok_injective h)).1
         cases this
       | Ok l2 =>
-        obtain ⟨G2, hq2, hck2, τw, uw, -, hrw1, hrw2⟩ := infer_sort_post hq1.inv hq1.outer hs2
+        obtain ⟨G2, hq2, hck2, τw, uw, -, hrw1, hrw2, hloc2⟩ := infer_sort_post hq1.inv hq1.outer hs2
         obtain ⟨⟨r2, ck3⟩, hd, h⟩ := bind_eq_ok h
         cases r2 with
         | Err _ =>
@@ -1664,7 +1666,8 @@ theorem certify_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
               hre1.mono hq23.wx hq23.ghost.locals, hre2.mono hq23.wx hq23.ghost.locals,
               hrw1.mono hq3.wx hq3.ghost.locals, hrw2.mono hq3.wx hq3.ghost.locals,
               hrva.mono hq3.wx (fun _ _ _ h => h), hrvb.mono hq3.wx (fun _ _ _ h => h),
-              hconv.mono hq3.wx (fun _ _ _ h => h)⟩⟩
+              hconv.mono hq3.wx (fun _ _ _ h => h)⟩,
+              hp3.sameLocalsVec.trans (hloc2.trans hloc1)⟩
             rw [hck3, hck2, hck1]
           · obtain ⟨_, _, h⟩ := bind_eq_ok h
             have := (Prod.mk.inj (Result.ok_injective h)).1
@@ -1679,14 +1682,15 @@ theorem reduce_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
       w.val < termLen ck'.en.t.scope ∧
       (∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
         CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w) ∧
-      ∀ W T F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
-        LitWorld W strGate F → LitTable W strGate F T Δ.context → LitTerm W strGate F e → LitTerm W strGate F w := by
+      (∀ W T F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
+        LitWorld W strGate F → LitTable W strGate F T Δ.context → LitTerm W strGate F e → LitTerm W strGate F w) ∧
+      ck'.en.locals = ck.en.locals := by
   unfold check.Checker.reduce at h
   obtain ⟨b, _, h⟩ := bind_eq_ok h
   split at h
   · obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     cases hr
-    exact ⟨G, QuotePost.refl hinv ho, rfl, he, fun _ _ _ _ _ _ _ h => h, fun _ _ _ _ _ _ _ h => h⟩
+    exact ⟨G, QuotePost.refl hinv ho, rfl, he, fun _ _ _ _ _ _ _ h => h, fun _ _ _ _ _ _ _ h => h, rfl⟩
   · obtain ⟨⟨r0, en1⟩, hev, h⟩ := bind_eq_ok h
     cases r0 with
     | Err _ =>
@@ -1726,10 +1730,11 @@ theorem reduce_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
             rw [hr4] at hr3
             cases hr3
             obtain ⟨bv, hbr, hbsc, hbus, hwev⟩ := hout2
-            obtain ⟨G3, hq3, hout3, hcl3, hli3, -, -⟩ := quote_inv hq2.inv hq2.outer hbr
+            obtain ⟨G3, hp3, hout3, hcl3, hli3, -⟩ := quote_invIn true hq2.inv (hq2.outer.toIn true) hbr
               (by rw [hp2.sameD]; exact hbsc _ (hb1 _)) (hbus Δ ha1) hq
+            have hq3 := hp3.toQuotePost
             refine ⟨G3, (hq1.trans hq2).trans hq3, rfl, hout3 _ rfl, fun W T S F hX hT hW hce => ?_,
-              fun W T F hX hT hW hL hle => ?_⟩
+              fun W T F hX hT hW hL hle => ?_, hp3.sameLocals.trans (hp2.sameLocalsVec.trans hp1.sameLocalsVec)⟩
             · obtain ⟨hX2, hT2⟩ := hq3.later hX hT
               obtain ⟨hX1, hT1⟩ := hq2.later hX2 hT2
               have ha : CleanVal W S F a :=
@@ -1752,8 +1757,9 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
       w.val < termLen ck'.en.t.scope ∧ (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) ∧
       (∀ W T S F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
         CleanWorld W T Δ.context S F → CleanTerm W S F e → CleanTerm W S F w) ∧
-      ∀ W T F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
-        LitWorld W strGate F → LitTable W strGate F T Δ.context → LitTerm W strGate F e → LitTerm W strGate F w := by
+      (∀ W T F, WorldExtends (engineWorld ck'.en) W → LocalTable.Grows G'.locals T →
+        LitWorld W strGate F → LitTable W strGate F T Δ.context → LitTerm W strGate F e → LitTerm W strGate F w) ∧
+      ck'.en.locals = ck.en.locals := by
   unfold check.Checker.whnf at h
   obtain ⟨⟨r0, ck1⟩, hred, h⟩ := bind_eq_ok h
   cases r0 with
@@ -1761,7 +1767,7 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
     have := (Prod.mk.inj (Result.ok_injective h)).1
     cases this
   | Ok val =>
-    obtain ⟨G1, hq1, hck1, hlt1, hcl1, hli1⟩ := reduce_ok hinv ho he hred
+    obtain ⟨G1, hq1, hck1, hlt1, hcl1, hli1, hloc1⟩ := reduce_ok hinv ho he hred
     obtain ⟨⟨r1, ck2⟩, hcert, h⟩ := bind_eq_ok h
     cases r1 with
     | Err _ =>
@@ -1770,10 +1776,10 @@ theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U
     | Ok u =>
       obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       cases hr
-      obtain ⟨G2, hq2, hck2, hc⟩ := certify_ok hq1.inv hq1.outer hcert
+      obtain ⟨G2, hq2, hck2, hc, hloc2⟩ := certify_ok hq1.inv hq1.outer hcert
       exact ⟨G2, hq1.trans hq2, by rw [hck2, hck1], hq2.lt hq1.outer hlt1, hc, fun W T S F hX hT hW hce =>
         hcl1 W T S F (hq2.later hX hT).1 (hq2.later hX hT).2 hW hce, fun W T F hX hT hW hL hle =>
-        hli1 W T F (hq2.later hX hT).1 (hq2.later hX hT).2 hW hL hle⟩
+        hli1 W T F (hq2.later hX hT).1 (hq2.later hX hT).2 hW hL hle, hloc2.trans hloc1⟩
 
 
 /-- A checker step whose result is clean wherever its input is keeps the scoping of raw terms. -/

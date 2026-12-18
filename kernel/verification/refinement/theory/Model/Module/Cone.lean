@@ -3,7 +3,7 @@ module
 public import Model.Module.Step
 
 /-!
-# Dependency cones in module closures: Lemma M1 (`cone_in_closure`) and cone transport (milestone 6a §2.2, §2.4)
+# Dependency cones in module closures: Lemma M1 (`cone_in_closure`) and cone transport
 
 Basic membership and closure laws for `Model.cone`, **Lemma M1 (`cone_in_closure`)** showing every
 row in an entry's cone belongs to its owning module's import closure, and `cone_rename_subset` /
@@ -202,7 +202,7 @@ theorem cone_in_closure_of_owned_before {k : KM} (h : KM.Inv k) {i : Nat} {e : M
     refine VisibleAt_some_iff.mpr fun ow hown => ?_
     exact VisibleAt_some_iff.mp hP ow (heq ▸ hown)
 
-/-! ### Lemma M1 (`cone_in_closure`, §2.2) -/
+/-! ### Lemma M1 (`cone_in_closure`) -/
 
 /-- **Lemma M1 (`cone_in_closure`).** In a reachable state (`KM.Inv k`), for every entry `e` at
 position `i` with `e.owner = some o`, every row in `cone e.spelled (k.toK.entries.take i) e.decl e.rows`

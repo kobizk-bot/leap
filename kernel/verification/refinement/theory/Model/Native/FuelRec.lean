@@ -5,7 +5,7 @@ public import Model.Native.Decide
 /-!
 # Fuel recursion (`div`, `modCore`, `mod`)
 
-Milestone 1b §§4.2 & 5.2: `FuelHeads`, `RecHeads`, `FuelSch`/`FuelSchC`, `RecSch`/`RecSchC`,
+`FuelHeads`, `RecHeads`, `FuelSch`/`FuelSchC`, `RecSch`/`RecSchC`,
 `RecComputes`, `ModHeads`, `ModSch`/`ModSchC`, `fuel_go_eval`, `fuel_entry_eval`,
 `div_computes`, `div_eval`, `mod_computes`, `modCore_eval`, `mod_eval`.
 -/
@@ -338,7 +338,7 @@ theorem fuel_entry_eval {ζ : Sigs} {E : Env ζ} {P : Peano E} {L : LogicHeads E
       simpa [Expr.subst_app, Expr.subst_lam, Expr.subst_forallE, Expr.subst_var] using inst3 hRec.onFalseBeta (P.litTy a) (P.litTy b) (by simpa using hp)
     exact c1.trans (c2.trans (c3.trans (hComp.base a b (.inl (by omega)))))
 
-/-! ### `div`, `modCore`, and `mod` (§5.2) -/
+/-! ### `div`, `modCore`, and `mod` -/
 
 theorem div_computes {ζ : Sigs} {E : Env ζ} (P : Peano E) (go div : Expr ζ 0 0) :
     RecComputes P ⟨go, div, true⟩ Nat.div where

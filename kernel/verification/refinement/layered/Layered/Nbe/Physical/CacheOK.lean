@@ -7,7 +7,7 @@ import Layered.Nbe.LossyTable
 Route L physical-half cache invariant over pin `9f5a5d8b4d`'s `nbe.Store` layout:
 - Zero `ConLeche` dependency (handles and levels read directly).
 - Zero `StuckSlot`/`Terminal`/`redWriter`/`whnfWriter` machinery (deleted with
-  `WhnfEnd`, `DefinitionDeclines`, `EtaDeclines` in Item 1).
+  `WhnfEnd`, `DefinitionDeclines`, `EtaDeclines`).
 - `props` tracks BOTH polarities (`b = true` and `b = false`) via
   `Derives W Δ (.isProp a b)`.
 - `whnf_or_domain` dual use (`Slot.whnfMemo` / `Slot.domainMemo`) cleanly separated.

@@ -6,7 +6,7 @@ import Layered.Check.QuoteSound
 
 Lifts `Layered.Check.QuoteSound.{quote_sound, reduce_sound, infer_sound}` and
 `Layered.Check.QuoteInv.checker_defeq_true` from pure source calls to legal `Twin.Body`
-executions (`stateful-layer-frame.md §4, stateful-layer-plan.md §4 row 5`).
+executions.
 
 Used by `Layered.Stateful.QueryLoopP` on the general Twin route for `parse.query.answer`.
 -/

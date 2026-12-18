@@ -19,7 +19,6 @@ namespace Leap.EndStatement
 
 open Metalean Metalean.Checker.Value CategoryTheory
 
-
 /-- Undecorated public logical coordinate in `E : Env ζ`: identifies the exact entry head and
 component ordinal, without decorations (`onlyProp`, `Perm`) that could bypass injectivity. -/
 inductive RoleCoord {ζ : Sigs} : Type where
@@ -32,7 +31,7 @@ inductive RoleCoord {ζ : Sigs} : Type where
   | quotLift (η : Head ζ .quot)
   | quotInd (η : Head ζ .quot)
 
-/-- Entry position of the underlying logical head for every role constructor (§2.1). -/
+/-- Entry position of the underlying logical head for every role constructor. -/
 def RoleCoord.entryIndex {ζ : Sigs} : RoleCoord (ζ := ζ) → Nat
   | .const _ _ η => η.position
   | .ind η _ => η.position
@@ -70,8 +69,7 @@ def IndBlockDecor.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂}
   srcFields := fun s c => (d.srcFields s c).map pre.sigs
   onlyProp := d.onlyProp
 
-
-/-! ### §2.3 Let-bearing local telescopes (`LocalTele`), `denoteCoord`, literals, `ExprDenotes` -/
+/-! ### Let-bearing local telescopes (`LocalTele`), `denoteCoord`, literals, `ExprDenotes` -/
 
 /-- Local telescope with genuine variables (`snocVar`) and local definitions (`snocLet`),
 mapping `n` source binders into a variable-only `Metalean` context `toCtx : Ctx ζ ℓ 0 m`
@@ -156,7 +154,7 @@ def publicCaseTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
     (allIhType E η ls ps ms t c (publicIhCoreIdx d t c k)).subst fieldPermSubst
   pubFields ++ Ctx.ofTypes pubBaseIh
 
-/-- Public minor type for constructor `(t, c)` using `publicCaseTele` (§2.3). -/
+/-- Public minor type for constructor `(t, c)` using `publicCaseTele`. -/
 def publicCaseType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ n : Nat} (ls : Fin ι.nlevels → Level ℓ)
     (ps : Fin ι.nparams → Expr ζ ℓ n) (ms : ι.SortIdx → Expr ζ ℓ n)
@@ -213,7 +211,7 @@ def publicAuxCaseBinders {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.
            | .inr b => .var ((b.natAdd (ι.nparams + ι.nsorts)).castAdd (Fin.sum ι.nctors)))
       d (.inr a) c
 
-/-- Build the public recursor telescope with permuted minor types (`recrHeadSpecWithPerm`, §2.3),
+/-- Build the public recursor telescope with permuted minor types (`recrHeadSpecWithPerm`),
 matching `Env.allRecrTele` component-for-component with zero fallbacks. -/
 def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
@@ -230,7 +228,7 @@ def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
     publicAuxCaseBinders E η ls d ++
     E.allIndexTele η ls s ps).snoc maj
 
-/-- Public-order recursor head specification (`ideas/kernel-end-statement.md` §2.3):
+/-- Public-order recursor head specification:
 λ over the public telescope (`publicRecrTele`), then the saturated `.recr η s ls l` at its
 parameters, motives, adapted minors, indices and major. Each core minor adapter is λ over
 positional fields and IHs followed by the public minor applied to those variables in public
@@ -287,7 +285,7 @@ def fixedSpellings : List Lean.Name :=
   -- 4 binder annotation gadgets (`inductive::Gadgets`):
     `outParam, `semiOutParam, `optParam, `autoParam ]
 
-/-- Public-order symbolic redex context `P, M, m, f` for recursor rule `(t, c)` (§3.2). -/
+/-- Public-order symbolic redex context `P, M, m, f` for recursor rule `(t, c)`. -/
 def publicRuleRedexCtx {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
@@ -304,7 +302,7 @@ def publicRuleRedexCtx {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.in
     pubFields
 
 /-- Return type `M_t resultIndices (ctor P f)` of the symbolic redex for rule `(t, c)` in
-`publicRuleRedexCtx` (§3.2). -/
+`publicRuleRedexCtx`. -/
 def publicRuleRedexRet {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
     (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
@@ -337,13 +335,13 @@ def publicRuleRedexRet {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.in
   (mVar.apps is).app ctorApp
 
 /-- Closed symbolic redex Π-type `Π P M m f, M_t resultIndices (ctor P f)` of recursor rule
-`(t, c)` in public order (§3.2). -/
+`(t, c)` in public order. -/
 def publicRuleRedexPiType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) : Expr ζ ℓ 0 :=
   (publicRuleRedexCtx E η ls l d t c).pi (publicRuleRedexRet E η ls d t c)
 
-/-- Saturated recursor redex `r_t P M m resultIndices (ctor P f)` in `publicRuleRedexCtx` (§3.2). -/
+/-- Saturated recursor redex `r_t P M m resultIndices (ctor P f)` in `publicRuleRedexCtx`. -/
 def publicRuleSaturatedRedex {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
@@ -373,57 +371,12 @@ def publicRuleSaturatedRedex {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head �
     fun v => .var ⟨v.val, by omega⟩
   (((recrHeadSpecWithPerm E η t ls l d).term.wkClosed.apps prefixVars).apps is).app ctorApp
 
-/-- Positional symbolic redex context `P, M, m, f_ord, f_rec` for `PositionalIndCorresp` (§3.2). -/
-def posRuleRedexCtx {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
-    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
-    (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
-    Ctx ζ ℓ 0 (ι.casesEnd + ι.allCtorArity t c) :=
-  let ps : Fin ι.nparams → Expr ζ ℓ ι.casesEnd :=
-    fun p => .var (p.castLE (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega))
-  let posFields : Ctx ζ ℓ ι.casesEnd (ι.casesEnd + ι.allCtorArity t c) :=
-    (E.allFieldTele η ls ps t c).castEnd (by dsimp [IndSig.allCtorArity]; omega)
-  (E.get η).block.params{ls} ++
-    E.primaryMotiveBinders η ls l ++
-    E.auxMotiveBinders η ls l ++
-    E.primaryCaseBinders η ls ++
-    E.auxCaseBinders η ls ++
-    posFields
-
-/-- Positional symbolic redex Π-type for `PositionalIndCorresp` (§3.2): always a `Pi`
-(`∀ P M m f, M_t resultIndices (ctor P f)`), excluding `Sort 0` and any non-function RHS. -/
-def posRuleRedexPiType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
-    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
-    (t : ι.SortIdx) (c : Fin (ι.allNctors t)) : Expr ζ ℓ 0 :=
-  let arity := ι.allCtorArity t c
-  let ps' : Fin ι.nparams → Expr ζ ℓ (ι.casesEnd + arity) :=
-    fun q => .var ⟨q.val, by have := q.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
-  let mVar : Expr ζ ℓ (ι.casesEnd + arity) :=
-    match t with
-    | .inl s => .var ⟨ι.nparams + s.val, by have := s.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
-    | .inr a => .var ⟨ι.nparams + ι.nsorts + a.val, by have := a.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
-  let fds : Fin (ι.allCtorNfields t c) → Expr ζ ℓ (ι.casesEnd + arity) := fun f =>
-    .var ⟨ι.casesEnd + f.val, by have := f.isLt; dsimp [arity, IndSig.allCtorArity]; omega⟩
-  let recFds : Fin (ι.allCtorNrecFields t c) → Expr ζ ℓ (ι.casesEnd + arity) := fun r =>
-    .var ⟨ι.casesEnd + ι.allCtorNfields t c + r.val, by have := r.isLt; dsimp [arity, IndSig.allCtorArity]; omega⟩
-  let is := fun i => E.allTargetIndex η ls ps' t c fds i
-  let ctorApp :=
-    match t, c, fds, recFds with
-    | .inl s₀, c, fds, recFds => .ctor η s₀ c ls ps' fds recFds
-    | .inr a, c, fds, recFds =>
-      let I := (E.get η).block
-      let aux := I.auxSorts a
-      let h := aux.ctorArity_eq c
-      .ctor aux.head aux.sort (c.cast aux.nctors_eq.symm)
-        (I.auxLevels a ls) (I.auxParams η a ls ps')
-        (fun f => fds (f.cast h.1)) (fun r => recFds (r.cast h.2))
-  (posRuleRedexCtx E η ls l t c).pi ((mVar.apps is).app ctorApp)
-
 /-- `StageOwnerOK K η` holds iff all head rules are permitted at `η` under `K`
-(automatic when `K = .all`; excludes the new head in private formation stages F/C/R₀, §2.3). -/
+(automatic when `K = .all`; excludes the new head in private formation stages F/C/R₀). -/
 def StageOwnerOK {ζ : Sigs} {ι : IndSig} (K : HeadRuleSet ζ) (η : Head ζ (.inductive ι)) : Prop :=
   ∀ k : HeadRuleKind, K.allow η k
 
-/-- Split a positional field index in `Fin (nfields + nrecFields)` at the ordinary-field count (§2.3). -/
+/-- Split a positional field index in `Fin (nfields + nrecFields)` at the ordinary-field count. -/
 def splitFields {a b : Nat} (i : Fin (a + b)) : Fin a ⊕ Fin b :=
   if h : i.val < a then
     .inl ⟨i.val, h⟩
@@ -439,7 +392,7 @@ def SrcFieldMentioned {ζ : Sigs} {ι : IndSig} {sSort : Fin ι.nsorts} {c : Fin
     (srcFields.entry (p := ι.nparams + k) (by omega) (by omega)).mentions
       ⟨ι.nparams + f, by omega⟩ = true
 
-/-- Telescope-wide projection admissibility (`ideas/kernel-soundness/kernel-end-statement.md` §2.3):
+/-- Telescope-wide projection admissibility:
 `GenericProjOK` for the target field `idx` and for every earlier public field `f < idx.val`
 syntactically mentioned anywhere in the remaining public constructor telescope `srcFields`. -/
 def TelescopeProjOK {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
@@ -467,9 +420,9 @@ theorem TelescopeProjOK.instL {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head 
     let ⟨vf, hgp⟩ := h.2 f hfi hft hm
     ⟨vf{ls'}, hgp.instL ls'⟩⟩
 
-/-! ### §3.2 Private formation stages (`F`, `C`, `R₀`) and inductive block correspondence -/
+/-! ### Private formation stages (`F`, `C`, `R₀`) and inductive block correspondence -/
 
-/-- Stage `F` head-rule set (`ideas/inductive-admission.md:30-38`): earlier heads unrestricted,
+/-- Stage `F` head-rule set (`lab/ideas/kernel-soundness/inductive-admission.md:30-38`): earlier heads unrestricted,
 new inductive head permits `.indDF` only (no constructors, no recursor, no ι/projections on `Head.here`). -/
 def stageFRules {ζ₀ : Sigs} {ι : IndSig} : HeadRuleSet (ζ₀.snoc (.inductive ι)) :=
   HeadRuleSet.noRec
@@ -489,7 +442,7 @@ def stageR0Rules {ζ₀ : Sigs} {ι : IndSig} : HeadRuleSet (ζ₀.snoc (.induct
     | .there _ => True
     | .here    => k = .indDF ∨ k = .ctorDF ∨ k = .recrDF
 
-/-- `TypedFieldExchange` (`ideas/kernel-end-statement.md` §3.2):
+/-- `TypedFieldExchange`:
 requires well-formed public and positional field contexts in `stageFRules`, well-typed inverse
 variable substitutions `toPubSubst` / `toPosSubst` induced by `ctorPerm`, explicit `TypeEqR`
 domain agreement for every ordinary and recursive field (carrying binder telescopes, target sorts,
@@ -578,7 +531,7 @@ inductive RawUniv where
   deriving DecidableEq
 
 /-- Structural raw expression tree decoded from `CapturedArenas` (for exact structural key
-comparison and FIFO nested discovery in `ideas/inductive-admission.md` §§6–7). -/
+comparison and FIFO nested discovery in `lab/ideas/kernel-soundness/inductive-admission.md` §§6–7). -/
 inductive RawExpr where
   | bound (idx : Nat)
   | sort (u : RawUniv)
@@ -610,29 +563,6 @@ def rawUnivToLevel (psNames : List Lean.Name) : RawUniv → Option (Level psName
     let lb ← rawUnivToLevel psNames b
     some (.imax la lb)
 
-/-- Application spine `(hd, args)` of a `RawExpr`. -/
-def rawExprSpine : RawExpr → RawExpr × List RawExpr
-  | .app f a =>
-    let (hd, args) := rawExprSpine f
-    (hd, args ++ [a])
-  | e => (e, [])
-
-/-- Peel exactly `k` leading literal `RawExpr.pi` binders. -/
-def peelRawPis : Nat → RawExpr → Option RawExpr
-  | 0, e => some e
-  | k + 1, .pi _ b => peelRawPis k b
-  | _ + 1, _ => none
-
-/-- Syntactic occurrence of any constant name in `targets` inside a `RawExpr`
-(`ideas/inductive-admission.md` §§5–6, including `.proj` owners and struct receivers). -/
-def rawExprMentions (targets : List Lean.Name) : RawExpr → Bool
-  | .const nm _ => targets.contains nm
-  | .app f a => rawExprMentions targets f || rawExprMentions targets a
-  | .lam t b | .pi t b => rawExprMentions targets t || rawExprMentions targets b
-  | .letE t v b => rawExprMentions targets t || rawExprMentions targets v || rawExprMentions targets b
-  | .proj o _ s => targets.contains o || rawExprMentions targets s
-  | _ => false
-
 /-- Capture-avoiding level substitution on `RawUniv`. -/
 def rawUnivSubst (pNames : List Lean.Name) (ls : List RawUniv) : RawUniv → RawUniv
   | .zero => .zero
@@ -643,83 +573,6 @@ def rawUnivSubst (pNames : List Lean.Name) (ls : List RawUniv) : RawUniv → Raw
   | .succ a => .succ (rawUnivSubst pNames ls a)
   | .max a b => .max (rawUnivSubst pNames ls a) (rawUnivSubst pNames ls b)
   | .imax a b => .imax (rawUnivSubst pNames ls a) (rawUnivSubst pNames ls b)
-
-/-- Lift free de Bruijn indices `≥ cutoff` in a `RawExpr` by `amount`. -/
-def rawExprLift (amount cutoff : Nat) : RawExpr → RawExpr
-  | .bound idx => .bound (if idx < cutoff then idx else idx + amount)
-  | .sort u => .sort u
-  | .const nm us => .const nm us
-  | .app f a => .app (rawExprLift amount cutoff f) (rawExprLift amount cutoff a)
-  | .lam t b => .lam (rawExprLift amount cutoff t) (rawExprLift amount (cutoff + 1) b)
-  | .pi t b => .pi (rawExprLift amount cutoff t) (rawExprLift amount (cutoff + 1) b)
-  | .letE t v b =>
-    .letE (rawExprLift amount cutoff t) (rawExprLift amount cutoff v)
-      (rawExprLift amount (cutoff + 1) b)
-  | .proj o i s => .proj o i (rawExprLift amount cutoff s)
-  | .natLit n => .natLit n
-  | .strLit s => .strLit s
-
-/-- Instantiate a container constructor body (with `q := ds.length` leading container parameters
-already peeled) at level vector `ls` and parameter expressions `ds` (each abstracted over outer
-block parameters `P`), under `depth` constructor-local binders. -/
-def rawExprInstParams (pNames : List Lean.Name) (ls : List RawUniv) (ds : List RawExpr)
-    (depth : Nat) : RawExpr → RawExpr
-  | .bound idx =>
-    if idx < depth then .bound idx
-    else if idx < depth + ds.length then
-      let paramIdx := ds.length - 1 - (idx - depth)
-      rawExprLift depth 0 (ds[paramIdx]?.getD (.bound idx))
-    else .bound idx
-  | .sort u => .sort (rawUnivSubst pNames ls u)
-  | .const nm us => .const nm (us.map (rawUnivSubst pNames ls))
-  | .app f a =>
-    .app (rawExprInstParams pNames ls ds depth f) (rawExprInstParams pNames ls ds depth a)
-  | .lam t b =>
-    .lam (rawExprInstParams pNames ls ds depth t) (rawExprInstParams pNames ls ds (depth + 1) b)
-  | .pi t b =>
-    .pi (rawExprInstParams pNames ls ds depth t) (rawExprInstParams pNames ls ds (depth + 1) b)
-  | .letE t v b =>
-    .letE (rawExprInstParams pNames ls ds depth t)
-      (rawExprInstParams pNames ls ds depth v)
-      (rawExprInstParams pNames ls ds (depth + 1) b)
-  | .proj o i s => .proj o i (rawExprInstParams pNames ls ds depth s)
-  | .natLit n => .natLit n
-  | .strLit s => .strLit s
-
-/-- Abstract a container parameter argument `d` over outer block parameters `P` (`np` binders)
-when `d` occurs under `ctorBinders` constructor-local binders and `innerBinders` binders internal
-to `d` (`ideas/inductive-admission.md` §§6–7 lines 189 & 205). Returns `none` if `d` references
-any local bound since `P` or any out-of-scope index. -/
-def abstractRawParam (np ctorBinders innerBinders : Nat) : RawExpr → Option RawExpr
-  | .bound idx =>
-    if idx < innerBinders then some (.bound idx)
-    else if idx < innerBinders + ctorBinders then none
-    else if idx < innerBinders + ctorBinders + np then some (.bound (idx - ctorBinders))
-    else none
-  | .sort u => some (.sort u)
-  | .const nm us => some (.const nm us)
-  | .app f a => do
-    let f' ← abstractRawParam np ctorBinders innerBinders f
-    let a' ← abstractRawParam np ctorBinders innerBinders a
-    some (.app f' a')
-  | .lam t b => do
-    let t' ← abstractRawParam np ctorBinders innerBinders t
-    let b' ← abstractRawParam np ctorBinders (innerBinders + 1) b
-    some (.lam t' b')
-  | .pi t b => do
-    let t' ← abstractRawParam np ctorBinders innerBinders t
-    let b' ← abstractRawParam np ctorBinders (innerBinders + 1) b
-    some (.pi t' b')
-  | .letE t v b => do
-    let t' ← abstractRawParam np ctorBinders innerBinders t
-    let v' ← abstractRawParam np ctorBinders innerBinders v
-    let b' ← abstractRawParam np ctorBinders (innerBinders + 1) b
-    some (.letE t' v' b')
-  | .proj o i s => do
-    let s' ← abstractRawParam np ctorBinders innerBinders s
-    some (.proj o i s')
-  | .natLit n => some (.natLit n)
-  | .strLit s => some (.strLit s)
 
 /-- Convert a `Ctx` into a `LocalTele` of pure variable binders (no `let`s). -/
 def LocalTele.ofCtx {ζ : Sigs} {ℓ : Nat} : {n : Nat} → Ctx ζ ℓ 0 n → LocalTele ζ ℓ n n
@@ -733,7 +586,7 @@ def globalMinorIdx {ι : IndSig} (idx : ι.SortIdx) (c : Fin (ι.allNctors idx))
   | .inr a => Fin.sum ι.nctors + (Fin.encodeSigma ι.auxNctors ⟨a, c⟩).val
 
 /-- Well-formedness of a `LocalTele` under `E`: at each prefix `A[σ]` is a type and a `let`
-has `v[σ] : A[σ]`, with `σ = Ξ.letSubst` at that prefix (§4.1 line 378). -/
+has `v[σ] : A[σ]`, with `σ = Ξ.letSubst` at that prefix. -/
 inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
     {n m : Nat} → LocalTele ζ ℓ n m → Prop where
   | nil : LocalTeleWF E .nil

@@ -4,7 +4,7 @@ public import Model.Inductive.RecPrefix
 meta import Model.ProofParts
 
 /-!
-# Recursor types, reduction rules, and `RowReadsT` (milestone 1c §1.3.4 / G1–G5)
+# Recursor types, reduction rules, and `RowReadsT`
 
 Assembles:
 1. Generic recursor-telescope and rule-IH saturation helpers (`publicRecrTele_prefix_facts`,

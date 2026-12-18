@@ -3,7 +3,7 @@ import Metalean.SetSemantics.Consistency.RelativeSoundness
 
 namespace Layered.Check
 
-/-- **End-Statement §7 Consistency Theorem (`Leap.EndStatement.KernelConsistentStmt`):**
+/-- **End-Statement Consistency Theorem (`Leap.EndStatement.KernelConsistentStmt`):**
 the Metalean model-soundness corollary of `FamilyOK D` + `ModeledPrefix`: for any selected
 required cut `h` of a `WorldFamily` whose retained prefix above its seed carries a `ModeledPrefix`
 witness, the cut's realized `Metalean` environment is consistent (`E.Con`) and cannot derive a

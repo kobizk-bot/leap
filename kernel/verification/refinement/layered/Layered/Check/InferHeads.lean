@@ -2,7 +2,7 @@ import Layered.Check.Replays
 import Layered.Check.EnvOK
 import Layered.Nbe.CTermNames
 
-/-! Full inference certifies the declarations at the heads of the inferred term (m3-inductive §2.9).
+/-! Full inference certifies the declarations at the heads of the inferred term.
 
 A full-inference derivation reads, at each constant head and projection owner of the inferred term, a
 declaration of the world that is safe whenever the frame is. `Checker::infer(e, true)` (`check.rs:386-390`)

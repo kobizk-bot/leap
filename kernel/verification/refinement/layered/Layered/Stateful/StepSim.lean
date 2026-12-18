@@ -19,8 +19,8 @@ concurrent host layer (`LeapRefinement.Host.Concurrent`) to `Leap.Statement.kern
    `HostFrameBetween`, and `OwnsActiveCheckpoint ↔ inp.transaction = some cp.owner`.
 3. Per-step `StepGraph` simulation for `newInput` and the 8 pure `Implementation.lift` arms
    (builders, all 11 `InspectOp`s, both `ViewCallOp`s, memory release); the effectful arms are
-   simulated directly on `σ.replay` in §4.
-The concurrent bridge over the derived kernel cores (§4) is `Layered.Host.Refinement`; the end assembly
+   simulated directly on `σ.replay`.
+The concurrent bridge over the derived kernel cores is `Layered.Host.Refinement`; the end assembly
 (`kernel_sound_assembled`) is `Layered.Stateful.KernelSound`.
 -/
 
@@ -52,7 +52,7 @@ noncomputable def meaningOfInput (s : parse.Input) : Meaning where
     open Classical in
     if hex : ∃ t, DenotesTerm s h t then some hex.choose else none
 
-/-- Freeze-on-drop handle meaning across a sequence of host states (`stateful-layer-end.md` §2.1):
+/-- Freeze-on-drop handle meaning across a sequence of host states:
 at step `0`, `defaultMeaning`; at step `i + 1`, `meaningOfInput inp` if `iid` is live in `st (i + 1)`,
 otherwise frozen at `meaningAt st i iid`. -/
 noncomputable def meaningAt (st : Nat → HostState) : Nat → InputId → Meaning
@@ -1838,7 +1838,7 @@ theorem stepGraph_sim_memory {st : HostState} {ev : CallEvent}
 /-- Single-step `StepGraph` simulation assembling the 8 pure `Implementation.lift` arms
 (`strName`, `numName`, `level`, `node`, `inspect`, `viewOp`, `releaseMem`, `takeRelease`). The
 effectful arms (`newInput`, `declare`, `flush`, `checkpoint`, `commitCp`, `rollbackCp`, queries)
-are simulated directly on `σ.replay` in §4. -/
+are simulated directly on `σ.replay`. -/
 theorem stepGraph_sim {st : HostState} {ev : CallEvent}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}

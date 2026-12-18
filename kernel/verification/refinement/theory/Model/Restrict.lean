@@ -3,7 +3,7 @@ module
 public import Model.Module.Rename
 
 /-!
-# Dependency-closed restriction of `RowsOf` and predecessor folding (`stateful-layer-end.md` §2.5)
+# Dependency-closed restriction of `RowsOf` and predecessor folding
 
 Specializes M6a's `rowsOf_rename` at `φ = Renaming.id` to obtain `rowsOf_restrict`, defines
 `DepClosedSublist` for dependency-closed entry sublists of a checked history `es`, drills

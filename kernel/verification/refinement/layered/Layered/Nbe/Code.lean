@@ -3,12 +3,11 @@ import Kernel
 /-!
 # Layered NBE Value Codes (`CVal`, `CHead`, `CEnv`), Semantic Levels, `Grade`, and `TagVariant`
 
-Lifted from `origin/kernel-proof@163810d336:Proof/Nbe/{Code,IORel,TagVariant}.lean`, restated only
-as pin `9f5a5d8b4d` requires, with zero `ConLeche` dependency:
+Layered NBE value codes (`CVal`, `CHead`, `CEnv`), semantic universe levels, checking grades,
+and tag-equivalence relations:
 - universe parameter names are `Std.U32` (matching `Kernel.env.Decl.params : Vec U32`),
-- neutral spines are flat `List CVal` (replacing `CElim`),
-- projections live in `CHead.proj (owner : Std.U32) (field : Nat) (recv : CVal)` (replacing
-  `CHead.str` and `CElim.proj`).
+- neutral spines are flat `List CVal`,
+- projections live in `CHead.proj (owner : Std.U32) (field : Nat) (recv : CVal)`.
 -/
 
 set_option autoImplicit false
@@ -53,7 +52,7 @@ def substOf (ps : List Std.U32) (us : List Lvl) (φ : Assign) : Assign :=
 
 /-! ### 2. Value Codes (`CHead`, `CVal`, `CEnv`) with Flat Spines and `CHead.proj` -/
 
-/-- Full checking vs infer-only grade (`Proof/Nbe/IORel.lean:16`). -/
+/-- Full checking vs infer-only grade. -/
 inductive Grade where
   | full
   | io
@@ -216,7 +215,7 @@ def TagKind.Code : TagKind → Type
   | .env => CEnv
   | .cells => List (Option CVal)
 
-/-- Structural equality up to admissible constant-head class tags (`Proof/Nbe/TagVariant.lean`). -/
+/-- Structural equality up to admissible constant-head class tags. -/
 inductive TagRel (fits : Std.U32 → nbe.Class → Prop) :
     (kind : TagKind) → kind.Code → kind.Code → Prop where
   | neutral {h h' args args'} : TagRel fits .head h h' → TagRel fits .spine args args' →

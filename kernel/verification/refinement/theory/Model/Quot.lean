@@ -7,7 +7,7 @@ public import SessionTheory.ArmQuot
 /-!
 # Quotient declarations and `extendQuot`
 
-Milestone 1a §6.4 (family form): `quotName`, `quotArity`, `canonicalQuotTypeAt`, `RowsOfQuot`,
+Family form: `quotName`, `quotArity`, `canonicalQuotTypeAt`, `RowsOfQuot`,
 canonical signature readings, and `extendQuot`.
 -/
 
@@ -71,7 +71,7 @@ def canonicalQuotTypeAt (qk : QuotKind) (fam mkName eqName : Name) (ps : List Na
                 (.app (.bound 2) (.bound 0))))))
   | _, _ => .sort .zero
 
-/-- Row layout for a quotient declaration (family form, §6.4). -/
+/-- Row layout for a quotient declaration (family form). -/
 def RowsOfQuot (before : List Entry) (sig : Signature) (qk : QuotKind) (rs : List Row) : Prop :=
   ∃ (fam mkName eqName : Name),
     let r : Row := ⟨sig.name, sig.params, sig.type, .quotient qk fam eqName, false, false⟩
@@ -792,7 +792,7 @@ private theorem extendQuot_ind_denotes (P : Pred) {before : List Entry}
           by simpa [Env.Prefix.sigs, expr_map_refl, localTeleMap] using Reads.map hext hread₀⟩
     }
 
-/-- Structural predecessor extension for quotient declarations (family form, §6.4).
+/-- Structural predecessor extension for quotient declarations (family form).
 `_ev` is kept intentionally as the uniform check-evidence precondition restricting `extendQuot`
 to checked quotient declarations (matching `extendAxiom`, `extendDef`, and `extendOpaque` in
 `extendPred`). -/

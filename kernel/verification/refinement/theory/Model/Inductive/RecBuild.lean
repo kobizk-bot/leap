@@ -8,7 +8,7 @@ public import Model.Inductive.RecRows
 meta import Model.ProofParts
 
 /-!
-# Recursor telescope builders (milestone 1c §3 / IT §9)
+# Recursor telescope builders
 
 The renaming and context-equivalence lemmas transport readings from a small telescope to the
 recursor prefix. The builders restore parameters, indices, the major premise, motives, constructor
@@ -808,28 +808,21 @@ theorem restore_genP_tele {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs
     | succ k ihk =>
       intro hk
       obtain ⟨Γ_k, htr_k, hEq_k⟩ := ihk (Nat.le_of_succ_le hk)
-      obtain ⟨D, u, hDread, hDeq⟩ := hPreads ⟨k, hk⟩
+      obtain ⟨D, u, hDread, hDeq⟩ := hPreads ⟨k, hk⟩ hnd_rec rLs (recLs_denotes P b syn bev hlay)
       have hmem : syn.genP[k]'(by omega) ∈ syn.genP := List.getElem_mem _
       have htD : GenTerm.toTerm? (syn.genP[k]'(by omega)).2 =
           some (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2) :=
         genTerm_toTerm?_eq_close_of_noPriv bev.priv (hPnp _ hmem)
-      have hDmap : Reads E₁ .all ρ₁ syn.universes bev.universes_nodup
-          (LocalTele.ofCtx ((teleTake (closedTele bev.fe.params) k (Nat.le_of_succ_le hk)).map stepSig))
-          (localMapT ((syn.genP.take k).map Prod.fst) (0 + k))
-          (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2) (D.map stepSig) := by
-        have h1 := hDread.1.map hext
-        rw [hstepPre, localTeleMap_ofCtx] at h1
-        exact h1
       have hDinst : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
           (LocalTele.ofCtx (((teleTake (closedTele bev.fe.params) k (Nat.le_of_succ_le hk)).map stepSig){rLs}))
           (localMapT ((syn.genP.take k).map Prod.fst) (0 + k))
-          (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2) ((D.map stepSig){rLs}) := by
-        have h1 := reads_instL_rec P b syn bev hlay hDmap
-        rwa [localTeleInstL_ofCtx] at h1
+          (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2) (D.map stepSig) := by
+        have h1 := hDread.1.map hext
+        rwa [hstepPre, localTeleMap_ofCtx, Ctx.map_instL] at h1
       have hDeq1 : E₁[((teleTake (closedTele bev.fe.params) k (Nat.le_of_succ_le hk)).map stepSig){rLs}] ⊢
-          (D.map stepSig){rLs} ≡ ((teleAt (closedTele bev.fe.params) ⟨k, hk⟩).map stepSig){rLs} : .sort u{rLs} := by
-        have h1 := (hDeq.map stepE).instLevel rLs
-        rwa [hstepPre] at h1
+          D.map stepSig ≡ ((teleAt (closedTele bev.fe.params) ⟨k, hk⟩).map stepSig){rLs} : .sort u := by
+        have h1 := hDeq.map stepE
+        rwa [hstepPre, Ctx.map_instL, Expr.map_instL] at h1
       have hTkWF : E₁[((teleTake (closedTele bev.fe.params) k (Nat.le_of_succ_le hk)).map stepSig){rLs}] ⊢ ok := by
         have h1 := ctxWF_teleTake_rb hFullWF k (Nat.le_of_succ_le hk)
         rw [Tele.nil_append, ← teleTake_map_instL_rb] at h1
@@ -839,7 +832,7 @@ theorem restore_genP_tele {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs
       have hDreadΓ : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
           (LocalTele.ofCtx ((Ctx.nil : Ctx (P.ζ.snoc (.inductive (blockSig P b syn bev))) syn.recUniverses.length 0 0) ++ Γ_k))
           (localMapT ([] ++ (syn.genP.take k).map Prod.fst) (0 + k))
-          (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2) ((D.map stepSig){rLs}) := by
+          (GenTerm.close bev.priv (syn.genP[k]'(by omega)).2) (D.map stepSig) := by
         have h := reads_of_ctxEquiv hE₁ htDCl (ctxEquiv_symm hEq_k) hTkWF hDinst hDeq1.left
         simpa only [List.nil_append, Tele.nil_append] using h
       have hxNot : (syn.genP[k]'(by omega)).1 ∉ [] ++ (syn.genP.take k).map Prod.fst := by
@@ -854,7 +847,7 @@ theorem restore_genP_tele {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs
         intro hm; exact hnd'.2.2 _ hm _ List.mem_cons_self rfl
       have htakeSucc : syn.genP.take (k + 1) = syn.genP.take k ++ [syn.genP[k]'(by omega)] :=
         List.take_succ_eq_append_getElem (by omega)
-      refine ⟨Γ_k.snoc ((D.map stepSig){rLs}), ?_, ?_⟩
+      refine ⟨Γ_k.snoc (D.map stepSig), ?_, ?_⟩
       · rw [htakeSucc]
         exact htr_k.snoc hxNot (hPcl _ hmem) htD hDreadΓ
       · rw [teleTake_succ (closedTele bev.fe.params) ⟨k, hk⟩]
@@ -956,30 +949,21 @@ theorem restore_indices_tele_base {rs : List Row} (hlay : BlockLayoutPos P.rows 
     | succ k ihk =>
       intro hk
       obtain ⟨Δ_k, htr_k, hEq_k⟩ := ihk (Nat.le_of_succ_le hk)
-      obtain ⟨D, u, hDread, hDeq⟩ := hIreads ⟨k, hk⟩
+      obtain ⟨D, u, hDread, hDeq⟩ := hIreads ⟨k, hk⟩ hnd_rec rLs (recLs_denotes P b syn bev hlay)
       have hmem : (syn.genSorts j).indices[k]'(by omega) ∈ (syn.genSorts j).indices := List.getElem_mem _
       have htD : GenTerm.toTerm? ((syn.genSorts j).indices[k]'(by omega)).2 =
           some (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2) :=
         genTerm_toTerm?_eq_close_of_noPriv bev.priv (hInp _ hmem)
-      have hDmap : Reads E₁ .all ρ₁ syn.universes bev.universes_nodup
-          (LocalTele.ofCtx ((E₁.get .here).block.params ++ (teleTake (bev.fe.indices j) k (Nat.le_of_succ_le hk)).map stepSig))
-          (localMapT (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take k).map Prod.fst) (bev.fe.np + k))
-          (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2) (D.map stepSig) := by
-        have h1 := hDread.1.map hext
-        rw [hstepPre, localTeleMap_ofCtx, Ctx.map_append] at h1
-        exact h1
       have hDinst : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
           (LocalTele.ofCtx ((E₁.get .here).block.params{rLs} ++ ((teleTake (bev.fe.indices j) k (Nat.le_of_succ_le hk)).map stepSig){rLs}))
           (localMapT (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take k).map Prod.fst) (bev.fe.np + k))
-          (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2) ((D.map stepSig){rLs}) := by
-        have h1 := reads_instL_rec P b syn bev hlay hDmap
-        rw [localTeleInstL_ofCtx, Ctx.instL_append] at h1
-        exact h1
+          (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2) (D.map stepSig) := by
+        have h1 := hDread.1.map hext
+        rwa [hstepPre, localTeleMap_ofCtx, Ctx.instL_append, Ctx.map_append, Ctx.map_instL, Ctx.map_instL] at h1
       have hDeq1 : E₁[(E₁.get .here).block.params{rLs} ++ ((teleTake (bev.fe.indices j) k (Nat.le_of_succ_le hk)).map stepSig){rLs}] ⊢
-          (D.map stepSig){rLs} ≡ ((teleAt (bev.fe.indices j) ⟨k, hk⟩).map stepSig){rLs} : .sort u{rLs} := by
-        have h1 := (hDeq.map stepE).instLevel rLs
-        rw [hstepPre, Ctx.map_append, Ctx.instL_append] at h1
-        exact h1
+          D.map stepSig ≡ ((teleAt (bev.fe.indices j) ⟨k, hk⟩).map stepSig){rLs} : .sort u := by
+        have h1 := hDeq.map stepE
+        rwa [hstepPre, Ctx.instL_append, Ctx.map_append, Ctx.map_instL, Ctx.map_instL, Expr.map_instL] at h1
       have hTkWF : E₁[(E₁.get .here).block.params{rLs} ++ ((teleTake (bev.fe.indices j) k (Nat.le_of_succ_le hk)).map stepSig){rLs}] ⊢ ok := by
         have h1 := ctxWF_teleTake_rb hFullWF k (Nat.le_of_succ_le hk)
         rwa [← teleTake_map_instL_rb] at h1
@@ -988,7 +972,7 @@ theorem restore_indices_tele_base {rs : List Row} (hlay : BlockLayoutPos P.rows 
       have hDreadΓ : Reads E₁ .all ρ₁ syn.recUniverses hnd_rec
           (LocalTele.ofCtx ((E₁.get .here).block.params{rLs} ++ Δ_k))
           (localMapT (syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take k).map Prod.fst) (bev.fe.np + k))
-          (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2) ((D.map stepSig){rLs}) :=
+          (GenTerm.close bev.priv ((syn.genSorts j).indices[k]'(by omega)).2) (D.map stepSig) :=
         reads_of_ctxEquiv hE₁ htDCl (ctxEquiv_symm hEq_k) hTkWF hDinst hDeq1.left
       have hxNot : ((syn.genSorts j).indices[k]'(by omega)).1 ∉
           syn.genP.map Prod.fst ++ ((syn.genSorts j).indices.take k).map Prod.fst := by
@@ -1006,7 +990,7 @@ theorem restore_indices_tele_base {rs : List Row} (hlay : BlockLayoutPos P.rows 
       have htakeSucc : (syn.genSorts j).indices.take (k + 1) =
           (syn.genSorts j).indices.take k ++ [(syn.genSorts j).indices[k]'(by omega)] :=
         List.take_succ_eq_append_getElem (by omega)
-      refine ⟨Δ_k.snoc ((D.map stepSig){rLs}), ?_, ?_⟩
+      refine ⟨Δ_k.snoc (D.map stepSig), ?_, ?_⟩
       · rw [htakeSucc]
         exact htr_k.snoc hxNot (hIcl _ hmem) htD hDreadΓ
       · rw [teleTake_succ (bev.fe.indices j) ⟨k, hk⟩]

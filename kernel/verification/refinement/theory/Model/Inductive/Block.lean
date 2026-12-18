@@ -4,7 +4,7 @@ public import Model.Inductive.Evidence
 public import Model.Inductive.AxInst
 
 /-!
-# The block, decoration, and role map (milestone 1c §1.3.5)
+# The block, decoration, and role map
 
 Stable field partition on `CtorEv` (`ordFields`, `recFields`, `ordBefore`, `recBefore`,
 `stablePerm`), `blockSig`, collapse (`collapseTerm`, `collapseSubst`, `collapseExpr`,

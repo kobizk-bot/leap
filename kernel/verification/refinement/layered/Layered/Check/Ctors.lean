@@ -561,7 +561,7 @@ private theorem ctor_field_step_ok
   cases r0 with
   | Err _ => ctor_err h hro
   | Ok val =>
-    obtain ⟨GA, hqA, hckA, τ, u, hlu, hRinf, hRwh⟩ := infer_sort_post hinv ho hi
+    obtain ⟨GA, hqA, hckA, τ, u, hlu, hRinf, hRwh, -⟩ := infer_sort_post hinv ho hi
     have hgIA : GadgetsInv ckA.en.t rows ckA.gadgets :=
       hgI.of_eq ((congrArg check.Checker.gadgets hckA).trans rfl) hqA.xN hqA.xL
     have hulA := hqA.lvl hrl
@@ -1297,7 +1297,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
   cases r0 with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok l =>
-    obtain ⟨G1, hq1, hck1, τ, u, -, hR1, hR2⟩ := infer_sort_post hinv ho hinf
+    obtain ⟨G1, hq1, hck1, τ, u, -, hR1, hR2, -⟩ := infer_sort_post hinv ho hinf
     have hgI1 : GadgetsInv ck1.en.t rows ck1.gadgets :=
       hgI.of_eq ((congrArg check.Checker.gadgets hck1).trans rfl) hq1.xN hq1.xL
     obtain ⟨rty, hrty⟩ := ho.decodes hty

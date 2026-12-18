@@ -20,7 +20,7 @@ namespace Model
 
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
 
-/-- Typed check evidence for an inductive block over predecessor `P` (`stateful-layer-m1c.md` §1.2). -/
+/-- Typed check evidence for an inductive block over predecessor `P`. -/
 def BlockCheckEv (P : Pred) (b : BlockDecl) (rs : List Row) : Type :=
   b.isUnsafe = false → (∀ r ∈ rs, r.name ∉ P.rows.map (·.name)) →
     Σ syn : BlockSyn b, PLift (BlockLayoutPos P.rows b syn rs) × BlockEv P b syn

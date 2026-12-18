@@ -4,7 +4,7 @@ public import Model.Module.Section
 public import Model.Inductive.Exports
 
 /-!
-# Module-layer transition system (`KM.Step`) and invariant (`KM.Inv`) (milestone 6a §2.3)
+# Module-layer transition system (`KM.Step`) and invariant (`KM.Inv`)
 
 Helper predicates (`freshNative`, `NoUnowned`, `ImportsInstalled`, `ValidMask`, `maskOf`,
 `ImportsEntered`, `AllChecked`, `SectionsMatch`, `IsCopyOf`, `MarksPaired`, `ArtifactsClosed`,
@@ -18,7 +18,7 @@ the transition relation `KM.Step`, snapshot/freeze state constructors (`FrozenK`
 
 namespace Model
 
-/-! ### Helper predicates for `KM.Step` and `KM.Inv` (§2.3) -/
+/-! ### Helper predicates for `KM.Step` and `KM.Inv` -/
 
 /-- `n` is a kernel-minted copy of `base` (`views.rs:744-747`). -/
 def IsCopyOf (base n : Name) : Prop :=
@@ -79,7 +79,7 @@ def SectionsMatch (k : KM) (secs : List (ModIdx × Digest)) (tc : Digest) : Prop
   (∀ a ∈ k.artifacts, (a.1, a.2.2.hash) ∈ secs)
 
 /-- Declaration-level dependency, visibility, and module checks for `declareNow` /
-`declareDeferred` (`parse.rs:1578-1622`, `views.rs:799-809, 953-961`, §2.3). -/
+`declareDeferred` (`parse.rs:1578-1622`, `views.rs:799-809, 953-961`). -/
 def DeclareViewOK (k : KM) (d : Decl) (sp : List Name) (rs : List Row) : Prop :=
   (k.isRoot = true → k.view.isSome) ∧
   (∀ n ∈ sp, n ∈ fixedNames ∧ n ∈ spelledNames ∧
@@ -117,7 +117,7 @@ inductive MOutcome where
   | bytes (imgBytes : List UInt8)
   deriving DecidableEq
 
-/-- `KM.Step blake3 k c o k'`: transition relation of the module-layer model (§2.3),
+/-- `KM.Step blake3 k c o k'`: transition relation of the module-layer model,
 parameterized by `blake3 : List UInt8 → Digest`. -/
 inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome → KM → Prop where
   | other {k o} :
@@ -295,7 +295,7 @@ inductive KM.Step (blake3 : List UInt8 → Digest) : KM → MCall → MOutcome �
   | writeBootstrapRefused {k path secs tc} :
       KM.Step blake3 k (.writeBootstrap path secs tc) .err k
 
-/-! ### Snapshot load, freeze, and thaw (§2.3) -/
+/-! ### Snapshot load, freeze, and thaw -/
 
 /-- Frozen model state produced by `freeze` on a quiescent non-root `KM`. -/
 abbrev FrozenK := KM
@@ -317,7 +317,7 @@ def KM.loadBootstrap (k_W : KM) (isRoot : Bool) : KM :=
 def KM.thaw (fr : FrozenK) : KM :=
   { fr with isRoot := false }
 
-/-! ### `KM.Inv` (§2.3) -/
+/-! ### `KM.Inv` -/
 
 /-- `modInner` sits directly on `modOuter` with matching `(len, none, [])` (since `beginModule`
 requires `view = none`), no nested module marks exist beneath `modOuter`, and `modOuter` sits
@@ -372,7 +372,7 @@ def QuotUnique (k : KM) : Prop :=
     (∀ (i₂ : Nat) (e₂ : MEntry), k.entries[i₂]? = some e₂ → ∀ r₂ ∈ e₂.rows, ∀ eqName₂,
       r₂.kind = .quotient qk fam eqName₂ → i₁ = i₂ ∧ r₁ = r₂)
 
-/-- Reachable-state invariant of the module-layer model `KM` (§2.3). -/
+/-- Reachable-state invariant of the module-layer model `KM`. -/
 structure KM.Inv (k : KM) : Prop where
   base : Model.Inv k.toK
   marksPaired : MarksPaired k.marks

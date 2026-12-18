@@ -121,7 +121,7 @@ theorem PiPeel.literal {W : World} {T : LocalTable} {Δ : Ctx} {nodes : Nat → 
     cases hpi with
     | pi hc' hda hdb =>
       have hwe : w = e := by
-        rcases hw with h | ⟨-, n, hn, hnp⟩
+        rcases hw with h | ⟨-, ⟨n, hn, hnp⟩, -⟩
         · exact h
         · rw [hc'] at hn; cases hn; exact absurd rfl (hnp _ _)
       subst hwe
@@ -196,7 +196,7 @@ theorem piPeel_read {L : LogicalWorld} {W : World} {T : LocalTable} {Δ₀ : Ctx
     cases hpi with
     | pi hce hda hdb =>
     have hwe : w = e := by
-      rcases hw with h | ⟨-, n, hn, hnp⟩
+      rcases hw with h | ⟨-, ⟨n, hn, hnp⟩, -⟩
       · exact h
       · rw [hce] at hn; cases hn; exact absurd rfl (hnp _ _)
     subst hwe
@@ -313,7 +313,7 @@ theorem InstPis.literal {W : World} {T : LocalTable} {Δ : Ctx} {nodes : Nat →
     cases hpi with
     | pi hce _ hdb =>
     have hwe : w = e := by
-      rcases hw with h | ⟨-, n, hn, hnp⟩
+      rcases hw with h | ⟨-, ⟨n, hn, hnp⟩, -⟩
       · exact h
       · rw [hce] at hn; cases hn; exact absurd rfl (hnp _ _)
     subst hwe

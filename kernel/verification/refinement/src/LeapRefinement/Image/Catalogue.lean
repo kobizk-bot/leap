@@ -6,7 +6,7 @@ public import LeapRefinement.EndStatement.Statement
 /-!
 # The catalogue of an input over a base and an overlay
 
-`image-interface.md`, "Image representation and observations": a catalogue description is either
+A catalogue description is either
 the materialized list of installed entries (every session and module history) or an acquired
 mapped base with its ordered local updates. The mapped base's declaration lookup is the
 independent evaluator of `Lookup.lean`, read as kernel declarations; local updates are composed by

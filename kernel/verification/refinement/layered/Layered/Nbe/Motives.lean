@@ -9,12 +9,11 @@ import SessionTheory.CtxEquiv
 /-!
 # Layered Soundness Motives for `Derives`
 
-Defines the agreeing-world static-footprint soundness motives for `Layered.Nbe.Derives`
-at extraction pin `9f5a5d8b4d`, targeting `Metalean.Typing.Defs` (`Defeq`, `CtxWF`, `EnvWF`)
-and `Metalean.Checker.Value` (`applySpine`, `EnvTyped`, `canonicalProjTerm`, `GenericProjOK`)
-with zero `Probe` or `ConLeche` dependency.
+Defines the agreeing-world static-footprint soundness motives for `Layered.Nbe.Derives`,
+targeting `Metalean.Typing.Defs` (`Defeq`, `CtxWF`, `EnvWF`) and `Metalean.Checker.Value`
+(`applySpine`, `EnvTyped`, `canonicalProjTerm`, `GenericProjOK`).
 
-Every motive satisfies all five conditions of `route-attack-neon.md` §2.2:
+Every motive satisfies five invariants:
 1. **Universal agreeing-world quantifier (`WorldAgreesC`)**: every motive quantifies over
    every well-formed `LogicalWorld` `L` that resolves safe non-partial rows of `CFootprint`
    to readings of `W`'s rows, allows out-of-footprint and unsafe/partial rows to stay unbound,
@@ -62,7 +61,7 @@ namespace Layered.Nbe
 
 /-! ### 1. Logical World, Generation Context, and Static Footprint (`CFootprint`) -/
 
-/-- A well-formed logical world `L` (`ideas/kernel-refinement.md:48`): logical environment `E`
+/-- A well-formed logical world `L`: logical environment `E`
 with `EnvWF E`, full head rules (`K = .all`), `PUnit` seed prefix `pre`, binding table `B`,
 frozen term/source-level arenas, ambient duplicate-free universe parameters `ps`, and job
 safety flags `(unsafe_, partial_)`. -/
@@ -119,7 +118,7 @@ mutual
         CHeadNames node (.proj owner field recv) c
 
   /-- Declaration names reachable from a `CVal` (`sort`, `nat`, `str`, `unused`, and levels
-  contribute no names, per `ideas/kernel-refinement.md:48`). -/
+  contribute no names). -/
   inductive CValNames (node : Std.U32 → Option expr_ast.Node) : CVal → Std.U32 → Prop where
     | neuHead {h sp c} : CHeadNames node h c → CValNames node (.neutral h sp) c
     | neuSpine {h sp a c} : a ∈ sp → CValNames node a c → CValNames node (.neutral h sp) c
@@ -147,7 +146,7 @@ def CCtxNames (node : Std.U32 → Option expr_ast.Node) (Δ : Ctx) (c : Std.U32)
   ∃ i l, Δ.locals i = some l ∧
     (CValNames node l.ty c ∨ ∃ e, l.value = some e ∧ CTermNames node e c)
 
-/-- Static footprint `foot(K)` (`ideas/kernel-refinement.md:48`): least set containing the
+/-- Static footprint `foot(K)`: least set containing the
 input key names `K` and `g`'s resolved fixed spellings, closed under `CRowEdge`. -/
 inductive CFootprint (W : World) (g : GenContextC) (K : Std.U32 → Prop) : Std.U32 → Prop where
   | ofKey {n} : K n → CFootprint W g K n
@@ -619,8 +618,7 @@ def CEnvRepOn (W : World) (L : LogicalWorld) {n : Nat}
     ∃ v, σ.cell i = some v ∧ RepC W L Γ ρ v (sub ⟨k - 1 - i, by omega⟩)
 
 mutual
-  /-- Scopedness of a `CHead` in `(W, L, Γ, ρ)` WITHOUT assuming typing or constant resolution
-  (`item2-motives-review-neon.md` §4 #1):
+  /-- Scopedness of a `CHead` in `(W, L, Γ, ρ)` WITHOUT assuming typing or constant resolution:
   - every `.rigid lvl ty` is assigned by `ρ.rigid` with `RepC W L Γ ρ ty (Γ.get x)`;
   - every `.loc lid idx ty val` is assigned an expression `e` by `ρ.loc` with `RepC W L Γ ρ ty T`
     and `L.E[Γ] ⊢ e : T`;
@@ -647,7 +645,7 @@ mutual
         HeadScoped W L Γ ρ (.proj owner field recv)
 
   /-- Scopedness of a `CVal` in `(W, L, Γ, ρ)` WITHOUT assuming the value or its body syntax is
-  typed (`item2-motives-review-neon.md` §4 #1):
+  typed:
   - every `.sort u` has `u` denotable as a `Metalean.Level L.ps.length`;
   - every `.neutral h args` has `HeadScoped h` and every argument `ValScoped`;
   - every closure `.lam`/`.pi`/`.lamType` has `σ.subst = id`, `FreeMapAgrees`, and `CEnvRepOn`
@@ -703,7 +701,7 @@ end
 
 /-- Exact reading of a physical row `d : DeclInfo` in `L` at occurrence `occ`:
 type, unfoldable safe non-partial definition body, and inductive/constructor/recursor/quotient
-coordinate correspondence (`ideas/kernel-refinement.md:48`). Completely `L.ps`-invariant (`M4`). -/
+coordinate correspondence. Completely `L.ps`-invariant (`M4`). -/
 def RowReadsAsC (L : LogicalWorld) (d : DeclInfo) (occ : Occurrence) : Prop :=
   ∃ (rc : RoleCoord (ζ := L.ζ)) (hnd : d.params.Nodup)
     (ty₀ : Expr L.ζ d.params.length 0) (u : Level d.params.length),
@@ -828,15 +826,14 @@ def RowReadsAsC (L : LogicalWorld) (d : DeclInfo) (occ : Occurrence) : Prop :=
         (q = "type" → rc = .quotTy η) ∧ (q = "ctor" → rc = .quotMk η) ∧
         (q = "lift" → rc = .quotLift η) ∧ (q = "ind" → rc = .quotInd η))
 
-/-- World-scoped declaration premise (`ideas/kernel-refinement.md:48`): every physical row `L`
+/-- World-scoped declaration premise: every physical row `L`
 resolves reads as `W`'s row; nothing is claimed of unresolved rows. -/
 def RowDeclSoundC (L : LogicalWorld) (W : World) : Prop :=
   ∀ (n : Std.U32) (d : DeclInfo) (occ : Occurrence),
     W.decl n = some d → L.B.resolve n = some occ → RowReadsAsC L d occ
 
-/-- Static world agreement at key names `K` (`ideas/kernel-refinement.md:48`,
-`route-attack-neon.md` §2.2 item 1). Completely invariant under changing `L.ps`, `L.unsafe_`,
-and `L.partial_` (`M4`). -/
+/-- Static world agreement at key names `K`. Completely invariant under changing `L.ps`,
+`L.unsafe_`, and `L.partial_` (`M4`). -/
 structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L : LogicalWorld) : Prop where
   declSound : RowDeclSoundC L W
   resolveSafe : ∀ n occ, L.B.resolve n = some occ → ∃ d, W.decl n = some d ∧ d.Safe
@@ -905,7 +902,7 @@ structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L :
 
 /-! ### 4. Pure `Derives` Meta-Statements & Frame-Invariance Statements (Unproved Until Confirmed) -/
 
-/-- Closed-output footprint closure (`route-attack-neon.md` Item 1 #4, §2.1 #7):
+/-- Closed-output footprint closure:
 every declaration name occurring in any output of a `Derives` judgment lies in `CFootprint`
 of its inputs (plus `g`'s resolved fixed spellings). Pure induction on `Derives`, independent
 of logical worlds. -/
@@ -928,7 +925,7 @@ inductive NoFree (node : Std.U32 → Option expr_ast.Node) : Std.U32 → Prop wh
       NoFree node b → NoFree node e
   | proj {e n i s} : node e = some (.Proj n i s) → NoFree node s → NoFree node e
 
-/-- Pure `ANY_SCOPE` scope-independence lemma on `Derives` (`route-attack-neon.md` Item 1 #4, #6):
+/-- Pure `ANY_SCOPE` scope-independence lemma on `Derives`:
 a safe full inference of a closed, monomorphic, free-variable-free term transports to any
 other checking scope `(ps, sc, u, p)`. (Note: verifying Rust's `infer_stamp` write/hit gates
 is a store-contract obligation in `CacheOK`, outside this pure lemma.) -/
@@ -942,7 +939,7 @@ def ScopeIndependentInferProp (W : World) : Prop :=
     Derives W Δ (.infer .full σ e τ) →
     Derives W (Δ.rescope ps sc u p) (.infer .full σ e τ)
 
-/-- Frame invariance of `RepC` (`route-attack-neon.md` §2.2 item 3): reading a value `v` with
+/-- Frame invariance of `RepC`: reading a value `v` with
 `v.Below d` depends on `ρ.rigid` only at levels `< d` (with `ρ.loc` fixed). In particular,
 restricting `ρ.rigid` to `< k` when `v.Below k` preserves `RepC` without strengthening typing. -/
 def RepCFrameProp (W : World) : Prop :=
@@ -1140,7 +1137,7 @@ def MotiveVTypeIO (W : World) (g : GenContextC) (Δ : Ctx) (v τ : CVal) : Prop 
 
 /-- Auxiliary motive for `vtype .full`: conjunction of `MotiveVTypeIO` (for rescoped callers on
 already-typed inputs) and unconditional `.full` value checking on any `ValScoped` input value
-(`item2-motives-review-neon.md` §4 #1; no typing or constant-resolution assumption on `v`). -/
+ (no typing or constant-resolution assumption on `v`). -/
 def MotiveVTypeFull (W : World) (g : GenContextC) (Δ : Ctx) (v τ : CVal) : Prop :=
   MotiveVTypeIO W g Δ v τ ∧
   (Δ.unsafe_ = false →
@@ -1373,7 +1370,7 @@ def MotiveProject (W : World) (g : GenContextC) (Δ : Ctx)
            RepC W L Γ ρ r r' ∧
            ∀ U, L.E[Γ] ⊢ p' : U → L.E[Γ] ⊢ p' ≡ r' : U))
 
-/-- Auxiliary motive for `projType` (`route-attack-neon.md` #4): given a typed receiver `s : st`
+/-- Auxiliary motive for `projType`: given a typed receiver `s : st`
 in `L`, produces a valid `CHeadRep (.proj owner field s) p'` (forcing `owner` to resolve in `L`
 from `st`'s typing!) and `RepC τ T'` with `L.E[Γ] ⊢ p' : T'`. -/
 def MotiveProjType (W : World) (g : GenContextC) (Δ : Ctx) (gr : Grade)

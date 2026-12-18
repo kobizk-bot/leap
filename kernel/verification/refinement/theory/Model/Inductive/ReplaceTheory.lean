@@ -4,7 +4,7 @@ public import Model.Inductive.StageMaps
 import Metalean.Semantics.Inversion
 
 /-!
-# Replacement Theory: Queue Extraction, S2, and S3 (milestone 1c §3 / IT §7.3)
+# Replacement Theory: Queue Extraction, S2, and S3
 
 - Section 1: `ReplaceBodyAt` / `ReplaceCtorsAt` / `ReplaceQueueAt` structural extraction
   (every primary seed and every auxiliary entry's specialized constructor bodies are processed

@@ -9,7 +9,7 @@ import Layered.Check.VerifierFrameTheorem
 import Layered.Nbe.Physical.InitEngine
 
 /-!
-# Pure physical `Engine`, `Checker`, `Error::import`, and `native::authorized` frame lemmas (Milestone 2, `stateful-layer-frame.md` §§3–4)
+# Pure physical `Engine`, `Checker`, `Error::import`, and `native::authorized` frame lemmas
 
 Establishes `EngineTermsPhysOK` (name-blind) and `EnginePhysOK` (name-bounded) preservation and
 `TermsPrefix` across every `nbe::Engine`, `check::Checker`, `Error::attach`, `Error::import`, and
@@ -122,7 +122,7 @@ derive_terms_frame Kernel.nbe.Engine.check_telescope
 
 namespace Layered.Stateful
 
-/-! ### Step 1: Core evaluator terms-frame projections (`stateful-layer-frame.md` §0.1, §3.2) -/
+/-! ### Step 1: Core evaluator terms-frame projections -/
 
 /-- Core `Engine.eval` never mutates `en.t` (`evaluator_keeps_terms`). -/
 theorem engine_eval_terms_frame {en en' : nbe.Engine} {envId : nbe.EnvId} {e : U32}

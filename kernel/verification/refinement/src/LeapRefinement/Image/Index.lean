@@ -6,7 +6,7 @@ public import LeapRefinement.Image.Projection
 /-!
 # Index integrity
 
-`image-interface.md`, `IndexIntegrity f bytes V`: what the derived sections of an image must be relative to its
+`IndexIntegrity f bytes V`: what the derived sections of an image must be relative to its
 decoded projection `V`. Each clause is what a reader of the image relies on.
 
 * `NAME_TABLE` resolves a name key to the handle of the `NAMES` record holding it, `LEVEL_TABLE` a level view to
@@ -26,9 +26,8 @@ decoded projection `V`. Each clause is what a reader of the image relies on.
   sound, complete and unique. Free-variable nodes are the one kind of node that is canonical; other node
   handles are not, and two nodes may have the same structure.
 
-This file defines part of the format that the end statement's external-bytes premise reads (`decode` of
-`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface change
-and needs both reviewers' signatures.
+This file defines part of the format that the end statement's external-bytes premise reads.
+It is statement text: a change to it is an interface change and needs both reviewers' signatures.
 -/
 
 @[expose] public section

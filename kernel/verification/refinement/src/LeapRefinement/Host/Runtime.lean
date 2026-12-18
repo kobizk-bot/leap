@@ -45,13 +45,13 @@ structure EntryCode {A : ABI} (e : Entry A) where
 abbrev CodeTable (A : ABI) := (e : Entry A) → EntryCode e
 
 /-- Whether `k` is a `OnceLock::get_or_init` site, whose initializer closure runs as an
-optional derived callee (`host-interface.md:240`). -/
+optional derived callee. -/
 def isOnceLockGetOrInit : Generated.Site → Bool
   | .onceLockGetOrInit _ _ => true
   | _ => false
 
 /-- Whether `r` is the caught-panic `.Err ()` return of one of the three `catch_worker`
-sites (`host-interface.md:204`, Flag 2a-12 Q2). -/
+sites. -/
 def isCatchErr : ReplyAt Generated.signature → Bool
   | ⟨.catchWorker_parse_worker_entry_0, _, (.Err (), _), _⟩
   | ⟨.catchWorker_parse_worker_entry_1, _, (.Err (), _), _⟩

@@ -386,10 +386,6 @@ theorem unslot_map_subst {m n : Nat} (Y : Expr ζ₀ ℓ m) (σ : Subst (ζ₀.s
     unslot E₀ I ((Y.map (.step .refl)).subst σ) = (Y.map (.step .refl)).subst fun v => unslot E₀ I (σ v) := by
   rw [unslot_subst, unslot_map]
 
-theorem unslot_wkClosed {n : Nat} (e : Expr (ζ₀.snoc (.inductive ι)) ℓ 0) :
-    unslot E₀ I (e.wkClosed (n := n)) = (unslot E₀ I e).wkClosed := by
-  rw [Expr.wkClosed_eq_rename, Expr.wkClosed_eq_rename, unslot_rename]
-
 private theorem unslot_app {n : Nat} (f a : Expr (ζ₀.snoc (.inductive ι)) ℓ n) :
     unslot E₀ I (.app f a) = .app (unslot E₀ I f) (unslot E₀ I a) := rfl
 

@@ -10,7 +10,7 @@ import Layered.Check.Instantiate
 `inductive::uniform` (`inductive.rs:149-205`) walks a written constructor type and checks that the
 block's types occur in it only applied to the block's parameters, as the bound variables of the
 enclosing parameter binders, and at the block's universe levels; projections of the block's types and
-literals whose support names are the block's are refused (ideas/inductive-admission.md §3). An
+literals whose support names are the block's are refused (lab/ideas/kernel-soundness/inductive-admission.md §3). An
 accepted walk is a `Uniform` certificate on the decoded term.
 -/
 

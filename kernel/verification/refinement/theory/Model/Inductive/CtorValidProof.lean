@@ -8,11 +8,11 @@ meta import Model.ProofParts
 /-!
 # Container constructor validity proofs (`Model.Inductive.CtorValidProof`, N4 and N5′)
 
-Completes `ctor-valid.md` §§2–4 on top of `Model.Inductive.CtorValid`:
-- §2: `aux_ord_walk_setup`, joint induction `ordCtx_ren_wf` / `aux_ordNonChild_defAux`,
+Completes the container constructor validity proofs on top of `Model.Inductive.CtorValid`:
+- `aux_ord_walk_setup`, joint induction `ordCtx_ren_wf` / `aux_ordNonChild_defAux`,
   `aux_ordNonChild`, `aux_ordChild`, `aux_targetNoHere`.
-- §3: `aux_recField_valid`, `auxRecTargetIdx`, `auxRecTargetMatch`.
-- §4: `nestedCtorValid`, `cert_child_exit`, `cert_rec_exit`, `cert_rec_key_sibling`,
+- `aux_recField_valid`, `auxRecTargetIdx`, `auxRecTargetMatch`.
+- `nestedCtorValid`, `cert_child_exit`, `cert_rec_exit`, `cert_rec_key_sibling`,
   `cert_rec_key_aux_spec`.
 -/
 
@@ -1067,7 +1067,7 @@ private theorem reads_collapse_ord {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     hcl hfr_col hav hrd
     (by rw [localTele_ofCtx_toCtx, localTele_ofCtx_letSubst, Expr.subst_id]; exact hty)
 
-/-! ### 1. `SpecOrigin` walk transport, `MatchedBinder` `CtxEquiv`, and §2.1 setup -/
+/-! ### 1. `SpecOrigin` walk transport, `MatchedBinder` `CtxEquiv`, and setup -/
 
 private def OpenTerm.NoPriv : OpenTerm → Prop
   | .bound _ | .free _ | .sort _ | .natLit _ | .strLit _ => True
@@ -2508,7 +2508,7 @@ private theorem ctx_pi_typeEq_ctxEquiv_cv {ζ : Sigs} {E : Env ζ} {ℓ a : Nat}
               exact hpart1.trans hpart2
             exact ih hΓ₁' hΓ₂' heq' hB_pi
 
-/-! ### 2. §2.1 container ordinary walk setup (`ordIdsOfEntry`, `aux_ord_walk_setup`) -/
+/-! ### 2. container ordinary walk setup (`ordIdsOfEntry`, `aux_ord_walk_setup`) -/
 
 /-- Free variable IDs of the first `k` positional ordinary fields of container constructor `(a, c)`. -/
 def ordIdsOfEntry {P : Pred} {b : BlockDecl} {syn : BlockSyn b} (bev : BlockEv P b syn)
@@ -3676,39 +3676,6 @@ private theorem openTerm_levelsIn_close_congr_cv {ps : List Name} {priv₁ priv�
     Term.LevelsIn ps (OpenTerm.close priv₂ t) :=
   (openTerm_levelsIn_close_iff priv₂ ps t).mpr ((openTerm_levelsIn_close_iff priv₁ ps t).mp h)
 
-private theorem dexpr_copyLevels_closedAt_cv {ps : List Name} {ls : List RawUniv} :
-    ∀ {d d' : DExpr SessionHead} {k : Nat},
-      (dexprToOpen d).ClosedAt k →
-      DExpr.copyLevels ps ls d = some d' →
-      (dexprToOpen d').ClosedAt k
-  | .bound _, _, _, h, hc => by simp only [DExpr.copyLevels, Option.some.injEq] at hc; subst hc; exact h
-  | .natLit _, _, _, h, hc => by simp only [DExpr.copyLevels, Option.some.injEq] at hc; subst hc; exact h
-  | .strLit _, _, _, h, hc => by simp only [DExpr.copyLevels, Option.some.injEq] at hc; subst hc; exact h
-  | .sort _, _, _, _, hc => by
-    simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc; obtain ⟨_, _, rfl⟩ := hc; trivial
-  | .const _ _, _, _, _, hc => by
-    simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc; obtain ⟨_, _, rfl⟩ := hc; trivial
-  | .app _ _, _, _, ⟨h1, h2⟩, hc => by
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc
-    exact ⟨dexpr_copyLevels_closedAt_cv h1 hc1, dexpr_copyLevels_closedAt_cv h2 hc2⟩
-  | .lam _ _, _, _, ⟨h1, h2⟩, hc => by
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc
-    exact ⟨dexpr_copyLevels_closedAt_cv h1 hc1, dexpr_copyLevels_closedAt_cv h2 hc2⟩
-  | .pi _ _, _, _, ⟨h1, h2⟩, hc => by
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, rfl⟩ := hc
-    exact ⟨dexpr_copyLevels_closedAt_cv h1 hc1, dexpr_copyLevels_closedAt_cv h2 hc2⟩
-  | .letE _ _ _, _, _, ⟨h1, h2, h3⟩, hc => by
-    simp only [DExpr.copyLevels, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at hc
-    obtain ⟨_, hc1, _, hc2, _, hc3, rfl⟩ := hc
-    exact ⟨dexpr_copyLevels_closedAt_cv h1 hc1, dexpr_copyLevels_closedAt_cv h2 hc2,
-      dexpr_copyLevels_closedAt_cv h3 hc3⟩
-  | .proj _ _ s, _, _, h, hc => by
-    simp only [DExpr.copyLevels, Option.map_eq_some_iff] at hc
-    obtain ⟨w, hc1, rfl⟩ := hc; exact dexpr_copyLevels_closedAt_cv (d := s) (d' := w) h hc1
-
 private theorem dexpr_lift_closedAt_cv :
     ∀ {d : DExpr SessionHead} {amt cut k : Nat},
       (dexprToOpen d).ClosedAt k →
@@ -3861,7 +3828,7 @@ private theorem aux_hitPs_closed_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b
         Option.map_eq_some_iff, Option.some.injEq] at hm
       obtain ⟨_, ⟨qc, hqc, rfl⟩, ds', hds', rfl⟩ := hm
       rcases List.mem_cons.mp hd' with rfl | hmem'
-      · have hcl1 := dexpr_copyLevels_closedAt_cv (hqs q (List.mem_cons_self ..)) hqc
+      · have hcl1 := dexpr_closedAt_copyLevels (hqs q (List.mem_cons_self ..)) hqc
         have hdepth : (dexprToOpen qc).ClosedAt (0 + key.abstractedParams.length) := by
           rw [Nat.zero_add, hlen_abs]
           exact hcl1
@@ -3924,7 +3891,7 @@ private theorem specBinders_mids_cv {N kLevels lps unary binary : List Name} {us
   simpa only [bs_spec, List.getElem_map, List.get_eq_getElem] using
     specOrigin_noPriv_lvlMapEq_specOpen hndK husLen hP_len hθ_P hOrigin hnp
 
-/- §2.1 container ordinary walk setup: for an ordinary field `f` of container constructor `(a, c)`
+/- container ordinary walk setup: for an ordinary field `f` of container constructor `(a, c)`
 at written position `g := wr bev a c f`, produces the specialized start term `s_0`, its canonical
 walk `(bs_s0, tail_s0)` in `P.rows` aligned on binder IDs with `syn.args j c_aux g`, and its
 `defAuxEnv` reading `(Δ_s0, e_tail_s0)` convertible to `ty_defAux` in `defAuxOrdCtx`. -/
@@ -4527,7 +4494,7 @@ finish_proof aux_ord_walk_setup := by
   rw [hpi_eq]
   exact hpi_conv
 
-/-! ### §2.2 Joint induction (`ordCtx_ren_wf`, `aux_ordNonChild_defAux`, `aux_ordNonChild`) -/
+/-! ### Joint induction (`ordCtx_ren_wf`, `aux_ordNonChild_defAux`, `aux_ordNonChild`) -/
 
 private theorem ctx_pi_append_cv {ζ : Sigs} {ℓ a b c : Nat}
     (Δ₁ : Ctx ζ ℓ a b) (Δ₂ : Ctx ζ ℓ b c) (ret : Expr ζ ℓ c) :
@@ -5133,7 +5100,7 @@ private theorem reads_append_right_doms_cv
   have hr' := htransport hassoc _ _ _ _ hctx hterm hr
   rwa [← Tele.append_assoc] at hr'
 
-/- Core §2.2 step: for a non-child ordinary field `f` (`auxIsChild ... f = false`), given that
+/- Core step: for a non-child ordinary field `f` (`auxIsChild ... f = false`), given that
 `ordToDefAuxRen f.val` is well-typed into `defAuxOrdCtx f.val`, the `defAuxEnv`-type `ty_defAux`
 converts to `(e₀.rename (ordToDefAuxRen f.val)).map (baseToDefAux ...).sigs`. -/
 start_proof aux_ord_nonChild_step_cv {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
@@ -5408,7 +5375,7 @@ resume_proof aux_ord_nonChild_step_cv := by
   revert Δ_b e_tail_bc u_bc hpi_b_eq hΓ_b hty_bc hdoms_b hrtail_bc
 
 resume_proof aux_ord_nonChild_step_cv := by
-  -- Now invoke §2.1 `aux_ord_walk_setup`!
+  -- Now invoke `aux_ord_walk_setup`!
   obtain ⟨s_0, bs_s0, tail_s0, uK, bK_g, Δ_s0, e_tail_s0, u_tail,
     hgK, hPR0, hcw_s0, hids_bs, hnd_ord_bs0, hs0_lvl, hΓ_s0, hty_s0, hdoms_s0, hrtail_s0, hpi_conv⟩ :=
     aux_ord_walk_setup hlay bev hprov a c f
@@ -6174,7 +6141,7 @@ theorem ordCtx_ren_wf {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List R
         (baseToDefAux P b syn bev).sigs := by
   exact ordCtx_ren_wf_parts hlay bev hprov a c k hk
 
-/-- `defAuxEnv`-level ordinary non-child field conversion (`ctor-valid.md` §2.3). -/
+/-- `defAuxEnv`-level ordinary non-child field conversion. -/
 theorem aux_ordNonChild_defAux {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
@@ -6197,7 +6164,7 @@ theorem aux_ordNonChild_defAux {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs
   aux_ord_nonChild_step_cv hlay bev hprov a c f his
     (ordCtx_ren_wf hlay bev hprov a c f.val (Nat.le_of_lt f.isLt)) hO
 
-/-- Ordinary non-child field witness (`ctor-valid.md` §2.3). -/
+/-- Ordinary non-child field witness. -/
 theorem aux_ordNonChild {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
@@ -6238,7 +6205,7 @@ theorem aux_ordNonChild {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List
   exact Expr.avoidsVar_rename (ordToDefAuxRen hlay bev hprov a c f.val (Nat.le_of_lt f.isLt))
     (fun v => ordToDefAuxRen_avoids hlay bev hprov a c f.val (Nat.le_of_lt f.isLt) 0 v) e₀
 
-/-! ### 2.3b Positive child ordinary fields (`aux_ordChild`, `ctor-valid.md` §2.3) -/
+/-! ### 2.3b Positive child ordinary fields (`aux_ordChild`) -/
 
 private theorem expr_subst_var_eq_rename_cv {ζ : Sigs} {ℓ m n : Nat} (r : Ren m n) (e : Expr ζ ℓ m) :
     e.subst (fun v => .var (r v)) = e.rename r := by
@@ -8640,7 +8607,7 @@ finish_proof aux_ordChild_parts := by
     rw [hev_ex] at hEq; cases hEq
     exact ⟨rfl, htoSort.symm, rfl, fun _ _ => rfl⟩
 
-/-- Positive child ordinary field witness (`ctor-valid.md` §2.3). -/
+/-- Positive child ordinary field witness. -/
 theorem aux_ordChild {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
     (a : Fin syn.registry.length) (c : Fin ((bev.entry a).J.nctors (bev.entry a).sort))
@@ -8685,7 +8652,7 @@ theorem aux_ordChild {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Ro
                 ((ordToDefAuxRen hlay bev hprov a c f.val (Nat.le_of_lt f.isLt)).liftN arity)) :=
   aux_ordChild_parts hlay bev hprov a c f his
 
-/-! ### 4. Return indices (`aux_targetNoHere`, `ctor-valid.md` §2.4) -/
+/-! ### 4. Return indices (`aux_targetNoHere`) -/
 
 private theorem openTerm_apps_append_cv {Hd : Type} (f : OpenTermH Hd) (xs ys : List (OpenTermH Hd)) :
     (f.apps xs).apps ys = f.apps (xs ++ ys) := by
@@ -9429,7 +9396,7 @@ finish_proof aux_targetNoHere_parts := by
   rw [defAuxOrdCtx_to_ctorOrdCtx, primMap_unfoldDefAux_substParams_cv, primMap_unfoldDefAux_base_cv] at hnr
   exact ⟨ti₀, _, hnr⟩
 
-/-- Return-index reflection (`ctor-valid.md` §2.4, `NestedCtorValid.targetNoHere`):
+/-- Return-index reflection (`NestedCtorValid.targetNoHere`):
 every return index of container constructor `(a, c)` converts in `E₀.snoc (.inductive I)` (noRec)
 to a predecessor-scoped expression `ti₀.map (.step .refl)`. -/
 theorem aux_targetNoHere {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
@@ -9448,7 +9415,7 @@ theorem aux_targetNoHere {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : Lis
         (ti₀.map (.step .refl)) T :=
   aux_targetNoHere_parts hlay bev hprov a c i
 
-/-! ### 5. Target state matching (`aux_recTarget_matches`, `ctor-valid.md` §3.2 step 3) -/
+/-! ### 5. Target state matching (`aux_recTarget_matches`) -/
 
 /-- Generalized `noPriv_of_reads_P_cv` for any environment `E` and roles `ρ` whose `coord` is `none`
 on every `priv a`. -/
@@ -10253,7 +10220,7 @@ theorem aux_recTarget_matches {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs 
     NestedRecTargetMatches (nestedStates P b syn bev) (nestedStates P b syn bev a) c r_f k' := by
   exact aux_recTarget_matches_parts hlay bev a c r_f inst k' hkm
 
-/-! ### 6. Native recursive field reflection (`aux_recField_noHere`, `ctor-valid.md` §3.2 step 4) -/
+/-! ### 6. Native recursive field reflection (`aux_recField_noHere`) -/
 
 private theorem teleAt_eq_ctxProj_cv {ζ : Sigs} {ℓ a n : Nat} (Φ : Ctx ζ ℓ a (a + n))
     (j : Fin n) :
@@ -11571,7 +11538,7 @@ private theorem specTele_to_canonTele_rec_cv {P : Pred} {b : BlockDecl} {syn : B
   rw [htake_cast] at heq_s0
   exact ⟨Δ_s0, hΓ_s0, heq_s0, hr_s0⟩
 
-/-! ### 6. Native recursive-field reflection (`aux_recField_noHere`, `aux_recField_valid`, `ctor-valid.md` §§3.2–4) -/
+/-! ### 6. Native recursive-field reflection (`aux_recField_noHere`, `aux_recField_valid`) -/
 
 private def freshNatStart (xs : List Nat) : Nat :=
   xs.foldl max 0 + 1
@@ -14202,8 +14169,8 @@ finish_proof aux_recField_eq_exit_parts := by
     primMap_unfoldDefAux_base_cv] at hnr
   exact ⟨hi_ev, _, hnr⟩
 
-/-- Native recursive-field reflection to the written collapsed exit (`ctor-valid.md` §3.2 step 4,
-`zero-graph.md` §6): converts container `rfd`'s telescope and indices directly to the renamed
+/-- Native recursive-field reflection to the written collapsed exit: converts container `rfd`'s
+telescope and indices directly to the renamed
 collapsed exit at `wrRec bev a c r_f`. -/
 theorem aux_recField_eq_exit {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
@@ -14278,7 +14245,7 @@ private theorem aux_recField_noHere {P : Pred} {b : BlockDecl} {syn : BlockSyn b
   obtain ⟨_, _, _, _, _, _, htele, hidx⟩ := aux_recField_eq_exit hlay bev hprov a c r_f inst
   exact ⟨fun j' => ⟨_, htele j'⟩, fun i => let ⟨_, T, hnr⟩ := hidx i; ⟨_, T, hnr⟩⟩
 
-/-- Complete native recursive-field certificate (`ctor-valid.md` §3.2): combines
+/-- Complete native recursive-field certificate: combines
 `aux_recField_isRec`, `aux_recTarget_matches`, and `aux_recField_noHere`. -/
 theorem aux_recField_valid {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : List Row}
     (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn) (hprov : P.Provenance)
@@ -14339,7 +14306,7 @@ theorem auxRecTargetMatch {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs : Li
 
 /-! ### 7. Exported constructor-validity witness (`nestedCtorValid`), exit/key projections, and `nestedStateValid₀` -/
 
-/-- Constructor-validity witness for auxiliary entry `a` at constructor `c` (`ctor-valid.md` §4). -/
+/-- Constructor-validity witness for auxiliary entry `a` at constructor `c`. -/
 noncomputable def nestedCtorValid {P : Pred} {b : BlockDecl} {syn : BlockSyn b}
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) (bev : BlockEv P b syn)
     (hprov : P.Provenance)
@@ -14491,9 +14458,9 @@ theorem cert_rec_key_aux_spec {P : Pred} {b : BlockDecl} {syn : BlockSyn b} {rs 
   rw [ht] at hkm
   exact hkm
 
-/-! ### 8. State-validity witness (`nestedStateValid₀`, `primary-states.md` §2) -/
+/-! ### 8. State-validity witness (`nestedStateValid₀`) -/
 
-/-- State-validity witness for auxiliary entry `a` (`primary-states.md` §2). -/
+/-- State-validity witness for auxiliary entry `a`. -/
 noncomputable def nestedStateValid₀ (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) (hprov : P.Provenance)
     (a : Fin syn.registry.length) :
@@ -14510,7 +14477,7 @@ theorem nestedStateValid₀_ctors (P : Pred) (b : BlockDecl) (syn : BlockSyn b) 
     (c : Fin ((nestedStates P b syn bev a).sig.nctors (nestedStates P b syn bev a).sort)) :
     (nestedStateValid₀ P b syn bev hlay hprov a).ctors c = nestedCtorValid hlay bev hprov a c := rfl
 
-/-! ### §11 The ordinal renaming at `.noRec` -/
+/-! ### The ordinal renaming at `.noRec` -/
 
 /-- `ordToDefAuxRen` is a `.noRec` substitution from the collapsed ordinary context into the
 container's ordinary-field context in `P.E.snoc (.inductive (blockOf ...))`. -/

@@ -18,8 +18,7 @@ import LeapRefinement.Transfer.Twin.ProjectionReplay
 # Native Arithmetic Verifier Bridge — End-to-End `NativeMatch → WorldAgreesC.nativeSound`
 
 Assembles the 14 per-operation verifiers (`PrimRec`, `DecideFuel`, `FixOps`) into the
-end-to-end discharge of `WorldAgreesC.nativeSound` (`ideas/kernel-soundness/host-native-refinement.md`
-V5–V10):
+end-to-end discharge of `WorldAgreesC.nativeSound`:
 
 1. `opToNatBinOp`: exact bijection between `Kernel.native.Op` and `Model.Native.NatBinOp`,
    with `tableFn_table_eq_bitsTable`.
@@ -2530,7 +2529,7 @@ finish_proof native_verify_rank := by
   rw [hvsEndEq] at hmem
   exact hvsEnd m opM hmem hspM hkM (hWfinal ▸ hfM)
 
-/-- Single-run induction on `NatBinOp.rank` (`host-native-refinement.md` V8–V9):
+/-- Single-run induction on `NatBinOp.rank`:
 any positive `NativeVerifierRun` on a kept safe root in the masked world produces
 `Model.Native.VerifiedClosed P Bl (opToNatBinOp op) hOp`, updates the cache invariant `hvs`,
 preserves `VerifyPhysOK`, and leaves term and level cells identical after rewind. -/
@@ -2589,8 +2588,7 @@ theorem native_verify_verifiedClosed {t t' : term.Terms} {ev : env.Environment}
 
 /-! ### 6. Receipt transport (`ReceiptSim`) and `nativeMatch_verifiedClosed` -/
 
-/-- The consumer's binding table restricted to what the origin holds safely
-(`host-native-refinement.md` §3). Keeps `coord` and `indDecor` unchanged, so `denoteCoord`
+/-- The consumer's binding table restricted to what the origin holds safely. Keeps `coord` and `indDecor` unchanged, so `denoteCoord`
 is definitionally preserved. -/
 noncomputable def restrictTable {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) (safeAt : U32 → Prop) (kept : Lean.Name → Prop) : BindingTable E pre := by

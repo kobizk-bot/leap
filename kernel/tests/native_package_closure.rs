@@ -12,8 +12,7 @@ fn zero_field_pprod_rejects_native_packages() {
     let mut fixture = parse::Input::new(NonZeroUsize::MIN);
     fixture
         .read(
-            include_bytes!("../verification/counterexamples/partial-package-projection.ndjson")
-                .as_slice(),
+            crate::fixtures::text!("verification/counterexamples/partial-package-projection").as_bytes(),
             None,
         )
         .unwrap();
@@ -21,7 +20,7 @@ fn zero_field_pprod_rejects_native_packages() {
     assert!(!native::verdict(&mut fixture.t, &fixture.env, &crate::synthetic::Context::LIVE, family));
 
     {
-        let source = include_str!("nat-init-4.35.0.ndjson");
+        let source = crate::fixtures::text!("tests/nat-init");
         let mut input = parse::Input::new(NonZeroUsize::MIN);
         input.read(source.as_bytes(), None).unwrap();
         for operation in OPERATIONS {

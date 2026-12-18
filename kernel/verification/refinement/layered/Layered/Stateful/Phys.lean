@@ -12,7 +12,7 @@ import Layered.Check.ArcLaw
 import Layered.Check.NodeMemo
 
 /-!
-# Physical Part 1 invariants, handle denotation helpers, and term-store frame lemmas (Milestone 2, `stateful-layer-frame.md` §§1–2)
+# Physical Part 1 invariants, handle denotation helpers, and term-store frame lemmas
 
 Imports `Layered.Sim.RepModel` for the single canonical `Denotes*` and `ArenasExtend` definitions.
 Defines `TermsPhysOK`, `UnivNamesIn`, `NodeNamesIn`, `TermNamesIn`, `DeclNamesIn`, `EnvNamesIn`,
@@ -20,7 +20,7 @@ Defines `TermsPhysOK`, `UnivNamesIn`, `NodeNamesIn`, `TermNamesIn`, `DeclNamesIn
 - `InMemoryArenaWF` extractions and `ArenaExtends` bridge from `TermsPrefix`/`NamesPrefix`;
 - denotation totality and rollback/rewind restriction lemmas (`Denotes*.total_of_wf`, `Denotes*.restrict`);
 - name/handle-bound monotonicity across arena growth;
-- the physical frame lemmas for every term-store mutator (`stateful-layer-frame.md` §2).
+- the physical frame lemmas for every term-store mutator.
 
 Re-pin note (`kernel/src` at `c34cd01426`): when the frozen extraction lands, `Storage` switches from
 `nodes`/`meta` to packed arenas (`packed`, `extra`, `level_args`, `wide_masks`, `nats`, `strs`,
@@ -37,9 +37,9 @@ open Layered.Terms Layered.Check Layered.Sim
 
 namespace Layered.Stateful
 
-/-! ### Physical Part 1 invariants (`stateful-layer-frame.md` §1.2) -/
+/-! ### Physical Part 1 invariants -/
 
-/-- Full physical invariant of `term::Terms`, all caches included (`stateful-layer-fields.md` §3). -/
+/-- Full physical invariant of `term::Terms`, all caches included. -/
 structure TermsPhysOK (t : term.Terms) : Prop where
   store : StoreOK t.u.levels t.scope
   levels : LevelArenaWF t.u.levels
@@ -125,7 +125,7 @@ structure DenotationArenasOK (s : parse.Input) : Prop where
   terms : TermsPhysOK s.t
   termNames : TermNamesIn s.t s.env.names
 
-/-- Part 1 (physical half) for a failed input (`RepFailed`, `stateful-layer-rep.md` §1).
+/-- Part 1 (physical half) for a failed input (`RepFailed`).
 No `EnvOK` and no semantic invariant on rows or caches; suffices for `rollback`, builders,
 inspections (`get_decl`), and `Engine`/`Error::import` physical frames. -/
 structure RepPhysFailed (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
@@ -150,7 +150,7 @@ theorem RepPhysFailed.denotationArenas {s : parse.Input} {rows : U32 → Option 
     (h : RepPhysFailed s rows) : DenotationArenasOK s :=
   ⟨h.keys, h.terms, h.termNames⟩
 
-/-- Part 1 (physical half) for an unpoisoned input (`Rep`, `stateful-layer-rep.md` §1). -/
+/-- Part 1 (physical half) for an unpoisoned input (`Rep`). -/
 structure RepPhys (s : parse.Input) (rows : U32 → Option env.Decl) : Prop where
   core : RepPhysFailed s rows
   partialShape : PartialShape s.env
@@ -286,7 +286,7 @@ theorem envHandlesIn_mono_terms {t₀ t : term.Terms} {rows : U32 → Option env
   | Recursor _ _ _ _ rules _ _ => exact fun h r hr => by have := h r hr; omega
   | _ => exact fun _ => trivial
 
-/-! ### Denotation totality and rollback/rewind restriction (`stateful-layer-frame.md` §1.4) -/
+/-! ### Denotation totality and rollback/rewind restriction -/
 
 /-- Every in-range name handle denotes a `Model.Name`.
 Proof idea: strong induction on `n.val < arenaLen s.env.name_keys` via `NameKeysOK`. -/
@@ -485,7 +485,7 @@ theorem denotesLevel_restrict {s₀ s : parse.Input} {rows₀ : U32 → Option e
   rw [DenotesLevel.functional h (DenotesLevel.mono hext h₀)]
   exact h₀
 
-/-! ### Exhaustive term-store mutator physical frame lemmas (`stateful-layer-frame.md` §2) -/
+/-! ### Exhaustive term-store mutator physical frame lemmas -/
 
 section Frames
 open Leap.Refinement.Fixpoint
@@ -1182,7 +1182,7 @@ theorem terms_abstract_range_phys_frame {t t' : term.Terms}
   exact termCell_some_lt hst.terms.store.packed hxc
 
 /-- `Terms.subst_many` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e` and all
-`values` are in range (`stateful-layer-frame.md` §2 `set_arguments` bound). -/
+`values` are in range (`set_arguments` bound). -/
 theorem terms_subst_many_phys_frame {t t' : term.Terms}
     {names : verified_arena.Arena (alloc.sync.Arc Str)} {e res : U32} {values : Slice U32}
     (ht : TermsPhysOK t) (hn : TermNamesIn t names)
@@ -1656,7 +1656,7 @@ theorem inst_go_names {names : verified_arena.Arena (alloc.sync.Arc Str)} (ps us
   · cases Result.ok_injective h; exact ⟨hok, hw, hn⟩
 
 /-- `Terms.instantiate_levels` preserves `TermsPhysOK`, `TermNamesIn`, and `TermsPrefix` when `e`
-and all `us` are in range (`stateful-layer-frame.md` §2 `instance_levels` bound).
+and all `us` are in range (`instance_levels` bound).
 Route: `TermsPhysOK t'`, the prefix and the result bound from `Check.instantiate_levels_ok`
 (`LvlEval` of `us` from `lvlEval_exists` with `hus`; `termsPrefix_of_extend_ph`;
 `rawTermDenotes_cell` for the bound). `TermNamesIn t'`: the empty-parameter and identity branches

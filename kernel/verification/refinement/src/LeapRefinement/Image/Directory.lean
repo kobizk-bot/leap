@@ -17,9 +17,8 @@ the count relations of `countsOK`; the hint table's length and its final word; a
 `usize::MAX` (`countRange`), a section's byte length at most `isize::MAX` (`bounds`), and the `u64` overflow
 checks of `checkedU64` (`overflow`).
 
-This file defines the format that the end statement's external-bytes premise reads (`decode` of
-`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface
-change and needs both reviewers' signatures.
+This file defines the directory format that the end statement's external-bytes premise reads.
+It is statement text: a change to it is an interface change and needs both reviewers' signatures.
 -/
 
 @[expose] public section

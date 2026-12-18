@@ -55,17 +55,17 @@ import LeapRefinement.Host.Twin.Bodies.L046_0
 /-!
 # Milestone 6 module-views, artifact, and freeze/thaw simulation outline (`Layered.Stateful.Module`)
 
-Outlines `stateful-layer-m6.md` §5 against `theory/Model/Module/*` (`KM`, `KM.Step`, `KM.Inv`,
+Simulates the module-view, artifact, and freeze/thaw operations against `theory/Model/Module/*` (`KM`, `KM.Step`, `KM.Inv`,
 `ASection`, `Encodes`, `SectionOf`, `Realized`, `RefsInstalled`) and the extracted M6 entry points
 in `Kernel.Funs`:
 1. ABI decoding helpers for M6 module/artifact structures (`digestOfArray`, `provenanceOfRaw`,
    `DenotesModuleArg`).
-2. Relation extensions (§5.1): `RepPacked` (flat-aware `PackedNameKeysOK` / `PackedTermsPhysOK`
+2. Relation extensions: `RepPacked` (flat-aware `PackedNameKeysOK` / `PackedTermsPhysOK`
    with `FlatBaseOK` / `FlatMapOK` / `SingleBaseImage` / `ExtendingBaseOK` / `OwnerMapOK` /
    `HintIndexOK` / `HintChainsOK`), `RepViews` (tying all 23 fields of `ModuleViews` + `OwnerMap` +
    `MappedArtifactRows` to `KM`, with step-level `EqRoutePreserved`), `MarkOKM` / `RepMarksM`,
    `RepM` / `RepMFailed`, `IsEqName` / `QuotEqName` / `QuotEqNameM6`, and structural `RepFrozen`.
-3. Named simulation lemmas (§5.2):
+3. Named simulation lemmas:
    - **V (Views & naming):** `new_sim`, `new_root_sim`, `name_native_module_sim`, `add_module_sim`,
      `select_partial_axioms_sim`, `restore_partial_definitions_sim`, `select_all_sim`,
      `enter_module_view_sim`, `enter_root_view_sim`, `view_declaration_name_sim`,
@@ -421,7 +421,7 @@ theorem PackedNameKeysOK.keyDisplayOK {ev : env.Environment} (h : PackedNameKeys
     ∃ d, keyDisplay ev nk = .ok (some d) ∧ arenaCell ev.names i = some d :=
   h.keys.tables.2.2.2.2.2.2.2.2 i nk hi hc
 
-/-- Flat-aware terms/levels invariant of `RepPacked` (`stateful-layer-m6.md` §5.1 / §5.2 I):
+/-- Flat-aware terms/levels invariant of `RepPacked`:
 carries the flat-aware `TermsPhysOK` (`StoreOK` with `TermStoreOK`/`CellMetaOK`/`FreeNamesOK`/
 `TermStoreWF` bounds, `LevelArenaWF`, and `InstOK`) and UTF-8 validity of every string literal in
 `t.scope.strs` (`snapshot/decode.rs:132`). Level-map layout is carried by `RepPacked.levelMapFlat`
@@ -473,8 +473,8 @@ structure ArenasBounded (s : parse.Input) : Prop where
   names : arenaLen s.env.names ≤ Usize.max
   nameKeys : arenaLen s.env.name_keys ≤ Usize.max
 
-/-- Packed / flat-backed physical invariant generalizing `InputUnpacked` (`stateful-layer-m6.md`
-§5.1): uses flat-aware `PackedNameKeysOK` and `PackedTermsPhysOK` (embedding `TermsPhysOK`),
+/-- Packed / flat-backed physical invariant generalizing `InputUnpacked`: uses flat-aware
+`PackedNameKeysOK` and `PackedTermsPhysOK` (embedding `TermsPhysOK`),
 bounds the arenas' lengths, covers flat-backed `storage::Base` across all 10 storage arenas,
 flat-backed `storage::Map` across `u.map`, `name_map`, `name_intern`, and `decls`, single-base-
 image coherence (`SingleBaseImage` + `ExtendingBaseOK`), `OwnerMapOK`, `HintIndexOK`, and
@@ -558,7 +558,7 @@ def WriterFixedCopyDisplay (s : parse.Input) (k : Model.KM) (modIdx : Model.ModI
       ∃ disp, lookupModU32 s.views.copy_of h = .ok (some disp) ∧ DenotesName s disp fn
 
 /-- Certified artifact-entry coupling shared by `RepViews.artifactsMatch` and
-`RepViewsPrePublish.artifactsMatch` (`stateful-layer-m6.md` §5.1 / §5.2 I): ties a raw
+`RepViewsPrePublish.artifactsMatch`: ties a raw
 `parse.artifact.Installed` to `art : Model.Installed`, including range lookups, certified
 `MappedArtifactRows.encoded_tables` decoding (`decodeArtifactTables`) agreeing with `declaration`
 lookups, and closed non-polymorphic levels (`LevelClosedA`). -/
@@ -867,7 +867,7 @@ def fixedSupportNames : List Model.Name :=
 def IsEqName (n : Model.Name) : Prop :=
   n = `Eq ∨ ∃ k : Nat, n = .num (.str `Eq "_leap_copy") k
 
-/-- Full view-layer simulation invariant replacing `ViewsIdle` (`stateful-layer-m6.md` §5.1):
+/-- Full view-layer simulation invariant replacing `ViewsIdle`:
 ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
 module registry, `native_modules`/`native_indices`, `artifacts`, `owners`, active view & closures,
 `installed_blocks` for non-root module views, `partial_definitions`, display routing
@@ -1316,7 +1316,7 @@ structure ViewPrefixes (saved live : parse.views.ModuleViews) : Prop where
   active : saved.current.isSome → live.direct_imports = saved.direct_imports ∧
     live.partial_definitions = saved.partial_definitions
 
-/-- Model-side checkpoint invariant for module-layer inputs (`stateful-layer-m6.md` §5.1):
+/-- Model-side checkpoint invariant for module-layer inputs:
 records descending in-bounds entry cuts, checked prefixes, and per-mark `DeclIdentityOK` over
 original entry declarations (`select_partial_axioms` sets `identity := none`, so `DeclIdentityOK`
 holds under any mask), while `RepMarksM.markViews` carries each mark's effective rows under its
@@ -1444,8 +1444,7 @@ structure RepMarksM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) 
     g.marks[i]? = some m → k.marks[i]? = some mk → mk.view.isSome →
     s.root_view = m.inpC.root_view
 
-/-- Conditional safe former/constructor reference closure across unchecked prefixes
-(`stateful-layer-m6.md` §5.2): at every entry index `i` whose prefix `es.take (i + 1)` contains
+/-- Conditional safe former/constructor reference closure across unchecked prefixes: at every entry index `i` whose prefix `es.take (i + 1)` contains
 at least one unchecked entry, every safe (non-unsafe, non-partial) former or constructor row of
 `es[i]` mentions only safe rows of `Model.logical (es.take (i + 1))` in its converted closed type.
 Checked prefixes need no stored evidence and are derived from `Model.KM.Inv.base` on demand
@@ -1456,7 +1455,7 @@ def PrefixSafeRowRefs (es : List Model.Entry) : Prop :=
     ∀ r ∈ e.rows, r.unsafeFlag = false → r.partialFlag = false →
       (r.kind.isFormer = true ∨ ∃ ind np nf, r.kind = .ctor ind np nf) →
       ∀ ex, Model.OpenTerm.toClosedDExpr r.type.toOpen = some ex →
-        ∀ n ∈ Model.DExpr.constNames ex,
+        ∀ n ∈ Leap.SessionTheory.DExpr.allNames ex,
           ∃ r' ∈ Model.logical (es.take (i + 1)),
             r'.name = n ∧ r'.unsafeFlag = false ∧ r'.partialFlag = false
 
@@ -1494,7 +1493,7 @@ theorem PrefixSafeRowRefs.append_non_former_ctor {es : List Model.Entry} {eNew :
       cases hi
 
 /-- Module-layer simulation relation for an unpoisoned input (`KM`), lifting `Rep` from
-`ViewsIdle`/`InputUnpacked` to `RepViews`/`RepPacked`/`RepMarksM` (`stateful-layer-m6.md` §5.1). -/
+`ViewsIdle`/`InputUnpacked` to `RepViews`/`RepPacked`/`RepMarksM`. -/
 structure RepM (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat) : Prop where
   notFailed : s.transaction_failed = false ∧ k.failed = false
   packed : RepPacked s g.rows
@@ -1558,7 +1557,8 @@ theorem RepM.safeRowRefs_logical {s : parse.Input} {k : Model.KM} {g : RepGhost}
       exact List.mem_of_getElem? hi'
     have hrPref : r ∈ Model.logical (k.toK.entries.take (i + 1)) :=
       List.mem_filter.mpr ⟨List.mem_flatMap.mpr ⟨e, heInPref, hrIn⟩, hrSafe⟩
-    have hnRef : n ∈ r.refs := List.mem_append_left _ (toClosedDExpr_constNames_mem_mentions hex n hn)
+    rw [Model.openTerm_toClosedDExpr_allNames hex, Model.openTerm_allNames_toOpen] at hn
+    have hnRef : n ∈ r.refs := List.mem_append_left _ hn
     obtain ⟨r', hr'Pref, hnm⟩ := hclosed r hrPref n hnRef
     obtain ⟨hr'AllPref, hr'Safe⟩ := List.mem_filter.mp hr'Pref
     obtain ⟨e', he'Pref, hr'In⟩ := List.mem_flatMap.mp hr'AllPref
@@ -1584,7 +1584,7 @@ structure RepMFailed (s : parse.Input) (k : Model.KM) (g : RepGhost) (ctr : Nat)
   closuresFlatOK : FlatBaseOK alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord s.views.closures
 
 /-- Every quotient row in `es` resolves its equality to `Eq` or a copy of `Eq`
-(`views.rs:745-748`, `stateful-layer-m6.md` §0.2 item 4). -/
+ (`views.rs:745-748`). -/
 def QuotEqName (es : List Model.Entry) : Prop :=
   ∀ e ∈ es, ∀ r ∈ e.rows, ∀ qk fam eqName, r.kind = .quotient qk fam eqName → IsEqName eqName
 
@@ -1639,7 +1639,7 @@ def BaseMatchesArena {T : Type} [Leap.EndStatement.ArenaRecord T] (inst : storag
   ∀ i : Usize, i.val < b.len.val →
     ∃ v, storage.Base.get inst b i = .ok (some v) ∧ arenaCell a i.val = some v
 
-/-- Frozen snapshot invariant (`stateful-layer-m6.md` §5.1): structurally ties
+/-- Frozen snapshot invariant: structurally ties
 `snapshot.thaw.Frozen`'s `FrozenStorage`, 7 sealed tables (`levels`, `level_map`, `names`,
 `name_keys`, `name_map`, `name_intern`, `decls`), `FrozenViews`, `count`, and recorded verdicts
 (`HolderOK`) to quiescent `k : Model.FrozenK` and its unpoisoned `RepM` producer `s₀`. -/
@@ -1728,7 +1728,7 @@ structure RepFrozen (fr : snapshot.thaw.Frozen) (k : Model.FrozenK) (s₀ : pars
               Leap.Image.BaseUncached Leap.Image.DeclInst fa.entries bi (k, d)
   verdictsHolder : HolderOK s₀.t s₀.env fr.verdicts.1 fr.verdicts.2
 
-/-! ### 3. Named simulation lemmas — V (Views & naming, `stateful-layer-m6.md` §5.2) -/
+/-! ### 3. Named simulation lemmas — V (Views & naming) -/
 
 namespace NewRootSimProof
 open Leap.EndStatement Leap.Refinement.Terms Leap.Refinement.Levels
@@ -4635,7 +4635,7 @@ theorem select_all_sim {mv mv' : parse.views.ModuleViews} {t : term.Terms} {ev :
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       exact ⟨rfl, rfl⟩
 
-/-- Step-level `Eq`-route immutability (`stateful-layer-m6.md` §5.1, `views.rs:451, 712, 717, 888`):
+/-- Step-level `Eq`-route immutability (`views.rs:451, 712, 717, 888`):
 while a view remains open, any display name `` `Eq `` that already resolved to an installed visible
 declaration `eqActual` in `s` still resolves to the exact same `eqActual` in `s'`. -/
 def EqRoutePreserved (s s' : parse.Input) (rows : U32 → Option env.Decl) : Prop :=
@@ -16826,7 +16826,7 @@ theorem insertDeclPacked {s s' : parse.Input} {rows : U32 → Option env.Decl} {
 
 end
 
-/-! ### 3b. Session calls lifted to `RepM` / `RepMFailed` (`stateful-layer-m6.md` §5.2 V) -/
+/-! ### 3b. Session calls lifted to `RepM` / `RepMFailed` -/
 
 /-- Draw-explicit verbatim extraction of `parse.transaction.Input.checkpoint` (`Funs.lean:105941-105952`)
 with the single `CHECKPOINTS`/`next_checkpoint` draw replaced by `drawAns`. -/
@@ -17303,7 +17303,7 @@ theorem append_inactive_block_views {s out : parse.Input} {k : Model.KM}
       rw [absent] at present
       cases present
 
-/-- Forward-growth version of `append_inactive_block_views` (`stateful-layer-m6.md` §5.2):
+/-- Forward-growth version of `append_inactive_block_views`:
 appends an unowned block under `k.view = none` while arenas extend (`ArenasExtend s out`),
 transporting old rows, display-routing witnesses, and installed artifacts forward instead of
 requiring equal arenas. -/
@@ -17813,7 +17813,7 @@ theorem effectiveRows_room_at_fresh_keys {s : parse.Input} {k : Model.KM}
   simpa only [used, new, names, List.length_append, List.length_map] using
     lengths.trans fits
 
-/-- Output-arena counting bound for fresh declaration handles (`stateful-layer-m6.md` §5.2):
+/-- Output-arena counting bound for fresh declaration handles:
 generalizes `effectiveRows_room_at_fresh_keys` to handles bounded by a grown output name arena
 (e.g. generated recursors interned during inductive checking). -/
 theorem effectiveRows_room_at_output_names {s out : parse.Input} {k : Model.KM}
@@ -24261,7 +24261,7 @@ theorem nameInternOfSameFlat {m m' : storage.Map env.NameKey U32}
           Option.isNone_some, setMem, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at call
         exact ⟨o, (get_base_flat _ _ _ _ _ _ _ _ (flat.trans backed) key).trans call⟩
 
-/-- A packed module input supplies the view-neutral checked-block storage core (`m6 §5.2`). -/
+/-- A packed module input supplies the view-neutral checked-block storage core. -/
 theorem RepPacked.storeCore {s : parse.Input} {rows : U32 → Option env.Decl}
     (h : RepPacked s rows) : RepStoreCore s rows where
   envRows := h.envRows
@@ -24308,7 +24308,7 @@ theorem SingleBaseImage.of_blockPackedFrame {s s' : parse.Input}
     fun hi hhi => hHi hi (fHi ▸ hhi)⟩
 
 /-- Rebuild `RepPacked` on either exit of `inductive_checked_block_runP` from the entry invariant,
-the output `RepStoreCore`, `BlockPackedFrame`, and `BlockFrame` (`stateful-layer-m6.md` §5.2). -/
+the output `RepStoreCore`, `BlockPackedFrame`, and `BlockFrame`. -/
 theorem RepPacked.of_blockPackedFrame {s s' : parse.Input} {rows rows' : U32 → Option env.Decl}
     (prior : RepPacked s rows) (core : RepStoreCore s' rows')
     (pf : BlockPackedFrame s s') (bf : BlockFrame s s') :
@@ -27534,7 +27534,7 @@ structure RepMPrePublish (s : parse.Input) (k : Model.KM) (M : Model.ModuleArg)
 /-- Semantic invariant of an artifact `arena.Encoder` building a section for module `M` from the
 post-inner-commit, pre-publication state `k` (`RepMPrePublish`, after `commit_hashed_artifact` has
 captured imports and blocks and committed the inner module checkpoint) over own-module declaration
-handles `ownNames` (`stateful-layer-m6.md` §5.2 W, `arena.rs:46-280`):
+handles `ownNames` (`arena.rs:46-280`):
 - `enc.addresses = none` (`Encoder::new`, not `Encoder::for_address`), `enc.module` matches
   `M.index`, `k.view = none`, and `enc.input` satisfies `RepMPrePublish` at `(k, M)`;
 - `ownNames.Nodup`, and every `ownNames[i]` is pre-seeded in `enc.declarations` at `Row.local i`;
@@ -32828,7 +32828,7 @@ theorem import_read_child_sim {rd rd' : parse.artifact.wire.Reader}
       · rw [cast_index_eq] at hget
         simpa only [parse.artifact.InstalledRows.get, bind_ok] using hget
 
-/-! ### 5. Named simulation lemmas — F (`freeze_within` / `freeze` / `thaw` / `from_image`, `stateful-layer-m6.md` §5.2) -/
+/-! ### 5. Named simulation lemmas — F (`freeze_within` / `freeze` / `thaw` / `from_image`) -/
 
 /-- Freeze helper F1a (`native.record`): calls `native.authorized` for each visible native
 operation, preserving `TermsPhysOK`, `TermNamesIn`, `TermsCellsEq` (covering packed nodes,
@@ -38732,7 +38732,7 @@ theorem thaw_body_before_refresh {fr : snapshot.thaw.Frozen} {k : Model.FrozenK}
 
 end FreezeTwinSeals
 
-/-- Freeze helper F1 (`stateful-layer-m6.md` §5.2). A generated freeze with a cache budget
+/-- Freeze helper F1. A generated freeze with a cache budget
 establishes the frozen representation on success and preserves the input representation and
 both directions of arena reads on refusal. -/
 theorem freeze_within_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -38768,7 +38768,7 @@ theorem freeze_within_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr :
     refine ⟨fun fr yes => ⟨quiet.1, quiet, post.1 fr yes⟩, fun err out no => ?_⟩
     simpa only [quiet.1, Bool.false_eq_true, ↓reduceIte] using post.2 err out no
 
-/-- The generated freeze call uses the default cache budget (`stateful-layer-m6.md` §5.2). -/
+/-- The generated freeze call uses the default cache budget. -/
 theorem freeze_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {used rest : Cursor pureSignature} {rs rs' : ReplyState}
     {r : core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen)
@@ -39272,7 +39272,7 @@ end
 
 /-- Certified flat-image encoding invariant relating an immutable format-v10 flat `Image` to the
 quiescent source input `s₀` and bootstrap registry payload `bootstrap` it was encoded from
-(`snapshot.encode.encode'`, `snapshot/thaw.rs:151-200`, `stateful-layer-m6.md` §5.2 I):
+ (`snapshot.encode.encode'`, `snapshot/thaw.rs:151-200`):
 carries the loader witness (`Loaded`), decoded projection (`decodeProjection`), derived section
 agreement (`DerivedAgree`), inductive encoder table invariants (`EncoderTablesOK`), row-level
 agreement with `s₀` (`WriterRowsWith`), and exact `BOOTSTRAP` section bytes (`bootstrapEq`). -/
@@ -40565,7 +40565,7 @@ theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepG
     exact Prod.ext hid (by rw [← hhash, coupled.2.1])
   exact ⟨noUnowned, hnodup, hfwd, hbwd⟩
 
-/-- Snapshot writer (`Layered.Check.encodeReply r` on `ByteBuf`, `stateful-layer-m6.md` §5.2 I), on the one
+/-- Snapshot writer (`Layered.Check.encodeReply r` on `ByteBuf`), on the one
 call the kernel makes (`snapshot::write_bootstrap`): universally quantified over every 10-bit `PtrEqReplies`
 record `r`, the registry `encode_bootstrap_registry` returns, encoded at `BOOTSTRAP_SOURCE` from a quiescent
 `RepM` input by either the fresh or the extending path, certifies any `Loaded all d img` (as produced by
@@ -52121,7 +52121,7 @@ theorem module_predecessor_support {s : parse.Input} {k : Model.KM} {g : RepGhos
     obtain ⟨rP, hrP, hrPNm⟩ := hlogAll par hparMem
     exact ⟨rP, hrP, hrPNm, hvisAll par hparMem⟩
 
-/-- M6 queue-time support supplier (`stateful-layer-m6.md` §5.1, `stateful-layer-rep.md` §4):
+/-- M6 queue-time support supplier:
 for a deferred declaration queued on `RepM s k g ctr` (`Model.KM.Inv k`), establishes the four
 `RepJobsModel` support clauses at `before := k.toK.entries`, `C := Model.cone sp before d rs`:
 (1) ready `Nat` implies ready `Nat.zero`/`Nat.succ`; (2) ready `Bool` implies ready `Bool.true`/`Bool.false`;

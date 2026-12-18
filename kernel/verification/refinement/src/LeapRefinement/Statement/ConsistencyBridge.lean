@@ -6,7 +6,7 @@ public import LeapRefinement.Statement.TranscriptFacts
 public import Model.Consistency
 
 /-!
-# Standard-axioms bridge and per-part consistency (`stateful-layer-end.md` §2.5)
+# Standard-axioms bridge and per-part consistency
 
 Bridges `Leap.Statement.StandardAxioms` on submitted declarations to `Model.StandardAxioms` on a
 `Pred`, extracts a safe `Model.DepClosedSublist` from any `Leap.Statement.DepClosed` sublist of a
@@ -798,7 +798,7 @@ theorem flagged_disjoint_logical {es : List Entry} (h : Inv ⟨es, List.nil, fal
 
 /-! ### Per-part consistency (`kernel_sound` clause 4) -/
 
-/-- Per-part consistency (`stateful-layer-end.md` §2.5): given a checked invariant single-process
+/-- Per-part consistency: given a checked invariant single-process
 history `es` (`StandardQuots es`) and any dependency-closed sublist `ds'` of `es.map (·.decl)`
 satisfying `StandardAxioms ds'`, there exists a well-formed environment `(E', ρ')` realizing `ds'`
 that is consistent (`Consistent E'`).

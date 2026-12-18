@@ -9,7 +9,7 @@ import Layered.Check.CheckSoundness
 /-!
 # M4 Part II: Abstract-World Bridges & Structural Footprint Restriction (Theorem II.A)
 
-Implements §§4.1–4.4 of `ideas/m4-entry-points-and-footprint.md`:
+Proves structural footprint restriction and abstract-world transport:
 
 1. **`ExprProjTeleOK` / `RowReadsAsC` forward transport along `EnvMap` (`exprProjTeleOK_mapHead`,
    `rowReadsAsC_mapHead`):** pushes restricted-world readings, projection telescopes, and
@@ -1551,7 +1551,7 @@ def StatePreErasureClosed (S : RawState) (Keep : Occurrence → Bool) : Prop :=
         (∀ k', CTermFrees S.W.node r.rhs k' → False) ∧
         (CTermHasStr S.W.node r.rhs → StringKnownClean S.W S_drop)))
 
-/-- **Pre-erasure closure `PreErasureClosed tr Keep`** (blueprint §4.2 items 1–4):
+/-- **Pre-erasure closure `PreErasureClosed tr Keep`**:
 enforces pre-erasure syntactic + `CRowEdge` closure, atomic inductive-block closure (with
 predecessor-world checks for formers/openCerts and post-block checks for constructors/recursors
 so constructors like `Bool.false : Bool` may reference their own block's kept names),

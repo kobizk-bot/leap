@@ -2673,7 +2673,7 @@ private theorem import_open_checkpoint_ready
 
 end
 
-/-- Reader lemma R (`import_realizes`, `stateful-layer-m6.md` §5.2): simulates the generated
+/-- Reader lemma R (`import_realizes`): simulates the generated
 `import_module_artifact` body over `BodyRun` and `SimpleReplies` (BLAKE3 hash check, manifest read,
 `open_module_artifact`, `replay`, and inner/outer `commit_artifact_checkpoint`), establishing
 `RefsInstalled` and `Realized` at the post-import state. Artifact replay performs no

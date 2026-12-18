@@ -1,11 +1,13 @@
 module
 
-public import SessionTheory.ArmKinds
+public import SessionTheory.Lift
+public import SessionTheory.PropProj
+public import SessionTheory.Rows
 
 /-!
 # Canonical quotient signatures
 
-Theory paper §4.5: readings of canonical raw trees are unique (Q1); saturating a head term
+Readings of canonical raw trees are unique saturating a head term
 β-reduces to its body (Q2); the canonical quotient signatures read as the calculus's quotient
 types (Q3) and convert to them (Q4).
 -/
@@ -18,123 +20,6 @@ open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement Layered.Ch
 
 variable {H : Type} (index : H → Nat)
 
-/-! ### Q1 -/
-
-theorem rawUnivDenotes_det {levels : Nat → Option (LevelView H)} {ps : List H} {hnd : ps.Nodup}
-    {l : H} {r r' : RawLevel ps.length} (h₁ : RawUnivDenotes index levels ps hnd l r)
-    (h₂ : RawUnivDenotes index levels ps hnd l r') : r = r' := by
-  induction h₁ generalizing r' with
-  | zero hc => cases h₂ <;> simp_all
-  | param hc hp =>
-    cases h₂ with
-    | param hc' hp' =>
-      rw [hc] at hc'; cases hc'
-      congr 1
-      exact Fin.ext ((List.Nodup.getElem_inj_iff hnd).mp (hp.trans hp'.symm))
-    | _ => simp_all
-  | succ hc _ ih =>
-    cases h₂ with
-    | succ hc' h' => rw [hc] at hc'; cases hc'; rw [ih h']
-    | _ => simp_all
-  | max hc _ _ ih₁ ih₂ =>
-    cases h₂ with
-    | max hc' h₁' h₂' => rw [hc] at hc'; cases hc'; rw [ih₁ h₁', ih₂ h₂']
-    | _ => simp_all
-  | imax hc _ _ ih₁ ih₂ =>
-    cases h₂ with
-    | imax hc' h₁' h₂' => rw [hc] at hc'; cases hc'; rw [ih₁ h₁', ih₂ h₂']
-    | _ => simp_all
-
-theorem univDenotes_det {levels : Nat → Option (LevelView H)} {ps : List H} {hnd : ps.Nodup}
-    {l : H} {u u' : Level ps.length} (h₁ : UnivDenotes index levels ps hnd l u)
-    (h₂ : UnivDenotes index levels ps hnd l u') : u = u' := by
-  obtain ⟨r, hr, rfl⟩ := h₁
-  obtain ⟨r', hr', rfl⟩ := h₂
-  rw [rawUnivDenotes_det index hr hr']
-
-theorem univs_det {levels : Nat → Option (LevelView H)} {ps : List H} {hnd : ps.Nodup} :
-    ∀ {us : List H} {ls ls' : List (Level ps.length)},
-      List.Forall₂ (UnivDenotes index levels ps hnd) us ls →
-      List.Forall₂ (UnivDenotes index levels ps hnd) us ls' → ls = ls'
-  | [], [], [], .nil, .nil => rfl
-  | _ :: _, _ :: _, _ :: _, .cons h₁ t₁, .cons h₂ t₂ => by
-    rw [univDenotes_det index h₁ h₂, univs_det t₁ t₂]
-
-/-- Q1: two readings of a canonical raw tree are equal. -/
-theorem reads_det {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {ps : List H} {hnd : ps.Nodup} {e : H} {r : RawT H}
-    (hr : RawAt index c e r) :
-    ∀ {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ : H → Option (Var n)} {X X' : Expr ζ ps.length n},
-      ExprDenotes index E K B c.node c.level ps hnd Ξ φ e X →
-      ExprDenotes index E K B c.node c.level ps hnd Ξ φ e X' → X = X' := by
-  induction hr with
-  | bound hc =>
-    intro n m Ξ φ X X' h₁ h₂
-    cases h₁ with
-    | bound _ hc₁ =>
-      cases h₂ with
-      | bound _ hc₂ => rw [hc] at hc₁ hc₂; cases hc₁; cases hc₂; rfl
-      | _ => simp_all
-    | _ => simp_all
-  | sort hc =>
-    intro n m Ξ φ X X' h₁ h₂
-    cases h₁ with
-    | sort hc₁ hu₁ =>
-      cases h₂ with
-      | sort hc₂ hu₂ =>
-        rw [hc] at hc₁ hc₂; cases hc₁; cases hc₂
-        rw [univDenotes_det index hu₁ hu₂]
-      | _ => simp_all
-    | _ => simp_all
-  | const hc =>
-    intro n m Ξ φ X X' h₁ h₂
-    cases h₁ with
-    | const hc₁ hres₁ hco₁ hls₁ hdt₁ =>
-      cases h₂ with
-      | const hc₂ hres₂ hco₂ hls₂ hdt₂ =>
-        rw [hc] at hc₁ hc₂; cases hc₁; cases hc₂
-        rw [hres₁] at hres₂; cases hres₂
-        rw [hco₁] at hco₂; cases hco₂
-        rw [univs_det index hls₁ hls₂, hdt₂] at hdt₁
-        cases hdt₁; rfl
-      | _ => simp_all
-    | _ => simp_all
-  | app hc _ _ ih₁ ih₂ =>
-    intro n m Ξ φ X X' h₁ h₂
-    cases h₁ with
-    | app hc₁ hf₁ ha₁ =>
-      cases h₂ with
-      | app hc₂ hf₂ ha₂ =>
-        rw [hc] at hc₁ hc₂; cases hc₁; cases hc₂
-        rw [ih₁ hf₁ hf₂, ih₂ ha₁ ha₂]
-      | _ => simp_all
-    | _ => simp_all
-  | pi hc _ _ ih₁ ih₂ =>
-    intro n m Ξ φ X X' h₁ h₂
-    cases h₁ with
-    | pi hc₁ ht₁ hb₁ =>
-      cases h₂ with
-      | pi hc₂ ht₂ hb₂ =>
-        rw [hc] at hc₁ hc₂; cases hc₁; cases hc₂
-        have := ih₁ ht₁ ht₂
-        subst this
-        rw [ih₂ hb₁ hb₂]
-      | _ => cases hc.symm.trans (by assumption)
-    | _ => cases hc.symm.trans (by assumption)
-
-/-- Q1, consequence: a typed reading of a canonical raw tree is a `TypedRead`. -/
-theorem typedRead_of_raw {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {ps : List H} {hnd : ps.Nodup} {e : H} {r : RawT H}
-    (hr : RawAt index c e r) {X T : Expr ζ ps.length 0}
-    (hX : ExprDenotes index E K B c.node c.level ps hnd .nil (fun _ => none) e X)
-    (hT : E[.nil] ⊢[K] X : T) :
-    TypedRead index E K B c.node c.level ps hnd .nil (fun _ => none) e X T := by
-  have hσ : (LocalTele.nil : LocalTele ζ ps.length 0 0).letSubst = Subst.id :=
-    funext fun v => v.elim0
-  refine ⟨hX, by simpa [LocalTele.toCtx, hσ] using hT, fun X' hX' => ?_⟩
-  rw [← reads_det index hr hX hX']
-  simpa [LocalTele.toCtx, hσ] using hT
-
 /-! ### Q2 -/
 
 /-- Q2: a saturated head term converts to its body. -/
@@ -144,53 +29,7 @@ theorem saturate {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n} (h
     E[Γ] ⊢ S.term.wkClosed.apps xs ≡ S.body.subst xs : S.ret.subst xs :=
   S.term_saturate_defeq hE hΓ (S.term_apps_hasType hTele hBody hxs)
 
-
 /-! ### Q3, Q4 -/
-
-theorem read_bound {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {nodes : Nat → Option (NodeView H)}
-    {levels : Nat → Option (LevelView H)} {ps : List H} {hnd : ps.Nodup} {n m : Nat}
-    {Ξ : LocalTele ζ ps.length n m} {φ : H → Option (Var n)} {e : H} {i : Nat} {v : Var n}
-    (hc : nodes (index e) = some (.bound i)) (hlt : i < n) (hv : v.val = n - 1 - i) :
-    ExprDenotes index E K B nodes levels ps hnd Ξ φ e (.var v) := by
-  have : v = ⟨n - 1 - i, by omega⟩ := Fin.ext hv
-  rw [this]
-  exact .bound hlt hc
-
-/-- Invert every `RawAt` hypothesis down to its cell equations. -/
-macro "raw_inv" : tactic => `(tactic|
-  repeat first
-    | cases ‹RawAt _ _ _ (.pi _ _)›
-    | cases ‹RawAt _ _ _ (.app _ _)›
-    | cases ‹RawAt _ _ _ (.sort _)›
-    | cases ‹RawAt _ _ _ (.bound _)›
-    | cases ‹RawAt _ _ _ (.const _ _)›)
-
-/-- Build the reading of a canonical raw tree from its cell equations. -/
-macro "read_raw" : tactic => `(tactic|
-  repeat first
-    | refine ExprDenotes.pi (by assumption) ?_ ?_
-    | refine ExprDenotes.app (by assumption) ?_ ?_
-    | exact read_bound _ (by assumption) (by decide) (by decide)
-    | exact ExprDenotes.sort (by assumption) ⟨_, .param (by assumption) rfl, rfl⟩
-    | exact ExprDenotes.sort (by assumption) ⟨_, .zero (by assumption), rfl⟩
-    | exact ExprDenotes.const (ls := [Level.param ⟨0, by simp⟩]) (by assumption) (by assumption)
-        (by assumption) (.cons ⟨.param ⟨0, by simp⟩, .param (by assumption) rfl, rfl⟩ .nil) (by assumption)
-    | exact ExprDenotes.const (ls := [Level.param ⟨1, by simp⟩]) (by assumption) (by assumption)
-        (by assumption) (.cons ⟨.param ⟨1, by simp⟩, .param (by assumption) rfl, rfl⟩ .nil) (by assumption)
-    | exact ExprDenotes.const (ls := [Level.param ⟨0, by simp⟩]) (by assumption) (by assumption)
-        (by assumption) (.cons ⟨.param ⟨0, by simp⟩, .param (by assumption) rfl, rfl⟩ .nil) (by rfl)
-    | exact ExprDenotes.const (ls := [Level.param ⟨1, by simp⟩]) (by assumption) (by assumption)
-        (by assumption) (.cons ⟨.param ⟨1, by simp⟩, .param (by assumption) rfl, rfl⟩ .nil) (by rfl))
-
-/-- One step of building the projection companion of a canonical raw tree. -/
-macro "proj_raw" : tactic => `(tactic|
-  repeat first
-    | refine ProjTeleOK.pi (by assumption) ?_ ?_
-    | refine ProjTeleOK.app (by assumption) ?_ ?_
-    | exact ProjTeleOK.bound (by assumption)
-    | exact ProjTeleOK.sort (by assumption)
-    | exact ProjTeleOK.const (by assumption))
 
 section QuotTypeSig
 
@@ -211,19 +50,6 @@ theorem quotTypeA_typed {E : Env ζ} (pu : Level ℓ) :
   exact .forallEDF .sortDF (.forallEDF hrel .sortDF .sortDF) (.forallEDF hrel .sortDF .sortDF)
 
 end QuotTypeSig
-
-/-- Q3 for `Quot`. -/
-theorem quotType_reads {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {e quot mk eq u v z pu : H}
-    (hraw : RawAt index c e (quotSigRaw .type quot mk eq u v z))
-    (hz : c.level (index z) = some .zero) (hu : c.level (index u) = some (.param pu)) :
-    ExprDenotes index E K B c.node c.level ([pu]) (List.nodup_singleton pu) .nil (fun _ => none) e
-      (quotTypeA (.param 0)) ∧
-    ProjTeleOK index E B c.node e (quotTypeA (ζ := ζ) (ℓ := 1) (.param 0)) := by
-  simp only [quotSigRaw, quotRelRaw] at hraw
-  raw_inv
-  exact ⟨by read_raw, by proj_raw⟩
-
 
 section QuotMember
 
@@ -289,21 +115,6 @@ theorem quotMk_converts {E : Env ζ} (hE : EnvWF E) (η : Head ζ .quot) (pu : L
 
 end QuotMember
 
-/-- Q3 for `Quot.mk`. -/
-theorem quotMk_reads {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {e quot mk eq u v z pu : H} {oQ : Placement}
-    {ηQ : Head ζ .quot}
-    (hraw : RawAt index c e (quotSigRaw .mk quot mk eq u v z))
-    (hz : c.level (index z) = some .zero) (hu : c.level (index u) = some (.param pu))
-    (hres : B.resolve quot = some oQ) (hco : B.coord oQ = some (.quotTy ηQ)) :
-    ExprDenotes index E K B c.node c.level ([pu]) (List.nodup_singleton pu) .nil (fun _ => none) e
-      (quotMkA ηQ (.param 0)) ∧
-    ProjTeleOK index E B c.node e (quotMkA (ℓ := 1) ηQ (.param 0)) := by
-  simp only [quotSigRaw, quotRelRaw] at hraw
-  raw_inv
-  exact ⟨by read_raw, by proj_raw⟩
-
-
 section QuotInd
 
 variable {ζ : Sigs} {ℓ : Nat}
@@ -355,49 +166,6 @@ theorem qApp_conv {E : Env ζ} (hE : EnvWF E) (η : Head ζ .quot) (pu : Level �
 
 end QuotInd
 
-private theorem quotInd_reads_denotes {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {e quot mk eq u v z pu : H} {oQ oM : Placement}
-    {ηQ : Head ζ .quot}
-    (hraw : RawAt index c e (quotSigRaw .ind quot mk eq u v z))
-    (hz : c.level (index z) = some .zero) (hu : c.level (index u) = some (.param pu))
-    (hres : B.resolve quot = some oQ) (hco : B.coord oQ = some (.quotTy ηQ))
-    (hresM : B.resolve mk = some oM) (hcoM : B.coord oM = some (.quotMk ηQ)) :
-    ExprDenotes index E K B c.node c.level ([pu]) (List.nodup_singleton pu) .nil (fun _ => none) e
-      (quotIndA ηQ (.param 0)) := by
-  simp only [quotSigRaw, quotRelRaw] at hraw
-  raw_inv
-  dsimp only [quotIndA, qApp, Quot.relType]
-  have hdtQ : denoteCoord E B (.quotTy ηQ) ([Level.param (0 : Fin 1)]) = some (quotTySpec ηQ (.param 0)).term := rfl
-  have hdtM : denoteCoord E B (.quotMk ηQ) ([Level.param (0 : Fin 1)]) = some (quotMkSpec ηQ (.param 0)).term := rfl
-  generalize (quotTySpec ηQ (.param (0 : Fin 1))).term = tQ at hdtQ ⊢
-  generalize (quotMkSpec ηQ (.param (0 : Fin 1))).term = tM at hdtM ⊢
-  read_raw
-
-private theorem quotInd_reads_proj {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {e quot mk eq u v z : H} {ηQ : Head ζ .quot}
-    (hraw : RawAt index c e (quotSigRaw .ind quot mk eq u v z)) :
-    ProjTeleOK index E B c.node e (quotIndA (ℓ := 1) ηQ (.param 0)) := by
-  simp only [quotSigRaw, quotRelRaw] at hraw
-  raw_inv
-  dsimp only [quotIndA, qApp, Quot.relType]
-  generalize (quotTySpec ηQ (.param (0 : Fin 1))).term = tQ
-  generalize (quotMkSpec ηQ (.param (0 : Fin 1))).term = tM
-  proj_raw
-
-/-- Q3 for `Quot.ind`. -/
-theorem quotInd_reads {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {e quot mk eq u v z pu : H} {oQ oM : Placement}
-    {ηQ : Head ζ .quot}
-    (hraw : RawAt index c e (quotSigRaw .ind quot mk eq u v z))
-    (hz : c.level (index z) = some .zero) (hu : c.level (index u) = some (.param pu))
-    (hres : B.resolve quot = some oQ) (hco : B.coord oQ = some (.quotTy ηQ))
-    (hresM : B.resolve mk = some oM) (hcoM : B.coord oM = some (.quotMk ηQ)) :
-    ExprDenotes index E K B c.node c.level ([pu]) (List.nodup_singleton pu) .nil (fun _ => none) e
-      (quotIndA ηQ (.param 0)) ∧
-    ProjTeleOK index E B c.node e (quotIndA (ℓ := 1) ηQ (.param 0)) :=
-  ⟨quotInd_reads_denotes index hraw hz hu hres hco hresM hcoM, quotInd_reads_proj index hraw⟩
-
-
 section QuotIndConv
 
 variable {ζ : Sigs} {ℓ : Nat}
@@ -422,7 +190,6 @@ theorem tyArgs_typed {E : Env ζ} (η : Head ζ .quot) (pu : Level ℓ) {n : Nat
     simp [Ctx.get, Expr.wk, Expr.wkFrom, Ren.wkFrom, Ren.lift, Quot.relType, hn]
 
 end QuotIndConv
-
 
 section QuotIndConv2
 
@@ -452,7 +219,6 @@ theorem mkArgs_typed {E : Env ζ} (η : Head ζ .quot) (pu : Level ℓ) {n : Nat
     exact hv
 
 end QuotIndConv2
-
 
 section QuotIndConv3
 
@@ -550,7 +316,6 @@ theorem quotInd_converts {E : Env ζ} (hE : EnvWF E) (η : Head ζ .quot) (pu : 
 
 end QuotIndConv3
 
-
 section QuotLift
 
 variable {ζ : Sigs}
@@ -572,83 +337,6 @@ abbrev quotLiftA (E : Env ζ) (η : Head ζ .quot) (ηEq : Head ζ (.inductive E
         (.forallE (qApp η (.param ⟨0, by omega⟩) 5 (by omega)) (.var ⟨2, by omega⟩))))))
 
 end QuotLift
-
-private theorem quotLift_reads_compat {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {e eq v pu pv : H} {oE : Placement}
-    {ηEq : Head ζ (.inductive Eq.sig)} (hne : pu ≠ pv)
-    {Ξ : LocalTele ζ ([pu, pv]).length 4 4}
-    (hraw : RawAt index c e (.pi (.bound 3) (.pi (.bound 4)
-      (.pi (.app (.app (.bound 4) (.bound 1)) (.bound 0))
-        (.app (.app (.app (.const eq ([v])) (.bound 4)) (.app (.bound 3) (.bound 2)))
-          (.app (.bound 3) (.bound 1)))))))
-    (hv : c.level (index v) = some (.param pv))
-    (hresE : B.resolve eq = some oE) (hcoE : B.coord oE = some (.ind ηEq ⟨0, by decide⟩)) :
-    ExprDenotes index E K B c.node c.level ([pu, pv]) (by simp [hne]) Ξ (fun _ => none) e
-      (.forallE (.var ⟨0, by omega⟩) (.forallE (.var ⟨0, by omega⟩)
-        (.forallE (.app (.app (.var ⟨1, by omega⟩) (.var ⟨4, by omega⟩)) (.var ⟨5, by omega⟩))
-          (.app (.app (.app (eqHeadT E ηEq).wkClosed (.var ⟨2, by omega⟩))
-            (.app (.var ⟨3, by omega⟩) (.var ⟨4, by omega⟩)))
-            (.app (.var ⟨3, by omega⟩) (.var ⟨5, by omega⟩)))))) := by
-  raw_inv
-  have hdtE : denoteCoord E B (.ind ηEq ⟨0, by decide⟩) ([Level.param (⟨1, by omega⟩ : Fin 2)]) =
-      some (eqHeadT E ηEq) := rfl
-  generalize eqHeadT E ηEq = tE at hdtE ⊢
-  read_raw
-
-private theorem quotLift_reads_denotes {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {e quot mk eq u v z pu pv : H} {oQ oE : Placement}
-    {ηQ : Head ζ .quot} {ηEq : Head ζ (.inductive Eq.sig)} (hne : pu ≠ pv)
-    (hraw : RawAt index c e (quotSigRaw .lift quot mk eq u v z))
-    (hz : c.level (index z) = some .zero) (hu : c.level (index u) = some (.param pu))
-    (hv : c.level (index v) = some (.param pv))
-    (hres : B.resolve quot = some oQ) (hco : B.coord oQ = some (.quotTy ηQ))
-    (hresE : B.resolve eq = some oE) (hcoE : B.coord oE = some (.ind ηEq ⟨0, by decide⟩)) :
-    ExprDenotes index E K B c.node c.level ([pu, pv]) (by simp [hne]) .nil (fun _ => none) e
-      (quotLiftA E ηQ ηEq) := by
-  simp only [quotSigRaw, quotRelRaw] at hraw
-  cases hraw with | pi hc1 h1 hraw =>
-  cases hraw with | pi hc2 h2 hraw =>
-  cases hraw with | pi hc3 h3 hraw =>
-  cases hraw with | pi hc4 h4 hraw =>
-  cases hraw with | pi hc5 h5 h6 =>
-  dsimp only [quotLiftA, qApp, Quot.relType]
-  refine .pi hc1 ?_ (.pi hc2 ?_ (.pi hc3 ?_ (.pi hc4 ?_ (.pi hc5 (quotLift_reads_compat index hne h5 hv hresE hcoE) ?_))))
-  · cases h1 with | sort hc => exact .sort hc ⟨_, .param hu rfl, rfl⟩
-  · clear h1 h3 h4 h5 h6; raw_inv; read_raw
-  · cases h3 with | sort hc => exact .sort hc ⟨_, .param hv rfl, rfl⟩
-  · clear h1 h2 h3 h5 h6; raw_inv; read_raw
-  · clear h1 h2 h3 h4 h5; raw_inv
-    have hdtQ : denoteCoord E B (.quotTy ηQ) ([Level.param (⟨0, by omega⟩ : Fin 2)]) =
-        some (quotTySpec ηQ (.param ⟨0, by omega⟩)).term := rfl
-    generalize (quotTySpec ηQ (.param (⟨0, by omega⟩ : Fin 2))).term = tQ at hdtQ ⊢
-    read_raw
-
-private theorem quotLift_reads_proj {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {e quot mk eq u v z : H}
-    {ηQ : Head ζ .quot} {ηEq : Head ζ (.inductive Eq.sig)}
-    (hraw : RawAt index c e (quotSigRaw .lift quot mk eq u v z)) :
-    ProjTeleOK index E B c.node e (quotLiftA E ηQ ηEq) := by
-  simp only [quotSigRaw, quotRelRaw] at hraw
-  raw_inv
-  dsimp only [quotLiftA, qApp, Quot.relType]
-  generalize (quotTySpec ηQ (.param (⟨0, by omega⟩ : Fin 2))).term = tQ
-  generalize eqHeadT E ηEq = tE
-  proj_raw
-
-/-- Q3 for `Quot.lift`. -/
-theorem quotLift_reads {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {pre : punitEnv.as ⟶ E.as}
-    {B : BindingTable H E pre} {c : Cells H} {e quot mk eq u v z pu pv : H} {oQ oE : Placement}
-    {ηQ : Head ζ .quot} {ηEq : Head ζ (.inductive Eq.sig)} (hne : pu ≠ pv)
-    (hraw : RawAt index c e (quotSigRaw .lift quot mk eq u v z))
-    (hz : c.level (index z) = some .zero) (hu : c.level (index u) = some (.param pu))
-    (hv : c.level (index v) = some (.param pv))
-    (hres : B.resolve quot = some oQ) (hco : B.coord oQ = some (.quotTy ηQ))
-    (hresE : B.resolve eq = some oE) (hcoE : B.coord oE = some (.ind ηEq ⟨0, by decide⟩)) :
-    ExprDenotes index E K B c.node c.level ([pu, pv]) (by simp [hne]) .nil (fun _ => none) e
-      (quotLiftA E ηQ ηEq) ∧
-    ProjTeleOK index E B c.node e (quotLiftA E ηQ ηEq) :=
-  ⟨quotLift_reads_denotes index hne hraw hz hu hv hres hco hresE hcoE, quotLift_reads_proj index hraw⟩
-
 
 section QuotLiftConv
 
@@ -696,7 +384,6 @@ theorem eqHead_conv {E : Env ζ} (hE : EnvWF E) (ηEq : Head ζ (.inductive Eq.s
 
 end QuotLiftConv
 
-
 section QuotLiftConv2
 
 variable {ζ : Sigs} {ℓ : Nat}
@@ -717,7 +404,6 @@ theorem rel_app2 {E : Env ζ} {n : Nat} {Γ : Ctx ζ ℓ 0 n} {α r a b : Expr �
   exact Defeq.appDF hα (.sortDF (l := .zero)) h1 hb .sortDF
 
 end QuotLiftConv2
-
 
 section QuotLiftConv3
 

@@ -188,7 +188,7 @@ def KBinding.Valid (kE : KEnv) : KBinding → Prop
   | .reserved => True
 
 /-- Every name bound in `table` resolves to a valid entry of the stated kind in `kE` and does
-not have the reserved `_nested` root (`ideas/kernel-soundness/inductive-admission.md` §1). -/
+not have the reserved `_nested` root (`lab/ideas/kernel-soundness/inductive-admission.md` §1). -/
 def TableOK (table : Std.HashMap Name KBinding) (kE : KEnv) : Prop :=
   ∀ nm b, table.get? nm = some b → b.Valid kE ∧ hasRootName "_nested" nm = false
 

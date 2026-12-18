@@ -2,7 +2,7 @@ import Layered.Check.WriterFreshSections
 import Layered.Check.WriterBootstrap
 
 /-!
-# Extending-Branch Section Decomposition for Row 16 (`WriterDecodes`)
+# Extending-Branch Section Decomposition (`WriterDecodes`)
 
 Decomposes `ExtendingWriterDecodes` (`Layered.Check.WriterDecodes`) into per-section writer specs for
 `encode` over an input that extends a loaded flat image `baseImg`. Every term, level and name
@@ -3117,7 +3117,7 @@ theorem extending_writer_decodes_of_sections
     htotVal x12 h12 ltbl hltbl x13 h13 ntbl hntbl x14 h14 dtbl hdtbl x15 h15 x16 h16 x17 h17
     x18 h18 x19 h19 hfin
 
-/-! ### 7. Proof of `writeDeclsExtendingSpec` (`stateful-layer-m6.md` §5.2 I, `foldin-joint-m6.md`) -/
+/-! ### 7. Proof of `writeDeclsExtendingSpec` -/
 
 namespace DeclsExtendingProof
 
@@ -4518,7 +4518,7 @@ end DeclsExtendingProof
 theorem writeDeclsExtendingSpec : WriteDeclsExtendingSpec :=
   DeclsExtendingProof.writeDeclsExtendingSpec
 
-/-! ### 8. Proof of `writeHintsExtendingSpec` (`stateful-layer-m6.md` §5.2 I, `foldin-joint-m6.md`) -/
+/-! ### 8. Proof of `writeHintsExtendingSpec` -/
 
 namespace HintsExtendingProof
 

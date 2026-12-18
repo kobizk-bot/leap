@@ -6,7 +6,7 @@
   con-leche's own expectations from `tests/e2e-expected.txt`. Where con-leche gives no
   verdict (it declines, times out or crashes) we must decline or run out of time or memory too.
   A fixture in `tests/conleche/` stands in for con-leche's of the same name: the same input exported
-  by Lean 4.35, whose Nat definitions the checker's native arithmetic recognizes.
+  by the pinned Lean, whose Nat definitions the checker's native arithmetic recognizes.
 - `catalog/`: langbench-eval's soundness-bug witnesses. Safe False proofs must be rejected; `catalog-acceptances.tsv` identifies accepted inputs whose False claims are unsafe or partial.
 - `official-findings/`: inputs the official kernel wrongly accepts, which must be rejected.
 - `unsafe-inductive/`: reduced unsafe inductive blocks exported from Lean.
@@ -15,10 +15,8 @@
 - `reserved/`: declarations of the names with builtin meanings: `prelude.ndjson`, Init's canonical
   ones, must be accepted; the others declare a reserved name with the wrong kind or as unsafe or
   partial, and must be rejected.
-- `slices/`: valid proofs by computation from verification projects (`tests/slices/`, made by
-  `tests/slice.py`), which must be accepted within the timeout.
-- `known-limits/`: valid proofs this checker is known not to finish, each listed by name with its reason in
-  `tests/known-limits.tsv`. They must be accepted or run out of time or memory: a decline or a rejection fails.
+- `slices/`: standalone modular arithmetic, borrow and enumeration proofs exported from stock Lean.
+- `lean-deviations/`: a conversion that depends on unfolding an opaque theorem in Lean.
 
 A rejected input that declares unsafe or partial constants may be declined instead: this
 checker does not vouch for unsafe code, and declining does not accept it.
@@ -60,8 +58,6 @@ ACCEPT, REJECT, DECLINE, NO_VERDICT = {"0"}, {"1"}, {"2"}, {"2", "timeout", "out
 # con-leche's exit codes: 0 accept, 1 reject, 2 decline, 3 malformed input, 124 timeout, 134 crash.
 CONLECHE_OUTCOMES = {"0": ACCEPT, "1": REJECT, "2": NO_VERDICT, "3": REJECT, "124": NO_VERDICT, "134": NO_VERDICT}
 # "accept-or-no-verdict" is for valid proofs near the 30 s cap where con-leche hits a resource limit.
-# A known limit may be reached, but no verdict other than acceptance may be given.
-KNOWN_LIMIT = ACCEPT | {"timeout", "out-of-memory"}
 DEVIATION_OUTCOMES = {"accept": ACCEPT, "reject": REJECT, "decline": DECLINE, "accept-or-no-verdict": ACCEPT | NO_VERDICT}
 
 
@@ -88,14 +84,14 @@ def arena_cases():
             yield expected, f"arena/{path.relative_to(exports)}", path, timeout
 
 
-def conleche_cases():
+def conleche_cases(root):
     if CONLECHE is None:
         return
-    ours = {path.name for path in (ROOT / "tests/conleche").glob("*.ndjson")}
+    ours = {path.name for path in (root / "conleche").glob("*.ndjson")}
     for line in (CONLECHE / "tests/e2e-expected.txt").read_text().splitlines():
         if line and not line.startswith("#"):
             code, name = line.split()
-            path = ROOT / "tests/conleche" / name
+            path = root / "conleche" / name
             if not path.exists():
                 path = CONLECHE / "tests/e2e" / name
             if not path.exists():
@@ -128,43 +124,14 @@ def rejected_cases():
         sys.exit(f"acceptance expectations for missing catalog fixtures: {sorted(accepted)}")
 
 
-def slice_cases():
-    for path in fixtures((ROOT / "tests/slices").glob("*.ndjson.gz"), ROOT / "tests/slices"):
-        yield ACCEPT, f"slices/{path.name}", path, TIMEOUT
-
-
-def known_limit_cases():
-    folder = ROOT / "tests/known-limits"
-    listed = set()
-    for line in (ROOT / "tests/known-limits.tsv").read_text().splitlines():
-        if line and not line.startswith("#"):
-            name, _reason = line.split("\t")
-            listed.add(name)
-    present = {path.name for path in folder.iterdir()}
-    if listed != present:
-        sys.exit(f"known limits listed without a fixture: {sorted(listed - present)}; fixtures not listed: {sorted(present - listed)}")
-    for name in sorted(listed):
-        yield KNOWN_LIMIT, f"known-limits/{name}", folder / name, TIMEOUT
-
-
-def unsafe_inductive_cases():
-    for path in fixtures((ROOT / "tests/unsafe-inductive").glob("*.ndjson"), ROOT / "tests/unsafe-inductive"):
-        yield ACCEPT, f"unsafe-inductive/{path.name}", path, TIMEOUT
-
-
-def mutual_definition_cases():
-    for path in fixtures((ROOT / "tests/mutual-definitions").glob("*.ndjson"), ROOT / "tests/mutual-definitions"):
-        yield ACCEPT, f"mutual-definitions/{path.name}", path, TIMEOUT
-
-
-def malformed_cases():
-    for path in fixtures((ROOT / "tests/malformed-input").glob("*.ndjson"), ROOT / "tests/malformed-input"):
-        yield REJECT, f"malformed-input/{path.name}", path, TIMEOUT
-
-
-def reserved_cases():
-    for path in sorted((ROOT / "tests/reserved").glob("*.ndjson")):
+def generated_cases(root):
+    for group, expected in (("slices", ACCEPT), ("unsafe-inductive", ACCEPT),
+                            ("mutual-definitions", ACCEPT), ("malformed-input", REJECT)):
+        for path in fixtures((root / group).glob("*.ndjson"), root / group):
+            yield expected, f"{group}/{path.name}", path, TIMEOUT
+    for path in fixtures((root / "reserved").glob("*.ndjson"), root / "reserved"):
         yield ACCEPT if path.name == "prelude.ndjson" else REJECT, f"reserved/{path.name}", path, TIMEOUT
+    yield REJECT, "lean-deviations/opaque-theorem-major.ndjson", root / "opaque-theorem-major.ndjson", TIMEOUT
 
 
 def parse_insns(perf_path):
@@ -241,10 +208,9 @@ def load_deviations():
 
 def cases():
     deviations = load_deviations()
-    raw = [
-        *arena_cases(), *conleche_cases(), *rejected_cases(),
-        *slice_cases(), *known_limit_cases(), *unsafe_inductive_cases(), *mutual_definition_cases(), *malformed_cases(), *reserved_cases(),
-    ]
+    generator = ROOT / "tests/fixtures/generate.py"
+    root = Path(subprocess.check_output([sys.executable, "-B", generator], text=True).strip()) / "tests"
+    raw = [*arena_cases(), *conleche_cases(root), *rejected_cases(), *generated_cases(root)]
     out = []
     for expected, name, path, timeout in raw:
         expected = deviations.pop(name, expected)

@@ -5,7 +5,7 @@ Usage: check-guard-drops.py ELABORATED.llbc
 
 ELABORATED.llbc is Charon's image of the kernel at the drop-elaborated MIR stage (`--mir elaborated`): a guard moved into
 a call leaves no drop behind, and every remaining drop is one rustc executes.
-A Mutex's host cell learns its protected value when the guard drops (host-interface.md, the `unlock` row), and the
+A Mutex's host cell learns its protected value when the guard drops, and the
 generator wires calls to `page_cache::unlock` to that row. So on every returning path a guard reaches `unlock`.
 
 A type owns a guard when it is a `MutexGuard`, or an array or slice of a type that owns one, or a type whose type

@@ -33,7 +33,7 @@ Provides the reading-level theorems over `Model.Reads`:
 namespace Model
 
 open Metalean Metalean.Checker.Value CategoryTheory Leap.EndStatement
-open Layered.Check (localTeleMap head_map_famAxPrefix_inj)
+open Layered.Check (localTeleMap)
 open Leap.SessionTheory
 
 /-! ### 1. Context/Substitution Equivalence and `Reads` Uniqueness in Well-Formed Environments -/
@@ -1695,7 +1695,7 @@ theorem reads_instTerms {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
       rw [hpsEq] at hsty2
       exact .proj hco hdec huniq hlt hfi (ihs hΓ₁ hsub hbase hs hsTy) hsty2 (fun _ => trivial) hgp
 
-/-- **S1 (`reads_specialize_dexpr`, IT §7.3):** Given a stored container former or constructor tree
+/-- **S1 (`reads_specialize_dexpr`):** Given a stored container former or constructor tree
 `stored` reading as `cparams.pi body` in `E₀` (closed over `psC`), its specialization
 `peelPis np_c` + `copyLevels psC rawUs` + `instTerms ds 0` reads in any well-formed extension `E₁`
 at `Γ_base` as `((body.map ext.sigs){us}).subst δ`. -/
@@ -2449,7 +2449,7 @@ private theorem reads_collapse_gen_proj (P : Pred) {ℓ₀ k : Nat} {fe : Former
         hsty_col (fun _ => trivial) hgp0
     | _ => cases hrcEq
 
-/-- **IT §4 R2 / C3 (`reads_collapse_gen`):** Any typed `Reads` derivation in `fe.expEnv` of a clean
+/-- **R2 / C3 (`reads_collapse_gen`):** Any typed `Reads` derivation in `fe.expEnv` of a clean
 tree (avoiding all family names, closed at `d`, with every free local sent to a variable by `σ`)
 descends along `formerCollapseInst P fe` + `(σ, τ)` into `P.E`. -/
 theorem reads_collapse_gen (P : Pred) {ℓ₀ k : Nat} {fe : FormerEv P.E ℓ₀ k}

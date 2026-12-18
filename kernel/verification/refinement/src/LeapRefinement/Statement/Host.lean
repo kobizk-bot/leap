@@ -77,8 +77,8 @@ def ReturnPairing (log : List (Label A p)) : Prop :=
       ∀ l' ∈ inner, l'.activation = l.activation → l'.isABI = false)
 
 /-- A receiver handle (`D.retiredOnUnwind c`, i.e. the affected `Input`) of a call that left
-unwound is not passed to any later public call (`kernel-end-statement.md:589, 703`;
-`kernel-end-statement-leap.md` Part 2 row 11). Other handles (such as a shared `Checkpoint` token
+unwound is not passed to any later public call (`kernel-end-statement-leap.md`).
+Other handles (such as a shared `Checkpoint` token
 on `commitCp`) keep their normal discipline, caller `dropPublic` of any live handle (including the
 retired `Input` or a live shared token) remains admitted, and moved handles remain non-`Live` under
 `Borrowing` (so neither a later call nor `dropPublic` can use them). -/

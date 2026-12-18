@@ -85,7 +85,7 @@ build_pgo() {
     RUSTFLAGS="-Ctarget-cpu=native -Cprofile-generate=$profile" cargo build --release --locked --target-dir "$target/pgo-generate"
     # Drop build-script profiles written during cargo build so only the kernel's training run enters merged.profdata.
     rm -f "$profile"/*.profraw
-    gzip -dc pgo/init-prelude.ndjson.gz > "$pwork/init-prelude.ndjson"
+    elan run --install "$(cat verification/refinement/lean-toolchain)" leanexport Init.Prelude > "$pwork/init-prelude.ndjson"
     KERNEL_THREADS=1 "$target/pgo-generate/release/leap-kernel" < "$pwork/init-prelude.ndjson" >/dev/null
     "$profdata" merge --text -o "$pwork/merged.txt" "$profile"
     # Work around corrupted >1e9 IR-PGO counter blocks (log each dropped block and the max surviving counter).

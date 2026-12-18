@@ -8,10 +8,10 @@ module
 public import Metalean.Checker.Value.Raw
 
 /-!
-# Declarative Specification of Declaration Admission (`ideas/kernel-soundness/inductive-admission.md`)
+# Declarative Specification of Declaration Admission (`lab/ideas/kernel-soundness/inductive-admission.md`)
 
 States the source-level admission specification directly on submitted `Export.Decl` terms,
-one clause per step of `ideas/kernel-soundness/inductive-admission.md` §§1–13:
+one clause per step of `lab/ideas/kernel-soundness/inductive-admission.md` §§1–13:
 
 - Step 1 (`AdmitStep1Decl`, `AdmitStep1Ind`): names, safety, `_nested` table invariant,
   generated-rule omission closure, and permanent reservation of omitted recursor names.
@@ -64,9 +64,9 @@ namespace Metalean.Checker.Value
 open Lean (Name)
 open Fast (FLevel)
 
-/-! ### Step 1: Names, safety, reservation, and `_nested` invariant (`ideas/kernel-soundness/inductive-admission.md` §1) -/
+/-! ### Step 1: Names, safety, reservation, and `_nested` invariant (`lab/ideas/kernel-soundness/inductive-admission.md` §1) -/
 
-/-- No `_nested`-rooted name is present anywhere in `table` (`ideas/kernel-soundness/inductive-admission.md` §1). -/
+/-- No `_nested`-rooted name is present anywhere in `table` (`lab/ideas/kernel-soundness/inductive-admission.md` §1). -/
 def TableNoNested (table : Std.HashMap Name KBinding) : Prop :=
   ∀ nm b, table.get? nm = some b → hasRootName "_nested" nm = false
 
@@ -109,7 +109,7 @@ def AdmitStep1Decl (table : Std.HashMap Name KBinding) : Export.Decl → Prop
     table.get? c.name = none
   | .«inductive» _ _ _ => False
 
-/-- Step 1 specification for an inductive block (`ideas/kernel-soundness/inductive-admission.md` §1):
+/-- Step 1 specification for an inductive block (`lab/ideas/kernel-soundness/inductive-admission.md` §1):
 - `TableNoNested table` and `TableNoNested table'`;
 - nonempty block, uniformly safe across all families, constructors, and recursors;
 - duplicate-free shared universe parameters across all families and constructors, and duplicate-free
@@ -165,7 +165,7 @@ def AdmitStep1Ind (table table' : Std.HashMap Name KBinding) (kI : KInductive)
       ∃ depName, recTargetName first sortNames dep = some depName ∧ depName ∈ suppliedRecNames) ∧
   (∀ rn ∈ omittedRecNames, table'.get? rn = some .reserved)
 
-/-! ### Step 2: Former telescope and shared parameters (`ideas/kernel-soundness/inductive-admission.md` §2) -/
+/-! ### Step 2: Former telescope and shared parameters (`lab/ideas/kernel-soundness/inductive-admission.md` §2) -/
 
 /-- Step 2 specification for an inductive block in predecessor `E₀` (`st`), pinned to the
 installed `kI` components (`kI.nlevels`, `kI.params`, `kI.level`, `kI.indices`):
@@ -212,7 +212,7 @@ def AdmitStep2Formers {ζ₀ : Sigs} (st : RawState) (E₀ : Env ζ₀) (kI : KI
         KExpr.Denotes E₀ ℓ 0 (kPiTele kI.params (.sort .zero)) pTeleC' ∧
         E₀[.nil] ⊢ cTele' ≡ pTeleC' typ)
 
-/-! ### Step 3: Uniformity (`ideas/kernel-soundness/inductive-admission.md` §3) -/
+/-! ### Step 3: Uniformity (`lab/ideas/kernel-soundness/inductive-admission.md` §3) -/
 
 /-- Step 3 specification: every original constructor type as written (including parameter domains
 and dead `let`s) satisfies the exact syntactic uniformity walk `checkUniform` (including
@@ -223,7 +223,7 @@ def AdmitStep3Uniformity (types : List Export.InductiveType) (ctors : List Expor
   let sortNames := types.map (·.name)
   ∀ c ∈ ctors, checkUniform sortNames first.levelParams first.numParams 0 c.type = true
 
-/-! ### Step 4: Constructor telescope, result, and staged worlds `F` & `C` (`ideas/kernel-soundness/inductive-admission.md` §4) -/
+/-! ### Step 4: Constructor telescope, result, and staged worlds `F` & `C` (`lab/ideas/kernel-soundness/inductive-admission.md` §4) -/
 
 /-- Step 4 specification:
 - every original constructor has declared `induct`/`cidx`/`numParams`, `np + c.numFields` literal
@@ -305,9 +305,9 @@ def AdmitStep4CtorShape (st st' : RawState) (kI : KInductive)
           KExpr.Denotes E_C expectedNl 0 expRecTyC expC ∧
           E_C[.nil] ⊢ rtyC ≡ expC typ)))
 
-/-! ### Step 5: Positivity & field exchange in `F_temp` (`ideas/kernel-soundness/inductive-admission.md` §5) -/
+/-! ### Step 5: Positivity & field exchange in `F_temp` (`lab/ideas/kernel-soundness/inductive-admission.md` §5) -/
 
-/-- Pure source-level Step 5 positivity trace (`ideas/kernel-soundness/inductive-admission.md` §5):
+/-- Pure source-level Step 5 positivity trace (`lab/ideas/kernel-soundness/inductive-admission.md` §5):
 records every `exposeHead` (β/ζ/δ) contraction, every `clean(dom)` check on exposed `Π` domains
 BEFORE annotation stripping, and every `clean(i_j)` check on exposed active-head indices as they
 stand, with no evaluation/readback anywhere on the classification path. -/
@@ -603,7 +603,7 @@ def AdmitStep5Positivity (st st' : RawState) (kI : KInductive)
               hasOccActive sortNames ix = false ∧
               independentRec nTot earlierRec 0 ix = true)
 
-/-! ### Step 6: Nested-occurrence discovery & specialization (`ideas/kernel-soundness/inductive-admission.md` §6) -/
+/-! ### Step 6: Nested-occurrence discovery & specialization (`lab/ideas/kernel-soundness/inductive-admission.md` §6) -/
 
 /-- Recursive semantic witness for §6 typing of dropped container arguments `d_j` against the
 earlier container's instantiated parameter telescope `A_j{auxLs}[d_{<j}]` in `E_F[ΔP]`. -/
@@ -680,7 +680,7 @@ def AdmitStep6NestedDiscovery (st : RawState) (kI : KInductive)
         DroppedArgsTypedInF E_F ΔP (fun j => ⟦rlsAux j⟧) Fin.elim0
           (kIa.params.toList.zip spec.paramsInF.toList))
 
-/-! ### Step 7: Auxiliary keys, contiguous siblings & conservative guards (`ideas/kernel-soundness/inductive-admission.md` §7) -/
+/-! ### Step 7: Auxiliary keys, contiguous siblings & conservative guards (`lab/ideas/kernel-soundness/inductive-admission.md` §7) -/
 
 /-- Step 7 specification:
 - Discovered auxiliary keys are pairwise distinct under exact structural `RawAuxKey` equality
@@ -717,7 +717,7 @@ def AdmitStep7KeysAndPresentation (st : RawState) (kI : KInductive)
     (∀ g ∈ disc.groups.toList, groupHasOwnPrefix g = false) ∧
     ordinaryGroupsAcyclic disc.groups disc.auxReplaced = true
 
-/-! ### Step 8: Universes, stored bodies & elimination (`ideas/kernel-soundness/inductive-admission.md` §8) -/
+/-! ### Step 8: Universes, stored bodies & elimination (`lab/ideas/kernel-soundness/inductive-admission.md` §8) -/
 
 /-- Recursive semantic witness for §8.2 global field-sort disjunction (`L ≡ 0 ∨ b ≤ L`, NOT the
 weaker pointwise `imax b L ≤ L`) on every field domain in a constructor telescope `fields`
@@ -734,7 +734,7 @@ def FieldSortsBoundedInFTemp {ζFt : Sigs} (stFtemp : RawState) (E_Ftemp : Env �
       ((⟦rL⟧ : Level lps.length) = Level.zero ∨ u ≤ ⟦rL⟧) ∧
       FieldSortsBoundedInFTemp stFtemp E_Ftemp lps rL (Γ.snoc A) rest
 
-/-- Step 8 specification (`ideas/kernel-soundness/inductive-admission.md` §8):
+/-- Step 8 specification (`lab/ideas/kernel-soundness/inductive-admission.md` §8):
 1. Common semantic result level `L = kI.level` (with `FLevel.Denotes kI.level rL`):
    - Primary formers already denote `Π P I_s, Sort kI.level` in `E₀` (`AdmitStep2Formers`);
    - Every auxiliary view `kaux ∈ kI.auxSorts` (including 0-constructor views) references an
@@ -747,7 +747,7 @@ def FieldSortsBoundedInFTemp {ζFt : Sigs} (stFtemp : RawState) (E_Ftemp : Env �
 3. Supplied-recursor agreement with `kI.largeElim` (`only_prop = !kI.largeElim`) and `kI.isK`:
    every supplied recursor agrees on `levelParams.length` and `k`. Note: this conjunct is relative
    to the positional `kI.largeElim`/`kI.isK` decision and is vacuous when `recs = []`; independent
-   source-level correspondence on written fields remains open in `ideas/kernel-soundness/inductive-admission.md`. -/
+   source-level correspondence on written fields remains open in `lab/ideas/kernel-soundness/inductive-admission.md`. -/
 def AdmitStep8Universes (st : RawState) (kI : KInductive)
     (types : List Export.InductiveType) (ctors : List Export.Constructor)
     (recs : List Export.Recursor) : Prop :=
@@ -781,9 +781,9 @@ def AdmitStep8Universes (st : RawState) (kI : KInductive)
       r.levelParams.length = (if kI.largeElim then ℓ + 1 else ℓ) ∧
       r.k = kI.isK)
 
-/-! ### Step 9: Metadata and record identity (`ideas/kernel-soundness/inductive-admission.md` §9) -/
+/-! ### Step 9: Metadata and record identity (`lab/ideas/kernel-soundness/inductive-admission.md` §9) -/
 
-/-- Step 9 specification (`ideas/kernel-soundness/inductive-admission.md` §9):
+/-- Step 9 specification (`lab/ideas/kernel-soundness/inductive-admission.md` §9):
 - `isRec` and `isReflexive` equal `computeIndFlags` over all expanded primary and copied auxiliary
   constructors before positivity WHNF;
 - Every primary family, constructor, and supplied recursor metadata field (counts, lists, `k`,
@@ -827,9 +827,9 @@ def AdmitStep9Metadata (st st' : RawState) (kI : KInductive)
         ∀ (i : Nat) (rule : Export.RecursorRule), r.rules[i]? = some rule →
           expectedCtors[i]? = some (rule.ctor, rule.nfields))
 
-/-! ### Step 10: Canonical recursor generation, restoration, `C`/`R₀` typing & `eqProjExpr` (`ideas/kernel-soundness/inductive-admission.md` §10) -/
+/-! ### Step 10: Canonical recursor generation, restoration, `C`/`R₀` typing & `eqProjExpr` (`lab/ideas/kernel-soundness/inductive-admission.md` §10) -/
 
-/-- Step 10 specification (`ideas/kernel-soundness/inductive-admission.md` §10):
+/-- Step 10 specification (`lab/ideas/kernel-soundness/inductive-admission.md` §10):
 - `generateBlockRecs` succeeds on the expanded block `(disc, auxKSpecs, kI, metaOrders)`, verifying
   capture-avoiding restoration of every primary constructor body against its original submission
   and producing `genPkg : GenRecPackage` free of `_nested` names;
@@ -902,7 +902,7 @@ def AdmitStep10RecursorGen (st st' : RawState) (kI : KInductive)
             rule.nfields = genRule.nfields ∧
             eqProjExpr r.levelParams genPkg.elimLvls rule.rhs genRule.rhs = true)
 
-/-! ### Step 11: Level representation and semantic substitution soundness (`ideas/kernel-soundness/inductive-admission.md` §11) -/
+/-! ### Step 11: Level representation and semantic substitution soundness (`lab/ideas/kernel-soundness/inductive-admission.md` §11) -/
 
 private theorem isNotZeroExportLevel_eval (ν : Name → Nat) :
     ∀ l : Export.Level, isNotZeroExportLevel l = true → 0 < evalExportLevel ν l
@@ -1005,7 +1005,7 @@ private theorem mkIMaxExport_eval (ν : Name → Nat) (a b : Export.Level) :
           split <;> omega
         · simp [evalExportLevel]
 
-/-- Step 11 semantic valuation soundness (`ideas/kernel-soundness/inductive-admission.md` §11):
+/-- Step 11 semantic valuation soundness (`lab/ideas/kernel-soundness/inductive-admission.md` §11):
 simultaneous level specialization `instExportLevel` (with positional unchanged-child preservation
 and smart-constructor normalization on changed nodes) preserves `evalExportLevel` identically for
 every valuation `ν : Name → Nat`. -/
@@ -1035,9 +1035,9 @@ theorem instExportLevel_eval (srcLps dstLps : List Name) (σ : Name → Export.L
         instExportLevel_eval srcLps dstLps σ ν a, instExportLevel_eval srcLps dstLps σ ν b]
       simp [evalExportLevel]
 
-/-! ### Step 12: The quotient package (`ideas/kernel-soundness/inductive-admission.md` §12) -/
+/-! ### Step 12: The quotient package (`lab/ideas/kernel-soundness/inductive-admission.md` §12) -/
 
-/-- Step 12 specification (`ideas/kernel-soundness/inductive-admission.md` §12): sequential admission of
+/-- Step 12 specification (`lab/ideas/kernel-soundness/inductive-admission.md` §12): sequential admission of
 `Quot`, `Quot.mk`, `Quot.lift`, and `Quot.ind` with exact name, duplicate-free level parameters
 of arities `(1, 1, 2, 1)`, canonical `eqProjExpr` signature, prerequisite chain
 `Eq → Quot → Quot.mk → {Quot.lift, Quot.ind}`, and structural verification of the earlier `Eq`
@@ -1091,9 +1091,9 @@ def AdmitStep12Quotient (st st' : RawState) (c : Export.ConstantDecl) (kind : Ex
       st'.kE = st.kE ∧
       st'.table = st.table.insert c.name (.quot qpos .ind)
 
-/-! ### Step 13: Reserved builtin packages (`ideas/kernel-soundness/inductive-admission.md` §13) -/
+/-! ### Step 13: Reserved builtin packages (`lab/ideas/kernel-soundness/inductive-admission.md` §13) -/
 
-/-- Step 13 specification (`ideas/kernel-soundness/inductive-admission.md` §13): unconditional enforcement of the
+/-- Step 13 specification (`lab/ideas/kernel-soundness/inductive-admission.md` §13): unconditional enforcement of the
 single-source 23-name `reservedBuiltinManifest` across every candidate declaration kind, including
 all generated (supplied and omitted) inductive recursor names. -/
 def AdmitStep13ReservedBuiltins (numNested : Nat) : Export.Decl → Prop

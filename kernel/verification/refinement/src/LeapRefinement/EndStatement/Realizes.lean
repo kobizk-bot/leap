@@ -4,10 +4,11 @@ public import LeapRefinement.EndStatement.Syntax
 public import SessionTheory.DiscoverRun
 
 /-!
-# End Statement §3: Declarations, Inductive Blocks, `Realizes`, `CatalogueEq`, and `AxiomLedger`
+# End Statement: Declarations, Inductive Blocks, `Realizes`, `CatalogueEq`, and `AxiomLedger`
 
-Transcribes `ideas/kernel-end-statement.md` §§3.1–3.3 for M1–M3 (`HistoryCut` has `.fresh`
-and `.snoc` only; M4 `.loaded`/`.imported` cuts and `BaseEq`/`ReplayEq` enter with M4).
+Declarations, inductive blocks, `Realizes`, `CatalogueEq`, and `AxiomLedger` for M1–M3
+(`HistoryCut` has `.fresh` and `.snoc` only; `.loaded`/`.imported` cuts and `BaseEq`/`ReplayEq`
+belong to M4).
 -/
 
 @[expose] public section
@@ -16,7 +17,7 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Metalean Metalean.Checker.Value CategoryTheory
 
-/-! ### §3.1 Structural syntax comparison across arenas -/
+/-! ### Structural syntax comparison across arenas -/
 
 /-- Installed-row safety predicate `SafeDecl(d) := ¬d.unsafe_ ∧ ¬d.partial` (`env.rs:84-92`). -/
 def SafeDecl (d : Kernel.env.Decl) : Prop :=
@@ -87,7 +88,7 @@ inductive ExprTreeEq (a₁ a₂ : CapturedArenas) : U32 → U32 → Prop where
       a₁.nodes e₁.val = some (.Str s₁) → a₂.nodes e₂.val = some (.Str s₂) →
       s₁ = s₂ → ExprTreeEq a₁ a₂ e₁ e₂
 
-/-! ### Physical cut placements and exact `resolve` / `support` binding equations (§2.1) -/
+/-! ### Physical cut placements and exact `resolve` / `support` binding equations -/
 
 /-- All installed `(rowKey, occurrence, decl, postArenas)` rows accumulated along an M1–M3
 `HistoryCut` in installation order. -/
@@ -99,8 +100,7 @@ def cutNamedRows : HistoryCut → List (U32 × Occurrence × Kernel.env.Decl × 
       (k, { epoch := ev.epoch, eventIdx := ev.captured.eventIdx, rowInBlock := pos },
         d, ev.rows.postArenas)
 
-/-- Exact physical resolution and reserved-spelling support equations `BindingTableAt`
-(`ideas/kernel-end-statement.md` §2.1):
+/-- Exact physical resolution and reserved-spelling support equations `BindingTableAt`:
 - `B.resolve slot = some occ` iff `occ` is an installed placement in `cutNamedRows h` whose
   structural name equals `slot`'s `NameKeyDenotes` in `sc.arenas`.
 - `B.support k = some occ` iff `k ∈ fixedSpellings` and `occ` is an installed placement in
@@ -124,7 +124,7 @@ def BindingTableAt (h : HistoryCut) (sc : ReadScope) {ζ : Sigs} {E : Env ζ}
 def ScopeResolveEq (h : HistoryCut) (W : World) : Prop :=
   ∀ (sc : ReadScope), sc.stage = .completed → BindingTableAt h sc (W.atScope sc)
 
-/-! ### §3.1 Duplicate comparator (`sigEq`, `formerEq`, `ctorEq`, `single`, `duplicate`, lines 349–373) -/
+/-! ### Duplicate comparator (`sigEq`, `formerEq`, `ctorEq`, `single`, `duplicate`, lines 349–373) -/
 
 /-- Safety `(unsafe, partial)` flag pair for a submitted `declaration.Safety`. -/
 def safetyFlags : Kernel.declaration.Safety → Bool × Bool
@@ -136,7 +136,7 @@ def safetyFlags : Kernel.declaration.Safety → Bool × Bool
 def declFlags (r : Kernel.env.Decl) : Bool × Bool :=
   (r.unsafe_, r.«partial»)
 
-/-- Extract `(induct, nparams, nfields, unsafe)` for `ctorEq` (`ideas/kernel-end-statement.md` line 373):
+/-- Extract `(induct, nparams, nfields, unsafe)` for `ctorEq`:
 from `r.identity` when it is `.Constructor`, otherwise from `r.kind` when `.Constructor` and `r.unsafe_`. -/
 def constructorFields (r : Kernel.env.Decl) : Option (U32 × Usize × Usize × Bool) :=
   match r.identity with
@@ -146,21 +146,21 @@ def constructorFields (r : Kernel.env.Decl) : Option (U32 × Usize × Usize × B
     | .Constructor ind np nf => some (ind, np, nf, r.unsafe_)
     | _ => none
 
-/-- Exact `sigEq` for duplicate comparison (`ideas/kernel-end-statement.md` line 350). -/
+/-- Exact `sigEq` for duplicate comparison. -/
 def dupSigEq (arenas : CapturedArenas) (s : Kernel.declaration.Signature)
     (r : Kernel.env.Decl) : Prop :=
   s.«name» = r.«name» ∧
   s.params.val = r.params.val ∧
   ExprTreeEq arenas arenas s.ty r.ty
 
-/-- Canonical quotient primitive signature formula matching `ideas/inductive-admission.md:279-298`. -/
+/-- Canonical quotient primitive signature formula matching `lab/ideas/kernel-soundness/inductive-admission.md:279-298`. -/
 def QuotKindMatches : Kernel.declaration.QuotientKind → KQuotKind × String
   | .«Type»      => (.type, "type")
   | .Constructor => (.mk,   "ctor")
   | .Lift        => (.lift, "lift")
   | .Induction   => (.ind,  "ind")
 
-/-- Exact `formerEq` for duplicate inductive comparison (`ideas/kernel-end-statement.md` lines 351–353). -/
+/-- Exact `formerEq` for duplicate inductive comparison. -/
 def dupFormerEq (arenas : CapturedArenas) (b : Kernel.declaration.InductiveBlock)
     (i : Kernel.declaration.Inductive) (r : Kernel.env.Decl) : Prop :=
   dupSigEq arenas i.signature r ∧
@@ -172,7 +172,7 @@ def dupFormerEq (arenas : CapturedArenas) (b : Kernel.declaration.InductiveBlock
     allVec.val = (b.types.val.map fun t => t.signature.«name») ∧
     r.identity = some (.Inductive np ni ctorsVec allVec nested recursive reflexive i.unsafe_)
 
-/-- Exact `ctorEq` for duplicate inductive comparison (`ideas/kernel-end-statement.md` lines 354–355). -/
+/-- Exact `ctorEq` for duplicate inductive comparison. -/
 def dupCtorEq (arenas : CapturedArenas) (b : Kernel.declaration.InductiveBlock)
     (i : Kernel.declaration.Inductive) (c : Kernel.declaration.Constructor)
     (r : Kernel.env.Decl) : Prop :=
@@ -183,8 +183,8 @@ def dupCtorEq (arenas : CapturedArenas) (b : Kernel.declaration.InductiveBlock)
     nf.val = c.fields.val ∧
     constructorFields r = some (i.signature.«name», np, nf, c.unsafe_)
 
-/-- Exact `single` comparator for non-block duplicate declarations (`ideas/kernel-end-statement.md`
-lines 356–364). `fpRel v f` states that the 128-bit structural fingerprint of `v` in the pre-call
+/-- Exact `single` comparator for non-block duplicate declarations. `fpRel v f` states that the
+128-bit structural fingerprint of `v` in the pre-call
 input equals `f`. -/
 def dupSingle (arenas : CapturedArenas) (fpRel : U32 → U128 → Prop)
     (d : Kernel.declaration.Declaration) (r : Kernel.env.Decl) : Prop :=
@@ -210,7 +210,7 @@ def dupSingle (arenas : CapturedArenas) (fpRel : U32 → U128 → Prop)
   | .Inductive _ | .MutualDefinitions _ _ => False
 
 /-- Exact pre-call membership and pending/settled status check for one duplicate `InstalledEntry`
-against settled history `H` and pending queue `Q` (`ideas/kernel-end-statement.md` §3.1 & §4.1). -/
+against settled history `H` and pending queue `Q`. -/
 def EntryStatusInCut (H : HistoryCut) (Q : List SubmittedRecord) (e : InstalledEntry) : Prop :=
   if e.settled then
     ∃ arenas, (e.key, e.occ, e.decl, arenas) ∈ cutNamedRows H
@@ -219,7 +219,7 @@ def EntryStatusInCut (H : HistoryCut) (Q : List SubmittedRecord) (e : InstalledE
       sub.rows.rows[pos]? = some (e.key, e.decl) ∧
       e.occ = { epoch := sub.epoch, eventIdx := sub.captured.eventIdx, rowInBlock := pos }
 
-/-- Exact `duplicate(P, d, os)` comparator (`ideas/kernel-end-statement.md` lines 365–371):
+/-- Exact `duplicate(P, d, os)` comparator:
 - nonempty duplicate-free submitted member keys `ks = submittedPrimaryNames d`;
 - exact ordered full membership `existing.map InstalledEntry.key = ks` (refuting partial overlaps
   and omissions);
@@ -252,9 +252,8 @@ def InstalledSigMatches (preArenas postArenas : CapturedArenas)
   List.Forall₂ (NameHandleEq preArenas.keys postArenas.keys) sig.params.val d.params.val ∧
   ExprTreeEq preArenas postArenas sig.ty d.ty
 
-/-- Exact structural fresh-row check `ExactFreshRows` (`ideas/kernel-end-statement.md` §4.1
-lines 485 & 495, §3.2 ordinals lines 390–395):
-nonempty distinct submitted keys, empty `removed`, unique canonical §3.2 role order with every
+/-- Exact structural fresh-row check `ExactFreshRows`: nonempty distinct submitted keys, empty
+`removed`, unique canonical role order with every
 expected public role occupied once (matching exact `Kind`, `Identity`, flags, and common `nested`
 count read from retained former metadata) and zero extra keys. -/
 def ExactFreshRows (preArenas : CapturedArenas) (fpRel : U32 → U128 → Prop)
@@ -379,7 +378,7 @@ def ExactFreshRows (preArenas : CapturedArenas) (fpRel : U32 → U128 → Prop)
 
 /-- Preservation of epoch seed, composed `aboveSeed` prefix arrow, old coordinates, and old
 decorations across a world extension `W₀ → W₁` with prefix arrow `ext : W₀.E.as ⟶ W₁.E.as`,
-uniformly across all read scopes (§3.1 & §3.3). -/
+uniformly across all read scopes. -/
 def BindingsExtend (W₀ W₁ : World) (ext : W₀.E.as ⟶ W₁.E.as)
     (added : List (Occurrence × RoleCoord (ζ := W₁.ζ))) : Prop :=
   W₁.ζseed = W₀.ζseed ∧
@@ -395,9 +394,9 @@ def BindingsExtend (W₀ W₁ : World) (ext : W₀.E.as ⟶ W₁.E.as)
     (∀ {ι} (η : Head W₀.ζ (.inductive ι)) (d : IndBlockDecor W₀.E η),
       B₀.indDecor η = some d → B₁.indDecor (η.map ext.sigs) = some (d.map ext))
 
-/-- Exact family-stage binding table `FamilyStageTable` (`ideas/kernel-end-statement.md` §2.1 & §3.2):
+/-- Exact family-stage binding table `FamilyStageTable`:
 pins the single shared stage-`F` binding table `B_F` to `B₀` extended only
-by the submitted primary families `T_0, ..., T_{m-1}` at their §3.2 ordinals `0 .. m-1`. -/
+by the submitted primary families `T_0, ..., T_{m-1}` at their ordinals `0 .. m-1`. -/
 def FamilyStageTable {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as}
     (B₀ : BindingTable E₀ pre₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     (block : Kernel.declaration.InductiveBlock)
@@ -827,7 +826,7 @@ def peelRawLamsWithDoms (nodes : Nat → Option Kernel.expr_ast.Node) :
       (peelRawLamsWithDoms nodes k b).map fun (ds, body) => (d :: ds, body)
     | _ => none
 
-/-- Submitted inductive block correspondence (`ideas/kernel-end-statement.md` §3.2):
+/-- Submitted inductive block correspondence:
 uses one pinned family-stage binding table `B_F` (`FamilyStageTable`) shared across all constructors,
 `TypedFieldExchange`, and exact FIFO nested specialization closure `AuxDiscoverySpec`. -/
 structure SubmittedIndCorresp {ζ₀ : Sigs} (h : HistoryCut) (E₀ : Env ζ₀)
@@ -865,8 +864,7 @@ structure SubmittedIndCorresp {ζ₀ : Sigs} (h : HistoryCut) (E₀ : Env ζ₀)
   fieldExchanges : ∀ (s : ι.SortIdx) (c : Fin (ι.allNctors s)),
     TypedFieldExchange E₀ I decor s c
 
-/-- Pre-conversion oriented recursor rule RHS syntax check (`ideas/inductive-admission.md` §10,
-`ideas/kernel-end-statement.md` §3.2):
+/-- Pre-conversion oriented recursor rule RHS syntax check (`inductive-admission.md` §10):
 `genRhs[idx, c] := λ P M m f, m_{mi} f (λ x : Δ_1, r_{t_1}.{recLvls} P M m k_1(x) (f_{h_1} x)) ...`
 Checked directly on raw post-arena trees BEFORE conversion or use of the new ι rule:
 - Peels exact `nBinders = nparams + nMotives + nMinors + arity` `Node.Lam` binders (refutes `Sort 0`).
@@ -950,8 +948,8 @@ def OrientedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inducti
               arenas.nodes xNode.val = some (.Bound idxVal) ∧
               idxVal.val = ihArity - 1 - x.val))
 
-/-- Generated package correspondence (`ideas/kernel-end-statement.md` §3.2):
-- Exact §3.2 public role ordinals `[T_0..T_{m-1}, ctors..., T_0.rec..T_{m-1}.rec, T_0.rec_1..T_0.rec_N]`
+/-- Generated package correspondence:
+- Exact public role ordinals `[T_0..T_{m-1}, ctors..., T_0.rec..T_{m-1}.rec, T_0.rec_1..T_0.rec_N]`
   matching decoded names (`NameKeyDenotes`), kinds, arities, owner (both primary and auxiliary
   containers), `kFlag`, metadata, and `SafeDecl`.
 - Recursor signature checked in `stageCRules` and `.all`, matching `recrHeadSpecWithPerm`.
@@ -1072,9 +1070,9 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
               (E₀.snoc (.«inductive» I))[redexCtx] ⊢
                 (rhsExpr.wkClosed.apps allVars) ≡ satRedex : redexRet
 
-/-- Named weaker positional inductive clause (`PositionalInductiveOnlySound`, §3.2):
+/-- Named weaker positional inductive clause (`PositionalInductiveOnlySound`):
 ties `kI : KInductive` to the installed package's arities/counts, binds each recursor at its
-exact §3.2 ordinal row (preventing row reuse across families), checks recursor signature formation,
+exact ordinal row (preventing row reuse across families), checks recursor signature formation,
 and types every actual rule RHS at the public redex Π-type `publicRuleRedexPiType` of the installed
 decoration. -/
 structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
@@ -1142,10 +1140,9 @@ structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (
               installed.postArenas.levels psRec hnodup .nil (fun _ => none)
               rule.rhs rhsExpr redexPi
 
-/-! ### §3.1 `StepDecl` (full vs positional-only inductive clause) -/
+/-! ### `StepDecl` (full vs positional-only inductive clause) -/
 
-/-- Single-submission logical transition `StepDeclCore fullInd h ev W₀ W₁`
-(`ideas/kernel-end-statement.md` §§3.1–3.2):
+/-- Single-submission logical transition `StepDeclCore fullInd h ev W₀ W₁`:
 - Ties both `W₀` and `W₁` to their exact physical resolution/support tables via `ScopeResolveEq`.
 - Refuses fresh `MutualDefinitions _ .Safe` (`False`).
 - Flagged branch preserves `W₁.E = W₀.E` AND `BindingsExtend W₀ W₁ ext []` (preventing seed reset
@@ -1172,7 +1169,7 @@ def StepDeclCore (fullInd : Bool) (h : HistoryCut) (ev : SubmittedRecord) (W₀ 
   if isRefusedSafeMutual captured.decl then
     False
   else if !captured.submittedSafe then
-    -- Flagged rows (§3.1): zero logical entries, preserve seed/aboveSeed/bindings/decorations,
+    -- Flagged rows: zero logical entries, preserve seed/aboveSeed/bindings/decorations,
     -- structurally match installed flagged rows (unsafe inductives also install generated recursors).
     ∃ (hζ : W₁.ζ = W₀.ζ) (hE : HEq W₁.E W₀.E) (ext : W₀.E.as ⟶ W₁.E.as),
       HEq (Env.Prefix.refl (E := W₀.E)) ext ∧
@@ -1209,7 +1206,7 @@ def StepDeclCore (fullInd : Bool) (h : HistoryCut) (ev : SubmittedRecord) (W₀ 
           defs.val rows.rows
       | .Inductive blk =>
         -- Unsafe inductive blocks install every submitted former, constructor, and generated recursor
-        -- with exact §3.2 role structure and `unsafe_ = true`.
+        -- with exact role structure and `unsafe_ = true`.
         ExactFreshRows captured.preArenas (fun _ _ => True) (.Inductive blk) rows ∧
         (∀ r ∈ rows.rows, r.2.unsafe_ = true)
       | _ => False
@@ -1353,7 +1350,7 @@ def StepDeclCore (fullInd : Bool) (h : HistoryCut) (ev : SubmittedRecord) (W₀ 
         (ext : W₀.E.as ⟶ W₁.E.as),
         InductiveBlockWF W₀.E I ∧
         HEq (Env.Prefix.step (E₁ := W₀.E) (entry := .«inductive» I) .refl) ext ∧
-        -- Bind all `m + C + m + N` installed public roles at their exact §3.2 ordinals:
+        -- Bind all `m + C + m + N` installed public roles at their exact ordinals:
         let η₁ : Head W₁.ζ (.«inductive» ι) := hζ ▸ Head.here
         let formerAdded : List (Occurrence × RoleCoord (ζ := W₁.ζ)) :=
           (List.finRange ι.nsorts).map fun s =>
@@ -1387,14 +1384,14 @@ def StepDeclCore (fullInd : Bool) (h : HistoryCut) (ev : SubmittedRecord) (W₀ 
             PositionalIndCorresp W₀.E I B₁' decor block captured.preArenas rows)
     | _ => False
 
-/-- Full single-submission transition `StepDecl` (`ideas/kernel-end-statement.md` §§3.1–3.2). -/
+/-- Full single-submission transition `StepDecl`. -/
 def StepDecl (h : HistoryCut) (ev : SubmittedRecord) (W₀ W₁ : World) : Prop :=
   StepDeclCore true h ev W₀ W₁
 
-/-! ### §3.3 `Diagram`, `Realizes`, `CatalogueEq`, `AxiomLedger`, and `CutOK` -/
+/-! ### `Diagram`, `Realizes`, `CatalogueEq`, `AxiomLedger`, and `CutOK` -/
 
 /-- A `Diagram` assigns a `World` to each required M1–M3 `HistoryCut` in a predecessor-closed
-domain `inDom` (carrying the membership proof, inherited on every recursive predecessor, §3.3). -/
+domain `inDom` (carrying the membership proof, inherited on every recursive predecessor). -/
 structure Diagram where
   inDom : HistoryCut → Prop
   closed : ∀ h, inDom h →
@@ -1408,7 +1405,7 @@ def Diagram.get (D : Diagram) (h : HistoryCut) (hh : D.inDom h) : World :=
   D.world h hh
 
 /-- `FreshSeedEq W`: `seedEnv = E = punitEnv`, reflexive arrows, and completely empty public
-binding tables (`coord`, `resolve`, `support`, `indDecor` all `none` at every scope, §3.3). -/
+binding tables (`coord`, `resolve`, `support`, `indDecor` all `none` at every scope). -/
 def FreshSeedEq (W : World) : Prop :=
   W.ζseed = punitSigs ∧
   W.ζ = punitSigs ∧
@@ -1420,7 +1417,7 @@ def FreshSeedEq (W : World) : Prop :=
     (∀ k, (W.atScope sc).support k = none) ∧
     (∀ {ι} (η : Head W.ζ (.«inductive» ι)), (W.atScope sc).indDecor η = none)
 
-/-- `RealizesCore` (`ideas/kernel-end-statement.md` §3.3) for M1–M3: structural recursion on
+/-- `RealizesCore` for M1–M3: structural recursion on
 `HistoryCut` parameterized solely by `fullInd` (zero existential `baseWorld`/`replayRel`
 predicates). -/
 def RealizesCore (fullInd : Bool) (D : Diagram) : (h : HistoryCut) → D.inDom h → Prop
@@ -1430,11 +1427,11 @@ def RealizesCore (fullInd : Bool) (D : Diagram) : (h : HistoryCut) → D.inDom h
     RealizesCore fullInd D h hh' ∧
     StepDeclCore fullInd h ev (D.world h hh') (D.world (.snoc h ev) hh)
 
-/-- Full `Realizes` predicate (§3.3). -/
+/-- Full `Realizes` predicate. -/
 def Realizes (D : Diagram) (h : HistoryCut) (hh : D.inDom h) : Prop :=
   RealizesCore true D h hh
 
-/-- All safe installed occurrences introduced along a completed M1–M3 `HistoryCut` (§3.3). -/
+/-- All safe installed occurrences introduced along a completed M1–M3 `HistoryCut`. -/
 def safeOccurrences : HistoryCut → List Occurrence
   | .fresh _ => []
   | .snoc h ev =>
@@ -1453,7 +1450,7 @@ structure SafeAxiomEntry where
   decl : Kernel.env.Decl
   postArenas : CapturedArenas
 
-/-- All safe axiom entries retained along a completed M1–M3 `HistoryCut` (§3.3). -/
+/-- All safe axiom entries retained along a completed M1–M3 `HistoryCut`. -/
 def safeAxiomOccurrences : HistoryCut → List SafeAxiomEntry
   | .fresh _ => []
   | .snoc h ev =>
@@ -1472,7 +1469,7 @@ def safeAxiomOccurrences : HistoryCut → List SafeAxiomEntry
       else []
     safeAxiomOccurrences h ++ newAxs
 
-/-- `CatalogueEq D h` (`ideas/kernel-end-statement.md` §3.3):
+/-- `CatalogueEq D h`:
 - Every `atScope` binding table at `D[h]` shares the same `coord` AND `indDecor` maps.
 - `ScopeResolveEq h W`: `resolve` and `support` match the physical placements of `cutNamedRows h`.
 - `dom(B.coord) = safeOccurrences h`.
@@ -1510,7 +1507,7 @@ def CatalogueEq (D : Diagram) (h : HistoryCut) (hh : D.inDom h) : Prop :=
     | .quot, η =>
       ∃ o, (W.atScope sc).coord o = some (.quotTy η))
 
-/-- Bidirectional axiom ledger `AxiomLedger D h hh` (`ideas/kernel-end-statement.md` §3.3):
+/-- Bidirectional axiom ledger `AxiomLedger D h hh`:
 - Forward: every retained safe axiom entry `entry ∈ safeAxiomOccurrences h` corresponds to an
   `Entry.axiom` head `η` in `W.E` with matching arity, whose type equals the transport along
   `preIntro : WIntro.E.as ⟶ W.E.as` of its reading at its introducing predecessor world `WIntro`.
@@ -1540,7 +1537,7 @@ def AxiomLedger (D : Diagram) (h : HistoryCut) (hh : D.inDom h) : Prop :=
       entry.decl.params.val.length = nl ∧
       ∀ sc, (W.atScope sc).coord entry.occ = some (.const .axiom nl η))
 
-/-- `CutOK` (`ideas/kernel-end-statement.md` §3.3):
+/-- `CutOK`:
 a completed cut satisfies `Realizes`, `EnvWF`, `CatalogueEq`, and `AxiomLedger`. -/
 def CutOKCore (fullInd : Bool) (D : Diagram) (h : HistoryCut) (hh : D.inDom h) : Prop :=
   RealizesCore fullInd D h hh ∧
@@ -1548,7 +1545,7 @@ def CutOKCore (fullInd : Bool) (D : Diagram) (h : HistoryCut) (hh : D.inDom h) :
   CatalogueEq D h hh ∧
   AxiomLedger D h hh
 
-/-- Full `CutOK` predicate (§3.3). -/
+/-- Full `CutOK` predicate. -/
 def CutOK (D : Diagram) (h : HistoryCut) (hh : D.inDom h) : Prop :=
   CutOKCore true D h hh
 

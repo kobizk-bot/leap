@@ -8,7 +8,7 @@ import Layered.Check.InductiveSoundness
 
 `Engine::quote` (`nbe.rs:5442-5510`) on a value that reads in the current frame returns a term that
 reads back as the value: the read-back motive of `QuoteMotive.lean`, proved over the same mutual contract
-as `QuoteSpec` (`ideas/quote-soundness.md`).
+as `QuoteSpec`.
 -/
 
 set_option autoImplicit false

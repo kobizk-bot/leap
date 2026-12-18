@@ -6,7 +6,7 @@ public import Model.Inductive.FlatSupport
 public import Metalean.Builtin.Env
 
 /-!
-# Inductive block correspondence and `RowsDenote` (milestone 1c §3 / IT §11)
+# Inductive block correspondence and `RowsDenote`
 
 Assembles:
 1. Row-layout classification lemmas (`blockLayoutPos_rowNames`, `blockLayoutPos_ctorRow_at`,
@@ -1705,30 +1705,39 @@ private noncomputable def BlockEv.withCanonFormers {P : Pred} {b : BlockDecl} {s
       · -- EntryReadsT
         intro a; exact Fin.elim0 (a.cast (by rw [hreg]; rfl))
       · -- FormerReadsT
+        have ctxEquivInst : ∀ {ℓ₁ ℓ₂ n : Nat} (ls : Param ℓ₁ → Level ℓ₂)
+            {Γ Δ : Ctx P.ζ ℓ₁ 0 n}, CtxEquiv P.E Γ Δ → CtxEquiv P.E (Γ{ls}) (Δ{ls}) := by
+          intro ℓ₁ ℓ₂ n ls Γ Δ h; induction h with
+          | nil => exact .nil
+          | snoc _ hty ih => exact .snoc ih (hty.instLevel ls)
         refine ⟨?_, ?_⟩
         · obtain ⟨hP, hf⟩ := bev.reads.2.2.2.2.2.2.1
-          refine ⟨hP, fun i => ?_⟩
-          obtain ⟨D, u, hRd, hconv⟩ := hf i
-          have hEqTake := ctxEquiv_teleTake_closed hPEq i.val i.isLt.le
-          have hΓi : P.E[teleTake (closedTele fe.params) i.val i.isLt.le] ⊢ ok := by
+          refine ⟨hP, fun i hndRec rLs hrLs => ?_⟩
+          obtain ⟨D, u, hRd, hconv⟩ := hf i hndRec rLs hrLs
+          have hEqTake := ctxEquivInst rLs (ctxEquiv_teleTake_closed hPEq i.val i.isLt.le)
+          have hΓi : P.E[(teleTake (closedTele fe.params) i.val i.isLt.le){rLs}] ⊢ ok := by
             have h0 : P.E[(Ctx.nil : Ctx P.ζ syn.universes.length 0 0) ++ closedTele fe.params] ⊢ ok := by
               rw [nil_append_ctx]
               have hcast : ∀ {a b : Nat} (h : a = b) (Δ : Ctx P.ζ syn.universes.length 0 a),
                   P.E[Δ] ⊢ ok → P.E[Δ.castEnd h] ⊢ ok := by
                 intro a b h Δ hok; subst h; exact hok
               exact hcast (Nat.zero_add _).symm _ hPwf0
-            simpa only [nil_append_ctx] using ctxWF_teleTake h0 i.val i.isLt.le
-          have hEqAt := typeEq_to_defeq_sort P.wf hΓi hconv.right (ctxEquiv_teleAt_closed hPEq i)
+            have h1 : P.E[teleTake (closedTele fe.params) i.val i.isLt.le] ⊢ ok := by
+              simpa only [nil_append_ctx] using ctxWF_teleTake h0 i.val i.isLt.le
+            exact h1.instLevel rLs
+          have hEqAt := typeEq_to_defeq_sort P.wf hΓi hconv.right
+            ((ctxEquiv_teleAt_closed hPEq i).instLevel rLs)
           exact ⟨D, u, certReads_projFree_ctx_indep (hpf.genP i (by rw [hP]; exact i.isLt)) hRd,
             ctxEquiv_toRight hEqTake (hconv.trans hEqAt)⟩
         · intro j
           obtain ⟨hI, hf⟩ := bev.reads.2.2.2.2.2.2.2 j
-          refine ⟨hI, fun i => ?_⟩
-          obtain ⟨D, u, hRd, hconv⟩ := hf i
-          have hEqTake := ctxEquiv_teleTake_append (hIEq j) i.val i.isLt.le
-          have hΓi : P.E[fe.params ++ teleTake (fe.indices j) i.val i.isLt.le] ⊢ ok :=
-            ctxWF_teleTake ((fe.indices_wf j).appendCtxWF hPwf0) i.val i.isLt.le
-          have hEqAt := typeEq_to_defeq_sort P.wf hΓi hconv.right (ctxEquiv_teleAt_append (hIEq j) i)
+          refine ⟨hI, fun i hndRec rLs hrLs => ?_⟩
+          obtain ⟨D, u, hRd, hconv⟩ := hf i hndRec rLs hrLs
+          have hEqTake := ctxEquivInst rLs (ctxEquiv_teleTake_append (hIEq j) i.val i.isLt.le)
+          have hΓi : P.E[(fe.params ++ teleTake (fe.indices j) i.val i.isLt.le){rLs}] ⊢ ok :=
+            (ctxWF_teleTake ((fe.indices_wf j).appendCtxWF hPwf0) i.val i.isLt.le).instLevel rLs
+          have hEqAt := typeEq_to_defeq_sort P.wf hΓi hconv.right
+            ((ctxEquiv_teleAt_append (hIEq j) i).instLevel rLs)
           exact ⟨D, u, certReads_projFree_ctx_indep (hpf.genIdx j i (by rw [hI]; exact i.isLt)) hRd,
             ctxEquiv_toRight hEqTake (hconv.trans hEqAt)⟩
     restrictedReads := by

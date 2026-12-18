@@ -988,7 +988,7 @@ private theorem declare_constant_armP {s s' : parse.Input} {k : Model.K}
         exact (nonQuot signature rule eq).elim
       · exact .declareDeferred hrep.2.1 immediate spelling rowFacts
 
--- m1a §6.2–6.3: replay lowering, validation, and installation.
+-- Replay lowering, validation, and installation.
 theorem declare_axiom_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature} {result : DeclareResult}
     {signature : declaration.Signature} {unsafeFlag : Bool}
@@ -1000,7 +1000,7 @@ theorem declare_axiom_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ct
     DeclareInnerPost s k g ctr (.Axiom signature unsafeFlag) result s' :=
   declare_constant_armP hrep hinv trivial hid hq hrun
 
--- m1a §6.2–6.3: replay lowering, validation, and installation.
+-- Replay lowering, validation, and installation.
 theorem declare_definition_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature} {result : DeclareResult}
     {signature : declaration.Signature} {value : U32} {hints : env.Hints} {safety : declaration.Safety}
@@ -1012,7 +1012,7 @@ theorem declare_definition_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost
     DeclareInnerPost s k g ctr (.Definition signature value hints safety) result s' :=
   declare_constant_armP hrep hinv trivial hid hq hrun
 
--- m1a §6.2–6.3: replay lowering, validation, and installation.
+-- Replay lowering, validation, and installation.
 theorem declare_theorem_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature} {result : DeclareResult}
     {signature : declaration.Signature} {value : U32}
@@ -1024,7 +1024,7 @@ theorem declare_theorem_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
     DeclareInnerPost s k g ctr (.Theorem signature value) result s' :=
   declare_constant_armP hrep hinv trivial hid hq hrun
 
--- m1a §6.2–6.3: replay lowering, validation, and installation.
+-- Replay lowering, validation, and installation.
 theorem declare_opaque_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {o : Option InputId} {q : Cursor pureSignature} {result : DeclareResult}
     {signature : declaration.Signature} {value : U32} {unsafeFlag : Bool}
@@ -1037,7 +1037,7 @@ theorem declare_opaque_armP {s s' : parse.Input} {k : Model.K} {g : RepGhost} {c
   declare_constant_armP hrep hinv trivial hid hq hrun
 
 
-/-! ### The quotient arm on the generated run (m3-inductive §1.1–1.2 step 7, §1.7) -/
+/-! ### The quotient arm on the generated run -/
 
 section QuotientRun
 
@@ -1108,7 +1108,7 @@ local macro "quotient_finish_build" : tactic => `(tactic| (
 open scoped Model.ProofParts
 
 /- An accepting run of `check_quotient_type` replays with the source token: the canonical signature is built by
-non-polling term operations, and the closing sort inference is the single polling call (§1.7). -/
+non-polling term operations, and the closing sort inference is the single polling call. -/
 start_proof quotientCheckTypeAcceptedSrc
     {owner : Option InputId} {q rest : Cursor pureSignature}
     {ck out : check.Checker} {d : env.Decl} {kind : Str} {quot mk eq u v : U32}
@@ -2720,7 +2720,7 @@ private theorem quotient_kind_tags {qk : declaration.QuotientKind} {spelling : S
 
 end QuotientRun
 
-/-- m3-inductive §1.1–1.2 step 7 and §1.7: the quotient arm of `declare_inner` on the generated run. The run of
+/-- The quotient arm of `declare_inner` on the generated run. The run of
 `quotient::declare` agrees with `quotientDeclareWith` at the primitive check run on its own cursor
 (`quotientDeclareReplay`), which satisfies `QuotientPrimitiveSound` on every verdict, cancellation of the closing sort
 inference included (`quotientPrimitiveAt_sound`). `quotient_declare_sim` gives the entry and its marks, and

@@ -3,7 +3,7 @@ module
 public import Model.Inductive.BlockWF
 
 /-!
-# Stage-map `Reads` transport, clean-tree comparison, and `RowFieldExchange` (IT §8, G5)
+# Stage-map `Reads` transport, clean-tree comparison, and `RowFieldExchange`
 
 Provides:
 - `blockRoles`, `blockRoles_extends`, `blockRowNames_eq_rs_map`, and `blockBind` lookup lemmas;

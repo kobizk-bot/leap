@@ -1566,7 +1566,12 @@ private theorem replaceBinaryNames {replace : inductive.Nested → parse.Input �
       cases Result.ok_injective run
       exact ⟨(before.trans after).moreTerms, local2⟩
 
-private theorem nestedReplaceNames : NestedNamesSpec inductive.Nested.replace := by
+/-- A single `Nested.replace` call without a local name supply (`local_names = none`) establishes `NestedInputNames` and keeps `local_names = none` whenever `NameTablesOK` holds and compact name interning is off (`compact_name_intern = none`). This holds for every `.ok` return, including when the inner kernel result is `.Err`, so callers can use `.env.total` to carry `NameMapTotal` across the call before the next child's literal test. -/
+theorem nestedReplaceNames :
+    ∀ self inp e (out : core.result.Result U32 (error_ast.Error error.Diagnostic) × inductive.Nested × parse.Input),
+      inductive.Nested.replace self inp e = .ok out →
+      self.local_names = none → NameTablesOK inp.env → inp.env.compact_name_intern = none →
+      NestedInputNames inp out.2.2 ∧ out.2.1.local_names = none := by
   refine inductive.Nested.replace.fixpoint_induct NestedNamesSpec NestedNamesSpec
     (by unfold NestedNamesSpec; admissible_call_eq_ok)
     (by unfold NestedNamesSpec; admissible_call_eq_ok) ?_ ?_
@@ -3244,7 +3249,8 @@ private theorem copyExprScoped (gL : LitGate) (Allow : U32 → Prop) (F : Nat �
         (source.mono hx1 (fun _ x => x)) rebuild run
       exact ⟨grow.trans grow1, keep1, memoValid1, scoped1⟩
 
-private theorem newHashEmpty {V : Type} {memo : std.collections.hash.map.HashMap U32 V
+/-- Whenever the default constructor for `HashMap U32 V` (with `FxBuildHasher` and the global allocator) returns `.ok memo`, `memo.contents.entries` is empty (`[]`). Used when initializing memo maps in `copy_levels` and template construction. -/
+theorem newHashEmpty {V : Type} {memo : std.collections.hash.map.HashMap U32 V
     rustc_hash.FxBuildHasher alloc.alloc.Global}
     (h : std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 V
       rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok memo) : memo.contents.entries = [] := by
@@ -3657,13 +3663,15 @@ private theorem ZeroArgs.mono {t t' : term.Terms} {xs : List U32}
   obtain ⟨r, read, zero⟩ := h p hp
   exact ⟨r, read.mono grow.cells, zero⟩
 
-private theorem checkedZeroArgs {t : term.Terms} {xs : Slice U32} {F : Nat → Prop}
+/-- The parameter scan returning false excludes loose indices in every checked argument. -/
+theorem checkedZeroArgs {t : term.Terms} {xs : Slice U32} {F : Nat → Prop}
     {it last : core.slice.iter.Iter U32} {test : Bool}
     (store : StoreOK t.u.levels t.scope) (scope : ∀ p ∈ xs.val, RawScoped t.scope p F)
     (start : core.slice.Slice.iter xs = .ok it)
     (run : core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
       inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
-      it t = .ok (test, last)) (no : test ≠ true) : ZeroArgs t xs.val := by
+      it t = .ok (test, last)) (no : test ≠ true) :
+    ∀ p ∈ xs.val, ∃ r, RawTermDenotes (termCell t.scope) p r ∧ r.looseBound = 0 := by
   rw [Bool.eq_false_of_not_eq_true no] at run
   have every := any_false (Q := fun p => scope_backend.Storage.short_bound_at t.scope p = .ok 0#u16)
     (p0 := t) slice_pops (fun p b t' step => by
@@ -4411,7 +4419,7 @@ private theorem nestedReplacePrepared {u : Bool} (gL : LitGate) (Allow : U32 →
                 hAllAllow _ _ _ _ _ run result success groupState
                 argsOK (fun p mem => (scopedArgs p mem).mono scope1.2.1 (fun _ x => x))
                 (by rw [ScopeOnly.u scope1.2.2]; exact lvlBound) (by intro v h; cases h)
-            have zero := checkedZeroArgs prior.store (F := paramsF pqs)
+            have zero : ZeroArgs inp.t checked.val := checkedZeroArgs prior.store (F := paramsF pqs)
               (fun p mem => (scopedArgs p (by rw [← args_deref argsOK argRead]; exact slice_index_to_mem checkSlice p mem)).toLit.toScoped)
               start checkedRun short
             rw [(slice_range_to_val checkSlice).1, args_deref argsOK argRead] at zero

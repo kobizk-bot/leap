@@ -10,8 +10,7 @@ Mechanical builder, head-extraction, and schema-verifier soundness lemmas connec
 - `native.Fuel` / `native.Recursion` / `Verifier.{fuel_schemas, fuel_entry_branch_schemas,
   fuel_entry_schemas, fuel_step_branch_schemas, fuel_step_schemas, fuel_recursion,
   mod_branch_schemas, mod_unfold_schemas, modulo}` to `Model.Native.{FuelHeads, RecHeads,
-  FuelSchC, RecSchC, ModSchC}` (`theory/Model/Native/FuelRec.lean`),
-following `ideas/kernel-soundness/host-native-refinement.md` (V7/V10).
+  FuelSchC, RecSchC, ModSchC}` (`theory/Model/Native/FuelRec.lean`).
 -/
 
 set_option autoImplicit false

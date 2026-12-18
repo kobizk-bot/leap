@@ -9,7 +9,7 @@ Composes `engine_is_level_zero_worker_phys_runP` (via `Leap.Host.Transfer.nbe.En
 `diagnostic_verdict_phys_frameP` (`WorkerVerdictPhysP`), and the pre-verdict
 worker frames to prove `check_typed_worker_phys_runP`
 across all paths of `Twin.Body.Kernel.check.check_typed` (including the `Invalid` retry and
-`DeclTypeMismatch` read-back paths, frame §4.1, plan §4 row 4).
+`DeclTypeMismatch` read-back paths).
 -/
 
 set_option autoImplicit false
@@ -81,7 +81,7 @@ private theorem engineTermsPhys_withLevelEqs {en : nbe.Engine}
   frozen      := hp.frozen
   failureExpr := hp.failureExpr
 
-/-- frame §4.1, plan §4 row 4: Physical, transfer, interner-free worker names, and `NamesKey`
+/-- Physical, transfer, interner-free worker names, and `NamesKey`
 run frame for `nbe.Engine.is_level_zero` in the uniform `WorkerEnginePhysRunPost` shape
 (with `en'.t = en.t`), proved directly via `Leap.Host.Transfer.nbe.Engine.level_eq_src`. -/
 theorem engine_is_level_zero_worker_phys_runP
@@ -650,7 +650,7 @@ private theorem restorePending {rows : U32 → Option env.Decl} {en out : nbe.En
     wf.namesWF, wf.declsFlat, wf.nameMapFlat, wf.storeLevelsWF, wf.storeLevelMapFlat⟩
 
 namespace EvalPollSim
-/-- Worker pre-verdict physical run frame for `nbe.Engine.check_telescope en ty` (`stateful-layer-plan.md` §4 row 4–5).
+/-- Worker pre-verdict physical run frame for `nbe.Engine.check_telescope en ty`.
 The initial packed read bounds `ty`. The terms are unchanged. -/
 theorem engine_check_telescope_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {ty : U32}
@@ -1393,7 +1393,7 @@ end EvalPollSim
 
 /-! ### 4. Full `check.check_typed` physical run frame -/
 
-/-- frame §4.1, plan §4 row 4: End-to-end physical, transfer, interner-free worker names, `NamesKey`,
+/-- End-to-end physical, transfer, interner-free worker names, `NamesKey`,
 string-arena, and error-attachment run frame for `Twin.Body.Kernel.check.check_typed`, composed
 directly from the pre-verdict worker frames,
 `engine_is_level_zero_worker_phys_runP`, and `diagnostic_verdict_phys_frameP`, covering

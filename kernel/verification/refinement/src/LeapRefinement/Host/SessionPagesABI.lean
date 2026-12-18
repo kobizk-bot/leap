@@ -10,7 +10,7 @@ Exports the per-call argument predicate (`sessionArgsOK`), return predicate (`se
 and coarse `Body.RelOK` preservation (`sessionEntry_relOK`) over `sessionABI` for direct reuse
 by the M6 `PagesABI` instance in `Layered.Host.M6Refinement`. Session-surface exclusion of
 page-cache creation remains separate via `Run.noSuperAlloc` and `Run.realized_noPagesGet` in
-`SessionPages.lean` (§8.1).
+`SessionPages.lean`.
 -/
 
 @[expose] public section

@@ -1,6 +1,6 @@
 # When does the kernel soundness argument apply to Leap?
 
-**The proof is in progress. This page makes no claim that a released Leap executable is verified.** There are two questions to answer independently. Does the formal proof establish the result for every execution allowed by its model? Does the program we ship actually run within that model?
+**Lean 4.36.0 checks the soundness proof (`Leap.Statement.kernel_sound` and `Layered.Stateful.kernel_sound_dag`) for `leap-kernel`'s Rust checking engine as Leap calls it through its typed kernel interface, with no admitted proof steps (`sorryAx`) in either theorem or anywhere in the proof library. This page makes no claim that a released Leap executable is verified.** The proof covers the Rust source as translated by Charon and Aeneas under the trusted base and host, caller, and artifact-provenance rules below (translation and compilation by `rustc` are trusted, not proved), and leaves the standalone `lean4export` NDJSON reader and export checking path, Leap's elaborator, error recovery, unsafe and partial definitions, completeness, performance, termination, and release-binary matching outside its scope. There are two questions to answer independently. Does the formal proof establish the result for every execution allowed by its model? Does the program we ship actually run within that model?
 
 ## What a successful check means
 
@@ -30,7 +30,7 @@ From a Git checkout with the stamped source revision available, run the followin
 python3 -I kernel/verification/audit/check-image.py HEAD
 ```
 
-This checks the source tree, extraction recipe, generated files, and kernel interface fingerprint against the statement. To check the proof itself, follow the [build and audit instructions](README.md#checking-the-refinement-exports) and run `lake env lean -DmaxHeartbeats=20000 scripts/end_walk.lean` from `kernel/verification/refinement/` to inspect any open `sorry` dependencies of both theorems directly. Lean can build a theorem that depends on an admitted step (`sorry`).
+This checks the source tree, extraction recipe, generated files, and kernel interface fingerprint against the statement. To check the proof itself, follow the [build and audit instructions](README.md#checking-the-refinement-exports) and run `lake env lean -DmaxHeartbeats=20000 scripts/end_walk.lean` from `kernel/verification/refinement/` to confirm that neither theorem reaches an admitted step (`sorryAx`) and to inspect their axiom dependencies directly. Lean can build a theorem that depends on an admitted step (`sorry`).
 
 For a distributed executable, start with the release record for **that exact release** under `consumer-inventory/releases/<tag>/` once published. Its `release.json` identifies the source, compiler, and executable digests, while `cli.json` and `elaborator-worker.json` describe the compiled operations for that build alone. Follow the [inventory checks](consumer-inventory/README.md) to verify the archive and binaries against the record.
 

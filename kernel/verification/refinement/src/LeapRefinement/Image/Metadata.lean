@@ -27,9 +27,8 @@ The metadata grammar (`decodeMeta` in `Image/Records.lean`) stores `free` inline
 at saturation (with `mask = 2^64 - 1`), and stores `mask` inline in `u` when bit 31 is clear, as `2^64 - 1` when
 `u = 2^32 - 1`, or in `WIDE_MASKS` otherwise.
 
-This file defines part of the format that the end statement's external-bytes premise reads (`decode` of
-`ideas/kernel-end-statement.md` §4.1 for this format). It is statement text: a change to it is an interface change
-and needs both reviewers' signatures.
+This file defines part of the format that the end statement's external-bytes premise reads.
+It is statement text: a change to it is an interface change and needs both reviewers' signatures.
 -/
 
 @[expose] public section

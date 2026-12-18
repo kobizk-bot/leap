@@ -3,12 +3,10 @@ import Layered.Nbe.SlotReading
 /-!
 # Functionality and Append-Only Monotonicity of Store Readings (`Reads`, `StoreExtends`)
 
-Lifted from `origin/kernel-proof@163810d336:Proof/Nbe/Reads.lean` (316 old lines),
-updated for extraction pin `9f5a5d8b4d` (flat `spine_args`, `CHead.proj`, `Reads.dense`) and
-zero `ConLeche` dependency. Preserves old declaration names (`ReadsVal.neutral_slot`,
+Functionality and append-only monotonicity of store readings (`ReadsVal.neutral_slot`,
 `ReadsVal.isNeutral_of_slot`, `EnvRep`, `Rd.*.functional`, `cells_ext`, `Reads.functional`,
 `StoreExtends`, `StoreExtends.{refl,trans,lvl,lvls,subst,frameValue,denseFrameValue}`,
-`Reads.mono`, `EnvRep.node`).
+`Reads.mono`, `EnvRep.node`) over flat `spine_args`, `CHead.proj`, and `Reads.dense`.
 -/
 
 set_option autoImplicit false

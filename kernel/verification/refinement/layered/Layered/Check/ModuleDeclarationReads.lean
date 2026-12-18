@@ -1987,7 +1987,7 @@ private theorem singleton_insert {dir : parse.artifact.decls.Directory}
 
 -- The single-member specialization eliminates the other generated group branches.
 /-- Replay reads the member once, validates a quotient with the directory display slot
-and inserts and registers that same row (`stateful-layer-m6.md` §5.2 R). -/
+and inserts and registers that same row. -/
 theorem single_block_calls {block : parse.artifact.decls.BlockReader} {before after : parse.Input}
     {reader tail : parse.artifact.wire.Reader} {start : Usize}
     (call : block.read_block before reader .Single 1#usize start = Result.ok (.Ok (), after, tail)) :

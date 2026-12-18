@@ -46,7 +46,7 @@ theorem storage.Base.Insts.CoreOpsIndexIndexUsizeT.index_src (g : GetKind) {b : 
     exact (body_lift_ok h).1
 
 /-- A returning pure run of `Map::overlay_entry` on a cursor of legal replies gives the source equation. The kernel
-calls it at one instantiation only, `Map<NameKey, U32>`, and its one read is `Map::get` there, so it is HostRef's
+calls it at one instantiation only, `Map<NameKey, U32>`, and its one read is `Map::get` there, so it is
 `mapGet_NameKey_U32_Blanket_PairNameKeyU32`. -/
 theorem storage.Map.overlay_entry_src {m : storage.Map env.NameKey U32} {key : env.NameKey}
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -104,7 +104,7 @@ theorem storage.Map.entry_src {m : storage.Map env.NameKey U32} {key : env.NameK
     exact storage.Map.overlay_entry_src hfm hq h
 
 /-- A returning pure run of `VacantEntry::insert` on a cursor of legal replies gives the source equation. Its
-`Overlay` arm inserts into the map through `Map::insert` (HostRef's `mapInsert_`); its `Local` arm touches no arena. The
+`Overlay` arm inserts into the map through `Map::insert` (`mapInsert_`); its `Local` arm touches no arena. The
 premise is the overlay map's flat form, which is vacuous on the `Local` arm. -/
 theorem storage.VacantEntry.insert_src {self : storage.VacantEntry env.NameKey U32} {value : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {r : storage.VacantEntry env.NameKey U32}
@@ -225,7 +225,7 @@ noncomputable def twinMapIndex :
     Leap.Host.Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.U32_Vec_EqU32_Blanket_PairU32VecU32
 
 /-- A returning pure run of `Map::index` on a cursor of legal replies gives the source equation: `Map::get` of the
-key, then an `expect`, so it goes on HostRef's `mapGet_` at each instantiation. -/
+key, then an `expect`, so it goes on `mapGet_` at each instantiation. -/
 theorem storage.Map.Insts.CoreOpsIndexIndexShared0QV.index_src (k : MapIndexKind)
     {m : storage.Map U32 k.V} {key : U32} {own : Option InputId}
     {q rest : Cursor pureSignature} {v : k.V}

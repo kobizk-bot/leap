@@ -9,7 +9,7 @@ public import Model.Query
 /-!
 # Model transition system, invariant, and soundness
 
-Milestone 1a §5: `RowsOf`, `CheckEv`, `Checks`, `Call`, `Outcome`, `K.FlushOK`, `Step`, `Inv`,
+`RowsOf`, `CheckEv`, `Checks`, `Call`, `Outcome`, `K.FlushOK`, `Step`, `Inv`,
 `Sound`, `inv_init`, `inv_step`, `sound_of_inv`, and `K_sound`.
 -/
 

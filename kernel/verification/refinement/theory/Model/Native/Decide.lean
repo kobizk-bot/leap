@@ -5,7 +5,7 @@ public import Model.Native.ClosedRule
 /-!
 # Decidability schemas and `dite` reduction
 
-Milestone 1b §4.1: `LogicHeads`, `DiteSch`/`DiteSchC`, `DecSch`/`DecSchC`,
+`LogicHeads`, `DiteSch`/`DiteSchC`, `DecSch`/`DecSchC`,
 `DecBoolSch`/`DecBoolSchC`, `Reduces`, `dite_reduces`, `decLe_reduces`,
 `decEqNat_reduces`, `decEqBool_reduces`.
 -/

@@ -20,7 +20,7 @@ import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 Twin-to-source transfers for the non-polling query helpers (`parse.query.open`,
 `parse.query.check_levels`), unconditional physical/backing/packing/readback frames for
 `parse.query.answer`, and general Twin-body soundness for `parse.query.answer` and
-`parse.query.Input.query_loop0_loop0` (`stateful-layer-frame.md` §4, `stateful-layer-plan.md` §4 row 5).
+`parse.query.Input.query_loop0_loop0`.
 -/
 
 set_option autoImplicit false

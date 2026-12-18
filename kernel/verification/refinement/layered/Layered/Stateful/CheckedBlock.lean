@@ -14,7 +14,7 @@ import LeapRefinement.Transfer.Twin.InductiveInstall
 import LeapRefinement.Transfer.Twin.InductiveRecursorNames
 
 /-!
-# The checked inductive block without the idle views (m3-inductive §1.8)
+# The checked inductive block without the idle views
 
 `inductive::add_typed` writes none of `views`, `root`, `root_view` and `transaction`. The checker proof is stated once,
 over the generated run of `add_typed`, from an input that admits both storage representations and takes the reads of
@@ -81,7 +81,7 @@ private theorem BlockResolutionWitness.of_lowered {s s₁ out : parse.Input} {ro
   · obtain ⟨h, d0, den, row, u, p, vis⟩ := w.strLit hn nm hnm
     exact ⟨h, d0, den, row, u, p, views ▸ vis⟩
 
-/-- m3-inductive §1.7: the records a successful lowering of `block` at `s` builds (`inductive.rs:724-759`). Each type
+/-- The records a successful lowering of `block` at `s` builds (`inductive.rs:724-759`). Each type
 gives an `Ind` whose declaration is `Signature::into_decl` of its signature, with the block's parameters, the type's
 indices, its constructor names in submission order and the names of all the block's types; each constructor, in
 submission order, gives a `Ctor` whose declaration is `Signature::into_decl` of its signature, with its type's name
@@ -276,7 +276,7 @@ private theorem add_typed_loop_run {rows : U32 → Option env.Decl} {o : Option 
           · exact .inl refusal
           · exact .inr ⟨ctorsO, q₁, orderRun, ⟨used ++ used2 ++ used3, by simp⟩, legal₁, check⟩
 
-/-- m3-inductive §1.7: interning the header's parameter levels (`block_header`) changes only the terms, and keeps the
+/-- Interning the header's parameter levels (`block_header`) changes only the terms, and keeps the
 neutral block input, the packed storage and the session's physical facts. -/
 theorem BlockInputNeutral.param_levels {s : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {ps : Slice U32} {levels : alloc.vec.Vec U32} {t : term.Terms}
@@ -325,7 +325,7 @@ private theorem BlockInputNeutral.failCore {s : parse.Input} {k : Model.K} {g : 
   ⟨hin.unpoisoned, ArenasExtend.refl _, ⟨g.rows, hin.store, hin.forward⟩,
     ⟨hin.caches.baseHolder, hin.caches.constant⟩, hin.marks, ⟨rfl, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
 
-/-- m3-inductive §1.7, §1.8: the lowering of a generated `add_typed` run on a legal cursor. Either it refuses before
+/-- The lowering of a generated `add_typed` run on a legal cursor. Either it refuses before
 `check_block`, with the failed core, or it reaches `check_block` on a legal suffix of the cursor at the lowered input
 `s₁`, which differs from `s` only in its terms (the header's universe levels), with the source facts of the lowering
 (`LoweredBlock`). -/
@@ -409,7 +409,7 @@ private theorem lowered_axiom_bounds {s : parse.Input}
   have typeBound := let ⟨_, cell⟩ := hty; terms.store.terms.store.packed.some_lt cell
   refine ⟨⟨typeBound, ?_⟩, ⟨nameBound, paramsBound, ?_⟩, same, nodup, identity⟩ <;> rw [kind] <;> trivial
 
-/-- m3-inductive §1.8: the lowered records and the header are well formed at the input with the header's levels. -/
+/-- The lowered records and the header are well formed at the input with the header's levels. -/
 private theorem LoweredBlock.inputsWF {s₀ s : parse.Input} {block : declaration.InductiveBlock}
     {inds : alloc.vec.Vec inductive.Ind} {ctors0 ctors : alloc.vec.Vec inductive.Ctor}
     {header : inductive.BlockHeader}
@@ -479,7 +479,7 @@ private theorem LoweredBlock.inputsWF {s₀ s : parse.Input} {block : declaratio
     rw [env]; exact n.1
   · rw [env]; exact psBound p (by simpa [vec_deref_val] using mem)
 
-/-- m3-inductive §1.8: every lowered constructor has `identity = none`, from `ordered_ctors_mem`,
+/-- Every lowered constructor has `identity = none`, from `ordered_ctors_mem`,
 `lowered.submitted`, and `signature_into_decl_ok`. -/
 private theorem LoweredBlock.ctors_identity {s₀ s : parse.Input} {block : declaration.InductiveBlock}
     {inds : alloc.vec.Vec inductive.Ind} {ctors0 ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
@@ -489,7 +489,7 @@ private theorem LoweredBlock.ctors_identity {s₀ s : parse.Input} {block : decl
   obtain ⟨p, -, hsub⟩ := List.Forall₂.mem_right lowered.submitted c hc0
   exact (signature_into_decl_ok hsub.1).2.2.2.2.2.2.1
 
-/-- m3-inductive §1.8: every lowered constructor's field count fits in `U32` (so `≤ 2 ^ 32`), from
+/-- Every lowered constructor's field count fits in `U32` (so `≤ 2 ^ 32`), from
 `ordered_ctors_mem`, `lowered.submitted`, and the source `U32` field bound. -/
 private theorem LoweredBlock.ctors_fields {s₀ s : parse.Input} {block : declaration.InductiveBlock}
     {inds : alloc.vec.Vec inductive.Ind} {ctors0 ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
@@ -875,7 +875,7 @@ private theorem LoweredBlock.group_order {s₀ s : parse.Input} {block : declara
   rw [names, sorted, ← hc]
   exact ⟨gs, rel, hi, rfl, filter_lowered_group gs formerDistinct (lowered_parent rel)⟩
 
-/-- m3-inductive §1.8: on acceptance, distinctness of the reserved block names together with the lowering records
+/-- On acceptance, distinctness of the reserved block names together with the lowering records
 and `ordered_ctors` sort equation yields the model block, its denotation at `s₀` and `s`, and `CtorsFamilyMajor`. -/
 private theorem LoweredBlock.denotes {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {block : declaration.InductiveBlock} {inds : alloc.vec.Vec inductive.Ind}
@@ -921,7 +921,7 @@ private theorem LoweredBlock.denotes {s₀ s : parse.Input} {k : Model.K} {g : R
     rw [← hi, List.flatMap_map]
     exact hc.symm.trans (List.flatMap_congr fun g hg => (filtering g hg).symm)
 
-/-- m3-inductive §1.7, §2.1: an accepting generated `check_block_with_store` run (`.Generated`) splits into the
+/-- An accepting generated `check_block_with_store` run (`.Generated`) splits into the
 actual sub-runs of its stages, on consecutive segments of the cursor, in the order of `inductive.rs:774-819`. The
 stage bodies are kept as runs: the front stages, `install_inductive_metadata` and `validate_all` never poll and are
 source calls through their transfers, while `generate_nested` reaches the cancellation poll. -/
@@ -1569,7 +1569,7 @@ private theorem generate_nested_post_zero_rank_twin {s₀ input4 input5 s' : par
               (fun n d hg => hkeep69 n d (hkeep6i n d hg)) hres4 hidx4 hrecs4 leg10m hrun
             exact ⟨hgrow59.trans hgrowPost, hcorePost, hpackPost, hokPost⟩
 
-/-- m3-inductive §1.8, §2.3: a generated `generate_nested` run (`.Generated`) on a legal cursor, from the block stage,
+/-- A generated `generate_nested` run (`.Generated`) on a legal cursor, from the block stage,
 keeps the neutral failed core and the packed storage on every result, cancellation included. On success it also keeps
 the cache track, every lookup of the entry table and a row for every former, and bounds the generated rows and levels. -/
 theorem generate_nested_run_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store} {g : RepGhost}
@@ -1743,8 +1743,8 @@ theorem generate_nested_run_frame {s₀ s s' : parse.Input} {checks checks' : nb
                       (hwf.extend hstage.store hstage5.store hgrow12345) hnst4 hres4 hidxLen4 hidx4 hrecs4 leg7 hrun
                   exact ⟨hgrow12345.trans hgrowPost, hcorePost, hpackPost, hokPost⟩
 
-/-- m3-inductive §1.8: an accepted legal generated `generate_nested` run on the flat branch (`may_have_nested = false`)
-replays to `generateNestedReply deviceReply`, using only the §6.1 stage and store invariants. -/
+/-- An accepted legal generated `generate_nested` run on the flat branch (`may_have_nested = false`)
+replays to `generateNestedReply deviceReply`, using only the stage and store invariants. -/
 private theorem generate_nested_accepted_replay_flat {s₀ s s' : parse.Input} {checks checks' : nbe.Store} {g : RepGhost}
     {rows : List Model.Row} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {result : U32}
@@ -2111,7 +2111,7 @@ private theorem generate_nested_accepted_post_zero_rank {s₀ input5 s' : parse.
               hreset, hdiSrc, hocSrc, hoccSrc, hi0, hdcSrc, haCtx, hcCtx, hkn, hdepSrc,
               hvWr, hdecSrc, hcarSrc, hccrSrc, hirSrc, h1, h2, h3, h4, h5, h6⟩
 
-/-- m3-inductive §1.8: an accepted legal generated `generate_nested` run replays to `generateNestedReply` for some
+/-- An accepted legal generated `generate_nested` run replays to `generateNestedReply` for some
 observed `ArcReplyOK` borrow reply, on both the flat and nested branches. -/
 private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {checks checks' : nbe.Store} {g : RepGhost}
     {rows : List Model.Row} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
@@ -2238,7 +2238,7 @@ private theorem generate_nested_accepted_replay {s₀ s s' : parse.Input} {check
                       (hrep.symm ▸ hauxSrc) hzrSrc hreset hdiSrc hocSrc hoccSrc hi0 hdcSrc haCtx hcCtx
                       hkn hdepSrc hvWr hdecSrc hcarSrc hccrSrc hirSrc
 
-/-- m3-inductive §2.2 S0: accepted name reservation leaves the formers and constructors untaken, so no caller row
+/-- Accepted name reservation leaves the formers and constructors untaken, so no caller row
 denotes or holds them. -/
 theorem BlockStageCore.reserve_names_fresh {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {checks : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recs : Slice inductive.Rec}
@@ -2268,7 +2268,7 @@ theorem BlockStageCore.reserve_names_fresh {s₀ s : parse.Input} {g : RepGhost}
   rw [absent n (List.mem_append.mpr (.inl (List.mem_append.mpr (.inl mem))))] at present
   cases present
 
-/-- m3-inductive §2.2 S0: an accepted recursor-name check leaves the primary recursor names untaken, so no caller row
+/-- An accepted recursor-name check leaves the primary recursor names untaken, so no caller row
 denotes them. -/
 theorem BlockStageCore.check_recursor_names_fresh {s₀ s : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {checks : nbe.Store} {recnames names : Slice U32} {ctors : Slice inductive.Ctor}
@@ -2284,7 +2284,7 @@ theorem BlockStageCore.check_recursor_names_fresh {s₀ s : parse.Input} {g : Re
   rw [absent] at present
   cases present
 
-/-- m3-inductive §1.8: shared per-segment stage and source-equation derivations for `check_block_with_store`,
+/-- Shared per-segment stage and source-equation derivations for `check_block_with_store`,
 used by both `check_block_with_store_run_frame` (both exits) and `check_block_with_store_accepted_src` (accepted). -/
 private theorem check_block_with_store_stages {s taken : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {rowsFn : U32 → Option env.Decl} {checks : nbe.Store} {o : Option InputId}
@@ -2450,7 +2450,7 @@ private theorem check_block_with_store_stages {s taken : parse.Input} {k : Model
     obtain ⟨-, -, core6, packed6⟩ := validate_all_neutral_frame core5 track5 validateSrc
     exact ⟨validateSrc, core6, packed6⟩
 
-/-- m3-inductive §1.6, §1.8: on every result, cancellation included, the generated `check_block_with_store` run
+/-- On every result, cancellation included, the generated `check_block_with_store` run
 (`.Generated`) from the recorded input of the split keeps the failed core without the views and the packed storage. -/
 private theorem check_block_with_store_run_frame {s taken checked : parse.Input} {k : Model.K} {g : RepGhost}
     {rows : List Model.Row} {rowsFn : U32 → Option env.Decl} {checks checks' : nbe.Store}
@@ -2585,7 +2585,7 @@ private theorem check_block_with_store_run_frame {s taken checked : parse.Input}
   cases Result.ok_injective h
   exact ⟨core6, packed4.trans (packed5.trans packed6)⟩
 
-/-- m3-inductive §1.8: an accepted legal generated `check_block_with_store` run replays once to
+/-- An accepted legal generated `check_block_with_store` run replays once to
 `checkBlockWithStoreReply` for an `ArcReplyOK` borrow reply, carrying the written-out legal generation subrun.
 The two store invariants for `generate_nested_accepted_replay` come from `hsplit.storeInv`. -/
 private theorem check_block_with_store_accepted_src {s taken checked : parse.Input} {k : Model.K} {g : RepGhost}
@@ -2693,7 +2693,7 @@ private theorem check_block_with_store_accepted_src {s taken checked : parse.Inp
     cases hOk
     exact ⟨q₇, q₈, hq₇, generate⟩
 
-/-- m3-inductive §1.8: arm-facing split for an accepted generated `check_block_with_store` run. Replays once via
+/-- Arm-facing split for an accepted generated `check_block_with_store` run. Replays once via
 `check_block_with_store_accepted_src`, derives distinctness for `LoweredBlock.denotes` from that replay, and invokes
 `check_block_split_route`. -/
 private theorem check_block_accepted_split {s₀ s taken checked s' : parse.Input} {k : Model.K} {g : RepGhost}
@@ -2755,7 +2755,7 @@ private theorem check_block_accepted_split {s₀ s taken checked s' : parse.Inpu
     check_block_split_route hin hinv wf.1 wf.2 hdenInputs
       (by rw [← hdenBlock.1]; exact block.params.hBounds) hidC hfieldsC hord hsplit hreply hcheck hgenRun hreturn⟩
 
-/-- m3-inductive §1.6, §1.8: on every result, cancellation included, the generated `check_block` run (`.Generated`)
+/-- On every result, cancellation included, the generated `check_block` run (`.Generated`)
 from the neutral block input keeps the failed core without the views and the packed storage frame. -/
 private theorem check_block_run_frame {s s' : parse.Input} {k : Model.K} {g : RepGhost} {rows : List Model.Row}
     {o : Option InputId} {q : Cursor pureSignature}
@@ -2781,7 +2781,7 @@ private theorem check_block_run_frame {s s' : parse.Input} {k : Model.K} {g : Re
   exact ⟨(split.core.trans cont).packageVerdicts, split.packed.trans (contPacked.trans { BlockPackedFrame.refl checked with
       extending := fun _ base => let ⟨witness⟩ := base; ⟨{ witness with }⟩ })⟩
 
-/-- m3-inductive §1.4, §1.7, §1.8: a generated `check_block` run (`.Generated`) on a legal cursor, from the neutral
+/-- A generated `check_block` run (`.Generated`) on a legal cursor, from the neutral
 input before and after the lowering, accepts with the checked block or refuses with the failed core without the views,
 cancellation included. On acceptance the submitted block denotes the checked model block; a refusal carries no
 denotation. Validation (S7) is part of this run. On acceptance the declaration map grows by the installed rows
@@ -2853,7 +2853,7 @@ theorem check_block_neutral_runP {s s' : parse.Input} {k : Model.K} {g : RepGhos
   · obtain ⟨rows', store, forward⟩ := core.table
     exact ⟨rows', phys.core.of_core_frame store packed, forward⟩
 
-/-- m3-inductive §1.8: a generated `add_typed` run on a legal cursor, from the neutral input, accepts with the checked
+/-- A generated `add_typed` run on a legal cursor, from the neutral input, accepts with the checked
 block or refuses with the failed core without the views, cancellation included, from the lowering (`add_typed_lowering_runP`) and the check-block run
 (`check_block_neutral_runP`). On a session input (`RepPhys`) the output keeps `RepPhys` on acceptance and `RepPhysFailed` on refusal. On both exits `BlockPackedFrame` gives what
 the module caller needs to keep `RepPacked`. -/

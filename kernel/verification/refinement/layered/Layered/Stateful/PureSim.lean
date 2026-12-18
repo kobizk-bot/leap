@@ -19,7 +19,7 @@ import LeapRefinement.Statement.AnswerSim
 /-!
 # Layer (A): one step of the simple host simulates one model step
 
-`stateful-layer-end.md` §1.3 (A). A run of the simple host (`SimpleHost.RunsOf pureSessionProgram tr`) is a chain of
+A run of the simple host (`SimpleHost.RunsOf pureSessionProgram tr`) is a chain of
 `SimpleStep`s; each runs its call's entry body on a reply cursor that obeys the rules. This file states, per public
 call, that such a step carries the simulation relation of `StepSim` (`HostSim`, the meaning maps, the model step)
 from the step's pre-state to its post-state, and folds the steps into the inputs of `SoundTranscript`.
@@ -34,7 +34,7 @@ theorem (`DeclareSimPost`, `FlushSimPost`, `CheckpointSimPost`, `CommitSimPost`,
 conclusion with the marks of the witness ghost fixed (`….source`), over the entry body's run on the generated program's replies (`pureSessionProgram.closures`). A body
 that reaches no pool, catch or draw site (`declare`) takes pointwise legality (`AllReplies (LegalReply …)`); one that
 does (`flush`, `checkpoint`, `commit_checkpoint`, the three queries) takes the connected derivation `SimpleReplies` of the replies it
-consumes, from a state without outstanding handles (`stateful-layer-plan.md` §4 row 5). A body that reaches the
+consumes, from a state without outstanding handles. A body that reaches the
 cancellation poll has no source equation on a legal cursor, so each is proved by replaying the source proof against
 the evaluator's knot contracts and the run-level contract of `positive`'s budget beat.
 -/
@@ -53,7 +53,7 @@ def DrawInv (draws : Draws) (n : Nat) (ownerOf : Nat → U64) (ctr : InputId →
   (∀ oid, oid < n → ∃ iid, (iid, ownerOf oid) ∈ draws) ∧
   ∀ iid, ctr iid = 0 ∨ ∃ v, (iid, v) ∈ draws ∧ ctr iid ≤ v.val
 
-/-- end §1.3 (A), one step of the simple host from `pre` with `draws` to `post` with `draws'` for the event `ev`:
+/-- One step of the simple host from `pre` with `draws` to `post` with `draws'` for the event `ev`:
 from every host state projecting onto `pre` that carries the simulation relation, the meaning map and the draws'
 invariant, some host state projecting onto `post` carries them after the model step (`StepSimStep`). -/
 def SimpleStepSim (draws : Draws) (pre : SimpleState) (ev : Event) (post : SimpleState) (draws' : Draws)
@@ -70,7 +70,7 @@ def SimpleStepSim (draws : Draws) (pre : SimpleState) (ev : Event) (post : Simpl
 
 /-! ### The milestone 3 and 4 conclusions, shared by the source and pure-run theorems -/
 
-/-- m1a §6, m3-inductive §1: what a declare run from `s` to `s'` with result `r` establishes. -/
+/-- Postcondition established by a `declare` run from `s` to `s'` with result `r`. -/
 def DeclareSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (raw : declaration.Declaration)
     (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
@@ -83,7 +83,7 @@ def DeclareSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (r
       (∃ d, Model.Step k (.declare d) .err k') ∧
       k' = { k with failed := true } ∧ RepFailed s' k' g' ctr)
 
-/-- rep §4, frame §4: what a flush run from `s` to `s'` with result `r` establishes. -/
+/-- What a flush run from `s` to `s'` with result `r` establishes. -/
 def FlushSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
     (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
@@ -93,7 +93,7 @@ def FlushSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
       s'.jobs.val = [] ∧ Rep s' k' g ctr) ∧
     (∀ err, r = .Err err → k' = { k with failed := true } ∧ g'.marks = g.marks ∧ RepFailed s' k' g' ctr)
 
-/-- rep §2: what a checkpoint run from `s` to `s'` with result `r` establishes, the new mark carrying token `tid`. -/
+/-- What a checkpoint run from `s` to `s'` with result `r` establishes, the new mark carrying token `tid`. -/
 def CheckpointSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (tid : TokenId)
     (r : core.result.Result parse.transaction.Checkpoint (error_ast.Error error.Diagnostic)) (s' : parse.Input) :
     Prop :=
@@ -112,7 +112,7 @@ def CheckpointSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat)
       (k'.failed = false → Rep s' k' g' ctr) ∧
       (k'.failed = true → RepFailed s' k' g' ctr))
 
-/-- rep §2: what a commit run of the innermost owned mark `m` from `s` to `s'` with result `r` establishes. -/
+/-- What a commit run of the innermost owned mark `m` from `s` to `s'` with result `r` establishes. -/
 def CommitSimPost (s : parse.Input) (k : Model.K) (m : SavedMark) (rest : List SavedMark) (rows : U32 → Option env.Decl)
     (ctr cut : Nat) (krest : List Nat)
     (r : core.result.Result Unit (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
@@ -255,8 +255,8 @@ private theorem declare_inner_simP {o : Option InputId} {q : Cursor pureSignatur
       | MutualDefinitions defs safety => exact declare_mutual_armP hrep hinv hid hq hrun
       | Inductive block => exact declare_inductive_armP hrep hinv hid hq hrun
 
-/-- m1a §6, m3-inductive §1, end §1.3 (A): the declaration simulation for the public declare's body run on the
-generated program's replies. Declare reaches no pool, catch or draw site, so each reply is legal on its own. -/
+/-- Declaration simulation for the public `declare` body run on the generated program's replies.
+`declare` reaches no pool, catch, or draw site, so each reply is legal on its own. -/
 theorem declare_body_simP {o : Option InputId} {q : Cursor pureSignature}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Declaration}
@@ -312,7 +312,7 @@ theorem session_flush_post {s out : parse.Input} {k : Model.K} {g : RepGhost} {c
       (fun bad => by cases bad),
       fun _ hit => ⟨rfl, rfl, post.frame.sessionPoisoned entry (post.refusal _ hit)⟩⟩
 
-/-- rep §4, frame §4, end §1.3 (A): Simulate the generated flush body on a legal reply derivation
+/-- Simulate the generated flush body on a legal reply derivation
 from a state without outstanding handles. The `waitOk` replies carry the workers' generated `Work.run` executions. -/
 theorem flush_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
@@ -352,7 +352,7 @@ theorem checkpoint_after_flush_owner {s s' : parse.Input} {o : U64} {q rest : Cu
   simp only [Result.ok.injEq, Prod.mk.injEq, core.result.Result.Ok.injEq] at hv
   rw [← hv.1]
 
-/-- rep §2, end §1.3 (A): Simulate the generated checkpoint body on a legal reply derivation
+/-- Simulate the generated checkpoint body on a legal reply derivation
 from a state without outstanding handles. The input's counter is zero or bounded by one of its draws (`hctr`); a
 successful checkpoint's owner is the identity drawn in this run, fresh for the starting draws, so it exceeds the
 counter. -/
@@ -506,7 +506,7 @@ theorem commit_transaction_twin_src {e e' : env.Environment} {own : Option Input
   simp only [hb1, hu1, hs2, bind_ok]
   exact hv
 
-/-- rep §2, end §1.3 (A): Simulate the generated commit body on a legal reply derivation from a state without outstanding handles. -/
+/-- Simulate the generated commit body on a legal reply derivation from a state without outstanding handles. -/
 theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {m : SavedMark}
     {rest' : List SavedMark} {rows : U32 → Option env.Decl} {ctr cut : Nat} {krest : List Nat}
@@ -620,7 +620,7 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
 
 /-! ### Queries -/
 
-/-- m1a §6.5: what a `whnf_under` run from `s` to `s'` with result `r` establishes. -/
+/-- What a `whnf_under` run from `s` to `s'` with result `r` establishes. -/
 def WhnfSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32) (e : U32)
     (n : Usize) (r : core.result.Result U32 (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
@@ -636,7 +636,7 @@ def WhnfSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (para
       (k'.failed = false → Rep s' k' g' ctr) ∧
       (k'.failed = true → RepFailed s' k' g' ctr))
 
-/-- m1a §6.5: what an `infer_under` run from `s` to `s'` with result `r` establishes. -/
+/-- What an `infer_under` run from `s` to `s'` with result `r` establishes. -/
 def InferSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32) (e : U32)
     (n : Usize) (r : core.result.Result U32 (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
@@ -652,7 +652,7 @@ def InferSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (par
       (k'.failed = false → Rep s' k' g' ctr) ∧
       (k'.failed = true → RepFailed s' k' g' ctr))
 
-/-- m1a §6.5: what an `is_def_eq_under` run from `s` to `s'` with result `r` establishes. -/
+/-- What an `is_def_eq_under` run from `s` to `s'` with result `r` establishes. -/
 def DefEqSimPost (s : parse.Input) (k : Model.K) (g : RepGhost) (ctr : Nat) (params : alloc.vec.Vec U32) (a b : U32)
     (n : Usize) (r : core.result.Result Bool (error_ast.Error error.Diagnostic)) (s' : parse.Input) : Prop :=
   ∃ k' g',
@@ -725,7 +725,7 @@ theorem DefEqSimPost.source {s : parse.Input} {k : Model.K} {g : RepGhost} {ctr 
   obtain ⟨k', g', -, h⟩ := h
   exact ⟨k', g', h⟩
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated weak-head normalization query on a legal reply derivation. -/
+/-- Simulate the generated weak-head normalization query on a legal reply derivation. -/
 theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
@@ -765,7 +765,7 @@ theorem whnf_under_simP {o : Option InputId} {used rest : Cursor pureSignature} 
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated type-inference query on a legal reply derivation. -/
+/-- Simulate the generated type-inference query on a legal reply derivation. -/
 theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {e : U32} {n : Usize}
@@ -805,7 +805,7 @@ theorem infer_under_simP {o : Option InputId} {used rest : Cursor pureSignature}
       cases hr
       exact herr _ rfl
 
-/-- m1a §6.5, end §1.3 (A): Simulate the generated definitional-equality query on a legal reply derivation. -/
+/-- Simulate the generated definitional-equality query on a legal reply derivation. -/
 theorem is_def_eq_under_simP {o : Option InputId} {used rest : Cursor pureSignature} {σ σ' : ReplyState}
     {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
@@ -1014,7 +1014,7 @@ private theorem failedDeclareSimPost {q : Cursor pureSignature} {s out : parse.I
   exact ⟨k, g, rfl, ArenasExtend.refl s, (fun h => by cases h),
     fun _ _ => ⟨⟨Model.Decl.inductive 0 List.nil, hk ▸ Model.Step.declareRefused⟩, hk.symm, hrep⟩⟩
 
-/-- end §1.3 (A), m1a §6, m3-inductive: a `declare` step of the simple host, applying `declare_body_simP` directly.
+/-- A `declare` step of the simple host, applying `declare_body_simP` directly.
 The bookkeeping around it: the entry's run is the body's run on the step's cursor, whose replies are legal one by one
 (`SimpleReplies.allLegal`). The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
 applies `declare_body_simP` directly; an already-failed input (`RepFailed`) refuses at `transaction_ready` before reaching any site, which the
@@ -1109,7 +1109,7 @@ private theorem failedFlushSimPost {q : Cursor pureSignature} {s out : parse.Inp
   exact ⟨k, g, hk ▸ Model.Step.flushRefused, ArenasExtend.refl s,
     (fun h => by cases h), fun _ _ => ⟨hk.symm, rfl, hrep⟩⟩
 
-/-- end §1.3 (A), rep §4: a `flush` step of the simple host, applying `flush_simP` directly. The bookkeeping around it:
+/-- A `flush` step of the simple host, applying `flush_simP` directly. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
 step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
 applies `flush_simP` directly; an already-failed input (`RepFailed`) refuses at `transaction_ready` before reaching any site, which the
@@ -1399,7 +1399,7 @@ private theorem checkpoint_success_step {draws draws' : Draws} {post : SimpleSta
         · exact Or.inl (by simpa [ctr', Function.update_of_ne hj] using hz)
         · exact Or.inr ⟨v, hsub _ hv, by simpa [ctr', Function.update_of_ne hj] using hl⟩
 
-/-- end §1.3 (A), rep §2: a `checkpoint` step of the simple host, applying `checkpoint_simP` directly. The
+/-- A `checkpoint` step of the simple host, applying `checkpoint_simP` directly. The
 bookkeeping around it: the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey
 the rules from the step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a
 represented input (`Rep`) applies `checkpoint_simP` directly, with `hctr` from the draws' invariant; an already-failed input (`RepFailed`)
@@ -1643,7 +1643,7 @@ private theorem commit_success_step {draws draws' : Draws} {post : SimpleState}
     have hne : j ≠ iid := fun e => by subst j; exact hj rfl
     rw [Function.update_of_ne hne]
 
-/-- end §1.3 (A), rep §2: a `commitCp` step of the simple host, applying `commit_checkpoint_owned_simP` directly. The
+/-- A `commitCp` step of the simple host, applying `commit_checkpoint_owned_simP` directly. The
 bookkeeping around it: the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey
 the rules from the step's draws without handles. The target input's `HostSim.liveInv` arm and the token select the
 case: a represented input whose innermost mark is the token's (`Rep`, owned) applies `commit_checkpoint_owned_simP` directly; an already-failed input
@@ -1864,7 +1864,7 @@ private theorem rollback_refused_step {draws draws' : Draws} {post : SimpleState
     exact ⟨trivial, trivial, fun _ _ => ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩,
       fun _ _ => rfl, trivial, trivial⟩
 
-/-- end §1.3 (A), rep §2: a `rollbackCp` step of the simple host. -/
+/-- A `rollbackCp` step of the simple host. -/
 theorem simple_rollback_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
@@ -2079,7 +2079,7 @@ private theorem queryInput_resolved {st : HostState} {iid : InputId} {inp : pars
   simp only [dite_eq_left h, Option.some.injEq, Subtype.mk.injEq] at hr
   simpa only [hr] using hx
 
-/-- end §1.3 (A), m1a §6.5: a `whnfUnder` step of the simple host, applying `whnf_under_simP` directly. The bookkeeping around it:
+/-- A `whnfUnder` step of the simple host, applying `whnf_under_simP` directly. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
 step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
 applies `whnf_under_simP` directly. On an already-failed input (`RepFailed`) the query first validates its parameters and terms
@@ -2149,7 +2149,7 @@ theorem simple_whnf_step {draws draws' : Draws} {pre post : SimpleState} {ev : E
     exact ⟨params, term, answer, readQueryParams hp,
       meaningOfInput_term_iff.2 hterm, meaningOfInput_term_iff.2 hans, hmodel, trivial⟩
 
-/-- end §1.3 (A), m1a §6.5: a `inferUnder` step of the simple host, applying `infer_under_simP` directly. The bookkeeping around it:
+/-- A `inferUnder` step of the simple host, applying `infer_under_simP` directly. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
 step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
 applies `infer_under_simP` directly. On an already-failed input (`RepFailed`) the query first validates its parameters and terms
@@ -2219,7 +2219,7 @@ theorem simple_infer_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
     exact ⟨params, term, answer, readQueryParams hp,
       meaningOfInput_term_iff.2 hterm, meaningOfInput_term_iff.2 hans, hmodel, trivial⟩
 
-/-- end §1.3 (A), m1a §6.5: a `defEqUnder` step of the simple host, applying `is_def_eq_under_simP` directly. The bookkeeping around it:
+/-- A `defEqUnder` step of the simple host, applying `is_def_eq_under_simP` directly. The bookkeeping around it:
 the entry's run is the body's run on the step's whole cursor (`rest = []`), whose replies obey the rules from the
 step's draws without handles. The target input's `HostSim.liveInv` arm selects the case: a represented input (`Rep`)
 applies `is_def_eq_under_simP` directly. On an already-failed input (`RepFailed`) the query first validates its parameters and terms
@@ -2289,7 +2289,7 @@ theorem simple_defEq_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
     exact ⟨params, lhs, rhs, readQueryParams hp,
       meaningOfInput_term_iff.2 hleft, meaningOfInput_term_iff.2 hright, hmodel, trivial⟩
 
-/-- end §1.3 (A): a `newInput` step of the simple host. -/
+/-- A `newInput` step of the simple host. -/
 theorem simple_newInput_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat} {threads : NonZeroUsize}
@@ -2640,7 +2640,7 @@ private theorem otherSourceGraph {c : Call} {ret : CallReturn c} {args : SimpleA
     exact ⟨updateHostInput hst iid out, ⟨[], [], hst.limits, [], []⟩, Option.some.inj hleave, rfl,
       graphNoDrops hst, args, out, hresolve, hsource, graphUpdateInput⟩
 
-/-- end §1.3 (A): a step of one of the other calls (the builders, `inspect`, `viewOp`, `releaseMem`, `takeRelease`)
+/-- A step of one of the other calls (the builders, `inspect`, `viewOp`, `releaseMem`, `takeRelease`)
 of the simple host. -/
 theorem simple_other_step {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
@@ -2696,7 +2696,7 @@ theorem simple_other_step {draws draws' : Draws} {pre post : SimpleState} {ev : 
       · cases ret <;> trivial
     all_goals first | exact hcall.elim | exact (hsrc (by trivial)).elim
 
-/-- end §1.3 (A): every step of the simple host simulates its model step. -/
+/-- Every step of the simple host simulates its model step. -/
 theorem simple_step_sim {draws draws' : Draws} {pre post : SimpleState} {ev : Event}
     {msPre : InputId → Meaning} {k : InputId → Model.K} {g : InputId → RepGhost}
     {tids : InputId → List TokenId} {ownerOf : Nat → U64} {ctr : InputId → Nat}
@@ -2999,7 +2999,7 @@ private theorem simpleSteps_trace_fold {tr rest : Transcript} {st : SimpleState}
     have extended := simpleTracePrefix_step unique atIndex drops step hprefix
     exact ih (prior ++ [ev]) (by simpa [List.append_assoc] using split) (by simpa using extended)
 
-/-- end §1.3 (A): a run of the simple host gives the meaning sequence and the per-input model trajectories that
+/-- A run of the simple host gives the meaning sequence and the per-input model trajectories that
 `pure_kernel_sound` assembles into `SoundTranscript tr`. -/
 theorem pure_session_trace_sim {tr : Transcript}
     (hrun : SimpleHost.RunsOf pureSessionProgram tr) :
@@ -3028,7 +3028,7 @@ theorem pure_session_trace_sim {tr : Transcript}
     fun _ j _ h hr => ((eventAt h).2.2 j hr).2, fun _ _ h => (eventAt h).1.declared⟩,
     k, tids, history.init, fun _ _ iid h => (eventAt h).2.1 iid⟩
 
-/-- end §1.3 (A), pure soundness: every transcript the simple host produces with the generated session program is
+/-- Pure soundness: every transcript the simple host produces with the generated session program is
 sound. Assembled from the per-call rows through `pure_session_trace_sim` and `kernel_sound_of_trace_sim`. -/
 theorem pure_kernel_sound {tr : Transcript}
     (hrun : SimpleHost.RunsOf pureSessionProgram tr) : SoundTranscript tr := by

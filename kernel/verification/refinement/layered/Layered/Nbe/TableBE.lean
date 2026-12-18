@@ -3,9 +3,9 @@ import Layered.Nbe.TableHas
 /-!
 # Open-Addressing Table Lookup and Insertion Preservation (`TableBE`)
 
-Lifted from `origin/kernel-proof@163810d336:Proof/Nbe/TableBE.lean` (103 old lines),
-adapted for pin `9f5a5d8b4d`'s `table.Table.{get_loop, insert_loop, insert}` (empty-first
-check order and fused single-pass `insert_loop`). Route-independent, zero `ConLeche` dependency.
+Open-addressing lookup and insertion preservation lemmas for
+`table.Table.{get_loop, insert_loop, insert}` (empty-first check order and fused single-pass
+`insert_loop`).
 -/
 
 set_option autoImplicit false

@@ -3,7 +3,7 @@ module
 public import Model.Module.ImportSound
 
 /-!
-# Multi-process pure-model DAG soundness theorem (`stateful-layer-m6.md` §4.2)
+# Multi-process pure-model DAG soundness theorem
 
 Proves unconditional pure-model soundness for any acyclic multi-process family of `KM` runs
 connected by certified module artifacts (`commitModule` → `importModule`), snapshots
@@ -758,7 +758,7 @@ theorem dag_transition_preserves {blake3 : List UInt8 → Digest} {emitted : Lis
   | thawFrom hlt hq =>
     exact ⟨KM.inv_thaw (hprev _ hlt).1 hq, (hprev _ hlt).2.of_thaw⟩
 
-/-- Unconditional pure-model multi-process DAG soundness (`stateful-layer-m6.md` §4.2):
+/-- Unconditional pure-model multi-process DAG soundness:
 for any family of `KM` traces starting from `KM.init` and evolving by `DagTransition` along a
 well-founded site order `lt` in which each run's steps increase (`DagSite.lt` is one), either
 `emitted` contains an explicit BLAKE3 collision, or every state at every site satisfies `KM.Inv`

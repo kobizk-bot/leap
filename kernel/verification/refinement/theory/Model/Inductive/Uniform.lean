@@ -7,7 +7,6 @@ public import Model.Inductive.ReplaceTheory
 /-!
 # Uniform auxiliary parameters for nested inductives (`Model.Inductive.Uniform`, N2)
 
-Milestone 1c §5 (`metalean-uniform.md` §4):
 1. `prim_aux_params_uniformOccs`: every auxiliary parameter tree targeted by a primary recursive
    field satisfies `Term.UniformOccs`.
 2. `uniformOccs_primMap_selfUniformNoRec`: any `Term.UniformOccs` tree read in `bev.fe.pubEnv`

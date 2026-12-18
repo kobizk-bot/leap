@@ -27,23 +27,4 @@ structure TermsRun (t t' : term.Terms) : Prop where
   map : MapKeep t t'
   backing : TermsFlatBasesKept t t'
 
-theorem TermsRun.trans {a b c : term.Terms} (h₁ : TermsRun a b) (h₂ : TermsRun b c) : TermsRun a c where
-  store := h₂.store
-  levels := h₂.levels
-  inst := h₂.inst
-  xN := h₁.xN.trans h₂.xN
-  xL := h₁.xL.trans h₂.xL
-  map := h₁.map.trans h₂.map
-  backing := h₁.backing.trans h₂.backing
-
-theorem TermsRun.of_levelSteps {t t' : term.Terms} (h : LevelSteps t t')
-    (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hinst : InstOK t) : TermsRun t t' := by
-  obtain ⟨hs, hok', hw', hi', hxL⟩ := h.ok hok hw hinst
-  have hg : TermArenaGrowth t t' := LevelSteps.arena_growth h
-  refine ⟨hok', hw', hi', ?_, hxL, LevelSteps.mapKeep h, ?_⟩
-  · rw [hs]; exact TermArenasExtend.refl _
-  · exact ⟨by rw [hg.scope.packed.base], by rw [hg.scope.extra.base], by rw [hg.scope.level_args.base],
-      by rw [hg.scope.wide_masks.base], by rw [hg.scope.nats.base], by rw [hg.scope.strs.base],
-      by rw [hg.scope.freeBounds], by rw [hg.levels.base], LevelSteps.mapKeep h⟩
-
 end Layered.Session

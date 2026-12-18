@@ -44,8 +44,7 @@ import LeapRefinement.Transfer.Twin.ArtifactEncode
 /-!
 # Milestone 6 artifact reader simulation
 
-Artifact reader, replay and rollback frames for `parse.artifact.replay`
-(`stateful-layer-m6.md` §5.2). The native module import wrappers are in
+Artifact reader, replay and rollback frames for `parse.artifact.replay`. The native module import wrappers are in
 `Layered.Stateful.ModuleOpenImport`.
 -/
 

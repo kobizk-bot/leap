@@ -6,7 +6,7 @@ public import SessionTheory.Prefixes
 /-!
 # Constant declarations, flagged declarations, and `extendAxiom`/`extendDef`/`extendOpaque`
 
-Milestone 1a §§6.2–6.3: `ConstCheckEv`, `RowsOfSafeConst`, `RowsOfSingleFlagged`,
+`ConstCheckEv`, `RowsOfSafeConst`, `RowsOfSingleFlagged`,
 `RowsOfMutualFlagged`, `extendAxiom`, `extendDef`, `extendOpaque`, and flagged-row preservation.
 -/
 

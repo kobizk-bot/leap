@@ -9,7 +9,7 @@ import SessionTheory.ListLemmas
 # Module inner commit and publication encoding (`commit_module_inner_for_encode_sim`, `commit_encodes`)
 
 Simulation proofs for closing the inner module checkpoint (`commit_artifact_checkpoint`) and
-encoding + publishing a module artifact (`commit_module_artifact`) (`stateful-layer-m6.md` §5.2).
+encoding + publishing a module artifact (`commit_module_artifact`).
 -/
 
 namespace Layered.Stateful
@@ -7513,7 +7513,7 @@ private theorem encode_of_prepublish
     (fun _ found => by rw [hrep.views.nativeIndicesFlatNone] at found; cases found)
     hq hrun
 
-/-- Writer lemma W (`commit_encodes`, `stateful-layer-m6.md` §5.2): simulates the generated
+/-- Writer lemma W (`commit_encodes`): simulates the generated
 `commit_module_artifact` body over `BodyRun` and `SimpleReplies` (`ensure_publishes`, owns-check,
 inner `commit_artifact_checkpoint`, `artifact_commit_imports`, `artifact_encode_sim`, and outer
 `publication` commit/rollback with BLAKE3 `blake3M6`). -/

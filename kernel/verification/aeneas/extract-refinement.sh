@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Extract the generated kernel image (`kernel/verification/refinement/generated/Kernel/`) from the pinned `kernel/`
-# commit with Charon and the Aeneas revision `refinement/lakefile.toml` pins, and record its identity in
+# Extract the generated kernel image (`kernel/verification/refinement/generated/Kernel/`) from the local `kernel/`
+# sources with Charon and the Aeneas revision `refinement/lakefile.toml` pins, and record its identity in
 # `Generated.stamp`.
 #
 # Requires ~7 GB RAM (run one aeneas at a time). Charon runs cargo
@@ -12,27 +12,16 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-repo=$(cd "$here/../../.." && pwd)
 refinement="$here/../refinement"
 gen_dir="$refinement/generated/Kernel"
 
-commit=2b47e6351d2e1f9e96cd180055bf497a4a991adc
 (( $# == 0 )) || { echo "usage: CHARON=<charon> AENEAS=<aeneas> extract-refinement.sh" >&2; exit 2; }
 
 : "${CHARON:?}" "${AENEAS:?}"
 
-resolved_commit=$(git -C "$repo" rev-parse "$commit")
 work=$(mktemp -d /tmp/leap-extract-XXXXXX)
 trap 'rm -rf "$work"' EXIT
-git -C "$repo" archive "$resolved_commit" kernel | tar -x -C "$work"
-
-# The inputs that determine the image: the kernel tree, and the translation recipe with its item selection.
-src_digest=$(
-  {
-    (cd "$work/kernel" && find src -type f | LC_ALL=C sort | xargs sha256sum && sha256sum Cargo.toml Cargo.lock build.rs)
-    (cd "$here" && sha256sum translate.sh selection.txt)
-  } | sha256sum | cut -d' ' -f1
-)
+src_digest=$(python3 "$refinement/scripts/external_values/stamped.py" "$work/kernel")
 
 unset CHARON_TOOLCHAIN_IS_IN_PATH
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/leap-extract-target}"
@@ -53,7 +42,6 @@ done
 python3 "$refinement/scripts/check_external_templates.py"
 
 {
-  echo "commit $resolved_commit"
   echo "patches none"
   echo "mode whole"
   echo "sources $src_digest"

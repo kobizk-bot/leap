@@ -3,18 +3,24 @@ include!("modules.rs");
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() {
+    // The Arena reserves 0, 1 and 2 for checker verdicts. A worker panic
+    // must reach the process boundary even when the library catches it.
+    let failure = 3;
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        report(info);
+        std::process::exit(failure);
+    }));
+
     if std::env::args_os().nth(1).is_some() {
         eprintln!("usage: leap-kernel");
-        std::process::exit(1);
+        std::process::exit(failure);
     }
     let threads = match std::env::var("KERNEL_THREADS") {
-        Ok(v) => match v.parse::<std::num::NonZeroUsize>() {
-            Ok(n) => n,
-            Err(_) => {
-                eprintln!("KERNEL_THREADS must be a positive integer");
-                std::process::exit(1)
-            }
-        },
+        Ok(v) => v.parse::<std::num::NonZeroUsize>().unwrap_or_else(|_| {
+            eprintln!("KERNEL_THREADS must be a positive integer");
+            std::process::exit(failure)
+        }),
         Err(_) => std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN),
     };
     let worker = std::thread::Builder::new()
@@ -41,16 +47,10 @@ fn main() {
                 }
             }
             status
-        });
-    let result = match worker {
-        Ok(worker) => worker.join(),
-        Err(error) => {
+        })
+        .unwrap_or_else(|error| {
             eprintln!("cannot create checker thread: {error}");
-            std::process::exit(1)
-        }
-    };
-    std::process::exit(result.unwrap_or_else(|_| {
-        eprintln!("checker internal panic");
-        1
-    }));
+            std::process::exit(failure)
+        });
+    std::process::exit(worker.join().unwrap_or(failure));
 }

@@ -4,7 +4,7 @@ public import Model.Module.Rename
 public import Model.Module.Corresp
 
 /-!
-# End-to-end module import soundness: assembling M1 + M2 + M3 + D + D′ (`stateful-layer-m6.md` §4.2)
+# End-to-end module import soundness: assembling M1 + M2 + M3 + D + D′
 
 Composes M6a's five pillars (`Cone`, `Rename`, `Corresp`, `Section`, `Step`) into the single
 certified import theorem `importModule_sound`: given a certified writer `kW` with `KM.Inv kW` and
@@ -1189,7 +1189,7 @@ theorem import_reserved_safe {kW : KM} {M_W M_R : ModuleArg} {φ : Renaming}
   obtain ⟨_, hok⟩ := rowsOf_reservedOK (hW.base.rows i _ (KM.toK_getElem? hi)) rW hrW
   exact hok.safe_of_isReservedName hresW
 
-/-- End-to-end certified module import theorem (`stateful-layer-m6.md` §4.2):
+/-- End-to-end certified module import theorem:
 from a certified writer `kW` and receiver `kR` realizing the same `ASection`, produces the total
 injective renaming `φ : Renaming` and imported entries `new` whose rows match `new_R` and whose
 installation preserves `KM.Inv`.

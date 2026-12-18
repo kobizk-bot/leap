@@ -24,9 +24,7 @@ Assembles `Run.simpleStep` and `kernel_refines_simple` from:
 - `Run.checkersRun_replyOK` and `Run.handleWait_replyOK` (`SessionPoolBody`),
 - `coarseEntry_handlesBalanced` (`SessionPoolHandles`),
 - `fineOp_replyOK_stateless` (`FineReplies`),
-- `Run.simpleArgsAtLeave`, `Run.simpleLeave`, and `Run.runsOf_of_steps` (`SimpleBridge`).
-
-Paper reference: `ideas/kernel-soundness/stateful-layer-plan.md` §4.1, row 5. -/
+- `Run.simpleArgsAtLeave`, `Run.simpleLeave`, and `Run.runsOf_of_steps` (`SimpleBridge`). -/
 
 @[expose] public section
 noncomputable section

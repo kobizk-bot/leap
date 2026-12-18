@@ -4,7 +4,7 @@ public import Model.Host
 public import SessionTheory.DiscoverRun
 
 /-!
-# Inductive block syntax, open trees, and renamings (milestone 1c §1.1)
+# Inductive block syntax, open trees, and renamings
 
 `BlockDecl`, `ULevel.toRaw`/`ofRaw`/`subst`, `OpenTermH`, `OpenTerm`, `GenHead`, `GenTerm`,
 `UnannotatesT`, `FieldExitT`, `Registry`, `GenSortT`, `GeneratedMemberT`, `GeneratedMemberG`,

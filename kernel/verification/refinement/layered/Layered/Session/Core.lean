@@ -138,9 +138,6 @@ structure InputCellsLe (a b : parse.Input) : Prop where
   keys : CellsKept (arenaCell a.env.name_keys) (arenaCell b.env.name_keys)
   decls : ∀ n d, lookupDeclInMap a.env.decls n = Result.ok (some d) → ∃ d', lookupDeclInMap b.env.decls n = Result.ok (some d')
 
-theorem InputCellsLe.refl (a : parse.Input) : InputCellsLe a a :=
-  ⟨fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ d h => ⟨d, h⟩⟩
-
 /-- Under idle views a name's declaration identity is `Local 0` at its own row exactly when the row is present. -/
 theorem declaration_identity_idle {inp : parse.Input} {k : Nat} (hv : ViewsIdle inp k) (n : U32)
     {d : parse.DeclarationIdentity} :
@@ -251,23 +248,5 @@ theorem InputCore.fingerprintsTo {a b : parse.Input} {rows : U32 → Option env.
     (hvb : ViewsIdle b k') : FingerprintsValidFor b b.fingerprints := by
   rw [hfp]
   exact hc.fingerprints.mono (fingerprintsAgree_of_cells hcl hc.views hvb)
-
-/-- A call that leaves the environment, terms, views, root flag and fingerprint caches alone keeps the core. -/
-theorem InputCore.congr {inp inp' : parse.Input} {rows : U32 → Option env.Decl} {k : Nat}
-    (h : InputCore inp rows k) (he : inp'.env = inp.env) (ht : inp'.t = inp.t) (hv : inp'.views = inp.views)
-    (hr : inp'.root = inp.root) (hf : inp'.fingerprints = inp.fingerprints) : InputCore inp' rows k := by
-  have hc : InputCellsLe inp inp' :=
-    ⟨fun _ _ h => by rw [ht]; exact h, fun _ _ h => by rw [ht]; exact h, fun _ _ h => by rw [he]; exact h,
-      fun _ d h => ⟨d, by rw [he]; exact h⟩⟩
-  have hvi := h.views.congr hv hr
-  have hfp := h.fingerprintsTo hc hf hvi
-  have hu : InputUnpacked inp' := by
-    have h7 := h.unpacked
-    unfold InputUnpacked at h7 ⊢
-    rw [he, ht]
-    exact h7
-  obtain ⟨h1, h2, h3, h3c, h4, h5, h6, -, -, -⟩ := h
-  exact ⟨by rw [he]; exact h1, by rw [he]; exact h2, by rw [he]; exact h3, by rw [he]; exact h3c,
-    by rw [ht]; exact h4, by rw [ht]; exact h5, by rw [ht]; exact h6, hu, hvi, hfp⟩
 
 end Layered.Session

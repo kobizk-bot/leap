@@ -7,7 +7,7 @@ public import Metalean.SetSemantics.Consistency.RelativeSoundness
 /-!
 # Consistency under the standard axioms
 
-Milestone 1a §7: `StandardAxioms` and `K_consistent`.
+`StandardAxioms` and `K_consistent`.
 -/
 
 @[expose] public section

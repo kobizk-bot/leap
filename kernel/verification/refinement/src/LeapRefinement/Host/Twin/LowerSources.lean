@@ -4,7 +4,7 @@ module
 public import LeapRefinement.Statement.PureHost
 
 /-! Monomorphic wrappers of each cut key's source call, one per key and kind, so that each has a `Generated`
-derivation: the key's fine interpretation (stateful-layer-plan §4.1). -/
+derivation: the key's fine interpretation. -/
 
 @[expose] public section
 noncomputable section

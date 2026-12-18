@@ -18,7 +18,7 @@ namespace Layered.Stateful
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Statement Layered.Sim Layered.Check
   Layered.Session
 
-/-! ### 1. M6 ABI/call surface, `RunsM6`, and `InventoryModeledM6` (`stateful-layer-m6.md` §4.1) -/
+/-! ### 1. M6 ABI/call surface, `RunsM6`, and `InventoryModeledM6` -/
 
 /-- Logical identifier of an open module-artifact checkpoint token. -/
 abbrev ModuleTokenId := Nat
@@ -29,8 +29,8 @@ abbrev PoolId := Nat
 /-- Extracted Rust I/O error type (`std::io::Error`) returned by snapshot file operations. -/
 abbrev IoError := core.io.error.Error
 
-/-- A module argument at the Rust ABI boundary (`artifact/mod.rs:29-37`, `stateful-layer-m6.md`
-§4.1): `partialAxioms` carries raw `(ownerModIdx, displayName)` handles. -/
+/-- A module argument at the Rust ABI boundary (`artifact/mod.rs`): `partialAxioms`
+carries raw `(ownerModIdx, displayName)` handles. -/
 structure AbiModuleArg where
   index : U32
   «name» : String
@@ -39,7 +39,7 @@ structure AbiModuleArg where
   partialAxioms : List (U32 × U32)
 
 /-- Public kernel call alphabet for multi-process builds, extending single-session `Call` with modules, root views, saved-image snapshots, freeze/thaw, and checker pools.
-Raw M6 call alphabet extending `Call` (`stateful-layer-m6.md` §4.1). -/
+Raw M6 call alphabet extending `Call`. -/
 inductive CallM6 where
   | session (c : Call)
   | newRoot (threads : NonZeroUsize)
@@ -122,7 +122,7 @@ def AbiModuleArg.AtABI (arg : AbiModuleArg) (raw : parse.artifact.Module) : Prop
     }
 
 /-- Public handle table of one multi-process kernel process across call boundaries.
-M6 host state across normally returning calls (`stateful-layer-m6.md` §4.1):
+M6 host state across normally returning calls:
 ownership of both session and module checkpoints lives in the extracted `U64` data
 (`Input.transaction` and `Checkpoint.owner`). -/
 structure HostStateM6 where
@@ -213,7 +213,7 @@ def HostStateM6.allocPool (st : HostStateM6) (c : parse.checkers.Checkers) : Hos
 def HostStateM6.dropPool (st : HostStateM6) (pid : PoolId) : HostStateM6 :=
   { st with pools := setFnM6 st.pools pid none }
 
-/-- One atomic draw from `CHECKPOINTS` (`parse/transaction.rs:8-14`, `stateful-layer-m6.md` §4.1):
+/-- One atomic draw from `CHECKPOINTS` (`parse/transaction.rs:8-14`):
 returns `none` at `U64.max`, otherwise `some (c + 1)` and advances the counter. -/
 def DrawOwner (c : U64) (ans : Option U64) (c' : U64) : Prop :=
   if c.val = U64.max then ans = none ∧ c' = c
@@ -298,7 +298,7 @@ def endStateM6 (p : List CallEventM6) : HostStateM6 :=
   | none => HostStateM6.empty
   | some ev => ev.post
 
-/-- Rust aliasing discipline for concurrent overlapping M6 spans (`stateful-layer-m6.md` §4.1). -/
+/-- Rust aliasing discipline for concurrent overlapping M6 spans. -/
 def receiverAccessM6 : CallM6 → ReceiverAccess
   | .session c => receiverAccess c
   | .newRoot _ | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. | .thaw ..
@@ -308,7 +308,7 @@ def receiverAccessM6 : CallM6 → ReceiverAccess
   | .commitModuleArtifact iid .. | .rollbackModuleArtifact iid _ | .importModuleArtifact iid ..
   | .freeze iid | .bindCheckers iid _ => .exclusive iid
 
-/-- Pool-handle borrow/move discipline for concurrent overlapping M6 spans (`stateful-layer-m6.md` §1). -/
+/-- Pool-handle borrow/move discipline for concurrent overlapping M6 spans. -/
 inductive PoolAccess where
   | none
   | shared (pid : PoolId)
@@ -341,7 +341,7 @@ def EventM6.input? (ev : EventM6) : Option InputId :=
   | c, _ => c.targetInput
 
 /-- Acyclic artifact-provenance graph mapping each successful module import or snapshot load in `F` to an earlier matching commit or snapshot write.
-Rank-based causal wiring of a finite acyclic family `F` (`stateful-layer-m6.md` §4.1):
+Rank-based causal wiring of a finite acyclic family `F`:
 `rank` increases strictly along every step of every run and along every import or snapshot edge,
 covering concurrent processes sharing a cache or artifact store. -/
 structure DagWiring (F : List TranscriptM6) where

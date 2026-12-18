@@ -12117,7 +12117,7 @@ private theorem same_names_key {en en' : nbe.Engine}
 open Leap.Host.Twin.Body.Kernel.nbe
 open Layered.Stateful.EvalPollSim.WF
 
-/-- Worker pre-verdict physical run frame for `nbe.Engine.eval en env1 e` (`stateful-layer-plan.md` §4 row 4–5).
+/-- Worker pre-verdict physical run frame for `nbe.Engine.eval en env1 e`.
 A returning run reads the packed node for `e` before polling. The output preserves `en.t`. -/
 theorem engine_eval_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32}
@@ -12136,7 +12136,7 @@ theorem engine_eval_worker_phys_runP {own : Option InputId} {used : Cursor pureS
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
-/-- Worker pre-verdict physical run frame for `nbe.Engine.infer en check1 env1 e` (`stateful-layer-plan.md` §4 row 4–5).
+/-- Worker pre-verdict physical run frame for `nbe.Engine.infer en check1 env1 e`.
 Leaves `en.t` unchanged; makes no
 blanket `nbe.V` slot claim. -/
 theorem engine_infer_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
@@ -12157,7 +12157,7 @@ theorem engine_infer_worker_phys_runP {own : Option InputId} {used : Cursor pure
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
-/-- Worker pre-verdict physical run frame for `nbe.Engine.conv_types en x y` (`stateful-layer-plan.md` §4 row 4–5).
+/-- Worker pre-verdict physical run frame for `nbe.Engine.conv_types en x y`.
 Leaves `en.t` unchanged. -/
 theorem engine_conv_types_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {x y : nbe.V}
@@ -12234,8 +12234,8 @@ theorem engine_instantiate_worker_phys_runP {own : Option InputId} {rows : U32 �
     (p en.t hp.terms hp.keeps).2
     (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
 
-/-- Worker pre-verdict physical run frame for `nbe.Engine.ty_value en ty` (`stateful-layer-plan.md` §4 row 4–5,
-called by `nbe.diagnostic.exception_loop0`).
+/-- Worker pre-verdict physical run frame for `nbe.Engine.ty_value en ty`
+(called by `nbe.diagnostic.exception_loop0`).
 Splits `.Value` (identity) vs `.Term`, delegating `.Term` directly to
 `engine_eval_worker_phys_runP` with no caller expression-bound premise and no change to `TyAt`.
 Leaves `en.t` unchanged; makes no blanket `nbe.V` slot claim. -/
@@ -12275,8 +12275,8 @@ theorem engine_ty_value_worker_phys_runP {own : Option InputId} {used : Cursor p
       (by rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.eq_body]; exact hcall)
     exact ⟨hpost, ht, fun _ hv => by cases hv⟩
 
-/-- Worker pre-verdict physical run frame for `nbe.Engine.whnf en v` (`stateful-layer-plan.md` §4 row 4–5,
-called by `Checker.reduce` → `weak_head` in `query_loop_simP`).
+/-- Worker pre-verdict physical run frame for `nbe.Engine.whnf en v`
+(called by `Checker.reduce` → `weak_head` in `query_loop_simP`).
 Leaves `en.t` unchanged; makes no blanket `nbe.V` slot claim. -/
 theorem engine_whnf_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
     {rows : U32 → Option env.Decl} {en en' : nbe.Engine} {v : nbe.V}

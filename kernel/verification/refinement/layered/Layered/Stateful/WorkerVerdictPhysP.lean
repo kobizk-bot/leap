@@ -23,7 +23,7 @@ native-stop branch, every iteration of `nbe.diagnostic.exception` (including `ty
 `quote`, `export_level`, `instantiate_levels`, `subst_many`, `exact_vars`, `lookup`,
 `binder_failure`, and `source_binder`), and both `error.ErrorDiagnostic.attach` sites.
 This file also proves the quotation worker frame `engine_quote_worker_phys_runP` and uses
-`engine_ty_value_worker_phys_runP` in EvalPollSimWorkerSpecs.lean (frame §4.1, plan §4 row 4).
+`engine_ty_value_worker_phys_runP` in EvalPollSimWorkerSpecs.lean.
 -/
 
 set_option autoImplicit false
@@ -1787,7 +1787,7 @@ private theorem quote_worker_step (own : Option InputId) (rows : U32 → Option 
 
 namespace EvalPollSim
 
-/-- Worker pre-verdict physical run frame for `nbe.Engine.quote en v` (`stateful-layer-plan.md` §4 row 4–5).
+/-- Worker pre-verdict physical run frame for `nbe.Engine.quote en v`.
 Preserves `TermsPrefix` (via `EnginePhysRunPost`), leaves `scope.strs` unchanged (for
 `TermStringsUtf8` across `error_attach_phys_frameP`), and bounds the quoted expression on `.Ok`. -/
 theorem engine_quote_worker_phys_runP {own : Option InputId} {used : Cursor pureSignature}
@@ -2564,7 +2564,7 @@ private theorem workerException_physP {own : Option InputId} {rows : U32 → Opt
 
 /-! ### 6. Public `workerVerdictBody` and `diagnostic_verdict_phys_frameP` -/
 
-/-- frame §4.1, plan §4 row 4: Physical, transfer, interner-free worker names, `NamesKey`,
+/-- Physical, transfer, interner-free worker names, `NamesKey`,
 string-arena, and error-attachment run frame for `nbe.diagnostic.verdict` on both `.Ok` and
 `.Err` verdicts (including `take_failure`, native-stop, every iteration of `exception`, and
 both `error.ErrorDiagnostic.attach` sites), using this file's `engine_quote_worker_phys_runP`

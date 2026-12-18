@@ -4,7 +4,7 @@ import Layered.Nbe.Physical.Inv
 # Initial-Engine `Inv` Inhabitants (`Store::default`, `Store::for_context`, `Engine::new`)
 
 Proves that `Inv W G Δ en` is genuinely inhabited on freshly constructed and reused
-`nbe.Engine` instances (Fable P2 / Neon N2):
+`nbe.Engine` instances:
 - `universes_default_wf`: `term.Universes.default` produces a `LevelArenaWF` arena.
 - `StoreInv W G s env`: store-only slice of `Inv` plus scope-table freshness & `last_scope`
   agreement.

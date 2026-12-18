@@ -4,7 +4,7 @@ public import LeapRefinement.Models.Host
 import all Aeneas.Std.Core.Core
 
 /-!
-# `storage.Map.clone` returns its argument (`host-interface.md:226`)
+# `storage.Map.clone` returns its argument
 
 `alloc.sync.Arc.make_mut` (`models/KernelModel/Std.lean:923`) at `env.rs:860, 866, 892, 908` is no
 host site: its reply is a function of the value, and the clone it may take is `Map::clone` on

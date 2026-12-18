@@ -440,12 +440,6 @@ theorem tyAt_post {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {t : nbe.Ty}
     (hp : ReadbackPostIn A rows G Δ en en' G') (h : TyAt G Δ (EngineRd en) en.d t) : TyAt G' Δ (EngineRd en') en'.d t := by
   rw [hp.d]; exact TyAt.mono hp.ext hp.ghost h
 
-theorem exprAt_post {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {x : nbe.diagnostic.DiagnosticExpr}
-    (hp : ReadbackPostIn A rows G Δ en en' G') (ho : OuterOKIn A rows en)
-    (h : ExprAt G Δ (EngineRd en) (fun e => e.val < termLen en.t.scope) en.d x) :
-    ExprAt G' Δ (EngineRd en') (fun e => e.val < termLen en'.t.scope) en'.d x := by
-  rw [hp.d]; exact ExprAt.mono hp.ext hp.ghost (fun _ he => hp.lt ho he) h
-
 theorem tyOrigin_allows {W : World} {Δ : Ctx} {H : Handles} {t : nbe.Ty} (h : tyAllows H Δ t) :
     (tyOrigin W Δ H t).Allows Δ := by
   cases t with

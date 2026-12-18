@@ -198,7 +198,7 @@ theorem zero_rank_nested (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bl
       recBacked_of_matched P b syn bev hprov hlay gp pos k₀ (inst k₀) (Fam k₀) (famIdx k₀)
         (fun _ => rfl) (fun _ => rfl) a₁ c₁ (hstate k₀ (.inr a₁)) r_k htC hbC htD hbD hm)
 
-/-- Model support for every accepted safe inductive block (`stateful-layer-m1c.md` §1.2). -/
+/-- Model support for every accepted safe inductive block. -/
 theorem block_supported : BlockSupportedFn := by
   intro P b syn rs hpos bev hprov
   by_cases hreg : syn.registry = []

@@ -346,7 +346,7 @@ def usesHandleM6 (c : CallM6) : List DropM6 :=
 
 /-- Any `Input` receiver or exclusively moved `PoolId` of an M6 call that left unwound is not used by any
 later M6 public call (`usesHandleM6`), and a retired `PoolId` is not subsequently dropped via
-`dropPublic (.pool pid)` (`stateful-layer-m6.md` §1). Unwound `cloneCheckers` borrows retire nothing and
+`dropPublic (.pool pid)`. Unwound `cloneCheckers` borrows retire nothing and
 remain reusable; existing input-drop semantics are unchanged. -/
 def NoReuseAfterUnwindM6 {p : Nat} (log : List (Label m6ABI p)) : Prop :=
   ∀ pre l post, log = pre ++ l :: post →

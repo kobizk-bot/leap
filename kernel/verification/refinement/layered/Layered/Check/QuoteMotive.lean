@@ -8,8 +8,7 @@ import Layered.Nbe.Sound.SpinesAndCheckRules
 /-!
 # The Read-Back Motive
 
-What `Engine::quote` (`nbe.rs:5442-5510`) establishes about its result
-(`ideas/quote-soundness.md`). The reading coordinates `(Γ, ρ, Ξ, φ, sub)` are fixed by the caller.
+What `Engine::quote` (`nbe.rs:5442-5510`) establishes about its result. The reading coordinates `(Γ, ρ, Ξ, φ, sub)` are fixed by the caller.
 Read-back writes the rigid level `j` as `Bound (d - 1 - j)`, which reads as the slot `k - d + j` of
 `Ξ`. The world and the local frame are taken after the call, since read-back allocates nodes and can
 materialize locals. The result's universe levels use only the frame's parameters: the store may hold

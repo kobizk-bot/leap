@@ -4,7 +4,7 @@ import LeapRefinement.Image.StreamRead
 import LeapRefinement.Terms.Arena
 
 /-!
-# Fresh-Branch Section Decomposition for Row 16 (`WriterDecodes`)
+# Fresh-Branch Section Decomposition (`WriterDecodes`)
 
 Decomposes `FreshWriterDecodes` (`Layered.Check.WriterDecodes`) into mechanical per-section
 writer specs, a single linear-probing hash-table spec (`StorageTableSpec`), a fresh hints spec
@@ -12,7 +12,7 @@ writer specs, a single linear-probing hash-table spec (`StorageTableSpec`), a fr
 and proves the complete assembly (`fresh_writer_decodes_of_sections`).
 
 Also proves the stream-level infrastructure reused by both the fresh and extending branches:
-- `loadDirectory_stream_eq` (Fable's O1: any successful `loadDirectory` on a written stream returns
+- `loadDirectory_stream_eq` (any successful `loadDirectory` on a written stream returns
   `streamDir count.val secs`);
 - `u64At_sec` and `sectionBytes_sec` (mirrors of `StreamRead.u32At_sec` for `u64` and raw sections);
 - `TableSlotsOK`, `baseHashTableOK_of_slots`, and `hashLookup_of_slots` (one generic proof covering
@@ -47,8 +47,8 @@ private theorem loadDirectory_of_reads (f : ImageFormat) (bytes : ByteArray)
   repeat' (split at hld; · cases hld)
   exact (Except.ok.inj hld).symm
 
-/-- Any successful `loadDirectory` on a written `streamOf` returns `streamDir count.val secs`
-(Fable's O1), without assuming `DirChecks` up front. -/
+/-- Any successful `loadDirectory` on a written `streamOf` returns `streamDir count.val secs`,
+without assuming `DirChecks` up front. -/
 theorem loadDirectory_stream_eq (f : ImageFormat) (fp : U64) (source : U64 × U64)
     (count : Usize) (secs : List (List U8)) (d : Directory)
     (h20 : secs.length = 20) (hint : ∀ i (h : i < 20), secs[i].length % widths.getD i 0 = 0)

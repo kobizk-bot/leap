@@ -1394,8 +1394,9 @@ private abbrev DeclMap := storage.Map U32 (alloc.sync.Arc env.Decl)
 private def DeclCheckpoint (before active : DeclMap) : Prop :=
   active.flat = before.flat ∧
   ∃ undo, active.undo = some undo ∧
-    let pos := (undo.checkpoints.val.getLast?.getD (undo.len, 0#usize)).2.val
-    pos ≤ undo.entries.val.length ∧ replay (undo.entries.val.drop pos) (overlay active) = overlay before
+    let lv := undo.checkpoints.val.getLast?.getD (undo.len, 0#usize)
+    lv.1 = before.len ∧ lv.2.val ≤ undo.entries.val.length ∧
+      replay (undo.entries.val.drop lv.2.val) (overlay active) = overlay before
 
 private theorem decl_checkpoint_begin {before active : DeclMap}
     (h : storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
@@ -1405,15 +1406,15 @@ private theorem decl_checkpoint_begin {before active : DeclMap}
   refine ⟨hflat, ?_⟩
   cases hundo : before.undo with
   | none =>
-    exact ⟨_, hempty hundo, Nat.zero_le _, by simpa [replay] using hoverlay⟩
+    exact ⟨_, hempty hundo, rfl, Nat.zero_le _, by simpa [replay] using hoverlay⟩
   | some undo =>
     obtain ⟨newPoints, hnew, hlast⟩ := happend undo hundo
     refine ⟨_, hnew, ?_⟩
     simp only [hlast, List.getLast?_append, List.getLast?_singleton, Option.some_or,
       Option.getD_some, alloc.vec.Vec.len]
-    change undo.entries.val.length ≤ undo.entries.val.length ∧
+    change True ∧ undo.entries.val.length ≤ undo.entries.val.length ∧
       replay (undo.entries.val.drop undo.entries.val.length) (overlay active) = overlay before
-    exact ⟨Nat.le_refl _, by simpa [replay] using hoverlay⟩
+    exact ⟨trivial, Nat.le_refl _, by simpa [replay] using hoverlay⟩
 
 private theorem decl_checkpoint_insert {before active out : DeclMap} {n : U32}
     {d : alloc.sync.Arc env.Decl} (tracked : DeclCheckpoint before active)
@@ -1421,10 +1422,10 @@ private theorem decl_checkpoint_insert {before active out : DeclMap} {n : U32}
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
       PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord active n d = Result.ok out) :
     DeclCheckpoint before out := by
-  obtain ⟨hflat, undo, hundo, hpos, hreplay⟩ := tracked
+  obtain ⟨hflat, undo, hundo, hlen, hpos, hreplay⟩ := tracked
   obtain ⟨hoverlay, hflat', entries, outUndo, hentries⟩ :=
     map_insert_spec _ _ _ _ lawfulKey_u32 hundo h
-  refine ⟨hflat'.trans hflat, _, outUndo, ?_, ?_⟩
+  refine ⟨hflat'.trans hflat, _, outUndo, hlen, ?_, ?_⟩
   · rw [hentries, List.length_append]
     exact Nat.le_add_right_of_le hpos
   · rw [hentries, List.drop_append_of_le_length hpos, replay_append, hoverlay, replay_undo_update]
@@ -1444,12 +1445,12 @@ private theorem decl_lookup_of_overlay {before out : DeclMap}
 private theorem decl_checkpoint_rollback {before active out : DeclMap} (tracked : DeclCheckpoint before active)
     (h : storage.Map.rollback U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 active = Result.ok out) :
-    (∀ n, lookupDeclInMap out n = lookupDeclInMap before n) ∧ out.flat = before.flat := by
-  obtain ⟨hflat, undo, hundo, hpos, hreplay⟩ := tracked
-  obtain ⟨hoverlay, hflat', _, _, _⟩ :=
+    (∀ n, lookupDeclInMap out n = lookupDeclInMap before n) ∧ out.flat = before.flat ∧ out.len = before.len := by
+  obtain ⟨hflat, undo, hundo, hlen, hpos, hreplay⟩ := tracked
+  obtain ⟨hoverlay, hflat', hlen', _, _⟩ :=
     map_rollback_spec _ _ _ _ lawfulKey_u32 hundo h
       (fun p hp => by simpa only [hp, Option.getD_some] using hpos)
-  exact ⟨decl_lookup_of_overlay (hoverlay.trans hreplay) (hflat'.trans hflat), hflat'.trans hflat⟩
+  exact ⟨decl_lookup_of_overlay (hoverlay.trans hreplay) (hflat'.trans hflat), hflat'.trans hflat, hlen'.trans hlen⟩
 
 private def SavedDeclState (before active : DeclMap) (saved : env.SavedDecls) : Prop :=
   match saved.map with
@@ -1463,7 +1464,8 @@ private theorem restore_decls_state {before active out : env.Environment} {saved
     (∀ n, lookupDeclInMap out.decls n = lookupDeclInMap before.decls n) ∧ out.checking_cache = none ∧
       out.names = active.names ∧ out.name_map = active.name_map ∧
         out.name_keys = active.name_keys ∧ out.name_intern = active.name_intern ∧
-        out.compact_name_intern = active.compact_name_intern ∧ out.decls.flat = before.decls.flat := by
+        out.compact_name_intern = active.compact_name_intern ∧ out.decls.flat = before.decls.flat ∧
+        out.decls.len = before.decls.len := by
   unfold env.Environment.restore_decls at h
   cases hsave : saved.map with
   | some map =>
@@ -1471,7 +1473,7 @@ private theorem restore_decls_state {before active out : env.Environment} {saved
     rw [hsave] at h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨fun _ => by rw [tracked], rfl, rfl, rfl, rfl, rfl, rfl, by rw [tracked]⟩
+    exact ⟨fun _ => by rw [tracked], rfl, rfl, rfl, rfl, rfl, rfl, by rw [tracked], by rw [tracked]⟩
   | none =>
     simp only [SavedDeclState, hsave] at tracked
     rw [hsave] at h
@@ -1479,8 +1481,8 @@ private theorem restore_decls_state {before active out : env.Environment} {saved
     simp only [lift, alloc.sync.Arc.make_mut, bind_ok] at h
     obtain ⟨decls, hrollback, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨hlook, hfl⟩ := decl_checkpoint_rollback tracked hrollback
-    exact ⟨hlook, rfl, rfl, rfl, rfl, rfl, rfl, hfl⟩
+    obtain ⟨hlook, hfl, hln⟩ := decl_checkpoint_rollback tracked hrollback
+    exact ⟨hlook, rfl, rfl, rfl, rfl, rfl, rfl, hfl, hln⟩
 
 private structure DeclCheckpointKeeps (input output : DeclMap) : Prop where
   run : ∀ {base}, DeclCheckpoint base input → DeclCheckpoint base output
@@ -2156,7 +2158,8 @@ theorem generate_auxiliary_restore_state {before active restored : env.Environme
     restored.name_map = inp1.env.name_map ∧ restored.name_keys = inp1.env.name_keys ∧
     restored.name_intern = inp1.env.name_intern ∧
     restored.compact_name_intern = inp1.env.compact_name_intern ∧
-    restored.decls.flat = before.decls.flat := by
+    restored.decls.flat = before.decls.flat ∧
+    restored.decls.len = before.decls.len := by
   have hst : SavedDeclState before.decls inp0.env.decls saved := by
     unfold SavedDeclState
     rcases hsave with ⟨hm, hd⟩ | ⟨hm, hbeg⟩

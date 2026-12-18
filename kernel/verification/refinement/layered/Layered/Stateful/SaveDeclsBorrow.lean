@@ -9370,21 +9370,6 @@ private theorem store_keep_verdicts_terms_in {st st' : nbe.Store} {k : nbe.Known
     simp only [Bool.false_eq_true, ↓reduceIte] at hk
     cases Result.ok_injective hk; exact h
 
-private theorem nestedTermsWF_of_prefix {nst : inductive.Nested} {a b : term.Terms}
-    (h : NestedTermsWF nst a) (ha : TermsPhysOK a) (hb : TermsPhysOK b) (hpre : TermsPrefix a b) :
-    NestedTermsWF nst b := by
-  have htmLe := (terms_prefix_lens ha hb hpre).1
-  have hlvLe := (terms_prefix_lens ha hb hpre).2
-  exact
-    { locals := fun p hp => ⟨(h.locals p hp).1.trans_le htmLe, fun v hv => (h.locals p hp).2 v hv |>.trans_le htmLe⟩
-      params := fun p hp => (h.params p hp).trans_le htmLe
-      levels := fun l hl => (h.levels l hl).trans_le hlvLe
-      inds := fun i hi => declHandlesIn_of_prefix (h.inds i hi) ha hb hpre
-      ctors := fun c hc => declHandlesIn_of_prefix (h.ctors c hc) ha hb hpre
-      mapping := fun p hp => (h.mapping p hp).trans_le htmLe
-      groups := h.groups
-      replaced := fun p hp => ⟨(h.replaced p hp).1.trans_le htmLe, (h.replaced p hp).2.trans_le htmLe⟩ }
-
 private theorem nested_new_template_twin_terms_frame {s inp out : parse.Input}
     {rowMap : U32 → Option env.Decl} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32}
@@ -9681,7 +9666,7 @@ private theorem zero_rank_nested_family_loop0_loop0_twin_frame {s inp : parse.In
       | Ok val =>
         have hval1 := hok1 val rfl
         have hlm1 : Layered.Nbe.LevelMapFlatOK t1.u := fun fm hfm => hlmA fm (hmeta1.mapFlat.symm.trans hfm)
-        have hn1 : NestedTermsWF nA t1 := nestedTermsWF_of_prefix hnA htA ht1 hpre1
+        have hn1 : NestedTermsWF nA t1 := nestedTermsWF_grow hnA htA ht1 hpre1
         refine TwinPhys.bind
           (Q := fun w => inductive.Nested.bind nA { ipA with t := t1 } val false = .ok w ∧
             w.2 = { ipA with t := w.2.t } ∧ TermsPhysOK w.2.t ∧
@@ -9789,7 +9774,7 @@ private theorem zero_rank_nested_family_loop0_loop0_twin_frame {s inp : parse.In
         have hpreInB := hpreA.trans hpreB
         have hmetaInB := hmetaA.trans hmetaB
         have hnB : NestedTermsWF t1'.2.2.2.2.2.2.2.1 t1'.2.1.t := by
-          rw [hnEq]; exact nestedTermsWF_of_prefix hnA htA htB hpreB
+          rw [hnEq]; exact nestedTermsWF_grow hnA htA htB hpreB
         have hiterB : ∀ x ∈ sliceRest t1'.2.2.2.2.2.2.2.2.2, x.2.val < termLen t1'.2.1.t.scope := by
           rw [hitEq]
           intro x hx

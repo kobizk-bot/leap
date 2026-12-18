@@ -6,7 +6,7 @@ public import Metalean.Typing.Map
 public import Metalean.Checker.Value.Projection
 
 /-!
-# Family-Axiom Instantiation Metatheorem (IT §3, §4 R1)
+# Family-Axiom Instantiation Metatheorem
 
 Generalizes `Layered.Check.famAxTarget_to_noRec` to an arbitrary environment prefix
 `pre : E₀.as ⟶ E₁.as`, arbitrary rule set `K₁` satisfying `HeadRuleSet.MapsTo pre.sigs .all K₁`,
@@ -785,7 +785,7 @@ theorem axMap_comp_famAxPrefix {ζ₀ ζ₁ : Sigs} {ℓ₀ p k : Nat}
       axMap_comp_famAxPrefix pre target₁ target₂ v,
       axMap_comp_famAxPrefix pre target₁ target₂ b]
 
-/-! ### 4. `AxInst` and `axInst_sound` (IT §3) -/
+/-! ### 4. `AxInst` and `axInst_sound` -/
 
 /-- Instantiation of the `k` family axioms of `axEnv E₀ A` by closed typed terms in `(E₁, K₁)`
 over an environment prefix `pre : E₀.as ⟶ E₁.as`. -/
@@ -2141,7 +2141,7 @@ private theorem axInst_sound_delta (T : AxInst E₀ A E₁ pre K₁)
   rw [hvEq] at ihv ⊢
   exact DefeqR.delta iht ihv (T.base η₀ _ trivial)
 
-/-- **Main instantiation metatheorem (IT §3):** every `Defeq` derivation in `axEnv E₀ A`
+/-- **Main instantiation metatheorem:** every `Defeq` derivation in `axEnv E₀ A`
 translates under `axMap pre.sigs T.term` into `DefeqR E₁ K₁`. -/
 theorem axInst_sound (T : AxInst E₀ A E₁ pre K₁)
     {ℓ n : Nat} {Γ : Ctx (famAxSigs ζ₀ ℓ₀ k) ℓ 0 n}
@@ -2370,7 +2370,7 @@ theorem typeEqR_pi_body {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ}
     obtain ⟨u, _, hty⟩ := ht
     exact ih (typeEqR_forallE (.single ⟨u, hty⟩) hb)
 
-/-! ### 6. Instance 1: Congruence of axiom types (IT §3) -/
+/-! ### 6. Instance 1: Congruence of axiom types -/
 
 /-- Instance 1: if `A j ≡ A' j` at `.sort (u j)` in `E₀`, every judgment of `axEnv E₀ A` is
 identical as a judgment of `axEnv E₀ A'`. -/
@@ -2440,7 +2440,7 @@ theorem axEnv_teleWF_congr {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ k : Nat}
     axEnvPrefix_sigs E₀ A' k (Nat.le_refl k)
   simpa only [axInstCongr, hpre, axMapCtx_id] using hs
 
-/-! ### 7. Instance 2: Collapse into `E₀` (IT §3) and R1 Conservativity (IT §4) -/
+/-! ### 7. Instance 2: Collapse into `E₀` and R1 Conservativity -/
 
 private theorem expr_map_refl {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ n) :
     e.map Sigs.Prefix.refl = e := by
@@ -2481,7 +2481,7 @@ def axInstCollapse {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ np k : Nat}
     simpa [Expr.inst_sort] using hlam
   base := HeadRuleSet.MapsTo.all_right _ _
 
-/-- **R1 (conservativity, IT §4):** `axEnv` proves nothing new about predecessor expressions. -/
+/-- **R1 (conservativity):** `axEnv` proves nothing new about predecessor expressions. -/
 theorem axEnv_conservative {ζ₀ : Sigs} {E₀ : Env ζ₀} {ℓ₀ np k : Nat}
     {params : Ctx ζ₀ ℓ₀ 0 np} {nidx : Fin k → Nat}
     {indices : (j : Fin k) → Ctx ζ₀ ℓ₀ np (np + nidx j)} {level : Level ℓ₀}

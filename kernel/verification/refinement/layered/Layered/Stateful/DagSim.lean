@@ -22,7 +22,7 @@ import LeapRefinement.Host.Concurrent
 /-!
 # Milestone 6d multi-process DAG simulation outline (`Layered.Stateful.DagSim`)
 
-Outlines M6d (`stateful-layer-m6.md` §§4.1–4.2) against the rank-based site order
+Outlines M6d against the rank-based site order
 `InvImage (· < ·) W.rank`, establishing settled-prefix soundness across the DAG directly through
 `HostSimM6`, `CertReg`, `dag_trace_sim`, and `soundDagTranscript_of_traceSim`:
 1. The serial step graph (`StepSessionM6`, `StepGraphM6`, `ExecPinnedM6`, `held_owners_distinct`), `RunsM6`
@@ -53,7 +53,7 @@ open Leap.Host (Cursor)
 attribute [local instance] Classical.propDecidable
 
 
-/-- The 14 non-checkpoint session calls lifted to `HostStateM6` (`stateful-layer-m6.md` §4.1),
+/-- The 14 non-checkpoint session calls lifted to `HostStateM6`,
 preserving `tokens`, `nextTokenEvent`, `modTokens`, `nextModToken`, `frozens`, `nextFrozenId`,
 and `nextOwner`. -/
 def StepSessionNonCpM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : HostStateM6) :
@@ -114,7 +114,7 @@ def StepSessionNonCpM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post
         post = pre.updateInput iid inp'
   | _, _ => False
 
-/-- All 17 session calls on `HostStateM6` (`stateful-layer-m6.md` §4.1): checkpoint ownership is
+/-- All 17 session calls on `HostStateM6`: checkpoint ownership is
 read directly from `Input.transaction` and `Checkpoint.owner`, with `checkpoint` draw-explicit. -/
 def StepSessionM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : HostStateM6) : Prop :=
   match c, ret with
@@ -150,7 +150,7 @@ def StepSessionM6 (c : Call) (pre : HostStateM6) (ret : CallReturn c) (post : Ho
         post = (pre.updateInput iid inp').dropToken tid
   | c, ret => StepSessionNonCpM6 c pre ret post
 
-/-- One normally returning M6 step (`stateful-layer-m6.md` §4.1). -/
+/-- One normally returning M6 step. -/
 def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
   ev.pre = ev.hostObs.apply st ∧
   match ev with
@@ -272,7 +272,7 @@ def StepGraphM6 (st : HostStateM6) (ev : CallEventM6) : Prop :=
         ret = () ∧
         post = (pre.updateInput iid inp').dropPool pid
 
-/-- Serial step-graph prefix pinned to build `b` (`stateful-layer-m6.md` §4.1). -/
+/-- Serial step-graph prefix pinned to build `b`. -/
 inductive ExecPinnedM6 (b : BuildIdentity) : List CallEventM6 → Prop where
   | nil : b.kernel = extractedImage → ExecPinnedM6 b ([] : List _)
   | snoc {p : List CallEventM6} {ev : CallEventM6} :
@@ -2206,8 +2206,7 @@ private theorem nonCpTxFramesInst : NonCpTxFrames := {
   thaw_views s v out h := TxFrames.Kernel.parse.Input.thaw_views.kept s v out h
   into_root s out h := TxFrames.Kernel.parse.Input.into_root.kept s out h }
 
-/-- Distinctness and `nextOwner` bound of all held checkpoint owners along `ExecPinnedM6`
-(`stateful-layer-m6.md` §4.1). -/
+/-- Distinctness and `nextOwner` bound of all held checkpoint owners along `ExecPinnedM6`. -/
 theorem held_owners_distinct_impl {b p} (hrun : ExecPinnedM6 b p) :
     let st := endStateM6 p
     (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
@@ -2224,8 +2223,7 @@ theorem held_owners_distinct_impl {b p} (hrun : ExecPinnedM6 b p) :
 end HeldOwnersDistinctProof
 end HeldOwnersDistinctSection
 
-/-- Distinctness and `nextOwner` bound of all held checkpoint owners along `ExecPinnedM6`
-(`stateful-layer-m6.md` §4.1). -/
+/-- Distinctness and `nextOwner` bound of all held checkpoint owners along `ExecPinnedM6`. -/
 theorem held_owners_distinct {b p} (hrun : ExecPinnedM6 b p) :
     let st := endStateM6 p
     (∀ t₁ t₂ c₁ c₂, st.tokens t₁ = some c₁ → st.tokens t₂ = some c₂ → c₁.owner = c₂.owner → t₁ = t₂) ∧
@@ -2508,7 +2506,7 @@ theorem thaw_in_run {b relied tr i fid threads iid'} (hrun : RunsM6 b relied tr)
   have h3 : CallM6.freeze iidF' = CallM6.freeze iidF := congrArg EventM6.call h1
   simpa using h3
 
-/-- The ABI entry a `CallM6` invokes (`stateful-layer-m6.md` §4.1). -/
+/-- The ABI entry a `CallM6` invokes. -/
 def CallM6.entry : CallM6 → AbiEntry
   | .session c => c.entry
   | .newRoot _ => .inputNewRoot
@@ -2535,7 +2533,7 @@ def InventoryModeledM6 (b : BuildIdentity) : Prop :=
 
 /-! ### 2. Open checkpoints, rollbacks, rank-based `DagWiring`, `ReadableDag`, and `acceptedDag` -/
 
-/-- Open checkpoints tracked from a single run's transcript (`stateful-layer-m6.md` §4.1). -/
+/-- Open checkpoints tracked from a single run's transcript. -/
 inductive OpenCp where
   | session (tid : TokenId)
   | modOuter (cp : ModuleTokenId)
@@ -2626,7 +2624,7 @@ def viewCallOpOperand : ViewCallOp → U32
   | .displayName n => n
 
 /-- Valid handle interpretation along one multi-process transcript `tr`, extending `Readable` with view-naming calls and module rollbacks.
-Single-run `ReadableM6` (`stateful-layer-m6.md` §4.1). -/
+Single-run `ReadableM6`. -/
 structure ReadableM6 (tr : TranscriptM6) (ms : Nat → InputId → Meaning) : Prop where
   base : ∀ i iid, (ms i iid).name 0#u32 = some .anonymous ∧ (ms i iid).level 0#u32 = some .zero
   built : ∀ (i : Nat) (c : Call) (r : CallReturn c),
@@ -2669,7 +2667,7 @@ structure ReadableDag (F : List TranscriptM6) (W : DagWiring F)
       trJ[t.step]? = some (⟨.writeBootstrap iidJ pathJ secsW tcW, .Ok bytes⟩ : EventM6) →
       ms k (i + 1) iid' = ms t.run t.step iidJ
 
-/-- State of the transcript pass for one input (`stateful-layer-m6.md` §4.1). -/
+/-- State of the transcript pass for one input. -/
 structure AcceptedStateM6 where
   decls : List (Model.Decl × Bool)
   saved : List (OpenCp × List (Model.Decl × Bool))
@@ -2754,7 +2752,7 @@ theorem freezeSite_lt {tr : TranscriptM6} {i : Nat} {fid : FrozenId} {j : Nat} {
         exact hjlt
 
 /-- Settled-declaration state of input `iid` of run `k` after the first `i` events of that run,
-defined by well-founded recursion on `W.rank ⟨k, i⟩` (`stateful-layer-m6.md` §4.1). -/
+defined by well-founded recursion on `W.rank ⟨k, i⟩`. -/
 def acceptedDagState (F : List TranscriptM6) (W : DagWiring F)
     (ms : Nat → Nat → InputId → Meaning) (importRen : Model.DagSite → Model.Renaming)
     (k i : Nat) (iid : InputId) : AcceptedStateM6 :=
@@ -2979,7 +2977,7 @@ theorem acceptedDagState_saved (F : List TranscriptM6) (W : DagWiring F)
 
 /-- Multi-process dependency closure extending `DepClosed` so any quotient type also includes every inductive declaration of `Eq` or a copy of `Eq`.
 `DepClosed` lifted to M6: a quotient type brings every inductive declaration of `Eq` or a copy
-of `Eq` into `ds'` (`stateful-layer-m6.md` §4.1). -/
+of `Eq` into `ds'`. -/
 def DepClosedM6 (ds ds' : List Model.Decl) : Prop :=
   DepClosed ds ds' ∧
   ((∃ s, Model.Decl.quotient s .type ∈ ds') →
@@ -16374,7 +16372,7 @@ def SoundDagTranscript (F : List TranscriptM6) (W : DagWiring F) (ms : Nat → N
 
 /-- Conclusion of the multi-process soundness theorem: single-session runs are non-vacuous, and every wired family of runs either has a BLAKE3 collision between committed sections or makes every process transcript sound.
 Conclusion of the unconditional multi-process DAG soundness theorem over rank-based
-`DagWiring` (`stateful-layer-m6.md` §4.1). -/
+`DagWiring`. -/
 def KernelSoundDagConclusion (b : BuildIdentity) : Prop :=
   NonVacuous (Runs b) ∧
   ∀ (F : List TranscriptM6) (W : DagWiring F),
@@ -16654,7 +16652,7 @@ theorem soundDagTranscript_of_traceSim {F : List TranscriptM6} {W : DagWiring F}
     rw [← hcongr]
     exact hext
 
-/-- Layer (A) pure multi-process soundness (`stateful-layer-end.md` §1.3, `stateful-layer-m6.md` §8):
+/-- Layer (A) pure multi-process soundness:
 every wired family of simple-host runs of `pureM6Program` either exhibits an explicit BLAKE3 collision
 or admits handle meanings and import renamings making every process transcript sound. -/
 theorem pure_kernel_sound_multi_process (lib : StdLibraryLaws)
@@ -16669,7 +16667,7 @@ theorem pure_kernel_sound_multi_process (lib : StdLibraryLaws)
   · exact .inl hcoll
   · exact .inr ⟨ms, importRen, hread, fun k tr hk => soundDagTranscript_of_traceSim hk (hsim k tr hk)⟩
 
-/-- Layer (B) per-process fine-host refinement (`stateful-layer-end.md` §1.3, `stateful-layer-m6.md` §8):
+/-- Layer (B) per-process fine-host refinement:
 every concurrent M6 run of build `b` refines a simple-host run of `pureM6Program` under the same
 `relied` write predicate (supplying `relied → published = ev.published`, page-cache / reference-count /
 file reply rules, and draw freshness). -/
@@ -16688,7 +16686,7 @@ theorem runsM6_to_simpleSystem {b : BuildIdentity}
   fun k tr hk => runsM6_to_simpleHost (hruns k tr hk)
 
 /-- Main multi-process soundness theorem establishing `KernelSoundDagConclusion b` under `StdLibraryLaws` and `b.kernel = extractedImage`.
-Unconditional multi-process DAG soundness theorem (`stateful-layer-m6.md` §4.1) over rank-based
+Unconditional multi-process DAG soundness theorem over rank-based
 `DagWiring`, composed from Layer (B) (`runsM6_to_simpleSystem`) and Layer (A)
 (`pure_kernel_sound_multi_process`). -/
 theorem kernel_sound_dag (b : BuildIdentity) (host : ExtractionAndHostPremises b) :

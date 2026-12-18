@@ -187,12 +187,6 @@ theorem slotInterp_inst {n : Nat} (e' : Expr (ζ₀.snoc (.inductive ι)) ℓ (n
   rw [Expr.inst, slotInterp_subst, slotSubst_inst]
   rfl
 
-theorem slotInterp_var_last {n : Nat} :
-    slotInterp Level.param sl (.var (Fin.last n) : Expr (ζ₀.snoc (.inductive ι)) ℓ (n + 1)) =
-      .var (Fin.last (N + n)) := by
-  rw [slotInterp_var]
-  congr 1
-
 theorem slotSubst_eq_extSubst {k n : Nat} (xs : Subst (ζ₀.snoc (.inductive ι)) ℓ k n) :
     slotSubst Level.param sl xs = extSubst (fun q => slotInterp Level.param sl (xs q)) := rfl
 

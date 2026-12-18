@@ -4,11 +4,11 @@ public import Model.Inductive.ReadsTheory
 public import SessionTheory.CtxEquiv
 
 /-!
-# Auxiliary parameters, index alignment, stage maps, and S2/S3 (milestone 1c §3 / IT §§3, 6.2–6.3, 7.3)
+# Auxiliary parameters, index alignment, stage maps, and S2/S3
 
 - Section 1: Pure Metalean Pi-telescope injectivity and `CtxEquiv` / partial-λ helpers.
 - Section 2: Derived `entryEv_d_substWF`, `entryEv_d_typed`, and `auxSort_params_typed` (`AuxSortWF.params`).
-- Section 3: IT §6.3 auxiliary index equivalence (`auxIdxEq_pub`, `auxIdxEq_noRec`).
+- Section 3: auxiliary index equivalence (`auxIdxEq_pub`, `auxIdxEq_noRec`).
 - Section 4: Instance 3 extended (`extAxInst`, `extMap_defeq`, `extMap_typeEq`, `extMap_teleWF`)
   and Instance 4 restoration (`restoreTerm`, `restoreAxInst`, `restoreMap`, `restoreMap_defeq`,
   `primMap_restoreMap_eq_extMap`).
@@ -267,7 +267,7 @@ theorem entryEv_d_substWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : B
       (.sort ((bev.fe.pubEnv.get η').block.level{e.us})))
     e.d hHty e.occ_typed).1
 
-/-- **IT §6.2 / §12 derived `d_typed`:** Each abstracted parameter reading `e.d q` has the
+/-- **derived `d_typed`:** Each abstracted parameter reading `e.d q` has the
 container's parameter type at `e.us` and `e.d` in `fe.pubEnv[fe.paramsUp p]`. -/
 theorem entryEv_d_typed (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (a : Fin syn.registry.length) (q : Fin (bev.entry a).J.nparams) :
@@ -290,7 +290,7 @@ theorem entryEv_d_typed (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Blo
     rfl
   rwa [hty] at hsub
 
-/-- **IT §7.2 `AuxSortWF.params` (`auxSort_params_typed`):** Each auxiliary sort parameter
+/-- **`AuxSortWF.params` (`auxSort_params_typed`):** Each auxiliary sort parameter
 `(blockOf P b syn bev).auxSorts a).params q` is typed in `DefeqNoRec` at the container's parameter type. -/
 theorem auxSort_params_typed (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (a : Fin syn.registry.length) (q : Fin (bev.entry a).J.nparams) :
@@ -325,7 +325,7 @@ theorem auxSort_params_typed (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev 
   rw [hΓ, hty] at h1
   exact h1
 
-/-! ### 3. IT §6.3 Auxiliary Index Equivalence (`auxIdxEq_pub`, `auxIdxEq_noRec`) -/
+/-! ### 3. Auxiliary Index Equivalence (`auxIdxEq_pub`, `auxIdxEq_noRec`) -/
 
 /-- Helper: `listToFinFun ((List.finRange k).map Level.param) k = some Level.param`. -/
 theorem listToFinFun_finRange_param (k : Nat) :
@@ -579,7 +579,7 @@ private theorem auxIdxEq_pub_container_spec (P : Pred) (b : BlockDecl) (syn : Bl
   exact ⟨fDExpr, copied, ((cbody.map prePubEnv.sigs){usC}).subst e.d,
     hfDExpr, hpeelF, hS1, hcbody_pub⟩
 
-/-- **IT §6.3 (`auxIdxEq_pub_ctxEquiv`):** For every registry entry `a`, the auxiliary index
+/-- **(`auxIdxEq_pub_ctxEquiv`):** For every registry entry `a`, the auxiliary index
 telescope `fe.indices (p + a)` is `CtxEquiv` in `fe.pubEnv` to the container's specialized
 index telescope at `e.us` and `e.d`. -/
 theorem auxIdxEq_pub_ctxEquiv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
@@ -689,7 +689,7 @@ theorem auxIdxEq_pub_ctxEquiv (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev
     exact hpiBoth
   exact (pi_typeEq_inj hEnvPub (ctxEquiv_refl hΓpPub) hΓpPub hpiCast).1
 
-/-- **IT §6.3 (`auxIdxEq_pub`):** For every registry entry `a`, each entry of `fe.indices (p + a)`
+/-- **(`auxIdxEq_pub`):** For every registry entry `a`, each entry of `fe.indices (p + a)`
 is convertible in `fe.pubEnv[(fe.params ++ fe.indices (p + a)).map prePub]` to the container's
 `indexType` at `e.us` and `e.d`. -/
 theorem auxIdxEq_pub (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
@@ -813,7 +813,7 @@ private theorem auxIdxEq_noRec_rhs (P : Pred) (b : BlockDecl) (syn : BlockSyn b)
     rw [Fin.append_right, Fin.append_right]
     rfl
 
-/-- **IT §6.3 (`auxIdxEq_noRec`):** Applying `primMap_typeEq` to `auxIdxEq_pub` delivers the exact
+/-- **(`auxIdxEq_noRec`):** Applying `primMap_typeEq` to `auxIdxEq_pub` delivers the exact
 `hauxIdxEq` hypothesis required by `famAuxTerm_noRec_typed` and `famAuxTerm_apps_defeqNoRec`. -/
 theorem auxIdxEq_noRec (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
@@ -854,7 +854,7 @@ theorem auxIdxEq_noRec (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Bloc
 
 /-! ### 4. Instance 3 (Extended) and Instance 4 (`restore`) -/
 
-/-- **IT §3 Instance 3 (extended, `k = p + r`):** translates `fe.expEnv` into `DefeqNoRec P.E I`
+/-- **Instance 3 (extended, `k = p + r`):** translates `fe.expEnv` into `DefeqNoRec P.E I`
 via `extTerm`. Uses only `fe.params_wf`, `fe.indices_wf`, `auxSort_params_typed`, `auxIdxEq_noRec`,
 and `entry.level_eq`. -/
 def extAxInst (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
@@ -957,7 +957,7 @@ theorem extMap_teleWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : Block
       .step .refl := sigsPrefix_eq _ _
   simpa only [extAxInst, hpre, extMap, extMapCtx] using hs
 
-/-- **IT §3 Instance 4 (`restoreTerm`):** sends primary axioms `s` to themselves in `fe.pubEnv` and
+/-- **Instance 4 (`restoreTerm`):** sends primary axioms `s` to themselves in `fe.pubEnv` and
 private axioms `a` to the η-expanded container former at `e.us` and `e.d`. -/
 def restoreTerm (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     (j : Fin (b.types.length + syn.registry.length))
@@ -1159,7 +1159,7 @@ theorem restoreMap_teleWF (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : B
     b.types.length (Nat.le_refl _)
   simpa only [restoreAxInst, hpre, restoreMap, restoreMapCtx] using hs
 
-/-- **IT §3 `extMap_eq`:** `primMap (restoreMap e) = extMap e`, syntactically. -/
+/-- **`extMap_eq`:** `primMap (restoreMap e) = extMap e`, syntactically. -/
 theorem primMap_restoreMap_eq_extMap (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {ℓ : Nat} :
     ∀ {n : Nat} (e : Expr (famAxSigs P.ζ syn.universes.length (b.types.length + syn.registry.length)) ℓ n),

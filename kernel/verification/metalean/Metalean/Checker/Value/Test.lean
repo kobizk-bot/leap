@@ -1638,7 +1638,7 @@ def isOkUnit : Except Bool Unit → Bool | .ok () => true | _ => false
 def isRejectedUnit : Except Bool Unit → Bool | .error false => true | _ => false
 def isDeclinedUnit : Except Bool Unit → Bool | .error true => true | _ => false
 
-/-- Part B probe P1 (spec row 11 exact): load-bearing `targetNoHere` at `Prop`:
+/-- Part B probe P1: load-bearing `targetNoHere` at `Prop`:
 `StampPP (A : Prop) : Prop → Prop | mk : StampPP A A` (pos 9), then
 `T : Prop | node : StampPP T False → T` (pos 10) is definitely rejected (`.error false`),
 whereas the control replacing constructor index `A` with `True` is accepted. -/
@@ -1809,7 +1809,7 @@ def testZeroFunVecDependentIhAccepted : Bool :=
   checkZeroProbe 300 (KDecl.«inductive» (kFunVec lOne) :: List.nil) (kT8 lOne) isOkUnit true isOkUnit
 #guard testZeroFunVecDependentIhAccepted
 
-/-- Part B earlier-mutual test (Neon's nit): earlier mutual `Prop` container block
+/-- Part B earlier-mutual test: earlier mutual `Prop` container block
 `(A, B) (X : Prop) : Prop` (`A.mk : B X → A X`, `B.mk : X → B X`, pos 9), followed by
 `TMutAB : Prop | mk : A (B TMutAB) → TMutAB` (pos 10) with aux sorts `A (B TMutAB)`,
 `B (B TMutAB)`, and `B TMutAB`, exercising cross-sort mutual recursion + 2-step rank drop at `Prop`. -/
@@ -2020,8 +2020,8 @@ def testVerifiedNatAdd : Bool :=
 #guard testVerifiedNatAdd
 
 /-! ### Stage 4 Raw `Export.Decl` Tests: U1–U4, W4 Recursor Checks, Exact Failure Constructors,
-Staged Projections (Astra #1, Fable N1), Quotient Admission (Astra #2), Recursor Set & Rules
-(Astra #3), Fuelled `peelKForalls` (Fable T-c), and Astra #8 Controls -/
+Staged Projections, Quotient Admission, Recursor Set & Rules, Fuelled `peelKForalls`,
+and Staging Controls -/
 
 def eProp : Export.Expr := .sort .zero
 def eType : Export.Expr := .sort (.succ .zero)
@@ -2545,7 +2545,7 @@ def testRawW4RecursorType : Bool :=
   forgedNatRej && pairOk && pairBadRec && pairCanonMinorRej
 #guard testRawW4RecursorType
 
-/-- Fable Finding 2 (extra-constructor witness pinned directly via `checkIndShapePost`) &
+/-- Extra-constructor witness pinned directly via `checkIndShapePost` and
 fuelled raw WHNF termination witness (`Ω`). -/
 def testRawShapePinAndFuel : Bool :=
   let falseTy : Export.InductiveType :=
@@ -2593,18 +2593,17 @@ def testRawShapePinAndFuel : Bool :=
   shapeTrueOk && shapeFakeRej && omegaRej
 #guard testRawShapePinAndFuel
 
-/-- Astra #1 & Fable N1: Projections targeting the block being declared are rejected in BOTH
-constructor signatures (`stTypes`) and recursor signatures (`stTypesCtors`), because neither
-staged state installs `(pos, _)` in `ctorOrders` and missing `ctorOrders` rows are errors.
-1. Astra #1: `T.mk : let f : T → Nat := fun t => proj T 0 t; T → Nat → T` → `.reject .shape`.
-2. Fable N1 (ctor): `T.mk : let f : T → Prop := fun t => proj T 0 t; Prop → T` → `.reject .shape`.
-3. Fable N1 (rec): `T.rec` with `let f : T → Prop := fun t => proj T 0 t; <valid rec type>` → `.reject .shape`.
+/-- Staged self-projection checks: projections targeting the block being declared are rejected
+in both constructor signatures and recursor signatures.
+1. Interleaved ctor: `T.mk : let f : T → Nat := fun t => proj T 0 t; T → Nat → T` → `.reject .positivity`.
+2. Prop-field ctor: `T.mk : let f : T → Prop := fun t => proj T 0 t; Prop → T` → `.reject .positivity`.
+3. Recursor: `T.rec` with `let f : T → Prop := fun t => proj T 0 t; <valid rec type>` → ``.reject (.unknownName `T)``.
 4. Control: same `T : Type | T.mk : Prop → T` without self-projection accepts, and projecting
    field 0 in a subsequent `def` accepts. -/
 def testRawStagedProjRejected : Bool :=
   let eT : Export.Expr := .const `T List.nil
   let eTmk : Export.Expr := .const `T.mk List.nil
-  -- Astra #1 witness: interleaved `T → Nat → T` with `proj T 0` typed as `Nat`
+  -- Interleaved `T → Nat → T` with `proj T 0` typed as `Nat`
   let astraCtorTy : Export.Expr :=
     .letE (.forallE eT eNat) (.lam eT (.proj `T 0 (.bvar 0)))
       (.forallE eT (.forallE eNat eT))
@@ -2634,7 +2633,7 @@ def testRawStagedProjRejected : Bool :=
          rules := { ctor := `T.mk, nfields := 2, rhs := astraRecRhs } :: List.nil,
          k := false, isUnsafe := false } :: List.nil)
   let astraRej := failsWith (checkRawDecls 300 (rawNatDecl :: astraDecl :: List.nil)) (.reject .positivity)
-  -- Fable N1 witness: `T : Type | T.mk : Prop → T` with `proj T 0` in ctor or rec type
+  -- `T : Type | T.mk : Prop → T` with `proj T 0` in ctor or rec type
   let validRecTy : Export.Expr :=
     .forallE (.forallE eT (.sort (.param `u)))
       (.forallE (.forallE eProp (.app (.bvar 1) (.app eTmk (.bvar 0))))
@@ -2667,7 +2666,7 @@ def testRawStagedProjRejected : Bool :=
   astraRej && fableCtorRej && fableRecRej && controlOk
 #guard testRawStagedProjRejected
 
-/-- Astra #2: Quotient admission enforces prescribed names (`Quot`, `Quot.mk`, `Quot.lift`,
+/-- Quotient admission enforces prescribed names (`Quot`, `Quot.mk`, `Quot.lift`,
 `Quot.ind`), predecessor scope (no self-reference in `Quot`'s own type), and required
 prerequisites (`Quot.mk` before `Quot.lift`/`Quot.ind`). -/
 def testRawQuotAdmission : Bool :=
@@ -2749,7 +2748,7 @@ def testRawQuotAdmission : Bool :=
   selfRefRej && fakeNameRej && liftBeforeMkRej && indBeforeMkNameRej && indBeforeMkPrereqRej && fullOk
 #guard testRawQuotAdmission
 
-/-- Astra #3: Recursors require the exact kernel recursor set and checked computation rules.
+/-- Recursors require the exact kernel recursor set and checked computation rules.
 1. Mutual `A : Type | A.mk : B → A` and `B : Type | B.base : B` supplying only `A.rec` → `.reject .shape`.
 2. Same mutual block supplying both `A.rec` and `B.rec` with valid rules → `.ok`.
 3. `Nat` with modified `Nat.zero` rule RHS → `.reject .shape`. -/
@@ -2807,8 +2806,8 @@ def testRawRecSetAndRules : Bool :=
       recs
   let omittedBRej := failsWith (checkRawDecls 300 (mkAB (recA :: List.nil) :: List.nil)) (.reject .shape)
   let fullABOk := (checkRawDecls 300 (mkAB (recA :: recB :: List.nil) :: List.nil)).isOk
-  -- Wrong rule test (`twist (motive Nat.zero) hz`, Astra C1): same type as the canonical zero rule
-  -- RHS, fails specifically on conversion against the kernel ι-rule. (This does not test the A1
+  -- Wrong rule test (`twist (motive Nat.zero) hz`): same type as the canonical zero rule
+  -- RHS, fails specifically on conversion against the kernel ι-rule. (This does not test the
   -- self-redex `fun M hz hs => Nat.rec M hz hs Nat.zero`, which passes conversion by reflexivity
   -- as documented in `Raw.lean`.)
   let twistAx : Export.Decl :=
@@ -2839,9 +2838,9 @@ def testRawRecSetAndRules : Bool :=
   omittedBRej && fullABOk && badNatRuleRej
 #guard testRawRecSetAndRules
 
-/-- Fable T-c: `peelKForalls` terminates under fuel on unchecked nested parameters:
-`Option (W W) → T` with `W = fun (x : Prop) => T → x x` rejects cleanly with
-`.decline .unreducedOccurrence` instead of diverging. -/
+/-- Unchecked nested parameter rejection without divergence: the ill-typed dropped container
+argument in `Opt (W W) → T` (with `W = fun (x : Prop) => T → x x`) is rejected with
+`.reject .shape` by `checkDroppedArgsInF` instead of looping. -/
 def testRawPeelKForallsFuel : Bool :=
   let eOpt : Export.Expr := .const `Opt List.nil
   let eOptSome : Export.Expr := .const `Opt.some List.nil
@@ -2883,7 +2882,7 @@ def testRawPeelKForallsFuel : Bool :=
   failsWith (checkRawDecls 25 (optDecl :: badNestedDecl :: List.nil)) (.reject .shape)
 #guard testRawPeelKForallsFuel
 
-/-- Fable staging / Astra #8 controls:
+/-- Staging and literal-package controls:
 1. `Nat.rec` spelling `motive (natLit 0)` in its own type is REJECTED because `Nat` is not yet
    active as a literal package in constructor-only world `C` (while `rawNatDecl` with `Nat.zero`
    is accepted and a subsequent `def` using `.natLit 0` is accepted).
@@ -2934,7 +2933,7 @@ def testRawAstra8Controls : Bool :=
   failsWith (checkRawDecls 300 (rawNatDecl :: letCodDecl :: List.nil)) (.reject .shape)
 #guard testRawAstra8Controls
 
-/-- Stage 5 / Astra #9 / Fable O1: Interleaved container auxiliary minor permutation.
+/-- Stage 5: Interleaved container auxiliary minor permutation.
 Container `C (α : Type) : Type | C.nil : C α | C.cons : C α → α → C α` (recursive field
 BEFORE ordinary field), and nested `T : Type | T.node : C T → T`.
 1. Lean-order `T.rec` and `T.rec_1` (where `C.cons` minor takes `xs : C T`, `x : T`,
@@ -3063,7 +3062,7 @@ def testRawInterleavedAuxMinor : Bool :=
   leanOrderOk && canonOrderRej
 #guard testRawInterleavedAuxMinor
 
-/-- Stage 5 / Fable O1: Mutual container auxiliary group ordering.
+/-- Stage 5: Mutual container auxiliary group ordering.
 Mutual container `EvenC (α : Type) | EvenC.nil | EvenC.cons : α → OddC α → EvenC α` and
 `OddC (α : Type) | OddC.cons : α → EvenC α → OddC α`.
 Nested `T : Type | T.mk : OddC T → T` mentions `OddC` (sort 1) first; Lean enqueues the whole
@@ -3193,7 +3192,7 @@ def testRawMutualContainerAuxOrder : Bool :=
   (checkRawDecls 500 (eoDecl :: tDecl :: List.nil)).isOk
 #guard testRawMutualContainerAuxOrder
 
-/-- Astra #7 / Fable S5 (`numNested` mismatch) and raw `axiom` / `theorem` / `opaque` admission
+/-- `numNested` mismatch and raw `axiom` / `theorem` / `opaque` admission
 and rejection (asserting exact failure constructors). -/
 def testRawNumNestedAndConstants : Bool :=
   let badNumNestedNat : Export.Decl :=
@@ -3230,14 +3229,14 @@ def testRawNumNestedAndConstants : Bool :=
   numNestedRej && constantsOk && unsafeAxRej && nonPropThmRej && unsafeOpqRej && illTypedOpqRej
 #guard testRawNumNestedAndConstants
 
-/-- Stage 5 review fixes (Fable F1 #2/#3, Astra A2/A3): syntactic constructor telescope peeling,
+/-- Stage 5 syntactic analysis checks: syntactic constructor telescope peeling,
 syntactic nested replacement (including dead `let`), and syntactic parameter uniformity.
-1. F1 #2: `def Arrow A B := A → B; T.mk : Arrow Nat T` → `.reject .shape`.
-2. F1 #3: `def F α := Box α; T.mk : F T → T` → `.reject .positivity`.
+1. Alias arrow: `def Arrow A B := A → B; T.mk : Arrow Nat T` → `.reject .shape`.
+2. Alias container: `def F α := Box α; T.mk : F T → T` → `.reject .positivity`.
 3. Control: `def Id α := α; T.mk : Id T → T` → `.ok` (field positivity still reduces).
-4. A2: `T.mk : let X : Type := Box T; T` (dead `let` in return head, `numNested = 0`) → `.reject .shape`,
-   and `T.mk : (let X : Type := Box T; Nat) → T` (dead `let` in field, `numNested = 0`) → `.reject .shape`.
-5. A3: `T : Type → Type | T.mk : (α : Type) → (let X : Type := T Prop; T α)` → `.reject .positivity`. -/
+4. Dead `let` nested mention: `T.mk : let X : Type := Box T; T` (return head, `numNested = 0`) → `.reject .shape`,
+   and `T.mk : (let X : Type := Box T; Nat) → T` (field, `numNested = 0`) → `.reject .shape`.
+5. Non-uniform dead `let`: `T : Type → Type | T.mk : (α : Type) → (let X : Type := T Prop; T α)` → `.reject .positivity`. -/
 def testRawStage5SyntacticAnalysis : Bool :=
   let eT : Export.Expr := .const `T List.nil
   let eTmk : Export.Expr := .const `T.mk List.nil
@@ -3265,7 +3264,7 @@ def testRawStage5SyntacticAnalysis : Bool :=
          all := `Box :: List.nil, numParams := 1, numIndices := 0, numMotives := 1, numMinors := 1,
          rules := { ctor := `Box.mk, nfields := 1, rhs := boxRhs } :: List.nil,
          k := false, isUnsafe := false } :: List.nil)
-  -- 1. F1 #2: `Arrow Nat T`
+  -- 1. Alias arrow: `Arrow Nat T`
   let arrowDef : Export.Decl :=
     .def { name := `Arrow, levelParams := List.nil, type := .forallE eType (.forallE eType eType) }
       (.lam eType (.lam eType (.forallE (.bvar 1) (.bvar 1)))) .safe .abbrev
@@ -3279,7 +3278,7 @@ def testRawStage5SyntacticAnalysis : Bool :=
          induct := `T, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } :: List.nil)
       List.nil
   let f1ArrowRej := failsWith (checkRawDecls 300 (rawNatDecl :: arrowDef :: arrowT :: List.nil)) (.reject .shape)
-  -- 2. F1 #3: `F T → T` where `F α := Box α`
+  -- 2. Alias container: `F T → T` where `F α := Box α`
   let fDef : Export.Decl :=
     .def { name := `F, levelParams := List.nil, type := .forallE eType eType }
       (.lam eType (.app eBox (.bvar 0))) .safe .abbrev
@@ -3307,7 +3306,7 @@ def testRawStage5SyntacticAnalysis : Bool :=
          induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       List.nil
   let idControlOk := (checkRawDecls 300 (idDef :: idRecT :: List.nil)).isOk
-  -- 4. A2: dead `let X : Type := Box T` in return head and in field with `numNested = 0`
+  -- 4. Dead `let X : Type := Box T` in return head and in field with `numNested = 0`
   let a2RetDecl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
@@ -3328,7 +3327,7 @@ def testRawStage5SyntacticAnalysis : Bool :=
       List.nil
   let a2RetRej := failsWith (checkRawDecls 300 (boxDecl :: a2RetDecl :: List.nil)) (.reject .shape)
   let a2FieldRej := failsWith (checkRawDecls 300 (rawNatDecl :: boxDecl :: a2FieldDecl :: List.nil)) (.reject .shape)
-  -- 5. A3: `T : Type → Type | T.mk : (α : Type) → (let X : Type := T Prop; T α)`
+  -- 5. Non-uniform dead `let`: `T : Type → Type | T.mk : (α : Type) → (let X : Type := T Prop; T α)`
   let a3Decl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := .forallE eType eType, numParams := 1, numIndices := 0,
@@ -3343,15 +3342,15 @@ def testRawStage5SyntacticAnalysis : Bool :=
   f1ArrowRej && f1AliasNestedRej && idControlOk && a2RetRej && a2FieldRej && a3UniformRej
 #guard testRawStage5SyntacticAnalysis
 
-/-- Stage 5 review fixes (Astra A4, A5, A6):
-1. A4: Quotient structural signature rejects convertible non-canonical `Quot` type with `.reject .shape`.
-2. A5: Reserved names (`axiom Quot : Type`, `_nested` def/inductive) and bad constructor/inductive
+/-- Stage 5 metadata, quotient signature, and partial-recursor checks:
+1. Quotient structural signature rejects convertible non-canonical `Quot` type with `.reject .shape`.
+2. Reserved names (`axiom Quot : Type`, `_nested` def/inductive) and bad constructor/inductive
    metadata (`isUnsafe`, `cidx`, `numFields`, `isRec`, `all`, `isReflexive`) reject with exact
    failure constructors.
-3. A6: Partial/omitted recursors accepted when independent (`Nat` with `recs = []`, leaving `Nat.rec`
+3. Partial/omitted recursors accepted when independent (`Nat` with `recs = []`, leaving `Nat.rec`
    unbound in `st.table`). -/
 def testRawStage5MetadataQuotPartialRec : Bool :=
-  -- 1. A4: Convertible non-canonical `Quot` type
+  -- 1. Convertible non-canonical `Quot` type
   let eEq (u : Export.Level) : Export.Expr := .const `Eq (u :: List.nil)
   let eqDecl : Export.Decl :=
     .inductive
@@ -3371,7 +3370,7 @@ def testRawStage5MetadataQuotPartialRec : Bool :=
   let badQuotDecl : Export.Decl :=
     .quot { name := `Quot, levelParams := `u :: List.nil, type := nonCanonQuotTy } .type
   let a4QuotRej := failsWith (checkRawDecls 300 (eqDecl :: badQuotDecl :: List.nil)) (.reject .shape)
-  -- 2. A5: Reserved names & bad metadata
+  -- 2. Reserved names & bad metadata
   let axQuot : Export.Decl := .axiom { name := `Quot, levelParams := List.nil, type := eType } false
   let defNested : Export.Decl :=
     .def { name := Lean.Name.str (Lean.Name.str .anonymous "_nested") "foo",
@@ -3463,7 +3462,7 @@ def testRawStage5MetadataQuotPartialRec : Bool :=
   let badIsReflTrueRej := failsWith (checkRawDecls 200 (badIsReflexiveNat :: List.nil)) (.reject .shape)
   let badIsReflFalseRej := failsWith (checkRawDecls 200 (rawNatDecl :: mkReflDecl false :: List.nil)) (.reject .shape)
   let goodIsReflOk := (checkRawDecls 200 (rawNatDecl :: mkReflDecl true :: List.nil)).isOk
-  -- 3. A6: Partial/omitted recursors accepted when independent (`Nat` with `recs = []`)
+  -- 3. Partial/omitted recursors accepted when independent (`Nat` with `recs = []`)
   let natNoRecs : Export.Decl :=
     .inductive
       ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
@@ -3482,7 +3481,7 @@ def testRawStage5MetadataQuotPartialRec : Bool :=
   badIsReflTrueRej && badIsReflFalseRej && goodIsReflOk && a6OmittedOk
 #guard testRawStage5MetadataQuotPartialRec
 
-/-- Astra S6 & Fable R2: Fuel or probe-budget exhaustion inside the primary K-like handler
+/-- Fuel or probe-budget exhaustion inside the primary K-like handler
 must not record a stale negative entry in `unequalCache` or a stuck WHNF in `whnfCache`;
 retrying the same pair in the returned store at higher fuel / without probe cap must succeed. -/
 def testStaleNegativeKFuel2 : Bool :=
@@ -3510,12 +3509,12 @@ def testStaleNegativeKFuel2 : Bool :=
       let vMotive : Val := .lam (.ind natPos 0 #[] #[] #[]) (VEnv.mk #[] List.nil)
         (.lam (.ind pPos 0 #[] #[] #[.bvar 0]) (.sort (.succ .zero)))
       let vMinor : Val := .sort .zero
-      -- Saturated primary K-redex `P.rec.{1} motive Prop Nat.zero P.mk` vs `Prop` (Astra S6)
+      -- Saturated primary K-redex `P.rec.{1} motive Prop Nat.zero P.mk` vs `Prop` (low fuel)
       let vRedex : Val := .neutral (.head (.recr pPos (.inl 0) #[] (.succ .zero)))
         (vPmk :: vZero :: vMinor :: vMotive :: List.nil)
       let (rLow, stLow) := convM kE ka 0 2 VCtx.empty vRedex (.sort .zero) Store.empty
       let (rHigh, _) := convM kE ka 0 50 VCtx.empty vRedex (.sort .zero) stLow
-      -- Same K-redex with reducible index `myZero` under exhausted probe budget `probeLeft := some 0` (Fable R2)
+      -- Same K-redex with reducible index `myZero` under exhausted probe budget `probeLeft := some 0`
       let vRedexZ : Val := .neutral (.head (.recr pPos (.inl 0) #[] (.succ .zero)))
         (vPmk :: vMyZero :: vMinor :: vMotive :: List.nil)
       let stP0 : Store := { Store.empty with probeLeft := some 0 }
@@ -3527,11 +3526,11 @@ def testStaleNegativeKFuel2 : Bool :=
     | _, _, _ => false
 #guard testStaleNegativeKFuel2
 
-/-- `ideas/kernel-soundness/inductive-admission.md` Steps 1–4 regression suite:
+/-- `lab/ideas/kernel-soundness/inductive-admission.md` Steps 1–4 regression suite:
 1. Omitted `T.rec` freshness collision, `_nested` in def value, mixed vs uniform safety.
 2. Non-literal first former param rejected; former index tail behind `Nat.rec` accepted via full
    kernel WHNF in `E`; canonical `outParam` gadget accepted; `IdT Type ≡ Type` ctor param domain
-   accepted; dead mention of new family `T` in ctor param domain (`admission.md:118`) rejected.
+   accepted; dead mention of new family `T` in ctor param domain rejected.
 3. `Nat` literal dependency in `Nat` constructor rejected; dead-`let` nonuniformity rejected.
 4. Non-literal ctor telescope/return rejected; `Store.staged` disables new-block ι while
    `Store.empty` enables it. -/
@@ -3618,7 +3617,7 @@ def testAdmissionSteps1to4 : Bool :=
          induct := `T, cidx := 0, numParams := 1, numFields := 0, isUnsafe := false } :: List.nil)
       List.nil
   let s2GadgetAndConvOk := (checkRawDecls 300 (outParamDef :: idTDef :: tOutParamAndIdT :: List.nil)).isOk
-  -- Step 2d: dead mention of new family `T` in ctor parameter domain (`ideas/kernel-soundness/inductive-admission.md:118`) rejected
+  -- Step 2d: dead mention of new family `T` in ctor parameter domain (`lab/ideas/kernel-soundness/inductive-admission.md` §2 item 4) rejected
   let tDeadMentionInParam : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := .forallE eType eType, numParams := 1, numIndices := 0,
@@ -3656,19 +3655,19 @@ def testAdmissionSteps1to4 : Bool :=
   s3NatLitUniformRej && s4LetCodRej
 #guard testAdmissionSteps1to4
 
-/-- Steps 1–4 review witnesses (`review-astra-admission-1-4`, `review-fable-admission-1-4`, `2cdddc601d`):
-1. Astra A1: mutual block `A | mk : B → A`, `B | base : B` supplying only `A.rec` (omitting `B.rec`)
+/-- Steps 1–4 regression witnesses (omission closure, permanent reservation, unit-η staging, fuel):
+1. Omission closure: mutual block `A | mk : B → A`, `B | base : B` supplying only `A.rec` (omitting `B.rec`)
    with a self-redex RHS is REJECTED because `A.rec`'s generated rule depends on omitted `B.rec`.
-2. `2cdddc601d` omitted-recursor permanent reservation: `inductive N | z` with `recs = []` blocks
+2. Omitted-recursor permanent reservation: `inductive N | z` with `recs = []` blocks
    a later `axiom N.rec : Prop` (`.reject .duplicateName`) and leaves `N.rec` unresolvable in terms
    (`.reject (.unknownName `N.rec)`).
-3. Fable unit-η staging witness: `inductive U : Type | mk : U` with `U.rec : (m : U → Sort u) →
+3. Unit-η staging witness: `inductive U : Type | mk : U` with `U.rec : (m : U → Sort u) →
    m U.mk → (t : U) → m U.mk` is REJECTED in constructor-only world `C` (while the standard `m t`
    codomain is ACCEPTED).
-4. Astra S5 fuel exhaustion: checking `T : Type | mk : T` at `fuel = 0` declines with
+4. Fuel exhaustion: checking `T : Type | mk : T` at `fuel = 0` declines with
    `.decline .unreducedOccurrence` (not `.reject .shape`). -/
 def testAdmissionReviewWitnesses : Bool :=
-  -- 1. Astra A1: `mkAB` with omitted `B.rec` and self-redex RHS for `A.rec`
+  -- 1. Omission closure: `mkAB` with omitted `B.rec` and self-redex RHS for `A.rec`
   let eA := Export.Expr.const `A List.nil
   let eB := Export.Expr.const `B List.nil
   let eAmk := Export.Expr.const `A.mk List.nil
@@ -3710,7 +3709,7 @@ def testAdmissionReviewWitnesses : Bool :=
          rules := { ctor := `A.mk, nfields := 1, rhs := aRecSelfRhs } :: List.nil,
          k := false, isUnsafe := false } :: List.nil)
   let a1OmitClosureRej := failsWith (checkRawDecls 200 (mkAB :: List.nil)) (.reject .shape)
-  -- 2. Omitted recursor stays permanently reserved (`2cdddc601d`)
+  -- 2. Omitted recursor stays permanently reserved
   let nNoRec : Export.Decl :=
     .inductive
       ({ name := `N, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
@@ -3724,7 +3723,7 @@ def testAdmissionReviewWitnesses : Bool :=
     .def { name := `useNRec, levelParams := List.nil, type := eProp } (.const `N.rec List.nil) .safe (.regular 0)
   let omittedResDupRej := failsWith (checkRawDecls 200 (nNoRec :: axNRec :: List.nil)) (.reject .duplicateName)
   let omittedResTermRej := failsWith (checkRawDecls 200 (nNoRec :: useNRec :: List.nil)) (.reject (.unknownName `N.rec))
-  -- 3. Fable unit-η staging witness in `C`
+  -- 3. Unit-η staging witness in `C`
   let eU := Export.Expr.const `U List.nil
   let eUmk := Export.Expr.const `U.mk List.nil
   let mkUnitDecl (recCod : Export.Expr) : Export.Decl :=
@@ -3748,13 +3747,13 @@ def testAdmissionReviewWitnesses : Bool :=
   -- `m U.mk` relies on unit-η (`t ≡ U.mk`), unavailable in constructor-only world `C`
   let fableUnitEtaRej := failsWith (checkRawDecls 200 (mkUnitDecl (.app (.bvar 2) eUmk) :: List.nil)) (.reject .shape)
   let fableUnitCtrlOk := (checkRawDecls 200 (mkUnitDecl (.app (.bvar 2) (.bvar 0)) :: List.nil)).isOk
-  -- 4. Astra S5: fuel exhaustion returns `.decline .unreducedOccurrence`
+  -- 4. Fuel exhaustion returns `.decline .unreducedOccurrence`
   let s5FuelDecline := failsWith (checkRawDecls 0 (nNoRec :: List.nil)) (.decline .unreducedOccurrence)
   a1OmitClosureRej && omittedResDupRej && omittedResTermRej &&
   fableUnitEtaRej && fableUnitCtrlOk && s5FuelDecline
 #guard testAdmissionReviewWitnesses
 
-/-- `ideas/kernel-soundness/inductive-admission.md` Steps 5–7 regression suite:
+/-- `lab/ideas/kernel-soundness/inductive-admission.md` Steps 5–7 regression suite:
 1. Step 5: field positivity behind `Nat.rec` in `F_temp` accepted; reabstracted ordinary binder
    `(n : Nat) → (let X : Type := T; Nat)` accepted; non-positive `(T → Nat) → T` rejected.
 2. Step 6: dead `let` in parameter domain does not trigger nested discovery (`numNested = 0`);
@@ -3951,7 +3950,7 @@ def testAdmissionSteps5to7 : Bool :=
   s7RawKeyDistOk && s7OwnPrefixDecline && s7GroupCycleDecline
 #guard testAdmissionSteps5to7
 
-/-- `ideas/kernel-soundness/inductive-admission.md` Steps 8–9 regression suite:
+/-- `lab/ideas/kernel-soundness/inductive-admission.md` Steps 8–9 regression suite:
 1. §8.1 Common semantic result level:
    - mutual primary formers at `Sort (max u 0)` vs `Sort u` accepted;
    - non-homogeneous auxiliary view (`PropBox : Type → Prop` in `T : Type`) rejected;
@@ -4241,18 +4240,18 @@ def testAdmissionSteps8to9 : Bool :=
   s9AuxReflOk && s9FnAliasOk
 #guard testAdmissionSteps8to9
 
-/-- Astra & Fable Steps 5–7 review witnesses (defects 1–5 + Fable P1):
-1. Astra D1: `T.mk : ((x : (let X : Type := T; Nat)) → T) → T` REJECTED (`.reject .positivity`).
-2. Fable P1a: `T.mk : ((Nat → (fun _ : Type => Nat) T) → Nat) → T` REJECTED (`.reject .positivity`).
-3. Fable P1b: `T.mk : (optParam Nat (g T) → T) → T` REJECTED before annotation stripping.
-4. Fable P1c: `T : Nat → Type | mk : T ((fun _ : Type => Nat.zero) (T Nat.zero)) → T Nat.zero` REJECTED.
-5. Astra D2: copying mutual sibling `B : Fam` (non-literal parameter prefix) REJECTED (`.reject .shape`).
-6. Astra D3: `C.{v}` vs `C.{u}` with `Box.{max v 0} α` produce identical 3 views (positional unchanged-child test).
-7. Astra D4: copied field needing ι (`R X := Nat.rec (fun _ => Type) X (fun _ _ => Nat) Nat.zero`) ACCEPTED.
-8. Astra D5: `T (α : Type) : Type` at `fuel = 1` returns `.decline .unreducedOccurrence` (not `.reject`). -/
+/-- Steps 5–7 regression witnesses (positivity, sibling prefix, positional levels, ι decline, fuel):
+1. Unreduced `let` in exposed Π domain: `T.mk : ((x : (let X : Type := T; Nat)) → T) → T` REJECTED (`.reject .positivity`).
+2. Unreduced β-redex in exposed Π domain: `T.mk : ((Nat → (fun _ : Type => Nat) T) → Nat) → T` REJECTED (`.reject .positivity`).
+3. Annotation in exposed Π domain: `T.mk : (optParam Nat (g T) → T) → T` REJECTED before annotation stripping.
+4. Unreduced β-redex in recursive leaf index: `T : Nat → Type | mk : T ((fun _ : Type => Nat.zero) (T Nat.zero)) → T Nat.zero` REJECTED.
+5. Non-literal sibling prefix: copying mutual sibling `B : Fam` REJECTED (`.reject .shape`).
+6. Positional level alpha-invariance: `C.{v}` vs `C.{u}` with `Box.{max v 0} α` produce identical 3 views (positional unchanged-child test).
+7. Copied field needing ι (`R X := Nat.rec (fun _ => Type) X (fun _ _ => Nat) Nat.zero`) DECLINED (`.decline .unsupported`).
+8. Positive-fuel exhaustion: `T (α : Type) : Type` at `fuel = 1` returns `.decline .unreducedOccurrence` (not `.reject`). -/
 def testAdmissionReview5to7Witnesses : Bool :=
   let eT : Export.Expr := .const `T List.nil
-  -- 1. Astra D1: unreduced `let` in exposed Π domain
+  -- 1. Unreduced `let` in exposed Π domain
   let d1Decl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
@@ -4263,7 +4262,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
          induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       List.nil
   let d1Rej := failsWith (checkRawDecls 300 (rawNatDecl :: d1Decl :: List.nil)) (.reject .positivity)
-  -- 2. Fable P1a: unreduced β-redex in exposed Π domain
+  -- 2. Unreduced β-redex in exposed Π domain
   let p1aDecl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
@@ -4274,7 +4273,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
          induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       List.nil
   let p1aRej := failsWith (checkRawDecls 300 (rawNatDecl :: p1aDecl :: List.nil)) (.reject .positivity)
-  -- 3. Fable P1b: `optParam Nat (g T)` in exposed Π domain rejected BEFORE `unannotatedK`
+  -- 3. `optParam Nat (g T)` in exposed Π domain rejected BEFORE `unannotatedK`
   let optParamDef : Export.Decl :=
     .def { name := `optParam, levelParams := `u :: List.nil,
            type := .forallE (.sort (.param `u)) (.forallE (.bvar 0) (.sort (.param `u))) }
@@ -4293,7 +4292,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
       List.nil
   let p1bRej := failsWith (checkRawDecls 300 (rawNatDecl :: optParamDef :: gAx :: p1bDecl :: List.nil))
     (.reject .positivity)
-  -- 4. Fable P1c: unreduced β-redex in recursive leaf index
+  -- 4. Unreduced β-redex in recursive leaf index
   let p1cDecl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := .forallE eNat eType, numParams := 0, numIndices := 1,
@@ -4304,7 +4303,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
          induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       List.nil
   let p1cRej := failsWith (checkRawDecls 300 (rawNatDecl :: p1cDecl :: List.nil)) (.reject .positivity)
-  -- 5. Astra D2: copying mutual sibling `B : Fam` (non-literal parameter prefix) rejected
+  -- 5. Copying mutual sibling `B : Fam` (non-literal parameter prefix) rejected
   let famDef : Export.Decl :=
     .def { name := `Fam, levelParams := List.nil, type := .sort (.succ (.succ .zero)) }
       (.forallE eType eType) .safe .abbrev
@@ -4334,7 +4333,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
          induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       List.nil
   let d2Rej := failsWith (checkRawDecls 300 (famDef :: mutAB :: tCopyBadSib :: List.nil)) (.reject .shape)
-  -- 7. Astra D3: `C.{v}` vs `C.{u}` with `Box.{max v 0} α` produce identical 3 views
+  -- 6. `C.{v}` vs `C.{u}` with `Box.{max v 0} α` produce identical 3 views
   let boxU : Export.Decl :=
     .inductive
       ({ name := `Box, levelParams := `u :: List.nil,
@@ -4374,7 +4373,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
   let d3PositionalOk :=
     (checkRawDecls 300 (boxU :: mkContLvl `v `Cv :: mkNestedLvl `Cv :: List.nil)).isOk &&
     (checkRawDecls 300 (boxU :: mkContLvl `u `Cu :: mkNestedLvl `Cu :: List.nil)).isOk
-  -- 8. Copied field needing ι (`R X := Nat.rec (fun _ => Type) X (fun _ _ => Nat) Nat.zero`)
+  -- 7. Copied field needing ι (`R X := Nat.rec (fun _ => Type) X (fun _ _ => Nat) Nat.zero`)
   -- exposes `Nat.rec` via δβ and is DECLINED as unsupported (§5 rule 5).
   let rIotaDef : Export.Decl :=
     .def { name := `R, levelParams := List.nil, type := .forallE eType eType }
@@ -4403,7 +4402,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
   let d4IotaCheckOk :=
     failsWith (checkRawDecls 300 (rawNatDecl :: rIotaDef :: cIotaDecl :: tIotaNested :: List.nil))
       (.decline .unsupported)
-  -- 9. Astra D5: positive-fuel exhaustion (`fuel = 1`) declines with `.decline .unreducedOccurrence`
+  -- 8. Positive-fuel exhaustion (`fuel = 1`) declines with `.decline .unreducedOccurrence`
   let tParamEmpty : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := .forallE eType eType, numParams := 1, numIndices := 0,
@@ -4415,7 +4414,7 @@ def testAdmissionReview5to7Witnesses : Bool :=
   d2Rej && d3PositionalOk && d4IotaCheckOk && d5FuelDecline
 #guard testAdmissionReview5to7Witnesses
 
-/-- `ideas/kernel-soundness/inductive-admission.md` Steps 10–13 regression suite:
+/-- `lab/ideas/kernel-soundness/inductive-admission.md` Steps 10–13 regression suite:
 1. §10a Self-redex rule (`Or.rec a b M l r (Or.inl a b h)`) REJECTED by exact structural
    `eqProjExpr` (while canonical `l h` is ACCEPTED).
 2. §10b Dead projection in a supplied rule RHS REJECTED (even though convertible to the canonical RHS).
@@ -4778,14 +4777,14 @@ def testAdmissionStep5ExposeHeadAndStep9IsRec : Bool :=
 
 /-- Exhaustion-flag (`Except Bool`, no rerun), §10d nested recursor package (`Tree.rec` + `Tree.rec_1`),
 and §12 quotient admission regression suite:
-1. Astra S3 exact witness: `fuel = 1` on `inductive T (z : D) : Type` with `D` = 300 nested arrows
+1. Positive-fuel exhaustion witness: `fuel = 1` on `inductive T (z : D) : Type` with `D` = 300 nested arrows
    declines `.decline .unreducedOccurrence` (NOT `.reject .shape`), and succeeds at `fuel = 400`.
 2. §10d nested `Tree` (`List Tree → Tree`) with BOTH `Tree.rec` and `Tree.rec_1` accepted, and
    mutating a `Tree.rec_1` rule RHS rejected (`.reject .shape`).
 3. §12 canonical `Eq` + `Quot`/`Quot.mk`/`Quot.lift`/`Quot.ind` accepted; out-of-order `Quot.lift`
    before `Quot.mk` rejected; non-canonical `Eq` rejected. -/
 def testAdmissionExhaustionAndStep10d12 : Bool :=
-  -- 1. Astra S3 witness: 300 nested arrows at fuel = 1 must decline `.unreducedOccurrence` (not reject).
+  -- 1. Positive-fuel exhaustion witness: 300 nested arrows at fuel = 1 must decline `.unreducedOccurrence` (not reject).
   let rec mkDeepArrows : Nat → Export.Expr
     | 0 => eProp
     | n + 1 => .forallE eProp (mkDeepArrows n)
@@ -4993,7 +4992,7 @@ def testNestedAuxProjDefParam : Bool :=
   (checkRawDecls 400 (rawNatDecl :: ordDecl :: cmpDef :: instAx :: mapDecl :: jsonDecl :: List.nil)).isOk
 #guard testNestedAuxProjDefParam
 
-/-- Astra A1 / Fable D3: a supplied recursor rule whose body mentions an unbound universe
+/-- Unbound universe check: a supplied recursor rule whose body mentions an unbound universe
 parameter (spelling matching the generator's `u`, while the supplied recursor binds `v`)
 must be rejected by `levelEqPositional` (`.reject .shape`). -/
 def testUnboundLevelInSuppliedRule : Bool :=

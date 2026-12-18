@@ -4,7 +4,7 @@ public import Model.Inductive.PrimaryExchange
 public import SessionTheory.Inductive.TeleAt
 
 /-!
-# Propositional projection motives and written constructor telescopes (IT §§8, 11 P1)
+# Propositional projection motives and written constructor telescopes
 
 Provides:
 1. `blockOf_rawUses_iff_srcFieldMentioned`: for a qualifying primary constructor,
@@ -14,7 +14,7 @@ Provides:
    `supportTele` / `supportTeleW`.
 3. `blockOf_supportConvT` & `blockOf_writtenCtorTeleT`: `WrittenCtorTeleT` for qualifying primary
    constructors in `E₁`.
-4. `supportCollapseSubst_wf` & `blockOf_propProj_here`: IT §11 P1 (`PropProjMotiveOKMapStable`)
+4. `supportCollapseSubst_wf` & `blockOf_propProj_here`: P1 (`PropProjMotiveOKMapStable`)
    for `.here` in `E₁` at `blockDecor P b syn bev`.
 -/
 
@@ -3697,7 +3697,7 @@ private theorem supportCollapseSubst_wf_rec (P : Pred) (b : BlockDecl) (syn : Bl
       simp only [Subst.extend_castSucc, hlt, ↓reduceDIte]; rfl
   rwa [hfun] at hcast
 
-/-- **Support C1 (`supportCollapseSubst_wf`, IT §11 P1):** simultaneously proves
+/-- **Support C1 (`supportCollapseSubst_wf`):** simultaneously proves
 `P.E[supportOrdCtx g m] ⊢ ok` and `P.E[supportOrdCtx g m] ⊢ supportCollapseSubst g m ⊣ axMapCtx .refl (collapseTerm P fe) (fe.paramsUp ++ teleTake (supportTele g) m)`. -/
 theorem supportCollapseSubst_wf (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs)
@@ -8524,7 +8524,7 @@ theorem blockOf_writtenCtorTeleT (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (
 
 end SupportConvProof
 
-/-! ### Section 6: Propositional Projection Motive Invariant (IT §11 P1) -/
+/-! ### Section 6: Propositional Projection Motive Invariant -/
 
 section PropProjHere
 
@@ -9751,7 +9751,7 @@ private theorem blockOf_propProj_here_rec (P : Pred) (b : BlockDecl) (syn : Bloc
     have hEqM := blockOf_propProj_here_rec_eqM P b syn bev pre₂ r hM s c hi ls g hq rIdx hBase
     rwa [hEqM] at hTy2
 
-/-- **IT §11 P1 (`blockOf_propProj_here`):** The newly installed inductive block `.here` at
+/-- **P1 (`blockOf_propProj_here`):** The newly installed inductive block `.here` at
 `blockDecor P b syn bev` satisfies `PropProjMotiveOKMapStable`. -/
 theorem blockOf_propProj_here (P : Pred) (b : BlockDecl) (syn : BlockSyn b) (bev : BlockEv P b syn)
     {rs : List Row} (hlay : BlockLayoutPos P.rows b syn rs) :

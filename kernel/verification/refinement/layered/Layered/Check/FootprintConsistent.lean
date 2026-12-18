@@ -8,8 +8,8 @@ import Metalean.Builtin.Blocks
 /-!
 # Footprint Relative Soundness, Consistency, Arithmetic Transfer, and `sorryAx` Witness (M4 Part II)
 
-Implements Theorem II.B (`footprint_relative_soundness_and_consistency`) from
-`ideas/m4-entry-points-and-footprint.md` §5 over the concrete restricted environment
+Proves Theorem II.B (`footprint_relative_soundness_and_consistency`) over the
+concrete restricted environment
 `R := footprint_structural_restriction tr Keep seed' hClosed` produced by Theorem II.A,
 together with a concrete, non-vacuous end-to-end `sorryAx` witness (`sorryAx_footprint_witness`)
 demonstrating:

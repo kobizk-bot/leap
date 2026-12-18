@@ -6,7 +6,7 @@ public import Metalean.Checker.Acceleration.Rule
 /-!
 # Native `Nat` arithmetic: basic types, builders, and substitution lemmas
 
-Milestone 1b §§1 & 3: `NatBinOp`, `numeral`, `Peano`, `Bools`, `NatEq`, `BoolEq`, `OpEq`,
+`NatBinOp`, `numeral`, `Peano`, `Bools`, `NatEq`, `BoolEq`, `OpEq`,
 `ClosedCheck`, `Inst`, `SchemaPred`, depth-polymorphic builders, and `@[simp]` substitution lemmas.
 -/
 

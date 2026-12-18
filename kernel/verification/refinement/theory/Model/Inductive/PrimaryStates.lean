@@ -6,7 +6,7 @@ public import Model.Inductive.StageMaps
 /-!
 # Primary fields and nested states (`Model.Inductive.PrimaryStates`)
 
-Milestone 1c §5 (`primary-states.md`): N1 (`nested_ordSmall`, `nested_recSmall`,
+N1 (`nested_ordSmall`, `nested_recSmall`,
 `nested_recIdxNoHere`) and N3 (`nestedStates`, `nestedStates_paramsTyping`, `nestedStates_levelRel`,
 `nestedStates_levelOk`, `nestedStates_haux`).
 -/

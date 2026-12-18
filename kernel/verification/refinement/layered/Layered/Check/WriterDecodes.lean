@@ -1162,7 +1162,7 @@ def ExtendingBaseOK (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) 
   Nonempty (ExtendingBaseWitness input baseImg)
 
 /-- Exact physical section-count, term-arena record, and bootstrap-payload agreement between
-`input` and a written image `(b, dir)` (`stateful-layer-m6.md` §5.2 I). Discharged directly from
+`input` and a written image `(b, dir)`. Discharged directly from
 the fresh and extending section assemblies so `from_image_sim` recovers all auxiliary term arena
 cells (`TermsCellsEq`), `TermStoreWF.{extraLe, natsLe, strsLe}`, `ExtendingBaseWitness`, and
 `flat.Image.bootstrap`. -/
@@ -1191,7 +1191,7 @@ structure WriterSectionsAgree (input : parse.Input) (b : ByteArray) (dir : Direc
     arenaCell input.t.scope.strs i = some s → decodeStr b dir i = some s
   bootstrap : sectionBytes b dir BOOTSTRAP = some boot
 
-/-! ### 6. Modular encoder specifications (Row 16) -/
+/-! ### 6. Modular encoder specifications -/
 
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
 `bootstrap` slice and expected `reg : Option RegistryProjection`. -/

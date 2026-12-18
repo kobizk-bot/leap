@@ -1,4 +1,3 @@
-import LeapRefinement.EndStatement.ModuleGraph
 import Layered.Check.ModuleCommit
 import Layered.Check.ModuleDirectImports
 import Layered.Check.ModuleManifestWrites
@@ -8,7 +7,6 @@ import Layered.Check.NativeVerdicts
 import Layered.Session.Names
 import Layered.Session.Spelling
 import Layered.Session.Flush
-import Layered.Session.TermBuilders
 
 /-! # Artifact bind and decoder witnesses at returned calls -/
 

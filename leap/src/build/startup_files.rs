@@ -9,6 +9,9 @@
 //! presence rather than OS page-cache residency (`mincore`) means only pages the startup itself faulted are recorded,
 //! even when the startup ran warm, wrote caches, or shared the machine with background file readers.
 //!
+//! A release carries a relocatable list of the ranges mapped building its own helper programs. This lets a fresh
+//! install read the toolchain in parallel even before any project has learned its working set.
+//!
 //! Alongside the project list, [`record`] maintains a toolchain-scoped list (`startup-files/tc-KEY`, KEY of the
 //! executable and toolchain without project inputs) holding only the validated ranges of toolchain/binary files (the
 //! executable, libraries beside it such as `native/*.so`, files under `LEAP_TOOLCHAIN`, and system shared libraries).
@@ -56,9 +59,16 @@ std::thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// A build's start as [`record`] needs it: whether it found a valid project list none of whose files changed.
-pub(super) struct Started {
-    found: bool,
+/// Private output of a helper build run by `bundle-programs`. Only the packager needs to capture
+/// the complete build, including the pages used lazily by the elaborator.
+pub(crate) const CAPTURE: &str = "LEAP_BUNDLE_STARTUP_CAPTURE";
+
+/// The working set used at startup. A miss arms page-table recording for the next run.
+pub(super) enum Started {
+    Bundled,
+    Learned,
+    Miss,
+    Capture(PathBuf),
 }
 
 /// A listed file: its path, size, device and inode when the list was recorded, and its ranges as `(offset, length)`.
@@ -182,18 +192,22 @@ fn read_exact_at(file: &std::fs::File, mut buf: &mut [u8], mut offset: u64) -> b
     true
 }
 
-/// Present file ranges `(offset, length)` of process `pid`'s read-only file mappings, read from `/proc/PID/maps` and
+/// Present file ranges `(offset, length)` of process `pid`'s readable file mappings, read from `/proc/PID/maps` and
 /// `/proc/PID/pagemap` (bit 63 = present in this process's page tables).
 fn present_mappings(pid: u32, page: u64, out: &mut std::collections::BTreeMap<PathBuf, Vec<(u64, u64)>>) {
     let Ok(maps) = std::fs::read_to_string(format!("/proc/{pid}/maps")) else { return };
     let Ok(pagemap) = std::fs::File::open(format!("/proc/{pid}/pagemap")) else { return };
     let mut buf = Vec::new();
+    // Include writable private mappings during packaging. Lean's compact regions use
+    // these for relocation and fault in their contents as the helper elaborates.
+    let capture = std::env::var_os(CAPTURE).is_some();
     for line in maps.lines() {
         // `start-end perms offset dev inode path`
         let mut f = line.split_whitespace();
         let (Some(range), Some(perms), Some(offset), Some(_), Some(inode)) = (f.next(), f.next(), f.next(), f.next(), f.next()) else { continue };
         let path: Vec<&str> = f.collect();
-        if inode == "0" || path.is_empty() || !perms.starts_with('r') || perms.as_bytes()[1] == b'w' || line.ends_with("(deleted)") { continue; }
+        if inode == "0" || path.is_empty() || !perms.starts_with('r') || line.ends_with("(deleted)") { continue; }
+        if perms.starts_with("rw") && !(capture && perms.starts_with("rw-p")) { continue; }
         let Some((start, end)) = range.split_once('-') else { continue };
         let (Ok(start), Ok(end), Ok(file_off)) = (u64::from_str_radix(start, 16), u64::from_str_radix(end, 16), u64::from_str_radix(offset, 16)) else { continue };
         if start >= end || start % page != 0 || end % page != 0 || file_off % page != 0 { continue; }
@@ -340,27 +354,33 @@ fn pieces(files: &[Listed]) -> (Vec<(usize, u64, u64)>, bool) {
             }
         }
     }
-    // Interleave the files' pieces so that each thread's share spans many offsets.
-    out.sort_unstable_by_key(|&(_, at, n)| (at / PIECE, std::cmp::Reverse(n)));
     (out, changed)
 }
 
 /// Read `pieces` of `files` into the page cache, on parallel threads (all joined before returning).
-/// Opens each file once and reuses a small buffer per worker thread so fragmented lists avoid per-piece open/alloc
-/// overhead and fresh-fd kernel readahead amplification.
+/// Keep adjacent pieces of each file together. Each worker needs only one descriptor even when the list
+/// includes a whole toolchain's worth of modules, more files than the process can open at once.
 fn read(files: &[Listed], pieces: &[(usize, u64, u64)]) {
     if pieces.is_empty() {
         return;
     }
-    let opened: Vec<Option<std::fs::File>> = files.iter().map(|f| std::fs::File::open(&f.path).ok()).collect();
     let workers = READ_THREADS.min(pieces.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
     let run_worker = || {
         let mut buf = Vec::new();
+        let mut current = usize::MAX;
+        let mut opened = None;
         loop {
             let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let Some(&(i, at, n)) = pieces.get(idx) else { break };
-            let Some(file) = opened[i].as_ref() else { continue };
+            if i != current {
+                current = i;
+                opened = std::fs::File::open(&files[i].path).ok();
+                if let Some(file) = &opened {
+                    lean_rt::region::advise_random(file, 0, 0);
+                }
+            }
+            let Some(file) = &opened else { continue };
             let need = (n as usize).min(READ_BUF);
             if buf.len() < need {
                 buf.resize(need, 0);
@@ -410,19 +430,114 @@ fn write_list(path: &Path, files: &[Listed]) {
     }
 }
 
-/// At the start of a build of `inputs`: read into the page cache the ranges of its project list, or fall back to the
-/// validated toolchain list across fresh project keys (see the module's comment).
-pub(super) fn prefetch(inputs: &super::Inputs) -> Started {
+/// A release file is identified by its relative name and size. The toolchain hash covers all artifact hashes.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Bundled {
+    path: PathBuf,
+    size: u64,
+    ranges: Vec<(u64, u64)>,
+}
+
+const BUNDLE: &str = "startup-files.bin";
+
+fn release_path(path: &Path) -> bool {
+    path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+        && ["toolchain/artifacts", "bin/native", "programs/snapshots", "programs/startup"]
+            .iter().any(|dir| path.starts_with(dir))
+}
+
+fn relative_path(path: &Path, root: &Path, base: &Path) -> Option<PathBuf> {
+    let rel = match path.strip_prefix(base) {
+        Ok(rel) => Path::new("toolchain").join(rel),
+        Err(_) => path.strip_prefix(root).ok()?.to_owned(),
+    };
+    release_path(&rel).then_some(rel)
+}
+
+/// Save the toolchain working set from compiling the release's helper programs.
+pub(crate) fn bundle(base: &Path, out: &Path, key: crate::artifact::Hash, captures: &[PathBuf]) {
+    let Some(root) = crate::cli::exe_root() else { return };
+    let Ok(base) = base.canonicalize() else { return };
+    let mut files = Vec::new();
+    for path in captures {
+        if let Ok(text) = std::fs::read_to_string(path)
+            && let (added, true) = parse(&text)
+        {
+            files = merge_lists(&files, &added);
+        }
+    }
+    let mut bundled = Vec::new();
+    for f in files {
+        let Some(path) = relative_path(&f.path, &root, &base) else { continue };
+        if !path.ends_with("kernel.image") {
+            bundled.push(Bundled { path, size: f.id[0], ranges: f.ranges });
+        }
+    }
+    if bundled.is_empty() { return; }
+    // The kernel worker discards its image page tables before the recorder can observe them.
+    for entry in std::fs::read_dir(out.join("snapshots")).into_iter().flatten().flatten() {
+        let image = entry.path().join("kernel.image");
+        if let Ok(meta) = image.metadata() {
+            let path = Path::new("programs/snapshots").join(entry.file_name()).join("kernel.image");
+            bundled.push(Bundled { path, size: meta.len(), ranges: vec![(0, meta.len())] });
+        }
+    }
+    std::fs::write(out.join(BUNDLE), bincode::serialize(&(key, bundled)).expect("serialize startup ranges"))
+        .expect("write startup ranges");
+}
+
+/// Only read the release's own files. Installations can relocate the toolchain separately from the executable.
+fn installed_files(bytes: &[u8], key: &crate::artifact::Hash, root: &Path, base: &Path) -> Option<Vec<Listed>> {
+    let (built_for, bundled): (crate::artifact::Hash, Vec<Bundled>) = bincode::deserialize(bytes).ok()?;
+    if built_for != *key { return None; }
+    super::par::map(&bundled, |f| {
+        if !release_path(&f.path) { return None; }
+        let path = match f.path.strip_prefix("toolchain") {
+            Ok(rel) => base.join(rel),
+            Err(_) => root.join(&f.path),
+        };
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() || meta.len() != f.size { return None; }
+        Some(Listed { path, id: identity(&meta), ranges: f.ranges.clone() })
+    }).into_iter().collect()
+}
+
+fn prefetch_bundle(set: &super::deps::DependencySet, key: &crate::artifact::Hash) -> Option<()> {
+    let root = crate::cli::exe_root()?;
+    let bytes = std::fs::read(root.join("programs").join(BUNDLE)).ok()?;
+    if crate::elab::lean_meta::has_startup_pack(set) { return None; }
+    let base = PathBuf::from(std::env::var_os("LEAP_TOOLCHAIN")?);
+    let files = installed_files(&bytes, key, &root, &base)?;
+    let (pieces, changed) = pieces(&files);
+    if pieces.is_empty() || changed { return None; }
+    read(&files, &pieces);
+    Some(())
+}
+
+/// Read the release profile for a short build directly over the toolchain. Other builds
+/// learn their own working set, including any packs they use in place of the original files.
+pub(super) fn prefetch(inputs: &super::Inputs, set: &super::deps::DependencySet, key: &crate::artifact::Hash, modules: usize) -> Started {
+    if let Some(path) = std::env::var_os(CAPTURE) {
+        SNAPSHOTS.with(|cell| *cell.borrow_mut() = Some(std::collections::BTreeMap::new()));
+        return Started::Capture(path.into());
+    }
+    // For longer builds the reduced fork cost amortizes assembling a shared region pack.
+    const PACK_MODULES: usize = 64;
+    if matches!(inputs, super::Inputs::Plan { .. }) && set.toolchain_len() == set.modules.len()
+        && modules < PACK_MODULES && prefetch_bundle(set, key).is_some()
+    {
+        return Started::Bundled;
+    }
     if try_prefetch_file(&list_path(inputs)) {
         SNAPSHOTS.with(|cell| *cell.borrow_mut() = None);
-        return Started { found: true };
+        return Started::Learned;
     }
     let _ = try_prefetch_file(&toolchain_list_path());
     SNAPSHOTS.with(|cell| *cell.borrow_mut() = Some(std::collections::BTreeMap::new()));
-    Started { found: false }
+    Started::Miss
 }
 
-/// Snapshot this process's currently present read-only file PTEs before a startup `MADV_DONTNEED` sweep unmaps them.
+/// Snapshot this process's currently present file PTEs before a startup `MADV_DONTNEED` sweep unmaps them.
 /// Does nothing when this build already started from a valid project list.
 pub(crate) fn snapshot_before_release() {
     SNAPSHOTS.with(|cell| {
@@ -436,7 +551,7 @@ pub(crate) fn snapshot_before_release() {
 /// toolchain list) if it started without a valid project list (see the module's comment).
 pub(super) fn record(inputs: &super::Inputs, started: &Started) {
     let pre = SNAPSHOTS.with(|cell| cell.borrow_mut().take());
-    if started.found {
+    if matches!(started, Started::Bundled | Started::Learned) {
         return;
     }
     let page = page_size();
@@ -457,6 +572,10 @@ pub(super) fn record(inputs: &super::Inputs, started: &Started) {
         }
     }
     if files.is_empty() {
+        return;
+    }
+    if let Started::Capture(path) = started {
+        write_list(path, &files);
         return;
     }
     let file = list_path(inputs);
@@ -508,6 +627,68 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, vec![7u8; bytes]).unwrap();
         Listed { id: identity(&std::fs::metadata(&path).unwrap()), path, ranges: vec![(0, bytes as u64)] }
+    }
+
+    #[test]
+    fn bundle_merges_helpers_and_excludes_build_host_files() {
+        let dir = scratch("helper-ranges").canonicalize().unwrap();
+        let base = dir.join("set");
+        let out = dir.join("programs");
+        std::fs::create_dir_all(base.join("artifacts")).unwrap();
+        std::fs::create_dir_all(out.join("snapshots/hash")).unwrap();
+        let mut a = listed(&base, "artifacts/a.oleap", 12_288);
+        let image = listed(&out, "snapshots/hash/kernel.image", 4096);
+        let local = listed(&dir, "local", 4096);
+        let paths = [dir.join("first"), dir.join("second")];
+        a.ranges = vec![(0, 4096)];
+        write_list(&paths[0], &[a.clone(), local]);
+        a.ranges = vec![(8192, 4096)];
+        write_list(&paths[1], std::slice::from_ref(&a));
+        let key = [8; 32];
+        bundle(&base, &out, key, &paths);
+        let bytes = std::fs::read(out.join(BUNDLE)).unwrap();
+        a.ranges = vec![(0, 4096), (8192, 4096)];
+        assert_eq!(installed_files(&bytes, &key, &dir, &base), Some(vec![a, image]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn bundled_ranges_follow_the_installation_and_require_the_same_toolchain_and_file_sizes() {
+        let dir = scratch("bundled");
+        let staging = dir.join("staging");
+        let build_set = dir.join("build-set");
+        let root = dir.join("release");
+        let installed = dir.join("installed-set");
+        let key = [7u8; 32];
+        let mut bundled = Vec::new();
+        let mut expected = Vec::new();
+        for (src, dst, rel) in [
+            (&build_set, &installed, "artifacts/a.oleap"),
+            (&staging, &root, "programs/snapshots/image/kernel.image"),
+            (&staging, &root, "programs/startup/index"),
+            (&staging, &root, "bin/native/lib.so"),
+        ] {
+            let path = relative_path(&src.join(rel), &staging, &build_set).unwrap();
+            std::fs::create_dir_all(dst.join(rel).parent().unwrap()).unwrap();
+            let mut file = listed(dst, rel, 12_288);
+            file.ranges = vec![(4096, 4096)];
+            bundled.push(Bundled { path, size: file.id[0], ranges: file.ranges.clone() });
+            expected.push(file);
+        }
+        assert!(relative_path(&dir.join("project/source"), &staging, &build_set).is_none());
+        assert!(relative_path(&staging.join("home/cache"), &staging, &build_set).is_none());
+        let bytes = bincode::serialize(&(key, &bundled)).unwrap();
+        assert_eq!(installed_files(&bytes, &key, &root, &installed), Some(expected.clone()));
+        assert!(installed_files(&bytes, &[0; 32], &root, &installed).is_none());
+        assert!(installed_files(&bytes[..bytes.len() - 1], &key, &root, &installed).is_none());
+        for path in [installed.join("artifacts/a.oleap"), "toolchain/artifacts/../artifacts/a.oleap".into()] {
+            bundled[0].path = path;
+            let bad = bincode::serialize(&(key, &bundled)).unwrap();
+            assert!(installed_files(&bad, &key, &root, &installed).is_none());
+        }
+        std::fs::write(&expected[0].path, [1u8]).unwrap();
+        assert!(installed_files(&bytes, &key, &root, &installed).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

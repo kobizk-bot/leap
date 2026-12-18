@@ -11,7 +11,7 @@ import Layered.Check.WorkerDiagnostic
 import Layered.Check.CheckTyped
 import LeapRefinement.Transfer.Twin.NbeEngine
 
-/-! The readback frame of a returning worker check (§4 of the frame paper). -/
+/-! The readback frame of a returning worker check. -/
 
 set_option autoImplicit false
 
