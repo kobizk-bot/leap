@@ -1510,6 +1510,12 @@ syntax (name := tagType) "tag_type" str : attr
 initialize taggedTypes : SimpleScopedEnvExtension (String × String) (Array (String × String)) ←
   mkTagAttr `taggedTypesExt `tagType "Register tagged types"
 
+syntax (name := wrapDef) "wrap_def " ident : command
+
+@[command_elab wrapDef] def elabWrapDef : CommandElab := fun stx => do
+  let id : Ident := ⟨stx[1]⟩
+  elabCommand (← `(@[tag_item "wrap"] def $id : Nat := 7))
+
 end Pkg.Tag
 "#;
 
@@ -1523,10 +1529,14 @@ def alphaVal : Nat := 1
 def BetaTy : Type := String
 attribute [tag_type "sub::beta"] BetaTy
 "#;
-    let pkg_root = "import Pkg.Tag.Attr\nimport Pkg.Sub.Alpha\nimport Pkg.Sub.Beta\n";
+    // A command elaborator forwarding a declaration whose attribute reads the file name: the attribute's run is
+    // probed on its own, inside the command that adds the declaration.
+    let pkg_sub_delta = "import Pkg.Tag.Attr\n\nwrap_def deltaVal\n";
+    let pkg_root = "import Pkg.Tag.Attr\nimport Pkg.Sub.Alpha\nimport Pkg.Sub.Beta\nimport Pkg.Sub.Delta\n";
 
     let app_use = r#"import Pkg.Sub.Alpha
 import Pkg.Sub.Beta
+import Pkg.Sub.Delta
 import Lean
 open Lean Elab Command
 
@@ -1538,6 +1548,8 @@ open Lean Elab Command
     throwError s!"unexpected taggedItems: {items}"
   unless tys.any (fun (p, f) => p == "sub::beta" && f == "Pkg/Sub/Beta.lean") do
     throwError s!"unexpected taggedTypes: {tys}"
+  unless items.any (fun (p, f) => p == "wrap" && f == "Pkg/Sub/Delta.lean") && deltaVal == 7 do
+    throwError s!"unexpected wrapped declaration: {items}"
 
 def okVal : Nat := alphaVal
 "#;
@@ -1589,6 +1601,7 @@ def parityVal : Nat := 3
         fs::write(pkg.join("Pkg/Tag/Attr.lean"), attr_mod).unwrap();
         fs::write(pkg.join("Pkg/Sub/Alpha.lean"), pkg_sub_alpha).unwrap();
         fs::write(pkg.join("Pkg/Sub/Beta.lean"), pkg_sub_beta).unwrap();
+        fs::write(pkg.join("Pkg/Sub/Delta.lean"), pkg_sub_delta).unwrap();
 
         fs::write(ws.join("lean-toolchain"), toolchain).unwrap();
         fs::write(ws.join("lakefile.lean"), app_lakefile).unwrap();

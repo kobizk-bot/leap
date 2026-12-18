@@ -163,6 +163,8 @@ pub struct MetaHost<C: Core> {
     /// Cached canonical package root and synthetic perturbed-prefix probe target for the current module
     /// (computed once in `set_source_file`, `None` when the module's file path is not canonical).
     probe_target: Option<ProbeTarget>,
+    /// Whether a command runs again under the probe's perturbed prefix, whose nested commands are not probed.
+    in_file_name_probe: bool,
     diagnostic_file: Option<Obj<messages::DiagnosticFile>>,
     /// The LeapMeta functions building Lean's info trees, and the number of info tree conversions so far.
     /// The term primitives' Lean functions, resolved at load.
@@ -2102,6 +2104,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         source_text: None,
         file_name_obj: None,
         probe_target: None,
+        in_file_name_probe: false,
         diagnostic_file: None,
         term_fns: None,
         info_epoch: 0,
@@ -2857,11 +2860,9 @@ impl<C: Core> Meta<C> {
         let aux = std::mem::replace(&mut rt.host.command_aux, queued);
         let frames0 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let parent_scope_frame = rt.host.scope_frame.replace(scopes::CommandFrame::default());
-        let probe_target = if rt.io.is_observing_active()
-            && !rt.file_name_observed()
-            && rt.host.lean_commands == 0
-            && rt.host.forward_depth == 0
-        {
+        // A command nested in another (a native command a Lean command elaborator forwards, which runs Lean code of
+        // its own) is probed on its own, so the enclosing command observes `fileName` only through what it does itself.
+        let probe_target = if rt.io.is_observing_active() && !rt.file_name_observed() && !rt.host.in_file_name_probe {
             rt.host.probe_target.clone()
         } else {
             None
@@ -4158,7 +4159,7 @@ fn verify_command_file_name_non_interference<C: Core>(
         return false;
     }
     if let Some(ckpt) = frontend_ckpt_before {
-        restore_frontend_linter_refs_rt(rt, ckpt);
+        rt.without_ref_undo(|rt| restore_frontend_linter_refs_rt(rt, ckpt));
     }
     crate::elab::hygiene::set_next_scope(quot_next_before);
     if rt.elab().reset_generation == generation {
@@ -4186,10 +4187,12 @@ fn verify_command_file_name_non_interference<C: Core>(
         let aux2 = std::mem::replace(&mut rt.host.command_aux, queued);
         let frames2 = std::mem::take(&mut rt.host.exts.frames_epoch);
         let parent2 = rt.host.scope_frame.replace(scopes::CommandFrame::default());
+        let probing = std::mem::replace(&mut rt.host.in_file_name_probe, true);
         rt.host.lean_commands += 1;
         let r2 = run(rt, spec.clone());
         let snap2_raw = if r2.is_ok() { force_new_snapshot_tasks(rt, snap_before) } else { Ok(None) };
         rt.host.lean_commands -= 1;
+        rt.host.in_file_name_probe = probing;
         let scope_frame2 = std::mem::replace(&mut rt.host.scope_frame, parent2).unwrap();
         rt.host.exts.frames_epoch = frames2;
         rt.host.command_aux = aux2;
@@ -4301,12 +4304,14 @@ fn verify_command_file_name_non_interference<C: Core>(
         }
     }
 
-    for (_, ref_obj, v1) in ref_finals_1 {
-        let _ = lean_rt::prims::sys::swap_ref(rt, ref_obj.borrow(), v1);
-    }
-    if let Some(ckpt) = frontend_ckpt_after_1.as_ref() {
-        restore_frontend_linter_refs_rt(rt, ckpt);
-    }
+    rt.without_ref_undo(|rt| {
+        for (_, ref_obj, v1) in ref_finals_1 {
+            let _ = lean_rt::prims::sys::swap_ref(rt, ref_obj.borrow(), v1);
+        }
+        if let Some(ckpt) = frontend_ckpt_after_1.as_ref() {
+            restore_frontend_linter_refs_rt(rt, ckpt);
+        }
+    });
     crate::elab::hygiene::set_next_scope(quot_next_after_1);
     {
         let e = rt.elab();
