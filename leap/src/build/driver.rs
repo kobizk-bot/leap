@@ -2448,14 +2448,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         Ok(t) => t,
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
     };
-    let i0 = crate::instr::count_with_workers();
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-        if let Err(reason) = kernel.begin_module(cx.e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
-            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
-        }
-    }
-    stages.check += crate::instr::count_with_workers() - i0;
     let e = &mut cx.e;
     let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
@@ -2490,6 +2482,14 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if let Some(reason) = e.m.import_conflict() {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
+    let i0 = crate::instr::count_with_workers();
+    if let Some(kernel) = &mut e.m.kernel {
+        let modules = e.m.modules.as_ref().expect("the build's modules");
+        if let Err(reason) = kernel.begin_module(e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    stages.check += crate::instr::count_with_workers() - i0;
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
