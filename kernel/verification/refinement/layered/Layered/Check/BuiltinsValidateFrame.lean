@@ -1762,100 +1762,6 @@ private theorem restrict_checkValueLamDiff_arm {W₀ : Nbe.World} {N : Nat}
     (fun h => (ih5 h hLoc ⟨p_d3.2, p_d4.2⟩).1) (fun h => (ih6 h hLoc ⟨p_d4.2, p_d3.2⟩).1)
     h10 h11 (ih7 hLoc ⟨inBaseEnv_push hσ (inBaseVal_rigidVar p_d3.2), hbodyLt, htbLt⟩).1, trivial⟩
 
-private theorem restrict_spinesApp_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx}
-    {h : CHead} {xs ys : List CVal} {a b : CVal} {dir : Bool}
-    (hLoc : LocalsInBase N Δ) (hh : InBaseHead N h) (hxs : InBaseList N (xs ++ [a]))
-    (hys : InBaseList N (ys ++ [b]))
-    (ih1 : LocalsInBase N Δ → InBaseHead N h ∧ InBaseList N xs ∧ InBaseList N ys →
-      Derives W₀ Δ (.spines h xs ys) ∧ True)
-    (ih2 : dir = true → LocalsInBase N Δ → InBaseVal N a ∧ InBaseVal N b → Derives W₀ Δ (.conv a b) ∧ True)
-    (ih3 : dir = false → LocalsInBase N Δ → InBaseVal N b ∧ InBaseVal N a → Derives W₀ Δ (.conv b a) ∧ True) :
-    Derives W₀ Δ (.spines h (xs ++ [a]) (ys ++ [b])) := by
-  have hxs' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hxs z (List.mem_append_left _ hz)
-  have ha := inBaseList_iff.mp hxs _ (List.mem_append_right _ (.head _))
-  have hys' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hys z (List.mem_append_left _ hz)
-  have hb := inBaseList_iff.mp hys _ (List.mem_append_right _ (.head _))
-  exact .spinesApp (ih1 hLoc ⟨hh, hxs', hys'⟩).1 (fun ht => (ih2 ht hLoc ⟨ha, hb⟩).1)
-    (fun hf => (ih3 hf hLoc ⟨hb, ha⟩).1)
-
-private theorem restrict_convProof_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx} {x y tx ty : CVal} {dir : Bool}
-    (hLoc : LocalsInBase N Δ) (hin : InBaseVal N x ∧ InBaseVal N y)
-    (h1 : ¬ IsTypeOrLit x) (h2 : ¬ IsTypeOrLit y)
-    (ih1 : LocalsInBase N Δ → InBaseVal N x → Derives W₀ Δ (.vtype .io x tx) ∧ InBaseVal N tx)
-    (ih2 : LocalsInBase N Δ → InBaseVal N tx → Derives W₀ Δ (.isProp tx true) ∧ True)
-    (ih3 : LocalsInBase N Δ → InBaseVal N y → Derives W₀ Δ (.vtype .io y ty) ∧ InBaseVal N ty)
-    (ih4 : dir = true → LocalsInBase N Δ → InBaseVal N tx ∧ InBaseVal N ty → Derives W₀ Δ (.conv tx ty) ∧ True)
-    (ih5 : dir = false → LocalsInBase N Δ → InBaseVal N ty ∧ InBaseVal N tx → Derives W₀ Δ (.conv ty tx) ∧ True) :
-    Derives W₀ Δ (.conv x y) := by
-  have p_d1 := ih1 hLoc hin.1
-  have p_d2 := ih2 hLoc p_d1.2
-  have p_d3 := ih3 hLoc hin.2
-  exact .convProof h1 h2 p_d1.1 p_d2.1 p_d3.1 (fun ht => (ih4 ht hLoc ⟨p_d1.2, p_d3.2⟩).1)
-    (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d1.2⟩).1)
-
-private theorem restrict_etaConvFieldsCons_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx}
-    {x : CVal} {induct : U32} {f : Nat} {a p : CVal} {rest : List CVal} {dir : Bool}
-    (hLoc : LocalsInBase N Δ) (hx : InBaseVal N x) (ha : InBaseVal N a) (hrest : InBaseList N rest)
-    (ih1 : LocalsInBase N Δ → InBaseVal N x → Derives W₀ Δ (.project x induct f p) ∧ InBaseVal N p)
-    (ih2 : dir = true → LocalsInBase N Δ → InBaseVal N p ∧ InBaseVal N a → Derives W₀ Δ (.conv p a) ∧ True)
-    (ih3 : dir = false → LocalsInBase N Δ → InBaseVal N a ∧ InBaseVal N p → Derives W₀ Δ (.conv a p) ∧ True)
-    (ih4 : LocalsInBase N Δ → InBaseVal N x ∧ InBaseList N rest →
-      Derives W₀ Δ (.etaConvFields x induct (f + 1) rest) ∧ True) :
-    Derives W₀ Δ (.etaConvFields x induct f (a :: rest)) := by
-  have p_d1 := ih1 hLoc hx
-  exact .etaConvFieldsCons p_d1.1 (fun ht => (ih2 ht hLoc ⟨p_d1.2, ha⟩).1)
-    (fun hf => (ih3 hf hLoc ⟨ha, p_d1.2⟩).1) (ih4 hLoc ⟨hx, hrest⟩).1
-
-private theorem restrict_convUnit_arm {W₁ : Nbe.World} {nd₀ : U32 → Option expr_ast.Node}
-    {sl₀ : U32 → Option level_ast.Univ} {lv₀ : U32 → Option Lvl} {N : Nat} {Δ : Ctx}
-    {x y t : CVal} {i : U32} {is : List Lvl} {targs : List CVal} {d : DeclInfo} {np ni : Usize}
-    {ctors : alloc.vec.Vec U32} {rec refl : Bool} {nst : Usize} {all : alloc.vec.Vec U32} {res idx : U32}
-    {ctor : U32} {cd : DeclInfo} {cparent : U32} {cparams : Usize} {ty : CVal} {dir : Bool}
-    (hLoc : LocalsInBase N Δ) (hin : InBaseVal N x ∧ InBaseVal N y)
-    (h1 : ¬ IsTypeV x) (h2 : ¬ IsTypeV y)
-    (h5 : NonrecStructure W₁ i) (h6 : W₁.decl i = some d)
-    (h7 : d.kind = .Inductive np ni ctors rec refl nst all res idx) (h8 : targs.length = np.val)
-    (h9 : ctors.val[0]? = some ctor) (h10 : W₁.decl ctor = some cd)
-    (h11 : cd.kind = .Constructor cparent cparams 0#usize)
-    (ih1 : LocalsInBase N Δ → InBaseVal N x → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io x t) ∧ InBaseVal N t)
-    (ih2 : LocalsInBase N Δ → InBaseVal N t →
-      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.whnf t (.neutral (.const i is .Inductive) targs)) ∧
-        InBaseVal N (.neutral (.const i is .Inductive) targs))
-    (ih3 : LocalsInBase N Δ → InBaseVal N y → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io y ty) ∧ InBaseVal N ty)
-    (ih4 : dir = true → LocalsInBase N Δ →
-      InBaseVal N (.neutral (.const i is .Inductive) targs) ∧ InBaseVal N ty →
-      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv (.neutral (.const i is .Inductive) targs) ty) ∧ True)
-    (ih5 : dir = false → LocalsInBase N Δ →
-      InBaseVal N ty ∧ InBaseVal N (.neutral (.const i is .Inductive) targs) →
-      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv ty (.neutral (.const i is .Inductive) targs)) ∧ True) :
-    Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv x y) := by
-  have p_d1 := ih1 hLoc hin.1
-  have p_d2 := ih2 hLoc p_d1.2
-  have p_d3 := ih3 hLoc hin.2
-  exact .convUnit h1 h2 p_d1.1 p_d2.1 h5 h6 h7 h8 h9 h10 h11 p_d3.1
-    (fun ht => (ih4 ht hLoc ⟨p_d2.2, p_d3.2⟩).1) (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d2.2⟩).1)
-
-private theorem restrict_etaConv_arm {W₁ : Nbe.World} {nd₀ : U32 → Option expr_ast.Node} {sl₀ : U32 → Option level_ast.Univ}
-    {lv₀ : U32 → Option Lvl} {N : Nat} {Δ : Ctx}
-    {x : CVal} {c : U32} {cus : List Lvl} {yargs : List CVal} {cd : DeclInfo} {induct : U32}
-    {params fields : Usize} {tx ty : CVal} {dir : Bool}
-    (hLoc : LocalsInBase N Δ)
-    (hin : InBaseVal N x ∧ InBaseVal N (.neutral (.const c cus .Constructor) yargs))
-    (h1 : ¬ IsTypeV x) (h2 : W₁.decl c = some cd) (h3 : cd.kind = .Constructor induct params fields)
-    (h4 : NonrecStructure W₁ induct) (h5 : yargs.length = params.val + fields.val)
-    (ih1 : LocalsInBase N Δ → InBaseVal N x → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io x tx) ∧ InBaseVal N tx)
-    (ih2 : LocalsInBase N Δ → InBaseVal N (.neutral (.const c cus .Constructor) yargs) →
-      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty) ∧ InBaseVal N ty)
-    (ih3 : dir = true → LocalsInBase N Δ → InBaseVal N tx ∧ InBaseVal N ty → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv tx ty) ∧ True)
-    (ih4 : dir = false → LocalsInBase N Δ → InBaseVal N ty ∧ InBaseVal N tx → Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.conv ty tx) ∧ True)
-    (ih5 : LocalsInBase N Δ → InBaseVal N x ∧ InBaseList N (yargs.drop params.val) →
-      Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConvFields x induct 0 (yargs.drop params.val)) ∧ True) :
-    Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConv x (.neutral (.const c cus .Constructor) yargs)) := by
-  have p_d1 := ih1 hLoc hin.1
-  have p_d2 := ih2 hLoc hin.2
-  exact .etaConv h1 h2 h3 h4 h5 p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1)
-    (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1) (ih5 hLoc ⟨hin.1, inBaseList_drop _ hin.2.2⟩).1
-
 private theorem restrict_etaConvPartial_arm {W₁ : Nbe.World} {nd₀ : U32 → Option expr_ast.Node} {sl₀ : U32 → Option level_ast.Univ}
     {lv₀ : U32 → Option Lvl} {N : Nat} {Δ : Ctx}
     {x : CVal} {c : U32} {cus : List Lvl} {yargs : List CVal} {cd : DeclInfo} {induct : U32}
@@ -1916,6 +1822,382 @@ private theorem restrict_etaConvUnderDone_arm {W₁ : Nbe.World} {nd₀ : U32 �
     Derives ({ W₁ with node := nd₀, srcLevel := sl₀, level := lv₀ } : Nbe.World) Δ (.etaConvUnder x (.neutral (.const c cus .Constructor) yargs) t) :=
   .etaConvUnderDone h1 h2 h3 h4 (ih1 hLoc ⟨hin.1, inBaseList_drop _ hin.2.1.2⟩).1
 
+/-! `FormInBase` and `FormOutInBase` at each `Form` constructor, so that `derives_restrict_core` rewrites them
+by name instead of unfolding the definitions through `Form.rec`. -/
+
+private theorem formIn_eval {N : Nat} {σ e x0} :
+    FormInBase N (.eval σ e x0) ↔ (InBaseEnv N σ ∧ e.val < N) := Iff.rfl
+private theorem formIn_apply {N : Nat} {f a x0} :
+    FormInBase N (.apply f a x0) ↔ (InBaseVal N f ∧ InBaseVal N a) := Iff.rfl
+private theorem formIn_applySpine {N : Nat} {f args x0} :
+    FormInBase N (.applySpine f args x0) ↔ (InBaseVal N f ∧ InBaseList N args) := Iff.rfl
+private theorem formIn_project {N : Nat} {s x0 x1 x2} :
+    FormInBase N (.project s x0 x1 x2) ↔ (InBaseVal N s) := Iff.rfl
+private theorem formIn_strList {N : Nat} {x0 x1 x2} :
+    FormInBase N (.strList x0 x1 x2) ↔ (True) := Iff.rfl
+private theorem formIn_strCtor {N : Nat} {s x0} :
+    FormInBase N (.strCtor s x0) ↔ (InBaseVal N s) := Iff.rfl
+private theorem formIn_stringType {N : Nat} {x0 s x1} :
+    FormInBase N (.stringType x0 s x1) ↔ (InBaseVal N s) := Iff.rfl
+private theorem formIn_asNat {N : Nat} {v x0} :
+    FormInBase N (.asNat v x0) ↔ (InBaseVal N v) := Iff.rfl
+private theorem formIn_whnf {N : Nat} {v x0} :
+    FormInBase N (.whnf v x0) ↔ (InBaseVal N v) := Iff.rfl
+private theorem formIn_step {N : Nat} {v x0} :
+    FormInBase N (.step v x0) ↔ (InBaseVal N v) := Iff.rfl
+private theorem formIn_iotaK {N : Nat} {x0 x1 x2 m x3} :
+    FormInBase N (.iotaK x0 x1 x2 m x3) ↔ (InBaseVal N m) := Iff.rfl
+private theorem formIn_iotaEta {N : Nat} {x0 m x1} :
+    FormInBase N (.iotaEta x0 m x1) ↔ (InBaseVal N m) := Iff.rfl
+private theorem formIn_iotaLit {N : Nat} {m x0} :
+    FormInBase N (.iotaLit m x0) ↔ (InBaseVal N m) := Iff.rfl
+private theorem formIn_iotaCheck {N : Nat} {x0 x1 x2 x3 pre m} :
+    FormInBase N (.iotaCheck x0 x1 x2 x3 pre m) ↔ (InBaseList N pre ∧ InBaseVal N m) := Iff.rfl
+private theorem formIn_quotCheck {N : Nat} {x0 x1 pre m} :
+    FormInBase N (.quotCheck x0 x1 pre m) ↔ (InBaseList N pre ∧ InBaseVal N m) := Iff.rfl
+private theorem formIn_kCtor {N : Nat} {x0 x1 m x2} :
+    FormInBase N (.kCtor x0 x1 m x2) ↔ (InBaseVal N m) := Iff.rfl
+private theorem formIn_structEta {N : Nat} {x0 m x1} :
+    FormInBase N (.structEta x0 m x1) ↔ (InBaseVal N m) := Iff.rfl
+private theorem formIn_etaProp {N : Nat} {ty x0 x1 targs x2} :
+    FormInBase N (.etaProp ty x0 x1 targs x2) ↔ (InBaseVal N ty ∧ InBaseList N targs) := Iff.rfl
+private theorem formIn_etaFields {N : Nat} {m x0 x1 x2 acc x3} :
+    FormInBase N (.etaFields m x0 x1 x2 acc x3) ↔ (InBaseVal N m ∧ InBaseVal N acc) := Iff.rfl
+private theorem formIn_proofOnly {N : Nat} {x0 x1 targs} :
+    FormInBase N (.proofOnly x0 x1 targs) ↔ (InBaseList N targs) := Iff.rfl
+private theorem formIn_fieldsProofs {N : Nat} {T} :
+    FormInBase N (.fieldsProofs T) ↔ (InBaseVal N T) := Iff.rfl
+private theorem formIn_instMany {N : Nat} {T args x0} :
+    FormInBase N (.instMany T args x0) ↔ (InBaseVal N T ∧ InBaseList N args) := Iff.rfl
+private theorem formIn_majorPremise {N : Nat} {x0 x1 pre x2} :
+    FormInBase N (.majorPremise x0 x1 pre x2) ↔ (InBaseList N pre) := Iff.rfl
+private theorem formIn_sameFamily {N : Nat} {a e} :
+    FormInBase N (.sameFamily a e) ↔ (InBaseVal N a ∧ InBaseVal N e) := Iff.rfl
+private theorem formIn_convArgs {N : Nat} {xs ys} :
+    FormInBase N (.convArgs xs ys) ↔ (InBaseList N xs ∧ InBaseList N ys) := Iff.rfl
+private theorem formIn_conv {N : Nat} {x y} :
+    FormInBase N (.conv x y) ↔ (InBaseVal N x ∧ InBaseVal N y) := Iff.rfl
+private theorem formIn_bodiesTyped {N : Nat} {d₁ σ₁ b₁ d₂ σ₂ b₂ x0 dx} :
+    FormInBase N (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ x0 dx) ↔ (d₁.val < N ∧ InBaseEnv N σ₁ ∧ b₁.val < N ∧ d₂.val < N ∧ InBaseEnv N σ₂ ∧ b₂.val < N ∧ InBaseVal N dx) := Iff.rfl
+private theorem formIn_cong {N : Nat} {x y} :
+    FormInBase N (.cong x y) ↔ (InBaseVal N x ∧ InBaseVal N y) := Iff.rfl
+private theorem formIn_congBody {N : Nat} {x y} :
+    FormInBase N (.congBody x y) ↔ (InBaseVal N x ∧ InBaseVal N y) := Iff.rfl
+private theorem formIn_congArgs {N : Nat} {xs ys} :
+    FormInBase N (.congArgs xs ys) ↔ (InBaseList N xs ∧ InBaseList N ys) := Iff.rfl
+private theorem formIn_spines {N : Nat} {h xs ys} :
+    FormInBase N (.spines h xs ys) ↔ (InBaseHead N h ∧ InBaseList N xs ∧ InBaseList N ys) := Iff.rfl
+private theorem formIn_sigArg {N : Nat} {x0 x1} :
+    FormInBase N (.sigArg x0 x1) ↔ (True) := Iff.rfl
+private theorem formIn_teleArg {N : Nat} {T x0 x1} :
+    FormInBase N (.teleArg T x0 x1) ↔ (InBaseVal N T) := Iff.rfl
+private theorem formIn_etaConv {N : Nat} {x y} :
+    FormInBase N (.etaConv x y) ↔ (InBaseVal N x ∧ InBaseVal N y) := Iff.rfl
+private theorem formIn_etaConvFields {N : Nat} {x x0 x1 args} :
+    FormInBase N (.etaConvFields x x0 x1 args) ↔ (InBaseVal N x ∧ InBaseList N args) := Iff.rfl
+private theorem formIn_etaConvUnder {N : Nat} {x y t} :
+    FormInBase N (.etaConvUnder x y t) ↔ (InBaseVal N x ∧ InBaseVal N y ∧ InBaseVal N t) := Iff.rfl
+private theorem formIn_dom {N : Nat} {v x0} :
+    FormInBase N (.dom v x0) ↔ (InBaseVal N v) := Iff.rfl
+private theorem formIn_constType {N : Nat} {x0 x1 x2} :
+    FormInBase N (.constType x0 x1 x2) ↔ (True) := Iff.rfl
+private theorem formIn_headTy {N : Nat} {x0 h x1} :
+    FormInBase N (.headTy x0 h x1) ↔ (InBaseHead N h) := Iff.rfl
+private theorem formIn_infer {N : Nat} {x0 σ e x1} :
+    FormInBase N (.infer x0 σ e x1) ↔ (InBaseEnv N σ ∧ e.val < N) := Iff.rfl
+private theorem formIn_vtype {N : Nat} {x0 v x1} :
+    FormInBase N (.vtype x0 v x1) ↔ (InBaseVal N v) := Iff.rfl
+private theorem formIn_inst {N : Nat} {p a x0} :
+    FormInBase N (.inst p a x0) ↔ (InBaseVal N p ∧ InBaseVal N a) := Iff.rfl
+private theorem formIn_spine {N : Nat} {x0 c T args x1} :
+    FormInBase N (.spine x0 c T args x1) ↔ (InBaseVal N c ∧ InBaseVal N T ∧ InBaseList N args) := Iff.rfl
+private theorem formIn_level {N : Nat} {T x0} :
+    FormInBase N (.level T x0) ↔ (InBaseVal N T) := Iff.rfl
+private theorem formIn_isProp {N : Nat} {T x0} :
+    FormInBase N (.isProp T x0) ↔ (InBaseVal N T) := Iff.rfl
+private theorem formIn_propGuard {N : Nat} {x0 D} :
+    FormInBase N (.propGuard x0 D) ↔ (InBaseVal N D) := Iff.rfl
+private theorem formIn_projProp {N : Nat} {x0 st x1} :
+    FormInBase N (.projProp x0 st x1) ↔ (InBaseVal N st) := Iff.rfl
+private theorem formIn_projType {N : Nat} {x0 s st x1 x2 x3} :
+    FormInBase N (.projType x0 s st x1 x2 x3) ↔ (InBaseVal N s ∧ InBaseVal N st) := Iff.rfl
+private theorem formIn_projFields {N : Nat} {s x0 x1 x2 x3 T x4} :
+    FormInBase N (.projFields s x0 x1 x2 x3 T x4) ↔ (InBaseVal N s ∧ InBaseVal N T) := Iff.rfl
+private theorem formIn_checkValue {N : Nat} {x0 σ v t} :
+    FormInBase N (.checkValue x0 σ v t) ↔ (InBaseEnv N σ ∧ v.val < N ∧ t.val < N) := Iff.rfl
+private theorem formOut_eval {N : Nat} {x0 x1 v} :
+    FormOutInBase N (.eval x0 x1 v) ↔ (InBaseVal N v) := Iff.rfl
+private theorem formOut_apply {N : Nat} {x0 x1 r} :
+    FormOutInBase N (.apply x0 x1 r) ↔ (InBaseVal N r) := Iff.rfl
+private theorem formOut_applySpine {N : Nat} {x0 x1 r} :
+    FormOutInBase N (.applySpine x0 x1 r) ↔ (InBaseVal N r) := Iff.rfl
+private theorem formOut_project {N : Nat} {x0 x1 x2 r} :
+    FormOutInBase N (.project x0 x1 x2 r) ↔ (InBaseVal N r) := Iff.rfl
+private theorem formOut_strList {N : Nat} {x0 x1 r} :
+    FormOutInBase N (.strList x0 x1 r) ↔ (InBaseVal N r) := Iff.rfl
+private theorem formOut_strCtor {N : Nat} {x0 r} :
+    FormOutInBase N (.strCtor x0 r) ↔ (InBaseVal N r) := Iff.rfl
+private theorem formOut_stringType {N : Nat} {x0 x1 τ} :
+    FormOutInBase N (.stringType x0 x1 τ) ↔ (InBaseVal N τ) := Iff.rfl
+private theorem formOut_asNat {N : Nat} {x0 x1} :
+    FormOutInBase N (.asNat x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_whnf {N : Nat} {x0 r} :
+    FormOutInBase N (.whnf x0 r) ↔ (InBaseVal N r) := Iff.rfl
+private theorem formOut_step {N : Nat} {x0 r} :
+    FormOutInBase N (.step x0 r) ↔ (InBaseVal N r) := Iff.rfl
+private theorem formOut_iotaK {N : Nat} {x0 x1 x2 x3 m'} :
+    FormOutInBase N (.iotaK x0 x1 x2 x3 m') ↔ (InBaseVal N m') := Iff.rfl
+private theorem formOut_iotaEta {N : Nat} {x0 x1 m'} :
+    FormOutInBase N (.iotaEta x0 x1 m') ↔ (InBaseVal N m') := Iff.rfl
+private theorem formOut_iotaLit {N : Nat} {x0 m'} :
+    FormOutInBase N (.iotaLit x0 m') ↔ (InBaseVal N m') := Iff.rfl
+private theorem formOut_iotaCheck {N : Nat} {x0 x1 x2 x3 x4 x5} :
+    FormOutInBase N (.iotaCheck x0 x1 x2 x3 x4 x5) ↔ (True) := Iff.rfl
+private theorem formOut_quotCheck {N : Nat} {x0 x1 x2 x3} :
+    FormOutInBase N (.quotCheck x0 x1 x2 x3) ↔ (True) := Iff.rfl
+private theorem formOut_kCtor {N : Nat} {x0 x1 x2 c} :
+    FormOutInBase N (.kCtor x0 x1 x2 c) ↔ (InBaseVal N c) := Iff.rfl
+private theorem formOut_structEta {N : Nat} {x0 x1 r} :
+    FormOutInBase N (.structEta x0 x1 r) ↔ (InBaseVal N r) := Iff.rfl
+private theorem formOut_etaProp {N : Nat} {x0 x1 x2 x3 x4} :
+    FormOutInBase N (.etaProp x0 x1 x2 x3 x4) ↔ (True) := Iff.rfl
+private theorem formOut_etaFields {N : Nat} {x0 x1 x2 x3 x4 r} :
+    FormOutInBase N (.etaFields x0 x1 x2 x3 x4 r) ↔ (InBaseVal N r) := Iff.rfl
+private theorem formOut_proofOnly {N : Nat} {x0 x1 x2} :
+    FormOutInBase N (.proofOnly x0 x1 x2) ↔ (True) := Iff.rfl
+private theorem formOut_fieldsProofs {N : Nat} {x0} :
+    FormOutInBase N (.fieldsProofs x0) ↔ (True) := Iff.rfl
+private theorem formOut_instMany {N : Nat} {x0 x1 R} :
+    FormOutInBase N (.instMany x0 x1 R) ↔ (InBaseVal N R) := Iff.rfl
+private theorem formOut_majorPremise {N : Nat} {x0 x1 x2 D} :
+    FormOutInBase N (.majorPremise x0 x1 x2 D) ↔ (InBaseVal N D) := Iff.rfl
+private theorem formOut_sameFamily {N : Nat} {x0 x1} :
+    FormOutInBase N (.sameFamily x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_convArgs {N : Nat} {x0 x1} :
+    FormOutInBase N (.convArgs x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_conv {N : Nat} {x0 x1} :
+    FormOutInBase N (.conv x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_bodiesTyped {N : Nat} {x0 x1 x2 x3 x4 x5 x6 x7} :
+    FormOutInBase N (.bodiesTyped x0 x1 x2 x3 x4 x5 x6 x7) ↔ (True) := Iff.rfl
+private theorem formOut_cong {N : Nat} {x0 x1} :
+    FormOutInBase N (.cong x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_congBody {N : Nat} {x0 x1} :
+    FormOutInBase N (.congBody x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_congArgs {N : Nat} {x0 x1} :
+    FormOutInBase N (.congArgs x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_spines {N : Nat} {x0 x1 x2} :
+    FormOutInBase N (.spines x0 x1 x2) ↔ (True) := Iff.rfl
+private theorem formOut_sigArg {N : Nat} {x0 x1} :
+    FormOutInBase N (.sigArg x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_teleArg {N : Nat} {x0 x1 x2} :
+    FormOutInBase N (.teleArg x0 x1 x2) ↔ (True) := Iff.rfl
+private theorem formOut_etaConv {N : Nat} {x0 x1} :
+    FormOutInBase N (.etaConv x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_etaConvFields {N : Nat} {x0 x1 x2 x3} :
+    FormOutInBase N (.etaConvFields x0 x1 x2 x3) ↔ (True) := Iff.rfl
+private theorem formOut_etaConvUnder {N : Nat} {x0 x1 x2} :
+    FormOutInBase N (.etaConvUnder x0 x1 x2) ↔ (True) := Iff.rfl
+private theorem formOut_dom {N : Nat} {x0 D} :
+    FormOutInBase N (.dom x0 D) ↔ (InBaseVal N D) := Iff.rfl
+private theorem formOut_constType {N : Nat} {x0 x1 T} :
+    FormOutInBase N (.constType x0 x1 T) ↔ (InBaseVal N T) := Iff.rfl
+private theorem formOut_headTy {N : Nat} {x0 x1 τ} :
+    FormOutInBase N (.headTy x0 x1 τ) ↔ (InBaseVal N τ) := Iff.rfl
+private theorem formOut_infer {N : Nat} {x0 x1 x2 τ} :
+    FormOutInBase N (.infer x0 x1 x2 τ) ↔ (InBaseVal N τ) := Iff.rfl
+private theorem formOut_vtype {N : Nat} {x0 x1 τ} :
+    FormOutInBase N (.vtype x0 x1 τ) ↔ (InBaseVal N τ) := Iff.rfl
+private theorem formOut_inst {N : Nat} {x0 x1 τ} :
+    FormOutInBase N (.inst x0 x1 τ) ↔ (InBaseVal N τ) := Iff.rfl
+private theorem formOut_spine {N : Nat} {x0 x1 x2 x3 τ} :
+    FormOutInBase N (.spine x0 x1 x2 x3 τ) ↔ (InBaseVal N τ) := Iff.rfl
+private theorem formOut_level {N : Nat} {x0 x1} :
+    FormOutInBase N (.level x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_isProp {N : Nat} {x0 x1} :
+    FormOutInBase N (.isProp x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_propGuard {N : Nat} {x0 x1} :
+    FormOutInBase N (.propGuard x0 x1) ↔ (True) := Iff.rfl
+private theorem formOut_projProp {N : Nat} {x0 x1 x2} :
+    FormOutInBase N (.projProp x0 x1 x2) ↔ (True) := Iff.rfl
+private theorem formOut_projType {N : Nat} {x0 x1 x2 x3 x4 τ} :
+    FormOutInBase N (.projType x0 x1 x2 x3 x4 τ) ↔ (InBaseVal N τ) := Iff.rfl
+private theorem formOut_projFields {N : Nat} {x0 x1 x2 x3 x4 x5 R} :
+    FormOutInBase N (.projFields x0 x1 x2 x3 x4 x5 R) ↔ (InBaseVal N R) := Iff.rfl
+private theorem formOut_checkValue {N : Nat} {x0 x1 x2 x3} :
+    FormOutInBase N (.checkValue x0 x1 x2 x3) ↔ (True) := Iff.rfl
+
+open Lean in
+/-- The constructor lemmas of `FormInBase` and `FormOutInBase`. -/
+private def formBaseLemmas : Array Name := #[
+  ``formIn_eval,
+  ``formIn_apply,
+  ``formIn_applySpine,
+  ``formIn_project,
+  ``formIn_strList,
+  ``formIn_strCtor,
+  ``formIn_stringType,
+  ``formIn_asNat,
+  ``formIn_whnf,
+  ``formIn_step,
+  ``formIn_iotaK,
+  ``formIn_iotaEta,
+  ``formIn_iotaLit,
+  ``formIn_iotaCheck,
+  ``formIn_quotCheck,
+  ``formIn_kCtor,
+  ``formIn_structEta,
+  ``formIn_etaProp,
+  ``formIn_etaFields,
+  ``formIn_proofOnly,
+  ``formIn_fieldsProofs,
+  ``formIn_instMany,
+  ``formIn_majorPremise,
+  ``formIn_sameFamily,
+  ``formIn_convArgs,
+  ``formIn_conv,
+  ``formIn_bodiesTyped,
+  ``formIn_cong,
+  ``formIn_congBody,
+  ``formIn_congArgs,
+  ``formIn_spines,
+  ``formIn_sigArg,
+  ``formIn_teleArg,
+  ``formIn_etaConv,
+  ``formIn_etaConvFields,
+  ``formIn_etaConvUnder,
+  ``formIn_dom,
+  ``formIn_constType,
+  ``formIn_headTy,
+  ``formIn_infer,
+  ``formIn_vtype,
+  ``formIn_inst,
+  ``formIn_spine,
+  ``formIn_level,
+  ``formIn_isProp,
+  ``formIn_propGuard,
+  ``formIn_projProp,
+  ``formIn_projType,
+  ``formIn_projFields,
+  ``formIn_checkValue,
+  ``formOut_eval,
+  ``formOut_apply,
+  ``formOut_applySpine,
+  ``formOut_project,
+  ``formOut_strList,
+  ``formOut_strCtor,
+  ``formOut_stringType,
+  ``formOut_asNat,
+  ``formOut_whnf,
+  ``formOut_step,
+  ``formOut_iotaK,
+  ``formOut_iotaEta,
+  ``formOut_iotaLit,
+  ``formOut_iotaCheck,
+  ``formOut_quotCheck,
+  ``formOut_kCtor,
+  ``formOut_structEta,
+  ``formOut_etaProp,
+  ``formOut_etaFields,
+  ``formOut_proofOnly,
+  ``formOut_fieldsProofs,
+  ``formOut_instMany,
+  ``formOut_majorPremise,
+  ``formOut_sameFamily,
+  ``formOut_convArgs,
+  ``formOut_conv,
+  ``formOut_bodiesTyped,
+  ``formOut_cong,
+  ``formOut_congBody,
+  ``formOut_congArgs,
+  ``formOut_spines,
+  ``formOut_sigArg,
+  ``formOut_teleArg,
+  ``formOut_etaConv,
+  ``formOut_etaConvFields,
+  ``formOut_etaConvUnder,
+  ``formOut_dom,
+  ``formOut_constType,
+  ``formOut_headTy,
+  ``formOut_infer,
+  ``formOut_vtype,
+  ``formOut_inst,
+  ``formOut_spine,
+  ``formOut_level,
+  ``formOut_isProp,
+  ``formOut_propGuard,
+  ``formOut_projProp,
+  ``formOut_projType,
+  ``formOut_projFields,
+  ``formOut_checkValue]
+
+open Lean Elab Tactic Meta in
+/-- The `formIn_c` / `formOut_c` lemma instance for `e = FormInBase N (.c ..)` / `FormOutInBase N (.c ..)`. -/
+private def formBaseLemma? (e : Expr) : Option Expr := do
+  let pre ← if e.isAppOfArity ``FormInBase 2 then some "formIn_"
+    else if e.isAppOfArity ``FormOutInBase 2 then some "formOut_" else none
+  let .const ctor _ := e.appArg!.getAppFn | none
+  let n ← formBaseLemmas.find? (·.getString! == pre ++ ctor.getString!)
+  return mkAppN (mkConst n) (#[e.appFn!.appArg!] ++ e.appArg!.getAppArgs)
+
+open Lean Elab Tactic Meta in
+/-- The lemma instances for the `FormInBase` / `FormOutInBase` occurrences at a constructor in `e`. -/
+private partial def formBaseLemmas? (e : Expr) : Array Expr := go e #[]
+where
+  go (e : Expr) (acc : Array Expr) : Array Expr :=
+    if let some l := formBaseLemma? e then
+      if e.hasLooseBVars || acc.contains l then acc else acc.push l
+    else match e with
+      | .app f a => go a (go f acc)
+      | .forallE _ d b _ | .lam _ d b _ => go b (go d acc)
+      | .letE _ t v b _ => go b (go v (go t acc))
+      | .mdata _ b | .proj _ _ b => go b acc
+      | _ => acc
+
+open Lean Elab Tactic Meta in
+/-- Rewrites `FormInBase` and `FormOutInBase` at a known `Form` constructor with that constructor's lemma, in the goal
+and in the hypotheses that mention them. -/
+local elab "form_base" : tactic => withMainContext do
+  -- `t` with each `FormInBase` / `FormOutInBase` occurrence at a constructor rewritten by its lemma, and the proof of
+  -- `t = t'`: one `congrArg` over the abstracted occurrence per lemma.
+  let rewriteAll (t : Expr) : MetaM (Option (Expr × Expr)) := do
+    let ls := formBaseLemmas? t
+    if ls.isEmpty then return none
+    let u1 : List Level := [Level.one]
+    let u11 : List Level := [Level.one, Level.one]
+    let mut cur := t
+    let mut prf := mkApp2 (mkConst ``Eq.refl u1) (mkSort 0) t
+    for l in ls do
+      let some (lhs, rhs) := (← inferType l).iff? | throwError "form_base: {l} is not an `Iff`"
+      let motive ← withLocalDeclD `x (mkSort 0) fun x =>
+        mkLambdaFVars #[x] (cur.replace fun e => if e == lhs then some x else none)
+      let step := mkApp6 (mkConst ``congrArg u11) (mkSort 0) (mkSort 0) lhs rhs motive
+        (mkApp3 (mkConst ``propext) lhs rhs l)
+      let next := motive.bindingBody!.instantiate1 rhs
+      prf := mkApp6 (mkConst ``Eq.trans u1) (mkSort 0) t cur next prf step
+      cur := next
+    return some (cur, prf)
+  let mentions (e : Expr) := (e.find? fun c => c.isConstOf ``FormInBase || c.isConstOf ``FormOutInBase).isSome
+  let mut goal ← getMainGoal
+  let u0 : List Level := [Level.zero]
+  let mut hyps : Array Hypothesis := #[]
+  let mut old : Array FVarId := #[]
+  for d in ← getLCtx do
+    if d.isImplementationDetail || !(d.type.hasExprMVar || mentions d.type) then continue
+    let ty ← Core.betaReduce (← instantiateMVars d.type)
+    if let some (t, prf) ← rewriteAll ty then
+      hyps := hyps.push
+        { userName := d.userName, type := t, value := mkApp4 (mkConst ``Eq.mp u0) ty t prf d.toExpr }
+      old := old.push d.fvarId
+  goal := (← goal.assertHypotheses hyps).2
+  goal ← goal.tryClearMany old
+  if let some (t, prf) ← rewriteAll (← Core.betaReduce (← instantiateMVars (← goal.getType))) then
+    goal ← goal.replaceTargetEq t prf
+  replaceMainGoal [goal]
+
+section
+
+attribute [local irreducible] FormInBase FormOutInBase
+
 private theorem derives_restrict_core {W₁ : Nbe.World}
     {nd₀ : U32 → Option expr_ast.Node}
     {sl₀ : U32 → Option level_ast.Univ}
@@ -1970,39 +2252,39 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     fun _ _ _ _ h => restrict_natRes h
   -- Main structural induction over `Derives W₁ Δ f`:
   intro Δ f hDer
-  induction hDer with
+  induction hDer with form_base
   | bound h1 h2 =>
-    intro _ ⟨hσ, he⟩
+    rintro _ ⟨hσ, he⟩
     exact ⟨.bound (hNodeDown he h1) h2, inBaseEnv_cell hσ h2⟩
   | free h1 h2 h3 =>
-    intro hLoc ⟨_, he⟩
+    rintro hLoc ⟨_, he⟩
     exact ⟨.free (hNodeDown he h1) h2 h3, ⟨hLoc _ _ h2, trivial⟩⟩
   | sort h1 h2 h3 =>
-    intro _ ⟨_, he⟩
+    rintro _ ⟨_, he⟩
     have h10 := hNodeDown he h1
     have hlvLt : _ < L := hSortLvl h10
     exact ⟨.sort h10 (by change lv₀ _ = _; rw [← hLvlDown hlvLt]; exact h2) h3, by rw [h3]; trivial⟩
   | const h1 h2 h3 h4 =>
-    intro _ ⟨_, he⟩
+    rintro _ ⟨_, he⟩
     have h10 := hNodeDown he h1
     exact ⟨.const h10 (hArgsDown (hConstLvls h10) h2) h3 h4,
       by rw [h4]; exact ⟨trivial, trivial⟩⟩
   | nat h1 =>
-    intro _ ⟨_, he⟩; exact ⟨.nat (hNodeDown he h1), trivial⟩
+    rintro _ ⟨_, he⟩; exact ⟨.nat (hNodeDown he h1), trivial⟩
   | str h1 =>
-    intro _ ⟨_, he⟩; exact ⟨.str (hNodeDown he h1), he⟩
+    rintro _ ⟨_, he⟩; exact ⟨.str (hNodeDown he h1), he⟩
   | lam h1 h2 h3 =>
-    intro _ ⟨hσ, he⟩
+    rintro _ ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     exact ⟨.lam h10 (hAgreeDown _ _ _ he h2) h3, ⟨hch.1, hch.2, inBaseEnv_restricts hσ h3⟩⟩
   | pi h1 h2 h3 =>
-    intro _ ⟨hσ, he⟩
+    rintro _ ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     exact ⟨.pi h10 (hAgreeDown _ _ _ he h2) h3, ⟨hch.1, hch.2, inBaseEnv_restricts hσ h3⟩⟩
   | app h1 _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.1⟩
@@ -2010,30 +2292,30 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d3 := ih3 hLoc ⟨p_d1.2, p_d2.2⟩
     exact ⟨.app h10 p_d1.1 p_d2.1 p_d3.1, p_d3.2⟩
   | letE h1 _ _ ih1 ih2 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.2.1⟩
     have p_d2 := ih2 hLoc ⟨inBaseEnv_push hσ p_d1.2, hch.2.2⟩
     exact ⟨.letE h10 p_d1.1 p_d2.1, p_d2.2⟩
   | proj h1 _ _ ih1 ih2 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch⟩
     have p_d2 := ih2 hLoc p_d1.2
     exact ⟨.proj h10 p_d1.1 p_d2.1, p_d2.2⟩
   | beta _ ih =>
-    intro hLoc ⟨hf, ha⟩
+    rintro hLoc ⟨hf, ha⟩
     have p_d1 := ih hLoc ⟨inBaseEnv_push hf.2.2 ha, hf.2.1⟩
     exact ⟨.beta p_d1.1, p_d1.2⟩
   | succLit h1 => intro _ _; exact ⟨.succLit h1, trivial⟩
   | neutralApp h1 =>
-    intro _ ⟨hf, ha⟩
+    rintro _ ⟨hf, ha⟩
     exact ⟨.neutralApp h1, ⟨hf.1, inBaseList_append hf.2 ⟨ha, trivial⟩⟩⟩
   | applySpineNil => intro _ ⟨hf, _⟩; exact ⟨.applySpineNil, hf⟩
   | applySpineCons _ _ ih1 ih2 =>
-    intro hLoc ⟨hf, ha, hargs⟩
+    rintro hLoc ⟨hf, ha, hargs⟩
     have p_d1 := ih1 hLoc ⟨hf, ha⟩
     have p_d2 := ih2 hLoc ⟨p_d1.2, hargs⟩
     exact ⟨.applySpineCons p_d1.1 p_d2.1, p_d2.2⟩
@@ -2157,7 +2439,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.litStr p_d1.1 p_d2.1, p_d2.2⟩
   | checkK => intro _ _; exact ⟨.checkK, trivial⟩
   | checkPositive _ _ _ h4 h5 h6 h7 _ h9 _ ih1 ih2 ih3 ih4 ih5 =>
-    intro hLoc ⟨hpre, hm⟩
+    rintro hLoc ⟨hpre, hm⟩
     have p_d1 := ih1 hLoc hpre
     have p_d2 := ih2 hLoc p_d1.2
     have p_d3 := ih3 hLoc p_d2.2
@@ -2165,7 +2447,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d5 := ih5 hLoc ⟨inBaseList_take _ hm.2, inBaseList_take _ p_d4.2.2⟩
     exact ⟨.checkPositive p_d1.1 p_d2.1 p_d3.1 h4 h5 h6 h7 p_d4.1 h9 p_d5.1, trivial⟩
   | checkFamily _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
-    intro hLoc ⟨hpre, hm⟩
+    rintro hLoc ⟨hpre, hm⟩
     have p_d1 := ih1 hLoc hpre
     have p_d2 := ih2 hLoc p_d1.2
     have p_d3 := ih3 hLoc p_d2.2
@@ -2173,13 +2455,13 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d5 := ih5 hLoc ⟨p_d4.2, p_d1.2⟩
     exact ⟨.checkFamily p_d1.1 p_d2.1 p_d3.1 p_d4.1 p_d5.1, trivial⟩
   | quotPositive h1 h2 h3 _ ih =>
-    intro hLoc ⟨hpre, hm⟩
+    rintro hLoc ⟨hpre, hm⟩
     have ha := inBaseList_iff.mp hpre _ (List.mem_of_getElem? h2)
     have hrel := inBaseList_iff.mp hpre _ (List.mem_of_getElem? h3)
     have p_d := ih hLoc ⟨⟨hm.2.1, hm.2.2.1, trivial⟩, ⟨ha, hrel, trivial⟩⟩
     exact ⟨.quotPositive h1 h2 h3 p_d.1, trivial⟩
   | quotFamily _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hpre, hm⟩
+    rintro hLoc ⟨hpre, hm⟩
     have p_d1 := ih1 hLoc hpre
     have p_d2 := ih2 (localsInBase_rescope hLoc) hm
     have p_d3 := ih3 hLoc ⟨p_d2.2, p_d1.2⟩
@@ -2206,10 +2488,10 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
       h9 h10 h11 h12 p13.1 p_d4.1 p_d5.1, p_d5.2⟩
   | etaNotProp _ ih => intro hLoc ⟨hty, _⟩; exact ⟨.etaNotProp (ih hLoc hty).1, trivial⟩
   | etaProofOnly _ _ ih1 ih2 =>
-    intro hLoc ⟨hty, hta⟩; exact ⟨.etaProofOnly (ih1 hLoc hty).1 (ih2 hLoc hta).1, trivial⟩
+    rintro hLoc ⟨hty, hta⟩; exact ⟨.etaProofOnly (ih1 hLoc hty).1 (ih2 hLoc hta).1, trivial⟩
   | etaFieldsDone => intro _ ⟨_, hacc⟩; exact ⟨.etaFieldsDone, hacc⟩
   | etaFieldsNext h1 _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hm, hacc⟩
+    rintro hLoc ⟨hm, hacc⟩
     have p_d1 := ih1 hLoc hm
     have p_d2 := ih2 hLoc ⟨hacc, p_d1.2⟩
     have p_d3 := ih3 hLoc ⟨hm, p_d2.2⟩
@@ -2231,7 +2513,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.fieldsStep p_d1.1 h2 p_d2.1 p_d3.1 h5 h6 p_d4.1 p_d5.1, trivial⟩
   | instManyNil => intro _ ⟨hT, _⟩; exact ⟨.instManyNil, hT⟩
   | instManyCons _ h2 _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hT, ha, hargs⟩
+    rintro hLoc ⟨hT, ha, hargs⟩
     have p_d1 := ih1 hLoc hT
     have p_d2 := ih2 hLoc ⟨p_d1.2, ha⟩
     have p_d3 := ih3 hLoc ⟨p_d2.2, hargs⟩
@@ -2244,36 +2526,36 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d4 := ih4 hLoc p_d3.2
     exact ⟨.majorPremise p_d1.1 p_d2.1 p_d3.1 h4 p_d4.1, p_d4.2⟩
   | sameFamily _ _ h3 _ ih1 ih2 ih3 =>
-    intro hLoc ⟨ha, he⟩
+    rintro hLoc ⟨ha, he⟩
     have p_d1 := ih1 hLoc ha
     have p_d2 := ih2 hLoc he
     have p_d3 := ih3 hLoc ⟨p_d1.2.2, p_d2.2.2⟩
     exact ⟨.sameFamily p_d1.1 p_d2.1 h3 p_d3.1, trivial⟩
   | convArgsNil => intro _ _; exact ⟨.convArgsNil, trivial⟩
   | convArgsCons _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨⟨hx, hxs⟩, ⟨hy, hys⟩⟩
+    rintro hLoc ⟨⟨hx, hxs⟩, ⟨hy, hys⟩⟩
     exact ⟨.convArgsCons (fun ht => (ih1 ht hLoc ⟨hx, hy⟩).1) (fun hf => (ih2 hf hLoc ⟨hy, hx⟩).1)
       (ih3 hLoc ⟨hxs, hys⟩).1, trivial⟩
   | convRefl => intro _ _; exact ⟨.convRefl, trivial⟩
   | convCong _ ih => intro hLoc hxy; exact ⟨.convCong (ih hLoc hxy).1, trivial⟩
   | convStepL _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx
     exact ⟨.convStepL p_d1.1 (fun ht => (ih2 ht hLoc ⟨p_d1.2, hy⟩).1) (fun hf => (ih3 hf hLoc ⟨hy, p_d1.2⟩).1), trivial⟩
   | convStepR _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hy
     exact ⟨.convStepR p_d1.1 (fun ht => (ih2 ht hLoc ⟨hx, p_d1.2⟩).1) (fun hf => (ih3 hf hLoc ⟨p_d1.2, hx⟩).1), trivial⟩
   | convWhnfL _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx
     exact ⟨.convWhnfL p_d1.1 (fun ht => (ih2 ht hLoc ⟨p_d1.2, hy⟩).1) (fun hf => (ih3 hf hLoc ⟨hy, p_d1.2⟩).1), trivial⟩
   | convWhnfR _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hy
     exact ⟨.convWhnfR p_d1.1 (fun ht => (ih2 ht hLoc ⟨hx, p_d1.2⟩).1) (fun hf => (ih3 hf hLoc ⟨p_d1.2, hx⟩).1), trivial⟩
   | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx
     have p_d2 := ih2 hLoc hy
     have p_d5 := ih5 hLoc ⟨hx, inBaseVal_rigidVar p_d1.2⟩
@@ -2282,7 +2564,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.convLam p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1)
       h5 h6 h7 h8 p_d5.1 p_d6.1 p_d7.1 (fun ht => (ih8 ht hLoc ⟨p_d5.2, p_d6.2⟩).1) (fun hf => (ih9 hf hLoc ⟨p_d6.2, p_d5.2⟩).1), trivial⟩
   | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx
     have p_d2 := ih2 hLoc hy
     have p_d5 := ih5 hLoc ⟨hx, inBaseVal_rigidVar p_d1.2⟩
@@ -2290,12 +2572,12 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.convLamNested p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1)
       h5 h6 h7 h8 p_d5.1 p_d6.1 h11 h12 (fun ht => (ih7 ht hLoc ⟨p_d5.2, p_d6.2⟩).1) (fun hf => (ih8 hf hLoc ⟨p_d6.2, p_d5.2⟩).1), trivial⟩
   | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    intro hLoc ⟨_, hσ1, hb1, _, hσ2, hb2, hdx⟩
+    rintro hLoc ⟨_, hσ1, hb1, _, hσ2, hb2, hdx⟩
     have p_d1 := ih1 (localsInBase_rescope hLoc) ⟨inBaseEnv_push hσ1 (inBaseVal_rigidVar hdx), hb1⟩
     have p_d2 := ih2 (localsInBase_rescope hLoc) ⟨inBaseEnv_push hσ2 (inBaseVal_rigidVar hdx), hb2⟩
     exact ⟨.bodiesTyped p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1), trivial⟩
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx
     have p_d2 := ih2 hLoc hy
     have p_d5 := ih5 hLoc ⟨hx, inBaseVal_rigidVar p_d1.2⟩
@@ -2303,7 +2585,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.convPi h1 h2 p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1)
       h7 h8 h9 h10 p_d5.1 p_d6.1 (fun ht => (ih7 ht hLoc ⟨p_d5.2, p_d6.2⟩).1) (fun hf => (ih8 hf hLoc ⟨p_d6.2, p_d5.2⟩).1), trivial⟩
   | convPiUnused h1 h2 h3 h4 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx
     have p_d2 := ih2 hLoc hy
     have p_d5 := ih5 hLoc ⟨hx, trivial⟩
@@ -2312,45 +2594,49 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
       (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1)
       p_d5.1 p_d6.1 (fun ht => (ih7 ht hLoc ⟨p_d5.2, p_d6.2⟩).1) (fun hf => (ih8 hf hLoc ⟨p_d6.2, p_d5.2⟩).1), trivial⟩
   | convNeutral h1 _ ih =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     exact ⟨.convNeutral h1 (ih hLoc ⟨hx.1, hx.2, hy.2⟩).1, trivial⟩
   | convProj _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     exact ⟨.convProj (fun ht => (ih1 ht hLoc ⟨hx.1, hy.1⟩).1) (fun hf => (ih2 hf hLoc ⟨hy.1, hx.1⟩).1)
       (ih3 hLoc ⟨hx.1, hx.2, hy.2⟩).1, trivial⟩
   | convStrEq h1 h2 =>
-    intro _ ⟨h1lt, h2lt⟩
+    rintro _ ⟨h1lt, h2lt⟩
     exact ⟨.convStrEq (hNodeDown h1lt h1) (hNodeDown h2lt h2), trivial⟩
   | convNatZero h1 h2 => intro _ _; exact ⟨.convNatZero h1 h2, trivial⟩
   | convNatPred h1 h2 _ _ ih1 ih2 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have hpx := inBaseVal_natPredV h1 hx
     have hpy := inBaseVal_natPredV h2 hy
     exact ⟨.convNatPred h1 h2 (fun ht => (ih1 ht hLoc ⟨hpx, hpy⟩).1) (fun hf => (ih2 hf hLoc ⟨hpy, hpx⟩).1), trivial⟩
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro hLoc hin
-    exact ⟨restrict_convProof_arm hLoc hin h1 h2 ih1 ih2 ih3 ih4 ih5, trivial⟩
+    have p_d1 := ih1 hLoc hin.1
+    have p_d2 := ih2 hLoc p_d1.2
+    have p_d3 := ih3 hLoc hin.2
+    exact ⟨.convProof h1 h2 p_d1.1 p_d2.1 p_d3.1 (fun ht => (ih4 ht hLoc ⟨p_d1.2, p_d3.2⟩).1)
+      (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d1.2⟩).1), trivial⟩
   | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
-    intro hLoc ⟨hl, hn⟩
+    rintro hLoc ⟨hl, hn⟩
     exact ⟨(restrict_convEta_arm hLoc hl hn ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14).1, trivial⟩
   | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
-    intro hLoc ⟨hn, hl⟩
+    rintro hLoc ⟨hn, hl⟩
     exact ⟨(restrict_convEta_arm hLoc hl hn ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14).2, trivial⟩
   | convNatL h1 _ ih =>
-    intro hLoc ⟨_, hn⟩
+    rintro hLoc ⟨_, hn⟩
     have p := hNatCtorP _ _ h1
     exact ⟨.convNatL p.1 (ih hLoc ⟨p.2, hn⟩).1, trivial⟩
   | convNatR h1 _ ih =>
-    intro hLoc ⟨hn, _⟩
+    rintro hLoc ⟨hn, _⟩
     have p := hNatCtorP _ _ h1
     exact ⟨.convNatR p.1 (ih hLoc ⟨hn, p.2⟩).1, trivial⟩
   | convStrL _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hs, hn⟩
+    rintro hLoc ⟨hs, hn⟩
     have p_d1 := ih1 hLoc hs
     have p_d2 := ih2 hLoc p_d1.2
     exact ⟨.convStrL p_d1.1 p_d2.1 (ih3 hLoc ⟨p_d2.2, hn⟩).1, trivial⟩
   | convStrR _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hn, hs⟩
+    rintro hLoc ⟨hn, hs⟩
     have p_d1 := ih1 hLoc hs
     have p_d2 := ih2 hLoc p_d1.2
     exact ⟨.convStrR p_d1.1 p_d2.1 (ih3 hLoc ⟨hn, p_d2.2⟩).1, trivial⟩
@@ -2358,15 +2644,23 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
   | convStructEtaR _ ih => intro hLoc ⟨hx, hy⟩; exact ⟨.convStructEtaR (ih hLoc ⟨hy, hx⟩).1, trivial⟩
   | convUnit h1 h2 _ _ h5 h6 h7 h8 h9 h10 h11 _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro hLoc hin
-    exact ⟨restrict_convUnit_arm (nd₀ := nd₀) (sl₀ := sl₀) (lv₀ := lv₀) hLoc hin h1 h2 h5 h6 h7 h8 h9 h10 h11
-      ih1 ih2 ih3 ih4 ih5, trivial⟩
+    have p_d1 := ih1 hLoc hin.1
+    have p_d2 := ih2 hLoc p_d1.2
+    have p_d3 := ih3 hLoc hin.2
+    exact ⟨.convUnit h1 h2 p_d1.1 p_d2.1 h5 h6 h7 h8 h9 h10 h11 p_d3.1
+      (fun ht => (ih4 ht hLoc ⟨p_d2.2, p_d3.2⟩).1) (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d2.2⟩).1), trivial⟩
   | etaConv h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro hLoc hin
-    exact ⟨restrict_etaConv_arm (nd₀ := nd₀) (sl₀ := sl₀) (lv₀ := lv₀) hLoc hin h1 h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5, trivial⟩
+    have p_d1 := ih1 hLoc hin.1
+    have p_d2 := ih2 hLoc hin.2
+    exact ⟨.etaConv h1 h2 h3 h4 h5 p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1)
+      (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1) (ih5 hLoc ⟨hin.1, inBaseList_drop _ hin.2.2⟩).1, trivial⟩
   | etaConvFieldsNil => intro _ _; exact ⟨.etaConvFieldsNil, trivial⟩
   | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 =>
-    intro hLoc ⟨hx, ha, hrest⟩
-    exact ⟨restrict_etaConvFieldsCons_arm hLoc hx ha hrest ih1 ih2 ih3 ih4, trivial⟩
+    rintro hLoc ⟨hx, ha, hrest⟩
+    have p_d1 := ih1 hLoc hx
+    exact ⟨.etaConvFieldsCons p_d1.1 (fun ht => (ih2 ht hLoc ⟨p_d1.2, ha⟩).1)
+      (fun hf => (ih3 hf hLoc ⟨ha, p_d1.2⟩).1) (ih4 hLoc ⟨hx, hrest⟩).1, trivial⟩
   | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro hLoc hin
     exact ⟨restrict_etaConvPartial_arm (nd₀ := nd₀) (sl₀ := sl₀) (lv₀ := lv₀) hLoc hin h1 h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5, trivial⟩
@@ -2378,15 +2672,20 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨restrict_etaConvUnderDone_arm (nd₀ := nd₀) (sl₀ := sl₀) (lv₀ := lv₀) hLoc hin h1 h2 h3 h4 ih1, trivial⟩
   | spinesNil => intro _ _; exact ⟨.spinesNil, trivial⟩
   | spinesApp _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hh, hxs, hys⟩
-    exact ⟨restrict_spinesApp_arm hLoc hh hxs hys ih1 ih2 ih3, trivial⟩
+    rintro hLoc ⟨hh, hxs, hys⟩
+    have hxs' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hxs z (List.mem_append_left _ hz)
+    have ha := inBaseList_iff.mp hxs _ (List.mem_append_right _ (.head _))
+    have hys' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hys z (List.mem_append_left _ hz)
+    have hb := inBaseList_iff.mp hys _ (List.mem_append_right _ (.head _))
+    exact ⟨.spinesApp (ih1 hLoc ⟨hh, hxs', hys'⟩).1 (fun ht => (ih2 ht hLoc ⟨ha, hb⟩).1)
+      (fun hf => (ih3 hf hLoc ⟨hb, ha⟩).1), trivial⟩
   | spinesProof _ h2 _ ih1 ih2 =>
-    intro hLoc ⟨hh, hxs, hys⟩
+    rintro hLoc ⟨hh, hxs, hys⟩
     have hxs' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hxs z (List.mem_append_left _ hz)
     have hys' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hys z (List.mem_append_left _ hz)
     exact ⟨.spinesProof (ih1 hLoc ⟨hh, hxs', hys'⟩).1 h2 (ih2 hLoc trivial).1, trivial⟩
   | spinesAbsent _ h2 h3 ih1 =>
-    intro hLoc ⟨hh, hxs, hys⟩
+    rintro hLoc ⟨hh, hxs, hys⟩
     have hxs' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hxs z (List.mem_append_left _ hz)
     have hys' := inBaseList_iff.mpr fun z hz => inBaseList_iff.mp hys z (List.mem_append_left _ hz)
     exact ⟨.spinesAbsent (ih1 hLoc ⟨hh, hxs', hys'⟩).1 h2 (hAbsentDown _ _ h3), trivial⟩
@@ -2408,13 +2707,13 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
   | congRefl => intro _ _; exact ⟨.congRefl, trivial⟩
   | congClosure h1 => intro _ ⟨hx, hy⟩; exact ⟨.congClosure (hSameClosureDown _ _ hx hy h1), trivial⟩
   | congConv _ _ ih1 ih2 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     exact ⟨.congConv (fun ht => (ih1 ht hLoc ⟨hx, hy⟩).1) (fun hf => (ih2 hf hLoc ⟨hy, hx⟩).1), trivial⟩
   | congOfBody _ ih => intro hLoc hxy; exact ⟨.congOfBody (ih hLoc hxy).1, trivial⟩
   | congNeutral h1 _ ih =>
-    intro hLoc ⟨hx, hy⟩; exact ⟨.congNeutral h1 (ih hLoc ⟨hx.2, hy.2⟩).1, trivial⟩
+    rintro hLoc ⟨hx, hy⟩; exact ⟨.congNeutral h1 (ih hLoc ⟨hx.2, hy.2⟩).1, trivial⟩
   | congPi _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx
     have p_d2 := ih2 hLoc hy
     have p_d5 := ih5 hLoc ⟨hx, inBaseVal_rigidVar p_d1.2⟩
@@ -2423,19 +2722,19 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
       h5 h6 h7 h8 p_d5.1 p_d6.1 (fun ht => (ih7 ht hLoc ⟨p_d5.2, p_d6.2⟩).1) (fun hf => (ih8 hf hLoc ⟨p_d6.2, p_d5.2⟩).1), trivial⟩
   | congArgsNil => intro _ _; exact ⟨.congArgsNil, trivial⟩
   | congArgsCons _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨⟨hx, hxs⟩, ⟨hy, hys⟩⟩
+    rintro hLoc ⟨⟨hx, hxs⟩, ⟨hy, hys⟩⟩
     exact ⟨.congArgsCons (fun ht => (ih1 ht hLoc ⟨hx, hy⟩).1) (fun hf => (ih2 hf hLoc ⟨hy, hx⟩).1)
       (ih3 hLoc ⟨hxs, hys⟩).1, trivial⟩
   | congBodyRefl => intro _ _; exact ⟨.congBodyRefl, trivial⟩
   | congBodyClosure h1 => intro _ ⟨hx, hy⟩; exact ⟨.congBodyClosure (hSameClosureDown _ _ hx hy h1), trivial⟩
   | congBodyNeutral h1 _ ih =>
-    intro hLoc ⟨hx, hy⟩; exact ⟨.congBodyNeutral h1 (ih hLoc ⟨hx.2, hy.2⟩).1, trivial⟩
+    rintro hLoc ⟨hx, hy⟩; exact ⟨.congBodyNeutral h1 (ih hLoc ⟨hx.2, hy.2⟩).1, trivial⟩
   | congBodyProj _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     exact ⟨.congBodyProj (fun ht => (ih1 ht hLoc ⟨hx.1, hy.1⟩).1) (fun hf => (ih2 hf hLoc ⟨hy.1, hx.1⟩).1)
       (ih3 hLoc ⟨hx.2, hy.2⟩).1, trivial⟩
   | congBodyLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro hLoc ⟨hx, hy⟩
+    rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx
     have p_d2 := ih2 hLoc hy
     have p_d5 := ih5 hLoc ⟨hx, inBaseVal_rigidVar p_d1.2⟩
@@ -2463,20 +2762,20 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d2 := ih2 hLoc ⟨hh, p_d1.2⟩
     exact ⟨.headProj p_d1.1 p_d2.1, p_d2.2⟩
   | inferBound h1 h2 _ ih =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have p_d := ih hLoc (inBaseEnv_cell hσ h2)
     exact ⟨.inferBound (hNodeDown he h1) h2 p_d.1, p_d.2⟩
   | inferFree h1 h2 h3 =>
-    intro hLoc ⟨_, he⟩
+    rintro hLoc ⟨_, he⟩
     exact ⟨.inferFree (hNodeDown he h1) h2 h3, (hLoc _ _ h2).1⟩
   | inferSort h1 h2 h3 =>
-    intro _ ⟨_, he⟩
+    rintro _ ⟨_, he⟩
     have h10 := hNodeDown he h1
     have hlvLt : _ < L := hSortLvl h10
     exact ⟨.inferSort h10 (by change lv₀ _ = _; rw [← hLvlDown hlvLt]; exact h2)
       (fun hg => ⟨(h3 hg).1, fun hns => hLvlUsesDown ((h3 hg).2 hns) hlvLt⟩), trivial⟩
   | inferConst h1 h2 h3 h4 h5 _ ih =>
-    intro hLoc ⟨_, he⟩
+    rintro hLoc ⟨_, he⟩
     have h10 := hNodeDown he h1
     have husLt := hConstLvls h10
     have p_d := ih hLoc trivial
@@ -2484,15 +2783,15 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
       (fun hg => ⟨(h5 hg).1, (h5 hg).2.1, fun hns j hj => hLvlUsesDown ((h5 hg).2.2 hns j hj) (husLt j hj)⟩)
       p_d.1, p_d.2⟩
   | inferNat h1 h2 h3 =>
-    intro _ ⟨_, he⟩
+    rintro _ ⟨_, he⟩
     have p3 := hNamedP _ _ _ h3
     exact ⟨.inferNat (hNodeDown he h1) h2 p3.1, p3.2⟩
   | inferStr h1 _ ih =>
-    intro hLoc ⟨_, he⟩
+    rintro hLoc ⟨_, he⟩
     have p_d := ih hLoc he
     exact ⟨.inferStr (hNodeDown he h1) p_d.1, p_d.2⟩
   | appIOUses h1 _ _ h4 _ _ ih1 ih2 ih3 ih4 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.1⟩
@@ -2501,7 +2800,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d4 := ih4 hLoc ⟨p_d2.2, p_d3.2⟩
     exact ⟨.appIOUses h10 p_d1.1 p_d2.1 h4 p_d3.1 p_d4.1, p_d4.2⟩
   | appIOAvoids h1 _ _ h4 h5 _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.1⟩
@@ -2509,7 +2808,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d3 := ih3 hLoc ⟨p_d2.2, trivial⟩
     exact ⟨.appIOAvoids h10 p_d1.1 p_d2.1 h4 (hPiAvoidsDown _ p_d2.2 h5) p_d3.1, p_d3.2⟩
   | appFullUses h1 _ _ h4 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.1⟩
@@ -2521,7 +2820,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.appFullUses h10 p_d1.1 p_d2.1 h4 p_d3.1 p_d4.1
       (fun ht => (ih5 ht hLoc ⟨p_d3.2, p_d4.2⟩).1) (fun hf => (ih6 hf hLoc ⟨p_d4.2, p_d3.2⟩).1) p_d7.1 p_d8.1, p_d8.2⟩
   | appFullAvoids h1 _ _ h4 _ _ _ _ h9 _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.1⟩
@@ -2533,24 +2832,24 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
       (fun ht => (ih5 ht hLoc ⟨p_d3.2, p_d4.2⟩).1) (fun hf => (ih6 hf hLoc ⟨p_d4.2, p_d3.2⟩).1)
       (hPiAvoidsDown _ p_d2.2 h9) p_d7.1, p_d7.2⟩
   | appFullLamClosed h1 h2 _ _ _ h6 h7 _ _ _ _ h12 ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have h20 := hNodeDown hch.1 h2
     have hch2 := hChildren h20
     exact restrict_appFullLamClosed_arm hLoc hσ h10 h20 hch.2 hch2.1 hch2.2 ih1 ih2 ih3 h6 h7 ih4 ih5 ih6 ih7 h12
   | inferAgree h1 h2 _ ih =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have p_d := ih hLoc ⟨inBaseEnv_restricts hσ h2, he⟩
     exact ⟨.inferAgree (hAgreeDown _ _ _ he h1) h2 p_d.1, p_d.2⟩
   | lamIO h1 _ h3 h4 ih =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d := ih hLoc ⟨hσ, hch.1⟩
     exact ⟨.lamIO h10 p_d.1 (hAgreeDown _ _ _ he h3) h4, ⟨p_d.2, hch.2, inBaseEnv_restricts hσ h4⟩⟩
   | lamFull h1 _ _ _ h5 h6 _ h8 h9 ih1 ih2 ih3 ih4 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.1⟩
@@ -2560,7 +2859,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.lamFull h10 p_d1.1 p_d2.1 p_d3.1 h5 h6 p_d4.1 (hAgreeDown _ _ _ he h8) h9,
       ⟨p_d3.2, hch.2, inBaseEnv_restricts hσ h9⟩⟩
   | inferPi h1 _ _ _ h5 h6 _ _ ih1 ih2 ih3 ih4 ih5 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.1⟩
@@ -2570,14 +2869,14 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d5 := ih5 hLoc p_d4.2
     exact ⟨.inferPi h10 p_d1.1 p_d2.1 p_d3.1 h5 h6 p_d4.1 p_d5.1, trivial⟩
   | letIO h1 _ _ ih1 ih2 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.2.1⟩
     have p_d2 := ih2 hLoc ⟨inBaseEnv_push hσ p_d1.2, hch.2.2⟩
     exact ⟨.letIO h10 p_d1.1 p_d2.1, p_d2.2⟩
   | letFull h1 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch.1⟩
@@ -2589,7 +2888,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.letFull h10 p_d1.1 p_d2.1 p_d3.1 p_d4.1
       (fun ht => (ih5 ht hLoc ⟨p_d4.2, p_d3.2⟩).1) (fun hf => (ih6 hf hLoc ⟨p_d3.2, p_d4.2⟩).1) p_d7.1 p_d8.1, p_d8.2⟩
   | inferProj h1 _ _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hσ, he⟩
+    rintro hLoc ⟨hσ, he⟩
     have h10 := hNodeDown he h1
     have hch := hChildren h10
     have p_d1 := ih1 hLoc ⟨hσ, hch⟩
@@ -2642,13 +2941,13 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     intro hLoc hv; have p := ih (localsInBase_rescope hLoc) hv; exact ⟨.vtypeIOOfFull p.1, p.2⟩
   | spineNil => intro _ ⟨_, hT, _⟩; exact ⟨.spineNil, hT⟩
   | spineAppIO _ h2 _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hc, hT, ha, hargs⟩
+    rintro hLoc ⟨hc, hT, ha, hargs⟩
     have p_d1 := ih1 hLoc hT
     have p_d2 := ih2 hLoc ⟨p_d1.2, ha⟩
     have p_d3 := ih3 hLoc ⟨inBaseVal_snocApp hc ha, p_d2.2, hargs⟩
     exact ⟨.spineAppIO p_d1.1 h2 p_d2.1 p_d3.1, p_d3.2⟩
   | spineAppFull _ h2 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
-    intro hLoc ⟨hc, hT, ha, hargs⟩
+    rintro hLoc ⟨hc, hT, ha, hargs⟩
     have p_d1 := ih1 hLoc hT
     have p_d2 := ih2 hLoc p_d1.2
     have p_d3 := ih3 hLoc ha
@@ -2657,11 +2956,11 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.spineAppFull p_d1.1 h2 p_d2.1 p_d3.1
       (fun ht => (ih4 ht hLoc ⟨p_d2.2, p_d3.2⟩).1) (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d2.2⟩).1) p_d6.1 p_d7.1, p_d7.2⟩
   | instPi _ ih =>
-    intro hLoc ⟨hp, ha⟩
+    rintro hLoc ⟨hp, ha⟩
     have p_d := ih hLoc ⟨inBaseEnv_push hp.2.2 ha, hp.2.1⟩
     exact ⟨.instPi p_d.1, p_d.2⟩
   | instLamType _ ih =>
-    intro hLoc ⟨hp, ha⟩
+    rintro hLoc ⟨hp, ha⟩
     have p_d := ih hLoc ⟨inBaseEnv_push hp.2.2 ha, hp.2.1⟩
     exact ⟨.instLamType p_d.1, p_d.2⟩
   | levelSort _ ih => intro hLoc hT; exact ⟨.levelSort (ih hLoc hT).1, trivial⟩
@@ -2700,7 +2999,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
   | projPropDeclared h1 => intro _ _; exact ⟨.projPropDeclared (hProjOwnerDown _ _ h1), trivial⟩
   | projPropCheck h1 _ ih => intro hLoc hst; exact ⟨.projPropCheck (hProjOwnerDown _ _ h1) (ih hLoc hst).1, trivial⟩
   | projType _ h2 h3 h4 h5 h6 _ _ _ _ _ h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro hLoc ⟨hs, hst⟩
+    rintro hLoc ⟨hs, hst⟩
     have p_d1 := ih1 hLoc hst
     have p_d2 := ih2 hLoc p_d1.2
     have p_d3 := ih3 hLoc trivial
@@ -2711,7 +3010,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.projType p_d1.1 h2 h3 h4 h5 h6 p_d2.1 p_d3.1 p_d4.1 p_d5.1 p_d6.1 h12 p_d7.1 (ih8 hLoc p_d7.2).1, p_d7.2⟩
   | projFieldsDone => intro _ ⟨_, hT⟩; exact ⟨.projFieldsDone, hT⟩
   | projFieldsUses h1 _ h3 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
-    intro hLoc ⟨hs, hT⟩
+    rintro hLoc ⟨hs, hT⟩
     have p_d1 := ih1 hLoc hT
     have p_d4 := ih4 hLoc hs
     have p_d5 := ih5 hLoc ⟨p_d1.2, p_d4.2⟩
@@ -2720,18 +3019,18 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
       (fun hp => (ih2 hp hLoc p_d1.2).1)
       (fun hp => (ih3 hp hLoc (ih2 hp hLoc p_d1.2).2).1) p_d4.1 p_d5.1 p_d6.1, p_d6.2⟩
   | projFieldsAvoids h1 _ h3 h4 _ _ ih1 ih2 ih3 =>
-    intro hLoc ⟨hs, hT⟩
+    rintro hLoc ⟨hs, hT⟩
     have p_d1 := ih1 hLoc hT
     have p_d2 := ih2 hLoc ⟨p_d1.2, trivial⟩
     have p_d3 := ih3 hLoc ⟨hs, p_d2.2⟩
     exact ⟨.projFieldsAvoids h1 p_d1.1 h3 (hPiAvoidsDown _ p_d1.2 h4) p_d2.1 p_d3.1, p_d3.2⟩
   | checkValueBase _ _ _ _ ih1 ih2 ih3 ih4 =>
-    intro hLoc ⟨hσ, hv, ht⟩
+    rintro hLoc ⟨hσ, hv, ht⟩
     have p_d1 := ih1 hLoc ⟨hσ, hv⟩
     have p_d2 := ih2 hLoc ⟨hσ, ht⟩
     exact ⟨.checkValueBase p_d1.1 p_d2.1 (fun h => (ih3 h hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun h => (ih4 h hLoc ⟨p_d2.2, p_d1.2⟩).1), trivial⟩
   | checkValueLamSame h1 h2 _ h4 h5 _ ih1 ih2 =>
-    intro hLoc ⟨hσ, hv, ht⟩
+    rintro hLoc ⟨hσ, hv, ht⟩
     have h10 := hNodeDown hv h1
     have h20 := hNodeDown ht h2
     have hch1 := hChildren h10
@@ -2739,12 +3038,14 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d1 := ih1 hLoc ⟨hσ, hch1.1⟩
     exact ⟨.checkValueLamSame h10 h20 p_d1.1 h4 h5 (ih2 hLoc ⟨inBaseEnv_push hσ (inBaseVal_rigidVar p_d1.2), hch1.2, hch2.2⟩).1, trivial⟩
   | checkValueLamDiff h1 h2 h3 _ _ _ _ _ _ h10 h11 _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
-    intro hLoc ⟨hσ, hv, ht⟩
+    rintro hLoc ⟨hσ, hv, ht⟩
     have h10' := hNodeDown hv h1
     have h20' := hNodeDown ht h2
     have hch1 := hChildren h10'
     have hch2 := hChildren h20'
     exact restrict_checkValueLamDiff_arm hLoc hσ h10' h20' hch1.1 hch1.2 hch2.1 hch2.2 h3 ih1 ih2 ih3 ih4 ih5 ih6 h10 h11 ih7
+
+end
 
 private theorem stringTypeSchema_restrict_arenas {t₀ t₁ : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {kn : nbe.Known} {rows : U32 → Option env.Decl}
