@@ -602,6 +602,7 @@ pub trait Core: 'static {
     fn is_def_eq_exported(&mut self, t: Expr, s: Expr) -> R<bool>;
     fn is_level_def_eq(&mut self, lhs: crate::level::Level, rhs: crate::level::Level) -> R<bool>;
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
+    fn float_lit_values_eq(&mut self, a: Expr, b: Expr) -> R<Option<bool>>;
     fn whnf(&mut self, e: Expr) -> R<Expr>;
     fn whnf_r(&mut self, e: Expr) -> R<Expr>;
     /// Lean's `DiscrTree.reduceDT e root`.
@@ -1989,6 +1990,9 @@ impl Core for Meta {
     }
     fn full_approx_def_eq(&mut self, t: Expr, s: Expr) -> R<bool> {
         Meta::full_approx_def_eq(self, t, s)
+    }
+    fn float_lit_values_eq(&mut self, a: Expr, b: Expr) -> R<Option<bool>> {
+        Meta::float_lit_values_eq(self, a, b)
     }
     fn whnf(&mut self, e: Expr) -> R<Expr> {
         Meta::whnf(self, e)

@@ -10,6 +10,7 @@ use crate::expr::{BI, E, Expr};
 use crate::level::Level;
 use crate::meta::{MKind, R, err, msg_data::MsgData};
 use crate::name::Name;
+use rustc_hash::FxHashSet;
 
 /// A mutually inductive group with its universe levels and parameters (Lean's `IndGroupInst`).
 #[derive(Clone, Debug)]

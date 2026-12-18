@@ -1597,19 +1597,23 @@ impl Meta {
             let d = self.st.apps(dec, &[args[1], args[2]]);
             let cond = self.whnf(d)?;
             let one = self.st.lv.one();
-            let bool_ty = self.st.cnst(self.n("Bool"), &[]);
-            let eq_refl = self.st.cnst(self.n("Eq.refl"), &[one]);
+            let bool_n = self.n("Bool");
+            let eq_refl_n = self.n("Eq.refl");
+            let bool_ty = self.st.cnst(bool_n, &[]);
+            let eq_refl = self.st.cnst(eq_refl_n, &[one]);
             if self.st.is_const_of(cond, bool_true) {
                 let b = self.st.cnst(bool_true, &[]);
                 let refl = self.st.apps(eq_refl, &[bool_ty, b]);
-                let prf_fn = self.st.cnst(self.n("of_decide_eq_true"), &[]);
+                let prf_n = self.n("of_decide_eq_true");
+                let prf_fn = self.st.cnst(prf_n, &[]);
                 let prf = self.st.apps(prf_fn, &[args[1], args[2], refl]);
                 return Ok(Some(self.st.beta(args[3], &[prf])));
             }
             if self.st.is_const_of(cond, bool_false) {
                 let b = self.st.cnst(bool_false, &[]);
                 let refl = self.st.apps(eq_refl, &[bool_ty, b]);
-                let prf_fn = self.st.cnst(self.n("of_decide_eq_false"), &[]);
+                let prf_n = self.n("of_decide_eq_false");
+                let prf_fn = self.st.cnst(prf_n, &[]);
                 let prf = self.st.apps(prf_fn, &[args[1], args[2], refl]);
                 return Ok(Some(self.st.beta(args[4], &[prf])));
             }

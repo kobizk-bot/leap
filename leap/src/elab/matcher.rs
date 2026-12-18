@@ -1115,7 +1115,7 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let lctx = self.m.mdecl(p.g).lctx;
         self.m.set_lctx(lctx);
-        let ty = self.m.infer(x).and_then(|t| self.m.whnf_d(t));
+        let ty = self.m.infer(x).and_then(|t| self.m.whnf(t));
         let r = (|| -> R<Option<Problem>> {
             let ty = ty?;
             let float = self.m.n("Float");
@@ -1127,7 +1127,7 @@ impl<C: Core> Elab<C> {
             let mut alts = p.alts.clone();
             let mut changed = false;
             for alt in &mut alts {
-                if let Some(Pattern::Val(v)) = alt.patterns.first().copied() {
+                if let Some(&Pattern::Val(v)) = alt.patterns.first() {
                     let mut found = None;
                     for &rep in &reps {
                         if self.m.float_lit_values_eq(rep, v)? == Some(true) {
