@@ -3817,7 +3817,9 @@ fn restore_frontend_linter_refs_rt<C: Core>(rt: &mut Rt<MetaHost<C>>, saved: &Fr
 }
 
 /// Force newly logged snapshot tasks (`tasks[snap_before..]`) without consuming or reordering
-/// `rt.elab().messages.snapshot_tasks`, returning their unreported `Lean.Message`s.
+/// `rt.elab().messages.snapshot_tasks`, returning their unreported `Lean.Message`s. The tasks run inside the command
+/// here, where the command's caller would run them after it: each runs as a task of its own, which leaves the command's
+/// auxiliary declaration name generator as it was (Lean takes a task's generator with `mkChild` when it spawns it).
 fn force_new_snapshot_tasks<C: Core>(
     rt: &mut Rt<MetaHost<C>>, snap_before: usize,
 ) -> lean_rt::interp::R<Option<Obj<lean_rt::view::Array<lean_rt::views::BaseMessage<lean_rt::views::MessageData>>>>> {
@@ -3832,8 +3834,14 @@ fn force_new_snapshot_tasks<C: Core>(
         }
         Obj::array_of((snap_before..len).map(|i| arr.get(i).expect("snapshot task in range").to_owned()))
     };
-    let msgs = lean_rt::calls::snapshot_messages(rt, slice, lean_rt::typed::Erased)?;
-    Ok(Some(msgs))
+    let generator = {
+        let e = rt.elab();
+        (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone())
+    };
+    let msgs = lean_rt::calls::snapshot_messages(rt, slice, lean_rt::typed::Erased);
+    let e = rt.elab();
+    (e.aux_name_base, e.aux_name_idx, e.aux_name_parents) = generator;
+    Ok(Some(msgs?))
 }
 
 #[derive(PartialEq, Eq)]
