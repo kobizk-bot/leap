@@ -53,6 +53,49 @@ private theorem vec_index_mut_usize_spec' {α : Type} {v : alloc.vec.Vec α} {i 
     rw [List.getElem?_eq_getElem hlt, ← hsp]
   exact ⟨Option.some.inj (hget'.symm.trans hget), rfl⟩
 
+/-- A forced successor is checked for size and stays neutral. -/
+private theorem step_closure_succ {W : World}
+    {fnf : nbe.Engine → nbe.V →
+      Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine)}
+    (hnf : AsNatSpec W fnf) {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal} {n sp : U32}
+    {r : core.result.Result (Option nbe.V) nbe.Fail}
+    (hinv : Inv W G Δ en) (hread : ReadsVal (EngineRd en) v a) (hbel : a.Below en.d.val)
+    (hallow : (G.handles.val v).Allows Δ)
+    (h : (do
+      let b1 ← core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32 (some n)
+        en.known.nat_succ
+      if b1 then
+        let v1 ← nbe.Engine.view en
+        let i1 ← nbe.View.spine_len v1 sp
+        if i1 = 1#u32 then
+          let (rn, en1) ← fnf en v
+          match rn with
+          | core.result.Result.Ok _ => ok (core.result.Result.Ok none, en1)
+          | core.result.Result.Err e => ok (core.result.Result.Err e, en1)
+        else ok (core.result.Result.Ok none, en)
+      else ok (core.result.Result.Ok none, en)) = ok (r, en')) :
+    StepResult W G Δ en en' v a r := by
+  obtain ⟨b1, -, h⟩ := bind_eq_ok h
+  cases b1 with
+  | false =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+  | true =>
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨⟨rn, en1⟩, hnat, h⟩ := bind_eq_ok h
+      obtain ⟨G1, hp1, hpost⟩ := hnf hinv hread hbel hallow hnat
+      cases rn with
+      | Ok _ =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G1, hp1, trivial⟩
+      | Err _ =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G1, hp1, hpost⟩
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, EnginePost.refl hinv, trivial⟩
+
 /-- Physical-gate step theorem for `nbe.Engine.step.closure` on `Proof.Core`. -/
 theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -62,6 +105,7 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.eq_body]
   intro G Δ en en' hd sp v whnfFlag a r hinv hsv hread hbel hallow h
   core_opaque dsimp only [Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.body] at h
+  have hread0 := hread
   cases hread with
   | neutral hv hh hspR =>
     rw [hsv] at hv; cases hv
@@ -318,7 +362,9 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
             · cases hne
           unfold StepResult; rw [hGvConst]
           exact hc.quot hinv hlvls hspR hbvs hargsBel (.inr rfl) hcis hargsAllow h
-        | Opaque | Inductive | Constructor | QuotMk =>
+        | Constructor =>
+          exact step_closure_succ hc.nat_from_whnf hinv hread0 hbel hallow h
+        | Opaque | Inductive | QuotMk =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G, EnginePost.refl hinv, trivial⟩
   | sort hv | nat hv | str hv | lam hv _ | pi hv _ | lamType hv _ _ | unused hv =>
@@ -603,7 +649,10 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.iota.index) q (en, n, lvls, sp)))
     (hQuot : ∀ q, AllReplies (LegalReply cl own) q →
       QuotSpec W (fun en n lvls sp =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.quot.index) q (en, n, lvls, sp))) :
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.quot.index) q (en, n, lvls, sp)))
+    (hNatFromWhnf : ∀ q, AllReplies (LegalReply cl own) q →
+      AsNatSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.index) q (en, v))) :
     ∀ q, AllReplies (LegalReply cl own) q →
       StepClosureSpec W (fun x1 x2 =>
         atCursor (fun x => (stepClosureMember x).evalWith cc (stepClosureMember x).entry) q (x1, x2)) := by
@@ -611,6 +660,7 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [stepClosureMember] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member.eq_body] at h
+  have hread0 := hread
   cases hread with
   | neutral hv hh hspR =>
     rw [hsv] at hv; cases hv
@@ -883,7 +933,36 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
             · cases hne
           unfold StepResult; rw [hGvConst]
           exact hQuot q hleg hinv hlvls hspR hbvs hargsBel (.inr rfl) hcis hargsAllow (atCursor_of (MBody.evalWith_call_ok h))
-        | Opaque | Inductive | Constructor | QuotMk =>
+        | Constructor =>
+          -- A successor is checked for size and stays neutral.
+          obtain ⟨b1, -, h⟩ := bind_lift_ok h
+          cases b1 with
+          | false =>
+            rw [evalWith_dite_neg (p := (false = true)) (by decide)] at h
+            obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨G, EnginePost.refl hinv, trivial⟩
+          | true =>
+            rw [evalWith_dite_pos (p := (true = true)) rfl] at h
+            obtain ⟨_, -, h⟩ := bind_lift_ok h
+            obtain ⟨len, -, h⟩ := bind_lift_ok h
+            by_cases hlen : len = 1#u32
+            · rw [evalWith_dite_pos (p := (len = 1#u32)) hlen] at h
+              obtain ⟨⟨rn, en1⟩, q1, hnatT, h⟩ := bind_call_ok h
+              obtain ⟨G1, hp1, hpost⟩ := hNatFromWhnf q hleg hinv hread0 hbel hallow (atCursor_of hnatT)
+              obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+              cases rn with
+              | Ok _ =>
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                exact ⟨G1, hp1, trivial⟩
+              | Err _ =>
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                exact ⟨G1, hp1, hpost⟩
+            · rw [evalWith_dite_neg (p := (len = 1#u32)) hlen] at h
+              obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨G, EnginePost.refl hinv, trivial⟩
+        | Opaque | Inductive | QuotMk =>
           obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G, EnginePost.refl hinv, trivial⟩

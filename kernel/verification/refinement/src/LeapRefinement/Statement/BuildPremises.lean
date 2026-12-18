@@ -73,8 +73,8 @@ structure KernelImage where
 
 /-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
 def extractedImage : KernelImage where
-  sourceDigest := "6545f6c4fb2b64e33599b8d626a42c1f346c0e44cae6772e20d17b4ab9a4ceb7"
-  generatedDigest := "c64f63426f9b73b412fc439fe091bd97013a2a2f3d33520b98d903f9a6cccaa0"
+  sourceDigest := "1a0a901f43e2a56a733621cae90c99eaecd880ad568b06fd2cbfbd64cd47599e"
+  generatedDigest := "a73791cbfc39a68ca689dbf051dc4c13222d953a9bbc7c14447b25563cd2a253"
   charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
   aeneas := "9197b3f6"
   lean := "leanprover/lean4:v4.36.0"

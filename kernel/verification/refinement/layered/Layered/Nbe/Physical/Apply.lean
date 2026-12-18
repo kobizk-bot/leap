@@ -7,10 +7,10 @@ import Layered.Nbe.Physical.Contracts
 
 Proves `apply_step` on the `Proof.Core` block:
 - `Neutral (.Const n _ .Constructor) 0#u32` with `some n = en.known.nat_succ` and `nat_value a = some bu`:
-  allocates `nat (bu + 1)` via `Inv.of_nat` (`Derives.succLit`).
-- All other `Neutral head sp`: allocates via `Inv.of_neutral_apply_slice`, using `Inv.spinesPos`
-  (`sp ≠ 0#u32 → args ≠ []`) and `Inv.valsClass` to establish `NeutralApplication`
-  (`Derives.neutralApp`).
+  allocates `nat (bu + 1)` via `Inv.of_nat` (`Derives.succLit`) when `bu + 1` fits the numeral bound
+  (`numeral_bytes (bu + 1) ≤ NUMERAL_MAX_BYTES`), and otherwise a neutral application as below.
+- All other `Neutral head sp`: allocates via `Inv.of_neutral_apply_slice`, using `Inv.valsClass` to
+  establish `NeutralApplication` (`Derives.neutralApp`).
 - `Lam d env1 body`: extends via `Inv.of_extend`, combines `ClosureOriginOK` (`HasFree W body →
   ∃ c, G.handles.val f = .dependent c`) with `hc.eval` (`Derives.beta`).
 - Non-function values: returns `Err` via `diagnostic`, preserving `EnginePost.refl`.
@@ -140,6 +140,34 @@ private theorem apply_neutral_ok {W G Δ} {en en' : nbe.Engine}
       · simp at hx; subst hx; exact haB
   · rw [hGv2]; exact LocalOrigin.Refines.refl _
 
+/-- `apply_neutral_ok` for an application built by `neutral_apply`, which reads the head and
+spine of `f` again. -/
+private theorem apply_neutral_app_ok {W G Δ} {en en' : nbe.Engine} {vw : nbe.View}
+    {f a : nbe.V} {hd : nbe.Head} {sp : U32} {ch : CHead} {args : List CVal}
+    {bvs : List nbe.V} {va : CVal} {r : core.result.Result nbe.V nbe.Fail}
+    (hinv : Inv W G Δ en)
+    (hvw : nbe.Engine.view en = ok vw) (hv1 : nbe.View.val vw f = ok (.Neutral hd sp))
+    (hsv : (EngineRd en).slotVal f = some (.Neutral hd sp))
+    (hh : Reads (EngineRd en) .head hd ch)
+    (hspR : Reads (EngineRd en) .spine sp args)
+    (hbvs : SpineHandles (EngineRd en) sp bvs)
+    (hreadA : ReadsVal (EngineRd en) a va)
+    (hallowF : (G.handles.val f).Allows Δ)
+    (hallowA : (G.handles.val a).Allows Δ)
+    (hna : NeutralApplication W ch args va)
+    (h : (do
+      let (v4, self1) ← nbe.Engine.neutral_apply en f a
+      ok (core.result.Result.Ok v4, self1)) = ok (r, en')) :
+    ApplyResult W G Δ en en' f a (.neutral ch args) va r := by
+  obtain ⟨⟨v4, self1⟩, hnapp, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.neutral_apply at hnapp
+  simp only [hvw, bind_ok, nbe.View.spine, hv1, lift] at hnapp
+  refine apply_neutral_ok hinv hsv hh hspR hbvs hreadA hallowF hallowA hna ?_
+  simp only [lift, bind_ok]
+  change nbe.Engine.neutral_apply_slice en hd sp _ = ok (v4, self1) at hnapp
+  rw [hnapp, bind_ok]
+  exact h
+
 /-- Physical-gate step theorem for `nbe.Engine.apply` on `Proof.Core`. -/
 theorem apply_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -188,6 +216,17 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
                   obtain ⟨bu, hbu, h⟩ := bind_eq_ok h
                   obtain ⟨bu1, hbu1, h⟩ := bind_eq_ok h
                   obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+                  obtain ⟨_, -, h⟩ := bind_eq_ok h
+                  obtain ⟨_, -, h⟩ := bind_eq_ok h
+                  split at h
+                  rotate_left
+                  · have hcis : W.ClassIs n .Constructor := by
+                      rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
+                        heq | hne
+                      · exact ⟨heq.symm, fun h' => by cases h'⟩
+                      · cases hne
+                    exact apply_neutral_app_ok hinv hvw hv1 hsv (.const hlvls) hspR hbvs hreadA
+                      hallowF hallowA (fun _ _ _ hhd _ _ => by cases hhd; exact hcis) h
                   obtain ⟨⟨v3, self1⟩, hnat, h⟩ := bind_eq_ok h
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                   cases o1 with
@@ -215,44 +254,34 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
                 | none =>
                   have hnotNat : ∀ k, va ≠ .nat k := view_nat_value_none hv2 hreadA ho
                   have hna : NeutralApplication W (.const n us .Constructor) [] va :=
-                    ⟨fun ⟨_, _, k, _, _, _, hnatEq⟩ => hnotNat k hnatEq,
-                     fun _ _ k _ _ hnatEq => absurd hnatEq (hnotNat k)⟩
+                    fun _ _ k _ _ hnatEq => absurd hnatEq (hnotNat k)
                   exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
                     hallowF hallowA hna h
               | false =>
-                have hnsNe : W.known.nat_succ ≠ some n := by
-                  intro heq
-                  have h1 : some n = en.known.nat_succ := by rw [hinv.world.known]; exact heq.symm
-                  exact Bool.false_ne_true (hbIff.mpr h1)
                 have hcis : W.ClassIs n .Constructor := by
                   rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
                     heq | hne
                   · exact ⟨heq.symm, fun h' => by cases h'⟩
                   · cases hne
                 have hna : NeutralApplication W (.const n us .Constructor) [] va :=
-                  ⟨fun ⟨n', _, _, hns', hhd, _, _⟩ => by
-                    cases hhd; exact hnsNe hns',
-                   fun n' _ _ hhd _ _ => by
-                    cases hhd; exact hcis⟩
+                  fun _ _ _ hhd _ _ => by
+                    cases hhd; exact hcis
                 exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
                   hallowF hallowA hna h
             | Opaque | Definition | Inductive | Recursor | QuotMk | QuotLift | QuotInd =>
               exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
                 hallowF hallowA
-                ⟨(fun ⟨_, _, _, _, hhd, _, _⟩ => by cases hhd),
-                 (fun _ _ _ hhd _ _ => by cases hhd)⟩ h
+                (fun _ _ _ hhd _ _ => by cases hhd) h
           · rename_i hspNe
             have hargsNe : args ≠ [] := hinv.spine_nonempty_of_ne_zero hspR hspNe
             have hna : NeutralApplication W (.const n us c) args va :=
-              ⟨fun ⟨_, _, _, _, _, hnil, _⟩ => hargsNe hnil,
-               fun _ _ _ _ hnil _ => absurd hnil hargsNe⟩
+              fun _ _ _ _ hnil _ => absurd hnil hargsNe
             exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
               hallowF hallowA hna h
       | Var _ _ | Local _ | Proj _ _ _ =>
         dsimp only at h
         have hna : NeutralApplication W ch args va :=
-          ⟨(fun ⟨_, _, _, _, hhd, _, _⟩ => by cases hh; cases hhd),
-           (fun _ _ _ hhd _ _ => by cases hh; cases hhd)⟩
+          fun _ _ _ hhd _ _ => by cases hh; cases hhd
         exact apply_neutral_ok hinv hsv hh hspR hbvs hreadA hallowF hallowA hna h
     | sort hv | nat hv | str hv | lam hv _ | pi hv _ | lamType hv _ _ | unused hv =>
       rw [hsv] at hv; cases hv
@@ -357,6 +386,17 @@ theorem apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
                   obtain ⟨bu, hbu, h⟩ := bind_eq_ok h
                   obtain ⟨bu1, hbu1, h⟩ := bind_eq_ok h
                   obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+                  obtain ⟨_, -, h⟩ := bind_eq_ok h
+                  obtain ⟨_, -, h⟩ := bind_eq_ok h
+                  split at h
+                  rotate_left
+                  · have hcis : W.ClassIs n .Constructor := by
+                      rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
+                        heq | hne
+                      · exact ⟨heq.symm, fun h' => by cases h'⟩
+                      · cases hne
+                    exact apply_neutral_app_ok hinv hvw hv1 hsv (.const hlvls) hspR hbvs hreadA
+                      hallowF hallowA (fun _ _ _ hhd _ _ => by cases hhd; exact hcis) h
                   obtain ⟨⟨v3, self1⟩, hnat, h⟩ := bind_eq_ok h
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                   cases o1 with
@@ -385,44 +425,34 @@ theorem apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
                 | none =>
                   have hnotNat : ∀ k, va ≠ .nat k := view_nat_value_none hv2 hreadA ho
                   have hna : NeutralApplication W (.const n us .Constructor) [] va :=
-                    ⟨fun ⟨_, _, k, _, _, _, hnatEq⟩ => hnotNat k hnatEq,
-                     fun _ _ k _ _ hnatEq => absurd hnatEq (hnotNat k)⟩
+                    fun _ _ k _ _ hnatEq => absurd hnatEq (hnotNat k)
                   exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
                     hallowF hallowA hna h
               | false =>
-                have hnsNe : W.known.nat_succ ≠ some n := by
-                  intro heq
-                  have h1 : some n = en.known.nat_succ := by rw [hinv.world.known]; exact heq.symm
-                  exact Bool.false_ne_true (hbIff.mpr h1)
                 have hcis : W.ClassIs n .Constructor := by
                   rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
                     heq | hne
                   · exact ⟨heq.symm, fun h' => by cases h'⟩
                   · cases hne
                 have hna : NeutralApplication W (.const n us .Constructor) [] va :=
-                  ⟨fun ⟨n', _, _, hns', hhd, _, _⟩ => by
-                    cases hhd; exact hnsNe hns',
-                   fun n' _ _ hhd _ _ => by
-                    cases hhd; exact hcis⟩
+                  fun _ _ _ hhd _ _ => by
+                    cases hhd; exact hcis
                 exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
                   hallowF hallowA hna h
             | Opaque | Definition | Inductive | Recursor | QuotMk | QuotLift | QuotInd =>
               exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
                 hallowF hallowA
-                ⟨(fun ⟨_, _, _, _, hhd, _, _⟩ => by cases hhd),
-                 (fun _ _ _ hhd _ _ => by cases hhd)⟩ h
+                (fun _ _ _ hhd _ _ => by cases hhd) h
           · rename_i hspNe
             have hargsNe : args ≠ [] := hinv.spine_nonempty_of_ne_zero hspR hspNe
             have hna : NeutralApplication W (.const n us c) args va :=
-              ⟨fun ⟨_, _, _, _, _, hnil, _⟩ => hargsNe hnil,
-               fun _ _ _ _ hnil _ => absurd hnil hargsNe⟩
+              fun _ _ _ _ hnil _ => absurd hnil hargsNe
             exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
               hallowF hallowA hna h
       | Var _ _ | Local _ | Proj _ _ _ =>
         dsimp only at h
         have hna : NeutralApplication W ch args va :=
-          ⟨(fun ⟨_, _, _, _, hhd, _, _⟩ => by cases hh; cases hhd),
-           (fun _ _ _ hhd _ _ => by cases hh; cases hhd)⟩
+          fun _ _ _ hhd _ _ => by cases hh; cases hhd
         exact apply_neutral_ok hinv hsv hh hspR hbvs hreadA hallowF hallowA hna h
     | sort hv | nat hv | str hv | lam hv _ | pi hv _ | lamType hv _ _ | unused hv =>
       rw [hsv] at hv; cases hv

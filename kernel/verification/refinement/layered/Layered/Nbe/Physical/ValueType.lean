@@ -638,6 +638,12 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
       fun _ _ _ => .vSortIO⟩
   | nat hsv' _ =>
     rw [hsv] at hsv'; cases hsv'
+    iterate 5 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨⟨f, self1⟩, hov, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨hpov, hfov⟩ := oversized_nat_post hinv hov
+      exact ⟨G, hpov, hfov⟩
     obtain ⟨⟨r0, self0⟩, hr0, h⟩ := bind_eq_ok h
     obtain ⟨hp0, hok0⟩ := hinv.of_known hr0
     cases r0 with
@@ -977,6 +983,17 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       fun _ _ _ => .vSortIO⟩
   | nat hsv' _ =>
     rw [hsv] at hsv'; cases hsv'
+    iterate 3 obtain ⟨_, -, h⟩ := bind_lift_ok h
+    obtain ⟨i2, -, h⟩ := bind_lift_ok h
+    obtain ⟨i3, -, h⟩ := bind_lift_ok h
+    by_cases hbig : i2 > i3
+    · rw [evalWith_dite_pos hbig] at h
+      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨⟨f, self1⟩, hov, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨hpov, hfov⟩ := oversized_nat_post hinv hov
+      exact ⟨G, hpov, hfov⟩
+    rw [evalWith_dite_neg hbig] at h
     obtain ⟨⟨r0, self0⟩, mid, knownRun, h⟩ := bind_body_ok h
     have hr0 := hKnown hinv hq (bodyAt_of knownRun)
     have legalMid : AllReplies (LegalReply cl own) mid := by

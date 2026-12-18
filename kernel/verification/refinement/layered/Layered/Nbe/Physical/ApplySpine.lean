@@ -37,8 +37,7 @@ theorem Derives.applySpine_append {W : World} {Δ : Ctx} {f mid r : CVal} {xs ys
 
 theorem NeutralApplication.of_nonempty {W : World} {ch : CHead} {args : List CVal} {a : CVal}
     (hne : args ≠ []) : NeutralApplication W ch args a :=
-  ⟨fun ⟨_, _, _, _, _, hnil, _⟩ => hne hnil,
-   fun _ _ _ _ hnil _ => absurd hnil hne⟩
+  fun _ _ _ _ hnil _ => absurd hnil hne
 
 theorem Derives.applySpine_neutral_append {W : World} {Δ : Ctx} {ch : CHead}
     {base xs : List CVal}
@@ -531,8 +530,7 @@ private theorem apply_many_loop_neutral {W : World} {fs : Proof.Core.Functions}
               refine hneutHelper (fun a0 rest hdrop => ?_) hs
               rw [drop_eq_cons_of_getElem? hgetA] at hdrop
               cases hdrop
-              exact ⟨fun ⟨_, _, k, _, _, _, heq⟩ => hnotNat k heq,
-                     fun _ _ k _ _ heq => absurd heq (hnotNat k)⟩
+              exact fun _ _ k _ _ heq => absurd heq (hnotNat k)
             | some bu0 =>
               simp only [core.option.Option.is_some] at hs
               have haEq : a_i = .nat bu0.val := view_nat_value_spec hv2 hv3R hopt
@@ -540,6 +538,16 @@ private theorem apply_many_loop_neutral {W : World} {fs : Proof.Core.Functions}
               obtain ⟨bu, hbu, hs⟩ := bind_eq_ok hs
               obtain ⟨bu1, hbu1, hs⟩ := bind_eq_ok hs
               obtain ⟨n1, hn1, hs⟩ := bind_eq_ok hs
+              obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+              obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+              split at hs
+              rotate_left
+              · have hcis : W.ClassIs n .Constructor := by
+                  rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
+                    heq | hne
+                  · exact ⟨heq.symm, fun h' => by cases h'⟩
+                  · cases hne
+                exact hneutHelper (fun _ _ _ => fun _ _ _ hhd _ _ => by cases hhd; exact hcis) hs
               obtain ⟨⟨f1, self1⟩, hnat, hs⟩ := bind_eq_ok hs
               obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
               cases Result.ok_injective hs
@@ -575,25 +583,19 @@ private theorem apply_many_loop_neutral {W : World} {fs : Proof.Core.Functions}
                       exact List.mem_cons_of_mem _ (hi2Val ▸ ha)))
                     (by rw [hGf1]; trivial) hdrop1Allow h)
           | false =>
-            have hnsNe : W.known.nat_succ ≠ some n := by
-              intro heq
-              exact Bool.false_ne_true (hbIff.mpr (by rw [hinv.world.known]; exact heq.symm))
             have hcis : W.ClassIs n .Constructor := by
               rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
                 heq | hne
               · exact ⟨heq.symm, fun h' => by cases h'⟩
               · cases hne
             exact hneutHelper (fun _ _ _ =>
-              ⟨(fun ⟨_, _, _, hns', hhd, _, _⟩ => by cases hhd; exact hnsNe hns'),
-               (fun _ _ _ hhd _ _ => by cases hhd; exact hcis)⟩) hs
+              fun _ _ _ hhd _ _ => by cases hhd; exact hcis) hs
         | Opaque | Definition | Inductive | Recursor | QuotMk | QuotLift | QuotInd =>
           exact hneutHelper (fun _ _ _ =>
-            ⟨(fun ⟨_, _, _, _, hhd, _, _⟩ => by cases hhd),
-             (fun _ _ _ hhd _ _ => by cases hhd)⟩) hs
+            fun _ _ _ hhd _ _ => by cases hhd) hs
     | Var _ _ | Local _ | Proj _ _ _ =>
       exact hneutHelper (fun _ _ _ =>
-        ⟨(fun ⟨_, _, _, _, hhd, _, _⟩ => by cases hh; cases hhd),
-         (fun _ _ _ hhd _ _ => by cases hh; cases hhd)⟩) hs
+        fun _ _ _ hhd _ _ => by cases hh; cases hhd) hs
   · simp only [hsp0, ↓reduceIte] at hs
     have hbaseNe : base ≠ [] := hinv.spine_nonempty_of_ne_zero hspR hsp0
     exact hneutHelper (fun _ _ _ => NeutralApplication.of_nonempty hbaseNe) hs
@@ -915,8 +917,7 @@ private theorem apply_many_loop_neutralP {W : World} {c : PureClosures} {own : O
               refine hneutHelper (fun a0 rest hdrop => ?_) hs
               rw [drop_eq_cons_of_getElem? hgetA] at hdrop
               cases hdrop
-              exact ⟨fun ⟨_, _, k, _, _, _, heq⟩ => hnotNat k heq,
-                     fun _ _ k _ _ heq => absurd heq (hnotNat k)⟩
+              exact fun _ _ k _ _ heq => absurd heq (hnotNat k)
             | some bu0 =>
               simp only [core.option.Option.is_some] at hs
               have haEq : a_i = .nat bu0.val := view_nat_value_spec hv2 hv3R hopt
@@ -924,6 +925,16 @@ private theorem apply_many_loop_neutralP {W : World} {c : PureClosures} {own : O
               obtain ⟨bu, hbu, hs⟩ := bind_eq_ok hs
               obtain ⟨bu1, hbu1, hs⟩ := bind_eq_ok hs
               obtain ⟨n1, hn1, hs⟩ := bind_eq_ok hs
+              obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+              obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+              split at hs
+              rotate_left
+              · have hcis : W.ClassIs n .Constructor := by
+                  rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
+                    heq | hne
+                  · exact ⟨heq.symm, fun h' => by cases h'⟩
+                  · cases hne
+                exact hneutHelper (fun _ _ _ => fun _ _ _ hhd _ _ => by cases hhd; exact hcis) hs
               obtain ⟨⟨f1, self1⟩, hnat, hs⟩ := bind_eq_ok hs
               obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
               cases Result.ok_injective hs
@@ -962,25 +973,19 @@ private theorem apply_many_loop_neutralP {W : World} {c : PureClosures} {own : O
                     (by rw [hGf1]; trivial) hdrop1Allow (atCursor_of hrecT))
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte] at hs
-            have hnsNe : W.known.nat_succ ≠ some n := by
-              intro heq
-              exact Bool.false_ne_true (hbIff.mpr (by rw [hinv.world.known]; exact heq.symm))
             have hcis : W.ClassIs n .Constructor := by
               rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
                 heq | hne
               · exact ⟨heq.symm, fun h' => by cases h'⟩
               · cases hne
             exact hneutHelper (fun _ _ _ =>
-              ⟨(fun ⟨_, _, _, hns', hhd, _, _⟩ => by cases hhd; exact hnsNe hns'),
-               (fun _ _ _ hhd _ _ => by cases hhd; exact hcis)⟩) hs
+              fun _ _ _ hhd _ _ => by cases hhd; exact hcis) hs
         | Opaque | Definition | Inductive | Recursor | QuotMk | QuotLift | QuotInd =>
           exact hneutHelper (fun _ _ _ =>
-            ⟨(fun ⟨_, _, _, _, hhd, _, _⟩ => by cases hhd),
-             (fun _ _ _ hhd _ _ => by cases hhd)⟩) hs
+            fun _ _ _ hhd _ _ => by cases hhd) hs
     | Var _ _ | Local _ | Proj _ _ _ =>
       exact hneutHelper (fun _ _ _ =>
-        ⟨(fun ⟨_, _, _, _, hhd, _, _⟩ => by cases hh; cases hhd),
-         (fun _ _ _ hhd _ _ => by cases hh; cases hhd)⟩) hs
+        fun _ _ _ hhd _ _ => by cases hh; cases hhd) hs
   · rw [ite_eq_right hsp0] at hs
     have hbaseNe : base ≠ [] := hinv.spine_nonempty_of_ne_zero hspR hsp0
     exact hneutHelper (fun _ _ _ => NeutralApplication.of_nonempty hbaseNe) hs

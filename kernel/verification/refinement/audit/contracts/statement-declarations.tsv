@@ -316,6 +316,7 @@ LeapRefinement.Statement.Runs	import	LeapRefinement.Host.WellBehaved	-
 LeapRefinement.Statement.Runs	import	LeapRefinement.Statement.BuildPremises	-
 LeapRefinement.Statement.Runs	import	LeapRefinement.Statement.Host	-
 LeapRefinement.Statement.Runs	import	LeapRefinement.Statement.KernelAPI	-
+LeapRefinement.Statement.Soundness	constructor	Leap.Statement.InterpretedEnv.mk	public
 LeapRefinement.Statement.Soundness	constructor	Leap.Statement.SettledState.mk	public
 LeapRefinement.Statement.Soundness	constructor	Leap.Statement.ValidHandleInterp.mk	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.AdmitsAcceptingAndRejectingRuns	public
@@ -330,6 +331,7 @@ LeapRefinement.Statement.Soundness	def	Leap.Statement.NoRollbackBetween	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.SettledState.empty	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.SoundTranscript	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.StandardAxioms	public
+LeapRefinement.Statement.Soundness	def	Leap.Statement.SubenvConsistent	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.app2	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.app3	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.cTerm	public
@@ -340,6 +342,9 @@ LeapRefinement.Statement.Soundness	def	Leap.Statement.quotSoundType	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.settledDecls	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.settledDeclsState	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.stepSettled	public
+LeapRefinement.Statement.Soundness	field	Leap.Statement.InterpretedEnv.env	public
+LeapRefinement.Statement.Soundness	field	Leap.Statement.InterpretedEnv.roles	public
+LeapRefinement.Statement.Soundness	field	Leap.Statement.InterpretedEnv.sigs	public
 LeapRefinement.Statement.Soundness	field	Leap.Statement.SettledState.decls	public
 LeapRefinement.Statement.Soundness	field	Leap.Statement.SettledState.saved	public
 LeapRefinement.Statement.Soundness	field	Leap.Statement.ValidHandleInterp.base	public
@@ -353,5 +358,6 @@ LeapRefinement.Statement.Soundness	import	Init	-
 LeapRefinement.Statement.Soundness	import	LeapRefinement.Statement.AnswerHolds	-
 LeapRefinement.Statement.Soundness	import	LeapRefinement.Statement.Reading	-
 LeapRefinement.Statement.Soundness	import	Model.Host	-
+LeapRefinement.Statement.Soundness	inductive	Leap.Statement.InterpretedEnv	public
 LeapRefinement.Statement.Soundness	inductive	Leap.Statement.SettledState	public
 LeapRefinement.Statement.Soundness	inductive	Leap.Statement.ValidHandleInterp	public

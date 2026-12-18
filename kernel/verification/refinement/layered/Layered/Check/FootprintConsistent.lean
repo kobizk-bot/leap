@@ -3258,9 +3258,9 @@ private theorem infer_quotLiftTy :
   have hEvRAB : Derives S3.W Δ (.eval σ₄ab eRAB vRAB) :=
     .app (hNode eRAB)
       (.app (hNode eRA) (.bound (hNode eB4) rfl) (.bound (hNode eB1) rfl)
-        (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩))
+        (.neutralApp (fun _ _ _ h _ _ => by cases h)))
       (.bound (hNode eB0) rfl)
-      (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩)
+      (.neutralApp (fun _ _ _ h _ _ => by cases h))
   have hInfEqV : Derives S3.W Δ (.infer .full σ₄abh eEqVβFAFB (.sort Lvl.zero)) := by
     let σv : CEnv := CEnv.mk (some (substOf (List.cons pU List.nil) (List.cons (Lvl.param pV) List.nil))) List.nil
     have hRootV : σv.IsRoot (List.cons pU List.nil) (List.cons (Lvl.param pV) List.nil) := ⟨rfl, rfl⟩
@@ -3296,10 +3296,10 @@ private theorem infer_quotLiftTy :
         (.instPi (.bound (hNode eB1) rfl))
     have hEvFA : Derives S3.W Δ (.eval σ₄abh eFA (.neutral (.rigid 3 vF) (List.cons va List.nil))) :=
       .app (hNode eFA) (.bound (hNode eB3) rfl) (.bound (hNode eB2) rfl)
-        (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩)
+        (.neutralApp (fun _ _ _ h _ _ => by cases h))
     have hEvFB : Derives S3.W Δ (.eval σ₄abh eFB (.neutral (.rigid 3 vF) (List.cons vb List.nil))) :=
       .app (hNode eFB) (.bound (hNode eB3) rfl) (.bound (hNode eB1) rfl)
-        (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩)
+        (.neutralApp (fun _ _ _ h _ _ => by cases h))
     have hInfEqVβFA : Derives S3.W Δ (.infer .full σ₄abh eEqVβFA
         (.pi eB1 ((σv.push vβ).push (.neutral (.rigid 3 vF) (List.cons va List.nil))) eProp)) :=
       .appFullUses (dir := true) (hNode eEqVβFA) hInfEqVβ .whnfRefl trivial
@@ -3372,9 +3372,9 @@ private theorem infer_quotLiftTy :
           (by simp [World.args, UniverseArgs.toList, vec1, hLvl, wLevel, lParamU, lZero])
           (.inl (by simp [World.cls, hDeclQ, classOf, dQuot])) rfl)
         (.bound (hNode eB4) rfl)
-        (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩))
+        (.neutralApp (fun _ _ _ h _ _ => by cases h)))
       (.bound (hNode eB3) rfl)
-      (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩)
+      (.neutralApp (fun _ _ _ h _ _ => by cases h))
   have hVQ5 : CVal.Below 5 vQ := .neutral .const (fun a ha => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
     rcases ha with rfl | rfl
@@ -3480,9 +3480,9 @@ private theorem infer_quotIndTy :
           (by simp [World.args, UniverseArgs.toList, vec1, hLvl, wLevel, lParamU, lZero])
           (.inl (by simp [World.cls, hDeclQ, classOf, dQuot])) rfl)
         (.bound (hNode eB1) rfl)
-        (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩))
+        (.neutralApp (fun _ _ _ h _ _ => by cases h)))
       (.bound (hNode eB0) rfl)
-      (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩)
+      (.neutralApp (fun _ _ _ h _ _ => by cases h))
   have hVQ2 : CVal.Below 2 vQ := .neutral .const (fun a ha => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
     rcases ha with rfl | rfl
@@ -3523,9 +3523,9 @@ private theorem infer_quotIndTy :
             (by simp [World.args, UniverseArgs.toList, vec1, hLvl, wLevel, lParamU, lZero])
             (.inl (by simp [World.cls, hDeclQ, classOf, dQuot])) rfl)
           (.bound (hNode eB2) rfl)
-          (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩))
+          (.neutralApp (fun _ _ _ h _ _ => by cases h)))
         (.bound (hNode eB1) rfl)
-        (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩)
+        (.neutralApp (fun _ _ _ h _ _ => by cases h))
     exact .appFullUses (dir := true) (hNode eMkARA) hInfMkAR .whnfRefl trivial
       (.domPi (.bound (hNode eB1) rfl))
       (.inferBound (hNode eB0) rfl (.vNeutral .headRigid .spineNil))
@@ -3539,11 +3539,11 @@ private theorem infer_quotIndTy :
             (by simp [World.args, UniverseArgs.toList, vec1, hLvl, wLevel, lParamU, lZero])
             (.inl (by simp [World.cls, hDeclMk, classOf, dQuotMk])) rfl)
           (.bound (hNode eB3) rfl)
-          (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩))
+          (.neutralApp (fun _ _ _ h _ _ => by cases h)))
         (.bound (hNode eB2) rfl)
-        (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩))
+        (.neutralApp (fun _ _ _ h _ _ => by cases h)))
       (.bound (hNode eB0) rfl)
-      (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩)
+      (.neutralApp (fun _ _ _ h _ _ => by cases h))
   have hInfBetaMk : Derives S4.W Δ (.infer .full σ₃a eBetaMk (.sort Lvl.zero)) :=
     .appFullUses (dir := true) (hNode eBetaMk)
       (.inferBound (hNode eB1) rfl (.vNeutral .headRigid .spineNil)) .whnfRefl trivial
@@ -3572,9 +3572,9 @@ private theorem infer_quotIndTy :
           (by simp [World.args, UniverseArgs.toList, vec1, hLvl, wLevel, lParamU, lZero])
           (.inl (by simp [World.cls, hDeclQ, classOf, dQuot])) rfl)
         (.bound (hNode eB3) rfl)
-        (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩))
+        (.neutralApp (fun _ _ _ h _ _ => by cases h)))
       (.bound (hNode eB2) rfl)
-      (.neutralApp ⟨(fun ⟨_, _, _, _, h, _, _⟩ => by cases h), (fun _ _ _ h _ _ => by cases h)⟩)
+      (.neutralApp (fun _ _ _ h _ _ => by cases h))
   have hVQ4 : CVal.Below 4 vQ := .neutral .const (fun a ha => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ha
     rcases ha with rfl | rfl

@@ -126,7 +126,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     WhnfWalkLoop0Spec W (Proof.Core.whnf_walk_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.whnf_walk_loop0.eq_body]
-  intro G Δ en v0 cur trail e1 c1 slot hd sp aCur out hinv hget hneu hread hbel hallow htrail h
+  intro G Δ en v0 cur scanning trail e1 c1 slot hd sp aCur out hinv hget hneu hread hbel hallow htrail h
   core_opaque dsimp only [Proof.Core.whnf_walk_loop0.body] at h
   simp only [lift, bind_ok] at h
   obtain ⟨s, hs, h1⟩ := bind_eq_ok h
@@ -163,8 +163,68 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
       cases hc'
       exact ⟨G, b0, EnginePost.refl hinv, hb0, hsc0, hu0, hev0,
         trailOK_step htrail (EnginePost.refl hinv) hsc0 hu0 hev0⟩
-  · -- Cache miss: call `Proof.Core.step fs en cur true`
+  · -- Cache miss: a successor scan stops at a successor, otherwise call `Proof.Core.step fs en cur true`
     simp only [hhit, Bool.false_eq_true, ↓reduceIte] at hs1
+    obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+    have hgate : s2 = .inl en.known ∨
+        (∃ en1, s2 = .inr (.inl (en1, cur, trail, nbe.NONE)) ∧ EnginePost W G Δ en en1 G) ∨
+        (∃ e2 en1, s2 = .inr (.inr (.Err e2, en1)) ∧ EnginePost W G Δ en en1 G ∧
+          FailureIn W G Δ en1 e2) := by
+      cases scanning with
+      | false => exact .inl (Result.ok_injective hs2).symm
+      | true =>
+        simp only [↓reduceIte] at hs2
+        obtain ⟨_, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨v3, -, hs2⟩ := bind_eq_ok hs2
+        cases v3 <;> try exact .inl (Result.ok_injective hs2).symm
+        rename_i hd3 sp3
+        cases hd3 <;> try exact .inl (Result.ok_injective hs2).symm
+        rename_i n3 l3 c3
+        cases c3 <;> try exact .inl (Result.ok_injective hs2).symm
+        obtain ⟨b, -, hs2⟩ := bind_eq_ok hs2
+        obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
+        cases b with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs3
+          cases Result.ok_injective hs3
+          exact .inl (Result.ok_injective hs2).symm
+        | true =>
+          simp only [↓reduceIte] at hs3
+          obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨len, -, hs3⟩ := bind_eq_ok hs3
+          split at hs3
+          · obtain ⟨s4, -, hs3⟩ := bind_eq_ok hs3
+            split at hs3
+            · obtain ⟨⟨rp, en1⟩, hprobe, hs3⟩ := bind_eq_ok hs3
+              have hpp := Inv.of_charge_probe hinv hprobe
+              cases rp with
+              | Ok _ =>
+                cases Result.ok_injective hs3
+                exact .inr (.inl ⟨en1, (Result.ok_injective hs2).symm, hpp⟩)
+              | Err e2 =>
+                cases Result.ok_injective hs3
+                exact .inr (.inr ⟨e2, en1, (Result.ok_injective hs2).symm, hpp,
+                  FailureIn.of_plain (charge_probe_err hprobe)⟩)
+            · cases Result.ok_injective hs3
+              exact .inr (.inl ⟨en, (Result.ok_injective hs2).symm, EnginePost.refl hinv⟩)
+          · cases Result.ok_injective hs3
+            exact .inl (Result.ok_injective hs2).symm
+    rcases hgate with rfl | ⟨en1, rfl, hpp⟩ | ⟨e2, en1, rfl, hpp, hf⟩
+    rotate_left
+    · cases Result.ok_injective hs1
+      cases Result.ok_injective h2
+      constructor
+      · intro _ _ hc'; cases hc'
+      · intro en' res trail' u hc'
+        cases hc'
+        exact ⟨G, aCur, hpp, hread.mono hpp.ext, fun _ hk => hk, LocalOrigin.Refines.refl _,
+          fun _ _ _ => .whnfRefl,
+          trailOK_step htrail hpp (fun _ hk => hk) (LocalOrigin.Refines.refl _) (fun _ _ _ => .whnfRefl)⟩
+    · cases Result.ok_injective hs1
+      cases Result.ok_injective h2
+      constructor
+      · intro res en' hc'; cases hc'; exact ⟨G, e2, rfl, hpp, hf⟩
+      · intro _ _ _ _ hc'; cases hc'
     obtain ⟨⟨r0, self1⟩, hstep, hs1⟩ := bind_eq_ok hs1
     obtain ⟨G1, hp1, hstepOut⟩ := hc.step hinv hread hbel hallow hstep
     cases r0 with
@@ -227,9 +287,9 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
           -- `r1` is neutral: push `cur` onto `trail` and recurse via `whnf_walk_loop0`
           cases Result.ok_injective hb
           obtain ⟨trail1, hpush, hs2⟩ := bind_eq_ok hs2
-          have hs2Eq : s2 = .inr (self1, v0, r1, trail1, e1, c1) := (Result.ok_injective hs2).symm
+          have hs2Eq : s2 = .inr (self1, v0, scanning, r1, trail1, e1, c1) := (Result.ok_injective hs2).symm
           subst hs2Eq
-          have hs1Eq : s1 = .inr (.inl (self1, v0, r1, trail1, e1, c1)) := (Result.ok_injective hs1).symm
+          have hs1Eq : s1 = .inr (.inl (self1, v0, scanning, r1, trail1, e1, c1)) := (Result.ok_injective hs1).symm
           subst hs1Eq
           have htrVal := smallvec_push_val hpush
           have htrail1 : TrailOK W G1 self1 r1 b1 trail1.data.val := by
@@ -281,9 +341,9 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
 /-- Physical-gate step theorem for `nbe.Engine.whnf_walk` on `Proof.Core`. -/
 theorem whnf_walk_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    NeutralWhnfSpec W (Proof.Core.whnf_walk (Proof.Core.body fs)) := by
+    WhnfWalkSpec W (Proof.Core.whnf_walk (Proof.Core.body fs)) := by
   rw [Proof.Core.whnf_walk.eq_body]
-  intro G Δ en en' v slot hd sp a r hinv hget hneu hread hbel hallow h
+  intro G Δ en en' v scanning slot hd sp a r hinv hget hneu hread hbel hallow h
   core_opaque dsimp only [Proof.Core.whnf_walk.body] at h
   obtain ⟨trail, hnew, h1⟩ := bind_eq_ok h
   have htrEmpty : trail.data.val = [] := by
@@ -302,6 +362,12 @@ theorem whnf_walk_step {W : World} {fs : Proof.Core.Functions}
   | inl t =>
     obtain ⟨e, cur, trail1, u⟩ := t
     obtain ⟨G1, b, hp1, hcurR, hsc1, hu1, hwhnf1, htrail1⟩ := hOk e cur trail1 u rfl
+    cases scanning with
+    | true =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
+      exact ⟨G1, hp1, b, hcurR, hsc1, hu1, hwhnf1⟩
+    | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h2
     obtain ⟨iter, hiter, h3⟩ := bind_eq_ok h2
     obtain ⟨⟨e1, cur1⟩, hloop1, h4⟩ := bind_eq_ok h3
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
@@ -526,7 +592,7 @@ theorem whnf_step {W : World} {fs : Proof.Core.Functions}
           (hinv.of_control (en' := { en with in_whnf := true })
             rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals).inv
         have hwalkTail : ∀ (hcall : (do
-            let (result, self1) ← Proof.Core.whnf_walk fs { en with in_whnf := true } v
+            let (result, self1) ← Proof.Core.whnf_walk fs { en with in_whnf := true } v false
             ok (result, { self1 with in_whnf := false })) = ok (r, en')),
             WhnfResult W G Δ en en' v a r := by
           intro hcall
@@ -580,12 +646,13 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
     (hStep : ∀ q, AllReplies (LegalReply cl own) q →
       StepSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.step.index) q (x1, x2, x3)))
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      WhnfWalkLoop0Spec W (fun x1 x2 x3 x4 x5 x6 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.index) q (x1, x2, x3, x4, x5, x6))) :
+      WhnfWalkLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.index) q (x1, x2, x3, x4, x5, x6, x7))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      WhnfWalkLoop0Spec W (fun en v0 cur trail e1 c1 =>
-        atCursor (fun x => (whnfWalkLoop0Member x).evalWith cc (whnfWalkLoop0Member x).entry) q (en, v0, cur, trail, e1, c1)) := by
-  intro q hleg G Δ en v0 cur trail e1 c1 slot hd sp aCur out hinv hget hneu hread hbel hallow htrail h0
+      WhnfWalkLoop0Spec W (fun en v0 scanning cur trail e1 c1 =>
+        atCursor (fun x => (whnfWalkLoop0Member x).evalWith cc (whnfWalkLoop0Member x).entry) q
+          (en, v0, scanning, cur, trail, e1, c1)) := by
+  intro q hleg G Δ en v0 cur scanning trail e1 c1 slot hd sp aCur out hinv hget hneu hread hbel hallow htrail h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [whnfWalkLoop0Member] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.member.eq_body] at h
@@ -628,7 +695,91 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
       exact ⟨G, b0, EnginePost.refl hinv, hb0, hsc0, hu0, hev0,
         trailOK_step htrail (EnginePost.refl hinv) hsc0 hu0 hev0⟩
   · replace hs1 := (evalWith_dite_neg hhit).symm.trans hs1
-    obtain ⟨⟨r0, self1⟩, qStep, hstepT, hs1⟩ := bind_call_ok hs1
+    obtain ⟨s2, qg, hg, hk⟩ := MBody.evalWith_bind_ok hs1
+    clear hs1
+    have hgate : (s2 = .inl en.known ∧ qg = q) ∨
+        (∃ en1, s2 = .inr (.inl (en1, cur, trail, nbe.NONE)) ∧ EnginePost W G Δ en en1 G) ∨
+        (∃ e2 en1, s2 = .inr (.inr (.Err e2, en1)) ∧ EnginePost W G Δ en en1 G ∧
+          FailureIn W G Δ en1 e2) := by
+      cases scanning with
+      | false =>
+        rw [evalWith_dite_neg (p := (false = true)) (by decide)] at hg
+        obtain ⟨hgv, hgq⟩ := MBody.evalWith_lift_ok hg
+        exact .inl ⟨(Result.ok_injective hgv).symm, hgq⟩
+      | true =>
+        rw [evalWith_dite_pos (p := (true = true)) rfl] at hg
+        obtain ⟨_, -, hg⟩ := bind_lift_ok hg
+        obtain ⟨v3, -, hg⟩ := bind_lift_ok hg
+        cases v3 <;> try (obtain ⟨hgv, hgq⟩ := MBody.evalWith_lift_ok hg
+                          exact .inl ⟨(Result.ok_injective hgv).symm, hgq⟩)
+        rename_i hd3 sp3
+        cases hd3 <;> try (obtain ⟨hgv, hgq⟩ := MBody.evalWith_lift_ok hg
+                           exact .inl ⟨(Result.ok_injective hgv).symm, hgq⟩)
+        rename_i n3 l3 c3
+        cases c3 <;> try (obtain ⟨hgv, hgq⟩ := MBody.evalWith_lift_ok hg
+                          exact .inl ⟨(Result.ok_injective hgv).symm, hgq⟩)
+        obtain ⟨b, -, hg⟩ := bind_lift_ok hg
+        obtain ⟨s3, q3, h3a, h3b⟩ := MBody.evalWith_bind_ok hg
+        obtain ⟨h3bv, h3bq⟩ := MBody.evalWith_lift_ok h3b
+        cases b with
+        | false =>
+          rw [evalWith_dite_neg (p := (false = true)) (by decide)] at h3a
+          obtain ⟨h3av, h3aq⟩ := MBody.evalWith_lift_ok h3a
+          cases Result.ok_injective h3av
+          exact .inl ⟨(Result.ok_injective h3bv).symm, h3bq.trans h3aq⟩
+        | true =>
+          rw [evalWith_dite_pos (p := (true = true)) rfl] at h3a
+          obtain ⟨_, -, h3a⟩ := bind_lift_ok h3a
+          obtain ⟨len, -, h3a⟩ := bind_lift_ok h3a
+          by_cases hlen : len = 1#u32
+          · rw [evalWith_dite_pos (p := (len = 1#u32)) hlen] at h3a
+            obtain ⟨_, -, h3a⟩ := bind_lift_ok h3a
+            obtain ⟨s4, -, h3a⟩ := bind_lift_ok h3a
+            by_cases hred : s4.red = nbe.NONE
+            · rw [evalWith_dite_pos (p := (s4.red = nbe.NONE)) hred] at h3a
+              obtain ⟨⟨rp, en1⟩, qp, hcp, h3a⟩ := bind_body_ok h3a
+              have hpp := charge_probe_specP hinv (bodyAt_of hcp)
+              obtain ⟨h3a, -⟩ := MBody.evalWith_lift_ok h3a
+              cases rp with
+              | Ok _ =>
+                cases Result.ok_injective h3a
+                exact .inr (.inl ⟨en1, (Result.ok_injective h3bv).symm, hpp⟩)
+              | Err e2 =>
+                cases Result.ok_injective h3a
+                exact .inr (.inr ⟨e2, en1, (Result.ok_injective h3bv).symm, hpp,
+                  FailureIn.of_plain (charge_probe_errP (bodyAt_of hcp))⟩)
+            · rw [evalWith_dite_neg (p := (s4.red = nbe.NONE)) hred] at h3a
+              obtain ⟨h3a, -⟩ := MBody.evalWith_lift_ok h3a
+              cases Result.ok_injective h3a
+              exact .inr (.inl ⟨en, (Result.ok_injective h3bv).symm, EnginePost.refl hinv⟩)
+          · rw [evalWith_dite_neg (p := (len = 1#u32)) hlen] at h3a
+            obtain ⟨h3av, h3aq⟩ := MBody.evalWith_lift_ok h3a
+            cases Result.ok_injective h3av
+            exact .inl ⟨(Result.ok_injective h3bv).symm, h3bq.trans h3aq⟩
+    rcases hgate with ⟨rfl, hqg⟩ | ⟨en1, rfl, hpp⟩ | ⟨e2, en1, rfl, hpp, hf⟩
+    rotate_left
+    · obtain ⟨hs1, -⟩ := MBody.evalWith_lift_ok hk
+      cases Result.ok_injective hs1
+      dsimp only at h2
+      obtain ⟨h2, -⟩ := MBody.evalWith_lift_ok h2
+      cases Result.ok_injective h2
+      constructor
+      · intro _ _ hc'; cases hc'
+      · intro en' res trail' u hc'
+        cases hc'
+        exact ⟨G, aCur, hpp, hread.mono hpp.ext, fun _ hk => hk, LocalOrigin.Refines.refl _,
+          fun _ _ _ => .whnfRefl,
+          trailOK_step htrail hpp (fun _ hk => hk) (LocalOrigin.Refines.refl _) (fun _ _ _ => .whnfRefl)⟩
+    · obtain ⟨hs1, -⟩ := MBody.evalWith_lift_ok hk
+      cases Result.ok_injective hs1
+      dsimp only at h2
+      obtain ⟨h2, -⟩ := MBody.evalWith_lift_ok h2
+      cases Result.ok_injective h2
+      constructor
+      · intro res en' hc'; cases hc'; exact ⟨G, e2, rfl, hpp, hf⟩
+      · intro _ _ _ _ hc'; cases hc'
+    rw [hqg] at hk
+    obtain ⟨⟨r0, self1⟩, qStep, hstepT, hs1⟩ := bind_call_ok hk
     have hlegStep : AllReplies (LegalReply cl own) qStep := by
       obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hstepT; exact allReplies_suffix hleg
     obtain ⟨G1, hp1, hstepOut⟩ := hStep q hleg hinv hread hbel hallow (atCursor_of hstepT)
@@ -697,9 +848,9 @@ theorem whnf_walk_loop0_stepP {W : World} {cl : PureClosures} {own : Option Inpu
           cases Result.ok_injective hb
           simp only [↓reduceIte] at hs2
           obtain ⟨trail1, hpush, hs2⟩ := bind_eq_ok hs2
-          have hs2Eq : s2 = .inr (self1, v0, r1, trail1, e1, c1) := (Result.ok_injective hs2).symm
+          have hs2Eq : s2 = .inr (self1, v0, scanning, r1, trail1, e1, c1) := (Result.ok_injective hs2).symm
           subst hs2Eq
-          have hs1Eq : s1 = .inr (.inl (self1, v0, r1, trail1, e1, c1)) := (Result.ok_injective hs1).symm
+          have hs1Eq : s1 = .inr (.inl (self1, v0, scanning, r1, trail1, e1, c1)) := (Result.ok_injective hs1).symm
           subst hs1Eq
           dsimp only at h2
           have htrVal := smallvec_push_val hpush
@@ -756,12 +907,12 @@ theorem whnf_walk_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      WhnfWalkLoop0Spec W (fun x1 x2 x3 x4 x5 x6 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.index) q (x1, x2, x3, x4, x5, x6))) :
+      WhnfWalkLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk_loop0.index) q (x1, x2, x3, x4, x5, x6, x7))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      NeutralWhnfSpec W (fun en v =>
-        atCursor (fun x => (whnfWalkMember x).evalWith cc (whnfWalkMember x).entry) q (en, v)) := by
-  intro q hleg G Δ en en' v slot hd sp a r hinv hget hneu hread hbel hallow h0
+      WhnfWalkSpec W (fun en v b =>
+        atCursor (fun x => (whnfWalkMember x).evalWith cc (whnfWalkMember x).entry) q (en, v, b)) := by
+  intro q hleg G Δ en en' v scanning slot hd sp a r hinv hget hneu hread hbel hallow h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [whnfWalkMember] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.member.eq_body] at h
@@ -783,6 +934,12 @@ theorem whnf_walk_stepP {W : World} {cl : PureClosures} {own : Option InputId}
   | inl t =>
     obtain ⟨e, cur, trail1, u⟩ := t
     obtain ⟨G1, b, hp1, hcurR, hsc1, hu1, hwhnf1, htrail1⟩ := hOk e cur trail1 u rfl
+    cases scanning with
+    | true =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
+      exact ⟨G1, hp1, b, hcurR, hsc1, hu1, hwhnf1⟩
+    | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h2
     obtain ⟨iter, hiter, h3⟩ := bind_eq_ok h2
     obtain ⟨⟨e1, cur1⟩, hloop1, h4⟩ := bind_eq_ok h3
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
@@ -798,7 +955,7 @@ theorem scoped_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
     (hWalk : ∀ q, AllReplies (LegalReply cl own) q →
-      NeutralWhnfSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2))) :
+      WhnfWalkSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2, x3))) :
     ∀ q, AllReplies (LegalReply cl own) q →
       NeutralWhnfSpec W (fun en v =>
         atCursor (fun x => (scopedWhnfMember x).evalWith cc (scopedWhnfMember x).entry) q (en, v)) := by
@@ -907,7 +1064,7 @@ theorem observe_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId
     (hScoped : ∀ q, AllReplies (LegalReply cl own) q →
       NeutralWhnfSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.index) q (x1, x2)))
     (hWalk : ∀ q, AllReplies (LegalReply cl own) q →
-      NeutralWhnfSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2))) :
+      WhnfWalkSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2, x3))) :
     ∀ q, AllReplies (LegalReply cl own) q →
       ObserveWhnfSpec W (fun en v nm start =>
         atCursor (fun x => (observeWhnfMember x).evalWith cc (observeWhnfMember x).entry) q (en, v, nm, start)) := by
@@ -1029,7 +1186,7 @@ theorem whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : ∀ i, Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In i →
       Core pureSignature (Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out i)}
     (hWalk : ∀ q, AllReplies (LegalReply cl own) q →
-      NeutralWhnfSpec W (fun x1 x2 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2)))
+      WhnfWalkSpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index) q (x1, x2, x3)))
     (hObs : ∀ q, AllReplies (LegalReply cl own) q →
       ObserveWhnfSpec W (fun x1 x2 x3 x4 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.observe_whnf.index) q (x1, x2, x3, x4))) :
     ∀ q, AllReplies (LegalReply cl own) q →
@@ -1086,7 +1243,7 @@ theorem whnf_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
             Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out _ :=
           (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf_walk.index
-            ({ en with in_whnf := true }, v)).bind fun p =>
+            ({ en with in_whnf := true }, v, false)).bind fun p =>
             MBody.lift (ok (p.1, { p.2 with in_whnf := false }))
         have hwalkTail : ∀ (hcall : walkBody.evalWith cc walkBody.entry q = ok ((r, en'), rest)),
             WhnfResult W G Δ en en' v a r := by

@@ -9,8 +9,8 @@ derive_l014_rec Engine.eval_app_loop5_loop0
 derive_l014_rec Engine.eval_app_loop4
 derive_l014_rec Engine.eval_app_loop3
 derive_l014_rec Engine.eval_app_loop2
-derive_l014_rec Engine.eval_app_loop1
 derive_l014_rec Engine.eval_app_loop0
+derive_l014_rec Engine.eval_app_loop1
 derive_l014_rec reduction.Engine.scoped_eval
 derive_l014_rec reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
 derive_l014_rec Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -63,15 +63,14 @@ split_l014_rec Engine.native_arithmetic 64
 split_l014_rec Engine.native_arithmetic 56
 split_l014_rec Engine.native_arithmetic 48
 split_l014_rec Engine.native_arithmetic 48
-split_l014_rec Engine.native_arithmetic 48
-split_l014_rec Engine.native_arithmetic 48
 derive_l014_rec Engine.native_arithmetic
 derive_l014_rec Engine.native_operands
 derive_l014_rec Engine.increment_operand
 split_l014_rec Engine.increment_operand_loop 128
+split_l014_rec Engine.increment_operand_loop 128
 derive_l014_rec Engine.increment_operand_loop
 derive_l014_rec Engine.nat_from_whnf
-derive_l014_rec Engine.nat_from_whnf_loop
+derive_l014_rec Engine.nat_from_whnf_loop0
 derive_l014_rec Engine.as_nat
 
 end Layered.Stateful.EvalPollSim.RecL014

@@ -219,7 +219,7 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
   case succLit h1 => intro _ hin; exact ⟨hin.2, .succLit (hS.trans h1)⟩
   case neutralApp h1 =>
     intro _ hin
-    exact ⟨⟨hin.1.1, hin.1.2.append ⟨hin.2, trivial⟩⟩, .neutralApp (NeutralApplication.known (.inl hS) h1)⟩
+    exact ⟨⟨hin.1.1, hin.1.2.append ⟨hin.2, trivial⟩⟩, .neutralApp (NeutralApplication.known h1)⟩
   case applySpineNil => intro _ hin; exact ⟨hin.1, .applySpineNil⟩
   case applySpineCons _ _ ih1 ih2 =>
     intro hΔ hin

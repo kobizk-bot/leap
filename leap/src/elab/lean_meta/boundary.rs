@@ -1947,7 +1947,7 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
                     if r == x {
                         term
                     } else {
-                        rt.host.hs.conv_rev_expr(r).unwrap_or_else(|| lean_expr(&mut rt.host, r))
+                        terms::lean_term(rt, r)?
                     }
                 }
                 None => terms::instantiate_mvars_in(rt, mctx, term.borrow())?,
@@ -3459,7 +3459,7 @@ fn binding_of<C: Core>(rt: &mut Rt<H<C>>, xs: Ref<'_, Array<lean::Expr>>, e: Obj
     }
     leave(rt, old, r.as_ref().ok().copied().as_slice())?;
     match r {
-        Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, e))),
+        Ok(e) => Ok(Obj::<IoResult<lean::Expr>>::ok(terms::lean_term(rt, e)?)),
         Err(e) => ex_result(rt, e),
     }
 }

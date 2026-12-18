@@ -176,6 +176,18 @@ def StandardAxioms (ds : List Decl) : Prop :=
 def Consistent {ζ : Sigs} (E : Env ζ) : Prop :=
   ¬ ∃ e : Expr ζ 0 0, E[.nil] ⊢ e : .falseTy
 
+/-- A Metalean environment together with its signature and name-role mapping. -/
+structure InterpretedEnv where
+  sigs : Sigs
+  env : Env sigs
+  roles : Roles env
+
+/-- Every dependency-closed part of `ds` (under `closed`) whose safe axioms are standard is
+realized by some well-formed, consistent environment. -/
+def SubenvConsistent (closed : List Decl → List Decl → Prop) (ds : List Decl) : Prop :=
+  ∀ ds', ds'.Sublist ds → closed ds ds' → StandardAxioms ds' →
+    ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds' ∧ Consistent e.env
+
 /-! ### Soundness and non-vacuity -/
 
 /-- At every prefix of `tr` and on every input, everything the kernel accepted is realized by a well-formed
@@ -183,26 +195,24 @@ environment `E`, which answers every inspection since the last rollback and ever
 which extends along the transcript between rollbacks. Every dependency-closed part of what was accepted that uses only
 the standard axioms is realized by a well-formed, consistent environment `E'`, possibly different from `E`. -/
 def SoundTranscript (tr : Transcript) : Prop :=
-      ∃ ms, ValidHandleInterp tr ms ∧
-      ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
-        (∀ i (hi : i ≤ tr.length) iid,
-          let E := (envAt i hi iid).2.1
-          let ρ := (envAt i hi iid).2.2
-          EnvWF E ∧
-          Realizes E ρ (settledDecls (tr.take i) ms iid) ∧
-          (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
-            InspectAnswerHolds E ρ (settledDecls (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧
-          (∀ ds', ds'.Sublist (settledDecls (tr.take i) ms iid) →
-            DependencyClosed (settledDecls (tr.take i) ms iid) ds' → StandardAxioms ds' →
-            ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'),
-              EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
-        (∀ j (hj : j < tr.length) ev, tr[j]? = some ev →
-          QueryAnswerHolds (envAt (j + 1) hj ev.input).2.1 (envAt (j + 1) hj ev.input).2.2
-            (ms (j + 1) ev.input) ev) ∧
-        (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
-          i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
-          EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
-            (envAt i hi iid).2.1 (envAt i hi iid).2.2)
+  ∃ ms, ValidHandleInterp tr ms ∧
+  ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → InterpretedEnv),
+    (∀ i (hi : i ≤ tr.length) iid,
+      let e := envAt i hi iid
+      let ds := settledDecls (tr.take i) ms iid
+      EnvWF e.env ∧
+      Realizes e.env e.roles ds ∧
+      (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
+        InspectAnswerHolds e.env e.roles ds (ms (j + 1) iid) ev) ∧
+      SubenvConsistent DependencyClosed ds) ∧
+    (∀ j (hj : j < tr.length) ev, tr[j]? = some ev →
+      let e := envAt (j + 1) hj ev.input
+      QueryAnswerHolds e.env e.roles (ms (j + 1) ev.input) ev) ∧
+    (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
+      i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
+      let e₀ := envAt i₀ hi₀ iid
+      let e₁ := envAt i hi iid
+      EnvExtends e₀.env e₀.roles e₁.env e₁.roles)
 
 /-- Non-vacuity witness showing that `runs` admits both an accepting check and a rejecting check.
 `runs` contains a transcript that builds `D : Type := Prop`, declares it `Ok` and flushes `Ok`, and one that
@@ -239,8 +249,8 @@ ones, the accepted declarations are realized by a well-formed environment in whi
 def ConsistentTranscript (tr : Transcript) : Prop :=
   ∃ ms, ValidHandleInterp tr ms ∧
     ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
-      StandardAxioms (settledDecls (tr.take i) ms iid) →
-      ∃ (ζ : Sigs) (E : Env ζ) (ρ : Roles E),
-        EnvWF E ∧ Realizes E ρ (settledDecls (tr.take i) ms iid) ∧ Consistent E
+      let ds := settledDecls (tr.take i) ms iid
+      StandardAxioms ds →
+      ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env
 
 end Leap.Statement

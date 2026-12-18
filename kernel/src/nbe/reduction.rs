@@ -445,7 +445,7 @@ impl Engine<'_> {
                 value: UNUSED,
             },
         );
-        let result = self.whnf_walk(v);
+        let result = self.whnf_walk(v, false);
         if !self.can_reclaim(checkpoint.vals.len(), &result) {
             self.admission.head = None;
         }

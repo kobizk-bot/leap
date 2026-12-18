@@ -444,6 +444,7 @@ derive_source_key Kernel.nbe.Engine.sparse_key_loop1
 derive_source_key Kernel.nbe.Engine.closed_loop_loop
 derive_source_key Kernel.nbe.Engine.finish_increment_pending_loop
 derive_source_key Kernel.nbe.Engine.whnf_walk_loop1
+derive_source_key Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_source_key Kernel.nbe.reduction.Engine.scoped_whnf_loop
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop1_loop1

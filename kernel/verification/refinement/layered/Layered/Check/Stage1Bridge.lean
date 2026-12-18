@@ -701,19 +701,13 @@ theorem neutralApp_retag {W : World} {S_new : Std.U32 → Bool} (hS1 : Stage1Wor
         rcases heq with ⟨rfl, rfl, _⟩; rfl
       | _ => simp [retagHead, retagClass] at heq
     | _ => simp [retagHead] at heq
-  refine ⟨?_, ?_⟩
-  · rintro ⟨n, us, k, hkn, hhd, hsp, ha⟩
-    have hh := hctor_inv hhd
-    have hargs : args = [] := by cases args <;> simp [retagSpine] at hsp; rfl
-    have ha' : a = .nat k := by cases a <;> simp [retagVal] at ha; subst ha; rfl
-    exact hna.1 ⟨n, us, k, hkn, hh, hargs, ha'⟩
-  · intro n us k hhd hsp ha
-    have hh := hctor_inv hhd
-    have hargs : args = [] := by cases args <;> simp [retagSpine] at hsp; rfl
-    have ha' : a = .nat k := by cases a <;> simp [retagVal] at ha; subst ha; rfl
-    have hci := hna.2 n us k hh hargs ha'
-    have hfn := hS1.not_new_of_cls_ne_ind hci (fun h => by cases h)
-    exact ⟨by rw [rekindWorld_cls_false hfn]; exact hci.1, hci.2⟩
+  intro n us k hhd hsp ha
+  have hh := hctor_inv hhd
+  have hargs : args = [] := by cases args <;> simp [retagSpine] at hsp; rfl
+  have ha' : a = .nat k := by cases a <;> simp [retagVal] at ha; subst ha; rfl
+  have hci := hna n us k hh hargs ha'
+  have hfn := hS1.not_new_of_cls_ne_ind hci (fun h => by cases h)
+  exact ⟨by rw [rekindWorld_cls_false hfn]; exact hci.1, hci.2⟩
 
 theorem projStuck_retag {W : World} {S_new : Std.U32 → Bool}
     {s : CVal} {n : Std.U32} {i : Nat} (hp : ProjStuck W s n i) :

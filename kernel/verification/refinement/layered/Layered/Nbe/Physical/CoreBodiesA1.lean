@@ -29,6 +29,6 @@ core_component_body Proof.Core.eval_app_loop5_loop0
 core_component_body Proof.Core.eval_app_loop5_loop1
 core_component_body Proof.Core.eval_app_loop5_loop2
 core_component_body Proof.Core.eval_app_loop5_loop3
-core_component_body Proof.Core.eval_app_loop0
 core_component_body Proof.Core.eval_app_loop1
+core_component_body Proof.Core.eval_app_loop0
 core_component_body Proof.Core.eval_app_loop2

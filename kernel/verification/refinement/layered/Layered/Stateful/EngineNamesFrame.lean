@@ -685,6 +685,7 @@ theorem Kernel.nbe.Engine.eval_const_head.names_kept : Kernel.nbe.Engine.eval_co
   simp only [scope_backend.PackedNode.unary, bind_ok] at call
   walk_names_external call
 derive_names_frame Kernel.nbe.Engine.native_count
+derive_names_frame Kernel.nbe.Engine.oversized_nat
 derive_names_frame Kernel.nbe.Engine.extend_loop
 derive_names_frame Kernel.nbe.Engine.exact_vars_loop0
 derive_names_frame Kernel.nbe.Engine.closed_loop_loop

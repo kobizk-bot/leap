@@ -115,6 +115,8 @@ src/LeapRefinement/Statement/Soundness.lean	def	choiceType
 src/LeapRefinement/Statement/Soundness.lean	def	quotSoundType
 src/LeapRefinement/Statement/Soundness.lean	def	StandardAxioms
 src/LeapRefinement/Statement/Soundness.lean	def	Consistent
+src/LeapRefinement/Statement/Soundness.lean	structure	InterpretedEnv
+src/LeapRefinement/Statement/Soundness.lean	def	SubenvConsistent
 src/LeapRefinement/Statement/Soundness.lean	def	SoundTranscript
 src/LeapRefinement/Statement/Soundness.lean	def	AdmitsAcceptingAndRejectingRuns
 src/LeapRefinement/Statement/Soundness.lean	def	ConsistentTranscript
@@ -238,14 +240,14 @@ src/LeapRefinement/Statement/MultiProcessSoundness.lean	def	ConsistentFamily
 layered/Layered/Theorem.lean	blob	da42236dbb2356e75c572b6e530dda93de194f5f
 layered/Layered/MultiProcessTheorem.lean	blob	ba3b3084dc02c200333c57c9b16d1d074b4021dc
 src/LeapRefinement/Statement/KernelAPI.lean	blob	0bc50a10d0f40df22aedfbf514a14713ac97dafd
-src/LeapRefinement/Statement/BuildPremises.lean	blob	c12b944653dfd3dc2fbcc37d7bf602968d596914
+src/LeapRefinement/Statement/BuildPremises.lean	blob	1706c571dfa1e405db302cc97e7fad2956ab5d14
 src/LeapRefinement/Statement/Reads.lean	blob	3eebfde3bfdafc76a1c55760bac0bb0e0901472e
 src/LeapRefinement/Statement/Realizes.lean	blob	f9578e475ccedc0c3e1b6b7958693cdd7e6769de
 src/LeapRefinement/Statement/Reading.lean	blob	614b416b16b4217ccff272f69575691d9271e55b
 src/LeapRefinement/Statement/AnswerHolds.lean	blob	412a3809bac42aed664f207c87590cf16464ac1d
-src/LeapRefinement/Statement/Soundness.lean	blob	d5381dbf6f968aae51f36d9455fd10f1f40dadbb
+src/LeapRefinement/Statement/Soundness.lean	blob	f66fd83b5df1d626e9400f84bd284a291de4de02
 src/LeapRefinement/Statement/Runs.lean	blob	aa414f2b3fa24adcda2224414b8ef6adf8fd019d
 src/LeapRefinement/Statement/Host.lean	blob	10f36149a138e742242e0018e15e7526e4a2547e
 src/LeapRefinement/Statement/MultiProcessAPI.lean	blob	e53555a9ebf6b9b7598484a4a7ac85614e0aae71
 src/LeapRefinement/Statement/MultiProcessHost.lean	blob	efe6002ae882e78656c2defd23219d833a1ad4f7
-src/LeapRefinement/Statement/MultiProcessSoundness.lean	blob	50e59abf58d50aff1a81f215abaab378c497ad99
+src/LeapRefinement/Statement/MultiProcessSoundness.lean	blob	f6fa208a6a7d9ca74dc1f6cbac505edf3cf0b420

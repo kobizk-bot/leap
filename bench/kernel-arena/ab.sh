@@ -87,11 +87,7 @@ build_pgo() {
     rm -f "$profile"/*.profraw
     elan run --install "$(cat verification/refinement/lean-toolchain)" leanexport Init.Prelude > "$pwork/init-prelude.ndjson"
     KERNEL_THREADS=1 "$target/pgo-generate/release/leap-kernel" < "$pwork/init-prelude.ndjson" >/dev/null
-    "$profdata" merge --text -o "$pwork/merged.txt" "$profile"
-    # Work around corrupted >1e9 IR-PGO counter blocks (log each dropped block and the max surviving counter).
-    awk 'BEGIN{RS=""; FS="\n"; ORS="\n\n"; kept_max=0; kept_str="0"; dropped=0} /^#/ {print; next} {vals=0; bad=0; bmax=0; bstr="0"; for (i=1; i<=NF; i++) {if ($i == "# Counter Values:") {vals=1; continue} if (vals && $i ~ /^[0-9]+$/) {v=$i+0; if (v > bmax) {bmax=v; bstr=$i} if (v > 1000000000) bad=1}} if (bad) {dropped++; printf "pgo-filter: dropped %s (max counter %s)\n", $1, bstr > "/dev/stderr"} else {if (bmax > kept_max) {kept_max=bmax; kept_str=bstr} print}} END{printf "pgo-filter: dropped %d block(s), max surviving counter %s\n", dropped, kept_str > "/dev/stderr"}' \
-      "$pwork/merged.txt" > "$pwork/clean.txt"
-    "$profdata" merge -o "$pwork/merged.profdata" "$pwork/clean.txt"
+    "$profdata" merge -o "$pwork/merged.profdata" "$profile"
     RUSTFLAGS="-Ctarget-cpu=native -Cprofile-use=$pwork/merged.profdata" cargo build --release --locked --target-dir "$target"
     cp "$target/release/leap-kernel" "$dest"
   ) > "$log" 2>&1 || return 1

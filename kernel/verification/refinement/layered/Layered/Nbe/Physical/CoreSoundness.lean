@@ -62,8 +62,8 @@ theorem core_body_step (W : World)
   eval_lam_args_loop := eval_lam_args_loop_step hc
   eval_lam_args := eval_lam_args_step hc
   eval_app := eval_app_step hc
-  eval_app_loop0 := eval_app_loop0_step hc
   eval_app_loop1 := eval_app_loop1_step hc
+  eval_app_loop0 := eval_app_loop0_step hc
   eval_app_loop2 := eval_app_loop2_step hc
   eval_app_loop3 := eval_app_loop3_step hc
   eval_app_loop4 := eval_app_loop4_step hc

@@ -137,6 +137,101 @@ mod tests {
     }
 
     #[test]
+    fn successor_scan_is_iterative_and_only_marks_complete_walks() {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
+        let wrapper = input.env.name("wrappedSucc");
+        let opaque = input.env.name("opaqueNat");
+        let mut en = Engine::new(
+            std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+        );
+        let succ = en.named(input.env.name_map()["Nat.succ"], &[]);
+        let zero = en.named(input.env.name_map()["Nat.zero"], &[]);
+        let stuck = en.push(Val::Neutral(Head::Const(opaque, List(0), Class::Opaque), 0));
+        let wrapped = en.push(Val::Neutral(Head::Const(wrapper, List(0), Class::Definition), 0));
+        en.s.unfolded.insert((wrapper, List(0)), succ);
+        en.limit_recursion(4);
+        let mut chain = zero;
+        for _ in 0..1200 {
+            chain = en.neutral_apply(succ, chain);
+        }
+        en.probe = Some(10);
+        assert!(en.as_nat(chain).is_err());
+        assert!(en.aborted);
+        en.aborted = false;
+        en.failure = None;
+        let mut cursor = chain;
+        for _ in 0..1200 {
+            let slot = &en.s.vals[cursor.0 as usize];
+            assert_eq!((slot.red, slot.whnf_or_domain), (NONE, NONE));
+            cursor = en.nat_predecessor(cursor);
+        }
+        for _ in 0..2 {
+            en.probe = Some(2048);
+            assert_eq!(en.as_nat(chain).ok().flatten(), Some(BigUint::from(1200u32)));
+        }
+        en.probe = None;
+        for tail in [zero, stuck] {
+            let mut root = tail;
+            for _ in 0..20_000 {
+                root = en.neutral_apply(wrapped, root);
+            }
+            let mut cursor = en.weak_head(root).unwrap();
+            // Peeling a validated chain needs no more head reduction steps.
+            en.probe = Some(0);
+            for _ in 0..20_000 {
+                assert_eq!(en.s.vals[cursor.0 as usize].red, STUCK);
+                let pred = en.nat_predecessor(cursor);
+                cursor = en.weak_head(pred).unwrap();
+            }
+            assert_eq!(cursor, tail);
+            en.probe = None;
+        }
+    }
+
+    #[test]
+    fn numeral_size_charges_whole_limbs_even_for_scalars() {
+        for (n, bytes) in [(0, 8), (1, 8), (u64::MAX, 8)] {
+            assert_eq!(numeral_bytes(&BigUint::from(n)), bytes);
+        }
+        for (bit, bytes) in [(64usize, 16), (127, 16), (128, 24)] {
+            assert_eq!(numeral_bytes(&(BigUint::one() << bit)), bytes);
+        }
+    }
+
+    #[test]
+    fn native_size_estimates_and_count_precedence() {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
+        let huge = 1u64 << 32;
+        for (op, base, count, reason) in [
+            ("Nat.pow", 2u64, NUMERAL_MAX_BYTES / 8 + 1, "maximum numeral size"),
+            ("Nat.pow", 2, huge, "32-bit unsigned integer"),
+            ("Nat.pow", 1, huge, "32-bit unsigned integer"),
+            ("Nat.pow", 0, huge, "32-bit unsigned integer"),
+            ("Nat.shiftLeft", 1, (NUMERAL_MAX_BYTES - 8) * 8, "size exceeds the maximum"),
+            ("Nat.shiftLeft", 1, huge, "32-bit unsigned integer"),
+        ] {
+            let f = input.t.constant(input.env.name_map()[op], &[]);
+            let a = input.t.node(Node::Nat(BigUint::from(base).into()));
+            let b = input.t.node(Node::Nat(BigUint::from(count).into()));
+            let partial = input.t.app(f, a);
+            let e = input.t.app(partial, b);
+            for _ in 0..2 {
+                let err = input.whnf_under(vec![], e, 0).unwrap_err();
+                assert!(matches!(err, crate::error::Error::Unsupported(_)) && err.to_string().contains(reason), "{err}");
+            }
+        }
+        let shift = input.t.constant(input.env.name_map()["Nat.shiftLeft"], &[]);
+        let zero = input.t.node(Node::Nat(BigUint::zero().into()));
+        let count = input.t.node(Node::Nat(BigUint::from(huge).into()));
+        let partial = input.t.app(shift, zero);
+        let expr = input.t.app(partial, count);
+        let result = input.whnf_under(vec![], expr, 0).unwrap();
+        assert_eq!(input.t.unpack(result), Node::Nat(BigUint::zero().into()));
+    }
+
+    #[test]
     fn native_gcd_and_pow_on_two_zeros() {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
         input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
@@ -282,6 +377,51 @@ mod tests {
     }
 
     #[test]
+    fn pending_additions_force_the_shared_operand_after_the_left() {
+        let mut environment = Environment::new();
+        let add = environment.name("Nat.add");
+        let rec = environment.name("rec");
+        let mut en = engine(&environment);
+        en.limit_recursion(4);
+        en.in_whnf = true;
+        let plus = en.push(Val::Neutral(Head::Const(add, List(0), Class::Definition), 0));
+        let recursor = Val::Neutral(Head::Const(rec, List(0), Class::Recursor), 0);
+        let one = en.nat(BigUint::one());
+        for by in [1u32, 0, 2] {
+            let rhs = en.push(recursor);
+            let value = en.nat(BigUint::from(by));
+            en.s.vals[rhs.0 as usize].red = value.0;
+            let mut root = en.push(recursor);
+            en.s.vals[root.0 as usize].red = one.0;
+            for _ in 0..20_000 {
+                let f = en.neutral_apply(plus, root);
+                let application = en.neutral_apply(f, rhs);
+                root = en.push(recursor);
+                en.s.vals[root.0 as usize].red = application.0;
+            }
+            for _ in 0..2 {
+                let operands = en.native_operands(Op::Add, add, root, rhs, true).ok().flatten();
+                assert_eq!(operands, Some((BigUint::from(1 + 20_000 * by), BigUint::from(by))));
+            }
+        }
+        // An unknown recursor fails if forced. A stuck left must skip it.
+        let rhs = en.push(recursor);
+        let left = en.push(recursor);
+        en.s.vals[left.0 as usize].red = STUCK;
+        assert!(matches!(en.native_operands(Op::Add, add, left, rhs, true), Ok(None)));
+        let child = en.push(recursor);
+        en.s.vals[child.0 as usize].red = one.0;
+        let f = en.neutral_apply(plus, child);
+        let application = en.neutral_apply(f, rhs);
+        let root = en.push(recursor);
+        en.s.vals[root.0 as usize].red = application.0;
+        assert!(en.native_operands(Op::Add, add, root, rhs, true).is_err());
+        assert_eq!(en.s.vals[child.0 as usize].whnf_or_domain, NONE);
+        assert_eq!(en.s.vals[application.0 as usize].red, NONE);
+        assert_eq!(en.s.vals[root.0 as usize].whnf_or_domain, NONE);
+    }
+
+    #[test]
     fn pending_increment_stamps_and_fallback_follow_the_operand_result() {
         let mut environment = Environment::new();
         let add = environment.name("add");
@@ -299,16 +439,16 @@ mod tests {
         let nonnumber = en.sort(0);
         let recursor = Val::Neutral(Head::Const(rec, List(0), Class::Recursor), 0);
         en.in_whnf = true;
-        for (reduct, expected) in [(Some(one), Some(2u32)), (Some(nonnumber), Some(7)), (None, None)] {
+        for (reduct, rhs, expected) in [(Some(one), one, Some(2u32)), (Some(one), nonnumber, Some(7)), (Some(nonnumber), one, Some(7)), (None, one, None)] {
             let child = en.push(recursor);
             if let Some(v) = reduct {
                 en.s.vals[child.0 as usize].red = v.0;
             }
             let f = en.neutral_apply(plus, child);
-            let application = en.neutral_apply(f, one);
+            let application = en.neutral_apply(f, rhs);
             let root = en.push(recursor);
             en.s.vals[root.0 as usize].red = application.0;
-            let result = en.increment_operand(root, add, one);
+            let result = en.increment_operand(root, add, rhs);
             if let Some(n) = expected {
                 let result_id = en.nat(BigUint::from(n));
                 assert_eq!(result.ok().flatten(), Some(BigUint::from(n)));

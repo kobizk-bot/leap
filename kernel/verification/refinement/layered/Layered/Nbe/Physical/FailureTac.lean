@@ -107,6 +107,22 @@ theorem fail_from_diag_plain {en en' : nbe.Engine} {d : error_ast.Error error.Di
   obtain ⟨f, hf, rfl⟩ := fail_engine_eq h
   exact EngineFailurePlain.of_some rfl (failure_of_diag hf)
 
+/-- The oversized-numeral refusal is a plain error. -/
+theorem oversized_nat_plain {en en' : nbe.Engine} {u : nbe.Fail}
+    (h : nbe.Engine.oversized_nat en = Result.ok (u, en')) : EngineFailurePlain en' := by
+  unfold nbe.Engine.oversized_nat at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact fail_from_diag_plain h
+
+/-- The oversized-numeral refusal changes the engine only by recording itself. -/
+theorem oversized_nat_post {W : World} {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {u : nbe.Fail}
+    (hinv : Inv W G Δ en) (h : nbe.Engine.oversized_nat en = Result.ok (u, en')) :
+    EnginePost W G Δ en en' G ∧ FailureIn W G Δ en' u := by
+  refine ⟨?_, FailureIn.of_plain (oversized_nat_plain h)⟩
+  unfold nbe.Engine.oversized_nat at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  exact EnginePost.of_fail hinv h
+
 /-- `Engine::decl` refuses only with a plain error. -/
 theorem engine_decl_err {en en' : nbe.Engine} {n : U32} {u : nbe.Fail}
     (h : nbe.Engine.decl en n = Result.ok (.Err u, en')) : EngineFailurePlain en' := by

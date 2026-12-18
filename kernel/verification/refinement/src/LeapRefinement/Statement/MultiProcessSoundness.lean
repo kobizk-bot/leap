@@ -348,29 +348,24 @@ between rollbacks, and realizes every dependency-closed part using only the stan
 well-formed consistent environment. -/
 def SoundProcessTranscript (F : List Transcript) (W : ArtifactProvenance F) (ms : Nat → Nat → InputId → HandleInterp)
     (importRen : Model.EventPos → Model.Renaming) (k : Nat) (tr : Transcript) : Prop :=
-  ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId →
-      Σ ζ : Metalean.Sigs, Σ E : Metalean.Env ζ, Roles E),
+  ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → InterpretedEnv),
     (∀ i (hi : i ≤ tr.length) iid,
-      let E := (envAt i hi iid).2.1
-      let ρ := (envAt i hi iid).2.2
-      Metalean.EnvWF E ∧
-      Realizes E ρ (settledDecls F W ms importRen k i iid) ∧
+      let e := envAt i hi iid
+      let ds := settledDecls F W ms importRen k i iid
+      Metalean.EnvWF e.env ∧
+      Realizes e.env e.roles ds ∧
       (∀ j ev, j < i → tr[j]? = some ev → ev.input? = some iid →
         SinceLastRollback tr iid j i →
-        InspectAnswerHolds E ρ (settledDecls F W ms importRen k i iid)
-          (ms k (j + 1) iid) ev) ∧
-      (∀ ds', ds'.Sublist (settledDecls F W ms importRen k i iid) →
-        DependencyClosed (settledDecls F W ms importRen k i iid) ds' →
-        StandardAxioms ds' →
-        ∃ (ζ' : Metalean.Sigs) (E' : Metalean.Env ζ') (ρ' : Roles E'),
-          Metalean.EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
+        InspectAnswerHolds e.env e.roles ds (ms k (j + 1) iid) ev) ∧
+      SubenvConsistent DependencyClosed ds) ∧
     (∀ j (hj : j < tr.length) ev iid, tr[j]? = some ev → ev.input? = some iid →
-      CallAnswerHolds (envAt (j + 1) hj iid).2.1 (envAt (j + 1) hj iid).2.2
-        (ms k (j + 1) iid) ev) ∧
+      let e := envAt (j + 1) hj iid
+      CallAnswerHolds e.env e.roles (ms k (j + 1) iid) ev) ∧
     (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid,
       i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
-      EnvExtends (envAt i₀ hi₀ iid).2.1 (envAt i₀ hi₀ iid).2.2
-        (envAt i hi iid).2.1 (envAt i hi iid).2.2)
+      let e₀ := envAt i₀ hi₀ iid
+      let e₁ := envAt i hi iid
+      EnvExtends e₀.env e₀.roles e₁.env e₁.roles)
 
 /-- Conclusion of the multi-process soundness theorem: single-session runs are non-vacuous, and
 every wired family of runs either has a BLAKE3 collision between committed sections or makes every
@@ -394,8 +389,8 @@ def ConsistentFamily (F : List Transcript) (W : ArtifactProvenance F) : Prop :=
     ValidFamilyInterp F W ms ∧
     ∀ (k : Nat) (tr : Transcript), F[k]? = some tr →
       ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
-        StandardAxioms (settledDecls F W ms importRen k i iid) →
-        ∃ (ζ : Metalean.Sigs) (E : Metalean.Env ζ) (ρ : Roles E),
-          Metalean.EnvWF E ∧ Realizes E ρ (settledDecls F W ms importRen k i iid) ∧ Consistent E
+        let ds := settledDecls F W ms importRen k i iid
+        StandardAxioms ds →
+        ∃ e : InterpretedEnv, Metalean.EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env
 
 end Leap.Statement.MultiProcess
