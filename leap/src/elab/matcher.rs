@@ -1109,10 +1109,58 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Lean 4.37's `unifyFloatValues`: replace each `Float`/`Float32` value pattern in the first column with
+    /// the first pattern denoting the same bit-pattern value so value patterns can be compared syntactically.
+    fn unify_float_values(&mut self, x: Expr, p: &Problem) -> R<Option<Problem>> {
+        let saved = self.m.lctx();
+        let lctx = self.m.mdecl(p.g).lctx;
+        self.m.set_lctx(lctx);
+        let ty = self.m.infer(x).and_then(|t| self.m.whnf_d(t));
+        let r = (|| -> R<Option<Problem>> {
+            let ty = ty?;
+            let float = self.m.n("Float");
+            let float32 = self.m.n("Float32");
+            if !matches!(self.m.st_ref().get(ty), E::Const(c, _) if c == float || c == float32) {
+                return Ok(None);
+            }
+            let mut reps: Vec<Expr> = Vec::new();
+            let mut alts = p.alts.clone();
+            let mut changed = false;
+            for alt in &mut alts {
+                if let Some(Pattern::Val(v)) = alt.patterns.first().copied() {
+                    let mut found = None;
+                    for &rep in &reps {
+                        if self.m.float_lit_values_eq(rep, v)? == Some(true) {
+                            found = Some(rep);
+                            break;
+                        }
+                    }
+                    if let Some(rep) = found {
+                        if rep != v {
+                            alt.patterns[0] = Pattern::Val(rep);
+                            changed = true;
+                        }
+                    } else {
+                        reps.push(v);
+                    }
+                }
+            }
+            if changed {
+                Ok(Some(Problem { g: p.g, vars: p.vars.clone(), alts, examples: p.examples.clone() }))
+            } else {
+                Ok(None)
+            }
+        })();
+        self.m.set_lctx(saved);
+        r
+    }
+
     /// Lean's `processValue`.
     fn process_value(&mut self, p: &Problem) -> R<Vec<Problem>> {
         let x = p.vars[0];
         let xs = p.vars[1..].to_vec();
+        let unified = self.unify_float_values(x, p)?;
+        let p = unified.as_ref().unwrap_or(p);
         let E::FVar(xid) = self.m.st_ref().get(x) else { unreachable!() };
         let values = self.collect_values(p);
         let trivially_complete = p.alts.last().is_some_and(|a| a.patterns.iter().all(|q| !Self::pattern_refutable(q)));
