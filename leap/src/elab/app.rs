@@ -173,7 +173,7 @@ pub(crate) struct TaskTerm {
     mvar_errors: super::mvar_errors::MVarErrors,
     may_postpone: bool,
     err_to_sorry: bool,
-    check_deprecated: bool,
+    check_deprecated: super::DeprecationCheck,
     tactic_recover: bool,
     heed_elab_as_elim: bool,
     depth: usize,
@@ -1097,7 +1097,7 @@ impl<C: Core> Elab<C> {
                 me.observe(base, overloaded, results, move |me| {
                     // `elabAppFn`'s `addTermInfo` for the function the identifier resolved to.
                     let component = (!fields.is_empty()).then_some(IdentComponent { index: 0, fields: Some(fields.len()) });
-                    me.check_term_deprecation(id, fe, component, true)?;
+                    me.check_term_deprecation(id, fe, component, crate::elab::lean_meta::DeprecationHint::Ident)?;
                     let info_stx = me.ident_component_syntax(id, component);
                     me.add_term_info(&info_stx, fe, expected, None, super::info_tree::Elaborator::Anonymous, false);
                     let e = me.elab_app_lvals(fe, lv, named2, args2, expected, explicit, ellipsis)?;
@@ -1140,7 +1140,7 @@ impl<C: Core> Elab<C> {
                         DottedResolution::Constant(c) => me.mk_const(c, levels)?,
                         DottedResolution::Local(x) => x,
                     };
-                    me.check_term_deprecation(reference, f, None, true)?;
+                    me.check_term_deprecation(reference, f, None, crate::elab::lean_meta::DeprecationHint::DotIdent)?;
                     me.add_term_info(reference, f, expected, None, super::info_tree::Elaborator::Anonymous, false);
                     let e = me.elab_app_lvals(f, lvals, named, args, expected, explicit, ellipsis)?;
                     if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
@@ -1242,10 +1242,6 @@ impl<C: Core> Elab<C> {
     }
 
     // Field notation.
-
-    pub(super) fn elab_app_lvals_pub(&mut self, f: Expr, lvals: Vec<LVal>) -> R<Expr> {
-        self.elab_app_lvals(f, lvals, Vec::new(), Vec::new(), None, false, false)
-    }
 
     /// Lean's `elabExplicitUnivs`: the levels of `.{us,*}`, right to left (`foldrM`), as auto-bound universes are
     /// bound in that order.
@@ -1414,7 +1410,7 @@ impl<C: Core> Elab<C> {
                         return Err(Ex::error(self.message_with_const(prefix, s, "` is private")));
                     }
                     let pf = self.with_ref(reference, |me| me.mk_const(fi.proj_fn, &levels))?;
-                    self.check_term_deprecation(reference, pf, component, false)?;
+                    self.check_term_deprecation(reference, pf, component, crate::elab::lean_meta::DeprecationHint::Field)?;
                     let proj_stx = self.ident_component_syntax(reference, component);
                     self.add_proj_term_info(&proj_stx, pf);
                     let np = match self.m.const_kind(base_s) {
@@ -1436,7 +1432,7 @@ impl<C: Core> Elab<C> {
                 LRes::Const(base_s, s, c, levels) => {
                     let f3 = if base_s != s { self.mk_base_projections(base_s, s, f)? } else { f };
                     let pf = self.with_ref(reference, |me| me.mk_const(c, &levels))?;
-                    self.check_term_deprecation(reference, pf, component, false)?;
+                    self.check_term_deprecation(reference, pf, component, crate::elab::lean_meta::DeprecationHint::Field)?;
                     let proj_stx = self.ident_component_syntax(reference, component);
                     self.add_proj_term_info(&proj_stx, pf);
                     if last {

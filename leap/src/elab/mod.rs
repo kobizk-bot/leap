@@ -330,6 +330,7 @@ pub struct SavedTermContext {
     options: crate::meta::Opts,
     decl_name: Name,
     level_names: Vec<Name>,
+    check_deprecated: DeprecationCheck,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -346,12 +347,58 @@ enum ImplicitLambda {
     Postpone,
 }
 
+/// Which uses of deprecated constants and syntax are reported (Lean's `Core.DeprecationCheck`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeprecationCheck {
+    /// Every use.
+    All,
+    /// Only uses at syntax the user wrote (original source info): the expansion of deprecated syntax, which is
+    /// reported as a whole.
+    UserWritten,
+    /// None.
+    None,
+}
+
+impl DeprecationCheck {
+    /// `Core.shouldCheckDeprecated ref`.
+    pub fn at(self, reference: &crate::syntax::Syntax) -> bool {
+        match self {
+            DeprecationCheck::All => true,
+            DeprecationCheck::UserWritten => matches!(reference.head_info(), Some(crate::syntax::Info::Orig { .. })),
+            DeprecationCheck::None => false,
+        }
+    }
+
+    /// `withoutCheckDeprecatedSynthetic`'s context.
+    pub fn synthetic(self) -> Self {
+        if self == DeprecationCheck::All { DeprecationCheck::UserWritten } else { self }
+    }
+
+    /// Lean's constructor index of the value.
+    pub fn lean_index(self) -> u8 {
+        match self {
+            DeprecationCheck::All => 0,
+            DeprecationCheck::UserWritten => 1,
+            DeprecationCheck::None => 2,
+        }
+    }
+
+    /// The value of Lean's constructor index `i`.
+    pub fn of_lean_index(i: u8) -> Self {
+        match i {
+            0 => DeprecationCheck::All,
+            1 => DeprecationCheck::UserWritten,
+            _ => DeprecationCheck::None,
+        }
+    }
+}
+
 /// The context an attribute is applied in: whether it is a declaration's own (its name generator, else the
 /// command's) and whether elaboration exports, which an attribute Lean applies after compilation runs in again.
 #[derive(Clone)]
 pub struct AttrCtx {
     pub decl_attrs: bool,
-    pub check_deprecated: bool,
+    pub check_deprecated: DeprecationCheck,
     pub aux_name_base: Name,
     pub aux_name_idx: usize,
     pub aux_name_parents: Vec<usize>,
@@ -379,6 +426,7 @@ struct SavedCommandWork {
     extern_decls: rustc_hash::FxHashSet<Name>,
     implemented_by: Vec<(Name, Name)>,
     decl_doc_lctx: Option<(crate::meta::Ctx, u64)>,
+    decl_attr_lists: rustc_hash::FxHashMap<(u32, u32), Syntax>,
 }
 
 /// A staged auxiliary registration. When its layer is suspended, the registration's value stays with the
@@ -545,7 +593,7 @@ pub struct Elab<C: Core> {
     mvar_errors: mvar_errors::MVarErrors,
     pub may_postpone: bool,
     pub(super) err_to_sorry: bool,
-    pub(super) check_deprecated: bool,
+    pub(super) check_deprecated: DeprecationCheck,
     /// `deprecatedSyntaxExt` of the module's environment: each deprecated syntax kind with its deprecation text, read
     /// at the first syntax step after the module begins and after each `deprecated_syntax` command.
     pub(super) deprecated_syntax: Option<rustc_hash::FxHashMap<Name, Option<std::rc::Rc<str>>>>,
@@ -695,6 +743,9 @@ pub struct Elab<C: Core> {
     /// `applyAttributesAt` under `withDeclName`): Lean code they run names its auxiliary declarations with the
     /// declaration's name generator.
     pub decl_attrs: bool,
+    /// The declaration attributes' lists (Lean's `Attribute.declAttrsStx?`): the `attributes` node each attribute
+    /// the user wrote in the command came from, by the source range of its syntax.
+    pub(in crate::elab) decl_attr_lists: rustc_hash::FxHashMap<(u32, u32), Syntax>,
     /// The constants added on a branch of their own (realizations, an asynchronous theorem and its
     /// auxiliaries), whose name prefixes do not become namespaces: the branch's namespace registrations are not kept.
     pub(in crate::elab) branch_decls: rustc_hash::FxHashSet<Name>,
@@ -849,9 +900,25 @@ impl<C: Core> Elab<C> {
         self.with_deprecation_context(attrs.iter().any(|attr| self.attr_named(attr, "deprecated")), f)
     }
 
+    /// `withoutCheckDeprecated` when `deprecated`: nothing deprecated is reported in `f`.
     pub(super) fn with_deprecation_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         let check = self.check_deprecated;
-        self.check_deprecated &= !deprecated;
+        if deprecated {
+            self.check_deprecated = DeprecationCheck::None;
+        }
+        let result = f(self);
+        self.check_deprecated = check;
+        result
+    }
+
+    /// `withoutCheckDeprecatedSynthetic` when `deprecated`, the context Lean elaborates a deprecated syntax kind's
+    /// elaborators and expansion in (`withDeprecationContextForSyntax`): only the syntax the user wrote in it is
+    /// reported, not the expansion of the deprecated syntax, which is reported as a whole.
+    pub(super) fn with_deprecated_syntax_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        let check = self.check_deprecated;
+        if deprecated {
+            self.check_deprecated = check.synthetic();
+        }
         let result = f(self);
         self.check_deprecated = check;
         result
@@ -993,7 +1060,7 @@ impl<C: Core> Elab<C> {
             mvar_errors: Default::default(),
             may_postpone: true,
             err_to_sorry: true,
-            check_deprecated: true,
+            check_deprecated: DeprecationCheck::All,
             deprecated_syntax: None,
             tactic_recover: true,
             tactic_lctx: None,
@@ -1052,6 +1119,7 @@ impl<C: Core> Elab<C> {
             aux_name_idx: 1,
             aux_name_parents: Vec::new(),
             decl_attrs: false,
+            decl_attr_lists: Default::default(),
             branch_decls: Default::default(),
             async_realized: Default::default(),
             async_log: Vec::new(),
@@ -2083,9 +2151,21 @@ impl<C: Core> Elab<C> {
     fn elab_term_step(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
         let scope = self.fresh_macro_scope();
         self.with_macro_scope(scope, |me| {
-            if me.check_deprecated {
-                me.check_deprecated_syntax(stx)?;
+            // `expandMacroReportingDeprecated?` and `reportDeprecatedSyntax`; the expansion and the elaborators then run
+            // in `withDeprecationContextForSyntax`.
+            let deprecated = me.deprecated_syntax_of(stx.kind())?.is_some();
+            if deprecated {
+                me.lean_check_deprecated_syntax(stx)?;
             }
+            me.with_deprecated_syntax_context(deprecated, |me| me.elab_term_expanded(stx, expected, catch_postpone, implicit_lambda))
+        })
+    }
+
+    /// `elabTermAux` past the deprecated syntax report: the macro expansion of `stx` elaborated in turn, else its
+    /// elaborators.
+    fn elab_term_expanded(&mut self, stx: &Syntax, expected: Option<Expr>, catch_postpone: bool, implicit_lambda: bool) -> R<Expr> {
+        let me = self;
+        {
             // `elabTermAux`'s `expandMacroImpl?`, before implicit lambdas and elaborators: the expansion elaborated in turn.
             if let Some(x) = me.term_macro_expansion(stx)? {
                 let el = info_tree::Elaborator::Anonymous;
@@ -2101,7 +2181,7 @@ impl<C: Core> Elab<C> {
             // A macro of the kind Lean would expand the term with is recorded, the native elaborator taking the term itself.
             me.record_term_macro(stx)?;
             me.elab_term_scoped(stx, expected, catch_postpone, implicit_lambda)
-        })
+        }
     }
 
     /// The expansion of the term `stx` by the latest macro of its kind that applies when the module or a dependency
@@ -2220,6 +2300,7 @@ impl<C: Core> Elab<C> {
             options: *self.m.opts(),
             decl_name: self.decl_name,
             level_names: self.level_names.clone(),
+            check_deprecated: self.check_deprecated,
         }
     }
 
@@ -2235,7 +2316,9 @@ impl<C: Core> Elab<C> {
         let decl = std::mem::replace(&mut self.decl_name, context.decl_name);
         let recover = std::mem::replace(&mut self.err_to_sorry, context.err_to_sorry);
         let reader = std::mem::replace(&mut self.term_reader, context.reader.clone());
+        let check = std::mem::replace(&mut self.check_deprecated, context.check_deprecated);
         let r = context.inherited_options.with(|| f(self));
+        self.check_deprecated = check;
         self.term_reader = reader;
         self.err_to_sorry = recover;
         self.decl_name = decl;

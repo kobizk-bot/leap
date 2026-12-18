@@ -568,7 +568,9 @@ impl<C: Core> Elab<C> {
         let t = self.q_app(eci, vec![struct_id]);
         let mods = self.q_mods(doc, vis, false);
         let def = self.q_def(mods, fn_id, extra, t, w, true);
-        self.q_elab(&def)
+        // The generated code sets every field, including deprecated ones: uses of deprecated fields in configuration
+        // syntax are reported when the configuration is elaborated (`Command.withoutCheckDeprecated`).
+        self.with_deprecation_context(true, |me| me.q_elab(&def))
     }
 
     /// `checkStruct`.
@@ -665,8 +667,7 @@ impl<C: Core> Elab<C> {
             for f in fields {
                 let mut key = prefix.to_vec();
                 key.extend(self.key_parts(f));
-                let proj = self.elab_app_lvals_pub(x, vec![super::app::LVal::Field(f, Vec::new(), None, Syntax::missing(), None)])?;
-                let proj = self.m.instantiate_mvars(proj);
+                let proj = self.mk_projection(x, f)?;
                 let proj_fn = self.m.st_ref().head_const(proj).ok_or_else(|| Ex::error("invalid projection"))?;
                 let key_name = self.m.st().names.of(&key.join("."));
                 if let Some(i) = st.to_omit.iter().position(|&n| n == key_name) {
@@ -897,8 +898,9 @@ impl<C: Core> Elab<C> {
                     return Ok(());
                 }
             };
+            // The generated code may refer to deprecated fields and constructors (`Command.withoutCheckDeprecated`).
             for c in cmds {
-                self.q_elab(&c)?;
+                self.with_deprecation_context(true, |me| me.q_elab(&c))?;
             }
         }
         Ok(())

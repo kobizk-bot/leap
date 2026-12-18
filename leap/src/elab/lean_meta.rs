@@ -10,6 +10,7 @@ mod cbv;
 mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
+pub(in crate::elab) use diagnostics::DeprecationHint;
 pub(in crate::elab) use do_handlers::DoOp;
 mod env;
 pub(crate) mod stock;
@@ -8204,7 +8205,16 @@ impl<C: Core> Elab<C> {
         let names = &mut self.m.st().names;
         let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do",
             "Lean.Parser.Term.precheckedQuot", "Lean.Parser.Tactic.quotSeq"].map(|s| names.of(s));
-        expand_go(self, &unexpanded, stx)
+        expand_go(self, &unexpanded, stx, false)
+    }
+
+    /// Lean's `expandMacrosReportingDeprecated`: `expand_term_macros`, each expansion made under its macro stack entry
+    /// and reporting the syntax it expands when its kind is deprecated (`expandMacroReportingDeprecated?`).
+    pub(crate) fn expand_term_macros_reporting_deprecated(&mut self, stx: &Stx) -> crate::meta::R<Stx> {
+        let names = &mut self.m.st().names;
+        let unexpanded = ["Lean.Parser.Term.byTactic", "Lean.Parser.Term.byTactic'", "Lean.Parser.Term.do",
+            "Lean.Parser.Term.precheckedQuot", "Lean.Parser.Tactic.quotSeq"].map(|s| names.of(s));
+        expand_go(self, &unexpanded, stx, true)
     }
 
     /// Pre-parsed declarations use their imported module's parser environment.
@@ -8742,17 +8752,25 @@ lean_rt::prim! {
     }
 }
 
-fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx) -> crate::meta::R<Stx> {
+fn expand_go<C: Core>(e: &mut Elab<C>, unexpanded: &[crate::name::Name], s: &Stx, report: bool) -> crate::meta::R<Stx> {
     use crate::syntax::{Node, Syntax};
     let Node::Node(k, args) = &*s.0 else { return Ok(s.clone()) };
     // A quotation elaborates its own antiquotations. Its quoted syntax retains command and term macros as data.
     if unexpanded.contains(k) || super::syntax_cmds::quot::is_quotation_kind(&e.m.st_ref().names, *k) {
         return Ok(s.clone());
     }
-    if let Some(expanded) = e.with_ref(s, |me| me.lean_meta_expand_macro(s).transpose())? {
-        return expand_go(e, unexpanded, &expanded);
+    let expanded = e.with_ref(s, |me| match me.lean_meta_expand_macro(s) {
+        Some(r) if report => me.check_deprecated_syntax(s).and(r).map(Some),
+        r => r.transpose(),
+    })?;
+    if let Some(expanded) = expanded {
+        return if report {
+            e.with_macro_stack_entry(s, &expanded, |e| expand_go(e, unexpanded, &expanded, report))
+        } else {
+            expand_go(e, unexpanded, &expanded, report)
+        };
     }
-    let args = args.iter().map(|a| expand_go(e, unexpanded, a)).collect::<Result<Vec<_>, _>>()?;
+    let args = args.iter().map(|a| expand_go(e, unexpanded, a, report)).collect::<Result<Vec<_>, _>>()?;
     Ok(Syntax::with_info(Node::Node(*k, args), s.1))
 }
 

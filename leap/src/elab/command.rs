@@ -190,6 +190,8 @@ pub struct HandlerScope {
     pub public: bool,
     pub exporting: bool,
     pub expose: bool,
+    /// The deprecation checks the command runs under (`applyDerivingHandlers`' `withoutCheckDeprecated`).
+    pub check_deprecated: super::DeprecationCheck,
     quotation: super::hygiene::HandlerQuotation,
 }
 
@@ -232,12 +234,14 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 impl<C: Core> Elab<C> {
     pub fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>) -> R<()> {
         let saved = (self.scope.ns, self.scope.meta, self.scope.public, self.scope.expose, self.exporting());
+        let check_deprecated = self.check_deprecated;
         if let Some(h) = &scope {
             self.scope.ns = h.namespace;
             self.scope.meta |= h.meta;
             self.scope.public = h.public;
             self.scope.expose = h.expose;
             self.set_exporting(h.exporting);
+            self.check_deprecated = h.check_deprecated;
         }
         let run = |me: &mut Self| match cmd {
             HandlerCommand::Elaborate(stx) => me.elab_command(&stx),
@@ -262,6 +266,7 @@ impl<C: Core> Elab<C> {
             let exporting;
             (self.scope.ns, self.scope.meta, self.scope.public, self.scope.expose, exporting) = saved;
             self.set_exporting(exporting);
+            self.check_deprecated = check_deprecated;
         }
         result
     }
@@ -348,7 +353,7 @@ impl<C: Core> Elab<C> {
         };
         let scope = HandlerScope {
             namespace: self.scope.ns, meta: self.scope.meta, public: self.scope.public, expose: self.scope.expose,
-            exporting: self.exporting(), quotation: self.handler_quotation(),
+            exporting: self.exporting(), check_deprecated: self.check_deprecated, quotation: self.handler_quotation(),
         };
         self.effects.commands.push((cmd, scope));
     }
@@ -457,6 +462,7 @@ impl<C: Core> Elab<C> {
             extern_decls: std::mem::take(&mut self.extern_decls),
             implemented_by: std::mem::take(&mut self.implemented_by),
             decl_doc_lctx: self.decl_doc_lctx.take(),
+            decl_attr_lists: std::mem::take(&mut self.decl_attr_lists),
         }
     }
 
@@ -470,6 +476,7 @@ impl<C: Core> Elab<C> {
         self.extern_decls = work.extern_decls;
         self.implemented_by = work.implemented_by;
         self.decl_doc_lctx = work.decl_doc_lctx;
+        self.decl_attr_lists = work.decl_attr_lists;
     }
 
     fn clear_command_work(&mut self) {
@@ -480,6 +487,7 @@ impl<C: Core> Elab<C> {
         self.class_def_checks.clear();
         self.inline_marks.clear();
         self.extern_decls.clear();
+        self.decl_attr_lists.clear();
         self.implemented_by.clear();
         self.decl_doc_lctx = None;
     }
@@ -723,7 +731,7 @@ impl<C: Core> Elab<C> {
         // `Lean.Parser.Command.InternalSyntax.without_check_deprecated` (Lean 4.37):
         // disables deprecation warnings while elaborating the inner command.
         if stx.node_kind() == Some(self.m.n("Lean.Parser.Command.InternalSyntax.without_check_deprecated")) {
-            let prev = std::mem::replace(&mut self.check_deprecated, false);
+            let prev = std::mem::replace(&mut self.check_deprecated, super::DeprecationCheck::None);
             let r = self.elab_nested_command(&stx.args()[1]);
             self.check_deprecated = prev;
             return r;
@@ -741,7 +749,7 @@ impl<C: Core> Elab<C> {
             self.push_scope(Name::ANON, ns)?;
             let r = (if dep_cmd2 {
                 self.take_macro_scopes(1);
-                let prev = std::mem::replace(&mut self.check_deprecated, false);
+                let prev = std::mem::replace(&mut self.check_deprecated, super::DeprecationCheck::None);
                 let res = self.elab_nested_command(&stx.args()[0]);
                 self.check_deprecated = prev;
                 res
@@ -834,7 +842,9 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_command(stx)) {
             return r;
         }
-        err(format!("command not supported: {}", self.m.st_ref().names.display(kind)))
+        // `elabCommand` with neither a macro nor an elaborator for the kind.
+        use crate::meta::msg_data::MsgData;
+        self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(kind), "` has not been implemented"])
     }
 
     /// `expandNamespacedDeclaration`: the command named `b` in `namespace A` with non-delimiting scopes.
@@ -1543,7 +1553,9 @@ impl<C: Core> Elab<C> {
                 let class = Syntax::node(self.m.n("Lean.Parser.Attr.class"), vec![]);
                 attributes.insert(0, Syntax::node(self.k.attr_instance, vec![Syntax::missing(), class]));
             }
-            attrs.push(self.elab_attr_instances(&attributes)?);
+            let insts = self.elab_attr_instances(&attributes)?;
+            self.record_decl_attrs(&mods.arg(1).arg(0), &insts);
+            attrs.push(insts);
             let name = self.file_decl_name(c)?;
             names.push(name);
         }
@@ -2405,6 +2417,23 @@ impl<C: Core> Elab<C> {
         Ok(instances)
     }
 
+    /// Lean's `elabDeclAttrs`: the attributes of `attrs`, a declaration's `attributes` node, each kept with the list
+    /// it came from (`declAttrsStx?`).
+    pub(super) fn elab_decl_attrs(&mut self, attrs: &Syntax) -> R<Vec<Syntax>> {
+        let insts = self.elab_attr_instances(attrs.arg(1).args())?;
+        self.record_decl_attrs(attrs, &insts);
+        Ok(insts)
+    }
+
+    /// Keep `attrs`, a declaration's `attributes` node, as the list of each of `insts` the user wrote.
+    pub(super) fn record_decl_attrs(&mut self, attrs: &Syntax, insts: &[Syntax]) {
+        for inst in insts {
+            if let Some(key) = decl_attr_key(&inst.arg(1)) {
+                self.decl_attr_lists.insert(key, attrs.clone());
+            }
+        }
+    }
+
     fn elab_attr_instance(&mut self, inst: &Syntax) -> R<Syntax> {
         self.with_exporting(false, |me| {
             if inst.arg(0).has_atom("scoped") && me.scope.ns.is_anon() {
@@ -2449,7 +2478,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn attr_syntax_name(&mut self, attr: &Syntax) -> Option<Name> {
+    pub(super) fn attr_syntax_name(&mut self, attr: &Syntax) -> Option<Name> {
         let kind = attr.kind_in(&mut self.m.st().names);
         if kind == self.m.n("Lean.Parser.Attr.simple") {
             let n = attr.arg(0).ident_name().unwrap_or(Name::ANON);
@@ -2620,11 +2649,20 @@ impl<C: Core> Elab<C> {
         // `applyAttributesCore` runs each handler in the visibility of its signature.
         let public = !inst.arg(0).has_atom("local") && !self.m.st_ref().names.is_private(decl);
         self.with_exporting(public, |me| me.with_ref(&inst.arg(1), |me| {
-            match me.apply_attr_core(decl, inst) {
+            match me.apply_attr_core(decl, inst).and_then(|()| me.check_decl_automation_attr(decl, inst)) {
                 Ok(()) => Ok(()),
                 Err(ex) => me.log_exception(ex),
             }
         }))
+    }
+
+    /// `applyAttributesCore` after a declaration attribute `inst` the user wrote: its report when it is an automation
+    /// attribute on a deprecated `decl` (`checkDeprecatedAutomationAttr`).
+    fn check_decl_automation_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
+        let attr = inst.arg(1);
+        let Some(list) = decl_attr_key(&attr).and_then(|key| self.decl_attr_lists.get(&key).cloned()) else { return Ok(()) };
+        let Some(name) = self.attr_syntax_name(&attr) else { return Ok(()) };
+        self.lean_check_decl_automation_attr(decl, name, &attr, &list)
     }
 
     fn apply_attr_core(&mut self, decl: Name, inst: &Syntax) -> R<()> {
@@ -3506,5 +3544,14 @@ mod tests {
         assert!(e.m.find(flat).is_some());
         assert!(e.m.find(preloaded).is_none());
         assert!(e.m.find(equation).is_none());
+    }
+}
+
+/// The key of a declaration attribute's syntax `attr` in `decl_attr_lists`: its source range (`getRange?`), when the
+/// user wrote it.
+pub(super) fn decl_attr_key(attr: &Syntax) -> Option<(u32, u32)> {
+    match attr.head_info()? {
+        crate::syntax::Info::Orig { pos, .. } => Some((pos, attr.tail_end()?)),
+        _ => None,
     }
 }
