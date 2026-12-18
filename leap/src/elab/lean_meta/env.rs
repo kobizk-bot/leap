@@ -12780,16 +12780,24 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
                     Ok(names)
                 })()
             }
-            6 => match decode_inductive(rt, d)? {
-                (lparams, InductParams::Index(nparams), types, unsafe_) => rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_),
-                (_, InductParams::Wide { small }, types, _) => {
-                    let ex = match rt.elab().wide_inductive_refusal(small, &types) {
-                        super::WideRefusal::Term(kind, name, e) => super::kernel_exception::decl_term_exception(rt, kind, name, e)?,
-                        super::WideRefusal::Other(text) => super::kernel_exception::exception_object(rt, None, &text)?,
+            6 => {
+                let (lparams, nparams, types, unsafe_) = decode_inductive(rt, d)?;
+                if let Some(refusal) = rt.elab().inductive_term_refusal(&types) {
+                    let ex = match refusal {
+                        super::InductRefusal::Term(kind, name, e) => super::kernel_exception::decl_term_exception(rt, kind, name, e)?,
+                        super::InductRefusal::Other(text) => super::kernel_exception::exception_object(rt, None, &text)?,
                     };
                     return Ok(Obj::ctor(0, [ex], 0));
                 }
-            },
+                match nparams {
+                    InductParams::Index(nparams) => rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_),
+                    InductParams::Wide { small } => {
+                        let text = rt.elab().wide_inductive_refusal(small, &types);
+                        let ex = super::kernel_exception::exception_object(rt, None, &text)?;
+                        return Ok(Obj::ctor(0, [ex], 0));
+                    }
+                }
+            }
             _ => Err(crate::meta::Ex::error("addDecl: an unknown kind of declaration")),
         };
         match added {
@@ -12825,14 +12833,19 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, nested_fron
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
     }
     let (lparams, nparams, types, unsafe_) = decode_inductive(rt, call.decl)?;
+    if let Some(refusal) = rt.elab().inductive_term_refusal(&types) {
+        let opts = lean_rt::calls::core_options(rt, call.ctx)?;
+        return match refusal {
+            super::InductRefusal::Term(kind, name, e) => super::kernel_exception::decl_term_error(rt, kind, name, e, opts.borrow()),
+            super::InductRefusal::Other(text) => super::kernel_exception::kernel_error(rt, None, &text, opts.borrow()),
+        };
+    }
     let nparams = match nparams {
         InductParams::Index(nparams) => nparams,
         InductParams::Wide { small } => {
             let opts = lean_rt::calls::core_options(rt, call.ctx)?;
-            return match rt.elab().wide_inductive_refusal(small, &types) {
-                super::WideRefusal::Term(kind, name, e) => super::kernel_exception::decl_term_error(rt, kind, name, e, opts.borrow()),
-                super::WideRefusal::Other(text) => super::kernel_exception::kernel_error(rt, None, &text, opts.borrow()),
-            };
+            let text = rt.elab().wide_inductive_refusal(small, &types);
+            return super::kernel_exception::kernel_error(rt, None, &text, opts.borrow());
         }
     };
     if let Err(e) = super::boundary::commit_command_aux(rt, call.ctx, call.state)? {
