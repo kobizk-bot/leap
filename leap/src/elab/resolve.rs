@@ -153,6 +153,7 @@ impl<C: Core> Elab<C> {
         let c = self.m.lctx();
         let mut projs: Vec<Name> = Vec::new();
         let mut cur = base;
+        let mut aux_decl: Option<(u32, Vec<Name>)> = None;
         while !cur.is_anon() {
             let given = self.review(cur, scopes);
             let indexed = self.m.ctx_find_name(c, given);
@@ -166,34 +167,39 @@ impl<C: Core> Elab<C> {
                 !full.is_anon() && self.m.st_ref().names.part(full) == part && self.m.local_fvar(c, x).is_some()
             });
             let local = if could_match_aux {
-                let mut longer = base;
-                let mut skip_aux = false;
-                while longer != cur {
-                    let given = self.review(longer, scopes);
-                    if self.resolve_global(given).iter().any(|(_, fs)| fs.is_empty()) {
-                        skip_aux = true;
-                        break;
-                    }
-                    longer = self.m.st_ref().names.prefix(longer);
-                }
                 let fvars = self.m.ctx_named(c);
-                self.find_local_decl(&fvars, cur, scopes, skip_aux)
+                self.find_local_decl(&fvars, cur, scopes)
             } else {
                 indexed
             };
             if let Some(x) = local {
-                return Some((self.m.st().fvar(x), projs));
+                let is_aux = matches!(self.m.fdecl(x).kind, crate::meta::LocalKind::AuxDecl(_))
+                    || self.aux_rec_name(x).is_some();
+                if !is_aux {
+                    return Some((self.m.st().fvar(x), projs));
+                }
+                if aux_decl.is_none() {
+                    aux_decl = Some((x, projs.clone()));
+                }
             }
             match self.m.st().names.part(cur) {
                 Part::Str(s) => {
                     let field = self.m.st().names.mk(Name::ANON, Part::Str(s));
                     projs.insert(0, field);
                 }
-                Part::Num(_) => return None,
+                Part::Num(_) => break,
             }
             cur = self.m.st().names.prefix(cur);
         }
-        None
+        let (x, projs) = aux_decl?;
+        if !projs.is_empty() {
+            // A global prefix is longer than the auxiliary declaration's iff it leaves fewer projections.
+            let full_given = self.review(base, scopes);
+            if self.resolve_global(full_given).iter().any(|(_, fs)| fs.len() < projs.len()) {
+                return None;
+            }
+        }
+        Some((self.m.st().fvar(x), projs))
     }
 
     /// Full name attached to an auxiliary declaration's Lean FVarId, shared by its context versions.
@@ -210,14 +216,14 @@ impl<C: Core> Elab<C> {
         self.aux_rec_decls.iter().find(|&&(y, _)| st.fvar_root(y) == root).map(|&(_, name)| name)
     }
 
-    /// `findLocalDecl?`: the latest local matching the name `base` with macro scopes `scopes`, then, unless
-    /// `skip_aux`, an auxiliary declaration of exactly that name.
-    fn find_local_decl(&mut self, fvars: &[(u32, Name)], base: Name, scopes: Option<Name>, skip_aux: bool) -> Option<u32> {
+    /// `findLocalDecl?`: the latest local matching the name `base` with macro scopes `scopes`, then
+    /// an auxiliary declaration of exactly that name.
+    fn find_local_decl(&mut self, fvars: &[(u32, Name)], base: Name, scopes: Option<Name>) -> Option<u32> {
         let given = self.review(base, scopes);
         for &(x, name) in fvars.iter().rev() {
             match self.aux_rec_name(x) {
                 Some(full) => {
-                    if !skip_aux && self.match_aux_rec_decl(name, full, base, scopes) {
+                    if self.match_aux_rec_decl(name, full, base, scopes) {
                         return Some(x);
                     }
                 }
@@ -227,9 +233,6 @@ impl<C: Core> Elab<C> {
                     }
                 }
             }
-        }
-        if skip_aux {
-            return None;
         }
         fvars.iter().rev().find(|&&(x, name)| self.aux_rec_name(x).is_some() && name == given).map(|&(x, _)| x)
     }
