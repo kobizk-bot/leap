@@ -3288,9 +3288,8 @@ pub fn enter_module<C: Core>(e: &Elab<C>, view: &[(crate::name::Name, bool)], or
     }
 }
 
-/// Advance the meta layer's import-lifetime plan in the build zygote after restoring `module`,
-/// and clear transient per-module state left behind if parser entries were pre-decoded so forked
-/// lanes do not inherit and CoW-drop it.
+/// Advance the import plan after restoring `module` in the zygote. Clear transient state from
+/// decoding keyed declarations so that forked lanes do not inherit it.
 pub fn on_zygote_restore<C: Core>(e: &Elab<C>, module: &str, warmed_keyed: bool) {
     if let Some(mut m) = Meta::<C>::enter_alone() {
         env::on_zygote_restore(&mut m.rt, module, warmed_keyed);
@@ -3374,8 +3373,8 @@ pub fn partial_fixpoint_eqn_info<C: Core>(
     Some(EqnInfo { decl_names, non_rec, perms, types, fun_types, values, lparams, fix_eq })
 }
 
-/// The planned target and scoped layer through which a zygote folds each hot scoped extension's imported state for its
-/// lanes ([`env::lifetimes::scoped_prefixes`]).
+/// Target views covering shared dependency images with parser entries. The zygote uses these
+/// views to prepare keyed declarations and source maps.
 pub fn parser_decode_cover_targets(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<u32> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
     env::lifetimes::parser_decode_cover_targets(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {
@@ -3384,6 +3383,8 @@ pub fn parser_decode_cover_targets(e: &Elab<crate::meta::Meta>, targets: &[u32])
     })
 }
 
+/// The planned target and scoped layer through which a zygote folds each hot scoped extension's imported state for its
+/// lanes ([`env::lifetimes::scoped_prefixes`]).
 pub fn scoped_prefixes(e: &Elab<crate::meta::Meta>, targets: &[u32]) -> Vec<(&'static str, u32, usize)> {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Vec::new() };
     env::lifetimes::scoped_prefixes(&mut meta.rt, e, targets).unwrap_or_else(|Trap(t)| {

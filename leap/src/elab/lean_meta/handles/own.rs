@@ -868,7 +868,7 @@ impl Objects {
             } else if previous.is_scalar() {
                 self.published.immutable::<false>(root, Ref::scalar(0), images, &mut self.persistent)
             } else {
-                // A published predecessor can reach mutable cells, e.g. lazy parser thunks.
+                // An escaped predecessor can reach mutable cells, e.g. lazy parser thunks.
                 // Diff it directly below, keeping shared subtrees unstable. A fresh proof
                 // of immutability would have to walk the shared parts as well.
                 false
