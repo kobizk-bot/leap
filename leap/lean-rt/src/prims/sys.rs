@@ -137,7 +137,7 @@ crate::prim! {
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
     mark_impure();
-    if t.is_shared_cell() || t.is_task_shared_thunk() { return force_shared_thunk(rt, t); }
+    if t.is_shared_cell() || t.is_task_shared_cell() { return force_shared_thunk(rt, t); }
     if let Some(v) = t.thunk_value_owned() { return Ok(v); }
     let f = t.thunk_take_local_closure();
     let v = rt.apply_obj::<Obj>(f, [Obj::scalar(0)])?;
@@ -418,8 +418,9 @@ crate::prim! {
 
 // `Runtime`: marks that tell Lean's runtime how a value is shared; one thread runs here.
 crate::prim! {
-    /// `Runtime.markMultiThreaded (a)`: `a`.
+    /// `Runtime.markMultiThreaded (a)`: share the value as for a scheduled task.
     pub(crate) fn mark_multi_threaded(rt, _t: Erased, a: Obj, _w: Erased) -> Obj {
+        a.borrow().mark_task_shared();
         Ok(a)
     }
 }

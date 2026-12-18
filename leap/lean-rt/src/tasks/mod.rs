@@ -764,10 +764,10 @@ fn unwatch<H: Host>(rt: &mut Rt<H>, task: Ref<'_>, fiber: usize) {
 fn submit<H: Host>(rt: &mut Rt<H>, kind: u8, source: Obj, f: Obj, priority: usize) -> R<Obj> {
     let ready = kind & START != 0 || value(rt, source.borrow())?.is_some();
     let wait_source = (!ready).then(|| source.clone());
-    if kind & SYNC == 0 {
-        f.borrow().mark_task_thunks_shared();
-    }
+    // Lean's alloc_task shares the whole action, including a pure source task and a
+    // synchronous continuation that had to wait for its source.
     let action = action(kind, source, f, priority);
+    action.borrow().mark_task_shared();
     let task = pending_task(rt, action);
     // A scheduled task starts from what its creator has now, whenever it runs; a synchronous continuation runs in
     // the task that resolves its source.

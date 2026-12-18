@@ -612,7 +612,7 @@ fn relocate_to<const REJECT_MUTABLE: bool, const SELF_ONLY: bool>(
                         *slot = fix_ptr(p)?;
                     }
                 }
-                sz = (*o).cs_sz as usize;
+                sz = (*o).size() as usize;
             } else {
                 let r_o = Ref::from_word(o as u64);
                 match t {
@@ -674,7 +674,7 @@ fn for_each_object(r: &Region, mut f: impl FnMut(O, u8) -> bool) {
             let o: O = std::ptr::with_exposed_provenance_mut(next);
             let r_o = Ref::from_word(o as u64);
             let t = tag(o);
-            let sz = if t <= MAX_CTOR_TAG { (*o).cs_sz as usize } else {
+            let sz = if t <= MAX_CTOR_TAG { (*o).size() as usize } else {
                 match t {
                     ARRAY => 24 + 8 * r_o.array_cap(),
                     SCALAR_ARRAY => 24 + (((*o).other & !LINEAR_MARK) as usize) * r_o.array_cap(),
@@ -1103,7 +1103,7 @@ impl Compactor {
                     match t {
                         _ if t <= MAX_CTOR_TAG => {
                             let n = (*o).other as usize;
-                            let size = (*o).cs_sz as usize;
+                            let size = (*o).size() as usize;
                             if n == 0 {
                                 let wlen = (size + 7) >> 3;
                                 let words: &mut [u64] = if wlen <= buf.len() {
@@ -1112,7 +1112,7 @@ impl Compactor {
                                     scratch.resize(wlen, 0);
                                     &mut scratch[..wlen]
                                 };
-                                words[0] = pack_header((*o).cs_sz, (*o).other, t);
+                                words[0] = pack_header((*o).size(), (*o).other, t);
                                 if size > 8 {
                                     words[wlen - 1] = 0;
                                     let dst = words.as_mut_ptr().cast::<u8>().add(8);
@@ -1381,7 +1381,7 @@ impl Compactor {
                                 scratch.resize(wlen, 0);
                                 &mut scratch[..wlen]
                             };
-                            words[0] = pack_header((*f.o).cs_sz, (*f.o).other, f.tag);
+                            words[0] = pack_header((*f.o).size(), (*f.o).other, f.tag);
                             words[1..1 + n].copy_from_slice(&child_vals[..n]);
                             let scalar = 8 + 8 * n;
                             if size > scalar {
