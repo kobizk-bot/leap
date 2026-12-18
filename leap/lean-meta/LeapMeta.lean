@@ -4033,7 +4033,7 @@ inductive StructureTracePart where
   | goal (e : Expr)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
-  | .text s => return m!"{s}"
+  | .text s => return .ofFormat (format s)
   | .name n => return m!"{n}"
   | .constName n => return .ofConstName n
   | .names ns => return m!"{ns.toList}"

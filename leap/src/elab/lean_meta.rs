@@ -486,7 +486,7 @@ impl<C: Core> TaskContext<C> {
                 realizing: h.realizing.clone(),
                 command: h.command,
                 command_aux: h.command_aux,
-                branch_view: crate::meta::BranchState { view: h.exts.none_hidden(), aux_revision: 0 },
+                branch_view: crate::meta::BranchState { view: h.exts.none_hidden(), aux_revision: 0, found: None },
                 adds_native: h.adds_native.clone(),
                 eval_envs: h.eval_envs.clone(),
                 eval_envs_held: held,
@@ -3637,8 +3637,8 @@ pub(super) fn enter_caller<C: Core, S: env::EnvState>(rt: &mut Rt<MetaHost<C>>, 
 }
 
 /// The end of the native work `enter_caller` began: the view `outer` again.
-pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, mut outer: crate::meta::BranchState) {
-    rt.elab().m.swap_branch_view(&mut outer);
+pub(super) fn leave_caller<C: Core>(rt: &mut Rt<MetaHost<C>>, outer: crate::meta::BranchState) {
+    rt.elab().m.leave_branch_view(outer);
 }
 
 /// Constants of `names` that the engine's view hides (`enter_caller`), which the work adds again in the caller's

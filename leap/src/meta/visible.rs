@@ -573,9 +573,11 @@ impl Meta {
                 self.info.red.add_extra(None, *name, crate::info::Red::from_record(status));
             }
             // An answer found before the constant existed is still valid; others may have unfolded it, or not.
-            match self.env.index_of(*name) {
-                Some(i) if self.xcache.red_version == red_before => self.xcache.keep_older_than(i),
-                _ => self.xcache.clear_answers(),
+            if self.xcache.red_version == red_before {
+                let cut = self.env.index_of(*name).unwrap_or_else(|| self.env.len());
+                self.xcache.keep_older_than(cut);
+            } else {
+                self.xcache.clear_answers();
             }
             self.xcache.red_version = self.info.red.version();
             self.xcands.clear();

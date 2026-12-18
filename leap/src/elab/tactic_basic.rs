@@ -1192,7 +1192,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_contradiction(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         if !self.contradiction_core(g)? {
-            return err("contradiction: failed");
+            return self.throw_tactic_ex("contradiction", g, MsgData::Text(String::new()));
         }
         goals.remove(0);
         Ok(())

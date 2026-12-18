@@ -476,10 +476,6 @@ impl Meta {
         })();
         self.searching -= 1;
         let mut deps = std::mem::replace(&mut self.synth.deps, outer_deps);
-        deps.finalize();
-        if self.searching > 0 {
-            self.synth.merge_deps(&deps);
-        }
         let searched_hidden = self.searched_hidden.replace(outer_hidden || self.searched_hidden.get());
         self.depth -= 1;
         self.level_assign_depth = level_assign_depth;
@@ -488,8 +484,21 @@ impl Meta {
         let (abst, summary) = r?;
         let result = match &abst {
             None => None,
-            Some(c) => self.apply_abstract(ty, c)?,
+            Some(c) => {
+                // `apply_abstract` unifies `outParam`s against the goal and may consult unification hints.
+                let outer_deps2 = std::mem::take(&mut self.synth.deps);
+                self.searching += 1;
+                let ar = self.apply_abstract(ty, c);
+                self.searching -= 1;
+                let apply_deps = std::mem::replace(&mut self.synth.deps, outer_deps2);
+                deps.merge(&apply_deps);
+                ar?
+            }
         };
+        deps.finalize();
+        if self.searching > 0 {
+            self.synth.merge_deps(&deps);
+        }
         let cache_val = match (&abst, result) {
             (None, _) => Some(None),
             (Some(c), Some(res)) if c.num_mvars == 0 && c.lparams.is_empty() && !has_outs => {
@@ -2413,7 +2422,7 @@ mod tests {
         m.env.push(Const { name: instance, lparams: vec![], ty: first_type, kind: Kind::Axiom, unsafe_: false });
         let value = m.st.cnst(instance, &[]);
         let first_key = m.synth_alpha_key(first_type);
-        m.synth.cache.insert((m.synth.view, vec![], first_key, 0, m.synth_cache_flags()), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
+        m.synth.cache.insert((m.synth.view, vec![], first_key, 0, m.synth_cache_flags()), (Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }), SynthDeps::default()));
         assert_eq!(m.synth_instance(second_type).unwrap(), Some(value));
         assert_eq!(m.table_key(first_type), m.table_key(second_type));
         let different = m.st.lam(y, BI::Default, prop, prop);
@@ -2437,12 +2446,12 @@ mod tests {
         assert_eq!(outside, m.synth_cache_flags());
         let prop = m.st.prop();
         let outer = (m.synth.view, vec![], prop, 0, outside);
-        m.synth.cache.insert(outer.clone(), None);
+        m.synth.cache.insert(outer.clone(), (None, SynthDeps::default()));
         let saved = m.enter_zeta_tracking();
         assert!(m.synth.cache.is_empty());
         let bvar = m.st.bvar(0);
         let inner = (m.synth.view, vec![], bvar, 0, outside);
-        m.synth.cache.insert(inner.clone(), None);
+        m.synth.cache.insert(inner.clone(), (None, SynthDeps::default()));
         m.exit_zeta_tracking(saved);
         assert!(m.synth.cache.contains_key(&outer) && !m.synth.cache.contains_key(&inner));
     }

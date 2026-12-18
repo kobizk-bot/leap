@@ -226,7 +226,7 @@ impl Meta {
             unification_hint_scope: self.unification_hint_scope.clone(),
             hint_overlay: self.hint_overlay.clone(),
             pending: self.kernel_pending.clone(), aux: self.aux.len(), limit: self.environment_limit,
-            branch: super::BranchState { view: self.branch_view.clone(), aux_revision: self.branch_aux_revision },
+            branch: super::BranchState { view: self.branch_view.clone(), aux_revision: self.branch_aux_revision, found: None },
             overlay: self.overlay_entries.iter().map(Vec::len).collect(),
             journals: self.entry_journals.clone(),
         }

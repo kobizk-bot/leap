@@ -163,7 +163,9 @@ impl<C: Core> Elab<C> {
         let name = self.eq_like_name(owner, "eq_def");
         if self.memoized_realization(name).is_some() && let Some(decl) = self.m.find(name).cloned() {
             self.note_replay(name);
-            self.warn_if_realization_uses_sorry(&decl)?;
+            if !self.branch_realized.contains(&name) {
+                self.warn_if_realization_uses_sorry(&decl)?;
+            }
             Ok(Some(name))
         } else {
             self.unfold_eqn_for(owner, true)

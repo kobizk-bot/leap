@@ -1690,6 +1690,10 @@ pub type BranchView = std::sync::Arc<rustc_hash::FxHashMap<Name, Option<u32>>>;
 pub struct BranchState {
     pub(crate) view: BranchView,
     pub(crate) aux_revision: u64,
+    /// Lookup set saved when switching across distinct branch views, so lookups made under a
+    /// different view (e.g. a temporary `_eval` decl) do not pollute `XEntry.found` in a branch
+    /// view where that decl is hidden.
+    pub(crate) found: Option<Found>,
 }
 
 pub struct Meta {
@@ -2609,7 +2613,7 @@ impl Meta {
     /// Work for Lean code with view `view` from now on; the view before. What the engine found and cached under
     /// another view is stale.
     pub fn replace_branch_view(&mut self, view: BranchView) -> BranchState {
-        let mut saved = BranchState { view, aux_revision: self.aux.revision() };
+        let mut saved = BranchState { view, aux_revision: self.aux.revision(), found: None };
         self.swap_branch_view(&mut saved);
         saved
     }
@@ -2619,7 +2623,7 @@ impl Meta {
     pub(crate) fn xcache_stored(&self) -> u64 { self.xcache.stored }
     pub(crate) fn xcache_keep_stored_by(&mut self, stored: u64) { self.xcache.keep_stored_by(stored); }
     pub(crate) fn refresh_branch_view(&mut self, view: BranchView) {
-        let mut saved = BranchState { view, aux_revision: self.branch_aux_revision };
+        let mut saved = BranchState { view, aux_revision: self.branch_aux_revision, found: None };
         self.swap_branch_view(&mut saved);
     }
 
@@ -2631,9 +2635,30 @@ impl Meta {
             self.synth.clear_answers();
             self.synth.clear_scope_caches();
         }
+        if saved.found.is_some() || changed {
+            let next = saved.found.take().unwrap_or_default();
+            let prev = std::mem::replace(&mut self.found, next);
+            saved.found = Some(prev);
+            for slot in self.recent_finds.iter() { slot.set(Name::ANON); }
+        }
         self.branch_viewing = !saved.view.is_empty();
         std::mem::swap(&mut self.branch_view, &mut saved.view);
         std::mem::swap(&mut self.branch_aux_revision, &mut saved.aux_revision);
+    }
+
+    /// Leave a branch view entered by `replace_branch_view`, restoring the outer view and merging
+    /// lookups made inside the branch view into the outer `Found` set without polluting the branch's
+    /// own `Found` set.
+    pub fn leave_branch_view(&mut self, mut saved: BranchState) {
+        self.swap_branch_view(&mut saved);
+        if let Some(inner_found) = saved.found {
+            let inner = inner_found.borrow();
+            if !inner.names.is_empty() || inner.aux {
+                let mut outer = self.found.borrow_mut();
+                outer.aux |= inner.aux;
+                outer.names.extend(inner.names.iter().copied());
+            }
+        }
     }
 
     pub(crate) fn select_kernel_branch(&mut self) {

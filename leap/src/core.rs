@@ -115,6 +115,7 @@ pub trait Core: 'static {
     /// See `Meta::replace_branch_view`.
     fn replace_branch_view(&mut self, hidden: crate::meta::BranchView) -> crate::meta::BranchState;
     fn swap_branch_view(&mut self, saved: &mut crate::meta::BranchState);
+    fn leave_branch_view(&mut self, saved: crate::meta::BranchState);
     /// See `Meta::finds_imported`.
     fn finds_imported(&self, n: Name) -> bool;
     /// See `Meta::find_revision`.
@@ -963,6 +964,9 @@ impl Core for Meta {
     }
     fn swap_branch_view(&mut self, saved: &mut crate::meta::BranchState) {
         Meta::swap_branch_view(self, saved)
+    }
+    fn leave_branch_view(&mut self, saved: crate::meta::BranchState) {
+        Meta::leave_branch_view(self, saved)
     }
     fn branch_take_up(&mut self, n: Name) {
         Meta::branch_take_up(self, n)
