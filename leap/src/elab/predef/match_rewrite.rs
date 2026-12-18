@@ -123,11 +123,11 @@ impl<C: Core> Elab<C> {
             }
             let ht = self.m.instantiate_mvars(self.m.mdecl(id).ty);
             let ok = if self.is_eqn_thm_hypothesis(ht)? {
-                self.assumption_for(id, ht)?
+                self.assumption_for(id)?
             } else if self.match_eq(ht)?.is_some() {
-                self.assumption_for(id, ht)? || self.refl_for(id, ht)?
+                self.assumption_for(id)? || self.refl_for(id, ht)?
             } else if self.m.st_ref().const_name(self.m.st_ref().app_fn(ht)) == Some(heq) {
-                self.assumption_for(id, ht)? || self.refl_for(id, ht)? || self.heq_of_eq_assumption_for(id, ht)?
+                self.assumption_for(id)? || self.refl_for(id, ht)? || self.heq_of_eq_assumption_for(id)?
             } else {
                 true
             };
@@ -183,80 +183,41 @@ impl<C: Core> Elab<C> {
     }
 
     /// `MVarId.assumption`: a local of the type assigned to the goal `g`.
-    fn assumption_for(&mut self, g: u32, t: Expr) -> R<bool> {
-        let lctx = self.m.mdecl(g).lctx;
-        for x in self.m.ctx_fvars(lctx).into_iter().rev() {
-            let xt = self.m.fdecl(x).ty;
-            if self.m.is_def_eq(xt, t)? {
-                let xe = self.m.st().fvar(x);
-                self.m.assign(g, xe);
-                return Ok(true);
-            }
+    /// `MVarId.assumption`, as `<|>` uses it: whether it closed `g`.
+    fn assumption_for(&mut self, g: u32) -> R<bool> {
+        match self.assumption(g) {
+            Ok(()) => Ok(true),
+            Err(ex) if ex.is_runtime() => Err(ex),
+            Err(_) => Ok(false),
         }
-        Ok(false)
     }
 
-    /// `MVarId.refl` and `MVarId.hrefl`: the goal `a = b` (`a ≍ b`) closed by reflexivity when its sides are
-    /// definitionally equal.
+    /// `MVarId.refl` for an `Eq` goal (its sides compared directly) and `MVarId.hrefl` (`apply HEq.refl`, leaving no
+    /// goals) for an `HEq` goal.
     fn refl_for(&mut self, g: u32, t: Expr) -> R<bool> {
         let (f, args) = self.m.st_ref().app_args(t);
-        let heq = self.m.n("HEq");
-        let (alpha, a, b, is_heq) = match self.m.st_ref().const_name(f) {
-            Some(n) if n == heq && args.len() == 4 => {
-                // `MVarId.hrefl`: `apply HEq.refl`, which unifies `HEq α a α a` with the target, so the types are
-                // compared as implicit arguments (`isDefEqArgs`' transparency bump), and then `a` with `b`.
-                let u = self.m.get_level(args[0])?;
-                let refl_ty = self.mk_const_app("HEq", &[u], &[args[0], args[1], args[0], args[1]]);
-                if !self.m.is_def_eq(refl_ty, t)? {
-                    return Ok(false);
-                }
-                let p = self.mk_const_app("HEq.refl", &[u], &[args[0], args[1]]);
-                self.m.assign(g, p);
-                return Ok(true);
-            }
-            _ => match self.match_eq(t)? {
-                Some((alpha, a, b)) => (alpha, a, b, false),
-                None => return Ok(false),
-            },
-        };
+        if args.len() == 4 && self.m.st_ref().const_name(f) == Some(self.m.n("HEq")) {
+            return Ok(self.try_congr_const(g, "HEq.refl", |goals| goals.is_empty())?.is_some());
+        }
+        let Some((alpha, a, b)) = self.match_eq(t)? else { return Ok(false) };
         if !self.m.is_def_eq(a, b)? {
             return Ok(false);
         }
         let u = self.m.get_level(alpha)?;
-        let p = self.mk_const_app(if is_heq { "HEq.refl" } else { "Eq.refl" }, &[u], &[alpha, a]);
+        let p = self.mk_const_app("Eq.refl", &[u], &[alpha, a]);
         self.m.assign(g, p);
         Ok(true)
     }
 
-    /// Lean 4.37 `(← h.heqOfEq).assumption`: if `t` is `HEq α a β b` with `α =?= β`, try to close `g`
-    /// with `heq_of_eq h` for a local `h : a = b`.
-    fn heq_of_eq_assumption_for(&mut self, g: u32, t: Expr) -> R<bool> {
-        let (f, args) = self.m.st_ref().app_args(t);
-        if self.m.st_ref().const_name(f) != Some(self.m.n("HEq")) || args.len() != 4 {
-            return Ok(false);
+    /// `(← h.heqOfEq).assumption`: `apply heq_of_eq` where it leaves one goal, then `assumption`, undone unless it
+    /// closes the goal.
+    fn heq_of_eq_assumption_for(&mut self, g: u32) -> R<bool> {
+        let saved = self.save_elab();
+        let g2 = self.heq_of_eq(g)?;
+        if self.assumption_for(g2)? {
+            return Ok(true);
         }
-        let s = self.m.save();
-        let (alpha, a, b) = (args[0], args[1], args[3]);
-        // `apply heq_of_eq` unifies `HEq α a α b` with the target: the types as implicit arguments.
-        let u = self.m.get_level(alpha)?;
-        let pattern = self.mk_const_app("HEq", &[u], &[alpha, a, alpha, b]);
-        if !self.m.is_def_eq(pattern, t)? {
-            self.m.restore(s);
-            return Ok(false);
-        }
-        let eq_ty = self.mk_eq(a, b)?;
-        let lctx = self.m.mdecl(g).lctx;
-        for x in self.m.ctx_fvars(lctx).into_iter().rev() {
-            let xt = self.m.fdecl(x).ty;
-            if self.m.is_def_eq(xt, eq_ty)? {
-                let u = self.m.get_level(alpha)?;
-                let xe = self.m.st().fvar(x);
-                let p = self.mk_const_app("heq_of_eq", &[u], &[alpha, a, b, xe]);
-                self.m.assign(g, p);
-                return Ok(true);
-            }
-        }
-        self.m.restore(s);
+        self.restore_elab(&saved);
         Ok(false)
     }
 
