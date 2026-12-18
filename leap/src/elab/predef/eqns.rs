@@ -1048,7 +1048,8 @@ mod equation_finalizer_tests {
         let unk = e.m.n("unknown_applied_fn");
         let unk_c = e.m.st.cnst(unk, &[]);
         let lhs = e.m.st.app(unk_c, x);
-        let eq_c = e.m.st.cnst(e.m.k.eq, &[crate::level::Level(1)]);
+        let one = e.m.st.lv.succ(crate::level::LevelStore::ZERO);
+        let eq_c = e.m.st.cnst(e.m.k.eq, &[one]);
         let goal_ty = e.m.st.apps(eq_c, &[nat, lhs, x]);
         let mv = e.m.new_mvar(goal_ty, crate::meta::MKind::SyntheticOpaque);
         let g = e.mvar_id(mv);
