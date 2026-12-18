@@ -1443,7 +1443,8 @@ theorem consistent_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Hand
     ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
       let ds := settledDecls (tr.take i) ms iid
       StandardAxioms ds →
-      ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env := by
+      ∃ e : InterpretedEnv,
+        EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env ∧ HasSetModel e.env := by
   obtain ⟨chain, hTI, -⟩ := trace_sim_core tr ms k tids hinit hstep
   intro i hi iid
   dsimp only
@@ -1453,12 +1454,12 @@ theorem consistent_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Hand
       ((k i iid).entries.take (settledCount (settledDeclsState (tr.take i) ms iid).decls)).map
         (·.decl) := hs.accepted_eq
   rw [hacc] at hax ⊢
-  obtain ⟨ζ, E, ρ, hwf, hreal, hcon⟩ :=
+  obtain ⟨ζ, E, ρ, hwf, hreal, hcon, hmod⟩ :=
     consistent_of_whole (inv_take (inv_entries hinv) _)
       (fun e he => by
         rw [← checkedPrefix_take hs.settledLeChecked] at he
         exact pred_of_mem_takeWhile he)
       hax
-  exact ⟨⟨ζ, E, ρ⟩, hwf, hreal, hcon⟩
+  exact ⟨⟨ζ, E, ρ⟩, hwf, hreal, hcon, hmod⟩
 
 end Leap.Statement

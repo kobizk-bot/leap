@@ -2433,21 +2433,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let text = std::fs::read(file).map(|b| crlf_to_lf(decode_lossy_utf8(&b)));
     let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
-    if let Some(reason) = cx.e.m.import_conflict() {
-        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
-    }
     let text = match text {
         Ok(t) => t,
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
     };
-    let i0 = crate::instr::count_with_workers();
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-        if let Err(reason) = kernel.begin_module(cx.e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
-            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
-        }
-    }
-    stages.check += crate::instr::count_with_workers() - i0;
     let e = &mut cx.e;
     let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
@@ -2464,6 +2453,32 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     e.new_file(name, header.to_syntax().has_atom("module"));
     e.file_text = fe.file.src.clone();
     e.file_lines.clone_from(&fe.file.lines);
+    // Lean's frontend stops at a header whose parse logged errors: they are the module's messages, and neither its
+    // imports nor its commands are processed. The messages are positioned in the file without importing anything.
+    if !fe.file.errors.is_empty() {
+        if let Err(reason) = crate::elab::lean_meta::diagnostic_file(e, &file.to_string_lossy(), &text) {
+            return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason };
+        }
+        for (pos, end, msg) in std::mem::take(&mut fe.file.errors) {
+            if let Err(x) = e.log_parse_error(pos, end, msg) {
+                return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason: message(e, x) };
+            }
+        }
+        let errors = e.command_logged_errors();
+        return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason: errors.join("\n") };
+    }
+    // Lean's environment construction finds a declaration two imports both define, once the header is processed.
+    if let Some(reason) = e.m.import_conflict() {
+        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
+    }
+    let i0 = crate::instr::count_with_workers();
+    if let Some(kernel) = &mut e.m.kernel {
+        let modules = e.m.modules.as_ref().expect("the build's modules");
+        if let Err(reason) = kernel.begin_module(e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    stages.check += crate::instr::count_with_workers() - i0;
     if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }

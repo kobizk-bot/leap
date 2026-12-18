@@ -2335,8 +2335,8 @@ pub fn save_lazy_deps(dir: &Path, names: &Names, env_names: u32, spec: &LazyDeps
     write_structural(dir, &Default::default())?;
     let mut w = W(Vec::new());
     w.0.extend_from_slice(LAZY_DEPS_MAGIC);
-    let fallback = spec.fallback_artifacts_dir.to_str().expect("UTF-8 artifacts directory").as_bytes();
-    w.bytes(fallback);
+    let fallback = relative(spec.fallback_artifacts_dir, dir);
+    w.bytes(fallback.to_str().expect("UTF-8 artifacts directory").as_bytes());
     w.u32(u32::try_from(spec.modules.len()).expect("module count fits in u32"));
     for &(hash, offset, len) in spec.modules {
         w.0.extend_from_slice(&hash);
@@ -2373,6 +2373,16 @@ pub fn save_lazy_deps(dir: &Path, names: &Names, env_names: u32, spec: &LazyDeps
     Ok(stamp)
 }
 
+/// `path` relative to the directory `from`, both existing: what `from.join` of it is, through the directories as they
+/// are on disk.
+fn relative(path: &Path, from: &Path) -> std::path::PathBuf {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
+    let (path, from) = (real(path), real(from));
+    let (path, from): (Vec<_>, Vec<_>) = (path.components().collect(), from.components().collect());
+    let common = path.iter().zip(&from).take_while(|(a, b)| a == b).count();
+    from[common..].iter().map(|_| std::path::Component::ParentDir).chain(path[common..].iter().copied()).collect()
+}
+
 fn read_lazy_deps(
     path: &Path,
     artifacts_dir: Option<&Path>,
@@ -2383,7 +2393,8 @@ fn read_lazy_deps(
         let data: &[u8] = &map;
         assert!(data.len() >= 8 && &data[..8] == LAZY_DEPS_MAGIC, "{}: bad lazy_deps header", path.display());
         let mut r = R(data, 8);
-        let fallback = std::path::PathBuf::from(std::str::from_utf8(r.bytes()).expect("UTF-8 artifacts dir"));
+        let fallback = path.parent().expect("the snapshot's directory")
+            .join(std::str::from_utf8(r.bytes()).expect("UTF-8 artifacts dir"));
         let store_dir = artifacts_dir.unwrap_or(&fallback);
         let n_mods = r.u32() as usize;
         let mut mapped = Vec::with_capacity(n_mods);
@@ -2819,7 +2830,10 @@ mod structural_source_tests {
             repeated: &[[0, 1]], modules_txt: "First\nSecond\n", imports_txt: "\n\n",
             visibility_jsonl: &"{\"module\":false}\n".repeat(2), export_format: "leap-artifact-test\n",
         }).unwrap();
-        let (mut st, env, _) = load_in(&snap, Some(&store));
+        // The snapshot finds its artifacts relative to itself, wherever the two move together.
+        let root = { let moved = root.with_extension("moved"); std::fs::rename(&root, &moved).unwrap(); moved };
+        let snap = root.join("snap");
+        let (mut st, env, _) = load_in(&snap, None);
         let mut modules = crate::modules::Modules::load(&snap, &mut st.names, &env);
         let mut meta = crate::meta::Meta::new(st, env, crate::info::Info::default());
         let ab = meta.st.names.of("Forward");

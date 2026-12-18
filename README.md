@@ -1,18 +1,28 @@
 # leap
 
-Leap is a Lean 4 toolchain written from scratch in Rust, built around [`leap-kernel`](kernel/), an independent safe-Rust kernel whose typed checking engine has a [machine-checked proof of soundness and consistency](kernel/verification/README.md). It runs directly on existing Lean 4 projects without changing `lean-toolchain` or replacing your Lean installation.
+Leap is a **fast, experimental Lean 4 toolchain** written from scratch in Rust. It runs directly on existing Lean 4 projects as a drop-in `lake` replacement, without changing `lean-toolchain` or replacing your Lean installation.
+
+Leap's own Lean kernel, [`leap-kernel`](kernel/), has a [machine-checked proof of soundness and consistency](kernel/verification/README.md) and is >50x faster than the official kernel on the [Lean Kernel Arena](https://arena.lean-lang.org/). At the time of writing it's by far the fastest formally verified checker.
+
+Leap currently supports Lean **4.35** and **4.36**, with 4.37 coming soon. It successfully builds most major Lean projects, see the [project matrix](https://github.com/zksecurity/leap/blob/main/bench/projects/README.md) for known compatibility results.
 
 ## Usage
 
-Install Leap:
+> For detailed usage, see our [`SKILL.md`](.agents/skills/leap/SKILL.md).
+
+Install Leap, and use it with the same commands as `lake` in any Lean project:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | sh
 ```
 
-Then run `leap` with the same commands as `lake` in any Lean project (for example `leap build`) and expect it to just work. For Mathlib projects, run `leap cache get` to fetch Leap's prebuilt dependency cache (`lake exe cache get` fetches stock `.olean` files).
+```sh
+leap build
+```
 
-For the full CLI reference, flags, toolchains, caches, editor setup, platform details, and troubleshooting, see [`.agents/skills/leap/SKILL.md`](.agents/skills/leap/SKILL.md).
+For Mathlib projects, run `leap cache get` to fetch Leap's prebuilt dependency cache.
+
+Leap also has its own LSP that is compatible with the popular Lean4 VS code extension.
 
 ## Goals
 
@@ -25,20 +35,19 @@ For the full CLI reference, flags, toolchains, caches, editor setup, platform de
 
 ## Benchmarks
 
-Full Mathlib from-source build with leap 4.36-0.9 (measured at a611a785ca, which differs from the tag only in tests and the changelog) against stock Lean 4.36.0, Mathlib fc4f59e577fe, on an Intel Core Ultra 5 235 (14 cores: 6 performance, 8 efficiency; 32 GB RAM; Linux 7.0.0), 2026-12-18. Medians of two ABBA rounds, from empty build outputs and caches:
+leap 4.36-0.9 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultra 5 235. Ratio above 1 means leap is better.
 
-| Workload | Metric | Stock Lean | Leap | Speedup / ratio |
-| --- | --- | ---: | ---: | ---: |
-| Mathlib from source (root workspace) | Wall time | 27m 56s | 14m 33s | 1.92× faster |
-| Mathlib from source (root workspace) | Peak memory (anon / PSS) | 4.93 / 6.44 GiB | 2.54 / 3.79 GiB | 0.51× / 0.59× |
-| Mathlib from source (project dependency) | Wall time | 28m 05s | 14m 38s | 1.92× faster |
-| Mathlib from source (project dependency) | Peak memory (anon / PSS) | 4.70 / 7.03 GiB | 2.54 / 3.75 GiB | 0.54× / 0.53× |
-| Fresh Mathlib project, cache download + build (not from source) | Wall time | 28s | 1m 05s | 2.37× slower |
-| Fresh Mathlib project, cache download + build (not from source) | Peak memory (anon / PSS) | 0.53 / 7.21 GiB | 1.22 / 2.97 GiB | 2.30× / 0.41× |
+| Time | Stock Lean | leap | Ratio |
+| --- | ---: | ---: | ---: |
+| Mathlib from source | 27m 56s | 14m 33s | 1.92× |
+| New project importing Mathlib, cache download + build | 28s | 1m 05s | 0.43× |
 
-The cache rows build a fresh project that imports Mathlib with each tool's own cache, from an empty home: `lake exe cache get` then `lake build` against `leap cache get` then `leap build`.
+| Peak memory | Stock Lean | leap | Ratio |
+| --- | ---: | ---: | ---: |
+| Mathlib from source | 4.9 GiB | 2.5 GiB | 1.94× |
+| New project importing Mathlib, cache download + build | 0.5 GiB | 1.2 GiB | 0.43× |
 
-See the [project build comparison](bench/projects/README.md) for pinned revisions, diagnostic compatibility, build times and peak memory across Lean projects.
+[Mathlib benchmarks](bench/mathlib.md) has the method and full figures, and the [project build comparison](bench/projects/README.md) covers other Lean projects.
 
 ## Layout
 

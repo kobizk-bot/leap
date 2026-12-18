@@ -5459,6 +5459,13 @@ impl Workspace {
             let artifact = crate::artifact::path(cache.store(), &entry.artifact);
             files.push(artifact.strip_prefix(&root).expect("the store in the user's cache").to_path_buf());
         }
+        // What a build of the workspace derived from its dependency set, which a first build from the archive would
+        // otherwise make again: the set's dependency snapshot and kernel image, and the startup caches.
+        let set = self.dependency_set(&plan, &native_keys, cfg.no_olean, true)
+            .unwrap_or_else(|| fail("the user's cache lacks the workspace's dependency set: build the workspace (`leap build`) first"));
+        let derived = crate::build::dependency_cache::derived_files(&root, &load_set(&set.dir).key()).unwrap_or_else(|e| fail(&e));
+        let with = if derived.snapshots { ", with the set's snapshot and kernel image" } else { "" };
+        files.extend(derived.files);
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
         let Some((_, key)) = self.package_keys(&plan).into_iter().next() else {
             fail("the workspace's manifest pins no dependency package by git revision")
@@ -5467,10 +5474,10 @@ impl Workspace {
         let bytes = std::fs::metadata(&archive).map_or(0, |m| m.len());
         let omitted = entries.len() - kept.len();
         if omitted == 0 {
-            println!("packed {} ({} modules, {} MB): {}", dependencies_label(&dependencies), kept.len(), bytes / 1_000_000, archive.display());
+            println!("packed {} ({} modules{with}, {} MB): {}", dependencies_label(&dependencies), kept.len(), bytes / 1_000_000, archive.display());
         } else {
             println!(
-                "packed {} ({} modules, {} path-dependent omitted, {} MB): {}",
+                "packed {} ({} modules, {} path-dependent omitted{with}, {} MB): {}",
                 dependencies_label(&dependencies), kept.len(), omitted, bytes / 1_000_000, archive.display(),
             );
         }
@@ -5509,9 +5516,9 @@ fn fetch_dependencies(keys: Vec<(String, crate::artifact::Hash)>, cfg: BuildCfg)
     for (package, key) in keys {
         let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
         match crate::build::dependency_cache::get(&key, &crate::elab::lean_meta::cache_dir(), downloading) {
-            Ok(Got::Unpacked { bytes, files }) => {
-                log_line(cfg, &format!("downloaded {package} ({} modules, {} MB) from the leap cache", files / 2, bytes / 1_000_000));
-                return Got::Unpacked { bytes, files };
+            Ok(Got::Unpacked { bytes, modules }) => {
+                log_line(cfg, &format!("downloaded {package} ({modules} modules, {} MB) from the leap cache", bytes / 1_000_000));
+                return Got::Unpacked { bytes, modules };
             }
             Ok(Got::Had) => return Got::Had,
             Ok(Got::Missing) => {}

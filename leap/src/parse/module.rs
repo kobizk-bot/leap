@@ -64,6 +64,15 @@ impl File {
             e.run(ps.header, &c, &mut s);
         }
         let stx = if s.size() == 0 { Stx::Missing } else { s.back() };
+        // `parseHeader`'s messages: the parser's errors, then each import's use of the module system's keywords.
+        self.errors.clear();
+        for (pos, trailing, err) in s.recovered.drain(..) {
+            self.errors.push(err.report(pos, trailing));
+        }
+        if let Some(err) = s.err.as_ref() {
+            self.errors.push(err.report(s.pos, s.last_trailing()));
+        }
+        self.errors.extend(header_keyword_errors(&stx, e.rt.names()));
         let (stx, set) = start_of_file_leading(&stx);
         self.pos = s.pos;
         self.recovering = s.has_error();
@@ -128,6 +137,49 @@ impl File {
         self.has_leading = false;
         stx
     }
+}
+
+/// `parseHeader`'s errors for `public`, `meta` and `all` in a header without `module`, and for `all` with
+/// `public import`, each at its keyword's range (`keepFullRange`).
+fn header_keyword_errors(header: &Stx, names: &Names) -> Vec<(u32, Option<u32>, String)> {
+    let mut errors = Vec::new();
+    let a = header.args();
+    if a.len() != 3 {
+        return errors;
+    }
+    let module = !a[0].args().is_empty();
+    let range = |tk: &Stx| {
+        let pos = tk.head_info().and_then(Info::pos).unwrap_or(0);
+        (pos, Some(tk.tail_info().and_then(Info::end).unwrap_or(pos)))
+    };
+    for import in a[2].args() {
+        let args = import.args();
+        // The import's quotation matches only a complete import: a module (`$mod`, which any syntax matches) and the
+        // empty null node of `identWithPartialTrailingDot`'s trailing dot.
+        let Some(module_stx) = args.get(4) else { continue };
+        if !args.get(5).is_some_and(|p| matches!(p, Stx::Node(..)) && p.args().is_empty()) {
+            continue;
+        }
+        let token = |i: usize| args.get(i).filter(|p| !p.args().is_empty());
+        let (public, meta, all) = (token(0), token(1), token(3));
+        if !module {
+            for (tk, keyword) in [(public, "public import"), (meta, "meta import"), (all, "import all")] {
+                if let Some(tk) = tk {
+                    let (pos, end) = range(tk);
+                    errors.push((pos, end, format!("cannot use `{keyword}` without `module`")));
+                }
+            }
+        } else if let (Some(all), Some(_)) = (all, public) {
+            // `mod.getId`: an identifier's name, else the anonymous name.
+            let module_name = match module_stx {
+                Stx::Ident(_, _, m, _) => crate::pretty::names::to_string(names, *m),
+                _ => "[anonymous]".to_owned(),
+            };
+            let (pos, end) = range(all);
+            errors.push((pos, end, format!("cannot use `all` with `public import`; consider using separate `public import {module_name}` and `import all {module_name}` directives in order to import public data into the public scope and private data into the private scope.")));
+        }
+    }
+    errors
 }
 
 fn is_antiquot(e: &Engine, stx: &Stx) -> bool {

@@ -7183,7 +7183,7 @@ impl<C: Core> Elab<C> {
         // `logAt`: the reference's position, and its tail position or else the position as the end.
         let start = reference.head_pos().unwrap_or(0);
         let stop = reference.tail_end().unwrap_or(start);
-        self.emit_range(reference, start, Some(stop), severity, msg, linter)
+        self.emit_range(reference, start, Some(stop), severity, msg, linter, false)
     }
 
     /// Format the texts of the command's messages that have none yet (`messages::render_texts`).
@@ -7202,6 +7202,7 @@ impl<C: Core> Elab<C> {
         severity: super::log::Severity,
         msg: crate::meta::ErrMsg,
         linter: Option<crate::name::Name>,
+        keep_full_range: bool,
     ) -> R<()> {
         use super::log::{Message, Severity};
         self.log_refused_exponents()?;
@@ -7220,7 +7221,8 @@ impl<C: Core> Elab<C> {
                 Severity::Error
             } else { severity };
             let text = msg.formatted().expect("without the meta layer every message is native").to_owned();
-            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, flags: Default::default(), text: text.into(), lean: None, reported: false });
+            let flags = super::log::MessageFlags { keep_full_range, ..Default::default() };
+            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, flags, text: text.into(), lean: None, reported: false });
             return Ok(());
         };
         let rt = &mut meta.rt;
@@ -7241,6 +7243,13 @@ impl<C: Core> Elab<C> {
                     let (pos, sev) = (Obj::<lean_rt::view::Nat>::small(start as usize), Obj::<lean_rt::view::Nat>::small(severity as usize));
                     let stop = stop.map_or_else(Obj::none, |p| Obj::some(Obj::<lean_rt::view::Nat>::small(p as usize)));
                     let m = lean_rt::calls::native_text_message(rt, pos.borrow(), stop, sev.borrow(), text, opts.borrow(), lean_rt::typed::Erased)?;
+                    let m = if keep_full_range {
+                        let mut m = m.into_mut();
+                        m.set_keep_full_range(true);
+                        m.into_obj()
+                    } else {
+                        m
+                    };
                     messages::append(rt, m.borrow())
                 })();
                 logged.map_err(crate::meta::Ex::trap)?;

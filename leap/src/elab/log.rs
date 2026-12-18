@@ -381,7 +381,8 @@ impl<C: Core> Elab<C> {
     /// A parse error of the file (`parseCommand`'s message) at `pos`, with the end of its range when it has one.
     pub(crate) fn log_parse_error(&mut self, pos: u32, end: Option<u32>, text: String) -> R<()> {
         let reference = Syntax::with_info(crate::syntax::Node::Atom("".into()), crate::syntax::Info::Synth { pos, end: end.unwrap_or(pos), canonical: false });
-        self.emit_range(&reference, pos, end, Severity::Error, text.into(), None)
+        // `mkErrorMessage` and `parseHeader`'s messages keep their full range.
+        self.emit_range(&reference, pos, end, Severity::Error, text.into(), None, true)
     }
 
     /// Finish the command's own messages before reporting the snapshot tasks it spawned.
@@ -689,7 +690,7 @@ impl<C: Core> Elab<C> {
         let Some(output) = std::mem::replace(&mut self.module_messages.output, outer) else { return Ok(()) };
         if output.text.is_empty() { return Ok(()); }
         let suppress = std::mem::replace(&mut self.suppress_elab_errors, false);
-        let r = self.emit_range(&Syntax::missing(), output.pos, None, Severity::Information, output.text.into(), None);
+        let r = self.emit_range(&Syntax::missing(), output.pos, None, Severity::Information, output.text.into(), None, false);
         self.suppress_elab_errors = suppress;
         r
     }

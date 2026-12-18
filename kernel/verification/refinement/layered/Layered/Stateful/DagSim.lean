@@ -16314,7 +16314,8 @@ theorem consistentDag_of_traceSim {F : List MultiProcess.Transcript} {W : MultiP
     ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
       let ds := MultiProcess.settledDecls F W ms importRen k i iid
       StandardAxioms ds →
-      ∃ e : InterpretedEnv, Metalean.EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env := by
+      ∃ e : InterpretedEnv,
+        Metalean.EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env ∧ HasSetModel e.env := by
   intro i hi iid
   dsimp only
   intro hax
@@ -16327,13 +16328,13 @@ theorem consistentDag_of_traceSim {F : List MultiProcess.Transcript} {W : MultiP
         (settledCount (MultiProcess.settledDeclsState F W ms importRen k i iid).decls)).map (·.decl) :=
     hSync.accepted_eq
   rw [hacc] at hax ⊢
-  obtain ⟨ζ, E, ρ, hwf, hreal, hcon⟩ :=
+  obtain ⟨ζ, E, ρ, hwf, hreal, hcon, hmod⟩ :=
     Leap.Statement.consistent_of_whole (Leap.Statement.inv_take hinv _)
       (fun e he => by
         rw [← Leap.Statement.checkedPrefix_take hSync.settledLeChecked] at he
         exact Leap.Statement.pred_of_mem_takeWhile he)
       hax
-  exact ⟨⟨ζ, E, ρ⟩, hwf, hreal, hcon⟩
+  exact ⟨⟨ζ, E, ρ⟩, hwf, hreal, hcon, hmod⟩
 
 /-- Layer (A) pure multi-process consistency: every wired family of simple-host runs of `pureM6Program` either
 exhibits an explicit BLAKE3 collision or is consistent (`MultiProcess.ConsistentFamily`). -/

@@ -327,6 +327,7 @@ LeapRefinement.Statement.Soundness	def	Leap.Statement.DependencyClosed	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Event.IsOkRollback	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Event.RollsBackTo	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.Event.SinceLastRollback	public
+LeapRefinement.Statement.Soundness	def	Leap.Statement.HasSetModel	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.NoRollbackBetween	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.SettledState.empty	public
 LeapRefinement.Statement.Soundness	def	Leap.Statement.SoundTranscript	public
@@ -357,6 +358,7 @@ LeapRefinement.Statement.Soundness	field	Leap.Statement.ValidHandleInterp.restor
 LeapRefinement.Statement.Soundness	import	Init	-
 LeapRefinement.Statement.Soundness	import	LeapRefinement.Statement.AnswerHolds	-
 LeapRefinement.Statement.Soundness	import	LeapRefinement.Statement.Reading	-
+LeapRefinement.Statement.Soundness	import	Metalean.SetSemantics.Consistency.Environment	-
 LeapRefinement.Statement.Soundness	import	Model.Host	-
 LeapRefinement.Statement.Soundness	inductive	Leap.Statement.InterpretedEnv	public
 LeapRefinement.Statement.Soundness	inductive	Leap.Statement.SettledState	public

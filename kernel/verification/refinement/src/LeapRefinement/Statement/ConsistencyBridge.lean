@@ -21,7 +21,7 @@ namespace Leap.Statement
 open Metalean Metalean.Checker.Value Leap.EndStatement
 open Model (Name ULevel Term Decl Entry Row Pred K Inv RowsOf BlockDecl BlockRows
   DepClosedSublist logical allRows flaggedNames cone coneStep coneIter indBlockSiblings
-  spelledNames inv_of_depClosedSublist K_consistent)
+  spelledNames inv_of_depClosedSublist K_consistent K_model)
 
 /-! ### Exact bridge lemmas for `StandardAxioms` -/
 
@@ -845,15 +845,16 @@ theorem consistent_of_part {es : List Entry}
       exact (List.mem_filter.mp hs).1
     exact K_consistent hinv' P (by rw [hcp]; exact hP) hstd
 
-/-- Whole-history consistency: a checked invariant history `es` whose safe axioms are all standard is realized by
-a well-formed, consistent environment.
-Proof idea: fold `realizes_fold_depClosedSublist` over the identity `DepClosedSublist es es`, then
-`standardAxioms_to_pred` and `Model.K_consistent`. -/
+/-- Whole-history consistency and set-model existence: a checked invariant history `es` whose safe axioms are all
+standard is realized by a well-formed, consistent environment that has a Metalean set-theoretic model.
+Proof idea: fold `realizes_fold_depClosedSublist` over the identity `DepClosedSublist es es`, obtain `m` via
+`standardAxioms_to_pred` and `Model.K_model`, and discharge `Consistent` via `model_sound` and `HasSetModel`
+via `Metalean.soundness`. -/
 theorem consistent_of_whole {es : List Entry}
     (h : Inv ⟨es, List.nil, false⟩) (hck : ∀ e ∈ es, e.checked = true)
     (hax : StandardAxioms (es.map (·.decl))) :
     ∃ (ζ : Sigs) (E : Env ζ) (ρ : Roles E),
-      EnvWF E ∧ Realizes E ρ (es.map (·.decl)) ∧ Consistent E := by
+      EnvWF E ∧ Realizes E ρ (es.map (·.decl)) ∧ Consistent E ∧ HasSetModel E := by
   have hsub : DepClosedSublist es es :=
     { idx := id
       strictMono := strictMono_id
@@ -863,7 +864,10 @@ theorem consistent_of_whole {es : List Entry}
   have hcp : Model.checkedPrefix es = es := by
     unfold Model.checkedPrefix
     exact takeWhile_eq_self_of_all hck
-  exact ⟨P.ζ, P.E, Roles.ofModel P.ρ, P.wf, hR,
-    K_consistent h P (by rw [hcp]; exact hP) (standardAxioms_to_pred h hP hax)⟩
+  obtain ⟨m⟩ := K_model h P (by rw [hcp]; exact hP) (standardAxioms_to_pred h hP hax)
+  refine ⟨P.ζ, P.E, Roles.ofModel P.ρ, P.wf, hR, (model_sound P.wf m).2.1, m, ?_⟩
+  intro ℓ e₁ e₂ T hdef ls
+  have hs := Metalean.soundness m.semDecls m.semDeclRules P.wf (hdef.instLevel ls) ![] .nil
+  exact ⟨hs.eq, hs.mem⟩
 
 end Leap.Statement

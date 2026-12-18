@@ -963,25 +963,33 @@ The three trees are the ones the kernel's reserved-name check builds for these n
 
 ### 1.12 The consistency theorems
 
-Two whole-list consistency theorems sit beside the soundness theorems: `Leap.Statement.kernel_consistent` (`Layered/Theorem.lean`, using `ConsistentTranscript` in `Statement/Soundness.lean`) for a single session, and `Leap.Statement.MultiProcess.kernel_consistent` (`Layered/MultiProcessTheorem.lean`, using `ConsistentFamily` in `Statement/MultiProcessSoundness.lean`) for a wired family of processes. Both quantify over the whole accepted list under `StandardAxioms`, without a sub-list or `DependencyClosed` hypothesis.
+Two whole-list consistency and set-model theorems sit beside the soundness theorems: `Leap.Statement.kernel_consistent` (`Layered/Theorem.lean`, using `ConsistentTranscript` and `HasSetModel` in `Statement/Soundness.lean`) for a single session, and `Leap.Statement.MultiProcess.kernel_consistent` (`Layered/MultiProcessTheorem.lean`, using `ConsistentFamily` in `Statement/MultiProcessSoundness.lean`) for a wired family of processes. Both quantify over the whole accepted list under `StandardAxioms`, without a sub-list or `DependencyClosed` hypothesis.
 
 In a single session, `kernel_consistent` takes no `StdLibAndImagePremises` premise because `Runs b tr` already carries the extracted image together with a well-behaved host and caller.
 
-At every prefix of the run and on every input, if every safe axiom accepted there is one of the three standard axioms (`propext`, `Quot.sound`, `Classical.choice` at their standard statements), then the accepted declarations are realized by a well-formed environment in which no closed term has type `∀ P : Prop, P`:
+At every prefix of the run and on every input, if every safe axiom accepted there is one of the three standard axioms (`propext`, `Quot.sound`, `Classical.choice` at their standard statements), then the accepted declarations are realized by a well-formed environment that has no closed term of type `∀ P : Prop, P` (`Consistent`) and admits a Metalean set-theoretic model (`HasSetModel`, relative to Metalean's inaccessible-cardinal axiom `Cardinal.exists_inaccessibles`) in which every derivable closed typing and definitional-equality judgment holds at every ground level instantiation:
 
 ```lean
+def HasSetModel {ζ : Sigs} (E : Env ζ) : Prop :=
+  ∃ m : Env.Model.{0} E,
+    ∀ {ℓ : Nat} {e₁ e₂ T : Expr ζ ℓ 0}, E[.nil] ⊢ e₁ ≡ e₂ : T →
+      ∀ ls : Fin ℓ → Level 0,
+        m.atoms[![]]⟦e₁{ls}⟧ = m.atoms[![]]⟦e₂{ls}⟧ ∧
+        m.atoms[![]]⟦e₁{ls}⟧ ∈ m.atoms[![]]⟦T{ls}⟧
+
 def ConsistentTranscript (tr : Transcript) : Prop :=
   ∃ ms, ValidHandleInterp tr ms ∧
     ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
       let ds := settledDecls (tr.take i) ms iid
       StandardAxioms ds →
-      ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env
+      ∃ e : InterpretedEnv,
+        EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env ∧ HasSetModel e.env
 
 theorem kernel_consistent (b : BuildIdentity) :
     ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr
 ```
 
-For a wired family of processes, `Leap.Statement.MultiProcess.kernel_consistent` keeps `StdLibAndImagePremises b` because its proof uses the standard-library laws. Its conclusion is a disjunction: either two distinct committed sections of `F` share a BLAKE3 hash, or every process satisfies the same per-prefix consistency clause on every input:
+For a wired family of processes, `Leap.Statement.MultiProcess.kernel_consistent` keeps `StdLibAndImagePremises b` because its proof uses the standard-library laws. Its conclusion is a disjunction: either two distinct committed sections of `F` share a BLAKE3 hash, or every process satisfies the same per-prefix consistency and set-model clause on every input:
 
 ```lean
 def ConsistentFamily (F : List Transcript) (W : ArtifactProvenance F) : Prop :=
@@ -992,15 +1000,16 @@ def ConsistentFamily (F : List Transcript) (W : ArtifactProvenance F) : Prop :=
       ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
         let ds := settledDecls F W ms importRen k i iid
         StandardAxioms ds →
-        ∃ e : InterpretedEnv, Metalean.EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env
+        ∃ e : InterpretedEnv,
+          Metalean.EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env ∧ HasSetModel e.env
 
 theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
     ∀ (F : List Transcript) (W : ArtifactProvenance F),
       (∀ (k : Nat) tr, F[k]? = some tr → Runs b (UsedSnapshotWrite W k) tr) → ConsistentFamily F W
 ```
 
-These theorems do not follow by instantiating clause 4 of `kernel_sound` on the whole list, because `Realizes` does not make the whole accepted list satisfy `DependencyClosed`. Instead, they are proved beside `kernel_sound` from the same simulation invariants (`consistent_of_whole` in `Statement/ConsistencyBridge.lean`, assembled as `Layered.Stateful.kernel_consistent_assembled` and `Layered.Stateful.kernel_consistent_multi_process_assembled`).
+These theorems do not follow by instantiating clause 4 of `kernel_sound` on the whole list, because `Realizes` does not make the whole accepted list satisfy `DependencyClosed` (and `SubenvConsistent` exports `Consistent`, not `HasSetModel`). Instead, they are proved beside `kernel_sound` from the same simulation invariants (`consistent_of_whole` in `Statement/ConsistencyBridge.lean`, assembled as `Layered.Stateful.kernel_consistent_assembled` and `Layered.Stateful.kernel_consistent_multi_process_assembled`).
 
-They inherit the end theorems' trusted base (the host and caller rules, the end walk's axioms, and extraction and compilation outside the proof, plus `StdLibAndImagePremises` for the multi-process theorem), while non-vacuity remains the first conjunct of `kernel_sound`.
+They inherit the end theorems' trusted base (the host and caller rules, the end walk's axioms including `Cardinal.exists_inaccessibles`, and extraction and compilation outside the proof, plus `StdLibAndImagePremises` for the multi-process theorem), while non-vacuity remains the first conjunct of `kernel_sound`.
 
-Both are pinned by `check-statement-files.py`, exported via `#audit_export` (`audit/ReleaseAudit/Statement.lean` and `audit/ReleaseAudit/DagStatement.lean`), and walked as roots by `scripts/end_walk.lean`. Keep them distinct from the model-layer claim `Layered.Check.kernel_consistent` (`audit/ReleaseAudit/Claims.lean`).
+Both are pinned by `check-statement-files.py` (239 reviewed declarations across the 14 statement files), exported via `#audit_export` (`audit/ReleaseAudit/Statement.lean` and `audit/ReleaseAudit/DagStatement.lean`), and walked as roots by `scripts/end_walk.lean`. Keep them distinct from the model-layer claim `Layered.Check.kernel_consistent` (`audit/ReleaseAudit/Claims.lean`).
