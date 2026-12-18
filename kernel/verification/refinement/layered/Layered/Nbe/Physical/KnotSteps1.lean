@@ -54,9 +54,9 @@ theorem step.Engine_whnf_walk {W : World} {o : Option InputId} (x : In Engine.wh
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : NeutralWhnfSpec W (fun a1 a2 => atCursor
+  have hS : WhnfWalkSpec W (fun a1 a2 a3 => atCursor
       (fun arg => (Engine.whnf_walk.member arg).evalWith cc (Engine.whnf_walk.member arg).entry) q
-      (show In Engine.whnf_walk.index from (a1, a2))) :=
+      (show In Engine.whnf_walk.index from (a1, a2, a3))) :=
     Layered.Nbe.Physical.whnf_walk_stepP
       (fun q hq => of_post.Engine_whnf_walk_loop0 (fun x w mid h => (hcc Engine.whnf_walk_loop0.index x q w mid h).2 hq))
       q
@@ -71,9 +71,9 @@ theorem step.Engine_whnf_walk_loop0 {W : World} {o : Option InputId} (x : In Eng
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 => atCursor
+  have hS : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 => atCursor
       (fun arg => (Engine.whnf_walk_loop0.member arg).evalWith cc (Engine.whnf_walk_loop0.member arg).entry) q
-      (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6))) :=
+      (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7))) :=
     Layered.Nbe.Physical.whnf_walk_loop0_stepP
       hpre
       (fun q hq => of_post.Engine_step (fun x w mid h => (hcc Engine.step.index x q w mid h).2 hq))
@@ -119,6 +119,7 @@ theorem step.Engine_step_closure_Insts_CoreOpsFunctionFnOnceTupleMut6EngineResul
       (fun q hq => of_post.Engine_unfold (fun x w mid h => (hcc Engine.unfold.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_iota (fun x w mid h => (hcc Engine.iota.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_quot (fun x w mid h => (hcc Engine.quot.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_nat_from_whnf (fun x w mid h => (hcc Engine.nat_from_whnf.index x q w mid h).2 hq))
       q
       hleg
   change Post.Engine_step_closure_Insts_CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail_call_once W x w

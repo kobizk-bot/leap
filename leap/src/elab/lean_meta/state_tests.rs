@@ -1065,3 +1065,50 @@ fn sync_accepts_metavariable_with_both_direct_and_delayed_assignment() {
         });
     }).unwrap().join().unwrap();
 }
+
+/// Converting a filtered-instance context extended with a fresh ordinary variable to a bare Lean `LocalContext`
+/// and back via `to_ctx_typed` must rebuild with default local instances rather than reusing the filtered `home`.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn filtered_inst_context_roundtrip_restores_default_local_instances() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let cls = elab.m.n("RoundtripCls");
+        elab.m.env.push(crate::env::Const {
+            name: cls,
+            lparams: vec![],
+            ty: prop,
+            kind: crate::env::Kind::Axiom,
+            unsafe_: false,
+        });
+        elab.m.info.classes.insert(cls, crate::info::ClassInfo::default());
+        let cls_e = elab.m.st.cnst(cls, &[]);
+        let inst_name = elab.m.n("inst");
+        let x_name = elab.m.n("x");
+        let fv_i = elab.m.push_local(inst_name, cls_e, None, crate::expr::BI::Inst, false);
+        let id_i = elab.m.fvar_id(fv_i);
+        let full = elab.m.lctx;
+        let filtered = elab.m.ctx_filter_insts(full, &[]);
+        elab.m.lctx = filtered;
+        let fv_x = elab.m.push_local(x_name, prop, None, crate::expr::BI::Default, false);
+        let id_x = elab.m.fvar_id(fv_x);
+        let ext_filtered = elab.m.lctx;
+        assert!(elab.m.is_custom_inst_ctx(ext_filtered));
+        assert!(elab.m.ctx_insts(ext_filtered).is_empty());
+
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let l = lean_lctx(rt, ext_filtered).unwrap();
+            let roundtrip = to_ctx_typed(rt, l.borrow()).unwrap();
+            assert!(!rt.elab().m.is_custom_inst_ctx(roundtrip));
+            assert_eq!(rt.elab().m.ctx_fvars(roundtrip), vec![id_i, id_x]);
+            assert_eq!(rt.elab().m.ctx_insts(roundtrip), vec![id_i]);
+            drop(l);
+            rt.host.sync.end_declaration();
+            rt.host.hs.end_declaration();
+        });
+    }).unwrap().join().unwrap();
+}

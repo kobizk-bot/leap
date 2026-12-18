@@ -393,6 +393,7 @@ elab "derive_terms_frame " fn:ident : command => do
 
 derive_terms_frame Kernel.nbe.reduction.ReductionCheckpoint.restore
 derive_terms_frame Kernel.nbe.Engine.whnf_walk_loop1
+derive_terms_frame Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_terms_frame Kernel.nbe.Engine.fail
 derive_terms_frame Kernel.nbe.Engine.heartbeat
 derive_terms_frame Kernel.nbe.Engine.charge_probe
@@ -477,6 +478,7 @@ derive_terms_frame Kernel.nbe.Engine.eval_const_head
 derive_terms_frame Kernel.nbe.Engine.eval_lam_args_loop0_loop0
 derive_terms_frame Kernel.nbe.Engine.major_function_expected
 derive_terms_frame Kernel.nbe.Engine.native_count
+derive_terms_frame Kernel.nbe.Engine.oversized_nat
 derive_terms_frame Kernel.nbe.Engine.finish_increment_pending_loop
 derive_terms_frame Kernel.nbe.Engine.finish_increment_pending
 

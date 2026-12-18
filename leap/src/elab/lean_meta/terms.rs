@@ -2195,6 +2195,91 @@ fn spine_args<'a, C: Core>(rt: &mut Rt<H<C>>, mut h: E<'a>) -> R<smallvec::Small
     Ok(args)
 }
 
+/// The Lean term of the engine's term `e`: each largest subterm the engine has a Lean object converted to is that
+/// object, as Lean's own operations return the very objects they were given (an assignment's value, a subterm of the
+/// body `mkLambdaFVars` closes); the nodes above them are Lean's, and every other subterm is a handle.
+pub(super) fn lean_term<C: Core>(rt: &mut Rt<H<C>>, e: crate::expr::Expr) -> R<Obj<lean::Expr>> {
+    let mut memo = FxHashMap::default();
+    Ok(match lean_term_go(rt, e, &mut memo)? {
+        Some(o) => o,
+        None => expr(&mut rt.host, e),
+    })
+}
+
+/// `lean_term` of `e` when it differs from `e`'s handle.
+fn lean_term_go<C: Core>(
+    rt: &mut Rt<H<C>>, e: crate::expr::Expr, memo: &mut FxHashMap<crate::expr::Expr, Option<Obj<lean::Expr>>>,
+) -> R<Option<Obj<lean::Expr>>> {
+    use crate::expr::E;
+    if let Some(r) = memo.get(&e) {
+        return Ok(r.clone());
+    }
+    if let Some(o) = rt.host.hs.conv_rev_expr(e) {
+        memo.insert(e, Some(o.clone()));
+        return Ok(Some(o));
+    }
+    let node = rt.elab().m.st_ref().get(e);
+    macro_rules! sub {
+        ($x:expr, $r:expr) => {
+            match $r { Some(o) => o, None => expr(&mut rt.host, $x) }
+        };
+    }
+    let r = match node {
+        E::App(f, a) => {
+            let (rf, ra) = (lean_term_go(rt, f, memo)?, lean_term_go(rt, a, memo)?);
+            if rf.is_none() && ra.is_none() { None } else { { let (f, a) = (sub!(f, rf), sub!(a, ra)); Some(mk_app(rt, f, a)?) } }
+        }
+        E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+            let (rt_, rb) = (lean_term_go(rt, t, memo)?, lean_term_go(rt, b, memo)?);
+            if rt_.is_none() && rb.is_none() {
+                None
+            } else {
+                let h = expr(&mut rt.host, e);
+                let (kind, name, bi) = match h.borrow().view(rt)? {
+                    ExprView::Lam(v) => (LAM, v.binder_name(rt)?.to_owned(), v.binder_info(rt)?),
+                    ExprView::ForallE(v) => (FORALL, v.binder_name(rt)?.to_owned(), v.binder_info(rt)?),
+                    _ => unreachable!("the handle of a binder"),
+                };
+                let (t, b) = (sub!(t, rt_), sub!(b, rb));
+                Some(mk_binding(rt, kind, name, t, b, bi)?)
+            }
+        }
+        E::Let(_, t, v, b, _) => {
+            let (rt_, rv, rb) = (lean_term_go(rt, t, memo)?, lean_term_go(rt, v, memo)?, lean_term_go(rt, b, memo)?);
+            if rt_.is_none() && rv.is_none() && rb.is_none() {
+                None
+            } else {
+                let h = expr(&mut rt.host, e);
+                let ExprView::LetE(view) = h.borrow().view(rt)? else { unreachable!("the handle of a let") };
+                let (name, nondep) = (view.decl_name(rt)?.to_owned(), view.nondep(rt)?);
+                let (t, v, b) = (sub!(t, rt_), sub!(v, rv), sub!(b, rb));
+                Some(mk_let(rt, name, t, v, b, nondep)?)
+            }
+        }
+        E::MData(_, y) => match lean_term_go(rt, y, memo)? {
+            None => None,
+            Some(ry) => {
+                let h = expr(&mut rt.host, e);
+                let ExprView::Mdata(view) = h.borrow().view(rt)? else { unreachable!("the handle of an mdata") };
+                let data = view.data(rt)?.to_owned();
+                Some(mk_mdata(rt, data, ry)?)
+            }
+        },
+        E::Proj(_, _, y) => match lean_term_go(rt, y, memo)? {
+            None => None,
+            Some(ry) => {
+                let h = expr(&mut rt.host, e);
+                let ExprView::Proj(view) = h.borrow().view(rt)? else { unreachable!("the handle of a projection") };
+                let (type_name, idx) = (view.type_name(rt)?.to_owned(), view.idx(rt)?.to_owned());
+                Some(mk_proj(rt, type_name, idx, ry)?)
+            }
+        },
+        _ => None,
+    };
+    memo.insert(e, r.clone());
+    Ok(r)
+}
+
 /// `instantiateMVars e`: each largest subterm with metavariables that the engine knows instantiated by the engine.
 pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>> {
     if (expr_flags(rt, e)? >> 41) & 3 == 0 {
@@ -2205,7 +2290,7 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
         if r == x {
             return Ok(e.to_owned());
         }
-        return Ok(rt.host.hs.conv_rev_expr(r).unwrap_or_else(|| expr(&mut rt.host, r)));
+        return lean_term(rt, r);
     }
     replace_at_any_depth(rt, e, &mut |rt, m, _| {
         if (expr_flags(rt, m)? >> 41) & 3 == 0 {
@@ -2216,7 +2301,7 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
             if r == x {
                 return keep(m);
             }
-            return Ok(Step::Replace(rt.host.hs.conv_rev_expr(r).unwrap_or_else(|| expr(&mut rt.host, r))));
+            return Ok(Step::Replace(lean_term(rt, r)?));
         }
         // An application of a metavariable the engine assigned, over terms of Lean code's own: the value applied to
         // the instantiated arguments, beta-reduced (`instantiateMVars`' `betaRev`).

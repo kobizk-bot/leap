@@ -2306,18 +2306,20 @@ private theorem PendingChain.origRoot_reads {W G en add one vOne origRoot aOrig 
   | cons _ hOpR _ _ _ _ _ _ _ _ ih => exact ih hOpR
 
 theorem finish_increment_pending_loop_spec {W Δ add one vOne origRoot aOrig}
-    (hcls : W.ClassIs add .Definition) (hop : W.natOp add = some .Add) (hauth : W.authorized add) :
+    {byN : num_bigint.biguint.BigUint} {isOne : Bool}
+    (hcls : W.ClassIs add .Definition) (hop : W.natOp add = some .Add) (hauth : W.authorized add)
+    (hIsOne : isOne = decide (byN.val = 1)) :
     ∀ {pending : alloc.vec.Vec (nbe.V × nbe.V)} {en : nbe.Engine}
       {number : num_bigint.biguint.BigUint} {number' : num_bigint.biguint.BigUint}
       {en' : nbe.Engine} {pending' : alloc.vec.Vec (nbe.V × nbe.V)}
       {G : Ghost} {curRoot : nbe.V} {aCur : CVal},
       Inv W G Δ en →
       ReadsVal (EngineRd en) one vOne →
-      Evidence W G.locals (G.handles.val one) (.asNat vOne 1) →
+      Evidence W G.locals (G.handles.val one) (.asNat vOne byN.val) →
       ReadsVal (EngineRd en) curRoot aCur →
       Evidence W G.locals (G.handles.val curRoot) (.asNat aCur number.val) →
       PendingChain W G en add one vOne origRoot aOrig curRoot aCur pending.val.reverse →
-      nbe.Engine.finish_increment_pending_loop pending en number = ok (number', en', pending') →
+      nbe.Engine.finish_increment_pending_loop pending en number byN isOne = ok (number', en', pending') →
       ∃ G', EnginePost W G Δ en en' G' ∧
         Evidence W G'.locals (G.handles.val origRoot) (.asNat aOrig number'.val) := by
   partial_induct nbe.Engine.finish_increment_pending_loop
@@ -2353,9 +2355,18 @@ theorem finish_increment_pending_loop_spec {W Δ add one vOne origRoot aOrig}
       simp only [lift, bind_ok] at h
       obtain ⟨⟨sApp, backApp⟩, hidxApp, h⟩ := bind_eq_ok h
       obtain ⟨⟨sOp, backOp⟩, hidxOp, h⟩ := bind_eq_ok h
-      have hnum1Val : number1.val = number.val + 1 := by
-        unfold num_bigint.biguint.BigUint.Insts.CoreOpsArithAddAssignU32.add_assign at hnum1
-        cases Result.ok_injective hnum1; rfl
+      have hnum1Val : number1.val = number.val + byN.val := by
+        cases isOne with
+        | true =>
+          have hby : byN.val = 1 := of_decide_eq_true hIsOne.symm
+          simp only [↓reduceIte] at hnum1
+          unfold num_bigint.biguint.BigUint.Insts.CoreOpsArithAddAssignU32.add_assign at hnum1
+          cases Result.ok_injective hnum1; simp [hby]
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hnum1
+          simp only [num_bigint.biguint.BigUint.Insts.CoreCloneClone.clone_spec, bind_ok,
+            num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec] at hnum1
+          cases Result.ok_injective hnum1; rfl
       have hbuEq : bu = number1 := by
         simpa using (Result.ok_injective hbu).symm
       subst hbuEq
@@ -2373,7 +2384,7 @@ theorem finish_increment_pending_loop_spec {W Δ add one vOne origRoot aOrig}
         rw [hp1.ghost.valOrigin hAppR]
         have hCur1 : Evidence W G1.locals (G.handles.val application) (.asNat aCur number.val) :=
           fun Δ0 hL hO => Evidence.mono_locals hp1.ghost.locals hCurNat Δ0 hL (huAppCur Δ0 hO)
-        have hOne1 : Evidence W G1.locals (G.handles.val application) (.asNat vOne 1) :=
+        have hOne1 : Evidence W G1.locals (G.handles.val application) (.asNat vOne byN.val) :=
           fun Δ0 hL hO => Evidence.mono_locals hp1.ghost.locals hOneNat Δ0 hL (huAppOne Δ0 hO)
         intro Δ0 hL hO
         exact .stepNative hcls hop hauth (hCur1 Δ0 hL hO) (hOne1 Δ0 hL hO)
@@ -2425,17 +2436,19 @@ theorem finish_increment_pending_loop_spec {W Δ add one vOne origRoot aOrig}
 
 theorem finish_increment_pending_spec {W G Δ add one vOne origRoot aOrig curRoot aCur}
     {pending pending' : alloc.vec.Vec (nbe.V × nbe.V)} {en en' : nbe.Engine}
-    {number number' : num_bigint.biguint.BigUint}
+    {number number' byN : num_bigint.biguint.BigUint}
     (hcls : W.ClassIs add .Definition) (hop : W.natOp add = some .Add) (hauth : W.authorized add)
     (hinv : Inv W G Δ en)
     (hone : ReadsVal (EngineRd en) one vOne)
-    (hOneNat : Evidence W G.locals (G.handles.val one) (.asNat vOne 1))
+    (hOneNat : Evidence W G.locals (G.handles.val one) (.asNat vOne byN.val))
     (hCur : ReadsVal (EngineRd en) curRoot aCur)
     (hCurNat : Evidence W G.locals (G.handles.val curRoot) (.asNat aCur number.val))
     (hchain : PendingChain W G en add one vOne origRoot aOrig curRoot aCur pending.val.reverse)
-    (h : nbe.Engine.finish_increment_pending en number pending = ok (number', en', pending')) :
+    (h : nbe.Engine.finish_increment_pending en number byN pending = ok (number', en', pending')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
-      Evidence W G'.locals (G.handles.val origRoot) (.asNat aOrig number'.val) :=
-  finish_increment_pending_loop_spec hcls hop hauth hinv hone hOneNat hCur hCurNat hchain h
+      Evidence W G'.locals (G.handles.val origRoot) (.asNat aOrig number'.val) := by
+  unfold nbe.Engine.finish_increment_pending at h
+  rw [Leap.Refinement.Models.bigUint_is_one_iff, bind_ok] at h
+  exact finish_increment_pending_loop_spec hcls hop hauth rfl hinv hone hOneNat hCur hCurNat hchain h
 
 end Layered.Nbe.Physical

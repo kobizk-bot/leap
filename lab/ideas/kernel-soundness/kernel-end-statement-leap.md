@@ -1,6 +1,10 @@
 # The kernel's end statement in leap's terms
 
-This is the kernel's end statement, written for a reader who knows Leap's calls into the kernel, Lean terms, and metalean's typing rules, and nothing else. In Lean it is `Leap.Statement.kernel_sound` (`kernel/verification/refinement/layered/Layered/Theorem.lean`), over the notions of `kernel/verification/refinement/src/LeapRefinement/Statement/`, with the multi-process companion `Leap.Statement.MultiProcess.kernel_sound` (`kernel/verification/refinement/layered/Layered/MultiProcessTheorem.lean`). It does not mention the kernel's state, its journal, cuts, captured arenas, or world families, and it does not mention the model the proof uses.
+This is the kernel's end statement, written for a reader who knows Leap's calls into the kernel, Lean terms, and metalean's typing rules, and nothing else.
+
+In Lean it is `Leap.Statement.kernel_sound` (`kernel/verification/refinement/layered/Layered/Theorem.lean`), over the notions of `kernel/verification/refinement/src/LeapRefinement/Statement/`, with the multi-process companion `Leap.Statement.MultiProcess.kernel_sound` (`kernel/verification/refinement/layered/Layered/MultiProcessTheorem.lean`).
+
+It does not mention the kernel's state, its journal, cuts, captured arenas, or world families, and it does not mention the model the proof uses.
 
 Where the Lean text here and the Lean files differ, the Lean files stand.
 
@@ -25,13 +29,23 @@ def Runs (b : BuildIdentity) (tr : Transcript) : Prop :=
     b.kernel = extractedImage ∧ r.WellBehavedCaller ∧ r.transcript = tr
 ```
 
-`Runs` is the only place the kernel's code enters. It says that the extracted kernel, run from the start on these calls (including concurrent process logs where public calls on distinct inputs overlap under Rust's aliasing rule, projected into `tr` in return order), returned these values. Neither an unwound call nor a still-open diverging call contributes an entry to `tr`. An unwound call (`leaveUnwoundABI`) closes without writeback, releases its lane, and retires its affected receiver `Input` from later public calls (`NoReuseAfterUnwind`), while calls on other inputs (including later calls on the same lane) may continue in `Run b H` (an intentional sound over-approximation of `panic = "abort"` builds, where any panic terminates the process). A still-open diverging call keeps its lane and open handle uses for good, preventing drops of those handles and admitting only compatible shared calls from another lane. A build with a different kernel image admits no transcript. The host must obey the host laws (`src/LeapRefinement/Host/WellBehaved.lean`) and the caller must respect the handle discipline (`src/LeapRefinement/Statement/Host.lean`). The universal claim in §1.4 applies to every such run. The assembly proof (`Layered/Stateful/KernelSound.lean` and `Host/SessionRefinement.lean`) gives the inclusion of every concurrent prefix projected in return order.
+`Runs` is the only place the kernel's code enters. It says that the extracted kernel, run from the start on these calls (including concurrent process logs where public calls on distinct inputs overlap under Rust's aliasing rule, projected into `tr` in return order), returned these values.
 
-**Applying the theorem to a release.** `ConsumerCallsCovered` in `Statement/BuildPremises.lean` tests whether each entry in the supplied lists has a session call. Module operations require the wider alphabet of `MultiProcess.ConsumerCallsCovered` in `Statement/MultiProcessAPI.lean`. Both predicates depend on the lists supplied for the build. [What Leap's kernel guarantee covers](production-applicability.md#call-alphabet-and-release-checklist) gives the separate obligations to match kernel sources, extraction inputs, and effective build settings to the pin, check the calls in each mode's sources, and establish the caller, host, and artifact conditions for that execution.
+Neither an unwound call nor a still-open diverging call contributes an entry to `tr`. An unwound call (`leaveUnwoundABI`) closes without writeback, releases its lane, and retires its affected receiver `Input` from later public calls (`NoReuseAfterUnwind`), while calls on other inputs (including later calls on the same lane) may continue in `Run b H` (an intentional sound over-approximation of `panic = "abort"` builds, where any panic terminates the process).
+
+A still-open diverging call keeps its lane and open handle uses for good, preventing drops of those handles and admitting only compatible shared calls from another lane. A build with a different kernel image admits no transcript. The host must obey the host laws (`src/LeapRefinement/Host/WellBehaved.lean`) and the caller must respect the handle discipline (`src/LeapRefinement/Statement/Host.lean`).
+
+The universal claim in §1.4 applies to every such run. The assembly proof (`Layered/Stateful/KernelSound.lean` and `Host/SessionRefinement.lean`) gives the inclusion of every concurrent prefix projected in return order.
+
+**Applying the theorem to a release.** `ConsumerCallsCovered` in `Statement/BuildPremises.lean` tests whether each entry in the supplied lists has a session call. Module operations require the wider alphabet of `MultiProcess.ConsumerCallsCovered` in `Statement/MultiProcessAPI.lean`.
+
+Both predicates depend on the lists supplied for the build. [What Leap's kernel guarantee covers](production-applicability.md#call-alphabet-and-release-checklist) gives the separate obligations to match kernel sources, extraction inputs, and effective build settings to the pin, check the calls in each mode's sources, and establish the caller, host, and artifact conditions for that execution.
 
 **Trees.** A name is a structural name. A universe level and a term are trees (`ULevel`, `Term`), and a declaration over trees is `Decl`, with one constructor per kind Leap can submit (`theory/Model/Syntax.lean`). These belong to the statement and not to the model: they are the syntax Leap builds.
 
-**Reading a tree as a Lean term.** `Roles E` says which constant, inductive type, constructor, recursor or quotient primitive of the environment `E` each declared name is. `Reads E ρ ps Ξ t e` says the tree `t` is the term `e` of `E` (section 1.7 has both in full): a constant is the term of its role at the given universe levels, a numeric literal is the unary numeral of the declared `Nat`, a string literal the corresponding term of the declared `String`, a projection the calculus's projection of the declared structure, and every other node is the same node of the calculus.
+**Reading a tree as a Lean term.** `Roles E` says which constant, inductive type, constructor, recursor or quotient primitive of the environment `E` each declared name is.
+
+`Reads E ρ ps Ξ t e` says the tree `t` is the term `e` of `E` (section 1.7 has both in full): a constant is the term of its role at the given universe levels, a numeric literal is the unary numeral of the declared `Nat`, a string literal the corresponding term of the declared `String`, a projection the calculus's projection of the declared structure, and every other node is the same node of the calculus.
 
 ### 1.2 What a handle stands for
 
@@ -63,7 +77,9 @@ structure ValidHandleInterp (tr : Transcript) (ms : Nat → InputId → HandleIn
     ((ms i iid).readDecl raw).isSome
 ```
 
-`BuilderAgrees m ev m'` is, for `mkStrName prefix s` returning `n`: `∃ p, m.name prefix = some p ∧ m'.name n = some (.str p s)` (never satisfied vacuously by `none = none`); likewise a numeric component; for `level u` returning `l`: each child handle reads in `m` and `m'.level l = some …` is the resulting level tree; for `node x` returning `e`: each child handle reads in `m` and `m'.term e = some …` is the resulting term tree. `InspectionAgrees` is the same existential equations read from the return of `nameKey`, `getLevel` and `getNode`. `≤` is extension of the three maps.
+`BuilderAgrees m ev m'` is, for `mkStrName prefix s` returning `n`: `∃ p, m.name prefix = some p ∧ m'.name n = some (.str p s)` (never satisfied vacuously by `none = none`); likewise a numeric component; for `level u` returning `l`: each child handle reads in `m` and `m'.level l = some …` is the resulting level tree; for `node x` returning `e`: each child handle reads in `m` and `m'.term e = some …` is the resulting term tree.
+
+`InspectionAgrees` is the same existential equations read from the return of `nameKey`, `getLevel` and `getNode`. `≤` is extension of the three maps.
 
 ### 1.3 The declarations leap has been told are accepted
 
@@ -89,22 +105,24 @@ theorem kernel_sound (b : BuildIdentity) (host : StdLibAndImagePremises b) :
     AdmitsAcceptingAndRejectingRuns (Runs b) ∧
     ∀ (tr : Transcript), Runs b tr →
       ∃ ms, ValidHandleInterp tr ms ∧
-      ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → Σ ζ : Sigs, Σ E : Env ζ, Roles E),
-        -- shorthand below: write `(E i hi iid, ρ i hi iid)` for the environment and roles of `envAt i hi iid`
+      ∃ (envAt : (i : Nat) → i ≤ tr.length → InputId → InterpretedEnv),
         (∀ i (hi : i ≤ tr.length) iid,
-          EnvWF (E i hi iid) ∧                                                    -- metalean's typing rules
-          Realizes (E i hi iid) (ρ i hi iid) (settledDecls (tr.take i) ms iid) ∧  -- 2. accepted declarations
+          let e := envAt i hi iid
+          let ds := settledDecls (tr.take i) ms iid
+          EnvWF e.env ∧                                                   -- metalean's typing rules
+          Realizes e.env e.roles ds ∧                                     -- 2. accepted declarations
           (∀ j ev, j < i → tr[j]? = some ev → ev.input = iid → ev.SinceLastRollback tr j i →
-              InspectAnswerHolds (E i hi iid) (ρ i hi iid) (settledDecls (tr.take i) ms iid) (ms (j + 1) iid) ev) ∧ -- 3a. row inspections
-          (∀ ds', ds'.Sublist (settledDecls (tr.take i) ms iid) →                   -- 4. consistency, per part
-              DependencyClosed (settledDecls (tr.take i) ms iid) ds' → StandardAxioms ds' →
-              ∃ (ζ' : Sigs) (E' : Env ζ') (ρ' : Roles E'), EnvWF E' ∧ Realizes E' ρ' ds' ∧ Consistent E')) ∧
-        -- 3b. Queries: certified at their own post-state `(E (j + 1), ρ (j + 1))`.
+              InspectAnswerHolds e.env e.roles ds (ms (j + 1) iid) ev) ∧  -- 3a. row inspections
+          SubenvConsistent DependencyClosed ds) ∧                         -- 4. consistency, per part
+        -- 3b. Queries: certified at their own post-state `envAt (j + 1)`.
         (∀ j (hj : j < tr.length) ev, tr[j]? = some ev →
-          QueryAnswerHolds (E (j + 1) hj ev.input) (ρ (j + 1) hj ev.input) (ms (j + 1) ev.input) ev) ∧
+          let e := envAt (j + 1) hj ev.input
+          QueryAnswerHolds e.env e.roles (ms (j + 1) ev.input) ev) ∧
         -- Stability: between rollbacks on `iid`, later environments extend earlier ones.
         (∀ i₀ i (hi₀ : i₀ ≤ tr.length) (hi : i ≤ tr.length) iid, i₀ ≤ i → NoRollbackBetween tr iid i₀ i →
-          EnvExtends (E i₀ hi₀ iid) (ρ i₀ hi₀ iid) (E i hi iid) (ρ i hi iid))
+          let e₀ := envAt i₀ hi₀ iid
+          let e₁ := envAt i hi iid
+          EnvExtends e₀.env e₀.roles e₁.env e₁.roles)
 ```
 
 **Host base (`StdLibAndImagePremises b`).** Pins `b.kernel = extractedImage` (`kernelImage`) and extends `StdLibraryLaws`, the Rust library externals and 64-bit target facts of [stateful-layer-premises.md](stateful-layer-premises.md) §0 (`Statement/BuildPremises.lean`). `StdLibraryLaws` names no build. Pure soundness (`pure_kernel_sound` in `Layered/Stateful/PureSim.lean`) is proved under it alone. The release check of §1.1 is separate from the hypotheses and conclusion of `kernel_sound`.
@@ -120,29 +138,51 @@ theorem kernel_sound (b : BuildIdentity) (host : StdLibAndImagePremises b) :
 - *unsafe and partial declarations are outside.* They are in `settledDecls` and not in `E`; no safe declaration's reading mentions one.
 
 **3. Queries and inspections.** Queries (`QueryAnswerHolds`) and row inspections (`InspectAnswerHolds`) are split by the environment at which they are evaluated, each for a call that returned normally with `Ok`:
-- *Queries* (`whnfUnder`, `inferUnder`, `defEqUnder` at event `j`) flush first, so every declaration present when the query ran is already settled at `j + 1`. `QueryAnswerHolds` therefore states the judgment in the query's own post-state `(E (j + 1), ρ (j + 1))`, under every well-formed reading in `(E (j + 1), ρ (j + 1))` of the first `n` binders of the input — matching Lean's kernel, which does not type-check the caller's local context — and, for `whnfUnder`/`defEqUnder`, for input term(s) well typed there. A `whnfUnder`, `inferUnder`, or `defEqUnder` answer whose local context or operand mentions a constant that was undeclared or flagged when the query ran has no reading in `(E (j + 1), ρ (j + 1))`, so the clause claims nothing for it. For any query judgment established in `(E (j + 1), ρ (j + 1))`, `EnvExtends` carries that typing or conversion conclusion into every later `E i` before a rollback on the same input (without asserting the universal query clause over local contexts or types introduced after `j + 1`).
+- *Queries* (`whnfUnder`, `inferUnder`, `defEqUnder` at event `j`) flush first, so every declaration present when the query ran is already settled at `j + 1`.
+
+  `QueryAnswerHolds` therefore states the judgment in the query's own post-state `(E (j + 1), ρ (j + 1))`, under every well-formed reading in `(E (j + 1), ρ (j + 1))` of the first `n` binders of the input — matching Lean's kernel, which does not type-check the caller's local context — and, for `whnfUnder`/`defEqUnder`, for input term(s) well typed there.
+
+  A `whnfUnder`, `inferUnder`, or `defEqUnder` answer whose local context or operand mentions a constant that was undeclared or flagged when the query ran has no reading in `(E (j + 1), ρ (j + 1))`, so the clause claims nothing for it.
+
+  For any query judgment established in `(E (j + 1), ρ (j + 1))`, `EnvExtends` carries that typing or conversion conclusion into every later `E i` before a rollback on the same input (without asserting the universal query clause over local contexts or types introduced after `j + 1`).
   - `whnfUnder e n` returning `r`: under those `n` binders, the body of what `r` stands for is convertible in `E (j + 1)` to the body of what `e` stands for, at the input's type.
   - `inferUnder e n` returning `r`: under those `n` binders, the body of `e` has the type that the body of `r` stands for.
   - `defEqUnder a b n` returning `true`: under those `n` binders the two bodies are convertible in `E (j + 1)`. Returning `false` claims nothing.
-- *Row inspections* (`InspectAnswerHolds`, an inspection of a declared name at event `j` returning a row) are stated at every later `i > j` before a rollback (`SinceLastRollback tr j i`), over `(E i, ρ i)` and `settledDecls (tr.take i) ms iid`: when that name is a settled safe declaration (or one of its generated recursors), the row is what the rules define for that name — its type reads as the type of the name's term in `E i`, a constructor row is a constructor of its inductive type with the stated field count, and a recursor row is the recursor of its inductive type whose type reads as the calculus's recursor type, whose rules cover every constructor in order, and whose each rule's right-hand side is that constructor's minor applied to its fields and induction hypotheses (so it satisfies the calculus's computation rule without being a trivial self-redex). For a settled flagged declaration, the returned row carries `unsafeFlag ∨ partialFlag = true`. For an unsettled (pending) declaration, the clause claims nothing until a later flush settles it at some `i > j`.
+- *Row inspections* (`InspectAnswerHolds`, an inspection of a declared name at event `j` returning a row) are stated at every later `i > j` before a rollback (`SinceLastRollback tr j i`), over `(E i, ρ i)` and `settledDecls (tr.take i) ms iid`: when that name is a settled safe declaration (or one of its generated recursors), the row is what the rules define for that name — its type reads as the type of the name's term in `E i`, a constructor row is a constructor of its inductive type with the stated field count, and a recursor row is the recursor of its inductive type whose type reads as the calculus's recursor type, whose rules cover every constructor in order, and whose each rule's right-hand side is that constructor's minor applied to its fields and induction hypotheses (so it satisfies the calculus's computation rule without being a trivial self-redex).
 
-**4. Consistency.** For every part `ds'` of the accepted declarations that is closed under what it mentions (`DependencyClosed`) and whose safe axioms are `propext`, `Quot.sound` or `Classical.choice` at their standard statements (`StandardAxioms`), there is a well-formed environment of exactly `ds'`, and it is consistent: no closed term of it has type `False` (`∀ P : Prop, P`). This is the form a theorem's user reads: a declaration whose dependencies use only the standard axioms lies in a consistent environment, whatever else the input has declared. The three definitions are section 1.11.
+  For a settled flagged declaration, the returned row carries `unsafeFlag ∨ partialFlag = true`. For an unsettled (pending) declaration, the clause claims nothing until a later flush settles it at some `i > j`.
+
+**4. Consistency.** `SubenvConsistent DependencyClosed ds` states that for every part `ds'` of the accepted declarations that is closed under what it mentions (`DependencyClosed`) and whose safe axioms are `propext`, `Quot.sound` or `Classical.choice` at their standard statements (`StandardAxioms`), there is a well-formed `InterpretedEnv` realizing `ds'` that is consistent: no closed term of it has type `False` (`∀ P : Prop, P`).
+
+This is the form a theorem's user reads: a declaration whose dependencies use only the standard axioms lies in a consistent environment, whatever else the input has declared. These definitions (`DependencyClosed`, `StandardAxioms`, `Consistent`, `InterpretedEnv`, and `SubenvConsistent`) are in section 1.11.
 
 ### 1.5 What the theorem assumes
 
 Nothing about the kernel's behaviour and nothing about how leap calls it. It rests on the base named in [stateful-layer-premises.md](stateful-layer-premises.md), section 0: the toolchain and the extraction, the laws of the Rust library code the kernel calls, the thread and atomic primitives, and the metatheory's axioms.
 
-Two conditions do appear, and both are about what is asked, not about the kernel. Every query answer is claimed for a well-formed local context (the first `n` binders of the input), and a `whnfUnder` or `defEqUnder` answer for input that is well typed under it, because the kernel, like Lean's, does not check a query's local context (`kernel/src/parse/query.rs`). And consistency is claimed for the standard axioms; for any other axiom leap declares, clauses 1 to 3 still hold and clause 4 claims nothing.
+Two conditions do appear, and both are about what is asked, not about the kernel. Every query answer is claimed for a well-formed local context (the first `n` binders of the input), and a `whnfUnder` or `defEqUnder` answer for input that is well typed under it, because the kernel, like Lean's, does not check a query's local context (`kernel/src/parse/query.rs`).
 
-**Why clause 4 is stated per part.** Lean's prelude declares the axiom `sorryAx : (α : Sort u) → Bool → α` (`Init/Prelude.lean`), which is not a standard axiom and has no model. An environment that contains it is inconsistent (`sorryAx False false`), whether or not any theorem uses it, so a clause about the whole accepted list would claim nothing on any build that has declared the prelude. Clause 4 therefore speaks of each dependency-closed part with standard axioms; the whole list is one such part when its axioms are standard. Clauses 1 to 3 hold regardless of the axioms. The proof states what each kernel check establishes for every dependency-closed part of the rows before it and carries that through the simulation (`Layered/Stateful/PureSim.lean` and `theory/Model/Consistency.lean`). It takes no premise.
+And consistency is claimed for the standard axioms; for any other axiom leap declares, clauses 1 to 3 still hold and clause 4 claims nothing.
+
+**Why clause 4 is stated per part.** Lean's prelude declares the axiom `sorryAx : (α : Sort u) → Bool → α` (`Init/Prelude.lean`), which is not a standard axiom and has no model. An environment that contains it is inconsistent (`sorryAx False false`), whether or not any theorem uses it, so a clause about the whole accepted list would claim nothing on any build that has declared the prelude.
+
+Clause 4 therefore speaks of each dependency-closed part with standard axioms; the whole list is one such part when its axioms are standard. Clauses 1 to 3 hold regardless of the axioms. The proof states what each kernel check establishes for every dependency-closed part of the rows before it and carries that through the simulation (`Layered/Stateful/PureSim.lean` and `theory/Model/Consistency.lean`). It takes no premise.
 
 Clause 3 for `inferUnder` is true of the kernel because `Input::query` refuses a term that contains a free-variable node and a parameter list with a duplicate (`kernel/src/parse/query.rs`). These are checks of the kernel, not conditions on Leap.
 
 ### 1.6 Multi-process extension (snapshots, module artifacts, and views)
 
-When snapshot I/O, `freeze`/`thaw`, import roots, and module artifacts enter the alphabet (`Statement/MultiProcessAPI.lean`, `Statement/MultiProcessHost.lean`, `Statement/MultiProcessSoundness.lean`, and `Layered/MultiProcessTheorem.lean`), cross-process transfer is stated as an **unconditional** companion theorem (`Leap.Statement.MultiProcess.kernel_sound`) over a finite acyclic family of runs `tr₁, …, trₙ` (`∀ k, MultiProcess.Runs b (MultiProcess.UsedSnapshotWrite W k) tr_k`) with causal wiring `ArtifactProvenance` and **no external-root premise**. Whenever run `tr_k` loads a bootstrap snapshot or imports a module artifact byte vector, `ArtifactProvenance` names a strictly lower-ranked `write_bootstrap` or `commit_module_artifact` site in `F` (under a rank `rank : Model.EventPos → Nat` increasing along each run and along every import and snapshot edge, covering concurrent processes sharing a cache or artifact store) that emitted the exact same bytes, and every `thaw` borrows a `Frozen` value from an earlier `freeze` in the same run. Then, **unconditionally**, *either* the family contains an explicit BLAKE3 collision between two distinct module sections it wrote (`∃ s₁ s₂ ∈ MultiProcess.emittedSections F, s₁ ≠ s₂ ∧ MultiProcess.blake3 s₁ = MultiProcess.blake3 s₂`), *or* every run `tr_k` satisfies all four clauses (`ValidFamilyInterp`, `EnvWF`/`Realizes` over the settled declarations including loaded/imported ones, carrying the producer's renamed theorem proof terms, in installed order, `CallAnswerHolds` and `MultiProcess.InspectAnswerHolds`, and per-part `Consistent` under `StandardAxioms` using `MultiProcess.DependencyClosed`, where if a part contains a quotient type, `MultiProcess.DependencyClosed` also requires it to include every inductive block in the accepted list that declares `Eq` or a numbered copy of `Eq`) together with `EnvExtends`.
+When snapshot I/O, `freeze`/`thaw`, import roots, and module artifacts enter the alphabet (`Statement/MultiProcessAPI.lean`, `Statement/MultiProcessHost.lean`, `Statement/MultiProcessSoundness.lean`, and `Layered/MultiProcessTheorem.lean`), cross-process transfer is stated as an **unconditional** companion theorem (`Leap.Statement.MultiProcess.kernel_sound`) over a finite acyclic family of runs `tr₁, …, trₙ` (`∀ k, MultiProcess.Runs b (MultiProcess.UsedSnapshotWrite W k) tr_k`) with causal wiring `ArtifactProvenance` and **no external-root premise**.
 
-The theorem never asserts universal collision-freeness (which is false by pigeonhole) and takes no premise about the kernel: the cryptographic expectation that nobody exhibits a BLAKE3 collision among the sections Leap writes sits once in the trusted base ([stateful-layer-premises.md](stateful-layer-premises.md) §0). For the snapshot calls the base names one thing more, about the operating system and other processes: a file holds what was written to it, and the bytes of a mapping do not change while an input reads from it. The only condition on the family is about bytes: what a run reads is what an earlier run of the same build wrote. Bytes that no run in the family wrote are outside it. The kernel has no entry point that fills an input from an export without checking it, and Leap's builds start from `Kernel::empty` (`leap/src/kernel/worker.rs`, `leap/src/meta/realize.rs`) and import only artifacts that Leap's own runs wrote.
+Whenever run `tr_k` loads a bootstrap snapshot or imports a module artifact byte vector, `ArtifactProvenance` names a strictly lower-ranked `write_bootstrap` or `commit_module_artifact` site in `F` (under a rank `rank : Model.EventPos → Nat` increasing along each run and along every import and snapshot edge, covering concurrent processes sharing a cache or artifact store) that emitted the exact same bytes, and every `thaw` borrows a `Frozen` value from an earlier `freeze` in the same run.
+
+Then, **unconditionally**, *either* the family contains an explicit BLAKE3 collision between two distinct module sections it wrote (`∃ s₁ s₂ ∈ MultiProcess.emittedSections F, s₁ ≠ s₂ ∧ MultiProcess.blake3 s₁ = MultiProcess.blake3 s₂`), *or* every run `tr_k` satisfies all four clauses (`ValidFamilyInterp`, `EnvWF`/`Realizes` over the settled declarations including loaded/imported ones, carrying the producer's renamed theorem proof terms, in installed order, `CallAnswerHolds` and `MultiProcess.InspectAnswerHolds`, and per-part `Consistent` under `StandardAxioms` via `SubenvConsistent MultiProcess.DependencyClosed`, where if a part contains a quotient type, `MultiProcess.DependencyClosed` also requires it to include every inductive block in the accepted list that declares `Eq` or a numbered copy of `Eq`) together with `EnvExtends`.
+
+The theorem never asserts universal collision-freeness (which is false by pigeonhole) and takes no premise about the kernel: the cryptographic expectation that nobody exhibits a BLAKE3 collision among the sections Leap writes sits once in the trusted base ([stateful-layer-premises.md](stateful-layer-premises.md) §0).
+
+For the snapshot calls the base names one thing more, about the operating system and other processes: a file holds what was written to it, and the bytes of a mapping do not change while an input reads from it. The only condition on the family is about bytes: what a run reads is what an earlier run of the same build wrote.
+
+Bytes that no run in the family wrote are outside it. The kernel has no entry point that fills an input from an export without checking it, and Leap's builds start from `Kernel::empty` (`leap/src/kernel/worker.rs`, `leap/src/meta/realize.rs`) and import only artifacts that Leap's own runs wrote.
 
 ### 1.7 `Roles` and `Reads` in full
 
@@ -902,24 +942,40 @@ strictly stronger than `Env.Con` which only asks that some closed type be uninha
 def Consistent {ζ : Sigs} (E : Env ζ) : Prop :=
   ¬ ∃ e : Expr ζ 0 0, E[.nil] ⊢ e : .falseTy
 
+/-- A Metalean environment together with its signature and name-role mapping. -/
+structure InterpretedEnv where
+  sigs : Sigs
+  env : Env sigs
+  roles : Roles env
+
+/-- Every dependency-closed part of `ds` (under `closed`) whose safe axioms are standard is
+realized by some well-formed, consistent environment. -/
+def SubenvConsistent (closed : List Decl → List Decl → Prop) (ds : List Decl) : Prop :=
+  ∀ ds', ds'.Sublist ds → closed ds ds' → StandardAxioms ds' →
+    ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds' ∧ Consistent e.env
+
 end Leap.Statement
 ```
 
-The three trees are the ones the kernel's reserved-name check builds for these names (`kernel/src/builtins.rs`), so a declaration of one of the three names that the kernel accepted has exactly this type. The condition on the type in `StandardAxioms` then only excludes other axioms. `spelledNames` follows the kernel's tracked display-name list (`kernel/src/synthetic.rs`). A part that omits a spelled declaration is outside the clause: the entry for `Quot`, for example, needs `Eq`, which the type of `Quot` does not mention.
+The three trees are the ones the kernel's reserved-name check builds for these names (`kernel/src/builtins.rs`), so a declaration of one of the three names that the kernel accepted has exactly this type. The condition on the type in `StandardAxioms` then only excludes other axioms.
+
+`spelledNames` follows the kernel's tracked display-name list (`kernel/src/synthetic.rs`). A part that omits a spelled declaration is outside the clause: the entry for `Quot`, for example, needs `Eq`, which the type of `Quot` does not mention.
 
 ### 1.12 The consistency theorems
 
 Two whole-list consistency theorems sit beside the soundness theorems: `Leap.Statement.kernel_consistent` (`Layered/Theorem.lean`, using `ConsistentTranscript` in `Statement/Soundness.lean`) for a single session, and `Leap.Statement.MultiProcess.kernel_consistent` (`Layered/MultiProcessTheorem.lean`, using `ConsistentFamily` in `Statement/MultiProcessSoundness.lean`) for a wired family of processes. Both quantify over the whole accepted list under `StandardAxioms`, without a sub-list or `DependencyClosed` hypothesis.
 
-In a single session, `kernel_consistent` takes no `StdLibAndImagePremises` premise because `Runs b tr` already carries the extracted image together with a well-behaved host and caller. At every prefix of the run and on every input, if every safe axiom accepted there is one of the three standard axioms (`propext`, `Quot.sound`, `Classical.choice` at their standard statements), then the accepted declarations are realized by a well-formed environment in which no closed term has type `∀ P : Prop, P`:
+In a single session, `kernel_consistent` takes no `StdLibAndImagePremises` premise because `Runs b tr` already carries the extracted image together with a well-behaved host and caller.
+
+At every prefix of the run and on every input, if every safe axiom accepted there is one of the three standard axioms (`propext`, `Quot.sound`, `Classical.choice` at their standard statements), then the accepted declarations are realized by a well-formed environment in which no closed term has type `∀ P : Prop, P`:
 
 ```lean
 def ConsistentTranscript (tr : Transcript) : Prop :=
   ∃ ms, ValidHandleInterp tr ms ∧
     ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
-      StandardAxioms (settledDecls (tr.take i) ms iid) →
-      ∃ (ζ : Sigs) (E : Env ζ) (ρ : Roles E),
-        EnvWF E ∧ Realizes E ρ (settledDecls (tr.take i) ms iid) ∧ Consistent E
+      let ds := settledDecls (tr.take i) ms iid
+      StandardAxioms ds →
+      ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env
 
 theorem kernel_consistent (b : BuildIdentity) :
     ∀ (tr : Transcript), Runs b tr → ConsistentTranscript tr
@@ -934,13 +990,17 @@ def ConsistentFamily (F : List Transcript) (W : ArtifactProvenance F) : Prop :=
     ValidFamilyInterp F W ms ∧
     ∀ (k : Nat) (tr : Transcript), F[k]? = some tr →
       ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
-        StandardAxioms (settledDecls F W ms importRen k i iid) →
-        ∃ (ζ : Metalean.Sigs) (E : Metalean.Env ζ) (ρ : Roles E),
-          Metalean.EnvWF E ∧ Realizes E ρ (settledDecls F W ms importRen k i iid) ∧ Consistent E
+        let ds := settledDecls F W ms importRen k i iid
+        StandardAxioms ds →
+        ∃ e : InterpretedEnv, Metalean.EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env
 
 theorem kernel_consistent (b : BuildIdentity) (host : StdLibAndImagePremises b) :
     ∀ (F : List Transcript) (W : ArtifactProvenance F),
       (∀ (k : Nat) tr, F[k]? = some tr → Runs b (UsedSnapshotWrite W k) tr) → ConsistentFamily F W
 ```
 
-These theorems do not follow by instantiating clause 4 of `kernel_sound` on the whole list, because `Realizes` does not make the whole accepted list satisfy `DependencyClosed`. Instead, they are proved beside `kernel_sound` from the same simulation invariants (`consistent_of_whole` in `Statement/ConsistencyBridge.lean`, assembled as `Layered.Stateful.kernel_consistent_assembled` and `Layered.Stateful.kernel_consistent_multi_process_assembled`). They inherit the end theorems' trusted base (the host and caller rules, the end walk's axioms, and extraction and compilation outside the proof, plus `StdLibAndImagePremises` for the multi-process theorem), while non-vacuity remains the first conjunct of `kernel_sound`. Both are pinned by `check-statement-files.py`, exported via `#audit_export` (`audit/ReleaseAudit/Statement.lean` and `audit/ReleaseAudit/DagStatement.lean`), and walked as roots by `scripts/end_walk.lean`. Keep them distinct from the model-layer claim `Layered.Check.kernel_consistent` (`audit/ReleaseAudit/Claims.lean`).
+These theorems do not follow by instantiating clause 4 of `kernel_sound` on the whole list, because `Realizes` does not make the whole accepted list satisfy `DependencyClosed`. Instead, they are proved beside `kernel_sound` from the same simulation invariants (`consistent_of_whole` in `Statement/ConsistencyBridge.lean`, assembled as `Layered.Stateful.kernel_consistent_assembled` and `Layered.Stateful.kernel_consistent_multi_process_assembled`).
+
+They inherit the end theorems' trusted base (the host and caller rules, the end walk's axioms, and extraction and compilation outside the proof, plus `StdLibAndImagePremises` for the multi-process theorem), while non-vacuity remains the first conjunct of `kernel_sound`.
+
+Both are pinned by `check-statement-files.py`, exported via `#audit_export` (`audit/ReleaseAudit/Statement.lean` and `audit/ReleaseAudit/DagStatement.lean`), and walked as roots by `scripts/end_walk.lean`. Keep them distinct from the model-layer claim `Layered.Check.kernel_consistent` (`audit/ReleaseAudit/Claims.lean`).

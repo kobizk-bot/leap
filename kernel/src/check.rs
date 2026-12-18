@@ -402,8 +402,9 @@ impl<'a> Checker<'a> {
         match self.en.t.view_node(e) {
             NodeView::Pi(..) | NodeView::Lam(..) | NodeView::Sort(_) | NodeView::Nat | NodeView::Str => true,
             NodeView::App(..) | NodeView::Const(..) | NodeView::Free(_) => {
-                let (head, _) = self.en.t.head_arity(e);
+                let (head, arity) = self.en.t.head_arity(e);
                 match self.en.t.view_node(head) {
+                    NodeView::Const(n, _) if arity == 1 && self.en.is_nat_succ(n) => false,
                     NodeView::Const(n, _) => matches!(
                         self.en.env.decls().get(&n).map(|d| &d.kind),
                         Some(

@@ -67,3 +67,27 @@ info: instantiateMVars keeps the term's own subterm: shared
 info: instantiateMVars unifier-assigned value across calls: shared
 -/
 #guard_msgs in #eval runEngine
+
+unsafe def runBinder : MetaM Unit := do
+  let nat := mkConst ``Nat
+  withLocalDeclD `x nat fun x => do
+    let q ← mkFreshExprMVar nat
+    let _ ← isDefEq q (mkApp (mkConst ``Nat.succ) (mkNatLit 4))
+    let some qv ← getExprMVarAssignment? q.mvarId! | throwError "unassigned"
+    let body := mkApp2 (mkConst ``Nat.add) q x
+    let i ← instantiateMVars body
+    same "instantiateMVars of a term with no value Lean code assigned" i.appFn!.appArg! qv
+    let lam ← mkLambdaFVars #[x] body
+    same "mkLambdaFVars body keeps the assigned value" lam.bindingBody!.appFn!.appArg! qv
+    let c := mkApp (mkConst ``Nat.succ) (mkNatLit 5)
+    let lam' ← mkLambdaFVars #[x] (mkApp2 (mkConst ``Nat.add) c x)
+    same "mkLambdaFVars body keeps a closed subterm" lam'.bindingBody!.appFn!.appArg! c
+
+/--
+info: instantiateMVars of a term with no value Lean code assigned: shared
+---
+info: mkLambdaFVars body keeps the assigned value: shared
+---
+info: mkLambdaFVars body keeps a closed subterm: shared
+-/
+#guard_msgs in #eval runBinder

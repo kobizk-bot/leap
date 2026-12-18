@@ -1286,12 +1286,12 @@ pub(crate) fn named_reduction(name: &str) -> bool {
     name == EAGER_REDUCE_NAME || Op::of(name).is_some()
 }
 
-/// Lean's default bound, in bytes, on the numerals its kernel computes by
-/// `Nat.pow` and `Nat.shiftLeft` (`LEAN_NAT_MAX_SIZE`).
+/// Lean's default numeral size limit in bytes.
 const NUMERAL_MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 fn numeral_bytes(n: &BigUint) -> u64 {
-    n.bits().div_ceil(8)
+    let limbs = n.bits().div_ceil(64);
+    if limbs == 0 { 8 } else { limbs * 8 }
 }
 
 /// One step of conversion: a verdict, or an equivalent pair to compare next.
@@ -2091,11 +2091,22 @@ impl<'a> Engine<'a> {
         Ok(n)
     }
 
+    pub(crate) fn is_nat_succ(&self, n: Name) -> bool {
+        Some(n) == self.known.nat_succ
+    }
+
+    #[cold]
+    fn oversized_nat(&mut self) -> Fail {
+        self.fail(Error::Unsupported(
+            "the kernel refused a `Nat` numeral because its size exceeds the maximum".into(),
+        ))
+    }
+
     fn native_count(&mut self, n: &BigUint, op: &str) -> Result<u32> {
         match n.to_u32() {
             Some(v) => Ok(v),
             None => Err(self.fail(Error::Unsupported(
-                format!("`{op}` count does not fit in 32 bits").as_str().into(),
+                format!("the kernel refused to evaluate `{op}` because its second argument does not fit in a 32-bit unsigned integer").as_str().into(),
             ))),
         }
     }
@@ -3405,7 +3416,10 @@ impl<'a> Engine<'a> {
                 if Some(n) == self.known.nat_succ && self.view().nat_value(a).is_some() =>
             {
                 let n = self.view().nat_value(a).unwrap() + BigUint::one();
-                Ok(self.nat(n))
+                if numeral_bytes(&n) <= NUMERAL_MAX_BYTES {
+                    return Ok(self.nat(n));
+                }
+                Ok(self.neutral_apply(f, a))
             }
             Val::Neutral(head, sp) => Ok(self.neutral_apply_slice(head, sp, &[a])),
             _ => Err(self.diagnostic(DiagnosticKind::FunExpected {
@@ -3453,7 +3467,9 @@ impl<'a> Engine<'a> {
                     && let Some(num) = self.view().nat_value(a)
                 {
                     let next = num + BigUint::one();
-                    return Ok(self.nat(next));
+                    if numeral_bytes(&next) <= NUMERAL_MAX_BYTES {
+                        return Ok(self.nat(next));
+                    }
                 }
                 return Ok(self.neutral_apply_head(h, &[a]));
             }
@@ -3476,7 +3492,7 @@ impl<'a> Engine<'a> {
                 i -= 1;
                 let a = self.eval(env, args[i])?;
                 let next_num = self.view().nat_value(a).map(|num| num + BigUint::one());
-                if let Some(next_num) = next_num {
+                if let Some(next_num) = next_num && numeral_bytes(&next_num) <= NUMERAL_MAX_BYTES {
                     let mut f = self.nat(next_num);
                     while i > 0 {
                         i -= 1;
@@ -3545,8 +3561,10 @@ impl<'a> Engine<'a> {
                         let a = self.eval(env, args[i])?;
                         if let Some(num) = self.view().nat_value(a) {
                             let n = num + BigUint::one();
-                            f = self.nat(n);
-                            continue;
+                            if numeral_bytes(&n) <= NUMERAL_MAX_BYTES {
+                                f = self.nat(n);
+                                continue;
+                            }
                         }
                         let mut vals = SmallVec::<[V; SPINE]>::with_capacity(i + 1);
                         vals.push(a);
@@ -3669,9 +3687,11 @@ impl<'a> Engine<'a> {
                         && self.view().nat_value(args[i]).is_some()
                     {
                         let n = self.view().nat_value(args[i]).unwrap() + BigUint::one();
-                        f = self.nat(n);
-                        i += 1;
-                        continue;
+                        if numeral_bytes(&n) <= NUMERAL_MAX_BYTES {
+                            f = self.nat(n);
+                            i += 1;
+                            continue;
+                        }
                     }
                     return Ok(self.neutral_apply_slice(head, sp, &args[i..]));
                 }
@@ -3925,27 +3945,48 @@ impl<'a> Engine<'a> {
     /// never normalizes an open chain down a large literal, in weak head normalization and in conversion alike.
     fn nat_from_whnf(&mut self, mut v: V) -> Result<Option<BigUint>> {
         let mut succs = 0u64;
-        loop {
+        let mut pending = Vec::new();
+        let number = loop {
             if let Some(n) = self.view().nat_value(v) {
-                return Ok(Some(n + succs));
+                let result = n + succs;
+                if succs != 0 && numeral_bytes(&result) > NUMERAL_MAX_BYTES {
+                    return Err(self.oversized_nat());
+                }
+                break Some(result);
             }
             let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(v) else {
-                return Ok(None);
+                break None;
             };
             if Some(c) == self.known.nat_zero && sp == 0 {
-                return Ok(Some(BigUint::from(succs)));
+                break Some(BigUint::from(succs));
             }
             if Some(c) == self.known.nat_succ && self.view().spine_len(sp) == 1 {
                 succs = succs.checked_add(1).expect("nat successor count overflow");
+                if self.s.vals[v.0 as usize].red == NONE {
+                    pending.push(v);
+                }
                 let pred = self.view().args(sp)[0];
                 if !self.closed(pred) {
-                    return Ok(None);
+                    break None;
                 }
-                v = self.whnf(pred)?;
+                v = if matches!(self.view().val(pred), Val::Neutral(..)) {
+                    self.whnf_walk(pred, true)?
+                } else {
+                    pred
+                };
                 continue;
             }
-            return Ok(None);
+            break None;
+        };
+        // A fitting numeral has fitting suffixes. A stuck tail also leaves
+        // every enclosing successor neutral. Only publish after the scan,
+        // so an error or probe abort cannot skip a later size check.
+        while let Some(node) = pending.pop() {
+            if self.s.vals[node.0 as usize].red == NONE {
+                self.s.vals[node.0 as usize].red = STUCK;
+            }
         }
+        Ok(number)
     }
 
     // ------------------------------------------------------------ reduction
@@ -3958,7 +3999,7 @@ impl<'a> Engine<'a> {
             return Ok(V(self.s.vals[v.0 as usize].whnf_or_domain));
         }
         if self.in_whnf {
-            return self.whnf_walk(v);
+            return self.whnf_walk(v, false);
         }
         self.in_whnf = true;
         let start = self.s.vals.len();
@@ -3967,7 +4008,7 @@ impl<'a> Engine<'a> {
         {
             self.observe_whnf(v, name, start)
         } else {
-            self.whnf_walk(v)
+            self.whnf_walk(v, false)
         };
         self.in_whnf = false;
         result
@@ -3983,7 +4024,7 @@ impl<'a> Engine<'a> {
         {
             return self.scoped_whnf(v);
         }
-        let result = self.whnf_walk(v);
+        let result = self.whnf_walk(v, false);
         if self.can_reclaim(start, &result) {
             self.admission.head = Some(name);
         }
@@ -3995,12 +4036,23 @@ impl<'a> Engine<'a> {
             && self.s.vals.len() - start >= (start / 16).max(16 * 1024)
     }
 
-    fn whnf_walk(&mut self, v: V) -> Result<V> {
+    fn whnf_walk(&mut self, v: V, scanning_nat: bool) -> Result<V> {
         let mut cur = v;
         let mut trail = SmallVec::<[V; 8]>::new();
         loop {
             if self.s.vals[cur.0 as usize].whnf_or_domain != NONE {
                 cur = V(self.s.vals[cur.0 as usize].whnf_or_domain);
+                break;
+            }
+            // The caller accumulates successors, including ones exposed by
+            // unfolding. Leave the trail unstamped until the size is known.
+            if scanning_nat
+                && let Val::Neutral(Head::Const(n, _, Class::Constructor), sp) = self.view().val(cur)
+                && Some(n) == self.known.nat_succ && self.view().spine_len(sp) == 1
+            {
+                if self.s.vals[cur.0 as usize].red == NONE {
+                    self.charge_probe()?;
+                }
                 break;
             }
             match self.step(cur, true)? {
@@ -4019,8 +4071,10 @@ impl<'a> Engine<'a> {
                 }
             }
         }
-        for node in trail {
-            self.s.vals[node.0 as usize].whnf_or_domain = cur.0;
+        if !scanning_nat {
+            for node in trail {
+                self.s.vals[node.0 as usize].whnf_or_domain = cur.0;
+            }
         }
         Ok(cur)
     }
@@ -4055,6 +4109,14 @@ impl<'a> Engine<'a> {
                 }
                 let r = en.apply_spine(p, sp)?;
                 Ok((r != v).then_some(r))
+            }
+            // Eager evaluation leaves an oversized successor neutral. Its
+            // size matters only when reduction actually demands the term.
+            Head::Const(n, _, Class::Constructor)
+                if Some(n) == en.known.nat_succ && en.view().spine_len(sp) == 1 =>
+            {
+                en.nat_from_whnf(v)?;
+                Ok(None)
             }
             Head::Const(n, levels, Class::Definition) => en.unfold(n, levels, sp, whnf),
             Head::Const(n, levels, Class::Recursor) => en.iota(n, levels, sp),
@@ -4174,21 +4236,15 @@ impl<'a> Engine<'a> {
 
     /// The numerals the arguments of a native operation denote (`native_arithmetic`).
     fn native_operands(&mut self, op: Op, n: Name, arg0: V, arg1: V, whnf: bool) -> Result<Option<(BigUint, BigUint)>> {
-        // The second argument first: it is the recursion argument of the
-        // structurally defined operations, whose unfolding needs its normal
-        // form anyway, and a stuck one fails fast without normalizing the
-        // first, which may be a long chain of the same operation.
-        let Some(b) = self.as_nat(arg1)? else {
-            return Ok(None);
-        };
-        let left = if op == Op::Add && b.is_one() && whnf && self.probe.is_none()
+        let left = if op == Op::Add && whnf && self.probe.is_none()
             && matches!(self.view().val(arg0), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
         {
             self.increment_operand(arg0, n, arg1)?
         } else {
             self.as_nat(arg0)?
         };
-        Ok(left.map(|a| (a, b)))
+        let Some(a) = left else { return Ok(None) };
+        Ok(self.as_nat(arg1)?.map(|b| (a, b)))
     }
 
     /// Binary Nat operations on numerals, computed with big integers when the
@@ -4279,7 +4335,7 @@ impl<'a> Engine<'a> {
                 // `a^e` has at most `bytes(a) * e` bytes; `a <= 1` gives 0 or 1.
                 if a > BigUint::one() && e != 0 && numeral_bytes(&a) > NUMERAL_MAX_BYTES / u64::from(e) {
                     return Err(self.fail(Error::Unsupported(
-                        "`Nat.pow` result exceeds the maximum numeral size".into(),
+                        "the kernel refused to evaluate `Nat.pow` because the result would exceed the maximum numeral size".into(),
                     )));
                 }
                 a.pow(e)
@@ -4290,22 +4346,23 @@ impl<'a> Engine<'a> {
                 } else {
                     let e = self.native_count(&b, "Nat.shiftLeft")?;
                     if numeral_bytes(&a) + u64::from(e) / 8 + 1 > NUMERAL_MAX_BYTES {
-                        return Err(self.fail(Error::Unsupported(
-                            "`Nat.shiftLeft` result exceeds the maximum numeral size".into(),
-                        )));
+                        return Err(self.oversized_nat());
                     }
                     a << e
                 }
             }
             Op::ShiftRight => crate::native::shift_right(a, &b),
         };
+        if matches!(op, Op::Add | Op::Sub | Op::Mul) && numeral_bytes(&result) > NUMERAL_MAX_BYTES {
+            return Err(self.oversized_nat());
+        }
         Ok(Some(self.nat(result)))
     }
 
-    /// Force a recursor operand of an authorized addition whose right operand
-    /// has normalized to one. Each entry owes one addition step and the WHNF
-    /// stamp of the operand whose reduction exposed it.
-    fn increment_operand(&mut self, mut root: V, add: Name, one: V) -> Result<Option<BigUint>> {
+    /// Force a recursor operand of an authorized addition. Suspend nested
+    /// additions with the same right operand until the innermost left operand
+    /// is known. Each entry owes an addition step and its operand's WHNF stamp.
+    fn increment_operand(&mut self, mut root: V, add: Name, rhs: V) -> Result<Option<BigUint>> {
         let mut cur = root;
         let mut pending = Vec::new();
         let mut stamp_root = self.s.vals[root.0 as usize].whnf_or_domain == NONE;
@@ -4322,8 +4379,7 @@ impl<'a> Engine<'a> {
                 {
                     let args = self.view().args(sp);
                     let (a0, a1) = (args[0], args[1]);
-                    // The same right operand has a completed numeral reduction.
-                    if a1 == one
+                    if a1 == rhs
                         && matches!(self.view().val(a0), Val::Neutral(Head::Const(_, _, Class::Recursor), _))
                     {
                         pending.push((root, cur));
@@ -4338,11 +4394,28 @@ impl<'a> Engine<'a> {
                     None => break,
                 }
             }
+            let number = self.nat_from_whnf(cur)?;
+            let increment = if let Some(ref n) = number && !pending.is_empty() {
+                let by = self.as_nat(rhs)?;
+                // All partial sums are bounded by the last. Check it before
+                // publishing any pending result, including the root stamp.
+                if let Some(ref b) = by
+                    && numeral_bytes(&(n + b.clone() * BigUint::from(pending.len() as u64))) > NUMERAL_MAX_BYTES
+                {
+                    return Err(self.oversized_nat());
+                }
+                by
+            } else {
+                None
+            };
             if stamp_root {
                 self.s.vals[root.0 as usize].whnf_or_domain = cur.0;
             }
-            if let Some(number) = self.nat_from_whnf(cur)? {
-                return Ok(Some(self.finish_increment_pending(number, &mut pending)));
+            if pending.is_empty() {
+                return Ok(number);
+            }
+            if let (Some(number), Some(by)) = (number, increment) {
+                return Ok(Some(self.finish_increment_pending(number, by, &mut pending)));
             }
             let Some((operand, application)) = pending.pop() else { return Ok(None) };
             let Val::Neutral(Head::Const(_, levels, _), sp) = self.view().val(application) else {
@@ -4359,11 +4432,15 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Give each pending increment, innermost first, the literal one above the one before it, the first one above
-    /// `number`, and return the outermost one's.
-    fn finish_increment_pending(&mut self, mut number: BigUint, pending: &mut Vec<(V, V)>) -> BigUint {
+    /// Complete the pending additions from the inside out.
+    fn finish_increment_pending(&mut self, mut number: BigUint, by: BigUint, pending: &mut Vec<(V, V)>) -> BigUint {
+        let one = by.is_one();
         while let Some((operand, application)) = pending.pop() {
-            number += 1u32;
+            if one {
+                number += 1u32;
+            } else {
+                number = number + by.clone();
+            }
             let result = self.nat(number.clone());
             self.s.vals[application.0 as usize].red = result.0;
             self.s.vals[operand.0 as usize].whnf_or_domain = result.0;
@@ -4868,7 +4945,10 @@ impl<'a> Engine<'a> {
                 let l = self.s.u.succ(l);
                 Ok(self.sort(l))
             }
-            Val::Nat(_) => {
+            Val::Nat(i) => {
+                if numeral_bytes(&self.s.nats[i as usize]) > NUMERAL_MAX_BYTES {
+                    return Err(self.oversized_nat());
+                }
                 let nat = self.known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }
@@ -5312,6 +5392,9 @@ impl<'a> Engine<'a> {
                 Ok(t)
             }
             PackedKind::Nat => {
+                if numeral_bytes(self.t.nat_literal_at(p.unary())) > NUMERAL_MAX_BYTES {
+                    return Err(self.oversized_nat());
+                }
                 let nat = self.known(self.known.nat, "Nat")?;
                 Ok(self.named(nat, &[]))
             }

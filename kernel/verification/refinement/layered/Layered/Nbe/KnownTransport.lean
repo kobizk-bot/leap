@@ -88,14 +88,11 @@ theorem World.LevelUsesOnly.known {l : Std.U32} {ps : List Std.U32} (h : W.Level
     World.LevelUsesOnly { W with known := k' } l ps :=
   World.LevelUsesOnly.of_srcLevel (W₁ := W) (W₂ := { W with known := k' }) rfl h
 
-/-- The successor-literal guard holds at a table whose successor slot is unchanged or empty. -/
-theorem NeutralApplication.known (hs : k'.nat_succ = W.known.nat_succ ∨ k'.nat_succ = none) {h : CHead}
+/-- The neutral-application guard holds at any known table. -/
+theorem NeutralApplication.known {h : CHead}
     {args : List CVal} {a : CVal} (hn : NeutralApplication W h args a) :
-    NeutralApplication { W with known := k' } h args a := by
-  refine ⟨fun ⟨n, us, k, h1, h2, h3, h4⟩ => hn.1 ⟨n, us, k, ?_, h2, h3, h4⟩, hn.2⟩
-  rcases hs with hs | hs
-  · exact hs ▸ h1
-  · exact absurd (hs ▸ h1 : (none : Option Std.U32) = some n) (by simp)
+    NeutralApplication { W with known := k' } h args a :=
+  hn
 
 end Known
 

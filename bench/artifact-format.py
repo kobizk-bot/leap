@@ -21,7 +21,9 @@ def git(*args):
 
 
 def identity(rev):
-    source = git('show', f'{rev}:leap/src/artifact.rs')
+    # The crate is leap/ since the public tree's rename (12-17), elab/ in the revisions before it.
+    crate = 'leap' if git('ls-tree', '--name-only', rev, 'leap').strip() else 'elab'
+    source = git('show', f'{rev}:{crate}/src/artifact.rs')
     baseline = re.search(r'const BASELINE: \(&str, &str\) = \("([0-9a-f]+)", "([0-9a-f]+)"\);', source)
     digest = re.search(r'pub const FORMAT_DIGEST: &str = "([0-9a-f]+)";', source)
     if digest is None:

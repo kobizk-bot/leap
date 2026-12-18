@@ -716,6 +716,17 @@ theorem scope_backend.Storage.mask_from_packed.ext_sim
     scope_backend.Storage.mask_from_packed st p = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨scope_backend.Storage.mask_from_packed_src (hstr ▸ hst.storeWF.wide_masks) hleg run, trivial⟩
 
+theorem scope_backend.Storage.nat_literal_at.ext_sim
+    (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
+    {st : scope_backend.Storage} {idx : U32} {r : num_bigint.biguint.BigUint}
+    (hstr : TEUCFrame.holds t₀ env₀ ctx₀ st)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (Twin.Body.Kernel.scope_backend.Storage.nat_literal_at st idx).eval
+      (Twin.Body.Kernel.scope_backend.Storage.nat_literal_at st idx).entry q = Result.ok (r, rest)) :
+    scope_backend.Storage.nat_literal_at st idx = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
+  ⟨scope_backend.Storage.nat_literal_at_src (hstr ▸ hst.storeWF.nats.base) hleg run, trivial⟩
+
 theorem term.Terms.positive.ext_sim
     (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
     {t : term.Terms} {a : U32} {r : Bool}

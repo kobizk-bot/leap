@@ -3715,12 +3715,12 @@ impl Workspace {
         if !cfg.no_cache && !cfg.olean_only {
             if dependencies.is_empty() {
                 // A workspace that imports none of its dependency packages yet has them ready for when it does.
-                self.fetch_dependencies(plan, cfg);
+                fetch_dependencies(self.package_keys(plan), cfg);
             } else if !matches!(dep_match, DependencySetMatch::Complete(_)) {
                 let dep_mods = plan.dependencies();
                 let what = dependencies_label(&dep_mods);
                 drop(dep_mods);
-                match self.fetch_dependencies(plan, cfg) {
+                match fetch_dependencies(self.package_keys(plan), cfg) {
                     crate::build::dependency_cache::Got::Missing => log_line(cfg, &format!("{what} not in the leap cache")),
                     crate::build::dependency_cache::Got::Had => {}
                     crate::build::dependency_cache::Got::Unpacked { .. } => {
@@ -5264,29 +5264,6 @@ impl Workspace {
         }).collect()
     }
 
-    /// The workspace's dependency modules from the release server's cache into the user's cache, its packages'
-    /// archives ([`Workspace::package_keys`]) tried in order until one is there, saying what came: `Unpacked` when an
-    /// archive came, `Had` when the user's cache had one, `Missing` when the server has none or cannot be reached.
-    fn fetch_dependencies(&self, plan: &Plan, cfg: BuildCfg) -> crate::build::dependency_cache::Got {
-        use crate::build::dependency_cache::Got;
-        for (package, key) in self.package_keys(plan) {
-            let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
-            match crate::build::dependency_cache::get(&key, &crate::elab::lean_meta::cache_dir(), downloading) {
-                Ok(Got::Unpacked { bytes, files }) => {
-                    log_line(cfg, &format!("downloaded {package} ({} modules, {} MB) from the leap cache", files / 2, bytes / 1_000_000));
-                    return Got::Unpacked { bytes, files };
-                }
-                Ok(Got::Had) => return Got::Had,
-                Ok(Got::Missing) => {}
-                Err(e) => {
-                    log_warn(cfg, &format!("warning: the leap cache: {e}"));
-                    return Got::Missing;
-                }
-            }
-        }
-        Got::Missing
-    }
-
     /// The workspace's packages configured by a `lakefile.lean`, by the name Lake's configuration trace gives each (the
     /// root's `[anonymous]`, a dependency's its manifest name), with the file: the root's, and the manifest's packages'
     /// in its packages directory (or, of a path dependency, at its directory).
@@ -5430,14 +5407,26 @@ impl Workspace {
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
     /// has them: the exit status.
     fn cache_get(&self, cfg: BuildCfg) -> i32 {
-        let plan = self.plan(&[], cfg);
+        let mut plan = self.plan(&[], cfg);
         let (rows, verified) = self.available_natives(&plan);
         let native_keys = plan.native_fingerprints(&rows, &verified);
         if !plan.dependencies().is_empty() && self.dependency_set(&plan, &native_keys, cfg.no_olean, true).is_some() {
             log_line(cfg, "the workspace's dependencies are in the local cache");
             return 0;
         }
-        match self.fetch_dependencies(&plan, cfg) {
+        let keys = self.package_keys(&plan);
+        let pinned = !keys.is_empty();
+        // The dependency packages' native libraries, which a build of the workspace links, build while the archive
+        // downloads: those of libraries with dependency modules. The root package's, which the user may be editing, are
+        // left to `leap build`.
+        let dependency_modules: rustc_hash::FxHashSet<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
+        plan.natives.retain(|n| n.modules.iter().any(|m| dependency_modules.contains(m)));
+        let got = std::thread::scope(|s| {
+            let fetch = s.spawn(move || fetch_dependencies(keys, cfg));
+            if pinned { self.natives(&plan, cfg); }
+            fetch.join().expect("the download")
+        });
+        match got {
             crate::build::dependency_cache::Got::Unpacked { .. } => 0,
             crate::build::dependency_cache::Got::Had => {
                 log_line(cfg, "the workspace's dependencies are in the local cache, downloaded from the leap cache before");
@@ -5510,6 +5499,29 @@ impl Workspace {
         crate::launch::write_executable(&self.exe_path(exe), &crate::launch::Payload {
             runtime, toolchain: crate::artifact::hex(&toolchain), root: exe.root.clone(), modules, base });
     }
+}
+
+/// The workspace's dependency modules from the release server's cache into the user's cache, its packages' archives
+/// (`keys`, [`Workspace::package_keys`]) tried in order until one is there, saying what came: `Unpacked` when an archive
+/// came, `Had` when the user's cache had one, `Missing` when the server has none or cannot be reached.
+fn fetch_dependencies(keys: Vec<(String, crate::artifact::Hash)>, cfg: BuildCfg) -> crate::build::dependency_cache::Got {
+    use crate::build::dependency_cache::Got;
+    for (package, key) in keys {
+        let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
+        match crate::build::dependency_cache::get(&key, &crate::elab::lean_meta::cache_dir(), downloading) {
+            Ok(Got::Unpacked { bytes, files }) => {
+                log_line(cfg, &format!("downloaded {package} ({} modules, {} MB) from the leap cache", files / 2, bytes / 1_000_000));
+                return Got::Unpacked { bytes, files };
+            }
+            Ok(Got::Had) => return Got::Had,
+            Ok(Got::Missing) => {}
+            Err(e) => {
+                log_warn(cfg, &format!("warning: the leap cache: {e}"));
+                return Got::Missing;
+            }
+        }
+    }
+    Got::Missing
 }
 
 fn exe_output_path(ws_dir: &Path, exe_file: &Path) -> PathBuf {

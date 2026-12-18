@@ -351,7 +351,7 @@ def coreNamesFrameType (getter : Name) (fn : Expr) : MetaM Expr := do
   let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
   let frame ← nameFrameType getter fn (Array.replicate arity false)
   let positions := match getter with
-    | `Proof.Core.eval_app_loop0 => [10]
+    | `Proof.Core.eval_app_loop1 => [10]
     | `Proof.Core.eval_app_loop2 | `Proof.Core.eval_app_loop3 | `Proof.Core.eval_app_loop4 => [3]
     | `Proof.Core.eval_app_loop5_loop0 => [14]
     | _ => []

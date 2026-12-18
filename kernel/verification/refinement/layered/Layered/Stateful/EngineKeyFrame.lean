@@ -536,6 +536,7 @@ elab "derive_key_frame " fn:ident : command => do
 
 derive_key_frame Kernel.nbe.reduction.ReductionCheckpoint.restore
 derive_key_frame Kernel.nbe.Engine.whnf_walk_loop1
+derive_key_frame Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_key_frame Kernel.nbe.Engine.fail
 derive_key_frame Kernel.nbe.Engine.heartbeat
 derive_key_frame Kernel.nbe.Engine.charge_probe
@@ -620,6 +621,7 @@ derive_key_frame Kernel.nbe.Engine.eval_const_head
 derive_key_frame Kernel.nbe.Engine.eval_lam_args_loop0_loop0
 derive_key_frame Kernel.nbe.Engine.major_function_expected
 derive_key_frame Kernel.nbe.Engine.native_count
+derive_key_frame Kernel.nbe.Engine.oversized_nat
 derive_key_frame Kernel.nbe.Engine.finish_increment_pending_loop
 derive_key_frame Kernel.nbe.Engine.finish_increment_pending
 derive_key_frame Kernel.nbe.Engine.take_failure

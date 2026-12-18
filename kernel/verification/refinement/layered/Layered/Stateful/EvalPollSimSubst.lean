@@ -926,6 +926,11 @@ theorem checker_is_whnf_flat_src
     replace legal := allReplies_suffix (pre3 ▸ legal)
     cases nv1 <;> dsimp only at run ⊢
     case Const n _ =>
+      obtain ⟨s3, hs3, run⟩ := body_bind_lift_ok run
+      rw [hs3, bind_ok]
+      cases s3 with
+      | inr b0 => exact (body_lift_ok run).1
+      | inl _ =>
       obtain ⟨m, hm, run⟩ := body_bind_lift_ok run
       rw [hm, bind_ok]
       obtain ⟨o, _, gRun, run⟩ := body_bind_ok run

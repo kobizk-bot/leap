@@ -6,3 +6,5 @@ Open a pull request against `main`. When the PR's branch is in this repository, 
 - **Leap / CLI smoke and performance** tests native calls and invalidation, then measures `leap build` on a [small project](bench/leap-build/root) after an edit and again with no changes. Four pairs alternate the base and proposed merge on one VM, with separate caches. The check shows the changes in median elapsed time and peak anonymous and shared memory.
 
 A performance regression fails the second check when both the medians and at least three pairs exceed both thresholds. Wall time must grow by more than 10% and 50 ms. Memory must grow by more than 3% and 16 MiB. Ask the maintainer for the raw measurements or additional failure diagnostics.
+
+[POLICIES.md](POLICIES.md) covers how leap is versioned and branched and what compatibility with Lean means for a change.

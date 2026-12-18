@@ -1097,9 +1097,8 @@ theorem derives_swap_nat_known
     exact ⟨cr, .beta dr⟩
   | succLit _ => exact False.elim hin.2
   | neutralApp h1 =>
-    refine ⟨⟨hin.1.1, noNatSpine_append hin.1.2 ⟨hin.2, trivial⟩⟩, .neutralApp ⟨?_, ?_⟩⟩
-    · rintro ⟨_, _, _, _, _, _, rfl⟩; exact hin.2
-    · intro _ _ _ _ _ ha; subst ha; exact False.elim hin.2
+    refine ⟨⟨hin.1.1, noNatSpine_append hin.1.2 ⟨hin.2, trivial⟩⟩, .neutralApp ?_⟩
+    intro _ _ _ _ _ ha; subst ha; exact False.elim hin.2
   | applySpineNil => exact ⟨hin.1, .applySpineNil⟩
   | applySpineCons _ _ ih1 ih2 =>
     obtain ⟨cf', df'⟩ := ih1 hLoc ⟨hin.1, hin.2.1⟩

@@ -645,6 +645,7 @@ derive_tok_ok Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
 derive_tok_ok Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
 derive_tok_ok Kernel.nbe.Engine.nat_predecessor
 derive_tok_ok Kernel.nbe.Engine.native_count
+derive_tok_ok Kernel.nbe.Engine.oversized_nat
 derive_tok_ok Kernel.nbe.Engine.neutral_proj
 derive_tok_ok Kernel.nbe.Engine.projection_error
 derive_tok_ok Kernel.nbe.Engine.collect_values_pushed
@@ -653,6 +654,7 @@ derive_tok_ok Kernel.nbe.Engine.sort
 derive_tok_ok Kernel.nbe.Engine.take_error_if_msg
 derive_tok_ok Kernel.nbe.Engine.value_type_expected
 derive_tok_ok Kernel.nbe.Engine.whnf_walk_loop1
+derive_tok_ok Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_tok_ok Kernel.nbe.diagnostic.Engine.binder_failure
 derive_tok_ok Kernel.nbe.diagnostic.Engine.replace_invalid_proj
 derive_tok_ok Kernel.nbe.diagnostic.Engine.source_binder

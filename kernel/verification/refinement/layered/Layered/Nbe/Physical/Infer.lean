@@ -4033,6 +4033,12 @@ private theorem infer_nat_branch
   obtain ⟨k, hnk, -⟩ := hN hk
   have hndW : W.node e = some (.Nat k) := hnk ▸ hndW0
   have hnf : ¬ HasFree W e := not_hasFree_of_leaf hndW trivial
+  iterate 5 obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
+  split at hcall
+  · obtain ⟨⟨f, selfF⟩, hov, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨hpov, hfov⟩ := oversized_nat_post hinv hov
+    exact ⟨G, hpov, hfov⟩
   obtain ⟨⟨r0, selfK⟩, hkn, hcall⟩ := bind_eq_ok hcall
   obtain ⟨hpK, hselfK⟩ := Inv.of_known hinv hkn
   cases r0 with
@@ -4112,7 +4118,7 @@ private theorem inferScope {W : World} {G : Ghost} {Δ : Ctx} {en self1 : nbe.En
     (hvw : en.view = ok vw) (hpp : nbe.View.impl.packed vw e = ok p) (hm : p.meta = ok m)
     (hscope : (if check1 = true then
         if self1.unsafe_ = true then ok self1.scope
-        else if i = 0#u16 then do
+        else if decide (i = 0#u16) = true then do
           let b1 ← m.polymorphic
           if b1 = true then ok self1.scope else ok nbe.ANY_SCOPE
         else ok self1.scope
@@ -4140,7 +4146,7 @@ private theorem inferScope {W : World} {G : Ghost} {Δ : Ctx} {en self1 : nbe.En
     | false =>
       simp only [hu1, Bool.false_eq_true, ↓reduceIte] at hscope
       by_cases hi0 : i = 0#u16
-      · simp only [hi0, ↓reduceIte] at hscope
+      · simp only [hi0, decide_true, ↓reduceIte] at hscope
         obtain ⟨b1, hb1, hscope⟩ := bind_eq_ok hscope
         cases b1 with
         | true =>
@@ -4151,7 +4157,7 @@ private theorem inferScope {W : World} {G : Ghost} {Δ : Ctx} {en self1 : nbe.En
           cases Result.ok_injective hscope
           exact .inl ⟨rfl, hp1.inv.frame.unsafe_.symm.trans hu1,
             hinv.world.packedPolymorphic vw e p hvw hpp (packed_meta_polymorphic_iff_inf hm hb1)⟩
-      · simp only [hi0, ↓reduceIte] at hscope
+      · simp only [hi0, decide_false, Bool.false_eq_true, ↓reduceIte] at hscope
         cases Result.ok_injective hscope; exact .inr hselfScope
 
 private theorem cacheInferEvidence {W : World} {G2 G3 : Ghost} {Δ : Ctx}
@@ -4302,9 +4308,9 @@ private theorem inferLocalCache
     (hvw : en.view = ok vw) (hpp : nbe.View.impl.packed vw e = ok p)
     (hm : p.meta = ok m) (hp1 : EnginePost W G Δ en self1 G) (hpk1 : PackedAt self1 e p)
     (hb : m.has_free = ok b) (hi : m.short_bound = ok i)
-    {s : nbe.Engine ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)}
+    {s : (nbe.Engine × Bool) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)}
     (hs :
-      (if (!b) = true then ok (Sum.inl self1)
+      (if (!b) = true then ok (Sum.inl (self1, decide (i = 0#u16)))
         else
           if check1 = true then
             if i = 0#u16 then do
@@ -4331,10 +4337,10 @@ private theorem inferLocalCache
                               { self2 with local_infer := t }))
                     | core.result.Result.Err _ => ok (Sum.inr (r1, self2))
                 | some t => ok (Sum.inr (core.result.Result.Ok t, self1))
-            else ok (Sum.inl self1)
-          else ok (Sum.inl self1)) =
+            else ok (Sum.inl (self1, decide (i = 0#u16)))
+          else ok (Sum.inl (self1, decide (i = 0#u16)))) =
         ok s) :
-    s = .inl self1 ∨
+    s = .inl (self1, decide (i = 0#u16)) ∨
     (∃ G2 rOut enOut, s = .inr (rOut, enOut) ∧
       EnginePost W G Δ self1 enOut G2 ∧
       match rOut with
@@ -4425,7 +4431,7 @@ private theorem inferLocalCache
               info0, hscInfo0, fun Δ' hcur hp hsc hu hpa hΔ' =>
                 .inferAgree hAgree hRestr (hder0 Δ' hcur hp hsc hu hpa hΔ')⟩
       · simp only [hi0, ↓reduceIte] at hs
-        exact .inl (Result.ok_injective hs).symm
+        exact .inl (by rw [decide_eq_false hi0]; exact (Result.ok_injective hs).symm)
 
 include hc in
 private theorem guardedInferKey
@@ -10153,10 +10159,25 @@ private theorem infer_natP_branch
   obtain ⟨k, hnk, -⟩ := hN hk
   have hndW : W.node e = some (.Nat k) := hnk ▸ hndW0
   have hnf : ¬ HasFree W e := not_hasFree_of_leaf hndW trivial
+  obtain ⟨_, -, hcall⟩ := bind_lift_ok hcall
+  obtain ⟨_, -, hcall⟩ := bind_lift_ok hcall
+  obtain ⟨_, qN, hnlT, hcall⟩ := bind_body_ok hcall
+  have hqN : AllReplies (LegalReply cl own) qN := by
+    obtain ⟨u, rfl⟩ := body_prefix _ _ hnlT; exact allReplies_suffix hqP
+  obtain ⟨i1, -, hcall⟩ := bind_lift_ok hcall
+  obtain ⟨i2, -, hcall⟩ := bind_lift_ok hcall
+  by_cases hbig : i1 > i2
+  · rw [evalWith_dite_pos hbig] at hcall
+    obtain ⟨hcall, _⟩ := MBody.evalWith_lift_ok hcall
+    obtain ⟨⟨f, selfF⟩, hov, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    obtain ⟨hpov, hfov⟩ := oversized_nat_post hinv hov
+    exact ⟨G, hpov, hfov⟩
+  rw [evalWith_dite_neg hbig] at hcall
   obtain ⟨⟨r0, selfK⟩, qK, hknT, hcall⟩ := bind_body_ok hcall
   have hqK : AllReplies (LegalReply cl own) qK := by
-    obtain ⟨u, rfl⟩ := body_prefix _ _ hknT; exact allReplies_suffix hqP
-  have hkn := hKnownSrc hinv hqP (bodyAt_of hknT)
+    obtain ⟨u, rfl⟩ := body_prefix _ _ hknT; exact allReplies_suffix hqN
+  have hkn := hKnownSrc hinv hqN (bodyAt_of hknT)
   obtain ⟨hpK, hselfK⟩ := Inv.of_known hinv hkn
   cases r0 with
   | Err e0 =>
@@ -10234,8 +10255,8 @@ private theorem infer_strP_branch
 
 private noncomputable def inferLocalRun (self1 : nbe.Engine) (env1 : nbe.EnvId)
     (e : U32) (p : scope_backend.PackedNode) (b check1 : Bool) (i : U16) :
-    MBody pureSignature (Fin 147) In Out (nbe.Engine ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
-  if _ : (!b) = true then MBody.lift (ok (.inl self1))
+    MBody pureSignature (Fin 147) In Out ((nbe.Engine × Bool) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
+  if _ : (!b) = true then MBody.lift (ok (.inl (self1, decide (i = 0#u16))))
   else if _ : check1 = true then
     if _ : i = 0#u16 then
       (MBody.lift self1.view).bind fun v1 =>
@@ -10264,8 +10285,8 @@ private noncomputable def inferLocalRun (self1 : nbe.Engine) (env1 : nbe.EnvId)
               ok (.inr (r, { self with local_infer := t }))
             | core.result.Result.Err _ => ok (.inr (r, self))))
         (fun val => MBody.lift (ok (.inr (.Ok val, self1))))
-    else MBody.lift (ok (.inl self1))
-  else MBody.lift (ok (.inl self1))
+    else MBody.lift (ok (.inl (self1, decide (i = 0#u16))))
+  else MBody.lift (ok (.inl (self1, decide (i = 0#u16))))
 
 include hpre hInferC in
 private theorem inferLocalCacheP
@@ -10275,12 +10296,12 @@ private theorem inferLocalCacheP
     (hvw : en.view = ok vw) (hpp : nbe.View.impl.packed vw e = ok p)
     (hm : p.meta = ok m) (hp1 : EnginePost W G Δ en self1 G) (hpk1 : PackedAt self1 e p)
     (hb : m.has_free = ok b) (hi : m.short_bound = ok i)
-    {s : nbe.Engine ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)}
+    {s : (nbe.Engine × Bool) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)}
     {qHb qS : Cursor pureSignature} (hqHb : AllReplies (LegalReply cl own) qHb)
     (hs : (inferLocalRun self1 env1 e p b check1 i).evalWith cc
       (inferLocalRun self1 env1 e p b check1 i).entry qHb = ok (s, qS)) :
     AllReplies (LegalReply cl own) qS ∧
-    (s = .inl self1 ∨
+    (s = .inl (self1, decide (i = 0#u16)) ∨
     (∃ G2 rOut enOut, s = .inr (rOut, enOut) ∧
       EnginePost W G Δ self1 enOut G2 ∧
       match rOut with
@@ -10518,9 +10539,11 @@ private theorem infer_compoundP_branch
     obtain ⟨i, hi, hcall⟩ := bind_lift_ok hcall
     obtain ⟨s, qS, hs, hcall⟩ := MBody.evalWith_bind_ok hcall
     have hsSpec := inferLocalCacheP hpre hInferC (check1 := check1) hinv hrep hvw hpp hm hp1 hpk1 hb hi hqHb hs
+    clear hs
     obtain ⟨hqS, hsDisj⟩ := hsSpec
     rcases hsDisj with rfl | ⟨G2, rOut, enOut, rfl, hp2, hOut⟩
-    · obtain ⟨scopeV, hscope, hcall⟩ := bind_lift_ok hcall
+    · dsimp only at hcall
+      obtain ⟨scopeV, hscope, hcall⟩ := bind_lift_ok hcall
       have hscopeSpec := inferScope (check1 := check1) (i := i) hinv hp1 hvw hpp hm hscope
       cases b with
       | true =>
@@ -10544,7 +10567,7 @@ private theorem infer_compoundP_branch
           have hpD1 : EnginePost W G Δ self1 { self1 with depth := d1 } G :=
             hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
           obtain ⟨G2, hp2, hres⟩ := hInferC1 qS hqS hpD1.inv (hrep.mono hp1.ext) (hp1.sameD ▸ hσBel) hallow
-            (packedAt_post_inf hpk1 rfl rfl) (atCursor_of hcallG)
+            (by exact packedAt_post_inf hpk1 rfl rfl) (atCursor_of hcallG)
           have hpD2 : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
             hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
           refine ⟨G2, (hp1.trans hpD1).trans (hp2.trans hpD2), ?_⟩
@@ -10596,7 +10619,7 @@ private theorem infer_compoundP_branch
           · obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
             exact ⟨G2, hp12, τ0, ht0R, hsc0, hu0, hev0⟩
-    · obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
+    · obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok (v := ok (rOut, enOut)) hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
       exact ⟨G2, hp1.trans hp2, hOut⟩
 

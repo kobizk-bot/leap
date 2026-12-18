@@ -1441,18 +1441,24 @@ theorem consistent_of_trace_sim (tr : Transcript) (ms : Nat → InputId → Hand
     (hstep : ∀ i ev iid, tr[i]? = some ev →
       ModelEventSim ms iid i ev (k i iid) (k (i + 1) iid) (tids i iid) (tids (i + 1) iid)) :
     ∀ (i : Nat), i ≤ tr.length → ∀ (iid : InputId),
-      StandardAxioms (settledDecls (tr.take i) ms iid) →
-      ∃ (ζ : Sigs) (E : Env ζ) (ρ : Roles E),
-        EnvWF E ∧ Realizes E ρ (settledDecls (tr.take i) ms iid) ∧ Consistent E := by
+      let ds := settledDecls (tr.take i) ms iid
+      StandardAxioms ds →
+      ∃ e : InterpretedEnv, EnvWF e.env ∧ Realizes e.env e.roles ds ∧ Consistent e.env := by
   obtain ⟨chain, hTI, -⟩ := trace_sim_core tr ms k tids hinit hstep
-  intro i hi iid hax
+  intro i hi iid
+  dsimp only
+  intro hax
   obtain ⟨hinv, -, -, hs⟩ := hTI i hi iid
   have hacc : settledDecls (tr.take i) ms iid =
       ((k i iid).entries.take (settledCount (settledDeclsState (tr.take i) ms iid).decls)).map
         (·.decl) := hs.accepted_eq
   rw [hacc] at hax ⊢
-  refine consistent_of_whole (inv_take (inv_entries hinv) _) (fun e he => ?_) hax
-  rw [← checkedPrefix_take hs.settledLeChecked] at he
-  exact pred_of_mem_takeWhile he
+  obtain ⟨ζ, E, ρ, hwf, hreal, hcon⟩ :=
+    consistent_of_whole (inv_take (inv_entries hinv) _)
+      (fun e he => by
+        rw [← checkedPrefix_take hs.settledLeChecked] at he
+        exact pred_of_mem_takeWhile he)
+      hax
+  exact ⟨⟨ζ, E, ρ⟩, hwf, hreal, hcon⟩
 
 end Leap.Statement
