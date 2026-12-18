@@ -415,7 +415,17 @@ impl<C: Core> Elab<C> {
         };
         let Some(thms) = thms else { return Ok(SymRes::RFL) };
         let r = self.sym_theorems_rewrite(cx, &thms, e, discharge_none);
-        self.sym_try_catch(r)
+        let r = self.sym_try_catch(r)?;
+        if let SymRes::Step { e: e2, .. } = r
+            && self.m.trace_enabled(crate::meta::trace::Class::CbvRewrite)
+        {
+            let name = self.m.st_ref().names.display(f);
+            self.m.trace_data(
+                crate::meta::trace::Class::CbvRewrite,
+                crate::md![format!("@[cbv_eval] `{name}`:"), crate::meta::msg_data::MsgData::Indent(e), "\n==>", crate::meta::msg_data::MsgData::Indent(e2)],
+            );
+        }
+        Ok(r)
     }
 
     /// Lean's `getEqnTheorems`.
@@ -466,7 +476,7 @@ impl<C: Core> Elab<C> {
         let r = self.sym_simp_app_arg_range(cx, e, start, stop)?;
         let r = self.sym_and_then(cx, e, r, |me, cx, e| {
             let thms = me.cbv_match_theorems(cbv, cx.sym, f)?;
-            me.sym_theorems_rewrite(cx, &thms, e, discharge_none)
+            me.sym_theorems_rewrite(cx, &thms, e, discharge_overlap)
         })?;
         self.sym_or_else(cx, e, r, |me, cx, e| me.cbv_reduce_rec_matcher(cbv, cx, e))
     }
@@ -478,6 +488,12 @@ impl<C: Core> Elab<C> {
         let r = self.with_cbv_guard(cbv, t, |me| me.m.reduce_rec_matcher(e))?;
         match r {
             Some(e2) => {
+                if self.m.trace_enabled(crate::meta::trace::Class::CbvRewrite) {
+                    self.m.trace_data(
+                        crate::meta::trace::Class::CbvRewrite,
+                        crate::md!["recMatcher:", crate::meta::msg_data::MsgData::Indent(e), "\n==>", crate::meta::msg_data::MsgData::Indent(e2)],
+                    );
+                }
                 let h = self.sym_eq_refl(cx.sym, e2)?;
                 Ok(SymRes::step(e2, h))
             }
@@ -664,7 +680,17 @@ impl<C: Core> Elab<C> {
         let Some(f) = self.m.st_ref().head_const(e) else { return Ok(SymRes::RFL) };
         let thms = self.cbv_eqn_theorems(cbv, cx.sym, f)?;
         let r = self.sym_theorems_rewrite(cx, &thms, e, discharge_none);
-        self.sym_try_catch(r)
+        let r = self.sym_try_catch(r)?;
+        if let SymRes::Step { e: e2, .. } = r
+            && self.m.trace_enabled(crate::meta::trace::Class::CbvRewrite)
+        {
+            let name = self.m.st_ref().names.display(f);
+            self.m.trace_data(
+                crate::meta::trace::Class::CbvRewrite,
+                crate::md![format!("equation `{name}`:"), crate::meta::msg_data::MsgData::Indent(e), "\n==>", crate::meta::msg_data::MsgData::Indent(e2)],
+            );
+        }
+        Ok(r)
     }
 
     /// Lean's `tryUnfold`.
@@ -851,4 +877,17 @@ impl<C: Core> Elab<C> {
         goals.remove(0);
         Ok(())
     }
+}
+
+/// Lean 4.37's `Cbv.dischargeOverlap`: discharge matcher equation overlap hypotheses using
+/// `Sym.Simp.simpArrowTelescope` bounded by `maxDischargeDepth`.
+fn discharge_overlap<C: Core>(el: &mut Elab<C>, cx: &mut SimpCx<'_, C>, e: Expr) -> R<Result<(Expr, bool), bool>> {
+    if cx.discharge_depth > cx.cfg.max_discharge_depth {
+        return Ok(Err(false));
+    }
+    cx.discharge_depth += 1;
+    let r = el.sym_simp_arrow_telescope(cx, e);
+    cx.discharge_depth -= 1;
+    let r = r?;
+    Ok(el.sym_result_to_discharge(cx, e, r))
 }

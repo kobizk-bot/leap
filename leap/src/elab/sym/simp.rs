@@ -66,11 +66,12 @@ impl SymRes {
 #[derive(Clone, Copy, Debug)]
 pub struct SimpConfig {
     pub max_steps: u64,
+    pub max_discharge_depth: u64,
 }
 
 impl Default for SimpConfig {
     fn default() -> Self {
-        SimpConfig { max_steps: 100_000 }
+        SimpConfig { max_steps: 100_000, max_discharge_depth: 2 }
     }
 }
 
@@ -93,13 +94,14 @@ pub struct SimpCx<'a, C: Core> {
     pub sym: &'a mut SymState,
     pub st: SimpState,
     pub cfg: SimpConfig,
+    pub discharge_depth: u64,
     pub methods: &'a dyn SymMethods<C>,
 }
 
 impl<C: Core> Elab<C> {
     /// Lean's `SimpM.run'`: `f` in a fresh simplification of `methods` and `cfg`.
     pub(in crate::elab) fn sym_simp_run<T>(&mut self, sym: &mut SymState, methods: &dyn SymMethods<C>, cfg: SimpConfig, f: impl FnOnce(&mut Self, &mut SimpCx<'_, C>) -> R<T>) -> R<T> {
-        let mut cx = SimpCx { sym, st: SimpState::default(), cfg, methods };
+        let mut cx = SimpCx { sym, st: SimpState::default(), cfg, discharge_depth: 0, methods };
         f(self, &mut cx)
     }
 
@@ -198,6 +200,180 @@ impl<C: Core> Elab<C> {
                 SymRes::Step { e: e3, proof: p, done, cd: cd1 || cd }
             }
         })
+    }
+
+    /// Lean's `Sym.Simp.resultToDischargeResult`.
+    pub(in crate::elab) fn sym_result_to_discharge(&mut self, cx: &SimpCx<'_, C>, e: Expr, r: SymRes) -> Result<(Expr, bool), bool> {
+        match r {
+            SymRes::Rfl { cd, .. } => Err(cd),
+            SymRes::Step { e: e2, proof, cd, .. } => {
+                if cx.sym.is_true(e2) {
+                    let c = self.m.st().cnst(cx.sym.ns.of_eq_true, &[]);
+                    let p = self.m.st().apps(c, &[e, proof]);
+                    Ok((p, cd))
+                } else {
+                    Err(cd)
+                }
+            }
+        }
+    }
+
+    /// Lean 4.37's `Sym.Simp.simpArrowTelescope`: simplify a non-dependent arrow telescope `p₁ → ... → pₙ → q`
+    /// through `Arrow` to avoid quadratic de Bruijn binder shifting.
+    pub(in crate::elab) fn sym_simp_arrow_telescope(&mut self, cx: &mut SimpCx<'_, C>, e: Expr) -> R<SymRes> {
+        if !matches!(self.m.st_ref().get(e), E::Pi(_, _, _, b) if !self.m.st_ref().has_loose_bvars(b)) {
+            return Ok(SymRes::RFL);
+        }
+        #[derive(Clone)]
+        struct ArrowInfo {
+            name: crate::name::Name,
+            bi: BI,
+            u: crate::level::Level,
+            v: crate::level::Level,
+        }
+        fn to_arrow<C: Core>(el: &mut Elab<C>, s: &mut SymState, e: Expr) -> R<(Expr, Vec<ArrowInfo>, crate::level::Level)> {
+            if let E::Pi(name, bi, alpha, beta) = el.m.st_ref().get(e)
+                && !el.m.st_ref().has_loose_bvars(beta)
+            {
+                let (arrow, mut infos, v) = to_arrow(el, s, beta)?;
+                let u = el.sym_level(s, alpha)?;
+                let c = el.m.st().cnst(s.ns.arrow, &[u, v]);
+                let c = el.sym_share_inc(s, c)?;
+                let arrow = el.sym_apps(s, c, &[alpha, arrow])?;
+                let imax = el.m.st().lv.imax_core(u, v);
+                infos.push(ArrowInfo { name, bi, u, v });
+                return Ok((arrow, infos, imax));
+            }
+            let v = el.sym_level(s, e)?;
+            Ok((e, Vec::new(), v))
+        }
+        fn to_forall<C: Core>(el: &mut Elab<C>, s: &mut SymState, e: Expr, infos: &[ArrowInfo]) -> R<Expr> {
+            let Some((info, rest)) = infos.split_last() else { return Ok(e) };
+            let Some(args) = el.match_app(e, s.ns.arrow, 2) else { return Ok(e) };
+            let beta = to_forall(el, s, args[1], rest)?;
+            let f = el.m.st().pi(info.name, info.bi, args[0], beta);
+            el.sym_share_inc(s, f)
+        }
+        fn simp_arrows<C: Core>(el: &mut Elab<C>, cx: &mut SimpCx<'_, C>, e: Expr, infos: &[ArrowInfo]) -> R<(SymRes, Vec<ArrowInfo>)> {
+            let Some((info, rest)) = infos.split_last() else {
+                return Ok((el.sym_simp(cx, e)?, Vec::new()));
+            };
+            let Some(args) = el.match_app(e, cx.sym.ns.arrow, 2) else {
+                return Ok((el.sym_simp(cx, e)?, infos.to_vec()));
+            };
+            let f = el.m.st_ref().app_fn(e);
+            let (p, q) = (args[0], args[1]);
+            let p_r = el.sym_simp(cx, p)?;
+            let p_res = match p_r {
+                SymRes::Rfl { .. } => p,
+                SymRes::Step { e: p2, .. } => p2,
+            };
+            let v_is_zero = el.m.st_ref().lv.is_zero(info.v);
+            if cx.sym.is_false(p_res) && v_is_zero {
+                let true_e = cx.sym.shared.true_;
+                return Ok((
+                    match p_r {
+                        SymRes::Rfl { cd, .. } => {
+                            let prf = el.mk_const_lv(cx.sym.ns.false_arrow, &[], &[q]);
+                            SymRes::step_cd(true_e, prf, cd)
+                        }
+                        SymRes::Step { proof: h, cd, .. } => {
+                            let prf = el.mk_const_lv(cx.sym.ns.false_arrow_congr, &[], &[p, q, h]);
+                            SymRes::step_cd(true_e, prf, cd)
+                        }
+                    },
+                    Vec::new(),
+                ));
+            }
+            let (q_r, mut kept) = simp_arrows(el, cx, q, rest)?;
+            let q_res = match q_r {
+                SymRes::Rfl { .. } => q,
+                SymRes::Step { e: q2, .. } => q2,
+            };
+            if cx.sym.is_true(q_res) {
+                let true_e = cx.sym.shared.true_;
+                let cd = p_r.cd() || q_r.cd();
+                return Ok((
+                    match q_r {
+                        SymRes::Rfl { .. } => {
+                            let prf = el.mk_const_lv(cx.sym.ns.arrow_true, &[info.u], &[p]);
+                            SymRes::step_cd(true_e, prf, cd)
+                        }
+                        SymRes::Step { proof: h, .. } => {
+                            let prf = el.mk_const_lv(cx.sym.ns.arrow_true_congr, &[info.u], &[p, q, h]);
+                            SymRes::step_cd(true_e, prf, cd)
+                        }
+                    },
+                    Vec::new(),
+                ));
+            }
+            let f_ls = match el.m.st_ref().get(f) {
+                E::Const(_, ls) => el.m.st_ref().lv.list_get(ls).to_vec(),
+                _ => vec![info.u, info.v],
+            };
+            match (p_r, q_r) {
+                (SymRes::Rfl { cd: cd1, .. }, SymRes::Rfl { cd: cd2, .. }) => {
+                    let cd = cd1 || cd2;
+                    if cx.sym.is_true(p) && v_is_zero {
+                        let prf = el.mk_const_lv(cx.sym.ns.true_arrow, &[], &[q]);
+                        Ok((SymRes::step_cd(q, prf, cd), kept))
+                    } else {
+                        Ok((SymRes::rfl_cd(cd), infos.to_vec()))
+                    }
+                }
+                (SymRes::Step { e: p2, proof: h, cd: cd1, .. }, SymRes::Rfl { cd: cd2, .. }) => {
+                    let cd = cd1 || cd2;
+                    if cx.sym.is_true(p2) && v_is_zero {
+                        let prf = el.mk_const_lv(cx.sym.ns.true_arrow_congr_left, &[], &[p, q, h]);
+                        Ok((SymRes::step_cd(q, prf, cd), kept))
+                    } else {
+                        let e2 = el.sym_apps(cx.sym, f, &[p2, q])?;
+                        let prf = el.mk_const_lv(cx.sym.ns.arrow_congr_left, &f_ls, &[p, p2, q, h]);
+                        kept.push(info.clone());
+                        Ok((SymRes::step_cd(e2, prf, cd), kept))
+                    }
+                }
+                (SymRes::Rfl { cd: cd1, .. }, SymRes::Step { e: q2, proof: h, cd: cd2, .. }) => {
+                    let cd = cd1 || cd2;
+                    if cx.sym.is_true(p) && v_is_zero {
+                        let prf = el.mk_const_lv(cx.sym.ns.true_arrow_congr_right, &[], &[q, q2, h]);
+                        Ok((SymRes::step_cd(q2, prf, cd), kept))
+                    } else {
+                        let e2 = el.sym_apps(cx.sym, f, &[p, q2])?;
+                        let prf = el.mk_const_lv(cx.sym.ns.arrow_congr_right, &f_ls, &[p, q, q2, h]);
+                        kept.push(info.clone());
+                        Ok((SymRes::step_cd(e2, prf, cd), kept))
+                    }
+                }
+                (SymRes::Step { e: p2, proof: h1, cd: cd1, .. }, SymRes::Step { e: q2, proof: h2, cd: cd2, .. }) => {
+                    let cd = cd1 || cd2;
+                    if cx.sym.is_true(p2) && v_is_zero {
+                        let prf = el.mk_const_lv(cx.sym.ns.true_arrow_congr, &[], &[p, q, q2, h1, h2]);
+                        Ok((SymRes::step_cd(q2, prf, cd), kept))
+                    } else {
+                        let e2 = el.sym_apps(cx.sym, f, &[p2, q2])?;
+                        let prf = el.mk_const_lv(cx.sym.ns.arrow_congr, &f_ls, &[p, p2, q, q2, h1, h2]);
+                        kept.push(info.clone());
+                        Ok((SymRes::step_cd(e2, prf, cd), kept))
+                    }
+                }
+            }
+        }
+        let (arrow, infos, v) = to_arrow(self, cx.sym, e)?;
+        let (res, kept) = simp_arrows(self, cx, arrow, &infos)?;
+        match res {
+            SymRes::Rfl { cd, .. } => Ok(SymRes::rfl(true, cd)),
+            SymRes::Step { e: arrow2, proof: h, cd, .. } => {
+                let e2 = to_forall(self, cx.sym, arrow2, &kept)?;
+                let alpha = self.m.st().sort(v);
+                let v1 = self.m.st().lv.succ(v);
+                let r1 = self.mk_const_lv(cx.sym.ns.eq_refl, &[v1], &[alpha, arrow]);
+                let h = self.mk_const_lv(cx.sym.ns.eq_trans, &[v1], &[alpha, e, arrow, arrow2, r1, h]);
+                let r2 = self.mk_const_lv(cx.sym.ns.eq_refl, &[v1], &[alpha, e2]);
+                let h = self.mk_const_lv(cx.sym.ns.eq_trans, &[v1], &[alpha, e, arrow2, e2, h, r2]);
+                Ok(SymRes::Step { e: e2, proof: h, done: true, cd })
+            }
+        }
     }
 
     /// Lean's `Simproc.andThen` (`f >> g`) on `e`, `f`'s result `r1` given.
