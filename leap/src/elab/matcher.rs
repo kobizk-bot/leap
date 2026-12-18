@@ -1427,7 +1427,8 @@ impl<C: Core> Elab<C> {
         if reverted.len() != 1 {
             return err("variable has forward dependencies");
         }
-        self.goal_type(g2);
+        // Lean's `revert` leaves the ambient context as it is: the new goal is made in `g`'s.
+        self.m.set_lctx(self.m.mdecl(g).lctx);
         let motive = self.m.mk_lambda(&[b], body)?;
         let goal = self.m.st().beta(motive, &[a]);
         let e = self.m.new_mvar(goal, MKind::SyntheticOpaque);

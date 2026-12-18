@@ -135,10 +135,14 @@ impl<C: Core> Elab<C> {
                     }
                 },
                 |me| {
+                    if me.prove_using_str_lit_chain(matcher, goal)? {
+                        return Ok(());
+                    }
                     let mut gs = vec![goal];
                     let label = me.m.st_ref().names.display(matcher).to_string();
                     me.delta_target(&[matcher], &label, &mut gs)?;
                     let g = me.heq_of_eq(gs[0])?;
+                    let codes = me.str_lit_codes(matcher)?;
                     let g = me.strip_discr_eq_proofs(matcher, g)?;
                     // An explicit stack visits subgoals in the same order as subgoals.forM.
                     let mut pending = vec![(g, 0u32)];
@@ -146,7 +150,7 @@ impl<C: Core> Elab<C> {
                         let limit = me.m.opts().max_rec_depth;
                         if limit != 0 && depth >= limit { return err("maximum recursion depth has been reached"); }
                         if !me.m.tick() { return Err(me.m.limit_error("proveCondEqThm")); }
-                        let next = me.conditional_equation_step(g, matcher)?;
+                        let next = me.conditional_equation_step(g, matcher, &codes)?;
                         pending.extend(next.into_iter().rev().map(|g| (g, depth + 1)));
                     }
                     Ok(())
@@ -237,7 +241,7 @@ impl<C: Core> Elab<C> {
         Ok(self.mvar_id(mvar_new))
     }
 
-    fn conditional_equation_step(&mut self, g: u32, matcher: Name) -> R<Goals> {
+    fn conditional_equation_step(&mut self, g: u32, matcher: Name, codes: &super::match_str_lits::StrLitCodes) -> R<Goals> {
         let target = self.goal_type(g);
         let Some((_, original_lhs, rhs)) = self.match_eq(target)? else {
             return self.throw_tactic_ex("modifyTargetEqLHS", g, crate::md!["equality expected", crate::meta::msg_data::MsgData::Indent(target)]);
@@ -251,9 +255,12 @@ impl<C: Core> Elab<C> {
             self.mvar_id(ng)
         };
         let mut gs = vec![g];
+        if let Some(g2) = self.rw_string_lit_dite(codes, g)? {
+            return Ok(vec![g2]);
+        }
         if self.backtracking(&mut gs, |me, gs| me.tac_eq_refl(gs))?.is_ok() { return Ok(gs); }
         if self.backtracking(&mut gs, |me, gs| {
-            if !me.contradiction_with_gen_diseq(g, true)? { return err("contradiction failed"); }
+            if !me.contradiction_for_eqns(g)? { return err("contradiction failed"); }
             gs.clear();
             Ok(())
         })?.is_ok() { return Ok(gs); }
