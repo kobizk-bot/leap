@@ -3334,6 +3334,39 @@ mod tests {
     }
 
     #[test]
+    fn task_capture_visits_shared_subgraphs_and_nested_thunks_once() {
+        let leaf = Obj::new_thunk_in(Obj::closure(0, 1), 17);
+        let mut dag = Obj::ctor(0, [leaf.clone()], 0);
+        for _ in 0..64 {
+            dag = Obj::ctor(0, [dag.clone(), dag], 0);
+        }
+        let forced = Obj::new_cell_in(THUNK, dag.clone(), Obj::scalar(0), 17);
+        let nested = Obj::new_thunk_in(Obj::closure_of(0, 2, vec![forced.clone()]), 17);
+        let root = Obj::array([nested.clone(), dag.clone()].into_iter());
+        let refs = dag.borrow().ref_count();
+        for _ in 0..2 {
+            root.borrow().mark_task_thunks_shared();
+            for cell in [&leaf, &forced, &nested] {
+                assert!(cell.borrow().is_task_shared_thunk());
+                assert_eq!(cell.borrow().ref_count(), 2);
+            }
+            assert_eq!(dag.borrow().ref_count(), refs);
+        }
+    }
+
+    #[test]
+    fn task_capture_walks_deep_thunk_chains_iteratively() {
+        let leaf = Obj::new_thunk_in(Obj::closure(0, 1), 11);
+        let mut root = leaf.clone();
+        for _ in 0..10_000 {
+            root = Obj::new_cell_in(THUNK, root, Obj::scalar(0), 11);
+        }
+        root.borrow().mark_task_thunks_shared();
+        assert!(leaf.borrow().is_task_shared_thunk());
+        assert_eq!(leaf.borrow().ref_count(), 2);
+    }
+
+    #[test]
     fn cell_size_is_what_the_allocator_took() {
         fn check(kind: &str, make: impl FnOnce() -> Obj) {
             let before = small_object_memory().1;
@@ -4900,48 +4933,34 @@ impl<'a> Ref<'a> {
         if self.is_scalar() { return; }
         let mut imm = SpanLookup::new();
         let mut todo: smallvec::SmallVec<[Ref<'_>; 32]> = smallvec::SmallVec::new();
-        let mut small_seen = [0usize; 8];
-        let mut small_len = 0usize;
-        let mut seen: Option<rustc_hash::FxHashSet<usize>> = None;
-        let mut nested: smallvec::SmallVec<[Obj; 4]> = smallvec::SmallVec::new();
+        let mut seen = rustc_hash::FxHashSet::default();
         todo.push(self);
         while let Some(r) = todo.pop() {
-            if r.is_scalar() { continue; }
-            let addr = r.addr();
-            if imm.is_immutable(addr) || r.ref_count() <= 0 { continue; }
-            if let Some(set) = seen.as_mut() {
-                if !set.insert(addr) { continue; }
-            } else if small_seen[..small_len].contains(&addr) {
-                continue;
-            } else if small_len < small_seen.len() {
-                small_seen[small_len] = addr;
-                small_len += 1;
-            } else {
-                let mut set = rustc_hash::FxHashSet::default();
-                set.extend(small_seen);
-                set.insert(addr);
-                seen = Some(set);
-            }
+            if imm.is_immutable(r.addr()) { continue; }
+            let rc = r.ref_count();
+            if rc <= 0 { continue; }
             match r.graph_node() {
                 GraphNode::Compound(fields) => {
+                    // Only a node with multiple incoming edges can be revisited. A reachable
+                    // cycle also has such a node where the path from the root enters it.
+                    if fields.is_empty() || (rc > 1 && !seen.insert(r.id())) { continue; }
                     for &c in fields {
                         if !c.is_scalar() { todo.push(c); }
                     }
                 }
                 GraphNode::Thunk => {
-                    if r.cell_context() != TASK_SHARED_THUNK_CONTEXT {
-                        r.set_cell_context(TASK_SHARED_THUNK_CONTEXT);
-                        if let Some((v, f)) = r.cell_contents() {
-                            if let Some(v) = v { nested.push(v); }
-                            if let Some(f) = f { nested.push(f); }
+                    if r.is_task_shared_thunk() { continue; }
+                    r.set_cell_context(TASK_SHARED_THUNK_CONTEXT);
+                    // The local thunk owns both slots throughout this walk. No Lean code
+                    // runs and no task switches, so neither slot can be taken or replaced.
+                    for child in [r.local_cell_val().get(), r.local_cell_fun().get()] {
+                        if !child.is_null() && !is_scalar(child) {
+                            todo.push(Ref(child, std::marker::PhantomData));
                         }
                     }
                 }
                 GraphNode::Promise | GraphNode::Ref | GraphNode::Task | GraphNode::External | GraphNode::Leaf => {}
             }
-        }
-        for child in nested {
-            child.borrow().mark_task_thunks_shared();
         }
     }
     /// Whether this cell is shared across threads or persistent.
