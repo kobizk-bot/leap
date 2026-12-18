@@ -81,7 +81,7 @@ impl Meta {
         // A scope that differs only in opening namespaces without scoped instances (a declaration's own namespace)
         // has the same instance index: the namespaces change, and the caches across declarations stay.
         let same_index = self.instance_index_events(scope) == self.instance_index_events(&self.local.scope);
-        let prev_scope = std::mem::replace(&mut self.local.scope, scope.clone());
+        self.local.scope = scope.clone();
         if same_index {
             self.active_ns = scope_namespaces(scope);
             self.environment_generation += 1;
@@ -89,11 +89,9 @@ impl Meta {
             return;
         }
         // Lean 4.37 tracks instance changes per class (`Instances.classChanges`), so opening/closing
-        // namespaces, local instances, and erasures keep the persistent cache (entries validate their
-        // consulted classes against `LocalInsts::class_sig`); only `View` overlays drop it.
-        let kept = |e: &&InstanceScopeEvent| matches!(e.action, InstanceScopeAction::View(_));
-        let keep_xcache = scope.iter().filter(kept).eq(prev_scope.iter().filter(kept));
-        self.rebuild_instance_view_inner(keep_xcache);
+        // namespaces, local instances, erasures, and `View` overlays keep the persistent cache (entries
+        // validate their consulted classes against `LocalInsts::class_sig` and `global_sig`).
+        self.rebuild_instance_view_inner(true);
         self.synth.change_view(&**scope);
     }
 
@@ -118,7 +116,7 @@ impl Meta {
             self.local.base = self.info.instances.len();
         }
         self.apply_instance_view_change(&change);
-        self.invalidate_instance_scope();
+        self.invalidate_instance_scope_inner(false);
         self.synth.change_view(&**self.local.scope);
     }
 
@@ -320,9 +318,21 @@ impl Meta {
             }
         }
         self.erased_insts.retain(|name| !change.restored.contains(name));
+        for &name in &change.restored {
+            if let Some((_, class)) = self.local_instance_keys(name) {
+                self.local.mix_class_sig(class, 5, name, 0);
+            } else {
+                self.local.global_sig = self.local.global_sig.wrapping_add(1);
+            }
+        }
         for &name in &change.erased {
             if !self.erased_insts.contains(&name) {
                 self.erased_insts.push(name);
+            }
+            if let Some((_, class)) = self.local_instance_keys(name) {
+                self.local.mix_class_sig(class, 4, name, 0);
+            } else {
+                self.local.global_sig = self.local.global_sig.wrapping_add(1);
             }
         }
         for leaf in &change.leaves {
@@ -337,6 +347,17 @@ impl Meta {
                 index
             }).collect();
             self.inst_trie.replace_leaf(&keys, values);
+            use std::hash::{Hash, Hasher};
+            let mut h = rustc_hash::FxHasher::default();
+            (&leaf.keys, &leaf.values).hash(&mut h);
+            let leaf_sig = h.finish();
+            if class != Name::ANON {
+                self.local.mix_class_sig_u64(class, 3, leaf_sig);
+            } else {
+                let mut gh = rustc_hash::FxHasher::default();
+                (self.local.global_sig, leaf_sig).hash(&mut gh);
+                self.local.global_sig = gh.finish().max(1);
+            }
         }
     }
 
@@ -516,6 +537,18 @@ impl LocalInsts {
         self.class_sig.insert(class, next);
         let mut ah = rustc_hash::FxHasher::default();
         (self.all_classes_sig, class, tag, name, prio).hash(&mut ah);
+        self.all_classes_sig = ah.finish().max(1);
+    }
+
+    fn mix_class_sig_u64(&mut self, class: Name, tag: u8, val: u64) {
+        use std::hash::{Hash, Hasher};
+        let cur = self.class_sig(class);
+        let mut h = rustc_hash::FxHasher::default();
+        (cur, tag, val).hash(&mut h);
+        let next = h.finish().max(1);
+        self.class_sig.insert(class, next);
+        let mut ah = rustc_hash::FxHasher::default();
+        (self.all_classes_sig, class, tag, val).hash(&mut ah);
         self.all_classes_sig = ah.finish().max(1);
     }
 }
@@ -735,16 +768,15 @@ mod tests {
 /// Pre-overlay state for a lightweight overlay that only touches simp/defeq, reducibility, and/or unification hints.
 pub(crate) struct LightSaved {
     pub(crate) simp: Option<crate::info::SimpSaved>,
-    pub(crate) red: Option<(crate::info::Reducibility, u64)>,
+    pub(crate) red: Option<(crate::info::Reducibility, u64, smallvec::SmallVec<[(Name, crate::info::Red); 4]>, u64)>,
     pub(crate) hints: Option<Option<Rc<super::unification_hint::Overlay>>>,
-    pub(crate) xcache: Option<super::xcache::XCache>,
 }
 
 /// State of an active top-level lightweight overlay: saved deltas until a non-overlay mutation promotes it to a
 /// full pre-overlay snapshot.
 pub(crate) enum SimpOnlyOverlay {
     Saved(LightSaved),
-    Promoted(EntriesSnapshot, Option<Rc<super::unification_hint::Overlay>>, Option<super::xcache::XCache>),
+    Promoted(EntriesSnapshot, Option<Rc<super::unification_hint::Overlay>>, smallvec::SmallVec<[(Name, crate::info::Red); 4]>, u64),
 }
 
 /// The engine's environment entries `Meta::save_entries` saved: its records' effects on `Info` and the instance
@@ -777,26 +809,32 @@ impl Meta {
         if let Some(simp) = &mut saved.simp {
             self.info.swap_simp_state(simp);
         }
-        if let Some((red, view)) = &mut saved.red {
+        if let Some((red, view, overlay_red_changes, overlay_red_hash)) = &mut saved.red {
             std::mem::swap(&mut self.info.red, red);
             std::mem::swap(&mut self.synth.view, view);
+            std::mem::swap(&mut self.overlay_red_changes, overlay_red_changes);
+            std::mem::swap(&mut self.overlay_red_hash, overlay_red_hash);
         }
         if let Some(hints) = &mut saved.hints {
             std::mem::swap(&mut self.hint_overlay, hints);
         }
         let full = self.save_entries();
         let hints = self.hint_overlay.clone();
+        let promoted_red_changes = self.overlay_red_changes.clone();
+        let promoted_red_hash = self.overlay_red_hash;
         if let Some(simp) = &mut saved.simp {
             self.info.swap_simp_state(simp);
         }
-        if let Some((red, view)) = &mut saved.red {
+        if let Some((red, view, overlay_red_changes, overlay_red_hash)) = &mut saved.red {
             std::mem::swap(&mut self.info.red, red);
             std::mem::swap(&mut self.synth.view, view);
+            std::mem::swap(&mut self.overlay_red_changes, overlay_red_changes);
+            std::mem::swap(&mut self.overlay_red_hash, overlay_red_hash);
         }
         if let Some(hints) = &mut saved.hints {
             std::mem::swap(&mut self.hint_overlay, hints);
         }
-        self.simp_only_overlay = Some(SimpOnlyOverlay::Promoted(full, hints, saved.xcache));
+        self.simp_only_overlay = Some(SimpOnlyOverlay::Promoted(full, hints, promoted_red_changes, promoted_red_hash));
     }
 
     /// Save the environment's entries, before records that last only until `restore_entries`.
@@ -815,14 +853,12 @@ impl Meta {
 
     /// Go back to the entries `save_entries` saved, its local instances in force again.
     pub fn restore_entries(&mut self, saved: EntriesSnapshot) {
-        let xcache_unchanged = self.info.red.version() == saved.info.red.version()
-            && self.info.instances.len() == saved.info.instances.len()
-            && self.info.default_instance_record_count() == saved.info.default_instance_record_count()
-            && self.info.unification_hints.version() == saved.info.unification_hints.version()
-            && self.info.classes.len() == saved.info.classes.len()
-            && self.local.scope.iter().filter(|e| matches!(e.action, InstanceScopeAction::View(_)))
-                .eq(saved.local.scope.iter().filter(|e| matches!(e.action, InstanceScopeAction::View(_))));
+        let xcache_unchanged = self.info.default_instance_record_count() == saved.info.default_instance_record_count()
+            && self.info.classes.len() == saved.info.classes.len();
         let inst_unchanged = xcache_unchanged
+            && self.info.red.version() == saved.info.red.version()
+            && self.info.instances.len() == saved.info.instances.len()
+            && self.info.unification_hints.version() == saved.info.unification_hints.version()
             && self.synth.view == saved.view
             && self.local.base == saved.local.base
             && self.local.local_count == saved.local.local_count

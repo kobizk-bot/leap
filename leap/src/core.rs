@@ -589,7 +589,7 @@ pub trait Core: 'static {
     /// Take up the Meta settings of Lean code calling the engine: the `Meta.Config` its key packs, `zetaDeltaSet`,
     /// `univApprox`, `inTypeClassResolution`, `trackZetaDelta` and `customCanUnfoldPredicate?`, until
     /// `exit_meta_config` brings the engine's back.
-    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool, track_zeta: bool, can_unfold: Option<crate::meta::CanUnfold>) -> MetaConfigSaved;
+    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool, track_zeta: bool, can_unfold: Option<(crate::meta::CanUnfold, u64)>) -> MetaConfigSaved;
     /// Bring back the engine's settings; the let variables `whnf` unfolded under `trackZetaDelta`.
     fn exit_meta_config(&mut self, saved: MetaConfigSaved) -> rustc_hash::FxHashSet<u32>;
     fn is_def_eq(&mut self, t: Expr, s: Expr) -> R<bool>;
@@ -778,7 +778,8 @@ pub enum EntriesSaved {
     Full {
         entries: crate::meta::localinst::EntriesSnapshot,
         hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
-        xcache: Option<crate::meta::xcache::XCache>,
+        overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
+        overlay_red_hash: u64,
     },
     SimpOnly,
 }
@@ -1312,14 +1313,17 @@ impl Core for Meta {
         {
             let has_simp = !simp.is_empty() || !defeq_tags.is_empty();
             let saved_simp = has_simp.then(|| self.info.save_simp_state());
-            let red_changes = !reducibility.is_empty()
-                && reducibility.iter().any(|&(name, status)| self.info.red.get(&name).copied() != Some(status));
-            let saved_red = red_changes.then(|| (self.info.red.clone(), self.synth.view));
+            let actual_red: smallvec::SmallVec<[(Name, crate::info::Red); 4]> = reducibility.iter()
+                .copied()
+                .filter(|&(name, status)| self.info.red.get(&name).copied() != Some(status))
+                .collect();
+            let red_changes = !actual_red.is_empty();
+            let saved_red = red_changes.then(|| {
+                (self.info.red.clone(), self.synth.view, self.overlay_red_changes.clone(), self.overlay_red_hash)
+            });
             let saved_hints = hints.is_some().then(|| self.hint_overlay.clone());
-            let saved_xcache = (hints.is_some() || !reducibility.is_empty())
-                .then(|| { let env = self.xcache.environment(); std::mem::replace(&mut self.xcache, env) });
             self.simp_only_overlay = Some(crate::meta::localinst::SimpOnlyOverlay::Saved(
-                crate::meta::localinst::LightSaved { simp: saved_simp, red: saved_red, hints: saved_hints, xcache: saved_xcache },
+                crate::meta::localinst::LightSaved { simp: saved_simp, red: saved_red, hints: saved_hints },
             ));
             self.overlay_entries.push(Vec::new());
             if has_simp {
@@ -1329,23 +1333,22 @@ impl Core for Meta {
                 self.enter_hint_overlay(hints);
             }
             if red_changes {
-                for &(name, status) in reducibility {
+                for &(name, status) in &actual_red {
                     self.info.red.insert(name, status);
                     self.info.red.add_extra(None, name, status);
                 }
-                self.reducibility_view_changed();
+                self.push_overlay_reducibility(&actual_red);
+                self.reducibility_overlay_changed();
             }
             return EntriesSaved::SimpOnly;
         }
         self.promote_simp_only();
-        let isolates_xcache = instances.is_some() || hints.is_some() || !reducibility.is_empty()
-            || other.iter().any(|r| matches!(r,
-                crate::record::Record::Instance { .. }
-                | crate::record::Record::Reducibility { .. }
-                | crate::record::Record::UnificationHint { .. }));
-        let saved_xcache = isolates_xcache
-            .then(|| { let env = self.xcache.environment(); std::mem::replace(&mut self.xcache, env) });
-        let saved = EntriesSaved::Full { entries: self.save_entries(), hints: self.hint_overlay.clone(), xcache: saved_xcache };
+        let saved = EntriesSaved::Full {
+            entries: self.save_entries(),
+            hints: self.hint_overlay.clone(),
+            overlay_red_changes: self.overlay_red_changes.clone(),
+            overlay_red_hash: self.overlay_red_hash,
+        };
         self.overlay_entries.push(Vec::new());
         // The caller's records are its environment's, in force for the native run only.
         self.apply_entered_records(simp, defeq_tags, other);
@@ -1355,12 +1358,17 @@ impl Core for Meta {
         if let Some(hints) = hints {
             self.enter_hint_overlay(hints);
         }
-        for &(name, status) in reducibility {
-            self.info.red.insert(name, status);
-            self.info.red.add_extra(None, name, status);
-        }
-        if !reducibility.is_empty() {
-            self.reducibility_view_changed();
+        let actual_red: smallvec::SmallVec<[(Name, crate::info::Red); 4]> = reducibility.iter()
+            .copied()
+            .filter(|&(name, status)| self.info.red.get(&name).copied() != Some(status))
+            .collect();
+        if !actual_red.is_empty() {
+            for &(name, status) in &actual_red {
+                self.info.red.insert(name, status);
+                self.info.red.add_extra(None, name, status);
+            }
+            self.push_overlay_reducibility(&actual_red);
+            self.reducibility_overlay_changed();
         }
         saved
     }
@@ -1374,7 +1382,7 @@ impl Core for Meta {
         )
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
-        let (entries, hints, xcache) = match saved {
+        let (entries, hints, overlay_red_changes, overlay_red_hash) = match saved {
             EntriesSaved::SimpOnly => match self.simp_only_overlay.take().expect("exit_entries SimpOnly without enter_entries") {
                 crate::meta::localinst::SimpOnlyOverlay::Saved(saved) => {
                     let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
@@ -1386,26 +1394,26 @@ impl Core for Meta {
                     if let Some(saved_hints) = saved.hints {
                         self.restore_hint_overlay(saved_hints);
                     }
-                    if let Some((saved_red, saved_view)) = saved.red {
+                    if let Some((saved_red, saved_view, saved_red_changes, saved_red_hash)) = saved.red {
                         self.info.red = saved_red;
-                        self.reducibility_view_changed();
+                        self.overlay_red_changes = saved_red_changes;
+                        self.overlay_red_hash = saved_red_hash;
+                        self.reducibility_overlay_changed();
                         self.synth.view = saved_view;
-                    }
-                    if let Some(mut xc) = saved.xcache {
-                        xc.red_version = self.info.red.version();
-                        self.xcache = xc;
                     }
                     return;
                 }
-                crate::meta::localinst::SimpOnlyOverlay::Promoted(entries, hints, xcache) => (entries, hints, xcache),
+                crate::meta::localinst::SimpOnlyOverlay::Promoted(entries, hints, rc, rh) => (entries, hints, rc, rh),
             },
-            EntriesSaved::Full { entries, hints, xcache } => (entries, hints, xcache),
+            EntriesSaved::Full { entries, hints, overlay_red_changes, overlay_red_hash } => (entries, hints, overlay_red_changes, overlay_red_hash),
         };
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         let (hidden, journal_xcache) = self.close_entry_journal(self.overlay_entries.len());
         self.restore_entries(entries);
+        self.overlay_red_changes = overlay_red_changes;
+        self.overlay_red_hash = overlay_red_hash;
         self.restore_hint_overlay(hints);
-        if let Some(mut xc) = xcache.or(journal_xcache) {
+        if let Some(mut xc) = journal_xcache {
             xc.red_version = self.info.red.version();
             self.xcache = xc;
         }
@@ -1429,6 +1437,7 @@ impl Core for Meta {
     fn reset_command_caches(&mut self) {
         self.view_epoch += 1;
         self.synth.clear_answers();
+        self.xcache.clear_custom_unfold();
         self.caches.diagnostic_whnf.clear();
     }
     fn enter_smart_unfolding(&mut self, enabled: bool) -> Option<Box<crate::meta::SmartUnfoldingSaved>> {
@@ -1913,7 +1922,7 @@ impl Core for Meta {
             | b(!c.no_beta, 13) | b(!c.no_zeta, 14) | b(self.zeta_delta, 15) | b(true, 16) | eta << 17 | proj << 19
             | b(!c.no_zeta_have, 21) | b(!c.no_zeta_unused, 22) | b(self.at_matcher, 23) | b(!c.no_string_lit_to_ctor, 24)
     }
-    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool, track_zeta: bool, can_unfold: Option<crate::meta::CanUnfold>) -> MetaConfigSaved {
+    fn enter_meta_config(&mut self, key: u64, zeta_set: rustc_hash::FxHashSet<u32>, univ_approx: bool, in_tc: bool, track_zeta: bool, can_unfold: Option<(crate::meta::CanUnfold, u64)>) -> MetaConfigSaved {
         let b = |i: u32| key >> i & 1 == 1;
         let transparency = match key & 7 {
             0 => Transparency::All,
@@ -1944,7 +1953,7 @@ impl Core for Meta {
             at_matcher: std::mem::replace(&mut self.at_matcher, b(23)),
             // The Lean context's predicate, or none: a context without one unfolds by the transparency alone.
             can_unfold: match can_unfold {
-                Some(p) => Some(self.enter_can_unfold(p)),
+                Some((p, id)) => Some(self.enter_can_unfold_with_id(p, id)),
                 None => self.suspend_can_unfold(),
             },
             track: track_zeta.then(|| self.enter_zeta_tracking()),

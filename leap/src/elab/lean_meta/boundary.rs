@@ -487,7 +487,8 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
         }
     }
     let (track, univ_approx, in_tc) = (mctx.track_zeta_delta(), mctx.univ_approx(), mctx.in_type_class_resolution());
-    let can_unfold: Option<crate::meta::CanUnfold> = mctx.custom_can_unfold_predicate().get().map(|custom| {
+    let can_unfold: Option<(crate::meta::CanUnfold, u64)> = mctx.custom_can_unfold_predicate().get().map(|custom| {
+        let id = custom.addr() as u64;
         // The predicate and configuration, and the caller's Core context and state, held by the closure.
         let (p, cfg) = (custom.to_owned(), mctx.keyed_config().config().to_owned());
         let (core_ctx, csref) = (m.cctx.to_owned(), m.csref.to_owned());
@@ -495,7 +496,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
         let (module, module_file, kinds) = (el.module, el.module_file, el.k.clone());
         // The elaborators the predicate's calls hold the lending engine's data in, pooled on `MetaHost` across calls.
         let held = std::rc::Rc::clone(&rt.host.can_unfold_elabs);
-        std::rc::Rc::new(move |engine: &mut crate::meta::Meta, n: crate::name::Name| {
+        let f = std::rc::Rc::new(move |engine: &mut crate::meta::Meta, n: crate::name::Name| {
             // The engine lends itself to the predicate, whose Lean code runs on an elaborator of its own holding the
             // engine's data for the call.
             let mut el = match held.borrow_mut().pop() {
@@ -534,7 +535,8 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
             std::mem::swap(el.m.engine(), engine);
             held.borrow_mut().push(el);
             r
-        }) as crate::meta::CanUnfold
+        }) as crate::meta::CanUnfold;
+        (f, id)
     });
     let key = mctx.keyed_config().key();
     let mark = rt.elab().m.lean_fresh();
@@ -1861,9 +1863,10 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
 /// `synthInstance? ty` in the caller's `MetaM` (`m`).
-fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<Opt<lean::Expr>>>> {
+fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, max: Ref<'_, Opt<Nat>>, m: MetaRefs<'_>) -> R<Obj<IoResult<Opt<lean::Expr>>>> {
     let old = m.enter(rt)?;
     let ty = entered_try!(rt, old, to_expr_here(rt, ty));
+    let max_override = max.get().map(|n| n.to_machine().unwrap_or(u64::MAX));
     // `Meta.Context.localInstances`: the context's instances Lean leaves out (`withLCtx lctx rest`, as Qq's
     // `isRedundantLocalInst?` does) are not candidates.
     let mut lean_insts: Vec<u32> = Vec::new();
@@ -1885,9 +1888,14 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
     let env = state_env(m.csref);
     let exporting = entered_try!(rt, old, super::env::Env::of(env.borrow())).exporting();
     let r = traced_meta(rt, m.cctx, |rt| {
-        super::overlay::with_synth(rt, env, |rt| {
+        let saved_max = max_override.map(|limit| std::mem::replace(&mut rt.elab().m.opts_mut().synth_max_size, limit));
+        let res = super::overlay::with_synth(rt, env, |rt| {
             Ok(rt.elab().with_exporting(exporting, |elab| elab.m.synth_instance(ty)))
-        })
+        });
+        if let Some(prev) = saved_max {
+            rt.elab().m.opts_mut().synth_max_size = prev;
+        }
+        res
     });
     rt.elab().m.set_lctx(c);
     let r = entered_try!(rt, old, r);
@@ -4157,8 +4165,10 @@ lean_rt::prim! {
     /// `synthInstance? (type) (maxResultSize?)` and `synthInstanceCore?` in `MetaM`.
     fn synth_instance[C: Core](rt: H<C>) for lean_rt::overrides::MetaSynthInstance => (ty, max, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::Expr>>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) || !local_instances_are_fvars(m) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
-        synth_instance_of(rt, ty.borrow(), m)
+        if !m.native(rt) || !local_instances_are_fvars(m) || super::options::check_cache_hits(m.cctx) {
+            return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w));
+        }
+        synth_instance_of(rt, ty.borrow(), max.borrow(), m)
     }
 }
 
@@ -4166,8 +4176,10 @@ lean_rt::prim! {
     /// `synthInstanceCore? (type) (maxResultSize?)` in `MetaM`.
     fn synth_instance_core[C: Core](rt: H<C>) for lean_rt::overrides::MetaSynthInstanceCore => (ty, max, ctx, sref, cctx, csref, w) -> Obj<IoResult<Opt<lean::Expr>>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) || !local_instances_are_fvars(m) { return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)); }
-        synth_instance_of(rt, ty.borrow(), m)
+        if !m.native(rt) || !local_instances_are_fvars(m) || super::options::check_cache_hits(m.cctx) {
+            return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w));
+        }
+        synth_instance_of(rt, ty.borrow(), max.borrow(), m)
     }
 }
 

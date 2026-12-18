@@ -623,6 +623,7 @@ pub type CanUnfold = Rc<dyn Fn(&mut Meta, Name) -> bool>;
 /// The predicate and caches `exit_can_unfold` restores.
 pub struct CanUnfoldSaved {
     p: Option<CanUnfold>,
+    id: u64,
     caches: Box<inst::Caches>,
     memo: WhnfMemo,
     infer_memo: InferMemo,
@@ -832,6 +833,8 @@ pub struct Opts {
     pub terminal_tactics_as_sorry: bool,
     /// `debug.rawDecreasingByGoal`
     pub raw_decreasing_by_goal: bool,
+    /// `debug.synthInstance.checkCacheHits`
+    pub check_cache_hits: bool,
     /// `wf.preprocess`
     pub wf_preprocess: bool,
     pub legacy_do: bool,
@@ -940,6 +943,7 @@ impl Default for Opts {
             proof_as_sorry: false,
             terminal_tactics_as_sorry: false,
             raw_decreasing_by_goal: false,
+            check_cache_hits: false,
             wf_preprocess: true,
             legacy_do: false,
             simp_trace: false,
@@ -1056,6 +1060,7 @@ impl Opts {
             "debug.proofAsSorry" => self.proof_as_sorry = on,
             "debug.terminalTacticsAsSorry" => self.terminal_tactics_as_sorry = on,
             "debug.rawDecreasingByGoal" => self.raw_decreasing_by_goal = on,
+            "debug.synthInstance.checkCacheHits" => self.check_cache_hits = on,
             "wf.preprocess" => self.wf_preprocess = on,
             "backward.do.legacy" => self.legacy_do = on,
             "tactic.simp.trace" => self.simp_trace = on,
@@ -1557,6 +1562,7 @@ pub struct TaskRegisters {
     reduction_diagnostics: diagnostics::Reduction,
     at_matcher: bool,
     can_unfold_custom: Option<CanUnfold>,
+    can_unfold_id: u64,
     lean_fresh: u64,
     mvars_to_abstract: Vec<u32>,
     cfg: defeq::Cfg,
@@ -1808,6 +1814,8 @@ pub struct Meta {
     /// Lean's `Meta.Context.customCanUnfoldPredicate?`: whether a definition may be unfolded, in place of the
     /// transparency's answer.
     pub can_unfold_custom: Option<CanUnfold>,
+    /// Identity of `can_unfold_custom` for intra-command TC cache keying (closure address, or 0 for none).
+    pub(crate) can_unfold_id: u64,
     /// The fresh names Lean's implementation of the engine's work so far would have drawn from Core's name generator
     /// (Lean code calling the engine advances its generator by those of the call). A native port of a Lean function
     /// reproduces the Lean state it touches besides its result (these names, caches, `zetaDeltaFVarIds`): equal
@@ -1852,6 +1860,11 @@ pub struct Meta {
     pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
     hint_index: unification_hint::Index,
     pub(crate) hint_overlay: Option<Rc<unification_hint::Overlay>>,
+    /// Signature of `hint_overlay` (0 when `None`), validated by `XEntry` entries that consulted hints.
+    pub(crate) overlay_hints_sig: u64,
+    /// Active overlay reducibility changes and their hash (0 when empty), validated by `XEntry`.
+    pub(crate) overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
+    pub(crate) overlay_red_hash: u64,
     /// `attribute [local instance]` constants, and erased instances.
     pub local_insts: Vec<(Name, u32)>,
     pub local: localinst::LocalInsts,
@@ -2145,6 +2158,7 @@ impl Meta {
             reduction_diagnostics: Default::default(),
             at_matcher: false,
             can_unfold_custom: None,
+            can_unfold_id: 0,
             lean_fresh: 0,
             mvars_to_abstract: Vec::new(),
             cfg: defeq::Cfg::default(),
@@ -2169,6 +2183,9 @@ impl Meta {
             unification_hint_scope: Default::default(),
             hint_index: Default::default(),
             hint_overlay: None,
+            overlay_hints_sig: 0,
+            overlay_red_changes: smallvec::SmallVec::new(),
+            overlay_red_hash: 0,
             local_insts: Vec::new(),
             local: localinst::LocalInsts::default(),
             erased_insts: Vec::new(),
@@ -4133,6 +4150,7 @@ impl Meta {
             reduction_diagnostics: Default::default(),
             at_matcher: self.at_matcher,
             can_unfold_custom: None,
+            can_unfold_id: 0,
             lean_fresh: self.lean_fresh,
             mvars_to_abstract: Vec::new(),
             cfg: self.cfg,
@@ -4151,7 +4169,7 @@ impl Meta {
         use std::mem::swap;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
         fields!(lctx, depth, native_mctx_scopes, level_assign_depth, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
-            config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
+            config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, reduction_diagnostics, at_matcher, can_unfold_custom, can_unfold_id, lean_fresh,
             mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
     }
@@ -4536,6 +4554,9 @@ impl Meta {
     /// Unfold definitions as `p` says (Lean's `withCanUnfoldPred`) until `exit_can_unfold`, on fresh caches: the
     /// caches hold results of the transparency's predicate.
     pub fn enter_can_unfold(&mut self, p: CanUnfold) -> CanUnfoldSaved {
+        self.enter_can_unfold_with_id(p, 0)
+    }
+    pub fn enter_can_unfold_with_id(&mut self, p: CanUnfold, id: u64) -> CanUnfoldSaved {
         let ticks = self.caches.ticks;
         let fresh_c = self.take_custom_caches();
         let caches = std::mem::replace(&mut self.caches, fresh_c);
@@ -4544,7 +4565,8 @@ impl Meta {
         let fresh_i = self.take_infer_memo();
         let memo = std::mem::replace(&mut self.whnf_memo, fresh_w);
         let infer_memo = std::mem::replace(&mut self.infer_memo, fresh_i);
-        CanUnfoldSaved { p: self.can_unfold_custom.replace(p), caches, memo, infer_memo }
+        let prev_id = std::mem::replace(&mut self.can_unfold_id, id);
+        CanUnfoldSaved { p: self.can_unfold_custom.replace(p), id: prev_id, caches, memo, infer_memo }
     }
     /// Unfold definitions by the transparency alone until `exit_can_unfold` restores the custom predicate, if any, on
     /// fresh caches (Lean's fresh `Meta.Context` of a `realizeValue`).
@@ -4558,7 +4580,8 @@ impl Meta {
         let fresh_i = self.take_infer_memo();
         let memo = std::mem::replace(&mut self.whnf_memo, fresh_w);
         let infer_memo = std::mem::replace(&mut self.infer_memo, fresh_i);
-        Some(CanUnfoldSaved { p: self.can_unfold_custom.take(), caches, memo, infer_memo })
+        let prev_id = std::mem::replace(&mut self.can_unfold_id, 0);
+        Some(CanUnfoldSaved { p: self.can_unfold_custom.take(), id: prev_id, caches, memo, infer_memo })
     }
     pub fn exit_can_unfold(&mut self, saved: CanUnfoldSaved) {
         let ticks = self.caches.ticks;
@@ -4570,6 +4593,31 @@ impl Meta {
         self.return_whnf_memo(old_w);
         self.return_infer_memo(old_i);
         self.can_unfold_custom = saved.p;
+        self.can_unfold_id = saved.id;
+    }
+    pub(crate) fn push_overlay_reducibility(&mut self, changes: &[(Name, crate::info::Red)]) {
+        if changes.is_empty() {
+            return;
+        }
+        for &(name, status) in changes {
+            if let Some(slot) = self.overlay_red_changes.iter_mut().find(|(n, _)| *n == name) {
+                slot.1 = status;
+            } else {
+                self.overlay_red_changes.push((name, status));
+            }
+        }
+        self.overlay_red_changes.sort_unstable_by_key(|&(n, _)| n);
+        self.recompute_overlay_red_hash();
+    }
+    pub(crate) fn recompute_overlay_red_hash(&mut self) {
+        if self.overlay_red_changes.is_empty() {
+            self.overlay_red_hash = 0;
+            return;
+        }
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        self.overlay_red_changes.hash(&mut h);
+        self.overlay_red_hash = h.finish().max(1);
     }
     /// Run `f` with Lean's `smartUnfolding` as `on`, on fresh caches under a setting other than the current one (as
     /// `with_eta_struct`).

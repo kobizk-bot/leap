@@ -22,6 +22,7 @@ pub type SynthKey = (u64, Vec<u32>, Expr, u32, u64);
 pub(crate) struct SynthDeps {
     pub(crate) classes: SmallVec<[Name; 8]>,
     pub(crate) hints: bool,
+    pub(crate) read_pending_depth: Option<u32>,
 }
 
 impl SynthDeps {
@@ -36,6 +37,9 @@ impl SynthDeps {
             self.record_class(c);
         }
         self.hints |= other.hints;
+        if other.read_pending_depth.is_some() {
+            self.read_pending_depth = other.read_pending_depth;
+        }
     }
     pub(crate) fn finalize(&mut self) {
         self.classes.sort_unstable();
@@ -346,15 +350,19 @@ impl Meta {
     /// a nonempty set on fresh caches (`withFreshCache`), whose answers stay inside. The set enters as a hash of its
     /// sorted variables, above the flags' bits.
     pub(crate) fn synth_cache_flags(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
         let flags = u64::from(self.opts.synth_options_key()) << 1 | u64::from(self.public_scope());
-        if self.zeta_delta_set.is_empty() {
+        if self.zeta_delta_set.is_empty() && self.opts.synth_max_size == 128 && self.can_unfold_id == 0 {
             return flags;
         }
-        let mut set: Vec<u32> = self.zeta_delta_set.iter().copied().collect();
-        set.sort_unstable();
         let mut h = rustc_hash::FxHasher::default();
-        std::hash::Hash::hash(&set, &mut h);
-        flags | (std::hash::Hasher::finish(&h) | 1) << 17
+        (flags, self.opts.synth_max_size, self.can_unfold_id).hash(&mut h);
+        if !self.zeta_delta_set.is_empty() {
+            let mut set: Vec<u32> = self.zeta_delta_set.iter().copied().collect();
+            set.sort_unstable();
+            set.hash(&mut h);
+        }
+        flags | (h.finish() | 1) << 17
     }
 
     fn synth_core(&mut self, ty: Expr) -> R<Option<Expr>> {
@@ -369,7 +377,9 @@ impl Meta {
             (insts.iter().map(|&x| self.st.fvar_root(x)).collect(), Some(insts))
         };
         let key = (self.synth.view, key_insts, self.synth_alpha_key(key_ty), self.synth.pending_depth, self.synth_cache_flags());
-        if let Some((c, deps)) = self.synth.cache.get(&key).cloned() {
+        if let Some((c, deps)) = self.synth.cache.get(&key).cloned()
+            && deps.read_pending_depth.is_none_or(|d| d == self.opts.max_synth_pending_depth)
+        {
             if self.searching > 0 {
                 self.synth.merge_deps(&deps);
             }
@@ -381,6 +391,7 @@ impl Meta {
             && !self.expr_has_binder(key_ty);
         if subgoal_eligible
             && let Some(sc) = self.synth.subgoal_cache.get(&(key.0, key.1.clone(), key_ty, key.3, key.4)).cloned()
+            && sc.deps.read_pending_depth.is_none_or(|d| d == self.opts.max_synth_pending_depth)
         {
             match sc.ans {
                 None => {
@@ -407,7 +418,10 @@ impl Meta {
         // serves its entries while tracing. A scope on fresh caches (zeta tracking, a `zetaDeltaSet`) answers for itself
         // alone.
         let alpha_ok = !self.st.ex.has_any_mvar(ty);
-        let xcache_allowed = !self.opts.trace_profiler && self.cache_settings().is_some();
+        let xcache_allowed = !self.opts.trace_profiler
+            && self.zeta_tracked.is_none()
+            && self.zeta_delta_set.is_empty()
+            && (self.can_unfold_custom.is_none() || self.can_unfold_id != 0);
         let xk = if !xcache_allowed {
             None
         } else {
@@ -426,7 +440,7 @@ impl Meta {
         };
         let xhit = match xhit {
             Some(c) => Some(c),
-            None if xcache_allowed && alpha_ok => {
+            None if xk.as_ref().is_some_and(|k| k.alpha) => {
                 self.xcache_get_relevant(key_ty, own_insts.as_deref().unwrap_or(&key.1))?
             }
             None => None,
@@ -2333,6 +2347,9 @@ impl Meta {
         if !matches!(class, Ok(Some(_))) {
             self.lctx = saved;
             return class.map(|_| false);
+        }
+        if self.searching > 0 {
+            self.synth.deps.read_pending_depth = Some(self.opts.max_synth_pending_depth);
         }
         if self.synth.pending_depth > self.opts.max_synth_pending_depth {
             self.trace_leaf(Class::Pending, |_| "too many nested synthPending invocations".into());

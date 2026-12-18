@@ -68,6 +68,16 @@ struct XEntry {
     /// when none were recorded, e.g. direct test seeding).
     class_sigs: smallvec::SmallVec<[(Name, u64); 4]>,
     consulted_hints: bool,
+    /// `maxSynthPendingDepth` value if the search actually read it via `synthPending`.
+    read_pending_depth: Option<u32>,
+    /// `Meta::overlay_hints_sig` when the entry was stored.
+    hints_sig: u64,
+    /// `Meta::overlay_red_hash` when the entry was stored (0 when no overlay reducibility changes were active).
+    overlay_red_hash: u64,
+    /// Active `branch_view` when the entry was stored (`None` when not branch-viewing).
+    branch_view: Option<super::BranchView>,
+    /// Whether the entry was computed under a custom `canUnfold` predicate (cleared at command end).
+    has_custom_unfold: bool,
 }
 
 #[derive(Clone)]
@@ -148,6 +158,18 @@ impl XCache {
         });
         self.relevant.retain(|_, entries| {
             entries.retain(|r| !r.entry.consulted_hints);
+            !entries.is_empty()
+        });
+    }
+    /// Drop entries computed under a custom `canUnfold` predicate (called at command end so closure
+    /// addresses cannot be reused across commands).
+    pub(crate) fn clear_custom_unfold(&mut self) {
+        self.map.retain(|_, entries| {
+            entries.retain(|e| !e.has_custom_unfold);
+            !entries.is_empty()
+        });
+        self.relevant.retain(|_, entries| {
+            entries.retain(|r| !r.entry.has_custom_unfold);
             !entries.is_empty()
         });
     }
@@ -277,15 +299,11 @@ impl Meta {
     }
 
     pub(crate) fn xkey(&mut self, key_ty: Expr, insts: &[u32], alpha_ok: bool) -> Option<XKey> {
-        // Stock 4.36 persists and normalizes `.noMVars` top-level queries (no expression/level metavariables before
-        // out-param erasure, and no let-bound fvars) with `BEq` (alpha-equivalence, ignoring binder names/info and fvar
-        // BinderInfo). Match that tier with alpha keys, and keep exact binder keys for queries stock does not normalize.
-        if alpha_ok {
-            if let Some(k) = self.xkey_mode(key_ty, insts, true) {
-                return Some(k);
-            }
-        }
-        self.xkey_mode(key_ty, insts, false)
+        // Stock 4.36/4.37 persists and normalizes `.noMVars` top-level queries (no expression/level metavariables
+        // before out-param erasure, and no let-bound fvars or unassigned-mvar fvar types) with `BEq`. If a
+        // `.noMVars` query cannot be normalized (bails on let-bound fvar or unassigned mvar in fvar type), stock
+        // does not share it across contexts either — do not fall back to `alpha = false`.
+        self.xkey_mode(key_ty, insts, alpha_ok)
     }
 
     fn xkey_mode(&mut self, key_ty: Expr, insts: &[u32], alpha: bool) -> Option<XKey> {
@@ -347,8 +365,6 @@ impl Meta {
         }
         toks.push(u32::MAX - 1);
         toks.push(self.synth.pending_depth);
-        // Whether synthPending may nest further depends on the option as well as the depth.
-        toks.push(self.opts.max_synth_pending_depth as u32);
         toks.push(self.cfg.bits());
         // Whether a let variable of the context unfolds.
         toks.push(self.zeta_delta as u32);
@@ -357,29 +373,12 @@ impl Meta {
         // is not answered by one that was not.
         toks.extend([self.opts.synth_max_size as u32, (self.opts.synth_max_size >> 32) as u32]);
         toks.push(self.opts.trace_meta.enabled(super::trace::Class::Synth) as u32);
-        // Per-class instance changes (`Open`, `Local`, `Erase`, global registrations) are validated against each
-        // entry's consulted `class_sigs` instead of keying every entry on the whole scope. Only `View` overlays
-        // (and unresolved erasures via `global_sig`) enter the key directly.
-        let scoped = &self.xcache.scoped;
-        let scope_len_pos = toks.len();
-        toks.push(0);
-        let has_view = self.local.scope.iter().any(|e| matches!(e.action, crate::info::InstanceScopeAction::View(_)));
-        if has_view {
-            toks.push(4);
-            for n in &self.active_ns {
-                if scoped.contains(n) {
-                    toks.push(n.0);
-                }
-            }
-            toks.push(u32::MAX - 3);
-            for &(n, prio) in &self.local_insts {
-                toks.extend([n.0, prio]);
-            }
-            toks.push(u32::MAX - 3);
-            toks.extend(self.erased_insts.iter().map(|n| n.0));
+        if self.can_unfold_id != 0 {
+            toks.extend([self.can_unfold_id as u32, (self.can_unfold_id >> 32) as u32]);
         }
+        // Per-class instance changes (`Open`, `Local`, `Erase`, `View`, global registrations) are validated against
+        // each entry's consulted `class_sigs`; unresolved erasures and non-const-head view leaves bump `global_sig`.
         toks.extend([self.local.global_sig as u32, (self.local.global_sig >> 32) as u32]);
-        toks[scope_len_pos] = (toks.len() - scope_len_pos - 1) as u32;
         toks.push(self.public_scope() as u32);
         toks.push(alpha as u32);
         Some(XKey { generation: self.xcache.shape_generation, alpha, toks, vars, lvars })
@@ -395,11 +394,11 @@ impl Meta {
             if fv {
                 let decl_id = if self.st.fvar_alias.is_empty() { i } else { self.local_fvar(self.lctx, i).unwrap_or(i) };
                 let d = &self.fvars[decl_id as usize];
-                let (ty, has_val, bi) = (d.ty, d.val.is_some(), d.bi);
-                if alpha && has_val {
+                let (ty, has_dep_val, has_any_val, bi) = (d.ty, d.val.is_some() && !d.nondep, d.val.is_some(), d.bi);
+                if alpha && has_dep_val {
                     return None;
                 }
-                let val = if has_val { self.fvar_val(decl_id) } else { None };
+                let val = if !alpha && has_any_val { self.fvar_val(decl_id) } else { None };
                 let ty = self.instantiate_mvars(ty);
                 if alpha && self.st.ex.has_any_mvar(ty) {
                     return None;
@@ -450,6 +449,59 @@ impl Meta {
         }
     }
 
+    fn branch_views_same(a: Option<&super::BranchView>, b: Option<&super::BranchView>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(x), Some(y)) => std::sync::Arc::ptr_eq(x, y) || x == y,
+            _ => false,
+        }
+    }
+
+    /// Validate an `XEntry` against the current per-class instance signatures, hint/reducibility overlays,
+    /// recorded options, hidden constants, and branch view. Returns `(valid, refused_by_visibility)`.
+    fn entry_valid(&self, e: &XEntry) -> (bool, bool) {
+        if !self.entry_class_sigs_match(e) {
+            return (false, false);
+        }
+        if e.consulted_hints && e.hints_sig != self.overlay_hints_sig {
+            return (false, false);
+        }
+        if let Some(d) = e.read_pending_depth && d != self.opts.max_synth_pending_depth {
+            return (false, false);
+        }
+        if e.overlay_red_hash != self.overlay_red_hash {
+            if e.overlay_red_hash != 0
+                || !self.overlay_red_changes.iter().all(|&(name, _)| {
+                    self.env.index_of(name).is_none_or(|idx| idx >= e.consts as usize)
+                        && self.env.copies(name).is_none_or(|cs| cs.iter().all(|&c| c >= e.consts))
+                })
+            {
+                return (false, false);
+            }
+        }
+        let f = e.found.borrow();
+        if self.hidden_names().any(|h| f.contains(h)) {
+            return (false, true);
+        }
+        let readable = match (&e.branch_view, self.branch_viewing) {
+            (None, false) => true,
+            (None, true) => self.branch_view.iter().all(|(&n, &ov)| {
+                !f.contains(n) || match ov {
+                    None => self.env.index_of(n).is_none_or(|i| i >= e.consts as usize)
+                        && self.env.copies(n).is_none_or(|cs| cs.iter().all(|&c| c >= e.consts)),
+                    Some(old) => old < e.consts && self.env.index_of(n).is_some_and(|i| i >= e.consts as usize),
+                }
+            }),
+            (Some(ebv), true) if std::sync::Arc::ptr_eq(ebv, &self.branch_view) || ebv == &self.branch_view => true,
+            (Some(ebv), false) => !ebv.keys().any(|&n| f.contains(n)),
+            (Some(ebv), true) => !ebv.keys().any(|&n| f.contains(n)) && !self.branch_view.keys().any(|&n| f.contains(n)),
+        };
+        if !readable {
+            return (false, true);
+        }
+        (true, false)
+    }
+
     fn merge_entry_deps(&mut self, e: &XEntry) {
         for &(cls, _) in &e.class_sigs {
             if cls != Name::ANON {
@@ -458,6 +510,9 @@ impl Meta {
         }
         if e.consulted_hints {
             self.synth.deps.hints = true;
+        }
+        if e.read_pending_depth.is_some() {
+            self.synth.deps.read_pending_depth = e.read_pending_depth;
         }
     }
 
@@ -473,13 +528,9 @@ impl Meta {
         let mut refused = false;
         let mut matched: Option<XEntry> = None;
         for e in entries {
-            if !self.entry_class_sigs_match(e) {
-                continue;
-            }
-            // Only searches that read no auxiliary declaration store answers (`searched_hidden`), so one the declaration
-            // read before or after them does not matter.
-            if !self.shared_readable_without_aux(&e.found) {
-                refused = true;
+            let (ok, ref_vis) = self.entry_valid(e);
+            if !ok {
+                refused |= ref_vis;
                 continue;
             }
             matched = Some(e.clone());
@@ -519,7 +570,7 @@ impl Meta {
                 return Ok(None);
             };
             bucket.iter()
-                .filter(|r| self.entry_class_sigs_match(&r.entry) && self.shared_readable_without_aux(&r.entry.found))
+                .filter(|r| self.entry_valid(&r.entry).0)
                 .cloned()
                 .collect()
         };
@@ -615,6 +666,7 @@ impl Meta {
         let found = self.found.clone();
         let consts = self.env.len() as u32;
         self.xcache.stored += 1;
+        let branch_view = self.branch_viewing.then(|| self.branch_view.clone());
         let entry = XEntry {
             answer: a,
             subtree_classes,
@@ -623,9 +675,20 @@ impl Meta {
             stored: self.xcache.stored,
             class_sigs,
             consulted_hints: deps.hints,
+            read_pending_depth: deps.read_pending_depth,
+            hints_sig: self.overlay_hints_sig,
+            overlay_red_hash: self.overlay_red_hash,
+            branch_view,
+            has_custom_unfold: self.can_unfold_custom.is_some(),
         };
         let bucket = self.xcache.map.entry(k.toks).or_default();
-        if let Some(slot) = bucket.iter_mut().find(|e| e.class_sigs == entry.class_sigs) {
+        if let Some(slot) = bucket.iter_mut().find(|e| {
+            e.class_sigs == entry.class_sigs
+                && e.overlay_red_hash == entry.overlay_red_hash
+                && e.hints_sig == entry.hints_sig
+                && e.read_pending_depth == entry.read_pending_depth
+                && Self::branch_views_same(e.branch_view.as_ref(), entry.branch_view.as_ref())
+        }) {
             *slot = entry;
         } else {
             if bucket.len() >= 8 {
@@ -681,6 +744,7 @@ impl Meta {
         let found = self.found.clone();
         let consts = self.env.len() as u32;
         self.xcache.stored += 1;
+        let branch_view = self.branch_viewing.then(|| self.branch_view.clone());
         let entry = XEntry {
             answer: a,
             subtree_classes,
@@ -689,6 +753,11 @@ impl Meta {
             stored: self.xcache.stored,
             class_sigs,
             consulted_hints: deps.hints,
+            read_pending_depth: deps.read_pending_depth,
+            hints_sig: self.overlay_hints_sig,
+            overlay_red_hash: self.overlay_red_hash,
+            branch_view,
+            has_custom_unfold: self.can_unfold_custom.is_some(),
         };
         let rel_entry = RelevantEntry {
             classes: deps.classes.clone(),
@@ -696,7 +765,15 @@ impl Meta {
             entry,
         };
         let bucket = self.xcache.relevant.entry(base_key.toks).or_default();
-        if let Some(slot) = bucket.iter_mut().find(|r| r.classes == rel_entry.classes && r.rel_toks == rel_entry.rel_toks && r.entry.class_sigs == rel_entry.entry.class_sigs) {
+        if let Some(slot) = bucket.iter_mut().find(|r| {
+            r.classes == rel_entry.classes
+                && r.rel_toks == rel_entry.rel_toks
+                && r.entry.class_sigs == rel_entry.entry.class_sigs
+                && r.entry.overlay_red_hash == rel_entry.entry.overlay_red_hash
+                && r.entry.hints_sig == rel_entry.entry.hints_sig
+                && r.entry.read_pending_depth == rel_entry.entry.read_pending_depth
+                && Self::branch_views_same(r.entry.branch_view.as_ref(), rel_entry.entry.branch_view.as_ref())
+        }) {
             *slot = rel_entry;
         } else {
             if bucket.len() >= 16 {
@@ -1333,11 +1410,80 @@ mod invalidation_tests {
                 stored: 0,
                 class_sigs: smallvec::SmallVec::new(),
                 consulted_hints: false,
+                read_pending_depth: None,
+                hints_sig: 0,
+                overlay_red_hash: 0,
+                branch_view: None,
+                has_custom_unfold: false,
             }]);
         }
         c.keep_older_than(7);
         let mut kept: Vec<u32> = c.map.keys().map(|k| k[0]).collect();
         kept.sort();
         assert_eq!(kept, [1, 2]);
+    }
+
+    #[test]
+    fn alpha_xkey_bails_on_let_and_unassigned_mvar_type_without_fallback() {
+        use super::super::{MKind, Meta};
+        use crate::env::{Env, Store};
+        use crate::expr::{BI, E};
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let (nc, nat, one_n, n_name, aux_n) = (m.n("C"), m.n("Nat"), m.n("one"), m.n("n"), m.n("Aux"));
+        let cls = m.st.cnst(nc, &[]);
+        let ty_nat = m.st.cnst(nat, &[]);
+        let val_one = m.st.cnst(one_n, &[]);
+        let aux_c = m.st.cnst(aux_n, &[]);
+        // Dependent let-bound fvar bails under alpha_ok = true.
+        let fv_let = m.push_local(n_name, ty_nat, Some(val_one), BI::Default, false);
+        let q_let = m.st.app(cls, fv_let);
+        assert!(m.xkey(q_let, &[], true).is_none());
+        // Nondependent `have` fvar normalizes under alpha_ok = true.
+        let fv_have = m.push_local(n_name, ty_nat, Some(val_one), BI::Default, true);
+        let q_have = m.st.app(cls, fv_have);
+        assert!(m.xkey(q_have, &[], true).is_some());
+        // Local instance with unassigned mvar in its type bails under alpha_ok = true.
+        let mv = m.new_mvar(ty_nat, MKind::Natural);
+        let aux_ty = m.st.app(aux_c, mv);
+        let aux_fv = m.push_local(aux_n, aux_ty, None, BI::Inst, false);
+        let E::FVar(aux_id) = m.st.get(aux_fv) else { unreachable!() };
+        assert!(m.xkey(cls, &[aux_id], true).is_none());
+    }
+
+    #[test]
+    fn recorded_pending_depth_and_overlay_reducibility_validation() {
+        use super::super::Meta;
+        use super::super::synth::{Cached, SynthDeps};
+        use crate::env::{Const, Env, Kind, Store};
+        use crate::info::Red;
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let (nc, existing, fresh, inst) = (m.n("C"), m.n("Existing"), m.n("Fresh"), m.n("inst"));
+        let sort0 = m.st.sort(crate::level::Level(0));
+        m.env.push(Const { name: existing, lparams: vec![], ty: sort0, kind: Kind::Axiom, unsafe_: false });
+        let goal = m.st.cnst(nc, &[]);
+        let expr = m.st.cnst(inst, &[]);
+        let k1 = m.xkey(goal, &[], true).unwrap();
+        // Entry without recorded `maxSynthPendingDepth` hits even when option changes.
+        m.xcache_put_sized(k1, &Some(Cached { expr, num_mvars: 0, lparams: vec![] }), 1, u64::MAX, &SynthDeps::default());
+        m.opts.max_synth_pending_depth = 2;
+        let k2 = m.xkey(goal, &[], true).unwrap();
+        assert_eq!(m.xcache_get(&k2).flatten().unwrap().expr, expr);
+        // Entry with recorded `maxSynthPendingDepth = 2` misses when changed to 3.
+        m.xcache.clear_answers();
+        let deps = SynthDeps { read_pending_depth: Some(2), ..Default::default() };
+        let k5 = m.xkey(goal, &[], true).unwrap();
+        m.xcache_put_sized(k5, &Some(Cached { expr, num_mvars: 0, lparams: vec![] }), 1, u64::MAX, &deps);
+        m.opts.max_synth_pending_depth = 3;
+        let k6 = m.xkey(goal, &[], true).unwrap();
+        assert!(m.xcache_get(&k6).is_none());
+        // Overlay reducibility on a newly added constant keeps the older entry; on an existing one invalidates it.
+        m.opts.max_synth_pending_depth = 2;
+        m.env.push(Const { name: fresh, lparams: vec![], ty: sort0, kind: Kind::Axiom, unsafe_: false });
+        m.push_overlay_reducibility(&[(fresh, Red::Reducible)]);
+        let k7 = m.xkey(goal, &[], true).unwrap();
+        assert_eq!(m.xcache_get(&k7).flatten().unwrap().expr, expr);
+        m.push_overlay_reducibility(&[(existing, Red::Reducible)]);
+        let k8 = m.xkey(goal, &[], true).unwrap();
+        assert!(m.xcache_get(&k8).is_none());
     }
 }

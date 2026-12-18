@@ -627,6 +627,10 @@ impl Meta {
 
     pub(crate) fn reducibility_view_changed(&mut self) {
         self.xcache.clear_answers();
+        self.reducibility_overlay_changed();
+    }
+
+    pub(crate) fn reducibility_overlay_changed(&mut self) {
         self.xcache.red_version = self.info.red.version();
         self.xcands.clear();
         self.synth.clear_scope_caches();
