@@ -1862,48 +1862,94 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
     Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(r as usize)))
 }
 // `synthInstance? (type) (maxResultSize?) (ctx) (sref) (cctx) (csref) (world)`, the contexts borrowed.
-/// `synthInstance? ty` in the caller's `MetaM` (`m`).
-fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, max: Ref<'_, Opt<Nat>>, m: MetaRefs<'_>) -> R<Obj<IoResult<Opt<lean::Expr>>>> {
+/// `synthInstance? ty` in the caller's `MetaM` (`m`). Returns `Ok(None)` when `m.ctx.local_instances()`
+/// cannot be represented as a filtered subset of `lctx`'s local instances (reordered, added non-instance fvar,
+/// duplicate, or overridden `className`), after cleanly leaving the engine so the caller can fall back to Lean.
+fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, max: Ref<'_, Opt<Nat>>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<Opt<lean::Expr>>>>> {
     let old = m.enter(rt)?;
     let ty = entered_try!(rt, old, to_expr_here(rt, ty));
     let max_override = max.get().map(|n| n.to_machine().unwrap_or(u64::MAX));
-    // `Meta.Context.localInstances`: the context's instances Lean leaves out (`withLCtx lctx rest`, as Qq's
-    // `isRedundantLocalInst?` does) are not candidates.
-    let mut lean_insts: Vec<u32> = Vec::new();
+    // `Meta.Context.localInstances` is independent of `Meta.Context.lctx`: a caller such as `fun_prop`
+    // (`withLCtx lctx #[]`) or Qq's `isRedundantLocalInst?` (`withLCtx lctx rest`) may omit local instances
+    // while keeping their fvars in `lctx` (where `ty` and metavariables may still reference them).
+    let mut lean_insts: Vec<(crate::name::Name, u32)> = Vec::new();
     for inst in m.ctx.local_instances().iter() {
         let fv = entered_try!(rt, old, to_expr(&mut rt.host, inst.fvar().erase()));
+        let cls = super::syntax::native_name_ref(&mut rt.host, inst.class_name());
         let st = rt.elab().m.st_ref();
-        if let E::FVar(x) = st.get(fv) {
-            lean_insts.push(st.fvar_root(x));
-        }
+        let E::FVar(x) = st.get(fv) else {
+            leave(rt, old, &[])?;
+            return Ok(None);
+        };
+        lean_insts.push((cls, st.fvar_root(x)));
     }
-    let engine = &mut rt.elab().m;
-    let c = engine.lctx();
-    let left_out: Vec<u32> = engine.ctx_insts(c).into_iter().filter(|&x| !lean_insts.contains(&engine.st_ref().fvar_root(x))).collect();
-    if !left_out.is_empty() {
-        let c2 = engine.ctx_erase(c, &left_out);
-        engine.set_lctx(c2);
+    let c = rt.elab().m.lctx();
+    let mut ctx_insts = rt.elab().m.ctx_insts(c);
+    ctx_insts.reverse(); // oldest-first, matching Lean's `LocalInstances` array order
+    let mut matched: Vec<(u32, crate::name::Name, u32)> = Vec::with_capacity(lean_insts.len());
+    let mut j = 0usize;
+    for &(cls, fv_root) in &lean_insts {
+        let st = rt.elab().m.st_ref();
+        let mut found = None;
+        while j < ctx_insts.len() {
+            let x = ctx_insts[j];
+            j += 1;
+            if st.fvar_root(x) == fv_root {
+                found = Some(x);
+                break;
+            }
+        }
+        let Some(x) = found else {
+            leave(rt, old, &[])?;
+            return Ok(None);
+        };
+        matched.push((x, cls, fv_root));
     }
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
     let env = state_env(m.csref);
     let exporting = entered_try!(rt, old, super::env::Env::of(env.borrow())).exporting();
-    let r = traced_meta(rt, m.cctx, |rt| {
+    let r = super::overlay::with_synth(rt, env, |rt| {
+        if !matched.is_empty() {
+            let class_ok: Result<bool, crate::meta::Ex> = rt.elab().with_exporting(exporting, |elab| {
+                for &(x, cls, _) in &matched {
+                    let xty = elab.m.fdecl(x).ty;
+                    if elab.m.is_class(xty)? != Some(cls) {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            });
+            match class_ok {
+                Ok(false) => return Ok(Ok(None)),
+                Err(e) => return Ok(Err(e)),
+                Ok(true) => {}
+            }
+        }
+        if matched.len() != ctx_insts.len() {
+            let allowed_roots: Vec<u32> = matched.iter().map(|&(_, _, r)| r).collect();
+            let c2 = rt.elab().m.ctx_filter_insts(c, &allowed_roots);
+            rt.elab().m.set_lctx(c2);
+        }
         let saved_max = max_override.map(|limit| std::mem::replace(&mut rt.elab().m.opts_mut().synth_max_size, limit));
-        let res = super::overlay::with_synth(rt, env, |rt| {
+        let res = traced_meta(rt, m.cctx, |rt| {
             Ok(rt.elab().with_exporting(exporting, |elab| elab.m.synth_instance(ty)))
         });
         if let Some(prev) = saved_max {
             rt.elab().m.opts_mut().synth_max_size = prev;
         }
-        res
+        res.map(|r| r.map(Some))
     });
     rt.elab().m.set_lctx(c);
     let r = entered_try!(rt, old, r);
     let r = match engine_err(rt, r) {
-        Ok(r) => r,
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            leave(rt, old, &[])?;
+            return Ok(None);
+        }
         Err(e) => {
             leave(rt, old, &[])?;
-            return e;
+            return e.map(Some);
         }
     };
     leave(rt, old, r.as_slice())?;
@@ -1911,7 +1957,7 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, max: R
         None => Obj::none(),
         Some(e) => Obj::some(lean_expr(&mut rt.host, e)),
     };
-    Ok(Obj::<IoResult<Opt<lean::Expr>>>::ok(v))
+    Ok(Some(Obj::<IoResult<Opt<lean::Expr>>>::ok(v)))
 }
 /// `instantiateExprMVarsImp mctx e`: `(mctx, e')`.
 fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarContext>, e: Ref<'_, lean::Expr>) -> R<Obj<Prod<lean::MetavarContext, lean::Expr>>> {
@@ -4170,7 +4216,10 @@ lean_rt::prim! {
         if !m.native(rt) || !local_instances_are_fvars(m) || super::options::check_cache_hits(m.cctx) {
             return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w));
         }
-        synth_instance_of(rt, ty.borrow(), max.borrow(), m)
+        match synth_instance_of(rt, ty.borrow(), max.borrow(), m)? {
+            Some(v) => Ok(v),
+            None => rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)),
+        }
     }
 }
 
@@ -4181,7 +4230,10 @@ lean_rt::prim! {
         if !m.native(rt) || !local_instances_are_fvars(m) || super::options::check_cache_hits(m.cctx) {
             return rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w));
         }
-        synth_instance_of(rt, ty.borrow(), max.borrow(), m)
+        match synth_instance_of(rt, ty.borrow(), max.borrow(), m)? {
+            Some(v) => Ok(v),
+            None => rt.fallback_fn((ty, max, ctx, sref, cctx, csref, w)),
+        }
     }
 }
 

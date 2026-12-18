@@ -1686,7 +1686,9 @@ impl Meta {
                 self.synth.pending_depth,
                 self.synth_cache_flags(),
             );
-            if let Some(hit) = self.synth.subgoal_cache.get(&skey).cloned() {
+            if let Some(hit) = self.synth.subgoal_cache.get(&skey).cloned()
+                && hit.deps.read_pending_depth.is_none_or(|d| d == self.opts.max_synth_pending_depth)
+            {
                 let disjoint = (hit.subtree_classes != u64::MAX && (s.table_classes & hit.subtree_classes) == 0)
                     || hit.touched.as_ref().is_some_and(|ts| ts.iter().all(|k| !s.table.contains_key(k)));
                 if disjoint {
@@ -2722,5 +2724,94 @@ mod tests {
             let ty = m.mvar_ty(i as u32);
             assert!(ty.0 < super::super::LAZY_TY_BASE, "mvar {i} still had unmaterialized lazy type");
         }
+    }
+
+    /// `ctx_filter_insts` omits local instances from synthesis candidates while keeping their fvars in
+    /// `lctx` scope so goals mentioning those fvars still unify and never poison `xcache.relevant`.
+    #[test]
+    fn ctx_filter_insts_preserves_fvar_scope_and_avoids_xcache_poisoning() {
+        use crate::env::{Const, Kind};
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let one = m.st.lv.one();
+        let type0 = m.st.sort(one);
+
+        // class DepA (α : Type) : Prop
+        let dep_a = m.n("DepA");
+        let ty_to_prop = m.st.pi(Name::ANON, BI::Default, type0, prop);
+        m.env.push(Const { name: dep_a, lparams: vec![], ty: ty_to_prop, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(dep_a, crate::info::ClassInfo::default());
+        let dep_a_e = m.st.cnst(dep_a, &[]);
+
+        // class DepB (α : Type) : Prop (local-only instance to verify filtering hides it)
+        let dep_b = m.n("DepB");
+        m.env.push(Const { name: dep_b, lparams: vec![], ty: ty_to_prop, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(dep_b, crate::info::ClassInfo::default());
+        let dep_b_e = m.st.cnst(dep_b, &[]);
+
+        // axiom Wrap : (α : Type) -> DepA α -> Type
+        let wrap = m.n("Wrap");
+        let a_n = m.n("α");
+        let b0 = m.st.bvar(0);
+        let dep_a_b0 = m.st.app(dep_a_e, b0);
+        let wrap_ty = m.st.pi(a_n, BI::Default, type0, m.st.pi(Name::ANON, BI::Default, dep_a_b0, type0));
+        m.env.push(Const { name: wrap, lparams: vec![], ty: wrap_ty, kind: Kind::Axiom, unsafe_: false });
+        let wrap_e = m.st.cnst(wrap, &[]);
+
+        // class Top (α : Type) : Prop
+        let top = m.n("Top");
+        m.env.push(Const { name: top, lparams: vec![], ty: ty_to_prop, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(top, crate::info::ClassInfo::default());
+        let top_e = m.st.cnst(top, &[]);
+
+        // instance instTopWrap : ∀ {α : Type} {h : DepA α}, Top (Wrap α h)
+        let h_n = m.n("h");
+        let b1 = m.st.bvar(1);
+        let wrap_b1_b0 = m.st.apps(wrap_e, &[b1, b0]);
+        let top_wrap = m.st.app(top_e, wrap_b1_b0);
+        let inst_ty = m.st.pi(a_n, BI::Implicit, type0, m.st.pi(h_n, BI::Implicit, dep_a_b0, top_wrap));
+        let inst_top = add_test_inst(
+            &mut m, "instTopWrap", top, inst_ty, 1000, vec![],
+            vec!["const:Top:1".into(), "const:Wrap:2".into(), "*".into(), "*".into()],
+        );
+        m.prepare_instance_indexes();
+
+        // Build lctx: (α : Type) [instA : DepA α] [instB : DepB α]
+        let fv_a = m.push_local(a_n, type0, None, BI::Default, false);
+        let ty_inst_a = m.st.app(dep_a_e, fv_a);
+        let fv_inst_a = m.push_local(m.n("instA"), ty_inst_a, None, BI::Inst, false);
+        let ty_inst_b = m.st.app(dep_b_e, fv_a);
+        let fv_inst_b = m.push_local(m.n("instB"), ty_inst_b, None, BI::Inst, false);
+        let id_a = m.fvar_id(fv_a);
+        let id_inst_a = m.fvar_id(fv_inst_a);
+        let id_inst_b = m.fvar_id(fv_inst_b);
+        let full_ctx = m.lctx;
+        assert!(!m.is_custom_inst_ctx(full_ctx));
+        assert_eq!(m.ctx_insts(full_ctx), vec![id_inst_b, id_inst_a]);
+
+        // Filter out all local instances (`withLCtx lctx #[]`): fvars remain in scope, candidates are empty.
+        let empty_inst_ctx = m.ctx_filter_insts(full_ctx, &[]);
+        assert!(m.is_custom_inst_ctx(empty_inst_ctx));
+        assert_eq!(m.ctx_fvars(empty_inst_ctx), vec![id_a, id_inst_a, id_inst_b]);
+        assert!(m.ctx_contains(empty_inst_ctx, id_inst_a));
+        assert!(m.ctx_contains(empty_inst_ctx, id_inst_b));
+        assert!(m.ctx_insts(empty_inst_ctx).is_empty());
+
+        let goal_top = m.st.app(top_e, m.st.apps(wrap_e, &[fv_a, fv_inst_a]));
+        let expected_top = m.st.apps(inst_top, &[fv_a, fv_inst_a]);
+        let goal_b = m.st.app(dep_b_e, fv_a);
+
+        // Under empty localInstances: Top (Wrap α instA) must STILL synthesize (instA is in lctx scope),
+        // while DepB α must NOT see omitted local instance instB.
+        m.lctx = empty_inst_ctx;
+        assert_eq!(m.synth_instance(goal_top).unwrap(), Some(expected_top));
+        assert_eq!(m.synth_instance(goal_b).unwrap(), None);
+
+        // Under full lctx in a fresh declaration cache (relying on xcache.relevant): both must succeed.
+        m.synth.clear_answers();
+        m.lctx = full_ctx;
+        assert_eq!(m.synth_instance(goal_top).unwrap(), Some(expected_top));
+        assert_eq!(m.synth_instance(goal_b).unwrap(), Some(fv_inst_b));
+    }
     }
 }

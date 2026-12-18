@@ -878,7 +878,9 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<lean::Local
         rt.host.sync.locals.converted_ctx.insert(ctx.0, prev);
     }
     rt.host.sync.locals.lctx_of.insert(c.0, l.clone());
-    rt.host.sync.cache_context(l.borrow(), c);
+    if !rt.elab().m.is_custom_inst_ctx(c) {
+        rt.host.sync.cache_context(l.borrow(), c);
+    }
     Ok(l)
 }
 
