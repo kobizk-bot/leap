@@ -4588,7 +4588,9 @@ impl Meta {
         }
         use std::hash::{Hash, Hasher};
         let mut h = rustc_hash::FxHasher::default();
-        self.overlay_red_changes.hash(&mut h);
+        for &(name, status) in &self.overlay_red_changes {
+            (name, status as u8).hash(&mut h);
+        }
         self.overlay_red_hash = h.finish().max(1);
     }
     /// Run `f` with Lean's `smartUnfolding` as `on`, on fresh caches under a setting other than the current one (as
