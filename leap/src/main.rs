@@ -43,6 +43,7 @@ fn command() {
     let args: Vec<String> = std::env::args().collect();
     // Run as `leap`, the command line that replaces Lake's.
     if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "leap") {
+        leap_sys::allocator::configure_build_allocator();
         std::process::exit(cli::main(&args[1..]));
     }
     // Run as `lake`, when invoked through an elan custom toolchain (`vscode-lean4` runs `lake serve`).
