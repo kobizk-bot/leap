@@ -456,38 +456,6 @@ pub(in crate::elab::lean_meta) fn add_imported_instance_entry_ref<C: Core>(
     Ok(state.into_obj())
 }
 
-/// Direct Rust entry point for `Lean.Meta.addInstanceEntry` (logs `classChanges`, then adds entry).
-pub(in crate::elab::lean_meta) fn add_instance_entry_ref<C: Core>(
-    rt: &mut Rt<H<C>>,
-    state: Obj<lean::MetaInstances>,
-    entry: Ref<'_, lean::MetaInstanceEntry>,
-) -> R<Obj<lean::MetaInstances>> {
-    let state = if let Some(first) = entry.keys().get(0)
-        && let lean_rt::views::DiscrKeyView::Const(c) = first.view()
-    {
-        let cls = c.field0();
-        let cls_hash = cls.hash();
-        let change = Obj::<lean::InstanceChange>::add(
-            entry.val().to_owned(),
-            entry.priority().to_owned(),
-            entry.synth_order().to_owned(),
-        );
-        let mut st = state.into_mut();
-        let prev = phm::phm_find(st.get().class_changes(), cls_hash, |k| Ok::<_, Infallible>(k.eq(cls)))
-            .unwrap_or_else(|never| match never {})
-            .map(|(_, v)| v.to_owned())
-            .unwrap_or_else(|| Obj::<lean_rt::view::List<lean::InstanceChange>>::list_of(std::iter::empty()));
-        let next_list = Obj::<lean_rt::view::List<lean::InstanceChange>>::cons(change, prev);
-        st.update_class_changes(|m| phm::phm_insert(&mut NameKey, m, cls_hash, 1, cls.to_owned(), next_list)
-            .unwrap_or_else(|never| match never {}));
-        st.into_obj()
-    } else {
-        eprintln!("PANIC: instance key not rooted at a constant, which `addInstance` rejects");
-        state
-    };
-    add_imported_instance_entry_ref(rt, state, entry)
-}
-
 pub(in crate::elab::lean_meta) fn add_simp_entry_direct<C: Core>(
     rt: &mut Rt<H<C>>,
     state: Obj,
@@ -522,7 +490,27 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// Insert the instance in the trie, log classChanges, and register and unerase a global name.
     fn add_instance[C: Core](rt: H<C>) for lean_rt::overrides::AddInstanceEntry => (state, entry) -> Obj<lean::MetaInstances> {
-        add_instance_entry_ref(rt, state, entry.borrow())
+        let Some(lean::DiscrKeyView::Const(c)) = entry.borrow().keys().get(0).map(|key| key.view()) else {
+            // `InstanceEntry.keyClass` panics on a malformed key. Its result still goes through `logChange`.
+            return rt.fallback_fn((state, entry));
+        };
+        let entry = entry.borrow();
+        let cls = c.field0();
+        let cls_hash = cls.hash();
+        let change = Obj::<lean::InstanceChange>::add(
+            entry.val().to_owned(),
+            entry.priority().to_owned(),
+            entry.synth_order().to_owned(),
+        );
+        let mut st = state.into_mut();
+        let prev = phm::phm_find(st.get().class_changes(), cls_hash, |k| Ok::<_, Infallible>(k.eq(cls)))
+            .unwrap_or_else(|never| match never {})
+            .map(|(_, v)| v.to_owned())
+            .unwrap_or_else(|| Obj::<lean_rt::view::List<lean::InstanceChange>>::list_of(std::iter::empty()));
+        let next_list = Obj::<lean_rt::view::List<lean::InstanceChange>>::cons(change, prev);
+        st.update_class_changes(|m| phm::phm_insert(&mut NameKey, m, cls_hash, 1, cls.to_owned(), next_list)
+            .unwrap_or_else(|never| match never {}));
+        add_imported_instance_entry_ref(rt, st.into_obj(), entry)
     }
 }
 

@@ -90,7 +90,8 @@ fn simp_trie_insertion_equals_lean_including_replacement_and_shared_versions() {
                     assert_eq!(key_lt(a.borrow(), b.borrow()), expected);
                 }
             }
-            let search = rt.fns.iter().position(|f| f.name().to_string() == "Array.binSearchAux._at_._private.Lean.Meta.DiscrTree.Main.0.Lean.Meta.DiscrTree.getMatchLoop.spec_0._redArg").unwrap() as u32;
+            let search = rt.find_str(<lean_rt::overrides::ArrayBinSearchAuxAtredArg2 as lean_rt::typed::Signature>::NAME)
+                .expect("discrimination tree key search");
             force_ir(rt, search);
             cases.sort_by(|a, b| {
                 if key_lt(a.borrow(), b.borrow()) {

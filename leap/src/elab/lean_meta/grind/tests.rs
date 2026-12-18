@@ -168,15 +168,20 @@ fn completed_simprocs_match_lean_and_follow_environment_inputs() {
                 assert!(next.borrow().field(0).same(repeated.borrow().field(0)));
                 previous = next;
             }
-            let read = rt.host.grind_simprocs.last.as_ref().unwrap().constants.iter().find(|read| read.value.is_none()).expect("builtin simproc without a native declaration").name.clone();
-            let name = super::super::syntax::native_name_ref(&mut rt.host, read.borrow());
+            // Simprocs.add takes a builtin from builtinSimprocDeclsRef before consulting the
+            // environment. A constant of the same name must not affect the result or invalidate it.
+            let builtin = Obj::<lean::Name>::of_str("Lean.Meta.Grind.simpEq");
+            let table = rt.host.grind_simprocs.last.as_ref().unwrap();
+            assert!(!table.constants.iter().any(|read| read.name.borrow().eq(builtin.borrow())));
+            let name = super::super::syntax::native_name_ref(&mut rt.host, builtin.borrow());
             let ty = rt.elab().m.st.prop();
             rt.elab().m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
             super::super::env::added_constants(rt, &[name], core_state.borrow()).unwrap();
+            let uncached = rt.call_ir_values(f, mk_args(&ctx)).unwrap();
+            assert!(same_obj(expected.borrow(), uncached.borrow()));
             let next = rt.call_values(f, mk_args(&ctx)).unwrap();
-            assert!(same_obj(expected.borrow(), next.borrow()));
-            assert!(!previous.borrow().field(0).same(next.borrow().field(0)), "a queried constant binding changed");
-            previous = next;
+            assert!(same_obj(uncached.borrow(), next.borrow()));
+            assert!(previous.borrow().field(0).same(next.borrow().field(0)));
             core_state.borrow().modify(rt, |st| {
                 let mut st = st.into_mut();
                 st.set_env(env_root.ref_handle().to_owned());
@@ -184,7 +189,7 @@ fn completed_simprocs_match_lean_and_follow_environment_inputs() {
             }).unwrap();
             let next = rt.call_values(f, mk_args(&ctx)).unwrap();
             assert!(same_obj(expected.borrow(), next.borrow()));
-            assert!(!previous.borrow().field(0).same(next.borrow().field(0)), "the environment hides the new binding");
+            assert!(previous.borrow().field(0).same(next.borrow().field(0)));
             rt.host.grind_simprocs.clear();
         });
     }).unwrap().join().unwrap();
