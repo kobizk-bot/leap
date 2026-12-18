@@ -2484,13 +2484,12 @@ fn run_leap_lean(
             }
         }
     } else { None };
-    let standalone_header = |path: &Path, base: &Path| {
+    let standalone_header = |path: &Path| {
         if raw_header.is_some() { return raw_header; }
         let source = std::fs::read_to_string(path).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
         crate::build::plan::lake_imports(&source).map_err(|(pos, msg)| {
             let (line, col) = crate::build::plan::line_col(&source, pos);
-            let shown = path.strip_prefix(base).unwrap_or(path);
-            eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
+            eprintln!("error: {file}:{line}:{col}: {msg}");
         }).ok()
     };
 
@@ -2579,7 +2578,7 @@ fn run_leap_lean(
                 }
             }
         }
-        let Some((is_module, imports)) = standalone_header(&file_in_ws, &ws_abs) else { return 1; };
+        let Some((is_module, imports)) = standalone_header(&file_in_ws) else { return 1; };
         let ws_imports: Vec<String> = {
             let base_set = load_set(&ws.base);
             let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
@@ -2640,7 +2639,7 @@ fn run_leap_lean(
     }
 
     // Outside a Lake workspace: check standalone file directly over the base toolchain set.
-    let Some((is_module, imports)) = standalone_header(&file_lex, &ws_lex) else { return 1; };
+    let Some((is_module, imports)) = standalone_header(&file_lex) else { return 1; };
     let base = toolchain_set();
     use_toolchain(&base);
     let base_set = load_set(&base);
