@@ -1168,11 +1168,11 @@ mod tests {
         let wrong_order = [sections[1], sections[0]];
         let bad_tc: Digest = [0x77; 32];
 
-        for (label, bad_secs, use_tc) in [
-            ("wrong order", wrong_order.as_slice(), tc),
-            ("missing section", &sections[..1], tc),
-            ("hash mismatch", wrong_hash.as_slice(), tc),
-            ("toolchain mismatch", sections.as_slice(), bad_tc),
+        for (label, bad_secs, use_tc, expected_msg) in [
+            ("wrong order", wrong_order.as_slice(), tc, "must contain exactly the requested modules"),
+            ("missing section", &sections[..1], tc, "must contain exactly the requested modules"),
+            ("hash mismatch", wrong_hash.as_slice(), tc, "section identity mismatch"),
+            ("toolchain mismatch", sections.as_slice(), bad_tc, "section identity mismatch"),
         ] {
             let (entered_tx, _entered_rx) = mpsc::channel();
             let (_release_tx, release_rx) = mpsc::channel();
@@ -1182,7 +1182,8 @@ mod tests {
             });
 
             let err = write_bootstrap(&replay, &dest, bad_secs, use_tc).unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{label}");
+            assert_eq!(err.kind(), io::ErrorKind::Other, "{label}");
+            assert!(err.to_string().contains(expected_msg), "{label}: got {err}");
 
             let still_present = STAGING_HOOK.with(|slot| slot.borrow_mut().take().is_some());
             assert!(still_present, "{label}: Staged::create must not run on pre-lock refusal");
