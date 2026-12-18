@@ -6084,9 +6084,9 @@ fn summary_exporter<C: Core>(rt: &Rt<H<C>>) -> u32 {
 /// The summary exporter captures the scoped extension it summarizes. Lean appends
 /// `moduleSummary` before any macro scopes, and unrelated extensions can use that suffix.
 fn summarized_extension(exporter: u32, export: Ref<'_>) -> Option<Ref<'_>> {
-    if export.closure_info() != Some((exporter, 5, 3)) {
-        return None;
-    }
+    let (f, arity, fixed) = export.closure_info()?;
+    if f != exporter { return None; }
+    assert_eq!((arity, fixed), (5, 3), "scoped summary exporter layout");
     let [ext, _, _] = export.children_slice() else { unreachable!() };
     let ext = ext.downcast::<lean::ScopedEnvExtension<Any, Any, Any>>().expect("summarized scoped extension");
     Some(ext.ext().erase())
@@ -8322,13 +8322,23 @@ fn scoped_globals<'a, C: Core>(rt: &Rt<H<C>>, descr: Ref<'a>) -> Option<[Ref<'a>
 
 /// A scoped extension's prefix fold starts at the initializer captured by `importGlobals`.
 fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr: Ref<'_>) -> R<()> {
-    if rt.host.exts.parser_ext_idx.is_none() && name_text(p.field(1)) == "Lean.Parser.parserExtension" {
-        rt.host.exts.parser_ext_idx = Some(i);
-    }
     if rt.host.exts.scoped_imports.contains_key(&i) {
         return Ok(());
     }
     let [initial, decode, add] = scoped_globals(rt, descr).expect("a scoped global fold");
+    const PARSER: &str = "Lean.Parser.parserExtension";
+    if rt.host.exts.parser_ext_idx.is_none() && name_text(p.field(1)) == PARSER
+        && lean_rt::name::eq_any(p.field(1), Obj::<lean::Name>::of_str(PARSER).borrow().erase())
+    {
+        rt.host.exts.parser_ext_idx = Some(i);
+    }
+    if rt.host.exts.parser_ext_idx == Some(i) {
+        let insert = rt.find_str("Lean.Parser.ParserExtension.addEntryImpl").expect("parser entry insertion");
+        let decoder = rt.find_str("_private.Lean.Parser.Extension.0.Lean.Parser.ParserExtension.OLeanEntry.toEntry._boxed")
+            .expect("parser entry decoder");
+        assert_eq!(add.closure_info(), Some((insert, 2, 0)), "parser insertion layout");
+        assert_eq!(decode.closure_info(), Some((decoder, 4, 0)), "parser decoder layout");
+    }
     let mut init_descr = descr.copy_ctor();
     init_descr.set(1, initial.to_owned());
     let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, Erased, Erased, Erased, init_descr, Erased)?;
@@ -8366,13 +8376,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     ensure_scoped_imports(rt, i, p, descr)?;
     let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
     let single_use = in_lane || rt.host.exts.single_module_mode;
-    let is_parser = if let Some(pi) = rt.host.exts.parser_ext_idx {
-        pi == i
-    } else {
-        let is_p = name_text(p.field(1)) == "Lean.Parser.parserExtension";
-        if is_p { rt.host.exts.parser_ext_idx = Some(i); }
-        is_p
-    };
     // A module without entries of the extension leaves its state as it is: states are kept by the sequence of the
     // sources with entries (an entry key), which layer chains differing only in other modules share.
     let key = {
@@ -8468,19 +8471,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         && realize::is_certified(rt, scoped.borrow())
         && realize::is_certified(rt, deferred.borrow().erase());
     let mut epoch = lean_rt::obj::impure_epoch();
-    let fast_parser = is_parser
-        && matches!(
-            add.borrow().closure_info(),
-            Some((fun_id, 2, 0)) if Some(fun_id) == rt.find_str("Lean.Parser.ParserExtension.addEntryImpl")
-        )
-        && matches!(
-            decode.borrow().closure_info(),
-            Some((f, 4, 0)) if Some(f) == rt.find_str("_private.Lean.Parser.Extension.0.Lean.Parser.ParserExtension.OLeanEntry.toEntry._boxed")
-        );
     // Lazy imported parsers use aliases and category membership in compileParserDescrCore.
     // Aliases are fixed at initialization. Only category declarations change membership.
     // Share that view so thunks don't retain each intermediate version of the parser tables.
-    let mut parser = fast_parser.then(|| (state.clone(), super::parser_ext::SeenTokens::default()));
+    let mut parser = (rt.host.exts.parser_ext_idx == Some(i))
+        .then(|| (state.clone(), super::parser_ext::SeenTokens::default()));
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
         if pure && !realize::is_certified(rt, entries) {
@@ -14608,14 +14603,31 @@ mod import_tests {
                 let i = ext_idx(p.field(0));
                 let descr = scoped_descr(rt, i).unwrap().unwrap();
                 let to_entry = descr.ref_handle().field(3);
-                let info = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0), Obj::<lean::FirstTokens>::unknown().erase()], 0);
-                let parser = Obj::<lean::ParserExtensionEntry>::parser(Obj::of_str("term"), Obj::of_str("ImportTest.parser"),
-                    true, Obj::ctor(0, [info, Obj::scalar(0)], 0), Obj::small(1024));
+                let parser = |cat, name| {
+                    let info = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0), Obj::<lean::FirstTokens>::unknown().erase()], 0);
+                    Obj::<lean::ParserExtensionEntry>::parser(cat, Obj::of_str(name), true,
+                        Obj::ctor(0, [info, Obj::scalar(0)], 0), Obj::small(1024)).erase()
+                };
+                fn captures(root: Ref<'_>, categories: Ref<'_>) -> usize {
+                    let mut todo = vec![root];
+                    let mut thunks = FxHashSet::default();
+                    while let Some(node) = todo.pop() {
+                        if let GraphNode::Thunk = node.graph_node() {
+                            let (_, fun) = node.cell_contents().unwrap();
+                            assert!(fun.unwrap().borrow().children().any(|o| o.same(categories)));
+                            thunks.insert(node.addr());
+                        } else {
+                            todo.extend(node.children());
+                        }
+                    }
+                    thunks.len()
+                }
+                let entry = parser(Obj::of_str("term"), "ImportTest.parser");
                 let category = Obj::<lean::ParserExtensionEntry>::category(Obj::of_str("newCategory"), Obj::of_str("ImportTest.newCategory"), 0);
-                let a = Obj::array([scoped(rt.apply_obj(to_entry.to_owned(), [parser.erase()]).unwrap())].into_iter()).persist();
+                let a = Obj::array([scoped(rt.apply_obj(to_entry.to_owned(), [entry]).unwrap())].into_iter()).persist();
                 let b = Obj::array([global(rt.apply_obj(to_entry.to_owned(), [category.erase()]).unwrap())].into_iter()).persist();
                 let image = |_: &mut Rt<H<Native>>, m: usize, _| Ok([a, b][m]);
-                let mut previous = None;
+                let mut previous: Option<Obj> = None;
                 for target in [first, second] {
                     let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), target, image).unwrap();
                     let key = rt.host.exts.cached_entry_key(i, target).unwrap();
@@ -14623,20 +14635,25 @@ mod import_tests {
                     let deferred = prefix.deferred.ref_handle();
                     assert!(deferred.field(0).same(a.array_get(0)) && deferred.field(1).is_scalar());
                     let categories = prefix.global.ref_handle().downcast::<lean::ParserExtensionState>().unwrap().categories();
-                    assert_ne!(previous.replace(categories.addr()), Some(categories.addr()));
-                    let mut todo = vec![got.ref_handle().field(1)];
-                    let mut captures = 0;
-                    while let Some(node) = todo.pop() {
-                        if let GraphNode::Thunk = node.graph_node() {
-                            let (_, fun) = node.cell_contents().unwrap();
-                            assert!(fun.unwrap().borrow().children().any(|o| o.same(categories.erase())));
-                            captures += 1;
-                        } else {
-                            todo.extend(node.children());
-                        }
-                    }
-                    assert!(captures > 0);
+                    assert!(!previous.as_ref().is_some_and(|p| p.borrow().same(categories.erase())));
+                    assert_eq!(captures(got.ref_handle().field(1), categories.erase()), 1);
+                    previous = Some(categories.erase().to_owned());
                 }
+
+                // Both lazy parsers see the category declared in the saved prefix. Inserting
+                // the first parser updates its tables without changing the second parser's view.
+                let third = rt.host.exts.imports.extend(second, ImportSource::Image(2, false));
+                let cat = Obj::<lean::Name>::of_str("newCategory");
+                let parsers = ["ImportTest.one", "ImportTest.two"].map(|name| {
+                    global(rt.apply_obj(to_entry.to_owned(), [parser(cat.clone(), name)]).unwrap())
+                });
+                let c = Obj::array(parsers.into_iter()).persist();
+                let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), third,
+                    |_, m, _| Ok([a, b, c][m])).unwrap();
+                let state = got.ref_handle().field(0).field(0).field(0).downcast::<lean::ParserExtensionState>().unwrap();
+                let (_, category) = super::super::phm::phm_find(state.categories(), lean_rt::name::hash(cat.borrow()),
+                    |k| Ok::<_, std::convert::Infallible>(lean_rt::name::eq(cat.borrow(), k))).unwrap().unwrap();
+                assert_eq!(captures(category.tables().leading_parsers().erase(), previous.unwrap().borrow()), 2);
 
                 // A keyed cache hit after a miss must not be inserted ahead of the deferred entry.
                 let p = ext("Lean.Elab.Tactic.tacticElabAttribute");
