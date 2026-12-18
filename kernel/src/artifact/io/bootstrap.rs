@@ -104,6 +104,60 @@ pub(crate) fn stream_bootstrap_modules<W: std::io::Write + std::io::Seek>(
     Ok(())
 }
 
+#[cfg(test)]
+pub(crate) fn materialize_bootstrap_registry_reference(
+    input: &Input,
+    sections: &[(u32, Digest)],
+    toolchain: Digest,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&toolchain);
+    out.extend_from_slice(&u32::try_from(sections.len()).unwrap().to_le_bytes());
+    for &(module, hash) in sections {
+        let installed = &input.views.artifacts[&module];
+        assert_eq!(installed.hash, hash);
+        assert_eq!(installed.toolchain, toolchain);
+        out.extend_from_slice(&module.to_le_bytes());
+        out.extend_from_slice(&hash);
+        out.push(match installed.provenance {
+            Provenance::Source => 0,
+            Provenance::StandIn => 1,
+            Provenance::StockBootstrap => 2,
+        });
+    }
+    while out.len() % 4 != 0 {
+        out.push(0);
+    }
+    let mut owners: Vec<(u32, u32, u32)> = Vec::new();
+    for (ordinal, &(module, _)) in sections.iter().enumerate() {
+        let installed = &input.views.artifacts[&module];
+        let count = installed.rows.0.declaration_count();
+        for row in 0..count {
+            let name = installed.rows.0.declaration(row).unwrap();
+            owners.push((name, u32::try_from(ordinal).unwrap(), u32::try_from(row).unwrap()));
+        }
+    }
+    owners.sort_unstable_by_key(|&(name, _, _)| name);
+    out.extend_from_slice(&u32::try_from(owners.len()).unwrap().to_le_bytes());
+    for &(_, ordinal, row) in &owners {
+        out.extend_from_slice(&ordinal.to_le_bytes());
+        out.extend_from_slice(&row.to_le_bytes());
+    }
+    for &(module, _) in sections {
+        let installed = &input.views.artifacts[&module];
+        let name = installed.name.as_bytes();
+        out.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(name);
+        out.extend_from_slice(&u32::try_from(installed.direct.len()).unwrap().to_le_bytes());
+        for &id in &installed.direct {
+            out.extend_from_slice(&id.to_le_bytes());
+        }
+        out.extend_from_slice(installed.rows.0.encoded_tables());
+    }
+    out
+}
+
 fn table_range(reader: &mut Reader<'_>, length: usize, width: usize) -> Result<Range<usize>> {
     let count = reader.count(width)?;
     let start = length - reader.remaining_len();

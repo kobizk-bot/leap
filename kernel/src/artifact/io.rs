@@ -7,6 +7,8 @@ mod bootstrap;
 pub(crate) use self::bootstrap::{
     decode_bootstrap_registry, encode_bootstrap_registry_head, stream_bootstrap_modules,
 };
+#[cfg(test)]
+pub(crate) use self::bootstrap::materialize_bootstrap_registry_reference;
 
 struct Blake3;
 

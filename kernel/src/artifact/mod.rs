@@ -11,6 +11,8 @@ use self::arena::{Encoder, Rows, Table};
 pub(crate) use self::io::{
     decode_bootstrap_registry, encode_bootstrap_registry_head, stream_bootstrap_modules,
 };
+#[cfg(test)]
+pub(crate) use self::io::materialize_bootstrap_registry_reference;
 pub use self::manifest::{Digest, Import, Provenance};
 use self::wire::{Reader, Row, Writer, index32};
 use super::{Checkpoint, Input, ModuleIdentity};

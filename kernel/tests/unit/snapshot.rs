@@ -1007,65 +1007,11 @@ mod tests {
         assert!(load_bootstrap_mapped(flat::owned(&bytes), &[], tc, NonZeroUsize::MIN).is_ok());
     }
 
-    fn materialize_bootstrap_registry_reference(
-        input: &Input,
-        sections: &[(u32, Digest)],
-        toolchain: Digest,
-    ) -> Vec<u8> {
-        use crate::parse::artifact::Provenance;
-        let mut out = Vec::new();
-        out.extend_from_slice(b"leap-stock-bootstrp2");
-        out.extend_from_slice(&toolchain);
-        out.extend_from_slice(&u32::try_from(sections.len()).unwrap().to_le_bytes());
-        for &(module, hash) in sections {
-            let installed = &input.views.artifacts[&module];
-            assert_eq!(installed.hash, hash);
-            assert_eq!(installed.toolchain, toolchain);
-            out.extend_from_slice(&module.to_le_bytes());
-            out.extend_from_slice(&hash);
-            out.push(match installed.provenance {
-                Provenance::Source => 0,
-                Provenance::StandIn => 1,
-                Provenance::StockBootstrap => 2,
-            });
-        }
-        while out.len() % 4 != 0 {
-            out.push(0);
-        }
-        let mut owners: Vec<(u32, u32, u32)> = Vec::new();
-        for (ordinal, &(module, _)) in sections.iter().enumerate() {
-            let installed = &input.views.artifacts[&module];
-            let count = installed.rows.0.declaration_count();
-            for row in 0..count {
-                let name = installed.rows.0.declaration(row).unwrap();
-                owners.push((name, u32::try_from(ordinal).unwrap(), u32::try_from(row).unwrap()));
-            }
-        }
-        owners.sort_unstable_by_key(|&(name, _, _)| name);
-        out.extend_from_slice(&u32::try_from(owners.len()).unwrap().to_le_bytes());
-        for &(_, ordinal, row) in &owners {
-            out.extend_from_slice(&ordinal.to_le_bytes());
-            out.extend_from_slice(&row.to_le_bytes());
-        }
-        for &(module, _) in sections {
-            let installed = &input.views.artifacts[&module];
-            let name = installed.name.as_bytes();
-            out.extend_from_slice(&u32::try_from(name.len()).unwrap().to_le_bytes());
-            out.extend_from_slice(name);
-            out.extend_from_slice(&u32::try_from(installed.direct.len()).unwrap().to_le_bytes());
-            for &id in &installed.direct {
-                out.extend_from_slice(&id.to_le_bytes());
-            }
-            out.extend_from_slice(installed.rows.0.encoded_tables());
-        }
-        out
-    }
-
     fn build_bootstrap_replay(
         module_specs: &[(u32, String, usize)],
         toolchain: Digest,
     ) -> (Input, Vec<(u32, Digest)>) {
-        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::declaration::{Declaration, Signature};
         use crate::parse::artifact::{Import, Module, Provenance};
 
         let mut replay = Input::new(NonZeroUsize::MIN);
@@ -1081,20 +1027,11 @@ mod tests {
                     name: dep_name,
                     toolchain,
                     imports: dep_imports,
+                    partial_axioms: &[],
                 };
                 producer.import_module_artifact(&dep_mod, dep_bytes, *dep_hash).unwrap();
             }
             producer.name_native_module(*index, name).unwrap();
-            let cp = producer.begin_module_artifact(*index).unwrap();
-            let prop = producer.t.node(Node::Sort(0));
-            let decl_name = producer.env.name(&format!("Mod{i}.ax"));
-            producer
-                .declare(Declaration::Axiom {
-                    signature: Signature { name: decl_name, params: vec![], ty: prop },
-                    safety: Safety::Safe,
-                })
-                .unwrap();
-            producer.flush().unwrap();
             let imports: Vec<Import> = if *direct_repeats > 0 && !committed.is_empty() {
                 vec![Import { module: committed[0].0, hash: committed[0].4 }; *direct_repeats]
             } else {
@@ -1105,7 +1042,18 @@ mod tests {
                 name,
                 toolchain,
                 imports: &imports,
+                partial_axioms: &[],
             };
+            let cp = producer.begin_module_artifact(&module).unwrap();
+            let prop = producer.t.node(Node::Sort(0));
+            let decl_name = producer.env.name(&format!("Mod{i}.ax"));
+            producer
+                .declare(Declaration::Axiom {
+                    signature: Signature { name: decl_name, params: vec![], ty: prop },
+                    unsafe_: false,
+                })
+                .unwrap();
+            producer.flush().unwrap();
             let section = producer.commit_module_artifact(cp, &module, Provenance::Source).unwrap();
             replay.name_native_module(*index, name).unwrap();
             replay.import_module_artifact(&module, &section.bytes, section.hash).unwrap();
@@ -1118,6 +1066,7 @@ mod tests {
 
     #[test]
     fn write_bootstrap_streamed_matches_materialized_reference_across_boundaries() {
+        use crate::parse::artifact::materialize_bootstrap_registry_reference;
         let dir = TempDir::new("stream-ref");
         let tc: Digest = [0x44; 32];
 
@@ -1152,6 +1101,7 @@ mod tests {
 
     #[test]
     fn stream_bootstrap_modules_propagates_put_failure() {
+        #[derive(Debug)]
         struct FailingSink {
             inner: io::Cursor<Vec<u8>>,
             written: usize,
