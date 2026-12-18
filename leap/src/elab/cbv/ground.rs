@@ -800,7 +800,7 @@ impl<C: Core> Elab<C> {
             let h = self.m.st().apps(es, &[st, a]);
             return Ok(SymRes::Step { e: cx.sym.shared.true_, proof: h, done: true, cd: false });
         }
-        let ne = self.string_lit_ne_proof(cx, &x, &y);
+        let ne = self.mk_string_lit_ne_proof(&x, &y);
         let eq = self.m.st().cnst(cx.sym.ns.eq, &[one]);
         let eq = self.m.st().apps(eq, &[st, a, b]);
         let eq_false = self.cnst0("eq_false");
@@ -808,108 +808,6 @@ impl<C: Core> Elab<C> {
         Ok(SymRes::Step { e: cx.sym.shared.false_, proof: h, done: true, cd: false })
     }
 
-    /// `toExpr` of a `List Char`.
-    fn char_list_expr(&mut self, cx: &SimpCx<'_, C>, cs: &[char]) -> Expr {
-        let ch = self.cnst0("Char");
-        let nil = self.m.n("List.nil");
-        let nil = self.m.st().cnst(nil, &[Level(0)]);
-        let cons = self.m.n("List.cons");
-        let cons = self.m.st().cnst(cons, &[Level(0)]);
-        let mut l = self.m.st().app(nil, ch);
-        for &c in cs.iter().rev() {
-            let c = self.val_to_expr(cx, &Val::Char(c as u32));
-            l = self.m.st().apps(cons, &[ch, c, l]);
-        }
-        l
-    }
-
-    /// Lean's `mkStringLitNeProof s₁ s₂`: a proof of `String.ofList l₁ ≠ String.ofList l₂` for distinct strings.
-    fn string_lit_ne_proof(&mut self, cx: &SimpCx<'_, C>, s1: &str, s2: &str) -> Expr {
-        let l1: Vec<char> = s1.chars().collect();
-        let l2: Vec<char> = s2.chars().collect();
-        let l1e = self.char_list_expr(cx, &l1);
-        let l2e = self.char_list_expr(cx, &l2);
-        let ch = self.cnst0("Char");
-        let list = self.m.n("List");
-        let list = self.m.st().cnst(list, &[Level(0)]);
-        let list_char = self.m.st().app(list, ch);
-        let min_len = l1.len().min(l2.len());
-        let diff = (0..min_len).find(|&i| l1[i] != l2[i]).unwrap_or(min_len);
-        let one = self.m.st().lv.one();
-        let eq = self.m.st().cnst(cx.sym.ns.eq, &[one]);
-        let list_eq = self.m.st().apps(eq, &[list_char, l1e, l2e]);
-        let congr_arg = self.m.n("congrArg");
-        let congr_arg = self.m.st().cnst(congr_arg, &[one, one]);
-        let mt = self.cnst0("mt");
-        let l_name = self.m.n("l");
-        let list_ne = if diff < min_len {
-            let inhab = self.cnst0("Char.instInhabited");
-            let nat = self.cnst0("Nat");
-            let i = self.sym_mk_nat_lit(BigUint::from(diff));
-            let to_nat = self.cnst0("Char.toNat");
-            let get = self.m.n("List.get!Internal");
-            let get = self.m.st().cnst(get, &[Level(0)]);
-            let bv = self.m.st().bvar(0);
-            let body = self.m.st().apps(get, &[ch, inhab, bv, i]);
-            let body = self.m.st().app(to_nat, body);
-            let proj = self.m.st().lam(l_name, BI::Default, list_char, body);
-            let get_to_nat = |me: &mut Self, l: Expr| {
-                let g = me.m.st().apps(get, &[ch, inhab, l, i]);
-                me.m.st().app(to_nat, g)
-            };
-            let p1 = get_to_nat(self, l1e);
-            let p2 = get_to_nat(self, l2e);
-            let proj_eq = self.m.st().apps(eq, &[nat, p1, p2]);
-            let congr = self.m.st().apps(congr_arg, &[list_char, nat, l1e, l2e, proj]);
-            let bool_t = self.cnst0("Bool");
-            let ff = cx.sym.shared.bfalse;
-            let er = self.m.st().cnst(cx.sym.ns.eq_refl, &[one]);
-            let refl = self.m.st().apps(er, &[bool_t, ff]);
-            let ne_of_beq = self.cnst0("Nat.ne_of_beq_eq_false");
-            let proj_ne = self.m.st().apps(ne_of_beq, &[p1, p2, refl]);
-            self.m.st().apps(mt, &[list_eq, proj_eq, congr, proj_ne])
-        } else {
-            let n = self.sym_mk_nat_lit(BigUint::from(min_len));
-            let drop = self.m.n("List.drop");
-            let drop = self.m.st().cnst(drop, &[Level(0)]);
-            let bv = self.m.st().bvar(0);
-            let body = self.m.st().apps(drop, &[ch, n, bv]);
-            let drop_fn = self.m.st().lam(l_name, BI::Default, list_char, body);
-            let d1 = self.m.st().apps(drop, &[ch, n, l1e]);
-            let d2 = self.m.st().apps(drop, &[ch, n, l2e]);
-            let drop_eq = self.m.st().apps(eq, &[list_char, d1, d2]);
-            let congr = self.m.st().apps(congr_arg, &[list_char, list_char, l1e, l2e, drop_fn]);
-            let longer = if l1.len() <= l2.len() { &l2 } else { &l1 };
-            let dropped = &longer[min_len..];
-            let hd = self.val_to_expr(cx, &Val::Char(dropped[0] as u32));
-            let tl = self.char_list_expr(cx, &dropped[1..]);
-            let cons_ne_nil = self.m.n("List.cons_ne_nil");
-            let cons_ne_nil = self.m.st().cnst(cons_ne_nil, &[Level(0)]);
-            let cons_ne_nil = self.m.st().apps(cons_ne_nil, &[ch, hd, tl]);
-            let drop_ne = if l1.len() <= l2.len() {
-                let cons = self.m.n("List.cons");
-                let cons = self.m.st().cnst(cons, &[Level(0)]);
-                let cons = self.m.st().apps(cons, &[ch, hd, tl]);
-                let nil = self.m.n("List.nil");
-                let nil = self.m.st().cnst(nil, &[Level(0)]);
-                let nil = self.m.st().app(nil, ch);
-                let symm = self.m.n("Ne.symm");
-                let symm = self.m.st().cnst(symm, &[one]);
-                self.m.st().apps(symm, &[list_char, cons, nil, cons_ne_nil])
-            } else {
-                cons_ne_nil
-            };
-            self.m.st().apps(mt, &[list_eq, drop_eq, congr, drop_ne])
-        };
-        let st = self.cnst0("String");
-        let of_list = self.cnst0("String.ofList");
-        let s1e = self.m.st().app(of_list, l1e);
-        let s2e = self.m.st().app(of_list, l2e);
-        let str_eq = self.m.st().apps(eq, &[st, s1e, s2e]);
-        let inj = self.cnst0("String.ofList_injective");
-        let inj = self.m.st().apps(inj, &[l1e, l2e]);
-        self.m.st().apps(mt, &[str_eq, list_eq, inj, list_ne])
-    }
 
     /// Lean's `evalBinBoolPred` (`==`, `!=`).
     fn ground_bool_pred(&mut self, cx: &mut SimpCx<'_, C>, ne: bool, alpha: Expr, a: Expr, b: Expr) -> R<SymRes> {
