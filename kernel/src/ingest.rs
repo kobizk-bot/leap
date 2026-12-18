@@ -412,7 +412,7 @@ pub(crate) fn blocks(
         drop(block_rx);
         let read = reader
             .join()
-            .unwrap_or_else(|_| Err("input reader panicked".into()));
+            .unwrap_or_else(|_| Err(crate::error::Error::Internal("input reader panicked".into())));
         result.and(read)
     })
 }
@@ -432,7 +432,7 @@ fn read_blocks(
         }
         let n = input
             .read(&mut block[filled..])
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| crate::error::Error::Internal(e.to_string().into()))?;
         if n == 0 {
             block.truncate(filled);
             if !block.is_empty() {
