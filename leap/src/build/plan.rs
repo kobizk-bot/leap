@@ -950,7 +950,7 @@ pub fn parse_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, String)
 
 /// A module's header as Lake's build reads it (`Lean.parseImports'`, `Lean.Elab.ParseImportsFast`): whether it is a
 /// module of the module system, and its imports, Init's first unless it says `prelude`; or the error at a byte position.
-fn lake_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, &'static str)> {
+pub(crate) fn lake_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, &'static str)> {
     parse_header(input, |parts, import_all, is_exported, is_meta| {
         use crate::parse::chars::{is_id_first, is_id_rest};
         let mut module = String::new();

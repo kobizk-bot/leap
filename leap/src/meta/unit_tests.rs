@@ -503,10 +503,27 @@ fn omega_units_grow_with_constraint_elimination() {
 #[test]
 fn header_units_follow_the_inspected_prefix() {
     use crate::build::plan::{parse_header, same_header_input};
+    for (input, expected, error) in [
+        (String::new(), 0, false),
+        (format!("module public {}imporX A", " ".repeat(111)), 3, false),
+        (format!("{}import 1", " ".repeat(60)), 2, true),
+    ] {
+        let before = by_path();
+        assert_eq!(parse_header(&input, |_, _, _, _| ()).is_err(), error);
+        assert_eq!(since(before, Path::Scan), expected);
+    }
     let source = "module\npublic meta imporX A";
     let (_, _, read) = parse_header(source, |_, _, _, _| ()).unwrap();
     assert!(!same_header_input(source.as_bytes(), b"module\npublic meta import A", read));
     assert!(same_header_input(source.as_bytes(), b"module\npublic meta imporX B", read));
+    for (offset, expected) in [(64, 2), (128, 3)] {
+        let a = [b'a'; 129];
+        let mut b = a;
+        b[offset] = b'b';
+        let before = by_path();
+        assert!(!same_header_input(&a, &b, a.len()));
+        assert_eq!(since(before, Path::Compare), expected);
+    }
     for n in [64, 640] {
         let mut text = " ".repeat(n) + "def a := 0";
         let before = by_path();

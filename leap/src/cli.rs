@@ -2471,14 +2471,28 @@ fn run_leap_lean(
     let is_ad_hoc = mode == LeanInvocationMode::RawLean || !defines.is_empty();
     let update_set = !is_ad_hoc;
 
-    if mode == LeanInvocationMode::RawLean {
+    // Raw Lean diagnoses the header before workspace resolution. Lake scans it as part of
+    // resolution, including for scratch files that do not belong to a library.
+    let raw_header = if mode == LeanInvocationMode::RawLean {
         let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        if let Err((pos, msg)) = crate::build::plan::parse_imports(&source) {
-            let (line, col) = crate::build::plan::line_col(&source, pos);
-            println!("{file}:{line}:{col}: error: {msg}");
-            return 1;
+        match crate::build::plan::parse_imports(&source) {
+            Ok(parsed) => Some(parsed),
+            Err((pos, msg)) => {
+                let (line, col) = crate::build::plan::line_col(&source, pos);
+                println!("{file}:{line}:{col}: error: {msg}");
+                return 1;
+            }
         }
-    }
+    } else { None };
+    let standalone_header = |path: &Path, base: &Path| {
+        if raw_header.is_some() { return raw_header; }
+        let source = std::fs::read_to_string(path).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        crate::build::plan::lake_imports(&source).map_err(|(pos, msg)| {
+            let (line, col) = crate::build::plan::line_col(&source, pos);
+            let shown = path.strip_prefix(base).unwrap_or(path);
+            eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
+        }).ok()
+    };
 
     if has_lakefile(&ws_abs) {
         check_lean_toolchain(&ws_abs);
@@ -2565,20 +2579,7 @@ fn run_leap_lean(
                 }
             }
         }
-        let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        let (is_module, imports) = match crate::build::plan::parse_imports(&source) {
-            Ok(parsed) => parsed,
-            Err((pos, msg)) => {
-                let (line, col) = crate::build::plan::line_col(&source, pos);
-                if mode == LeanInvocationMode::RawLean {
-                    println!("{file}:{line}:{col}: error: {msg}");
-                } else {
-                    let shown = file_in_ws.strip_prefix(&ws_abs).unwrap_or(&file_in_ws);
-                    eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
-                }
-                return 1;
-            }
-        };
+        let Some((is_module, imports)) = standalone_header(&file_in_ws, &ws_abs) else { return 1; };
         let ws_imports: Vec<String> = {
             let base_set = load_set(&ws.base);
             let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
@@ -2639,20 +2640,7 @@ fn run_leap_lean(
     }
 
     // Outside a Lake workspace: check standalone file directly over the base toolchain set.
-    let source = std::fs::read_to_string(&file_lex).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-    let (is_module, imports) = match crate::build::plan::parse_imports(&source) {
-        Ok(parsed) => parsed,
-        Err((pos, msg)) => {
-            let (line, col) = crate::build::plan::line_col(&source, pos);
-            if mode == LeanInvocationMode::RawLean {
-                println!("{file}:{line}:{col}: error: {msg}");
-            } else {
-                let shown = file_lex.strip_prefix(&ws_lex).unwrap_or(&file_lex);
-                eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
-            }
-            return 1;
-        }
-    };
+    let Some((is_module, imports)) = standalone_header(&file_lex, &ws_lex) else { return 1; };
     let base = toolchain_set();
     use_toolchain(&base);
     let base_set = load_set(&base);
