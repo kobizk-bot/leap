@@ -103,6 +103,7 @@ pub struct ElabSaved<C: Core> {
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     synth_refs: super::SynthRefs,
+    stuck_tc_mvars: super::StuckTCMVars,
     mvar_errors: super::mvar_errors::MVarErrors,
     level_names: usize,
     next_param_idx: u32,
@@ -143,6 +144,7 @@ pub(super) struct ElabBranch<S> {
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     synth_refs: super::SynthRefs,
+    stuck_tc_mvars: super::StuckTCMVars,
     level_names: Vec<Name>,
     let_recs: Vec<Vec<super::let_rec::LetRecToLift>>,
     next_param_idx: u32,
@@ -167,6 +169,7 @@ pub(crate) struct TaskTerm {
     level_errors: super::level_errors::LevelErrors,
     synth: super::Synth,
     synth_refs: super::SynthRefs,
+    stuck_tc_mvars: super::StuckTCMVars,
     level_names: Vec<Name>,
     let_recs: Vec<Vec<super::let_rec::LetRecToLift>>,
     next_param_idx: u32,
@@ -245,6 +248,7 @@ impl<C: Core> Elab<C> {
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
             synth_refs: self.synth_refs.clone(),
+            stuck_tc_mvars: self.stuck_tc_mvars.clone(),
             mvar_errors: self.mvar_errors.clone(),
             level_names: self.level_names.len(),
             next_param_idx: self.next_param_idx,
@@ -265,6 +269,7 @@ impl<C: Core> Elab<C> {
         self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
         self.synth_refs = s.synth_refs.clone();
+        self.stuck_tc_mvars = s.stuck_tc_mvars.clone();
         self.mvar_errors = s.mvar_errors.clone();
         self.level_names.truncate(s.level_names);
         self.next_param_idx = s.next_param_idx;
@@ -838,6 +843,7 @@ impl<C: Core> Elab<C> {
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
             synth_refs: self.synth_refs.clone(),
+            stuck_tc_mvars: self.stuck_tc_mvars.clone(),
             level_names: self.level_names.clone(),
             let_recs: self.let_recs_to_lift.clone(),
             next_param_idx: self.next_param_idx,
@@ -866,7 +872,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn swap_task_term(&mut self, t: &mut TaskTerm) {
         use std::mem::swap;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut t.$f);)* } }
-        fields!(reference, messages, info, traces, pending, level_errors, synth, synth_refs, level_names, next_param_idx, mvar_errors,
+        fields!(reference, messages, info, traces, pending, level_errors, synth, synth_refs, stuck_tc_mvars, level_names, next_param_idx, mvar_errors,
             may_postpone, err_to_sorry, check_deprecated, tactic_recover, heed_elab_as_elim, depth, discarding_errors,
             term_reader, auto_bound, auto_bound_forbidden, in_pattern, holes_as_synthetic_opaque, ignore_tc_failures,
             save_rec_app_syntax, suppress_elab_errors, pattern_refinement, linter_realized);
@@ -882,6 +888,7 @@ impl<C: Core> Elab<C> {
             level_errors: self.level_errors.clone(),
             synth: self.synth.clone(),
             synth_refs: self.synth_refs.clone(),
+            stuck_tc_mvars: self.stuck_tc_mvars.clone(),
             level_names: self.level_names.clone(),
             let_recs: self.let_recs_to_lift[base.let_recs..].to_vec(),
             next_param_idx: self.next_param_idx,
@@ -899,6 +906,7 @@ impl<C: Core> Elab<C> {
         self.level_errors = s.level_errors.clone();
         self.synth = s.synth.clone();
         self.synth_refs = s.synth_refs.clone();
+        self.stuck_tc_mvars = s.stuck_tc_mvars.clone();
         self.level_names = s.level_names.clone();
         self.let_recs_to_lift.truncate(base.let_recs);
         self.let_recs_to_lift.extend_from_slice(&s.let_recs);

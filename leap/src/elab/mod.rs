@@ -305,6 +305,8 @@ pub type Pending = im::Vector<u32>;
 pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 /// The reference each synthetic metavariable was registered at (`SyntheticMVarDecl.stx`).
 pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
+/// Lean 4.37's `Term.State.stuckTCMVars`: pending TC mvar -> (blocking expr mvars, blocking level mvars).
+pub type StuckTCMVars = im::HashMap<u32, std::rc::Rc<(Vec<u32>, Vec<u32>)>, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 
 #[derive(Clone, Debug)]
 pub enum SynthKind {
@@ -581,6 +583,7 @@ pub struct Elab<C: Core> {
     level_errors: level_errors::LevelErrors,
     pub synth: Synth,
     pub synth_refs: SynthRefs,
+    pub stuck_tc_mvars: StuckTCMVars,
     /// Universe names usable in the declaration, in order.
     /// Universe names of the declaration, oldest first (Lean keeps them newest first).
     pub level_names: Vec<Name>,
@@ -1053,6 +1056,7 @@ impl<C: Core> Elab<C> {
             level_errors: Default::default(),
             synth: Synth::default(),
             synth_refs: SynthRefs::default(),
+            stuck_tc_mvars: StuckTCMVars::default(),
             level_names: Vec::new(),
             scope_level_names: Vec::new(),
             extra_level_names: Vec::new(),
@@ -1342,6 +1346,7 @@ impl<C: Core> Elab<C> {
         self.level_errors.clear();
         self.synth.clear();
         self.synth_refs.clear();
+        self.stuck_tc_mvars.clear();
         self.level_names.clear();
         self.extra_level_names.clear();
         self.next_param_idx = 1;
@@ -1579,6 +1584,9 @@ impl<C: Core> Elab<C> {
         let Some(k) = self.synth.get(&id).cloned() else { return Ok(true) };
         match k {
             SynthKind::TypeClass { note } => {
+                if self.is_stuck_tc_unchanged(id) {
+                    return Ok(false);
+                }
                 // `synthesizePendingInstMVar`: a failure is logged, and the problem is done.
                 let reference = self.synth_refs.get(&id).cloned().unwrap_or_else(Syntax::missing);
                 let result = self.with_ref(&reference, |me| {
@@ -1592,6 +1600,10 @@ impl<C: Core> Elab<C> {
                     Err(ex) if ex.is_error() => {
                         self.log_exception(ex)?;
                         Ok(true)
+                    }
+                    Ok(false) => {
+                        self.record_stuck_tc(id)?;
+                        Ok(false)
                     }
                     r => r,
                 }
@@ -1785,6 +1797,113 @@ impl<C: Core> Elab<C> {
             }
         }
         Ok(())
+    }
+
+    /// Lean 4.37's `isStuckTCUnchanged`.
+    fn is_stuck_tc_unchanged(&self, id: u32) -> bool {
+        let Some(blocked) = self.stuck_tc_mvars.get(&id) else { return false };
+        if self.m.is_assigned(id) {
+            return false;
+        }
+        if blocked.0.iter().any(|&m| self.m.is_assigned(m) || self.m.delayed(m).is_some()) {
+            return false;
+        }
+        if blocked.1.iter().any(|&lm| self.m.lassignment(lm).is_some()) {
+            return false;
+        }
+        true
+    }
+
+    /// Collect all level metavariable IDs occurring in `e`.
+    fn collect_level_mvars_in_expr(&self, root: Expr) -> Vec<u32> {
+        let st = self.m.st_ref();
+        if !st.ex.has_lmvar(root) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut seen_e = rustc_hash::FxHashSet::default();
+        let mut seen_l = rustc_hash::FxHashSet::default();
+        let mut seen_m = rustc_hash::FxHashSet::default();
+        fn visit_level(
+            lv: &crate::level::LevelStore,
+            l: crate::level::Level,
+            seen_l: &mut rustc_hash::FxHashSet<crate::level::Level>,
+            seen_m: &mut rustc_hash::FxHashSet<u32>,
+            out: &mut Vec<u32>,
+        ) {
+            if !lv.has_mvar(l) || !seen_l.insert(l) {
+                return;
+            }
+            match lv.get(l) {
+                crate::level::LNode::Zero | crate::level::LNode::Param(_) => {}
+                crate::level::LNode::MVar(m) => {
+                    if seen_m.insert(m) {
+                        out.push(m);
+                    }
+                }
+                crate::level::LNode::Succ(a) => visit_level(lv, a, seen_l, seen_m, out),
+                crate::level::LNode::Max(a, b) | crate::level::LNode::IMax(a, b) => {
+                    visit_level(lv, a, seen_l, seen_m, out);
+                    visit_level(lv, b, seen_l, seen_m, out);
+                }
+            }
+        }
+        let mut stack = vec![root];
+        while let Some(e) = stack.pop() {
+            if !st.ex.has_lmvar(e) || !seen_e.insert(e) {
+                continue;
+            }
+            match st.get(e) {
+                E::Sort(l) => visit_level(&st.lv, l, &mut seen_l, &mut seen_m, &mut out),
+                E::Const(_, ls) => {
+                    for &l in st.lv.list_get(ls) {
+                        visit_level(&st.lv, l, &mut seen_l, &mut seen_m, &mut out);
+                    }
+                }
+                E::App(f, a) => {
+                    stack.push(a);
+                    stack.push(f);
+                }
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => {
+                    stack.push(b);
+                    stack.push(d);
+                }
+                E::Let(_, _, t, v, b) => {
+                    stack.push(b);
+                    stack.push(v);
+                    stack.push(t);
+                }
+                E::MData(_, b) | E::Proj(_, _, b) => stack.push(b),
+                E::BVar(_) | E::FVar(_) | E::MVar(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => {}
+            }
+        }
+        out
+    }
+
+    /// Lean 4.37's `recordStuckTC`.
+    fn record_stuck_tc(&mut self, id: u32) -> R<()> {
+        if self.m.is_assigned(id) || self.ignore_tc_failures {
+            return Ok(());
+        }
+        let lctx = self.m.mdecl(id).lctx;
+        let saved = self.m.lctx();
+        self.m.set_lctx(lctx);
+        let r = (|| -> R<()> {
+            for fv in self.m.ctx_insts(lctx) {
+                let ty = self.m.fdecl(fv).ty;
+                let ty = self.m.instantiate_mvars(ty);
+                if self.m.st_ref().ex.has_any_mvar(ty) {
+                    return Ok(());
+                }
+            }
+            let ty = self.m.instantiate_mvars(self.m.mdecl(id).ty);
+            let mvars = self.m.get_mvars(ty);
+            let lmvars = self.collect_level_mvars_in_expr(ty);
+            self.stuck_tc_mvars.insert(id, std::rc::Rc::new((mvars, lmvars)));
+            Ok(())
+        })();
+        self.m.set_lctx(saved);
+        r
     }
 
     /// The first of `ms` a default instance solves (Lean's `synthesizeSomeUsingDefault?`).
