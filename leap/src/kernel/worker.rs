@@ -191,8 +191,7 @@ enum Request {
     /// Register `(module_index, section_hash)` pairs of checkpoints that already existed before this build started.
     /// Accepted only before the first `BeginModule` or `Fork`.
     AllowPreexisting(Vec<(u32, crate::artifact::Hash)>),
-    /// Write the dependencies' kernel image to the path: a fresh kernel's replay of their bootstrap sections, in order,
-    /// optionally extending a prefix bootstrap image `(base_path, prefix_len)`.
+    /// Write the dependencies' kernel image and return the section order stored in its registry.
     WriteBootstrapImage(std::path::PathBuf, BootstrapSections, Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>),
     /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
     /// the kernel: before any other module.
@@ -1244,19 +1243,19 @@ impl BuildKernel {
         }
     }
 
-    /// Write the dependencies' kernel image to `path` from their bootstrap sections, in replay order,
-    /// optionally extending an existing prefix image `(base_path, base_sections)`.
+    /// Write the dependencies' kernel image and return its replay order. A prefix contributes
+    /// its own order only if the worker successfully loads it.
     pub fn write_bootstrap_image(
         &mut self,
         path: &std::path::Path,
         sections: BootstrapSections,
         base: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
         match self {
             Self::Background(w) => {
                 w.finish()?;
                 w.request(&Request::WriteBootstrapImage(path.to_path_buf(), sections, base));
-                w.answer()?.map(|_| ())
+                bincode::deserialize(&w.answer()??).map_err(|e| format!("kernel image section order: {e}"))
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -3820,7 +3819,11 @@ fn requests(
                     Ok(Vec::new())
                 })
             }
-            Request::WriteBootstrapImage(path, set, base) => write_bootstrap_image(&path, &set, base.as_ref().map(|(p, secs)| (p.as_path(), secs.as_slice()))).map(|()| Vec::new()),
+            Request::WriteBootstrapImage(path, set, base) => {
+                let base = base.as_ref().map(|(p, secs)| (p.as_path(), secs.as_slice()));
+                write_bootstrap_image(&path, &set, base)
+                    .map(|order| bincode::serialize(&order).expect("serialize kernel image section order"))
+            }
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
                 .and_then(|(input, map)| {
                     imports_since_trim = 0;
@@ -4316,12 +4319,12 @@ impl ModuleTransaction {
 /// Encoded section bytes replayed between checkpoints, rounded up to a module boundary.
 const BOOTSTRAP_REPLAY_BYTES: u64 = 224 << 20;
 
-/// Replay the dependency sections in their canonical order and write their kernel image.
+/// Extend a loadable prefix or replay all sections in canonical order, returning the order written.
 fn write_bootstrap_image(
     path: &std::path::Path,
     set: &BootstrapSections,
     base: Option<(&std::path::Path, &[(u32, crate::artifact::Hash)])>,
-) -> Result<(), String> {
+) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
     write_bootstrap_image_bounded(path, set, base, BOOTSTRAP_REPLAY_BYTES)
 }
 
@@ -4330,7 +4333,7 @@ fn write_bootstrap_image_bounded(
     set: &BootstrapSections,
     base: Option<(&std::path::Path, &[(u32, crate::artifact::Hash)])>,
     replay_bytes: u64,
-) -> Result<(), String> {
+) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
     let sections = &set.sections[..];
     let mut order: Vec<_> = sections.iter().map(|(module, at)| (module.index, at.hash)).collect();
     // The encoder streams the mapped prefix into the next image.
@@ -4340,7 +4343,11 @@ fn write_bootstrap_image_bounded(
     };
     let (mut kernel, mut start) = base.filter(|&(_, secs)| !secs.is_empty() && secs.len() < sections.len())
         .and_then(|(path, secs)| {
-            let kernel = load(path, secs).ok()?;
+            let kernel = load(path, secs).inspect_err(|err| {
+                if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+                    eprintln!("  kernel.image: rejected prefix: {err}");
+                }
+            }).ok()?;
             order[..secs.len()].copy_from_slice(secs);
             Some((kernel, secs.len()))
         })
@@ -4349,6 +4356,9 @@ fn write_bootstrap_image_bounded(
         leap_kernel::snapshot::write_bootstrap(&kernel.input, path, &order[..end], crate::artifact::toolchain())
             .map_err(|e| format!("{}: {e}", path.display()))
     };
+    if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+        eprintln!("  kernel.image: replaying {}/{} modules (prefix {start})", sections.len() - start, sections.len());
+    }
     let mut remaining = sections[start..].iter().map(|(_, at)| at.len).sum::<u64>();
     // The dependency cache writer lease owns this staging path until the image is published.
     let mut prefix = path.to_path_buf();
@@ -4359,7 +4369,7 @@ fn write_bootstrap_image_bounded(
         }
         if remaining <= replay_bytes {
             replay_bootstrap_sections(&mut kernel, &set.partial_axioms, &sections[start..])?;
-            return save(&kernel, path, sections.len());
+            break;
         }
         // Divide the remaining bytes among the fewest batches that fit the budget before rounding to module boundaries.
         let batches = remaining.div_ceil(replay_bytes);
@@ -4371,7 +4381,7 @@ fn write_bootstrap_image_bounded(
         }).expect("a replay batch has enough bytes");
         replay_bootstrap_sections(&mut kernel, &set.partial_axioms, &sections[start..end])?;
         if end == sections.len() {
-            return save(&kernel, path, end);
+            break;
         }
         save(&kernel, &prefix, end)?;
         drop(kernel);
@@ -4385,6 +4395,8 @@ fn write_bootstrap_image_bounded(
             eprintln!("  kernel.image: checkpointed {end}/{} modules", sections.len());
         }
     }
+    save(&kernel, path, sections.len())?;
+    Ok(order)
 }
 
 /// Read section bytes in parallel batches with `pread` so cold disk I/O overlaps with replay.
@@ -5877,12 +5889,31 @@ mod tests {
         for _ in 0..7 { assert!(receive::<Response>(&mut outp).unwrap().result.unwrap().is_empty()); }
         assert!(outp.is_empty());
         let perm_order = vec![order[0], order[2], order[1]];
-        let img_perm_ext = dir.join("perm-ext.image");
-        write_bootstrap_image(&img_perm_ext, &bootstrap(5), Some((&dir.join("perm-prefix.image"), &perm_order))).unwrap();
-        let mut expected_ext = order[..5].to_vec();
-        expected_ext[..3].copy_from_slice(&perm_order);
-        let (_input, map) = load_bootstrap_image(&img_perm_ext, &expected_ext).unwrap();
-        crate::expr::release_mmap_pages(&map).unwrap();
+        let mut extended = order[..5].to_vec();
+        extended[..3].copy_from_slice(&perm_order);
+
+        // Both candidates advertise 0, 2, 1. The second image holds only module 0, so the
+        // worker must replay from scratch and report canonical order to the cache writer.
+        for (prefix, output, expected) in [
+            (dir.join("perm-prefix.image"), "perm-ext.image", &extended[..]),
+            (img_prefix, "replayed.image", &order[..5]),
+        ] {
+            let checkpointed = dir.join(format!("checkpointed-{output}"));
+            let recorded = write_bootstrap_image_bounded(&checkpointed, &bootstrap(5), Some((&prefix, &perm_order)), 1).unwrap();
+            assert_eq!(recorded, expected);
+            load_bootstrap_image(&checkpointed, &recorded).unwrap();
+
+            let path = dir.join(output);
+            let mut stream = Vec::new();
+            send(&mut stream, &Request::WriteBootstrapImage(path.clone(), bootstrap(5), Some((prefix, perm_order.clone())))).unwrap();
+            send(&mut stream, &Request::Quit).unwrap();
+            let reply = run(stream);
+            let bytes = receive::<Response>(&mut reply.as_slice()).unwrap().result.unwrap();
+            let recorded: Vec<(u32, crate::artifact::Hash)> = bincode::deserialize(&bytes).unwrap();
+            assert_eq!(recorded, expected);
+            let (_input, map) = load_bootstrap_image(&path, &recorded).unwrap();
+            crate::expr::release_mmap_pages(&map).unwrap();
+        }
 
         std::fs::remove_dir_all(dir).unwrap();
     }

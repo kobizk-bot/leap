@@ -1577,6 +1577,26 @@ initialize do
   }
   registerBuiltinAttribute attr
 "#;
+    // Negative control 3: one command keeps the file name in a reference cell without inspecting it, and a linter
+    // (which adds nothing, so its run is probed) branches on the kept name's parity: the probe's second run does not
+    // replace the kept object, so the module must fail closed.
+    let app_stash = r#"import Lean
+open Lean Elab Command
+
+initialize fileNameStash : IO.Ref String ← IO.mkRef ""
+
+def stashLinter : Linter where
+  name := `App.stashLinter
+  run := fun _stx => do
+    let s ← fileNameStash.get
+    unless s.isEmpty do
+      logInfo m!"stash.parity={s.utf8ByteSize % 2}"
+
+initialize addLinter stashLinter
+"#;
+    let app_use_stash = "import App.Stash\nopen Lean Elab Command\nrun_cmd do fileNameStash.set (← getFileName)\ndef stashVal : Nat := 5\n";
+    // Negative control 4: a command branching on the current directory's parity.
+    let app_use_cwd = "import Lean\nopen Lean Elab Command\nrun_cmd do logInfo m!\"cwd.parity={(← IO.currentDir).toString.utf8ByteSize % 2}\"\n";
     let app_use_parity = r#"import App.ParityAttr
 
 @[parity_tag]
@@ -1616,6 +1636,9 @@ def parityVal : Nat := 3
         .unwrap();
         fs::write(ws.join("App/ParityAttr.lean"), app_parity_attr).unwrap();
         fs::write(ws.join("App/UseParity.lean"), app_use_parity).unwrap();
+        fs::write(ws.join("App/Stash.lean"), app_stash).unwrap();
+        fs::write(ws.join("App/UseStash.lean"), app_use_stash).unwrap();
+        fs::write(ws.join("App/UseCwd.lean"), app_use_cwd).unwrap();
     }
 
     let run_build = |ws: &std::path::Path, targets: &[&str]| {
@@ -1636,7 +1659,7 @@ def parityVal : Nat := 3
         run_fixture_command(&mut command)
     };
 
-    let out1 = run_build(&ws1, &["App.Use", "App.CheckOutside", "App.UseParity"]);
+    let out1 = run_build(&ws1, &["App.Use", "App.CheckOutside", "App.UseParity", "App.UseStash", "App.UseCwd"]);
     assert!(
         out1.status.success(),
         "wt1 build failed:\nstdout:\n{}\nstderr:\n{}",
@@ -1659,7 +1682,7 @@ def parityVal : Nat := 3
     );
 
     // 2. Negative controls: non-matching module (full path) and parity-branching attribute both fail closed.
-    let out_neg = run_build(&ws2, &["App.CheckOutside", "App.UseParity"]);
+    let out_neg = run_build(&ws2, &["App.CheckOutside", "App.UseParity", "App.UseStash", "App.UseCwd"]);
     let stdout_n = String::from_utf8_lossy(&out_neg.stdout);
     let stderr_n = String::from_utf8_lossy(&out_neg.stderr);
     assert!(
@@ -1671,6 +1694,18 @@ def parityVal : Nat := 3
     assert!(
         parity_msg2.contains(&format!("attr.parity={parity2}")),
         "parity-branching attribute must fail closed (expected attr.parity={parity2}):\n{parity_msg2}",
+    );
+    let stash_parity2 = ws2.join("App/UseStash.lean").to_string_lossy().len() % 2;
+    let stash_msg2 = fs::read_to_string(ws2.join(".lake/leap/build/App.UseStash.messages")).unwrap_or_default();
+    assert!(
+        stash_msg2.contains(&format!("stash.parity={stash_parity2}")),
+        "a file name kept across commands must fail closed (expected stash.parity={stash_parity2}):\n{stash_msg2}",
+    );
+    let cwd_parity2 = ws2.to_string_lossy().len() % 2;
+    let cwd_msg2 = fs::read_to_string(ws2.join(".lake/leap/build/App.UseCwd.messages")).unwrap_or_default();
+    assert!(
+        cwd_msg2.contains(&format!("cwd.parity={cwd_parity2}")),
+        "a command reading the current directory must fail closed (expected cwd.parity={cwd_parity2}):\n{cwd_msg2}",
     );
 }
 

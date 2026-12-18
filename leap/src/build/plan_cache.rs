@@ -198,6 +198,7 @@ impl ObservedBin {
             created_temps: self.created_temps,
             created_temp_dirs: self.created_temp_dirs,
             wrote_non_temp: false,
+            cwd: false,
         }
     }
 }
