@@ -738,7 +738,8 @@ impl<C: Core> Elab<C> {
         let saved = self.save_elab();
         match self.mvar_refl(g) {
             Ok(()) => Ok(None),
-            Err(_) => {
+            Err(e) => {
+                let _ = e.into_caught()?;
                 self.restore_elab(&saved);
                 Ok(Some(g))
             }

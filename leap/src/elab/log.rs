@@ -620,7 +620,7 @@ impl<C: Core> Elab<C> {
                     self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?;
                 }
             }
-            if self.messages.own_errors() == before_errors {
+            if self.messages.own_errors() == before_errors && (!self.in_example || before_errors == 0) {
                 let summary = format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message);
                 self.messages.push_suppressed_kernel_refusal(summary);
             }
