@@ -256,6 +256,8 @@ pub struct MetaHost<C: Core> {
     sync_instr: u64,
     /// The parsing calls in progress and `LeapMeta`'s parser helpers.
     parsing: parser::Parsing<C>,
+    /// The last successful import parse in this command. Its immutable result depends only on the input bytes.
+    parsed_header: Option<(Obj<lean_rt::view::Str>, Obj<lean_rt::views::ModuleHeader>)>,
     /// The parsers written in Lean the native parser runs, by handle (persistent or lazy imported).
     lean_parsers: Vec<parser::LeanParserSlot>,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
@@ -2222,6 +2224,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         macro_methods: Obj::scalar(0),
         expanded_macro_decls: Vec::new(),
         parsing: parser::Parsing::default(),
+        parsed_header: None,
         lean_parsers: Vec::new(),
     };
     let setup = |rt: &mut Rt<MetaHost<C>>| {
@@ -2977,6 +2980,7 @@ impl<C: Core> Meta<C> {
                 rt.set_file_name_observed(false);
             }
         }
+        if rt.host.lean_commands == 0 { rt.host.parsed_header = None; }
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         if rt.elab().reset_generation == generation {
             state::restore_base(rt);
