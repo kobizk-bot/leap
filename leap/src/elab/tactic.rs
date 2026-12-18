@@ -420,15 +420,15 @@ impl<C: Core> Elab<C> {
         let k = stx.kind();
         let deprecated_tactic = if k != self.k.null && !stx.is_missing() {
             let dep = self.deprecated_syntax_of(k)?.is_some();
-            if dep && self.check_deprecated {
-                self.check_deprecated_syntax(stx)?;
+            if dep {
+                self.lean_check_deprecated_syntax(stx)?;
             }
             dep
         } else {
             false
         };
         if deprecated_tactic {
-            return self.with_deprecation_context(true, |me| me.eval_tactic_body(stx, k, goals));
+            return self.with_deprecated_syntax_context(true, |me| me.eval_tactic_body(stx, k, goals));
         }
         self.eval_tactic_body(stx, k, goals)
     }
@@ -1712,7 +1712,7 @@ impl<C: Core> Elab<C> {
         let e = match resolved {
             Some(e) => {
                 self.add_term_info(stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
-                self.check_term_deprecation(stx, e, None, true)?;
+                self.check_term_deprecation(stx, e, None, crate::elab::lean_meta::DeprecationHint::Ident)?;
                 e
             }
             None => return self.elab_tactic_term(stx, None, postpone),

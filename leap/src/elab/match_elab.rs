@@ -433,7 +433,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn expand_match_patterns(&mut self, alts: &mut [AltView]) -> R<()> {
         for alt in alts {
             for pattern in &mut alt.patterns {
-                *pattern = self.expand_term_macros(pattern)?;
+                *pattern = self.expand_term_macros_reporting_deprecated(pattern)?;
             }
         }
         Ok(())

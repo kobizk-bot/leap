@@ -136,6 +136,15 @@ impl Host for Checker<'_> {
     fn expand_macro(&mut self, stx: &Stx) -> Option<R<Stx>> {
         self.e.lean_meta_expand_macro(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
     }
+    fn expand_macro_reporting_deprecated(&mut self, stx: &Stx) -> Option<R<Stx>> {
+        self.e.expand_macro_reporting_deprecated(&stx.to_syntax()).map(|r| r.map(|x| Stx::of_syntax(&x)).map_err(super::Error::from))
+    }
+    fn with_macro_stack_entry<T>(&mut self, stx: &Stx, new: &Stx, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.e.term_reader.expansions.push_back((stx.to_syntax(), new.to_syntax()));
+        let r = f(self);
+        self.e.term_reader.expansions.pop_back();
+        r
+    }
     fn has_cdot(&self, stx: &Stx) -> bool {
         self.e.has_cdot(&stx.to_syntax(), None)
     }
@@ -160,10 +169,15 @@ impl Host for Checker<'_> {
     fn alias(&self, n: Name) -> Option<AliasInfo> {
         self.aliases.get(&n).copied()
     }
+    fn check_deprecated_const(&mut self, stx: &Stx, c: Name) -> R<()> {
+        use crate::core::Core as _;
+        let e = self.e.m.st().cnst(c, &[]);
+        self.e.check_term_deprecation(&stx.to_syntax(), e, None, crate::elab::lean_meta::DeprecationHint::Ident).map_err(super::Error::from)
+    }
     fn with_deprecation_context<T>(&mut self, deprecated: bool, f: impl FnOnce(&mut Self) -> T) -> T {
         let prev = self.e.check_deprecated;
         if deprecated {
-            self.e.check_deprecated = false;
+            self.e.check_deprecated = crate::elab::DeprecationCheck::None;
         }
         let r = f(self);
         self.e.check_deprecated = prev;

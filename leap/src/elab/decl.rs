@@ -1079,6 +1079,7 @@ impl<C: Core> Elab<C> {
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
                     let full = self.resolve_name_using_namespaces(&nss, id)?;
+                    self.lean_check_deprecated_opened_name(id, full)?;
                     std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(x, full));
                 }
             }
@@ -1104,6 +1105,7 @@ impl<C: Core> Elab<C> {
                     // `resolveId`: the declaration `ns ++ from`, or what it resolves to (an alias).
                     let to = item.arg(2).ident_name().unwrap_or(Name::ANON);
                     let full = self.resolve_name_using_namespaces(&[ns], &item.arg(0))?;
+                    self.lean_check_deprecated_opened_name(&item.arg(0), full)?;
                     std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(to, full));
                 }
             }
@@ -1137,9 +1139,12 @@ impl<C: Core> Elab<C> {
         let additions = self.elab_attr_instances(&additions)?;
         if self.in_file {
             let global = additions.iter().find(|a| !a.arg(0).has_atom("local"));
-            for ident in &idents {
+            let names: Vec<Name> = additions.iter().filter_map(|a| self.attr_syntax_name(&a.arg(1))).collect();
+            for (k, ident) in idents.iter().enumerate() {
                 let decl = self.attribute_target(ident)?;
                 self.realize_reserved(decl)?;
+                // An automation attribute on a deprecated target reports the target below instead.
+                self.lean_check_attribute_target_deprecated(ident, decl, &names)?;
                 // `elabAttr`: the declaration is a dependency, exported unless it is private or every attribute local.
                 let exporting = !self.m.st_ref().names.is_private(decl) && global.is_some();
                 self.with_exporting(exporting, |me| me.record_extra_mod_use_from_decl(decl, false))?;
@@ -1157,6 +1162,10 @@ impl<C: Core> Elab<C> {
                 })?;
                 for &attr in &erasures {
                     self.erase_attribute(decl, attr, ident)?;
+                }
+                for attr in &additions {
+                    let Some(name) = self.attr_syntax_name(&attr.arg(1)) else { continue };
+                    self.lean_check_attribute_command_automation_attr(c, k, decl, name, &attr.arg(1), ident)?;
                 }
                 // An imported declaration given a non-local attribute: its uses depend on this module too.
                 if self.m.module_of(decl).is_some()
@@ -1605,7 +1614,7 @@ impl<C: Core> Elab<C> {
         self.level_names = self.scope.univs.clone();
 
         let mods = stx.arg(0);
-        let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
+        let mut attrs = self.elab_decl_attrs(&mods.arg(1).arg(0))?;
         if !self.in_example {
             self.mark_defeq_syntax(&val, &mut attrs);
         }

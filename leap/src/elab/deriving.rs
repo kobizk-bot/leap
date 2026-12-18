@@ -89,6 +89,10 @@ impl<C: Core> Elab<C> {
         if delta {
             return self.delta_derive_command(stx);
         }
+        for (t, &n) in c.arg(5).args().iter().filter(|a| a.atom_val().is_none()).zip(&types) {
+            let e = self.m.st().cnst(n, &[]);
+            self.check_term_deprecation(t, e, None, super::lean_meta::DeprecationHint::Ident)?;
+        }
         if c.arg(1).nargs() > 0 {
             return err("deriving noncomputable instance not supported yet");
         }
@@ -152,8 +156,14 @@ impl<C: Core> Elab<C> {
         let class = cls.arg(1);
         let outer_ref = std::mem::replace(&mut self.deriving_ref, class.clone());
         // `DerivingClassView.applyHandlers` under `withRef view.ref`.
-        let r = self.with_ref(&class, |me| me.resolve_deriving_ident(&class)
-            .and_then(|class| me.derive_targets(class, types.to_vec().into_iter())));
+        // The code the handlers generate may refer to deprecated types: their uses in deriving clauses are reported
+        // by the callers (`applyDerivingHandlers`' `Command.withoutCheckDeprecated`).
+        let r = self.with_ref(&class, |me| {
+            let name = me.resolve_deriving_ident(&class)?;
+            let e = me.m.st().cnst(name, &[]);
+            me.check_term_deprecation(&class, e, None, super::lean_meta::DeprecationHint::Ident)?;
+            me.with_deprecation_context(true, |me| me.derive_targets(name, types.to_vec().into_iter()))
+        });
         self.deriving_ref = outer_ref;
         self.scope.expose = expose;
         self.scope.meta = meta;

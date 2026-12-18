@@ -274,15 +274,15 @@ impl<C: Core> Elab<C> {
                 self.add_term_info(term, e, None, None, super::info_tree::Elaborator::Anonymous, false);
                 if let Some(c) = self.m.st_ref().const_name(e) {
                     if self.is_simproc_decl(c)? {
-                        self.check_term_deprecation(term, e, None, true)?;
+                        self.check_term_deprecation(term, e, None, crate::elab::lean_meta::DeprecationHint::Ident)?;
                         return Ok(ResolveSimpId::Simproc(c));
                     }
                     // Lean 4.37 `resolveSimpIdTheorem?`: unfolding a definition by name does not emit a deprecation warning.
                     if !matches!(self.m.find(c).map(|ci| &ci.kind), Some(crate::env::Kind::Def { .. })) {
-                        self.check_term_deprecation(term, e, None, true)?;
+                        self.check_term_deprecation(term, e, None, crate::elab::lean_meta::DeprecationHint::Ident)?;
                     }
                 } else {
-                    self.check_term_deprecation(term, e, None, true)?;
+                    self.check_term_deprecation(term, e, None, crate::elab::lean_meta::DeprecationHint::Ident)?;
                 }
                 return Ok(ResolveSimpId::Expr(e));
             }
