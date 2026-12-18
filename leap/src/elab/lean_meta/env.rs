@@ -5933,7 +5933,11 @@ pub fn warm_unmodified_export_empty<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
             continue;
         }
         let name = name_text(p_ref.field(1));
-        if name == EXPORTED_AXIOMS || (extra_uses != name && decoded(rt, &name)?) || scoped_descr(rt, i)?.is_some() {
+        if name == EXPORTED_AXIOMS
+            || name.ends_with(".moduleSummary")
+            || (extra_uses != name && decoded(rt, &name)?)
+            || scoped_descr(rt, i)?.is_some()
+        {
             continue;
         }
         let Ok(p_ext) = p_ref.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>() else { continue };
@@ -8030,10 +8034,34 @@ fn scoped_ext<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<Option<State>> {
     Ok(rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors").get(&i).map(|(_, e)| e.clone()))
 }
 
+/// Whether a companion `name.moduleSummary` persistent extension is registered
+/// (`registerSimpleScopedEnvExtensionWithSummaries`, e.g. simp sets and instances).
+fn has_module_summary_ext<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<bool> {
+    let summary = format!("{name}.moduleSummary");
+    let r = lean_rt::calls::pexts_ref(rt)?;
+    let pexts = r.borrow().get_owned().erase();
+    let pexts = pexts.borrow();
+    for k in 0..pexts.array_size() {
+        let p = pexts.array_get(k);
+        let ei = ext_idx(p.field(0));
+        let matches = match persistent_ext_name(rt, ei)? {
+            Some(n) => n.as_ref() == summary.as_str(),
+            None => name_text(p.field(1)) == summary,
+        };
+        if matches {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 
 /// Scoped extension `i`'s import setup, once per process: its initial state from `mkInitial`, which Lean's
 /// `ScopedEnvExtension.addImportedFn` starts its fold from, and whether its closures are immutable.
 fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr: Ref<'_>) -> R<()> {
+    if rt.host.exts.parser_ext_idx.is_none() && name_text(p.field(1)) == "Lean.Parser.parserExtension" {
+        rt.host.exts.parser_ext_idx = Some(i);
+    }
     if rt.host.exts.scoped_imports.contains_key(&i) {
         return Ok(());
     }
@@ -8599,9 +8627,12 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         if module_arrays_empty { Vec::new() } else { collect_project_entries(rt, &name) }
     };
     let from_entries = exported && !module_arrays_empty;
-    let scoped_layer = scoped.as_ref().map(|_| if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer });
+    let use_summaries = scoped.is_some() && has_module_summary_ext(rt, &name)?;
+    let scoped_layer = (scoped.is_some() && !use_summaries).then(|| {
+        if from_entries { rt.host.exts.scoped_entries_layer } else { rt.host.exts.scoped_dependency_layer }
+    });
     let mut previous_state: Option<State> = None;
-    let (mut st, mut pure) = if let Some(descr) = &scoped {
+    let (mut st, mut pure) = if let Some(descr) = &scoped && !use_summaries {
         let target = scoped_layer.expect("scoped import layer");
         let empty = Persistent::empty_array().get();
         let (st, pure) = scoped_state(rt, p.ref_handle(), descr.ref_handle(), ctx.borrow(), target, true, |_, m, private| {
@@ -9196,13 +9227,66 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
             let es = exported_axioms(rt, module, consts, is_module)?;
             [es.clone(), es.clone(), es]
         } else if extra_uses != name_str && decoded(rt, name_str)? {
-            let Some(entries) = by_extension.remove(name_str) else {
+            let Some(entries) = by_extension.get(name_str) else {
                 continue;
             };
-            let entries = Obj::<lean_rt::view::Array<Any>>::array_of(entries.into_iter().map(State::into_obj));
+            let entries = Obj::<lean_rt::view::Array<Any>>::array_of(entries.iter().map(|s| s.ref_handle().to_owned()));
             let ext = p.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
             let out = lean_rt::calls::records_export_unsafe(rt, env.to_owned(), ext, entries.borrow(), Erased)?;
             let out = est_value_obj(rt, out.erase(), "a module's export of its records' entries")?;
+            let out = out.borrow();
+            [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
+        } else if let Some(main_name) = name_str.strip_suffix(".moduleSummary") {
+            // Companion summary extension (`registerSimpleScopedEnvExtensionWithSummaries`): its own state is
+            // `Unit` and `exportEntriesFnEx` summarizes `main_name`'s state in `env`. Never cache it in
+            // `unmodified_export_empty`.
+            let main_p = (0..pexts.array_size()).find_map(|j| {
+                let mp = pexts.array_get(j);
+                let mi = ext_idx(mp.field(0));
+                let matches = persistent_ext_name(rt, mi).ok().flatten()
+                    .map_or_else(|| name_text(mp.field(1)) == main_name, |n| n.as_ref() == main_name);
+                matches.then_some(mp)
+            });
+            let Some(main_p) = main_p else { continue; };
+            let main_ext = main_p.field(0);
+            let main_i = ext_idx(main_ext);
+            let summary_ext = p.downcast::<lean::PersistentEnvExtension<Any, Any, Any>>().map_err(Trap)?.to_owned();
+            let out = if extra_uses != main_name && decoded(rt, main_name)? {
+                let Some(entries) = by_extension.get(main_name).filter(|es| !es.is_empty()) else {
+                    continue;
+                };
+                let ctx = Obj::ctor(0, [env.to_owned(), Obj::scalar(0)], 0);
+                let init = rt.apply_obj(main_p.field(2).to_owned(), [empty_entries.clone().erase(), ctx, Obj::scalar(0)])?;
+                let mut main_state = est_value_obj(rt, init, "summary companion initial state")?;
+                let add_entry = main_p.field(3).to_owned();
+                for e in entries {
+                    main_state = rt.apply_obj(add_entry.clone(), [main_state, e.ref_handle().to_owned()])?;
+                }
+                let ps = Obj::ctor(0, [empty_entries.clone().erase(), main_state], 0);
+                let checked = Env::of(env)?;
+                if lean_states(checked.exts()) {
+                    lean_rt::calls::export_entries_unsafe(rt, env.to_owned(), summary_ext)?
+                } else {
+                    let new_exts = set_owned_version(rt, checked.exts().to_owned(), main_ext, ps)?;
+                    let env_with_main = if checked.full() {
+                        let base = checked.get().field(0);
+                        let kernel = replace_field(base.field(0), 3, new_exts);
+                        replace_field(checked.get(), 0, replace_field(base, 0, kernel))
+                    } else {
+                        replace_field(checked.kernel(), 3, new_exts)
+                    };
+                    lean_rt::calls::export_entries_unsafe(rt, env_with_main, summary_ext)?
+                }
+            } else {
+                let main_carried = rt.host.exts.carried.contains(&main_i);
+                let main_unmodified = !main_carried
+                    && !by_extension.contains_key(main_name)
+                    && exts_ver.is_some_and(|v| !may_have_modified_ext_state(rt, main_ext, v).unwrap_or(true));
+                if main_unmodified {
+                    continue;
+                }
+                lean_rt::calls::export_entries_unsafe(rt, env.to_owned(), summary_ext)?
+            };
             let out = out.borrow();
             [out.field(0).to_owned(), out.field(1).to_owned(), out.field(2).to_owned()]
         } else {
@@ -12530,16 +12614,110 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     // `addImportedFn` takes from `attributeMapRef`.
     let p = lean_rt::calls::attribute_extension(rt)?;
     let i = ext_idx(p.borrow().erase().field(0));
+    // Lean 4.37: `ParserExtension.mkInitial` captures `parserAliasesRef`, which imported initializers
+    // may populate via `register_parser_alias`; drop any pre-initializer `parserExtension` setup/states.
+    let parser_i = rt.host.exts.parser_ext_idx;
+    if let Some(pi) = parser_i {
+        rt.host.exts.scoped_imports.remove(&pi);
+        rt.host.exts.lane_scoped_states.retain(|&(j, _), _| j != pi);
+        rt.host.exts.lane_scoped_finalized.retain(|&(j, _), _| j != pi);
+        rt.host.exts.lane_published_layer.remove(&pi);
+    }
     if rt.host.exts.lane_mode {
         rt.host.exts.lane_invalidated_deps.insert(i);
-        rt.host.exts.lane_dependency_states.retain(|&(_, j), _| j != i);
+        rt.host.exts.lane_dependency_states.retain(|&(_, j), _| j != i && Some(j) != parser_i);
+        if let Some(pi) = parser_i {
+            rt.host.exts.lane_invalidated_deps.insert(pi);
+        }
     } else {
-        rt.host.exts.dependency_states.retain(|&(_, j), _| j != i);
+        rt.host.exts.dependency_states.retain(|&(_, j), _| j != i && Some(j) != parser_i);
     }
-    rt.host.exts.imported_states.retain(|&(_, j), _| j != i);
+    rt.host.exts.imported_states.retain(|&(_, j), _| j != i && Some(j) != parser_i);
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
     r
+}
+
+/// If `decl` is an imported parser declaration with a `Lean.Parser.parserExtension` `OLeanEntry.parser`
+/// in its defining module, return its `firstTokens` without evaluating `decl` (matching Lean 4.37's
+/// `ParserExtension.mkLazyImportedParser`).
+pub(super) fn imported_parser_first_tokens<C: Core>(
+    rt: &mut Rt<H<C>>,
+    decl: Name,
+) -> R<Option<crate::parse::engine::First>> {
+    let Some(owner) = rt.elab().m.module_of(decl) else {
+        return Ok(None);
+    };
+    let current = rt.elab().module;
+    let src_opt = {
+        let Ok(imp) = imported(rt, current) else {
+            return Ok(None);
+        };
+        imp.by_native_module.get(&owner).copied().and_then(|k| {
+            let (src, level) = imp.srcs[k];
+            level.map(|lvl| (src, lvl == OLeanLevel::Private))
+        })
+    };
+    let mut arrays: smallvec::SmallVec<[Ref<'static>; 2]> = smallvec::SmallVec::new();
+    match src_opt {
+        Some((Src::Image(i), private)) => {
+            let table = image_entry_table(rt, "Lean.Parser.parserExtension")?;
+            if private {
+                if let Some(a) = table.get(i as usize, true) {
+                    arrays.push(a.get());
+                }
+            }
+            if let Some(a) = table.get(i as usize, false) {
+                arrays.push(a.get());
+            }
+        }
+        Some((Src::Build(_, id), private)) => {
+            if private {
+                let es = module_entries(rt, id, true, "Lean.Parser.parserExtension");
+                if es.array_size() > 0 {
+                    arrays.push(es);
+                }
+            }
+            let es = module_entries(rt, id, false, "Lean.Parser.parserExtension");
+            if es.array_size() > 0 {
+                arrays.push(es);
+            }
+        }
+        None => return Ok(None),
+    }
+    if arrays.is_empty() {
+        return Ok(None);
+    }
+    let target = super::syntax::lean_name_owned(&mut rt.host, decl);
+    let target_ref = target.borrow();
+    for arr in arrays {
+        for idx in 0..arr.array_size() {
+            let Ok(scoped) = arr.array_get(idx).downcast::<lean::ScopedEntry<lean::ParserOLeanEntry>>() else {
+                continue;
+            };
+            let entry = match scoped.view() {
+                lean::ScopedEntryView::Global(g) => g.field0(),
+                lean::ScopedEntryView::Scoped(s) => s.field1(),
+            };
+            if let lean::ParserOLeanEntryView::Parser(p) = entry.view()
+                && lean_rt::name::eq(p.decl_name(), target_ref)
+            {
+                let names = |l: Ref<'_, lean_rt::view::List<lean_rt::view::Str>>| {
+                    l.iter()
+                        .map(|t| crate::parse::tokens::TokenStr::new(t.as_str()))
+                        .collect::<Vec<_>>()
+                };
+                let first = match p.first_tokens().view() {
+                    lean::FirstTokensView::Epsilon => crate::parse::engine::First::Epsilon,
+                    lean::FirstTokensView::Unknown => crate::parse::engine::First::Unknown,
+                    lean::FirstTokensView::Tokens(t) => crate::parse::engine::First::Tokens(names(t.field0())),
+                    lean::FirstTokensView::OptTokens(t) => crate::parse::engine::First::Opt(names(t.field0())),
+                };
+                return Ok(Some(first));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// First non-empty extension name in a stock `.olean`'s private `ModuleData.entries` that is not yet registered in

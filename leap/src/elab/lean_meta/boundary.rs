@@ -548,8 +548,9 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let reduction = diagnostics.then(|| std::mem::take(engine.reduction_diagnostics()));
     let su = super::options::smart_unfolding_cached(rt, m.cctx);
     let smart_unfolding = rt.elab().m.enter_smart_unfolding(su);
+    let outer_refused = rt.elab().m.take_refused_exponents();
     Ok(EnteredMeta { m, outer_budget, config: Some(config), pending, entry_postponed, reduction,
-        outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None })
+        outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None, outer_refused })
 }
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
@@ -630,6 +631,8 @@ pub(super) struct EnteredMeta<'a> {
     branch: Option<crate::meta::BranchState>,
     /// Native records that the callback adds to the caller's Core environment.
     records: Option<super::layers::Entered>,
+    /// Any `refused_exponents` queued by an enclosing native call, restored on exit so nested calls cannot steal them.
+    outer_refused: Vec<crate::meta::SafeOpWarning>,
 }
 
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
@@ -644,7 +647,8 @@ fn enter_independent<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<Enter
     };
     let pending = rt.elab().m.replace_postponed_levels(pending);
     Ok(EnteredMeta { m, outer_budget, config: None, pending, entry_postponed, reduction: None,
-        outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
+        outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None,
+        outer_refused: Vec::new() })
 }
 
 /// After the call: write what the engine added that Lean reaches from `roots` (the call's results) into
@@ -716,6 +720,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     super::messages::leave(rt, scope)?;
     written?;
     let refused = rt.elab().m.take_refused_exponents();
+    rt.elab().m.restore_refused_exponents(old.outer_refused);
     // A call that reached `maxRecDepth` returned Lean's runtime exception; the limit is the caller's again.
     rt.elab().m.take_rec_depth_exceeded();
     if publish {
@@ -737,19 +742,42 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     add_zeta_delta_fvar_ids(rt, m.sref, Obj::array_of(ids.into_iter()))
 }
 
+/// Flush any queued exponent/shift warnings into `cctx`/`csref` before invoking a Lean callback
+/// (so a callback's own `Core.saveState`/`restore` does not roll back warnings logged earlier).
+pub(super) fn flush_refused_exponents<C: Core>(
+    rt: &mut Rt<H<C>>,
+    cctx: Ref<'_, lean::CoreContext>,
+    csref: Ref<'_, StRef<lean::CoreState>>,
+) -> R<()> {
+    let refused = rt.elab().m.take_refused_exponents();
+    if refused.is_empty() {
+        return Ok(());
+    }
+    log_refused_exponents_to(rt, cctx, csref, refused)
+}
+
 /// The warnings of Lean's `checkExponent`/`checkShiftLeft` for operations a call refused, in the caller's Core
 /// context and state (borrowed): its reference, and its message log's kinds logged once.
 fn log_refused_exponents<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>, refused: Vec<crate::meta::SafeOpWarning>) -> R<()> {
+    log_refused_exponents_to(rt, m.cctx, m.csref, refused)
+}
+
+fn log_refused_exponents_to<C: Core>(
+    rt: &mut Rt<H<C>>,
+    cctx: Ref<'_, lean::CoreContext>,
+    csref: Ref<'_, StRef<lean::CoreState>>,
+    refused: Vec<crate::meta::SafeOpWarning>,
+) -> R<()> {
     for w in refused {
         let r = match w {
             crate::meta::SafeOpWarning::Exponent(n) => {
                 let n = Obj::<Nat>::of_big(num_bigint::BigInt::from(n));
-                lean_rt::calls::warn_exponent(rt, n, m.cctx, m.csref, Erased)?
+                lean_rt::calls::warn_exponent(rt, n, cctx, csref, Erased)?
             }
             crate::meta::SafeOpWarning::ShiftLeft(a, n) => {
                 let a = Obj::<Nat>::of_big(num_bigint::BigInt::from(a));
                 let n = Obj::<Nat>::of_big(num_bigint::BigInt::from(n));
-                lean_rt::calls::warn_shift_left(rt, a.borrow(), n, m.cctx, m.csref, Erased)?
+                lean_rt::calls::warn_shift_left(rt, a.borrow(), n, cctx, csref, Erased)?
             }
         };
         if r.borrow().tag() != 0 { return trap("logging an exponent/shift warning threw an exception"); }

@@ -643,6 +643,7 @@ pub trait Core: 'static {
     fn check_shift_left(&mut self, a: &BigUint, n: &BigUint, warning: bool) -> bool;
     /// The exponents/shifts refused with a warning since the last call, for the caller's message log.
     fn take_refused_exponents(&mut self) -> Vec<crate::meta::SafeOpWarning>;
+    fn restore_refused_exponents(&mut self, refused: Vec<crate::meta::SafeOpWarning>);
     /// Whether `whnf` reached `maxRecDepth` (`Timeout::RecDepth`), which then no longer fails `tick`.
     fn take_rec_depth_exceeded(&mut self) -> bool;
     /// Lean's `synthPending` on metavariable `m` at `synthPendingDepth` `depth`: synthesize an instance
@@ -2083,6 +2084,9 @@ impl Core for Meta {
     }
     fn take_refused_exponents(&mut self) -> Vec<crate::meta::SafeOpWarning> {
         Meta::take_refused_exponents(self)
+    }
+    fn restore_refused_exponents(&mut self, refused: Vec<crate::meta::SafeOpWarning>) {
+        Meta::restore_refused_exponents(self, refused)
     }
     fn take_rec_depth_exceeded(&mut self) -> bool {
         let exceeded = self.hb.timeout == Some(crate::meta::Timeout::RecDepth);

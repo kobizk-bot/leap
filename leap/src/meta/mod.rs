@@ -3727,6 +3727,9 @@ impl Meta {
     pub fn take_refused_exponents(&mut self) -> Vec<SafeOpWarning> {
         std::mem::take(&mut self.refused_exponents)
     }
+    pub fn restore_refused_exponents(&mut self, refused: Vec<SafeOpWarning>) {
+        self.refused_exponents = refused;
+    }
     /// The metavariables the trail assigns or delay-assigns past the lowest point it went down to since `s` was
     /// saved, possibly repeated: among them every metavariable assigned now that was not when `s` was saved. `None`
     /// when those entries outnumber `limit`.

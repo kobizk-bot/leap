@@ -1876,6 +1876,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
             ctx: std::mem::take(ctx),
         });
         boundary::decl_ngen_to_core(rt, e.cs_ref.borrow())?;
+        boundary::flush_refused_exponents(rt, core_ctx.borrow(), e.cs_ref.borrow())?;
         let args = [arg.erase(), e.methods.clone(), sctx_obj.erase(), e.sref.clone().erase(), meta_ctx_obj.erase(), e.ms_ref.clone().erase(),
             core_ctx.erase(), e.cs_ref.clone().erase(), Obj::scalar(0)];
         let r: R<Obj<lean::EstOut<Any, Any, T>>> = rt.apply_obj(f.clone(), args);
