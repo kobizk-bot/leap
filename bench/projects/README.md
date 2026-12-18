@@ -4,23 +4,6 @@ Each project row covers the default build at the linked commit. Exact means Leap
 
 Speedup is stock time divided by Leap time. Values below 1× mean Leap took longer. Each row has its own stock baseline. Compare speedups within rows because the runs can be on different machines. Both memory columns show stock first, then Leap. Lower is better.
 
-## Lean 4.37.0
-
-Leap 0.9 matched stock Lean’s diagnostics on 9 of 9 timed projects and built 4 faster.
-
-| Project | Leap commit | Compatibility | Stock s | Leap s | Speedup | Peak anon MiB | Peak PSS MiB |
-|---|---|---|---:|---:|---:|---:|---:|
-| [CompPoly @ 565d0759ea](https://github.com/Verified-zkEVM/CompPoly/tree/565d0759ea4a8e6541f833fa170937f22390bf00) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (486 modules) | 209.73 | 327.69 | 0.64× | 2,284 / 11,657 | 3,826 / 12,596 |
-| [mathlib @ b19a33db33](https://github.com/leanprover-community/mathlib4/tree/b19a33db3379b26e9dd8e640ee93c4f0548fca0a) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (9,211 modules) | 1528.84 | 1392.70 | 1.10× | 4,566 / 2,904 | 5,904 / 4,487 |
-| [Qq @ 18f91fdfbd](https://github.com/leanprover-community/quote4/tree/18f91fdfbd847b5caa9f53cab0431d61a070bb7e) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (14 modules) | 5.59 | 4.88 | 1.14× | 193 / 329 | 578 / 929 |
-| [aesop @ ca855b22e6](https://github.com/leanprover-community/aesop/tree/ca855b22e68cfea2e5c1c10cc7df40ed293e1cc2) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (159 modules) | 15.68 | 18.69 | 0.84× | 571 / 640 | 1,119 / 1,375 |
-| [batteries @ 18769424d1](https://github.com/leanprover-community/batteries/tree/18769424d1fbdc9c879be31a1c59d2f3aa5622b1) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (205 modules) | 18.61 | 18.56 | 1.00× | 993 / 883 | 1,655 / 1,603 |
-| [con-leche @ e3f386afa3](https://github.com/leanprover/con-leche/tree/e3f386afa3429c9cae6e8f1280710eb23a120683) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (710 modules) | 129.81 | 137.84 | 0.94× | 3,149 / 2,435 | 3,804 / 2,851 |
-| [cslib @ 563b555c8d](https://github.com/leanprover/cslib/tree/563b555c8d96cd552e9943adf7bf560801c12603) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (342 modules) | 51.88 | 95.21 | 0.54× | 1,793 / 1,734 | 3,248 / 2,919 |
-| [plausible @ a8bf4891aa](https://github.com/leanprover-community/plausible/tree/a8bf4891aaf66ddc65658bd750547a9bf92d24e9) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (13 modules) | 3.59 | 3.46 | 1.04× | 217 / 330 | 573 / 931 |
-| [proofwidgets @ b73b2425e2](https://github.com/leanprover-community/ProofWidgets4/tree/b73b2425e20b658d63cd5ae2ed30be6348834470) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (27 modules) | 7.17 | 7.38 | 0.97× | 424 / 490 | 1,144 / 1,131 |
-| [Lean core @ 8ace68f13a](https://github.com/leanprover/lean4/tree/8ace68f13a4e75a6379035dc8cb6366221ca8c1d) | [0.9 2c15a69a6b](https://github.com/zksecurity/leap/commit/2c15a69a6bd7e25b388a02ddc1cc9ca5c65e9d03) | Exact (2,484 modules) | — | — | — | — | — |
-
 ## Lean 4.36.0
 
 Leap 0.9 matched stock Lean’s diagnostics on 11 of 11 timed projects and built 5 faster. Leap main matched stock Lean’s diagnostics on 5 of 5 timed projects and built 3 faster.
@@ -57,7 +40,7 @@ Leap 0.9 matched stock Lean’s diagnostics on 3 of 3 timed projects and built 3
 
 ## Method
 
-Each comparison ran on one Linux VM with 16 virtual CPUs and 31 GiB RAM. We tested main on Lean 4.36.0 and 0.9 on Lean 4.37.0 on AMD EPYC family 26, model 68, stepping 0; 0.9 on Lean 4.36.0 and 0.9 on Lean 4.35.0 on AMD EPYC family 26, model 2, stepping 1. We used the default parallelism of each build tool. The order was stock, Leap, Leap, stock (ABBA). Times are the arithmetic mean of two runs per tool. Each memory figure is the higher peak across those runs.
+Each comparison ran on one Linux VM with 16 virtual CPUs and 31 GiB RAM. We tested main on Lean 4.36.0 on AMD EPYC family 26, model 68, stepping 0; 0.9 on Lean 4.36.0 and 0.9 on Lean 4.35.0 on AMD EPYC family 26, model 2, stepping 1. We used the default parallelism of each build tool. The order was stock, Leap, Leap, stock (ABBA). Times are the arithmetic mean of two runs per tool. Each memory figure is the higher peak across those runs.
 
 Before each timed run we removed the project’s build outputs and workspace configuration cache, used a fresh home directory and dropped the OS page cache. We built the project and its dependencies from source except for the pinned Mathlib dependency closure. Both tools used the same cached Mathlib revision. Downloading and preparing those artifacts was outside the timed interval. We preloaded the corresponding dependency cache into each home directory for projects that use Mathlib. The standalone library rows build those libraries from source. When Mathlib itself is the project, we also build it and its dependencies from source.
 
