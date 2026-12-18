@@ -124,7 +124,11 @@ impl<C: Core> Elab<C> {
             let ht = self.m.instantiate_mvars(self.m.mdecl(id).ty);
             let ok = if self.is_eqn_thm_hypothesis(ht)? {
                 self.assumption_for(id)?
-            } else if self.match_eq(ht)?.is_some() {
+            } else if {
+                // `hType.isEq`: the application itself, not reduced.
+                let (f, args) = self.m.st_ref().app_args(ht);
+                args.len() == 3 && self.m.st_ref().is_const_of(f, self.m.k().eq)
+            } {
                 self.assumption_for(id)? || self.refl_for(id, ht)?
             } else if self.m.st_ref().const_name(self.m.st_ref().app_fn(ht)) == Some(heq) {
                 self.assumption_for(id)? || self.refl_for(id, ht)? || self.heq_of_eq_assumption_for(id)?
