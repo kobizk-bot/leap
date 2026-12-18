@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::process::{Child, Command, Stdio};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub(crate) enum Component { Str(String), Num(u64) }
 pub(crate) type WireName = Vec<Component>;
 
@@ -1971,6 +1971,10 @@ impl Worker {
         }
         let names: Vec<Name> = self.absent.drain().collect();
         let retracted = self.retract(env, &names);
+        if !retracted.is_empty() {
+            let reparked: FxHashSet<WireName> = retracted.iter().map(|i| name(st, i.name)).collect();
+            self.refused.retain(|r| !reparked.contains(&r.name));
+        }
         self.kept.parked.extend(retracted);
     }
 
@@ -2010,6 +2014,10 @@ impl Worker {
         });
         if !changed.is_empty() {
             let retracted = self.retract(env, &changed);
+            if !retracted.is_empty() {
+                let reparked: FxHashSet<WireName> = retracted.iter().map(|i| name(st, i.name)).collect();
+                self.refused.retain(|r| !reparked.contains(&r.name));
+            }
             self.kept.parked.extend(retracted);
         }
         self.branch = branch.cloned();

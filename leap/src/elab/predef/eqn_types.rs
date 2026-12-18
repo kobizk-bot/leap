@@ -248,11 +248,21 @@ impl<C: Core> Elab<C> {
             return Ok(Step::Visit(SRes::new(expr, r.proof)));
         }
         if self.match_matcher_app(e, false).is_some() {
-            if let Some(e2) = self.m.reduce_rec_matcher(e)? {
-                return Ok(Step::Visit(SRes::same(e2)));
-            }
-            if let Some(r) = self.rw_matcher_app(e)? {
-                return Ok(Step::Visit(SRes::new(r.expr, r.proof)));
+            // Lean's `withSimpContext` leaves `Meta.Config.zetaDelta` enabled so `reduceRecMatcher?` and
+            // `rwMatcherApp?` unfold local `let` bindings pushed by `simpEqnTelescope` even under `neutralConfig`.
+            let zeta = self.m.enter_zeta_delta(true, Default::default());
+            let r = (|| -> R<Option<Step>> {
+                if let Some(e2) = self.m.reduce_rec_matcher(e)? {
+                    return Ok(Some(Step::Visit(SRes::same(e2))));
+                }
+                if let Some(r) = self.rw_matcher_app(e)? {
+                    return Ok(Some(Step::Visit(SRes::new(r.expr, r.proof))));
+                }
+                Ok(None)
+            })();
+            self.m.exit_zeta_delta(zeta);
+            if let Some(step) = r? {
+                return Ok(step);
             }
         }
         Ok(Step::Continue(None))
@@ -309,10 +319,13 @@ impl<C: Core> Elab<C> {
             let r = self.m.let_to_have(r)?;
             return Ok(Step::Visit(SRes::same(r)));
         }
-        if self.match_matcher_app(e, false).is_some()
-            && let Some(e2) = self.m.reduce_rec_matcher(e)?
-        {
-            return Ok(Step::Visit(SRes::same(e2)));
+        if self.match_matcher_app(e, false).is_some() {
+            let zeta = self.m.enter_zeta_delta(true, Default::default());
+            let r = self.m.reduce_rec_matcher(e);
+            self.m.exit_zeta_delta(zeta);
+            if let Some(e2) = r? {
+                return Ok(Step::Visit(SRes::same(e2)));
+            }
         }
         Ok(Step::Continue(None))
     }

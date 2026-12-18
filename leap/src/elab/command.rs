@@ -459,7 +459,6 @@ impl<C: Core> Elab<C> {
             decl_quotation: self.decl_quotation.take(),
             class_def_checks: std::mem::take(&mut self.class_def_checks),
             inline_marks: std::mem::take(&mut self.inline_marks),
-            extern_decls: std::mem::take(&mut self.extern_decls),
             implemented_by: std::mem::take(&mut self.implemented_by),
             decl_doc_lctx: self.decl_doc_lctx.take(),
             decl_attr_lists: std::mem::take(&mut self.decl_attr_lists),
@@ -473,7 +472,6 @@ impl<C: Core> Elab<C> {
         self.decl_quotation = work.decl_quotation;
         self.class_def_checks = work.class_def_checks;
         self.inline_marks = work.inline_marks;
-        self.extern_decls = work.extern_decls;
         self.implemented_by = work.implemented_by;
         self.decl_doc_lctx = work.decl_doc_lctx;
         self.decl_attr_lists = work.decl_attr_lists;
@@ -486,7 +484,6 @@ impl<C: Core> Elab<C> {
         self.decl_quotation = None;
         self.class_def_checks.clear();
         self.inline_marks.clear();
-        self.extern_decls.clear();
         self.decl_attr_lists.clear();
         self.implemented_by.clear();
         self.decl_doc_lctx = None;
@@ -901,6 +898,8 @@ impl<C: Core> Elab<C> {
         self.dropped_realized.clear();
         self.branch_only_realized.clear();
         self.realized_by.clear();
+        self.realized_kernel_groups.clear();
+        self.realized_kernel_group_of.clear();
         self.realized_consts.clear();
         self.realizations_enabled.clear();
         self.realization_env_len.clear();

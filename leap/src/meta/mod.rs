@@ -3778,9 +3778,9 @@ impl Meta {
     fn floor_since(&self, s: &Saved) -> usize {
         self.unchanged_trail_prefix(s.undo, s.trail)
     }
-    /// The current state as a point.
+    /// The current metavariable state as a point (does not snapshot queued Core warnings).
     pub fn point(&mut self) -> Rc<Point> {
-        let p = Rc::new(Point { saved: self.save(), branch: std::cell::OnceCell::new() });
+        let p = Rc::new(Point { saved: Saved { exponents: None, ..self.save() }, branch: std::cell::OnceCell::new() });
         if self.points.len() == self.points.capacity() {
             self.points.retain(|(_, w)| w.strong_count() > 0);
         }
@@ -3833,7 +3833,7 @@ impl Meta {
             _ => None,
         };
         let below = kept.unwrap_or_else(|| {
-            let q = Rc::new(Point { saved: s.clone(), branch: std::cell::OnceCell::new() });
+            let q = Rc::new(Point { saved: Saved { exponents: None, ..s.clone() }, branch: std::cell::OnceCell::new() });
             self.points.push((s.trail, Rc::downgrade(&q)));
             q
         });

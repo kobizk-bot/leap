@@ -456,9 +456,19 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for r in refusals {
             let name = r.name(self.m.st());
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                self.realized_kernel_groups[gid].checked = Some(false);
+                if self.realized_kernel_groups[gid].reported {
+                    continue;
+                }
+                self.realized_kernel_groups[gid].reported = true;
+            }
             let suppressed = self.suppressed_decls.contains(&name);
             if suppressed {
-                if let Some(i) = consts.iter().position(|c| c.name == name) {
+                if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                    let group = self.realized_kernel_groups[gid].consts.clone();
+                    self.omit_realized_kernel_group(&group, consts);
+                } else if let Some(i) = consts.iter().position(|c| c.name == name) {
                     self.refusal_fallback(&r, name, consts, i);
                 }
                 continue;
@@ -476,6 +486,11 @@ impl<C: Core> Elab<C> {
             out.extend(produced);
             if !has_error {
                 out.push(Rc::new(self.plain_error_message(&reference, format!("(kernel) {}", r.message))));
+            }
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                let group = self.realized_kernel_groups[gid].consts.clone();
+                self.omit_realized_kernel_group(&group, consts);
+                continue;
             }
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
             self.refusal_fallback(&r, name, consts, i);
@@ -516,6 +531,13 @@ impl<C: Core> Elab<C> {
         let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
             let name = r.name(self.m.st());
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                self.realized_kernel_groups[gid].checked = Some(false);
+                if self.realized_kernel_groups[gid].reported {
+                    continue;
+                }
+                self.realized_kernel_groups[gid].reported = true;
+            }
             // Every kernel refusal that reaches this batch reporter counts toward the build's error
             // list, even when its diagnostic is suppressed at reporting time (parse-error
             // suppression, caller-set `suppressElabErrors`, or `Lean.logAt` synthetic-sorry
@@ -524,7 +546,10 @@ impl<C: Core> Elab<C> {
             let suppressed = self.suppressed_decls.contains(&name);
             if suppressed {
                 // Lean's kernel error went to a log that discards it; the declaration still falls back.
-                if let Some(i) = consts.iter().position(|c| c.name == name) {
+                if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                    let group = self.realized_kernel_groups[gid].consts.clone();
+                    self.omit_realized_kernel_group(&group, consts);
+                } else if let Some(i) = consts.iter().position(|c| c.name == name) {
                     self.refusal_fallback(&r, name, consts, i);
                 }
                 continue;
@@ -539,6 +564,11 @@ impl<C: Core> Elab<C> {
             let kernel_messages = std::mem::replace(&mut self.messages, outer);
             logged?;
             self.module_messages.insert_at_kernel_mark(Self::module_lines(&kernel_messages));
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                let group = self.realized_kernel_groups[gid].consts.clone();
+                self.omit_realized_kernel_group(&group, consts);
+                continue;
+            }
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
             self.refusal_fallback(&r, name, consts, i);
         }
@@ -570,6 +600,13 @@ impl<C: Core> Elab<C> {
     fn report_command_kernel_refusal_list(&mut self, refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
         for r in refusals {
             let name = r.name(self.m.st());
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                self.realized_kernel_groups[gid].checked = Some(false);
+                if self.realized_kernel_groups[gid].reported {
+                    continue;
+                }
+                self.realized_kernel_groups[gid].reported = true;
+            }
             let before_errors = self.messages.own_errors();
             if !self.suppressed_decls.contains(&name) {
                 let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
@@ -587,12 +624,28 @@ impl<C: Core> Elab<C> {
                 self.messages.push_suppressed_kernel_refusal(summary);
             }
             let mut consts = std::mem::take(&mut self.effects.consts);
-            if let Some(i) = consts.iter().position(|c| c.name == name) {
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                let group = self.realized_kernel_groups[gid].consts.clone();
+                self.omit_realized_kernel_group(&group, &mut consts);
+            } else if let Some(i) = consts.iter().position(|c| c.name == name) {
                 self.refusal_fallback(&r, name, &mut consts, i);
             }
             self.effects.consts = consts;
         }
         Ok(())
+    }
+
+    /// Omit every constant of a kernel-rejected outermost `realizeConst` group from the kernel environment
+    /// and module constants list (matching Lean 4.37's `Environment.realizeConst`, which leaves `env.checked`
+    /// at the pre-realization kernel environment without adding axioms).
+    fn omit_realized_kernel_group(&mut self, group: &[crate::name::Name], consts: &mut Vec<crate::env::Const>) {
+        let _ = self.m.retract_declarations(group);
+        for &c in group {
+            if self.m.env_get(c).is_some() {
+                self.m.kernel_omit(c);
+            }
+        }
+        consts.retain(|c| !group.contains(&c.name));
     }
 
     /// The refused declaration `consts[i]` replaced as the kernel's refusal `r` says (`addAsAxiom`, `sorry`, dropped).

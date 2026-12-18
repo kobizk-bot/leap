@@ -1186,6 +1186,7 @@ pub struct Exts {
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     class_extension: Option<Ref<'static>>,
     congr_kinds_ext: Option<Ref<'static>>,
+    env_exts_ref_fn: Option<u32>,
     persistent_ext_names: FxHashMap<usize, std::rc::Rc<str>>,
     image_entry_tables: FxHashMap<String, ImageEntryTable>,
     /// The `ModuleData` objects Lean code gets for artifact images ([`artifact_module_data`]): each view's image, level
@@ -4190,7 +4191,7 @@ fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form
                     if rt.host.grind_simprocs.is_reading() {
                         read_grind_constant_slow(rt, name, Some(constant.ref_handle()));
                     }
-                    let o = make_form(rt, constant, form);
+                    let o = super::handles::uncounted(|| make_form(rt, constant, form));
                     rt.host.exts.find_memo.entries[i].forms[form as usize] = Some(State::from(o.clone()));
                     return Ok(o);
                 }
@@ -4201,7 +4202,11 @@ fn find_form<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, form: Form
         if let Some(i) = slot && let Some(o) = rt.host.exts.find_memo.entries[i].forms[form as usize].clone() {
             return Ok(o.into_obj());
         }
-        let o = make_form(rt, constant, form);
+        let o = if slot.is_some() {
+            super::handles::uncounted(|| make_form(rt, constant, form))
+        } else {
+            make_form(rt, constant, form)
+        };
         if let Some(i) = slot {
             rt.host.exts.find_memo.entries[i].forms[form as usize] = Some(State::from(o.clone()));
         }
@@ -4256,7 +4261,11 @@ fn find_form_miss<C: Core>(
     }
     read_grind_constant(rt, name, value.as_ref().map(State::ref_handle));
     let Some(constant) = value.map(Constant::from) else { return Ok(Obj::scalar(0)) };
-    let o = make_form(rt, constant, form);
+    let o = if slot.is_some() {
+        super::handles::uncounted(|| make_form(rt, constant, form))
+    } else {
+        make_form(rt, constant, form)
+    };
     if let Some(i) = slot {
         rt.host.exts.find_memo.entries[i].forms[form as usize] = Some(State::from(o.clone()));
     }
@@ -5093,6 +5102,34 @@ lean_rt::prim! {
         } else {
             with_kernel_environment(rt, checked_env, |rt| {
                 if hidden(rt, checked_env, n) || rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
+                if let Some(&gid) = rt.elab().realized_kernel_group_of.get(&n) {
+                    let status = rt.elab().realized_kernel_groups[gid].checked;
+                    let ok = match status {
+                        Some(ok) => ok,
+                        None => {
+                            let consts = rt.elab().realized_kernel_groups[gid].consts.clone();
+                            let mut all_ok = true;
+                            for c in consts {
+                                if rt.elab().m.find_kernel(c).is_none() {
+                                    all_ok = false;
+                                    break;
+                                }
+                                if rt.elab().m.checked_kernel_replacement(c)
+                                    .map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?
+                                    .is_some()
+                                {
+                                    all_ok = false;
+                                    break;
+                                }
+                            }
+                            rt.elab().realized_kernel_groups[gid].checked = Some(all_ok);
+                            all_ok
+                        }
+                    };
+                    if !ok {
+                        return Ok(Some(Obj::scalar(0)));
+                    }
+                }
                 let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
                 if let Some(c) = replacement {
                     return Ok(Some(c.map_or_else(|| Obj::scalar(0), |c| some_obj(encode_constant_info(&mut rt.host, &c)))));
@@ -6761,7 +6798,7 @@ lean_rt::prim! {
         // `replayKernel` runs each extension's `replay?` on the copied constants: the records of the realizations
         // among them are the result's (a map declaration extension's entries for those names, `congrKindsExt`'s
         // among them), at its epoch, which sees none of the layers holding them (`dest` does not see `new_env`).
-        let realized: Vec<Name> = names.into_iter()
+        let realized: Vec<Name> = names.iter().copied()
             .filter(|n| rt.elab().realized_by.get(n).is_some_and(|r| !r.records.is_empty())).collect();
         if !realized.is_empty() {
             let entered = super::layers::enter(rt);
@@ -6772,8 +6809,107 @@ lean_rt::prim! {
                 bind_record_layer_at(rt, layer, epoch);
             }
         }
-        Ok(with_epoch(rt, checked_env, epoch))
+        let out = with_epoch(rt, checked_env, epoch);
+        let replays = capture_realization_ext_replays(rt, old_env.borrow(), new_env.borrow())?;
+        if !replays.is_empty() {
+            return apply_realization_ext_replays(rt, out, &names, &replays);
+        }
+        Ok(out)
     }
+}
+
+/// Captured Lean `EnvExtension.replay?` delta for an extension modified during a realization or replay.
+#[derive(Clone)]
+pub(super) struct RealizationExtReplay {
+    ext: Obj,
+    replay: Obj,
+    old_state: Obj,
+    new_state: Obj,
+}
+
+fn env_extensions_array<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj> {
+    let f = match rt.host.exts.env_exts_ref_fn {
+        Some(f) => f,
+        None => {
+            let f = super::fun(rt, "_private.Lean.Environment.0.Lean.EnvExtension.envExtensionsRef");
+            rt.host.exts.env_exts_ref_fn = Some(f);
+            f
+        }
+    };
+    let fun: lean_rt::typed::Fun<(), Obj<lean_rt::view::StRef<Any>>> = rt.typed_fn(f);
+    let r = rt.call_fn(fun, ())?;
+    Ok(r.borrow().get_owned())
+}
+
+fn capture_realization_ext_replays<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env1: Ref<'_>) -> R<Vec<RealizationExtReplay>> {
+    let checked0 = Env::of(env0)?;
+    let checked1 = Env::of(env1)?;
+    if lean_states(checked0.exts()) || lean_states(checked1.exts()) {
+        return Ok(Vec::new());
+    }
+    let (v0, v1) = (exts_version(checked0.exts())?, exts_version(checked1.exts())?);
+    if v1 == v0 || v1 == 0 || v1 & (1 << 63) != 0 {
+        return Ok(Vec::new());
+    }
+    let idxs: Vec<usize> = rt.host.exts.versions[v1 - 1].keys().copied()
+        .filter(|&i| realize::version_state(rt, v1, i) != realize::version_state(rt, v0, i))
+        .collect();
+    if idxs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let all_exts = env_extensions_array(rt)?;
+    let all_len = all_exts.borrow().array_size();
+    let mut targets: Vec<(Obj, Obj)> = Vec::new();
+    for i in idxs {
+        if i >= all_len { continue; }
+        let ext = all_exts.borrow().array_get(i);
+        let replay_opt = ext.field(3);
+        if replay_opt.is_scalar() { continue; }
+        targets.push((ext.to_owned(), replay_opt.field(0).to_owned()));
+    }
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    sync_version(rt, v0)?;
+    sync_version(rt, v1)?;
+    let mut out = Vec::with_capacity(targets.len());
+    for (ext, replay) in targets {
+        let old_state = env_state(rt, ext.borrow(), v0, checked0)?.into_obj();
+        let new_state = env_state(rt, ext.borrow(), v1, checked1)?.into_obj();
+        out.push(RealizationExtReplay { ext, replay, old_state, new_state });
+    }
+    Ok(out)
+}
+
+fn apply_realization_ext_replays<C: Core>(
+    rt: &mut Rt<H<C>>, mut env: Obj, made: &[Name], replays: &[RealizationExtReplay],
+) -> R<Obj> {
+    if replays.is_empty() {
+        return Ok(env);
+    }
+    let mut consts_list = Obj::scalar(0);
+    for &c in made.iter().rev() {
+        let cn = super::syntax::lean_name_owned(&mut rt.host, c).erase();
+        consts_list = Obj::ctor(1, [cn, consts_list], 0);
+    }
+    for r in replays {
+        let checked = Env::of(env.borrow())?;
+        if lean_states(checked.exts()) {
+            break;
+        }
+        let v = exts_version(checked.exts())?;
+        sync_version(rt, v)?;
+        let cur = env_state(rt, r.ext.borrow(), v, checked)?.into_obj();
+        let next = rt.apply_obj(
+            r.replay.clone(),
+            [r.old_state.clone(), r.new_state.clone(), consts_list.clone(), cur],
+        )?;
+        let checked = Env::of(env.borrow())?;
+        let new_exts = set_owned_version(rt, checked.exts().to_owned(), r.ext.borrow(), next)?;
+        let owner = rt.tasks.owner_id();
+        env = with_env_kernel(&mut rt.host.exts, owner, env.borrow(), |k| replace_field(k, 3, new_exts));
+    }
+    Ok(env)
 }
 
 /// The index of an `EnvExtension` (borrowed).
@@ -11155,6 +11291,22 @@ fn get_state_unsafe_in<C: Core>(
             rt.fallback_fn((inst, ext, env, async_mode, async_decl, gen_recorded))
         };
     }
+    if !async_mode.is_scalar() && !async_decl.borrow().is_scalar() && checked_env_.engine() {
+        let decl_name = super::syntax::native_name_ref(&mut rt.host, async_decl.borrow());
+        if let Some(real_exts) = rt.host.realization_exts.get(&decl_name).cloned()
+            && !rt.elab().dropped_realized.contains(&decl_name)
+            && rt.elab().m.find(decl_name).is_some()
+        {
+            if lean_states(real_exts.borrow()) {
+                let idx = ext_idx(ext);
+                if idx < real_exts.borrow().array_size() {
+                    return Ok(real_exts.borrow().array_get(idx).to_owned());
+                }
+            } else {
+                return Ok(state_from_array(rt, ext, real_exts.borrow())?.into_obj());
+            }
+        }
+    }
     if reported {
         return get_state_unsafe_reported(rt, inst, ext, checked_env_, async_mode, async_decl);
     }
@@ -13614,6 +13766,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     // first request made, whichever branch asks.
     if let Some(made) = rt.elab().memoized_realization(n) {
         replayed_constants(rt, &made, core_state)?;
+        if let Some(replays) = rt.host.realization_ext_replays.get(&n).cloned() {
+            let cur_env = core_state.get_owned().borrow().env().to_owned();
+            let next_env = apply_realization_ext_replays(rt, cur_env, &made, &replays)?;
+            update_state_environment(rt, core_state, |_, _| next_env)?;
+        }
         // What the realization logged, reported to this request as to the first.
         if let Some(task) = rt.host.realization_snapshots.get(&n).cloned() {
             let replayed = lean_rt::calls::replay_realization_snapshot(rt, core_state.get_owned(), task)?;
@@ -13661,6 +13818,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let prefix = super::syntax::lean_name_owned(&mut rt.host, prefix);
     let nil = Obj::<lean_rt::view::List<lean_rt::view::Nat>>::list_of(std::iter::empty());
     super::boundary::set_core_decl_ngen(rt, core_state, Obj::<lean_rt::views::DeclNameGenerator>::new(prefix, Obj::<lean_rt::view::Nat>::small(1), nil))?;
+    let is_outermost = rt.host.realizing.is_empty();
     rt.host.realizing.push(older.then_some(for_const));
     let info_enabled = std::mem::replace(&mut rt.elab().info.enabled, false);
     let hb = rt.elab().m.enter_realization_heartbeats();
@@ -13740,15 +13898,43 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
         Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase())
     })();
     super::layers::leave_into(rt, layer, core_state)?;
+    let (ext_replays, real_exts) = if realized {
+        let env1 = core_state.get_owned().borrow().env().to_owned();
+        let replays = capture_realization_ext_replays(rt, env0.ref_handle(), env1.borrow())?;
+        let exts = Env::of(env1.borrow()).ok().map(|e| e.exts().to_owned());
+        (replays, exts)
+    } else {
+        (Vec::new(), None)
+    };
     drop(env0);
     // The realization's constants and records, the metadata just taken among them, are its memo.
     if realized {
+        if is_outermost {
+            rt.elab().record_realized_kernel_group(&start);
+        }
+        let fresh: Vec<Name> = if real_exts.is_some() {
+            let e = rt.elab();
+            std::iter::once(n)
+                .chain(e.effects.consts.get(start.consts..).unwrap_or_default().iter().map(|c| c.name))
+                .chain(e.aux_decls.get(start.aux_decls..).unwrap_or_default().iter().map(|d| d.name))
+                .collect()
+        } else {
+            Vec::new()
+        };
         rt.elab().memoize_realization(n, start);
+        if !ext_replays.is_empty() {
+            rt.host.realization_ext_replays.insert(n, ext_replays);
+        }
         let e = rt.elab();
         let made = e.realized_by[&n].consts.clone();
         for &m in made.iter() {
             e.note_realization_owner(m, for_const);
             e.note_realized(m);
+        }
+        if let Some(real_exts) = real_exts {
+            for m in fresh {
+                rt.host.realization_exts.insert(m, real_exts.clone());
+            }
         }
     }
     result

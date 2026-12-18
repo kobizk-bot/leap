@@ -129,6 +129,9 @@ pub struct ActiveRun {
     sref: usize,
     simp_theorems: usize,
     config: usize,
+    /// Local context when the callback entered Lean; nested `Simp.simp`/`Simp.dsimp` under a changed
+    /// local context (e.g. `withExistingLocalDecls` / `Simp.withNewLemmas`) isolates caches.
+    lctx: crate::meta::Ctx,
     ctx: SimpCtx,
 }
 
@@ -1873,6 +1876,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
             sref: e.sref.borrow().addr(),
             simp_theorems: sctx_obj.borrow().simp_theorems().addr(),
             config: sctx_obj.borrow().config().addr(),
+            lctx: c,
             ctx: std::mem::take(ctx),
         });
         boundary::decl_ngen_to_core(rt, e.cs_ref.borrow())?;
@@ -2293,6 +2297,7 @@ lean_rt::prim! {
         {
             return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         }
+        let outer_lctx = ar.lctx;
         let call_depth = ctx.borrow().discharge_depth();
         let call_in_dsimp = ctx.borrow().in_d_simp();
         let mut delta_used = crate::elab::simp_stats::UsedSimps::default();
@@ -2300,7 +2305,7 @@ lean_rt::prim! {
             let outer_depth = std::mem::replace(&mut rctx.discharge_depth, call_depth);
             let outer_in_dsimp = std::mem::replace(&mut rctx.in_dsimp, call_in_dsimp);
             let saved_used = std::mem::take(&mut rctx.stats.used);
-            let saved_cache = (call_depth > outer_depth).then(|| rctx.take_caches());
+            let saved_cache = (call_depth > outer_depth || m.m.lctx() != outer_lctx).then(|| rctx.take_caches());
             let res = m.simp(rctx, e);
             if let Some(cache) = saved_cache {
                 rctx.set_caches(cache);
@@ -2330,6 +2335,7 @@ lean_rt::prim! {
         {
             return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         }
+        let outer_lctx = ar.lctx;
         let call_depth = ctx.borrow().discharge_depth();
         let call_in_dsimp = ctx.borrow().in_d_simp();
         let mut delta_used = crate::elab::simp_stats::UsedSimps::default();
@@ -2337,7 +2343,11 @@ lean_rt::prim! {
             let outer_depth = std::mem::replace(&mut rctx.discharge_depth, call_depth);
             let outer_in_dsimp = std::mem::replace(&mut rctx.in_dsimp, call_in_dsimp);
             let saved_used = std::mem::take(&mut rctx.stats.used);
+            let saved_dsimp = (m.m.lctx() != outer_lctx).then(|| std::mem::take(&mut rctx.dsimp_cache));
             let res = m.dsimp(rctx, e);
+            if let Some(cache) = saved_dsimp {
+                rctx.dsimp_cache = cache;
+            }
             delta_used = std::mem::replace(&mut rctx.stats.used, saved_used);
             rctx.discharge_depth = outer_depth;
             rctx.in_dsimp = outer_in_dsimp;

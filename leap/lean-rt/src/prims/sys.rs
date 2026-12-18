@@ -147,9 +147,13 @@ fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
             std::thread::yield_now();
             continue;
         };
+        // Which thread first forces a shared or persistent thunk depends on scheduling, so its evaluation
+        // does not count toward that thread's heartbeats (Lean 4.37 `lean_thunk_get_core`, object.cpp:558-571).
+        let beats = H::heartbeats(rt);
         // The application consumes its reference to the closure. Keep one to restore on a runtime trap.
         let result = rt.apply_obj::<Obj>(function.clone(), [Obj::scalar(0)])
             .and_then(|value| retain_stored(rt, value, bx(0) as usize));
+        H::set_heartbeats(rt, beats);
         match result {
             Ok(value) => return Ok(thunk.thunk_publish_shared_value(value)),
             Err(error) => {
