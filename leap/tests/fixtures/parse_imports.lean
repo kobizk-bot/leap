@@ -8,7 +8,7 @@ open Lean in
       "import A.«B.C».D\nimport A.«B.C».α\nimport A.«B.C».3", "import A.B\nimport A.",
       "import A\npublic import B", "import A.«β", "import 1", "import", "/-",
       "/-/-/ import A", "import A\n/-", "/- a -", "import A /-", "public\timport A",
-      "import A\ndef x := 1", "import A\ndef y := 2", "import A.B", "import A.C",
+      "import A\ndef x := 1", "import A\ndef x := 2", "import A\ndef y := 2", "import A.B", "import A.C",
       "module\npublic meta imporX A", "module\npublic meta import A",
       "module\nimport allFoo", "module\nprelude\npublic section"] do
     let s := ParseImports.main input (ParseImports.whitespace input {})

@@ -2471,6 +2471,17 @@ HOME_NAME=la-scratch la_run_lean la-scr-noimp-warm "$w/la-scratch" ScratchNoImp.
 HOME_NAME=la-scratch la_run_lean la-scr-wimp-warm "$w/la-scratch" ScratchWithImp.lean; c_la_swiw=$?
 HOME_NAME=la-scratch la_run_lean la-scr-hb-noimp "$w/la-scratch" ScratchHbNoImp.lean; c_la_shni=$?
 HOME_NAME=la-scratch la_run_lean la-scr-hb-wimp "$w/la-scratch" ScratchHbWithImp.lean; c_la_shwi=$?
+# An incomplete import in a scratch file gets Lake's scanner error or Lean's parser error.
+printf 'import' > "$w/la-scratch/BadImport.lean"
+if ! HOME_NAME=la-scratch la_run_lean la-bad-import "$w/la-scratch" BadImport.lean &&
+   grep -Fxq 'error: BadImport.lean:1:6: unexpected end of input' "$out/la-bad-import.log" &&
+   ! (cd "$w/la-scratch" && HOME="$w/home-la-scratch" PATH="$TC:$PATH" \
+     bash -c 'exec -a leap "$0" env lean BadImport.lean' "$BIN") > "$out/la-raw-import.log" 2>&1 &&
+   grep -Fq 'unexpected end of input; expected identifier' "$out/la-raw-import.log"; then
+  row scratch-import 1 "Lake and raw Lean diagnostics"
+else
+  row scratch-import 0 "see la-bad-import.log and la-raw-import.log"
+fi
 # True standalone outside any Lake workspace must keep default 200k / no workspace options.
 HOME_NAME=la-standalone la_run_lean la-standalone-1 "$w/la-standalone" PureStandalone.lean; c_la_std=$?
 
