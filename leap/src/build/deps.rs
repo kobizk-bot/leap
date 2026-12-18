@@ -425,6 +425,16 @@ impl DependencySet {
         *h.finalize().as_bytes()
     }
 
+    /// Each module's direct imports as `(index, public, all, meta)` tuples in build order.
+    pub fn import_edges(&self) -> Vec<Vec<(u32, bool, bool, bool)>> {
+        let index: rustc_hash::FxHashMap<&str, u32> = self.names().enumerate().map(|(k, n)| (n, k as u32)).collect();
+        self.modules.iter().enumerate().map(|(k, a)| a.header.direct.iter().map(|d| {
+            let j = *index.get(d.module.as_str()).unwrap_or_else(|| panic!("{} imports {}, which its dependency set lacks", a.header.module, d.module));
+            assert!((j as usize) < k, "{} imports {}, which comes later in its dependency set", a.header.module, d.module);
+            (j, d.public, d.all, d.meta)
+        }).collect()).collect()
+    }
+
     /// Each module's imports, as build-order indices with `imports.txt`'s flags: its header's direct imports.
     pub fn imports(&self) -> Vec<Vec<(usize, String)>> {
         let index: rustc_hash::FxHashMap<&str, usize> = self.names().enumerate().map(|(k, n)| (n, k)).collect();

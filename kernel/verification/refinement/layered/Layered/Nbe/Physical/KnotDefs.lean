@@ -47,7 +47,7 @@ def Post.Engine_whnf_walk (W : World) (x : In Engine.whnf_walk.index) (w : Out E
 
 /-- `whnf_walk_loop0` satisfies `WhnfWalkLoop0Spec` at one call. -/
 def Post.Engine_whnf_walk_loop0 (W : World) (x : In Engine.whnf_walk_loop0.index) (w : Out Engine.whnf_walk_loop0.index) : Prop :=
-  WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 => point x w (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7)))
+  WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => point x w (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)))
 
 /-- `step` satisfies `StepSpec` at one call. -/
 def Post.Engine_step (W : World) (x : In Engine.step.index) (w : Out Engine.step.index) : Prop :=
@@ -707,7 +707,7 @@ theorem of_post.Engine_whnf_walk {W : World} {F : In Engine.whnf_walk.index → 
 
 theorem post_of.Engine_whnf_walk_loop0 {W : World} {F : In Engine.whnf_walk_loop0.index → Core pureSignature (Out Engine.whnf_walk_loop0.index)}
     {q mid : Cursor pureSignature} {x : In Engine.whnf_walk_loop0.index} {w : Out Engine.whnf_walk_loop0.index}
-    (hS : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 => atCursor F q (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7)))) (hF : F x q = ok (w, mid)) : Post.Engine_whnf_walk_loop0 W x w := by
+    (hS : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => atCursor F q (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)))) (hF : F x q = ok (w, mid)) : Post.Engine_whnf_walk_loop0 W x w := by
   unfold Post.Engine_whnf_walk_loop0 WhnfWalkLoop0Spec at *
   intros
   rename_i hp
@@ -718,7 +718,7 @@ theorem post_of.Engine_whnf_walk_loop0 {W : World} {F : In Engine.whnf_walk_loop
 
 theorem of_post.Engine_whnf_walk_loop0 {W : World} {F : In Engine.whnf_walk_loop0.index → Core pureSignature (Out Engine.whnf_walk_loop0.index)}
     {q : Cursor pureSignature}
-    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.whnf_walk_loop0.index x w) : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 => atCursor F q (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7))) := by
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.whnf_walk_loop0.index x w) : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => atCursor F q (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10))) := by
   unfold WhnfWalkLoop0Spec
   intros
   rename_i hfn

@@ -30,8 +30,14 @@ const MISSING_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
 /// The key of package `package` at revision `rev`, whose own manifest pins the packages `pinned` (name and revision),
 /// built over the base set `base` (its key) by this binary.
 pub(crate) fn key(base: &Hash, package: &str, rev: &str, pinned: &[(String, String)]) -> Hash {
+    key_of(env!("LEAP_BUILD_ID"), base, package, rev, pinned)
+}
+
+/// [`key`] for the binary of build identity `build_id`, which release/cache-key.py computes too: the release server
+/// checks an archive's key with it, from the release's metadata (`leap-elab cache-identity`).
+fn key_of(build_id: &str, base: &Hash, package: &str, rev: &str, pinned: &[(String, String)]) -> Hash {
     let mut h = blake3::Hasher::new_derive_key("leap dependency cache v1");
-    h.update(env!("LEAP_BUILD_ID").as_bytes());
+    h.update(build_id.as_bytes());
     h.update(base);
     let mut pinned = pinned.to_vec();
     pinned.sort();
@@ -605,5 +611,13 @@ mod tests {
         assert_ne!(a, key(&[2; 32], "mathlib", "r1", &pins(&[("batteries", "b1"), ("aesop", "a1")])));
         let manifest = r#"{"packages": [{"name": "batteries", "rev": "b1", "type": "git"}, {"name": "local", "type": "path"}]}"#;
         assert_eq!(pinned(manifest).unwrap(), pins(&[("batteries", "b1")]));
+    }
+
+    /// release/cache-key.py computes the same key: its VECTOR.
+    #[test]
+    fn key_matches_cache_key_py() {
+        let pins = |p: &[(&str, &str)]| p.iter().map(|(n, r)| (n.to_string(), r.to_string())).collect::<Vec<_>>();
+        let k = key_of("test-build", &[1; 32], "mathlib", "r1", &pins(&[("batteries", "b1"), ("aesop", "a1")]));
+        assert_eq!(crate::artifact::hex(&k), "75b4caedf709636bf27b93b018e90536272e9fc8cae1b3a327e5303a40b54a33");
     }
 }

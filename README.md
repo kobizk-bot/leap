@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/zksecurity/leap/main/install.sh | s
 leap build
 ```
 
-For Mathlib projects, run `leap cache get` to fetch Leap's prebuilt dependency cache.
+Run `leap cache get` to fetch your dependencies prebuilt from Leap's binary cache. It holds the packages in [`release/cached-packages.txt`](release/cached-packages.txt), Mathlib among them; to get another package cached, see [binary cache](release/README.md#binary-cache).
 
 Leap has its own LSP that is compatible with the popular Lean4 VS code extension, see [editor setup](https://github.com/zksecurity/leap/blob/main/.agents/skills/leap/SKILL.md#language-server-and-editor-setup).
 

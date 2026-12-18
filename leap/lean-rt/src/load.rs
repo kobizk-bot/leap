@@ -51,6 +51,33 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     }
     let start_mod = prefix.as_ref().map_or(0, |p| p.modules);
     let start_fn = prefix.as_ref().map_or(0, |p| p.fns);
+    // Individual `.oleap` regions are mapped with `MADV_RANDOM`, which disables kernel readahead
+    // and turns a cold uncached IR scan into serial single-page faults. Prefetch concurrently first.
+    if im.modules().len().saturating_sub(start_mod) >= 32 {
+        let ranges: Vec<region::RegionRange> = im.modules()[start_mod..]
+            .iter()
+            .flat_map(|m| m.ir.undisplaced_range().into_iter().chain(m.ir_sig.and_then(|s| s.undisplaced_range())))
+            .collect();
+        if ranges.len() >= 16 {
+            let workers = std::thread::available_parallelism().map_or(1, usize::from).clamp(1, 8);
+            if workers > 1 {
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                std::thread::scope(|scope| {
+                    for _ in 0..workers {
+                        scope.spawn(|| loop {
+                            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&r) = ranges.get(idx) else { break };
+                            r.prefetch();
+                        });
+                    }
+                });
+            } else {
+                for r in &ranges {
+                    r.prefetch();
+                }
+            }
+        }
+    }
     let marked = |i: usize| first.get(i).copied().unwrap_or(false);
     for pass in [true, false] {
         for (i, m) in im.modules().iter().enumerate().skip(start_mod) {

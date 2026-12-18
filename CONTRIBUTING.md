@@ -8,3 +8,7 @@ Open a pull request against `main`. When the PR's branch is in this repository, 
 A performance regression fails the second check when both the medians and at least three pairs exceed both thresholds. Wall time must grow by more than 10% and 50 ms. Memory must grow by more than 3% and 16 MiB. Ask the maintainer for the raw measurements or additional failure diagnostics.
 
 [POLICIES.md](POLICIES.md) covers how leap is versioned and branched and what compatibility with Lean means for a change.
+
+# Cached packages
+
+`leap cache get` serves the packages listed in [`release/cached-packages.txt`](release/cached-packages.txt). To get a package cached, open a pull request that adds its line there. [release/README.md](release/README.md#binary-cache) explains what the line holds, what the builder does and when the cache appears.

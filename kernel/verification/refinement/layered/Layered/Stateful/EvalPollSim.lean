@@ -333,10 +333,11 @@ theorem outEqModToken_conv_pis_call_mut
     OutEqModToken Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index w₁ w₂ = ConvPisCallMutOutRel w₁ w₂ := rfl
 
 theorem outEqModToken_whnf_walk_loop0_inl
-    (e₁ e₂ : nbe.Engine) (v₁ v₂ : nbe.V)
+    (e₁ e₂ : nbe.Engine) (v₁ v₂ t₁ t₂ : nbe.V) (p₁ p₂ st₁ st₂ : Usize)
     (sv₁ sv₂ : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) (d₁ d₂ : U32) :
-    OutEqModToken Engine.whnf_walk_loop0.index (.inl (e₁, v₁, sv₁, d₁)) (.inl (e₂, v₂, sv₂, d₂)) =
-      (EngineEqModToken e₁ e₂ ∧ v₁ = v₂ ∧ sv₁ = sv₂ ∧ d₁ = d₂) := rfl
+    OutEqModToken Engine.whnf_walk_loop0.index (.inl (e₁, v₁, t₁, p₁, st₁, sv₁, d₁))
+        (.inl (e₂, v₂, t₂, p₂, st₂, sv₂, d₂)) =
+      (EngineEqModToken e₁ e₂ ∧ v₁ = v₂ ∧ t₁ = t₂ ∧ p₁ = p₂ ∧ st₁ = st₂ ∧ sv₁ = sv₂ ∧ d₁ = d₂) := rfl
 
 theorem outEqModToken_probe_spines_loop_inl (b₁ b₂ : Bool) (e₁ e₂ : nbe.Engine) :
     OutEqModToken Engine.probe_spines_loop.index (.inl (b₁, e₁)) (.inl (b₂, e₂)) =

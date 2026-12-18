@@ -635,6 +635,16 @@ private meta partial def proveTrivRecOut (ty s x : Expr) : MetaM (Option Expr) :
 
 /-- Prove `RecOutStrict.holds strict e` / `HasRecMode strict e` / `nv = .Recorded` / `wn = none` /
 `ab = false` / `pr = none` from local hypotheses, including probe weakening & restoration. -/
+theorem hasRecMode_of_probe_is_some {strict : Bool} {en en' : nbe.Engine}
+    (hrec : HasRecMode strict en')
+    (hsome : core.option.Option.is_some en'.probe = true)
+    (hnv : en.native = .Recorded) (hwn : en.wanted = none) :
+    HasRecMode strict en :=
+  ⟨hnv, hwn, fun hs => by
+    have hpr := (hrec.2.2 hs).2
+    rw [hpr] at hsome
+    cases hsome⟩
+
 meta partial def proveRecStrict (goal : Expr) : MetaM (Option Expr) := do
   let goal0 := goal.consumeMData.headBeta
   if goal0.isAppOf ``RecOutStrict.holds then
@@ -764,6 +774,15 @@ meta partial def proveRecStrict (goal : Expr) : MetaM (Option Expr) := do
             let p2 ← mkEqTrans eqPr (mkProj ``And 1 hBoth)
             mkLambdaFVars #[hs] (← mkAppM ``And.intro #[p1, p2])
           return some (← mkAppOptM ``hasRecMode_of_fields #[some gStrict, some gEn, some pNv, some pWn, some pImp])
+    -- Try contradiction from `core.option.Option.is_some en'.probe = true` (cannot happen when `strict = true`)!
+    for (e, s, en') in recHyps do
+      if ← withReducible (isDefEq s gStrict) then
+        let pr' ← mkProjection en' `probe
+        let isSomeTy ← mkEq (← mkAppM ``core.option.Option.is_some #[pr']) (mkConst ``Bool.true)
+        for (hsome, hsomeTy) in hyps do
+          if ← withReducible (isDefEq hsomeTy isSomeTy) then
+            return some (← mkAppOptM ``hasRecMode_of_probe_is_some
+              #[some gStrict, some gEn, some en', some e, some hsome, some pNv, some pWn])
   return none
 where
   proveEqFromHyps (hyps : Array (Expr × Expr)) (eqGoal : Expr) : MetaM (Option Expr) := do

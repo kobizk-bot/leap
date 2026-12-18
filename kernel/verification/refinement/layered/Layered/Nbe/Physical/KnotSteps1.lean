@@ -71,9 +71,9 @@ theorem step.Engine_whnf_walk_loop0 {W : World} {o : Option InputId} (x : In Eng
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 => atCursor
+  have hS : WhnfWalkLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => atCursor
       (fun arg => (Engine.whnf_walk_loop0.member arg).evalWith cc (Engine.whnf_walk_loop0.member arg).entry) q
-      (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7))) :=
+      (show In Engine.whnf_walk_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10))) :=
     Layered.Nbe.Physical.whnf_walk_loop0_stepP
       hpre
       (fun q hq => of_post.Engine_step (fun x w mid h => (hcc Engine.step.index x q w mid h).2 hq))
