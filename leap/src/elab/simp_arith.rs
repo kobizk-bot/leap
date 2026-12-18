@@ -471,20 +471,24 @@ impl<C: Core> Elab<C> {
             ("Nat.le", 2) => Some(mk(self, false, args[0], args[1], false, atoms)),
             ("Nat.lt", 2) => Some(mk(self, false, args[0], args[1], true, atoms)),
             ("LE.le", 4) => {
+                let ty = self.cleanup_annotations(args[0]);
                 let i = self.nat_inst("le");
-                self.is_nat_inst(args[1], i).then(|| mk(self, false, args[2], args[3], false, atoms))
+                (self.is_const_named(ty, "Nat") && self.is_nat_inst(args[1], i)).then(|| mk(self, false, args[2], args[3], false, atoms))
             }
             ("LT.lt", 4) => {
+                let ty = self.cleanup_annotations(args[0]);
                 let i = self.nat_inst("lt");
-                self.is_nat_inst(args[1], i).then(|| mk(self, false, args[2], args[3], true, atoms))
+                (self.is_const_named(ty, "Nat") && self.is_nat_inst(args[1], i)).then(|| mk(self, false, args[2], args[3], true, atoms))
             }
             ("GE.ge", 4) => {
+                let ty = self.cleanup_annotations(args[0]);
                 let i = self.nat_inst("le");
-                self.is_nat_inst(args[1], i).then(|| mk(self, false, args[3], args[2], false, atoms))
+                (self.is_const_named(ty, "Nat") && self.is_nat_inst(args[1], i)).then(|| mk(self, false, args[3], args[2], false, atoms))
             }
             ("GT.gt", 4) => {
+                let ty = self.cleanup_annotations(args[0]);
                 let i = self.nat_inst("lt");
-                self.is_nat_inst(args[1], i).then(|| mk(self, false, args[3], args[2], true, atoms))
+                (self.is_const_named(ty, "Nat") && self.is_nat_inst(args[1], i)).then(|| mk(self, false, args[3], args[2], true, atoms))
             }
             _ => None,
         }
@@ -673,7 +677,7 @@ impl<C: Core> Elab<C> {
         let ce = self.lcnstr_to_expr(&c);
         let refl = self.eager_refl_true();
         if unsat || valid {
-            let (r, thm) = if unsat { ("False", "Nat.Internal.Linear.ExprCnstr.eq_false_of_isUnsat") } else { ("True", "Nat.Internal.Linear.ExprCnstr.eq_true_of_isValid") };
+            let (r, thm) = if unsat { ("False", "Nat.Internal.Linear.ExprCnstr.eq_false_of_isUnsat_k") } else { ("True", "Nat.Internal.Linear.ExprCnstr.eq_true_of_isValid_k") };
             let r = self.mk_const_app(r, &[], &[]);
             let p = self.mk_const_app(thm, &[], &[cx, ce, refl]);
             let h = self.prop_hint(p, lhs, r);
@@ -685,7 +689,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         let ce2 = self.lcnstr_to_expr(&c2);
-        let p = self.mk_const_app("Nat.Internal.Linear.ExprCnstr.eq_of_toNormPoly_eq", &[], &[cx, ce, ce2, refl]);
+        let p = self.mk_const_app("Nat.Internal.Linear.ExprCnstr.eq_of_toNormPoly_eq_k", &[], &[cx, ce, ce2, refl]);
         let h = self.prop_hint(p, lhs, r);
         Ok(Some((r, h)))
     }
@@ -755,7 +759,7 @@ impl<C: Core> Elab<C> {
         let cx = self.context_expr(&atoms);
         let (le, le2) = (self.lexpr_to_expr(&e), self.lexpr_to_expr(&e2));
         let refl = self.eager_refl_true();
-        let p = self.mk_const_app("Nat.Internal.Linear.Expr.eq_of_toNormPoly_eq", &[], &[cx, le, le2, refl]);
+        let p = self.mk_const_app("Nat.Internal.Linear.Expr.eq_of_toNormPoly_eq_k", &[], &[cx, le, le2, refl]);
         let l = self.lexpr_to_arith(&atoms, &e);
         let r = self.lexpr_to_arith(&atoms, &e2);
         let nat = self.mk_const_app("Nat", &[], &[]);
@@ -1186,10 +1190,10 @@ impl<C: Core> Elab<C> {
         let (a, b, lt) = match (h.as_str(), args.len()) {
             ("Int.le", 2) => (args[0], args[1], false),
             ("Int.lt", 2) => (args[0], args[1], true),
-            ("LE.le", 4) if self.is_int_inst(args[1], IntInst::Le) => (args[2], args[3], false),
-            ("LT.lt", 4) if self.is_int_inst(args[1], IntInst::Lt) => (args[2], args[3], true),
-            ("GE.ge", 4) if self.is_int_inst(args[1], IntInst::Le) => (args[3], args[2], false),
-            ("GT.gt", 4) if self.is_int_inst(args[1], IntInst::Lt) => (args[3], args[2], true),
+            ("LE.le", 4) if { let ty = self.cleanup_annotations(args[0]); self.is_const_named(ty, "Int") } && self.is_int_inst(args[1], IntInst::Le) => (args[2], args[3], false),
+            ("LT.lt", 4) if { let ty = self.cleanup_annotations(args[0]); self.is_const_named(ty, "Int") } && self.is_int_inst(args[1], IntInst::Lt) => (args[2], args[3], true),
+            ("GE.ge", 4) if { let ty = self.cleanup_annotations(args[0]); self.is_const_named(ty, "Int") } && self.is_int_inst(args[1], IntInst::Le) => (args[3], args[2], false),
+            ("GT.gt", 4) if { let ty = self.cleanup_annotations(args[0]); self.is_const_named(ty, "Int") } && self.is_int_inst(args[1], IntInst::Lt) => (args[3], args[2], true),
             _ => return Ok(None),
         };
         let a = self.int_to_linear(a, atoms)?;
@@ -1200,7 +1204,11 @@ impl<C: Core> Elab<C> {
     /// `Int`'s `ToLinear.dvdCnstr?`: `k ∣ b` over `Int` with a numeral `k`.
     fn int_dvd_cnstr(&mut self, e: Expr, atoms: &mut Vec<Expr>) -> R<Option<(BigInt, IExpr)>> {
         let (h, args) = self.int_head(e);
-        if h != "Dvd.dvd" || args.len() != 4 || !self.is_int_inst(args[1], IntInst::Dvd) {
+        if h != "Dvd.dvd" || args.len() != 4 {
+            return Ok(None);
+        }
+        let ty = self.cleanup_annotations(args[0]);
+        if !self.is_const_named(ty, "Int") || !self.is_int_inst(args[1], IntInst::Dvd) {
             return Ok(None);
         }
         let k = crate::or_none!(self.lin_int_value(args[2])?);
@@ -1334,12 +1342,9 @@ impl<C: Core> Elab<C> {
         let p = a.clone().sub(b.clone()).norm();
         let (ra, rb) = (self.iexpr_reflect(&a), self.iexpr_reflect(&b));
         if p.is_unsat_eq() || p.is_valid_eq() {
-            let (r, thm) = if p.is_unsat_eq() { ("False", "eq_eq_false") } else { ("True", "eq_eq_true") };
+            let (r, thm) = if p.is_unsat_eq() { ("False", "eq_eq_false_k") } else { ("True", "eq_eq_true_k") };
             let r = self.mk_const_app(r, &[], &[]);
             return Ok(Some((r, self.int_cert(thm, &atoms, &[ra, rb], e, r))));
-        }
-        if p.to_expr() == a && b == IExpr::Num(BigInt::zero()) {
-            return Ok(None);
         }
         let one = BigInt::one();
         if let [(k1, x), (k2, y)] = &p.mons[..]
@@ -1352,7 +1357,7 @@ impl<C: Core> Elab<C> {
                 return Ok(None);
             }
             let (x, y) = (self.mk_nat_lit(*x), self.mk_nat_lit(*y));
-            return Ok(Some((r, self.int_cert("norm_eq_var", &atoms, &[ra, rb, x, y], e, r))));
+            return Ok(Some((r, self.int_cert("norm_eq_var_k", &atoms, &[ra, rb, x, y], e, r))));
         }
         if let [(k1, x)] = &p.mons[..]
             && k1.is_one()
@@ -1363,14 +1368,19 @@ impl<C: Core> Elab<C> {
                 return Ok(None);
             }
             let x = self.mk_nat_lit(*x);
-            return Ok(Some((r, self.int_cert("norm_eq_var_const", &atoms, &[ra, rb, x, k], e, r))));
+            return Ok(Some((r, self.int_cert("norm_eq_var_const_k", &atoms, &[ra, rb, x, k], e, r))));
+        }
+        // The equation is already of the form `p = 0`. This check must come after the `x = y` and
+        // `x = k` cases, which also apply to equations of that form.
+        if p.to_expr() == a && b == IExpr::Num(BigInt::zero()) {
+            return Ok(None);
         }
         let k = p.gcd_coeffs_nat();
         if k.is_one() {
             let (d, z) = (self.ipoly_denote(&atoms, &p), self.mk_int_lit(&BigInt::zero()));
             let r = self.mk_int_eq(d, z);
             let rp = self.ipoly_reflect(&p);
-            return Ok(Some((r, self.int_cert("norm_eq", &atoms, &[ra, rb, rp], e, r))));
+            return Ok(Some((r, self.int_cert("norm_eq_k", &atoms, &[ra, rb, rp], e, r))));
         }
         let kl = self.mk_int_lit(&k);
         if emod(&p.k, &k).is_zero() {
@@ -1378,10 +1388,10 @@ impl<C: Core> Elab<C> {
             let (d, z) = (self.ipoly_denote(&atoms, &p), self.mk_int_lit(&BigInt::zero()));
             let r = self.mk_int_eq(d, z);
             let rp = self.ipoly_reflect(&p);
-            return Ok(Some((r, self.int_cert("norm_eq_coeff", &atoms, &[ra, rb, rp, kl], e, r))));
+            return Ok(Some((r, self.int_cert("norm_eq_coeff_k", &atoms, &[ra, rb, rp, kl], e, r))));
         }
         let r = self.mk_const_app("False", &[], &[]);
-        Ok(Some((r, self.int_cert("eq_eq_false_of_divCoeff", &atoms, &[ra, rb, kl], e, r))))
+        Ok(Some((r, self.int_cert("eq_eq_false_of_divCoeff_k", &atoms, &[ra, rb, kl], e, r))))
     }
 
     /// Lean's `Int.simpLe?`; `check_if_modified` leaves a `≤` already in normal form alone.
@@ -1396,7 +1406,7 @@ impl<C: Core> Elab<C> {
         let p = a.clone().sub(b.clone()).norm();
         let (ra, rb) = (self.iexpr_reflect(&a), self.iexpr_reflect(&b));
         if p.is_unsat_le() || p.is_valid_le() {
-            let (r, thm) = if p.is_unsat_le() { ("False", "le_eq_false") } else { ("True", "le_eq_true") };
+            let (r, thm) = if p.is_unsat_le() { ("False", "le_eq_false_k") } else { ("True", "le_eq_true_k") };
             let r = self.mk_const_app(r, &[], &[]);
             return Ok(Some((r, self.int_cert(thm, &atoms, &[ra, rb], e, r))));
         }
@@ -1408,14 +1418,14 @@ impl<C: Core> Elab<C> {
             let (d, z) = (self.ipoly_denote(&atoms, &p), self.mk_int_lit(&BigInt::zero()));
             let r = self.mk_int_le(d, z);
             let rp = self.ipoly_reflect(&p);
-            return Ok(Some((r, self.int_cert("norm_le", &atoms, &[ra, rb, rp], e, r))));
+            return Ok(Some((r, self.int_cert("norm_le_k", &atoms, &[ra, rb, rp], e, r))));
         }
         let tight = !emod(&p.k, &k).is_zero();
         let p = p.div(&k);
         let (d, z) = (self.ipoly_denote(&atoms, &p), self.mk_int_lit(&BigInt::zero()));
         let r = self.mk_int_le(d, z);
         let (rp, kl) = (self.ipoly_reflect(&p), self.mk_int_lit(&k));
-        let thm = if tight { "norm_le_coeff_tight" } else { "norm_le_coeff" };
+        let thm = if tight { "norm_le_coeff_tight_k" } else { "norm_le_coeff_k" };
         Ok(Some((r, self.int_cert(thm, &atoms, &[ra, rb, rp, kl], e, r))))
     }
 
@@ -1475,7 +1485,7 @@ impl<C: Core> Elab<C> {
         let rl = self.iexpr_reflect(&le);
         if !emod(&p.k, &g).is_zero() {
             let r = self.mk_const_app("False", &[], &[]);
-            return Ok(Some((r, self.int_cert("dvd_eq_false", &atoms, &[dl, rl], lhs, r))));
+            return Ok(Some((r, self.int_cert("dvd_eq_false_k", &atoms, &[dl, rl], lhs, r))));
         }
         let p = p.div(&g);
         let d2 = ediv(&d, &g);
@@ -1486,10 +1496,10 @@ impl<C: Core> Elab<C> {
         let rhs = self.mk_int_dvd(d2l, pd);
         let rp = self.ipoly_reflect(&p);
         let h = if g.is_one() {
-            self.int_cert("norm_dvd", &atoms, &[dl, rl, rp], lhs, rhs)
+            self.int_cert("norm_dvd_k", &atoms, &[dl, rl, rp], lhs, rhs)
         } else {
             let gl = self.mk_int_lit(&g);
-            self.int_cert("norm_dvd_gcd", &atoms, &[dl, rl, d2l, rp, gl], lhs, rhs)
+            self.int_cert("norm_dvd_gcd_k", &atoms, &[dl, rl, d2l, rp, gl], lhs, rhs)
         };
         Ok(Some((rhs, h)))
     }
@@ -1506,7 +1516,7 @@ impl<C: Core> Elab<C> {
         let (re, rp) = (self.iexpr_reflect(&e), self.ipoly_reflect(&p));
         let cx = self.int_context_expr(&atoms);
         let refl = self.eager_refl_true();
-        let h = self.mk_const_app("Int.Internal.Linear.Expr.eq_of_norm_eq", &[], &[cx, re, rp, refl]);
+        let h = self.mk_const_app("Int.Internal.Linear.Expr.eq_of_norm_eq_k", &[], &[cx, re, rp, refl]);
         let lhs = self.iexpr_denote(&atoms, &e);
         let rhs = self.ipoly_denote(&atoms, &p);
         let eq = self.mk_int_eq(lhs, rhs);
