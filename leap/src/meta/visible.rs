@@ -574,7 +574,7 @@ impl Meta {
             }
             // An answer found before the constant existed is still valid; others may have unfolded it, or not.
             if self.xcache.red_version == red_before {
-                let cut = self.env.index_of(*name).unwrap_or_else(|| self.env.len());
+                let cut = self.earliest_const_index(*name);
                 self.xcache.keep_older_than(cut);
             } else {
                 self.xcache.clear_answers();
@@ -621,8 +621,35 @@ impl Meta {
             self.info.enter_simp(false);
         }
         for r in other {
-            self.apply_entry(r);
+            self.apply_overlay_entry(r);
         }
+    }
+
+    /// Earliest index in `self.env` ever assigned to `name` (across repeated rolled-back copies), or `self.env.len()`.
+    pub(crate) fn earliest_const_index(&self, name: Name) -> usize {
+        self.env.copies(name)
+            .and_then(|cs| cs.iter().copied().min().map(|i| i as usize))
+            .or_else(|| self.env.index_of(name))
+            .unwrap_or_else(|| self.env.len())
+    }
+
+    /// Apply a temporary overlay record from `enter_entries`: reducibility records update `overlay_red_changes`
+    /// and `overlay_red_hash` without pruning `xcache` (so entries created inside an overlay survive across calls).
+    pub(crate) fn apply_overlay_entry(&mut self, r: &crate::record::Record) {
+        if let crate::record::Record::Reducibility { name, status, scope } = r {
+            self.environment_generation += 1;
+            let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
+            crate::elab::lean_meta::note_record(&self.st.names, r);
+            self.info.add_record(&mut self.st.names, r, module);
+            let red = crate::info::Red::from_record(status);
+            if scope.is_none() && crate::core::Core::module_of(self, *name).is_some() {
+                self.info.red.add_extra(None, *name, red);
+            }
+            self.push_overlay_reducibility(&[(*name, red)]);
+            self.reducibility_overlay_changed();
+            return;
+        }
+        self.apply_entry(r);
     }
 
     pub(crate) fn reducibility_view_changed(&mut self) {

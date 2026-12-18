@@ -164,7 +164,7 @@ impl Meta {
     fn layer_xcache(&self, t: &Take) -> super::xcache::XCache {
         match t {
             Take::Entry(Record::Reducibility { name, .. }) => {
-                let cut = self.env.index_of(*name).unwrap_or_else(|| self.env.len());
+                let cut = self.earliest_const_index(*name);
                 let mut kept = self.xcache.clone();
                 kept.keep_older_than(cut);
                 kept
@@ -233,7 +233,7 @@ impl Meta {
                 if !hidden.sees(*layer) || !take_affects_synth(t) { continue; }
                 match (t, &mut layered) {
                     (Take::Entry(Record::Reducibility { name, .. }), Some(kept)) => {
-                        let cut = self.env.index_of(*name).unwrap_or_else(|| self.env.len());
+                        let cut = self.earliest_const_index(*name);
                         kept.keep_older_than(cut);
                     }
                     (Take::Entry(Record::UnificationHint { .. }), Some(kept)) => {

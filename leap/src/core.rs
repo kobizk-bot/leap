@@ -1281,7 +1281,7 @@ impl Core for Meta {
     }
     fn note_aux_reducibility(&mut self, name: Name, red_before: u64) {
         if self.xcache.red_version == red_before {
-            let cut = self.env.index_of(name).unwrap_or_else(|| self.env.len());
+            let cut = self.earliest_const_index(name);
             self.xcache.keep_older_than(cut);
             self.xcache.red_version = self.info.red.version();
         }
@@ -1289,7 +1289,7 @@ impl Core for Meta {
     fn reconcile_aux_reducibility(&mut self, red_before: u64, changed: &[Name]) {
         if self.xcache.red_version == red_before {
             for &name in changed {
-                let cut = self.env.index_of(name).unwrap_or_else(|| self.env.len());
+                let cut = self.earliest_const_index(name);
                 self.xcache.keep_older_than(cut);
             }
             self.xcache.red_version = self.info.red.version();
@@ -1410,6 +1410,7 @@ impl Core for Meta {
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         let (hidden, journal_xcache) = self.close_entry_journal(self.overlay_entries.len());
         self.restore_entries(entries);
+        self.xcache.red_version = self.info.red.version();
         self.overlay_red_changes = overlay_red_changes;
         self.overlay_red_hash = overlay_red_hash;
         self.restore_hint_overlay(hints);
