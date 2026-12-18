@@ -256,8 +256,8 @@ mod tests {
     #[test]
     fn bitwise_authorizes_via_direct_two_argument_proof() {
         let mut input = init();
-        assert!(!input.env.name_map().keys().any(|k| k.ends_with("Nat.bitwise._unary._proof_1")));
-        assert!(input.env.name_map().contains_key("Nat.bitwise_rec_lemma"));
+        assert!((0..input.env.names().len()).all(|i| !input.env.names()[i].ends_with("Nat.bitwise._unary._proof_1")));
+        assert!(input.env.name_map().get("Nat.bitwise_rec_lemma").is_some());
         for op in ["Nat.land", "Nat.lor", "Nat.xor"] {
             let n = input.env.name_map()[op];
             assert!(verdict(&mut input.t, &input.env, &Context::LIVE, n), "{op}");
