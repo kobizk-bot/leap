@@ -1198,6 +1198,29 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Lean's `MVarId.closeIfDistinctFloatLits`.
+    pub(super) fn close_if_distinct_float_lits(&mut self, g: u32, h_fvar: u32, lhs: Expr, rhs: Expr) -> R<bool> {
+        if self.m.float_lit_values_eq(lhs, rhs)? != Some(false) {
+            return Ok(false);
+        }
+        let target = self.goal_type(g);
+        let eq = self.mk_eq(lhs, rhs)?;
+        let not_eq = self.mk_const_app("Not", &[], &[eq]);
+        let hne = self.decide_proof(not_eq)?;
+        let u = self.m.get_level(target)?;
+        let h = self.m.st().fvar(h_fvar);
+        let h_ty = self.m.fdecl(h_fvar).ty;
+        let h_eq = if let Some((a, l, _b, r)) = self.match_heq(h_ty)? {
+            let ua = self.m.get_level(a)?;
+            self.mk_const_app("eq_of_heq", &[ua], &[a, l, r, h])
+        } else {
+            h
+        };
+        let v = self.mk_const_app("absurd", &[u], &[eq, target, h_eq, hne]);
+        self.m.assign(g, v);
+        Ok(true)
+    }
+
     /// Lean's `MVarId.contradictionCore` with the default configuration: whether `g` was closed.
     pub(super) fn contradiction_core(&mut self, g: u32) -> R<bool> {
         self.contradiction_with_gen_diseq(g, false)

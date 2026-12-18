@@ -177,12 +177,67 @@ impl<C: Core> Elab<C> {
             if native && !self.lean_meta_deriving_handlers_are_toolchain(class)? {
                 return self.lean_meta_derive(class, targets.as_slice());
             }
+            if matches!(name.as_str(), "BEq" | "Repr" | "Hashable") {
+                let all_induct = targets.as_slice().iter().all(|&n| {
+                    matches!(self.m.find(n).map(|c| &c.kind), Some(crate::env::Kind::Induct { .. }))
+                });
+                if !all_induct {
+                    let names = &self.m.st_ref().names;
+                    let types: Vec<String> = targets.as_slice().iter().map(|&t| format!("`{}`", names.display(t))).collect();
+                    return err(format!("None of the deriving handlers for class `{name}` applied to {}", and_list(&types)));
+                }
+                // `groupByMutualBlock`: group remaining targets belonging to the first target's mutual block.
+                let head = match self.m.find(t).map(|c| &c.kind) {
+                    Some(crate::env::Kind::Induct { all, .. }) => all[0],
+                    _ => unreachable!(),
+                };
+                let mut block = Vec::new();
+                let mut rest = Vec::new();
+                for n in targets {
+                    let n_head = match self.m.find(n).map(|c| &c.kind) {
+                        Some(crate::env::Kind::Induct { all, .. }) => all[0],
+                        _ => unreachable!(),
+                    };
+                    if n_head == head {
+                        block.push(n);
+                    } else {
+                        rest.push(n);
+                    }
+                }
+                targets = rest.into_iter();
+                // `withoutExposeFromCtorsAll`
+                let expose = self.scope.expose;
+                let mut expose_err = None;
+                for &b in &block {
+                    if self.scope.expose && self.has_private_deriving_ctor(b) {
+                        if !self.m.st_ref().names.is_private(b) {
+                            use crate::meta::msg_data::MsgData;
+                            expose_err = Some(self.throw_msg(crate::md!["cannot use `deriving ... @[expose]` with `", MsgData::ConstName(b), "` as it has one or more private constructors"]));
+                            break;
+                        }
+                        self.scope.expose = false;
+                    }
+                }
+                let r = match expose_err {
+                    Some(e) => e.map(|()| false),
+                    None => match name.as_str() {
+                        "BEq" => self.derive_beq(&block),
+                        "Repr" => self.derive_repr(&block),
+                        "Hashable" => self.derive_hashable(&block),
+                        _ => unreachable!(),
+                    },
+                };
+                self.scope.expose = expose;
+                if !r? {
+                    let names = &self.m.st_ref().names;
+                    let types: Vec<String> = block.iter().map(|&t| format!("`{}`", names.display(t))).collect();
+                    return err(format!("None of the deriving handlers for class `{name}` applied to {}", and_list(&types)));
+                }
+                continue;
+            }
             let handler: fn(&mut Self, Name) -> R<bool> = match name.as_str() {
                 "Inhabited" => |me, t| me.derive_inhabited(t).map(|()| true),
-                "BEq" => Self::derive_beq,
                 "DecidableEq" => Self::derive_dec_eq,
-                "Repr" => Self::derive_repr,
-                "Hashable" => Self::derive_hashable,
                 "ReflBEq" => |me, t| me.derive_lawful_class(t, "ReflBEq").map(|()| true),
                 "LawfulBEq" => |me, t| me.derive_lawful_class(t, "LawfulBEq").map(|()| true),
                 "SizeOf" => |me, t| me.derive_size_of(t).map(|()| true),
@@ -764,10 +819,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `BEq` handler (`mkBEqInstance`): the enumeration's `ctorIdx` comparison, or a `beq` function for each
     /// type of the block (`mkMutualBlock`, `partial` with local instances when `mkContext` says so), and the instance,
     /// with `method_specs` unless the functions are partial.
-    fn derive_beq(&mut self, t: Name) -> R<bool> {
+    fn derive_beq(&mut self, block: &[Name]) -> R<bool> {
+        let t = block[0];
         let ctx = self.deriving_context("BEq", "beq", t, true)?;
-        let ind = self.induct(t)?;
-        let block = if self.is_enum_type(t) {
+        let aux_block = if self.is_enum_type(t) {
             // `mkBEqEnumFun`: `def aux (x y : T) : Bool := x.ctorIdx == y.ctorIdx`.
             let ctor_idx = self.m.n("ctorIdx");
             let (x, y) = (self.ds_q("x", &[]), self.ds_q("y", &[]));
@@ -796,14 +851,25 @@ impl<C: Core> Elab<C> {
             }
             self.ds_mutual(cmds)
         };
-        let aux = ctx.aux_of(Some(t)).expect("the type in its block");
-        let cmd = self.instance_cmd("BEq", &ind, ctx.inst, aux, true)?;
-        self.deriving_trace("Elab.Deriving.beq", Part::Syntaxes(&[block.clone(), cmd.clone()]))?;
-        self.ds_command(block);
-        self.ds_command(cmd);
+        let mut cmds = vec![aux_block];
+        let mut inst_names = Vec::new();
+        for (ind_i, &aux_i) in ctx.types.clone().iter().zip(&ctx.aux.clone()) {
+            if !block.contains(&ind_i.name) {
+                continue;
+            }
+            let inst_i = self.derived_inst_name("BEq", ind_i)?;
+            inst_names.push(inst_i);
+            cmds.push(self.instance_cmd("BEq", ind_i, inst_i, aux_i, true)?);
+        }
+        self.deriving_trace("Elab.Deriving.beq", Part::Syntaxes(&cmds))?;
+        for cmd in cmds {
+            self.ds_command(cmd);
+        }
         if !ctx.partial {
-            let attr = self.ds_method_specs_attribute(Syntax::ident(ctx.inst));
-            self.ds_command(attr);
+            for inst_i in inst_names {
+                let attr = self.ds_method_specs_attribute(Syntax::ident(inst_i));
+                self.ds_command(attr);
+            }
         }
         Ok(true)
     }
@@ -1369,20 +1435,26 @@ impl<C: Core> Elab<C> {
     /// Format` and the instance. For a type of a mutual block (`mkContext`), one `partial def instReprT.repr_<i>` for
     /// each type of the block in a `mutual` block, each binding local `Repr` instances of the block's types
     /// (`mkLocalInstanceLetDecls`); the instance takes `t`'s.
-    fn derive_repr(&mut self, t: Name) -> R<bool> {
+    fn derive_repr(&mut self, block: &[Name]) -> R<bool> {
+        let t = block[0];
         let ctx = self.deriving_context("Repr", "repr", t, true)?;
         let mut defs = Vec::new();
         for (ind, &aux) in ctx.types.clone().iter().zip(&ctx.aux.clone()) {
             defs.push(self.repr_aux_def(ind, aux, ctx.partial.then_some(&ctx))?);
         }
         // `mkMutualBlock`: a `mutual` block, also of one function.
-        let block = self.ds_mutual(defs);
-        let ind = self.induct(t)?;
-        let aux = ctx.aux_of(Some(t)).expect("the type in its block");
-        let cmd = self.instance_cmd("Repr", &ind, ctx.inst, aux, true)?;
-        self.deriving_trace("Elab.Deriving.repr", Part::Syntaxes(&[block.clone(), cmd.clone()]))?;
-        self.ds_command(block);
-        self.ds_command(cmd);
+        let mut cmds = vec![self.ds_mutual(defs)];
+        for (ind_i, &aux_i) in ctx.types.clone().iter().zip(&ctx.aux.clone()) {
+            if !block.contains(&ind_i.name) {
+                continue;
+            }
+            let inst_i = self.derived_inst_name("Repr", ind_i)?;
+            cmds.push(self.instance_cmd("Repr", ind_i, inst_i, aux_i, true)?);
+        }
+        self.deriving_trace("Elab.Deriving.repr", Part::Syntaxes(&cmds))?;
+        for cmd in cmds {
+            self.ds_command(cmd);
+        }
         Ok(true)
     }
 
@@ -1514,7 +1586,8 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `Hashable` handler (`mkHashableHandler`): `@[no_expose] def instHashableT.hash … : UInt64` mixing each
     /// constructor's index with its fields' hashes, and the instance.
-    fn derive_hashable(&mut self, t: Name) -> R<bool> {
+    fn derive_hashable(&mut self, block: &[Name]) -> R<bool> {
+        let t = block[0];
         let ctx = self.deriving_context("Hashable", "hash", t, true)?;
         let mut defs = Vec::new();
         for (ind, &aux) in ctx.types.clone().iter().zip(&ctx.aux.clone()) {
@@ -1556,13 +1629,18 @@ impl<C: Core> Elab<C> {
             defs.push(self.ds_def(!ctx.partial, ctx.partial, aux, h.binders, uint64, body, None));
         }
         // `mkHashFuncs`: a `mutual` block, also of one function.
-        let block = self.ds_mutual(defs);
-        let ind = self.induct(t)?;
-        let aux = ctx.aux_of(Some(t)).expect("the type in its block");
-        let cmd = self.instance_cmd("Hashable", &ind, ctx.inst, aux, true)?;
-        self.deriving_trace("Elab.Deriving.hashable", Part::Syntaxes(&[block.clone(), cmd.clone()]))?;
-        self.ds_command(block);
-        self.ds_command(cmd);
+        let mut cmds = vec![self.ds_mutual(defs)];
+        for (ind_i, &aux_i) in ctx.types.clone().iter().zip(&ctx.aux.clone()) {
+            if !block.contains(&ind_i.name) {
+                continue;
+            }
+            let inst_i = self.derived_inst_name("Hashable", ind_i)?;
+            cmds.push(self.instance_cmd("Hashable", ind_i, inst_i, aux_i, true)?);
+        }
+        self.deriving_trace("Elab.Deriving.hashable", Part::Syntaxes(&cmds))?;
+        for cmd in cmds {
+            self.ds_command(cmd);
+        }
         Ok(true)
     }
 }

@@ -518,6 +518,9 @@ impl<C: Core> Elab<C> {
                 if self.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(lhs, rhs))? {
                     continue;
                 }
+                if self.m.float_lit_values_eq(lhs, rhs)? == Some(false) {
+                    return Ok(None);
+                }
                 if matches!(self.m.st_ref().get(rhs), E::FVar(_)) && xs.iter().any(|&(x, _)| x == rhs) {
                     // `substCore`: the hypotheses that depend on `rhs` are reverted and reintroduced with `lhs` for
                     // it, in their order, after the others.
