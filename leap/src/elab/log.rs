@@ -346,6 +346,23 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// `Core.wrapAsyncAsSnapshot`'s `logError e.toMessageData` for the exception an asynchronous task ends with, a
+    /// runtime limit's included: at the task's reference, not the exception's. An interrupt goes on.
+    pub(crate) fn log_async_exception(&mut self, ex: Ex) -> R<()> {
+        let caught = match ex.into_caught() {
+            Ok(caught) => caught,
+            Err(runtime) if runtime.kind() == crate::meta::RuntimeLimit::Interrupt => return Err(runtime.raise()),
+            Err(runtime) => runtime.report(),
+        };
+        match caught {
+            Caught::Error(msg) => {
+                let reference = self.get_ref().clone();
+                self.log_at(&reference, Severity::Error, msg)
+            }
+            caught => self.log_caught(caught),
+        }
+    }
+
     /// Lean's `logException` of a catchable exception.
     pub(crate) fn log_caught(&mut self, caught: Caught) -> R<()> {
         let msg: MessageData = match caught {

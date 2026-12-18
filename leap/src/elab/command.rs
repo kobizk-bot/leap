@@ -1168,7 +1168,28 @@ impl<C: Core> Elab<C> {
         for &n in names {
             self.declaration_options.insert(n, (*self.m.opts(), self.scope.options.clone()));
         }
-        let el = el?;
+        let abandoned = self.abandoned_theorem.take();
+        let el = match el {
+            Ok(el) => el,
+            Err(x) => {
+                // `elabAsync` applies an asynchronous theorem's attributes on the main branch, its proof committed or
+                // not.
+                if let Some((abandoned, attrs)) = abandoned
+                    && abandoned == name
+                {
+                    let previous = std::mem::replace(&mut self.decl_attrs, true);
+                    let r = self.decl_modifiers(&commands[0], name, examples[0], &command_ref)
+                        .and_then(|()| self.apply_decl_attrs_at(name, &attrs, false))
+                        .and_then(|()| self.apply_decl_attrs_at(name, &attrs, true));
+                    self.decl_attrs = previous;
+                    r?;
+                    // The after-compilation phase runs on the main branch too, before the command ends with the
+                    // proof's error.
+                    self.after_compilation()?;
+                }
+                return Err(x);
+            }
+        };
         let ty = crate::env::strip_unexported_mdata(self.m.st(), el.ty);
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
         let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty)?);

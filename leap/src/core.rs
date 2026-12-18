@@ -100,6 +100,8 @@ pub trait Core: 'static {
     fn materialize<'a>(&'a self, r: crate::meta::Resolved<'a>) -> &'a Const;
     /// Whether installation `i` is kernel-only in the current module.
     fn is_kernel_only(&self, i: usize) -> bool;
+    /// Whether installation `i` is an asynchronous theorem whose `commitConst` was never reached.
+    fn is_commit_abandoned(&self, i: usize) -> bool;
     fn const_kind(&self, n: Name) -> Option<&Kind>;
     fn is_hidden(&self, n: Name) -> bool;
     /// See `Meta::branch_hides`.
@@ -242,6 +244,8 @@ pub trait Core: 'static {
     /// declaration Lean's environment keeps (`BuildKernel::hold`).
     fn kernel_holds(&mut self, replacement: Const);
     fn kernel_omit(&mut self, name: Name);
+    /// See `Meta::abandon_commit`.
+    fn abandon_commit(&mut self, name: Name);
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -898,6 +902,9 @@ impl Core for Meta {
     fn is_kernel_only(&self, i: usize) -> bool {
         Meta::is_kernel_only(self, i)
     }
+    fn is_commit_abandoned(&self, i: usize) -> bool {
+        Meta::is_commit_abandoned(self, i)
+    }
     fn const_kind(&self, n: Name) -> Option<&Kind> {
         Meta::const_kind(self, n)
     }
@@ -1157,6 +1164,9 @@ impl Core for Meta {
             kernel.park(retracted.into_iter().chain(pending));
         }
         Ok(())
+    }
+    fn abandon_commit(&mut self, name: Name) {
+        Meta::abandon_commit(self, name)
     }
     fn kernel_omit(&mut self, name: Name) {
         self.kernel_pending.retain(|&n| n != name);

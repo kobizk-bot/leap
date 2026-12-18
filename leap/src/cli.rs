@@ -38,9 +38,19 @@ const STOCK_GITHASH: &str = env!("LEAN_GITHASH");
 const LEAP_VERSION: &str = env!("LEAP_VERSION");
 const LEAP_COMMIT: &str = env!("LEAP_COMMIT");
 
+/// `leap --version`'s line: the release's tag, which publishing writes into the release root's metadata.json (a build
+/// names no release), or for a binary outside a release its compiled version.
 fn leap_version_line() -> String {
     let format = crate::artifact::hex(&crate::artifact::toolchain());
-    format!("leap {LEAP_VERSION} ({LEAP_COMMIT}, Lean {LEAN_VERSION}, artifact format {})", &format[..8])
+    let version = exe_root().and_then(|root| release_tag(&root)).unwrap_or_else(|| LEAP_VERSION.to_owned());
+    format!("leap {version} ({LEAP_COMMIT}, Lean {LEAN_VERSION}, artifact format {})", &format[..8])
+}
+
+/// The release tag in ROOT/metadata.json, when ROOT is a published release's root.
+fn release_tag(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("metadata.json")).ok()?;
+    let val = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    val["tag"].as_str().filter(|tag| is_valid_release_tag(tag)).map(str::to_owned)
 }
 
 fn print_leap_help() {
@@ -1419,13 +1429,8 @@ fn is_newer_release(candidate: &str, current: &str) -> bool {
 /// Currently installed release tag: `$LEAP_HOME/current/metadata.json`'s `tag`, else `$LEAP_HOME/current`
 /// symlink target basename, else compiled `LEAP_VERSION` when it is a release tag.
 fn installed_release_tag(home: &Path) -> Option<String> {
-    let meta_path = home.join("current/metadata.json");
-    if let Ok(text) = std::fs::read_to_string(&meta_path)
-        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
-        && let Some(tag) = val["tag"].as_str()
-        && is_valid_release_tag(tag)
-    {
-        return Some(tag.to_owned());
+    if let Some(tag) = release_tag(&home.join("current")) {
+        return Some(tag);
     }
     if let Ok(target) = std::fs::read_link(home.join("current"))
         && let Some(name) = target.file_name().and_then(|s| s.to_str())
@@ -7121,8 +7126,8 @@ const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 
 /// The source of `LeapServer`, the LSP request adapter (leap/lean-meta/LeapServer.lean).
 const LEAP_SERVER: &str = include_str!("../lean-meta/LeapServer.lean");
-const BUNDLED_MATHLIB_LAKEFILE: &[u8] = include_bytes!("../../release/cache-workspaces/mathlib/lakefiles/mathlib.lean");
-const BUNDLED_PROOFWIDGETS_LAKEFILE: &[u8] = include_bytes!("../../release/cache-workspaces/mathlib/lakefiles/proofwidgets.lean");
+const BUNDLED_MATHLIB_LAKEFILE: &[u8] = include_bytes!("../lakefiles/mathlib.lean");
+const BUNDLED_PROOFWIDGETS_LAKEFILE: &[u8] = include_bytes!("../lakefiles/proofwidgets.lean");
 
 /// The reference index's entries of `plan`'s modules.
 fn workspace_module_infos(plan: &Plan) -> Vec<crate::lsp::refs::WorkspaceModuleInfo> {
@@ -7303,6 +7308,15 @@ pub fn lake_options_command(args: &[String]) -> i32 {
     let dir = std::fs::canonicalize(dir).unwrap_or_else(|e| fail(&format!("{dir}: {e}")));
     let modules: Vec<&str> = modules.iter().map(String::as_str).collect();
     println!("{}", serde_json::Value::Object(lake_options(&dir, &modules)));
+    0
+}
+
+/// `leap-elab cache-identity`: what this binary's keys in the release server's cache hash besides a package's own
+/// (`build::dependency_cache::key`), as JSON: its build identity and its toolchain set's key. release/build.sh records them
+/// in a release's metadata.json, from which release/cache-key.py computes an archive's key without running the binary.
+pub fn cache_identity_command() -> i32 {
+    let base = load_set(&toolchain_set()).key();
+    println!("{}", serde_json::json!({"buildId": env!("LEAP_BUILD_ID"), "baseKey": crate::artifact::hex(&base)}));
     0
 }
 

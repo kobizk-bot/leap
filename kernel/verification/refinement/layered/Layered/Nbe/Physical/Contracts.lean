@@ -747,23 +747,27 @@ def TrailOK (W : World) (G : Ghost) (en : nbe.Engine) (cur : nbe.V) (aCur : CVal
       Evidence W G.locals (G.handles.val node) (.whnf a0 aCur)
 
 def WhnfWalkLoop0Spec (W : World)
-    (fn : nbe.Engine → nbe.V → Bool → nbe.V → smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
+    (fn : nbe.Engine → nbe.V → Bool → nbe.V → nbe.V → Usize → Usize →
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
       env.Environment → synthetic.Context →
-      Result (_root_.Sum (nbe.Engine × nbe.V × smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
+      Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V × Usize × Usize ×
+        smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
         ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) : Prop :=
-  ∀ {G Δ} {en : nbe.Engine} {v0 cur : nbe.V} {scanning : Bool}
+  ∀ {G Δ} {en : nbe.Engine} {v0 cur tortoise : nbe.V} {scanning : Bool}
+    {power steps : Usize}
     {trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V}
     {e1 : env.Environment} {c1 : synthetic.Context}
     {slot : nbe.Slot} {hd : nbe.Head} {sp : U32} {aCur : CVal}
-    {out : _root_.Sum (nbe.Engine × nbe.V × smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
+    {out : _root_.Sum (nbe.Engine × nbe.V × nbe.V × Usize × Usize ×
+      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
       ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)},
     Inv W G Δ en → en.s.vals.val[cur.val]? = some slot → slot.val = .Neutral hd sp →
     ReadsVal (EngineRd en) cur aCur → aCur.Below en.d.val → (G.handles.val cur).Allows Δ →
     TrailOK W G en cur aCur trail.data.val →
-    fn en v0 scanning cur trail e1 c1 = ok out →
+    fn en v0 scanning cur tortoise power steps trail e1 c1 = ok out →
     (∀ res en', out = _root_.Sum.inr (res, en') →
       ∃ G' err, res = core.result.Result.Err err ∧ EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' err) ∧
-    (∀ en' res trail' u, out = _root_.Sum.inl (en', res, trail', u) →
+    (∀ en' res tort' pow' stp' trail' u, out = _root_.Sum.inl (en', res, tort', pow', stp', trail', u) →
       ∃ G' b, EnginePost W G Δ en en' G' ∧
         ReadsVal (EngineRd en') res b ∧ ScopedBy aCur.Below b ∧
         UsableBy (G.handles.val cur) (G'.handles.val res) ∧

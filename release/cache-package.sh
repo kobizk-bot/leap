@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# release/cache-package.sh TAG NAME OUT: the binary cache of package NAME of release/cached-packages.txt for the
+# published release TAG, into OUT/LEAN/FORMAT/ (LEAN the release's Lean version, from release/tags.txt), as a user of
+# TAG gets it: TAG installed from GitHub by this checkout's install.sh into a HOME of its own, then a workspace that
+# requires the package at its tag vLEAN and imports its MODULE, built cold, then copied to a path one character longer,
+# its module changed and built again there over the dependency set (as a user's next build does, which derives the
+# set's snapshot and startup caches), and its dependencies' cache entries packed (`leap cache pack`): FORMAT/KEY.tar.zst,
+# its .sha256 and the files beside them that the pack writes. An archive holds a workspace's dependencies whole under the key of its largest package, the one
+# `leap cache get` tries first: NAME is that package, or the archive would be another one's. When the server has the
+# archive already, nothing is built and OUT gets only the log. A workspace that does not build or pack, whose archive
+# lacks the set's snapshot and kernel image, or whose pack leaves out more than ten path-dependent modules fails with
+# exit status 4, the package's failure; any other failure (the release's install, the package's resolution) exits 1.
+# release/cache-publish.sh puts OUT on the server. Needs network and, for Mathlib, the room and cores of a large machine.
+set -euo pipefail
+tag=$1 name=$2
+out=$(realpath -m "$3")
+here=$(cd "$(dirname "$0")" && pwd)
+lean=$(awk -v t="$tag" '$1 == t {print $2}' "$here/tags.txt")
+[ -n "$lean" ] || { echo "release/cache-package.sh: $tag is not in release/tags.txt" >&2; exit 1; }
+read -r url module < <(awk -v n="$name" '!/^#/ && $1 == n {print $2, $3}' "$here/cached-packages.txt")
+[ -n "${module:-}" ] || { echo "release/cache-package.sh: $name is not in release/cached-packages.txt" >&2; exit 1; }
+[ ! -e "$out" ] || { echo "release/cache-package.sh: $out exists" >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+export HOME=$work/home ELAN_HOME=$work/home/.elan
+mkdir -p "$HOME" "$out"
+log=$out/$name.log
+sh "$here/../install.sh" "$tag" > "$log" 2>&1 || { tail -20 "$log" >&2; exit 1; }
+leap=$HOME/.leap/bin/leap lake=$HOME/.leap/front/bin/lake
+dir=$work/workspace
+mkdir -p "$dir"
+echo "leanprover/lean4:v$lean" > "$dir/lean-toolchain"
+cat > "$dir/lakefile.toml" <<TOML
+name = "cache"
+defaultTargets = ["Cache"]
+
+[[require]]
+name = "$name"
+git = "$url"
+rev = "v$lean"
+
+[[lean_lib]]
+name = "Cache"
+TOML
+echo "import $module" > "$dir/Cache.lean"
+# Mathlib's post-update hook would fetch stock Lean's build of it, which leap's cache does not hold.
+(cd "$dir" && MATHLIB_NO_CACHE_ON_UPDATE=1 "$lake" update) >> "$log" 2>&1 || { echo "release/cache-package.sh: $name at v$lean did not resolve ($log)" >&2; exit 1; }
+read -r first archive < <(cd "$dir" && "$leap" cache key)
+[ "${first:-}" = "$name" ] ||
+  { echo "release/cache-package.sh: the workspace's archive is ${first:-none}'s, its largest package, not $name's ($log)" >&2; exit 4; }
+served=$(curl -sI -o /dev/null -w '%{http_code}' "https://leap.mitscha-baude.at/cache/$lean/$archive.sha256" || true)
+case $served in
+  200) echo "release/cache-package.sh: $name at v$lean for $tag is cached already ($lean/$archive)"; exit 0 ;;
+  404) ;;
+  *) echo "release/cache-package.sh: the server answered ${served:-nothing} for $lean/$archive.sha256" >&2; exit 1 ;;
+esac
+start=$SECONDS
+(cd "$dir" && "$leap" build) >> "$log" 2>&1 || { echo "release/cache-package.sh: $name did not build with $tag ($log)" >&2; exit 4; }
+# The second build runs in a copy of the workspace at a path one character longer, the packages' sources without any
+# build: a module whose elaboration reads its file name has a cache entry of its first checkout's path, which a build at
+# a path of the other length parity verifies and makes portable, so that the pack takes it.
+mkdir "${dir}2"
+tar -C "$dir" --exclude=./.lake/build --exclude='./.lake/packages/*/.lake' -cf - . | tar -C "${dir}2" -xf -
+dir=${dir}2
+printf '\n' >> "$dir/Cache.lean"
+(cd "$dir" && "$leap" build) >> "$log" 2>&1 ||
+  { echo "release/cache-package.sh: the workspace's module did not build again over its set ($log)" >&2; exit 4; }
+mkdir -p "$out/$lean"
+(cd "$dir" && "$leap" cache pack "$out/$lean") >> "$log" 2>&1 || { echo "release/cache-package.sh: packing $name failed ($log)" >&2; exit 4; }
+grep -q "with the set's snapshot and kernel image" "$log" ||
+  { echo "release/cache-package.sh: $name's archive lacks the set's snapshot and kernel image ($log)" >&2; exit 4; }
+# A module the pack leaves out as path-dependent builds from source on every user's first build: more than a few of them
+# is a fault of the release, not a smaller cache.
+omitted=$(sed -n 's/.*, \([0-9][0-9]*\) path-dependent omitted.*/\1/p' "$log" | tail -1)
+[ "${omitted:-0}" -le 10 ] || { echo "release/cache-package.sh: $name's cache leaves out $omitted path-dependent modules ($log)" >&2; exit 4; }
+[ -e "$out/$lean/$archive.sha256" ] || { echo "release/cache-package.sh: the pack wrote no $archive ($log)" >&2; exit 4; }
+echo "release/cache-package.sh: $name at v$lean for $tag built and packed in $((SECONDS - start)) s: $lean/$archive"

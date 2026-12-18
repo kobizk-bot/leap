@@ -6844,6 +6844,7 @@ private theorem mquietEval_conv_loop0_sort1_sort0 {p : Nat} {tls : ThreadLocal p
     (heq_get : table.Table.get (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault (en.s.equal.val[0]'(by simp)) key = Result.ok none)
     (hun_idx : Array.index_usize en.s.unequal 0#usize = Result.ok (en.s.unequal.val[0]'(by simp)))
     (hun_get : table.Table.get (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault (en.s.unequal.val[0]'(by simp)) key = Result.ok none)
+    (hsv_len : smallvec.SmallVec.len (ArrayT4.Insts.SmallvecArray U64) sv0 = Result.ok 0#usize)
     (hsv_push : smallvec.SmallVec.push (ArrayT4.Insts.SmallvecArray U64) sv0 key = Result.ok sv1)
     (hleq_eval : QuietEval tls (Body.Kernel.nbe.Engine.level_eq { en with depth := 1#u32 } 1#u32 0#u32)
       (false, { en with depth := 1#u32, s := { en.s with level_eqs := hm } })) :
@@ -6877,7 +6878,10 @@ private theorem mquietEval_conv_loop0_sort1_sort0 {p : Nat} {tls : ThreadLocal p
       apply MQuietEval.bind (MQuietEval.lift (v := none) hun_get)
       split
       · rename_i hc; cases hc
-      apply MQuietEval.bind (MQuietEval.lift (v := sv1) hsv_push)
+      apply MQuietEval.bind (MQuietEval.lift (v := 0#usize) hsv_len)
+      apply MQuietEval.bind (MQuietEval.lift (v := sv1) (by
+        simp only [show 0#usize < nbe.CONV_VISITED_LIMIT by unfold nbe.CONV_VISITED_LIMIT; scalar_tac, ↓reduceIte]
+        exact hsv_push))
       apply MQuietEval.bind (a := (.Ok (nbe.Step.Done false), { en with s := { en.s with level_eqs := hm } }))
       · apply MQuietEval.bind (MQuietEval.lift (v := 1#u32) (by
           simp only [lift, hdepth]
@@ -6936,6 +6940,7 @@ theorem quietEval_engine_conv_types_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
   have hsv_new : smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray U64) = Result.ok sv0 := rfl
   let sv1 : smallvec.SmallVec (Array U64 4#usize) U64 :=
     smallvec.SmallVec.mk (alloc.vec.Vec.from (List.cons key List.nil) (by simp; scalar_tac))
+  have hsv_len : smallvec.SmallVec.len (ArrayT4.Insts.SmallvecArray U64) sv0 = Result.ok 0#usize := rfl
   have hsv_push : smallvec.SmallVec.push (ArrayT4.Insts.SmallvecArray U64) sv0 key = Result.ok sv1 := by
     unfold smallvec.SmallVec.push sv0 sv1
     rw [vec_push_eq (h := by simp; scalar_tac), bind_ok]
@@ -6974,7 +6979,7 @@ theorem quietEval_engine_conv_types_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
     simp only [lift, heager, core.convert.num.FromUsizeBool.from]; rfl))
   apply MQuietEval.bind (a := Sum.inl ({ en with s := { en.s with level_eqs := hm } }, x, y, sv1, false))
   · exact mquietEval_conv_loop0_sort1_sort0 en x y hm sv0 sv1 key hxlen hylen hx hy
-      hdepth hdlim hleft hnever hprobe hbeq hlt_ok rfl heq_idx heq_get hun_idx hun_get hsv_push hleq_eval
+      hdepth hdlim hleft hnever hprobe hbeq hlt_ok rfl heq_idx heq_get hun_idx hun_get hsv_len hsv_push hleq_eval
   · exact MQuietEval.lift (conv_loop1_single_unequal en hm key t1 hun_idx hins_unq)
 
 
