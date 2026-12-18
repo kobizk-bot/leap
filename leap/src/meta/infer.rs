@@ -229,11 +229,17 @@ impl Meta {
                         {
                             return Ok(t);
                         }
-                        if !self.eta_struct && !self.smart_unfolding
-                            && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, false)]
-                            && let Some(&t) = c.infer.get(&(e, all))
-                        {
-                            return Ok(t);
+                        if !self.eta_struct && !self.smart_unfolding {
+                            for slot in [
+                                Self::config_slot(false, self.zeta_delta, true),
+                                Self::config_slot(true, self.zeta_delta, false),
+                            ] {
+                                if let Some((c, _)) = &self.config_stash[slot]
+                                    && let Some(&t) = c.infer.get(&(e, all))
+                                {
+                                    return Ok(t);
+                                }
+                            }
                         }
                     }
                 } else if cache_fvar {
@@ -249,12 +255,18 @@ impl Meta {
                         {
                             return Ok(t);
                         }
-                        if !self.eta_struct && !self.smart_unfolding
-                            && let Some((c, _)) = &self.config_stash[Self::config_slot(true, self.zeta_delta, false)]
-                            && let Some(&(t, v)) = c.infer_fvar.get(&fkey)
-                            && v == ver
-                        {
-                            return Ok(t);
+                        if !self.eta_struct && !self.smart_unfolding {
+                            for slot in [
+                                Self::config_slot(false, self.zeta_delta, true),
+                                Self::config_slot(true, self.zeta_delta, false),
+                            ] {
+                                if let Some((c, _)) = &self.config_stash[slot]
+                                    && let Some(&(t, v)) = c.infer_fvar.get(&fkey)
+                                    && v == ver
+                                {
+                                    return Ok(t);
+                                }
+                            }
                         }
                     }
                     if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
@@ -1151,6 +1163,46 @@ mod lazy_let_tests {
             assert_eq!(m.infer(open_app).unwrap(), nat);
             assert!(m.caches.infer.is_empty());
             assert!(m.caches.infer_fvar.is_empty());
+        });
+
+        // Also cover warmup and lookup when `eta_struct = false` surrounds both, so the
+        // warmup lands in `(eta=false, zeta, smart=true)`.
+        let mut m2 = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let nat2 = m2.st.cnst(m2.k.nat, &[]);
+        let f_n2 = m2.n("f");
+        let a_n2 = m2.n("a");
+        let x_n2 = m2.n("x");
+        let f_ty2 = m2.st.pi(x_n2, BI::Default, nat2, nat2);
+        m2.env.push(crate::env::Const {
+            name: f_n2,
+            ty: f_ty2,
+            lparams: vec![],
+            unsafe_: false,
+            kind: Kind::Axiom,
+        });
+        m2.env.push(crate::env::Const {
+            name: a_n2,
+            ty: nat2,
+            lparams: vec![],
+            unsafe_: false,
+            kind: Kind::Axiom,
+        });
+        let f2 = m2.st.cnst(f_n2, &[]);
+        let a2 = m2.st.cnst(a_n2, &[]);
+        let closed_app2 = m2.st.app(f2, a2);
+        let x2 = m2.push_local(x_n2, nat2, None, BI::Default, false);
+        let open_app2 = m2.st.app(f2, x2);
+        m2.with_eta_struct(false, |m| {
+            assert_eq!(m.infer(closed_app2).unwrap(), nat2);
+            assert_eq!(m.infer(open_app2).unwrap(), nat2);
+            assert!(m.caches.infer.contains_key(&(closed_app2, false)));
+            assert!(m.caches.infer_fvar.contains_key(&(open_app2, m.lctx, false)));
+            m.with_smart_unfolding(false, |m| {
+                assert_eq!(m.infer(closed_app2).unwrap(), nat2);
+                assert_eq!(m.infer(open_app2).unwrap(), nat2);
+                assert!(m.caches.infer.is_empty());
+                assert!(m.caches.infer_fvar.is_empty());
+            });
         });
     }
 }
