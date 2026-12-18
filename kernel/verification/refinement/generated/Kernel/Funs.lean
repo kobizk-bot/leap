@@ -54839,7 +54839,7 @@ def native.Verifier.bits_step
   let (m2, self4) ← native.Verifier.app2 self3 b.div m two
   let (next, self5) ← native.Verifier.pair self4 b.x n2 m2
   let (pc, self6) ← native.Verifier.c self5 b.proof
-  let s ← lift (Array.to_slice (Array.make 3#usize [ n, m, h ]))
+  let s ← lift (Array.to_slice (Array.make 2#usize [ n, h ]))
   let («lemma», self7) ← native.Verifier.app self6 pc s
   let s1 ← lift (Array.to_slice (Array.make 2#usize [ next, «lemma» ]))
   let (call, self8) ← native.Verifier.app self7 r s1
@@ -55067,8 +55067,7 @@ def native.Verifier.bits_schemas
                         let (nn02, self27) ← native.Verifier.not self26 b.l n02
                         let (pc, self28) ← native.Verifier.c self27 b.proof
                         let s5 ←
-                          lift (Array.to_slice
-                            (Array.make 3#usize [ n3, m3, h1 ]))
+                          lift (Array.to_slice (Array.make 2#usize [ n3, h1 ]))
                         let («lemma», self29) ←
                           native.Verifier.app self28 pc s5
                         let (n21, self30) ←
@@ -56364,8 +56363,7 @@ def native.Verifier.bitwise
               let o6 ← native.Closure.get c (toStr "Decidable.decide")
               match o6 with
               | some val6 =>
-                let o7 ←
-                  native.Closure.get c (toStr "Nat.bitwise._unary._proof_1")
+                let o7 ← native.Closure.get c (toStr "Nat.bitwise_rec_lemma")
                 match o7 with
                 | some val7 =>
                   let o8 ← native.fix_functional self1.en.t env1 val2 true
