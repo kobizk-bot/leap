@@ -1739,14 +1739,21 @@ name = "CompPoly"
 name = "CompPoly"
 precompileModules = true
 E
-if (cd "$task_edits" && "$TC/lake" build CompPoly) > "$out/task-edits-lake.log" 2>&1 &&
-   LEAP_NATIVE_REPORT=1 build task-edits "$task_edits" --no-olean --offline CompPoly &&
-   grep -Eq '\(precompiled\): [1-9][0-9]* functions installed at load' "$task_edits"/.lake/leap/build/lanes/*.log &&
-   ! grep -Eq 'ran from IR: .*TaskThunkEdits\.edit' "$task_edits"/.lake/leap/build/lanes/*.log; then
-  row native-task-edits 1 "shared thunks after compiled array and structure updates"
+if ! (cd "$task_edits" && "$TC/lake" build CompPoly) > "$out/task-edits-lake.log" 2>&1; then
+  row native-task-edits 0 "stock build failed, see task-edits-lake.log"
+elif ! LEAP_NATIVE_REPORT=1 build task-edits "$task_edits" --no-olean --offline CompPoly; then
+  row native-task-edits 0 "leap build failed, see task-edits.log"
 else
-  row native-task-edits 0 "see task-edits-lake.log and task-edits.log"
+  cat "$task_edits"/.lake/leap/build/lanes/*.log >> "$out/task-edits.log"
+  if grep -Fq 'CompPoly.Bivariate.Bytes (precompiled)' "$out/task-edits.log" &&
+     grep -Eq 'ran from IR: .*delayedLength' "$out/task-edits.log" &&
+     ! grep -Eq 'ran from IR: .*TaskThunkEdits\.edit' "$out/task-edits.log"; then
+    row native-task-edits 1 "shared thunks after compiled array and structure updates"
+  else
+    row native-task-edits 0 "expected native edit and interpreted delayedLength, see task-edits.log"
+  fi
 fi
+rm -rf "$task_edits" "$w/home-task-edits"
 
 make_native_fixture "$w/native-base" || {
   row native-olean-only 0 "lake build of native fixture failed"

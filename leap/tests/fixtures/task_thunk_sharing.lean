@@ -65,7 +65,7 @@ import CompPoly.Bivariate.Bytes
   let baseline ← cost prior n
   return [swapped, modified, bound, submitted, mapped].map (· == baseline)
 
-/-- info: [true, true, true] -/
+/-- info: [true, true, true, true] -/
 #guard_msgs in
 #eval show IO _ from do
   let n := (← IO.getRandomBytes 0).size + 10000
@@ -73,7 +73,8 @@ import CompPoly.Bivariate.Bytes
   let forced := delayedLength n
   discard <| cost forced n
   let baseline ← cost forced n
+  let unshared ← cost (TaskThunkEdits.delayed n) n
   let a ← cost pushed (n + 1)
   let b ← cost replaced (n + 2)
   let c ← cost updated (n + 3)
-  return [a, b, c].map (· == baseline)
+  return decide (unshared > baseline) :: [a, b, c].map (· == baseline)
