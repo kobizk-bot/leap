@@ -398,7 +398,7 @@ impl<C: Core> Elab<C> {
             Ok(true) => return Ok(true),
             Ok(false) => { self.restore_elab(&s); }
             Err(ex) if !ex.is_runtime() => { self.restore_elab(&s); }
-            Err(ex) => { self.restore_elab(&s); return Err(ex); }
+            Err(ex) => return Err(ex),
         }
         let s = self.save_elab();
         match prove(self) {
@@ -432,10 +432,7 @@ impl<C: Core> Elab<C> {
                 self.m.restore(saved);
                 Ok(false)
             }
-            Err(ex) => {
-                self.m.restore(saved);
-                Err(ex)
-            }
+            Err(ex) => Err(ex),
         }
     }
 
@@ -823,10 +820,7 @@ impl<C: Core> Elab<C> {
                 self.restore_elab(&saved);
                 Ok(false)
             }
-            Err(ex) => {
-                self.restore_elab(&saved);
-                Err(ex)
-            }
+            Err(ex) => Err(ex),
         }
     }
 
