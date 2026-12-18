@@ -1727,6 +1727,34 @@ for sub in ("natives-check", "stock-check"):
 PY
 }
 
+# Run the task-sharing fixture with its updates compiled by lean-native.
+task_edits="$w/task-edits"
+mkdir -p "$task_edits/CompPoly/Bivariate"
+cp leap/lean-meta/lean-toolchain "$task_edits/"
+cp leap/tests/fixtures/task_thunk_edits.lean "$task_edits/CompPoly/Bivariate/Bytes.lean"
+cp leap/tests/fixtures/task_thunk_sharing.lean "$task_edits/CompPoly.lean"
+cat > "$task_edits/lakefile.toml" <<'E'
+name = "CompPoly"
+[[lean_lib]]
+name = "CompPoly"
+precompileModules = true
+E
+if ! (cd "$task_edits" && "$TC/lake" build CompPoly) > "$out/task-edits-lake.log" 2>&1; then
+  row native-task-edits 0 "stock build failed, see task-edits-lake.log"
+elif ! LEAP_NATIVE_REPORT=1 build task-edits "$task_edits" --no-olean --offline CompPoly; then
+  row native-task-edits 0 "leap build failed, see task-edits.log"
+else
+  cat "$task_edits"/.lake/leap/build/lanes/*.log >> "$out/task-edits.log"
+  if grep -Fq 'CompPoly.Bivariate.Bytes (precompiled)' "$out/task-edits.log" &&
+     grep -Eq 'ran from IR: .*delayedLength' "$out/task-edits.log" &&
+     ! grep -Eq 'ran from IR: .*TaskThunkEdits\.edit' "$out/task-edits.log"; then
+    row native-task-edits 1 "shared thunks after compiled array and structure updates"
+  else
+    row native-task-edits 0 "expected native edit and interpreted delayedLength, see task-edits.log"
+  fi
+fi
+rm -rf "$task_edits" "$w/home-task-edits"
+
 make_native_fixture "$w/native-base" || {
   row native-olean-only 0 "lake build of native fixture failed"
   row lsp-native-never-always 0 "lake build of native fixture failed"
@@ -2471,6 +2499,19 @@ HOME_NAME=la-scratch la_run_lean la-scr-noimp-warm "$w/la-scratch" ScratchNoImp.
 HOME_NAME=la-scratch la_run_lean la-scr-wimp-warm "$w/la-scratch" ScratchWithImp.lean; c_la_swiw=$?
 HOME_NAME=la-scratch la_run_lean la-scr-hb-noimp "$w/la-scratch" ScratchHbNoImp.lean; c_la_shni=$?
 HOME_NAME=la-scratch la_run_lean la-scr-hb-wimp "$w/la-scratch" ScratchHbWithImp.lean; c_la_shwi=$?
+# An incomplete import in a scratch file gets Lake's scanner error or Lean's parser error.
+mkdir -p "$w/la-scratch/sub"
+printf 'import' > "$w/la-scratch/sub/BadImport.lean"
+HOME_NAME=la-scratch la_run_lean la-bad-import "$w/la-scratch" ./sub/BadImport.lean; lake_error=$?
+(cd "$w/la-scratch" && HOME="$w/home-la-scratch" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  bash -c 'exec -a leap "$0" env lean ./sub/BadImport.lean' "$BIN") > "$out/la-raw-import.log" 2>&1; raw_error=$?
+if [ "$lake_error" = 1 ] && [ "$raw_error" = 1 ] &&
+   grep -Fxq 'error: ./sub/BadImport.lean:1:6: unexpected end of input' "$out/la-bad-import.log" &&
+   grep -Fxq './sub/BadImport.lean:1:6: error: unexpected end of input; expected identifier' "$out/la-raw-import.log"; then
+  row scratch-import 1 "Lake and raw Lean diagnostics"
+else
+  row scratch-import 0 "Lake exit $lake_error, raw exit $raw_error, see la-bad-import.log and la-raw-import.log"
+fi
 # True standalone outside any Lake workspace must keep default 200k / no workspace options.
 HOME_NAME=la-standalone la_run_lean la-standalone-1 "$w/la-standalone" PureStandalone.lean; c_la_std=$?
 

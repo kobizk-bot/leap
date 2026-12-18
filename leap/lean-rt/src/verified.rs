@@ -298,7 +298,7 @@ impl Ctor {
     #[inline(always)]
     pub fn of(o: Ref<'_>) -> Ctor {
         let Some(h) = o.header() else { return Ctor::Scalar(o.unbox()); };
-        if h.tag <= MAX_CTOR_TAG { Ctor::Heap { tag: h.tag, objs: h.other as usize, size: h.cs_sz as usize } } else { Ctor::Other(h.tag) }
+        if h.tag <= MAX_CTOR_TAG { Ctor::Heap { tag: h.tag, objs: h.other as usize, size: h.size() as usize } } else { Ctor::Other(h.tag) }
     }
 }
 

@@ -21,7 +21,7 @@ use crate::parse::tokens::TokenTable;
 use lean_rt::interp::{Host, R, Rt, Trap, trap};
 use lean_rt::obj::*;
 use lean_rt::typed::Erased;
-use lean_rt::view::{Array, List, Nat, Opt, Prod, Str};
+use lean_rt::view::{Array, IoResult, List, Nat, Opt, Prod, Str};
 use lean_rt::views::{self as lean, FirstTokensView};
 use std::rc::Rc;
 
@@ -62,8 +62,55 @@ lean_rt::prim! {
     }
 }
 
+lean_rt::prim! {
+    /// `Lean.parseImports'` uses the same header grammar as workspace resolution. Build Lean names
+    /// directly from the components, preserving escapes and import modifiers.
+    fn parse_imports[C: Core](rt: H<C>) for lean_rt::overrides::ParseImports => (input, file, _w) -> Obj<IoResult<lean::ModuleHeader>> {
+        rt.observe_str(input.borrow().addr());
+        // The file name participates only in diagnostics. Reuse an immutable header for equal
+        // header prefixes, including text from a fresh read, and construct errors with the current file.
+        if let Some((text, examined, header)) = &rt.host.parsed_header
+            && crate::build::plan::same_header_input(text.borrow().bytes(), input.borrow().bytes(), *examined)
+        {
+            return Ok(Obj::<IoResult<lean::ModuleHeader>>::ok(header.clone()));
+        }
+        rt.host.parsed_header = None;
+        // Adjacent imports often share a namespace. Keep just the last path and extend its
+        // common prefix, so each new import only allocates names for the differing suffix.
+        let mut path = smallvec::SmallVec::<[(&str, Obj<lean::Name>); 8]>::new();
+        let parsed = crate::build::plan::parse_header(input.borrow().as_str(), |parts, all, exported, meta| {
+            let common = path.iter().zip(parts).take_while(|((a, _), b)| a == *b).count();
+            path.truncate(common);
+            let mut name = path.last().map_or_else(Obj::<lean::Name>::anonymous_impl, |(_, n)| n.clone());
+            for &part in &parts[common..] {
+                name = lean_rt::name::mk_str(name, part);
+                path.push((part, name.clone()));
+            }
+            Obj::<lean::Import>::new(name, all, exported, meta)
+        });
+        drop(path);
+        match parsed {
+            Ok((is_module, imports, examined)) => {
+                let header = Obj::<lean::ModuleHeader>::new(Obj::array_of(imports.into_iter()), is_module);
+                if rt.host.lean_commands != 0 {
+                    rt.host.parsed_header = Some((input, examined, header.clone()));
+                }
+                Ok(Obj::<IoResult<lean::ModuleHeader>>::ok(header))
+            }
+            Err((pos, msg)) => {
+                rt.observe_str(file.borrow().addr());
+                let (line, col) = crate::build::plan::line_col(input.borrow().as_str(), pos);
+                let message = format!("{}:{line}:{col}: {msg}", file.borrow().as_str());
+                let error = lean_rt::calls::io_user_error(rt, Obj::<Str>::string_of(&message))?;
+                Ok(Obj::<IoResult<lean::ModuleHeader>>::error(error))
+            }
+        }
+    }
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(native_parser_fn::<C>());
+    rt.over_sig(parse_imports::<C>());
 }
 
 /// The meta layer, working for `e`.

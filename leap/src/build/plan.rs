@@ -949,26 +949,82 @@ pub(crate) fn synchronous(row: Option<&RawValue>) -> Box<RawValue> {
     serde_json::value::to_raw_value(&row).expect("a module's Lake settings")
 }
 
+/// Source diagnostics include the token expected by the full parser.
+pub fn parse_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, String)> {
+    lake_imports(input).map_err(|(pos, msg)| {
+        let msg = if msg == HEADER_EOI { "unexpected end of input; expected identifier" } else { msg };
+        (pos, msg.to_owned())
+    })
+}
+
 /// A module's header as Lake's build reads it (`Lean.parseImports'`, `Lean.Elab.ParseImportsFast`): whether it is a
 /// module of the module system, and its imports, Init's first unless it says `prelude`; or the error at a byte position.
-pub fn parse_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, String)> {
-    let mut s = HeaderState { input, pos: 0, imports: Vec::new(), bad_modifier: false, error: None, is_module: false, is_meta: false,
-        is_exported: false, import_all: false };
+pub(crate) fn lake_imports(input: &str) -> Result<(bool, Vec<Import>), (usize, &'static str)> {
+    parse_header(input, |parts, import_all, is_exported, is_meta| {
+        use crate::parse::chars::{is_id_first, is_id_rest};
+        let mut module = String::new();
+        for &part in parts {
+            if !module.is_empty() { module.push('.'); }
+            let mut chars = part.chars();
+            if chars.next().is_some_and(is_id_first) && chars.all(is_id_rest) {
+                module.push_str(part);
+            } else {
+                module.push('«');
+                module.push_str(part);
+                module.push('»');
+            }
+        }
+        Import { module, import_all, is_exported, is_meta }
+    }).map(|(is_module, imports, _)| (is_module, imports))
+}
+
+const HEADER_EOI: &str = "unexpected end of input";
+
+/// Equal length preserves end-of-input decisions. Only the prefix through the last
+/// lookahead can affect a successful parse. Stop at the first differing 64-byte block.
+pub(crate) fn same_header_input(a: &[u8], b: &[u8], examined: usize) -> bool {
+    if a.len() != b.len() { return false; }
+    if a.as_ptr() == b.as_ptr() { return true; }
+    let (a, b) = (&a[..examined], &b[..examined]);
+    let mismatch = a.chunks(64).zip(b.chunks(64)).position(|(x, y)| x != y);
+    let bytes = mismatch.map_or(a.len(), |i| (64 * (i + 1)).min(a.len()));
+    crate::units::blocks(crate::units::Path::Compare, bytes);
+    mismatch.is_none()
+}
+
+/// Keep name components separate until the consumer chooses its representation. In particular
+/// an escaped component can contain dots that are not module separators.
+pub(crate) fn parse_header<'a, I>(
+    input: &'a str, import: impl FnMut(&[&'a str], bool, bool, bool) -> I,
+) -> Result<(bool, Vec<I>, usize), (usize, &'static str)> {
+    let mut s = HeaderState {
+        input, import, pos: 0, examined: 0, imports: Vec::new(), prefix: "", parts: smallvec::SmallVec::new(),
+        bad_modifier: false, error: None, is_module: false, is_meta: false, is_exported: false, import_all: false,
+    };
     s.whitespace();
-    s.header();
+    if s.error.is_none() { s.header(); }
+    let bytes = s.examined.max(s.pos.saturating_add(1)).min(input.len());
+    crate::units::blocks(crate::units::Path::Scan, bytes);
     match s.error {
         Some(e) => Err((s.pos, e)),
-        None => Ok((s.is_module, s.imports)),
+        None => Ok((s.is_module, s.imports, bytes)),
     }
 }
 
 /// `ParseImports.State`.
-struct HeaderState<'a> {
+struct HeaderState<'a, F, I> {
+    import: F,
     input: &'a str,
     pos: usize,
-    imports: Vec<Import>,
+    // A successful parse ends with a failed keyword test or a recovered error.
+    // Include each keyword lookahead and whitespace read before an atomic rewind.
+    examined: usize,
+    imports: Vec<I>,
+    // The preceding import's namespace (including the trailing dot) and its decoded components.
+    prefix: &'a str,
+    parts: smallvec::SmallVec<[&'a str; 8]>,
     bad_modifier: bool,
-    error: Option<String>,
+    error: Option<&'static str>,
     is_module: bool,
     // The current import's modifiers, which `module_ident` consumes.
     is_meta: bool,
@@ -976,7 +1032,7 @@ struct HeaderState<'a> {
     import_all: bool,
 }
 
-impl HeaderState<'_> {
+impl<'a, F: FnMut(&[&'a str], bool, bool, bool) -> I, I> HeaderState<'a, F, I> {
     /// The character at byte position `i` (Lean's `String.Pos.Raw.get`: `default`, `'A'`, at the end).
     fn at(&self, i: usize) -> char {
         self.input[i..].chars().next().unwrap_or('A')
@@ -990,8 +1046,8 @@ impl HeaderState<'_> {
         i >= self.input.len()
     }
 
-    fn fail(&mut self, msg: &str) {
-        self.error = Some(msg.to_owned());
+    fn fail(&mut self, msg: &'static str) {
+        self.error = Some(msg);
     }
 
     fn whitespace(&mut self) {
@@ -1014,7 +1070,8 @@ impl HeaderState<'_> {
                 let k = self.next_pos(j);
                 // `/--` and `/-!`, doc comments, are tokens.
                 if matches!(self.at(k), '-' | '!') { return; }
-                self.pos = k;
+                // `whitespace` consumes the character it inspected for a doc comment as well.
+                self.pos = self.next_pos(k);
                 self.finish_comment_block();
                 if self.error.is_some() { return; }
             } else {
@@ -1051,26 +1108,36 @@ impl HeaderState<'_> {
 
     /// `keywordCore k`: whether `k` follows, then consumed with the whitespace after it.
     fn keyword(&mut self, k: &str) -> bool {
+        self.examined = self.examined.max(self.pos + k.len());
         if !self.input[self.pos..].starts_with(k) { return false; }
         self.pos += k.len();
         self.whitespace();
         true
     }
 
-    /// `isIdCont`.
-    fn id_cont(&self) -> bool {
-        if self.at(self.pos) != '.' { return false; }
-        let i = self.next_pos(self.pos);
-        !self.at_end(i) && (crate::parse::chars::is_id_first(self.at(i)) || self.at(i) == crate::parse::chars::ID_BEGIN_ESCAPE)
+    /// The character following a dot in `isIdCont`.
+    fn starts_component(&self, i: usize) -> bool {
+        if self.at_end(i) { return false; }
+        let c = self.at(i);
+        crate::parse::chars::is_id_first(c) || c == crate::parse::chars::ID_BEGIN_ESCAPE
     }
 
     /// `moduleIdent`: a module name, the import of it with the modifiers read, and the whitespace after it.
     fn module_ident(&mut self) {
         use crate::parse::chars::{ID_BEGIN_ESCAPE, ID_END_ESCAPE, is_id_first, is_id_rest};
-        let mut parts: Vec<String> = Vec::new();
+        // A byte-identical namespace has the same components, even with escapes. The last dot
+        // belongs to the name only if another identifier follows it.
+        let start = self.pos;
+        if !self.prefix.is_empty() && self.input[start..].starts_with(self.prefix)
+            && self.starts_component(start + self.prefix.len())
+        {
+            self.pos += self.prefix.len();
+        } else {
+            self.parts.clear();
+        }
         loop {
             let i = self.pos;
-            if self.at_end(i) { return self.fail("unexpected end of input; expected identifier"); }
+            if self.at_end(i) { return self.fail(HEADER_EOI); }
             let c = self.at(i);
             if c == ID_BEGIN_ESCAPE {
                 let start = self.next_pos(i);
@@ -1078,23 +1145,34 @@ impl HeaderState<'_> {
                     self.pos = self.input.len();
                     return self.fail("unterminated identifier escape");
                 };
-                // As `Name.toString` writes the component: escaped only when it is no identifier.
-                let part = &self.input[start..start + len];
-                let plain = part.chars().next().is_some_and(is_id_first) && part.chars().skip(1).all(is_id_rest);
-                parts.push(if plain { part.to_owned() } else { format!("«{part}»") });
+                self.parts.push(&self.input[start..start + len]);
                 self.pos = self.next_pos(start + len);
             } else if is_id_first(c) {
-                let mut j = self.next_pos(i);
-                while !self.at_end(j) && is_id_rest(self.at(j)) { j = self.next_pos(j); }
-                parts.push(self.input[i..j].to_owned());
+                let mut j = i + c.len_utf8();
+                while let Some(&b) = self.input.as_bytes().get(j) {
+                    if b.is_ascii_alphanumeric() {
+                        j += 1;
+                    } else if matches!(b, b'.' | b' ' | b'\n') {
+                        break;
+                    } else {
+                        let c = self.at(j);
+                        if !is_id_rest(c) { break; }
+                        j += c.len_utf8();
+                    }
+                }
+                self.parts.push(&self.input[i..j]);
                 self.pos = j;
             } else {
                 return self.fail("expected identifier");
             }
-            if !self.id_cont() { break; }
-            self.pos = self.next_pos(self.pos);
+            if self.input.as_bytes().get(self.pos) != Some(&b'.') || !self.starts_component(self.pos + 1) {
+                self.prefix = &self.input[start..i];
+                break;
+            }
+            self.pos += 1;
         }
-        self.imports.push(Import { module: parts.join("."), import_all: self.import_all, is_exported: self.is_exported, is_meta: self.is_meta });
+        self.imports.push((self.import)(&self.parts, self.import_all, self.is_exported, self.is_meta));
+        self.parts.pop();
         self.whitespace();
         (self.is_meta, self.import_all, self.is_exported) = (false, false, !self.is_module);
     }
@@ -1115,7 +1193,7 @@ impl HeaderState<'_> {
         if self.error.is_some() { return; }
         if !prelude {
             for meta in [false, true] {
-                self.imports.push(Import { module: "Init".into(), import_all: false, is_exported: true, is_meta: meta });
+                self.imports.push((self.import)(&["Init"], false, true, meta));
             }
         }
         // `manyImports (atomic (public? meta? "import") >> all? >> moduleIdent)`.
@@ -1130,6 +1208,7 @@ impl HeaderState<'_> {
             }
             if self.error.is_some() {
                 // `atomic`: the modifiers' and keyword's failure leaves the position where it was.
+                self.examined = self.examined.max(self.pos + 1);
                 self.pos = start;
             } else {
                 if self.modifier("all") { self.import_all = true; }
@@ -1140,6 +1219,7 @@ impl HeaderState<'_> {
                 return;
             }
             if self.bad_modifier {
+                self.examined = self.examined.max(self.pos + 1);
                 self.pos = start;
                 self.bad_modifier = false;
                 return self.fail("cannot use 'public', 'meta', or 'all' without 'module'");
@@ -1491,8 +1571,9 @@ fn rel_path_from(root: &str, path: &Path) -> String {
     }
 }
 
-fn line_col(input: &str, pos: usize) -> (usize, usize) {
-    let pos = pos.min(input.len());
+pub(crate) fn line_col(input: &str, pos: usize) -> (usize, usize) {
+    // FileMap.toPosition measures past-EOF offsets from the end of the source.
+    if pos > input.len() { return (1 + input.bytes().filter(|&b| b == b'\n').count(), pos - input.len()); }
     let mut line = 1;
     let mut last_nl = 0;
     for (i, b) in input.as_bytes()[..pos].iter().enumerate() {
@@ -1614,7 +1695,7 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
             let abs = clean_lexical_path(cwd, file);
             let res = match std::fs::read_to_string(&abs) {
                 Err(e) => Scanned::Err(format!("{}: {e}", file.display())),
-                Ok(text) => match parse_imports(&text) {
+                Ok(text) => match lake_imports(&text) {
                     Err((pos, msg)) => {
                         let (line, col) = line_col(&text, pos);
                         Scanned::Err(format!("{}:{line}:{col}: {msg}", file.display()))
@@ -2381,7 +2462,7 @@ pub fn resolve_targets_from_catalog(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_imports;
+    use super::{lake_imports, line_col, parse_imports};
 
     fn imports(input: &str) -> (bool, Vec<(String, String)>) {
         let (module, is) = parse_imports(input).unwrap_or_else(|e| panic!("{e:?}"));
@@ -2397,6 +2478,9 @@ mod tests {
         assert_eq!(imports("module\n\npublic import A\nmeta import B.«c d»\nimport all C\npublic meta import «D»"),
             (true, with(&[("A", "p"), ("B.«c d»", "m"), ("C", "a"), ("D", "pm")])));
         assert_eq!(imports("/- a /- nested -/ comment -/ -- line\nimport A /-- doc -/ def f := 1"), (false, with(&[("A", "p")])));
+        assert_eq!(imports("import A.«B.C».D\nimport A.«B.C».α\nimport A.«B.C».3"),
+            (false, with(&[("A.«B.C».D", "p"), ("A.«B.C».α", "p"), ("A.«B.C»", "p")])));
+        assert_eq!(imports("/-/-/ import A"), (false, with(&[("A", "p")])));
         assert_eq!(imports("/-! A module doc. -/\nimport A"), (false, init()));
         // A tab after `import` fails inside `atomic`, back where the import began: no import, the header ends there.
         assert_eq!(imports("import\tA"), (false, init()));
@@ -2407,6 +2491,11 @@ mod tests {
         assert_eq!(parse_imports("public import A").unwrap_err().1, "cannot use 'public', 'meta', or 'all' without 'module'");
         assert_eq!(parse_imports("/- open").unwrap_err().1, "unterminated comment");
         assert_eq!(parse_imports("\timport A").unwrap_err().1, "tabs are not allowed; please configure your editor to expand them");
+        assert_eq!(parse_imports("import").unwrap_err(), (6, "unexpected end of input; expected identifier".into()));
+        assert_eq!(lake_imports("import").unwrap_err(), (6, "unexpected end of input"));
+        assert_eq!(lake_imports("import Init /-").unwrap_err(), (15, "unterminated comment"));
+        assert_eq!(line_col("import Init /-", 15), (1, 1));
+        assert_eq!(parse_imports("/-").unwrap_err(), (3, "unterminated comment".into()));
         assert_eq!(parse_imports("import 1").unwrap_err().1, "expected identifier");
     }
 

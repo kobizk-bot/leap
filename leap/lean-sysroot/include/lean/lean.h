@@ -572,7 +572,8 @@ static inline lean_object * lean_alloc_ctor_memory(unsigned sz) {
 
 static inline unsigned lean_small_object_size(lean_object * o) {
 #ifdef LEAN_MIMALLOC
-    return o->m_cs_sz;
+    // Local compounds visited by a cooperative task store their aligned size minus one.
+    return lean_internal_get_rc(o) > 0 ? (uint16_t)((o->m_cs_sz + 1) & ~1u) : o->m_cs_sz;
 #else
     return *((size_t*)o - 1);
 #endif
@@ -780,6 +781,11 @@ static inline lean_promise_object * lean_to_promise(lean_object * o) { assert(le
 static inline lean_ref_object * lean_to_ref(lean_object * o) { assert(lean_is_ref(o)); return (lean_ref_object*)(o); }
 static inline lean_external_object * lean_to_external(lean_object * o) { assert(lean_is_external(o)); return (lean_external_object*)(o); }
 
+// Exclusive mutation can introduce children that have not crossed a task boundary.
+static inline void lean_forget_task_children(lean_object * o) {
+    if (lean_internal_get_rc(o) == 1 && (o->m_cs_sz & 1)) o->m_cs_sz++;
+}
+
 static inline bool lean_is_exclusive(lean_object * o) {
     if (LEAN_LIKELY(lean_is_st(o))) {
         return lean_internal_get_rc(o) == 1;
@@ -853,6 +859,7 @@ static inline unsigned lean_ctor_num_objs(lean_object * o) {
 
 static inline lean_object ** lean_ctor_obj_cptr(lean_object * o) {
     assert(lean_is_ctor(o));
+    lean_forget_task_children(o);
     return lean_to_ctor(o)->m_objs;
 }
 
@@ -981,7 +988,7 @@ static inline void lean_ctor_set_float32(b_lean_obj_arg o, unsigned offset, floa
 static inline void * lean_closure_fun(lean_object * o) { return lean_to_closure(o)->m_fun; }
 static inline unsigned lean_closure_arity(lean_object * o) { return lean_to_closure(o)->m_arity; }
 static inline unsigned lean_closure_num_fixed(lean_object * o) { return lean_to_closure(o)->m_num_fixed; }
-static inline lean_object ** lean_closure_arg_cptr(lean_object * o) { return lean_to_closure(o)->m_objs; }
+static inline lean_object ** lean_closure_arg_cptr(lean_object * o) { lean_forget_task_children(o); return lean_to_closure(o)->m_objs; }
 static inline lean_obj_res lean_alloc_closure(void * fun, unsigned arity, unsigned num_fixed) {
     assert(arity > 0);
     assert(num_fixed < arity);
@@ -998,6 +1005,7 @@ static inline b_lean_obj_res lean_closure_get(b_lean_obj_arg o, unsigned i) {
 }
 static inline void lean_closure_set(u_lean_obj_arg o, unsigned i, lean_obj_arg a) {
     assert(i < lean_closure_num_fixed(o));
+    lean_forget_task_children(o);
     lean_to_closure(o)->m_objs[i] = a;
 }
 static inline size_t lean_closure_byte_size(lean_object * o) {
@@ -1045,11 +1053,12 @@ static inline size_t lean_array_byte_size(lean_object * o) {
 static inline size_t lean_array_data_byte_size(lean_object * o) {
     return sizeof(lean_array_object) + sizeof(void*)*lean_array_size(o);
 }
-static inline lean_object ** lean_array_cptr(lean_object * o) { return lean_to_array(o)->m_data; }
+static inline lean_object ** lean_array_cptr(lean_object * o) { lean_forget_task_children(o); return lean_to_array(o)->m_data; }
 static inline void lean_array_set_size(u_lean_obj_arg o, size_t sz) {
     assert(lean_is_array(o));
     assert(lean_is_exclusive(o));
     assert(sz <= lean_array_capacity(o));
+    lean_forget_task_children(o);
     lean_to_array(o)->m_size = sz;
 }
 static inline b_lean_obj_res lean_array_get_core(b_lean_obj_arg o, size_t i) {
@@ -1061,6 +1070,7 @@ static inline void lean_array_set_core(u_lean_obj_arg o, size_t i, lean_obj_arg 
        and when copying objects to compact region at compact.cpp */
     assert(!lean_has_rc(o) || lean_is_exclusive(o));
     assert(i < lean_array_size(o));
+    lean_forget_task_children(o);
     lean_to_array(o)->m_data[i] = v;
 }
 static inline bool lean_array_is_marked_linear(b_lean_obj_arg o) {

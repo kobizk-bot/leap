@@ -384,3 +384,4 @@ Lean.Compiler.LCNF.toposortDecls as LcnfToposortDecls
 _private.Lean.Compiler.LCNF.ExplicitBoxing.0.Lean.Compiler.LCNF.run as LcnfExplicitBoxingRun
 Leap.foldConstsResult._redArg as FoldConstsResult
 Lean.Expr.getUsedConstants as ExprUsedConstants
+Lean.parseImports' as ParseImports

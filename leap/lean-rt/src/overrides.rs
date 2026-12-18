@@ -6051,3 +6051,17 @@ impl Signature for ExprUsedConstants {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
 }
 
+/// `Lean.parseImports' : String → String → IO Lean.ModuleHeader`
+pub enum ParseImports {}
+
+impl ParamAt<0> for ParseImports { type T = Str; }
+impl ParamAt<1> for ParseImports { type T = Str; }
+impl Signature for ParseImports {
+    const NAME: &'static str = "Lean.parseImports'";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, ModuleHeader>> as Give>::PASS };
+    type Params<'a> = (Obj<Str>, Obj<Str>, Erased, );
+    type Result = Obj<EstOut<Any, Any, ModuleHeader>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
