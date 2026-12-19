@@ -55,7 +55,7 @@ private theorem LoweredConstant.refused {s s' : parse.Input} {raw : declaration.
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
   exact .inl ⟨err, rfl, rfl⟩
 
-private theorem runPair {α β γ : Type} {b : Body pureSignature (α × β)}
+theorem runPair {α β γ : Type} {b : Body pureSignature (α × β)}
     {g : α × β → Body pureSignature γ} {q rest : Cursor pureSignature} {y : γ} {P : Prop}
     (h : (b.bind g).eval (b.bind g).entry q = .ok (y, rest))
     (next : ∀ a c mid, b.eval b.entry q = .ok ((a, c), mid) →
@@ -63,7 +63,7 @@ private theorem runPair {α β γ : Type} {b : Body pureSignature (α × β)}
   obtain ⟨⟨a, c⟩, mid, step, tail⟩ := body_bind_ok h
   exact next a c mid step tail
 
-private theorem runStep {α γ : Type} {b : Body pureSignature α}
+theorem runStep {α γ : Type} {b : Body pureSignature α}
     {g : α → Body pureSignature γ} {q rest : Cursor pureSignature} {y : γ} {P : Prop}
     (h : (b.bind g).eval (b.bind g).entry q = .ok (y, rest))
     (next : ∀ a mid, b.eval b.entry q = .ok (a, mid) →
@@ -71,7 +71,7 @@ private theorem runStep {α γ : Type} {b : Body pureSignature α}
   obtain ⟨a, mid, step, tail⟩ := body_bind_ok h
   exact next a mid step tail
 
-private theorem runLift {α γ : Type} {v : Result α}
+theorem runLift {α γ : Type} {v : Result α}
     {g : α → Body pureSignature γ} {q rest : Cursor pureSignature} {y : γ} {P : Prop}
     (h : ((Body.lift v).bind g).eval ((Body.lift v).bind g).entry q = .ok (y, rest))
     (next : ∀ a, v = .ok a → (g a).eval (g a).entry q = .ok (y, rest) → P) : P := by

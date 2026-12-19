@@ -2532,6 +2532,7 @@ private theorem select_loop_packed_src
     (hc : FlatBaseOK GetKind.VecU64.kind.record mv.closures)
     (hcur : mv'.current = mv.current) (hown : mv'.owners = mv.owners)
     (hclo : mv'.closures = mv.closures) (hnm : mv'.names = mv.names) (hpar : mv'.parents = mv.parents)
+    (hmask : mv'.current_opaque = mv.current_opaque)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Twin.Body.Kernel.parse.views.ModuleViews.select_loop mv t ev display ranks copies chosen i).eval
       (Twin.Body.Kernel.parse.views.ModuleViews.select_loop mv t ev display ranks copies chosen i).entry q = .ok (r, rest)) :
@@ -2572,7 +2573,7 @@ private theorem select_loop_packed_src
         obtain ⟨b1, mid2, hs1, hrun⟩ := bind_body_ok hrun
         have hs1' := subsumes_packed_src hwP hwE hwLA hwN hwS hfmD hnames hq1 hs1
         have hq2 := cursor_after hq1 hs1
-        rw [hs1', bind_ok]
+        rw [hmask, hs1', bind_ok]
         by_cases hb1 : b1 = true
         · rw [dite_eq_left hb1] at hrun; rw [ite_eq_left hb1]
           obtain ⟨b2, mid3, hs2, hrun⟩ := bind_body_ok hrun
@@ -2656,6 +2657,7 @@ private theorem select_packed_src
     (hcur : self'.current = self.current) (hown : self'.owners = self.owners)
     (hclo : self'.closures = self.closures) (hnm : self'.names = self.names)
     (hpar : self'.parents = self.parents) (hcop : self'.copies = self.copies)
+    (hmask : self'.current_opaque = self.current_opaque)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (h : (Twin.Body.Kernel.parse.views.ModuleViews.select self t ev display ranks).eval
       (Twin.Body.Kernel.parse.views.ModuleViews.select self t ev display ranks).entry q = .ok (r, rest)) :
@@ -2667,7 +2669,7 @@ private theorem select_packed_src
   have hcp' := mapIndex_panic_PairU32VecU32 hq hcp
   have hq1 := cursor_after hq hcp
   rw [hcp', bind_ok]
-  exact select_loop_packed_src hwP hwE hwLA hwN hwS hfmD hnames hn hc hcur hown hclo hnm hpar hq1 h
+  exact select_loop_packed_src hwP hwE hwLA hwN hwS hfmD hnames hn hc hcur hown hclo hnm hpar hmask hq1 h
 
 private def ghostSelectAllRes (ordG : storage.Map (alloc.sync.Arc Str) U32)
     (w : (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.views.ModuleViews) ⊕
@@ -2741,7 +2743,7 @@ private theorem select_all_loop_ghost_src
     obtain ⟨⟨rSel, rks1⟩, mid2, hsel, hrun⟩ := bind_body_ok hrun
     have hselGhost : parse.views.ModuleViews.select { self with ordinals_by_name := ordG } t ev disp rks0 =
         .ok (rSel, rks1) :=
-      select_packed_src hwP hwE hwLA hwN hwS hfmD hnames hn hc rfl rfl rfl rfl rfl rfl hq1 hsel
+      select_packed_src hwP hwE hwLA hwN hwS hfmD hnames hn hc rfl rfl rfl rfl rfl rfl rfl hq1 hsel
     have hq2 := cursor_after hq1 hsel
     cases rSel with
     | Err e =>
@@ -4031,6 +4033,7 @@ private theorem select_partial_axioms_loop_congr
                       exact ih2 (copies.val.length - j1.val) (by have hltNat : j.val < copies.val.length := hlt; omega) j1 rfl n0 h2
                   · rename_i hlt; rw [ite_eq_right hlt]; exact h2
               obtain ⟨answer, scan, hn⟩ := bind_eq_ok hn
+              dsimp only
               rw [hinner 0#usize answer scan, bind_ok]
               exact hn
           rw [hnStep, bind_ok, hr1, bind_ok]
@@ -4200,7 +4203,7 @@ private theorem refresh_context_congr_ord_rep
   rw [hsl, bind_ok, hit0, bind_ok, hiter, bind_ok, hloop', bind_ok]
   simp only [lift, bind_ok, Layered.Check.refreshed_mask_eq] at hcall ⊢
   cases force <;> simp only [↓reduceIte, Bool.false_eq_true] at hcall ⊢
-  case false =>
+  case' false =>
     obtain ⟨b, hb, hcall⟩ := bind_eq_ok hcall
     rw [hb, bind_ok]
     cases b <;> simp only [↓reduceIte, Bool.false_eq_true] at hcall ⊢
@@ -4945,8 +4948,7 @@ private theorem mask_dispatch_ghost
     {own : Option InputId} {q rest : Cursor pureSignature}
     (hc : FlatBaseOK GetKind.VecU64.kind.record mv.closures)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (run : let b := Twin.Body.Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
-        prior (mv, all, exposed)
+    (run : let b := Twin.Body.Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1 prior (mv, all, exposed)
       b.eval b.entry q = .ok ((next, c), rest)) :
     ∃ mask, c = ({ mv with current_opaque := mask }, all, exposed) ∧
       core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
@@ -4983,7 +4985,7 @@ private theorem mask_dispatch_ghost
     dsimp only [parse.views.Input.enter_module_view.closure_1]
     simp only [Std.uncurry_apply_pair, maskGhost, bind_ok, Bool.false_eq_true, ↓reduceIte]
 
-private theorem visibilityMaskBody {α : Type} (a : Bool)
+private theorem visibilityMaskBody {α : Sort _} (a : Bool)
     (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) (clear keep : α) :
     (if _ : a = true then clear else if _ : core.option.Option.is_some mask = true then clear else keep) =
     (if _ : (a || mask.isSome) = true then clear else keep) := by
@@ -5861,16 +5863,19 @@ private theorem refresh_and_clear_selected
         .ok (core.result.Result.Ok (), cleared))
       let action := if _ : bHasPart = true then
           (Twin.Body.Kernel.parse.transaction.Input.clear_checking_stores_for_mask input).bind finish
+        else if _ : core.option.Option.is_some mv2.current_opaque = true then
+          (Twin.Body.Kernel.parse.transaction.Input.clear_checking_stores_for_mask input).bind finish
         else (Twin.Body.Kernel.parse.views.Input.refresh_context input false).bind finish
       action.eval action.entry mid5 = .ok ((r, s'), rest)) :
     r = .Ok () ∧ ∃ s1,
-      (if bHasPart = true then
+      (if (bHasPart || mv2.current_opaque.isSome) = true then
         parse.transaction.Input.clear_checking_stores_for_mask
           { s with env := e1, views := { mv2 with direct_imports := vDir } }
       else parse.views.Input.refresh_context
           { s with env := e1, views := { mv2 with direct_imports := vDir } } false) = .ok s1 ∧
       parse.Input.clear_dependencies s1 = .ok s' := by
   dsimp only at hrun
+  rw [visibilityMaskBody bHasPart mv2.current_opaque] at hrun
   have hfmN1 : ∀ m, env.Environment.impl.name_map e1 = .ok m → ∀ fm, m.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries := by
     intro m hm fm hfm
@@ -5883,7 +5888,7 @@ private theorem refresh_and_clear_selected
     unfold env.Environment.impl.decls at hm
     cases Result.ok_injective hm
     exact (hrep.packed.declsFlat.flatOK fm (hndSpa.2.2.2.2.2.2.1 ▸ hfm)).1
-  by_cases hb5t : bHasPart = true
+  by_cases hb5t : (bHasPart || mv2.current_opaque.isSome) = true
   · rw [body_dite_pos hb5t] at hrun
     obtain ⟨s1, _, hcc, hrun⟩ := body_bind_ok hrun
     rw [Twin.Body.Kernel.parse.transaction.Input.clear_checking_stores_for_mask.eq_body] at hcc
@@ -6013,7 +6018,7 @@ private theorem replay_entered_view
   have guardG : visibilityGuard sG exposeAll = .ok (.inl ()) :=
     visibilityGuard_views guarded sG.views rfl
   unfold visibilityGuard at guardG
-  rw [guardG, bind_ok]
+  erw [guardG, bind_ok]
   dsimp only
   have hnatG : parse.views.Input.native_module_name sG modIdx = .ok oNat := hnatSrc
   rw [hnatG, bind_ok, hb3, bind_ok, ite_eq_right hb3t]
@@ -6144,8 +6149,10 @@ private theorem enter_module_view_twin_sim
         | some v =>
           obtain ⟨curOrd, _, hcurSome, _⟩ := hrep.views.viewMatch.2.2.1 v hv
           rw [hcurNone] at hcurSome; cases hcurSome
-      obtain ⟨bPartEmpty, hb2, hrun⟩ := body_bind_lift_ok hrun
-      obtain ⟨sSum, hsSum, hrun⟩ := body_bind_lift_ok hrun
+      refine runLift hrun ?_
+      intro bPartEmpty hb2 hrun
+      refine runLift hrun ?_
+      intro sSum hsSum hrun
       cases sSum with
       | inr p =>
         have hpEq : p = (r, s') := Result.ok_injective (body_lift_ok hrun).1
@@ -6166,19 +6173,22 @@ private theorem enter_module_view_twin_sim
         exact hRefuse e hr.symm hs'.symm
       | inl _ =>
         dsimp only at hrun
-        obtain ⟨maskGuard, guarded, hrun⟩ := body_bind_lift_ok hrun
+        refine runLift hrun ?_
+        intro maskGuard guarded hrun
         change visibilityGuard s exposeAll = .ok maskGuard at guarded
         cases maskGuard
         case inr p =>
           obtain ⟨err, rfl⟩ := visibilityGuard_refused guarded
           obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)
           exact hRefuse err hr.symm hs'.symm
-        rename_i unit
-        cases unit
-        obtain ⟨oNat, mid1, hnatCall, hrun⟩ := body_bind_ok hrun
+        rename_i passed
+        cases passed
+        refine runStep hrun ?_
+        intro oNat mid1 hnatCall hrun
         have hnatSrc := native_module_name_twin_src hq hnatCall
         have hq1 := cursor_after hq hnatCall
-        obtain ⟨b3, hb3, hrun⟩ := body_bind_lift_ok hrun
+        refine runLift hrun ?_
+        intro b3 hb3 hrun
         by_cases hb3t : b3 = true
         · rw [body_dite_pos hb3t] at hrun
           have ht := (body_lift_ok hrun).1
@@ -6186,7 +6196,7 @@ private theorem enter_module_view_twin_sim
           obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective ht)
           exact hRefuse e hr.symm hs'.symm
         · rw [body_dite_neg hb3t] at hrun
-          have hb3f : b3 = false := by cases b : b3 with | false => rfl | true => exact absurd b hb3t
+          have hb3f : b3 = false := Bool.eq_false_iff.mpr hb3t
           have hnatAgree : ∀ nm', k.nativeNameOf (UInt32.ofNat modIdx.val) = some nm' → nm' = modStr := by
             intro nm' hnm'
             obtain ⟨o0, ho0, hbind⟩ := hrep.views.nativesByIdx modIdx
@@ -6209,10 +6219,12 @@ private theorem enter_module_view_twin_sim
                 simpa using hb2'
               rw [hrawEq, hstr, hnm'] at hbind
               exact Option.some.inj hbind.symm
-          obtain ⟨⟨rAdd, mvAdd⟩, mid2, haddCall, hrun⟩ := body_bind_ok hrun
+          refine runPair hrun ?_
+          intro rAdd mvAdd mid2 haddCall hrun
           have hq2 := cursor_after hq1 haddCall
           rw [Twin.Body.Kernel.parse.views.ModuleViews.add_module.eq_body] at haddCall
-          obtain ⟨bMod, midA1, hbModCall, haddCall⟩ := body_bind_ok haddCall
+          refine runStep haddCall ?_
+          intro bMod midA1 hbModCall haddCall
           have hbModSrc := Leap.Host.Accessors.mapContainsKey_U32_EqU32_Blanket_PairU32U32 hq1 hbModCall
           have hqA1 := cursor_after hq1 hbModCall
           by_cases hbModT : bMod = true
@@ -6223,16 +6235,12 @@ private theorem enter_module_view_twin_sim
             obtain ⟨_, _, ht⟩ := bind_eq_ok ht
             obtain ⟨_, _, ht⟩ := bind_eq_ok ht
             obtain ⟨e, _, ht⟩ := bind_eq_ok ht
-            obtain ⟨hrAdd, hmvAdd⟩ := Prod.mk.inj (Result.ok_injective ht)
-            subst hrAdd; subst hmvAdd; dsimp only at hrun
+            rw [← Result.ok_injective ht] at hrun
             obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)
             exact hRefuse e hr.symm (by rw [← hs'])
           · rw [body_dite_neg hbModT] at haddCall
-            have hbModF : bMod = false := by
-              cases hb : bMod with
-              | false => rfl
-              | true => exact absurd hb hbModT
-            subst hbModF
+            have hbModF : bMod = false := Bool.eq_false_iff.mpr hbModT
+            rw [hbModF] at hbModSrc
             have hmodNone : lookupModU32 s.views.modules modIdx = .ok none := by
               unfold storage.Map.contains_key at hbModSrc
               obtain ⟨o, ho, hb⟩ := bind_eq_ok hbModSrc
@@ -6247,7 +6255,8 @@ private theorem enter_module_view_twin_sim
                 have hreg := (hrep.views.registryMatch.2.2.2.2.2.1 modIdx).mpr (Or.inl (by simp [ha]))
                 obtain ⟨ord, hlook, _⟩ := hreg
                 rw [hmodNone] at hlook; cases Result.ok_injective hlook
-            obtain ⟨bOrd, midA2, hbOrdCall, haddCall⟩ := body_bind_ok haddCall
+            refine runStep haddCall ?_
+            intro bOrd midA2 hbOrdCall haddCall
             have hqA2 := cursor_after hqA1 hbOrdCall
             by_cases hbOrdT : bOrd = true
             · rw [body_dite_pos hbOrdT] at haddCall
@@ -6257,16 +6266,12 @@ private theorem enter_module_view_twin_sim
               obtain ⟨_, _, ht⟩ := bind_eq_ok ht
               obtain ⟨_, _, ht⟩ := bind_eq_ok ht
               obtain ⟨e, _, ht⟩ := bind_eq_ok ht
-              obtain ⟨hrAdd, hmvAdd⟩ := Prod.mk.inj (Result.ok_injective ht)
-              subst hrAdd; subst hmvAdd; dsimp only at hrun
+              rw [← Result.ok_injective ht] at hrun
               obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)
               exact hRefuse e hr.symm (by rw [← hs'])
             · rw [body_dite_neg hbOrdT] at haddCall
-              have hbOrdF : bOrd = false := by
-                cases hb : bOrd with
-                | false => rfl
-                | true => exact absurd hb hbOrdT
-              subst hbOrdF
+              have hbOrdF : bOrd = false := Bool.eq_false_iff.mpr hbOrdT
+              rw [hbOrdF] at hbOrdCall
               have hordLocNone : fmLook s.views.ordinals_by_name.local.contents modName = none :=
                 ordinals_contains_key_false_local hbOrdCall
               have hordSrcNone : lookupStrU32 s.views.ordinals_by_name modName = .ok none := by
@@ -6300,30 +6305,41 @@ private theorem enter_module_view_twin_sim
                 intro idx art rawNm hart hraw heq; subst heq; rw [hstr] at hraw
                 obtain ⟨_, mem⟩ := Model.KM.artifactOf_some hart
                 exact hnoArtName _ mem (Option.some.inj hraw).symm
-              obtain ⟨lenClo, hlenClo, haddCall⟩ := body_bind_lift_ok haddCall
-              obtain ⟨rTry, hrTry, haddCall⟩ := body_bind_lift_ok haddCall
-              obtain ⟨rMap, hrMap, haddCall⟩ := body_bind_lift_ok haddCall
+              refine runLift haddCall ?_
+              intro lenClo hlenClo haddCall
+              refine runLift haddCall ?_
+              intro rTry hrTry haddCall
+              refine runLift haddCall ?_
+              intro rMap hrMap haddCall
               cases rMap with
               | Err eTry =>
                 have ht := (body_lift_ok haddCall).1
                 obtain ⟨e1, _, ht⟩ := bind_eq_ok ht
-                obtain ⟨hrAdd, hmvAdd⟩ := Prod.mk.inj (Result.ok_injective ht)
-                subst hrAdd; subst hmvAdd; dsimp only at hrun
+                rw [← Result.ok_injective ht] at hrun
                 obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)
                 exact hRefuse e1 hr.symm (by rw [← hs'])
               | Ok curOrd =>
-                dsimp only at haddCall
-                obtain ⟨i1, hi1, haddCall⟩ := body_bind_lift_ok haddCall
-                obtain ⟨i2, hi2, haddCall⟩ := body_bind_lift_ok haddCall
-                obtain ⟨i3, hi3, haddCall⟩ := body_bind_lift_ok haddCall
-                obtain ⟨clo0, hclo0, haddCall⟩ := body_bind_lift_ok haddCall
-                obtain ⟨i4, hi4, haddCall⟩ := body_bind_lift_ok haddCall
-                obtain ⟨i5, hi5, haddCall⟩ := body_bind_lift_ok haddCall
-                obtain ⟨i6, hi6, haddCall⟩ := body_bind_lift_ok haddCall
-                obtain ⟨i7, hi7, haddCall⟩ := body_bind_lift_ok haddCall
+                refine runLift haddCall ?_
+                intro i1 hi1 haddCall
+                refine runLift haddCall ?_
+                intro i2 hi2 haddCall
+                refine runLift haddCall ?_
+                intro i3 hi3 haddCall
+                refine runLift haddCall ?_
+                intro clo0 hclo0 haddCall
+                refine runLift haddCall ?_
+                intro i4 hi4 haddCall
+                refine runLift haddCall ?_
+                intro i5 hi5 haddCall
+                refine runLift haddCall ?_
+                intro i6 hi6 haddCall
+                refine runLift haddCall ?_
+                intro i7 hi7 haddCall
                 obtain ⟨⟨i8, imBack⟩, him, haddCall⟩ := body_bind_lift_ok haddCall
-                obtain ⟨i9, hi9, haddCall⟩ := body_bind_lift_ok haddCall
-                obtain ⟨sLoop, midA3, hloopCall, haddCall⟩ := body_bind_ok haddCall
+                refine runLift haddCall ?_
+                intro i9 hi9 haddCall
+                refine runStep haddCall ?_
+                intro sLoop midA3 hloopCall haddCall
                 have hloopSrc := add_module_loop_packed_src hrep.views.viewsBases.2 hqA2 hloopCall
                 have hqA3 := cursor_after hqA2 hloopCall
                 cases sLoop with
@@ -6333,33 +6349,40 @@ private theorem enter_module_view_twin_sim
                     (add_module_loop_congr_ord_rep s.views.ordinals_by_name s.views.repeated _ _ _ _ _ _ _ hloopSrc).1
                   subst hmvLoopEq
                   have ht := (body_lift_ok haddCall).1
-                  obtain ⟨hrAdd, hmvAdd⟩ := Prod.mk.inj (Result.ok_injective ht)
-                  subst hrAdd; subst hmvAdd; dsimp only at hrun
+                  rw [← Result.ok_injective ht] at hrun
                   obtain ⟨hr, hs'⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)
                   exact hRefuse eLoop hr.symm (by rw [← hs'])
                 | inr tLoop =>
                   obtain ⟨mvLoop, clo2, par1⟩ := tLoop
                   have hmvLoopEq : mvLoop = s.views :=
                     (add_module_loop_congr_ord_rep s.views.ordinals_by_name s.views.repeated _ _ _ _ _ _ _ hloopSrc).1
-                  subst hmvLoopEq; dsimp only at haddCall
-                  obtain ⟨b2, hb2Push, haddCall⟩ := body_bind_lift_ok haddCall
-                  obtain ⟨oNm, midA4, hoNmCall, haddCall⟩ := body_bind_ok haddCall
+                  subst hmvLoopEq
+                  refine runLift haddCall ?_
+                  intro b2 hb2Push haddCall
+                  refine runStep haddCall ?_
+                  intro oNm midA4 hoNmCall haddCall
                   have hoNmSrc := Leap.Host.Accessors.mapGet_U32_Arc_Str_EqU32_Blanket_PairU32ArcStr hqA3 hoNmCall
                   have hqA4 := cursor_after hqA3 hoNmCall
-                  obtain ⟨oNmC, hoNmC, haddCall⟩ := body_bind_lift_ok haddCall
-                  obtain ⟨b3, hb3Push, haddCall⟩ := body_bind_lift_ok haddCall
-                  obtain ⟨mMod, midA5, hmModCall, haddCall⟩ := body_bind_ok haddCall
+                  refine runLift haddCall ?_
+                  intro oNmC hoNmC haddCall
+                  refine runLift haddCall ?_
+                  intro b3 hb3Push haddCall
+                  refine runStep haddCall ?_
+                  intro mMod midA5 hmModCall haddCall
                   have hmModSrc := Leap.Host.Accessors.mapInsert_U32_EqU32_CloneU32_PairU32U32 hqA4 hmModCall
                   have hqA5 := cursor_after hqA4 hmModCall
-                  obtain ⟨name1, hname1, haddCall⟩ := body_bind_lift_ok haddCall
+                  refine runLift haddCall ?_
+                  intro name1 hname1 haddCall
                   have hname1Eq : name1 = modName := by
                     unfold alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from at hname1
                     exact (Result.ok_injective hname1).symm
                   subst name1
-                  obtain ⟨aNm, haNm, haddCall⟩ := body_bind_lift_ok haddCall
+                  refine runLift haddCall ?_
+                  intro aNm haNm haddCall
                   have haNmEq : aNm = modName := (Result.ok_injective haNm).symm
                   subst aNm
-                  obtain ⟨mOrd1, midA6, hmOrdCall, haddCall⟩ := body_bind_ok haddCall
+                  refine runStep haddCall ?_
+                  intro mOrd1 midA6 hmOrdCall haddCall
                   have huOrdRoomAndIns : uOrd.entries.val.length < Usize.max ∧
                       ∃ p, std.collections.hash.map.HashMap.insert
                         (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
@@ -6368,15 +6391,19 @@ private theorem enter_module_view_twin_sim
                         s.views.ordinals_by_name.local modName curOrd = .ok p := by
                     have hmOrdCall' := hmOrdCall
                     rw [Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body] at hmOrdCall'
-                    obtain ⟨s0, hs0, hmOrdCall'⟩ := body_bind_lift_ok hmOrdCall'
+                    refine runLift hmOrdCall' ?_
+                    intro s0 hs0 hmOrdCall'
                     have hs0Eq : s0 = Sum.inl () := by
                       cases hf : s.views.ordinals_by_name.flat with
                       | none => simp [hf, huOrd, core.option.Option.is_none] at hs0; exact hs0.symm
                       | some _ => simp [hf, core.option.Option.is_none] at hs0; exact hs0.symm
                     subst hs0Eq; dsimp only at hmOrdCall'
-                    obtain ⟨_, _, _, hmOrdCall'⟩ := body_bind_ok hmOrdCall'
-                    obtain ⟨o, ho, hmOrdCall'⟩ := body_bind_lift_ok hmOrdCall'
-                    obtain ⟨uk, huk, hmOrdCall'⟩ := body_bind_lift_ok hmOrdCall'
+                    refine runStep hmOrdCall' ?_
+                    intro _ _ _ hmOrdCall'
+                    refine runLift hmOrdCall' ?_
+                    intro o ho hmOrdCall'
+                    refine runLift hmOrdCall' ?_
+                    intro uk huk hmOrdCall'
                     have htail := (body_lift_ok hmOrdCall').1
                     obtain ⟨⟨_, _⟩, _, htail⟩ := bind_eq_ok htail
                     obtain ⟨pIns, hpIns, htail⟩ := bind_eq_ok htail
@@ -6392,6 +6419,7 @@ private theorem enter_module_view_twin_sim
                     cases Result.ok_injective hmu
                     dsimp only at htail
                     obtain ⟨_, hent1, _⟩ := bind_eq_ok htail
+                    clear * - hent1 hpIns
                     unfold alloc.vec.Vec.push at hent1
                     dsimp only at hent1
                     split at hent1
@@ -6406,8 +6434,7 @@ private theorem enter_module_view_twin_sim
                   have haddTail := (body_lift_ok haddCall).1
                   obtain ⟨b4, hb4Push, haddTail⟩ := bind_eq_ok haddTail
                   obtain ⟨b5, hb5Push, haddTail⟩ := bind_eq_ok haddTail
-                  obtain ⟨hrAdd, hmvAdd⟩ := Prod.mk.inj (Result.ok_injective haddTail)
-                  subst hrAdd; subst hmvAdd; dsimp only at hrun
+                  rw [← Result.ok_injective haddTail] at hrun
                   -- `add_module` succeeds identically on any ghost `(hideKey ord, repG)`
                   obtain ⟨mOrdG, hmOrdG⟩ := ordinals_hideKey_insert (v := curOrd) huOrd hordLocNone huOrdRoom hordInsLoc
                   have haddGhost : ∀ (repG : storage.Base U32),
@@ -6444,12 +6471,16 @@ private theorem enter_module_view_twin_sim
                     simp only [Std.uncurry_apply_pair]
                     rw [hb2Push, bind_ok, hoNmSrc, bind_ok, hoNmC, bind_ok, hb3Push, bind_ok,
                       hmModSrc, bind_ok, hname1, bind_ok, haNm, bind_ok, hmOrdG, bind_ok, hb4Push, bind_ok, hb5Push, bind_ok]
-                  -- Peel `select_partial_axioms`
+                  clear * - hrep hinv hstr htxSome hmarksNe hcurNone hkViewNone hnatAgree
+                    hartNone hnoArtName hrawNe hb2Push hb3Push hmModSrc hmOrd1Flat hmOrd1Loc hmOrd1Ne hmOrd1J
+                    hb4Push hb5Push hmOrdG htx hb2 hsSum guarded hnatSrc hb3 hb3t haddGhost hq2 hrun
+                    hmodNone hmOrd1Rem huOrd1
                   have hb2Flat : FlatBaseOK GetKind.VecU64.kind.record b2 :=
                     flatBaseOK_push hrep.views.viewsBases.2 hb2Push
                   have hb4Flat : FlatBaseOK GetKind.ArcStr.kind.record b4 :=
                     flatBaseOK_push hrep.views.viewsBases.1 hb4Push
-                  obtain ⟨⟨rSpa, mv1, e1⟩, mid3, hspaCall, hrun⟩ := body_bind_ok hrun
+                  refine runPair hrun ?_
+                  rintro rSpa ⟨mv1, e1⟩ mid3 hspaCall hrun
                   have hspaSrc := select_partial_axioms_packed_src hb2Flat
                     (fun fm hfm => (hrep.packed.declsFlat.flatOK fm hfm).1) hq2 hspaCall
                   have hq3 := cursor_after hq2 hspaCall
@@ -6472,10 +6503,13 @@ private theorem enter_module_view_twin_sim
                     select_partial_axioms_full (mv := mv0) (curOrd := curOrd) rfl hrep.packed.envRows hpdOrigNil hspaSrc
                   have hmv1Clos : FlatBaseOK GetKind.VecU64.kind.record mv1.closures := by
                     rw [hmv1Eq]; exact hb2Flat
-                  obtain ⟨⟨rMask, cMask⟩, _, maskCall, hrun⟩ := body_bind_ok hrun
+                  refine runPair hrun ?_
+                  intro rMask cMask _ maskCall hrun
                   have hqMask := cursor_after hq3 maskCall
-                  obtain ⟨mask, rfl, maskGhost⟩ := mask_dispatch_ghost (ordG := mOrdG) hmv1Clos hq3 maskCall
-                  obtain ⟨⟨rSel, cSel⟩, mid4, handCall, hrun⟩ := body_bind_ok hrun
+                  obtain ⟨mask, maskEq, maskGhost⟩ := mask_dispatch_ghost (ordG := mOrdG) hmv1Clos hq3 maskCall
+                  rw [maskEq] at hrun
+                  refine runPair hrun ?_
+                  intro rSel cSel mid4 handCall hrun
                   have hq4 := cursor_after hqMask handCall
                   have hfmD1 : ∀ fm, (alloc.sync.Arc.deref e1.decls).flat = some fm →
                       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
@@ -6493,21 +6527,18 @@ private theorem enter_module_view_twin_sim
                       hfmD1 hnames1 hmv1Names hmv1Clos hmv1RepFlat hqMask handCall
                   replace hmv2Ord : mv2.ordinals_by_name = mOrd1 := hmv2Ord.trans (by rw [hmv1Eq])
                   replace hmv2Rep : mv2.repeated = s.views.repeated := hmv2Rep.trans (by rw [hmv1Eq])
-                  subst hcSelEq
-                  -- Now split on `rSel`!
+                  rw [hcSelEq] at hrun
                   cases rSel with
                   | Err errSel =>
                     have hmv2Eq : mv2 = { mv1 with current_opaque := mask } := hmv2Rel.1 errSel rfl
-                    dsimp only at hrun
-                    have hfmD1 : ∀ fm, (alloc.sync.Arc.deref e1.decls).flat = some fm →
-                        FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries :=
-                      fun fm hfm => (hrep.packed.declsFlat.flatOK fm (hndSpa.2.2.2.2.2.2.1 ▸ hfm)).1
-                    obtain ⟨⟨mv3, e2⟩, mid5, hrestCall, hrun⟩ := body_bind_ok hrun
+                    refine runPair hrun ?_
+                    intro mv3 e2 mid5 hrestCall hrun
                     have hrestSrc := restore_partial_definitions_packed_src hfmD1 hq4 hrestCall
                     have hq5 := cursor_after hq4 hrestCall
-                    obtain ⟨mv4, mid6, hremCall, hrun⟩ := body_bind_ok hrun
+                    refine runStep hrun ?_
+                    intro mv4 mid6 hremCall hrun
                     obtain ⟨hrEq, hs'Eq⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok hrun).1)
-                    subst hrEq
+                    rw [← hrEq]
                     have shape : mv2 = { s.views with
                         modules := mMod, ordinals_by_name := mOrd1, names := b4, parents := b5,
                         closures := b2, identities := b3, current := some curOrd,
@@ -6520,20 +6551,22 @@ private theorem enter_module_view_twin_sim
                     exact ⟨hf, hb, (fun h => by cases h), fun _ _ => hrep4⟩
                   | Ok _ =>
                     obtain ⟨hmv2Eq, _⟩ := hmv2Rel.2 rfl
-                    dsimp only at hrun
-                    obtain ⟨iCur, hiCur, hrun⟩ := body_bind_lift_ok hrun
-                    obtain ⟨oId, mid5, hoIdCall, hrun⟩ := body_bind_ok hrun
+                    refine runLift hrun ?_
+                    intro iCur hiCur hrun
+                    refine runStep hrun ?_
+                    intro oId mid5 hoIdCall hrun
                     have hoIdSrc := baseIndex_panic_OptionArcStr hq4 hoIdCall
                     have hq5 := cursor_after hq4 hoIdCall
-                    obtain ⟨vDir, hvDir, hrun⟩ := body_bind_lift_ok hrun
-                    obtain ⟨bHasPart, hb5, hrun⟩ := body_bind_lift_ok hrun
-                    simp only [visibilityMaskBody] at hrun
+                    refine runLift hrun ?_
+                    intro vDir hvDir hrun
+                    refine runLift hrun ?_
+                    intro bHasPart hb5 hrun
                     have hclo2 : FlatBaseOK GetKind.VecU64.kind.record mv2.closures := by
                       rw [hmv2Eq, hmv1Eq]; exact hb2Flat
                     obtain ⟨hrOk, s1, hs1Eq, hs'Cl⟩ :=
-                      refresh_and_clear_selected (vDir := vDir) (bHasPart || mv2.current_opaque.isSome)
+                      refresh_and_clear_selected (vDir := vDir) bHasPart
                         hrep hndSpa hclo2 hq5 hrun
-                    subst hrOk
+                    rw [hrOk]
                     have hmv1Rep : mv1.repeated = s.views.repeated := by rw [hmv1Eq]
                     have hsGCall := replay_entered_view (mOrd1 := mOrd1)
                       htx hcurNone hb2 hsSum guarded hnatSrc hb3 hb3t haddGhost hspaSrc hmv1Rep hmv2Rep maskGhost handG
@@ -6543,10 +6576,10 @@ private theorem enter_module_view_twin_sim
                         closures := b2, identities := b3, current := some curOrd,
                         current_opaque := mv2.current_opaque, partial_definitions := mv2.partial_definitions, «local» := mv2.«local», generation := mv2.generation } := by
                       rw [hmv2Eq, hmv1Eq]
-                    obtain ⟨forward, backward, entered⟩ := transport_entered_view hrep hinv hstr htxSome hmarksNe hcurNone hkViewNone hnatAgree
+                    have entered := transport_entered_view hrep hinv hstr htxSome hmarksNe hcurNone hkViewNone hnatAgree
                       hartNone hnoArtName hrawNe hb2Push hb3Push hmModSrc hmOrd1Flat hmOrd1Loc hmOrd1Ne hmOrd1J
                       hb4Push hb5Push hmOrdG hndSpa hjSpa shape hs1Eq hs'Cl hsGCall
-                    exact ⟨forward, backward, fun _ => entered, fun _ h => by cases h⟩
+                    exact ⟨entered.1, entered.2.1, fun _ => entered.2.2, fun _ h => nomatch h⟩
 
 /-- Packed Twin simulation for `parse.views.Input.enter_root_view` on both healthy (`RepM`) and
 poisoned (`RepMFailed`) inputs. -/
