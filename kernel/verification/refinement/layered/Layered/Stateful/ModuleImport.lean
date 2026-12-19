@@ -9076,7 +9076,9 @@ private theorem replayQuotientPrimitivePacked {cfg : limits.Config} {s s' : pars
                        exact staged)
                   obtain ⟨p', paramAt, eqAt⟩ := bind_eq_ok eqAt
                   obtain ⟨⟨eu, t₂⟩, level, eqAt⟩ := bind_eq_ok eqAt
-                  rw [input_live_context, bind_ok] at eqAt
+                  obtain ⟨live, liveAt, eqAt⟩ := bind_eq_ok eqAt
+                  rw [input_live_context] at liveAt
+                  cases Result.ok_injective liveAt
                   obtain ⟨⟨_, _⟩, taken, eqAt⟩ := bind_eq_ok eqAt
                   obtain ⟨store, storeAt, eqAt⟩ := bind_eq_ok eqAt
                   obtain ⟨params, cloned, eqAt⟩ := bind_eq_ok eqAt
@@ -9111,7 +9113,9 @@ private theorem replayQuotientPrimitivePacked {cfg : limits.Config} {s s' : pars
           obtain ⟨terms, chosen⟩ := accepted
           obtain ⟨grow, before, base, chosenAt⟩ := checked
           rw [chosenAt] at following
-          rw [input_live_context, bind_ok] at following
+          obtain ⟨live, liveAt, following⟩ := bind_eq_ok following
+          rw [input_live_context] at liveAt
+          cases Result.ok_injective liveAt
           obtain ⟨⟨_, _⟩, taken, following⟩ := bind_eq_ok following
           obtain ⟨store, storeAt, following⟩ := bind_eq_ok following
           obtain ⟨params, cloned, following⟩ := bind_eq_ok following
