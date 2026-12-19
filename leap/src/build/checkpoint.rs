@@ -1140,7 +1140,7 @@ pub(super) struct CacheInputs<'a> {
     pub(super) base: crate::artifact::Hash,
     pub(super) set_hashes: &'a [crate::artifact::Hash],
     pub(super) set_digests: &'a [super::interface::ModuleDigests],
-    pub(super) settings: &'a std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
+    pub(super) settings: &'a super::driver::Settings,
     pub(super) native_keys: &'a std::collections::HashMap<String, String>,
     pub(super) leap_only: bool,
 }
@@ -1171,9 +1171,9 @@ pub(super) struct Zygote<'a> {
     installed_count: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
-    /// Process-independent absorbed learned flags per encoded name: bit 0 = seen, bit 1 = computed, bit 2 = had addr.
-    persisted_learned: rustc_hash::FxHashMap<Vec<u8>, u8>,
-    /// New signatures since the last `release_ir_pages` sweep in `absorb_learned`.
+    /// Facts already absorbed from the lanes, persisted for subsequent language server sessions.
+    persisted_learned: lean_rt::learned::LearnedSet,
+    /// Reported names since the last `release_ir_pages` sweep in `absorb_learned`.
     learned_since_ir_release: usize,
     /// The modules whose processes' parser reports it read.
     parser_reports: rustc_hash::FxHashSet<String>,
@@ -1950,7 +1950,7 @@ impl<'a> Zygote<'a> {
 
     /// Pre-warm shared settings, dependency parser decodes, scoped extension prefixes, and instance table
     /// before forking multiple lanes. Scoped strictly to unpublished modules so cached prefixes pay nothing.
-    pub(super) fn warm_for_multi_lane(&mut self, settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>) {
+    pub(super) fn warm_for_multi_lane(&mut self, settings: &super::driver::Settings) {
         let unpublished: Vec<u32> = (self.layout.deps..self.layout.names.len())
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
             .map(|k| k as u32)
@@ -3518,25 +3518,10 @@ impl<'a> Zygote<'a> {
         }
         if modules.is_empty() { return; }
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        let mut fresh_learned = Vec::new();
-        for (name, addr, computed) in learned {
-            let need = 1u8 | if computed { 2 } else { 0 } | if addr != 0 { 4 } else { 0 };
-            let eff_computed = if let Some(flags) = self.persisted_learned.get_mut(name.as_slice()) {
-                if (*flags & need) == need {
-                    continue;
-                }
-                *flags |= need;
-                (*flags & 2) != 0
-            } else {
-                self.persisted_learned.insert(name.clone(), need);
-                computed
-            };
-            fresh_learned.push((name, addr, eff_computed));
-        }
-        let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &fresh_learned, &slots);
-        // Every newly learned signature can fault in its image, including a function
-        // called through native code for which no interpreter code is prepared.
-        self.learned_since_ir_release += fresh_learned.len();
+        // Even a duplicate probes the mapped function directory and its signature's name.
+        self.learned_since_ir_release += learned.len();
+        crate::elab::lean_meta::retain_new_learned(&mut self.persisted_learned, &mut learned);
+        let (added, prepared, resolved) = crate::elab::lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
         if self.learned_since_ir_release >= 64 {
             self.learned_since_ir_release = 0;
             crate::elab::lean_meta::release_ir_pages(&mut self.cx.e);
@@ -4063,9 +4048,7 @@ impl<'a> Zygote<'a> {
     /// Persist the union of functions learned by this build's lanes for `set_key` so `lsp-template`
     /// over the same dependency set pre-resolves them before its first fork.
     pub(super) fn save_persisted_learned(&self, set_key: &str) {
-        if self.persisted_learned.is_empty() { return; }
-        let rows: Vec<(Vec<u8>, bool)> = self.persisted_learned.iter().map(|(n, &f)| (n.clone(), (f & 2) != 0)).collect();
-        crate::elab::lean_meta::merge_persisted_learned(set_key, &rows);
+        crate::elab::lean_meta::save_learned_set(set_key, &self.persisted_learned);
     }
 
     /// Take what the processes that ended learned (their functions and parser reports), so that the processes forked

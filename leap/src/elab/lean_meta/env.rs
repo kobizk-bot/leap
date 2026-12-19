@@ -174,13 +174,17 @@ pub(super) type ModuleEntryPart = Box<[(u16, Ref<'static>)]>;
 
 const IR_OWNER_MULTI_TAG: u32 = 1 << 31;
 
+// Keep the full name fingerprint even for owners whose IR stays unmapped. Byte alignment
+// lets the owner index follow the key without padding the pair to a multiple of 16 bytes.
+type IrNameKey = [u8; 16];
+
 #[inline]
-fn ir_name_key_str(name: &str) -> u128 {
+fn ir_name_key_str(name: &str) -> IrNameKey {
     let hash = blake3::hash(name.as_bytes());
-    u128::from_le_bytes(hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix"))
+    hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix")
 }
 
-fn ir_name_key_ref(orig_n: Ref<'_>) -> u128 {
+fn ir_name_key_ref(orig_n: Ref<'_>) -> IrNameKey {
     let mut n = orig_n;
     let mut parts: smallvec::SmallVec<[Ref<'_>; 16]> = smallvec::SmallVec::new();
     while !n.is_scalar() {
@@ -224,7 +228,7 @@ fn ir_name_key_ref(orig_n: Ref<'_>) -> u128 {
         }
     }
     let hash = hasher.finalize();
-    u128::from_le_bytes(hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix"))
+    hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix")
 }
 
 enum IrOwnerSlice<'a> {
@@ -246,8 +250,8 @@ impl IrOwnerSlice<'_> {
 /// Frozen read-only in forked lanes so lanes neither CoW inherited zygote pages nor duplicate IR names.
 #[derive(Default)]
 struct IrOwners {
-    zygote: FxHashMap<u128, u32>,
-    own: FxHashMap<u128, u32>,
+    zygote: FxHashMap<IrNameKey, u32>,
+    own: FxHashMap<IrNameKey, u32>,
     zygote_multi: Vec<Vec<ModuleId>>,
     multi: Vec<Vec<ModuleId>>,
 }
@@ -279,7 +283,7 @@ impl IrOwners {
     }
 
     #[inline]
-    fn get(&self, key: u128) -> Option<IrOwnerSlice<'_>> {
+    fn get(&self, key: IrNameKey) -> Option<IrOwnerSlice<'_>> {
         self.own.get(&key).or_else(|| self.zygote.get(&key)).map(|&v| self.decode(v))
     }
 
@@ -9881,7 +9885,7 @@ pub(super) fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
 }
 
 /// Fallback for legacy artifacts without `ModuleData.ir_decls`: map pending unknown modules until `key` is found.
-fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>, key: u128, only_module: Option<Name>) {
+fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>, key: IrNameKey, only_module: Option<Name>) {
     if !rt.host.exts.has_unresolved_ir_unknown() { return; }
     let unknown_len = rt.host.exts.pending_module_ir_unknown.len();
     if let Some(m) = only_module
@@ -14127,6 +14131,7 @@ mod import_tests {
 
     #[test]
     fn ir_owners_single_multi_and_lane_layering() {
+        assert_eq!(std::mem::size_of::<(IrNameKey, u32)>(), 20);
         let mut owners = IrOwners::default();
         let k_a = ir_name_key_str("Foo.a");
         let k_b = ir_name_key_str("Foo.b");
