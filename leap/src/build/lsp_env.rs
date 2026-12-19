@@ -648,7 +648,7 @@ impl LspBase {
         // per-file module names, keyed identically to `driver.rs` (`plan-base-v1`) with no per-file
         // runtime fingerprint so `leap build` and every open file over `base_key` share it.
         let first_base_parser_name = m.st.names.len();
-        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
+        let base_parser_key = super::cache::base_parsers(&export_key, &pexport);
         let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
         let ps = crate::parse::cache::load(&base_parser_cache, &mut m.st).unwrap_or_else(|| {
             let mut tables = crate::parse::parsers::PlainStore {

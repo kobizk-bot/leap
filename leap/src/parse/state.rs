@@ -162,8 +162,26 @@ impl Export {
         }
     }
 
+    pub fn names_fingerprint(&self) -> [u8; 32] {
+        self.flat.as_ref().map_or([0u8; 32], FlatExport::names_fingerprint)
+    }
+
     pub(super) fn open_flat(path: &Path, names: &mut Names) -> Option<Self> {
         FlatExport::open(path, names).map(Self::from_flat)
+    }
+
+    pub(super) fn extend_from_flat_base(
+        base_path: &Path,
+        base_env_names: usize,
+        expected_base_fp: [u8; 32],
+        names: &mut Names,
+        extra: impl FnOnce(&mut Names) -> Vec<(String, Module)>,
+    ) -> Option<Self> {
+        let (builtin, mut modules) = FlatExport::try_materialize_remapped(base_path, base_env_names, expected_base_fp, names)?;
+        for (name, module) in extra(names) {
+            modules.insert(name, module);
+        }
+        Some(Self::from_modules(builtin, modules))
     }
 
     pub(super) fn save_flat(mut self, path: &Path, names: &Names, first_name: usize) -> Self {

@@ -494,6 +494,11 @@ impl DependencySet {
     /// Read `Section::Module` once in parallel for [`super::driver::deps_snapshot`]: skips `parser` while returning
     /// `SetModuleData`, the raw `visibility` JSON line, and `partial_axioms` for each module in build order.
     pub(crate) fn snapshot_module_data(&self) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>) {
+        self.snapshot_module_data_range(0)
+    }
+
+    /// Like [`Self::snapshot_module_data`], reading only modules `start..`.
+    pub(crate) fn snapshot_module_data_range(&self, start: usize) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>) {
         #[derive(serde::Deserialize)]
         struct Raw {
             renames: Vec<(serde_json::Value, serde_json::Value)>,
@@ -502,7 +507,7 @@ impl DependencySet {
             #[serde(default)]
             partial_axioms: Vec<serde_json::Value>,
         }
-        let rows = super::par::map(&self.modules, |module| {
+        let rows = super::par::map(&self.modules[start..], |module| {
             let a = module.open();
             let raw: Raw = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)))
                 .expect("module data");
@@ -530,13 +535,19 @@ impl DependencySet {
 
     /// The parser entries of the set's modules, as the parser export has a module's.
     pub fn parser_modules(&self, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
+        self.parser_modules_from(0, names)
+    }
+
+    /// Like [`Self::parser_modules`], reading only modules `start..`.
+    pub fn parser_modules_from(&self, start: usize, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
         #[derive(serde::Deserialize)]
         struct ParserOnly {
             imports: Vec<crate::parse::state::Import>,
             parser: serde_json::Value,
         }
-        let mut out = Vec::with_capacity(self.modules.len());
-        for chunk in self.modules.chunks(256) {
+        let slice = &self.modules[start..];
+        let mut out = Vec::with_capacity(slice.len());
+        for chunk in slice.chunks(256) {
             let parsed = super::par::map(chunk, |module| {
                 let a = module.open();
                 let data: ParserOnly = crate::json::from_slice_deep(

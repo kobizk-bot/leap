@@ -781,6 +781,11 @@ pub(super) fn parsers(export: &[u8], plan: &[u8], runtime: &[[u8; 32]]) -> Strin
     key.finish()
 }
 
+/// Shared key for `parsers-base-<key>.bin` across `leap build` (`driver.rs`) and `lake serve` (`lsp_env.rs`).
+pub(super) fn base_parsers(export_key: &str, pexport: &crate::parse::state::Export) -> String {
+    parsers(export_key.as_bytes(), b"plan-base-v1", &[pexport.names_fingerprint()])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
