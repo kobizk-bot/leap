@@ -5096,11 +5096,22 @@ fn withdraw_stale_with(stripe: &Stripe, artifacts: &super::artifacts::Artifacts,
     let mut valid: Vec<Option<(crate::artifact::Hash, bool)>> = vec![None; n];
     let mut withdrawn = vec![false; n];
     let mut published_failed = vec![false; n];
+    let mut has_withdrawn_in_closure = vec![false; n];
+    let mut has_absent_in_closure = vec![false; n];
     // Why each withdrawn checkpoint is not this build's, by reason, and the first module of each reason.
     let mut reasons: std::collections::BTreeMap<&'static str, (usize, String)> = Default::default();
     let mut verify_buf: Option<Vec<u8>> = None;
     for k in layout.deps..n {
-        if !selected[k] || !stripe.published(k) { continue; }
+        if !selected[k] { continue; }
+        let dep_withdrawn = layout.imports[k].iter().any(|&(j, _)| {
+            j >= layout.deps && (withdrawn[j] || has_withdrawn_in_closure[j])
+        });
+        let dep_absent = layout.imports[k].iter().any(|&(j, _)| {
+            j >= layout.deps && ((valid[j].is_none() && !published_failed[j] && !withdrawn[j]) || has_absent_in_closure[j])
+        });
+        has_withdrawn_in_closure[k] = dep_withdrawn;
+        has_absent_in_closure[k] = dep_absent;
+        if !stripe.published(k) { continue; }
         let row = stripe.load(k, false).expect("a published module's checkpoint");
         let Some(hex) = row["artifact"].as_str() else {
             published_failed[k] = true;
@@ -5108,19 +5119,25 @@ fn withdraw_stale_with(stripe: &Stripe, artifacts: &super::artifacts::Artifacts,
         };
         let hash = crate::artifact::of_hex(hex).expect("an artifact hash");
         let manifest = artifacts.manifest_of(k, |j| valid[j]);
-        let stale: Result<bool, &'static str> = match (&manifest, Artifact::open(&artifacts.dir, &hash)) {
-            (Err(j), _) if withdrawn[*j] => Err("imports a module withdrawn"),
-            (Err(j), _) if !published_failed[*j] => Err("imports a module not published"),
-            (_, Err(_)) => Err("no artifact in the store"),
-            (manifest, Ok(artifact)) => {
-                let expected = artifacts.header(k, artifact.header.origin);
-                let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
-                if super::partial::verify_with_buf(&artifact, buf).is_err() { Err("artifact does not verify") }
-                else if artifact.header.module != expected.module { Err("header: another module") }
-                else if artifact.header.base != expected.base { Err("header: another dependency set (base)") }
-                else if artifact.header.direct != expected.direct { Err("header: other direct imports") }
-                else if manifest.as_ref().is_ok_and(|m| artifact.manifest().map_or(true, |a| a != *m)) { Err("manifest: other import artifacts") }
-                else { Ok(artifact.header.origin == crate::artifact::Origin::StandIn) }
+        let stale: Result<bool, &'static str> = if dep_withdrawn {
+            Err("imports a module withdrawn")
+        } else if dep_absent {
+            Err("imports a module not published")
+        } else {
+            match (&manifest, Artifact::open(&artifacts.dir, &hash)) {
+                (Err(j), _) if withdrawn[*j] => Err("imports a module withdrawn"),
+                (Err(j), _) if !published_failed[*j] => Err("imports a module not published"),
+                (_, Err(_)) => Err("no artifact in the store"),
+                (manifest, Ok(artifact)) => {
+                    let expected = artifacts.header(k, artifact.header.origin);
+                    let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
+                    if super::partial::verify_with_buf(&artifact, buf).is_err() { Err("artifact does not verify") }
+                    else if artifact.header.module != expected.module { Err("header: another module") }
+                    else if artifact.header.base != expected.base { Err("header: another dependency set (base)") }
+                    else if artifact.header.direct != expected.direct { Err("header: other direct imports") }
+                    else if manifest.as_ref().is_ok_and(|m| artifact.manifest().map_or(true, |a| a != *m)) { Err("manifest: other import artifacts") }
+                    else { Ok(artifact.header.origin == crate::artifact::Origin::StandIn) }
+                }
             }
         };
         match stale {
@@ -8378,14 +8395,23 @@ mod stand_in_validation_tests {
         let layout = Layout {
             deps: 0,
             dep_end: 0,
-            names: ["A", "B", "F", "G"].map(String::from).to_vec(),
-            imports: vec![vec![], vec![(0, "p".into())], vec![], vec![(2, "p".into())]],
-            stock: vec![0; 4],
-            files: vec![PathBuf::new(); 4],
-            module: vec![true; 4],
+            names: ["A", "B", "F", "G", "Z", "MixedAbsent", "W", "MixedWithdrawn"].map(String::from).to_vec(),
+            imports: vec![
+                vec![],
+                vec![(0, "p".into())],
+                vec![],
+                vec![(2, "p".into())],
+                vec![],
+                vec![(4, "p".into()), (2, "p".into())], // imports [Z (absent), F (failed)] -> canonical visits F before Z
+                vec![],
+                vec![(6, "p".into()), (2, "p".into())], // imports [W (withdrawn), F (failed)] -> canonical visits F before W
+            ],
+            stock: vec![0; 8],
+            files: vec![PathBuf::new(); 8],
+            module: vec![true; 8],
             unbuildable: Default::default(),
-            sourceless: vec![false; 4],
-            oleans: vec![None; 4],
+            sourceless: vec![false; 8],
+            oleans: vec![None; 8],
         };
         let set = super::super::deps::DependencySet {
             dir: PathBuf::new(),
@@ -8416,16 +8442,30 @@ mod stand_in_validation_tests {
         let hash_b = write_art(1, &[("A".into(), fake_a, false)]);
         stripe.publish(1, &serde_json::json!({"module": "B", "status": "built", "artifact": crate::artifact::hex(&hash_b)}));
 
-        // Case 2: F is a published failure (no artifact), and G imports F.
+        // Case 2: F is a published failure (no artifact), and G imports F alone.
         stripe.publish(2, &serde_json::json!({"module": "F", "status": "failed"}));
         let fake_f = [0xff; 32];
         let hash_g = write_art(3, &[("F".into(), fake_f, false)]);
         stripe.publish(3, &serde_json::json!({"module": "G", "status": "built", "artifact": crate::artifact::hex(&hash_g)}));
 
-        withdraw_stale_with(&stripe, &artifacts, &layout, &[true, true, true, true]);
+        // Case 3: MixedAbsent imports [Z (absent), F (published failure)]; canonical order visits F before Z.
+        let fake_z = [0xbb; 32];
+        let hash_ma = write_art(5, &[("F".into(), fake_f, false), ("Z".into(), fake_z, false)]);
+        stripe.publish(5, &serde_json::json!({"module": "MixedAbsent", "status": "built", "artifact": crate::artifact::hex(&hash_ma)}));
+
+        // Case 4: MixedWithdrawn imports [W (withdrawn due to missing artifact), F (published failure)].
+        let missing_w = [0xcc; 32];
+        stripe.publish(6, &serde_json::json!({"module": "W", "status": "built", "artifact": crate::artifact::hex(&missing_w)}));
+        let hash_mw = write_art(7, &[("F".into(), fake_f, false), ("W".into(), missing_w, false)]);
+        stripe.publish(7, &serde_json::json!({"module": "MixedWithdrawn", "status": "built", "artifact": crate::artifact::hex(&hash_mw)}));
+
+        withdraw_stale_with(&stripe, &artifacts, &layout, &[true; 8]);
         assert!(!stripe.published(1), "orphan B with absent import A must be withdrawn");
         assert!(stripe.published(2), "published failure F must be preserved");
-        assert!(stripe.published(3), "checkpoint G importing published failure F must be preserved");
+        assert!(stripe.published(3), "checkpoint G importing published failure F alone must be preserved");
+        assert!(!stripe.published(5), "MixedAbsent importing [Z (absent), F (failed)] must be withdrawn");
+        assert!(!stripe.published(6), "W with missing artifact must be withdrawn");
+        assert!(!stripe.published(7), "MixedWithdrawn importing [W (withdrawn), F (failed)] must be withdrawn");
 
         let _ = fs::remove_dir_all(&root);
     }
