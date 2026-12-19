@@ -9366,7 +9366,7 @@ fn summary_scoped_state<C: Core>(
     if !env_view.engine() {
         return Ok(None);
     }
-    let consts = imported_consts_handle(&rt.host.exts, env_view.kernel().field(0)).ref_handle().to_owned();
+    let consts = imported_projection(env_view).into_obj();
     let summary_table = image_entry_table(rt, &summary_name)?;
     let has_ir_summary = rt.host.im.ir_entry_directory().is_ok_and(|d| d.contains_key(summary_name.as_str()));
     let has_ir_ext = rt.host.im.ir_entry_directory().is_ok_and(|d| d.contains_key(ext_name));
