@@ -6470,8 +6470,11 @@ impl Workspace {
 
 /// The archives of the workspace's dependency packages (`keys`, [`Workspace::archive_keys`]) downloaded and checked, not
 /// yet in the user's cache ([`Workspace::admit_archives`]): a package whose download fails, with a warning, as missing.
-/// The downloads run at once, each on its own thread, and come in the order of `keys` as each ends, so that the archives
-/// that came first are admitted while the others still download.
+/// The other packages' archives, small beside the top package's, download first, at once, and the top package's after
+/// them: a connection that starts while another carries a large archive slows that one by far more than its own download
+/// takes (on leap-bench, Mathlib's archive of 284 MB took 19 s when eight small ones began beside it and 8 s alone). Each
+/// download runs on its own thread, and they come in the order of `keys`, each as it ends, so that the archives that came
+/// first are admitted while the others still download.
 fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, cfg: BuildCfg)
     -> impl Iterator<Item = (String, crate::build::dependency_cache::Fetched)>
 {
@@ -6479,19 +6482,31 @@ fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, cfg: Buil
     // A run that caches apart from the read-only home cache takes cached modules from the home cache alone: an archive
     // unpacked into its own cache would never be read.
     let home = crate::elab::lean_meta::cache_base_dir();
+    let others = keys.iter().filter(|(_, _, top)| !top).count();
+    let (ended, others_ended) = std::sync::mpsc::channel::<()>();
+    let mut others_ended = Some(others_ended);
     let downloads: Vec<std::thread::JoinHandle<(String, Fetched)>> = keys.into_iter().map(|(package, key, top)| {
         let home = home.clone();
+        let ended = (!top).then(|| ended.clone());
+        let others_ended = top.then(|| others_ended.take().expect("one top package"));
         std::thread::spawn(move || {
-            if let Some(home) = home {
-                return (package, if crate::build::dependency_cache::had(&key, &home) { Fetched::Had } else { Fetched::Missing });
+            if let Some(others_ended) = others_ended {
+                for _ in 0..others { if others_ended.recv().is_err() { break; } }
             }
-            let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
-            // The top package's archive, the largest, shows its progress.
-            let fetched = crate::build::dependency_cache::download(&key, &crate::elab::lean_meta::cache_dir(), top, top, downloading)
-                .unwrap_or_else(|e| { log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")); Fetched::Missing });
+            let fetched = match home {
+                Some(home) => if crate::build::dependency_cache::had(&key, &home) { Fetched::Had } else { Fetched::Missing },
+                None => {
+                    let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
+                    // The top package's archive, the largest, shows its progress.
+                    crate::build::dependency_cache::download(&key, &crate::elab::lean_meta::cache_dir(), top, top, downloading)
+                        .unwrap_or_else(|e| { log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")); Fetched::Missing })
+                }
+            };
+            if let Some(ended) = ended { let _ = ended.send(()); }
             (package, fetched)
         })
     }).collect();
+    drop(ended);
     downloads.into_iter().map(|d| d.join().expect("a download"))
 }
 
