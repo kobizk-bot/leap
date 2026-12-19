@@ -22,12 +22,54 @@ impl<T> super::phm::Keys<T> for ExprKeys {
     fn equal(&mut self, key: Ref<T>, other: Ref<T>) -> Result<bool, Self::Error> { Ok(key.same(other)) }
 }
 
-/// Lean's `ParentSet.insert`: retain its list order and its expression equality.
-fn parent_insert<C: Core>(rt: &mut Rt<H<C>>, parents: Ref<List<lean::Expr>>, parent: Ref<lean::Expr>) -> R<Obj<List<lean::Expr>>> {
-    for existing in parents.iter() {
-        if terms::eq(rt, parent, existing, false)? { return Ok(parents.to_owned()); }
+/// An index for a long `Grind.ParentSet`. A root's address selects a candidate
+/// but only the exact, retained list validates it, including after backtracking.
+pub(super) struct ParentIndex {
+    list: Obj<List<lean::Expr>>,
+    hashes: rustc_hash::FxHashSet<u32>,
+}
+
+/// The hash checked by `terms::eq` for two Lean objects. A native handle can
+/// compare equal to a Lean object without going through that check.
+fn parent_hash(e: Ref<lean::Expr>) -> Option<u32> {
+    let o = e.erase();
+    (!o.is_external()).then(|| o.scalar_field::<u64>(o.num_objs(), 0) as u32)
+}
+
+/// Lean's `ParentSet.insert`. Only a missing hash proves absence. Collisions
+/// and native handles take the same ordered expression comparisons as Lean.
+fn parent_insert<C: Core>(
+    rt: &mut Rt<H<C>>, root: usize, parents: Ref<List<lean::Expr>>, parent: Ref<lean::Expr>,
+) -> R<Obj<List<lean::Expr>>> {
+    const INDEX_AT: usize = 32;
+    let index = rt.host.grind_parents.remove(&root).filter(|i| i.list.borrow().same(parents));
+    let hash = parent_hash(parent);
+    let absent = index.as_ref().zip(hash).is_some_and(|(i, h)| !i.hashes.contains(&h));
+    let mut count = 0;
+    let mut all_heap = true;
+    if !absent {
+        for existing in parents.iter() {
+            if terms::eq(rt, parent, existing, false)? {
+                if let Some(i) = index { rt.host.grind_parents.insert(root, i); }
+                return Ok(parents.to_owned());
+            }
+            all_heap &= !existing.erase().is_external();
+            count += 1;
+        }
     }
-    Ok(Obj::<List<lean::Expr>>::cons(parent.to_owned(), parents.to_owned()))
+
+    let list = Obj::<List<lean::Expr>>::cons(parent.to_owned(), parents.to_owned());
+    if let Some(h) = hash && all_heap {
+        if let Some(mut i) = index {
+            i.list = list.clone();
+            i.hashes.insert(h);
+            rt.host.grind_parents.insert(root, i);
+        } else if count >= INDEX_AT {
+            let hashes = list.borrow().iter().map(|e| parent_hash(e).unwrap()).collect();
+            rt.host.grind_parents.insert(root, ParentIndex { list: list.clone(), hashes });
+        }
+    }
+    Ok(list)
 }
 
 lean_rt::prim! {
@@ -40,7 +82,7 @@ lean_rt::prim! {
         let hash = (root.borrow().addr() >> 3) as u64;
         let old = super::phm::phm_find(map, hash, |other| Ok::<_, std::convert::Infallible>(root.borrow().same(other)))
             .unwrap().map(|(_, value)| value.to_owned()).unwrap_or_else(|| Obj::<List<lean::Expr>>::list_of(std::iter::empty()));
-        let parents = parent_insert(rt, old.borrow(), parent.borrow())?;
+        let parents = parent_insert(rt, root.borrow().addr(), old.borrow(), parent.borrow())?;
         drop(old);
         drop(found);
         drop(goal);
