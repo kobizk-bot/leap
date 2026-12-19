@@ -250,10 +250,28 @@ mod tests {
         assert_eq!(k.whnf_under(vec![], beta_unused_proj, 0).unwrap(), lit3);
         let err = k.whnf_under(vec![], proj_unb, 0).unwrap_err();
         assert!(matches!(err.exception(), KernelException::UnknownConstant { name } if *name == missing_nm), "{err:?}");
-        // No field selected -> retains original receiver `sampleBound`, not `3`.
+        // No field selected -> retains original receiver (`sampleBound`, not `3`; also well-typed `idBox x`, not `x`).
         assert_eq!(k.whnf_under(vec![], proj_def, 0).unwrap(), proj_def);
         assert_eq!(k.whnf_under(vec![], proj_lit3, 0).unwrap(), proj_lit3);
         assert_eq!(k.whnf_under(vec![], proj_box_def, 0).unwrap(), lit3);
+        let id_box_nm = k.str_name(0, "idBox");
+        let box_to_box = k.node(Node::Pi(box_ty, box_ty));
+        let id_box_val = k.node(Node::Lam(box_ty, b0));
+        k.declare(Declaration::Definition {
+            signature: sig(id_box_nm, box_to_box),
+            value: id_box_val,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        })
+        .unwrap();
+        let id_box_c = k.node(c(id_box_nm));
+        let id_box_b0 = k.node(Node::App(id_box_c, b0));
+        let proj_id_box_b0 = k.node(Node::Proj(box_nm, 0, id_box_b0));
+        let lam_proj_id_box = k.node(Node::Lam(box_ty, proj_id_box_b0));
+        assert_eq!(k.whnf_under(vec![], lam_proj_id_box, 1).unwrap(), lam_proj_id_box);
+        let proj_b0 = k.node(Node::Proj(box_nm, 0, b0));
+        let lam_proj_b0 = k.node(Node::Lam(box_ty, proj_b0));
+        assert!(k.is_def_eq_under(vec![], lam_proj_id_box, lam_proj_b0, 1).unwrap());
 
         // 3. is_def_eq_under with undeclared constant
         for t in [zero, lit3, def_e, prop] {

@@ -3655,6 +3655,7 @@ impl<'a> Engine<'a> {
     /// application (or an expandable string literal). Returns `Ok(None)` when no field
     /// is selected; when `check_opaque` is set (demanded reduction), looks up opaque
     /// constant heads so undeclared receivers raise `UnknownConstant`.
+    #[inline(always)]
     fn try_project(&mut self, s: V, n: Name, i: u32, check_opaque: bool) -> Result<Option<V>> {
         let s = match self.view().val(s) {
             Val::Str(_) => {
@@ -4088,6 +4089,16 @@ impl<'a> Engine<'a> {
             },
             Head::Proj(n, i, s) => {
                 let s_red = en.whnf(s)?;
+                if s_red == s {
+                    match en.view().val(s_red) {
+                        Val::Str(_) => {}
+                        Val::Neutral(Head::Const(c, _, Class::Opaque), _) => {
+                            en.decl(c)?;
+                            return Ok(None);
+                        }
+                        _ => return Ok(None),
+                    }
+                }
                 match en.try_project(s_red, n, i, true)? {
                     Some(field) => en.apply_spine(field, sp).map(Some),
                     None => Ok(None),
@@ -6238,15 +6249,31 @@ impl<'a> Engine<'a> {
     fn conv_delta(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
-        if self.view().reduces_first(x)
-            && let Some(r) = self.step(x, false)?
-        {
-            return Ok(Step::Unfolded(r, y));
+        if self.view().reduces_first(x) {
+            if let Some(r) = self.step(x, false)? {
+                return Ok(Step::Unfolded(r, y));
+            }
+            if let Val::Neutral(Head::Proj(n, i, s), sp) = self.view().val(x) {
+                let s_red = self.whnf(s)?;
+                if s_red != s && matches!(self.view().val(s_red), Val::Neutral(..)) {
+                    let p = self.neutral_proj(s_red, n, i);
+                    let r = self.apply_spine(p, sp)?;
+                    return Ok(Step::Unfolded(r, y));
+                }
+            }
         }
-        if self.view().reduces_first(y)
-            && let Some(r) = self.step(y, false)?
-        {
-            return Ok(Step::Unfolded(x, r));
+        if self.view().reduces_first(y) {
+            if let Some(r) = self.step(y, false)? {
+                return Ok(Step::Unfolded(x, r));
+            }
+            if let Val::Neutral(Head::Proj(n, i, s), sp) = self.view().val(y) {
+                let s_red = self.whnf(s)?;
+                if s_red != s && matches!(self.view().val(s_red), Val::Neutral(..)) {
+                    let p = self.neutral_proj(s_red, n, i);
+                    let r = self.apply_spine(p, sp)?;
+                    return Ok(Step::Unfolded(x, r));
+                }
+            }
         }
         // Equally headed definitions: compare the arguments first, as equal
         // arguments make equal applications. Arguments of the same structure
