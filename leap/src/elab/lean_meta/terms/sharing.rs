@@ -391,12 +391,18 @@ fn visit<C: Core, S: ShareState>(
         return Ok(Ok((cached.clone(), state)));
     }
     let er = term.erase();
-    let composite = if !er.is_external() {
-        matches!(er.obj_tag(), APP | LAM | FORALL | LET | MDATA | PROJ)
+    let (composite, kexpr_no_let) = if !er.is_external() {
+        (matches!(er.obj_tag(), APP | LAM | FORALL | LET | MDATA | PROJ), false)
     } else if let Some((k, _)) = er.external_word() && k & 0xff == super::super::handles::K_EXPR {
-        matches!(super::super::handles::handle_tag(k), APP | LAM | FORALL | LET | MDATA | PROJ)
+        let tag = super::super::handles::handle_tag(k);
+        let eid = crate::expr::Expr((k >> 32) as u32);
+        let no_let = (rt.elab().m.st_ref().ex.flags(eid) & crate::expr::F_LET) == 0;
+        (matches!(tag, APP | LAM | FORALL | LET | MDATA | PROJ), no_let)
     } else {
-        matches!(term.view(rt)?, ExprView::App(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::LetE(_) | ExprView::Mdata(_) | ExprView::Proj(_))
+        (
+            matches!(term.view(rt)?, ExprView::App(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::LetE(_) | ExprView::Mdata(_) | ExprView::Proj(_)),
+            false,
+        )
     };
     // `state.map` owns its `ExprPtr` keys, so an exclusive `term` (`!shared`) cannot be present in it.
     if shared && composite && local.incoming_map_nonempty && let Some(cached) = S::cached(state.borrow(), term) {
@@ -404,16 +410,14 @@ fn visit<C: Core, S: ShareState>(
         local.seen.insert(addr, (term.to_owned(), owned.clone()));
         return Ok(Ok((owned, state)));
     }
-    // A term handle's children are handles, never the set's keys, so Lean's traversal rebuilds it on every visit.
-    // When the form it rebuilt to before is a key of this set, the traversal ends there again without projecting
-    // child handles to hash `term`: each subterm finds the key it found then, inserting and throwing nothing.
-    let handle = composite && term.is_external() && !ctx.check_proj();
-    if handle && let Some(form) = rt.host.hs.alpha_shared(term).map(Ref::to_owned) && is_key(rt, S::set(state.borrow()), form.borrow())? {
+    // A `K_EXPR` handle's children are handles, never the set's keys, so Lean's traversal rebuilds it on every visit.
+    // When checks are off (`!local.can_throw`, so no check can fail and `shareCommonAlpha` discards `map`) and the
+    // handle contains no `LetE` (whose `type_` child is visited even though `alphaEq` ignores it), if the form it
+    // rebuilt to before is already a key of this set, every subterm finds its existing key and inserts nothing.
+    let cacheable_handle = composite && kexpr_no_let;
+    if cacheable_handle && !local.can_throw && let Some(form) = rt.host.hs.alpha_shared(term).map(Ref::to_owned) && is_key(rt, S::set(state.borrow()), form.borrow())? {
         if shared {
             local.seen.insert(addr, (term.to_owned(), form.clone()));
-        }
-        if S::CACHED && local.can_throw {
-            local.pending_map.push((term.to_owned(), form.clone()));
         }
         return Ok(Ok((form, state)));
     }
@@ -584,7 +588,7 @@ fn visit<C: Core, S: ShareState>(
             local.pending_map.push((form.clone(), form.clone()));
         }
     }
-    if handle && !same_ptr {
+    if cacheable_handle && !same_ptr {
         rt.host.hs.set_alpha_shared(e_owned.erase(), form.clone());
     }
     Ok(Ok((form, state)))
@@ -856,6 +860,93 @@ mod tests {
                         let actual = rt.call_fn(incremental, (e.clone(), ctx.borrow(), cand)).unwrap();
                         inc = same_states(rt, expected, actual);
                     }
+                }
+
+                // Non-empty error-cache parity and seeded retry:
+                // Build a fresh `App(left, right)` where `left` populates multiple `map` entries (including
+                // a shared sub-DAG and a rebuilt node) before `right` triggers `checkProj = true` rejection.
+                {
+                    let ctx_proj = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, true);
+                    let ctx_unchecked = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, false);
+                    let b0 = mk_bvar(rt, 0).unwrap();
+                    let b1 = mk_bvar(rt, 1).unwrap();
+                    let b2 = mk_bvar(rt, 2).unwrap();
+                    let shared_leaf_app = mk_app(rt, b0, b1).unwrap();
+                    let dup_app = mk_app(rt, shared_leaf_app.clone(), shared_leaf_app.clone()).unwrap();
+                    let left_lam = mk_binding(rt, LAM, name.clone(), sort.clone(), dup_app, 0).unwrap();
+                    let left = mk_app(rt, left_lam, shared_leaf_app).unwrap();
+                    let right_proj = mk_proj(rt, name.clone(), Obj::small(0), b2.clone()).unwrap();
+                    let failing_root = mk_app(rt, left.clone(), right_proj).unwrap();
+
+                    let base = Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map());
+                    let cand = Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map());
+                    let expected = super::super::testing::lean(rt, share, &[], (failing_root.clone(), ctx_proj.borrow(), base)).unwrap();
+                    let actual = rt.call_fn(share, (failing_root, ctx_proj.borrow(), cand)).unwrap();
+                    assert!(matches!(expected.borrow().view(), StateResultView::Error(_)));
+                    assert!(matches!(actual.borrow().view(), StateResultView::Error(_)));
+                    let [exp_st, act_st] = same_states(rt, expected, actual);
+                    assert!(
+                        exp_st.borrow().map().size().small().unwrap() >= 3,
+                        "expected non-empty error cache populated by left subtree before projection rejection"
+                    );
+                    same_pointer_maps(exp_st.borrow().map(), act_st.borrow().map());
+
+                    // Repair right subtree while preserving `left` by pointer, then retry with the error cache.
+                    let repaired_root = mk_app(rt, left, b2).unwrap();
+                    let retry_exp = super::super::testing::lean(rt, share, &[], (repaired_root.clone(), ctx_unchecked.borrow(), exp_st)).unwrap();
+                    let retry_act = rt.call_fn(share, (repaired_root, ctx_unchecked.borrow(), act_st)).unwrap();
+                    assert!(matches!(retry_exp.borrow().view(), StateResultView::Ok(_)));
+                    let _ = same_states(rt, retry_exp, retry_act);
+                }
+
+                // Warm `K_EXPR` `LetE` handle with a different `type_` than an already-admitted `alphaEq` `LetE`:
+                // visiting the handle must still visit its `type_` (inserting `type_`'s subterms and running checks).
+                {
+                    let ctx_unchecked = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, false);
+                    let ctx_proj = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, true);
+                    let n_let = rt.elab().m.n("x");
+                    let n_s = rt.elab().m.n("S");
+                    let prop_nat = rt.elab().m.st().sort(crate::level::Level(0));
+                    let b0_nat = rt.elab().m.st().bvar(0);
+                    let b1_nat = rt.elab().m.st().bvar(1);
+                    let proj_ty_nat = rt.elab().m.st().mk(crate::expr::E::Proj(n_s, crate::expr::ProjIndex::Small(0), b1_nat));
+                    let let_with_proj_ty = rt.elab().m.st().mk(crate::expr::E::Let(n_let, proj_ty_nat, prop_nat, b0_nat, false));
+                    let let_handle = super::super::boundary::lean_expr(&mut rt.host, let_with_proj_ty);
+
+                    // Warm `let_handle` with checks disabled against a set already containing a `LetE` with `type_ = Prop`.
+                    let canonical_let = mk_let(rt, name.clone(), sort.clone(), sort.clone(), mk_bvar(rt, 0).unwrap(), false).unwrap();
+                    let seeded_exp = rt.call_fn(
+                        share,
+                        (canonical_let.clone(), ctx_unchecked.borrow(), Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map())),
+                    ).unwrap();
+                    let StateResultView::Ok(seeded_v) = seeded_exp.borrow().view() else { unreachable!() };
+                    let seeded_set = seeded_v.field1().set().to_owned();
+                    let _warm = rt.call_fn(
+                        share,
+                        (let_handle.clone(), ctx_unchecked.borrow(), Obj::<lean::AlphaShareState>::new(pointer_empty(), seeded_set.clone())),
+                    ).unwrap();
+
+                    // Reuse `seeded_set` (which contains `canonical_let` but not `proj_ty_nat`):
+                    // 1) With checks disabled, must still visit `type_` and insert `proj_ty_nat` into `set`.
+                    let exp_ok = super::super::testing::lean(
+                        rt, share, &[], (let_handle.clone(), ctx_unchecked.borrow(), Obj::<lean::AlphaShareState>::new(pointer_empty(), seeded_set.clone())),
+                    ).unwrap();
+                    let act_ok = rt.call_fn(
+                        share, (let_handle.clone(), ctx_unchecked.borrow(), Obj::<lean::AlphaShareState>::new(pointer_empty(), seeded_set.clone())),
+                    ).unwrap();
+                    assert!(matches!(exp_ok.borrow().view(), StateResultView::Ok(_)));
+                    let _ = same_states(rt, exp_ok, act_ok);
+
+                    // 2) With `checkProj = true`, must still visit `let_handle`'s `type_` and reject `Proj`.
+                    let exp_rej = super::super::testing::lean(
+                        rt, share, &[], (let_handle.clone(), ctx_proj.borrow(), Obj::<lean::AlphaShareState>::new(pointer_empty(), seeded_set.clone())),
+                    ).unwrap();
+                    let act_rej = rt.call_fn(
+                        share, (let_handle, ctx_proj.borrow(), Obj::<lean::AlphaShareState>::new(pointer_empty(), seeded_set)),
+                    ).unwrap();
+                    assert!(matches!(exp_rej.borrow().view(), StateResultView::Error(_)));
+                    let [e_st, a_st] = same_states(rt, exp_rej, act_rej);
+                    same_pointer_maps(e_st.borrow().map(), a_st.borrow().map());
                 }
 
                 // `LetE` whose `type_` is itself an `alphaEq` `LetE` (same `value`, `body`, `nondep`):
