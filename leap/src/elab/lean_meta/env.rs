@@ -8540,10 +8540,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         && realize::is_certified(rt, scoped.borrow())
         && realize::is_certified(rt, deferred.borrow().erase());
     let mut epoch = lean_rt::obj::impure_epoch();
+    let is_parser_ext = rt.host.exts.parser_ext_idx == Some(i);
     // Lazy imported parsers use aliases and category membership in compileParserDescrCore.
     // Aliases are fixed at initialization. Only category declarations change membership.
     // Share that view so thunks don't retain each intermediate version of the parser tables.
-    let mut parser = (rt.host.exts.parser_ext_idx == Some(i))
+    let mut parser = is_parser_ext
         .then(|| (state.clone(), super::parser_ext::SeenTokens::default()));
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
@@ -8638,7 +8639,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         if pure && lean_rt::obj::impure_epoch() != epoch {
             pure = false;
         }
-        if !single_use && (next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth)) {
+        if !is_parser_ext && !single_use && (next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth)) {
             super::simp::trie::lazy::seal(rt)?;
             if pure && !lean_rt::obj::global_has_impure() {
                 realize::certify_pure_root(rt, state.borrow());
@@ -8688,12 +8689,14 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         realize::certify_pure_root(rt, state_stack.borrow());
         realize::certify_pure_root(rt, scoped.borrow());
     }
-    if in_lane {
-        rt.host.exts.lane_scoped_finalized.insert((i, key), state.clone());
-    } else {
-        rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").finalized.insert(key, state.clone());
+    if !is_parser_ext {
+        if in_lane {
+            rt.host.exts.lane_scoped_finalized.insert((i, key), state.clone());
+        } else {
+            rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").finalized.insert(key, state.clone());
+        }
+        rt.host.exts.dependency_state_insert((target, i), state.clone());
     }
-    rt.host.exts.dependency_state_insert((target, i), state.clone());
     if single_use && lean_rt::obj::release_unused_small_objects() != 0 {
         crate::elab::return_freed_memory();
     }
@@ -9694,6 +9697,7 @@ pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
 
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.import_built = None;
+    rt.host.exts.import_states.clear();
     rt.host.exts.decl_entries_mod = None;
     rt.host.exts.decl_entries_cache.clear();
     rt.host.exts.compiler_entries.clear_module_cache();
@@ -15284,6 +15288,39 @@ mod import_tests {
                 assert_eq!(t2.len(), 3);
                 // Distinct materializations must share ZERO thunks.
                 assert!(t1.is_disjoint(&t2));
+
+                // Generic IR fallback (`parser_lazy_fns = None`): must also keep `ctx`-bound parser
+                // thunks out of shared prefix/finalized/dependency caches so `opts1` and `opts2` stay distinct.
+                let saved_lazy_fns = rt.host.exts.parser_lazy_fns.take();
+                rt.host.exts.scoped_imports.get_mut(&i).unwrap().parser_prefixes.clear();
+                let states_before = rt.host.exts.scoped_imports[&i].states.len();
+                let (g1, g_purity1) = scoped_state(rt, p, descr.ref_handle(), ctx1.borrow(), layer_id, |_, _, _| Ok(img)).unwrap();
+                let (g2, g_purity2) = scoped_state(rt, p, descr.ref_handle(), ctx2.borrow(), layer_id, |_, _, _| Ok(img)).unwrap();
+                assert_eq!(rt.host.exts.scoped_imports[&i].states.len(), states_before);
+                assert!(rt.host.exts.scoped_imports[&i].finalized.is_empty());
+                assert!(!rt.host.exts.dependency_states.contains_key(&(layer_id, i)));
+                let gpub1 = ImportState { entries: None, payload: g1, scoped_layer: Some(layer_id), previous: None, purity: g_purity1 }.publish(rt, i).unwrap();
+                let gpub2 = ImportState { entries: None, payload: g2, scoped_layer: Some(layer_id), previous: None, purity: g_purity2 }.publish(rt, i).unwrap();
+                let gt1 = extract_thunks(gpub1.ref_handle(), opts1.borrow());
+                let gt2 = extract_thunks(gpub2.ref_handle(), opts2.borrow());
+                assert_eq!(gt1.len(), 3);
+                assert_eq!(gt2.len(), 3);
+                assert!(gt1.is_disjoint(&gt2));
+                rt.host.exts.parser_lazy_fns = saved_lazy_fns;
+
+                // Cached `import_state` (checked/frozen reads) must be evicted on `forget_states` /
+                // `forget_import_option_states` so initializer changes or new header options rebuild fresh state.
+                let ext = p.field(0);
+                let cached_is1 = import_state(rt, ext).unwrap();
+                assert!(rt.host.exts.import_states.contains_key(&i));
+                rt.host.exts.scoped_imports.remove(&i);
+                forget_states(rt);
+                assert!(!rt.host.exts.import_states.contains_key(&i));
+                let cached_is2 = import_state(rt, ext).unwrap();
+                assert!(rt.host.exts.import_states.contains_key(&i));
+                assert!(!cached_is1.ref_handle().same(cached_is2.ref_handle()));
+                forget_import_option_states(rt);
+                assert!(!rt.host.exts.import_states.contains_key(&i));
             });
         }).unwrap().join().unwrap();
     }
