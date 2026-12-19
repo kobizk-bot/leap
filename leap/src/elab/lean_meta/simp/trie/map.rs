@@ -7,11 +7,11 @@ use std::convert::Infallible;
 
 type Entry<K, V> = PhmEntry<K, V, PhmNode<K, V>>;
 
-fn empty<K, V>() -> Obj<PhmNode<K, V>> {
+pub(super) fn empty<K, V>() -> Obj<PhmNode<K, V>> {
     Obj::<PhmNode<K, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<Entry<K, V>>::null())))
 }
 
-trait MapKey {
+pub(super) trait MapKey {
     type Key;
     fn eq_key(a: Ref<Self::Key>, b: Ref<Self::Key>) -> bool;
     fn hash_key(a: Ref<Self::Key>) -> u64;
@@ -23,7 +23,7 @@ impl<M: MapKey> Keys<M::Key> for M {
     fn hash(&mut self, a: Ref<M::Key>) -> Result<u64, Infallible> { Ok(M::hash_key(a)) }
 }
 
-struct DiscrKeyKey;
+pub(super) struct DiscrKeyKey;
 impl MapKey for DiscrKeyKey {
     type Key = lean::DiscrKey;
     fn eq_key(a: Ref<Self::Key>, b: Ref<Self::Key>) -> bool {
@@ -47,16 +47,16 @@ impl MapKey for DiscrKeyKey {
     }
 }
 
-struct NameKey;
+pub(super) struct NameKey;
 impl MapKey for NameKey {
     type Key = lean::Name;
     fn eq_key(a: Ref<Self::Key>, b: Ref<Self::Key>) -> bool { a.eq(b) }
     fn hash_key(a: Ref<Self::Key>) -> u64 { a.hash() }
 }
 
-struct OriginKey;
+pub(super) struct OriginKey;
 impl OriginKey {
-    fn name(origin: Ref<lean::SimpOrigin>) -> Ref<lean::Name> {
+    pub(super) fn name(origin: Ref<lean::SimpOrigin>) -> Ref<lean::Name> {
         match origin.view() {
             SimpOriginView::Decl(v) => v.decl_name(),
             SimpOriginView::Fvar(v) => v.fvar_id(),
@@ -91,7 +91,7 @@ pub(in crate::elab::lean_meta) fn origin_in(names: Ref<lean::PersistentHashMap<l
         .unwrap_or_else(|never| match never {}).is_some()
 }
 
-fn origin_quick_cmp(a: Ref<lean::SimpOrigin>, b: Ref<lean::SimpOrigin>) -> std::cmp::Ordering {
+pub(super) fn origin_quick_cmp(a: Ref<lean::SimpOrigin>, b: Ref<lean::SimpOrigin>) -> std::cmp::Ordering {
     match (a.view(), b.view()) {
         (SimpOriginView::Decl(a), SimpOriginView::Decl(b)) => {
             name_quick_cmp(a.decl_name(), b.decl_name()).then_with(|| a.inv().cmp(&b.inv()))
@@ -394,7 +394,7 @@ pub(in crate::elab::lean_meta::simp) fn add_theorem_ref<C: Core>(
 
 /// Direct Rust entry point for `Lean.Meta.SimpTheorems.addSimpEntry`, borrowing `entry` so immutable
 /// `Section::Entries` objects are never copied before inspecting their tag.
-fn add_simp_entry_ref<C: Core>(
+pub(super) fn add_simp_entry_ref<C: Core>(
     rt: &mut Rt<H<C>>,
     state: Obj<lean::MetaSimpTheorems>,
     entry: Ref<'_, lean::MetaSimpEntry>,
