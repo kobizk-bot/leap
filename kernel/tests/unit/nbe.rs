@@ -2665,11 +2665,14 @@ mod tests {
         let head = en.nat(BigUint::from(3u32));
         let arg = en.fresh(0, ty);
         let stuck = en.apply(head, arg).unwrap();
-        let fp_before = en.val_fingerprint(stuck, 5);
+        en.record_expensive_whnf(stuck);
+        let fp_before = en.region.as_ref().unwrap().scratch.expensive_whnf[0].0;
         assert!(!en.closed(stuck));
         let remapped = en.checkpoint_region(&[stuck])[0];
         en.assert_region_roots();
-        assert_eq!(en.val_fingerprint(remapped, 5), fp_before);
+        en.record_expensive_whnf(remapped);
+        let fp_after = en.region.as_ref().unwrap().scratch.expensive_whnf.last().unwrap().0;
+        assert_eq!(fp_after, fp_before);
         assert!(!en.closed(remapped));
         let Val::Neutral(Head::Stuck(f), sp) = en.view().val(remapped) else {
             panic!("expected evacuated Head::Stuck");
