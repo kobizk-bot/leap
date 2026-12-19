@@ -1739,12 +1739,18 @@ fn unexposed_def_validation_rollback_and_subsumption() {
     assert!(b.input.register_unexposed_defs(99, &[sdef_n]).is_err());
     assert!(b.input.register_unexposed_defs(0, &[sax_n]).is_err());
 
+    // Reject the whole batch, including a valid first name.
+    assert!(b.input.register_unexposed_defs(0, &[sdef_n, sax_n]).is_err());
+    assert!(b.input.register_unexposed_defs(0, &[sdef_n, sdef_n]).is_err());
+
     // Rollback of a checkpoint restores `register_unexposed_defs`.
     let cp_reg = b.input.checkpoint().unwrap();
     b.input.register_unexposed_defs(0, &[sdef_n]).unwrap();
     b.input.rollback(cp_reg).unwrap();
     // Now register for real outside any view.
     b.input.register_unexposed_defs(0, &[sdef_n]).unwrap();
+
+    assert!(b.input.register_unexposed_defs(0, &[sdef_n]).is_err());
 
     // Queued job blocks entering a masked view with the specific error message.
     let cp_q = b.input.checkpoint().unwrap();

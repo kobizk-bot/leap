@@ -66,10 +66,8 @@ pub(crate) struct ModuleViews {
     partial_definitions: Vec<Arc<Decl>>,
     /// Per-`Name` `owner_ordinal + 1` for registered unexposed safe definitions (`0` if exposed/not registered).
     unexposed_owner: Arc<Vec<u32>>,
-    /// Count of non-zero entries in `unexposed_owner`.
-    unexposed_count: usize,
     /// Checkpoint undo log for `unexposed_owner` updates.
-    unexposed_undo: Vec<(Name, u32)>,
+    unexposed_undo: Vec<Name>,
     /// Active checking-view body visibility mask for the entered module, or `None` when unmasked / `expose_all`.
     pub(super) current_opaque: Option<Arc<crate::synthetic::OpaqueMask>>,
     generation: u64,
@@ -86,6 +84,7 @@ pub(crate) struct ViewsMark {
     next_row: u32,
     blocks: usize,
     unexposed_undo: usize,
+    unexposed_len: usize,
 }
 
 impl ModuleViews {
@@ -117,7 +116,6 @@ impl ModuleViews {
             copy_of: self.copy_of.clone(),
             repeated: self.repeated.share(),
             unexposed_owner: Arc::clone(&self.unexposed_owner),
-            unexposed_count: self.unexposed_count,
             ..Self::default()
         }
     }
@@ -139,6 +137,7 @@ impl ModuleViews {
             next_row: self.next_row,
             blocks: self.installed_blocks.len(),
             unexposed_undo: self.unexposed_undo.len(),
+            unexposed_len: self.unexposed_owner.len(),
         }
     }
     /// Keep the changes since `mark`; the view ends with the checkpoint that entered it.
@@ -179,18 +178,12 @@ impl ModuleViews {
         self.installed_blocks.truncate(mark.blocks);
         if self.unexposed_undo.len() > mark.unexposed_undo {
             let table = Arc::make_mut(&mut self.unexposed_owner);
-            for (n, old) in self.unexposed_undo.drain(mark.unexposed_undo..).rev() {
-                let idx = n as usize;
-                if idx < table.len() {
-                    let prev = table[idx];
-                    if prev != 0 && old == 0 {
-                        self.unexposed_count -= 1;
-                    } else if prev == 0 && old != 0 {
-                        self.unexposed_count += 1;
-                    }
-                    table[idx] = old;
-                }
+            // Registration only writes empty slots, once each.
+            while self.unexposed_undo.len() > mark.unexposed_undo {
+                let name = self.unexposed_undo.pop().expect("registered name");
+                table[name as usize] = 0;
             }
+            table.truncate(mark.unexposed_len);
         }
         if self.current.is_none() {
             self.direct_imports.clear();
@@ -296,6 +289,10 @@ impl ModuleViews {
             }
             private_visible[word] |= bit;
             i += 1;
+        }
+        if self.unexposed_owner.is_empty() {
+            self.current_opaque = None;
+            return Ok(());
         }
         self.current_opaque = Some(Arc::new(crate::synthetic::OpaqueMask {
             unexposed_owner: Arc::clone(&self.unexposed_owner),
@@ -672,6 +669,22 @@ impl Input {
         if display_names.is_empty() {
             return Ok(());
         }
+        let (tag, resolved, max_name) = self.resolve_unexposed(module, display_names)?;
+        let table = Arc::make_mut(&mut self.views.unexposed_owner);
+        if table.len() <= max_name {
+            table.resize(max_name + 1, 0);
+        }
+        for n in resolved {
+            if self.transaction.is_some() {
+                self.views.unexposed_undo.push(n);
+            }
+            table[n as usize] = tag;
+        }
+        Ok(())
+    }
+
+    /// Resolve and validate the entire batch before changing the registration table.
+    fn resolve_unexposed(&self, module: u32, display_names: &[Name]) -> Result<(u32, Vec<Name>, usize)> {
         let &owner = self.views.modules.get(&module).ok_or("unknown unexposed definition owner")?;
         let mut resolved = Vec::with_capacity(display_names.len());
         let mut seen = rustc_hash::FxHashSet::default();
@@ -698,22 +711,8 @@ impl Input {
             max_name = max_name.max(n as usize);
             resolved.push(n);
         }
-        let record_undo = self.transaction.is_some();
-        let table = Arc::make_mut(&mut self.views.unexposed_owner);
-        if table.len() <= max_name {
-            table.resize(max_name + 1, 0);
-        }
         let tag = owner.checked_add(1).ok_or("module ordinal overflow")?;
-        for n in resolved {
-            let idx = n as usize;
-            let old = table[idx];
-            if record_undo {
-                self.views.unexposed_undo.push((n, old));
-            }
-            table[idx] = tag;
-            self.views.unexposed_count += 1;
-        }
-        Ok(())
+        Ok((tag, resolved, max_name))
     }
 
     /// Enter import root `module`'s view in an import root's input, as [`Input::enter_module`] enters a module's, with
@@ -759,7 +758,7 @@ impl Input {
         if !partial_axioms.is_empty() && !self.jobs.is_empty() {
             return Err("masking partial axioms requires the earlier checks to be finished".into());
         }
-        if !expose_all && self.views.unexposed_count > 0 && !self.jobs.is_empty() {
+        if !expose_all && !self.views.unexposed_owner.is_empty() && !self.jobs.is_empty() {
             return Err("masking unexposed definitions requires the earlier checks to be finished".into());
         }
         if self.native_module_name(module).is_some_and(|expected| expected != name) {

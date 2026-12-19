@@ -1882,7 +1882,7 @@ struct LoadedBaseSnapshot {
     set_data: Vec<super::deps::SetModuleData>,
     visibility_lines: Vec<String>,
     partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>,
-    unexposed_defs: Vec<(u32, Vec<crate::kernel::worker::WireName>)>,
+    unexposed_defs: crate::kernel::worker::HiddenByModule,
     names: crate::name::Names,
     base_names_fp: [u8; 32],
     info: crate::info::Info,
@@ -1981,7 +1981,7 @@ fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Op
     if partial_axioms.iter().any(|&(owner, _)| (owner as usize) >= prefix.len()) {
         return None;
     }
-    let unexposed_defs: Vec<(u32, Vec<crate::kernel::worker::WireName>)> =
+    let unexposed_defs: crate::kernel::worker::HiddenByModule =
         bincode::deserialize(&std::fs::read(base_dir.join(SET_UNEXPOSED_DEFS)).ok()?).ok()?;
     if unexposed_defs.iter().any(|(owner, _)| (*owner as usize) >= prefix.len()) {
         return None;
@@ -2068,7 +2068,7 @@ fn deps_snapshot_with_hook(
     on_phase: &mut dyn FnMut(&str),
     on_module_data: &mut dyn FnMut(
         &[(u32, crate::kernel::worker::WireName)],
-        &[(u32, Vec<crate::kernel::worker::WireName>)],
+        &crate::kernel::worker::HiddenByModule,
         &[bool],
     ),
 ) -> super::cache::Lease {
@@ -2175,7 +2175,7 @@ fn deps_snapshot_with_hook(
             let mut unexposed_defs = loaded.unexposed_defs;
             for (offset, defs) in suffix_unexposed.into_iter().enumerate() {
                 if !defs.is_empty() {
-                    unexposed_defs.push(((n + offset) as u32, defs));
+                    unexposed_defs.insert((n + offset) as u32, defs.into());
                 }
             }
             let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
@@ -2232,10 +2232,10 @@ fn deps_snapshot_with_hook(
                     }
                 }
             }
-            let unexposed_defs: Vec<(u32, Vec<crate::kernel::worker::WireName>)> = raw_unexposed_defs
+            let unexposed_defs: crate::kernel::worker::HiddenByModule = raw_unexposed_defs
                 .into_iter()
                 .enumerate()
-                .filter_map(|(k, defs)| (!defs.is_empty()).then_some((k as u32, defs)))
+                .filter_map(|(k, defs)| (!defs.is_empty()).then(|| (k as u32, defs.into())))
                 .collect();
             let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
             on_module_data(&partial_axioms, &unexposed_defs, &is_module);
@@ -2821,7 +2821,7 @@ fn try_start_live_ws_replay(
     layout: &Layout,
     placed: &[crate::kernel::worker::SectionAt],
     partial_axioms: &[(u32, crate::kernel::worker::WireName)],
-    unexposed_defs: &[(u32, Vec<crate::kernel::worker::WireName>)],
+    unexposed_defs: &crate::kernel::worker::HiddenByModule,
     modules: &crate::modules::Modules,
     source: &Path,
 ) -> Option<DeferredDepKernelReplay> {
@@ -2839,7 +2839,6 @@ fn try_start_live_ws_replay(
     let sections = super::artifacts::bootstrap_sections_from(
         &layout.names,
         &layout.imports,
-        |flags| flags.contains('a'),
         partial_axioms,
         unexposed_defs,
         placed,
@@ -2863,7 +2862,7 @@ fn try_start_live_ws_replay(
                         partial_axioms: Vec::new(),
                         expose_all: m.expose_all,
                         expose_private_of: m.expose_private_of.clone(),
-                        unexposed_defs: Vec::new(),
+                        unexposed_defs: Default::default(),
                     },
                     at.clone(),
                 )
@@ -2976,7 +2975,7 @@ fn finish_live_ws_bootstrap(
     seed_live_replayed_suffix(&mut cx.e.m.kernel_replayed, &replay.suffix_imported);
     cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported);
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
-    cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().to_vec();
+    cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
     let worth_restaging = suffix_len >= LIVE_WS_RESTAGE_MIN_SUFFIX
@@ -3151,18 +3150,12 @@ pub(super) fn install_dependencies_from_path(
         kernel.load_bootstrap_image(path, sections.clone())
             .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
     }
-    let in_img: FxHashSet<u32> = sections.iter().map(|&(k, _)| k).collect();
-    let mapped_unexposed: Vec<_> = cx.artifacts.unexposed_defs().iter()
-        .filter_map(|(m, ns)| {
-            let idx = cx.e.m.root_kernels.sources.image_index(*m);
-            in_img.contains(&idx).then(|| (idx, ns.clone()))
-        })
-        .collect();
+    let mapped_unexposed = cx.e.m.root_kernels.sources.image_hidden(cx.artifacts.unexposed_defs(), &sections);
     kernel.register_unexposed_defs(&mapped_unexposed)
         .unwrap_or_else(|e| panic!("registering dependencies' unexposed definitions: {e}"));
     cx.e.m.root_kernels.sources.image = Some((path.to_path_buf(), sections));
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
-    cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().to_vec();
+    cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     cx.e.m.root_kernels.sources.trust_log = cx.e.m.kernel.as_ref().and_then(|k| k.trust_log_path().map(std::path::Path::to_path_buf));
 }
 
@@ -5492,7 +5485,7 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
     let sources = &mut cx.e.m.root_kernels.sources;
     sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
-    sources.unexposed_defs = cx.artifacts.unexposed_defs().to_vec();
+    sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     Ok(Some(artifact))
 }
 
@@ -5900,7 +5893,10 @@ mod tests {
             let prop = st.prop();
             let a = st.names.of("M0.A");
             let dup = st.names.of("Shared.Dup");
+            let hidden = st.names.of("M0.hidden");
             let cs = vec![
+                Const { name: hidden, lparams: vec![], ty: prop, unsafe_: false,
+                    kind: Kind::Def { value: prop, hints: crate::env::Hints::Regular(1), all: crate::env::Block::Alone, partial: false } },
                 Const { name: a, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
                 Const { name: dup, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
             ];
@@ -5913,7 +5909,7 @@ mod tests {
             let mod_bytes = serde_json::to_vec(&serde_json::json!({
                 "renames": [],
                 "recursion": {},
-                "visibility": { "module": false, "defs": [] },
+                "visibility": { "module": true, "axioms": [["M0", "hidden"], ["Shared", "Dup"]] },
                 "partial_axioms": [["M0", "PA"]],
                 "imports": [],
                 "parser": [
@@ -5937,7 +5933,10 @@ mod tests {
             let b = st.names.of("M1.B");
             let a = st.names.of("M0.A");
             let dup = st.names.of("Shared.Dup");
+            let hidden = st.names.of("M1.hidden");
             let cs = vec![
+                Const { name: hidden, lparams: vec![], ty: prop, unsafe_: false,
+                    kind: Kind::Def { value: prop, hints: crate::env::Hints::Regular(1), all: crate::env::Block::Alone, partial: false } },
                 Const { name: b, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
                 Const { name: dup, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
             ];
@@ -5950,7 +5949,7 @@ mod tests {
             let mod_bytes = serde_json::to_vec(&serde_json::json!({
                 "renames": [],
                 "recursion": {},
-                "visibility": { "module": false, "defs": [] },
+                "visibility": { "module": true, "axioms": [["M1", "hidden"], ["Shared", "Dup"]] },
                 "partial_axioms": [["M1", "PA"]],
                 "imports": [{ "module": "M0", "exported": true, "all": false }],
                 "parser": [
@@ -6068,6 +6067,17 @@ mod tests {
         assert_ne!(std::fs::canonicalize(&snap_ext).unwrap(), std::fs::canonicalize(&snap_full).unwrap());
         assert!(snap_ext.join(super::BASE_PREFIX_META).is_file(), "layered snapshot must record base-prefix.bin");
         assert!(!snap_full.join(super::BASE_PREFIX_META).is_file(), "full snapshot copy must not have base-prefix.bin");
+
+        let hidden = |path: &std::path::Path| -> crate::kernel::worker::HiddenByModule {
+            bincode::deserialize(&std::fs::read(path.join(super::SET_UNEXPOSED_DEFS)).unwrap()).unwrap()
+        };
+        let defs = hidden(&snap_ext);
+        assert_eq!(defs, hidden(&snap_full));
+        assert_eq!(defs.len(), 2);
+        for (i, module) in [(0, "M0"), (1, "M1")] {
+            use crate::kernel::worker::Component::Str;
+            assert_eq!(&*defs[&i], &[vec![Str(module.into()), Str("hidden".into())]]);
+        }
 
         // 4. Compare loaded environments and infos.
         let mut me = crate::load_with_artifacts(snap_ext.to_str().unwrap(), &ext_set.dir.join("artifacts"));
@@ -6202,6 +6212,14 @@ mod tests {
             std::fs::write(bad_base.join(super::SET_PARTIAL_AXIOMS), bincode::serialize(&bad_pa).unwrap()).unwrap();
             assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_none());
             std::fs::write(bad_base.join(super::SET_PARTIAL_AXIOMS), &orig_pa).unwrap();
+
+            let names_path = bad_base.join(super::SET_UNEXPOSED_DEFS);
+            let mut hidden = hidden(&bad_base);
+            hidden.insert(999, hidden[&0].clone());
+            std::fs::write(&names_path, bincode::serialize(&hidden).unwrap()).unwrap();
+            assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_none());
+            std::fs::remove_file(names_path).unwrap();
+            assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_none());
         }
         let remove_cached = |dir: std::path::PathBuf| {
             let _ = std::fs::remove_dir_all(&dir);

@@ -1008,14 +1008,9 @@ impl LspSession {
                     if let Some(kernel) = cx.e.m.kernel.as_mut()
                         && kernel.load_bootstrap_image(&ws_img_path, pre.sections.clone()).is_ok()
                     {
-                        let in_img: rustc_hash::FxHashSet<u32> = pre.sections.iter().map(|&(k, _)| k).collect();
-                        let dep_unexposed: Vec<_> = cx.artifacts.unexposed_defs().iter()
-                            .filter_map(|(m, ns)| {
-                                let idx = cx.e.m.root_kernels.sources.image_index(*m);
-                                in_img.contains(&idx).then(|| (idx, ns.clone()))
-                            })
-                            .collect();
-                        let _ = kernel.register_unexposed_defs(&dep_unexposed);
+                        let dep_unexposed = cx.e.m.root_kernels.sources.image_hidden(cx.artifacts.unexposed_defs(), &pre.sections);
+                        kernel.register_unexposed_defs(&dep_unexposed)
+                            .map_err(|e| (0, format!("registering workspace image definitions: {e}")))?;
                         let ws_root = super::cache::ws_kernel_root(&cache_source);
                         super::cache::touch_lease(&ws_root, &pre.cache_key);
                         cx.e.m.root_kernels.sources.image = Some((ws_img_path, pre.sections.clone()));

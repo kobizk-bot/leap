@@ -504,17 +504,17 @@ fn install_prefetched_artifact_timed(
     let already_in_dep_kernel = is_zygote && meta.kernel_preinstalled.remove(&(k as u32));
     let already_in_ws_kernel = is_zygote && meta.ws_kernel_preinstalled.remove(&(k as u32));
     let prev_partial_axioms = cx.artifacts.partial_axioms().len();
-    let prev_unexposed_defs = cx.artifacts.unexposed_defs().len();
-    let mut restored_unexposed = Vec::new();
-    if !already_in_dep_kernel {
+    let prev_unexposed_defs = cx.artifacts.unexposed_defs().clone();
+    let restored_unexposed = if already_in_dep_kernel {
+        Default::default()
+    } else {
         cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
-        for &(const_idx, name, _) in &const_entries {
-            if forms.get(&name) == Some(&Exported::Axiom) && sec.is_safe_total_def(const_idx as usize) {
-                restored_unexposed.push(crate::kernel::worker::wire_name(&meta.st.names, name));
-            }
-        }
-        cx.artifacts.record_unexposed_defs_list(k, restored_unexposed.clone());
-    }
+        let defs = const_entries.iter().filter_map(|&(idx, name, _)| {
+            (forms.get(&name) == Some(&Exported::Axiom) && sec.is_safe_total_def(idx as usize))
+                .then(|| crate::kernel::worker::wire_name(&meta.st.names, name))
+        }).collect();
+        cx.artifacts.record_unexposed_defs_list(k, defs)
+    };
     for (const_idx, name, lparams) in const_entries {
         let form = forms.get(&name).copied().unwrap_or(Exported::AsIs);
         if !warm_zygote && meta.env.index_of(name).is_some() {
@@ -611,7 +611,7 @@ fn install_prefetched_artifact_timed(
                     eprintln!("{module}: kernel repack failed, rebuilding from source: {reason}");
                 }
                 cx.artifacts.truncate_partial_axioms(prev_partial_axioms);
-                cx.artifacts.truncate_unexposed_defs(prev_unexposed_defs);
+                cx.artifacts.restore_unexposed_defs(prev_unexposed_defs);
                 super::driver::forget_since(&mut cx.e.m, first_env);
                 if let Some(modules) = cx.e.m.modules.as_mut() {
                     modules.rollback_module_consts(index, first_env);
@@ -665,7 +665,7 @@ fn install_prefetched_artifact_timed(
         } else {
             meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
         }
-        meta.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().to_vec();
+        meta.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
         cx.artifacts.set_kernel(k, new_k_hash);
         if load_entries {
             crate::elab::lean_meta::install_module_entries(
@@ -691,7 +691,7 @@ fn install_prefetched_artifact_timed(
         } else {
             meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
         }
-        meta.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().to_vec();
+        meta.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     } else {
         let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: kernel_offset as u64, len: kernel_len as u64, hash: kernel_hash };
         let modules = meta.modules.as_ref().expect("the build's modules");
@@ -713,7 +713,7 @@ fn install_prefetched_artifact_timed(
                 if !is_zygote && from_user_cache && alive {
                     eprintln!("{module}: cached kernel import refused, rebuilding: {err}");
                     cx.artifacts.truncate_partial_axioms(prev_partial_axioms);
-                cx.artifacts.truncate_unexposed_defs(prev_unexposed_defs);
+                    cx.artifacts.restore_unexposed_defs(prev_unexposed_defs);
                     super::driver::forget_since(&mut cx.e.m, first_env);
                     if let Some(modules) = cx.e.m.modules.as_mut() {
                         modules.rollback_module_consts(index, first_env);
@@ -742,7 +742,7 @@ fn install_prefetched_artifact_timed(
         } else {
             cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
         }
-        cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().to_vec();
+        cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
         cx.artifacts.set_kernel(k, kernel_hash);
         if defer_commit_side_effects && load_entries {
             crate::elab::lean_meta::install_module_entries(
@@ -874,9 +874,16 @@ fn install_repack_only_artifact(
     let already_in_dep_kernel = meta.kernel_preinstalled.remove(&(k as u32));
     let already_in_ws_kernel = meta.ws_kernel_preinstalled.remove(&(k as u32));
     let prev_partial_axioms = cx.artifacts.partial_axioms().len();
-    if !already_in_dep_kernel {
+    let restored_unexposed = if already_in_dep_kernel {
+        Default::default()
+    } else {
         cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
-    }
+        let defs = const_entries.iter().filter_map(|&(idx, name, _)| {
+            (forms.get(&name) == Some(&Exported::Axiom) && sec.is_safe_total_def(idx as usize))
+                .then(|| crate::kernel::worker::wire_name(&meta.st.names, name))
+        }).collect();
+        cx.artifacts.record_unexposed_defs_list(k, defs)
+    };
     for (const_idx, name, lparams) in const_entries {
         let form = forms.get(&name).copied().unwrap_or(Exported::AsIs);
         if meta.env.index_of(name).is_some() {
@@ -911,6 +918,12 @@ fn install_repack_only_artifact(
         assert_eq!(cx.artifacts.kernel_hash(k), Some(kernel_hash), "{module}: preinstalled kernel section hash mismatch");
     } else if already_in_ws_kernel {
         assert_eq!(cx.artifacts.kernel_hash(k), Some(kernel_hash), "{module}: preinstalled workspace kernel section hash mismatch");
+        if !restored_unexposed.is_empty() {
+            let mapped_k = meta.root_kernels.sources.image_index(k as u32);
+            if let Some(res) = meta.with_live_kernel(|kernel| kernel.register_unexposed_defs(&[(mapped_k, restored_unexposed.clone())])) {
+                res.unwrap_or_else(|e| panic!("{module}: registering preinstalled ws unexposed defs: {e}"));
+            }
+        }
         if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
             meta.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
         } else {
@@ -944,6 +957,7 @@ fn install_repack_only_artifact(
         }
         cx.artifacts.set_kernel(k, kernel_hash);
     }
+    cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     cx.e.m.kernel_pending.clear();
     cx.artifacts.set(k, *hash, artifact.header.origin);
     let is_module = output.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1870,19 +1884,13 @@ impl<'a> Zygote<'a> {
             match load_res {
                 Ok(()) => {
                     super::cache::touch_lease(&ws_root, &pre.cache_key);
-                    let in_img: rustc_hash::FxHashSet<u32> = pre.sections.iter().map(|&(k, _)| k).collect();
-                    let dep_unexposed: Vec<_> = self.cx.artifacts.unexposed_defs().iter()
-                        .filter_map(|(m, ns)| {
-                            let idx = self.cx.e.m.root_kernels.sources.image_index(*m);
-                            in_img.contains(&idx).then(|| (idx, ns.clone()))
-                        })
-                        .collect();
+                    let dep_unexposed = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &pre.sections);
                     self.cx.e.m.kernel.as_mut().expect("the build's kernel")
                         .register_unexposed_defs(&dep_unexposed)
                         .expect("registering ws-image dependency unexposed defs");
                     self.cx.e.m.root_kernels.sources.image = Some((ws_img_path, pre.sections.clone()));
                     self.cx.e.m.root_kernels.sources.partial_axioms = self.cx.artifacts.partial_axioms().to_vec();
-                    self.cx.e.m.root_kernels.sources.unexposed_defs = self.cx.artifacts.unexposed_defs().to_vec();
+                    self.cx.e.m.root_kernels.sources.unexposed_defs = self.cx.artifacts.unexposed_defs().clone();
                     self.cx.e.m.root_kernels.sources.trust_log = self.cx.e.m.kernel.as_ref()
                         .and_then(|k| k.trust_log_path().map(std::path::Path::to_path_buf));
                     let mut in_ws_image = rustc_hash::FxHashSet::default();
@@ -1967,19 +1975,13 @@ impl<'a> Zygote<'a> {
                 match load_res {
                     Ok(()) => {
                         super::cache::touch_lease(&ws_root, &cache_key);
-                        let in_img: rustc_hash::FxHashSet<u32> = ws_sections.iter().map(|&(k, _)| k).collect();
-                        let dep_unexposed: Vec<_> = self.cx.artifacts.unexposed_defs().iter()
-                            .filter_map(|(m, ns)| {
-                                let idx = self.cx.e.m.root_kernels.sources.image_index(*m);
-                                in_img.contains(&idx).then(|| (idx, ns.clone()))
-                            })
-                            .collect();
+                        let dep_unexposed = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &ws_sections);
                         self.cx.e.m.kernel.as_mut().expect("the build's kernel")
                             .register_unexposed_defs(&dep_unexposed)
                             .expect("registering ws-image dependency unexposed defs");
                         self.cx.e.m.root_kernels.sources.image = Some((ws_img_path, ws_sections.clone()));
                         self.cx.e.m.root_kernels.sources.partial_axioms = self.cx.artifacts.partial_axioms().to_vec();
-                        self.cx.e.m.root_kernels.sources.unexposed_defs = self.cx.artifacts.unexposed_defs().to_vec();
+                        self.cx.e.m.root_kernels.sources.unexposed_defs = self.cx.artifacts.unexposed_defs().clone();
                         self.cx.e.m.root_kernels.sources.trust_log = self.cx.e.m.kernel.as_ref()
                             .and_then(|k| k.trust_log_path().map(std::path::Path::to_path_buf));
                         let mut in_ws_image = rustc_hash::FxHashSet::default();
@@ -2083,13 +2085,7 @@ impl<'a> Zygote<'a> {
         let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
         kernel.load_bootstrap_image(&dep_image_path, dep_sections.clone())
             .unwrap_or_else(|e| panic!("falling back to dependency kernel image: {e}"));
-        let in_img: rustc_hash::FxHashSet<u32> = fb.dep_sections.iter().map(|&(k, _)| k).collect();
-        let dep_unexposed: Vec<_> = self.cx.artifacts.unexposed_defs().iter()
-            .filter_map(|(m, ns)| {
-                let idx = self.cx.e.m.root_kernels.sources.image_index(*m);
-                in_img.contains(&idx).then(|| (idx, ns.clone()))
-            })
-            .collect();
+        let dep_unexposed = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &dep_sections);
         kernel.register_unexposed_defs(&dep_unexposed)
             .unwrap_or_else(|e| panic!("registering fallback dependency unexposed defs: {e}"));
         let mods: Vec<(u32, String)> = (self.layout.deps..self.layout.names.len())
@@ -3550,9 +3546,10 @@ impl<'a> Zygote<'a> {
                             (self.cx.e.m.root_kernels.sources.image_module(native), at, cached)
                         })
                         .collect();
+                    let hidden = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &pending.snapshot_sections);
                     let res = self.cx.e.m.kernel.as_mut()
                         .expect("live kernel worker during restage")
-                        .restage(&pending.image, pending.snapshot_sections, &mapped_tail);
+                        .restage(&pending.image, pending.snapshot_sections, &mapped_tail, &hidden);
                     match res {
                         Ok(()) => {
                             self.cx.e.m.kernel_replayed.drain(..pending.snapshot_replayed_len);
@@ -3925,7 +3922,7 @@ impl<'a> Zygote<'a> {
                 } else {
                     self.cx.e.m.root_kernels.sources.partial_axioms = self.cx.artifacts.partial_axioms().to_vec();
                 }
-                self.cx.e.m.root_kernels.sources.unexposed_defs = self.cx.artifacts.unexposed_defs().to_vec();
+                self.cx.e.m.root_kernels.sources.unexposed_defs = self.cx.artifacts.unexposed_defs().clone();
             }
             let (offset, len, kernel_hash) = artifact.place(Section::Kernel).map_err(|e| format!("{m}: {e}"))?;
             let at = crate::kernel::worker::SectionAt {
@@ -6174,7 +6171,7 @@ mod tests {
             modules.add_module(names.of(name), &imports, true);
         }
         let axiom = |index| (index, vec![Component::Str(format!("ax{index}"))]);
-        let mut artifacts = super::super::artifacts::Artifacts::new(PathBuf::new(), &set, &layout, vec![axiom(0), axiom(1)], Vec::new());
+        let mut artifacts = super::super::artifacts::Artifacts::new(PathBuf::new(), &set, &layout, vec![axiom(0), axiom(1)], Default::default());
         artifacts.set_kernel(0, [10; 32]);
         artifacts.set_kernel(1, [11; 32]);
         let original = artifacts.native(2, &modules);
@@ -6505,7 +6502,7 @@ mod tests {
             oleans: vec![None; n],
         };
         let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None, lossy_modules: Vec::new(), reader_lease: None };
-        let artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new(), Vec::new());
+        let artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new(), Default::default());
         let base = empty_set.toolchain_key();
 
         let make_art = |module: &str, direct: Vec<DirectImport>, manifest: Vec<Import>| {
@@ -6869,7 +6866,7 @@ mod tests {
 
         // Verify Artifacts propagates baseline_override from A -> B -> D, and repacked_status_row
         // preserves `ifaceHit: true` on D while stripping it when there is no baseline override.
-        let mut artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new());
+        let mut artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new(), Default::default());
         artifacts.set(0, a0, Origin::Built);
         artifacts.set_baseline_override(0);
         artifacts.set(1, c1, Origin::Built);
