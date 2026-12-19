@@ -324,12 +324,12 @@ fn warm_parser_prefix<C: Core>(
         let mut layer = target;
         while layer != 0 && rt.host.exts.cached_entry_key(i, layer).is_none() {
             chain.push(layer);
-            layer = rt.host.exts.imports.node(layer).parent;
+            layer = rt.host.exts.imports.node(layer).parent();
         }
         let mut key = if layer == 0 { 0 } else { rt.host.exts.cached_entry_key(i, layer).expect("cached parser prefix key") };
         let empty = empty_array();
         for layer in chain.into_iter().rev() {
-            let source = rt.host.exts.imports.node(layer).source;
+            let source = rt.host.exts.imports.node(layer).source();
             let entries = match source {
                 ImportSource::Image(m, private) => table.get(m, private).map_or(empty, Persistent::get),
                 ImportSource::Entries(..) => unreachable!("zygote warming folds dependency images"),
