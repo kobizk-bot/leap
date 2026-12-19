@@ -557,7 +557,7 @@ mod tests {
         fn delta_test_pred[C: Core](_rt: H<C>, name: Obj) -> Obj {
             let text = name_str(name.borrow());
             PRED_LOG.with_borrow_mut(|log| log.push(text));
-            Obj::scalar(usize::from(PRED_RESULT.get()))
+            Ok(Obj::scalar(usize::from(PRED_RESULT.get())))
         }
     }
 
