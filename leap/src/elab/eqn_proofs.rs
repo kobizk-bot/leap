@@ -799,6 +799,10 @@ impl<C: Core> Elab<C> {
     /// (`declFromEqLikeName`), `m.eq_N` and `m.splitter` of a matcher `m` (`isMatchEqName?`), a functional principle,
     /// or `f.congr_simp` and `f.hcongr_N` of any constant `f`.
     pub(in crate::elab) fn reserved_name(&mut self, n: Name) -> Option<Reserved> {
+        let leaf = self.m.st_ref().names.last_str(n)?;
+        if !super::lean_meta::reserved::could_match_builtin_reserved_suffix(leaf.as_bytes()) {
+            return None;
+        }
         if let Some(r) = self.reserved_fun_ind_name(n) {
             return Some(r);
         }
@@ -823,10 +827,10 @@ impl<C: Core> Elab<C> {
         if s == "else_eq" {
             return self.m.info().sparse_cases_on.contains_key(&p).then_some(Reserved::SparseCasesOnEq(p));
         }
-        if s.strip_prefix("congr_eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())) {
+        if s.strip_prefix("congr_eq_").is_some_and(|k| super::lean_meta::reserved::is_lean_nat(k.as_bytes())) {
             return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p));
         }
-        let eqn = s.strip_prefix("eq_").is_some_and(|idx| !idx.is_empty() && idx.bytes().all(|b| b.is_ascii_digit()));
+        let eqn = s.strip_prefix("eq_").is_some_and(|idx| super::lean_meta::reserved::is_lean_nat(idx.as_bytes()));
         if !eqn && !matches!(s.as_str(), "eq_def" | "eq_unfold" | "splitter") {
             return None;
         }

@@ -1,4 +1,5 @@
 import Layered.Check.Declarations
+import SessionTheory.ListLemmas
 
 /-!
 # The Recursors of a Block (`inductive.rs`: `recursor_declarations`)
@@ -213,12 +214,6 @@ theorem forall₂_append_left_inv {α β : Type} {R : α → β → Prop} :
     obtain ⟨q1, q2, rfl, h1, h2⟩ := forall₂_append_left_inv hrest
     exact ⟨_ :: q1, q2, rfl, .cons hr h1, h2⟩
 
-theorem forall₂_imp_mem {α β : Type} {R S : α → β → Prop} :
-    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → (∀ a b, R a b → b ∈ l2 → S a b) → List.Forall₂ S l1 l2
-  | _, _, .nil, _ => .nil
-  | _, _, .cons hr hrest, h =>
-    .cons (h _ _ hr List.mem_cons_self) (forall₂_imp_mem hrest fun a b hab hb => h a b hab (List.mem_cons_of_mem _ hb))
-
 theorem InfoIn.grow {a b : scope_backend.Storage} {L L' : alloc.vec.Vec (U32 × Option U32)}
     {info : inductive.Info} {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)} (h : InfoIn a L info iq)
     (hx : TermArenasExtend a b) (hl : ∃ added, L'.val = L.val ++ added) : InfoIn b L' info iq :=
@@ -303,7 +298,7 @@ theorem MinorCert.ruleIn {self : inductive.Recursors} {N : scope_backend.Storage
   · rw [hrun.1.length_eq]
     exact length_lt_of_pairwise_pos hrun.2 (fun q hq => lt_of_lt_of_le hn0 (hfr q hq))
   · rw [List.forall₂_map_right_iff]
-    refine forall₂_imp_mem hrec fun e r he hr => ?_
+    refine hrec.imp_of_mem fun e _ r hr he => ?_
     obtain ⟨hvf, hidx, his, hxs⟩ := he
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hr
     obtain ⟨ind', hind'⟩ := MinorWalk.idx hw x hx

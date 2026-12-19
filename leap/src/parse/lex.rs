@@ -104,7 +104,7 @@ impl<'a> Lexer<'a> {
             i += c.len_utf8();
             if c == '-' {
                 match self.get(i) {
-                    None => return Self::err(i, "unterminated comment"),
+                    None => return Self::err(i - 1, "unterminated comment"),
                     Some('/') => {
                         i += 1;
                         if nesting == 1 {
@@ -116,7 +116,7 @@ impl<'a> Lexer<'a> {
                 }
             } else if c == '/' {
                 match self.get(i) {
-                    None => return Self::err(i, "unterminated comment"),
+                    None => return Self::err(i - 1, "unterminated comment"),
                     Some('-') => {
                         i += 1;
                         nesting += 1;

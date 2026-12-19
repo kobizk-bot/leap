@@ -20,7 +20,7 @@ use super::lend::Lend as _;
 use super::{MetaHost, Rt};
 use crate::core::Core;
 use hashbrown::HashTable;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use lean_rt::interp::R;
 use lean_rt::obj::{Any, Obj, ObjId, Ref};
 use lean_rt::typed::Erased;
@@ -162,6 +162,31 @@ impl FVarSet {
         }
         self.table.insert_unique(h, (h, k.to_owned()), |e| e.0);
         true
+    }
+
+    fn extend_from(&mut self, other: FVarSet) {
+        if other.table.len() > self.table.len() {
+            let prev = std::mem::replace(self, other);
+            for (h, k) in prev.table {
+                if self
+                    .table
+                    .find(h, |e| e.0 == h && (e.1.borrow().same(k.borrow()) || lean_rt::name::eq(e.1.borrow(), k.borrow())))
+                    .is_none()
+                {
+                    self.table.insert_unique(h, (h, k), |e| e.0);
+                }
+            }
+        } else {
+            for (h, k) in other.table {
+                if self
+                    .table
+                    .find(h, |e| e.0 == h && (e.1.borrow().same(k.borrow()) || lean_rt::name::eq(e.1.borrow(), k.borrow())))
+                    .is_none()
+                {
+                    self.table.insert_unique(h, (h, k), |e| e.0);
+                }
+            }
+        }
     }
 }
 
@@ -3859,14 +3884,12 @@ impl<'a> SimpRunner<'a> {
             LcnfLetValueView::Erased => Ok(self.overlay.erased_expr(rt)?),
             LcnfLetValueView::Lit(l) => match l.value().view() {
                 LcnfLitValueView::Nat(_) => Ok(self.overlay.nat_expr(rt)?),
-                _ => {
-                    let Some(e) = let_value_to_expr(rt, v)? else {
-                        return Err(SimpErr::BailToLean);
-                    };
-                    self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
-                        unwrap_est(lean_rt::calls::lcnf_infer_type(rt, e, cc, cs, coc, cos, Erased)?)
-                    })
-                }
+                LcnfLitValueView::Str(_) => Ok(terms::mk_const(rt, Obj::<Name>::of_str("String"), Obj::list_of(std::iter::empty()))?),
+                LcnfLitValueView::Uint8(_) => Ok(terms::mk_const(rt, Obj::<Name>::of_str("UInt8"), Obj::list_of(std::iter::empty()))?),
+                LcnfLitValueView::Uint16(_) => Ok(terms::mk_const(rt, Obj::<Name>::of_str("UInt16"), Obj::list_of(std::iter::empty()))?),
+                LcnfLitValueView::Uint32(_) => Ok(terms::mk_const(rt, Obj::<Name>::of_str("UInt32"), Obj::list_of(std::iter::empty()))?),
+                LcnfLitValueView::Uint64(_) => Ok(terms::mk_const(rt, Obj::<Name>::of_str("UInt64"), Obj::list_of(std::iter::empty()))?),
+                LcnfLitValueView::Usize(_) => Ok(terms::mk_const(rt, Obj::<Name>::of_str("USize"), Obj::list_of(std::iter::empty()))?),
             },
             LcnfLetValueView::Fvar(f) => {
                 let Some(f_ty) = self.overlay.get_type(f.fvar_id()) else {
@@ -3981,16 +4004,11 @@ impl<'a> SimpRunner<'a> {
             LcnfCodeView::Jp(c) => {
                 let fd = c.decl();
                 let nval = self.code_bind_to_jmp(rt, fd.value(), jp_fv, bound_jps)?;
-                let nval_ty = self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
-                    unwrap_est(lean_rt::calls::lcnf_code_infer_type(rt, 0, nval.clone(), cc, cs, coc, cos, Erased)?)
-                })?;
+                let nval_ty = self.code_infer_type_lean(rt, nval.borrow())?;
                 let nty = if fd.params().len() == 0 {
                     nval_ty
                 } else {
-                    let ps = fd.params().to_owned();
-                    self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
-                        unwrap_est(lean_rt::calls::lcnf_mk_forall_params(rt, 0, ps, nval_ty.borrow(), cc, cs, coc, cos, Erased)?)
-                    })?
+                    self.mk_forall_params_lean(rt, fd.params(), nval_ty.borrow())?
                 };
                 let nfd = self.update_fun_decl(fd, nty, fd.params().to_owned(), nval);
                 bound_jps.insert(fd.fvar_id());
@@ -4049,9 +4067,7 @@ impl<'a> SimpRunner<'a> {
                     jp_fv.to_owned(),
                     Obj::array_of(std::iter::once(Obj::<LcnfArg>::fvar(aux_p.borrow().fvar_id().to_owned()))),
                 );
-                let new_ty = self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
-                    unwrap_est(lean_rt::calls::lcnf_code_infer_type(rt, 0, jmp_code, cc, cs, coc, cos, Erased)?)
-                })?;
+                let new_ty = self.code_infer_type_lean(rt, jmp_code.borrow())?;
                 self.overlay.erase_param_id(aux_p.borrow().fvar_id());
                 Ok(Obj::<LcnfCode>::unreach(new_ty))
             }
@@ -5019,6 +5035,739 @@ impl<'a> SimpRunner<'a> {
         }
     }
 
+    // ---- Native `Lean.Compiler.LCNF.Simp.simpJpCases?` + in-overlay `reduceJpArity` ----
+
+    fn jp_is_jp_cases(decl: Ref<'_, LcnfFunDecl>, small_threshold: u64) -> Option<usize> {
+        let params = decl.params();
+        if params.len() == 0 {
+            return None;
+        }
+        let mut cur = decl.value();
+        let mut prefix_size: u64 = 0;
+        loop {
+            if prefix_size > small_threshold {
+                return None;
+            }
+            match cur.view() {
+                LcnfCodeView::Let(c) => {
+                    cur = c.k();
+                    prefix_size += 1;
+                }
+                LcnfCodeView::Cases(c) => {
+                    let discr = c.cases().discr();
+                    return params.iter().position(|p| lean_rt::name::eq(discr, p.fvar_id()));
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn jp_find_ctor<C: Core>(
+        &self,
+        rt: &mut Rt<MetaHost<C>>,
+        discr_map: &FVarMap<JpCtor>,
+        fv: Ref<'_, FVarId>,
+    ) -> SimpR<Option<JpCtor>> {
+        if let Some(ci) = discr_map.get(fv) {
+            return Ok(Some(ci.clone()));
+        }
+        let Some(ld) = self.overlay.find_let(fv) else {
+            return Ok(None);
+        };
+        match ld.value().view() {
+            LcnfLetValueView::Lit(lit) => match lit.value().view() {
+                LcnfLitValueView::Nat(n) => Ok(Some(JpCtor::NatVal(n.val().to_owned()))),
+                _ => Ok(None),
+            },
+            LcnfLetValueView::Const(c) => {
+                let decl_name = c.decl_name().to_owned();
+                let args = c.args().to_owned();
+                match env::ctor_num_params_in_env(rt, self.env.borrow(), decl_name.borrow())? {
+                    Some(Some(num_params)) => Ok(Some(JpCtor::Ctor { name: decl_name, num_params, args })),
+                    Some(None) => Ok(None),
+                    None => Err(SimpErr::BailToLean),
+                }
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn jp_push_discr_ctor<C: Core>(
+        &self,
+        rt: &mut Rt<MetaHost<C>>,
+        discr_map: &mut FVarMap<JpCtor>,
+        discr: Ref<'_, FVarId>,
+        ctor_name: Ref<'_, Name>,
+        fields: Ref<'_, Array<LcnfParam>>,
+    ) -> SimpR<Option<JpCtor>> {
+        match env::ctor_num_params_in_env(rt, self.env.borrow(), ctor_name)? {
+            Some(Some(_)) => {}
+            _ => return Err(SimpErr::BailToLean),
+        }
+        if self.overlay.get_type(discr).is_none() {
+            return Err(SimpErr::BailToLean);
+        }
+        let field_args = Obj::array_of(fields.iter().map(|p| Obj::<LcnfArg>::fvar(p.fvar_id().to_owned())));
+        let entry = JpCtor::Ctor {
+            name: ctor_name.to_owned(),
+            num_params: 0,
+            args: field_args,
+        };
+        Ok(discr_map.insert(discr.to_owned(), entry))
+    }
+
+    fn jp_pop_discr_ctor(discr_map: &mut FVarMap<JpCtor>, discr: Ref<'_, FVarId>, saved: Option<JpCtor>) {
+        if let Some(prev) = saved {
+            discr_map.insert(discr.to_owned(), prev);
+        } else {
+            discr_map.remove(discr);
+        }
+    }
+
+    fn jp_collect_info<C: Core>(
+        &self,
+        rt: &mut Rt<MetaHost<C>>,
+        code: Ref<'_, LcnfCode>,
+        info_map: &mut FVarMap<JpCasesInfo>,
+        discr_map: &mut FVarMap<JpCtor>,
+    ) -> SimpR<()> {
+        let mut cur = code;
+        loop {
+            match cur.view() {
+                LcnfCodeView::Let(c) => cur = c.k(),
+                LcnfCodeView::Fun(c) => {
+                    self.jp_collect_info(rt, c.decl().value(), info_map, discr_map)?;
+                    cur = c.k();
+                }
+                LcnfCodeView::Jp(c) => {
+                    if let Some(param_idx) = Self::jp_is_jp_cases(c.decl(), self.small_threshold) {
+                        info_map.insert(
+                            c.decl().fvar_id().to_owned(),
+                            JpCasesInfo { param_idx, ctor_names: SmallVec::new() },
+                        );
+                    }
+                    self.jp_collect_info(rt, c.decl().value(), info_map, discr_map)?;
+                    cur = c.k();
+                }
+                LcnfCodeView::Cases(c) => {
+                    let cs = c.cases();
+                    let discr = cs.discr();
+                    for alt in cs.alts().iter() {
+                        match alt.view() {
+                            LcnfAltView::Default(a) => {
+                                self.jp_collect_info(rt, a.code(), info_map, discr_map)?;
+                            }
+                            LcnfAltView::Alt(a) => {
+                                let saved = self.jp_push_discr_ctor(rt, discr_map, discr, a.ctor_name(), a.params())?;
+                                let res = self.jp_collect_info(rt, a.code(), info_map, discr_map);
+                                Self::jp_pop_discr_ctor(discr_map, discr, saved);
+                                res?;
+                            }
+                            LcnfAltView::CtorAlt(_) => return Err(SimpErr::BailToLean),
+                        }
+                    }
+                    return Ok(());
+                }
+                LcnfCodeView::Return(_) | LcnfCodeView::Unreach(_) => return Ok(()),
+                LcnfCodeView::Jmp(j) => {
+                    if let Some(param_idx) = info_map.get(j.fvar_id()).map(|i| i.param_idx) {
+                        if param_idx >= j.args().len() {
+                            return Err(SimpErr::BailToLean);
+                        }
+                        if let LcnfArgView::Fvar(arg_fv) = j.args().get(param_idx).unwrap().view()
+                            && let Some(ctor) = self.jp_find_ctor(rt, discr_map, arg_fv.fvar_id())?
+                        {
+                            let cname = ctor.get_name();
+                            if let Some(info) = info_map.get_mut(j.fvar_id())
+                                && !info.ctor_names.iter().any(|n| lean_rt::name::eq(n.borrow(), cname.borrow()))
+                            {
+                                info.ctor_names.push(cname);
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+                _ => return Err(SimpErr::BailToLean),
+            }
+        }
+    }
+
+    fn attach_code_decls_raw(
+        decls: &[Obj<LcnfCodeDecl>],
+        mut code: Obj<LcnfCode>,
+    ) -> Obj<LcnfCode> {
+        for decl in decls.iter().rev() {
+            code = match decl.borrow().view() {
+                LcnfCodeDeclView::Let(d) => Obj::<LcnfCode>::let_(d.decl().to_owned(), code),
+                LcnfCodeDeclView::Fun(d) => Obj::<LcnfCode>::fun(d.decl().to_owned(), code),
+                LcnfCodeDeclView::Jp(d) => Obj::<LcnfCode>::jp(d.decl().to_owned(), code),
+                _ => unreachable!("pure CodeDecl in attach_code_decls_raw"),
+            };
+        }
+        code
+    }
+
+    fn jp_mk_aux_jp_decl<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        params: Obj<Array<LcnfParam>>,
+        value: Obj<LcnfCode>,
+    ) -> SimpR<Obj<LcnfFunDecl>> {
+        self.mk_aux_fun_decl(rt, params, value, Obj::<Name>::of_str("_jp"))
+    }
+
+    fn jp_mk_aux_let_nat<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        n: Obj<Nat>,
+    ) -> R<Obj<LcnfLetDecl>> {
+        let bn = self.overlay.mk_fresh_x_name();
+        let ty = self.overlay.nat_expr(rt)?;
+        let fv = self.overlay.mk_fresh_fvar_id();
+        let val = Obj::<LcnfLetValue>::lit(Obj::<LcnfLitValue>::nat(n));
+        let decl = Obj::<LcnfLetDecl>::new(fv, bn, ty, val);
+        self.overlay.add_let_fresh(decl.clone());
+        Ok(decl)
+    }
+
+    fn jp_mk_alt<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        decls: &[Obj<LcnfLetDecl>],
+        params: Ref<'_, Array<LcnfParam>>,
+        target_param_idx: usize,
+        fields: &[Obj<LcnfParam>],
+        k: Ref<'_, LcnfCode>,
+        default: bool,
+    ) -> SimpR<JpCasesAlt> {
+        let target_fv = params.get(target_param_idx).unwrap().fvar_id();
+        let mut depends_on_discr = jp_code_depends_on_fvar(rt, k, target_fv)?;
+        if !depends_on_discr {
+            for d in decls {
+                if jp_let_decl_depends_on_fvar(rt, d.borrow(), target_fv)? {
+                    depends_on_discr = true;
+                    break;
+                }
+            }
+        }
+        let mut sub: FVarMap<IntrSubst> = FVarMap::new();
+        let mut memo = std::mem::take(&mut self.expr_memo);
+        memo.clear();
+        let res = (|| -> SimpR<JpCasesAlt> {
+            let mut params_new: SmallVec<[Obj<LcnfParam>; 8]> =
+                SmallVec::with_capacity(params.len() + fields.len());
+            for i in 0..params.len() {
+                let param = params.get(i).unwrap();
+                if i == target_param_idx {
+                    if depends_on_discr {
+                        params_new.push(self.intr_param(rt, &mut sub, &mut memo, param)?);
+                    }
+                    for f in fields {
+                        params_new.push(self.intr_param(rt, &mut sub, &mut memo, f.borrow())?);
+                    }
+                } else {
+                    params_new.push(self.intr_param(rt, &mut sub, &mut memo, param)?);
+                }
+            }
+            let mut new_decls: SmallVec<[Obj<LcnfCodeDecl>; 8]> = SmallVec::with_capacity(decls.len());
+            for d in decls {
+                let nd = self.intr_let_decl(rt, &mut sub, &mut memo, d.borrow())?;
+                new_decls.push(Obj::<LcnfCodeDecl>::let_(nd));
+            }
+            let new_k = self.intr_code_with_memo(rt, &mut sub, &mut memo, k)?;
+            let value = Self::attach_code_decls_raw(&new_decls, new_k);
+            let decl = self.jp_mk_aux_jp_decl(rt, Obj::array_of(params_new.into_iter()), value)?;
+            Ok(JpCasesAlt { decl, default, depends_on_discr })
+        })();
+        self.expr_memo = memo;
+        res
+    }
+
+    fn jp_mk_jmp_new_args(
+        args: Ref<'_, Array<LcnfArg>>,
+        target_param_idx: usize,
+        fields: &[Obj<LcnfArg>],
+        depends_on_target: bool,
+    ) -> Obj<Array<LcnfArg>> {
+        let len = args.len();
+        let mut out: SmallVec<[Obj<LcnfArg>; 8]> = SmallVec::with_capacity(len + fields.len());
+        let prefix_end = if depends_on_target { target_param_idx + 1 } else { target_param_idx };
+        for i in 0..prefix_end {
+            out.push(args.get(i).unwrap().to_owned());
+        }
+        for f in fields {
+            out.push(f.clone());
+        }
+        for i in (target_param_idx + 1)..len {
+            out.push(args.get(i).unwrap().to_owned());
+        }
+        Obj::array_of(out.into_iter())
+    }
+
+    fn jp_mk_jmp_args_at_jp(
+        params: Ref<'_, Array<LcnfParam>>,
+        target_param_idx: usize,
+        fields: &[Obj<LcnfParam>],
+        depends_on_target: bool,
+    ) -> Obj<Array<LcnfArg>> {
+        let len = params.len();
+        let mut out: SmallVec<[Obj<LcnfArg>; 8]> = SmallVec::with_capacity(len + fields.len());
+        let prefix_end = if depends_on_target { target_param_idx + 1 } else { target_param_idx };
+        for i in 0..prefix_end {
+            out.push(Obj::<LcnfArg>::fvar(params.get(i).unwrap().fvar_id().to_owned()));
+        }
+        for f in fields {
+            out.push(Obj::<LcnfArg>::fvar(f.borrow().fvar_id().to_owned()));
+        }
+        for i in (target_param_idx + 1)..len {
+            out.push(Obj::<LcnfArg>::fvar(params.get(i).unwrap().fvar_id().to_owned()));
+        }
+        Obj::array_of(out.into_iter())
+    }
+
+    fn jp_visit<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        code: Ref<'_, LcnfCode>,
+        info_map: &FVarMap<JpCasesInfo>,
+        ctor_to_alt: &mut FVarMap<SmallVec<[(Obj<Name>, JpCasesAlt); 4]>>,
+        discr_map: &mut FVarMap<JpCtor>,
+    ) -> SimpR<Obj<LcnfCode>> {
+        match code.view() {
+            LcnfCodeView::Let(c) => {
+                let nk = self.jp_visit(rt, c.k(), info_map, ctor_to_alt, discr_map)?;
+                if nk.borrow().same(c.k()) {
+                    Ok(code.to_owned())
+                } else {
+                    Ok(Obj::<LcnfCode>::let_(c.decl().to_owned(), nk))
+                }
+            }
+            LcnfCodeView::Fun(c) => {
+                let decl = c.decl();
+                let nv = self.jp_visit(rt, decl.value(), info_map, ctor_to_alt, discr_map)?;
+                let nd = self.update_fun_decl(decl, decl.type_().to_owned(), decl.params().to_owned(), nv);
+                let nk = self.jp_visit(rt, c.k(), info_map, ctor_to_alt, discr_map)?;
+                if nd.borrow().same(decl) && nk.borrow().same(c.k()) {
+                    Ok(code.to_owned())
+                } else {
+                    Ok(Obj::<LcnfCode>::fun(nd, nk))
+                }
+            }
+            LcnfCodeView::Jp(c) => {
+                let decl = c.decl();
+                if let Some(info) = info_map.get(decl.fvar_id())
+                    && !info.ctor_names.is_empty()
+                {
+                    let mut let_decls: SmallVec<[Obj<LcnfLetDecl>; 4]> = SmallVec::new();
+                    let mut cur = decl.value();
+                    let cases = loop {
+                        match cur.view() {
+                            LcnfCodeView::Let(lc) => {
+                                let_decls.push(lc.decl().to_owned());
+                                cur = lc.k();
+                            }
+                            LcnfCodeView::Cases(cc) => break cc.cases(),
+                            _ => return Err(SimpErr::BailToLean),
+                        }
+                    };
+                    let mut explicit_ctors: SmallVec<[Ref<'_, Name>; 8]> = SmallVec::new();
+                    for alt in cases.alts().iter() {
+                        if let LcnfAltView::Alt(a) = alt.view() {
+                            explicit_ctors.push(a.ctor_name());
+                        }
+                    }
+                    let mut jp_alt_map: SmallVec<[(Obj<Name>, JpCasesAlt); 4]> = SmallVec::new();
+                    let mut jp_alt_decls: SmallVec<[Obj<LcnfCodeDecl>; 8]> = SmallVec::new();
+                    let mut alts_new: SmallVec<[Obj<LcnfAlt>; 8]> = SmallVec::with_capacity(cases.alts().len());
+                    let discr = cases.discr();
+                    for alt in cases.alts().iter() {
+                        match alt.view() {
+                            LcnfAltView::Default(a) => {
+                                let k = self.jp_visit(rt, a.code(), info_map, ctor_to_alt, discr_map)?;
+                                let has_unmatched = info.ctor_names.iter().any(|cn| {
+                                    !explicit_ctors.iter().any(|ec| lean_rt::name::eq(*ec, cn.borrow()))
+                                });
+                                if has_unmatched {
+                                    let jp_alt = self.jp_mk_alt(
+                                        rt,
+                                        &let_decls,
+                                        decl.params(),
+                                        info.param_idx,
+                                        &[],
+                                        k.borrow(),
+                                        true,
+                                    )?;
+                                    jp_alt_decls.push(Obj::<LcnfCodeDecl>::jp(jp_alt.decl.clone()));
+                                    self.overlay.erase_code(k.borrow());
+                                    for cn in &info.ctor_names {
+                                        if !explicit_ctors.iter().any(|ec| lean_rt::name::eq(*ec, cn.borrow())) {
+                                            jp_alt_map.push((cn.clone(), jp_alt.clone()));
+                                        }
+                                    }
+                                    let args = Self::jp_mk_jmp_args_at_jp(
+                                        decl.params(),
+                                        info.param_idx,
+                                        &[],
+                                        jp_alt.depends_on_discr,
+                                    );
+                                    alts_new.push(Obj::<LcnfAlt>::default(Obj::<LcnfCode>::jmp(
+                                        jp_alt.decl.borrow().fvar_id().to_owned(),
+                                        args,
+                                    )));
+                                } else if k.borrow().same(a.code()) {
+                                    alts_new.push(alt.to_owned());
+                                } else {
+                                    alts_new.push(Obj::<LcnfAlt>::default(k));
+                                }
+                            }
+                            LcnfAltView::Alt(a) => {
+                                let saved = self.jp_push_discr_ctor(rt, discr_map, discr, a.ctor_name(), a.params())?;
+                                let k_res = self.jp_visit(rt, a.code(), info_map, ctor_to_alt, discr_map);
+                                Self::jp_pop_discr_ctor(discr_map, discr, saved);
+                                let k = k_res?;
+                                if info.ctor_names.iter().any(|cn| lean_rt::name::eq(cn.borrow(), a.ctor_name())) {
+                                    let fields: SmallVec<[Obj<LcnfParam>; 8]> =
+                                        a.params().iter().map(|p| p.to_owned()).collect();
+                                    let jp_alt = self.jp_mk_alt(
+                                        rt,
+                                        &let_decls,
+                                        decl.params(),
+                                        info.param_idx,
+                                        &fields,
+                                        k.borrow(),
+                                        false,
+                                    )?;
+                                    jp_alt_decls.push(Obj::<LcnfCodeDecl>::jp(jp_alt.decl.clone()));
+                                    jp_alt_map.push((a.ctor_name().to_owned(), jp_alt.clone()));
+                                    let args = Self::jp_mk_jmp_args_at_jp(
+                                        decl.params(),
+                                        info.param_idx,
+                                        &fields,
+                                        jp_alt.depends_on_discr,
+                                    );
+                                    self.overlay.erase_code(k.borrow());
+                                    alts_new.push(Obj::<LcnfAlt>::alt(
+                                        a.ctor_name().to_owned(),
+                                        a.params().to_owned(),
+                                        Obj::<LcnfCode>::jmp(jp_alt.decl.borrow().fvar_id().to_owned(), args),
+                                    ));
+                                } else if k.borrow().same(a.code()) {
+                                    alts_new.push(alt.to_owned());
+                                } else {
+                                    alts_new.push(Obj::<LcnfAlt>::alt(
+                                        a.ctor_name().to_owned(),
+                                        a.params().to_owned(),
+                                        k,
+                                    ));
+                                }
+                            }
+                            LcnfAltView::CtorAlt(_) => return Err(SimpErr::BailToLean),
+                        }
+                    }
+                    ctor_to_alt.insert(decl.fvar_id().to_owned(), jp_alt_map);
+                    let new_cases = Obj::<LcnfCode>::cases(Obj::<LcnfCases>::new(
+                        cases.type_name().to_owned(),
+                        cases.result_type().to_owned(),
+                        cases.discr().to_owned(),
+                        Obj::array_of(alts_new.into_iter()),
+                    ));
+                    let code_decls: SmallVec<[Obj<LcnfCodeDecl>; 4]> =
+                        let_decls.into_iter().map(Obj::<LcnfCodeDecl>::let_).collect();
+                    let new_val = Self::attach_code_decls_raw(&code_decls, new_cases);
+                    let nd = self.update_fun_decl(decl, decl.type_().to_owned(), decl.params().to_owned(), new_val);
+                    let nk = self.jp_visit(rt, c.k(), info_map, ctor_to_alt, discr_map)?;
+                    let jp_code = Obj::<LcnfCode>::jp(nd, nk);
+                    return Ok(Self::attach_code_decls_raw(&jp_alt_decls, jp_code));
+                }
+                let nv = self.jp_visit(rt, decl.value(), info_map, ctor_to_alt, discr_map)?;
+                let nd = self.update_fun_decl(decl, decl.type_().to_owned(), decl.params().to_owned(), nv);
+                let nk = self.jp_visit(rt, c.k(), info_map, ctor_to_alt, discr_map)?;
+                if nd.borrow().same(decl) && nk.borrow().same(c.k()) {
+                    Ok(code.to_owned())
+                } else {
+                    Ok(Obj::<LcnfCode>::jp(nd, nk))
+                }
+            }
+            LcnfCodeView::Cases(c) => {
+                let cs = c.cases();
+                let discr = cs.discr();
+                let alts = cs.alts();
+                let mut nalts: SmallVec<[Obj<LcnfAlt>; 8]> = SmallVec::with_capacity(alts.len());
+                let mut changed = false;
+                for alt in alts.iter() {
+                    match alt.view() {
+                        LcnfAltView::Alt(a) => {
+                            let saved = self.jp_push_discr_ctor(rt, discr_map, discr, a.ctor_name(), a.params())?;
+                            let nk_res = self.jp_visit(rt, a.code(), info_map, ctor_to_alt, discr_map);
+                            Self::jp_pop_discr_ctor(discr_map, discr, saved);
+                            let nk = nk_res?;
+                            if nk.borrow().same(a.code()) {
+                                nalts.push(alt.to_owned());
+                            } else {
+                                changed = true;
+                                nalts.push(Obj::<LcnfAlt>::alt(a.ctor_name().to_owned(), a.params().to_owned(), nk));
+                            }
+                        }
+                        LcnfAltView::Default(a) => {
+                            let nk = self.jp_visit(rt, a.code(), info_map, ctor_to_alt, discr_map)?;
+                            if nk.borrow().same(a.code()) {
+                                nalts.push(alt.to_owned());
+                            } else {
+                                changed = true;
+                                nalts.push(Obj::<LcnfAlt>::default(nk));
+                            }
+                        }
+                        LcnfAltView::CtorAlt(_) => return Err(SimpErr::BailToLean),
+                    }
+                }
+                if !changed {
+                    Ok(code.to_owned())
+                } else {
+                    Ok(Obj::<LcnfCode>::cases(Obj::<LcnfCases>::new(
+                        cs.type_name().to_owned(),
+                        cs.result_type().to_owned(),
+                        cs.discr().to_owned(),
+                        Obj::array_of(nalts.into_iter()),
+                    )))
+                }
+            }
+            LcnfCodeView::Return(_) | LcnfCodeView::Unreach(_) => Ok(code.to_owned()),
+            LcnfCodeView::Jmp(j) => {
+                let Some(ctor_alt_list) = ctor_to_alt.get(j.fvar_id()) else {
+                    return Ok(code.to_owned());
+                };
+                let Some(info) = info_map.get(j.fvar_id()) else {
+                    return Ok(code.to_owned());
+                };
+                let Some(arg) = j.args().get(info.param_idx) else {
+                    return Err(SimpErr::BailToLean);
+                };
+                let LcnfArgView::Fvar(arg_fv) = arg.view() else {
+                    return Ok(code.to_owned());
+                };
+                let Some(ctor_info) = self.jp_find_ctor(rt, discr_map, arg_fv.fvar_id())? else {
+                    return Ok(code.to_owned());
+                };
+                let cname = ctor_info.get_name();
+                let Some((_, jp_alt)) = ctor_alt_list.iter().find(|(n, _)| lean_rt::name::eq(n.borrow(), cname.borrow())) else {
+                    return Ok(code.to_owned());
+                };
+                if jp_alt.default {
+                    let args_new = Self::jp_mk_jmp_new_args(j.args(), info.param_idx, &[], jp_alt.depends_on_discr);
+                    return Ok(Obj::<LcnfCode>::jmp(jp_alt.decl.borrow().fvar_id().to_owned(), args_new));
+                }
+                match ctor_info {
+                    JpCtor::Ctor { num_params, args, .. } => {
+                        let ar = args.borrow();
+                        if num_params > ar.len() {
+                            return Err(SimpErr::BailToLean);
+                        }
+                        let fields: SmallVec<[Obj<LcnfArg>; 8]> =
+                            (num_params..ar.len()).map(|i| ar.get(i).unwrap().to_owned()).collect();
+                        let args_new = Self::jp_mk_jmp_new_args(j.args(), info.param_idx, &fields, jp_alt.depends_on_discr);
+                        Ok(Obj::<LcnfCode>::jmp(jp_alt.decl.borrow().fvar_id().to_owned(), args_new))
+                    }
+                    JpCtor::NatVal(n) => {
+                        if n.borrow().small() == Some(0) {
+                            let args_new = Self::jp_mk_jmp_new_args(j.args(), info.param_idx, &[], jp_alt.depends_on_discr);
+                            Ok(Obj::<LcnfCode>::jmp(jp_alt.decl.borrow().fvar_id().to_owned(), args_new))
+                        } else if let Some(v) = n.borrow().small() {
+                            let aux = self.jp_mk_aux_let_nat(rt, Obj::small(v - 1))?;
+                            let field = [Obj::<LcnfArg>::fvar(aux.borrow().fvar_id().to_owned())];
+                            let args_new = Self::jp_mk_jmp_new_args(j.args(), info.param_idx, &field, jp_alt.depends_on_discr);
+                            Ok(Obj::<LcnfCode>::let_(
+                                aux,
+                                Obj::<LcnfCode>::jmp(jp_alt.decl.borrow().fvar_id().to_owned(), args_new),
+                            ))
+                        } else {
+                            Err(SimpErr::BailToLean)
+                        }
+                    }
+                }
+            }
+            _ => Err(SimpErr::BailToLean),
+        }
+    }
+
+    fn simp_jp_cases_native<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        code: Ref<'_, LcnfCode>,
+    ) -> SimpR<Option<Obj<LcnfCode>>> {
+        let mut info_map: FVarMap<JpCasesInfo> = FVarMap::new();
+        let mut discr_map: FVarMap<JpCtor> = FVarMap::new();
+        self.jp_collect_info(rt, code, &mut info_map, &mut discr_map)?;
+        if !info_map.table.iter().any(|(_, _, i)| !i.ctor_names.is_empty()) {
+            return Ok(None);
+        }
+        let mut ctor_to_alt: FVarMap<SmallVec<[(Obj<Name>, JpCasesAlt); 4]>> = FVarMap::new();
+        discr_map.clear();
+        let out = self.jp_visit(rt, code, &info_map, &mut ctor_to_alt, &mut discr_map)?;
+        Ok(Some(out))
+    }
+
+    fn reduce_jp_arity_native<C: Core>(
+        &mut self,
+        rt: &mut Rt<MetaHost<C>>,
+        code: Ref<'_, LcnfCode>,
+        masks: &mut FVarMap<SmallVec<[bool; 8]>>,
+    ) -> SimpR<(Obj<LcnfCode>, FVarSet)> {
+        match code.view() {
+            LcnfCodeView::Let(c) => {
+                let (nk, mut used) = self.reduce_jp_arity_native(rt, c.k(), masks)?;
+                jp_collect_used_expr(rt, c.decl().type_(), &mut used)?;
+                jp_collect_used_let_value(rt, c.decl().value(), &mut used)?;
+                if nk.borrow().same(c.k()) {
+                    Ok((code.to_owned(), used))
+                } else {
+                    Ok((Obj::<LcnfCode>::let_(c.decl().to_owned(), nk), used))
+                }
+            }
+            LcnfCodeView::Fun(c) => {
+                let decl = c.decl();
+                let (nv, mut val_used) = self.reduce_jp_arity_native(rt, decl.value(), masks)?;
+                let nd = self.update_fun_decl(decl, decl.type_().to_owned(), decl.params().to_owned(), nv);
+                jp_collect_used_expr(rt, nd.borrow().type_(), &mut val_used)?;
+                jp_collect_used_params(rt, nd.borrow().params(), &mut val_used)?;
+                let (nk, mut k_used) = self.reduce_jp_arity_native(rt, c.k(), masks)?;
+                k_used.extend_from(val_used);
+                if nd.borrow().same(decl) && nk.borrow().same(c.k()) {
+                    Ok((code.to_owned(), k_used))
+                } else {
+                    Ok((Obj::<LcnfCode>::fun(nd, nk), k_used))
+                }
+            }
+            LcnfCodeView::Jp(c) => {
+                let decl = c.decl();
+                let (nv, mut val_used) = self.reduce_jp_arity_native(rt, decl.value(), masks)?;
+                let ps = decl.params();
+                let n = ps.len();
+                let mut mask: SmallVec<[bool; 8]> = SmallVec::with_capacity(n);
+                let mut params_new: SmallVec<[Obj<LcnfParam>; 8]> = SmallVec::with_capacity(n);
+                let mut dropped_any = false;
+                for i in (0..n).rev() {
+                    let param = ps.get(i).unwrap();
+                    if val_used.contains(param.fvar_id()) {
+                        jp_collect_used_expr(rt, param.type_(), &mut val_used)?;
+                        mask.push(true);
+                        params_new.push(param.to_owned());
+                    } else {
+                        dropped_any = true;
+                        self.overlay.erase_param_id(param.fvar_id());
+                        mask.push(false);
+                    }
+                }
+                mask.reverse();
+                params_new.reverse();
+                if dropped_any {
+                    let val_ty = self.code_infer_type_lean(rt, nv.borrow())?;
+                    let params_arr = Obj::array_of(params_new.into_iter());
+                    let new_ty = self.mk_forall_params_lean(rt, params_arr.borrow(), val_ty.borrow())?;
+                    let nd = self.update_fun_decl(decl, new_ty, params_arr, nv);
+                    jp_collect_used_expr(rt, nd.borrow().type_(), &mut val_used)?;
+                    let prev_mask = masks.insert(nd.borrow().fvar_id().to_owned(), mask);
+                    let k_res = self.reduce_jp_arity_native(rt, c.k(), masks);
+                    if let Some(prev) = prev_mask {
+                        masks.insert(nd.borrow().fvar_id().to_owned(), prev);
+                    } else {
+                        masks.remove(nd.borrow().fvar_id());
+                    }
+                    let (nk, mut k_used) = k_res?;
+                    k_used.extend_from(val_used);
+                    Ok((Obj::<LcnfCode>::jp(nd, nk), k_used))
+                } else {
+                    let nd = self.update_fun_decl(decl, decl.type_().to_owned(), decl.params().to_owned(), nv);
+                    jp_collect_used_expr(rt, nd.borrow().type_(), &mut val_used)?;
+                    let (nk, mut k_used) = self.reduce_jp_arity_native(rt, c.k(), masks)?;
+                    k_used.extend_from(val_used);
+                    if nd.borrow().same(decl) && nk.borrow().same(c.k()) {
+                        Ok((code.to_owned(), k_used))
+                    } else {
+                        Ok((Obj::<LcnfCode>::jp(nd, nk), k_used))
+                    }
+                }
+            }
+            LcnfCodeView::Cases(c) => {
+                let cs = c.cases();
+                let mut used = FVarSet::new();
+                used.insert(cs.discr());
+                jp_collect_used_expr(rt, cs.result_type(), &mut used)?;
+                let alts = cs.alts();
+                let mut nalts: SmallVec<[Obj<LcnfAlt>; 8]> = SmallVec::with_capacity(alts.len());
+                let mut changed = false;
+                for alt in alts.iter() {
+                    match alt.view() {
+                        LcnfAltView::Alt(a) => {
+                            let (nk, mut alt_used) = self.reduce_jp_arity_native(rt, a.code(), masks)?;
+                            jp_collect_used_params(rt, a.params(), &mut alt_used)?;
+                            used.extend_from(alt_used);
+                            if nk.borrow().same(a.code()) {
+                                nalts.push(alt.to_owned());
+                            } else {
+                                changed = true;
+                                nalts.push(Obj::<LcnfAlt>::alt(a.ctor_name().to_owned(), a.params().to_owned(), nk));
+                            }
+                        }
+                        LcnfAltView::Default(a) => {
+                            let (nk, alt_used) = self.reduce_jp_arity_native(rt, a.code(), masks)?;
+                            used.extend_from(alt_used);
+                            if nk.borrow().same(a.code()) {
+                                nalts.push(alt.to_owned());
+                            } else {
+                                changed = true;
+                                nalts.push(Obj::<LcnfAlt>::default(nk));
+                            }
+                        }
+                        LcnfAltView::CtorAlt(_) => return Err(SimpErr::BailToLean),
+                    }
+                }
+                if !changed {
+                    Ok((code.to_owned(), used))
+                } else {
+                    Ok((
+                        Obj::<LcnfCode>::cases(Obj::<LcnfCases>::new(
+                            cs.type_name().to_owned(),
+                            cs.result_type().to_owned(),
+                            cs.discr().to_owned(),
+                            Obj::array_of(nalts.into_iter()),
+                        )),
+                        used,
+                    ))
+                }
+            }
+            LcnfCodeView::Return(r) => {
+                let mut used = FVarSet::new();
+                used.insert(r.fvar_id());
+                Ok((code.to_owned(), used))
+            }
+            LcnfCodeView::Unreach(u) => {
+                let mut used = FVarSet::new();
+                jp_collect_used_expr(rt, u.type_(), &mut used)?;
+                Ok((code.to_owned(), used))
+            }
+            LcnfCodeView::Jmp(j) => {
+                let mut used = FVarSet::new();
+                used.insert(j.fvar_id());
+                if let Some(mask) = masks.get(j.fvar_id()) {
+                    let mut args_new: SmallVec<[Obj<LcnfArg>; 8]> = SmallVec::with_capacity(mask.len());
+                    for (keep, arg) in mask.iter().copied().zip(j.args().iter()) {
+                        if keep {
+                            jp_collect_used_arg(rt, arg, &mut used)?;
+                            args_new.push(arg.to_owned());
+                        }
+                    }
+                    Ok((Obj::<LcnfCode>::jmp(j.fvar_id().to_owned(), Obj::array_of(args_new.into_iter())), used))
+                } else {
+                    for arg in j.args().iter() {
+                        jp_collect_used_arg(rt, arg, &mut used)?;
+                    }
+                    Ok((code.to_owned(), used))
+                }
+            }
+            _ => Err(SimpErr::BailToLean),
+        }
+    }
+
     // ---- Fixpoint Decl.simp loop ----
 
     fn run<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, mut decl: Obj<LcnfDecl>) -> SimpR<Obj<LcnfDecl>> {
@@ -5033,19 +5782,15 @@ impl<'a> SimpRunner<'a> {
             if !self.binder_renaming.is_empty() {
                 new_code = self.apply_renaming_code(new_code.borrow());
             }
-            if is_jp_cases_candidate(new_code.borrow(), self.small_threshold) {
-                let jpc = self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
-                    unwrap_est(lean_rt::calls::lcnf_simp_jp_cases(rt, new_code.clone(), cc, cs, coc, cos, Erased)?)
-                })?;
-                if let Some(jpc_code) = jpc.borrow().get() {
-                    let mut dm = decl.into_mut();
-                    dm.set_value(Obj::<LcnfDeclValue>::code(jpc_code.to_owned()));
-                    let d_jpc = dm.into_obj();
-                    decl = self.flush_and_reload(rt, |rt, cc, cs, coc, cos| {
-                        unwrap_est(lean_rt::calls::lcnf_decl_reduce_jp_arity(rt, d_jpc, cc, cs, coc, cos, Erased)?)
-                    })?;
-                    continue;
-                }
+            if is_jp_cases_candidate(new_code.borrow(), self.small_threshold)
+                && let Some(jpc_code) = self.simp_jp_cases_native(rt, new_code.borrow())?
+            {
+                let mut masks: FVarMap<SmallVec<[bool; 8]>> = FVarMap::new();
+                let (reduced_code, _) = self.reduce_jp_arity_native(rt, jpc_code.borrow(), &mut masks)?;
+                let mut dm = decl.into_mut();
+                dm.set_value(Obj::<LcnfDeclValue>::code(reduced_code));
+                decl = dm.into_obj();
+                continue;
             }
             if self.simplified {
                 let mut dm = decl.into_mut();
@@ -5055,6 +5800,281 @@ impl<'a> SimpRunner<'a> {
                 return Ok(decl);
             }
         }
+    }
+}
+
+#[derive(Clone)]
+enum JpCtor {
+    Ctor {
+        name: Obj<Name>,
+        num_params: usize,
+        args: Obj<Array<LcnfArg>>,
+    },
+    NatVal(Obj<Nat>),
+}
+
+impl JpCtor {
+    fn get_name(&self) -> Obj<Name> {
+        match self {
+            JpCtor::Ctor { name, .. } => name.clone(),
+            JpCtor::NatVal(n) => {
+                if n.borrow().small() == Some(0) {
+                    Obj::<Name>::of_str("Nat.zero")
+                } else {
+                    Obj::<Name>::of_str("Nat.succ")
+                }
+            }
+        }
+    }
+}
+
+struct JpCasesInfo {
+    param_idx: usize,
+    ctor_names: SmallVec<[Obj<Name>; 4]>,
+}
+
+#[derive(Clone)]
+struct JpCasesAlt {
+    decl: Obj<LcnfFunDecl>,
+    default: bool,
+    depends_on_discr: bool,
+}
+
+fn jp_expr_depends_on_fvar<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    root: Ref<'_, Expr>,
+    target: Ref<'_, FVarId>,
+) -> R<bool> {
+    if !has_fvar(rt, root)? {
+        return Ok(false);
+    }
+    let mut seen: FxHashSet<usize> = FxHashSet::default();
+    let mut todo: SmallVec<[Ref<'_, Expr>; 16]> = smallvec::smallvec![root];
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e.addr()) || !has_fvar(rt, e)? {
+            continue;
+        }
+        match e.view(rt)? {
+            ExprView::Fvar(x) => {
+                if lean_rt::name::eq(x.fvar_id(rt)?, target) {
+                    return Ok(true);
+                }
+            }
+            ExprView::App(a) => {
+                todo.push(a.arg(rt)?);
+                todo.push(a.fn_(rt)?);
+            }
+            ExprView::Lam(b) => {
+                todo.push(b.body(rt)?);
+                todo.push(b.binder_type(rt)?);
+            }
+            ExprView::ForallE(b) => {
+                todo.push(b.body(rt)?);
+                todo.push(b.binder_type(rt)?);
+            }
+            ExprView::LetE(l) => {
+                todo.push(l.body(rt)?);
+                todo.push(l.value(rt)?);
+                todo.push(l.type_(rt)?);
+            }
+            ExprView::Mdata(m) => todo.push(m.expr(rt)?),
+            ExprView::Proj(p) => todo.push(p.struct_(rt)?),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+fn jp_arg_depends_on_fvar<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    arg: Ref<'_, LcnfArg>,
+    target: Ref<'_, FVarId>,
+) -> R<bool> {
+    match arg.view() {
+        LcnfArgView::Erased => Ok(false),
+        LcnfArgView::Fvar(f) => Ok(lean_rt::name::eq(f.fvar_id(), target)),
+        LcnfArgView::Type(t) => jp_expr_depends_on_fvar(rt, t.expr(), target),
+    }
+}
+
+fn jp_let_value_depends_on_fvar<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    v: Ref<'_, LcnfLetValue>,
+    target: Ref<'_, FVarId>,
+) -> R<bool> {
+    match v.view() {
+        LcnfLetValueView::Erased | LcnfLetValueView::Lit(_) => Ok(false),
+        LcnfLetValueView::Proj(p) => Ok(lean_rt::name::eq(p.struct_(), target)),
+        LcnfLetValueView::Fvar(f) => {
+            if lean_rt::name::eq(f.fvar_id(), target) {
+                return Ok(true);
+            }
+            for a in f.args().iter() {
+                if jp_arg_depends_on_fvar(rt, a, target)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        LcnfLetValueView::Const(c) => {
+            for a in c.args().iter() {
+                if jp_arg_depends_on_fvar(rt, a, target)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(true),
+    }
+}
+
+fn jp_let_decl_depends_on_fvar<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    d: Ref<'_, LcnfLetDecl>,
+    target: Ref<'_, FVarId>,
+) -> R<bool> {
+    Ok(jp_expr_depends_on_fvar(rt, d.type_(), target)? || jp_let_value_depends_on_fvar(rt, d.value(), target)?)
+}
+
+fn jp_code_depends_on_fvar<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    code: Ref<'_, LcnfCode>,
+    target: Ref<'_, FVarId>,
+) -> R<bool> {
+    let mut stack: SmallVec<[Ref<'_, LcnfCode>; 16]> = smallvec::smallvec![code];
+    while let Some(cur) = stack.pop() {
+        match cur.view() {
+            LcnfCodeView::Let(c) => {
+                if jp_let_decl_depends_on_fvar(rt, c.decl(), target)? {
+                    return Ok(true);
+                }
+                stack.push(c.k());
+            }
+            LcnfCodeView::Fun(c) => {
+                if jp_expr_depends_on_fvar(rt, c.decl().type_(), target)? {
+                    return Ok(true);
+                }
+                stack.push(c.k());
+                stack.push(c.decl().value());
+            }
+            LcnfCodeView::Jp(c) => {
+                if jp_expr_depends_on_fvar(rt, c.decl().type_(), target)? {
+                    return Ok(true);
+                }
+                stack.push(c.k());
+                stack.push(c.decl().value());
+            }
+            LcnfCodeView::Cases(c) => {
+                let cs = c.cases();
+                if lean_rt::name::eq(cs.discr(), target) || jp_expr_depends_on_fvar(rt, cs.result_type(), target)? {
+                    return Ok(true);
+                }
+                for alt in cs.alts().iter() {
+                    stack.push(alt_code(alt));
+                }
+            }
+            LcnfCodeView::Jmp(j) => {
+                if lean_rt::name::eq(j.fvar_id(), target) {
+                    return Ok(true);
+                }
+                for a in j.args().iter() {
+                    if jp_arg_depends_on_fvar(rt, a, target)? {
+                        return Ok(true);
+                    }
+                }
+            }
+            LcnfCodeView::Return(r) => {
+                if lean_rt::name::eq(r.fvar_id(), target) {
+                    return Ok(true);
+                }
+            }
+            LcnfCodeView::Unreach(_) => {}
+            _ => return Ok(true),
+        }
+    }
+    Ok(false)
+}
+
+fn jp_collect_used_expr<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    root: Ref<'_, Expr>,
+    used: &mut FVarSet,
+) -> R<()> {
+    if !has_fvar(rt, root)? {
+        return Ok(());
+    }
+    let mut seen: FxHashSet<usize> = FxHashSet::default();
+    let mut todo: SmallVec<[Ref<'_, Expr>; 16]> = smallvec::smallvec![root];
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e.addr()) || !has_fvar(rt, e)? {
+            continue;
+        }
+        match e.view(rt)? {
+            ExprView::Fvar(x) => { used.insert(x.fvar_id(rt)?); }
+            ExprView::App(a) => {
+                todo.push(a.arg(rt)?);
+                todo.push(a.fn_(rt)?);
+            }
+            ExprView::Lam(b) => {
+                todo.push(b.body(rt)?);
+                todo.push(b.binder_type(rt)?);
+            }
+            ExprView::ForallE(b) => {
+                todo.push(b.body(rt)?);
+                todo.push(b.binder_type(rt)?);
+            }
+            ExprView::Mdata(m) => todo.push(m.expr(rt)?),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn jp_collect_used_arg<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    arg: Ref<'_, LcnfArg>,
+    used: &mut FVarSet,
+) -> R<()> {
+    match arg.view() {
+        LcnfArgView::Erased => Ok(()),
+        LcnfArgView::Fvar(f) => { used.insert(f.fvar_id()); Ok(()) }
+        LcnfArgView::Type(t) => jp_collect_used_expr(rt, t.expr(), used),
+    }
+}
+
+fn jp_collect_used_params<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    params: Ref<'_, Array<LcnfParam>>,
+    used: &mut FVarSet,
+) -> R<()> {
+    for p in params.iter() {
+        jp_collect_used_expr(rt, p.type_(), used)?;
+    }
+    Ok(())
+}
+
+fn jp_collect_used_let_value<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    v: Ref<'_, LcnfLetValue>,
+    used: &mut FVarSet,
+) -> R<()> {
+    match v.view() {
+        LcnfLetValueView::Erased | LcnfLetValueView::Lit(_) => Ok(()),
+        LcnfLetValueView::Proj(p) => { used.insert(p.struct_()); Ok(()) }
+        LcnfLetValueView::Fvar(f) => {
+            used.insert(f.fvar_id());
+            for a in f.args().iter() {
+                jp_collect_used_arg(rt, a, used)?;
+            }
+            Ok(())
+        }
+        LcnfLetValueView::Const(c) => {
+            for a in c.args().iter() {
+                jp_collect_used_arg(rt, a, used)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
     }
 }
 
