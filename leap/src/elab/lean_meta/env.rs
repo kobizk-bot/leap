@@ -15857,7 +15857,11 @@ mod import_tests {
             super::super::set_imports(&["Lean".into()]);
             let mut layer = super::super::Meta::<Native>::load().expect("meta image");
             let rt = &mut layer.rt;
-            for (name, source) in [("Leap.simpSets", "Lean.Meta.simpExtensionMapRef"), ("Leap.grindExtensions", "Lean.Meta.Grind.extensionMapRef")] {
+            for (name, source) in [
+                ("Leap.simpSets", "Lean.Meta.simpExtensionMapRef"),
+                ("Leap.simprocSets", "Lean.Meta.Simp.simprocExtensionMapRef"),
+                ("Leap.grindExtensions", "Lean.Meta.Grind.extensionMapRef"),
+            ] {
                 let f = rt.find_str(name).unwrap();
                 let source = rt.find_str(source).unwrap();
                 let reference = rt.call_objs(source, Vec::new()).unwrap();
