@@ -727,7 +727,7 @@ theorem commit_checkpoint_balanced (self : parse.Input) (cp : parse.transaction.
       (fun _ => HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ => HandlesBalanced.lift _)
       (fun _ => HandlesBalanced.lift _)) fun _ =>
     HandlesBalanced.sum_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
-  refine HandlesBalanced.bind (flush_balanced self) fun _ =>
+  refine HandlesBalanced.bind (flush_balanced _) fun _ =>
     HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
   refine HandlesBalanced.bind (HandlesBalanced.dite
       (fun _ => HandlesBalanced.of_readsWithin (by reads_within))

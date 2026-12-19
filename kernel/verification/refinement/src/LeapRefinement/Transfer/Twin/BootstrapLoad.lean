@@ -670,19 +670,13 @@ private theorem refresh_context_post {own : Option InputId} {self : parse.Input}
   refine AgreePost.bind (AgreePost.of_agree hLoop) fun _ _ => ?_
   exact AgreePost.lift fun out hout => by
     split at hout
-    · obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-      obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-      obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-      obtain ⟨_, _, hout⟩ := bind_eq_ok hout
+    · iterate 6 obtain ⟨_, _, hout⟩ := bind_eq_ok hout
       cases Result.ok_injective hout; exact ⟨rfl, rfl, rfl⟩
     · obtain ⟨_, _, hout⟩ := bind_eq_ok hout
       obtain ⟨_, _, hout⟩ := bind_eq_ok hout
       split at hout
       · cases Result.ok_injective hout; exact ⟨rfl, rfl, rfl⟩
-      · obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-        obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-        obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-        obtain ⟨_, _, hout⟩ := bind_eq_ok hout
+      · iterate 6 obtain ⟨_, _, hout⟩ := bind_eq_ok hout
         cases Result.ok_injective hout; exact ⟨rfl, rfl, rfl⟩
 
 private theorem finish_bootstrap_declarations_post {own : Option InputId} {self : parse.Input}

@@ -179,7 +179,7 @@ private theorem quotient_eq_gate_accept {cfg : limits.Config} {input : parse.Inp
   accept_quotient_guard next rejects unless constructor.«partial»
   obtain ⟨ep, _, next⟩ := bind_eq_ok next
   obtain ⟨⟨eu, t₂⟩, levelEq, next⟩ := bind_eq_ok next
-  rw [input_live_context, bind_ok] at next
+  simp only [input_live_context, bind_ok] at next
   obtain ⟨⟨tArg, _⟩, takeEq, next⟩ := bind_eq_ok next
   obtain ⟨stEq, _, next⟩ := bind_eq_ok next
   obtain ⟨psEq, _, next⟩ := bind_eq_ok next
@@ -270,13 +270,13 @@ private theorem quotient_primitive_sort_trace {cfg : limits.Config} {input outpu
     unfold QPrim.eqGate at eqRun
     have gate : eqGate = .inl (t₁, none) := (Result.ok_injective eqRun).symm
     rw [gate] at cont
-    rw [input_live_context, bind_ok] at cont
+    simp only [input_live_context, bind_ok] at cont
     exact quotient_primitive_finish type t₁ store₁ wf₁ inst₁ (scope₁.symm ▸ TermArenasExtend.refl _) levels₁ cont
   | some eq =>
     obtain ⟨t₄, gate, store₄, wf₄, inst₄, scope₄, levels₄⟩ :=
       quotient_eq_gate_accept store₁ wf₁ inst₁ scope₁ rows eqRun rejects
     rw [gate] at cont
-    rw [input_live_context, bind_ok] at cont
+    simp only [input_live_context, bind_ok] at cont
     exact quotient_primitive_finish type t₄ store₄ wf₄ inst₄ (scope₁.symm ▸ scope₄)
       (levels₁.trans levels₄) cont
 

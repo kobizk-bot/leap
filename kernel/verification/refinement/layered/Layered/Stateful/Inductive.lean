@@ -2621,6 +2621,7 @@ theorem expose_head_phys_frame {ck ck' : check.Checker} {e : U32} {res : Option 
     obtain ⟨hidden, _, hcall⟩ := bind_eq_ok hcall
     cases hidden
     case true => exact noExposure (Result.ok_injective hcall)
+    simp only [Bool.false_eq_true, ↓reduceIte] at hcall
     obtain ⟨packed, levels, us, packedAt, readLevels, argsLevels, rfl, isEmpty⟩ := fields
     have values := universeArgsOfList_toList argsLevels
     have rowRead := hp.names.envRows.map declName

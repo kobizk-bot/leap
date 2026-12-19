@@ -517,7 +517,7 @@ private theorem quotient_declare_eq_finish {cfg : limits.Config}
   have gate : eqGate = .inl (t₄, some eq) := (Result.ok_injective next).symm
   rw [gate] at cont
   unfold QDecl.final at cont
-  rw [input_live_context, bind_ok] at cont
+  simp only [input_live_context, bind_ok] at cont
   change (do
     let (t5, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t₄
     let st ← nbe.Store.Insts.CoreDefaultDefault.default

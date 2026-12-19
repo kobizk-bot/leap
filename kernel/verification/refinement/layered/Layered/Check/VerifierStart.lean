@@ -41,7 +41,7 @@ theorem verify_loop_op_calls {t out : term.Terms} {env : env.Environment} {ctx :
     ∃ kn nat zero succ mark hb en one built boolean r v,
       nbe.Known.new env ctx = Result.ok kn ∧ kn.nat = some nat ∧ kn.nat_zero = some zero ∧ kn.nat_succ = some succ ∧
       term.Terms.checkpoint t = Result.ok mark ∧ native.HEARTBEATS = Result.ok hb ∧
-      nbe.Engine.without_native t env ctx hb native.DEPTH = Result.ok en ∧ term.Terms.succ en.t 0#u32 = Result.ok (one, built) ∧
+      nbe.Engine.without_native t env { ctx with «opaque» := none } hb native.DEPTH = Result.ok en ∧ term.Terms.succ en.t 0#u32 = Result.ok (one, built) ∧
       native.boolean env kn = Result.ok boolean ∧
       native.Verifier.op ⟨{en with t := built}, 0#u32, one, nat, zero, succ, boolean⟩ op declName env closure = Result.ok (r, v) ∧
       answer = r.isSome ∧ term.Terms.rewind v.en.t mark = Result.ok out ∧ after = before := by
@@ -59,6 +59,7 @@ theorem verify_loop_op_calls {t out : term.Terms} {env : env.Environment} {ctx :
       | some succ =>
         simp only [hn, hz, hs] at call
         obtain ⟨mark, checkpoint, call⟩ := bind_eq_ok call
+        simp only [synthetic.Context.without_opaque, bind_ok] at call
         obtain ⟨⟨_, _⟩, taken, call⟩ := bind_eq_ok call
         cases take_terms taken
         obtain ⟨hb, heartbeat, call⟩ := bind_eq_ok call

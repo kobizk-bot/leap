@@ -337,7 +337,7 @@ theorem insert_decl_visibility {inp out : parse.Input} {d : env.Decl}
     out.context.«opaque» = inp.context.«opaque» := by
   rcases (insert_decl_context_frame h).2.2 with ⟨eq, _⟩ | fresh
   · rw [eq]
-  exact refresh_context_visibility fresh
+  exact refresh_context_visibility (inp := { inp with env := out.env }) fresh
 
 theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

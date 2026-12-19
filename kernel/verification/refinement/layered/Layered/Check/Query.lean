@@ -149,7 +149,8 @@ theorem liveContext_world (t : term.Terms) (ev : env.Environment) (kn : nbe.Know
       (fun _ d hd => ⟨d, hd, RowKept.refl d⟩) h
   have eq : NativeMatch t ev (liveContext mask) = NativeMatch t ev synthetic.Context.LIVE := by
     funext n
-    exact propext ⟨move (fun _ => rfl) n, move (fun _ => rfl) n⟩
+    exact propext ⟨move (ctx := liveContext mask) (ctx' := synthetic.Context.LIVE) (fun _ => rfl) n,
+      move (ctx := synthetic.Context.LIVE) (ctx' := liveContext mask) (fun _ => rfl) n⟩
   unfold staticWorld
   rw [eq]
 

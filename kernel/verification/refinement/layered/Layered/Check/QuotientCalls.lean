@@ -993,7 +993,7 @@ theorem quotient_declare_calls {cfg : limits.Config} {inp out : parse.Input} {d 
       (enabled := decide (¬decide (kind = toStr "type") = true))
       (test := parse.views.Input.check_quotient_member checked quot kind display) gate with ⟨rfl, member⟩ | ⟨_, rfl⟩
     case inr => cases (Prod.mk.inj (Result.ok_injective call)).1
-    rw [input_live_context, bind_ok] at call
+    simp only [input_live_context, bind_ok] at call
     obtain ⟨⟨rv, t⟩, validate, call⟩ := bind_eq_ok call
     cases rv with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1

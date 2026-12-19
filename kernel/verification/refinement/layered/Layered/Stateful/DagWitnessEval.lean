@@ -404,7 +404,7 @@ private theorem quietEval_terms_freeze_init {p : Nat} {tls : ThreadLocal p} :
     apply QuietEval.bind (quietEval_arena_freeze_level _ (x := .Zero) (xs := []) rfl 1#usize (by decide))
     apply QuietEval.bind (QuietEval.lift (v := ()) (by simp [massert]))
     apply QuietEval.bind (a := (true, initUnivInterner))
-    · unfold Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Generated.Bodies.L000_11
+    · unfold Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Generated.Bodies.L000_12
       apply QuietEval.bind (QuietEval.lift (v := true) (by
         unfold initTerms initUniverses initUnivInterner emptyHashMap std.collections.hash.map.HashMap.is_empty
         rfl))
@@ -420,12 +420,12 @@ private theorem quietEval_terms_freeze_frozen {p : Nat} {tls : ThreadLocal p} :
   apply QuietEval.bind (a := frozenUniversesInit)
   · unfold Body.Kernel.term.Universes.freeze
     apply QuietEval.bind (a := (true, frozenUniversesInit.levels))
-    · unfold Body.Kernel.verified_arena.Arena.freeze.i2547216067.LeapRefinement.Host.Generated.Bodies.L000_11
+    · unfold Body.Kernel.verified_arena.Arena.freeze.i2547216067.LeapRefinement.Host.Generated.Bodies.L000_12
       apply QuietEval.bind (QuietEval.lift (vec_is_empty_of_nil frozenUniversesInit.levels.tail (vec_new_val _)))
       simp only [↓reduceDIte]; exact QuietEval.lift rfl
     · apply QuietEval.bind (QuietEval.lift (v := ()) (by simp [massert]))
       apply QuietEval.bind (a := (true, initUnivInterner))
-      · unfold Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Generated.Bodies.L000_11
+      · unfold Body.Kernel.verified_interner.Interner.freeze.i1455831908.LeapRefinement.Host.Generated.Bodies.L000_12
         apply QuietEval.bind (QuietEval.lift (v := true) (by
           unfold frozenTermsInit frozenUniversesInit initUnivInterner emptyHashMap std.collections.hash.map.HashMap.is_empty
           rfl))
@@ -753,7 +753,7 @@ private theorem moduleViews_begin_1 :
       storageMap_begin_1 _ _ _ witnessViews1.copies rfl, bind_ok,
       storageMap_begin_1 _ _ _ witnessViews1.copy_of rfl, bind_ok]
   simp only [witnessViews1, emptyModuleViews, emptyBase, storage.Base.impl.len,
-    alloc.vec.Vec.len, vec_new_val, List.length_nil, bind_ok]
+    alloc.sync.Arc.deref, lift, alloc.vec.Vec.len, vec_new_val, List.length_nil, bind_ok]
   rfl
 
 private theorem moduleViews_begin_2 :
@@ -767,7 +767,7 @@ private theorem moduleViews_begin_2 :
       storageMap_begin_2 _ _ _ witnessViews1.copies, bind_ok,
       storageMap_begin_2 _ _ _ witnessViews1.copy_of, bind_ok]
   simp only [witnessViews1, emptyModuleViews, emptyBase, storage.Base.impl.len,
-    alloc.vec.Vec.len, vec_new_val, List.length_nil, bind_ok]
+    alloc.sync.Arc.deref, lift, alloc.vec.Vec.len, vec_new_val, List.length_nil, bind_ok]
   rfl
 
 private def termsCheckpoint0 : term.TermsCheckpoint :=
@@ -1465,8 +1465,8 @@ private theorem quietEval_enter_module_view {p : Nat} {tls : ThreadLocal p} :
     unfold parse.views.Input.has_partial_axioms
     simp [viewsEntered, viewsTx2, viewsTx1, witnessViews1, emptyModuleViews,
       alloc.vec.Vec.is_empty]))
-  simp only [Bool.false_eq_true, ↓reduceDIte, core.option.Option.is_some, viewsEntered,
-    viewsTx2, viewsTx1, witnessViews1, emptyModuleViews, Option.isSome_none]
+  simp only [Bool.false_eq_true, ↓reduceDIte, viewsEntered,
+    viewsTx2, viewsTx1, witnessViews1, emptyModuleViews]
   -- refresh_context false = id
   apply QuietEval.bind (quietEval_refresh_context_empty witnessInpOpened
     (quietEval_spelling_empty witnessInpOpened rfl rfl rfl) rfl)

@@ -106,6 +106,7 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
     obtain ⟨hidden, _, h⟩ := bind_eq_ok h
     cases hidden
     case true => exact hnone (Result.ok_injective h)
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
     obtain ⟨packed, ls, us, hPacked, hLevels, hUS, rfl, hEmpty⟩ := hfields
     have hraw := raw_inv hCell hf
     have hus : UniverseArgs.toList us = ls := universeArgsOfList_toList hUS
