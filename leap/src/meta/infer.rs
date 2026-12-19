@@ -168,9 +168,17 @@ impl Meta {
         self.with_inc_rec_depth(|me| me.infer_go(e))
     }
 
-    fn infer_go(&mut self, e: Expr) -> R<Expr> {
-        crate::units::unit(crate::units::Path::Infer);
-        match self.st.get(e) {
+    fn infer_go(&mut self, mut e: Expr) -> R<Expr> {
+        // `inferTypeImp` strips annotations in its local loop, inside the single
+        // `withIncRecDepth`. Only the underlying expression is a cache key.
+        let node = loop {
+            crate::units::unit(crate::units::Path::Infer);
+            match self.st.get(e) {
+                E::MData(_, body) => e = body,
+                node => break node,
+            }
+        };
+        match node {
             E::BVar(_) => err("unexpected bound variable"),
             // `inferFVarType`: the declaration of the Lean free variable in the current local context.
             E::FVar(x) => match self.local_fvar(self.lctx, x) {
@@ -286,6 +294,9 @@ impl Meta {
                 self.infer_dep_mvar = outer_mvar | dep_mvar;
                 self.infer_dep_alias = outer_alias | dep_alias;
                 let t = res?;
+                if !self.reduction_complete() {
+                    return Ok(t);
+                }
                 if cache_closed && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
                     self.caches.infer.insert((e, all), t);
                 } else if cache_fvar && !dep_mvar && !dep_alias && !self.st.ex.has_any_mvar(t) {
@@ -308,7 +319,6 @@ impl Meta {
             E::Pi(..) => self.infer_pi(e),
             E::Lam(..) | E::Let(..) => self.infer_lambda(e),
             E::Proj(s, i, x) => self.infer_proj(s, i, x),
-            E::MData(_, x) => self.infer(x),
             _ => unreachable!(),
         }
     }
@@ -318,29 +328,23 @@ impl Meta {
         // directly off the raw `c.ty` so discarded binder domains never run `instantiate_lparams`.
         let mut ps: SmallVec<[Name; 8]> = SmallVec::new();
         let mut usv: SmallVec<[Level; 8]> = SmallVec::new();
-        let mut ft = if let E::Const(c, us) = self.st.get(f) {
-            if let Some(&cached) = self.syntactic.const_type.get(&(c, us)) {
-                cached
-            } else if let Some(ci) = self.find(c) {
-                let raw_ty = ci.ty;
-                if ci.lparams.is_empty() {
-                    raw_ty
-                } else {
-                    let lv_list = self.st.lv.list_get(us);
-                    if ci.lparams.len() == lv_list.len() {
-                        ps.extend_from_slice(&ci.lparams);
-                        usv.extend_from_slice(lv_list);
-                        raw_ty
-                    } else {
-                        self.infer(f)?
-                    }
-                }
-            } else {
-                self.infer(f)?
+        // The head's inferType enters one level even if its type is already known.
+        let mut ft = self.with_inc_rec_depth(|m| {
+            let E::Const(c, us) = m.st.get(f) else { return m.infer_go(f) };
+            if let Some(&cached) = m.syntactic.const_type.get(&(c, us)) {
+                return Ok(cached);
             }
-        } else {
-            self.infer(f)?
-        };
+            let Some(ci) = m.find(c) else { return m.infer_go(f) };
+            if !ci.lparams.is_empty() {
+                let levels = m.st.lv.list_get(us);
+                if ci.lparams.len() != levels.len() {
+                    return m.infer_go(f);
+                }
+                ps.extend_from_slice(&ci.lparams);
+                usv.extend_from_slice(levels);
+            }
+            Ok(ci.ty)
+        })?;
         let mut j = 0;
         for i in 0..args.len() {
             match self.st.get(ft) {
@@ -894,7 +898,7 @@ impl Meta {
                 _ => break None,
             }
         };
-        if !has_mvar {
+        if !has_mvar && self.reduction_complete() {
             self.caches.is_class.insert(ty, (self.environment_generation, r));
         }
         Ok(r)
@@ -945,6 +949,53 @@ mod tests {
     use super::*;
     use crate::env::{Const, Env, Store};
     use crate::info::ClassInfo;
+
+    #[test]
+    fn infer_counts_one_level_for_a_chain_of_metadata() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let annotation = m.st.kv(&[]);
+        let term = (0..4096).fold(prop, |e, _| m.st.mdata(annotation, e));
+        let ty = m.infer(prop).unwrap();
+        m.recursion_depth.limit = Some(2);
+        m.recursion_depth.current = 1;
+        assert_eq!(m.infer(term).expect("metadata shares the inferType level"), ty);
+        assert_eq!(m.recursion_depth.current, 1);
+        m.recursion_depth.current = 2;
+        let limit = m.infer(term).unwrap_err().into_caught().unwrap_err();
+        assert!(matches!(limit.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+        assert_eq!(m.recursion_depth.current, 2);
+    }
+
+    #[test]
+    fn infer_counts_the_application_head_even_when_its_type_is_cached() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.n("predicate");
+        let prop = m.st.prop();
+        let u = m.n("u");
+        let level = m.st.lv.param(u);
+        let domain = m.st.sort(level);
+        let ty = m.st.pi(Name::ANON, BI::Default, domain, prop);
+        m.env.push(Const { name, lparams: vec![u], ty, kind: Kind::Axiom, unsafe_: false });
+        let one = m.st.lv.succ(Level(0));
+        let f = m.st.cnst(name, &[one]);
+        let term = m.st.app(f, prop);
+        let E::Const(_, levels) = m.st.get(f) else { unreachable!() };
+        m.recursion_depth.limit = Some(2);
+        m.recursion_depth.current = 1;
+        for cached in [false, true] {
+            if cached {
+                m.infer(f).unwrap();
+            }
+            assert_eq!(m.syntactic.const_type.contains_key(&(name, levels)), cached);
+            let limit = m.infer(term).expect_err("the function is inferred at depth two").into_caught().unwrap_err();
+            assert!(matches!(limit.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+            assert_eq!(m.recursion_depth.current, 1);
+        }
+        m.recursion_depth.current = 0;
+        assert_eq!(m.infer(term).unwrap(), prop);
+        assert_eq!(m.recursion_depth.current, 0);
+    }
 
     #[test]
     fn inferred_motive_beta_reduces_an_annotated_lambda_in_function_position() {
