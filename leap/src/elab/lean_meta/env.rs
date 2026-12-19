@@ -4143,18 +4143,26 @@ pub(super) fn lookup_constant_info<C: Core>(rt: &mut Rt<H<C>>, env: Ref, name: R
     Ok(lookup_constant(rt, Env::of(env)?, name.erase())?.map(Constant::into_info))
 }
 
-/// Look up a constant as `Environment.find? (skipRealize := false)` does, including Lean-side `asyncConsts`.
+/// Look up a constant as `Environment.find? (skipRealize := false)` does, including Lean-side `asyncConsts`
+/// and the abandoned-async-theorem fallback (`Form::Info`).
 pub(in crate::elab::lean_meta) fn find_constant_info<C: Core>(
     rt: &mut Rt<H<C>>,
     env: Ref,
     name: Ref<lean_rt::views::Name>,
 ) -> R<Option<Obj<lean_rt::views::ConstantInfo>>> {
-    let checked = Env::of(env)?;
-    if !checked.engine() || has_lean_async(checked) {
-        let found = lean_rt::calls::environment_find(rt, env.to_owned(), name.to_owned(), false)?;
-        return Ok(found.borrow().get().map(|c| c.to_owned()));
-    }
-    Ok(lookup_constant(rt, checked, name.erase())?.map(Constant::into_info))
+    let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env, c)) {
+        Some(checked) if !has_lean_async(checked) => Some(checked),
+        _ => {
+            let checked = Env::of(env)?;
+            (checked.engine() && !has_lean_async(checked)).then_some(checked)
+        }
+    };
+    let opt = match checked_env {
+        Some(checked) => find_constant(rt, checked, name.erase())?,
+        None => lean_rt::calls::environment_find(rt, env.to_owned(), name.to_owned(), false)?.erase(),
+    };
+    let opt = opt.downcast::<lean_rt::view::Opt<lean_rt::views::ConstantInfo>>().map_err(Trap)?;
+    Ok(opt.borrow().get().map(|c| c.to_owned()))
 }
 
 #[inline(always)]

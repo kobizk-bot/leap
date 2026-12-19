@@ -22,19 +22,6 @@ struct Normalize<'a> {
 
 impl Normalize<'_> {
     fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E, budget: usize) -> R<Step> {
-        // Leaves without constants cannot delta-expand; when above the depth limit, skip cache traffic.
-        // If `budget == 0`, fall through to `Step::Depth` so Lean's exact `Core.transform` cache decides.
-        if budget > 0
-            && matches!(
-                e.view(rt)?,
-                ExprView::Bvar(_) | ExprView::Fvar(_) | ExprView::Mvar(_) | ExprView::Sort(_) | ExprView::Lit(_)
-            )
-        {
-            if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
-                return Ok(Step::Error(err.rethrow()));
-            }
-            return Ok(Step::Expr(e.to_owned()));
-        }
         let addr = e.addr();
         if let Some(value) = self.ptr_cache.get(&addr) {
             return Ok(Step::Expr(value.clone()));
@@ -192,9 +179,9 @@ fn transform<C: Core, const BETA: bool>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, c
     }
 }
 
-enum ConstDelta {
-    Skip,
-    Expand { info: Obj<lean::ConstantInfo>, num_lparams: usize },
+enum ConstLookup {
+    Missing,
+    Found { info: Obj<lean::ConstantInfo>, name: Obj<Any>, has_value: bool, num_lparams: usize },
 }
 
 enum DeltaStep {
@@ -234,37 +221,36 @@ struct DeltaExpand<'a> {
     component: Obj<Str>,
     ptr_cache: FxHashMap<usize, Obj<lean::Expr>>,
     cache: FxHashMap<u32, smallvec::SmallVec<[(Obj<lean::Expr>, Obj<lean::Expr>); 1]>>,
-    consts: lean_rt::name::NameMap<ConstDelta>,
+    consts: lean_rt::name::NameMap<ConstLookup>,
 }
 
 impl DeltaExpand<'_> {
-    fn const_delta<C: Core>(
+    fn lookup_const<C: Core>(
         &mut self,
         rt: &mut Rt<H<C>>,
         decl_name: Ref<'_, lean::Name>,
-    ) -> R<Option<(Obj<lean::ConstantInfo>, usize)>> {
+    ) -> R<Option<(Obj<lean::ConstantInfo>, Obj<Any>, bool, usize)>> {
         if let Some(entry) = self.consts.get(&lean_rt::name::NameRef(decl_name)) {
             return Ok(match entry {
-                ConstDelta::Skip => None,
-                ConstDelta::Expand { info, num_lparams } => Some((info.clone(), *num_lparams)),
+                ConstLookup::Missing => None,
+                ConstLookup::Found { info, name, has_value, num_lparams } => {
+                    Some((info.clone(), name.clone(), *has_value, *num_lparams))
+                }
             });
         }
         let Some(info) = super::super::env::find_constant_info(rt, self.env.borrow(), decl_name)? else {
-            self.consts.insert(lean_rt::name::NameKey::of(decl_name), ConstDelta::Skip);
+            self.consts.insert(lean_rt::name::NameKey::of(decl_name), ConstLookup::Missing);
             return Ok(None);
         };
-        let info_name = constant_info_val(info.borrow()).name().to_owned().erase();
-        let matched = rt.apply_obj::<Obj>(self.pred.to_owned(), [info_name])?.borrow().unbox() != 0;
-        if !matched || !constant_info_has_value(info.borrow(), self.allow_opaque) {
-            self.consts.insert(lean_rt::name::NameKey::of(decl_name), ConstDelta::Skip);
-            return Ok(None);
-        }
-        let num_lparams = constant_info_val(info.borrow()).level_params().iter().count();
+        let val = constant_info_val(info.borrow());
+        let name = val.name().to_owned().erase();
+        let has_value = constant_info_has_value(info.borrow(), self.allow_opaque);
+        let num_lparams = val.level_params().iter().count();
         self.consts.insert(
             lean_rt::name::NameKey::of(decl_name),
-            ConstDelta::Expand { info: info.clone(), num_lparams },
+            ConstLookup::Found { info: info.clone(), name: name.clone(), has_value, num_lparams },
         );
-        Ok(Some((info, num_lparams)))
+        Ok(Some((info, name, has_value, num_lparams)))
     }
 
     fn try_delta<C: Core>(&mut self, rt: &mut Rt<H<C>>, head: E, args: &[E]) -> R<DeltaStep> {
@@ -272,9 +258,14 @@ impl DeltaExpand<'_> {
             return Ok(DeltaStep::None);
         };
         let decl_name = c.decl_name(rt)?;
-        let Some((info, num_lparams)) = self.const_delta(rt, decl_name)? else {
+        let Some((info, info_name, has_value, num_lparams)) = self.lookup_const(rt, decl_name)? else {
             return Ok(DeltaStep::None);
         };
+        // Invoke `pred` on every `ExprStructEq` miss before checking `hasValue` and level arity, matching Lean's `delta?`.
+        let matched = rt.apply_obj::<Obj>(self.pred.to_owned(), [info_name])?.borrow().unbox() != 0;
+        if !matched || !has_value {
+            return Ok(DeltaStep::None);
+        }
         let lvls = c.us(rt)?;
         if lvls.iter().count() != num_lparams {
             return Ok(DeltaStep::None);
@@ -301,20 +292,7 @@ impl DeltaExpand<'_> {
         Ok(DeltaStep::Expanded(reduced))
     }
 
-    fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E, budget: usize) -> R<Step> {
-        // Leaves without constants cannot delta-expand; when above the depth limit, skip cache traffic.
-        // If `budget == 0`, fall through to `Step::Depth` so Lean's exact `Core.transform` cache decides.
-        if budget > 0
-            && matches!(
-                e.view(rt)?,
-                ExprView::Bvar(_) | ExprView::Fvar(_) | ExprView::Mvar(_) | ExprView::Sort(_) | ExprView::Lit(_)
-            )
-        {
-            if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
-                return Ok(Step::Error(err.rethrow()));
-            }
-            return Ok(Step::Expr(e.to_owned()));
-        }
+    fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E, budget: Option<usize>) -> R<Step> {
         let addr = e.addr();
         if let Some(value) = self.ptr_cache.get(&addr) {
             return Ok(Step::Expr(value.clone()));
@@ -327,15 +305,26 @@ impl DeltaExpand<'_> {
                 }
             }
         }
-        if budget == 0 {
-            return Ok(Step::Depth);
+        // `Core.withIncRecDepth` checks interruption first, then `max != 0 && curr == max`, before `Core.checkSystem`.
+        if let Some(err) = super::super::boundary::check_interrupted_of(rt, self.core.ctx, self.core.state)? {
+            return Ok(Step::Error(err.rethrow()));
         }
-        if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
+        let next_budget = match budget {
+            Some(0) => {
+                let data = lean_rt::calls::instance_note_of_string(rt, Obj::string_of(crate::meta::MAX_REC_DEPTH_MESSAGE))?;
+                let data = Obj::<lean::MessageData>::tagged(Obj::<lean::Name>::of_str("runtime.maxRecDepth"), data);
+                let ex = Obj::ctor(0, [self.core.ctx.ref_().to_owned().erase(), data.erase()], 0);
+                return Ok(Step::Error(Obj::<IoResult<lean::Expr>>::error(ex)));
+            }
+            Some(b) => Some(b - 1),
+            None => None,
+        };
+        if let Some(err) = super::super::boundary::check_max_heartbeats_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
             return Ok(Step::Error(err.rethrow()));
         }
         macro_rules! visit {
             ($child:expr) => {
-                match self.visit(rt, $child, budget - 1)? {
+                match self.visit(rt, $child, next_budget)? {
                     Step::Expr(e) => e,
                     out => return Ok(out),
                 }
@@ -344,7 +333,7 @@ impl DeltaExpand<'_> {
         let out = match e.view(rt)? {
             ExprView::Const(_) => match self.try_delta(rt, e, &[])? {
                 DeltaStep::Expanded(reduced) => {
-                    let out = self.visit(rt, reduced.borrow(), budget - 1);
+                    let out = self.visit(rt, reduced.borrow(), next_budget);
                     drop(reduced);
                     match out? {
                         Step::Expr(r) => r,
@@ -358,7 +347,7 @@ impl DeltaExpand<'_> {
                 let (head, args) = spine(rt, e)?;
                 match self.try_delta(rt, head, &args)? {
                     DeltaStep::Expanded(reduced) => {
-                        let out = self.visit(rt, reduced.borrow(), budget - 1);
+                        let out = self.visit(rt, reduced.borrow(), next_budget);
                         drop(reduced);
                         match out? {
                             Step::Expr(r) => r,
@@ -466,8 +455,16 @@ fn delta_expand_of<C: Core>(
     let cold = core.ctx.to_cold();
     let (max, depth) = (cold.max_rec_depth(), core.ctx.curr_rec_depth());
     let budget = match (max.small(), depth.small()) {
-        (Some(max), Some(depth)) => if max != 0 && depth <= max { max - depth } else { usize::MAX },
-        _ => 0,
+        (Some(0), Some(_)) => None,
+        (Some(max), Some(depth)) if depth <= max => Some(max - depth),
+        (Some(_), Some(_)) => None,
+        _ => {
+            let f: lean_rt::typed::Fun<
+                (Obj<lean::Expr>, Obj<Any>, bool, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased),
+                Obj<IoResult<lean::Expr>>,
+            > = rt.typed_fn(rt.current());
+            return rt.call_fn_ir(f, (e, pred, allow_opaque, core.ctx, core.state, Erased));
+        }
     };
     let env = core.state.with_value(rt, |st| st.env().to_owned());
     let mut d = DeltaExpand {
@@ -485,13 +482,7 @@ fn delta_expand_of<C: Core>(
     match out? {
         Step::Expr(r) => Ok(io_ok(r)),
         Step::Error(r) => Ok(r),
-        Step::Depth => {
-            let f: lean_rt::typed::Fun<
-                (Obj<lean::Expr>, Obj<Any>, bool, Ref<'static, lean::CoreContext>, Ref<'static, StRef<lean::CoreState>>, Erased),
-                Obj<IoResult<lean::Expr>>,
-            > = rt.typed_fn(rt.current());
-            rt.call_fn_ir(f, (e, pred, allow_opaque, core.ctx, core.state, Erased))
-        }
+        Step::Depth => unreachable!("DeltaExpand raises maxRecDepth directly without replaying"),
     }
 }
 
@@ -525,14 +516,49 @@ mod tests {
     use lean_rt::typed::Fun;
     use lean_rt::view::{Array, Opt};
 
-    /// A Core context whose recursion limit is `limit`, its other fields empty.
-    fn core_context(limit: usize) -> Obj<lean::CoreContext> {
+    /// A Core context whose recursion limit is `limit`, current depth `depth`, and optional cancellation token.
+    fn core_context_full(limit: usize, depth: usize, cancel_tk: Obj<Opt<lean::IOCancelToken>>) -> Obj<lean::CoreContext> {
         let anonymous = Obj::<lean::Name>::anonymous_impl;
         let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
         let options = Obj::<lean::Options>::new(Obj::<lean::TreeImpl<lean::Name, lean::DataValue>>::leaf(), false);
         let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::<lean::FileMap>::new(Obj::<Str>::string_of(""), Obj::array_of(std::iter::once(Obj::small(0)))), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
-            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::none(), traces);
-        Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), super::super::super::options::OPT_FLAGS_DEFAULT, false, 0, false)
+            Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), cancel_tk, traces);
+        Obj::<lean::CoreContext>::new(cold, Obj::small(depth), Obj::<lean::Syntax>::missing(), super::super::super::options::OPT_FLAGS_DEFAULT, false, 0, false)
+    }
+
+    fn name_str(n: Ref<'_>) -> String {
+        let Ok(n) = n.downcast::<lean::Name>() else { return String::new() };
+        match n.view() {
+            lean::NameView::Anonymous => String::new(),
+            lean::NameView::Str(s) => {
+                let p = name_str(s.pre().erase());
+                let cur = s.str().as_str();
+                if p.is_empty() { cur.to_owned() } else { format!("{p}.{cur}") }
+            }
+            lean::NameView::Num(s) => {
+                let p = name_str(s.pre().erase());
+                let i = s.i().to_machine::<u64>().unwrap_or(0);
+                if p.is_empty() { i.to_string() } else { format!("{p}.{i}") }
+            }
+        }
+    }
+
+    /// A Core context whose recursion limit is `limit`, its other fields empty.
+    fn core_context(limit: usize) -> Obj<lean::CoreContext> {
+        core_context_full(limit, 0, Obj::none())
+    }
+
+    thread_local! {
+        static PRED_LOG: std::cell::RefCell<Vec<String>> = Default::default();
+        static PRED_RESULT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    }
+
+    lean_rt::prim! {
+        fn delta_test_pred[C: Core](_rt: H<C>, name: Obj) -> Obj {
+            let text = name_str(name.borrow());
+            PRED_LOG.with_borrow_mut(|log| log.push(text));
+            Obj::scalar(usize::from(PRED_RESULT.get()))
+        }
     }
 
     #[test]
@@ -688,15 +714,15 @@ mod tests {
                         0,
                         Obj::list_of([id_name.clone()].into_iter()),
                     ).erase()], 0);
-                    // def DeltaTest.zeta (x : Prop) := let y := x; (fun z => z) y
+                    // def DeltaTest.zeta (x : Prop) := let y := x; fun (z : Prop) => y
+                    // Applied to two arguments, `betaRev` must zeta-reduce `let y := x` before beta-reducing `fun z => y`.
                     let zeta_name = Obj::<lean::Name>::of_str("DeltaTest.zeta");
-                    let zeta_ty = mk_binding(rt, FORALL, Obj::<lean::Name>::of_str("x"), prop.clone(), prop.clone(), 0).unwrap();
-                    let bv0_inner = mk_bvar(rt, 0).unwrap();
-                    let inner_lam = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("z"), prop.clone(), bv0_inner, 0).unwrap();
-                    let bv0_y = mk_bvar(rt, 0).unwrap();
-                    let inner_app = mk_app(rt, inner_lam, bv0_y).unwrap();
+                    let prop_to_prop = mk_binding(rt, FORALL, Obj::<lean::Name>::of_str("z"), prop.clone(), prop.clone(), 0).unwrap();
+                    let zeta_ty = mk_binding(rt, FORALL, Obj::<lean::Name>::of_str("x"), prop.clone(), prop_to_prop.clone(), 0).unwrap();
+                    let bv1_y = mk_bvar(rt, 1).unwrap();
+                    let inner_lam = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("z"), prop.clone(), bv1_y, 0).unwrap();
                     let bv0_let = mk_bvar(rt, 0).unwrap();
-                    let zeta_body = mk_let(rt, Obj::<lean::Name>::of_str("y"), prop.clone(), bv0_let, inner_app, false).unwrap();
+                    let zeta_body = mk_let(rt, Obj::<lean::Name>::of_str("y"), prop.clone(), bv0_let, inner_lam, false).unwrap();
                     let zeta_val = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("x"), prop.clone(), zeta_body, 0).unwrap();
                     let zeta_cval = Obj::<lean::ConstantVal>::new(zeta_name.clone(), Obj::list_of(std::iter::empty()), zeta_ty.clone());
                     let zeta_decl = Obj::ctor(1, [Obj::<lean::DefinitionVal>::new(
@@ -709,7 +735,7 @@ mod tests {
                     // theorem DeltaTest.thm : Prop → Prop := DeltaTest.id.{0}
                     let thm_name = Obj::<lean::Name>::of_str("DeltaTest.thm");
                     let id_zero = constructors::mk_const(rt, id_name.clone(), Obj::list_of([Obj::<lean::Level>::zero_impl()].into_iter())).unwrap();
-                    let thm_cval = Obj::<lean::ConstantVal>::new(thm_name.clone(), Obj::list_of(std::iter::empty()), zeta_ty.clone());
+                    let thm_cval = Obj::<lean::ConstantVal>::new(thm_name.clone(), Obj::list_of(std::iter::empty()), prop_to_prop.clone());
                     let thm_decl = Obj::ctor(2, [Obj::<lean::TheoremVal>::new(
                         thm_cval,
                         id_zero.clone(),
@@ -747,51 +773,134 @@ mod tests {
                         Obj::<Array<Any>>::array_of(std::iter::empty()),
                     ))
                 };
-                // Use Lean's `Lean.Name.isAtomic` as a pure Name -> Bool predicate (true for all single-part names,
-                // or `Lean.Name.hasMacroScopes` / `Lean.Name.isInternal` — pick `Lean.Name.isAtomic` and also
-                // `Lean.Name.isStr` which is true for all our `DeltaTest.*` constants!).
-                let pred_true = Obj::closure(super::super::super::fun(rt, "Lean.Name.isStr"), 1);
-                let pred_false = Obj::closure(super::super::super::fun(rt, "Lean.Name.isNum"), 1);
+                // Register a boxed logging predicate closure so we verify both boxed Bool return values
+                // and exact predicate invocation count/order (including zero replay on depth limits).
+                let cb_id = rt.fun_id_of(Obj::<lean::Name>::of_str("deltaTestPred").borrow());
+                let prim = delta_test_pred::<Native>();
+                rt.fns[cb_id as usize].kind = lean_rt::interp::Kind::prim(prim.imp, lean_rt::interp::Own::Typed(prim.sig));
+                rt.fns[cb_id as usize].host = true;
+                let pred_logged = Obj::closure(cb_id, 1);
+                let pred_boxed_true = Obj::closure(super::super::super::fun(rt, "Lean.Name.isStr._boxed"), 1);
                 let zero = Obj::<lean::Level>::zero_impl();
                 let one = constructors::mk_level_succ(rt, zero.clone()).unwrap();
                 let prop = constructors::mk_sort(rt, zero.clone()).unwrap();
+                let type0 = constructors::mk_sort(rt, one.clone()).unwrap();
                 let id_c = constructors::mk_const(rt, Obj::<lean::Name>::of_str("DeltaTest.id"), Obj::list_of([one.clone()].into_iter())).unwrap();
                 let id_bad_lvls = constructors::mk_const(rt, Obj::<lean::Name>::of_str("DeltaTest.id"), Obj::list_of(std::iter::empty())).unwrap();
                 let zeta_c = constructors::mk_const(rt, Obj::<lean::Name>::of_str("DeltaTest.zeta"), Obj::list_of(std::iter::empty())).unwrap();
                 let thm_c = constructors::mk_const(rt, Obj::<lean::Name>::of_str("DeltaTest.thm"), Obj::list_of(std::iter::empty())).unwrap();
                 let missing_c = constructors::mk_const(rt, Obj::<lean::Name>::of_str("DeltaTest.missing"), Obj::list_of(std::iter::empty())).unwrap();
                 let mdata_id = mk_mdata(rt, Obj::<lean::KVMap>::list_of(std::iter::empty()), id_c.clone()).unwrap();
-                let nested_thm = mk_app(rt, thm_c.clone(), prop.clone()).unwrap();
-                let nested_id = mk_app(rt, id_c.clone(), nested_thm).unwrap();
+                let id_prop = mk_app(rt, id_c.clone(), prop.clone()).unwrap();
+                let zeta_1 = mk_app(rt, zeta_c.clone(), prop.clone()).unwrap();
+                let zeta_2 = mk_app(rt, zeta_1.clone(), type0.clone()).unwrap();
+                let thm_prop = mk_app(rt, thm_c.clone(), prop.clone()).unwrap();
+                let nested_id = mk_app(rt, id_c.clone(), thm_prop.clone()).unwrap();
                 let nested_app = mk_app(rt, nested_id, prop.clone()).unwrap();
                 let exprs = vec![
                     id_c.clone(),
-                    mk_app(rt, id_c.clone(), prop.clone()).unwrap(),
+                    id_prop.clone(),
                     mk_app(rt, id_bad_lvls, prop.clone()).unwrap(),
                     zeta_c.clone(),
-                    mk_app(rt, zeta_c.clone(), prop.clone()).unwrap(),
-                    mk_app(rt, thm_c.clone(), prop.clone()).unwrap(),
+                    zeta_1,
+                    zeta_2.clone(),
+                    thm_prop.clone(),
                     mk_app(rt, missing_c.clone(), prop.clone()).unwrap(),
                     mk_app(rt, mdata_id, prop.clone()).unwrap(),
                     nested_app,
                 ];
-                for pred in [pred_true, pred_false] {
+                let assert_same_error = |expected: Ref<'_, IoResult<lean::Expr>>, actual: Ref<'_, IoResult<lean::Expr>>, msg: &str| {
+                    let e1 = expected.error().expect("expected error");
+                    let e2 = actual.error().expect("actual error");
+                    assert_eq!(e1.obj_tag(), e2.obj_tag(), "{msg}: exception tag");
+                    if e1.obj_tag() == 0 {
+                        // `Exception.error ref msg`: verify `MessageData.tagged` tag matches (e.g. `runtime.maxRecDepth`).
+                        let m1 = e1.field(1);
+                        let m2 = e2.field(1);
+                        assert_eq!(m1.obj_tag(), m2.obj_tag(), "{msg}: message tag");
+                        if m1.obj_tag() == 11 {
+                            assert_eq!(name_str(m1.field(0)), name_str(m2.field(0)), "{msg}: tagged message name");
+                        }
+                    } else {
+                        assert_eq!(e1.field(0).unbox(), e2.field(0).unbox(), "{msg}: internal exception id");
+                    }
+                };
+                // 1. Concrete reduction assertions with boxed Lean closure and logged predicate.
+                {
+                    let ctx = core_context(1000);
+                    let st = mk_state(rt);
+                    let r_id = rt.call_fn(f, (id_prop.clone(), pred_boxed_true.clone(), false, ctx.borrow(), st.borrow(), Erased)).unwrap();
+                    assert!(super::queries::expr_eq(rt, r_id.borrow().ok().expect("id reduced"), prop.borrow(), true).unwrap(), "DeltaTest.id Prop -> Prop");
+                    let st = mk_state(rt);
+                    let r_zeta = rt.call_fn(f, (zeta_2.clone(), pred_boxed_true.clone(), false, ctx.borrow(), st.borrow(), Erased)).unwrap();
+                    assert!(super::queries::expr_eq(rt, r_zeta.borrow().ok().expect("zeta reduced"), prop.borrow(), true).unwrap(), "DeltaTest.zeta Prop Type -> Prop via useZeta");
+                    let st = mk_state(rt);
+                    let r_thm_no = rt.call_fn(f, (thm_prop.clone(), pred_boxed_true.clone(), false, ctx.borrow(), st.borrow(), Erased)).unwrap();
+                    assert!(super::queries::expr_eq(rt, r_thm_no.borrow().ok().expect("thm unchanged"), thm_prop.borrow(), true).unwrap(), "theorem not expanded when allowOpaque=false");
+                    let st = mk_state(rt);
+                    let r_thm_yes = rt.call_fn(f, (thm_prop.clone(), pred_boxed_true.clone(), true, ctx.borrow(), st.borrow(), Erased)).unwrap();
+                    assert!(super::queries::expr_eq(rt, r_thm_yes.borrow().ok().expect("thm expanded"), prop.borrow(), true).unwrap(), "theorem expanded to Prop when allowOpaque=true");
+                }
+                // 2. Full differential matrix with exact predicate invocation logs.
+                for pred_val in [true, false] {
+                    PRED_RESULT.set(pred_val);
                     for allow_opaque in [false, true] {
                         for limit in [0, 1, 2, 3, 1000] {
                             let ctx = core_context(limit);
                             for e in &exprs {
                                 let st_lean = mk_state(rt);
                                 let st_host = mk_state(rt);
-                                let expected = rt.call_fn_ir(f, (e.clone(), pred.clone(), allow_opaque, ctx.borrow(), st_lean.borrow(), Erased)).unwrap();
-                                let actual = rt.call_fn(f, (e.clone(), pred.clone(), allow_opaque, ctx.borrow(), st_host.borrow(), Erased)).unwrap();
+                                PRED_LOG.with_borrow_mut(Vec::clear);
+                                let expected = rt.call_fn_ir(f, (e.clone(), pred_logged.clone(), allow_opaque, ctx.borrow(), st_lean.borrow(), Erased)).unwrap();
+                                let lean_log = PRED_LOG.with_borrow(Clone::clone);
+                                PRED_LOG.with_borrow_mut(Vec::clear);
+                                let actual = rt.call_fn(f, (e.clone(), pred_logged.clone(), allow_opaque, ctx.borrow(), st_host.borrow(), Erased)).unwrap();
+                                let host_log = PRED_LOG.with_borrow(Clone::clone);
+                                assert_eq!(host_log, lean_log, "pred call log mismatch: pred={pred_val} allow_opaque={allow_opaque} limit={limit}");
                                 match (expected.borrow().ok(), actual.borrow().ok()) {
-                                    (Some(x), Some(y)) => assert!(super::queries::expr_eq(rt, y, x, true).unwrap(), "allow_opaque={allow_opaque} limit={limit}"),
-                                    (None, None) => assert_eq!(expected.borrow().error().map(Ref::obj_tag), actual.borrow().error().map(Ref::obj_tag), "allow_opaque={allow_opaque} limit={limit}"),
-                                    _ => panic!("one side failed: allow_opaque={allow_opaque} limit={limit}"),
+                                    (Some(x), Some(y)) => assert!(super::queries::expr_eq(rt, y, x, true).unwrap(), "pred={pred_val} allow_opaque={allow_opaque} limit={limit}"),
+                                    (None, None) => assert_same_error(expected.borrow(), actual.borrow(), &format!("pred={pred_val} allow_opaque={allow_opaque} limit={limit}")),
+                                    _ => panic!("one side failed: pred={pred_val} allow_opaque={allow_opaque} limit={limit}"),
                                 }
                             }
                         }
                     }
+                }
+                // 3. Explicit predicate call-count and no-replay checks on `DeltaTest.id Prop` with `pred = false`.
+                PRED_RESULT.set(false);
+                {
+                    let ctx_ok = core_context(1000);
+                    let st = mk_state(rt);
+                    PRED_LOG.with_borrow_mut(Vec::clear);
+                    let out = rt.call_fn(f, (id_prop.clone(), pred_logged.clone(), false, ctx_ok.borrow(), st.borrow(), Erased)).unwrap();
+                    assert!(out.borrow().ok().is_some());
+                    assert_eq!(PRED_LOG.with_borrow(Vec::len), 2, "f x with pred=false calls pred twice (app then head)");
+
+                    let ctx_lim1 = core_context(1);
+                    let st = mk_state(rt);
+                    PRED_LOG.with_borrow_mut(Vec::clear);
+                    let out = rt.call_fn(f, (id_prop.clone(), pred_logged.clone(), false, ctx_lim1.borrow(), st.borrow(), Erased)).unwrap();
+                    assert!(out.borrow().error().is_some(), "budget=1 errors on child");
+                    assert_eq!(PRED_LOG.with_borrow(Vec::len), 1, "depth error must not replay pred");
+                }
+                // 4. `curr_rec_depth > max_rec_depth` (never equals `max`) and cancellation precedence at `budget = 0`.
+                PRED_RESULT.set(true);
+                {
+                    let ctx_past = core_context_full(2, 5, Obj::none());
+                    let st_lean = mk_state(rt);
+                    let st_host = mk_state(rt);
+                    let expected = rt.call_fn_ir(f, (id_prop.clone(), pred_logged.clone(), false, ctx_past.borrow(), st_lean.borrow(), Erased)).unwrap();
+                    let actual = rt.call_fn(f, (id_prop.clone(), pred_logged.clone(), false, ctx_past.borrow(), st_host.borrow(), Erased)).unwrap();
+                    assert!(super::queries::expr_eq(rt, actual.borrow().ok().expect("curr > max succeeds"), expected.borrow().ok().expect("lean curr > max succeeds"), true).unwrap());
+
+                    let set_ref = rt.new_ref(Obj::scalar(1));
+                    let cancel_tk = Obj::<lean::IOCancelToken>::new(Obj::scalar(0), set_ref);
+                    let ctx_cancel = core_context_full(1, 1, Obj::some(cancel_tk));
+                    let st_lean = mk_state(rt);
+                    let st_host = mk_state(rt);
+                    let expected = rt.call_fn_ir(f, (id_prop.clone(), pred_logged.clone(), false, ctx_cancel.borrow(), st_lean.borrow(), Erased)).unwrap();
+                    let actual = rt.call_fn(f, (id_prop.clone(), pred_logged.clone(), false, ctx_cancel.borrow(), st_host.borrow(), Erased)).unwrap();
+                    assert_same_error(expected.borrow(), actual.borrow(), "cancel_tk beats maxRecDepth");
                 }
             });
         }).unwrap().join().unwrap();
