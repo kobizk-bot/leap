@@ -265,10 +265,9 @@ impl<C: Core> Elab<C> {
                 })))))
             })?;
             binder_ids.push(ids);
-            let mut ty = ty;
-            let bfvars = self.add_auto_bound_inferring_names(autos, bfvars, std::slice::from_mut(&mut ty))?;
             let ty = self.m.instantiate_mvars(ty);
-            let header = self.m.mk_forall(&bfvars, ty)?;
+            let bound = self.collect_auto_bound(autos, bfvars)?;
+            let header = self.mk_forall_bound(&bound, ty, true)?;
             let header = self.m.instantiate_mvars(header);
             if ty_stx.is_some() {
                 self.log_header_errors(header, views.iter().all(|v| v.kind == DeclKind::Theorem), views.len() == 1 && v.kind == DeclKind::Opaque, &binders)?;
@@ -277,7 +276,7 @@ impl<C: Core> Elab<C> {
             self.check_def_header(&header_ref, &checked, first.as_ref())?;
             first.get_or_insert(checked);
             header_levels.push(self.level_names.clone());
-            headers.push((header, bfvars.len()));
+            headers.push((header, bound.len()));
             self.m.set_lctx(saved);
         }
         for (i, (header, _)) in headers.iter_mut().enumerate() {
