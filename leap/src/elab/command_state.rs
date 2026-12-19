@@ -18,8 +18,6 @@ pub struct CommandState {
     pub scope: Shared<Scope>,
     /// The enclosing scopes, outermost first.
     pub scopes: Shared<Vec<command::OuterScope>>,
-    /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
-    pub scope_generation: u64,
     /// The namespaces this file's `namespace` and `section` commands registered.
     pub file_namespaces: PersistentSet<Name>,
     /// The number of top-level commands of the file entered so far (the end of input counts as one).
@@ -38,7 +36,7 @@ pub struct CommandState {
     pub marked_meta: MarkedMeta,
     /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
     /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
-    pub(super) eqn_thm_owner: im::HashMap<Name, Name>,
+    pub(super) eqn_thm_owner: PersistentMap<Name, Name>,
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
     pub(super) async_realized: PersistentSet<Name>,
@@ -62,6 +60,12 @@ pub struct CommandState {
     pub(super) realized_consts: PersistentSet<Name>,
     pub(super) realization_env_len: PersistentMap<Name, usize>,
     pub(super) realization_owners_generation: u64,
+    /// The `extraModUses` entries only asynchronous proofs recorded, with the declarations whose proofs did: the
+    /// extension's local state of the main branch, and of every other proof branch, does not have them, though the
+    /// module exports them (`asyncMode := .sync`).
+    pub(super) proof_mod_uses: PersistentMap<(Name, bool, bool), smallvec::SmallVec<[Name; 1]>>,
+    /// Matcher and auxiliary lemma limits at the point a declaration enables realizations.
+    pub(super) realization_offsets: PersistentMap<Name, (usize, usize)>,
     /// Lean's `defHeightOverrideExt`: the heights `getMaxHeight` takes for the structural `_f` helpers, abbreviations.
     pub height_overrides: PersistentMap<Name, u32>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
@@ -97,7 +101,7 @@ pub struct CommandState {
 
 impl CommandState {
     /// Start a fresh file in the same engine. Cache generations belong to the engine,
-    /// so two files must not reuse a generation even when their scopes start empty.
+    /// so two files must not reuse a realization cache generation.
     pub(super) fn begin_file(&mut self, red: &crate::info::Reducibility) {
         let mut next = Self::default();
         next.equation_views.new_file(red);
@@ -105,13 +109,12 @@ impl CommandState {
     }
 
     /// Resume editing from this boundary. Invalidate caches filled on the discarded suffix,
-    /// even when the next command repeats the same changes to scopes and realizations.
+    /// even when the next command repeats the same changes to realization owners.
     pub(super) fn resume(&mut self, saved: &Self) {
         self.install(saved.clone());
     }
 
     fn install(&mut self, mut next: Self) {
-        next.scope_generation = self.scope_generation.max(next.scope_generation) + 1;
         next.realization_owners_generation = self.realization_owners_generation.max(next.realization_owners_generation) + 1;
         *self = next;
     }
@@ -137,6 +140,7 @@ mod tests {
         live.marked_meta.insert(decl);
         live.height_overrides.insert(decl, 3);
         live.realizations_enabled.insert(decl, 0);
+        live.realization_offsets.insert(decl, (1, 2));
         live.top_level_commands = 2;
         let lint = live.clone();
         let restart = elab.save_command_snapshot();
@@ -154,7 +158,6 @@ mod tests {
         live.height_overrides.insert(decl, 4);
         live.realizations_enabled.clear();
         live.top_level_commands += 1;
-        live.scope_generation = 8;
         live.realization_owners_generation = 11;
         assert_eq!(lint.scope.ns, inner);
         assert_eq!(lint.scopes[0].saved.ns, outer);
@@ -163,6 +166,10 @@ mod tests {
         assert!(lint.marked_meta.contains(&decl));
         assert!(lint.proof_branches.is_empty());
 
+        live.realization_offsets.insert(inner, (7, 9));
+        live.proof_mod_uses.entry((outer, false, false)).or_default().push(inner);
+        elab.unlinted_realizations.insert(inner);
+        elab.realizations_off.insert(inner, vec![inner].into());
         elab.realized_undo.push(crate::elab::RealizationUndo {
             name: inner, branch: false, asynchronous: true, proof_only: false, export: None,
         });
@@ -175,10 +182,14 @@ mod tests {
         assert!(resumed.marked_meta.contains(&decl));
         assert_eq!(resumed.height_overrides[&decl], 3);
         assert!(resumed.realizations_enabled.ptr_eq(&lint.realizations_enabled));
+        assert_eq!(resumed.realization_offsets[&decl], (1, 2));
+        assert!(!resumed.realization_offsets.contains_key(&inner));
+        assert!(resumed.proof_mod_uses.is_empty());
+        assert!(elab.unlinted_realizations.is_empty());
+        assert!(elab.realizations_off.is_empty());
         assert!(resumed.proof_branches.is_empty());
         assert!(!resumed.async_realized.contains(&inner));
         assert!(!resumed.dropped_realized.contains(&inner));
-        assert!(resumed.scope_generation > 8);
         assert!(resumed.realization_owners_generation > 11);
         assert!(Shared::ptr_eq(&resumed.scope, &lint.scope));
         let generation = resumed.realization_owners_generation;

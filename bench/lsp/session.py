@@ -5,7 +5,7 @@ In a copy of the fixture project (bench/lsp/fixture: Fixture.lean, which imports
 leap's server as vscode-lean4 runs `lake serve` (leap/target/release/leap-elab under the name `lake`, in the environment
 it is given: LEAP_TOOLCHAIN or the installed toolchain set), opens Fixture.lean and waits until it is processed, then
 edits its first definition, which rolls the session back to before it and elaborates the rest again, and waits until
-the new version is processed, then opens Fixture/Dep.lean, a module of the open file's closure, and waits until it is
+the new version is processed, reverts the edit, then opens Fixture/Dep.lean, a module of the open file's closure, and waits until it is
 processed, then closes the files and shuts the server down. Fixture.lean is opened without a `dependencyBuildMode`, which
 the server takes as stock's does (always: it builds Fixture.Dep, which Fixture.lean imports, before elaborating it), and
 Fixture/Dep.lean with `once`, as vscode-lean4 asks when it builds dependencies. It writes OUT/lsp.json, `{"pass": bool, "detail": "..."}`, and exits 1
@@ -97,12 +97,19 @@ def session(work: Path, stderr: Path) -> str | None:
         wait(processed(1), 'processing of the opened file')
         if errors(1):
             return f'the opened file has errors: {errors(1)}'
-        edited = text.replace('def fixtureBase : Nat := 1', 'def fixtureBase : Nat := 2', 1)
+        edited = text.replace('def originalPrefix', 'def editedPrefix', 1)
+        edited = edited.replace('def fixtureBase : Nat := 1', 'def fixtureBase : Nat := 2', 1)
         send({'jsonrpc': '2.0', 'method': 'textDocument/didChange',
               'params': {'textDocument': {'uri': uri, 'version': 2}, 'contentChanges': [{'text': edited}]}})
         wait(processed(2), 'processing of the edit')
-        if not errors(2):
-            return f'the edited file lacks the error of its changed definition: {diagnostics.get((uri, 2))}'
+        example_line = next(i for i, line in enumerate(edited.splitlines()) if line.startswith('example '))
+        if [d['range']['start']['line'] for d in errors(2)] != [example_line]:
+            return f'expected just the example to fail after the edit: {diagnostics.get((uri, 2))}'
+        send({'jsonrpc': '2.0', 'method': 'textDocument/didChange',
+              'params': {'textDocument': {'uri': uri, 'version': 3}, 'contentChanges': [{'text': text}]}})
+        wait(processed(3), 'processing of the reverted edit')
+        if errors(3):
+            return f'the restored file has errors: {errors(3)}'
         send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen',
               'params': {'textDocument': {'uri': dep_uri, 'languageId': 'lean4', 'version': 1, 'text': dep_text},
                          'dependencyBuildMode': 'once'}})

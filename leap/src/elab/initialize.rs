@@ -215,6 +215,13 @@ impl<C: Core> Elab<C> {
     /// running under `with_command_aux_names`, matching stock `elabCommandTopLevel` (including skipping `#guard_msgs`).
     pub fn leave_top_level_command(&mut self) {
         self.clear_sync_kernel_refusals();
+        self.clear_command_tasks();
+    }
+
+    /// Discard unfinished command tasks on exit, editor rollback or a change of file.
+    pub(super) fn clear_command_tasks(&mut self) {
+        self.unlinted_realizations.clear();
+        self.realizations_off.clear();
         self.decl_kernel.clear();
         self.decl_kernel_seq = 0;
         self.sorry_marker_decls.clear();

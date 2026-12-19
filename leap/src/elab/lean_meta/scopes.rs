@@ -128,15 +128,21 @@ impl CommandFrame {
     /// environment's (`crate::elab::local_entries`), and leave with the layers Lean code drops.
     pub(super) fn restore<C: Core>(self, elab: &mut Elab<C>) {
         if let Some((mut current, mut outer)) = self.original {
-            let now: Vec<&Shared<Scope>> = elab.command.scopes.iter().map(|o| &o.saved).chain(std::iter::once(&elab.command.scope)).collect();
-            for (d, scope) in outer.iter_mut().map(|o| &mut o.saved).chain(std::iter::once(&mut current)).enumerate() {
-                if let Some(now) = now.get(d) {
-                    scope.take_local_entries(now);
+            let saved = &elab.command;
+            let at = |d: usize| saved.scopes.get(d).map(|o| &o.saved)
+                .or_else(|| (d == saved.scopes.len()).then_some(&saved.scope));
+            if !Shared::ptr_eq(&outer, &saved.scopes) {
+                for d in 0..outer.len() {
+                    if let Some(now) = at(d) && !Shared::ptr_eq(&outer[d].saved, now) {
+                        outer[d].saved.take_local_entries(now);
+                    }
                 }
+            }
+            if let Some(now) = at(outer.len()) && !Shared::ptr_eq(&current, now) {
+                current.take_local_entries(now);
             }
             elab.command.scope = current;
             elab.command.scopes = outer;
-            elab.command.scope_generation += 1;
         }
     }
 }
@@ -272,7 +278,6 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: Ref<List<lean::Comman
         current_id = next_id;
     }
     let previous = (std::mem::replace(&mut e.command.scope, current), std::mem::replace(&mut e.command.scopes, outer.into()));
-    e.command.scope_generation += 1;
     if let Some(frame) = &mut rt.host.scope_frame {
         frame.original.get_or_insert(previous);
     }

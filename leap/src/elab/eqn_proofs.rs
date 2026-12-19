@@ -35,7 +35,7 @@ impl<C: Core> Elab<C> {
         self.command.equation_views.enable(c, &self.m.info().red);
         self.enable_realization_context(c);
         let snap = (self.module_matchers.len(), self.module_aux_lemmas.len());
-        self.realization_snap.entry(c).or_insert(snap);
+        self.command.realization_offsets.entry(c).or_insert(snap);
     }
 
     /// [`Self::enable_realizations`] for Lean code's `enableRealizationsForConst`, whose environment has `c` at
@@ -168,15 +168,9 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `realizeConst` keyed on `n` realizes, rather than finding `n` on the branch, when `n` is missing or was
-    /// realized only on an earlier declaration's asynchronous proof branch. Finding it replays the memoized
-    /// realization: one a branch the environment left made is the module's again.
-    /// The command's frontend linters begin: the realizations its asynchronous proofs made, logged since the last
-    /// command's linters ran, are the ones they find (`linter_realized`). The set before, for `end_lint_realized`.
+    /// Hand this command's proof realizations to its linters. Later commands start with their own empty set.
     pub(crate) fn take_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
-        let made: rustc_hash::FxHashSet<Name> = self.async_log[self.async_linted..].iter().copied().collect();
-        self.async_linted = self.async_log.len();
-        made
+        std::mem::take(&mut self.unlinted_realizations)
     }
 
     pub(crate) fn begin_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
@@ -188,6 +182,7 @@ impl<C: Core> Elab<C> {
         self.linter_realized = outer;
     }
 
+    /// Lean's `realizeConst` realizes a missing name or one made only on another proof branch.
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
         let realizes = !self.contains_on_branch(n);
         if !realizes && !self.command.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
@@ -211,9 +206,9 @@ impl<C: Core> Elab<C> {
     /// The constants of the memoized realization keyed on `n` that a request replays, as Lean's realization context
     /// hands back its first result to every branch: none when nothing realized `n` or a restore took the realization
     /// back with its records (`dropped_realized`).
-    pub(in crate::elab) fn memoized_realization(&self, n: Name) -> Option<std::rc::Rc<[Name]>> {
+    pub(in crate::elab) fn memoized_realization(&self, n: Name) -> Option<&super::Realization> {
         if self.command.dropped_realized.contains(&n) || self.m.find(n).is_none() { return None; }
-        self.command.realized_by.get(&n).map(|r| r.consts.clone())
+        self.command.realized_by.get(&n)
     }
 
     /// `Environment.realizeConst` merges the new constants of the realization, including
@@ -237,7 +232,7 @@ impl<C: Core> Elab<C> {
         self.branch_realized.insert(n);
         if self.async_proof {
             self.command.async_realized.insert(n);
-            self.async_log.push(n);
+            self.unlinted_realizations.insert(n);
         } else if !self.in_example && self.command.async_realized.remove(&n).is_some() {
             proof_only = self.command.branch_only_realized.remove(&n).is_some();
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),

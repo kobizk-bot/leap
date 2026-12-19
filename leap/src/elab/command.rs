@@ -890,6 +890,7 @@ impl<C: Core> Elab<C> {
     pub fn new_file(&mut self, module: Name, module_file: bool) {
         self.in_file = true;
         self.command.begin_file(&self.m.info().red);
+        self.clear_command_tasks();
         self.module = module;
         self.module_file = module_file;
         self.parser_scopes = 0;
@@ -902,7 +903,6 @@ impl<C: Core> Elab<C> {
         self.realization_local_consts.clear();
         self.realization_matcher_skip = (0, 0);
         self.realization_aux_lemma_skip = (0, 0);
-        self.realization_snap.clear();
         self.extra_mod_uses_of.clear();
         self.lean_handlers.clear();
         self.macro_candidates_of.clear();
@@ -3436,7 +3436,6 @@ impl<C: Core> Elab<C> {
         let saved = self.command.scope.clone();
         let id = self.alloc_scope_id();
         self.command.scopes.push(OuterScope { id, header, saved });
-        self.command.scope_generation += 1;
         self.command.scope.simp_depth = self.command.scopes.len();
         self.command.scope.ns = ns;
         let layer = self.m.local_entry_layer();
@@ -3547,7 +3546,6 @@ impl<C: Core> Elab<C> {
         }
         for h in headers.iter().rev() {
             let Some(outer) = self.command.scopes.pop() else { unreachable!() };
-            self.command.scope_generation += 1;
             if outer.header != *h {
                 return err(match id {
                     None => "invalid 'end', name is missing".to_string(),

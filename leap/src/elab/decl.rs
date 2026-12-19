@@ -605,7 +605,7 @@ impl<C: Core> Elab<C> {
         let (mcap, acap) = if imported_owner {
             (0, 0)
         } else {
-            self.realization_snap.get(&owner).map_or((matchers, aux_lemmas), |&(m, a)| (m.min(matchers), a.min(aux_lemmas)))
+            self.command.realization_offsets.get(&owner).map_or((matchers, aux_lemmas), |&(m, a)| (m.min(matchers), a.min(aux_lemmas)))
         };
         let prev_mskip = std::mem::replace(&mut self.realization_matcher_skip, (mcap, matchers));
         let prev_askip = std::mem::replace(&mut self.realization_aux_lemma_skip, (acap, aux_lemmas));
@@ -635,7 +635,7 @@ impl<C: Core> Elab<C> {
         self.realization_matcher_skip = prev_mskip;
         self.realization_aux_lemma_skip = prev_askip;
         let fresh_made = if fresh && r.is_ok() {
-            self.memoize_realization(key, start);
+            self.memoize_realization(key, start, None);
             let made = self.command.realized_by[&key].consts.clone();
             for &n in made.iter() { self.note_realization_owner(n, owner); }
             self.bind_native_realization(&made);
@@ -1022,13 +1022,16 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             match self.m.st_ref().get(e) {
-                // A height override first (`defHeightOverrideExt`).
-                E::Const(c, _) if self.command.height_overrides.contains_key(&c) => h = h.max(self.command.height_overrides[&c]),
-                E::Const(c, _) if self.target_height.is_some_and(|(t, _)| t == c) => h = h.max(self.target_height.unwrap().1),
-                // `getMaxHeight` reads the environment as the declaration's context sees it: when exporting, a
-                // definition whose body is not exposed is an axiom.
-                E::Const(c, _) if !self.exporting() || self.has_exposed_body(c) => {
-                    if let Some(crate::env::Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = self.m.const_kind(c) {
+                E::Const(c, _) => {
+                    // A height override takes precedence over the current target and
+                    // the definition visible in the declaration's exporting context.
+                    if let Some(&height) = self.command.height_overrides.get(&c) {
+                        h = h.max(height);
+                    } else if let Some((_, height)) = self.target_height.filter(|&(t, _)| t == c) {
+                        h = h.max(height);
+                    } else if (!self.exporting() || self.has_exposed_body(c))
+                        && let Some(crate::env::Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = self.m.const_kind(c)
+                    {
                         h = h.max(*k);
                     }
                 }

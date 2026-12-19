@@ -296,9 +296,6 @@ pub struct MetaHost<C: Core> {
     const_inits: Vec<Option<crate::meta::ImportMark>>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
-    /// The snapshot task of what each realization of the module logged, by the constant it realized, which a request
-    /// replaying the memoized realization logs again (`realizeConst`'s `res.snap?`).
-    realization_snapshots: FxHashMap<crate::name::Name, Obj>,
     eval_envs: Vec<env::State>,
     /// The environments of `eval_envs` the running task began with, held for it.
     eval_envs_held: Vec<Obj>,
@@ -883,10 +880,7 @@ pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoin
     EnvironmentCheckpoint { records: RECORDS.with(|r| r.borrow().clone()), runtime }
 }
 
-/// Go back to `saved`. Unless `native_changed` (the native constants or metadata went back to earlier ones),
-/// nothing happens when the records, the extension view and Lean's environment are still the saved ones, and the
-/// view keeps its derived lookups.
-/// Drop cached declaration-time realization contexts for declarations no longer present (e.g. after LSP rollback).
+/// Drop declaration-time contexts of declarations removed by rollback.
 pub(in crate::elab) fn retain_declared_realizations<C: Core>(enabled: &super::PersistentMap<crate::name::Name, usize>) {
     if !Meta::<C>::loaded() { return; }
     if let Some(mut m) = Meta::<C>::enter_alone() {
@@ -894,6 +888,8 @@ pub(in crate::elab) fn retain_declared_realizations<C: Core>(enabled: &super::Pe
     }
 }
 
+/// Restore native bindings and the Lean environment, retaining derived lookups when
+/// the record roots, extensions and declarations are unchanged.
 pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoint, native_changed: bool) {
     let mut entered = if Meta::<C>::loaded() { Meta::<C>::enter_alone() } else { None };
     if !native_changed && RECORDS.with(|r| r.borrow().ptr_eq(&saved.records)) {
@@ -2258,7 +2254,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         adds_native: None,
         tasks: Vec::new(),
         const_inits: Vec::new(),
-        realization_snapshots: FxHashMap::default(),
         eval_envs: Vec::new(),
         eval_envs_held: Vec::new(),
         term_states: Default::default(),
@@ -4413,7 +4408,6 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
-    rt.host.realization_snapshots.clear();
     rt.host.section_vars = None;
     rt.host.open_decls_cache = None;
     rt.host.outer_scopes.clear();
@@ -4474,7 +4468,6 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
-    rt.host.realization_snapshots.clear();
     rt.host.info_lasting_exprs.clear();
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
@@ -4534,7 +4527,6 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
-    rt.host.realization_snapshots.clear();
     rt.host.info_lasting_exprs.clear();
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
@@ -8879,10 +8871,10 @@ impl<C: Core> Elab<C> {
         if !self.realizing.is_empty() { return; }
         // An asynchronous proof's entry stays in its branch's local state; the main branch's is everyone's.
         if self.async_proof {
-            let branches = self.proof_mod_uses.entry((module, exported, meta)).or_default();
+            let branches = self.command.proof_mod_uses.entry((module, exported, meta)).or_default();
             if !branches.contains(&self.decl_name) { branches.push(self.decl_name); }
         } else {
-            self.proof_mod_uses.remove(&(module, exported, meta));
+            self.command.proof_mod_uses.remove(&(module, exported, meta));
         }
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
@@ -8897,7 +8889,7 @@ impl<C: Core> Elab<C> {
     /// Whether the module's `extraModUses` has the entry in the local state of the current branch
     /// (`getState (asyncMode := .local)`): not when only other branches' asynchronous proofs recorded it.
     fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
-        if let Some(branches) = self.proof_mod_uses.get(&(module, exported, is_meta))
+        if let Some(branches) = self.command.proof_mod_uses.get(&(module, exported, is_meta))
             && !(self.async_proof && branches.contains(&self.decl_name))
         {
             return Ok(false);

@@ -197,6 +197,8 @@ impl View {
         view
     }
     pub(super) fn swap(&mut self, exts: &mut Exts) {
+        // Realization counts and environment revisions are local to the selected frame.
+        exts.realized_view = None;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
         fields!(base, envs, current_epoch, frames_epoch, forwarded_prefix, forwarded_exts, added_at, consts, dependency_layer, layers_ready,
             main_module, order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
@@ -989,6 +991,8 @@ pub(in crate::elab::lean_meta) fn with_lint_scope<C: Core, T>(
     elab.module_file = ctx.module_file;
     elab.realization_barriers = barriers;
     elab.begin_command_records();
+    // The setup installs the command state captured with this environment, including
+    // declaration-time realization visibility.
     setup(&mut elab, rt.elab());
     let result = rt.with_replaced_elab(&mut elab, |rt| {
         let mut view = initial_view;

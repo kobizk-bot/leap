@@ -101,7 +101,7 @@ pub(super) struct EnvSaved {
     marked_meta: usize,
     effects: (usize, usize, usize, usize),
     realized: usize,
-    eqn_thm_owner: im::HashMap<crate::name::Name, crate::name::Name>,
+    eqn_thm_owner: super::PersistentMap<Name, Name>,
 }
 
 /// An overloaded alternative's state (Lean's `observing`): its metavariable assignments, pending problems, level
@@ -414,6 +414,29 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         self.restore_hint_scopes(s);
+        self.restore_environment_storage(s);
+        self.command.eqn_thm_owner = s.eqn_thm_owner.clone();
+        self.command.marked_meta.truncate(s.marked_meta);
+        let mut undone = Vec::new();
+        while self.realized_undo.len() > s.realized {
+            let super::RealizationUndo { name: n, branch, asynchronous, .. } = self.realized_undo.pop().expect("a realization mark past the checkpoint");
+            if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
+            if asynchronous { self.command.async_realized.insert(n); } else { self.command.async_realized.remove(&n); }
+            undone.push(n);
+        }
+        // A realization the restore took back with its constant is realized again by the next request. One whose
+        // constant the engine keeps (an asynchronous proof's, made in its realization context) stays memoized, as
+        // Lean's realization context outlives the environment's restore: the next request replays it.
+        for n in undone {
+            if self.m.find(n).is_none() {
+                self.command.dropped_realized.insert(n);
+            }
+        }
+    }
+
+    /// Roll back installed declarations and records. An editor restart replaces all command
+    /// roots at once, whereas a term alternative only rewinds its environment effects.
+    fn restore_environment_storage(&mut self, s: &EnvSaved) {
         self.restore_command_aux_commits(s.command_aux_commits);
         let dropped_aux: Vec<Name> = self.aux_decls[s.aux_decls.min(self.aux_decls.len())..]
             .iter()
@@ -430,35 +453,18 @@ impl<C: Core> Elab<C> {
             let entry = self.aux_restore.pop().expect("an entry past the saved length");
             if entry.suspended.is_none() { self.undo_aux(entry.restore); }
         }
-        self.command.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.new_entries.truncate(s.entries);
         self.new_entries.restore_visibility(&s.layers.0);
         self.effects.entries.restore_visibility(&s.layers.1);
         self.compile_queue.truncate(s.compiled_groups);
         self.inline_marks.truncate(s.inline_marks);
         self.implemented_by.truncate(s.implemented_by);
-        self.command.marked_meta.truncate(s.marked_meta);
         self.effects.consts.truncate(s.effects.0);
         self.effects.entries.truncate(s.effects.1);
         self.effects.parser.truncate(s.effects.2);
         self.effects.commands.truncate(s.effects.3);
-        let mut undone = Vec::new();
-        while self.realized_undo.len() > s.realized {
-            let super::RealizationUndo { name: n, branch, asynchronous, .. } = self.realized_undo.pop().expect("a realization mark past the checkpoint");
-            if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
-            if asynchronous { self.command.async_realized.insert(n); } else { self.command.async_realized.remove(&n); }
-            undone.push(n);
-        }
         let aux = self.m.aux_len();
         let native_restored = self.m.restore_environment(&s.environment);
-        // A realization the restore took back with its constant is realized again by the next request. One whose
-        // constant the engine keeps (an asynchronous proof's, made in its realization context) stays memoized, as
-        // Lean's realization context outlives the environment's restore: the next request replays it.
-        for n in undone {
-            if self.m.find(n).is_none() {
-                self.command.dropped_realized.insert(n);
-            }
-        }
         if native_restored {
             self.simp_const_thms.clear();
             self.simp_const_thms_decl.clear();
@@ -486,16 +492,14 @@ impl<C: Core> Elab<C> {
         self.command_aux_name_idx = s.command_aux_name_idx;
         self.module_records.truncate(s.module_records_len);
         self.new_namespaces = s.new_namespaces.clone();
-        self.decl_kernel.clear();
-        self.decl_kernel_seq = 0;
-        self.sorry_marker_decls.clear();
-        self.task_had_err_or_sorry = false;
+        self.clear_command_tasks();
         self.refused_consts = s.refused_consts.clone();
 
-        // Unwind the discarded suffix against its own roots. In particular, a realization
-        // undone here must not leave a dropped name in the editor's saved command.
-        self.restore_env(&s.env);
+        self.restore_environment_storage(&s.env);
+        self.realized_undo.clear();
+        self.branch_realized.clear();
         self.command.resume(&s.command);
+        super::lean_meta::retain_declared_realizations::<C>(&self.command.realizations_enabled);
         self.command.scope.sync(&mut self.m);
 
         // Re-apply active scope options over project options.
@@ -519,8 +523,6 @@ impl<C: Core> Elab<C> {
         self.messages = Default::default();
         // The task logs and proof trees a rolled-back command left for its end are gone with it.
         self.task_logs.clear();
-        self.task_had_err_or_sorry = false;
-        self.sorry_marker_decls.clear();
         self.info.lazy.clear();
         self.suppress_elab_errors = false;
     }

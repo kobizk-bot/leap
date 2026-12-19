@@ -716,10 +716,8 @@ pub struct Elab<C: Core> {
     /// The constants added on a branch of their own (realizations, an asynchronous theorem and its
     /// auxiliaries), whose name prefixes do not become namespaces: the branch's namespace registrations are not kept.
     pub(in crate::elab) branch_decls: rustc_hash::FxHashSet<Name>,
-    /// Each realization an asynchronous proof made, in order, and how many of them the frontend linters of the commands
-    /// before took (`lint_realized`).
-    async_log: Vec<Name>,
-    async_linted: usize,
+    /// Realizations of the current command's proof branches waiting for their linter.
+    pub(super) unlinted_realizations: rustc_hash::FxHashSet<Name>,
     /// While a command's frontend linters run: the realizations its asynchronous proofs made. A linter runs Lean code
     /// in a tactic's `ContextInfo`, the proof's environment, which holds them: Lean's `realizeConst` finds them there.
     pub(in crate::elab) linter_realized: rustc_hash::FxHashSet<Name>,
@@ -731,7 +729,6 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realization_local_consts: rustc_hash::FxHashSet<Name>,
     pub(in crate::elab) realization_matcher_skip: (usize, usize),
     pub(in crate::elab) realization_aux_lemma_skip: (usize, usize),
-    pub(in crate::elab) realization_snap: rustc_hash::FxHashMap<Name, (usize, usize)>,
     /// The command's constants Lean code declared again after going back from the environment of their earlier
     /// constant (`supersede_hidden`).
     pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
@@ -762,10 +759,6 @@ pub struct Elab<C: Core> {
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
-    /// The `extraModUses` entries only asynchronous proofs recorded, with the declarations whose proofs did: the
-    /// extension's local state of the main branch, and of every other proof branch, does not have them, though the
-    /// module exports them (`asyncMode := .sync`).
-    pub(in crate::elab) proof_mod_uses: rustc_hash::FxHashMap<(Name, bool, bool), smallvec::SmallVec<[Name; 1]>>,
     /// The command's heartbeat budget's start while an asynchronous proof runs on a budget of its own, which the command
     /// does not count, as the proof's task counts its heartbeats on its own thread (`wrapAsyncAsSnapshot`).
     pub(crate) command_heartbeats: Option<u64>,
@@ -1068,15 +1061,13 @@ impl<C: Core> Elab<C> {
             aux_name_parents: Vec::new(),
             decl_attrs: false,
             branch_decls: Default::default(),
-            async_log: Vec::new(),
-            async_linted: 0,
+            unlinted_realizations: Default::default(),
             linter_realized: Default::default(),
             branch_realized: Default::default(),
             in_imported_realization: false,
             realization_local_consts: Default::default(),
             realization_matcher_skip: (0, 0),
             realization_aux_lemma_skip: (0, 0),
-            realization_snap: rustc_hash::FxHashMap::default(),
             superseded: Default::default(),
             abandoned_theorem: None,
             refused_consts: Vec::new(),
@@ -1088,7 +1079,6 @@ impl<C: Core> Elab<C> {
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
-            proof_mod_uses: Default::default(),
             command_heartbeats: None,
             arith_atom_zeta: None,
             in_example: false,
@@ -3106,6 +3096,8 @@ pub(in crate::elab) struct RealizationUndo {
 pub(in crate::elab) struct Realization {
     pub(in crate::elab) consts: std::rc::Rc<[Name]>,
     records: std::rc::Rc<[RealizationRecord]>,
+    /// Lean's realization result includes the snapshot task replayed with its constants.
+    snapshot: Option<lean_rt::obj::Obj>,
 }
 
 #[derive(Clone)]
@@ -3152,7 +3144,7 @@ impl<C: Core> Elab<C> {
 
     /// The realization keyed on `key` made what the module's lists gained since `start`, with the constants of the
     /// memoized realizations its nested requests found: memoized for every later request, whichever branch makes it.
-    pub(in crate::elab) fn memoize_realization(&mut self, key: Name, start: RealizationStart) {
+    pub(in crate::elab) fn memoize_realization(&mut self, key: Name, start: RealizationStart, snapshot: Option<lean_rt::obj::Obj>) {
         let mut seen = rustc_hash::FxHashSet::default();
         let consts: std::rc::Rc<[Name]> = self.replayed.get(start.replayed..).unwrap_or_default().iter().copied()
             .chain(self.effects.consts.get(start.consts..).unwrap_or_default().iter().map(|c| c.name))
@@ -3164,7 +3156,7 @@ impl<C: Core> Elab<C> {
             .chain(self.new_entries.visible_since(start.pending).cloned().map(RealizationRecord::Pending))
             .collect();
         self.command.realized_consts.extend(consts.iter().copied());
-        self.command.realized_by.insert(key, Realization { consts, records });
+        self.command.realized_by.insert(key, Realization { consts, records, snapshot });
     }
 
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their

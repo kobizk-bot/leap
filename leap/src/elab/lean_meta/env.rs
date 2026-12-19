@@ -13452,10 +13452,12 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     }
     // The memoized realization, replayed into the caller's environment: its constants and records are the ones the
     // first request made, whichever branch asks.
-    if let Some(made) = rt.elab().memoized_realization(n) {
+    if let Some(memo) = rt.elab().memoized_realization(n) {
+        let made = memo.consts.clone();
+        let snapshot = memo.snapshot.clone();
         replayed_constants(rt, &made, core_state)?;
         // What the realization logged, reported to this request as to the first.
-        if let Some(task) = rt.host.realization_snapshots.get(&n).cloned() {
+        if let Some(task) = snapshot {
             let replayed = lean_rt::calls::replay_realization_snapshot(rt, core_state.get_owned(), task)?;
             core_state.update_in_place(rt, |_, _| Ok((replayed, ())))?;
         }
@@ -13521,6 +13523,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let r: R<Obj> = rt.apply_obj(realize, args);
     rt.elab().realizing_env_len.pop();
     rt.elab().realizing.pop();
+    let mut snapshot = None;
     let ended = lean_rt::calls::end_realization_state(rt, outer.clone(), core_state.get_owned(), call.core_context.to_owned(), Erased);
     let r = (|| {
         match ended {
@@ -13529,7 +13532,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
                 update_state_environment(rt, core_state, |_, env| replace_field(env, 4, outer_async_ctx))?;
                 lean_rt::calls::realization_snapshot(rt, outer.borrow(), s.borrow()).and_then(|task| {
                     if let Some(t) = task.borrow().get() {
-                        rt.host.realization_snapshots.insert(n, t.to_owned());
+                        snapshot = Some(t.to_owned());
                     }
                     r
                 })
@@ -13583,7 +13586,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     drop(env0);
     // The realization's constants and records, the metadata just taken among them, are its memo.
     if realized {
-        rt.elab().memoize_realization(n, start);
+        rt.elab().memoize_realization(n, start, snapshot);
         let e = rt.elab();
         let made = e.command.realized_by[&n].consts.clone();
         for &m in made.iter() {

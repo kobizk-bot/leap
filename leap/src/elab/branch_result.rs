@@ -42,6 +42,9 @@ impl BranchRealizationMemo {
             index
         };
         let entries = e.command.realized_by.iter().map(|(&key, realization)| {
+            if realization.snapshot.is_some() {
+                return Err("realization has a runtime-local snapshot task".to_string());
+            }
             let records = realization.records.iter().map(|entry| {
                 let (installed, record) = match entry {
                     super::RealizationRecord::Installed(record) => (true, record),
@@ -49,8 +52,8 @@ impl BranchRealizationMemo {
                 };
                 (installed, record.to_json(&e.m.st.names))
             }).collect();
-            (name(key), realization.consts.iter().copied().map(&mut name).collect(), records)
-        }).collect();
+            Ok((name(key), realization.consts.iter().copied().map(&mut name).collect(), records))
+        }).collect::<Result<Vec<_>, _>>()?;
         let realized = e.command.realized_consts.iter().copied().map(&mut name).collect();
         let async_realized = e.command.async_realized.iter().copied().map(&mut name).collect();
         let branch_realized = e.branch_realized.iter().copied().map(&mut name).collect();
@@ -82,6 +85,7 @@ impl BranchRealizationMemo {
                 })
             }).collect::<Result<Vec<_>, _>>()?;
             e.command.realized_by.insert(at(key), super::Realization {
+                snapshot: None,
                 consts: consts.into_iter().map(at).collect(), records: records.into(),
             });
         }
@@ -159,7 +163,7 @@ enum BranchMatcherKind {
 
 impl BranchNativeLists {
     fn capture(st: &Store, matchers: &[super::matcher::ModuleMatcher], aux: &[super::AuxLemma],
-        eqn_thm_owner: &im::HashMap<Name, Name>) -> Self {
+        eqn_thm_owner: &super::PersistentMap<Name, Name>) -> Self {
         use super::matcher::ModuleMatcherKind;
         let roots = TermRoots {
             names: matchers.iter().map(|entry| entry.name)
@@ -271,7 +275,7 @@ impl BranchModuleDelta {
         constants: &[(crate::env::Const, Exported)],
         records: &[(RecordLayer, Record)],
     ) -> Self {
-        Self::capture_with_aux(st, constants, &[], records, &[], &[], &im::HashMap::new())
+        Self::capture_with_aux(st, constants, &[], records, &[], &[], &Default::default())
     }
 
     fn capture_with_aux(
@@ -281,7 +285,7 @@ impl BranchModuleDelta {
         records: &[(RecordLayer, Record)],
         matchers: &[super::matcher::ModuleMatcher],
         aux_lemmas: &[super::AuxLemma],
-        eqn_thm_owner: &im::HashMap<Name, Name>,
+        eqn_thm_owner: &super::PersistentMap<Name, Name>,
     ) -> Self {
         let wire = crate::build::write::Writer::transport(
             st,
@@ -487,6 +491,7 @@ mod tests {
         let key = main.m.st.names.of("Proof.memo");
         let made = main.m.st.names.of("Proof.memo.eq_1");
         main.command.realized_by.insert(key, super::super::Realization {
+            snapshot: None,
             consts: vec![made].into(),
             records: vec![super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, made)),
                 super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, made))].into(),

@@ -245,7 +245,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `realizeConst` of `n`, begun at `start`, done: memoized, on the branch, and the caller's generator moves
     /// past a child (`wrapAsyncAsSnapshot`).
     pub(in crate::elab) fn realized_on_branch(&mut self, n: Name, start: crate::elab::RealizationStart) {
-        self.memoize_realization(n, start);
+        self.memoize_realization(n, start, None);
         let made = self.command.realized_by[&n].consts.clone();
         self.bind_native_realization(&made);
         self.merge_realized(n, &made);

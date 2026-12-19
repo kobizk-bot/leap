@@ -1,6 +1,17 @@
 import Fixture.Dep
+import Lean.Elab.Tactic.BuiltinTactic
+
+def originalPrefix : Nat := 0
 
 def fixtureBase : Nat := 1
+
+run_meta do
+  let env ← Lean.getEnv
+  unless env.areRealizationsEnabledForConst `fixtureBase do
+    throwError "expected a declaration-time context"
+  let seen := env.realizationEnvContains `fixtureBase `originalPrefix
+  unless seen == env.contains `originalPrefix do
+    throwError "realization used the discarded declaration"
 
 def fixtureNext (n : Nat) : Nat := n + fixtureBase
 
