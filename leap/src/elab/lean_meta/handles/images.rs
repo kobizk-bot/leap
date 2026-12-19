@@ -1,11 +1,12 @@
 //! Membership in immutable object images, with the last image, unmapped gap, and a direct-mapped interval cache.
 #![forbid(unsafe_code)]
 
-const CACHE_SIZE: usize = 256;
+const CACHE_SIZE: usize = 64;
 const CACHE_MASK: usize = CACHE_SIZE - 1;
 
 pub(super) struct ImageRanges {
     generation: usize,
+    startup_pack: Option<(usize, usize)>,
     exports: Vec<(usize, usize)>,
     ranges: Vec<(usize, usize)>,
     /// Last hit and miss `(lo, len)` intervals: `address.wrapping_sub(lo) < len` is a single branch.
@@ -15,19 +16,20 @@ pub(super) struct ImageRanges {
     /// Empty slots hold `(0, 0)` so `address.wrapping_sub(0) < 0` is always false.
     table: [(usize, usize); CACHE_SIZE],
     /// Bit `s` is set iff `table[s]` is a mapped (hit) interval rather than an unmapped gap (miss).
-    inside: [u64; CACHE_SIZE / 64],
+    inside: u64,
 }
 
 impl Default for ImageRanges {
     fn default() -> Self {
         Self {
             generation: 0,
+            startup_pack: None,
             exports: Vec::new(),
             ranges: Vec::new(),
             hit: (0, 0),
             miss: (0, 0),
             table: [(0, 0); CACHE_SIZE],
-            inside: [0; CACHE_SIZE / 64],
+            inside: 0,
         }
     }
 }
@@ -35,21 +37,32 @@ impl Default for ImageRanges {
 impl ImageRanges {
     #[inline(always)]
     fn slot(address: usize) -> usize {
-        ((address >> 12) ^ (address >> 20)) & CACHE_MASK
+        ((address >> 12) ^ (address >> 18)) & CACHE_MASK
     }
 
     fn clear_cache(&mut self) {
         self.hit = (0, 0);
         self.miss = (0, 0);
         self.table = [(0, 0); CACHE_SIZE];
-        self.inside = [0; CACHE_SIZE / 64];
+        self.inside = 0;
     }
 
     pub(super) fn update(&mut self, images: &lean_rt::images::Images) {
         let generation = images.generation();
-        if self.generation == generation { return; }
+        let pack = crate::elab::lean_meta::startup_pack_range();
+        if self.generation == generation && self.startup_pack == pack { return; }
         self.ranges.clear();
         self.generation = images.mapped_ranges(&mut self.ranges);
+        self.startup_pack = pack;
+        if let Some((begin, size)) = pack && size > 0 {
+            let raw_end = begin.saturating_add(size);
+            let end = if begin != 0 && begin & 4095 == 0 {
+                raw_end.checked_next_multiple_of(4096).unwrap_or(raw_end)
+            } else {
+                raw_end
+            };
+            self.ranges.push((begin, end));
+        }
         self.sort_ranges();
     }
 
@@ -113,7 +126,7 @@ impl ImageRanges {
         let s = Self::slot(address);
         let entry = self.table[s];
         if address.wrapping_sub(entry.0) < entry.1 {
-            let hit = (self.inside[s >> 6] >> (s & 63)) & 1 != 0;
+            let hit = (self.inside >> s) & 1 != 0;
             if hit {
                 self.hit = entry;
             } else {
@@ -127,7 +140,7 @@ impl ImageRanges {
             let entry = (r.0, r.1 - r.0);
             self.hit = entry;
             self.table[s] = entry;
-            self.inside[s >> 6] |= 1u64 << (s & 63);
+            self.inside |= 1u64 << s;
             true
         } else {
             let lo = if i == 0 { 0 } else { self.ranges[i - 1].1 };
@@ -135,7 +148,7 @@ impl ImageRanges {
             let entry = (lo, hi - lo);
             self.miss = entry;
             self.table[s] = entry;
-            self.inside[s >> 6] &= !(1u64 << (s & 63));
+            self.inside &= !(1u64 << s);
             false
         }
     }
