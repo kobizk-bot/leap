@@ -28,3 +28,18 @@ initialize customFullScope : ScopedEnvExtension Nat Nat Nat ←
     importGlobals := fun _ => pure 7
     finalizeImport := fun n => n * 2
   }
+
+initialize independent : SimplePersistentEnvExtension Nat Nat ←
+  registerSimplePersistentEnvExtension {
+    name := `Independent.moduleSummary
+    addEntryFn := Nat.add
+    addImportedFn := mkStateFromImportedEntries Nat.add 0
+  }
+
+initialize summarized : SimpleScopedEnvExtension Nat Nat ←
+  registerSimpleScopedEnvExtensionWithSummaries (ι := Nat) {
+    name := Lean.addMacroScope `Example `total 42
+    initial := 0
+    addEntry := Nat.add
+  } (fun _ es => 100 + es.sum)
+    (fun s inputs => pure <| inputs.foldl (fun n p => n + p.1.getD 0) s)
