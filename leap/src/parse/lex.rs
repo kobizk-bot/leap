@@ -270,7 +270,7 @@ impl<'a> Lexer<'a> {
         }
     }
     /// A string literal's rest from `i`, after its opening `"` at `start`.
-    fn str_lit(&self, mut i: usize, start: usize) -> R<usize> {
+    pub(super) fn str_lit(&self, mut i: usize, start: usize) -> R<usize> {
         loop {
             let Some(c) = self.get(i) else { return Self::err(start, "unterminated string literal") };
             i += c.len_utf8();
@@ -345,20 +345,21 @@ impl<'a> Lexer<'a> {
             }
         }
     }
-    /// A numeral from `start` (Lean's `numberFnAux`): binary, octal, hexadecimal, decimal or scientific.
-    fn number(&self, start: usize) -> R<Tok> {
+    /// A numeral from `start` (Lean's `numberFnAux`): binary, octal, hexadecimal, decimal or scientific,
+    /// without consuming trailing whitespace.
+    pub(super) fn number_end(&self, start: usize) -> R<(Kind, usize)> {
         let dec: fn(char) -> bool = |c| c.is_ascii_digit();
         if self.get(start) == Some('0') {
             match self.get(start + 1) {
-                Some('b' | 'B') => return self.mk(Kind::Num, start, self.take_digits(start + 2, |c| c == '0' || c == '1', true)?),
-                Some('o' | 'O') => return self.mk(Kind::Num, start, self.take_digits(start + 2, |c| ('0'..='7').contains(&c), true)?),
-                Some('x' | 'X') => return self.mk(Kind::Num, start, self.take_digits(start + 2, |c| c.is_ascii_hexdigit(), true)?),
+                Some('b' | 'B') => return Ok((Kind::Num, self.take_digits(start + 2, |c| c == '0' || c == '1', true)?)),
+                Some('o' | 'O') => return Ok((Kind::Num, self.take_digits(start + 2, |c| ('0'..='7').contains(&c), true)?)),
+                Some('x' | 'X') => return Ok((Kind::Num, self.take_digits(start + 2, |c| c.is_ascii_hexdigit(), true)?)),
                 _ => {}
             }
         }
         let i = self.take_digits(start + 1, dec, false)?;
         match self.get(i) {
-            Some('.') if self.get(i + 1) == Some('.') => self.mk(Kind::Num, start, i),
+            Some('.') if self.get(i + 1) == Some('.') => Ok((Kind::Num, i)),
             Some('.' | 'e' | 'E') => {
                 // The optional fraction, then the optional exponent.
                 let (mut i, bare_dot) = if self.get(i) == Some('.') {
@@ -382,10 +383,16 @@ impl<'a> Lexer<'a> {
                     }
                     _ => {}
                 }
-                self.mk(Kind::Scientific, start, i)
+                Ok((Kind::Scientific, i))
             }
-            _ => self.mk(Kind::Num, start, i),
+            _ => Ok((Kind::Num, i)),
         }
+    }
+
+    /// A numeral from `start` (Lean's `numberFnAux`): binary, octal, hexadecimal, decimal or scientific.
+    fn number(&self, start: usize) -> R<Tok> {
+        let (kind, stop) = self.number_end(start)?;
+        self.mk(kind, start, stop)
     }
 }
 
