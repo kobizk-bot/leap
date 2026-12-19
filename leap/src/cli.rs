@@ -5508,8 +5508,8 @@ impl Workspace {
     }
 
     /// The archives `leap cache get` fetches: the workspace's dependency packages' keys ([`Workspace::package_keys`]), a
-    /// package after those it depends on, each with whether it is the package whose closure is the workspace's whole
-    /// dependency set, whose archive alone brings what a build derives from that set.
+    /// package after those it depends on, each with whether it is the package whose closure is the least to hold the
+    /// workspace's whole dependency set, whose archive alone brings what a build derives from that set.
     fn archive_keys(&self, plan: &Plan) -> Vec<(String, crate::artifact::Hash, bool)> {
         let mut keys: Vec<(String, crate::artifact::Hash, std::collections::BTreeSet<String>)> = self.package_keys(plan).into_iter()
             .map(|(p, k)| { let closure = self.package_closure(plan, &p); (p, k, closure) }).collect();
@@ -5519,7 +5519,13 @@ impl Workspace {
         // manifest pins, which a workspace importing its dependencies builds.
         let mut set: std::collections::BTreeSet<String> = plan.dependencies().iter().filter_map(|m| m.package.clone()).collect();
         if set.is_empty() { set = keys.iter().map(|(p, _, _)| p.clone()).collect(); }
-        keys.into_iter().map(|(p, k, closure)| { let top = closure == set; (p, k, top) }).collect()
+        // The top package: the one whose closure holds the set and the fewest other packages (those its manifest pins and
+        // the workspace imports none of, such as Mathlib's Cli), when no other's is as small.
+        let covering: Vec<usize> = (0..keys.len()).filter(|&i| keys[i].2.is_superset(&set)).collect();
+        let least = covering.iter().map(|&i| keys[i].2.len()).min();
+        let tops: Vec<usize> = covering.into_iter().filter(|&i| Some(keys[i].2.len()) == least).collect();
+        let top = (tops.len() == 1).then(|| tops[0]);
+        keys.into_iter().enumerate().map(|(i, (p, k, _))| (p, k, Some(i) == top)).collect()
     }
 
     /// The dependency package `package` and the packages it depends on, transitively: those its own manifest pins and

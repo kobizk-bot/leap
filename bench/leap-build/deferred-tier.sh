@@ -63,9 +63,18 @@ cp "$repo/bench/leap-build/root/lean-toolchain" "$work/base/"
 git -C "$work/base" init -q -b main
 git -C "$work/base" add -A
 git -C "$work/base" -c user.name=t -c user.email=t@t commit -qm base
+# A git package Dep requires and nothing imports, as Mathlib requires Cli: Dep's closure holds more than the workspace's
+# dependency set, and Dep's archive still brings what a build derives from that set.
+mkdir -p "$work/extra"
+printf 'import Lake\nopen Lake DSL\n\npackage extra\n\nlean_lib Extra\n' > "$work/extra/lakefile.lean"
+printf 'def Extra.zero : Nat := 0\n' > "$work/extra/Extra.lean"
+cp "$repo/bench/leap-build/root/lean-toolchain" "$work/extra/"
+git -C "$work/extra" init -q -b main
+git -C "$work/extra" add -A
+git -C "$work/extra" -c user.name=t -c user.email=t@t commit -qm extra
 # The dependency, a git package on Base: a theorem whose proof only reading its value needs, and a definition.
 mkdir -p "$work/dep/Dep"
-printf 'import Lake\nopen Lake DSL\n\npackage dep\n\nrequire base from git "%s" @ "main"\n\nlean_lib Dep\n' "$work/base" > "$work/dep/lakefile.lean"
+printf 'import Lake\nopen Lake DSL\n\npackage dep\n\nrequire base from git "%s" @ "main"\nrequire extra from git "%s" @ "main"\n\nlean_lib Dep\n' "$work/base" "$work/extra" > "$work/dep/lakefile.lean"
 printf 'import Base\n\ndef Dep.val : Nat := 40 + Base.one\n\ntheorem Dep.val_pos : 0 < Dep.val := by decide\n' > "$work/dep/Dep/Basic.lean"
 printf 'import Dep.Basic\n\ntheorem Dep.thm : Dep.val + 1 = 42 := by decide\n' > "$work/dep/Dep.lean"
 cp "$repo/bench/leap-build/root/lean-toolchain" "$work/dep/"
