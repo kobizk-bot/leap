@@ -5,7 +5,7 @@
 //! definitions.
 use super::engine::{Behavior, Category, Ctx, Graph, Kinds, LeanParser, P, PInfo, Pid, Scope, Scoped, St, Tables};
 use super::eval::{Eval, Head, Memo, NsScope, V};
-use super::flat_parsers::FlatParsers;
+use super::flat_parsers::{FlatParsers, PView};
 use super::state::{Entry, Export, Import, name_in};
 use super::tokens::TokenTable;
 use crate::env::Env;
@@ -1428,6 +1428,36 @@ impl Parsers {
     /// The parser declaration `d`, which could not be read where Lean does not run (a builtin table), read as a parser
     /// written in Lean: its unsupported node becomes the Lean parser's alias. A failure is recorded, so that a parse
     /// reaching it reports it unsupported.
+    pub fn bind_lean_pid(&mut self, src: &mut Src, pid: Pid) -> Result<(), (Name, String)> {
+        if let PView::Lean(h, _, _) = self.g.node_view(pid)
+            && h != super::engine::UNBOUND_LEAN_HANDLE
+        {
+            return Ok(());
+        }
+        if self.g.is_lean_bind_failed(pid) {
+            return Ok(());
+        }
+        let Some((parser, args)) = self.g.pending_lean_bind(pid).cloned() else {
+            let decl = match self.g.node_view(pid) {
+                PView::Lean(_, d, _) => d,
+                _ => Name::ANON,
+            };
+            let err = format!("missing binding entry for cached Lean parser {}", src.names().display(decl));
+            self.g.mark_lean_bind_failed(pid, err.clone());
+            return Err((decl, err));
+        };
+        match src.lean_eval(parser, &args, &mut self.g) {
+            Ok((h, _)) => {
+                self.g.set_lean_handle(pid, h);
+                Ok(())
+            }
+            Err(e) => {
+                self.g.mark_lean_bind_failed(pid, e.clone());
+                Err((parser.name(), e))
+            }
+        }
+    }
+
     pub fn read_in_lean(&mut self, src: &mut Src, d: Name) -> R<()> {
         let holes = self.g.unsupported_decl_holes(d);
         let r = self.eval(src, |e| e.lean_parser(d, Vec::new()));

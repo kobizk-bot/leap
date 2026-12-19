@@ -338,6 +338,11 @@ impl Kinds {
     }
 }
 
+/// Sentinel handle for a cached `P::Lean` node whose runtime parser has not been bound in this process yet.
+/// Prevents an unloaded dependency parser from ever aliasing a stale handle index from the process that saved
+/// `parsers-base-*.bin`.
+pub(super) const UNBOUND_LEAN_HANDLE: u32 = u32::MAX;
+
 /// The parsers: nodes, and their infos once computed.
 #[derive(Default)]
 pub struct Graph {
@@ -345,6 +350,10 @@ pub struct Graph {
     pub(super) nodes: Vec<P>,
     overrides: FxHashMap<Pid, P>,
     lean_handles: FxHashMap<Pid, u32>,
+    /// Cached `P::Lean` applications left unbound at startup so they can bind on demand if invoked.
+    pending_lean_binds: FxHashMap<Pid, (LeanParser, Vec<Pid>)>,
+    /// Cached `P::Lean` nodes whose on-demand binding failed in this process, preventing infinite parse retries.
+    lean_bind_errors: FxHashMap<Pid, String>,
     infos: FxHashMap<Pid, Rc<PInfo>>,
     invalidated_infos: FxHashSet<Pid>,
     /// The Lean functions parsers take as arguments.
@@ -366,6 +375,8 @@ pub struct Graph {
     lane_mode: bool,
     lane_nodes: Vec<P>,
     lane_overrides: FxHashMap<Pid, P>,
+    lane_lean_handles: FxHashMap<Pid, u32>,
+    lane_lean_bind_errors: FxHashMap<Pid, String>,
     lane_infos: FxHashMap<Pid, Option<Rc<PInfo>>>,
     lane_closures: Vec<V>,
     lane_decls: FxHashMap<Name, Option<Pid>>,
@@ -378,7 +389,13 @@ pub struct Graph {
 
 impl Graph {
     pub(super) fn from_flat(flat: FlatParsers, lean_apps: FxHashMap<(LeanParser, Vec<Pid>), Pid>) -> Self {
-        Self { flat: Some(flat), lean_apps, ..Self::default() }
+        let mut lean_handles = FxHashMap::default();
+        let mut pending_lean_binds = FxHashMap::default();
+        for (key, &p) in &lean_apps {
+            lean_handles.insert(p, UNBOUND_LEAN_HANDLE);
+            pending_lean_binds.insert(p, key.clone());
+        }
+        Self { flat: Some(flat), lean_handles, pending_lean_binds, lean_apps, ..Self::default() }
     }
 
     pub(super) fn swap_flat(&mut self, flat: FlatParsers, live_lean_handles: FxHashMap<Pid, u32>) {
@@ -386,6 +403,10 @@ impl Graph {
         self.nodes = Vec::new();
         self.overrides.clear();
         self.overrides.shrink_to_fit();
+        self.pending_lean_binds.retain(|p, _| live_lean_handles.get(p) == Some(&UNBOUND_LEAN_HANDLE));
+        self.lean_bind_errors.clear();
+        self.lane_lean_handles.clear();
+        self.lane_lean_bind_errors.clear();
         self.lean_handles = live_lean_handles;
         self.infos = FxHashMap::default();
         self.invalidated_infos = FxHashSet::default();
@@ -397,6 +418,13 @@ impl Graph {
     }
 
     pub(super) fn set_lean_handle(&mut self, id: Pid, h: u32) {
+        if self.lane_mode {
+            self.lane_lean_handles.insert(id, h);
+            if h != UNBOUND_LEAN_HANDLE {
+                self.lane_lean_bind_errors.remove(&id);
+            }
+            return;
+        }
         let base_len = self.base_node_len();
         if (id as usize) < base_len {
             if let Some(P::Lean(old, _, _)) = self.overrides.get_mut(&id) {
@@ -408,6 +436,39 @@ impl Graph {
             let P::Lean(old, _, _) = &mut self.nodes[id as usize - base_len] else { panic!("cached Lean parser node") };
             *old = h;
         }
+        if h != UNBOUND_LEAN_HANDLE {
+            self.pending_lean_binds.remove(&id);
+            self.lean_bind_errors.remove(&id);
+        }
+    }
+
+    pub(super) fn mark_lean_app_pending(&mut self, id: Pid, key: (LeanParser, Vec<Pid>)) {
+        self.pending_lean_binds.insert(id, key);
+    }
+
+    pub(super) fn pending_lean_bind(&self, id: Pid) -> Option<&(LeanParser, Vec<Pid>)> {
+        self.pending_lean_binds.get(&id)
+    }
+
+    pub(super) fn mark_lean_bind_failed(&mut self, id: Pid, err: String) {
+        if self.lane_mode {
+            self.lane_lean_bind_errors.insert(id, err);
+        } else {
+            self.lean_bind_errors.insert(id, err);
+        }
+    }
+
+    pub(super) fn lean_bind_error(&self, id: Pid) -> Option<&str> {
+        if !self.lane_lean_bind_errors.is_empty()
+            && let Some(err) = self.lane_lean_bind_errors.get(&id)
+        {
+            return Some(err.as_str());
+        }
+        self.lean_bind_errors.get(&id).map(String::as_str)
+    }
+
+    pub(super) fn is_lean_bind_failed(&self, id: Pid) -> bool {
+        self.lean_bind_error(id).is_some()
     }
 
     #[inline]
@@ -438,20 +499,28 @@ impl Graph {
         let idx = id as usize;
         let base_len = mapped.len();
         let zygote_len = base_len + self.nodes.len();
-        if idx < zygote_len {
+        let view = if idx < zygote_len {
             if !self.lane_overrides.is_empty() && let Some(p) = self.lane_overrides.get(&id) {
-                return PView::from_p(p);
-            }
-            if idx < base_len {
+                PView::from_p(p)
+            } else if idx < base_len {
                 if !self.overrides.is_empty() && let Some(p) = self.overrides.get(&id) {
-                    return PView::from_p(p);
+                    PView::from_p(p)
+                } else {
+                    self.flat.as_ref().unwrap().node_view(id, &mapped[idx], &self.lean_handles)
                 }
-                return self.flat.as_ref().unwrap().node_view(id, &mapped[idx], &self.lean_handles);
+            } else {
+                PView::from_p(&self.nodes[idx - base_len])
             }
-            PView::from_p(&self.nodes[idx - base_len])
         } else {
             PView::from_p(&self.lane_nodes[idx - zygote_len])
+        };
+        if !self.lane_lean_handles.is_empty()
+            && let PView::Lean(_, decl, info) = view
+            && let Some(&h) = self.lane_lean_handles.get(&id)
+        {
+            return PView::Lean(h, decl, info);
         }
+        view
     }
 
     pub fn node_owned(&self, id: Pid) -> P {
@@ -1407,11 +1476,13 @@ pub struct Engine<'a> {
     pub needed: Vec<Name>,
     /// Deferred scoped parser namespaces opened by `open ... in` during this parse.
     pub needed_scoped: Vec<Name>,
+    /// Cached `P::Lean` nodes encountered before their runtime handle was bound in this process.
+    pub needed_lean_binds: Vec<Pid>,
 }
 
 impl<'a> Engine<'a> {
     pub fn new(g: &'a Graph, rt: &'a mut dyn Interp, k: &'a Kinds, src: &'a str, lines: &'a [u32], antiquot_expr: Pid) -> Engine<'a> {
-        Engine { g, mapped: g.flat_nodes(), rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new() }
+        Engine { g, mapped: g.flat_nodes(), rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new(), needed_lean_binds: Vec::new() }
     }
 
     /// Run a predicate closure; one that fails to evaluate counts as unsupported and is false.
@@ -2079,8 +2150,21 @@ impl<'a> Engine<'a> {
                 s.drop = drop;
             }
             PView::Lean(h, decl, _) => {
+                if h == UNBOUND_LEAN_HANDLE {
+                    if self.rt.runs_lean() && !self.g.is_lean_bind_failed(id) {
+                        self.needed_lean_binds.push(id);
+                        return s.mk_unexpected("parser not bound yet", true);
+                    }
+                    let m = self.g.lean_bind_error(id)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Lean parser {} is not bound", self.rt.names().display(decl)));
+                    *self.unsupported.entry(decl).or_default() += 1;
+                    s.mk_unexpected(&format!("Lean parser {}: {m}", self.rt.names().display(decl)), true);
+                    self.lean_error.get_or_insert((decl, m));
+                    return;
+                }
                 let (g, k, src, lines, ae) = (self.g, self.k, self.src, self.lines, self.antiquot_expr);
-                let (mut unsupported, mut needed, mut needed_scoped): (FxHashMap<Name, u32>, Vec<Name>, Vec<Name>) = (FxHashMap::default(), Vec::new(), Vec::new());
+                let (mut unsupported, mut needed, mut needed_scoped, mut needed_lean_binds): (FxHashMap<Name, u32>, Vec<Name>, Vec<Name>, Vec<Pid>) = (FxHashMap::default(), Vec::new(), Vec::new(), Vec::new());
                 let mut lean_error = None;
                 let mut native = |rt: &mut dyn Interp, id: Pid, input: &str, c: &Ctx, s: &mut St| {
                     let own;
@@ -2097,6 +2181,7 @@ impl<'a> Engine<'a> {
                     }
                     needed.extend(e.needed);
                     needed_scoped.extend(e.needed_scoped);
+                    needed_lean_binds.extend(e.needed_lean_binds);
                     if lean_error.is_none() { lean_error = e.lean_error; }
                 };
                 let r = self.rt.lean_run(h, src, c, s, &mut native);
@@ -2105,6 +2190,7 @@ impl<'a> Engine<'a> {
                 }
                 self.needed.extend(needed);
                 self.needed_scoped.extend(needed_scoped);
+                self.needed_lean_binds.extend(needed_lean_binds);
                 if self.lean_error.is_none() { self.lean_error = lean_error; }
                 if let Err(m) = r {
                     *self.unsupported.entry(decl).or_default() += 1;

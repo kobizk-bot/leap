@@ -1,4 +1,4 @@
-"""bench/gate/unsafe-budget.py check BASE HEAD | lower BASE HEAD | seed: the ratchet on Rust `unsafe` in the elaborator's
+"""bench/gate/unsafe-budget.py check BASE HEAD | lower BASE HEAD | lowered BASE HEAD | seed: the ratchet on Rust `unsafe` in the elaborator's
 crates (BASE and HEAD commits of the working directory's repository).
 
 bench/gate/unsafe-budget.tsv holds, per Rust file under leap/ (but the generated leap/lean-rt/src/views.rs), the
@@ -11,6 +11,8 @@ check: exits 1 naming each file of HEAD whose count is above its budget at BASE 
 lower: prints the table as BASE's, with the budget of each file whose count HEAD lowered below BASE's count lowered to
 it, files at 0 removed (land commits it when it changes). A budget above BASE's count (one the orchestrator raised ahead
 of the code) stays unless HEAD itself lowers the count; budgets are never raised this way.
+lowered: exits 1 naming, with the line HEAD's own table must have, each file whose budget `lower` lowers and HEAD's table
+does not (a pull request carries the lowering its code earns: bench/ci/job.sh's checks).
 seed: writes the table from the working tree's counts.
 """
 import re
@@ -104,14 +106,21 @@ def main():
         for f, (u, i), (bu, bi) in over:
             print(f'  {f}: {u} unsafe sites (budget {bu}), {i} raw-object idioms (budget {bi})')
         sys.exit(1 if over else 0)
-    if mode == 'lower':
+    lowered = {}
+    if mode in ('lower', 'lowered'):
         before = counts_at(sys.argv[2])
-        lowered = {}
         for f, (bu, bi) in budget.items():
             (u, i), (pu, pi) = now.get(f, (0, 0)), before.get(f, (0, 0))
             lowered[f] = (min(bu, u) if u < pu else bu, min(bi, i) if i < pi else bi)
+    if mode == 'lower':
         sys.stdout.write(render(lowered))
         return
+    if mode == 'lowered':
+        own = base(sys.argv[3])
+        missing = [(f, lowered[f]) for f in sorted(lowered) if lowered[f] != budget[f] and own.get(f, (0, 0)) != lowered[f]]
+        for f, (u, i) in missing:
+            print(f'  {f}\t{u}\t{i}' if u or i else f'  {f}: remove its line (0 and 0)')
+        sys.exit(1 if missing else 0)
     sys.exit(f'unsafe-budget.py: unknown mode {mode}')
 
 

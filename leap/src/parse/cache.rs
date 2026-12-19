@@ -195,12 +195,22 @@ pub fn load(path: &Path, st: &mut Store) -> Option<Parsers> {
 }
 
 /// Runtime parser handles belong to this process; their declarations and graph arguments are persistent.
+///
+/// A shared `parsers-base-*.bin` can hold Lean parsers from any module in the dependency set, whereas a subset
+/// build (`leap build Target`, `lake serve`) only loads the target's transitive imports into Lean's runtime.
+/// Bind every Lean parser available now (so forked lanes share its handle), and leave any unloaded parser
+/// explicitly marked `UNBOUND_LEAN_HANDLE` so it never aliases a stale handle and binds on demand if invoked.
 pub fn bind(ps: &mut Parsers, src: &mut super::parsers::Src) {
     let mut apps: Vec<_> = ps.g.lean_apps.iter().map(|(key, &p)| (key.clone(), p)).collect();
     apps.sort_by_key(|(_, p)| *p);
     for ((parser, args), p) in apps {
-        let (h, _) = src.lean_eval(parser, &args, &mut ps.g).expect("restore Lean parser");
-        ps.g.set_lean_handle(p, h);
+        match src.lean_eval(parser, &args, &mut ps.g) {
+            Ok((h, _)) => ps.g.set_lean_handle(p, h),
+            Err(_) => {
+                ps.g.set_lean_handle(p, super::engine::UNBOUND_LEAN_HANDLE);
+                ps.g.mark_lean_app_pending(p, (parser, args));
+            }
+        }
     }
 }
 
@@ -444,12 +454,13 @@ mod tests {
         assert!(!restored.g.has_unsupported_decl_hole(decl_unsup));
         assert_eq!(restored.g.info(p_unsup).tokens, vec![TokenStr::new("foo")]);
 
-        let _resaved = save(&path2, &fresh, first_name, restored);
+        let resaved = save(&path2, &fresh, first_name, restored);
+        assert!(matches!(resaved.g.node_view(p_lean), PView::Lean(99, _, _)));
         let mut fresh2 = Store::empty();
         fresh2.names.of("Snap.base");
         let mut restored2 = load(&path2, &mut fresh2).unwrap();
         assert!(!restored2.g.has_unsupported_decl_hole(decl_unsup));
-        assert!(matches!(restored2.g.node_view(p_lean), PView::Lean(99, _, _)));
+        assert!(matches!(restored2.g.node_view(p_lean), PView::Lean(h, _, _) if h == super::super::engine::UNBOUND_LEAN_HANDLE));
         // Test lane-mode isolation on top of flat backing.
         restored2.layer_for_lane();
         let lane_sym = restored2.g.add(P::SymbolNoAntiquot("laneTok".into()));
@@ -565,5 +576,158 @@ mod tests {
         assert!(!reader.builtin.tokens.contains("tokA"));
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn bind_skips_unloaded_lean_parsers_and_binds_lazily_without_aliasing() {
+        use super::super::engine::{Ctx, Engine, First, Interp, LeanParser, P, PInfo, Pid, St, UNBOUND_LEAN_HANDLE};
+        use super::super::eval::NsScope;
+        use super::super::flat_parsers::PView;
+        use super::super::parsers::{Host, Src};
+
+        struct StubHost<'a> {
+            st: &'a mut Store,
+            env: Env,
+            available: FxHashMap<Name, u32>,
+        }
+        impl NsScope for StubHost<'_> {
+            fn current(&self) -> Name { Name::ANON }
+            fn opened(&self) -> Vec<Name> { Vec::new() }
+            fn is_namespace(&self, _: Name) -> bool { false }
+        }
+        impl Host for StubHost<'_> {
+            fn names(&self) -> &Names { &self.st.names }
+            fn names_mut(&mut self) -> &mut Names { &mut self.st.names }
+            fn ex(&self) -> &crate::expr::Exprs { &self.st.ex }
+            fn env(&self) -> &Env { &self.env }
+            fn env_get(&self, n: Name) -> Option<&crate::env::Const> { self.env.get(self.st, n) }
+            fn resolve_global(&mut self, _: Name, _: &[Name]) -> Vec<(Name, Vec<Name>)> { Vec::new() }
+            fn runs_lean(&self) -> bool { true }
+            fn lean_eval(&mut self, parser: LeanParser, _: &[Pid], _: &mut super::super::engine::Graph) -> Result<(u32, PInfo), String> {
+                if let Some(&h) = self.available.get(&parser.name()) {
+                    Ok((h, PInfo::new(First::Unknown, Vec::new())))
+                } else {
+                    Err(format!("no IR for parser {}", self.st.names.display(parser.name())))
+                }
+            }
+            fn lean_run(&mut self, _: u32, _: &str, _: &Ctx, _: &mut St, _: &mut dyn FnMut(&mut dyn Host, Pid, &str, &Ctx, &mut St)) -> Result<(), String> {
+                Ok(())
+            }
+        }
+        struct RecordingInterp<'a> {
+            names: &'a mut Names,
+            ran_handles: Vec<u32>,
+        }
+        impl Interp for RecordingInterp<'_> {
+            fn names(&self) -> &Names { self.names }
+            fn names_mut(&mut self) -> &mut Names { self.names }
+            fn pred(&mut self, _: &V, _: super::super::engine::Arg) -> Result<bool, String> { Ok(false) }
+            fn is_parser_decl(&mut self, _: Name) -> bool { false }
+            fn resolve_parser(&mut self, _: Name, _: &[Name]) -> Vec<Name> { Vec::new() }
+            fn resolve_namespace(&mut self, _: Name, _: &[Name]) -> Vec<Name> { Vec::new() }
+            fn lean_run(&mut self, h: u32, _: &str, _: &Ctx, _: &mut St, _: &mut dyn FnMut(&mut dyn Interp, Pid, &str, &Ctx, &mut St)) -> Result<(), String> {
+                self.ran_handles.push(h);
+                Ok(())
+            }
+            fn runs_lean(&self) -> bool { true }
+        }
+
+        let dir = std::env::temp_dir().join(format!("leap-lazy-lean-bind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("parsers-base.bin");
+
+        let mut st = Store::empty();
+        st.names.of("Snap.base");
+        let first_name = st.names.len();
+        let mut ps = Parsers::empty(&mut st.names);
+        let decl_loaded = st.names.of("Mathlib.loadedParser");
+        let decl_unloaded = st.names.of("Mathlib.Tactic.subscript");
+        let decl_missing = st.names.of("Mathlib.missingParser");
+        let p_loaded = ps.g.add(P::Lean(1, decl_loaded, Rc::new(PInfo::new(First::Unknown, Vec::new()))));
+        let p_unloaded = ps.g.add(P::Lean(2, decl_unloaded, Rc::new(PInfo::new(First::Unknown, Vec::new()))));
+        let p_missing = ps.g.add(P::Lean(3, decl_missing, Rc::new(PInfo::new(First::Unknown, Vec::new()))));
+        ps.g.lean_apps.insert((LeanParser::Declaration(decl_loaded), Vec::new()), p_loaded);
+        ps.g.lean_apps.insert((LeanParser::Declaration(decl_unloaded), Vec::new()), p_unloaded);
+        ps.g.lean_apps.insert((LeanParser::Declaration(decl_missing), Vec::new()), p_missing);
+        let _ = save(&path, &st, first_name, ps);
+
+        // Reload in a subset build that only loaded `decl_loaded` (not `decl_unloaded` or `decl_missing`).
+        let mut fresh = Store::empty();
+        fresh.names.of("Snap.base");
+        let mut restored = load(&path, &mut fresh).expect("load parsers-base");
+        let f_loaded = fresh.names.of("Mathlib.loadedParser");
+        let f_unloaded = fresh.names.of("Mathlib.Tactic.subscript");
+        let f_missing = fresh.names.of("Mathlib.missingParser");
+
+        // Fresh load never exposes stale handles from the saving process.
+        assert!(matches!(restored.g.node_view(p_loaded), PView::Lean(h, _, _) if h == UNBOUND_LEAN_HANDLE));
+        assert!(matches!(restored.g.node_view(p_unloaded), PView::Lean(h, _, _) if h == UNBOUND_LEAN_HANDLE));
+
+        let mut avail = FxHashMap::default();
+        avail.insert(f_loaded, 41);
+        {
+            let mut host = StubHost { st: &mut fresh, env: Env::new(Vec::new()), available: avail };
+            let mut src = Src::new(&mut host, None);
+            bind(&mut restored, &mut src);
+        }
+        assert!(matches!(restored.g.node_view(p_loaded), PView::Lean(41, _, _)));
+        assert!(matches!(restored.g.node_view(p_unloaded), PView::Lean(h, _, _) if h == UNBOUND_LEAN_HANDLE));
+        assert!(matches!(restored.g.node_view(p_missing), PView::Lean(h, _, _) if h == UNBOUND_LEAN_HANDLE));
+
+        let run_pid = |ps: &Parsers, names: &mut Names, p: Pid| {
+            let mut interp = RecordingInterp { names, ran_handles: Vec::new() };
+            let mut eng = Engine::new(&ps.g, &mut interp, &ps.k, "", &[0], ps.antiquot_expr);
+            let ctx = Ctx {
+                scope: Rc::new(ps.builtin.clone()),
+                prec: 0,
+                forbidden: Rc::new(Vec::new()),
+                quot_depth: 0,
+                suppress_inside_quot: false,
+                saved_pos: None,
+                opened: Rc::new(Vec::new()),
+                verso: false,
+                verso_module: None,
+            };
+            let mut s = St::new(0, 0);
+            eng.run(p, &ctx, &mut s);
+            (s.has_error(), eng.needed_lean_binds, eng.lean_error, interp.ran_handles)
+        };
+
+        // Already-bound parser runs directly with its new handle.
+        let (has_err, needed, lean_err, handles) = run_pid(&restored, &mut fresh.names, p_loaded);
+        assert!(!has_err && needed.is_empty() && lean_err.is_none() && handles == vec![41]);
+
+        // Unbound parser requests lazy binding in lane mode without mutating stale handles.
+        restored.layer_for_lane();
+        let (has_err, needed, lean_err, handles) = run_pid(&restored, &mut fresh.names, p_unloaded);
+        assert!(has_err && needed == vec![p_unloaded] && lean_err.is_none() && handles.is_empty());
+
+        // Once IR becomes available, `bind_lean_pid` binds it in lane mode and retry runs the new handle.
+        let mut avail2 = FxHashMap::default();
+        avail2.insert(f_unloaded, 77);
+        {
+            let mut host = StubHost { st: &mut fresh, env: Env::new(Vec::new()), available: avail2 };
+            let mut src = Src::new(&mut host, None);
+            restored.bind_lean_pid(&mut src, p_unloaded).expect("lazy bind succeeds");
+        }
+        let (has_err, needed, lean_err, handles) = run_pid(&restored, &mut fresh.names, p_unloaded);
+        assert!(!has_err && needed.is_empty() && lean_err.is_none() && handles == vec![77]);
+
+        // Truly missing IR fails cleanly on lazy bind and terminates retry with a clean parse error.
+        let (has_err, needed, lean_err, _) = run_pid(&restored, &mut fresh.names, p_missing);
+        assert!(has_err && needed == vec![p_missing] && lean_err.is_none());
+        {
+            let mut host = StubHost { st: &mut fresh, env: Env::new(Vec::new()), available: FxHashMap::default() };
+            let mut src = Src::new(&mut host, None);
+            let err = restored.bind_lean_pid(&mut src, p_missing).unwrap_err();
+            assert_eq!(err.0, f_missing);
+            assert!(err.1.contains("no IR for parser"));
+        }
+        let (has_err, needed, lean_err, handles) = run_pid(&restored, &mut fresh.names, p_missing);
+        assert!(has_err && needed.is_empty() && handles.is_empty());
+        assert!(lean_err.is_some_and(|(d, m)| d == f_missing && m.contains("no IR for parser")));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -126,10 +126,6 @@ def LitInputs (W : World) (g : LitGate) (F : Nat → Prop) : Form → Prop
   | .sameFamily a e => LitVal W g F a ∧ LitVal W g F e
   | .convArgs xs ys => LitSpine W g F xs ∧ LitSpine W g F ys
   | .conv x y => LitVal W g F x ∧ LitVal W g F y
-  | .bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ _ dx =>
-      LitTerm W g F d₁ ∧ LitTerm W g F b₁ ∧ LitEnvForBody W g F b₁ σ₁ ∧
-      LitTerm W g F d₂ ∧ LitTerm W g F b₂ ∧ LitEnvForBody W g F b₂ σ₂ ∧
-      LitVal W g F dx
   | .cong x y => LitVal W g F x ∧ LitVal W g F y
   | .congBody x y => LitVal W g F x ∧ LitVal W g F y
   | .congArgs xs ys => LitSpine W g F xs ∧ LitSpine W g F ys
@@ -183,7 +179,6 @@ def LitOutputs (W : World) (g : LitGate) (F : Nat → Prop) : Form → Prop
   | .sameFamily .. => True
   | .convArgs .. => True
   | .conv .. => True
-  | .bodiesTyped .. => True
   | .cong .. => True
   | .congBody .. => True
   | .congArgs .. => True

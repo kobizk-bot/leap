@@ -599,6 +599,11 @@ impl<'a, 'b> Eval<'a, 'b> {
     pub(super) fn lean_application(&mut self, parser: LeanParser, ps: Vec<Pid>) -> R<Pid> {
         let key = (parser, ps);
         if let Some(p) = self.g.lean_app_get(&key) {
+            if matches!(self.g.node_view(p), super::flat_parsers::PView::Lean(h, _, _) if h == super::engine::UNBOUND_LEAN_HANDLE) {
+                let (h, _) = self.src.lean_eval(parser, &key.1, self.g)
+                    .map_err(|e| format!("Lean parser {}: {e}", self.src.names().display(parser.name())))?;
+                self.g.set_lean_handle(p, h);
+            }
             return Ok(p);
         }
         let (h, info) = self.src.lean_eval(parser, &key.1, self.g)

@@ -6879,9 +6879,8 @@ impl<'a> Engine<'a> {
         self.infer(true, env, body)
     }
 
-    /// Lambda denotations collapse to the proof element over empty domains, so
-    /// at the innermost level of two lambda telescopes the bodies must have a
-    /// common, fully checked type before they are compared.
+    /// Compare two lambdas binder by binder, checking domain equality and
+    /// instantiating both bodies at a fresh rigid variable.
     fn conv_lambdas(&mut self, mut x: V, mut y: V) -> Result<bool> {
         let saved_d = self.d;
         let res = (|| -> Result<bool> {
@@ -6905,11 +6904,6 @@ impl<'a> Engine<'a> {
                     (self.view().val(bx), self.view().val(by)),
                     (Val::Lam(..), Val::Lam(..))
                 ) {
-                    let tx = self.body_type(x, v)?;
-                    let ty = self.body_type(y, v)?;
-                    if !self.conv_types(tx, ty)? {
-                        return Ok(false);
-                    }
                     return self.conv(bx, by);
                 }
                 x = bx;
@@ -6921,7 +6915,8 @@ impl<'a> Engine<'a> {
     }
 
     /// Eta: a lambda against a neutral `other`, whose function type must have
-    /// the lambda's domain; then the bodies as in `conv_lambdas`.
+    /// the lambda's domain, with fully inferred convertible body types and
+    /// convertible bodies.
     fn conv_eta(&mut self, lam: V, other: V) -> Result<bool> {
         let t = self.value_type(other)?;
         let t = self.whnf(t)?;
