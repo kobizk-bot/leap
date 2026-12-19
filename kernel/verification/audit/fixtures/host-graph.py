@@ -84,3 +84,40 @@ extra_work_static["parse.checkers.CHECKERS"] = (
 expect_refused("CHECKERS with extra work around Pool.new", extra_work_static, "is no longer parse.checkers.Pool.new")
 
 print("Mutex::new and CHECKERS site checks fail closed on all refusal branches")
+
+
+# Each fine-host instance must be available to every later layer, together with its recovery and read proof.
+# Otherwise independent modules can try to declare the same specialization.
+def check_fine_imports(modules):
+    layers = sorted(name for name in modules if name.startswith("Bodies.L"))
+    if not layers:
+        raise ValueError("no fine-host body layers")
+    for family in ("Bodies", "Recovers", "Reads"):
+        previous = None
+        for suffix in [name.removeprefix("Bodies") for name in layers] + ["", ".Sites", ".TwinLower"]:
+            current = family + suffix
+            required = [previous] if previous else []
+            if family != "Bodies" and suffix:
+                required.append("Bodies" + suffix)
+            for dep in required:
+                if dep not in modules[current]:
+                    raise ValueError(f"{current} does not import {dep}")
+            previous = current
+
+
+fine = gen["ROOT"] / "src/LeapRefinement/Host/Generated"
+prefix = "public import LeapRefinement.Host.Generated."
+imports = {str(path.relative_to(fine).with_suffix("")).replace("/", "."):
+           {line.removeprefix(prefix) for line in path.read_text().splitlines() if line.startswith(prefix)}
+           for path in fine.rglob("*.lean")}
+check_fine_imports(imports)
+for family in ("Bodies", "Recovers", "Reads"):
+    current = family + ".TwinLower"
+    try:
+        check_fine_imports({**imports, current: imports[current] - {family + ".Sites"}})
+    except ValueError as err:
+        if str(err) != f"{current} does not import {family}.Sites":
+            raise
+    else:
+        raise SystemExit(f"accepted a broken {family} import chain")
+print("fine-host layers share specializations and their proofs through ordered imports")

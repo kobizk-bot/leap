@@ -666,6 +666,13 @@ pub(super) mod tests {
     /// A partial artifact's prefix checks against its hash and cut; a prefix with another cut or another byte does not;
     /// completion joins the suffix its record names, served, and refuses a suffix that is not it.
     #[test]
+    fn adjacent_frames_run_together() {
+        let frames: std::collections::BTreeMap<(u64, u64), char> = [((30, 5), 'c'), ((0, 10), 'a'), ((10, 20), 'b'), ((40, 1), 'd'), ((41, 2), 'e')].into();
+        let runs: Vec<Vec<char>> = frame_runs(frames).into_iter().map(|run| run.into_iter().map(|(_, c)| c).collect()).collect();
+        assert_eq!(runs, [vec!['a', 'b', 'c'], vec!['d', 'e']]);
+    }
+
+    #[test]
     fn a_prefix_checks_and_completes() {
         let root = std::env::temp_dir().join(format!("leap-partial-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
