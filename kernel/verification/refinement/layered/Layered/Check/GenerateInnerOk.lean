@@ -27,10 +27,10 @@ variable {rows : U32 → Option env.Decl}
 
 
 /-- A continuing checker caches no gadgets. -/
-theorem checker_continuing_gadgets {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+theorem checker_continuing_gadgets {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {locals : alloc.vec.Vec (U32 × Option U32)}
     {lb : alloc.vec.Vec (U32 × U32)} {ck : check.Checker}
-    (h : check.Checker.continuing t ev ctx s params unsafe_ locals lb = Result.ok ck) : ck.gadgets = none := by
+    (h : check.Checker.continuing cfg t ev ctx s params unsafe_ locals lb = Result.ok ck) : ck.gadgets = none := by
   unfold check.Checker.continuing at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -40,7 +40,7 @@ theorem checker_continuing_gadgets {t : term.Terms} {ev : env.Environment} {ctx 
 /-- The second phase of `generate_inner`: a checker continuing from the first
 phase's locals over the environment with the formers, at the captured context `ctx` and the selected store
 `s`, checks the constructors. -/
-theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.Decl}
+theorem generate_phase2 {cfg : limits.Config} {ctxW : synthetic.Context} {rows1 : U32 → Option env.Decl}
     {ck1 : check.Checker} {G1 : Ghost} {Δ1 : Ctx} {inp : parse.Input} {rest : nbe.Store} {ctx : synthetic.Context}
     {s : nbe.Store} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {params levels names : Slice U32} {v : alloc.vec.Vec U32}
@@ -54,7 +54,7 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
       ∀ n, NativeMatch ck1.en.t ck1.en.env ck1.en.context n → NativeMatch ck1.en.t inp.env ctx n)
     (hsel : parse.Input.stage_store inp ck1.en.s ctx = Result.ok (s, rest))
     {ck2 : check.Checker}
-    (hc2 : check.Checker.continuing ck1.en.t inp.env ctx s v unsafe_ ck1.en.locals
+    (hc2 : check.Checker.continuing cfg ck1.en.t inp.env ctx s v unsafe_ ck1.en.locals
       ck1.en.local_binders = Result.ok ck2)
     (native : NativeOK (engineWorld ck2.en) ⟨s, inp.env⟩)
     (nativeOld : synthetic.Context.impl.known ctx = Result.ok ck1.en.s.verdict_known →
@@ -120,7 +120,7 @@ theorem generate_phase2 {ctxW : synthetic.Context} {rows1 : U32 → Option env.D
 phase's locals over the environment with the formers, at the captured context `ctx` and the selected
 store `s`, decides whether the family eliminates only
 into `Prop`. -/
-theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Checker} {G3 : Ghost} {Δ3 : Ctx}
+theorem generate_phase3 {cfg : limits.Config} {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Checker} {G3 : Ghost} {Δ3 : Ctx}
     {inp : parse.Input} {rest : nbe.Store} {ctx : synthetic.Context} {s : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {params : Slice U32}
     {v : alloc.vec.Vec U32} {unsafe_ : Bool}
@@ -132,7 +132,7 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
       ∀ n, NativeMatch ck3.en.t ck3.en.env ck3.en.context n → NativeMatch ck3.en.t inp.env ctx n)
     (hsel : parse.Input.stage_store inp ck3.en.s ctx = Result.ok (s, rest))
     {ck4 : check.Checker}
-    (hc4 : check.Checker.continuing ck3.en.t inp.env ctx s v unsafe_ ck3.en.locals
+    (hc4 : check.Checker.continuing cfg ck3.en.t inp.env ctx s v unsafe_ ck3.en.locals
       ck3.en.local_binders = Result.ok ck4)
     (native : NativeOK (engineWorld ck4.en) ⟨s, inp.env⟩)
     (nativeOld : synthetic.Context.impl.known ctx = Result.ok ck3.en.s.verdict_known →
@@ -340,7 +340,7 @@ theorem elim_universe_ok {ctx : synthetic.Context} {rows' : U32 → Option env.D
 /-- The fourth phase of `generate_inner`: a fresh checker over the term store
 and the environment with constructors and the eliminator universe, under the recursors' universe parameters, at the
 captured context `ctx` and the selected store `s`. -/
-theorem generate_phase4 {rows1 rows2 : U32 → Option env.Decl} {ck5 : check.Checker} {G5 : Ghost} {Δ5 : Ctx}
+theorem generate_phase4 {cfg : limits.Config} {rows1 rows2 : U32 → Option env.Decl} {ck5 : check.Checker} {G5 : Ghost} {Δ5 : Ctx}
     {inp : parse.Input} {rest : nbe.Store} {ctx : synthetic.Context} {s : nbe.Store}
     {v1 : alloc.vec.Vec U32} {unsafe_ : Bool} {ck7 : check.Checker}
     (hinv5 : Inv (engineWorld ck5.en) G5 Δ5 ck5.en) (ho5 : OuterOK rows1 ck5.en)
@@ -354,7 +354,7 @@ theorem generate_phase4 {rows1 rows2 : U32 → Option env.Decl} {ck5 : check.Che
     (hreuse : (ck5.en.s.generation = none ∨ ck5.en.s.generation = some ctx.generation) → kn7 = ck5.en.known ∧
       ∀ n, NativeMatch ck5.en.t ck5.en.env ck5.en.context n → NativeMatch inp.t inp.env ctx n)
     (hsel : parse.Input.stage_store inp ck5.en.s ctx = Result.ok (s, rest))
-    (hws : check.Checker.with_safety inp.t inp.env ctx s v1 unsafe_ = Result.ok ck7)
+    (hws : check.Checker.with_safety cfg inp.t inp.env ctx s v1 unsafe_ = Result.ok ck7)
     (native : NativeOK (engineWorld ck7.en) ⟨s, inp.env⟩)
     (nativeOld : synthetic.Context.impl.known ctx = Result.ok ck5.en.s.verdict_known →
       NativeOK (engineWorld ck7.en) ⟨ck5.en.s, inp.env⟩)
@@ -384,7 +384,7 @@ theorem generate_phase4 {rows1 rows2 : U32 → Option env.Decl} {ck5 : check.Che
 without their rules, the computation rules are checked, and the rules are installed, resetting the
 checking store but its verdict map and key, whose positive entries come from the store handed to the phase or
 the input's base verdicts. -/
-theorem generate_phase5 {ctx : synthetic.Context} {rows2 : U32 → Option env.Decl} {inpD : parse.Input}
+theorem generate_phase5 {cfg : limits.Config} {ctx : synthetic.Context} {rows2 : U32 → Option env.Decl} {inpD : parse.Input}
     {t9 : term.Terms} {e : env.Environment} {decls : Slice env.Decl}
     {v2 : alloc.vec.Vec env.Decl} {inp3 inp4 inp5 : parse.Input}
     (hE9 : EnvOK t9 e ctx rows2) (hrows : ∀ d ∈ decls.val, RowOK t9 e d)
@@ -394,7 +394,7 @@ theorem generate_phase5 {ctx : synthetic.Context} {rows2 : U32 → Option env.De
     {checks checks4 checks5 : nbe.Store}
     (hEntry : GenerationCheckInput inp3 checks
       ((decls.val.map clearRules).foldl (fun r d => Function.update r d.name (some d)) rows2))
-    (hcr : inductive.check_computation_rules inp3 checks decls = Result.ok (.Ok (), inp4, checks4))
+    (hcr : inductive.check_computation_rules inp3 cfg checks decls = Result.ok (.Ok (), inp4, checks4))
     (hir : inductive.install_rules inp4 checks4 decls = Result.ok (inp5, checks5)) :
     StoreOK inp5.t.u.levels inp5.t.scope ∧ LevelArenaWF inp5.t.u.levels ∧ InstOK inp5.t ∧
       TermArenasExtend t9.scope inp5.t.scope ∧ ArenaExtends t9.u.levels inp5.t.u.levels ∧
@@ -609,7 +609,7 @@ private theorem generation_k_flag {inds : Slice inductive.Ind} {ctors : Slice in
 
 open scoped Model.ProofParts
 
-start_proof generate_inner_ok_parts {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
+start_proof generate_inner_ok_parts {cfg : limits.Config} {rows : U32 → Option env.Decl} {ctx : synthetic.Context}
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
@@ -635,17 +635,17 @@ start_proof generate_inner_ok_parts {rows : U32 → Option env.Decl} {ctx : synt
     {without : alloc.vec.Vec env.Decl}
     (hi0 : inds.val[0]? = some i0)
     (hpl : term.Terms.param_levels inp.t (alloc.vec.Vec.deref i0.d.params) = Result.ok (levels, t))
-    (hws : check.Checker.with_safety t inp.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0)
+    (hws : check.Checker.with_safety cfg t inp.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0)
     (hfd : inductive.check_formers_and_domains ck0 inds ctors i0.params (alloc.vec.Vec.new U32) =
       Result.ok (.Ok (res, ils), ck1, params))
     (hrec : inductive.has_recursive_ctor ck1.en.t inp.env ctors (alloc.vec.Vec.deref names) = Result.ok recursive)
     (hdci : inductive.declare_checked_inductives { inp with t := ck1.en.t } inds ctors
       (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), before2))
-    (hc2 : check.Checker.continuing before2.t before2.env p2.ctx p2.selected i0.d.params i0.d.unsafe_
+    (hc2 : check.Checker.continuing cfg before2.t before2.env p2.ctx p2.selected i0.d.params i0.d.unsafe_
       ck1.en.locals ck1.en.local_binders = Result.ok ck2)
     (hcc : inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) res
       (alloc.vec.Vec.deref names) .Positive = Result.ok (.Ok (reflexive, shapes), ck3))
-    (hc4 : check.Checker.continuing ck3.en.t before2.env p3.ctx p3.selected i0.d.params i0.d.unsafe_
+    (hc4 : check.Checker.continuing cfg ck3.en.t before2.env p3.ctx p3.selected i0.d.params i0.d.unsafe_
       ck3.en.locals ck3.en.local_binders = Result.ok ck4)
     (heo : inductive.eliminates_only_into_prop ck4 inds ctors (alloc.vec.Vec.deref params) res = Result.ok (.Ok b, ck5))
     (hk : (if Slice.len inds = 1#usize then do
@@ -664,14 +664,14 @@ start_proof generate_inner_ok_parts {rows : U32 → Option env.Decl} {ctx : synt
           let recParams ← alloc.vec.Vec.insert i0.d.params 0#usize freshName
           let (elimLevel, nextTerms) ← term.Terms.level before3.t (.Param freshName)
           Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t7, e7, recps, elim))
-    (hws7 : check.Checker.with_safety t7 e7 p4.ctx p4.selected recps i0.d.unsafe_ = Result.ok ck7)
+    (hws7 : check.Checker.with_safety cfg t7 e7 p4.ctx p4.selected recps i0.d.unsafe_ = Result.ok ck7)
     (hrd : inductive.recursor_declarations ck7 inds ctors (alloc.vec.Vec.deref shapes) recnames
       (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) k elim = Result.ok (.Ok decls, ck8))
     (hdep : parse.views.Input.context { before3 with t := ck8.en.t, env := e7 } = Result.ok depCtx)
     (hwr : inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without)
     (hdcl : inductive.declare { before3 with t := ck8.en.t, env := e7 } (alloc.vec.Vec.deref without) =
       Result.ok (.Ok (), declared))
-    (hcr : inductive.check_computation_rules declared ck8.en.s (alloc.vec.Vec.deref decls) =
+    (hcr : inductive.check_computation_rules declared cfg ck8.en.s (alloc.vec.Vec.deref decls) =
       Result.ok (.Ok (), checked, rulesChecks))
     (hir : inductive.install_rules checked rulesChecks (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut))
     -- the entry: a fresh capture, its verdict holders and its store at the captured context
@@ -1402,7 +1402,7 @@ finish_proof generate_inner_ok_parts := by
 the recursor declaration postcondition, with receipts transported from the entry and base holders along
 the stage selections. A spelling refresh at `inductive.declare` selects a new generation. The same-context
 branch transports the retained store over the rule-free rows. -/
-theorem generate_inner_ok {ctx : synthetic.Context}
+theorem generate_inner_ok {cfg : limits.Config} {ctx : synthetic.Context}
     {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
@@ -1428,17 +1428,17 @@ theorem generate_inner_ok {ctx : synthetic.Context}
     {without : alloc.vec.Vec env.Decl}
     (hi0 : inds.val[0]? = some i0)
     (hpl : term.Terms.param_levels inp.t (alloc.vec.Vec.deref i0.d.params) = Result.ok (levels, t))
-    (hws : check.Checker.with_safety t inp.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0)
+    (hws : check.Checker.with_safety cfg t inp.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0)
     (hfd : inductive.check_formers_and_domains ck0 inds ctors i0.params (alloc.vec.Vec.new U32) =
       Result.ok (.Ok (res, ils), ck1, params))
     (hrec : inductive.has_recursive_ctor ck1.en.t inp.env ctors (alloc.vec.Vec.deref names) = Result.ok recursive)
     (hdci : inductive.declare_checked_inductives { inp with t := ck1.en.t } inds ctors
       (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), before2))
-    (hc2 : check.Checker.continuing before2.t before2.env p2.ctx p2.selected i0.d.params i0.d.unsafe_
+    (hc2 : check.Checker.continuing cfg before2.t before2.env p2.ctx p2.selected i0.d.params i0.d.unsafe_
       ck1.en.locals ck1.en.local_binders = Result.ok ck2)
     (hcc : inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) res
       (alloc.vec.Vec.deref names) .Positive = Result.ok (.Ok (reflexive, shapes), ck3))
-    (hc4 : check.Checker.continuing ck3.en.t before2.env p3.ctx p3.selected i0.d.params i0.d.unsafe_
+    (hc4 : check.Checker.continuing cfg ck3.en.t before2.env p3.ctx p3.selected i0.d.params i0.d.unsafe_
       ck3.en.locals ck3.en.local_binders = Result.ok ck4)
     (heo : inductive.eliminates_only_into_prop ck4 inds ctors (alloc.vec.Vec.deref params) res = Result.ok (.Ok b, ck5))
     (hk : (if Slice.len inds = 1#usize then do
@@ -1457,14 +1457,14 @@ theorem generate_inner_ok {ctx : synthetic.Context}
           let recParams ← alloc.vec.Vec.insert i0.d.params 0#usize freshName
           let (elimLevel, nextTerms) ← term.Terms.level before3.t (.Param freshName)
           Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t7, e7, recps, elim))
-    (hws7 : check.Checker.with_safety t7 e7 p4.ctx p4.selected recps i0.d.unsafe_ = Result.ok ck7)
+    (hws7 : check.Checker.with_safety cfg t7 e7 p4.ctx p4.selected recps i0.d.unsafe_ = Result.ok ck7)
     (hrd : inductive.recursor_declarations ck7 inds ctors (alloc.vec.Vec.deref shapes) recnames
       (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) k elim = Result.ok (.Ok decls, ck8))
     (hdep : parse.views.Input.context { before3 with t := ck8.en.t, env := e7 } = Result.ok depCtx)
     (hwr : inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without)
     (hdcl : inductive.declare { before3 with t := ck8.en.t, env := e7 } (alloc.vec.Vec.deref without) =
       Result.ok (.Ok (), declared))
-    (hcr : inductive.check_computation_rules declared ck8.en.s (alloc.vec.Vec.deref decls) =
+    (hcr : inductive.check_computation_rules declared cfg ck8.en.s (alloc.vec.Vec.deref decls) =
       Result.ok (.Ok (), checked, rulesChecks))
     (hir : inductive.install_rules checked rulesChecks (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut))
     -- the entry: a fresh capture, its verdict holders and its store at the captured context
@@ -1603,7 +1603,7 @@ theorem generate_inner_ok {ctx : synthetic.Context}
             ((decls.val.map clearRules).foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d))
               (ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
                 (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) rule.rhs) :=
-  @generate_inner_ok_parts rows
+  @generate_inner_ok_parts cfg rows
     ctx inp inds ctors recnames G hokI hlwI hinstI hEI hntI hcI htys hctys
     hfs hcfs hflags hrlen hrn hrsv t i0 levels params names recps shapes res
     elim ils recursive reflexive b k decls ck0 ck1 ck2 ck3 ck4 ck5 ck7

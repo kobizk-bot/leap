@@ -1784,7 +1784,10 @@ impl crate::meta::Meta {
             closed.push(c);
         }
         self.select_kernel_branch();
-        let Some(mut kernel) = self.kernel.take() else { return err("kernel query: no kernel environment") };
+        let Some(mut kernel) = self.kernel.take() else {
+            self.kernel_missed = true;
+            return err("kernel query: no kernel environment");
+        };
         // The environment's pending declarations are checked as a tentative layer, as `addDecl` checks them: an
         // environment Lean code drops after the query (`#eval`'s `withoutModifyingEnv`) takes them back.
         let result = (|| {

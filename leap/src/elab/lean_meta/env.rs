@@ -3429,6 +3429,7 @@ fn supersede_staged<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> R<()> {
     let pending = &mut rt.elab().aux_decls;
     let Some(index) = pending.iter().rposition(|d| d.name == n) else { return Ok(()) };
     let d = pending.extract_from(index, |d| d.name == n).next().unwrap();
+    rt.elab().m.retract_pending_decide(&[n]);
     rt.host.exts.envs.clear();
     retire_binding(rt, n, &binding, Some(Box::new((index, d))))
 }
@@ -3501,6 +3502,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: Env<'_>
                 retire_binding(rt, Name(n), &binding, None)?;
                 let (index, d) = *pending;
                 let elab = rt.elab();
+                elab.m.retract_pending_decide(&[d.name]);
                 elab.aux_decls.extract_from(0, |a| a.name == d.name).for_each(drop);
                 elab.install_queued_aux(&d);
                 elab.aux_decls.splice_at(index, [d]);
@@ -10113,7 +10115,7 @@ thread_local! {
 }
 
 pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
-    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || super::region_packs_off() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();
         let arena = slot.get_or_insert_with(|| {

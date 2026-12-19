@@ -125,6 +125,7 @@ pub(crate) fn validate(t: &mut Terms, env: &Environment, context: &crate::synthe
         0
     };
     let mut ck = Checker::new(
+        crate::limits::Config::DEFAULT,
         std::mem::take(t),
         env,
         context,

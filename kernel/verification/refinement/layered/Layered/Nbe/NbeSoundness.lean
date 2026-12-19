@@ -650,14 +650,14 @@ connecting `Store::default` / `Store::for_context` + `Engine::new` + `Engine::in
 on a freshly initialized safe engine, `Engine::infer en true nbe.ROOT e = Result.ok (.Ok t, en')` on any
 free-variable-free term `e` implies that `e` denotes a closed Metalean term `e'` well-typed at `T'`
 in the empty context `L.E[.nil] ⊢ e' : T'`. -/
-theorem engine_new_infer_full_sound {W : World} {g : GenContextC}
+theorem engine_new_infer_full_sound {cfg : limits.Config} {W : World} {g : GenContextC}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {partial_ : Bool}
     {en en' : nbe.Engine} {e : U32} {r : core.result.Result nbe.V nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hdef : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s)
-    (hnew : nbe.Engine.new t frozen env context s params false partial_ = Result.ok en)
+    (hnew : nbe.Engine.new cfg t frozen env context s params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
     (hnf : ¬ HasFree W e)
     (hinfer : nbe.Engine.infer en true nbe.ROOT e = Result.ok (r, en')) :
@@ -699,14 +699,14 @@ theorem engine_new_infer_full_sound {W : World} {g : GenContextC}
 on a freshly initialized safe engine, `Engine::check_telescope en ty = Result.ok (.Ok l, en')` on any
 free-variable-free telescope `ty` implies `L.E[.nil] ⊢ e' : .sort lv` at the universe level `lv`
 denoted by `l`. -/
-theorem engine_new_check_telescope_sound {W : World} {g : GenContextC}
+theorem engine_new_check_telescope_sound {cfg : limits.Config} {W : World} {g : GenContextC}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {partial_ : Bool}
     {en en' : nbe.Engine} {ty : U32} {r : core.result.Result U32 nbe.Fail}
     (hkm : GenKnownMatch W g)
     (hdef : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s)
-    (hnew : nbe.Engine.new t frozen env context s params false partial_ = Result.ok en)
+    (hnew : nbe.Engine.new cfg t frozen env context s params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
     (hnf : ¬ HasFree W ty)
     (hct : nbe.Engine.check_telescope en ty = Result.ok (r, en')) :
@@ -738,7 +738,7 @@ theorem engine_new_check_telescope_sound {W : World} {g : GenContextC}
 /-- **Reused-store headline theorem (`Store::for_context` → `Store::new_local_context` → `Engine::new`
 → `Engine::infer`):** matches the real `Checker::with_safety` declaration-checking pipeline,
 using the generation for value storage and the recorded head key for native verdicts. -/
-theorem engine_new_for_context_infer_full_sound {W : World} {g : GenContextC} {G0 : Ghost}
+theorem engine_new_for_context_infer_full_sound {cfg : limits.Config} {W : World} {g : GenContextC} {G0 : Ghost}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s0 s1 s2 : nbe.Store}
@@ -750,7 +750,7 @@ theorem engine_new_for_context_infer_full_sound {W : World} {g : GenContextC} {G
     (hnat : synthetic.Context.impl.known context = Result.ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
     (hfc : nbe.Store.for_context s0 context = Result.ok s1)
     (hnlc : nbe.Store.new_local_context s1 = Result.ok s2)
-    (hnew : nbe.Engine.new t frozen env context s2 params false partial_ = Result.ok en)
+    (hnew : nbe.Engine.new cfg t frozen env context s2 params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
     (hnf : ¬ HasFree W e)
     (hinfer : nbe.Engine.infer en true nbe.ROOT e = Result.ok (r, en')) :
@@ -791,7 +791,7 @@ theorem engine_new_for_context_infer_full_sound {W : World} {g : GenContextC} {G
 
 /-- **Reused-store headline theorem (`Store::for_context` → `Store::new_local_context` → `Engine::new`
 → `Engine::check_telescope`):** matches `Checker::with_safety` on declaration types. -/
-theorem engine_new_for_context_check_telescope_sound {W : World} {g : GenContextC} {G0 : Ghost}
+theorem engine_new_for_context_check_telescope_sound {cfg : limits.Config} {W : World} {g : GenContextC} {G0 : Ghost}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s0 s1 s2 : nbe.Store}
@@ -803,7 +803,7 @@ theorem engine_new_for_context_check_telescope_sound {W : World} {g : GenContext
     (hnat : synthetic.Context.impl.known context = Result.ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
     (hfc : nbe.Store.for_context s0 context = Result.ok s1)
     (hnlc : nbe.Store.new_local_context s1 = Result.ok s2)
-    (hnew : nbe.Engine.new t frozen env context s2 params false partial_ = Result.ok en)
+    (hnew : nbe.Engine.new cfg t frozen env context s2 params false partial_ = Result.ok en)
     (hw : WorldMatches W en)
     (hnf : ¬ HasFree W ty)
     (hct : nbe.Engine.check_telescope en ty = Result.ok (r, en')) :

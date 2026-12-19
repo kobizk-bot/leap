@@ -20,17 +20,17 @@ private theorem sourceBudget_eq : limits.Budget.unlimited = Result.ok sourceBudg
   simp only [bind_ok]
 
 -- The generated initializer exposes the source updates around its known-name lookup.
-theorem engine_new_fresh_budget_normalizedP {t : term.Terms} {ev : env.Environment}
+theorem engine_new_fresh_budget_normalizedP {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
     {out : nbe.Engine} {o : Option InputId} {q rest : Cursor pureSignature}
     (fresh : store.last_scope.2.2.2 = 0#u32)
     (flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Twin.Body.Kernel.nbe.Engine.new t none ev ctx store params false false).eval
-      (Twin.Body.Kernel.nbe.Engine.new t none ev ctx store params false false).entry q =
+    (run : (Twin.Body.Kernel.nbe.Engine.new cfg t none ev ctx store params false false).eval
+      (Twin.Body.Kernel.nbe.Engine.new cfg t none ev ctx store params false false).entry q =
         Result.ok (out, rest)) :
-    nbe.Engine.new t none ev ctx store params false false =
+    nbe.Engine.new cfg t none ev ctx store params false false =
       Result.ok { out with budget := sourceBudget } ∧ out.t = t ∧ out.env = ev ∧ out.s.u = store.u := by
   rw [Twin.Body.Kernel.nbe.Engine.new.eq_body] at run
   rw [nbe.Engine.new.eq_def]
@@ -98,12 +98,13 @@ theorem engine_without_native_normalized_src {t : term.Terms} {ev : env.Environm
   have fresh := (store_default_spec defaultCall).1.empty.last_scope_id
   obtain ⟨_, cut⟩ := body_prefix _ _ defaultRun
   have legal := allReplies_suffix (cut ▸ legal)
+  obtain ⟨_, cfgAt, run⟩ := body_bind_lift_ok run
   obtain ⟨_, _, engineRun, run⟩ := body_bind_ok run
   have source := (engine_new_fresh_budget_normalizedP fresh flat legal engineRun).1
   obtain ⟨_, _, _, run⟩ := body_bind_ok run
   cases Result.ok_injective (body_lift_ok run).1
   unfold nbe.Engine.without_native
-  simp only [defaultCall, source, verifierBudget_eq, bind_ok]
+  simp only [defaultCall, cfgAt, source, verifierBudget_eq, bind_ok]
 
 /-- The verifier engine's invariant holds with the actual budget returned by its generated initialization. -/
 theorem verifier_engine_invP {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}

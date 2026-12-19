@@ -1187,14 +1187,32 @@ theorem QuietEval.arcExclusiveMut {p : Nat} {tls : ThreadLocal p}
   exact QuietEval.lift (by
     simp only [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0, bind_ok]; rfl)
 
+theorem config_default_eq : limits.Config.DEFAULT = Result.ok { nat_max_size := 134217728#u64, rules := () } := by
+  unfold limits.Config.DEFAULT limits.DEFAULT_NAT_MAX_SIZE
+  have h1 : (128#u64 * 1024#u64 : Result U64) = Result.ok 131072#u64 := by
+    have := U64.mul_bv_spec (x := 128#u64) (y := 1024#u64) (by scalar_tac)
+    cases hm : (128#u64 * 1024#u64 : Result U64) using Result.cases with
+    | ret z => rw [hm] at this; simp at this; congr 1; scalar_tac
+    | vis i k => rw [hm] at this; simp at this
+    | div => rw [hm] at this; simp at this
+  have h2 : (131072#u64 * 1024#u64 : Result U64) = Result.ok 134217728#u64 := by
+    have := U64.mul_bv_spec (x := 131072#u64) (y := 1024#u64) (by scalar_tac)
+    cases hm : (131072#u64 * 1024#u64 : Result U64) using Result.cases with
+    | ret z => rw [hm] at this; simp at this; congr 1; scalar_tac
+    | vis i k => rw [hm] at this; simp at this
+    | div => rw [hm] at this; simp at this
+  simp only [h1, h2, bind_ok]
+
+/-- The limits of the witness run: those of `Limits::none()`, with the default `Config` as the process configuration. -/
 def witnessLimits : limits.Limits :=
   { heartbeats := core.num.U64.MAX
     max_rec_depth := 0#u32
+    config := { nat_max_size := 134217728#u64, rules := () }
     cancel := { flag := { cell := 1, init := false } } }
 
 theorem limits_none_eq : limits.Limits.none = Result.ok witnessLimits := by
   unfold limits.Limits.none limits.CancelToken.never limits.NEVER witnessLimits
-  simp [bind_ok]
+  simp [config_default_eq, bind_ok]
 
 theorem QuietEval.localKeyGet_init {p : Nat} {tls : ThreadLocal p}
     (hinit : tls.limits = ScopedLimits.initial p) :
@@ -5265,7 +5283,7 @@ theorem quietEval_view_packed_hit {p : Nat} {tls : ThreadLocal p}
   apply QuietEval.bind (QuietEval.lift (v := some pn) hget)
   exact QuietEval.lift rfl
 
-theorem quietEval_engine_new {p : Nat} {tls : ThreadLocal p}
+theorem quietEval_engine_new {cfg : limits.Config} {p : Nat} {tls : ThreadLocal p}
     (t : term.Terms) (frozen : term.Frozen) (env1 : env.Environment)
     (s : nbe.Store) (hs : StoreInitFields s)
     (packedSlice : Slice scope_backend.PackedNode)
@@ -5275,7 +5293,7 @@ theorem quietEval_engine_new {p : Nat} {tls : ThreadLocal p}
     (hcc : ∃ dm, env.Environment.impl.checking_cache env1 = Result.ok dm) :
     ∃ en : nbe.Engine,
       QuietEval tls
-        (Body.Kernel.nbe.Engine.new t (some frozen) env1 initContext s (alloc.vec.Vec.new U32) false false)
+        (Body.Kernel.nbe.Engine.new cfg t (some frozen) env1 initContext s (alloc.vec.Vec.new U32) false false)
         en ∧
       en.t = t ∧ en.env = env1 ∧ en.context = initContext ∧
       en.packed = packedSlice ∧ en.extra = extraSlice ∧
@@ -5419,7 +5437,7 @@ theorem quietEval_engine_new {p : Nat} {tls : ThreadLocal p}
       local_binders := alloc.vec.Vec.new (U32 × U32),
       local_infer := t0, local_eval := t0,
       local_values := alloc.vec.Vec.new (Option nbe.V),
-      scope := 1#u32, unsafe_ := false, known := initContext.known,
+      scope := 1#u32, unsafe_ := false, known := initContext.known, config := cfg,
       string_expansion_supported := none,
       eager := false, native := nbe.Native.Recorded, wanted := none,
       d := 0#u32, depth := 0#u32, depth_limit := nbe.DEPTH_LIMIT,
@@ -6291,7 +6309,7 @@ theorem quietEval_check_declaration_good {p : Nat} {tls : ThreadLocal p}
   obtain ⟨en0, hen0_eval, ht0, henv0, hctx0, hpk0, hex0, hpar0, huns0, hd0, hdep0, hlim0, heag0,
     hwant0, hpr0, hab0, hfail0, hu0_en, hvals0, henvs0, hsorts0, himp0, hconsts0, hleq0, hprop0,
     heq0, hun0⟩ :=
-    quietEval_engine_new t { packed := t.scope.packed.base, extra := t.scope.extra.base }
+    quietEval_engine_new (cfg := witnessLimits.config) t { packed := t.scope.packed.base, extra := t.scope.extra.base }
       env1 s hs packedSlice extraSlice hpack hextra hcc
   let b0 : limits.Budget := { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none }
   let en_start : nbe.Engine := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := b0 }
@@ -8316,7 +8334,7 @@ private theorem quietEval_check_decl_bad_wrap {p : Nat} {tls : ThreadLocal p}
     (hfr : term.Terms.frozen t = Result.ok fb)
     (hcl_params : alloc.vec.CloneVec.clone core.clone.CloneU32 (envDeclDef 0#u32).params = Result.ok (alloc.vec.Vec.new U32))
     (hen0_eval : QuietEval tls
-      (Body.Kernel.nbe.Engine.new t (some fb) env1 initContext s (alloc.vec.Vec.new U32) false false) en0)
+      (Body.Kernel.nbe.Engine.new witnessLimits.config t (some fb) env1 initContext s (alloc.vec.Vec.new U32) false false) en0)
     (hen_start : en_start = { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := b0 })
     (hb0 : b0 = { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none })
     (htel : QuietEval tls (Body.Kernel.nbe.Engine.check_telescope en_start 0#u32) (.Ok 1#u32, en2))
@@ -8554,7 +8572,7 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
   obtain ⟨en0, hen0_eval, ht0, henv0, hctx0, hpk0, hex0, hpar0, huns0, hd0, hdep0, hlim0, heag0,
     hwant0, hpr0, hab0, hfail0, hu0_en, hvals0, henvs0, hsorts0, himp0, hconsts0, hleq0, hprop0,
     heq0, hun0⟩ :=
-    quietEval_engine_new t { packed := t.scope.packed.base, extra := t.scope.extra.base }
+    quietEval_engine_new (cfg := witnessLimits.config) t { packed := t.scope.packed.base, extra := t.scope.extra.base }
       env1 s hs packedSlice extraSlice hpack hextra hcc
   let b0 : limits.Budget := { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none }
   let en_start : nbe.Engine := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := b0 }

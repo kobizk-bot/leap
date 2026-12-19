@@ -828,6 +828,34 @@ impl<C: Core> Elab<C> {
         self.add_term_info(&stx, e, None, Some(crate::meta::Ctx(0)), super::info_tree::Elaborator::Anonymous, false);
     }
 
+    /// Whether `c` directly mentions an earlier un-submitted auxiliary declaration in `self.aux_decls`.
+    pub(super) fn has_staged_aux_dep(&self, c: &crate::env::Const) -> bool {
+        if self.aux_decls.is_empty() {
+            return false;
+        }
+        let staged: rustc_hash::FxHashSet<_> = self.aux_decls.iter()
+            .filter(|d| !self.m.branch_hides(d.name) && d.name != c.name)
+            .map(|d| d.name)
+            .collect();
+        if staged.is_empty() {
+            return false;
+        }
+        let mut found = false;
+        for e in std::iter::once(c.ty).chain(self.m.const_value(c)) {
+            self.m.st_ref().find_const(e, &mut |name| {
+                if staged.contains(&name) {
+                    found = true;
+                    return true;
+                }
+                false
+            });
+            if found {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Check a synchronous `addDecl` from term elaboration in the kernel's tentative environment.
     pub(super) fn check_staged_aux(&mut self, cs: &[&crate::env::Const], mutual: bool, limits: &crate::kernel::worker::Limits) -> R<()> {
         if self.aux_decls.is_empty() {
@@ -967,8 +995,12 @@ impl<C: Core> Elab<C> {
         let name = axiom.name;
         if decls.len() == 1 {
             let (c, export) = decls.into_iter().next().expect("one declaration");
-            self.publish_lean_const(c, export, limits.check_limit())?;
-            self.keep_refused_kernel_form(axiom);
+            let mut axiom = axiom;
+            axiom.ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
+            self.publish_lean_const_held(c, export, limits.check_limit(), axiom.clone())?;
+            let published = self.effects.consts.iter_mut().rfind(|c| c.name == name).expect("the published declaration's entry");
+            *published = axiom;
+            self.refused_consts.push(name);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs, limits.check_limit())?;
         }

@@ -2363,6 +2363,13 @@ unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a
 info trees it recorded (holes filled in), or `none` when it rejects the syntax (`unsupportedSyntax`, whose state `elabCommandUsing` discards). A command that
 throws leaves the state it threw in, its exception logged, as Lean's command loop runs it (`withLogging`); its
 message log is returned to the caller. -/
+private initialize forwardedLazyInfo : IO.Ref (Array (MVarId × InfoTree)) ← IO.mkRef #[]
+
+/-- The proof trees of asynchronous theorems behind holes of the trees `runCommand` returned last (its state's
+`lazyAssignment`), which its caller keeps. -/
+def takeForwardedLazyInfo : IO (Array (MVarId × InfoTree)) :=
+  forwardedLazyInfo.modifyGet ((·, #[]))
+
 def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) := do
   let (ctx, st) ← s.command
@@ -2394,6 +2401,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     frontendLinterStates.set st.prevLinterStates
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
+    forwardedLazyInfo.set <| st.infoState.lazyAssignment.toList.toArray.map fun (m, t) => (m, t.get)
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
   | .error _ => unreachable!
 
@@ -4733,17 +4741,22 @@ def elabSyntaxCommand : Command.CommandElab := fun stx =>
 
 private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
 
+/-- `is` with the holes `lazy` names filled once read (`elabAsync`'s `lazyAssignment` of its proof's trees). -/
+def addLazyInfo (is : InfoState) (lazy : Array (MVarId × InfoTree)) : InfoState :=
+  { is with lazyAssignment := lazy.foldl (fun a (m, t) => a.insert m (.pure t)) is.lazyAssignment }
+
 /-- Run the file frontend's linters with the completed command's messages and info trees, as `elabCommandTopLevel`
 runs them (`runLintersAsync`, `runStatefulLintersAsync`): under `Elab.async` in snapshot tasks of the command's, which
 run once its other snapshot tasks are done and put the info trees the linters made in a `LinterInfoGroup` node of the
-command's tree; otherwise in place. -/
-def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
+command's tree; otherwise in place, the proof trees of the command's asynchronous theorems still the holes `lazy`
+fills (`elabAsync`'s `lazyAssignment`). -/
+def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) (lazy : Array (MVarId × InfoTree)) :
     IO (Option (Environment × Nat × Array InfoTree × Option (List Command.Scope))) := do
   let result ← runCommand s (fun stx => do
     if !Parser.isTerminalCommand stx then
       frontendLintCommands.modify (·.push stx)
     let old ← getInfoState
-    modifyInfoState fun i => { i with trees := trees.toPArray' }
+    modifyInfoState fun i => addLazyInfo { i with trees := trees.toPArray' } lazy
     let linted ← getInfoState
     -- The guard elaborator runs its own top-level command and collects its linter messages.
     let linted ← if (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome then pure linted else do

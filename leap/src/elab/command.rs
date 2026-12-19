@@ -436,17 +436,25 @@ impl<C: Core> Elab<C> {
         self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.trace_floor = outer_floor;
-        self.flush_traces(&reference, traces)?;
-        // A file command reports its tasks after the command's own messages, the output of its isolated streams last
-        // among them (`doElab`). A nested command returns its tasks to its caller.
-        if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
-            self.finish_output(None)?;
-            self.report_task_logs(tasks)?;
-        }
+        let cleanup = (|| -> R<()> {
+            self.flush_traces(&reference, traces)?;
+            // A file command reports its tasks after the command's own messages, the output of its isolated streams last
+            // among them (`doElab`). A nested command returns its tasks to its caller.
+            if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
+                self.finish_output(None)?;
+                if !self.defer_task_logs {
+                    self.report_task_logs(tasks)?;
+                }
+            }
+            Ok(())
+        })();
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
-        let r = r.and(context_result);
+        let r = cleanup.and(r).and(context_result);
         if r.is_err() {
             self.clear_command_work();
+        }
+        if self.commands_running == 0 {
+            self.m.retract_all_pending_decide();
         }
         self.restore_command_work(outer_work);
         r
@@ -891,6 +899,7 @@ impl<C: Core> Elab<C> {
     /// scopes open, no options set, and none of the module's matchers or auxiliary lemmas made yet.
     pub fn new_file(&mut self, module: Name, module_file: bool) {
         self.in_file = true;
+        self.top_level_commands = 0;
         self.declaration_options.clear();
         self.module = module;
         self.module_file = module_file;
@@ -2553,6 +2562,18 @@ impl<C: Core> Elab<C> {
         // local option has expired or a branch has restored another installation.
         let name = c.name;
         self.m.add_const(c, exported);
+        self.m.limit_pending_declarations(&[name], limits.heartbeats, limits.max_rec_depth);
+        Ok(())
+    }
+
+    pub(super) fn install_const_held_with_limit(
+        &mut self, c: crate::env::Const, exported: crate::modules::Exported,
+        limits: crate::kernel::worker::CheckLimit, replacement: crate::env::Const,
+    ) -> R<()> {
+        self.note_added(c.name);
+        self.supersede_hidden_names(&[c.name])?;
+        let name = c.name;
+        self.m.add_const_held(c, exported, replacement);
         self.m.limit_pending_declarations(&[name], limits.heartbeats, limits.max_rec_depth);
         Ok(())
     }

@@ -1,4 +1,5 @@
 import Layered.Check.ModuleManifest
+import Layered.Check.QuotientCalls
 import LeapRefinement.Models.Host
 
 /-! # Successful section publication and acquisition binds -/
@@ -155,6 +156,8 @@ theorem replay_loop_spec
 structure ReplayBinds (before after : parse.Input) (reader : parse.artifact.wire.Reader)
     (arg : parse.artifact.Module) (tag : parse.artifact.manifest.Provenance)
     (rows : parse.artifact.arena.Rows) (addresses : alloc.vec.Vec (Array U8 32#usize × U32)) where
+  /-- The configurations the replay's quotient checks read, by block. -/
+  cfgAt : Std.Usize → limits.Config
   refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)
   imported : alloc.vec.Vec parse.artifact.InstalledRows
   initialRows : parse.artifact.arena.Rows
@@ -180,7 +183,7 @@ structure ReplayBinds (before after : parse.Input) (reader : parse.artifact.wire
     Result.ok (.Ok directory, afterDir, dirTail, dirRows)
   readTerms : parse.artifact.arena.read_terms afterDir dirTail imported.deref dirRows
     directory.blocks.deref directory.arities.deref = Result.ok (.Ok (needs, literals), afterTerms, termsTail, rows)
-  readBlocks : parse.artifact.decls.read_blocks afterTerms termsTail imported.deref rows directory
+  readBlocks : readBlocksAt cfgAt afterTerms termsTail imported.deref rows directory
     needs.deref = Result.ok (.Ok (), after, finalTail)
   endReader : parse.artifact.wire.Reader.end finalTail = Result.ok (.Ok ())
   stringSupport : literals.string = true →
@@ -190,12 +193,12 @@ structure ReplayBinds (before after : parse.Input) (reader : parse.artifact.wire
   memberAddresses : addresses = directory.addresses
 
 /-- A successful replay reads each grammar phase at the cursor returned by the preceding phase. -/
-theorem replay_binds {before after : parse.Input} {reader : parse.artifact.wire.Reader}
+theorem replay_binds {cfgAt : Std.Usize → limits.Config} {before after : parse.Input} {reader : parse.artifact.wire.Reader}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
-    (h : parse.artifact.replay before reader arg tag = Result.ok (.Ok (rows, addresses), after)) :
+    (h : replayAt cfgAt before reader arg tag = Result.ok (.Ok (rows, addresses), after)) :
     Nonempty (ReplayBinds before after reader arg tag rows addresses) := by
-  unfold parse.artifact.replay at h
+  unfold replayAt at h
   obtain ⟨⟨refsResult, refsTail⟩, hRefs, h⟩ := bind_eq_ok h
   cases refsResult with
   | Err _ => cases Result.ok_injective h
@@ -234,7 +237,7 @@ theorem replay_binds {before after : parse.Input} {reader : parse.artifact.wire.
                 (out, dir.addresses) = (rows, addresses) ∧ afterBlocks = after by
                 obtain ⟨hString, hNat, hRows, rfl⟩ := this
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj hRows
-                exact ⟨⟨refs, imported, init, tables, dirRows, dir, needs, literals, refsTail,
+                exact ⟨⟨cfgAt, refs, imported, init, tables, dirRows, dir, needs, literals, refsTail,
                   tablesTail, dirTail, termsTail, finalTail, afterTables, afterDir, afterTerms,
                   hRefs, order, hInit, hTables, hDir, hTerms, hBlocks, hEnd, hString, hNat, rfl⟩⟩
               cases hString : literals.string
@@ -264,7 +267,7 @@ def ReplayBlockPrefix (imported : Slice parse.artifact.InstalledRows)
     (directory : parse.artifact.decls.Directory) (needs : alloc.vec.Vec parse.artifact.arena.Needs)
     (input output : parse.Input) (reader : parse.artifact.wire.Reader)
     (rows : parse.artifact.arena.Rows) : Prop :=
-  ∃ status tail, parse.artifact.decls.read_blocks input reader imported rows directory
+  ∃ cfgAt status tail, readBlocksAt cfgAt input reader imported rows directory
     needs.deref = .ok (status, output, tail)
 
 /-- The term rows accepted before replay returns an error. -/
@@ -299,10 +302,10 @@ def ReplayTablePrefix (imported : Slice parse.artifact.InstalledRows)
 
 /-- A failed replay either leaves the input untouched while reading the manifest
 references or returns the writes already performed by the reader pipeline. -/
-theorem replay_error_binds {before after : parse.Input} {reader : parse.artifact.wire.Reader}
+theorem replay_error_binds {cfgAt : Std.Usize → limits.Config} {before after : parse.Input} {reader : parse.artifact.wire.Reader}
     {arg : parse.artifact.Module} {tag : parse.artifact.manifest.Provenance}
     {error : error_ast.Error error.Diagnostic}
-    (call : parse.artifact.replay before reader arg tag = .ok (.Err error, after)) :
+    (call : replayAt cfgAt before reader arg tag = .ok (.Err error, after)) :
     after = before ∨
       ∃ (refs : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
         (imported : alloc.vec.Vec parse.artifact.InstalledRows)
@@ -311,7 +314,7 @@ theorem replay_error_binds {before after : parse.Input} {reader : parse.artifact
         imported.val = refs.val.map (fun entry => (alloc.sync.Arc.deref entry).rows) ∧
         parse.artifact.arena.Rows.Insts.CoreDefaultDefault.default = .ok initialRows ∧
         ReplayTablePrefix imported.deref tag before after refsTail initialRows := by
-  unfold parse.artifact.replay at call
+  unfold replayAt at call
   obtain ⟨⟨refsResult, refsTail⟩, refsCall, call⟩ := bind_eq_ok call
   cases refsResult with
   | Err _ =>
@@ -366,7 +369,7 @@ theorem replay_error_binds {before after : parse.Input} {reader : parse.artifact
                   obtain ⟨checked, _, call⟩ := bind_eq_ok call
                   cases checked <;> cases Result.ok_injective call
                   rfl
-          exact ⟨blocks, finalTail, same ▸ blockCall⟩
+          exact ⟨_, blocks, finalTail, same ▸ blockCall⟩
 
 
 structure ReaderBinds {H : Type} (inst : parse.artifact.SectionHasher H) (hasher : H)
@@ -389,63 +392,6 @@ structure ReaderBinds {H : Type} (inst : parse.artifact.SectionHasher H) (hasher
   replay : ReplayBinds opened replayed payload arg tag rows addresses
   closeModule : parse.artifact.Input.commit_artifact_checkpoint replayed pair.module = Result.ok (.Ok (), closed)
   publish : RegistryBinds closed after pair.publication arg tag expected imports rows addresses
-
-/-- A successful acquisition uses the actual bytes, opened module and final registry insertion. -/
-theorem reader_binds {H : Type} {inst : parse.artifact.SectionHasher H} {hasher : H}
-    {before after : parse.Input} {arg : parse.artifact.Module} {bytes : Slice U8}
-    {expected : Array U8 32#usize} {tag : parse.artifact.manifest.Provenance}
-    (h : parse.artifact.Input.import_hashed_artifact inst before arg bytes expected hasher =
-      Result.ok (.Ok tag, after)) :
-    Nonempty (ReaderBinds inst hasher before after arg bytes expected tag) := by
-  unfold parse.artifact.Input.import_hashed_artifact at h
-  obtain ⟨hash, hHash, h⟩ := bind_eq_ok h
-  rw [u8_array_ne, bind_ok] at h
-  by_cases hExpected : hash = expected
-  · rw [decide_eq_false (fun h => h hExpected)] at h
-    simp only [Bool.false_eq_true, ↓reduceIte] at h
-    obtain ⟨resolved, hResolve, h⟩ := bind_eq_ok h
-    cases resolved with
-    | Err _ => cases Result.ok_injective h
-    | Ok imports =>
-      obtain ⟨start, hStart, h⟩ := bind_eq_ok h
-      obtain ⟨⟨manifest, payload⟩, hManifest, h⟩ := bind_eq_ok h
-      cases manifest with
-      | Err _ => cases Result.ok_injective h
-      | Ok prov =>
-        obtain ⟨⟨openResult, opened⟩, hOpen, h⟩ := bind_eq_ok h
-        cases openResult with
-        | Err _ => cases Result.ok_injective h
-        | Ok pair =>
-          obtain ⟨⟨replayResult, replayed⟩, hReplay, h⟩ := bind_eq_ok h
-          cases replayResult with
-          | Err _ =>
-            obtain ⟨⟨rolled, _⟩, _, h⟩ := bind_eq_ok h
-            cases rolled <;> cases Result.ok_injective h
-          | Ok out =>
-            obtain ⟨rows, addresses⟩ := out
-            obtain ⟨⟨closeResult, closed⟩, hClose, h⟩ := bind_eq_ok h
-            cases closeResult with
-            | Err _ =>
-              obtain ⟨⟨rolled, _⟩, _, h⟩ := bind_eq_ok h
-              cases rolled <;> cases Result.ok_injective h
-            | Ok _ =>
-              obtain ⟨packed, hPacked, h⟩ := bind_eq_ok h
-              obtain ⟨moduleName, hName, h⟩ := bind_eq_ok h
-              simp only [lift, bind_ok] at h
-              obtain ⟨registry, hRegistry, h⟩ := bind_eq_ok h
-              obtain ⟨⟨pubResult, final⟩, hPub, h⟩ := bind_eq_ok h
-              cases pubResult with
-              | Err _ => cases Result.ok_injective h
-              | Ok _ =>
-                obtain ⟨hRet, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                cases core.result.Result.Ok.inj hRet
-                obtain ⟨replay⟩ := replay_binds hReplay
-                exact ⟨⟨imports, start, payload, pair, opened, replayed, closed, rows, addresses,
-                  hExpected ▸ hHash, hResolve, hStart, hManifest, hOpen, replay, hClose,
-                    ⟨packed, moduleName, registry, hPacked, hName, hRegistry, hPub⟩⟩⟩
-  · simp only [decide_eq_true hExpected, ↓reduceIte] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
 
 open Leap.EndStatement.ModuleWire in
 /-- The original acquisition bytes contain the manifest whose sparse vector feeds the replay tables. -/

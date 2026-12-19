@@ -815,3 +815,13 @@ fn forwarded_syntax_and_verso_section_var_docs() {
 fn decide_rec_depth_and_meta_boundary_fixes() {
     check_project(&[("Aeneas", include_str!("../fixtures/decide_rec_depth_and_meta_fixes.lean"))]);
 }
+
+/// Without `Elab.async`, the linters of a command whose theorem is elaborated under `set_option Elab.async true in`
+/// run in place (`runLintersAsync`), also `#guard_msgs`'s and in trees frozen early: they see the proof's info trees
+/// as the hole `elabAsync` leaves, and their messages come before the proof's, as stock's.
+#[test]
+fn in_place_linters_see_async_proofs_as_holes() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/async_option_linters.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("../fixtures/async_option_linters.messages"));
+}

@@ -857,9 +857,9 @@ theorem view_node_world {W : World} {en : nbe.Engine} {vw : nbe.View} {e : U32}
 /-! ### 3. `exact_vars_spec` -/
 
 private theorem exact_vars_loop0_loop0_spec
-    {t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 o3 e1 ret e2 ready e3 ready1 i5} :
+    {t e c s v v1 v2 t1 t2 v3 i b k cf o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 o3 e1 ret e2 ready e3 ready1 i5} :
     ∀ (bits : U64) (vars out : alloc.vec.Vec U32),
-      nbe.Engine.exact_vars_loop0_loop0 t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3
+      nbe.Engine.exact_vars_loop0_loop0 t e c s v v1 v2 t1 t2 v3 i b k cf o b1 mode wanted i1 i2 i3
         b2 a b3 i4 v4 o1 b4 o3 e1 ret e2 ready e3 ready1 bits vars i5 = ok out →
       out.val.map UScalar.val = vars.val.map UScalar.val ++ maskIndices 64 bits.val := by
   partial_induct nbe.Engine.exact_vars_loop0_loop0
@@ -1026,7 +1026,7 @@ private theorem exact_vars_loop0_spec {W G Δ} {self : nbe.Engine} {e1 : U32}
       Inv W G Δ { self with s } →
       nbe.Engine.exact_vars_loop0 self ret self.t self.env self.context s
         self.params self.locals self.local_binders self.local_infer self.local_eval
-        self.local_values self.scope self.unsafe_ self.known self.string_expansion_supported
+        self.local_values self.scope self.unsafe_ self.known self.config self.string_expansion_supported
         self.eager self.native self.wanted self.d self.depth self.depth_limit self.budget self.admission
         self.in_whnf self.first_trial_env self.trial_evals self.probe self.aborted self.failure e1 = ok s' →
       EnginePost W G Δ { self with s } { self with s := s' } G ∧
@@ -1078,7 +1078,7 @@ private theorem exact_vars_loop0_spec {W G Δ} {self : nbe.Engine} {e1 : U32}
               params := self.params, locals := self.locals, local_binders := self.local_binders,
               local_infer := self.local_infer, local_eval := self.local_eval,
               local_values := self.local_values, scope := self.scope, unsafe_ := self.unsafe_,
-              known := self.known, string_expansion_supported := self.string_expansion_supported,
+              known := self.known, config := self.config, string_expansion_supported := self.string_expansion_supported,
               eager := self.eager, d := self.d, depth := self.depth,
               depth_limit := self.depth_limit, budget := self.budget, admission := self.admission,
               in_whnf := self.in_whnf, first_trial_env := self.first_trial_env,
@@ -1283,7 +1283,7 @@ private theorem complete_env_loop0_spec {W G Δ} {self : nbe.Engine}
       (res : Sum (nbe.Store × U32 × alloc.vec.Vec nbe.EnvId) (nbe.Fail × nbe.Engine)),
       nbe.Engine.complete_env_loop0 self self.t self.env self.context self.s
         self.params self.locals self.local_binders self.local_infer self.local_eval
-        self.local_values self.scope self.unsafe_ self.known self.string_expansion_supported
+        self.local_values self.scope self.unsafe_ self.known self.config self.string_expansion_supported
         self.eager self.native self.wanted self.d self.depth self.depth_limit self.budget
         self.admission self.in_whnf self.first_trial_env self.trial_evals self.probe
         self.aborted self.failure env1 todo = ok res →
@@ -1302,7 +1302,7 @@ private theorem complete_env_loop0_spec {W G Δ} {self : nbe.Engine}
       params := self.params, locals := self.locals, local_binders := self.local_binders,
       local_infer := self.local_infer, local_eval := self.local_eval,
       local_values := self.local_values, scope := self.scope, unsafe_ := self.unsafe_,
-      known := self.known, string_expansion_supported := self.string_expansion_supported,
+      known := self.known, config := self.config, string_expansion_supported := self.string_expansion_supported,
       eager := self.eager, native := self.native, wanted := self.wanted, d := self.d,
       depth := self.depth, depth_limit := self.depth_limit, budget := self.budget,
       admission := self.admission, in_whnf := self.in_whnf,

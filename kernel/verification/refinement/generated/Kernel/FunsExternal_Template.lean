@@ -3685,7 +3685,7 @@ axiom num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add
     num_bigint.biguint.BigUint
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
-    Source: 'src/limits.rs', lines 45:4-47:5 -/
+    Source: 'src/limits.rs', lines 129:4-131:5 -/
 axiom limits.CancelToken.poll
   : limits.CancelToken → Result (Bool × limits.CancelToken)
 
@@ -4310,7 +4310,7 @@ axiom alloc.string.String.Insts.CoreConvertFromShared0Str.from
   : Str → Result String
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::never]:
-    Source: 'src/limits.rs', lines 40:4-42:5 -/
+    Source: 'src/limits.rs', lines 124:4-126:5 -/
 axiom limits.CancelToken.never : Result limits.CancelToken
 
 /-- [std::collections::hash::map::{std::collections::hash::map::Entry<'a, K, V, A>}::or_insert]:
@@ -4323,6 +4323,10 @@ axiom std.collections.hash.map.Entry.or_insert
   {K : Type _} {V : Type _} {A : Type _} :
   std.collections.hash.map.Entry K V A → V → Result (V × (V →
     std.collections.hash.map.Entry K V A))
+
+/-- [leap_kernel::limits::{leap_kernel::limits::Limits}::declaring]:
+    Source: 'src/limits.rs', lines 150:4-152:5 -/
+axiom limits.Limits.declaring : Result limits.Limits
 
 /-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::capacity]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 483:4-483:35
@@ -4356,10 +4360,6 @@ axiom std.collections.hash.map.HashMap.iter
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
   std.collections.hash.map.HashMap K V S A → Result
     (std.collections.hash.map.Iter K V)
-
-/-- [leap_kernel::limits::{leap_kernel::limits::Limits}::declaring]:
-    Source: 'src/limits.rs', lines 65:4-67:5 -/
-axiom limits.Limits.declaring : Result limits.Limits
 
 /-- [std::collections::hash::map::{impl core::iter::traits::collect::IntoIterator<(&'a K, &'a V), std::collections::hash::map::Iter<'a, K, V>> for &'a std::collections::hash::map::HashMap<K, V, S, A>}::into_iter]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2053:4-2053:40
@@ -5979,20 +5979,29 @@ axiom ingest.blocksT0read_innerclosure
     (parse.Input.read_inner.closure T0) × (parse.Input.read_inner.closure T0) ×
     (parse.Input.read_inner.closure T0))
 
+/-- [leap_kernel::limits::CONFIG]
+    Source: 'src/limits.rs', lines 65:0-65:72 -/
+axiom limits.CONFIG : Result (std.sync.once_lock.OnceLock limits.Config)
+
+/-- [leap_kernel::limits::configure]:
+    Source: 'src/limits.rs', lines 70:0-83:1
+    Visibility: public -/
+axiom limits.configure : limits.Rules → Result (core.result.Result Unit Str)
+
 /-- [leap_kernel::limits::NEVER]
-    Source: 'src/limits.rs', lines 11:0-11:50 -/
+    Source: 'src/limits.rs', lines 85:0-85:50 -/
 axiom limits.NEVER
   :
   Result (core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1
     Std.U8))
 
 /-- [leap_kernel::limits::DECLARING]
-    Source: '/rustc/library/std/src/thread/local.rs', lines 284:25-285:100; this code is generated from a macro invocation at: 'src/limits.rs', lines 13:0-16:1 -/
+    Source: '/rustc/library/std/src/thread/local.rs', lines 292:25-293:94; this code is generated from a macro invocation at: 'src/limits.rs', lines 87:0-95:1 -/
 axiom limits.DECLARING
   : Result (std.thread.local.LocalKey (core.cell.Cell limits.Limits))
 
 /-- [leap_kernel::limits::with_limits]:
-    Source: 'src/limits.rs', lines 24:0-32:1
+    Source: 'src/limits.rs', lines 103:0-116:1
     Visibility: public -/
 axiom limits.with_limits
   {T : Type _} {T1 : Type _} (coreopsfunctionFnOnceT1TupleTInst :
@@ -6001,7 +6010,7 @@ axiom limits.with_limits
     (core.sync.atomic.private.Align1 Std.U8) → T1 → Result T
 
 /-- [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::CancelToken}::clone]:
-    Source: 'src/limits.rs', lines 35:9-35:14
+    Source: 'src/limits.rs', lines 119:9-119:14
     Visibility: public -/
 axiom limits.CancelToken.Insts.CoreCloneClone.clone
   : limits.CancelToken → Result limits.CancelToken

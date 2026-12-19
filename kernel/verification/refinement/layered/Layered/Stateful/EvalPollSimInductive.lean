@@ -670,7 +670,7 @@ theorem stage_store_universes {inp : parse.Input} {checks st rest : nbe.Store} {
 
 /-- A checker started from terms, an environment and a store with the transfer reads replays with a source token, is
 well formed for the transfers and is ready. -/
-theorem checker_with_safety_entry {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+theorem checker_with_safety_entry {cfg : limits.Config} {own : Option InputId} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     {q rest : Cursor pureSignature}
     (terms : TermsFlatWF t) (levelMap : Layered.Nbe.LevelMapFlatOK t.u) (names : ArenaWF ev.names)
@@ -679,9 +679,9 @@ theorem checker_with_safety_entry {own : Option InputId} {t : term.Terms} {ev : 
     (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
     (storeMap : Layered.Nbe.LevelMapFlatOK st.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.check.Checker.with_safety t ev ctx st params unsafe_).eval
-      (Twin.Body.Kernel.check.Checker.with_safety t ev ctx st params unsafe_).entry q = .ok (ck, rest)) :
-    ∃ tok, check.Checker.with_safety t ev ctx st params unsafe_ = .ok (withTokenChecker tok ck) ∧
+    (run : (Twin.Body.Kernel.check.Checker.with_safety cfg t ev ctx st params unsafe_).eval
+      (Twin.Body.Kernel.check.Checker.with_safety cfg t ev ctx st params unsafe_).entry q = .ok (ck, rest)) :
+    ∃ tok, check.Checker.with_safety cfg t ev ctx st params unsafe_ = .ok (withTokenChecker tok ck) ∧
       EvalTransferWF ck.en ∧ RecordedModeOK ck.en := by
   obtain ⟨used, -, legalUsed, exact⟩ := eval_to_consumed _ legal run
   obtain ⟨ck₀, src, heq, ready, ht, henv⟩ := checker_with_safety_sim (fun _ => nameMap) legalUsed exact
@@ -700,7 +700,7 @@ theorem checker_with_safety_entry {own : Option InputId} {t : term.Terms} {ev : 
 
 /-- The first section of `generate_inner` (`inductive.rs`), from the checker's start to the end of
 `check_formers_and_domains`, simulates the source at the source token of its checker. -/
-theorem check_formers_and_domains_section_sim {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+theorem check_formers_and_domains_section_sim {cfg : limits.Config} {own : Option InputId} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {np : Usize} {params : alloc.vec.Vec U32}
     (terms : TermsFlatWF t) (levelMap : Layered.Nbe.LevelMapFlatOK t.u) (names : ArenaWF ev.names)
@@ -708,9 +708,9 @@ theorem check_formers_and_domains_section_sim {own : Option InputId} {t : term.T
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
     (storeMap : Layered.Nbe.LevelMapFlatOK st.u) :
-    BodySim own ((Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+    BodySim own ((Twin.Body.Kernel.check.Checker.with_safety cfg t ev ctx st ps unsafe_).bind fun ck =>
         Twin.Body.Kernel.inductive.check_formers_and_domains ck inds ctors np params)
-      (Aeneas.Std.bind (check.Checker.with_safety t ev ctx st ps unsafe_) fun ck =>
+      (Aeneas.Std.bind (check.Checker.with_safety cfg t ev ctx st ps unsafe_) fun ck =>
         inductive.check_formers_and_domains ck inds ctors np params)
       (fun a b => ∃ tok, b = TokMap.tmap tok a ∧ EvalTransferWF a.2.1.en) := by
   refine BodySim.bind (R := fun ck b => ∃ tok, b = withTokenChecker tok ck ∧ EvalTransferWF ck.en)
@@ -1279,11 +1279,11 @@ theorem inductive_check_formers_and_domains_success {own : Option InputId} {ck :
 
 /-- The first section of `generate_inner` is accepted when `check_formers_and_domains` returns `Ok`: the checker
 starts ready from a quiet start, and the section's polls answered `false`. -/
-theorem check_formers_and_domains_section_success {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+theorem check_formers_and_domains_section_success {cfg : limits.Config} {own : Option InputId} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {np : Usize} {params : alloc.vec.Vec U32}
     (nameMap : NameMapFlatOK ev) :
-    BodySuccess own ((Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+    BodySuccess own ((Twin.Body.Kernel.check.Checker.with_safety cfg t ev ctx st ps unsafe_).bind fun ck =>
         Twin.Body.Kernel.inductive.check_formers_and_domains ck inds ctors np params)
       okResult (fun r => r.2.1.en.aborted = false) := by
   refine BodySuccess.bind (accept₁ := fun _ => True) (ready₁ := fun ck : check.Checker => ck.en.aborted = false)
@@ -1294,7 +1294,7 @@ theorem check_formers_and_domains_section_success {own : Option InputId} {t : te
 
 /-- An accepted first section of `generate_inner` is the source section at a source token, and leaves a ready
 checker. -/
-theorem check_formers_and_domains_section_accepted {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+theorem check_formers_and_domains_section_accepted {cfg : limits.Config} {own : Option InputId} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {np : Usize} {params : alloc.vec.Vec U32}
     {q rest : Cursor pureSignature}
@@ -1306,11 +1306,11 @@ theorem check_formers_and_domains_section_accepted {own : Option InputId} {t : t
     (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
     (storeMap : Layered.Nbe.LevelMapFlatOK st.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : let stage := (Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+    (run : let stage := (Twin.Body.Kernel.check.Checker.with_safety cfg t ev ctx st ps unsafe_).bind fun ck =>
         Twin.Body.Kernel.inductive.check_formers_and_domains ck inds ctors np params
       stage.eval stage.entry q = .ok (w, rest))
     (accepted : okResult w) :
-    ∃ b, (Aeneas.Std.bind (check.Checker.with_safety t ev ctx st ps unsafe_) fun ck =>
+    ∃ b, (Aeneas.Std.bind (check.Checker.with_safety cfg t ev ctx st ps unsafe_) fun ck =>
         inductive.check_formers_and_domains ck inds ctors np params) = .ok b ∧
       (∃ tok, b = TokMap.tmap tok w ∧ EvalTransferWF w.2.1.en) ∧ w.2.1.en.aborted = false :=
   FalsePollSim.accepted
@@ -4221,7 +4221,7 @@ theorem inductive_recursor_declarations_success {own : Option InputId} {ck : che
 
 /-- The fourth section of `generate_inner` (`inductive.rs`), from the checker's start to the end of
 `recursor_declarations`, simulates the source at the source token of its checker. -/
-theorem recursor_declarations_section_sim {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+theorem recursor_declarations_section_sim {cfg : limits.Config} {own : Option InputId} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {recnames recps levels : Slice U32} {k : Bool}
@@ -4231,9 +4231,9 @@ theorem recursor_declarations_section_sim {own : Option InputId} {t : term.Terms
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
     (storeMap : Layered.Nbe.LevelMapFlatOK st.u) :
-    BodySim own ((Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+    BodySim own ((Twin.Body.Kernel.check.Checker.with_safety cfg t ev ctx st ps unsafe_).bind fun ck =>
         Twin.Body.Kernel.inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim)
-      (Aeneas.Std.bind (check.Checker.with_safety t ev ctx st ps unsafe_) fun ck =>
+      (Aeneas.Std.bind (check.Checker.with_safety cfg t ev ctx st ps unsafe_) fun ck =>
         inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim)
       (fun a b => ∃ tok, b = TokMap.tmap tok a ∧ EvalTransferWF a.2.en) := by
   refine BodySim.bind (R := fun ck b => ∃ tok, b = withTokenChecker tok ck ∧ EvalTransferWF ck.en)
@@ -4248,12 +4248,12 @@ theorem recursor_declarations_section_sim {own : Option InputId} {t : term.Terms
 
 /-- The fourth section of `generate_inner` is accepted when `recursor_declarations` returns `Ok`: the checker starts
 ready from a quiet start, and the section's polls answered `false`. -/
-theorem recursor_declarations_section_success {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+theorem recursor_declarations_section_success {cfg : limits.Config} {own : Option InputId} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {recnames recps levels : Slice U32} {k : Bool}
     {elim : U32} (nameMap : NameMapFlatOK ev) :
-    BodySuccess own ((Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+    BodySuccess own ((Twin.Body.Kernel.check.Checker.with_safety cfg t ev ctx st ps unsafe_).bind fun ck =>
         Twin.Body.Kernel.inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim)
       okResult (fun r => r.2.en.aborted = false) := by
   refine BodySuccess.bind (accept₁ := fun _ => True) (ready₁ := fun ck : check.Checker => ck.en.aborted = false)
@@ -4264,7 +4264,7 @@ theorem recursor_declarations_section_success {own : Option InputId} {t : term.T
 
 /-- An accepted fourth section of `generate_inner` is the source section at a source token, and leaves a ready
 checker. -/
-theorem recursor_declarations_section_accepted {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+theorem recursor_declarations_section_accepted {cfg : limits.Config} {own : Option InputId} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {shapes : Slice (alloc.vec.Vec (Option (U32 × Usize)))} {recnames recps levels : Slice U32} {k : Bool}
@@ -4276,11 +4276,11 @@ theorem recursor_declarations_section_accepted {own : Option InputId} {t : term.
     (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
     (storeMap : Layered.Nbe.LevelMapFlatOK st.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : let stage := (Twin.Body.Kernel.check.Checker.with_safety t ev ctx st ps unsafe_).bind fun ck =>
+    (run : let stage := (Twin.Body.Kernel.check.Checker.with_safety cfg t ev ctx st ps unsafe_).bind fun ck =>
         Twin.Body.Kernel.inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim
       stage.eval stage.entry q = .ok (w, rest))
     (accepted : okResult w) :
-    ∃ b, (Aeneas.Std.bind (check.Checker.with_safety t ev ctx st ps unsafe_) fun ck =>
+    ∃ b, (Aeneas.Std.bind (check.Checker.with_safety cfg t ev ctx st ps unsafe_) fun ck =>
         inductive.recursor_declarations ck inds ctors shapes recnames recps levels k elim) = .ok b ∧
       (∃ tok, b = TokMap.tmap tok w ∧ EvalTransferWF w.2.en) ∧ w.2.en.aborted = false :=
   FalsePollSim.accepted
@@ -5065,10 +5065,10 @@ def SectionInputs (input : parse.Input) (checks : nbe.Store) : Prop :=
 
 /-- `check_recursor_rules` (`inductive.rs`) on section inputs simulates the source: the checker it starts is dropped
 into its terms and store, so the source returns the same value, whose terms and store are section inputs again. -/
-private theorem inductive_check_recursor_rules_false_poll_sim {own : Option InputId}
+private theorem inductive_check_recursor_rules_false_poll_sim {cfg : limits.Config} {own : Option InputId}
     {input : parse.Input} {checks : nbe.Store} {d : env.Decl} (wf : SectionInputs input checks) :
-    BodySim own (Twin.Body.Kernel.inductive.check_recursor_rules input checks d)
-      (inductive.check_recursor_rules input checks d)
+    BodySim own (Twin.Body.Kernel.inductive.check_recursor_rules input cfg checks d)
+      (inductive.check_recursor_rules input cfg checks d)
       (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ SectionInputs a.2.1 a.2.2) := by
   obtain ⟨terms, levelMap, names, decls, nameMap, storeLevels, storeMap⟩ := wf
   rw [Twin.Body.Kernel.inductive.check_recursor_rules.eq_body]
@@ -5112,11 +5112,11 @@ private theorem inductive_check_recursor_rules_false_poll_sim {own : Option Inpu
     post.1.storeLevelsWF, post.1.storeLevelMapFlat⟩
 
 /-- `check_recursor_rules` keeps the input's environment. -/
-private theorem inductive_check_recursor_rules_env {input : parse.Input} {checks : nbe.Store} {d : env.Decl}
+private theorem inductive_check_recursor_rules_env {cfg : limits.Config} {input : parse.Input} {checks : nbe.Store} {d : env.Decl}
     {q rest : Cursor pureSignature}
     {a : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store}
-    (run : (Twin.Body.Kernel.inductive.check_recursor_rules input checks d).eval
-      (Twin.Body.Kernel.inductive.check_recursor_rules input checks d).entry q = .ok (a, rest)) :
+    (run : (Twin.Body.Kernel.inductive.check_recursor_rules input cfg checks d).eval
+      (Twin.Body.Kernel.inductive.check_recursor_rules input cfg checks d).entry q = .ok (a, rest)) :
     a.2.1.env = input.env := by
   rw [Twin.Body.Kernel.inductive.check_recursor_rules.eq_body] at run
   iterate 2 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
@@ -5129,28 +5129,28 @@ private theorem inductive_check_recursor_rules_env {input : parse.Input} {checks
   cases Result.ok_injective fin
   rfl
 
-private theorem inductive_check_computation_rules_loop_false_poll_sim {own : Option InputId}
+private theorem inductive_check_computation_rules_loop_false_poll_sim {cfg : limits.Config} {own : Option InputId}
     {iter : core.slice.iter.Iter env.Decl} {input : parse.Input} {checks : nbe.Store} {q rest : Cursor pureSignature}
     {w : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store}
     (wf : SectionInputs input checks)
-    (run : (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input checks).eval
-      (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input checks).entry q = .ok (w, rest)) :
-    FalsePollSim own (inductive.check_computation_rules_loop iter input checks)
+    (run : (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input cfg checks).eval
+      (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input cfg checks).entry q = .ok (w, rest)) :
+    FalsePollSim own (inductive.check_computation_rules_loop iter input cfg checks)
       (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ SectionInputs a.2.1 a.2.2) q w rest := by
   rw [Twin.Body.Kernel.inductive.check_computation_rules_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store) (start : Cursor pureSignature)
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × limits.Config × nbe.Store) (start : Cursor pureSignature)
       (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
     (∃ u, start = u ++ finish) ∧
-      (SectionInputs p.2.1 p.2.2 →
-        FalsePollSim own (inductive.check_computation_rules_loop p.1 p.2.1 p.2.2)
+      (SectionInputs p.2.1 p.2.2.2 →
+        FalsePollSim own (inductive.check_computation_rules_loop p.1 p.2.1 p.2.2.1 p.2.2.2)
           (fun a b => b = a ∧ a.2.1.env = p.2.1.env ∧ a.2.1.views = p.2.1.views ∧ SectionInputs a.2.1 a.2.2)
           start out finish)
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, checks) q w rest run).2 wf
-  intro _ ⟨it, inp, chk⟩ callCore hcalls start value finish run
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, cfg, checks) q w rest run).2 wf
+  intro _ ⟨it, inp, c, chk⟩ callCore hcalls start value finish run
   have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
   refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun wfC => ?_⟩
-  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.check_computation_rules_loop it inp chk)
+  refine (?_ : MBodySpec spec (FalsePollSim own (inductive.check_computation_rules_loop it inp c chk)
     (fun a b => b = a ∧ a.2.1.env = inp.env ∧ a.2.1.views = inp.views ∧ SectionInputs a.2.1 a.2.2)) _)
     callCore hcalls start value finish run
   rw [inductive.check_computation_rules_loop.eq_def]
@@ -5173,11 +5173,11 @@ private theorem inductive_check_computation_rules_loop_false_poll_sim {own : Opt
       cases Result.ok_injective hy
       exact ⟨_, rfl, rfl, env1, views1, wf1⟩
 
-private theorem inductive_check_computation_rules_false_poll_sim_wf {own : Option InputId}
+private theorem inductive_check_computation_rules_false_poll_sim_wf {cfg : limits.Config} {own : Option InputId}
     {input : parse.Input} {checks : nbe.Store} {recs : Slice env.Decl}
     (wf : SectionInputs input checks) :
-    BodySim own (Twin.Body.Kernel.inductive.check_computation_rules input checks recs)
-      (inductive.check_computation_rules input checks recs)
+    BodySim own (Twin.Body.Kernel.inductive.check_computation_rules input cfg checks recs)
+      (inductive.check_computation_rules input cfg checks recs)
       (fun a b => b = a ∧ a.2.1.env = input.env ∧ a.2.1.views = input.views ∧ SectionInputs a.2.1 a.2.2) := by
   rw [Twin.Body.Kernel.inductive.check_computation_rules.eq_body]
   unfold inductive.check_computation_rules
@@ -5185,9 +5185,9 @@ private theorem inductive_check_computation_rules_false_poll_sim_wf {own : Optio
   rw [hit, bind_ok]
   exact fun _ _ _ run => inductive_check_computation_rules_loop_false_poll_sim wf run
 
-private theorem inductive_check_recursor_rules_success {own : Option InputId}
+private theorem inductive_check_recursor_rules_success {cfg : limits.Config} {own : Option InputId}
     {input : parse.Input} {checks : nbe.Store} {d : env.Decl} (nameMap : NameMapFlatOK input.env) :
-    BodySuccess own (Twin.Body.Kernel.inductive.check_recursor_rules input checks d) okResult (fun _ => True) := by
+    BodySuccess own (Twin.Body.Kernel.inductive.check_recursor_rules input cfg checks d) okResult (fun _ => True) := by
   rw [Twin.Body.Kernel.inductive.check_recursor_rules.eq_body]
   iterate 2 refine BodySuccess.lift_bind fun _ _ => ?_
   refine BodySuccess.quiet_bind (by reads_within) fun _ => ?_
@@ -5206,21 +5206,21 @@ private theorem inductive_check_recursor_rules_success {own : Option InputId}
     cases Result.ok_injective hy
     exact bad
 
-private theorem inductive_check_computation_rules_loop_success {own : Option InputId}
+private theorem inductive_check_computation_rules_loop_success {cfg : limits.Config} {own : Option InputId}
     {iter : core.slice.iter.Iter env.Decl} {input : parse.Input} {checks : nbe.Store} {q rest : Cursor pureSignature}
     {w : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store}
     (nameMap : NameMapFlatOK input.env)
-    (run : (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input checks).eval
-      (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input checks).entry q = .ok (w, rest)) :
+    (run : (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input cfg checks).eval
+      (Twin.Body.Kernel.inductive.check_computation_rules_loop iter input cfg checks).entry q = .ok (w, rest)) :
     SuccessPolls own okResult (fun _ => True) q w rest := by
   rw [Twin.Body.Kernel.inductive.check_computation_rules_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store) (start : Cursor pureSignature)
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × limits.Config × nbe.Store) (start : Cursor pureSignature)
       (out : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
     (∃ u, start = u ++ finish) ∧
       (NameMapFlatOK p.2.1.env → SuccessPolls own okResult (fun _ => True) start out finish)
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, checks) q w rest run).2 nameMap
-  intro _ ⟨it, inp, chk⟩ callCore hcalls start value finish run
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (iter, input, cfg, checks) q w rest run).2 nameMap
+  intro _ ⟨it, inp, c, chk⟩ callCore hcalls start value finish run
   have hpre : ∀ j x q w mid, spec j x q w mid → ∃ u, q = u ++ mid := fun _ _ _ _ _ h => h.1
   refine ⟨member_prefix (fun j x q w mid h => (hcalls j x q w mid h).1) _ _ run, fun nameMapC => ?_⟩
   refine (?_ : MBodySpec spec (SuccessPolls own okResult (fun _ => True)) _) callCore hcalls start value finish run
@@ -5243,9 +5243,9 @@ private theorem inductive_check_computation_rules_loop_success {own : Option Inp
         cases Result.ok_injective hy
         exact bad
 
-theorem inductive_check_computation_rules_success {own : Option InputId}
+theorem inductive_check_computation_rules_success {cfg : limits.Config} {own : Option InputId}
     {input : parse.Input} {checks : nbe.Store} {recs : Slice env.Decl} (nameMap : NameMapFlatOK input.env) :
-    BodySuccess own (Twin.Body.Kernel.inductive.check_computation_rules input checks recs) okResult
+    BodySuccess own (Twin.Body.Kernel.inductive.check_computation_rules input cfg checks recs) okResult
       (fun _ => True) := by
   rw [Twin.Body.Kernel.inductive.check_computation_rules.eq_body]
   refine BodySuccess.lift_bind fun _ _ => ?_
@@ -5253,7 +5253,7 @@ theorem inductive_check_computation_rules_success {own : Option InputId}
 
 /-- Accepted legal run of `inductive::check_computation_rules` replays to the source function and preserves the
 input's environment, views, and flat term/store well-formedness. -/
-theorem inductive_check_computation_rules_accepted {own : Option InputId}
+theorem inductive_check_computation_rules_accepted {cfg : limits.Config} {own : Option InputId}
     {input out : parse.Input} {checks outStore : nbe.Store} {recs : Slice env.Decl}
     {q rest : Cursor pureSignature}
     (terms : TermsFlatWF input.t) (levelMap : Layered.Nbe.LevelMapFlatOK input.t.u)
@@ -5263,10 +5263,10 @@ theorem inductive_check_computation_rules_accepted {own : Option InputId}
     (nameMap : NameMapFlatOK input.env)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.check_computation_rules input checks recs).eval
-      (Twin.Body.Kernel.inductive.check_computation_rules input checks recs).entry q =
+    (run : (Twin.Body.Kernel.inductive.check_computation_rules input cfg checks recs).eval
+      (Twin.Body.Kernel.inductive.check_computation_rules input cfg checks recs).entry q =
         .ok ((.Ok (), out, outStore), rest)) :
-    inductive.check_computation_rules input checks recs = .ok (.Ok (), out, outStore) ∧
+    inductive.check_computation_rules input cfg checks recs = .ok (.Ok (), out, outStore) ∧
       out.env = input.env ∧ out.views = input.views ∧
       TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧
       ArenaWF outStore.u.levels ∧ Layered.Nbe.LevelMapFlatOK outStore.u := by
@@ -5279,10 +5279,10 @@ theorem inductive_check_computation_rules_accepted {own : Option InputId}
 
 /-! ### Flat assembly: `generate_inner` and `generate` -/
 
-private theorem checker_continuing_universes {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+private theorem checker_continuing_universes {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {local_binders : alloc.vec.Vec (U32 × U32)} {ck : check.Checker}
-    (call : check.Checker.continuing t ev ctx st params unsafe_ locals local_binders = .ok ck) :
+    (call : check.Checker.continuing cfg t ev ctx st params unsafe_ locals local_binders = .ok ck) :
     ck.en.s.u = st.u := by
   unfold check.Checker.continuing at call
   obtain ⟨en, engine, call⟩ := bind_eq_ok call
@@ -5302,7 +5302,7 @@ private theorem checker_continuing_universes {t : term.Terms} {ev : env.Environm
       assumption
   exact (congrArg nbe.Store.u sameS).trans sameU
 
-private theorem checker_continuing_entry {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+private theorem checker_continuing_entry {cfg : limits.Config} {own : Option InputId} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {local_binders : alloc.vec.Vec (U32 × U32)} {ck : check.Checker}
     {q rest : Cursor pureSignature}
@@ -5312,10 +5312,10 @@ private theorem checker_continuing_entry {own : Option InputId} {t : term.Terms}
     (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
     (storeMap : Layered.Nbe.LevelMapFlatOK st.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.check.Checker.continuing t ev ctx st params unsafe_ locals local_binders).eval
-      (Twin.Body.Kernel.check.Checker.continuing t ev ctx st params unsafe_ locals local_binders).entry q =
+    (run : (Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st params unsafe_ locals local_binders).eval
+      (Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st params unsafe_ locals local_binders).entry q =
         .ok (ck, rest)) :
-    ∃ tok, check.Checker.continuing t ev ctx st params unsafe_ locals local_binders = .ok (withTokenChecker tok ck) ∧
+    ∃ tok, check.Checker.continuing cfg t ev ctx st params unsafe_ locals local_binders = .ok (withTokenChecker tok ck) ∧
       EvalTransferWF ck.en ∧ RecordedModeOK ck.en := by
   obtain ⟨used, -, legalUsed, exact⟩ := eval_to_consumed _ legal run
   obtain ⟨ck₀, src, heq, ready, ht, henv⟩ := checker_continuing_sim (fun _ => nameMap) legalUsed exact
@@ -5332,7 +5332,7 @@ private theorem checker_continuing_entry {own : Option InputId} {t : term.Terms}
       storeLevelsWF := by rw [sameU]; exact storeLevels
       storeLevelMapFlat := by rw [sameU]; exact storeMap }
 
-private theorem check_ctors_section_accepted {own : Option InputId} {t : term.Terms} {ev : env.Environment}
+private theorem check_ctors_section_accepted {cfg : limits.Config} {own : Option InputId} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {local_binders : alloc.vec.Vec (U32 × U32)}
     {ctors : Slice inductive.Ctor} {inds : Slice inductive.Ind} {params levels names : Slice U32} {result : U32}
@@ -5345,19 +5345,19 @@ private theorem check_ctors_section_accepted {own : Option InputId} {t : term.Te
     (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
     (storeMap : Layered.Nbe.LevelMapFlatOK st.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : ((Twin.Body.Kernel.check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders).bind
+    (run : ((Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders).bind
         fun ck => Twin.Body.Kernel.inductive.check_ctors ck ctors inds params levels result names fields).eval
-      ((Twin.Body.Kernel.check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders).bind
+      ((Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders).bind
         fun ck => Twin.Body.Kernel.inductive.check_ctors ck ctors inds params levels result names fields).entry q =
           .ok (w, rest))
     (accepted : okResult w) :
-    ∃ b, (Aeneas.Std.bind (check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders) fun ck =>
+    ∃ b, (Aeneas.Std.bind (check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders) fun ck =>
         inductive.check_ctors ck ctors inds params levels result names fields) = .ok b ∧
       (∃ tok, b = TokMap.tmap tok w ∧ EvalTransferWF w.2.en) ∧ w.2.en.aborted = false := by
   have hsim : BodySim own
-      ((Twin.Body.Kernel.check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders).bind fun ck =>
+      ((Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders).bind fun ck =>
         Twin.Body.Kernel.inductive.check_ctors ck ctors inds params levels result names fields)
-      (Aeneas.Std.bind (check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders) fun ck =>
+      (Aeneas.Std.bind (check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders) fun ck =>
         inductive.check_ctors ck ctors inds params levels result names fields)
       (fun a b => ∃ tok, b = TokMap.tmap tok a ∧ EvalTransferWF a.2.en) := by
     refine BodySim.bind (R := fun ck b => ∃ tok, b = withTokenChecker tok ck ∧ EvalTransferWF ck.en)
@@ -5370,7 +5370,7 @@ private theorem check_ctors_section_accepted {own : Option InputId} {t : term.Te
       obtain ⟨b, src, rfl, post⟩ := inductive_check_ctors_false_poll_sim tok wf q w rest run legal hfalse
       exact ⟨_, src, tok, rfl, post.1⟩
   have hsuc : BodySuccess own
-      ((Twin.Body.Kernel.check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders).bind fun ck =>
+      ((Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders).bind fun ck =>
         Twin.Body.Kernel.inductive.check_ctors ck ctors inds params levels result names fields)
       okResult (fun r => r.2.en.aborted = false) := by
     refine BodySuccess.bind (accept₁ := fun _ => True) (ready₁ := fun ck : check.Checker => ck.en.aborted = false)
@@ -5380,7 +5380,7 @@ private theorem check_ctors_section_accepted {own : Option InputId} {t : term.Te
     exact (checker_continuing_sim (fun _ => nameMap) legalUsed exact).choose_spec.2.2.1.1
   exact FalsePollSim.accepted (hsim q w rest run) (hsuc q w rest run) legal accepted
 
-private theorem eliminates_only_into_prop_section_accepted {own : Option InputId} {t : term.Terms}
+private theorem eliminates_only_into_prop_section_accepted {cfg : limits.Config} {own : Option InputId} {t : term.Terms}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store} {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {local_binders : alloc.vec.Vec (U32 × U32)}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {params : Slice U32} {result : U32}
@@ -5392,19 +5392,19 @@ private theorem eliminates_only_into_prop_section_accepted {own : Option InputId
     (nameMap : NameMapFlatOK ev) (storeLevels : ArenaWF st.u.levels)
     (storeMap : Layered.Nbe.LevelMapFlatOK st.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : ((Twin.Body.Kernel.check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders).bind
+    (run : ((Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders).bind
         fun ck => Twin.Body.Kernel.inductive.eliminates_only_into_prop ck inds ctors params result).eval
-      ((Twin.Body.Kernel.check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders).bind
+      ((Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders).bind
         fun ck => Twin.Body.Kernel.inductive.eliminates_only_into_prop ck inds ctors params result).entry q =
           .ok (w, rest))
     (accepted : okResult w) :
-    ∃ b, (Aeneas.Std.bind (check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders) fun ck =>
+    ∃ b, (Aeneas.Std.bind (check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders) fun ck =>
         inductive.eliminates_only_into_prop ck inds ctors params result) = .ok b ∧
       (∃ tok, b = TokMap.tmap tok w ∧ EvalTransferWF w.2.en) ∧ w.2.en.aborted = false := by
   have hsim : BodySim own
-      ((Twin.Body.Kernel.check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders).bind fun ck =>
+      ((Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders).bind fun ck =>
         Twin.Body.Kernel.inductive.eliminates_only_into_prop ck inds ctors params result)
-      (Aeneas.Std.bind (check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders) fun ck =>
+      (Aeneas.Std.bind (check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders) fun ck =>
         inductive.eliminates_only_into_prop ck inds ctors params result)
       (fun a b => ∃ tok, b = TokMap.tmap tok a ∧ EvalTransferWF a.2.en) := by
     refine BodySim.bind (R := fun ck b => ∃ tok, b = withTokenChecker tok ck ∧ EvalTransferWF ck.en)
@@ -5417,7 +5417,7 @@ private theorem eliminates_only_into_prop_section_accepted {own : Option InputId
       obtain ⟨b, src, rfl, post⟩ := inductive_eliminates_only_into_prop_false_poll_sim tok wf q w rest run legal hfalse
       exact ⟨_, src, tok, rfl, post.1⟩
   have hsuc : BodySuccess own
-      ((Twin.Body.Kernel.check.Checker.continuing t ev ctx st ps unsafe_ locals local_binders).bind fun ck =>
+      ((Twin.Body.Kernel.check.Checker.continuing cfg t ev ctx st ps unsafe_ locals local_binders).bind fun ck =>
         Twin.Body.Kernel.inductive.eliminates_only_into_prop ck inds ctors params result)
       okResult (fun r => r.2.en.aborted = false) := by
     refine BodySuccess.bind (accept₁ := fun _ => True) (ready₁ := fun ck : check.Checker => ck.en.aborted = false)
@@ -5942,7 +5942,7 @@ private abbrev GenInnerRes :=
   core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32)
     (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store
 
-private noncomputable def genInnerStage45Body (input : parse.Input) (checks : nbe.Store)
+private noncomputable def genInnerStage45Body (cfg : limits.Config) (input : parse.Input) (checks : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
     (recnames : Slice U32) (recps1 levels0 : alloc.vec.Vec U32)
@@ -5955,7 +5955,7 @@ private noncomputable def genInnerStage45Body (input : parse.Input) (checks : nb
             Body.lift (Result.ok (input.t, replacement))).bind fun a1 =>
           (Body.lift (lift context3.deref)).bind fun c7 =>
             (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 recps1)).bind fun v3 =>
-              (Twin.Body.Kernel.check.Checker.with_safety a1.1 input.env c7 a.1 v3 unsafe_).bind fun ck7 =>
+              (Twin.Body.Kernel.check.Checker.with_safety cfg a1.1 input.env c7 a.1 v3 unsafe_).bind fun ck7 =>
                 (Twin.Body.Kernel.inductive.recursor_declarations ck7 inds ctors shapes.deref recnames recps1.deref
                   levels0.deref k elim).bind fun a2 =>
                   (Body.lift a2.2.into_parts).bind fun a3 =>
@@ -5973,7 +5973,7 @@ private noncomputable def genInnerStage45Body (input : parse.Input) (checks : nb
                                         fun a5 =>
                                         core.result.Result.casesOn a5.1
                                           (fun _ =>
-                                            (Twin.Body.Kernel.inductive.check_computation_rules a5.2 a3.2
+                                            (Twin.Body.Kernel.inductive.check_computation_rules a5.2 cfg a3.2
                                               val3.deref).bind fun a6 =>
                                               core.result.Result.casesOn a6.1
                                                 (fun _ =>
@@ -5990,7 +5990,7 @@ private noncomputable def genInnerStage45Body (input : parse.Input) (checks : nb
                                     Body.lift (Result.ok (core.result.Result.Err e1, { input with t := a3.1 }, a3.2))))
                       (fun e1 => Body.lift (Result.ok (core.result.Result.Err e1, { input with t := a3.1 }, a3.2)))
 
-private noncomputable def genInnerStage45Src (input : parse.Input) (checks : nbe.Store)
+private noncomputable def genInnerStage45Src (cfg : limits.Config) (input : parse.Input) (checks : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
     (recnames : Slice U32) (recps1 levels0 : alloc.vec.Vec U32)
@@ -6002,7 +6002,7 @@ private noncomputable def genInnerStage45Src (input : parse.Input) (checks : nbe
   let (t8, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault input.t
   let c7 ← lift (alloc.sync.Arc.deref context3)
   let v3 ← alloc.vec.CloneVec.clone core.clone.CloneU32 recps1
-  let ck7 ← check.Checker.with_safety t8 input.env c7 store3 v3 unsafe_
+  let ck7 ← check.Checker.with_safety cfg t8 input.env c7 store3 v3 unsafe_
   let (gen, ck8) ← inductive.recursor_declarations ck7 inds ctors shapes.deref recnames recps1.deref
     levels0.deref k elim
   let (t9, checks4) ← check.Checker.into_parts ck8
@@ -6018,7 +6018,7 @@ private noncomputable def genInnerStage45Src (input : parse.Input) (checks : nbe
       let (r3, input3) ← inductive.declare { input with t := t9 } v4.deref
       match r3 with
       | core.result.Result.Ok _ =>
-        let (r4, input4, checks5) ← inductive.check_computation_rules input3 checks4 val3.deref
+        let (r4, input4, checks5) ← inductive.check_computation_rules input3 cfg checks4 val3.deref
         match r4 with
         | core.result.Result.Ok _ =>
           let (input5, checks6) ← inductive.install_rules input4 checks5 val3.deref
@@ -6028,18 +6028,18 @@ private noncomputable def genInnerStage45Src (input : parse.Input) (checks : nbe
     | core.result.Result.Err e1 => Result.ok (core.result.Result.Err e1, { input with t := t9 }, checks4)
   | core.result.Result.Err e1 => Result.ok (core.result.Result.Err e1, { input with t := t9 }, checks4)
 
-private theorem generate_inner_stage45_accepted {own : Option InputId} {input out : parse.Input}
+private theorem generate_inner_stage45_accepted {cfg : limits.Config} {own : Option InputId} {input out : parse.Input}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
     {recnames : Slice U32} {recps1 levels0 : alloc.vec.Vec U32}
     {unsafe_ k rec1 refl1 : Bool} {res1' elim : U32} {idx1 : alloc.vec.Vec U32}
     {val : alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32} {q rest : Cursor pureSignature}
     (wf7 : GenInnerInputs input checks) (legal9 : AllReplies (LegalReply pureClosures own) q)
-    (run : (genInnerStage45Body input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
+    (run : (genInnerStage45Body cfg input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
         elim idx1).eval
-      (genInnerStage45Body input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
+      (genInnerStage45Body cfg input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
         elim idx1).entry q = .ok ((.Ok val, out, outStore), rest)) :
-    genInnerStage45Src input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1' elim idx1 =
+    genInnerStage45Src cfg input checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1' elim idx1 =
       .ok (.Ok val, out, outStore) ∧
     TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧ ArenaWF out.env.names ∧ GenBackingEq out input := by
   dsimp only [genInnerStage45Body] at run
@@ -6121,7 +6121,7 @@ private theorem generate_inner_stage45_accepted {own : Option InputId} {input ou
   exact bind_ok_of hsec4 (bind_ok_of hinto4' (bind_ok_of ha4 (bind_ok_of hc8 (bind_ok_of hkn
     (bind_ok_of hdep (bind_ok_of hv4 (bind_ok_of hdec (bind_ok_of hcomp (bind_ok_of hinst rfl)))))))))
 
-private noncomputable def genInnerStage3Body (input1 : parse.Input) (t4 : term.Terms) (checks2 : nbe.Store)
+private noncomputable def genInnerStage3Body (cfg : limits.Config) (input1 : parse.Input) (t4 : term.Terms) (checks2 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 : Bool) (np : Usize) (refl1 : Bool) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -6135,7 +6135,7 @@ private noncomputable def genInnerStage3Body (input1 : parse.Input) (t4 : term.T
             Body.lift (Result.ok (t4, replacement))).bind fun a1 =>
           (Body.lift (lift context2.deref)).bind fun c5 =>
             (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 ps)).bind fun v2 =>
-              (Twin.Body.Kernel.check.Checker.continuing a1.1 input1.env c5 a.1 v2 unsafe_ saved_locals1
+              (Twin.Body.Kernel.check.Checker.continuing cfg a1.1 input1.env c5 a.1 v2 unsafe_ saved_locals1
                   saved_binders1).bind fun ck4 =>
                 (Twin.Body.Kernel.inductive.eliminates_only_into_prop ck4 inds ctors params.deref res1').bind
                   fun a2 =>
@@ -6166,12 +6166,12 @@ private noncomputable def genInnerStage3Body (input1 : parse.Input) (t4 : term.T
                                           Body.lift (Prod.casesOn (motive := fun _ => Result _) a6 fun elim1 t7 =>
                                             Result.ok ({ a4'.2 with t := t7, env := a5.2 }, recps2, elim1))).bind
                                     fun a7 =>
-                                      genInnerStage45Body a7.1 a4.2 inds ctors shapes
+                                      genInnerStage45Body cfg a7.1 a4.2 inds ctors shapes
                                         recnames a7.2.1 levels0 unsafe_ a3.2 rec1 refl1 res1' a7.2.2 idx1)
                               (fun e => Body.lift (Result.ok (core.result.Result.Err e, a4'.2, a4.2))))
                         (fun e => Body.lift (Result.ok (core.result.Result.Err e, { input1 with t := a4.1 }, a4.2)))
 
-private noncomputable def genInnerStage3Src (input1 : parse.Input) (t4 : term.Terms) (checks2 : nbe.Store)
+private noncomputable def genInnerStage3Src (cfg : limits.Config) (input1 : parse.Input) (t4 : term.Terms) (checks2 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 : Bool) (np : Usize) (refl1 : Bool) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -6184,7 +6184,7 @@ private noncomputable def genInnerStage3Src (input1 : parse.Input) (t4 : term.Te
   let (t5, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t4
   let c5 ← lift (alloc.sync.Arc.deref context2)
   let v2 ← alloc.vec.CloneVec.clone core.clone.CloneU32 ps
-  let ck4 ← check.Checker.continuing t5 input1.env c5 store2 v2 unsafe_ saved_locals1 saved_binders1
+  let ck4 ← check.Checker.continuing cfg t5 input1.env c5 store2 v2 unsafe_ saved_locals1 saved_binders1
   let (only_prop, ck5) ← inductive.eliminates_only_into_prop ck4 inds ctors params.deref res1'
   let (ck6, k) ←
     if Slice.len inds = 1#usize then do
@@ -6210,12 +6210,12 @@ private noncomputable def genInnerStage3Src (input1 : parse.Input) (t4 : term.Te
           let recps2 ← alloc.vec.Vec.insert recps 0#usize n
           let (elim1, t7) ← term.Terms.level input2.t (.Param n)
           Result.ok ({ input2 with t := t7, env := e1 }, recps2, elim1)
-      genInnerStage45Src input3 checks3 inds ctors shapes recnames recps1 levels0
+      genInnerStage45Src cfg input3 checks3 inds ctors shapes recnames recps1 levels0
         unsafe_ k rec1 refl1 res1' elim idx1
     | core.result.Result.Err e => Result.ok (core.result.Result.Err e, input2, checks3)
   | core.result.Result.Err e => Result.ok (core.result.Result.Err e, { input1 with t := t6 }, checks3)
 
-private theorem generate_inner_stage3_accepted {own : Option InputId} {input1 out : parse.Input}
+private theorem generate_inner_stage3_accepted {cfg : limits.Config} {own : Option InputId} {input1 out : parse.Input}
     {t4 : term.Terms} {checks2 outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params levels0 : alloc.vec.Vec U32} {recnames : Slice U32}
     {unsafe_ rec1 : Bool} {np : Usize} {refl1 : Bool} {res1' : U32} {idx1 : alloc.vec.Vec U32}
@@ -6223,11 +6223,11 @@ private theorem generate_inner_stage3_accepted {own : Option InputId} {input1 ou
     {saved_locals1 : alloc.vec.Vec (U32 × Option U32)} {saved_binders1 : alloc.vec.Vec (U32 × U32)}
     {val : alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32} {q rest : Cursor pureSignature}
     (wf4 : GenInnerInputs { input1 with t := t4 } checks2) (legal5 : AllReplies (LegalReply pureClosures own) q)
-    (run : (genInnerStage3Body input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1
+    (run : (genInnerStage3Body cfg input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1
         shapes saved_locals1 saved_binders1).eval
-      (genInnerStage3Body input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1
+      (genInnerStage3Body cfg input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1
         shapes saved_locals1 saved_binders1).entry q = .ok ((.Ok val, out, outStore), rest)) :
-    genInnerStage3Src input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1 shapes
+    genInnerStage3Src cfg input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np refl1 res1' idx1 shapes
       saved_locals1 saved_binders1 = .ok (.Ok val, out, outStore) ∧
     TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧ ArenaWF out.env.names ∧ GenBackingEq out input1 := by
   dsimp only [genInnerStage3Body] at run
@@ -6287,7 +6287,7 @@ private theorem generate_inner_stage3_accepted {own : Option InputId} {input1 ou
   rw [← Aeneas.Std.bind_assoc]
   exact bind_ok_of hsec3 (bind_ok_of hkEq (bind_ok_of hinto3' (bind_ok_of hd2 (bind_ok_of hrecps (bind_ok_of huEq h45)))))
 
-private noncomputable def genInnerStage2Body (input1 : parse.Input) (checks1 : nbe.Store)
+private noncomputable def genInnerStage2Body (cfg : limits.Config) (input1 : parse.Input) (checks1 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 names0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 : Bool) (np : Usize) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -6300,7 +6300,7 @@ private noncomputable def genInnerStage2Body (input1 : parse.Input) (checks1 : n
             Body.lift (Result.ok (input1.t, replacement))).bind fun a1 =>
           (Body.lift (lift context1.deref)).bind fun c3 =>
             (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 ps)).bind fun v1 =>
-              (Twin.Body.Kernel.check.Checker.continuing a1.1 input1.env c3 a.1 v1 unsafe_ saved_locals
+              (Twin.Body.Kernel.check.Checker.continuing cfg a1.1 input1.env c3 a.1 v1 unsafe_ saved_locals
                   saved_binders).bind fun ck2 =>
                 (Twin.Body.Kernel.inductive.check_ctors ck2 ctors inds params.deref levels0.deref res1'
                   names0.deref inductive.Fields.Positive).bind fun a2 =>
@@ -6312,12 +6312,12 @@ private noncomputable def genInnerStage2Body (input1 : parse.Input) (checks1 : n
                         (Body.lift a2.2.into_parts).bind fun a3 =>
                           core.result.Result.casesOn a2.1
                             (fun val1 =>
-                              genInnerStage3Body input1 a3.1 a3.2 inds ctors ps params levels0 recnames unsafe_ rec1
+                              genInnerStage3Body cfg input1 a3.1 a3.2 inds ctors ps params levels0 recnames unsafe_ rec1
                                 np val1.1 res1' idx1 val1.2 saved_locals1 saved_binders1)
                             (fun e =>
                               Body.lift (Result.ok (core.result.Result.Err e, { input1 with t := a3.1 }, a3.2)))
 
-private noncomputable def genInnerStage2Src (input1 : parse.Input) (checks1 : nbe.Store)
+private noncomputable def genInnerStage2Src (cfg : limits.Config) (input1 : parse.Input) (checks1 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 names0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 : Bool) (np : Usize) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -6329,7 +6329,7 @@ private noncomputable def genInnerStage2Src (input1 : parse.Input) (checks1 : nb
   let (t3, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault input1.t
   let c3 ← lift (alloc.sync.Arc.deref context1)
   let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 ps
-  let ck2 ← check.Checker.continuing t3 input1.env c3 store1 v1 unsafe_ saved_locals saved_binders
+  let ck2 ← check.Checker.continuing cfg t3 input1.env c3 store1 v1 unsafe_ saved_locals saved_binders
   let (checked, ck3) ← inductive.check_ctors ck2 ctors inds params.deref levels0.deref res1' names0.deref
     inductive.Fields.Positive
   let s8 ← nbe.Engine.impl.locals ck3.en
@@ -6338,22 +6338,22 @@ private noncomputable def genInnerStage2Src (input1 : parse.Input) (checks1 : nb
   let (t4, checks2) ← check.Checker.into_parts ck3
   match checked with
   | core.result.Result.Ok val1 =>
-    genInnerStage3Src input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np val1.1 res1' idx1 val1.2
+    genInnerStage3Src cfg input1 t4 checks2 inds ctors ps params levels0 recnames unsafe_ rec1 np val1.1 res1' idx1 val1.2
       saved_locals1 saved_binders1
   | core.result.Result.Err e => Result.ok (core.result.Result.Err e, { input1 with t := t4 }, checks2)
 
-private theorem generate_inner_stage2_accepted {own : Option InputId} {input1 out : parse.Input}
+private theorem generate_inner_stage2_accepted {cfg : limits.Config} {own : Option InputId} {input1 out : parse.Input}
     {checks1 outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params levels0 names0 : alloc.vec.Vec U32} {recnames : Slice U32}
     {unsafe_ rec1 : Bool} {np : Usize} {res1' : U32} {idx1 : alloc.vec.Vec U32}
     {saved_locals : alloc.vec.Vec (U32 × Option U32)} {saved_binders : alloc.vec.Vec (U32 × U32)}
     {val : alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32} {q rest : Cursor pureSignature}
     (wf3 : GenInnerInputs input1 checks1) (legal4 : AllReplies (LegalReply pureClosures own) q)
-    (run : (genInnerStage2Body input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1'
+    (run : (genInnerStage2Body cfg input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1'
         idx1 saved_locals saved_binders).eval
-      (genInnerStage2Body input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1'
+      (genInnerStage2Body cfg input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1'
         idx1 saved_locals saved_binders).entry q = .ok ((.Ok val, out, outStore), rest)) :
-    genInnerStage2Src input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
+    genInnerStage2Src cfg input1 checks1 inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
       saved_locals saved_binders = .ok (.Ok val, out, outStore) ∧
     TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧ ArenaWF out.env.names ∧ GenBackingEq out input1 := by
   dsimp only [genInnerStage2Body] at run
@@ -6399,7 +6399,7 @@ private theorem generate_inner_stage2_accepted {own : Option InputId} {input1 ou
   rw [← Aeneas.Std.bind_assoc]
   exact bind_ok_of hsec2 (bind_ok_of hs8' (bind_ok_of hsl1 (bind_ok_of hsb1' (bind_ok_of hinto2' h3))))
 
-private theorem inductive_generate_inner_accepted_wf {own : Option InputId} {input out : parse.Input}
+private theorem inductive_generate_inner_accepted_wf {cfg : limits.Config} {own : Option InputId} {input out : parse.Input}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
     {result : U32} {index_levels : alloc.vec.Vec U32} {q rest : Cursor pureSignature}
@@ -6415,10 +6415,10 @@ private theorem inductive_generate_inner_accepted_wf {own : Option InputId} {inp
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate_inner input checks inds ctors recnames).eval
-      (Twin.Body.Kernel.inductive.generate_inner input checks inds ctors recnames).entry q =
+    (run : (Twin.Body.Kernel.inductive.generate_inner input cfg checks inds ctors recnames).eval
+      (Twin.Body.Kernel.inductive.generate_inner input cfg checks inds ctors recnames).entry q =
         .ok ((.Ok (generated, recursive, reflexive, result, index_levels), out, outStore), rest)) :
-    inductive.generate_inner input checks inds ctors recnames =
+    inductive.generate_inner input cfg checks inds ctors recnames =
       .ok (.Ok (generated, recursive, reflexive, result, index_levels), out, outStore) ∧
     TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧ ArenaWF out.env.names ∧ GenBackingEq out input := by
   have wf0 : GenInnerInputs input checks :=
@@ -6500,7 +6500,7 @@ private theorem inductive_generate_inner_accepted_wf {own : Option InputId} {inp
   exact bind_ok_of hsec1 (bind_ok_of hs1' (bind_ok_of hsl (bind_ok_of hsb' (bind_ok_of hinto1'
     (bind_ok_of hrec (bind_ok_of hd1 h2))))))
 
-private theorem inductive_generate_accepted_wf {own : Option InputId} {input out : parse.Input}
+private theorem inductive_generate_accepted_wf {cfg : limits.Config} {own : Option InputId} {input out : parse.Input}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
     {result : U32} {index_levels : alloc.vec.Vec U32} {q rest : Cursor pureSignature}
@@ -6516,10 +6516,10 @@ private theorem inductive_generate_accepted_wf {own : Option InputId} {input out
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate input checks inds ctors recnames).eval
-      (Twin.Body.Kernel.inductive.generate input checks inds ctors recnames).entry q =
+    (run : (Twin.Body.Kernel.inductive.generate input cfg checks inds ctors recnames).eval
+      (Twin.Body.Kernel.inductive.generate input cfg checks inds ctors recnames).entry q =
         .ok ((.Ok (generated, recursive, reflexive, result, index_levels), out, outStore), rest)) :
-    inductive.generate input checks inds ctors recnames =
+    inductive.generate input cfg checks inds ctors recnames =
       .ok (.Ok (generated, recursive, reflexive, result, index_levels), out, outStore) ∧
     TermsFlatWF out.t ∧ Layered.Nbe.LevelMapFlatOK out.t.u ∧ ArenaWF out.env.names ∧ GenBackingEq out input := by
   rw [Twin.Body.Kernel.inductive.generate.eq_body] at run
@@ -6545,7 +6545,7 @@ private theorem inductive_generate_accepted_wf {own : Option InputId} {input out
 
 /-- An accepted legal run of `inductive::generate` (`inductive.rs:1197-1206`) replays verbatim to the source equation
 under the flat-storage and arena well-formedness invariants of its entry input and store. -/
-theorem inductive_generate_accepted {own : Option InputId} {input out : parse.Input}
+theorem inductive_generate_accepted {cfg : limits.Config} {own : Option InputId} {input out : parse.Input}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
     {result : U32} {index_levels : alloc.vec.Vec U32} {q rest : Cursor pureSignature}
@@ -6561,10 +6561,10 @@ theorem inductive_generate_accepted {own : Option InputId} {input out : parse.In
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate input checks inds ctors recnames).eval
-      (Twin.Body.Kernel.inductive.generate input checks inds ctors recnames).entry q =
+    (run : (Twin.Body.Kernel.inductive.generate input cfg checks inds ctors recnames).eval
+      (Twin.Body.Kernel.inductive.generate input cfg checks inds ctors recnames).entry q =
         .ok ((.Ok (generated, recursive, reflexive, result, index_levels), out, outStore), rest)) :
-    inductive.generate input checks inds ctors recnames =
+    inductive.generate input cfg checks inds ctors recnames =
       .ok (.Ok (generated, recursive, reflexive, result, index_levels), out, outStore) :=
   (inductive_generate_accepted_wf terms levelMap names nameKeys nameIntern decls nameMap closures
     storeLevels storeMap legal run).1
@@ -6572,7 +6572,7 @@ theorem inductive_generate_accepted {own : Option InputId} {input out : parse.In
 /-- An accepted legal run of `inductive::generate_nested` (`inductive.rs:3448-3552`) on the flat branch
 (`may_have_nested = false`) replays verbatim to the source equation under the flat-storage and arena well-formedness
 invariants of its entry input and store. -/
-theorem inductive_generate_nested_flat_accepted {own : Option InputId} {input out : parse.Input}
+theorem inductive_generate_nested_flat_accepted {cfg : limits.Config} {own : Option InputId} {input out : parse.Input}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {records : inductive.BlockRecords}
     {generated : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize}
@@ -6590,10 +6590,10 @@ theorem inductive_generate_nested_flat_accepted {own : Option InputId} {input ou
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (hflat : inductive.may_have_nested input inds ctors records = .ok false)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate_nested input checks inds ctors recnames records).eval
-      (Twin.Body.Kernel.inductive.generate_nested input checks inds ctors recnames records).entry q =
+    (run : (Twin.Body.Kernel.inductive.generate_nested input cfg checks inds ctors recnames records).eval
+      (Twin.Body.Kernel.inductive.generate_nested input cfg checks inds ctors recnames records).entry q =
         .ok ((.Ok (generated, recursive, reflexive, nested, result, index_levels), out, outStore), rest)) :
-    inductive.generate_nested input checks inds ctors recnames records =
+    inductive.generate_nested input cfg checks inds ctors recnames records =
       .ok (.Ok (generated, recursive, reflexive, nested, result, index_levels), out, outStore) := by
   rw [Twin.Body.Kernel.inductive.generate_nested.eq_body] at run
   unfold inductive.generate_nested
@@ -6749,7 +6749,7 @@ private theorem nested_bind_src {own : Option InputId} {self : inductive.Nested}
   rw [Twin.Body.Kernel.check.Checker.new.eq_body] at ckRun
   obtain ⟨tok, hck, ckWF, _⟩ := checker_with_safety_entry wf.terms wf.levelMap wf.names wf.decls wf.nameMap
     (Layered.Nbe.Physical.universes_default_wf hstU).mem (Layered.Nbe.universes_default_uFlat hstU) legal2 ckRun
-  have hckNew : check.Checker.new input.t input.env c st v = .ok (withTokenChecker tok ck) := hck
+  have hckNew : check.Checker.new self.config input.t input.env c st v = .ok (withTokenChecker tok ck) := hck
   obtain ⟨_, preCk⟩ := body_prefix _ _ ckRun
   have legal3 := allReplies_suffix (preCk ▸ legal2)
   obtain ⟨v1, hv1, run⟩ := body_bind_lift_ok run
@@ -8048,7 +8048,7 @@ theorem inductive_nested_restore_recursors_src {own : Option InputId} {self : in
 
 /-- An accepted legal run of `inductive::generate_auxiliary` (`inductive.rs:3599-3616`) replays verbatim to the source
 equation and preserves the input's views, name-map flat backing, and declaration-map flat backing. -/
-theorem inductive_generate_auxiliary_accepted {own : Option InputId} {input out : parse.Input}
+theorem inductive_generate_auxiliary_accepted {cfg : limits.Config} {own : Option InputId} {input out : parse.Input}
     {checks outStore : nbe.Store} {nested : inductive.Nested}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {auxrecnames : Slice U32} {recmap : Slice (U32 × U32)}
@@ -8066,10 +8066,10 @@ theorem inductive_generate_auxiliary_accepted {own : Option InputId} {input out 
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input.views.closures)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate_auxiliary input checks nested inds ctors auxrecnames recmap).eval
-      (Twin.Body.Kernel.inductive.generate_auxiliary input checks nested inds ctors auxrecnames recmap).entry q =
+    (run : (Twin.Body.Kernel.inductive.generate_auxiliary input cfg checks nested inds ctors auxrecnames recmap).eval
+      (Twin.Body.Kernel.inductive.generate_auxiliary input cfg checks nested inds ctors auxrecnames recmap).entry q =
         .ok ((.Ok val, out, outStore), rest)) :
-    inductive.generate_auxiliary input checks nested inds ctors auxrecnames recmap =
+    inductive.generate_auxiliary input cfg checks nested inds ctors auxrecnames recmap =
       .ok (.Ok val, out, outStore) ∧
     out.views = input.views ∧
     out.env.name_map.flat = input.env.name_map.flat ∧

@@ -115,7 +115,8 @@ fn project_cache(source: &Path) -> (PathBuf, Retention) {
 }
 
 /// Immutable read-only snapshot roots shipped beside the executable (`<root>/programs/snapshots`)
-/// or inside `LEAP_TOOLCHAIN` (`$LEAP_TOOLCHAIN/snapshots`).
+/// or inside `LEAP_TOOLCHAIN` (`$LEAP_TOOLCHAIN/snapshots`), and a run's read-only home cache's
+/// (`lean_meta::cache_base_dir`).
 pub(crate) fn bundled_snapshot_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Some(root) = crate::cli::exe_root() {
@@ -128,6 +129,14 @@ pub(crate) fn bundled_snapshot_roots() -> Vec<PathBuf> {
         let p = PathBuf::from(tc).join("snapshots");
         if p.is_dir() && !roots.contains(&p) {
             roots.push(p);
+        }
+    }
+    // A run that caches in its workspace takes snapshots from the read-only home cache alone, as it would a bundled one.
+    if let Some(base) = crate::elab::lean_meta::cache_base_dir() {
+        for p in [base.join("snapshots"), base.join("ws-snapshots")] {
+            if p.is_dir() && !roots.contains(&p) {
+                roots.push(p);
+            }
         }
     }
     roots
@@ -231,7 +240,9 @@ impl Lease {
 
     pub(super) fn try_prepare_snapshot(&self, build: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let key = self.path.file_name().unwrap().to_str().unwrap();
-        if SnapshotFiles::complete(&self.path, key)? { return Ok(()); }
+        // A bundled snapshot is complete by construction; one in a run's own cache is made again (`try_lease_existing`).
+        let reusable = self.file.is_none() || crate::elab::lean_meta::cache_base_dir().is_none();
+        if reusable && SnapshotFiles::complete(&self.path, key)? { return Ok(()); }
         let file = self.file.as_ref().expect("writable snapshot lease");
         lock(file, libc::LOCK_EX)?;
         if self.path.try_exists()? { fs::remove_dir_all(&self.path)?; }
@@ -409,6 +420,11 @@ pub(crate) fn snapshot_complete(dir: &Path, key: &str) -> bool {
 /// file so `prune` cannot delete the entry while the caller reads it.
 pub(crate) fn try_lease_existing(root: &Path, key: &str) -> Option<(PathBuf, File)> {
     use std::os::unix::fs::MetadataExt;
+    // A run that caches in its workspace never takes a snapshot its own cache holds: the project could have put it
+    // there. It finds the home cache's as bundled ones, and makes any other itself.
+    if crate::elab::lean_meta::cache_base_dir().is_some() {
+        return None;
+    }
     let lease_path = root.join(format!("{key}.lease"));
     let file = File::open(&lease_path).ok()?;
     lock(&file, libc::LOCK_SH | libc::LOCK_NB).ok()?;

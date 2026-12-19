@@ -160,6 +160,20 @@ pub(super) struct ModuleMessagesDiff {
     open: bool,
 }
 
+impl ModuleMessagesDiff {
+    /// Feed the diff to `h`, each part length-prefixed.
+    pub(super) fn digest(&self, h: &mut blake3::Hasher) {
+        h.update(&(self.appended_prefix.len() as u64).to_le_bytes());
+        h.update(self.appended_prefix.as_bytes());
+        h.update(&(self.extra_lines.len() as u64).to_le_bytes());
+        for line in &self.extra_lines {
+            h.update(&(line.len() as u64).to_le_bytes());
+            h.update(line.as_bytes());
+        }
+        h.update(&[u8::from(self.open)]);
+    }
+}
+
 /// Saving a branch shares the log. A later restore can revisit either branch. The command's snapshot tasks go with
 /// its messages, as both are in Lean's `Core.State` and `SavedState.restore` restores both.
 #[derive(Default, Clone)]
@@ -203,6 +217,11 @@ impl MessageLog {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Rc<Message>> { self.entries.iter().flat_map(|log| &log.items) }
+
+    /// Whether this log begins with `before`'s messages, the same ones.
+    pub(super) fn extends(&self, before: &MessageLog) -> bool {
+        self.len() >= before.len() && self.iter().zip(before.iter()).all(|(a, b)| Rc::ptr_eq(a, b))
+    }
 
     /// Keep the first `n` messages.
     pub(super) fn truncate(&mut self, n: usize) {

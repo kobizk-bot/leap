@@ -232,7 +232,10 @@ impl Meta {
             }
         }
         self.select_kernel_branch();
-        let kernel = self.kernel.as_mut().ok_or("no kernel")?;
+        let Some(kernel) = self.kernel.as_mut() else {
+            self.kernel_missed = true;
+            return Err("no kernel".into());
+        };
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(&self.st, n).cloned()).collect();
         kernel.check(&self.st, &self.env, &before.iter().collect::<Vec<_>>())?;
         // Raw inductive blocks take addDecl’s synchronous path and retain their kernel form in the export.
@@ -252,6 +255,13 @@ impl Meta {
         Ok(())
     }
     pub fn add_const(&mut self, c: Const, export: Exported) {
+        self.add_const_inner(c, export, None);
+    }
+    /// Add a refused preliminary constant for elaboration while recording `held` as the kernel's replacement axiom.
+    pub fn add_const_with_held(&mut self, c: Const, export: Exported, held: Const) {
+        self.add_const_inner(c, export, Some(held));
+    }
+    fn add_const_inner(&mut self, c: Const, export: Exported, held: Option<Const>) {
         self.environment_generation += 1;
         let kind = match c.kind {
             Kind::Def { value, hints, all, partial } => {
@@ -303,7 +313,13 @@ impl Meta {
         }
         self.branch_take_up(c.name);
         if let Some(kernel) = &mut self.kernel {
-            kernel.published(&self.env, i);
+            match held {
+                Some(mut axiom) => {
+                    axiom.ty = self.st.persist(axiom.ty).expect("the persistent segment is full");
+                    kernel.published_held(&self.st, &self.env, i, axiom);
+                }
+                None => kernel.published(&self.st, &self.env, i),
+            }
         }
     }
     /// Register an artifact-backed constant lazily during `Zygote::install` (`restore_artifact`) without decoding its
@@ -322,7 +338,7 @@ impl Meta {
         }
         self.branch_take_up(name);
         if let Some(kernel) = &mut self.kernel {
-            kernel.published(&self.env, i);
+            kernel.published(&self.st, &self.env, i);
         }
     }
     /// `c`, the module's checked constant of its name, in place of the installation the module's elaboration had

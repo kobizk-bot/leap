@@ -30,17 +30,17 @@ Leap has its own LSP that is compatible with the popular Lean4 VS code extension
 
 ## Benchmarks
 
-leap 4.36-0.9 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultra 5 235. Ratio above 1 means leap is better.
+leap 4.36-0.10 against stock Lean 4.36.0 on Mathlib, on a 14-core Intel Core Ultra 5 235. Ratio above 1 means leap is better.
 
 | Time | Stock Lean | leap | Ratio |
 | --- | ---: | ---: | ---: |
-| Mathlib from source | 27m 56s | 14m 33s | 1.92× |
-| New project importing Mathlib, cache download + build | 28s | 1m 05s | 0.43× |
+| Mathlib from source | 28m 04s | 14m 19s | 1.96× |
+| New project importing Mathlib, cache download + build | 29s | 1m 03s | 0.46× |
 
 | Peak memory | Stock Lean | leap | Ratio |
 | --- | ---: | ---: | ---: |
-| Mathlib from source | 4.9 GiB | 2.5 GiB | 1.94× |
-| New project importing Mathlib, cache download + build | 0.5 GiB | 1.2 GiB | 0.43× |
+| Mathlib from source | 4.7 GiB | 2.3 GiB | 2.04× |
+| New project importing Mathlib, cache download + build | 0.5 GiB | 1.2 GiB | 0.46× |
 
 [Mathlib benchmarks](bench/mathlib.md) has the method and full figures, and the [project matrix](bench/projects/README.md) covers other Lean projects.
 

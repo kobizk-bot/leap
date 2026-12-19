@@ -1070,7 +1070,7 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
               (E₀.snoc (.«inductive» I))[redexCtx] ⊢
                 (rhsExpr.wkClosed.apps allVars) ≡ satRedex : redexRet
 
-/-- Named weaker positional inductive clause (`PositionalInductiveOnlySound`):
+/-- Weaker positional inductive clause:
 ties `kI : KInductive` to the installed package's arities/counts, binds each recursor at its
 exact ordinal row (preventing row reuse across families), checks recursor signature formation,
 and types every actual rule RHS at the public redex Π-type `publicRuleRedexPiType` of the installed

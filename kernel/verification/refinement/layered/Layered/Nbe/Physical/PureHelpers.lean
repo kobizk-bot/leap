@@ -71,9 +71,9 @@ private theorem engine_eq_of_with_d_eq {e₁ e₂ : nbe.Engine} {d₁ d₂ : U32
   cases e₁; cases e₂
   simp only [nbe.Engine.mk.injEq] at hwith hd ⊢
   rcases hwith with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18,
-    h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29, h30, h31⟩
+    h19, h20, h21, h22, h23, h24, h25, h26, h27, h28, h29, h30, h31, h32⟩
   exact ⟨⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
-    hd, h22, h23, h24, h25, h26, h27, h28, h29, h30, h31⟩, h21⟩
+    h21, hd, h23, h24, h25, h26, h27, h28, h29, h30, h31, h32⟩, h22⟩
 
 /-- Pure-member analogue of `under_spec` for an inlined `Engine.under` `MBody` block. -/
 theorem under_evalWith_spec {I : Type} {In Out : I → Type} {T : Type}

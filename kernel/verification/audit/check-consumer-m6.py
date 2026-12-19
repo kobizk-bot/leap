@@ -1909,7 +1909,7 @@ def analyze_worker_and_client_processes(
         "main 0 -> stack::run 255600 (main.rs:39), command 255474 -> leap_sys::allocator::configure_build_allocator 255507 "
         "(main.rs:58 -> leap-sys/src/allocator.rs:26 -> in-house C leap_configure_build_allocator), "
         "main.rs:64 -> /proc/self/exe kernel-worker -> kernel::worker::serve; "
-        "dynamic link inputs, .init_array static initialisers before main, inherited env/descriptors, "
+        "dynamic link inputs, .init_array static initialisers before main, inherited environment (including LEAN_NAT_MAX_SIZE) and descriptors, "
         "initialization before serve hardening, request pipes/fork/cancellation sockets, threads/forks/restarts "
         "(elf-review/ establishes identities only)"
     )

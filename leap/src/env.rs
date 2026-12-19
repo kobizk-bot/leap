@@ -665,7 +665,7 @@ static ZYGOTE_CONST_ARENA: OnceLock<std::sync::Mutex<Result<lean_rt::region::Reg
 fn zygote_const_append(file: &std::fs::File, offset: usize, len: usize) -> Option<&'static [u8]> {
     if crate::build::recovery::in_lane()
         || !crate::elab::lean_meta::is_multi_module_build()
-        || std::env::var_os("LEAP_NO_REGION_PACK").is_some()
+        || crate::elab::lean_meta::region_packs_off()
     {
         return None;
     }

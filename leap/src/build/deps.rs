@@ -759,12 +759,13 @@ fn resolve_artifact_path(stores: &[&Path], hash: &Hash) -> PathBuf {
 }
 
 /// The artifact `from` at `to` in a set's store: a hard link on the same filesystem, a copy across filesystems (a set
-/// built in a job's scratch over one in the shared data).
+/// built in a job's scratch over one in the shared data) or where the link is refused (`fs.protected_hardlinks`, when
+/// another user owns `from`: a toolchain a verifier's image installs as root).
 fn link_artifact(from: &Path, to: &Path) {
     match std::fs::hard_link(from, to) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && to.is_file() => {}
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {
             std::fs::copy(from, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
         }
         Err(e) => panic!("{}: {e}", to.display()),

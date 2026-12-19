@@ -714,3 +714,24 @@ fn a_view_shared_synthesis_state_comes_back_through_the_exported_view() {
     m.switch_view(View::Public);
     assert_eq!(m.xcands.hits, 7);
 }
+
+/// Asking for a pending `decide +kernel` check without an active kernel must record `kernel_missed`,
+/// matching `check_declaration_batch` and `check_staged_declaration_batch`.
+#[test]
+fn check_pending_decide_without_kernel_records_kernel_missed() {
+    use crate::core::Core;
+    let mut m = meta();
+    let _ = m.kernel.take();
+    m.kernel_missed = false;
+    let prop = m.st.prop();
+    let n = m.st.names.of("decide_proof_without_kernel");
+    let c = Const {
+        name: n,
+        lparams: vec![],
+        ty: prop,
+        kind: Kind::Thm { value: crate::env::LazyExpr::from(prop), all: crate::env::Block::Alone },
+        unsafe_: false,
+    };
+    m.check_pending_decide(&c).unwrap();
+    assert!(m.kernel_missed, "kernel-less check_pending_decide must set kernel_missed");
+}

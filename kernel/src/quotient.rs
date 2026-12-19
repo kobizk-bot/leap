@@ -52,7 +52,8 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     if let Some(ctor) = first_constructor(input, eq) {
         input.check_dependency_visibility(ctor)?;
     }
-    check_primitive(input, &d, kind, quot, mk, Some(eq))?;
+    let config = crate::limits::Limits::declaring().config;
+    check_primitive(config, input, &d, kind, quot, mk, Some(eq))?;
     if kind != "type" && member_rule() {
         input.check_quotient_member(quot, kind, display)?;
     }
@@ -98,7 +99,8 @@ pub(crate) fn check_replayed(input: &mut Input, d: &Decl, display: Name) -> Resu
     } else {
         None
     };
-    check_primitive(input, d, &kind, quot, mk, eq)?;
+    let config = crate::limits::Limits::declaring().config;
+    check_primitive(config, input, d, &kind, quot, mk, eq)?;
     if kind != "type" && member_rule() {
         input.check_quotient_member(quot, &kind, display)?;
     }
@@ -153,7 +155,7 @@ fn single_constant(input: &Input, ty: Expr, wanted: impl Fn(&Kind) -> bool) -> O
 }
 /// The checks of quotient primitive `d` of kind `kind` over `Quot` declaration `quot`, `Quot.mk` declaration `mk` and,
 /// when given, `Eq`: its universe arity, the kinds of the primitives it builds on, `Eq`'s primitive shape, and its type.
-fn check_primitive(input: &mut Input, d: &Decl, kind: &str, quot: Name, mk: Name, eq: Option<Name>) -> Result<()> {
+fn check_primitive(config: crate::limits::Config, input: &mut Input, d: &Decl, kind: &str, quot: Name, mk: Name, eq: Option<Name>) -> Result<()> {
     // Quotient package types are built from the primitive dependent type operations.
     let count = if kind == "lift" { 2 } else { 1 };
     if d.params.len() != count {
@@ -210,6 +212,7 @@ fn check_primitive(input: &mut Input, d: &Decl, kind: &str, quot: Name, mk: Name
         }
         let eu = input.t.level(Univ::Param(eq_info.params[0]));
         let mut eqcheck = Checker::new(
+            config,
             std::mem::take(&mut input.t),
             &input.env,
             &crate::synthetic::Context::LIVE,
@@ -221,6 +224,7 @@ fn check_primitive(input: &mut Input, d: &Decl, kind: &str, quot: Name, mk: Name
         r?;
     }
     let mut ck = Checker::new(
+        config,
         std::mem::take(&mut input.t),
         &input.env,
         &crate::synthetic::Context::LIVE,

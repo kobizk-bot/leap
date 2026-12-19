@@ -1174,13 +1174,14 @@ fn concurrent_worktree_builds_sharing_user_cache_both_pass() {
     }
 }
 
-/// A fresh worktree with a different path length reuses dependency modules cached by an earlier worktree when
-/// `Core.Context.fileName` observations are verified checkout-prefix-independent — including linters that read
-/// package-relative files and memoize checkout-independent state in a `Std.Mutex`, static relative `include_str`,
-/// and self-created temp files plus external binaries — while invalidating on package-file edits and failing closed
-/// on any checkout-dependent output, derived length, cross-command `IO.Ref` memoization leak, or out-of-package read.
+/// A fresh worktree whose paths have lengths of the other parity reuses dependency modules an earlier worktree cached
+/// once their linters that observe `Core.Context.fileName` (reading package-relative files and memoizing in a
+/// `Std.Mutex`) give the same result there, and the entries verified so serve any other worktree with no
+/// verification; static relative `include_str`, self-created temp files and external binaries stay portable. A
+/// package-file edit invalidates; a checkout-dependent output, derived length or `IO.Ref` memoization of one is the
+/// worktree's own.
 #[test]
-fn cross_worktree_dependency_set_reuses_non_interfering_file_name_linter_and_temp_reads() {
+fn cross_worktree_dependency_set_verifies_file_name_linter_and_temp_reads() {
     use std::fs;
     let fixture = Project::temporary("cross-wt-deps");
     let root = &fixture.0;
@@ -1203,7 +1204,8 @@ initialize rootCheckedMutex : Std.Mutex (Option Bool) ← Std.Mutex.new none
 
 def rulesLinter : Linter where
   name := `Dep.Rules.rulesLinter
-  run := fun _stx => do
+  run := fun stx => do
+    if Parser.isTerminalCommand stx then return
     let fn ← getFileName
     let fp : System.FilePath := fn
     let some depDir := fp.parent.bind (·.parent) | return
@@ -1308,7 +1310,7 @@ initialize addLinter memoLinter
 def memoFirst : Nat := 1
 def memoSecond : Nat := 2
 "#;
-    // Negative control: reading outside the package root (`../outside.txt`) fails closed.
+    // Negative control: reading outside the package root (`../outside.txt`), a file another worktree names otherwise.
     let app_escape_linter = r#"import Lean
 open Lean Elab Command
 
@@ -1328,7 +1330,8 @@ def escapeVal : Nat := 3
 
     let ws1 = root.join("wt1");
     let ws2 = root.join("wt2-longer");
-    for (ws, tag) in [(&ws1, "wt1"), (&ws2, "wt2-longer")] {
+    let ws3 = root.join("wt3");
+    for (ws, tag) in [(&ws1, "wt1"), (&ws2, "wt2-longer"), (&ws3, "wt3")] {
         let dep = ws.join("packages/dep");
         fs::create_dir_all(dep.join("Dep/Rules")).unwrap();
         fs::create_dir_all(dep.join("config")).unwrap();
@@ -1390,22 +1393,28 @@ def escapeVal : Nat := 3
     let stderr1 = String::from_utf8_lossy(&out1.stderr);
     assert!(out1.status.success(), "wt1 build failed:\nstdout:\n{stdout1}\nstderr:\n{stderr1}");
 
-    // 2. Fresh worktree wt2-longer reuses the ENTIRE Dep dependency set with ZERO local rebuild.
+    // 2. Fresh worktree wt2-longer verifies Dep.LintedUser's linter and reuses every Dep module, building none.
     let out2 = run_build(&ws2, &["App.Use"]);
     let stdout2 = String::from_utf8_lossy(&out2.stdout);
     let stderr2 = String::from_utf8_lossy(&out2.stderr);
     assert!(out2.status.success(), "wt2-longer build failed:\nstdout:\n{stdout2}\nstderr:\n{stderr2}");
     assert!(
-        !stdout2.contains("Building dependency set") && !stderr2.contains("Building dependency set"),
-        "wt2-longer must reuse Dep from shared cache without rebuilding dependency set:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
-    );
-    assert!(
         !stdout2.contains("Built Dep.") && !stderr2.contains("Built Dep."),
         "wt2-longer must not rebuild any Dep module:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
     );
 
-    // 3. Soundness: direct path, derived length, length linter, cross-command IO.Ref memoizing linter, and
-    // out-of-package read linter must all fail closed and produce wt2-longer's own outputs.
+    // 3. Verified at two paths of opposite parity, the entries are portable: wt3 reuses the dependency set whole.
+    let out3 = run_build(&ws3, &["App.Use"]);
+    let stdout3 = String::from_utf8_lossy(&out3.stdout);
+    let stderr3 = String::from_utf8_lossy(&out3.stderr);
+    assert!(out3.status.success(), "wt3 build failed:\nstdout:\n{stdout3}\nstderr:\n{stderr3}");
+    assert!(
+        !stdout3.contains("Building dependency set") && !stderr3.contains("Building dependency set"),
+        "wt3 must reuse Dep from the shared cache without building the dependency set:\nstdout:\n{stdout3}\nstderr:\n{stderr3}",
+    );
+
+    // 4. Checkout-dependent outputs: direct path, derived length, length linter, cross-command IO.Ref memoizing linter
+    // and out-of-package read are wt2-longer's own.
     let out_neg = run_build(&ws2, &["App.CheckEmbed", "App.UseLen", "App.UseMemo", "App.UseEscape"]);
     let stdout_e = String::from_utf8_lossy(&out_neg.stdout);
     let stderr_e = String::from_utf8_lossy(&out_neg.stderr);
@@ -1417,37 +1426,38 @@ def escapeVal : Nat := 3
     let len_msg2 = fs::read_to_string(ws2.join(".lake/leap/build/App.UseLen.messages")).unwrap_or_default();
     assert!(
         len_msg2.contains(&format!("lint.len={len2}")),
-        "length-leaking linter must fail closed (expected lint.len={len2}):\n{len_msg2}",
+        "length-leaking linter must give wt2-longer's length (expected lint.len={len2}):\n{len_msg2}",
     );
     let memo_len2 = ws2.join("App/UseMemo.lean").to_string_lossy().len();
     let memo_msg2 = fs::read_to_string(ws2.join(".lake/leap/build/App.UseMemo.messages")).unwrap_or_default();
     assert!(
         memo_msg2.contains(&format!("memo.len={memo_len2}")),
-        "cross-command IO.Ref memoizing linter must fail closed (expected memo.len={memo_len2}):\n{memo_msg2}",
+        "cross-command IO.Ref memoizing linter must give wt2-longer's length (expected memo.len={memo_len2}):\n{memo_msg2}",
     );
     assert!(
         stdout_e.contains("Built App.UseEscape") || stderr_e.contains("Built App.UseEscape"),
-        "out-of-package read linter must fail closed and rebuild:\nstdout:\n{stdout_e}\nstderr:\n{stderr_e}",
+        "out-of-package read linter must build in wt2-longer:\nstdout:\n{stdout_e}\nstderr:\n{stderr_e}",
     );
 
-    // 4. Soundness: editing wt2-longer's package-relative `config/rules.json` invalidates Dep.LintedUser.
+    // 5. Editing wt2-longer's package-relative `config/rules.json` invalidates Dep.LintedUser.
     fs::write(ws2.join("packages/dep/config/rules.json"), "{\"ok\": false}\n").unwrap();
-    let out3 = run_build(&ws2, &["App.Use"]);
-    let stdout3 = String::from_utf8_lossy(&out3.stdout);
-    let stderr3 = String::from_utf8_lossy(&out3.stderr);
-    assert!(out3.status.success(), "wt2-longer rebuild after rules.json edit failed:\nstdout:\n{stdout3}\nstderr:\n{stderr3}");
+    let out5 = run_build(&ws2, &["App.Use"]);
+    let stdout5 = String::from_utf8_lossy(&out5.stdout);
+    let stderr5 = String::from_utf8_lossy(&out5.stderr);
+    assert!(out5.status.success(), "wt2-longer rebuild after rules.json edit failed:\nstdout:\n{stdout5}\nstderr:\n{stderr5}");
     assert!(
-        stdout3.contains("Building dependency set") || stderr3.contains("Building dependency set") || stdout3.contains("Built Dep.LintedUser"),
-        "editing wt2-longer's config/rules.json must invalidate Dep.LintedUser:\nstdout:\n{stdout3}\nstderr:\n{stderr3}",
+        stdout5.contains("Building dependency set") || stderr5.contains("Building dependency set") || stdout5.contains("Built Dep.LintedUser"),
+        "editing wt2-longer's config/rules.json must invalidate Dep.LintedUser:\nstdout:\n{stdout5}\nstderr:\n{stderr5}",
     );
 }
 
 /// Attributes and commands that observe `Core.Context.fileName` and strip the checkout prefix (storing only a
-/// checkout-independent relative path in an environment extension) stay portable across unequal-length checkouts,
-/// while invocations whose extension state, logged messages, or parity-branching behavior depend on the checkout
-/// prefix fail closed.
+/// checkout-independent relative path in an environment extension) build again in a worktree whose paths have
+/// lengths of the other parity, and their entries, the same there, then serve any worktree; invocations whose
+/// extension state, logged messages, or parity-branching behavior depend on the checkout prefix are each worktree's
+/// own.
 #[test]
-fn cross_worktree_dependency_set_reuses_non_interfering_file_name_attributes() {
+fn cross_worktree_dependency_set_promotes_file_name_attributes() {
     use std::fs;
     let fixture = Project::temporary("cross-wt-attr-file-name");
     let root = &fixture.0;
@@ -1529,8 +1539,8 @@ def alphaVal : Nat := 1
 def BetaTy : Type := String
 attribute [tag_type "sub::beta"] BetaTy
 "#;
-    // A command elaborator forwarding a declaration whose attribute reads the file name: the attribute's run is
-    // probed on its own, inside the command that adds the declaration.
+    // A command elaborator forwarding a declaration whose attribute reads the file name, inside the command that adds
+    // the declaration.
     let pkg_sub_delta = "import Pkg.Tag.Attr\n\nwrap_def deltaVal\n";
     let pkg_root = "import Pkg.Tag.Attr\nimport Pkg.Sub.Alpha\nimport Pkg.Sub.Beta\nimport Pkg.Sub.Delta\n";
 
@@ -1578,8 +1588,7 @@ initialize do
   registerBuiltinAttribute attr
 "#;
     // Negative control 3: one command keeps the file name in a reference cell without inspecting it, and a linter
-    // (which adds nothing, so its run is probed) branches on the kept name's parity: the probe's second run does not
-    // replace the kept object, so the module must fail closed.
+    // (which adds nothing) branches on the kept name's parity.
     let app_stash = r#"import Lean
 open Lean Elab Command
 
@@ -1605,12 +1614,13 @@ def parityVal : Nat := 3
 
     let ws1 = root.join("wt1");
     let ws2 = root.join("wt2-longer");
+    let ws3 = root.join("wt3");
     assert_ne!(
         ws1.join("App/UseParity.lean").to_string_lossy().len() % 2,
         ws2.join("App/UseParity.lean").to_string_lossy().len() % 2,
         "test workspaces must have opposite path length parity",
     );
-    for (ws, tag) in [(&ws1, "wt1"), (&ws2, "wt2-longer")] {
+    for (ws, tag) in [(&ws1, "wt1"), (&ws2, "wt2-longer"), (&ws3, "wt3")] {
         let pkg = ws.join("packages/pkg");
         fs::create_dir_all(pkg.join("Pkg/Tag")).unwrap();
         fs::create_dir_all(pkg.join("Pkg/Sub")).unwrap();
@@ -1667,21 +1677,24 @@ def parityVal : Nat := 3
         String::from_utf8_lossy(&out1.stderr),
     );
 
-    // 1. Fresh worktree wt2-longer reuses the ENTIRE Pkg dependency set for App.Use with ZERO rebuilds.
+    // 1. Fresh worktree wt2-longer builds the modules whose attributes observed their path again, the same.
     let out2 = run_build(&ws2, &["App.Use"]);
     let stdout2 = String::from_utf8_lossy(&out2.stdout);
     let stderr2 = String::from_utf8_lossy(&out2.stderr);
     assert!(out2.status.success(), "wt2-longer App.Use failed:\nstdout:\n{stdout2}\nstderr:\n{stderr2}");
+
+    // 2. The same at two paths of opposite parity, the entries are portable: wt3 reuses the dependency set whole.
+    let out3 = run_build(&ws3, &["App.Use"]);
+    let stdout3 = String::from_utf8_lossy(&out3.stdout);
+    let stderr3 = String::from_utf8_lossy(&out3.stderr);
+    assert!(out3.status.success(), "wt3 App.Use failed:\nstdout:\n{stdout3}\nstderr:\n{stderr3}");
     assert!(
-        !stdout2.contains("Building dependency set") && !stderr2.contains("Building dependency set"),
-        "wt2-longer must reuse Pkg dependency set from shared cache:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
-    );
-    assert!(
-        !stdout2.contains("Built Pkg.") && !stderr2.contains("Built Pkg."),
-        "wt2-longer must not rebuild any Pkg module:\nstdout:\n{stdout2}\nstderr:\n{stderr2}",
+        !stdout3.contains("Building dependency set") && !stderr3.contains("Building dependency set"),
+        "wt3 must reuse the Pkg dependency set from the shared cache:\nstdout:\n{stdout3}\nstderr:\n{stderr3}",
     );
 
-    // 2. Negative controls: non-matching module (full path) and parity-branching attribute both fail closed.
+    // 3. Negative controls: a module outside `Pkg` (full path), a parity-branching attribute, a file name kept across
+    // commands and the current directory give wt2-longer's own outputs.
     let out_neg = run_build(&ws2, &["App.CheckOutside", "App.UseParity", "App.UseStash", "App.UseCwd"]);
     let stdout_n = String::from_utf8_lossy(&out_neg.stdout);
     let stderr_n = String::from_utf8_lossy(&out_neg.stderr);
@@ -1709,11 +1722,11 @@ def parityVal : Nat := 3
     );
 }
 
-/// The `fileName` probe runs the snapshot tasks (the linters) of the commands of a module at its canonical path inside
-/// each command. Lean runs them as tasks of their own, so the auxiliary declaration names after a linted command are
-/// stock's, with one lane and with the default lanes.
+/// A module at its canonical path has the snapshot tasks (the linters) of its commands run inside each command, which is
+/// watched for observing `fileName`. Lean runs them as tasks of their own, so the auxiliary declaration names after a
+/// linted command are stock's, with one lane and with the default lanes.
 #[test]
-fn file_name_probe_keeps_auxiliary_names_after_linted_commands() {
+fn watched_commands_keep_auxiliary_names_after_linted_commands() {
     use std::fs;
     let fixture = Project::temporary("file-name-probe-aux-names");
     let root = &fixture.0;

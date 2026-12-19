@@ -797,8 +797,7 @@ private theorem worker_infer_nat (own : Option InputId) (t : term.Terms) (ev : e
   obtain ⟨_, cut0⟩ := body_prefix _ _ lit
   replace legal := allReplies_suffix (cut0 ▸ legal)
   obtain ⟨i1, _, run⟩ := bind_lift_ok run
-  obtain ⟨i2, _, run⟩ := bind_lift_ok run
-  by_cases big : i1 > i2
+  by_cases big : i1 > (en, ck, env₁, e).1.config.nat_max_size
   · obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos big).symm.trans run)
     obtain ⟨⟨f, self1⟩, hov, finish⟩ := bind_eq_ok finish
     cases Result.ok_injective finish
@@ -2520,8 +2519,7 @@ private theorem Worker.Engine.value_type (own : Option InputId) (t : term.Terms)
   | Nat _ =>
     iterate 3 obtain ⟨_, _, run⟩ := bind_lift_ok run
     obtain ⟨i1, _, run⟩ := bind_lift_ok run
-    obtain ⟨i2, _, run⟩ := bind_lift_ok run
-    by_cases big : i1 > i2
+    by_cases big : i1 > (en, v).1.config.nat_max_size
     · obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos big).symm.trans run)
       obtain ⟨⟨f, self1⟩, hov, finish⟩ := bind_eq_ok finish
       cases Result.ok_injective finish
@@ -3647,7 +3645,7 @@ private theorem Worker.Engine.nat_from_whnf_loop0 (own : Option InputId) (t : te
       obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok hs
       obtain ⟨_, _, ret⟩ := bind_eq_ok ret
       split at ret
-      · iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+      · obtain ⟨_, _, ret⟩ := bind_eq_ok ret
         split at ret
         · obtain ⟨⟨f, self1⟩, hov, ret⟩ := bind_eq_ok ret
           cases Result.ok_injective ret
@@ -3678,13 +3676,30 @@ private theorem Worker.Engine.nat_from_whnf_loop0 (own : Option InputId) (t : te
             obtain ⟨h1, -⟩ := MBody.evalWith_lift_ok h1
             cases route
             case inr b0 =>
-              cases Result.ok_injective (MBody.evalWith_lift_ok h3).1
-              cases Result.ok_injective h1
               split at zero
               · split at zero
-                · obtain ⟨_, _, zero⟩ := bind_eq_ok zero
-                  cases Result.ok_injective zero
-                  exact .inr ⟨_, rfl, same⟩
+                · obtain ⟨gate, hgate, zero⟩ := bind_eq_ok zero
+                  cases gate with
+                  | inl _ =>
+                    obtain ⟨_, _, zero⟩ := bind_eq_ok zero
+                    cases Result.ok_injective zero
+                    cases Result.ok_injective (MBody.evalWith_lift_ok h3).1
+                    cases Result.ok_injective h1
+                    exact .inr ⟨_, rfl, same⟩
+                  | inr p =>
+                    obtain ⟨f, self1, hov, rfl⟩ : ∃ f self1, en.oversized_nat = .ok (f, self1) ∧ p = (.Err f, self1) := by
+                      split at hgate
+                      · split at hgate
+                        · obtain ⟨⟨f, self1⟩, hov, hgate⟩ := bind_eq_ok hgate
+                          exact ⟨f, self1, hov, (Sum.inr.inj (Result.ok_injective hgate)).symm⟩
+                        · cases Result.ok_injective hgate
+                      · cases Result.ok_injective hgate
+                    cases Result.ok_injective zero
+                    cases Result.ok_injective (MBody.evalWith_lift_ok h3).1
+                    cases Result.ok_injective h1
+                    exact .inr ⟨_, rfl, ⟨fun t ht h => (nbe.Engine.oversized_nat.phys_kept t _ _ hov ht h).2,
+                      fun ctx ht hk h => (nbe.Engine.oversized_nat.names_kept ctx _ _ hov ht hk h).2,
+                      (nbe.Engine.oversized_nat.key_kept _ _ _ hov rfl).2⟩⟩
                 · cases Result.ok_injective zero
               · cases Result.ok_injective zero
             obtain ⟨isSucc, _, h3⟩ := bind_lift_ok h3
@@ -3830,7 +3845,7 @@ private theorem Worker.Engine.apply (own : Option InputId) (t : term.Terms) (ev 
             obtain ⟨_, _, ret⟩ := bind_eq_ok ret
             obtain ⟨_, _, ret⟩ := bind_eq_ok ret
             split at ret
-            · iterate 7 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+            · iterate 6 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
               split at ret
               · obtain ⟨⟨_, _⟩, step, done⟩ := bind_eq_ok ret
                 cases Result.ok_injective done
@@ -6292,11 +6307,11 @@ private theorem Worker.Engine.probe_spines (own : Option InputId) (t : term.Term
   refine ⟨?_, ?_, key⟩
   · intro t ht h
     obtain ⟨_, same, packed, extra, _, _, _, store, _, locals, _, _, _, _, _, _, _, _, _, _, _, _, _,
-      _, _, _, _, _, _, _, fail, _⟩ := phys t ht h
+      _, _, _, _, _, _, _, _, fail, _⟩ := phys t ht h
     exact ⟨same, store, locals, packed, extra, fail⟩
   intro ctx ht hk h
   obtain ⟨_, same, packed, extra, _, env, _, store, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-    _, _, _, _, _, _, _, fail, _⟩ := names ctx ht hk h
+    _, _, _, _, _, _, _, _, fail, _⟩ := names ctx ht hk h
   exact ⟨same, env, packed, extra, store, fail⟩
 
 private theorem worker_probe_next {own : Option InputId} {t : term.Terms} {e : env.Environment}
@@ -6324,7 +6339,7 @@ private theorem worker_probe_stop (x : In Engine.probe_spines_loop.index)
     let out : Out Engine.probe_spines_loop.index := .inr
       (r, first.t, first.packed, first.extra, first.decl_meta, first.env, first.context, first.s,
         first.params, first.locals, first.local_binders, first.local_infer, first.local_eval,
-        first.local_values, first.scope, first.unsafe_, first.known, first.string_expansion_supported,
+        first.local_values, first.scope, first.unsafe_, first.known, first.config, first.string_expansion_supported,
         first.eager, first.native, first.wanted, first.d, first.depth, first.depth_limit, first.budget,
         first.admission, first.in_whnf, first.first_trial_env, first.trial_evals, false, first.failure,
         iter, fun r => r)
@@ -6335,14 +6350,14 @@ private theorem worker_probe_stop (x : In Engine.probe_spines_loop.index)
       obtain ⟨same, store, locals, packed, extra, fail⟩ := kept.1 t ht h
       exact ⟨by cases r <;> exact trivial, same, packed, extra, trivial, trivial, trivial, store,
         trivial, locals, trivial, trivial, trivial, trivial, trivial, trivial,
-        trivial, fun _ _ => trivial, trivial, trivial, fun _ _ => trivial, trivial, trivial, trivial,
+        trivial, trivial, fun _ _ => trivial, trivial, trivial, fun _ _ => trivial, trivial, trivial, trivial,
         trivial, trivial, trivial, trivial, trivial, trivial, fail, trivial,
         trivial⟩,
     fun ctx ht hk h _ _ _ _ => by
       obtain ⟨same, env, packed, extra, store, fail⟩ := kept.2.1 ctx ht hk h
       exact ⟨by cases r <;> exact trivial, same, packed, extra, trivial, env, trivial, store,
         trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial,
-        trivial, fun _ _ => trivial, trivial, trivial, fun _ _ => trivial, trivial, trivial, trivial,
+        trivial, trivial, fun _ _ => trivial, trivial, trivial, fun _ _ => trivial, trivial, trivial, trivial,
         trivial, trivial, trivial, trivial, trivial, trivial, fail, trivial,
         trivial⟩,
     fun _ h _ _ _ _ => kept.2.2.trans h⟩
@@ -7436,7 +7451,7 @@ private theorem worker_many_route (own : Option InputId) (t : term.Terms) (ev : 
           split at ret
           · iterate 3 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
             split at ret
-            · iterate 8 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+            · iterate 7 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
               split at ret
               · obtain ⟨⟨_, _⟩, mk, ret⟩ := bind_eq_ok ret
                 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
@@ -8868,7 +8883,7 @@ private theorem worker_increment_resume (own : Option InputId) (t : term.Terms) 
           cases Result.ok_injective ret
           exact ⟨kept3, fun _ h => by cases h; exact post3.1.2⟩
         | some b1 =>
-          iterate 7 obtain ⟨_, _, h5⟩ := bind_eq_ok h5
+          iterate 6 obtain ⟨_, _, h5⟩ := bind_eq_ok h5
           split at h5
           · obtain ⟨⟨f, self4⟩, hov, h5⟩ := bind_eq_ok h5
             cases Result.ok_injective h5
@@ -9091,7 +9106,7 @@ private theorem worker_arith_compute (own : Option InputId) (t : term.Terms) (ev
       have k3 : WorkerKept en (s3.elim id (·.2)) := by
         split at h3
         · split at h3
-          · iterate 4 obtain ⟨_, _, h3⟩ := bind_eq_ok h3
+          · iterate 3 obtain ⟨_, _, h3⟩ := bind_eq_ok h3
             split at h3
             · obtain ⟨_, msg, h3⟩ := bind_eq_ok h3
               obtain ⟨⟨_, _⟩, failRun, h3⟩ := bind_eq_ok h3
@@ -9131,7 +9146,7 @@ private theorem worker_arith_compute (own : Option InputId) (t : term.Terms) (ev
           case Err =>
             cases Result.ok_injective h3
             exact kept
-          iterate 6 obtain ⟨_, _, h3⟩ := bind_eq_ok h3
+          iterate 5 obtain ⟨_, _, h3⟩ := bind_eq_ok h3
           split at h3
           · obtain ⟨⟨f, self4⟩, hov, h3⟩ := bind_eq_ok h3
             cases Result.ok_injective h3
@@ -9162,7 +9177,7 @@ private theorem worker_arith_compute (own : Option InputId) (t : term.Terms) (ev
         fun ctx ht hk h => (nbe.Engine.nat.names_kept ctx _ _ _ mk ht hk h).2,
         (nbe.Engine.nat.key_kept _ _ _ _ mk rfl).2⟩
     split at tl
-    · iterate 2 obtain ⟨_, _, tl⟩ := bind_eq_ok tl
+    · obtain ⟨_, _, tl⟩ := bind_eq_ok tl
       split at tl
       · obtain ⟨⟨f, self3⟩, hov, tl⟩ := bind_eq_ok tl
         cases Result.ok_injective tl
@@ -10693,12 +10708,12 @@ private theorem worker_app_ctor (own : Option InputId) (t : term.Terms) (ev : en
   obtain ⟨_, _, branch⟩ := bind_lift_ok branch
   obtain ⟨num, _, branch⟩ := bind_lift_ok branch
   obtain ⟨s5, sel, branch⟩ := bind_lift_ok branch
-  suffices nonePath : s5 = .inl () → appHeadFrame t ev c x (x.1.known, nbe.Class.Constructor) out by
+  suffices nonePath : s5 = .inl first.config → appHeadFrame t ev c x (x.1.known, nbe.Class.Constructor) out by
     cases num
     case none =>
       cases Result.ok_injective sel
       exact nonePath rfl
-    iterate 4 obtain ⟨_, _, sel⟩ := bind_eq_ok sel
+    iterate 3 obtain ⟨_, _, sel⟩ := bind_eq_ok sel
     split at sel
     case isFalse =>
       cases Result.ok_injective sel
@@ -11010,7 +11025,7 @@ private theorem worker_unary_app (own : Option InputId) (t : term.Terms) (ev : e
         · iterate 2 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
           split at ret
           · worker_unary_neutral
-          iterate 4 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+          iterate 3 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
           split at ret
           · worker_arith_nat 0
           · worker_unary_neutral
@@ -11050,7 +11065,7 @@ set_option hygiene false in
 local macro "worker_const_loop_via " outer:ident : tactic => `(tactic| (
   obtain ⟨⟨_, _⟩, _, loop, test⟩ := bind_call_ok test
   have tail := (ih _ _ _ _ _ loop).2 valid
-    ⟨live, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial,
+    ⟨live, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial, trivial,
       fixed.2.1, fixed.2.2.1, trivial, trivial, trivial, current.2.1, current.2.2.1,
       trivial, trivial, trivial, ready.2.1, ready.2.2.1⟩
   cases Result.ok_injective (MBody.evalWith_lift_ok test).1
@@ -11147,8 +11162,7 @@ private theorem worker_constant_spine (own : Option InputId) (t : term.Terms) (e
         worker_const_loop
       dsimp only at h2
       obtain ⟨i3, _, h2⟩ := bind_lift_ok h2
-      obtain ⟨i4, _, h2⟩ := bind_lift_ok h2
-      by_cases fits : i3 ≤ i4
+      by_cases fits : i3 ≤ next.config.nat_max_size
       case neg =>
         replace h2 := (evalWith_dite_neg fits).symm.trans h2
         obtain ⟨h2', rfl⟩ := MBody.evalWith_lift_ok h2

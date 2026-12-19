@@ -45,10 +45,10 @@ theorem register_artifact_keeps_view_fields {before after : parse.Input} {key di
   rw [hv]
   exact (register_view_fields registered).1
 
-private theorem replayed_quotient_publication_frame {input after : parse.Input} {row : env.Decl} {display : U32}
-    (call : quotient.check_replayed input row display = Result.ok (.Ok (), after)) :
+private theorem replayed_quotient_publication_frame {cfg : limits.Config} {input after : parse.Input} {row : env.Decl} {display : U32}
+    (call : quotientReplayedAt cfg input row display = Result.ok (.Ok (), after)) :
     Layered.Check.DeclsKept input.env after.env ∧ after.views = input.views ∧ replayControlFields after = replayControlFields input := by
-  unfold quotient.check_replayed at call
+  unfold quotientReplayedAt at call
   cases kind : row.kind <;> simp only [kind] at call
   all_goals simp at call
   case Quot k =>
@@ -357,8 +357,8 @@ inductive BlockPublication (input output : parse.Input) (group : Group)
       (order : reversed.val = declarations.val.reverse)
       (kept : Layered.Check.DeclsKept input.env checked.env)
       (saved : checked.views = input.views)
-      (checking : checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
-        quotient.check_replayed input row display = Result.ok (.Ok (), checked))
+      (checking : checked = input ∨ ∃ cfg row display, declarations.val[0]? = some row ∧
+        quotientReplayedAt cfg input row display = Result.ok (.Ok (), checked))
       (terms : output.t = checked.t)
       (work : replayControlFields output = replayControlFields input)
       (owners : OwnerRegistrations (declarations.val.map env.Decl.name) checked.views output.views)
@@ -508,10 +508,10 @@ private theorem insert_registration_directory_indices
           omega
 
 -- Invert the nested results for partial groups, inductives and singleton quotient checks.
-private theorem block_publication_calls_with_registration {block : BlockReader} {number : U32}
+private theorem block_publication_calls_with_registration {cfg : limits.Config} {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : Reader}
-    (call : block.read_block_loop0 number input reader group size start declarations size =
+    (call : readBlockLoop0At cfg block number input reader group size start declarations size =
       Result.ok (.Ok (), output, tail)) :
     tail = reader ∧ BlockPublication input output group declarations reader tail start ∧
       (start.val + declarations.val.length ≤ Usize.max →
@@ -522,7 +522,7 @@ private theorem block_publication_calls_with_registration {block : BlockReader} 
           ArtifactRegistrationTrace block.directory writes input.views output.views ∧
           ∀ (j : Nat) (i : Usize) (key display : U32), writes[j]? = some (i, key, display) →
             i.val = start.val + j) := by
-  rw [parse.artifact.decls.BlockReader.read_block_loop0.eq_def] at call
+  rw [readBlockLoop0At.eq_def] at call
   simp only [lt_irrefl, ↓reduceIte] at call
   obtain ⟨isPartial, groupAt, call⟩ := bind_eq_ok call
   obtain ⟨checked, partialAt, call⟩ := bind_eq_ok call
@@ -630,8 +630,8 @@ private theorem block_publication_calls_with_registration {block : BlockReader} 
           rcases pair with ⟨directory, checked⟩
           have checkedFrame : Layered.Check.DeclsKept input.env checked.env ∧
               checked.views = input.views ∧ replayControlFields checked = replayControlFields input ∧
-              (checked = input ∨ ∃ row display, declarations.val[0]? = some row ∧
-                quotient.check_replayed input row display = Result.ok (.Ok (), checked)) ∧
+              (checked = input ∨ ∃ cfg row display, declarations.val[0]? = some row ∧
+                quotientReplayedAt cfg input row display = Result.ok (.Ok (), checked)) ∧
               directory = block.directory := by
             split at quotientAt
             · obtain ⟨row, first, quotientAt⟩ := bind_eq_ok quotientAt
@@ -653,7 +653,7 @@ private theorem block_publication_calls_with_registration {block : BlockReader} 
                   obtain ⟨bound, atRow⟩ := vec_index_val first
                   have selected : declarations.val[0]? = some row :=
                     List.getElem?_eq_some_iff.mpr ⟨bound, atRow.symm⟩
-                  exact ⟨kept, views, work, .inr ⟨row, _, selected, replayed⟩, atDirectory.symm⟩
+                  exact ⟨kept, views, work, .inr ⟨_, row, _, selected, replayed⟩, atDirectory.symm⟩
               · obtain ⟨atDirectory, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective selectedAt))
                 exact ⟨Layered.Check.DeclsKept.refl _, rfl, rfl, .inl rfl, atDirectory.symm⟩
             · obtain ⟨atDirectory, rfl⟩ := Prod.mk.inj (Sum.inl.inj (Result.ok_injective quotientAt))
@@ -699,20 +699,20 @@ private theorem block_publication_calls_with_registration {block : BlockReader} 
               exact (rejects output tail (congrArg Sum.inr (Result.ok_injective call))).elim
 
 /-- The selected publication path at the checker and insertion calls. -/
-theorem block_publication_calls {block : BlockReader} {number : U32}
+theorem block_publication_calls {cfg : limits.Config} {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : Reader}
-    (call : block.read_block_loop0 number input reader group size start declarations size =
+    (call : readBlockLoop0At cfg block number input reader group size start declarations size =
       Result.ok (.Ok (), output, tail)) :
     tail = reader ∧ BlockPublication input output group declarations reader tail start := by
   obtain ⟨same, publication, _⟩ := block_publication_calls_with_registration call
   exact ⟨same, publication⟩
 
 /-- Successful publication registers each row using the display from its wire slot. -/
-theorem block_publication_registration_trace {block : BlockReader} {number : U32}
+theorem block_publication_registration_trace {cfg : limits.Config} {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : Reader} (bounds : start.val + declarations.val.length ≤ Usize.max)
-    (call : block.read_block_loop0 number input reader group size start declarations size =
+    (call : readBlockLoop0At cfg block number input reader group size start declarations size =
       Result.ok (.Ok (), output, tail))
     (checkedViews : ∀ {defs checked}, List.Forall₂ RecheckedDefinition declarations.val defs.val →
       parse.Input.mutual_definitions input defs = .ok (.Ok (), checked) →
@@ -723,10 +723,10 @@ theorem block_publication_registration_trace {block : BlockReader} {number : U32
         i.val = start.val + j :=
   (block_publication_calls_with_registration call).2.2 bounds checkedViews
 
-theorem block_publication_cursor {block : BlockReader} {number : U32}
+theorem block_publication_cursor {cfg : limits.Config} {block : BlockReader} {number : U32}
     {input output : parse.Input} {group : Group} {size start : Usize} {declarations : alloc.vec.Vec env.Decl}
     {reader tail : Reader}
-    (call : block.read_block_loop0 number input reader group size start declarations size =
+    (call : readBlockLoop0At cfg block number input reader group size start declarations size =
       Result.ok (.Ok (), output, tail)) : tail = reader :=
   (block_publication_calls call).1
 

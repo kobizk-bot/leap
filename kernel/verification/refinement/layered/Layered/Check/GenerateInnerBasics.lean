@@ -51,9 +51,9 @@ theorem vec_insert_zero {α : Type} {v v' : alloc.vec.Vec α} {x : α}
   · simp at h
 
 /-- A checker made by `Checker::with_safety` holds no gadgets yet. -/
-theorem with_safety_gadgets {t : term.Terms} {e : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
+theorem with_safety_gadgets {cfg : limits.Config} {t : term.Terms} {e : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {ps : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
-    (h : check.Checker.with_safety t e ctx st ps unsafe_ = Result.ok ck) : ck.gadgets = none := by
+    (h : check.Checker.with_safety cfg t e ctx st ps unsafe_ = Result.ok ck) : ck.gadgets = none := by
   unfold check.Checker.with_safety at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
@@ -148,9 +148,9 @@ hands back the engine's store. The verdict map's inserters are `native::authoriz
 Negative entries are unconstrained: receipts are owed only for positive entries (`HolderOK`, `VerdictsOK`).
 Which fields of the input change is `check_computation_rules_frame`. -/
 def ComputationRulesFrame : Prop :=
-  ∀ (rows : U32 → Option env.Decl) (inp inp' : parse.Input)
+  ∀ {cfg : limits.Config} (rows : U32 → Option env.Decl) (inp inp' : parse.Input)
     (checks checks' : nbe.Store) (recs : Slice env.Decl),
-    inductive.check_computation_rules inp checks recs = Result.ok (.Ok (), inp', checks') →
+    inductive.check_computation_rules inp cfg checks recs = Result.ok (.Ok (), inp', checks') →
     GenerationCheckInput inp checks rows →
     (∀ d ∈ recs.val, d.ty.val < termLen inp.t.scope ∧
       ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
@@ -877,8 +877,8 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
         cases Result.ok_injective intoIter
         exact (rulesSafe safe rule (by simpa [sliceRest, alloc.vec.Vec.val] using mem)).shrink post.xN.cells
 
-private theorem computationRecursorFrame {inp out : parse.Input} {checks checks' : nbe.Store}
-    {d : env.Decl} (run : inductive.check_recursor_rules inp checks d = Result.ok (.Ok (), out, checks'))
+private theorem computationRecursorFrame {cfg : limits.Config} {inp out : parse.Input} {checks checks' : nbe.Store}
+    {d : env.Decl} (run : inductive.check_recursor_rules inp cfg checks d = Result.ok (.Ok (), out, checks'))
     (entry : GenerationCheckInput inp checks rows) (hty : d.ty.val < termLen inp.t.scope)
     (hRhs : ∀ params indices motives minors rules k owner,
       d.kind = .Recursor params indices motives minors rules k owner →
@@ -946,9 +946,9 @@ private theorem computationRecursorFrame {inp out : parse.Input} {checks checks'
     exact receipts.grow xN xL (.refl _) (.refl _) (fun _ _ h => ⟨_, h, RowKept.refl _⟩)
   · exact entry.base.grow xN xL (.refl _) (.refl _) (fun _ _ h => ⟨_, h, RowKept.refl _⟩)
 
-private theorem computationLoopFrame :
+private theorem computationLoopFrame {cfg : limits.Config} :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (checks : nbe.Store) out,
-      inductive.check_computation_rules_loop iter inp checks = Result.ok out →
+      inductive.check_computation_rules_loop iter inp cfg checks = Result.ok out →
       ∀ inp' checks', out = (.Ok (), inp', checks') → GenerationCheckInput inp checks rows →
         (∀ d ∈ sliceRest iter, d.ty.val < termLen inp.t.scope ∧
           ∀ np ni nm nmin rules k ind, d.kind = .Recursor np ni nm nmin rules k ind →
@@ -1000,7 +1000,7 @@ private theorem computationLoopFrame :
           (hrhs' np ni nm nmin rules k ind kind rule rmem).shrink xn.cells⟩
 
 theorem computationRulesFrame : ComputationRulesFrame := by
-  intro rows inp inp' checks checks' recs run entry hterms
+  intro cfg rows inp inp' checks checks' recs run entry hterms
   unfold inductive.check_computation_rules at run
   obtain ⟨iter, start, run⟩ := bind_eq_ok run
   simp only [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter] at start

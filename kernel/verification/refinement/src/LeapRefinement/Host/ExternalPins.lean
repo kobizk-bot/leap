@@ -8,7 +8,7 @@ meta import LeapRefinement.Host.ReadCheck
 # The in-house models of `Kernel.FunsExternal`, pinned
 
 `CancelToken`, `NEVER`, `CancelToken::never`, `CancelToken::poll`, `DECLARING` and `Limits::declaring`
-(`kernel/src/limits.rs:11-16, 36-66`) and `parse::catch_worker` (`kernel/src/parse.rs:3502-3504`) are defined in
+(`kernel/src/limits.rs:85-95, 119-152`) and `parse::catch_worker` (`kernel/src/parse.rs:3502-3504`) are defined in
 `Kernel.FunsExternal` from their Rust text, which `check-opaque-sources.py` pins. Each definition, and the `Limits: Copy`
 dictionary `DECLARING.get()` takes, is checked against the reviewed Lean term here; the controls below fail on bodies
 that differ.
@@ -32,7 +32,8 @@ check_definition_pinned limits.CancelToken.poll := fun t => do
   let b ← core.sync.atomic.AtomicBoolAlign1U8.load t.flag core.sync.atomic.Ordering.Relaxed
   ok (b, t)
 
--- `thread_local! { static DECLARING: Cell<Limits> = const { Cell::new(Limits::none()) }; }`, the host's key 0.
+-- `thread_local! { static DECLARING: Cell<Limits> = { ...; Cell::new(Limits { config, ..Limits::none() }) }; }`, the
+-- host's key 0.
 check_definition_pinned limits.DECLARING := ok ⟨0⟩
 
 -- `#[derive(Clone, Copy)] struct Limits`: a copy is the value.
