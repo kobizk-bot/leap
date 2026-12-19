@@ -12,6 +12,23 @@ use std::hash::BuildHasher;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
 pub struct Expr(pub u32);
 
+/// Exact membership for a traversal of one expression DAG. Nearby node IDs share
+/// a word, while sparse IDs from the base, persistent and local stores need no
+/// storage for intervening ranges.
+#[derive(Default)]
+pub(crate) struct VisitedExprs(rustc_hash::FxHashMap<u32, u64>);
+
+impl VisitedExprs {
+    #[inline]
+    pub(crate) fn insert(&mut self, Expr(id): Expr) -> bool {
+        let word = self.0.entry(id >> 6).or_default();
+        let mask = 1u64 << (id & 63);
+        let fresh = *word & mask == 0;
+        *word |= mask;
+        fresh
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum BI {
     Default,
@@ -2181,6 +2198,18 @@ pub fn table_remove_last(t: &mut [u32], id: u32, hash: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expression_visits_are_exact_across_sparse_ids_and_table_growth() {
+        let mut visited = VisitedExprs::default();
+        let mut expected = rustc_hash::FxHashSet::default();
+        let ids = [0, 1, 31, 32, 63, 64, u32::MAX, u32::MAX - 1, 1 << 31].into_iter()
+            .chain(0..4096)
+            .chain((0..4096u32).map(|i| i.wrapping_mul(0x1020_0040)));
+        for id in ids.clone().chain(ids.rev()) {
+            assert_eq!(visited.insert(Expr(id)), expected.insert(id), "expression {id}");
+        }
+    }
 
     #[test]
     fn literal_pool_indexes_values_without_cloning_and_preserves_persisted_shadows() {
