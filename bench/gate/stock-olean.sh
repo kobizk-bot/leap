@@ -6044,7 +6044,7 @@ ln -sfn "$set" "$mcs_home_stale/.cache/leap/toolchains/$LEAN_ELAN"
 mcs_detail=$(
   set -e
   cat > "$mcs_dir/src/lean-toolchain" <<EOF
-$LEAN_ELAN
+$LEAN_TOOLCHAIN
 EOF
   cat > "$mcs_dir/src/lakefile.toml" <<'TOML'
 name = "mixstab"
@@ -6071,9 +6071,13 @@ LEAN
   cp -r "$mcs_dir/src" "$mcs_dir/ws_b"
 
   # 1. Workspace A has stock `.olean` for MixStab.A only; Leap converts A and builds B, C, MixStab over it.
-  (cd "$mcs_dir/ws_a" && "$TC/lake" build MixStab.A) > "$mcs_dir/lake-a.log" 2>&1
+  (cd "$mcs_dir/ws_a" && "$TC/lake" build MixStab.A) > "$mcs_dir/lake-a.log" 2>&1 || {
+    echo "lake build MixStab.A failed:"; cat "$mcs_dir/lake-a.log"; exit 1;
+  }
   (cd "$mcs_dir/ws_a" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-a1.log" 2>&1
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-a1.log" 2>&1 || {
+    echo "initial leap build in ws_a failed:"; cat "$mcs_dir/leap-a1.log"; exit 1;
+  }
 
   set_hash() { awk -v m="$2" '$1 == m { print $2; exit }' "$1/.lake/leap/set/modules.txt"; }
   status_row() { grep -h "\"module\":\"$2\"" "$1/.lake/leap/build/status.jsonl" | tail -1; }
@@ -6088,7 +6092,9 @@ LEAN
 
   # 2. Workspace B (no stock `.olean`, same HOME) builds MixStab.A from source into the shared user cache.
   (cd "$mcs_dir/ws_b" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build MixStab.A) > "$mcs_dir/leap-b1.log" 2>&1
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build MixStab.A) > "$mcs_dir/leap-b1.log" 2>&1 || {
+    echo "leap build MixStab.A in ws_b failed:"; cat "$mcs_dir/leap-b1.log"; exit 1;
+  }
   art_a_src=$(set_hash "$mcs_dir/ws_b" MixStab.A)
   [ -n "$art_a_src" ] && [ "$art_a_src" != "$art_a_si" ] || {
     echo "expected distinct source-built artifact in ws_b (si=$art_a_si src=$art_a_src)"; exit 1;
@@ -6098,7 +6104,9 @@ LEAN
   # MixStab.A must stay on its stand-in and MixStab.B must hit the cache instead of rebuilding.
   printf '\ndef topVal2 : Nat := midVal 6\n' >> "$mcs_dir/ws_a/MixStab/C.lean"
   (cd "$mcs_dir/ws_a" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-a2.log" 2>&1
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-a2.log" 2>&1 || {
+    echo "incremental leap build in ws_a failed:"; cat "$mcs_dir/leap-a2.log"; exit 1;
+  }
   art_a_after=$(set_hash "$mcs_dir/ws_a" MixStab.A)
   art_b_after=$(set_hash "$mcs_dir/ws_a" MixStab.B)
   row_b_after=$(status_row "$mcs_dir/ws_a" MixStab.B)
@@ -6120,7 +6128,9 @@ PY
   # 5. Explicit `--no-olean` in Workspace A switches to B's cached portable source build, and a subsequent
   # normal `leap build` stays on the source build (does not flip back to stock `.olean`).
   (cd "$mcs_dir/ws_a" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean) > "$mcs_dir/leap-a3-no-olean.log" 2>&1
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean) > "$mcs_dir/leap-a3-no-olean.log" 2>&1 || {
+    echo "--no-olean build in ws_a failed:"; cat "$mcs_dir/leap-a3-no-olean.log"; exit 1;
+  }
   art_a_no_olean=$(set_hash "$mcs_dir/ws_a" MixStab.A)
   row_a_no_olean=$(status_row "$mcs_dir/ws_a" MixStab.A)
   [ "$art_a_no_olean" = "$art_a_src" ] || { echo "--no-olean did not switch MixStab.A to $art_a_src (got $art_a_no_olean)"; exit 1; }
@@ -6129,7 +6139,9 @@ PY
     echo "stand-in-modules.txt still listed MixStab.A after --no-olean"; exit 1
   fi
   (cd "$mcs_dir/ws_a" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-a4-sticky.log" 2>&1
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-a4-sticky.log" 2>&1 || {
+    echo "sticky normal build in ws_a failed:"; cat "$mcs_dir/leap-a4-sticky.log"; exit 1;
+  }
   art_a_sticky=$(set_hash "$mcs_dir/ws_a" MixStab.A)
   [ "$art_a_sticky" = "$art_a_src" ] || { echo "normal build flipped MixStab.A back from $art_a_src to $art_a_sticky"; exit 1; }
   grep -q 'Workspace modules up to date' "$mcs_dir/leap-a4-sticky.log" || {
@@ -6139,16 +6151,24 @@ PY
   # 6. Deleting Workspace C's stock `.olean` while B's portable source build exists falls back cleanly to B's cached artifact.
   cp -r "$mcs_dir/src" "$mcs_dir/ws_c"
   cp -r "$mcs_dir/src" "$mcs_dir/ws_d"
-  (cd "$mcs_dir/ws_c" && "$TC/lake" build MixStab.A) > "$mcs_dir/lake-c.log" 2>&1
+  (cd "$mcs_dir/ws_c" && "$TC/lake" build MixStab.A) > "$mcs_dir/lake-c.log" 2>&1 || {
+    echo "lake build MixStab.A in ws_c failed:"; cat "$mcs_dir/lake-c.log"; exit 1;
+  }
   (cd "$mcs_dir/ws_c" && HOME="$mcs_home_stale" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-c1.log" 2>&1
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-c1.log" 2>&1 || {
+    echo "initial leap build in ws_c failed:"; cat "$mcs_dir/leap-c1.log"; exit 1;
+  }
   art_c_si=$(set_hash "$mcs_dir/ws_c" MixStab.A)
   (cd "$mcs_dir/ws_d" && HOME="$mcs_home_stale" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build MixStab.A) > "$mcs_dir/leap-d1.log" 2>&1
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build MixStab.A) > "$mcs_dir/leap-d1.log" 2>&1 || {
+    echo "leap build MixStab.A in ws_d failed:"; cat "$mcs_dir/leap-d1.log"; exit 1;
+  }
   art_c_src=$(set_hash "$mcs_dir/ws_d" MixStab.A)
   rm -f "$mcs_dir/ws_c/.lake/build/lib/lean/MixStab/A.olean"
   (cd "$mcs_dir/ws_c" && HOME="$mcs_home_stale" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-c2.log" 2>&1
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-c2.log" 2>&1 || {
+    echo "fallback leap build in ws_c failed:"; cat "$mcs_dir/leap-c2.log"; exit 1;
+  }
   art_c_fallback=$(set_hash "$mcs_dir/ws_c" MixStab.A)
   row_c_fallback=$(status_row "$mcs_dir/ws_c" MixStab.A)
   [ "$art_c_fallback" = "$art_c_src" ] || { echo "deleted stock .olean did not fall back to $art_c_src (got $art_c_fallback)"; exit 1; }
