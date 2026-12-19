@@ -2683,7 +2683,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn unassigned_bound_mvars(&mut self, t: Expr, seen: &mut rustc_hash::FxHashSet<u32>, out: &mut Vec<crate::meta::binding::Bound>) {
-        for m in self.m.collect_mvars(t) {
+        for m in self.m.get_mvars(t) {
             if self.m.is_assigned(m) || !seen.insert(m) {
                 continue;
             }
@@ -2726,7 +2726,7 @@ impl<C: Core> Elab<C> {
 
     /// The unassigned metavariables of `t`, after those of their types, not in `seen`.
     fn unassigned_binders(&mut self, t: Expr, seen: &mut rustc_hash::FxHashSet<u32>, out: &mut Vec<Binder>) {
-        for m in self.m.collect_mvars(t) {
+        for m in self.m.get_mvars(t) {
             if self.m.is_assigned(m) || !seen.insert(m) {
                 continue;
             }
