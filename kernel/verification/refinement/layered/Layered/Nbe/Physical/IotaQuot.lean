@@ -917,8 +917,30 @@ private theorem iota_after_lit {W : World} {fs : Proof.Core.Functions} (ih : Cor
                                     have := hrhsU ΔTest trivial
                                     rw [hG] at this; change c0 + 1 = c0 at this; omega
                                 have hrhsCl : Closed rhs := fun k => hrhsSc k (hσClosed k)
+                                obtain ⟨active, frameMode, h⟩ := bind_eq_ok h
+                                split at h
+                                · have hp11 := EnginePost.refl hp10.inv
+                                  have hp811 := hp9.trans (hp10.trans hp11)
+                                  have hp411 := hp48.trans hp811
+                                  have hp011 := hp010.trans hp11
+                                  have hcVsU11 : ∀ u ∈ cVs, UsableBy o (G10.handles.val u) := fun u hu => by
+                                    obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforC hu
+                                    rw [hp411.ghost.valOrigin hru]
+                                    exact usableBy_trans_iq hm4U (hNeuCU u hu)
+                                  exact iota_apply_tail ih hp011 hforVs0
+                                    (hspH.mono hp011.ext) (hcVs.mono hp411.ext)
+                                    (hforC.imp (fun _ _ hr => hr.mono hp411.ext))
+                                    hargsB hcargsSc hvsA hcVsU11 hdi hdiKind hlenUs hmajVal
+                                    hm0At hm0Mem
+                                    (hIotaK8.mono_locals hp811.ghost.locals)
+                                    (hIotaEta8.mono_locals hp811.ghost.locals)
+                                    (hWhnf8.mono_locals hp811.ghost.locals)
+                                    (hIotaLit8.mono_locals hp811.ghost.locals)
+                                    hFind hcd hcdKind hfieldsEq hcargsLen
+                                    (hIotaCheckEv'.mono_locals hp811.ghost.locals)
+                                    hroot0 (hrhsR.mono hp11.ext) hrhsCl hrhsO hrhsEv h
                                 obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
-                                have hp11 := Inv.setRules hp10.inv
+                                have hp11 := Inv.setRules hp10.inv (Region.idle frameMode (by assumption))
                                   (hashmap_insert_mem_u32_3 hins) hdi
                                   (lvlsReads_mono_iq hlvls hp010.ext) hlenUs hroot0
                                   hrhsR hrhsCl hrhsO hrhsEv
@@ -1930,7 +1952,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 147, In i → Core pureSignature (Out i)
+  ∀ i : Fin 150, In i → Core pureSignature (Out i)
 
 private theorem iota_apply_tailP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hApplyMany : ∀ q, AllReplies (LegalReply cl own) q →
@@ -1981,7 +2003,7 @@ private theorem iota_apply_tailP {W : World} {cl : PureClosures} {own : Option I
     (hrhsO : G8.handles.val rhsV = .independent)
     (hrhsEv : Evidence W G8.locals .independent (.eval σ₀ rule.rhs rhs))
     (htail :
-      let m : MBody pureSignature (Fin 147) In Out (core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine) :=
+      let m : MBody pureSignature (Fin 150) In Out (core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine) :=
         (MBody.lift (smallvec.SmallVec.new (ArrayT16.Insts.SmallvecArray nbe.V))).bind fun applied =>
         (MBody.lift (nbe.Engine.view en8)).bind fun v7 =>
         (MBody.lift (nbe.View.args v7 sp)).bind fun args =>
@@ -2656,8 +2678,33 @@ private theorem iota_rule_evalP {W : World} {cl : PureClosures} {own : Option In
           have := hrhsU ΔTest trivial
           rw [hG] at this; change c0 + 1 = c0 at this; omega
       have hrhsCl : Closed rhs := fun k => hrhsSc k (hσClosed k)
+      obtain ⟨active, frameMode, h_after_ev⟩ := bind_lift_ok h_after_ev
+      dsimp only at h_after_ev
+      by_cases ha : active = true
+      · replace h_after_ev := (evalWith_dite_pos ha).symm.trans h_after_ev
+        have hp11 := EnginePost.refl hp10.inv
+        have hp811 := hp9.trans (hp10.trans hp11)
+        have hp411 := hp48.trans hp811
+        have hp011 := hp010.trans hp11
+        have hcVsU11 : ∀ u ∈ cVs, UsableBy o (G10.handles.val u) := fun u hu => by
+          obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforC hu
+          rw [hp411.ghost.valOrigin hru]
+          exact usableBy_trans_iq hm4U (hNeuCU u hu)
+        exact iota_apply_tailP hApplyMany hqEv hp011 hforVs0
+          (hspH.mono hp011.ext) (hcVs.mono hp411.ext)
+          (hforC.imp (fun _ _ hr => hr.mono hp411.ext))
+          hargsB hcargsSc hvsA hcVsU11 hdi hdiKind hlenUs hmajVal
+          hm0At hm0Mem
+          (hIotaK8.mono_locals hp811.ghost.locals)
+          (hIotaEta8.mono_locals hp811.ghost.locals)
+          (hWhnf8.mono_locals hp811.ghost.locals)
+          (hIotaLit8.mono_locals hp811.ghost.locals)
+          hFind hcd hcdKind hfieldsEq hcargsLen
+          (hIotaCheckEv'.mono_locals hp811.ghost.locals)
+          hroot0 (hrhsR.mono hp11.ext) hrhsCl hrhsO hrhsEv h_after_ev
+      replace h_after_ev := (evalWith_dite_neg ha).symm.trans h_after_ev
       obtain ⟨⟨_, hm⟩, hins, h_after_ev⟩ := bind_lift_ok h_after_ev
-      have hp11 := Inv.setRules hp10.inv
+      have hp11 := Inv.setRules hp10.inv (Region.idle frameMode (by assumption))
         (hashmap_insert_mem_u32_3 hins) hdi
         (lvlsReads_mono_iq hlvls hp010.ext) hlenUs hroot0
         hrhsR hrhsCl hrhsO hrhsEv

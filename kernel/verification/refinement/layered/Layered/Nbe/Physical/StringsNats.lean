@@ -910,10 +910,9 @@ theorem nat_from_whnf_loop1_spec {W G Δ} :
     simp only [lift, bind_ok] at h
     obtain ⟨s, -, h⟩ := bind_eq_ok h
     split at h
-    · obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
-      obtain ⟨hget, rfl⟩ := vec_index_mut_u32_ok hidx
-      simp only [nbe_stuck_eq, bind_ok] at h
-      have hp := Inv.setRed (r := STUCK_VAL) hinv hget (fun _ hneSt => absurd rfl hneSt)
+    · simp only [nbe_stuck_eq, bind_ok] at h
+      obtain ⟨_, write, h⟩ := bind_eq_ok h
+      have hp := hinv.recordStep write (fun _ hneSt => absurd rfl hneSt)
       exact hp.trans (ih hp.inv h)
     · exact ih hinv h
 

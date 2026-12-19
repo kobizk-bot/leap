@@ -9,6 +9,67 @@ use serde_json::{json, Map, Value};
 /// Where a record's entry applies: everywhere, or in a namespace's scope (`scoped`).
 pub type Scope = Option<Name>;
 
+/// Lean's instance priorities are naturals, including priorities computed by metaprograms.
+/// A single word stays inline. Longer values use most-significant word first so that
+/// (length, words) orders entries identically in a live scope and in a mapped image.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum InstancePriority {
+    Small(u32),
+    Wide(Box<[u32]>),
+}
+
+impl From<u32> for InstancePriority {
+    fn from(n: u32) -> Self {
+        Self::Small(n)
+    }
+}
+
+impl From<num_bigint::BigUint> for InstancePriority {
+    fn from(n: num_bigint::BigUint) -> Self {
+        if let Some(word) = num_traits::ToPrimitive::to_u32(&n) {
+            return Self::Small(word);
+        }
+        let mut words = n.to_u32_digits();
+        words.reverse();
+        Self::Wide(words.into_boxed_slice())
+    }
+}
+
+impl InstancePriority {
+    pub fn words(&self) -> &[u32] {
+        match self {
+            Self::Small(n) => std::slice::from_ref(n),
+            Self::Wide(words) => words,
+        }
+    }
+
+    pub fn nat(&self) -> num_bigint::BigUint {
+        match self {
+            Self::Small(n) => (*n).into(),
+            Self::Wide(words) => num_bigint::BigUint::new(words.iter().rev().copied().collect()),
+        }
+    }
+
+    fn from_json(n: &J) -> R<Self> {
+        match n {
+            J::Nat(v) if *v <= u32::MAX as u64 => Ok(Self::Small(*v as u32)),
+            J::Nat(v) => Ok(num_bigint::BigUint::from(*v).into()),
+            J::Num(s) => s.parse::<num_bigint::BigUint>().map(Self::from).map_err(|e| e.to_string()),
+            J::Str(s) => s.parse::<num_bigint::BigUint>().map(Self::from).map_err(|e| e.to_string()),
+            _ => Err(format!("invalid instance priority {n}")),
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        match self.words() {
+            &[n] => json!(n),
+            &[hi, lo] => json!((u64::from(hi) << 32) | u64::from(lo)),
+            // A serde_json number beyond u64 would round through f64 in branch snapshots.
+            _ => Value::String(self.nat().to_string()),
+        }
+    }
+}
+
 /// The environment layer a record was taken in: the module's (`MODULE_LAYER`), or a Lean environment that native work
 /// Lean code entered made (a callback's, a command Lean code elaborates natively). Such a layer is bound to the
 /// constants epoch the Lean environment takes when the native work returns, and its records go when Lean code drops
@@ -119,7 +180,7 @@ pub enum Record {
     SimpUnfold { set: Name, unfold: Name, scope: Scope },
     SimpUnfoldThms { set: Name, unfold: Name, thms: Vec<Name>, scope: Scope },
     Simproc { name: Name, set: Name, builtin: Option<bool>, post: bool, keys: Vec<String>, scope: Scope },
-    Instance { name: Name, class: Option<Name>, priority: u32, synth_order: Vec<u32>, scope: Scope, keys: Vec<String> },
+    Instance { name: Name, class: Option<Name>, priority: InstancePriority, synth_order: Vec<u32>, scope: Scope, keys: Vec<String> },
     DefaultInstance { name: Name, class: Name, priority: u32 },
     Class { name: Name, out_params: Vec<u32>, out_level_params: Vec<u32> },
     Structure { name: Name, field_names: Vec<Name>, fields: Vec<Field>, parents: Vec<Parent>, resolution_order: Vec<Name> },
@@ -284,7 +345,7 @@ impl Record {
             }
             "simproc" => Record::Simproc { name: r.name("simproc")?, set: r.name("set")?,
                 builtin: if r.has("builtin") { Some(r.bool("builtin")?) } else { None }, post: r.bool("post")?, keys: r.strings("keys")?, scope: r.scope()? },
-            "instance" => Record::Instance { name: r.name("instance")?, class: r.opt_name("class")?, priority: r.nat("priority")?,
+            "instance" => Record::Instance { name: r.name("instance")?, class: r.opt_name("class")?, priority: InstancePriority::from_json(r.field("priority")?)?,
                 synth_order: r.nats("synthOrder")?, scope: r.scope()?, keys: r.strings("keys")? },
             "defaultInstance" => Record::DefaultInstance { name: r.name("defaultInstance")?, class: r.name("class")?, priority: r.nat("priority")? },
             "class" => Record::Class { name: r.name("class")?, out_params: r.nats("outParams")?, out_level_params: r.nats("outLevelParams")? },
@@ -420,7 +481,7 @@ impl Record {
                 put("post", json!(post)); put("keys", json!(keys)); put("scope", on(*scope));
             }
             Record::Instance { name, class, priority, synth_order, scope, keys } => {
-                put("instance", n(*name)); put("class", on(*class)); put("priority", json!(priority)); put("synthOrder", json!(synth_order));
+                put("instance", n(*name)); put("class", on(*class)); put("priority", priority.to_json()); put("synthOrder", json!(synth_order));
                 put("scope", on(*scope)); put("keys", json!(keys));
             }
             Record::DefaultInstance { name, class, priority } => { put("defaultInstance", n(*name)); put("class", n(*class)); put("priority", json!(priority)); }

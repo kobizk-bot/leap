@@ -253,7 +253,7 @@ private theorem lookup_loop_spec (self : nbe.View) :
           rw [alloc.vec.Vec.getElem?_Nat_eq, cast_u32_usize_val] at hget
           change self.s.frame_values.val[i4.val]? = some v at hget
           have hi4Val : i4.val = (frameWord node.link &&& ~~~DENSE_FRAME_MASK).val + i1.val := by
-            have bound := hrep.denseBound hcur hd
+            have bound := (hrep.denseBound hcur hd).1
             change (frameWord node.link).val - DENSE_FRAME_MASK.val + node.len.val < DENSE_FRAME_MASK.val at bound
             apply u32_wrapping_add_val
             rw [dense_word_clear_mask_val hd]

@@ -4797,7 +4797,7 @@ impl<C: Core> Elab<C> {
     fn local_proof_keys_val(&mut self, p: LocalProof) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         let saved_level_depth = self.m.enter_depth();
-        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, SimpCfg::global_index(), FxHashSet::default()));
+        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, SimpCfg::global_index(), FxHashSet::default(), false));
         self.m.exit_depth(saved_level_depth);
         self.m.restore(s);
         r
@@ -4965,9 +4965,7 @@ impl<C: Core> Elab<C> {
         let preprocessed = self.preprocess(h, inv, false);
         self.m.exit_zeta_delta(delta);
         for (p, _) in preprocessed? {
-            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
-            // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
-            let keys = no_index_at_args(&keys);
+            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone(), true)? else { continue };
             // `mkSimpTheoremCore`'s `isRflProof` and `isBackwardRflProof`.
             let ty = self.m.infer(p)?;
             let rfl = self.is_rfl_proof(ty, p, false);
@@ -5042,7 +5040,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The discrimination tree path of an equation's left side under its index configuration and unfolded lets.
-    pub(super) fn thm_keys(&mut self, val: Expr, cfg: SimpCfg, zeta_set: FxHashSet<u32>) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
+    pub(super) fn thm_keys(&mut self, val: Expr, cfg: SimpCfg, zeta_set: FxHashSet<u32>, no_index_at_args: bool) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         let saved_level_depth = self.m.enter_depth();
         let r = (|| {
@@ -5056,7 +5054,7 @@ impl<C: Core> Elab<C> {
             let rhs = self.m.instantiate_mvars(rhs);
             let perm = self.is_perm(lhs, rhs, &mut FxHashMap::default());
             let keys = self.with_simp_reductions(cfg, true, |me| {
-                me.m.with_zeta_delta(cfg.zeta_delta, zeta_set, |m| m.dt_path(lhs))
+                me.m.with_zeta_delta(cfg.zeta_delta, zeta_set, |m| m.dt_path(lhs, no_index_at_args))
             })?;
             if self.trace_simp {
                 eprintln!("  keys of {}: {:?}", self.show(lhs), keys);
@@ -5888,41 +5886,6 @@ fn subst_level_mvars(lv: &mut crate::level::LevelStore, l: Level, map: &FxHashMa
         }
         _ => l,
     }
-}
-
-/// Lean's `DiscrTree.mkPath` with `noIndexAtArgs` (how `simp` indexes a proof term), from the full path `keys`: an
-/// application's arguments are wildcards; a projection's structure, which `pushArgs` pushes besides its arguments,
-/// keeps its own key under the same rule.
-fn no_index_at_args(keys: &[crate::meta::discr::Key]) -> Vec<crate::meta::discr::Key> {
-    use crate::meta::discr::Key;
-    // The index after the subtree starting at `i`.
-    fn skip(keys: &[Key], i: usize) -> usize {
-        let mut j = i + 1;
-        for _ in 0..keys[i].arity() {
-            j = skip(keys, j);
-        }
-        j
-    }
-    fn go(keys: &[Key], i: usize, out: &mut Vec<Key>) -> usize {
-        let k = keys[i];
-        out.push(k);
-        match k {
-            Key::Const(_, n) | Key::FVar(_, n) => {
-                out.extend((0..n).map(|_| Key::Star));
-                (0..n).fold(i + 1, |j, _| skip(keys, j))
-            }
-            Key::Proj(_, _, n) => {
-                out.extend((0..n).map(|_| Key::Star));
-                let j = (0..n).fold(i + 1, |j, _| skip(keys, j));
-                go(keys, j, out)
-            }
-            Key::Arrow => go(keys, i + 1, out),
-            _ => i + 1,
-        }
-    }
-    let mut out = Vec::with_capacity(keys.len());
-    go(keys, 0, &mut out);
-    out
 }
 
 #[cfg(test)]

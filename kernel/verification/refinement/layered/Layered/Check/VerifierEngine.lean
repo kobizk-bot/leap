@@ -1,3 +1,4 @@
+import Layered.Check.WorkerCalls
 import Layered.Check.KnownResolutions
 import Layered.Check.QuotientDeclare
 import Layered.Nbe.Physical.InitEngine
@@ -15,17 +16,17 @@ namespace Layered.Check
 
 /-- Switching native arithmetic off and setting the depth limit and budget keeps `Inv`. -/
 private theorem inv_without_native {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv W G Δ en)
-    (depth : U32) (b : limits.Budget) :
-    Inv W G Δ { en with native := nbe.Native.Off, depth_limit := depth, budget := b } := by
-  have hw : WorldMatches W { en with native := nbe.Native.Off, depth_limit := depth, budget := b } :=
+    (depth : U32) (b : limits.Budget) (threshold : Usize) :
+    Inv W G Δ { en with native := nbe.Native.Off, depth_limit := depth, budget := b, region_at := threshold } := by
+  have hw : WorldMatches W { en with native := nbe.Native.Off, depth_limit := depth, budget := b, region_at := threshold } :=
     { hinv.world with
       knownReserved := fun k what n en' hc hk => by
         obtain ⟨e1, he1⟩ := engine_known_ok_of_fields
-          (en1 := { en with native := nbe.Native.Off, depth_limit := depth, budget := b }) (en2 := en) rfl rfl hk
+          (en1 := { en with native := nbe.Native.Off, depth_limit := depth, budget := b, region_at := threshold }) (en2 := en) rfl rfl hk
         exact hinv.world.knownReserved k what n e1 hc he1
       knownDecl := fun k what n en' hc hk => by
         obtain ⟨e1, he1⟩ := engine_known_ok_of_fields
-          (en1 := { en with native := nbe.Native.Off, depth_limit := depth, budget := b }) (en2 := en) rfl rfl hk
+          (en1 := { en with native := nbe.Native.Off, depth_limit := depth, budget := b, region_at := threshold }) (en2 := en) rfl rfl hk
         exact hinv.world.knownDecl k what n e1 hc he1 }
   reframe hinv using [] with [hw]
 
@@ -44,6 +45,8 @@ theorem verifier_engine_inv {t : term.Terms} {ev : env.Environment} {ctx : synth
   obtain ⟨_, -, call⟩ := bind_eq_ok call
   obtain ⟨en1, hnew, call⟩ := bind_eq_ok call
   obtain ⟨b, -, call⟩ := bind_eq_ok call
+  obtain ⟨_, started, call⟩ := bind_eq_ok call
+  obtain ⟨threshold, rfl⟩ := attempt_fields started
   cases Result.ok_injective call
   obtain ⟨het, heenv, hectx, hkn, hpk, hex, -⟩ := engine_new_fields hnew
   have hkn' : en1.known = kn := Result.ok_injective (hkn.symm.trans known)
@@ -55,12 +58,12 @@ theorem verifier_engine_inv {t : term.Terms} {ev : env.Environment} {ctx : synth
     · rw [het]; exact _inst
     · rw [het, heenv, hectx]; exact envOK
     · rw [heenv, hectx, hkn']; exact resolutions.knownOK
-  have hW : engineWorld { en1 with native := nbe.Native.Off, depth_limit := depth, budget := b } =
+  have hW : engineWorld { en1 with native := nbe.Native.Off, depth_limit := depth, budget := b, region_at := threshold } =
       engineWorld en1 := engineWorld_congr rfl rfl rfl rfl
   obtain ⟨G, Δ, inv, sinv, fc, hdep, hctx0, hpar, hsc, hu, hpa, hloc0, hd⟩ :=
     engine_new_default_inv (W := natFree (engineWorld en1)) hdef hnew ho.world
   refine ⟨G, Δ, ?_, by rw [hpar]; rfl, hu, hpa, hloc0, ?_, fc, hdep, hctx0, hsc, hd⟩
-  · rw [hW]; exact inv_without_native inv depth b
+  · rw [hW]; exact inv_without_native inv depth b threshold
   · rw [hW]; exact sinv
 
 end Layered.Check

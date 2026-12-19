@@ -4,7 +4,7 @@ import Lean
 /-!
 # `L014_0` Mutual False-Poll Simulation Specification & Metaprogram (`EvalPollSimL014`)
 
-Defines the concrete 147-member `L014Spec` for `Body.mutual_spec` over `L014_0` (handling
+Defines the concrete 150-member `L014Spec` for `Body.mutual_spec` over `L014_0` (handling
 the `conv_lambdas` and `conv_pis` closure writebacks via their `back2`-preserving relation) and
 provides `derive_l014_step` to prove each member's `MBodySpec` obligation automatically.
 -/
@@ -25,7 +25,7 @@ abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 noncomputable abbrev members := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
 
-/-! ### 1. Programmatic `L014Source`, `L014InTok`, `L014InTEUC`, `L014OutPost` on `Fin 147` -/
+/-! ### 1. Programmatic `L014Source`, `L014InTok`, `L014InTEUC`, `L014OutPost` on `Fin 150` -/
 
 open Lean Meta Elab Command Tactic
 
@@ -37,14 +37,14 @@ private meta def l014MemberOwners : MetaM (Array Name) := do
   let some value := (← getConstInfo ``Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members).value?
     | throwError "missing evaluator members"
   let members ← Layered.Stateful.KeyDispatch.keyMemberNames value
-  unless members.size == 147 do throwError "expected 147 evaluator members, got {members.size}"
+  unless members.size == 150 do throwError "expected 150 evaluator members, got {members.size}"
   return members.map Name.getPrefix
 
 /-- Resolve an evaluator key written relative to the Twin `Kernel.nbe` namespace. -/
 meta def l014MemberOwner (key : Ident) : MetaM Name := do
   let owner := `Leap.Host.Twin.Body.Kernel.nbe ++ key.getId
   let info ← getConstInfo (owner ++ `index)
-  unless info.type == mkApp (mkConst ``Fin) (mkNatLit 147) do
+  unless info.type == mkApp (mkConst ``Fin) (mkNatLit 150) do
     throwErrorAt key "expected an evaluator member"
   return owner
 
@@ -68,10 +68,10 @@ private def finOneCase.{u} {motive : Fin 1 → Sort u} (entry : motive 0) (i : F
   Fin.cases entry (fun impossible => Fin.elim0 impossible) i
 
 /-- Build a balanced dependent dispatch table for the L014 member family. -/
-meta def buildFin147 (motive : Expr) (mkEntry : Name → MetaM Expr) : MetaM Expr := do
+meta def buildFin150 (motive : Expr) (mkEntry : Name → MetaM Expr) : MetaM Expr := do
   let owners ← l014MemberOwners
   let fin (n : Nat) := mkApp (mkConst ``Fin) (mkNatLit n)
-  let u ← withLocalDeclD `i (fin 147) fun i => getLevel ((mkApp motive i).headBeta)
+  let u ← withLocalDeclD `i (fin 150) fun i => getLevel ((mkApp motive i).headBeta)
   let rec go (size start : Nat) (motive : Expr) : MetaM Expr := do
     match size with
     | 0 =>
@@ -96,10 +96,10 @@ meta def buildFin147 (motive : Expr) (mkEntry : Name → MetaM Expr) : MetaM Exp
       return mkLambda `i .default (fin (count + 2)) atIndex
   termination_by size
   decreasing_by all_goals omega
-  go 147 0 motive
+  go 150 0 motive
 
 /-- Select a concrete entry in an L014 dispatch table without unfolding its payload. -/
-meta def reduceFin147Table (e : Expr) : MetaM Expr := do
+meta def reduceFin150Table (e : Expr) : MetaM Expr := do
   let some unfolded ← unfoldDefinition? e | return e
   let unfolded := unfolded.cleanupAnnotations.headBeta
   let indexPos := if unfolded.isAppOf ``Fin.addCases then 5 else 4
@@ -126,18 +126,18 @@ meta def reduceFin147Table (e : Expr) : MetaM Expr := do
         if n == 0 then return fields[2]!
         else entryAt fuel (n - 1) fields[3]!
       else none
-  let some entry := entryAt 147 n unfolded | return unfolded
+  let some entry := entryAt 150 n unfolded | return unfolded
   return (mkAppN entry extra).headBeta
 
 run_cmd liftTermElabM do
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let inC := mkConst ``In
   let outC := mkConst ``Out
 
-  -- 1. `L014Source : (i : Fin 147) → In i → Result (Out i)`
-  let srcMotive ← withLocalDeclD `i fin147 fun i => do
+  -- 1. `L014Source : (i : Fin 150) → In i → Result (Out i)`
+  let srcMotive ← withLocalDeclD `i fin150 fun i => do
     mkLambdaFVars #[i] (← mkArrow (mkApp inC i) (← mkAppM ``Result #[mkApp outC i]))
-  let srcVal ← buildFin147 srcMotive fun owner => do
+  let srcVal ← buildFin150 srcMotive fun owner => do
     let srcName := owner.replacePrefix `Leap.Host.Twin.Body .anonymous
     let srcConst := mkConst srcName
     let arity ← forallTelescope (← inferType srcConst) fun xs _ => pure xs.size
@@ -146,7 +146,7 @@ run_cmd liftTermElabM do
       let args ← unpackTuple x arity
       let body := mkAppN srcConst args
       mkLambdaFVars #[x] body
-  let srcTy ← withLocalDeclD `i fin147 fun i => do
+  let srcTy ← withLocalDeclD `i fin150 fun i => do
     mkForallFVars #[i] (← mkArrow (mkApp inC i) (← mkAppM ``Result #[mkApp outC i]))
   addDecl (.defnDecl {
     «name» := `Layered.Stateful.EvalPollSim.L014.L014Source
@@ -158,14 +158,14 @@ run_cmd liftTermElabM do
   })
 
 run_cmd liftTermElabM do
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let inC := mkConst ``In
   let outC := mkConst ``Out
-  -- 2. `L014SourceTok : (i : Fin 147) → limits.CancelToken → In i → Result (Out i)`
+  -- 2. `L014SourceTok : (i : Fin 150) → limits.CancelToken → In i → Result (Out i)`
   -- Applies `HasWithToken.setTok` directly per token-bearing argument (avoiding nested tuple `setTok` blowup on 50-tuples).
-  let srcTokMotive ← withLocalDeclD `i fin147 fun i => do
+  let srcTokMotive ← withLocalDeclD `i fin150 fun i => do
     mkLambdaFVars #[i] (← mkArrow (mkConst ``limits.CancelToken) (← mkArrow (mkApp inC i) (← mkAppM ``Result #[mkApp outC i])))
-  let srcTokVal ← buildFin147 srcTokMotive fun owner => do
+  let srcTokVal ← buildFin150 srcTokMotive fun owner => do
     let srcName := owner.replacePrefix `Leap.Host.Twin.Body .anonymous
     let srcConst := mkConst srcName
     let arity ← forallTelescope (← inferType srcConst) fun xs _ => pure xs.size
@@ -179,7 +179,7 @@ run_cmd liftTermElabM do
         else
           pure xi
       mkLambdaFVars #[tok₀, x] (mkAppN srcConst tokArgs)
-  let srcTokTy ← withLocalDeclD `i fin147 fun i => do
+  let srcTokTy ← withLocalDeclD `i fin150 fun i => do
     mkForallFVars #[i] (← mkArrow (mkConst ``limits.CancelToken) (← mkArrow (mkApp inC i) (← mkAppM ``Result #[mkApp outC i])))
   addDecl (.defnDecl {
     «name» := `Layered.Stateful.EvalPollSim.L014.L014SourceTok
@@ -191,22 +191,22 @@ run_cmd liftTermElabM do
   })
 
 run_cmd liftTermElabM do
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let inC := mkConst ``In
-  -- 3. `L014InTEUC : term.Terms → env.Environment → synthetic.Context → (i : Fin 147) → In i → Prop`
+  -- 3. `L014InTEUC : term.Terms → env.Environment → synthetic.Context → (i : Fin 150) → In i → Prop`
   let teucTy ←
     withLocalDeclD `t₀ (mkConst ``term.Terms) fun t₀ =>
     withLocalDeclD `env₀ (mkConst ``env.Environment) fun env₀ =>
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ =>
-    withLocalDeclD `i fin147 fun i => do
+    withLocalDeclD `i fin150 fun i => do
       mkForallFVars #[t₀, env₀, ctx₀, i] (← mkArrow (mkApp inC i) (mkSort Level.zero))
   let teucVal ←
     withLocalDeclD `t₀ (mkConst ``term.Terms) fun t₀ =>
     withLocalDeclD `env₀ (mkConst ``env.Environment) fun env₀ =>
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ => do
-      let m ← withLocalDeclD `i fin147 fun i => do
+      let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp inC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let inTy ← whnf (mkApp inC (mkConst (owner ++ `index)))
         withLocalDeclD `x inTy fun x => do
           let res ← mkAppM ``TEUCFrame.holds #[t₀, env₀, ctx₀, x]
@@ -222,26 +222,26 @@ run_cmd liftTermElabM do
   })
 
 run_cmd liftTermElabM do
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let inC := mkConst ``In
   let outC := mkConst ``Out
-  -- 4. `L014OutPost : term.Terms → env.Environment → synthetic.Context → limits.CancelToken → (i : Fin 147) → In i → Out i → Prop`
+  -- 4. `L014OutPost : term.Terms → env.Environment → synthetic.Context → limits.CancelToken → (i : Fin 150) → In i → Out i → Prop`
   let l014SrcTokC := mkConst `Layered.Stateful.EvalPollSim.L014.L014SourceTok
   let postTy ←
     withLocalDeclD `t₀ (mkConst ``term.Terms) fun t₀ =>
     withLocalDeclD `env₀ (mkConst ``env.Environment) fun env₀ =>
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ =>
     withLocalDeclD `tok₀ (mkConst ``limits.CancelToken) fun tok₀ =>
-    withLocalDeclD `i fin147 fun i => do
+    withLocalDeclD `i fin150 fun i => do
       mkForallFVars #[t₀, env₀, ctx₀, tok₀, i] (← mkArrow (mkApp inC i) (← mkArrow (mkApp outC i) (mkSort Level.zero)))
   let postVal ←
     withLocalDeclD `t₀ (mkConst ``term.Terms) fun t₀ =>
     withLocalDeclD `env₀ (mkConst ``env.Environment) fun env₀ =>
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ =>
     withLocalDeclD `tok₀ (mkConst ``limits.CancelToken) fun tok₀ => do
-      let m ← withLocalDeclD `i fin147 fun i => do
+      let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp inC i) (← mkArrow (mkApp outC i) (mkSort Level.zero)))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let kFin := mkConst (owner ++ `index)
         let inTy ← whnf (mkApp inC kFin)
         let outTy ← whnf (mkApp outC kFin)
@@ -300,10 +300,10 @@ elab "l014_step_family " family:ident " [" fields:ident,* "]" : tactic => withMa
     return mkAppN step fixed
   closeMainGoal `l014_step_family table
 
-/-- The combined `Body.mutual_spec` specification for all 147 members of `L014_0`. -/
+/-- The combined `Body.mutual_spec` specification for all 150 members of `L014_0`. -/
 def L014Spec (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (tok₀ : limits.CancelToken)
-    (i : Fin 147) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature) : Prop :=
+    (i : Fin 150) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature) : Prop :=
   (∃ used, q = used ++ rest) ∧
   (AllReplies (LegalReply pureClosures own) q →
     (∀ used, q = used ++ rest → AllFalsePolls used) →

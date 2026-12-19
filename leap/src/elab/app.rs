@@ -547,6 +547,8 @@ impl<C: Core> Elab<C> {
         self.file_namespaces = s.file_namespaces.clone();
         self.new_namespaces = s.new_namespaces.clone();
         self.decl_refs = s.decl_refs.clone();
+        self.decl_kernel.clear();
+        self.decl_kernel_seq = 0;
         self.suppressed_decls = s.suppressed_decls.clone();
         self.refused_consts = s.refused_consts.clone();
         self.declaration_options = s.declaration_options.clone();

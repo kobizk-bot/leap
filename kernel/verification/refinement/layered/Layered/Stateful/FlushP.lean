@@ -552,9 +552,12 @@ private theorem workerEngine_new_normalize_budget_src {cfg : limits.Config} {t :
     simp only [bind_ok]
   erw [budgetRun]
   have finish := (body_lift_ok run).1
+  obtain ⟨_, hm, finish⟩ := bind_eq_ok finish
+  obtain ⟨_, keys, finish⟩ := bind_eq_ok finish
+  obtain ⟨_, closures, finish⟩ := bind_eq_ok finish
   cases Result.ok_injective finish
   refine ⟨budget, rfl, ?_⟩
-  erw [bind_ok, bind_ok]
+  erw [bind_ok, bind_ok, hm, bind_ok, keys, bind_ok, closures, bind_ok]
 
 private theorem workerEngine_new_key {cfg : limits.Config} {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
@@ -607,6 +610,8 @@ private theorem workerDeclarationLoop_key
   obtain ⟨_, _, limited⟩ := bind_eq_ok limited
   cases Result.ok_injective limited
   obtain ⟨b, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, started, run⟩ := bind_lift_ok run
+  obtain ⟨threshold, rfl⟩ := Layered.Check.attempt_fields started
   obtain ⟨⟨r, checked⟩, _, typed, run⟩ := bind_body_ok run
   have checkedKey := (check_typed_verdict_knownP legal typed).trans key
   obtain ⟨_, cut⟩ := body_prefix _ _ typed
@@ -674,10 +679,10 @@ theorem check_job_verdict_knownP
 
 private theorem workerEngine_config_inv {rows : U32 → Option env.Decl} {en : nbe.Engine}
     {G : Ghost} {Δ : Ctx} (inv : Inv (engineWorld en) G Δ en) (outer : OuterOK rows en)
-    (depth : U32) (budget : limits.Budget) :
-    let configured := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget }
+    (depth : U32) (budget : limits.Budget) (threshold : Usize) :
+    let configured := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget, region_at := threshold }
     Inv (engineWorld configured) G Δ configured ∧ OuterOK rows configured := by
-  let configured := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget }
+  let configured := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget, region_at := threshold }
   change Inv (engineWorld configured) G Δ configured ∧ OuterOK rows configured
   have world : engineWorld configured = engineWorld en := engineWorld_congr rfl rfl rfl rfl
   have outer' : OuterOK rows configured :=
@@ -1507,6 +1512,8 @@ private theorem workerDeclarationLoop_cert_coreP
   obtain ⟨depth, _, limited⟩ := bind_eq_ok limited
   cases Result.ok_injective limited
   obtain ⟨budget, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, started, run⟩ := bind_lift_ok run
+  obtain ⟨threshold, rfl⟩ := Layered.Check.attempt_fields started
   obtain ⟨⟨r, checked⟩, _, typed, run⟩ := bind_body_ok run
   obtain ⟨_, cut⟩ := body_prefix _ _ typed
   have legalAfterTyped := allReplies_suffix (cut ▸ legal)
@@ -1521,8 +1528,8 @@ private theorem workerDeclarationLoop_cert_coreP
   obtain ⟨outer, ⟨G', Δ, inv, hΔparams, hΔuns, _⟩, sameT, sameEnv, sameCtx, knownEq,
     keyOut, holderStart, noLocals⟩ :=
     workerEngine_seed_poolP dead frozenRun phys envOK knownRes safeNat0 ⟨vs, storeInv⟩ empty holder newRun
-  obtain ⟨invConfigured, outerConfigured⟩ := workerEngine_config_inv inv outer depth budget
-  let start := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget }
+  obtain ⟨invConfigured, outerConfigured⟩ := workerEngine_config_inv inv outer depth budget threshold
+  let start := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget, region_at := threshold }
   change Inv (engineWorld start) G' Δ start at invConfigured
   change OuterOK rows start at outerConfigured
   have startWorld : engineWorld start = staticWorld t ev ctx ctx.known :=
@@ -1792,7 +1799,7 @@ private theorem workerEngine_new_phys_fields {cfg : limits.Config}
       cases Result.ok_injective hk; exact ⟨rfl, rfl⟩
     · cases Result.ok_injective hk; exact ⟨rfl, rfl⟩
   simp only [lift, bind_ok] at hnew
-  iterate 8 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  iterate 11 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   cases Result.ok_injective hnew
   have hs2 : s2'.vals = s.vals ∧ s2'.u = s.u := by
     cases hs1C : s1' with
@@ -1913,6 +1920,8 @@ private theorem workerDeclarationLoop_full_postP
   obtain ⟨depth, _, limited⟩ := bind_eq_ok limited
   cases Result.ok_injective limited
   obtain ⟨budget, _, run⟩ := bind_lift_ok run
+  obtain ⟨_, started, run⟩ := bind_lift_ok run
+  obtain ⟨threshold, rfl⟩ := Layered.Check.attempt_fields started
   obtain ⟨⟨r, checked⟩, _, typed, run⟩ := bind_body_ok run
   obtain ⟨_, cut⟩ := body_prefix _ _ typed
   have legalAfterTyped := allReplies_suffix (cut ▸ legal)
@@ -1927,8 +1936,8 @@ private theorem workerDeclarationLoop_full_postP
   obtain ⟨outer, ⟨G', Δ, inv, -, -, -⟩, sameT, sameEnv, sameCtx, knownEq,
     keyOut, nativeEq, genOut, noLocals⟩ :=
     workerEngine_seedP dead frozenRun phys envOK knownRes.knownOK safeNat0 storeInv empty key newRun
-  obtain ⟨invConfigured, outerConfigured⟩ := workerEngine_config_inv inv outer depth budget
-  let start := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget }
+  obtain ⟨invConfigured, outerConfigured⟩ := workerEngine_config_inv inv outer depth budget threshold
+  let start := { en with native := nbe.Native.OnDemand, depth_limit := depth, budget, region_at := threshold }
   change Inv (engineWorld start) G' Δ start at invConfigured
   change OuterOK rows start at outerConfigured
   obtain ⟨sourceBudget, _, newSrc⟩ := workerEngine_new_normalize_budget_src dead newRun

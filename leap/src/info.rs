@@ -360,7 +360,7 @@ impl Reducibility {
 pub struct InstEntry {
     pub name: Name,
     pub class: Name,
-    pub prio: u32,
+    pub prio: crate::record::InstancePriority,
     pub synth_order: std::rc::Rc<Vec<u32>>,
     pub scope: Option<Name>,
     /// The module that added it ([`ALWAYS`] for none).
@@ -390,7 +390,7 @@ impl InstanceView {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InstanceScopeAction {
     Open(Name),
-    Local(Name, u32),
+    Local(Name, crate::record::InstancePriority),
     Erase(Name),
     View(std::rc::Rc<InstanceViewChange>),
 }
@@ -407,7 +407,7 @@ pub struct InstanceViewChange {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceLeafChange {
     pub keys: Vec<String>,
-    pub values: Vec<(Name, u32, Vec<u32>)>,
+    pub values: Vec<(Name, crate::record::InstancePriority, Vec<u32>)>,
 }
 
 /// One operation in a command's active instance scope, after a prefix of registrations.
@@ -3237,7 +3237,7 @@ mod tests {
         let rec = |name, scope| crate::record::Record::Instance {
             name,
             class: Some(cls),
-            priority: 1000,
+            priority: 1000.into(),
             synth_order: vec![],
             scope,
             keys: vec!["const:Class:0".into()],

@@ -49,6 +49,14 @@ instance : HasWithToken nbe.Engine.conv_lambdas.closure where
 instance {α β : Type} [HasWithToken α] [HasWithToken β] : HasWithToken (α × β) where
   setTok := fun tok p => (HasWithToken.setTok tok p.1, HasWithToken.setTok tok p.2)
 
+-- The extracted loop states are long right-nested tuples. Traverse two
+-- fields per instance so synthesis reaches the budget inside each sum arm
+-- before it can fall back to the identity instance for the whole tuple.
+local instance (priority := high) {α β γ : Type} [HasWithToken α] [HasWithToken β]
+    [HasWithToken γ] : HasWithToken (α × β × γ) where
+  setTok := fun tok p =>
+    (HasWithToken.setTok tok p.1, HasWithToken.setTok tok p.2.1, HasWithToken.setTok tok p.2.2)
+
 instance {α β : Type} [HasWithToken α] [HasWithToken β] : HasWithToken (_root_.Sum α β) where
   setTok := fun tok s => match s with
     | .inl a => .inl (HasWithToken.setTok tok a)
@@ -216,7 +224,7 @@ meta def normTokExpr (e : Expr) : MetaM Expr := do
 
 /-- Expose one layer of a token-replacement proof with its recursive premises. -/
 meta def solveTokOkStep (recurse : FVarId → MVarId → TermElabM Unit)
-    (tok₀ : Expr) (ihInfo : Option (FVarId × Expr)) (h : FVarId) (goal : MVarId) :
+    (tok₀ : Expr) (ihInfo : Array (FVarId × Expr)) (h : FVarId) (goal : MVarId) :
     TermElabM Unit := goal.withContext do
   let hTy ← instantiateMVars (← h.getType)
   let gTy ← instantiateMVars (← goal.getType)
@@ -278,7 +286,6 @@ meta def solveTokOkStep (recurse : FVarId → MVarId → TermElabM Unit)
     let aTy := mTy.appArg!
     let mNorm ← normTokExpr m'
     if !(mentionsTokenTy aTy) && (← withReducible (isDefEq m mNorm)) then
-      let goal ← goal.change (← mkEq (← normTokExpr rhs) (gTy.getArg! 2))
       let [sub] ← applyWithH goal ``tok_ok_bind_same h
         | throwError "solveTokOk: tok_ok_bind_same failed"
       let (_, sub) ← sub.intro1P
@@ -324,7 +331,7 @@ meta def solveTokOkStep (recurse : FVarId → MVarId → TermElabM Unit)
       return
 
   -- 7b. IH call!
-  if let some (ihFVar, ihFn) := ihInfo then
+  for (ihFVar, ihFn) in ihInfo do
     if lhs.getAppFn == ihFn then
       let (mvars, _, concl) ← forallMetaTelescope (← inferType (mkFVar ihFVar))
       let mut matchedH := false
@@ -391,7 +398,15 @@ meta def solveTokOkStep (recurse : FVarId → MVarId → TermElabM Unit)
   -- 8. Matcher / inductive `casesOn`!
   if let some m ← matchMatcherApp? lhs (alsoCasesOn := true) then
     if let some d := m.discrs[0]? then
-      let goal ← goal.change (← mkEq (← normTokExpr rhs) (gTy.getArg! 2))
+      -- Keep the engine opaque while generalizing a projection. Expanding it
+      -- first would also replace the field inside every use of the engine.
+      let rhs' ← (do
+        if let some mr ← matchMatcherApp? rhs (alsoCasesOn := true) then
+          if let some dr := mr.discrs[0]? then
+            if !d.isFVar && (← isDefEq d dr) then
+              return rhs.replace fun x => if x == dr then some d else none
+        normTokExpr rhs : MetaM Expr)
+      let goal ← goal.change (← mkEq rhs' (gTy.getArg! 2))
       let (discrFVar, hUse, goal) ← goal.withContext do
         if d.isFVar then return (d.fvarId!, h, goal)
         let (reverted, g1) ← goal.revert #[h]
@@ -432,7 +447,7 @@ where
     return res
 
 /-- Solve token replacement through a pure generated body. -/
-meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Option (FVarId × Expr))
+meta partial def solveTokOk (fuel : Nat) (tok₀ : Expr) (ihInfo : Array (FVarId × Expr))
     (h : FVarId) (goal : MVarId) : TermElabM Unit := goal.withContext do
   if fuel == 0 then
     throwError "solveTokOk: out of fuel on\n  h: {← h.getType}\n  goal: {← goal.getType}"
@@ -533,7 +548,7 @@ elab "derive_tok_ok " fnIdent:ident : command => liftTermElabM do
       let nextMVar ← mkFreshExprSyntheticOpaqueMVar nextGoalTy
       gCur.assign (← mkEqTrans eqApp nextMVar)
       return nextMVar.mvarId!
-    solveTokOk 250 (mkFVar tokFVar) (some (ihFVar, mkFVar fFVar)) hFVar gCur
+    solveTokOk 250 (mkFVar tokFVar) #[(ihFVar, mkFVar fFVar)] hFVar gCur
   else
     let (tokFVar, g1) ← g.intro1P
     g := g1
@@ -554,7 +569,7 @@ elab "derive_tok_ok " fnIdent:ident : command => liftTermElabM do
       let (hFVar', g1) ← changeHyp g hFVar (← mkEq lhs' lhsOk)
       let g2 ← g1.withContext do g1.change (← mkEq rhs' rhsOk)
       return (hFVar', g2)
-    solveTokOk 250 (mkFVar tokFVar) none hFVar' g'
+    solveTokOk 250 (mkFVar tokFVar) #[] hFVar' g'
   let thmVal ← instantiateMVars mvar
   let thmName := tokOkThmName fnName
   addDecl (.thmDecl {
@@ -564,9 +579,81 @@ elab "derive_tok_ok " fnIdent:ident : command => liftTermElabM do
     value := thmVal
   })
 
-/-! ### 4. All 105 transitive `Engine` / `Store` / `Budget` helpers in topological order -/
+/-! ### 4. The transitive `Engine` / `Store` / `Budget` helpers in topological order -/
 
--- Deriving unconditional token-replacement lemmas across all 105 pure/external helpers.
+-- Deriving unconditional token-replacement lemmas across the pure/external helpers.
+derive_tok_ok Kernel.nbe.region.Engine.lookup_nat_id
+derive_tok_ok Kernel.nbe.region.Engine.in_region
+derive_tok_ok Kernel.nbe.region.Engine.lookup_head
+derive_tok_ok Kernel.nbe.region.Engine.lookup_literal
+derive_tok_ok Kernel.nbe.region.Engine.active_envs_mark
+derive_tok_ok Kernel.nbe.region.Engine.lookup_subst_id
+derive_tok_ok Kernel.nbe.region.Engine.lookup_var
+derive_tok_ok Kernel.nbe.region.Engine.lookup_sort
+derive_tok_ok Kernel.nbe.region.Engine.lookup_eval_region
+derive_tok_ok Kernel.nbe.region.Engine.lookup_closure
+derive_tok_ok Kernel.nbe.region.Engine.lookup_unfolded
+derive_tok_ok Kernel.nbe.region.Engine.is_incongruent
+derive_tok_ok Kernel.nbe.region.Engine.is_unequal
+derive_tok_ok Kernel.nbe.region.Engine.is_equal
+derive_tok_ok Kernel.nbe.region.Engine.lookup_prop
+derive_tok_ok Kernel.nbe.region.Engine.lookup_checked
+derive_tok_ok Kernel.nbe.region.Engine.lookup_type
+derive_tok_ok Kernel.nbe.region.Engine.lookup_infer
+derive_tok_ok Kernel.nbe.region.Engine.region_should_checkpoint
+derive_tok_ok Kernel.nbe.region.Engine.get_whnf
+derive_tok_ok Kernel.nbe.region.Engine.active_vals_mark
+derive_tok_ok Kernel.nbe.region.Engine.insert_nat_id
+derive_tok_ok Kernel.nbe.region.Engine.insert_head
+derive_tok_ok Kernel.nbe.region.Engine.set_whnf
+derive_tok_ok Kernel.nbe.region.Engine.set_red
+derive_tok_ok Kernel.nbe.region.Engine.insert_literal
+derive_tok_ok Kernel.nbe.region.Engine.insert_subst_id
+derive_tok_ok Kernel.nbe.region.Engine.insert_var
+derive_tok_ok Kernel.nbe.region.Engine.insert_sort
+derive_tok_ok Kernel.nbe.region.Engine.insert_eval_region
+derive_tok_ok Kernel.nbe.region.Engine.insert_closure
+derive_tok_ok Kernel.nbe.region.Engine.insert_unfolded
+derive_tok_ok Kernel.nbe.region.Engine.record_congruence_region
+derive_tok_ok Kernel.nbe.region.Engine.insert_conv_verdict
+derive_tok_ok Kernel.nbe.region.Engine.insert_prop
+derive_tok_ok Kernel.nbe.region.Engine.insert_checked
+derive_tok_ok Kernel.nbe.region.Engine.insert_type
+derive_tok_ok Kernel.nbe.region.Engine.insert_infer
+
+/-- Replay the two mutually recursive fingerprint functions using both induction hypotheses. -/
+local elab "replayFingerprint " tok:ident loop:ident fp:ident hl:ident hf:ident h:ident : tactic =>
+  withMainContext do
+    let find := fun (id : TSyntax `ident) => getFVarId id
+    solveTokOk 250 (mkFVar (← find tok))
+      #[(← find hl, mkFVar (← find loop)), (← find hf, mkFVar (← find fp))]
+      (← find h) (← getMainGoal)
+    replaceMainGoal []
+
+theorem nbe.region.Engine.val_fingerprint.tok_ok (tok : limits.CancelToken) :
+    ∀ e v depth r, Kernel.nbe.region.Engine.val_fingerprint e v depth = Result.ok r →
+      Kernel.nbe.region.Engine.val_fingerprint (withToken tok e) v depth = Result.ok (HasWithToken.setTok tok r) := by
+  refine Kernel.nbe.region.Engine.val_fingerprint.fixpoint_induct
+    (fun loop => ∀ e iter t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5
+      o2 hm hm1 hm2 o3 b4 o4 depth hash r,
+      loop e iter t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1
+        hm2 o3 b4 o4 depth hash = Result.ok r →
+      Kernel.nbe.region.Engine.val_fingerprint_loop (withToken tok e) iter t s v v1 v2 t1 t2 v3
+        i b k cf o b1 n o1 i1 i2 i3 (withTokenBudget tok b2) a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4
+        o4 depth hash = Result.ok (HasWithToken.setTok tok r))
+    (fun fp => ∀ e v depth r, fp e v depth = Result.ok r →
+      Kernel.nbe.region.Engine.val_fingerprint (withToken tok e) v depth = Result.ok (HasWithToken.setTok tok r))
+    (by admissible_call_eq_ok) (by admissible_call_eq_ok) ?_ ?_
+  · intro loop fp hl hf e iter t s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5
+      o2 hm hm1 hm2 o3 b4 o4 depth hash r h
+    rw [Kernel.nbe.region.Engine.val_fingerprint_loop.eq_def]
+    replayFingerprint tok loop fp hl hf h
+  · intro loop fp hl hf e v depth r h
+    rw [Kernel.nbe.region.Engine.val_fingerprint.eq_def]
+    replayFingerprint tok loop fp hl hf h
+
+derive_tok_ok Kernel.nbe.region.Engine.record_expensive_whnf
+
 derive_tok_ok Kernel.nbe.Engine.absent_arguments_loop0
 derive_tok_ok Kernel.nbe.Engine.absent_arguments_loop1
 derive_tok_ok Kernel.nbe.Engine.absent_arguments
@@ -592,7 +679,11 @@ derive_tok_ok Kernel.nbe.Engine.collect_values_slice_loop0_loop1
 derive_tok_ok Kernel.nbe.Engine.collect_values_slice_loop0
 derive_tok_ok Kernel.nbe.Engine.collect_values_slice
 derive_tok_ok Kernel.nbe.Engine.fail_lookup
+derive_tok_ok Kernel.nbe.Engine.intern_frame_one_inner
+derive_tok_ok Kernel.nbe.Engine.intern_frame_one_scratch
 derive_tok_ok Kernel.nbe.Engine.intern_frame_one
+derive_tok_ok Kernel.nbe.Engine.intern_frame_inner
+derive_tok_ok Kernel.nbe.Engine.intern_frame_scratch
 derive_tok_ok Kernel.nbe.Engine.intern_frame
 derive_tok_ok Kernel.nbe.Engine.lookup
 derive_tok_ok Kernel.nbe.Engine.prune
@@ -622,7 +713,11 @@ derive_tok_ok Kernel.nbe.Engine.levels_eq_loop
 derive_tok_ok Kernel.nbe.Engine.levels_eq
 derive_tok_ok Kernel.nbe.Engine.nat
 derive_tok_ok Kernel.nbe.Engine.literal
+derive_tok_ok Kernel.nbe.Engine.neutral_apply_head_inner
+derive_tok_ok Kernel.nbe.Engine.neutral_apply_head_scratch
 derive_tok_ok Kernel.nbe.Engine.neutral_apply_head
+derive_tok_ok Kernel.nbe.Engine.neutral_apply_slice_inner
+derive_tok_ok Kernel.nbe.Engine.neutral_apply_slice_scratch
 derive_tok_ok Kernel.nbe.Engine.neutral_apply_slice
 derive_tok_ok Kernel.nbe.diagnostic.Engine.diagnostic_state
 derive_tok_ok Kernel.nbe.diagnostic.Engine.diagnostic'
@@ -642,8 +737,10 @@ derive_tok_ok Kernel.nbe.Engine.can_reclaim
 derive_tok_ok Kernel.nbe.Engine.closed_loop_loop
 derive_tok_ok Kernel.nbe.Engine.closed_loop
 derive_tok_ok Kernel.nbe.Engine.closed
-derive_tok_ok Kernel.nbe.Engine.conv_loop1
-derive_tok_ok Kernel.nbe.Engine.extend_loop
+derive_tok_ok Kernel.nbe.Engine.conv_loop
+derive_tok_ok Kernel.nbe.Engine.extend_inner_loop
+derive_tok_ok Kernel.nbe.Engine.extend_inner
+derive_tok_ok Kernel.nbe.Engine.extend_scratch
 derive_tok_ok Kernel.nbe.Engine.extend
 derive_tok_ok Kernel.nbe.Engine.eval_lam_args_loop0_loop0
 derive_tok_ok Kernel.nbe.Engine.eval_under_args_mut_loop
@@ -665,6 +762,7 @@ derive_tok_ok Kernel.nbe.Engine.prune_pushed
 derive_tok_ok Kernel.nbe.Engine.sort
 derive_tok_ok Kernel.nbe.Engine.take_error_if_msg
 derive_tok_ok Kernel.nbe.Engine.value_type_expected
+derive_tok_ok Kernel.nbe.Engine.whnf_walk_loop0
 derive_tok_ok Kernel.nbe.Engine.whnf_walk_loop1
 derive_tok_ok Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_tok_ok Kernel.nbe.diagnostic.Engine.binder_failure
@@ -672,5 +770,36 @@ derive_tok_ok Kernel.nbe.diagnostic.Engine.replace_invalid_proj
 derive_tok_ok Kernel.nbe.diagnostic.Engine.source_binder
 derive_tok_ok Kernel.nbe.reduction.ReductionCheckpoint.new
 derive_tok_ok Kernel.nbe.reduction.ReductionCheckpoint.restore
+
+derive_tok_ok Kernel.nbe.region.Engine.truncate_to_frame
+derive_tok_ok Kernel.nbe.region.Engine.exit_conv_region_loop
+derive_tok_ok Kernel.nbe.region.Engine.exit_conv_region
+derive_tok_ok Kernel.nbe.region.Engine.stamp_region_whnf_on_exit
+derive_tok_ok Kernel.nbe.region.Engine.set_domain
+derive_tok_ok Kernel.nbe.region.Engine.reinstall_plan_loop0_loop0
+derive_tok_ok Kernel.nbe.region.Engine.reinstall_plan_loop0
+derive_tok_ok Kernel.nbe.region.Engine.reinstall_plan_loop1
+derive_tok_ok Kernel.nbe.region.Engine.reinstall_plan
+derive_tok_ok Kernel.nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0
+derive_tok_ok Kernel.nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1
+derive_tok_ok Kernel.nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2
+derive_tok_ok Kernel.nbe.region.Engine.evacuate_loop0_loop0_loop0
+derive_tok_ok Kernel.nbe.region.Engine.evacuate_loop0_loop0
+derive_tok_ok Kernel.nbe.region.Engine.evacuate_loop0_loop1
+derive_tok_ok Kernel.nbe.region.Engine.evacuate_loop0
+derive_tok_ok Kernel.nbe.region.Engine.evacuate
+derive_tok_ok Kernel.nbe.region.Engine.transfer_region_loop2
+derive_tok_ok Kernel.nbe.region.Engine.transfer_region_loop3
+derive_tok_ok Kernel.nbe.region.Engine.transfer_region_loop4
+derive_tok_ok Kernel.nbe.region.Engine.transfer_region
+derive_tok_ok Kernel.nbe.region.Engine.exit_whnf_region_loop0
+derive_tok_ok Kernel.nbe.region.Engine.exit_whnf_region_loop1
+derive_tok_ok Kernel.nbe.region.Engine.exit_whnf_region
+derive_tok_ok Kernel.nbe.region.Engine.checkpoint_region
+derive_tok_ok Kernel.nbe.region.Engine.open_region
+derive_tok_ok Kernel.nbe.region.Engine.maybe_open_region
+derive_tok_ok Kernel.nbe.Engine.whnf_walk_inner_loop0_loop0
+derive_tok_ok Kernel.nbe.Engine.conv_inner_loop0_loop0
+
 
 end Layered.Stateful.EvalPollSim.Pure

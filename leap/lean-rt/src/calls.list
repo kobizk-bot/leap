@@ -16,7 +16,7 @@ Lean.PersistentEnvExtension.getState._redArg as pext_get_state
 _private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl as find_ir_decl
 Leap.irUses as ir_uses
 _private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries as export_ir_entries
-Leap.attributeKind as attribute_kind
+Leap.attributeHandlers as attribute_handlers
 Leap.attributeRef as attribute_ref
 Leap.runAttribute as run_attribute
 Leap.runEraseAttribute as run_erase_attribute

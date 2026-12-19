@@ -3726,6 +3726,41 @@ private theorem infer_sort_branch
           ⟨by simpa [Ctx.Allows, hps] using hAllowU,
            fun hns => by rw [hps]; exact hSrcU l (hsrc2 hns)⟩)⟩
 
+private theorem guardedConstInfer {W G Δ} {en : nbe.Engine}
+    {out : nbe.Engine} {r : core.result.Result nbe.V nbe.Fail} {k : U64}
+    {sub e n : U32} {us : expr_ast.universe_args.UniverseArgs} {ls : List Lvl}
+    {f : Assign → Assign} {d : DeclInfo} {ty : nbe.V} {lvls : nbe.List} {stamp : U32} {τ : CVal}
+    (hinv : Inv W G Δ en)
+    (call : (do
+      let active ← nbe.region.Engine.in_region en
+      if active then ok (core.result.Result.Ok ty, en) else do
+        let t ← table.Table.insert (BuiltinCopy (nbe.V × nbe.List × U32))
+          (TupleVUT.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault
+            nbe.List.Insts.CoreDefaultDefault core.default.DefaultU32)
+          en.s.const_infer k (ty, lvls, stamp)
+        ok (core.result.Result.Ok ty, { en with s := { en.s with const_infer := t } })) = ok (r, out))
+    (hkVal : k.val = sub.val * 2 ^ 32 + e.val)
+    (hnode : W.node e = some (.Const n us)) (hargs : W.args us = some ls)
+    (hsub : (EngineRd en).SubstReads sub f)
+    (hlvls : (EngineRd en).LvlsReads lvls (ls.map (fun u φ => u (f φ))))
+    (hsrc : sub = nbe.NONE → LvlsMatchesSrc W (EngineRd en) lvls (Leap.EndStatement.UniverseArgs.toList us))
+    (hd : W.decl n = some d) (hlen : d.params.length = ls.length)
+    (hτ : ReadsVal (EngineRd en) ty τ) (hcl : Closed τ) (ho : G.handles.val ty = .independent)
+    (hev : Evidence W G.locals .independent (.constType n (ls.map (fun u φ => u (f φ))) τ))
+    (hchk : stamp ≠ 0#u32 →
+      ∃ info, G.scopes stamp.val = some info ∧
+        (info.unsafe_ = false → d.Safe) ∧
+        (∀ u ∈ ls.map (fun u φ => u (f φ)), Lvl.AllowedIn info.params u) ∧
+        (sub = nbe.NONE → ∀ j ∈ Leap.EndStatement.UniverseArgs.toList us, W.LevelUsesOnly j info.params)) :
+    r = .Ok ty ∧ EnginePost W G Δ en out G := by
+  obtain ⟨_, frameMode, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact ⟨rfl, .refl hinv⟩
+  obtain ⟨_, insert, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  exact ⟨rfl, hinv.setConstInfer (Region.idle frameMode (by assumption)) insert hkVal hnode hargs hsub hlvls hsrc hd hlen hτ hcl ho hev hchk⟩
+
 include hc in
 private theorem infer_const_branch
     {G Δ} {en en' : nbe.Engine} {check1 : Bool} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
@@ -3900,11 +3935,9 @@ private theorem infer_const_branch
         split at hcall
         · cases check1 with
           | true =>
-            simp only [↓reduceIte] at hcall
-            obtain ⟨t', ht', hcall⟩ := bind_eq_ok hcall
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            simp only [↓reduceIte, bind_ok] at hcall
             obtain ⟨d, hd, hlen, hsafe, hall, hsrcU⟩ := hchkInfo rfl
-            have hp4 := Inv.setConstInfer hp3.inv ht' (pack_val hkey) hndW hargs
+            obtain ⟨rfl, hp4⟩ := guardedConstInfer hp3.inv hcall (pack_val hkey) hndW hargs
               (hp13.ext.subst hsubKey) (hmapEq.symm ▸ hp3.ext.lvls hlvls1)
               (fun hsubNone => (hsrc1 hsubNone).mono hp3.ext) hd hlen hvalR hclτ hGval
               (hmapEq.symm ▸ hevCT) (fun _ => ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩,
@@ -3912,11 +3945,9 @@ private theorem infer_const_branch
                 fun u' hu' => by rw [hmapEq] at hu'; exact hall u' hu', hsrcU⟩)
             exact hfinResult _ hp4
           | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-            obtain ⟨t', ht', hcall⟩ := bind_eq_ok hcall
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hcall
             obtain ⟨d, hd, hlen⟩ := hdeclEx
-            have hp4 := Inv.setConstInfer hp3.inv ht' (pack_val hkey) hndW hargs
+            obtain ⟨rfl, hp4⟩ := guardedConstInfer hp3.inv hcall (pack_val hkey) hndW hargs
               (hp13.ext.subst hsubKey) (hmapEq.symm ▸ hp3.ext.lvls hlvls1)
               (fun hsubNone => (hsrc1 hsubNone).mono hp3.ext) hd hlen hvalR hclτ hGval
               (hmapEq.symm ▸ hevCT) (fun hne => absurd rfl hne)
@@ -3960,12 +3991,10 @@ private theorem infer_const_branch
           cases u0
           have := hself1 rfl
           subst self1
-          obtain ⟨t2, ht2, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
           obtain ⟨d1, hd1, hlen1, hsafe1, hall1, hsrcU1⟩ := hchkOk rfl
           rw [hd0] at hd1; cases hd1
           rw [List.length_map] at hlen1
-          have hp1 := Inv.setConstInfer hinv ht2 (pack_val hkey) hndW hargs
+          obtain ⟨rfl, hp1⟩ := guardedConstInfer hinv hcall (pack_val hkey) hndW hargs
             hsubKey (hmapEq.symm ▸ hlvls0) hsrc0 hd0 hlen0 hτ0 hcl0 ho0
             (hmapEq.symm ▸ hev0) (fun _ => ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩,
               hinv.frame.scope ▸ hinv.frame.scopeEntry, hsafe1,
@@ -4192,7 +4221,7 @@ private theorem cacheInferEvidence {W : World} {G2 G3 : Ghost} {Δ : Ctx}
 
 private theorem inferCacheStore {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
     {en self1 self2 self3 : nbe.Engine} {env1 keyEnv : nbe.EnvId} {e scopeV : U32}
-    {check1 : Bool} {σ σ' : CEnv} {val1 : nbe.V} {k1 : U64} {t' : table.Table (nbe.V × U32)}
+    {check1 : Bool} {σ σ' : CEnv} {val1 : nbe.V} {k1 : U64} {out : nbe.Engine}
     (hp12 : EnginePost W G Δ en self2 G2) (hp3 : EnginePost W G2 Δ self2 self3 G3)
     (hnf : ¬ HasFree W e) (hkeyRep : EnvRep (EngineRd self2) keyEnv σ')
     (hAgree : Agree W e σ' σ) (hRestr : σ'.Restricts σ) (hBelow : ∀ k, σ.Below k → σ'.Below k)
@@ -4203,21 +4232,19 @@ private theorem inferCacheStore {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
         (scopeV = nbe.ANY_SCOPE ∧ Δ.unsafe_ = false ∧ (¬ HasFree W e → TermMonomorphic W e)) ∨
         (scopeV = self1.scope ∧ scopeV.val = Δ.scope ∧ scopeV.val ≠ 0 ∧ scopeV.val ≠ anyScope)))
     (hk1 : table.pack keyEnv e = ok k1)
-    (ht' : table.Table.insert (BuiltinCopy (nbe.V × U32))
-      (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault core.default.DefaultU32)
-      self3.s.infer k1 (val1, scopeV) = ok t')
+    (ht' : nbe.region.Engine.insert_infer self3 k1 (val1, scopeV) = ok out)
     (hres2 : ∃ τ, ReadsVal (EngineRd self3) val1 τ ∧ ScopedBy σ'.Below τ ∧
       UsableBy (G2.handles.env keyEnv) (G3.handles.val val1) ∧
       (if check1 then ScopedEvidence W G3 (G2.handles.env keyEnv) Δ.scope (.infer .full σ' e τ)
        else Evidence W G3.locals (G2.handles.env keyEnv) (.infer .io σ' e τ))) :
-    inferResult W G Δ en { self3 with s := { self3.s with infer := t' } } check1 env1 e σ (.Ok val1) := by
+    inferResult W G Δ en out check1 env1 e σ (.Ok val1) := by
   unfold inferResult
   have hp13 := hp12.trans hp3
   obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres2
   have hKeyOrig3 : G3.handles.env keyEnv = G2.handles.env keyEnv := hp3.ghost.envOrigin hkeyRep
   have hinfEv := cacheInferEvidence hp3 hnf hkeyRep hscopeSpec hevτ
-  have hp4 := hp3.inv.setInfer ht' (pack_val hk1) (hkeyRep.mono hp3.ext) hvalR hscτ
-    (hKeyOrig3.symm ▸ huτ) hinfEv
+  have hp4 := hp3.inv.insertInfer ht' ⟨keyEnv, e, σ', τ, pack_val hk1, hkeyRep.mono hp3.ext,
+    hvalR, hscτ, hKeyOrig3.symm ▸ huτ, hinfEv⟩
   rw [evalOrigin_no_free hnf]
   refine ⟨G3, hp13.trans hp4, τ, hvalR.mono hp4.ext, fun k hk => hscτ k (hBelow k hk),
     huτ.trans hKeyUsable, ?_⟩
@@ -4244,9 +4271,7 @@ private theorem inferCacheHit {W : World} {G G2 : Ghost} {Δ : Ctx} {self1 self2
         (scopeV = nbe.ANY_SCOPE ∧ Δ.unsafe_ = false ∧ (¬ HasFree W e → TermMonomorphic W e)) ∨
         (scopeV = self1.scope ∧ scopeV.val = Δ.scope ∧ scopeV.val ≠ 0 ∧ scopeV.val ≠ anyScope)))
     (hk1 : table.pack keyEnv e = ok k1)
-    (ho : table.Table.get (BuiltinCopy (nbe.V × U32))
-      (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault core.default.DefaultU32)
-      self2.s.infer k1 = ok o)
+    (ho : nbe.region.Engine.lookup_infer self2 k1 = ok o)
     (hs1 : (match (generalizing := false) o with
       | none => ok (.inl ())
       | some pr =>
@@ -4266,7 +4291,7 @@ private theorem inferCacheHit {W : World} {G G2 : Ghost} {Δ : Ctx} {self1 self2
     rcases pr with ⟨t0, sc0⟩
     simp only [Aeneas.Std.uncurry_apply_pair] at hs1
     obtain ⟨r0, e0, σ0, τ0, hkEq, hr0, ht0R, hsc0, hu0, hinfEv0⟩ :=
-      hp2.inv.cache.infer k1 (t0, sc0) (table_get_has' ho)
+      hp2.inv.lookupInfer ho
     obtain ⟨hrEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hk1))
     subst hrEq; subst heEq
     have hσEq : σ0 = σ' := Reads.functional hr0 hkeyRep
@@ -4328,13 +4353,15 @@ private theorem inferLocalCache
                         self1 (root, e, p)
                   match r1 with
                     | core.result.Result.Ok val => do
-                      let t ←
-                        table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self2.local_infer key
-                            val
-                      ok
-                          (Sum.inr
-                            (r1,
-                              { self2 with local_infer := t }))
+                      let active ← nbe.region.Engine.in_region self2
+                      if active then ok (Sum.inr (r1, self2)) else do
+                        let t ←
+                          table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self2.local_infer key
+                              val
+                        ok
+                            (Sum.inr
+                              (r1,
+                                { self2 with local_infer := t }))
                     | core.result.Result.Err _ => ok (Sum.inr (r1, self2))
                 | some t => ok (Sum.inr (core.result.Result.Ok t, self1))
             else ok (Sum.inl (self1, decide (i = 0#u16)))
@@ -4419,10 +4446,20 @@ private theorem inferLocalCache
             cases Result.ok_injective hs
             exact .inr ⟨G2, .Err e1, self2, rfl, hp2, (by assumption)⟩
           | Ok val =>
+            obtain ⟨_, frameMode, hs⟩ := bind_eq_ok hs
+            split at hs
+            · cases Result.ok_injective hs
+              obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
+              obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
+              rw [evalOrigin_has_free hhf]
+              exact .inr ⟨G2, .Ok val, self2, rfl, hp2,
+                τ, hvalR, fun k _ => hscτ k CEnv.Below.root, huτ,
+                info0, hscInfo0, fun Δ' hcur hp hsc hu hpa hΔ' =>
+                  .inferAgree hAgree hRestr (hder0 Δ' hcur hp hsc hu hpa hΔ')⟩
             obtain ⟨t', ht', hs⟩ := bind_eq_ok hs
             cases Result.ok_injective hs
             obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
-            have hp3 := hp2.inv.setLocalInfer ht' (pack_val hkey) (hrootRep.mono hp2.ext)
+            have hp3 := hp2.inv.setLocalInfer (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hrootRep.mono hp2.ext)
               hvalR hscτ huτ hevτ
             obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
             rw [evalOrigin_has_free hhf]
@@ -6169,7 +6206,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 147, In i → Core pureSignature (Out i)
+  ∀ i : Fin 150, In i → Core pureSignature (Out i)
 
 /-! #### 1. `check_argument` -/
 
@@ -6754,7 +6791,7 @@ private noncomputable abbrev inferCompoundLoop1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound_loop1.member
 
 private noncomputable def singlePiRun (self2 : nbe.Engine) (pe_env env1 : nbe.EnvId) (a b : U32) :
-    MBody pureSignature (Fin 147) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature (Fin 150) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   (MBody.lift self2.view).bind fun v =>
   (MBody.ofBody (Twin.Body.Kernel.nbe.View.impl.packed v b)).bind fun bp =>
   (MBody.lift bp.meta).bind fun pm =>
@@ -6950,7 +6987,7 @@ private theorem singlePiBodyP {W : World} {cl : PureClosures} {own : Option Inpu
       · exact .inr h
 
 private noncomputable def piCheckRun (self1 : nbe.Engine) (pi : nbe.Pi) (env1 : nbe.EnvId)
-    (e a : U32) (t : nbe.Ty) (check1 : Bool) : MBody pureSignature (Fin 147) In Out
+    (e a : U32) (t : nbe.Ty) (check1 : Bool) : MBody pureSignature (Fin 150) In Out
       ((nbe.Engine × U32) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : check1 = true then
     (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_domain.index (self1, pi)).bind fun p =>
@@ -7035,7 +7072,7 @@ private theorem singlePiCheckP {W : World} {cl : PureClosures} {own : Option Inp
           ⟨D, ta, Evidence.mono_locals hp3.ghost.locals hevDom, htaEv, hconvEv⟩⟩⟩
 
 private noncomputable def valueCheckRun (self1 : nbe.Engine) (p1 : nbe.V) (env1 : nbe.EnvId)
-    (e a : U32) (t : nbe.Ty) (rem : Usize) (check1 : Bool) : MBody pureSignature (Fin 147) In Out
+    (e a : U32) (t : nbe.Ty) (rem : Usize) (check1 : Bool) : MBody pureSignature (Fin 150) In Out
       ((nbe.Engine × Usize × nbe.V × U32) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : check1 = true then
     (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain.index (self1, p1)).bind fun p =>
@@ -7123,7 +7160,7 @@ private theorem valueCheckP {W : World} {cl : PureClosures} {own : Option InputI
             htaEv, hconvEv⟩⟩⟩
 
 private noncomputable def valueArgRun (self2 : nbe.Engine) (env1 : nbe.EnvId) (a : U32) (bu : Bool) :
-    MBody pureSignature (Fin 147) In Out
+    MBody pureSignature (Fin 150) In Out
       ((nbe.Engine × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : bu = true then MBody.lift (ok (.inl (self2, nbe.UNUSED)))
   else (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (self2, env1, a)).bind fun z =>
@@ -7193,10 +7230,10 @@ private abbrev ValueTail := (core.result.Result nbe.V nbe.Fail × nbe.Engine) �
   (nbe.Engine × nbe.Ty × Usize)
 
 private noncomputable def valueTailRun (self2 : nbe.Engine) (env1 : nbe.EnvId) (a : U32)
-    (p1 : nbe.V) (rem : Usize) : MBody pureSignature (Fin 147) In Out ValueTail :=
+    (p1 : nbe.V) (rem : Usize) : MBody pureSignature (Fin 150) In Out ValueTail :=
   (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.binds_unused self2 p1)).bind fun z =>
   (valueArgRun z.2 env1 a z.1).bind fun s7 =>
-  (Sum.casesOn (motive := fun _ => MBody pureSignature (Fin 147) In Out ValueTail) s7
+  (Sum.casesOn (motive := fun _ => MBody pureSignature (Fin 150) In Out ValueTail) s7
     (fun pair =>
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate.index (pair.1, p1, pair.2)).bind fun r =>
         MBody.lift (let (v, self) := r
@@ -7298,10 +7335,10 @@ private theorem valueTailP {W : World} {cl : PureClosures} {own : Option InputId
     evidence_mono_origin hjoinRef hevInst⟩
 
 private noncomputable def singletonRun (self1 : nbe.Engine) (pi : nbe.Pi) (env1 pe_env : nbe.EnvId)
-    (e a b : U32) (t : nbe.Ty) (check1 : Bool) : MBody pureSignature (Fin 147) In Out
+    (e a b : U32) (t : nbe.Ty) (check1 : Bool) : MBody pureSignature (Fin 150) In Out
       ((nbe.Engine × nbe.Ty × Usize) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   (piCheckRun self1 pi env1 e a t check1).bind fun s5 =>
-    (Sum.casesOn (motive := fun _ => MBody pureSignature (Fin 147) In Out
+    (Sum.casesOn (motive := fun _ => MBody pureSignature (Fin 150) In Out
         (core.result.Result nbe.V nbe.Fail × nbe.Engine)) s5
       (fun p => singlePiRun p.1 pe_env env1 p.2 b)
       (fun p => MBody.lift (ok p))).bind fun z =>
@@ -7751,7 +7788,7 @@ private noncomputable abbrev inferCompoundMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.member
 
 private noncomputable def spineConversion (r2 : core.result.Result nbe.V nbe.Fail)
-    (en3 : nbe.Engine) (domV : nbe.V) : MBody pureSignature (Fin 147) In Out
+    (en3 : nbe.Engine) (domV : nbe.V) : MBody pureSignature (Fin 150) In Out
       (nbe.Engine × core.result.Result Bool nbe.Fail) :=
   core.result.Result.casesOn r2
     (fun v => (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_types.index (en3, domV, v)).bind fun a =>
@@ -7888,7 +7925,7 @@ variable {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.index) q (c, p)))
 
 private noncomputable def openLamRun (self7 : nbe.Engine) (env1 : nbe.EnvId) (a b : U32) :
-    MBody pureSignature (Fin 147) In Out AppOutcome :=
+    MBody pureSignature (Fin 150) In Out AppOutcome :=
   (MBody.lift self7.view).bind fun v =>
   (MBody.ofBody (Twin.Body.Kernel.nbe.View.mask v b)).bind fun bits =>
   (MBody.lift (lift (bits &&& 1#u64))).bind fun i =>
@@ -8058,7 +8095,7 @@ private theorem openLamP
             .domLamType htaD (fun h => (nomatch h)) (fun _ => hcF) hAE hinst
 
 private noncomputable def lamArgRun (self4 : nbe.Engine) (env1 : nbe.EnvId) (a e b : U32)
-    (val1 val2 : nbe.V) : MBody pureSignature (Fin 147) In Out AppOutcome :=
+    (val1 val2 : nbe.V) : MBody pureSignature (Fin 150) In Out AppOutcome :=
   (MBody.lift self4.view).bind fun vw =>
   (MBody.ofBody (Twin.Body.Kernel.nbe.View.is_eager_argument vw a)).bind fun be =>
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.infer.index
@@ -8248,7 +8285,7 @@ private theorem lamArgP
 
 private noncomputable def appFinishRun (en : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : U32)
     (p : scope_backend.PackedNode) (args : Slice U32) (s : AppOutcome) :
-    MBody pureSignature (Fin 147) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature (Fin 150) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   Sum.casesOn s
     (fun v =>
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.infer.index (v.1, check1, v.2.2.2.2.1, v.2.1)).bind fun a =>
@@ -8466,7 +8503,7 @@ private theorem compound_appP_branch
                   obtain ⟨⟨r4, self4⟩, qUnd, hund, hs⟩ := MBody.evalWith_bind_ok hs
                   obtain ⟨Gu1, enu1, x, d1, ru0, enu2, midu, hpu1, hxR, hGx, hd1Val, hinvu1, hcallu, hcloseu⟩ :=
                     under_evalWith_spec (cc := cc)
-                      (call := fun e' d' xv => MBody.call (I := Fin 147) (In := In) (Out := Out)
+                      (call := fun e' d' xv => MBody.call (I := Fin 150) (In := In) (Out := Out)
                         Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
                         ((env1, hp.b), ({ e' with d := d' }, xv)))
                       hp3.inv hDR hund
@@ -8647,7 +8684,7 @@ private theorem compound_lamP_branch
           ⟨D, hDR, by rw [hp12.sameD]; exact hscD en.d.val hσBel, huDO Δ hoA⟩
         obtain ⟨Gu1, enu1, x, d1, ru0, enu2, midu, hpu1, hxR, hGx, hd1Val, hinvu1, hcallu, hcloseu⟩ :=
           under_evalWith_spec (cc := cc)
-            (call := fun e' d' xv => MBody.call (I := Fin 147) (In := In) (Out := Out)
+            (call := fun e' d' xv => MBody.call (I := Fin 150) (In := In) (Out := Out)
               Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
               ((env1, body), ({ e' with d := d' }, xv)))
             hp2.inv hDR hund
@@ -8805,7 +8842,7 @@ private theorem compound_piP_branch
           ⟨D, hDR, by rw [hp13.sameD]; exact hscD en.d.val hσBel, huDO Δ hoA⟩
         obtain ⟨Gu1, enu1, x, d1, ru0, enu2, midu, hpu1, hxR, hGx, hd1Val, hinvu1, hcallu, hcloseu⟩ :=
           under_evalWith_spec (cc := cc)
-            (call := fun e' d' xv => MBody.call (I := Fin 147) (In := In) (Out := Out)
+            (call := fun e' d' xv => MBody.call (I := Fin 150) (In := In) (Out := Out)
               Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.index
               ((env1, check1, body), ({ e' with d := d' }, xv)))
             hp3.inv hDR hund
@@ -9786,7 +9823,7 @@ private theorem infer_sortP_branch
            fun hns => by rw [hps]; exact hSrcU l (hsrc2 hns)⟩)⟩
 
 private noncomputable def checkConstantRun (self1 : nbe.Engine) (n1 : U32) (levels : nbe.List)
-    (check1 : Bool) : MBody pureSignature (Fin 147) In Out
+    (check1 : Bool) : MBody pureSignature (Fin 150) In Out
       (nbe.Engine ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : check1 = true then
     (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.check_constant self1 n1 levels)).bind fun a =>
@@ -10010,11 +10047,9 @@ private theorem infer_constP_branch
         split at hcall'
         · cases check1 with
           | true =>
-            simp only [↓reduceIte] at hcall'
-            obtain ⟨t', ht', hcall'⟩ := bind_eq_ok hcall'
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
+            simp only [↓reduceIte, bind_ok] at hcall'
             obtain ⟨d, hd, hlen, hsafe, hall, hsrcU⟩ := hchkInfo rfl
-            have hp4 := Inv.setConstInfer hp3.inv ht' (pack_val hkey) hndW hargs
+            obtain ⟨rfl, hp4⟩ := guardedConstInfer hp3.inv hcall' (pack_val hkey) hndW hargs
               (hp13.ext.subst hsubKey) (hmapEq.symm ▸ hp3.ext.lvls hlvls1)
               (fun hsubNone => (hsrc1 hsubNone).mono hp3.ext) hd hlen hvalR hclτ hGval
               (hmapEq.symm ▸ hevCT) (fun _ => ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩,
@@ -10022,11 +10057,9 @@ private theorem infer_constP_branch
                 fun u' hu' => by rw [hmapEq] at hu'; exact hall u' hu', hsrcU⟩)
             exact hfinResult _ hp4
           | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hcall'
-            obtain ⟨t', ht', hcall'⟩ := bind_eq_ok hcall'
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
+            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hcall'
             obtain ⟨d, hd, hlen⟩ := hdeclEx
-            have hp4 := Inv.setConstInfer hp3.inv ht' (pack_val hkey) hndW hargs
+            obtain ⟨rfl, hp4⟩ := guardedConstInfer hp3.inv hcall' (pack_val hkey) hndW hargs
               (hp13.ext.subst hsubKey) (hmapEq.symm ▸ hp3.ext.lvls hlvls1)
               (fun hsubNone => (hsrc1 hsubNone).mono hp3.ext) hd hlen hvalR hclτ hGval
               (hmapEq.symm ▸ hevCT) (fun hne => absurd rfl hne)
@@ -10076,12 +10109,10 @@ private theorem infer_constP_branch
           have := hself1 rfl
           subst self1
           obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-          obtain ⟨t2, ht2, hcall'⟩ := bind_eq_ok hcall'
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
           obtain ⟨d1, hd1, hlen1, hsafe1, hall1, hsrcU1⟩ := hchkOk rfl
           rw [hd0] at hd1; cases hd1
           rw [List.length_map] at hlen1
-          have hp1 := Inv.setConstInfer hinv ht2 (pack_val hkey) hndW hargs
+          obtain ⟨rfl, hp1⟩ := guardedConstInfer hinv hcall' (pack_val hkey) hndW hargs
             hsubKey (hmapEq.symm ▸ hlvls0) hsrc0 hd0 hlen0 hτ0 hcl0 ho0
             (hmapEq.symm ▸ hev0) (fun _ => ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩,
               hinv.frame.scope ▸ hinv.frame.scopeEntry, hsafe1,
@@ -10254,7 +10285,7 @@ private theorem infer_strP_branch
 
 private noncomputable def inferLocalRun (self1 : nbe.Engine) (env1 : nbe.EnvId)
     (e : U32) (p : scope_backend.PackedNode) (b check1 : Bool) (i : U16) :
-    MBody pureSignature (Fin 147) In Out ((nbe.Engine × Bool) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
+    MBody pureSignature (Fin 150) In Out ((nbe.Engine × Bool) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : (!b) = true then MBody.lift (ok (.inl (self1, decide (i = 0#u16))))
   else if _ : check1 = true then
     if _ : i = 0#u16 then
@@ -10280,8 +10311,10 @@ private noncomputable def inferLocalRun (self1 : nbe.Engine) (env1 : nbe.EnvId)
           MBody.lift (let (r, self) := a
             match r with
             | core.result.Result.Ok val => do
-              let t ← table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self.local_infer key val
-              ok (.inr (r, { self with local_infer := t }))
+              let active ← nbe.region.Engine.in_region self
+              if active then ok (Sum.inr (r, self)) else do
+                let t ← table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self.local_infer key val
+                ok (.inr (r, { self with local_infer := t }))
             | core.result.Result.Err _ => ok (.inr (r, self))))
         (fun val => MBody.lift (ok (.inr (.Ok val, self1))))
     else MBody.lift (ok (.inl (self1, decide (i = 0#u16))))
@@ -10405,10 +10438,20 @@ private theorem inferLocalCacheP
             exact ⟨hqSEq ▸ hqG, .inr ⟨G2, .Err e1, self2, rfl, hp2, (by assumption)⟩⟩
           | Ok val =>
             obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
+            obtain ⟨_, frameMode, hs'⟩ := bind_eq_ok hs'
+            split at hs'
+            · cases Result.ok_injective hs'
+              obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
+              obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
+              rw [evalOrigin_has_free hhf]
+              exact ⟨hqSEq ▸ hqG, .inr ⟨G2, .Ok val, self2, rfl, hp2,
+                τ, hvalR, fun k _ => hscτ k CEnv.Below.root, huτ,
+                info0, hscInfo0, fun Δ' hcur hp hsc hu hpa hΔ' =>
+                  .inferAgree hAgree hRestr (hder0 Δ' hcur hp hsc hu hpa hΔ')⟩⟩
             obtain ⟨t', ht', hs'⟩ := bind_eq_ok hs'
             cases Result.ok_injective hs'
             obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
-            have hp3 := hp2.inv.setLocalInfer ht' (pack_val hkey) (hrootRep.mono hp2.ext)
+            have hp3 := hp2.inv.setLocalInfer (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hrootRep.mono hp2.ext)
               hvalR hscτ huτ hevτ
             obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
             rw [evalOrigin_has_free hhf]
@@ -10422,7 +10465,7 @@ private theorem inferLocalCacheP
 
 private noncomputable def guardedKeyRun (self2 : nbe.Engine) (check1 : Bool)
     (keyEnv : nbe.EnvId) (e : U32) (p : scope_backend.PackedNode) :
-    MBody pureSignature (Fin 147) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature (Fin 150) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   (MBody.lift (lift (self2.depth.wrapping_add 1#u32))).bind fun depth =>
     if _ : depth > self2.depth_limit then
       MBody.lift do
@@ -10734,7 +10777,7 @@ private abbrev PushedArg := (nbe.Engine × nbe.EnvId × Array nbe.V 16#usize × 
 
 private noncomputable def pushArgRun (en2 : nbe.Engine) (penv2 env1 : nbe.EnvId)
     (pushed : Array nbe.V 16#usize) (n2 : Usize) (a b1 : U32) (sb : U16) (loop : FlushLoop) :
-    MBody pureSignature (Fin 147) In Out PushedArg :=
+    MBody pureSignature (Fin 150) In Out PushedArg :=
   if _ : sb = 0#u16 then
     MBody.lift do
       let v ← en2.view
@@ -10899,7 +10942,7 @@ private theorem pushArgRun_spec {W : World} {cl : PureClosures} {own : Option In
       hrep3, hvals, hu3, hus, hbel, (by rw [heq]; exact fun _ _ h => h), kind_mono_sp hp4.ghost.locals havKind⟩⟩
 
 private noncomputable def termDomainPRun (en : nbe.Engine) (pe_env1 : nbe.EnvId) (pushed : Aeneas.Std.Array nbe.V 16#usize) (n : Usize) (d1 : U32) :
-    MBody pureSignature (Fin 147) In Out ((nbe.Engine × nbe.EnvId × Usize × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
+    MBody pureSignature (Fin 150) In Out ((nbe.Engine × nbe.EnvId × Usize × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : n = 0#usize then
     (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (en, pe_env1, d1)).bind fun a =>
       MBody.lift
@@ -11304,7 +11347,7 @@ private noncomputable abbrev inferCompoundLoop1Loop2Member :=
 
 -- Spine-walk loop 2 with 3 embedded pure callees and member calls.
 private noncomputable def closureDomainPRun (en : nbe.Engine) (pi_env : nbe.EnvId) (pushed : Aeneas.Std.Array nbe.V 16#usize) (n : Usize) (cur_pi_expr : Option U32) (p1 : nbe.V) (dom : U32) :
-    MBody pureSignature (Fin 147) In Out ((nbe.Engine × nbe.EnvId × Usize × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
+    MBody pureSignature (Fin 150) In Out ((nbe.Engine × nbe.EnvId × Usize × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : n = 0#usize then
     if _ : core.option.Option.is_none cur_pi_expr = true then
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain.index (en, p1)).bind fun a =>

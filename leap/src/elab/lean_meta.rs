@@ -1366,7 +1366,7 @@ enum Table {
 /// An attribute the dependencies register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttrKind {
-    /// A simp set's (`register_simp_attr`).
+    /// Lean's `mkSimpAttr` for the corresponding simp set.
     Simp,
     Other,
 }
@@ -6396,6 +6396,12 @@ impl<C: Core> Meta<C> {
     }
 }
 
+/// The state a command's linters started from ([`Elab::begin_linter_attempt`]), to run them again.
+pub(crate) struct LinterAttempt {
+    messages: super::log::MessageLog,
+    refs: Option<lean_rt::interp::RefUndoLog>,
+}
+
 impl<C: Core> Elab<C> {
     /// `Term.withoutModifyingElabMetaStateWithInfo`: discard temporary metavariables and term state
     /// on either outcome, keeping core effects such as messages, info trees and auxiliary declarations.
@@ -6648,13 +6654,18 @@ impl<C: Core> Elab<C> {
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
         let r = self.lean_meta_frontend_linters_with_trees(stx).map(|_| ());
+        self.clear_linted_trees();
+        r
+    }
+
+    /// The command's info trees, done with once its linters ran.
+    pub(crate) fn clear_linted_trees(&mut self) {
         self.info.trees.clear();
         self.info.assignment.clear();
         self.info.lazy.clear();
         if let Some(mut m) = Meta::<C>::enter_alone() {
             m.rt.host.frozen_mctxs.forget_tactics();
         }
-        r
     }
 
     /// Run stock's command linters and also return the converted frozen Lean `InfoTree`s for the LSP
@@ -6682,7 +6693,7 @@ impl<C: Core> Elab<C> {
             let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
             // The proof trees of the command's asynchronous theorems are holes the linters fill (`substituteLazy`)
             // only when they wait for the command's tasks, as `elabAsync` leaves them.
-            let mut lazy: Vec<_> = std::mem::take(&mut meta.rt.elab().info.lazy).into_iter().map(|b| (b.0, b.1.0)).collect();
+            let mut lazy: Vec<_> = meta.rt.elab().info.lazy.iter().map(|b| (b.0.clone(), b.1.0.clone())).collect();
             let converted = info::convert_lazy(&mut meta.rt, &trees, &holes, &mut lazy);
             let converted_timing = timing.map(|(start, started)| {
                 let (at, now) = (crate::instr::count(), std::time::Instant::now());
@@ -6718,6 +6729,39 @@ impl<C: Core> Elab<C> {
             Ok(None) => err("unsupported frontend linter command"),
             Err(message) => err(message),
         }
+    }
+
+    /// The state the command's linters start from, to run them again: the command's messages, and Lean's references
+    /// from here on (recorded for rollback until [`Self::end_linter_attempt`]).
+    pub(crate) fn begin_linter_attempt(&mut self) -> LinterAttempt {
+        if let Some(mut meta) = Meta::enter(self) {
+            meta.rt.begin_ref_undo(None);
+        }
+        LinterAttempt { messages: self.messages.clone(), refs: None }
+    }
+
+    /// The end of the linters' run: whether they logged a message, also in the snapshot task they run in under
+    /// `Elab.async`, which is the command's last and reports now.
+    pub(crate) fn end_linter_attempt(&mut self, attempt: &mut LinterAttempt) -> R<bool> {
+        let reported = match self.messages.snapshot_tasks.take() {
+            Some(tasks) => self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error),
+            None => Ok(()),
+        };
+        if let Some(mut meta) = Meta::enter(self) {
+            attempt.refs = Some(meta.rt.end_ref_undo());
+        }
+        reported?;
+        Ok(self.messages.len() > attempt.messages.len())
+    }
+
+    /// Go back to the state the linters started from, when their run can be undone.
+    pub(crate) fn undo_linter_attempt(&mut self, attempt: LinterAttempt) -> R<bool> {
+        let Some(refs) = attempt.refs.filter(|r| !r.non_undoable) else { return Ok(false) };
+        let Some(mut meta) = Meta::enter(self) else { return Ok(false) };
+        meta.rt.rollback_ref_undo(&refs).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?;
+        drop(meta);
+        self.messages = attempt.messages;
+        Ok(true)
     }
 
     pub(crate) fn lean_meta_lsp_env_snapshot(&mut self) -> Result<lean_rt::obj::Obj, String> {
@@ -8875,24 +8919,34 @@ impl<C: Core> Elab<C> {
         r.unwrap_or_else(|Trap(t)| panic!("meta layer: isBuiltinSimproc: {t}")).borrow().unbox() != 0
     }
 
-    /// Whether the dependencies' Lean environment registers attribute `n` (Lean's `isAttribute`), and whether it is a
-    /// simp set's (`getSimpExtension?`); `None` when it does not, or the meta layer is not loaded.
+    /// A simp set can share its name with an attribute with its own syntax and semantics.
+    /// Only run native `mkSimpAttr` for its actual handler, applied to this name and extension.
     pub fn dependency_attribute(&mut self, n: crate::name::Name) -> Option<AttrKind> {
         let mut meta = Meta::enter(self)?;
         let rt = &mut meta.rt;
         let module = rt.elab().module;
         let r = env::environment(rt, module).and_then(|env| {
             let ln = syntax::lean_name_owned(&mut rt.host, n);
-            let out = lean_rt::calls::attribute_kind(rt, env.into_obj(), ln.borrow(), lean_rt::typed::Erased)?;
-            Ok(io_value(rt, out, "an attribute's kind")?.borrow().small().unwrap_or(0))
+            let out = lean_rt::calls::attribute_handlers(rt, env.into_obj(), ln.clone(), lean_rt::typed::Erased)?;
+            let handlers = io_value(rt, out, "the attribute handlers")?;
+            let Some(registered) = handlers.borrow().get() else { return Ok(None); };
+            let Some(set) = registered.get() else { return Ok(Some(AttrKind::Other)); };
+            let (add, simp) = (set.snd().fst(), set.snd().snd());
+            // `mkSimpAttr` captures the attribute name, a fixed argument and the target extension.
+            if let Some(handler) = simp.closure_info()
+                && add.closure_info() == Some(handler)
+                && let [name, fixed, ext] = add.children_slice()
+                && let [_, simp_fixed, _] = simp.children_slice()
+                && fixed.same(*simp_fixed) && ext.same(set.fst())
+                && let Ok(name) = name.check_shape::<lean_rt::views::Name>()
+                && name.eq(ln.borrow())
+            {
+                return Ok(Some(AttrKind::Simp));
+            }
+            Ok(Some(AttrKind::Other))
         });
         drop(meta);
-        let k = r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeKind: {t}"));
-        match k {
-            1 => Some(AttrKind::Simp),
-            2 => Some(AttrKind::Other),
-            _ => None,
-        }
+        r.unwrap_or_else(|Trap(t)| panic!("meta layer: attributeHandlers: {t}"))
     }
 
     /// Query the error explanation extension, preserving an explanation with no removal version.

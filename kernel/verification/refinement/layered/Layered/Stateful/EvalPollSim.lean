@@ -16,7 +16,7 @@ import LeapRefinement.Host.Twin.Bodies.L027_0
 # Shared Evaluator False-Poll Simulation, Cancellation, Physical Frame, and Name Preservation Interface (`EvalPollSim`)
 
 Specification and helper module (placed strictly below `Layered.Stateful.Inductive`) for the
-shared `Body.mutual_spec` run induction over the 147-member evaluator mutual group
+shared `Body.mutual_spec` run induction over the 150-member evaluator mutual group
 (`Leap.Host.Twin.Body.Kernel.nbe.*`, `L014_0`), the `check.Checker` wrappers above it, and the
 four polling `check.Checker.telescope` instantiations.
 
@@ -29,11 +29,11 @@ four polling `check.Checker.telescope` instantiations.
    (`EngineEqModToken` / `CheckerEqModToken` / `InEqModToken` / `OutEqModToken`), preserving
    `EvalTransferWF`, `TermsPrefix`, `env`, `context`, and `RecordedModeOK`. No entry restriction on
    `probe`/`aborted`/`wanted`/`native`.
-3. **Token comparison across the 147-member group (`InEqModToken` / `OutEqModToken`):**
+3. **Token comparison across the 150-member group (`InEqModToken` / `OutEqModToken`):**
    - `limits.CancelToken` sits only at `budget.cancel` within `nbe.Engine` / `check.Checker`, and
      inside the two `def` closure aliases `conv_pis.closure` and `conv_lambdas.closure`. Explicit `EqModToken` instances on both closure aliases cover all
-     147 member inputs (`InEqModToken`).
-   - For 145 of the 147 member outputs, `OutEqModToken` is structural `EqModToken.rel` synthesized
+     150 member inputs (`InEqModToken`).
+   - For 148 of the 150 member outputs, `OutEqModToken` is structural `EqModToken.rel` synthesized
      at each concrete member type, matching `Result`, `Option`, and all 20 `Sum` outputs tagwise
      (including `probe_spines_loop`'s `.inl` engine and `.inr` flattened `limits.Budget`, and the
      6 range-loop identity writebacks).
@@ -290,7 +290,7 @@ private abbrev EvaluatorIn := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.sc
 private abbrev EvaluatorOut := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 
 /-- Structural token equality on each concrete evaluator input type. -/
-def InEqModToken (i : Fin 147) :
+def InEqModToken (i : Fin 150) :
     EvaluatorIn i →
     EvaluatorIn i → Prop :=
   @EqModToken.rel _ ((key_carrier% EqModToken
@@ -298,7 +298,7 @@ def InEqModToken (i : Fin 147) :
 
 /-- Structural token equality on evaluator outputs, with the `back2` relations
 for the two conversion closure writebacks. -/
-def OutEqModToken (i : Fin 147) :
+def OutEqModToken (i : Fin 150) :
     EvaluatorOut i →
     EvaluatorOut i → Prop :=
   if h : i = Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index then
@@ -332,12 +332,12 @@ theorem outEqModToken_conv_pis_call_mut
     (w₁ w₂ : Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
     OutEqModToken Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index w₁ w₂ = ConvPisCallMutOutRel w₁ w₂ := rfl
 
-theorem outEqModToken_whnf_walk_loop0_inl
-    (e₁ e₂ : nbe.Engine) (v₁ v₂ t₁ t₂ : nbe.V) (p₁ p₂ st₁ st₂ : Usize)
-    (sv₁ sv₂ : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) (d₁ d₂ : U32) :
-    OutEqModToken Engine.whnf_walk_loop0.index (.inl (e₁, v₁, t₁, p₁, st₁, sv₁, d₁))
-        (.inl (e₂, v₂, t₂, p₂, st₂, sv₂, d₂)) =
-      (EngineEqModToken e₁ e₂ ∧ v₁ = v₂ ∧ t₁ = t₂ ∧ p₁ = p₂ ∧ st₁ = st₂ ∧ sv₁ = sv₂ ∧ d₁ = d₂) := rfl
+theorem outEqModToken_whnf_walk_inner_loop0_ok
+    (e₁ e₂ : nbe.Engine) (v₁ v₂ : nbe.V) (owned₁ owned₂ : Bool)
+    (sv₁ sv₂ : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V) :
+    OutEqModToken Engine.whnf_walk_inner_loop0.index (.Ok v₁, e₁, owned₁, sv₁)
+        (.Ok v₂, e₂, owned₂, sv₂) =
+      (v₁ = v₂ ∧ EngineEqModToken e₁ e₂ ∧ owned₁ = owned₂ ∧ sv₁ = sv₂) := rfl
 
 theorem outEqModToken_probe_spines_loop_inl (b₁ b₂ : Bool) (e₁ e₂ : nbe.Engine) :
     OutEqModToken Engine.probe_spines_loop.index (.inl (b₁, e₁)) (.inl (b₂, e₂)) =
@@ -355,14 +355,19 @@ theorem outEqModToken_probe_spines_loop_inr_budget
     {nv₁ nv₂ : nbe.Native} {wn₁ wn₂ : Option U32} {d₁ d₂ dp₁ dp₂ dl₁ dl₂ : U32}
     {bg₁ bg₂ : limits.Budget} {ad₁ ad₂ : nbe.reduction.Admission} {iw₁ iw₂ : Bool}
     {ft₁ ft₂ : U32} {te₁ te₂ : alloc.vec.Vec nbe.reduction.Evaluation}
+    {at₁ at₂ : Usize} {rg₁ rg₂ : Option nbe.region.RegionFrame}
+    {fp₁ fp₂ : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {sk₁ sk₂ : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {bc₁ bc₂ : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V
+      rustc_hash.FxBuildHasher alloc.alloc.Global}
     {ab₁ ab₂ : Bool} {fl₁ fl₂ : Option nbe.Failure}
     {it₁ it₂ : core.ops.range.Range Usize}
     {bk₁ bk₂ : core.ops.range.Range Usize → core.ops.range.Range Usize}
     (h : OutEqModToken Engine.probe_spines_loop.index
       (.inr (r₁, t₁, pk₁, ex₁, dm₁, ev₁, cx₁, st₁, ps₁, lc₁, lb₁, li₁, le₁, lv₁, sc₁, us₁,
-             kn₁, cf₁, se₁, eg₁, nv₁, wn₁, d₁, dp₁, dl₁, bg₁, ad₁, iw₁, ft₁, te₁, ab₁, fl₁, it₁, bk₁))
+             kn₁, cf₁, se₁, eg₁, nv₁, wn₁, d₁, dp₁, dl₁, bg₁, ad₁, iw₁, ft₁, te₁, at₁, rg₁, fp₁, sk₁, bc₁, ab₁, fl₁, it₁, bk₁))
       (.inr (r₂, t₂, pk₂, ex₂, dm₂, ev₂, cx₂, st₂, ps₂, lc₂, lb₂, li₂, le₂, lv₂, sc₂, us₂,
-             kn₂, cf₂, se₂, eg₂, nv₂, wn₂, d₂, dp₂, dl₂, bg₂, ad₂, iw₂, ft₂, te₂, ab₂, fl₂, it₂, bk₂))) :
+             kn₂, cf₂, se₂, eg₂, nv₂, wn₂, d₂, dp₂, dl₂, bg₂, ad₂, iw₂, ft₂, te₂, at₂, rg₂, fp₂, sk₂, bc₂, ab₂, fl₂, it₂, bk₂))) :
     BudgetEqModToken bg₁ bg₂ :=
   h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 

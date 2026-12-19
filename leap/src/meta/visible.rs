@@ -586,10 +586,14 @@ impl Meta {
         let red_before = self.info.red.version();
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
-            for index in first..self.info.instances.len() {
-                self.index_instance_registration(index as u32);
+            if self.restore_view_only {
+                self.prepare_instance_indexes();
+            } else {
+                for index in first..self.info.instances.len() {
+                    self.index_instance_registration(index as u32);
+                }
+                self.extend_instance_view(first, rebuild);
             }
-            self.extend_instance_view(first, rebuild);
             self.registered_view(r);
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.

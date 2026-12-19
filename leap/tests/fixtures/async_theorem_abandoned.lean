@@ -60,4 +60,21 @@ run_meta do
 
 theorem asyncAbandonedUse : asyncAbandonedType = asyncAbandonedType := rfl
 
+-- The linters wait for the kernel's refusals: a refused declaration's `defProp` and unused variables are not reported.
+def asyncAbandonedDefRefused : asyncAbandonedType = asyncAbandonedType := rfl
+
+def asyncAbandonedDefChecked : (1 : Nat) = 1 := rfl
+
+theorem asyncAbandonedLinted (h : True) : True := by
+  run_tac Lean.logWarning "proof warning"
+  exact asyncAbandonedLevels
+
 #check Nat
+
+-- Without `Elab.async`, linters run in place, before the proof's kernel check: they report its unused variable.
+set_option Elab.async false
+
+set_option Elab.async true in
+theorem asyncAbandonedLintedInPlace (h : True) : True := asyncAbandonedLevels
+
+def asyncAbandonedDefInPlace : asyncAbandonedType = asyncAbandonedType := rfl

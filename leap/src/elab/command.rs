@@ -2614,6 +2614,38 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Commit auxiliary declarations created by a realization when they do not depend on earlier
+    /// uncommitted auxiliaries of an enclosing declaration, as Lean's `realizeConst` publishes them
+    /// immediately into the environment.
+    pub(in crate::elab) fn commit_realization_aux(&mut self, start: &super::RealizationStart) -> R<()> {
+        if !self.in_file || self.aux_decls.len() <= start.aux_decls {
+            return Ok(());
+        }
+        if start.aux_decls > 0 {
+            let outer: Vec<Name> = self.aux_decls.iter().take(start.aux_decls).map(|d| d.name).collect();
+            if self.aux_decls.iter().skip(start.aux_decls).any(|d| {
+                self.mentions_any(d.ty, &outer) || self.mentions_any(d.value, &outer)
+            }) {
+                return Ok(());
+            }
+        }
+        let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain_from(start.aux_decls).collect();
+        self.commit_aux_info_since(start.aux_registrations);
+        for a in made {
+            let (ty, value) = (
+                crate::env::strip_unexported_mdata(self.m.st(), a.ty),
+                crate::env::strip_unexported_mdata(self.m.st(), a.value),
+            );
+            let kind = a.const_kind(value);
+            let name = a.name;
+            self.branch_decls.insert(name);
+            self.note_realized(name);
+            let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
+            self.publish_decl(c, a.exported, a.kernel_replacement.map(|axiom| *axiom), a.check_limit)?;
+        }
+        Ok(())
+    }
+
     /// The auxiliary declarations made since `before` on behalf of Lean code that runs outside a declaration's
     /// elaboration (an attribute after `addDecl`, a Lean command): the module's constants at once, as Lean's
     /// `addDecl` of an auxiliary lemma or matcher puts them in the environment when it makes them.
@@ -3177,8 +3209,12 @@ impl<C: Core> Elab<C> {
     /// Retain auxiliary registrations after a successful declaration elaboration: their records, logged when they
     /// were made, are the command's.
     pub(super) fn commit_aux_info(&mut self) {
+        self.commit_aux_info_since(0);
+    }
+
+    pub(super) fn commit_aux_info_since(&mut self, from: usize) {
         // The auxiliary metadata stays in the module and is serialized with its declarations.
-        for entry in self.take_aux_registrations() {
+        for entry in self.take_aux_registrations_since(from) {
             if let Some(rec) = self.aux_record(&entry.restore) {
                 self.new_entries.push_at(entry.layer, rec);
             }

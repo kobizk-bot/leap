@@ -714,8 +714,8 @@ pub trait Core: 'static {
     fn dt_get_match<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<u32>>;
     fn dt_get_match_with_extra<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>>;
     fn dt_get_match_liberal<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>>;
-    /// The discrimination tree path of a pattern.
-    fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
+    /// `DiscrTree.mkPath` for a pattern, with wildcard application arguments when `no_index_at_args`.
+    fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<crate::meta::discr::Key>>;
     /// Whether the current declaration sees entries module `m` added (see `Meta::visible_module`).
     fn visible_module(&self, m: u32) -> bool;
     /// Whether the current environment sees entries of the named module; without module filtering all entries
@@ -2358,7 +2358,7 @@ impl Core for Meta {
         }
         None
     }
-    fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
-        Meta::dt_path(self, e)
+    fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<crate::meta::discr::Key>> {
+        Meta::dt_path(self, e, no_index_at_args)
     }
 }

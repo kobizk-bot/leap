@@ -3,7 +3,7 @@ import Layered.Stateful.TermsBackingP
 
 /-! # Evaluator and wrapper term-store backing preservation on Twin runs
 
-Proves term-store backing and level-map flat preservation (`TermsFit`) across all 147 mutual
+Proves term-store backing and level-map flat preservation (`TermsFit`) across all 150 mutual
 members of `nbe.reduction.Engine.scoped_whnf`, all 4 mutual members of `nbe.Engine.quote`, and
 the six `nbe.Engine` entry wrappers (`eval_term`, `types_agree`, `infer_term`, `read_back`,
 `check_decl_type`, `check_decl_value`). Because `TermsBackingInternal` is not opened here,
@@ -22,7 +22,41 @@ noncomputable section
 
 namespace Layered.Stateful.BackingKey
 
-derive_source_backing Kernel.nbe.Engine.extend_loop
+derive_source_backing Kernel.nbe.region.Engine.insert_nat_id
+derive_source_backing Kernel.nbe.region.Engine.insert_head
+derive_source_backing Kernel.nbe.region.Engine.set_whnf
+derive_source_backing Kernel.nbe.region.Engine.set_red
+derive_source_backing Kernel.nbe.region.Engine.insert_literal
+derive_source_backing Kernel.nbe.region.Engine.insert_subst_id
+derive_source_backing Kernel.nbe.region.Engine.insert_var
+derive_source_backing Kernel.nbe.region.Engine.insert_sort
+derive_source_backing Kernel.nbe.region.Engine.insert_eval_region
+derive_source_backing Kernel.nbe.region.Engine.insert_closure
+derive_source_backing Kernel.nbe.region.Engine.insert_unfolded
+derive_source_backing Kernel.nbe.region.Engine.record_congruence_region
+derive_source_backing Kernel.nbe.region.Engine.insert_conv_verdict
+derive_source_backing Kernel.nbe.region.Engine.insert_prop
+derive_source_backing Kernel.nbe.region.Engine.insert_checked
+derive_source_backing Kernel.nbe.region.Engine.insert_type
+derive_source_backing Kernel.nbe.region.Engine.insert_infer
+derive_source_backing Kernel.nbe.region.Engine.record_expensive_whnf
+
+derive_source_backing Kernel.nbe.Engine.push
+derive_source_backing Kernel.nbe.Engine.nat
+derive_source_backing Kernel.nbe.Engine.sort
+derive_source_backing Kernel.nbe.Engine.fresh
+derive_source_backing Kernel.nbe.Engine.neutral_apply_head_inner
+derive_source_backing Kernel.nbe.Engine.neutral_apply_head_scratch
+derive_source_backing Kernel.nbe.Engine.neutral_apply_head
+derive_source_backing Kernel.nbe.Engine.neutral_apply_slice_inner
+derive_source_backing Kernel.nbe.Engine.neutral_apply_slice_scratch
+derive_source_backing Kernel.nbe.Engine.neutral_apply_slice
+derive_source_backing Kernel.nbe.Engine.fail_depth_limit
+derive_source_backing Kernel.nbe.Engine.take_failure
+derive_source_backing Kernel.nbe.Engine.extend_inner_loop
+derive_source_backing Kernel.nbe.Engine.extend_inner
+derive_source_backing Kernel.nbe.Engine.extend_scratch
+derive_source_backing Kernel.nbe.Engine.extend
 derive_source_backing Kernel.nbe.Engine.eval_under_args_mut_loop
 derive_source_backing Kernel.nbe.Engine.eval_lam_args_loop0_loop0
 derive_source_backing Kernel.nbe.Engine.complete_env_loop0
@@ -34,6 +68,7 @@ derive_source_backing Kernel.nbe.Engine.sparse_key_loop1_loop0
 derive_source_backing Kernel.nbe.Engine.sparse_key_loop1
 derive_source_backing Kernel.nbe.Engine.closed_loop_loop
 derive_source_backing Kernel.nbe.Engine.finish_increment_pending_loop
+derive_source_backing Kernel.nbe.Engine.whnf_walk_loop0
 derive_source_backing Kernel.nbe.Engine.whnf_walk_loop1
 derive_source_backing Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_source_backing Kernel.nbe.reduction.Engine.scoped_whnf_loop
@@ -41,7 +76,47 @@ derive_source_backing Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0
 derive_source_backing Kernel.nbe.Engine.infer_compound_loop1_loop1_loop1
 derive_source_backing Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
 derive_source_backing Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
-derive_source_backing Kernel.nbe.Engine.conv_loop1
+derive_source_backing Kernel.nbe.Engine.conv_loop
+
+derive_source_backing Kernel.nbe.Engine.fail_str
+derive_source_backing Kernel.nbe.Engine.fail_lookup
+derive_source_backing Kernel.nbe.Engine.list
+derive_source_backing Kernel.nbe.Engine.intern_frame_one_inner
+derive_source_backing Kernel.nbe.Engine.intern_frame_one_scratch
+derive_source_backing Kernel.nbe.Engine.intern_frame_one
+derive_source_backing Kernel.nbe.Engine.intern_frame_inner
+derive_source_backing Kernel.nbe.Engine.intern_frame_scratch
+derive_source_backing Kernel.nbe.Engine.intern_frame
+derive_source_backing Kernel.nbe.Engine.closed_loop
+derive_source_backing Kernel.nbe.Engine.closed
+derive_source_backing Kernel.nbe.Engine.sparse_frame
+derive_source_backing Kernel.nbe.Engine.complete_env
+derive_source_backing Kernel.nbe.Engine.prune_sparse
+derive_source_backing Kernel.nbe.Engine.masked_key
+derive_source_backing Kernel.nbe.Engine.prune
+
+derive_source_backing Kernel.nbe.region.Engine.truncate_to_frame
+derive_source_backing Kernel.nbe.region.Engine.exit_conv_region_loop
+derive_source_backing Kernel.nbe.region.Engine.exit_conv_region
+derive_source_backing Kernel.nbe.region.Engine.stamp_region_whnf_on_exit
+derive_source_backing Kernel.nbe.region.Engine.set_domain
+derive_source_backing Kernel.nbe.region.Engine.reinstall_plan_loop0_loop0
+derive_source_backing Kernel.nbe.region.Engine.reinstall_plan_loop0
+derive_source_backing Kernel.nbe.region.Engine.reinstall_plan_loop1
+derive_source_backing Kernel.nbe.region.Engine.reinstall_plan
+derive_source_backing Kernel.nbe.region.Engine.transfer_region_loop2
+derive_source_backing Kernel.nbe.region.Engine.transfer_region_loop3
+derive_source_backing Kernel.nbe.region.Engine.transfer_region_loop4
+derive_source_backing Kernel.nbe.region.Engine.transfer_region
+derive_source_backing Kernel.nbe.region.Engine.exit_whnf_region_loop0
+derive_source_backing Kernel.nbe.region.Engine.exit_whnf_region_loop1
+derive_source_backing Kernel.nbe.region.Engine.exit_whnf_region
+derive_source_backing Kernel.nbe.region.Engine.checkpoint_region
+derive_source_backing Kernel.nbe.region.Engine.open_region
+derive_source_backing Kernel.nbe.region.Engine.maybe_open_region
+derive_source_backing Kernel.nbe.Engine.whnf_walk_inner_loop0_loop0
+derive_source_backing Kernel.nbe.Engine.conv_inner_loop0_loop0
+
 
 /-! ### Mutual evaluator (`scoped_whnf` and `quote`) and `Engine` wrappers -/
 
@@ -49,11 +124,11 @@ abbrev EIn := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 abbrev EOut := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 abbrev eMembers := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
 
-@[instance_reducible] def memberInput (i : Fin 147) : Fits (EIn i) := (key_carrier% Fits EIn) i
-@[instance_reducible] def memberOutput (i : Fin 147) : Fits (EOut i) := (key_carrier% Fits EOut) i
+@[instance_reducible] def memberInput (i : Fin 150) : Fits (EIn i) := (key_carrier% Fits EIn) i
+@[instance_reducible] def memberOutput (i : Fin 150) : Fits (EOut i) := (key_carrier% Fits EOut) i
 
 
-def MemberSpec (o : Option InputId) (i : Fin 147) (x : EIn i) (q : Cursor pureSignature)
+def MemberSpec (o : Option InputId) (i : Fin 150) (x : EIn i) (q : Cursor pureSignature)
     (out : EOut i) (rest : Cursor pureSignature) : Prop :=
   (∃ u, q = u ++ rest) ∧
   (AllReplies (LegalReply pureClosures o) q →
@@ -118,7 +193,7 @@ elab "derive_backing_members " membersName:ident specName:ident inputName:ident 
         key_member_run run $body x
         keep_backing_member run ih legal k))
 
-derive_backing_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 147
+derive_backing_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 150
 
 elab "close_scoped_backing_members " group:ident : tactic => withMainContext do
   let oExpr ← getFVarFromUserName `o
