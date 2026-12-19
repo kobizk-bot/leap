@@ -133,12 +133,12 @@ theorem step.Engine_step_closure_Insts_CoreOpsFunctionFnOnceTupleMut6EngineResul
       hpre
       (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_apply_spine (fun x w mid h => (hcc Engine.apply_spine.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_whnf (fun x w mid h => (hcc Engine.whnf.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_project (fun x w mid h => (hcc Engine.project.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_step_proj (fun x w mid h => (hcc Engine.step_proj.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_unfold (fun x w mid h => (hcc Engine.unfold.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_iota (fun x w mid h => (hcc Engine.iota.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_quot (fun x w mid h => (hcc Engine.quot.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_nat_from_whnf (fun x w mid h => (hcc Engine.nat_from_whnf.index x q w mid h).2 hq))
+      (by intros; exact KnotSrc.decl_src (by assumption) (by assumption) (by assumption))
       q
       hleg
   change Post.Engine_step_closure_Insts_CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail_call_once W x w
@@ -360,6 +360,29 @@ theorem step.Engine_eval_compound {W : World} {o : Option InputId} (x : In Engin
   rw [member_eq% Engine.eval_compound.index] at run
   exact post_of.Engine_eval_compound (F := fun arg => (Engine.eval_compound.member arg).evalWith cc (Engine.eval_compound.member arg).entry) hS run
 
+theorem step.Engine_try_project {W : World} {o : Option InputId} (x : In Engine.try_project.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.try_project.index x) (members Engine.try_project.index x) := by
+  intro cc hcc q w mid run
+  have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
+    fun i x q w mid h => (hcc i x q w mid h).1
+  refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
+  have hS : TryProjectSpec W (fun a1 a2 a3 a4 a5 => atCursor
+      (fun arg => (Engine.try_project.member arg).evalWith cc (Engine.try_project.member arg).entry) q
+      (show In Engine.try_project.index from (a1, a2, a3, a4, a5))) :=
+    Layered.Nbe.Physical.try_project_stepP
+      hpre
+      (fun q hq => of_post.Engine_checked_type (fun x w mid h => (hcc Engine.checked_type.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_projection_type (fun x w mid h => (hcc Engine.projection_type.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_string_constructor (fun x w mid h => (hcc Engine.string_constructor.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_whnf (fun x w mid h => (hcc Engine.whnf.index x q w mid h).2 hq))
+      (by intros; exact KnotSrc.decl_src (by assumption) (by assumption) (by assumption))
+      (by intros; exact KnotSrc.never_zero_src (by assumption) (by assumption) (by assumption))
+      q
+      hleg
+  change Post.Engine_try_project W x w
+  rw [member_eq% Engine.try_project.index] at run
+  exact post_of.Engine_try_project (F := fun arg => (Engine.try_project.member arg).evalWith cc (Engine.try_project.member arg).entry) hS run
+
 theorem step.Engine_project {W : World} {o : Option InputId} (x : In Engine.project.index) :
     MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.project.index x) (members Engine.project.index x) := by
   intro cc hcc q w mid run
@@ -370,18 +393,33 @@ theorem step.Engine_project {W : World} {o : Option InputId} (x : In Engine.proj
       (fun arg => (Engine.project.member arg).evalWith cc (Engine.project.member arg).entry) q
       (show In Engine.project.index from (a1, a2, a3, a4))) :=
     Layered.Nbe.Physical.project_stepP
-      hpre
-      (fun q hq => of_post.Engine_checked_type (fun x w mid h => (hcc Engine.checked_type.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_projection_type (fun x w mid h => (hcc Engine.projection_type.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_string_constructor (fun x w mid h => (hcc Engine.string_constructor.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_whnf (fun x w mid h => (hcc Engine.whnf.index x q w mid h).2 hq))
-      (by intros; exact KnotSrc.decl_src (by assumption) (by assumption) (by assumption))
-      (by intros; exact KnotSrc.never_zero_src (by assumption) (by assumption) (by assumption))
+      (fun q hq => of_post.Engine_try_project (fun x w mid h => (hcc Engine.try_project.index x q w mid h).2 hq))
       q
       hleg
   change Post.Engine_project W x w
   rw [member_eq% Engine.project.index] at run
   exact post_of.Engine_project (F := fun arg => (Engine.project.member arg).evalWith cc (Engine.project.member arg).entry) hS run
+
+theorem step.Engine_step_proj {W : World} {o : Option InputId} (x : In Engine.step_proj.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.step_proj.index x) (members Engine.step_proj.index x) := by
+  intro cc hcc q w mid run
+  have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
+    fun i x q w mid h => (hcc i x q w mid h).1
+  refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
+  have hS : StepProjSpec W (fun a1 a2 a3 a4 a5 => atCursor
+      (fun arg => (Engine.step_proj.member arg).evalWith cc (Engine.step_proj.member arg).entry) q
+      (show In Engine.step_proj.index from (a1, a2, a3, a4, a5))) :=
+    Layered.Nbe.Physical.step_proj_stepP
+      hpre
+      (fun q hq => of_post.Engine_whnf (fun x w mid h => (hcc Engine.whnf.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_try_project (fun x w mid h => (hcc Engine.try_project.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_apply_spine (fun x w mid h => (hcc Engine.apply_spine.index x q w mid h).2 hq))
+      (by intros; exact KnotSrc.decl_src (by assumption) (by assumption) (by assumption))
+      q
+      hleg
+  change Post.Engine_step_proj W x w
+  rw [member_eq% Engine.step_proj.index] at run
+  exact post_of.Engine_step_proj (F := fun arg => (Engine.step_proj.member arg).evalWith cc (Engine.step_proj.member arg).entry) hS run
 
 theorem step.Engine_projection_type {W : World} {o : Option InputId} (x : In Engine.projection_type.index) :
     MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.projection_type.index x) (members Engine.projection_type.index x) := by
@@ -879,13 +917,13 @@ theorem step.Engine_conv_inner_loop0 {W : World} {o : Option InputId} (x : In En
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : ConvLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 => atCursor
+  have hS : ConvLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => atCursor
       (fun arg => (Engine.conv_inner_loop0.member arg).evalWith cc (Engine.conv_inner_loop0.member arg).entry) q
-      (show In Engine.conv_inner_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9))) :=
+      (show In Engine.conv_inner_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10))) :=
     Layered.Nbe.Physical.PureTrial.conv_loop0_stepP
       hpre
       (by intros; exact KnotSrc.same_closure_src (by assumption) (by assumption) (by assumption))
-      (fun q hq => of_post.Engine_conv_inner_closure_Insts_CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail_call_once (fun x w mid h => (hcc Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_conv_inner_closure_Insts_CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail_call_once (fun x w mid h => (hcc Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_conv_inner_loop0 (fun x w mid h => (hcc Engine.conv_inner_loop0.index x q w mid h).2 hq))
       q
       hleg
@@ -893,22 +931,39 @@ theorem step.Engine_conv_inner_loop0 {W : World} {o : Option InputId} (x : In En
   rw [member_eq% Engine.conv_inner_loop0.index] at run
   exact post_of.Engine_conv_inner_loop0 (F := fun arg => (Engine.conv_inner_loop0.member arg).evalWith cc (Engine.conv_inner_loop0.member arg).entry) hS run
 
-theorem step.Engine_conv_inner_closure_Insts_CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail_call_once {W : World} {o : Option InputId} (x : In Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index x) (members Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index x) := by
+theorem step.Engine_conv_inner_closure_Insts_CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail_call_once {W : World} {o : Option InputId} (x : In Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index x) (members Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index x) := by
   intro cc hcc q w mid run
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
   have hS : ConvClosureSpec W (fun a1 a2 => atCursor
-      (fun arg => (Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member arg).evalWith cc (Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member arg).entry) q
-      (show In Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index from (a1, a2))) :=
+      (fun arg => (Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.member arg).evalWith cc (Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.member arg).entry) q
+      (show In Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index from (a1, a2))) :=
     Layered.Nbe.Physical.PureTrial.conv_closure_stepP
       (fun q hq => of_post.Engine_conv_step (fun x w mid h => (hcc Engine.conv_step.index x q w mid h).2 hq))
       q
       hleg
-  change Post.Engine_conv_inner_closure_Insts_CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail_call_once W x w
-  rw [member_eq% Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index] at run
-  exact post_of.Engine_conv_inner_closure_Insts_CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail_call_once (F := fun arg => (Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member arg).evalWith cc (Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member arg).entry) hS run
+  change Post.Engine_conv_inner_closure_Insts_CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail_call_once W x w
+  rw [member_eq% Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index] at run
+  exact post_of.Engine_conv_inner_closure_Insts_CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail_call_once (F := fun arg => (Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.member arg).evalWith cc (Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.member arg).entry) hS run
+
+theorem step.Engine_infer_for_conv {W : World} {o : Option InputId} (x : In Engine.infer_for_conv.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.infer_for_conv.index x) (members Engine.infer_for_conv.index x) := by
+  intro cc hcc q w mid run
+  have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
+    fun i x q w mid h => (hcc i x q w mid h).1
+  refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
+  have hS : InferForConvSpec W (fun a1 a2 => atCursor
+      (fun arg => (Engine.infer_for_conv.member arg).evalWith cc (Engine.infer_for_conv.member arg).entry) q
+      (show In Engine.infer_for_conv.index from (a1, a2))) :=
+    Layered.Nbe.Physical.PureTrial.infer_for_conv_stepP
+      (fun q hq => of_post.Engine_value_type (fun x w mid h => (hcc Engine.value_type.index x q w mid h).2 hq))
+      q
+      hleg
+  change Post.Engine_infer_for_conv W x w
+  rw [member_eq% Engine.infer_for_conv.index] at run
+  exact post_of.Engine_infer_for_conv (F := fun arg => (Engine.infer_for_conv.member arg).evalWith cc (Engine.infer_for_conv.member arg).entry) hS run
 
 theorem step.Engine_conv_step {W : World} {o : Option InputId} (x : In Engine.conv_step.index) :
     MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.conv_step.index x) (members Engine.conv_step.index x) := by
@@ -916,9 +971,9 @@ theorem step.Engine_conv_step {W : World} {o : Option InputId} (x : In Engine.co
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : ConvStepSpec W (fun a1 a2 a3 => atCursor
+  have hS : ConvStepSpec W (fun a1 a2 a3 a4 => atCursor
       (fun arg => (Engine.conv_step.member arg).evalWith cc (Engine.conv_step.member arg).entry) q
-      (show In Engine.conv_step.index from (a1, a2, a3))) :=
+      (show In Engine.conv_step.index from (a1, a2, a3, a4))) :=
     Layered.Nbe.Physical.PureTrial.conv_step_stepP
       hpre
       (by intros; exact KnotSrc.level_eq_src (by assumption) (by assumption) (by assumption))
@@ -942,12 +997,16 @@ theorem step.Engine_conv_cold {W : World} {o : Option InputId} (x : In Engine.co
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : ConvStepSpec W (fun a1 a2 a3 => atCursor
+  have hS : ConvStepSpec W (fun a1 a2 a3 a4 => atCursor
       (fun arg => (Engine.conv_cold.member arg).evalWith cc (Engine.conv_cold.member arg).entry) q
-      (show In Engine.conv_cold.index from (a1, a2, a3))) :=
+      (show In Engine.conv_cold.index from (a1, a2, a3, a4))) :=
     Layered.Nbe.Physical.PureTrial.conv_cold_stepP
       hpre
       (by intros; exact KnotSrc.nat_constructor_src (by assumption) (by assumption) (by assumption))
+      (by intros; exact KnotSrc.check_proj_opaque_src (by assumption) (by assumption) (by assumption))
+      (fun q hq => of_post.Engine_conv (fun x w mid h => (hcc Engine.conv.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_conv_spines (fun x w mid h => (hcc Engine.conv_spines.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_infer_for_conv (fun x w mid h => (hcc Engine.infer_for_conv.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_proof_irrelevant (fun x w mid h => (hcc Engine.proof_irrelevant.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_conv_eta (fun x w mid h => (hcc Engine.conv_eta.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_string_constructor (fun x w mid h => (hcc Engine.string_constructor.index x q w mid h).2 hq))

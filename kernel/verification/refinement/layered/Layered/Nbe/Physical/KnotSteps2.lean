@@ -681,9 +681,9 @@ theorem step.Engine_conv_delta {W : World} {o : Option InputId} (x : In Engine.c
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : ConvStepSpec W (fun a1 a2 a3 => atCursor
+  have hS : ConvStepSpec W (fun a1 a2 a3 a4 => atCursor
       (fun arg => (Engine.conv_delta.member arg).evalWith cc (Engine.conv_delta.member arg).entry) q
-      (show In Engine.conv_delta.index from (a1, a2, a3))) :=
+      (show In Engine.conv_delta.index from (a1, a2, a3, a4))) :=
     Layered.Nbe.Physical.PureTrial.conv_delta_stepP
       hpre
       (by intros; exact KnotSrc.same_head_src (by assumption) (by assumption) (by assumption))

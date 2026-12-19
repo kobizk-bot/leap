@@ -18,6 +18,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.nbe.Engine.conv_entry
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.nbe.diagnostic.diagnostic_expr
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.nbe.diagnostic.exception_loop0_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.parse.Input.check_dependencies_monotonic

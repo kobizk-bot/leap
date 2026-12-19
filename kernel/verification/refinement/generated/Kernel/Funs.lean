@@ -8993,7 +8993,7 @@ def term.literal_support_name («name» : Str) : Result Bool := do
                     else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::EAGER_REDUCE_NAME]
-    Source: 'src/nbe.rs', lines 1203:0-1203:57 -/
+    Source: 'src/nbe.rs', lines 1206:0-1206:57 -/
 @[global_simps, irreducible]
 def nbe.EAGER_REDUCE_NAME : Str := toStr "eagerReduce"
 
@@ -9101,7 +9101,7 @@ def native.Op.of (text : Str) : Result (Option native.Op) := do
   else _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::nbe::named_reduction]:
-    Source: 'src/nbe.rs', lines 1291:0-1293:1 -/
+    Source: 'src/nbe.rs', lines 1294:0-1296:1 -/
 def nbe.named_reduction («name» : Str) : Result Bool := do
   let b ← Str.Insts.CoreCmpPartialEqStr.eq «name» nbe.EAGER_REDUCE_NAME
   if b
@@ -11958,7 +11958,7 @@ def scope_backend.PackedMeta.short_bound
   _root_.Aeneas.Std.Result.ok self.rng
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::view]:
-    Source: 'src/nbe.rs', lines 2022:4-2032:5 -/
+    Source: 'src/nbe.rs', lines 2026:4-2036:5 -/
 def nbe.Engine.view (self : nbe.Engine) : Result nbe.View := do
   _root_.Aeneas.Std.Result.ok
     {
@@ -11982,7 +11982,7 @@ def scope_backend.Storage.packed_ref
     scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::packed]:
-    Source: 'src/nbe.rs', lines 1608:4-1613:5 -/
+    Source: 'src/nbe.rs', lines 1612:4-1617:5 -/
 def nbe.View.impl.packed
   (self : nbe.View) (e : Std.U32) : Result scope_backend.PackedNode := do
   let i ← lift (UScalar.cast .Usize e)
@@ -12004,12 +12004,12 @@ def scope_backend.Storage.mask_at
   scope_backend.Storage.mask_from_packed self pn
 
 /-- [leap_kernel::nbe::mask_slow]:
-    Source: 'src/nbe.rs', lines 1379:0-1381:1 -/
+    Source: 'src/nbe.rs', lines 1383:0-1385:1 -/
 def nbe.mask_slow (t : term.Terms) (e : Std.U32) : Result Std.U64 := do
   scope_backend.Storage.mask_at t.scope e
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::mask]:
-    Source: 'src/nbe.rs', lines 1625:4-1634:5 -/
+    Source: 'src/nbe.rs', lines 1629:4-1638:5 -/
 def nbe.View.mask (self : nbe.View) (e : Std.U32) : Result Std.U64 := do
   let p ← nbe.View.impl.packed self e
   let o ← scope_backend.PackedNode.inline_mask p
@@ -12506,13 +12506,13 @@ def env.Environment.get_opt
       o2 ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::decl]:
-    Source: 'src/nbe.rs', lines 1405:4-1407:5 -/
+    Source: 'src/nbe.rs', lines 1409:4-1411:5 -/
 def nbe.View.decl
   (self : nbe.View) (n : Std.U32) : Result (Option env.Decl) := do
   env.Environment.get_opt self.env n
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::absent_arguments]: loop 0:
-    Source: 'src/nbe.rs', lines 6783:8-6790:9 -/
+    Source: 'src/nbe.rs', lines 6929:8-6936:9 -/
 @[rust_loop]
 def nbe.Engine.absent_arguments_loop0
   (self : nbe.Engine) (t : term.Terms) (e : env.Environment)
@@ -12594,7 +12594,7 @@ def nbe.Engine.absent_arguments_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::absent_arguments]: loop 1:
-    Source: 'src/nbe.rs', lines 6796:17-6796:25 -/
+    Source: 'src/nbe.rs', lines 6942:17-6942:25 -/
 @[rust_loop]
 def nbe.Engine.absent_arguments_loop1
   (self : nbe.Engine) (t : term.Terms) (e : env.Environment)
@@ -12764,7 +12764,7 @@ def nbe.Engine.absent_arguments_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::absent_arguments]:
-    Source: 'src/nbe.rs', lines 6772:4-6808:5 -/
+    Source: 'src/nbe.rs', lines 6918:4-6954:5 -/
 def nbe.Engine.absent_arguments
   (self : nbe.Engine) (n : Std.U32) : Result (Std.U64 × nbe.Engine) := do
   let v ← nbe.Engine.view self
@@ -12814,6 +12814,109 @@ def nbe.Engine.absent_arguments
             _root_.Aeneas.Std.Result.ok (absent, self)
     | _ => _root_.Aeneas.Std.Result.ok (0#u64, self)
 
+/-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::val]:
+    Source: 'src/nbe.rs', lines 1400:4-1402:5 -/
+def nbe.View.val (self : nbe.View) (v : nbe.V) : Result nbe.Val := do
+  let i ← lift (UScalar.cast .Usize v)
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Slot)
+      self.s.vals i
+  _root_.Aeneas.Std.Result.ok s.val
+
+/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::V}::default]:
+    Source: 'src/nbe.rs', lines 153:67-153:74
+    Visibility: public -/
+def nbe.V.Insts.CoreDefaultDefault.default : Result nbe.V := do
+  _root_.Aeneas.Std.Result.ok (core.default.DefaultU32.default)
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::V}]
+    Source: 'src/nbe.rs', lines 153:67-153:74 -/
+@[reducible]
+def nbe.V.Insts.CoreDefaultDefault : core.default.Default nbe.V := {
+  default := nbe.V.Insts.CoreDefaultDefault.default
+}
+
+/-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::V}::clone]:
+    Source: 'src/nbe.rs', lines 153:9-153:14
+    Visibility: public -/
+def nbe.V.Insts.CoreCloneClone.clone (self : nbe.V) : Result nbe.V := do
+  _root_.Aeneas.Std.Result.ok self
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::V}]
+    Source: 'src/nbe.rs', lines 153:9-153:14 -/
+@[reducible]
+def nbe.V.Insts.CoreCloneClone : core.clone.Clone nbe.V := {
+  clone := nbe.V.Insts.CoreCloneClone.clone
+}
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::V}]
+    Source: 'src/nbe.rs', lines 153:16-153:20 -/
+@[reducible]
+def nbe.V.Insts.CoreMarkerCopy : core.marker.Copy nbe.V := {
+  cloneInst := nbe.V.Insts.CoreCloneClone
+}
+
+/-- [leap_kernel::nbe::NONE]
+    Source: 'src/nbe.rs', lines 98:0-98:27 -/
+@[global_simps, irreducible] def nbe.NONE : Std.U32 := core.num.U32.MAX
+
+/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::get_whnf]:
+    Source: 'src/nbe/region.rs', lines 322:4-333:5 -/
+def nbe.region.Engine.get_whnf
+  (self : nbe.Engine) (v : nbe.V) : Result (Option nbe.V) := do
+  let i ← lift (UScalar.cast .Usize v)
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Slot)
+      self.s.vals i
+  if s.whnf_or_domain != nbe.NONE
+  then _root_.Aeneas.Std.Result.ok (some s.whnf_or_domain)
+  else
+    match self.region with
+    | none => _root_.Aeneas.Std.Result.ok none
+    | some f =>
+      let i1 ← lift (UScalar.cast .Usize v)
+      if i1 < f.vals_mark
+      then
+        let i2 ← lift (core.convert.num.FromU64U32.from v)
+        table.Table.get nbe.V.Insts.CoreMarkerCopy
+          nbe.V.Insts.CoreDefaultDefault f.scratch.whnf i2
+      else _root_.Aeneas.Std.Result.ok none
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::cached_proj_receiver]:
+    Source: 'src/nbe.rs', lines 6669:4-6685:5 -/
+def nbe.Engine.cached_proj_receiver
+  (self : nbe.Engine) (s : nbe.V) : Result nbe.V := do
+  let v ← nbe.Engine.view self
+  let v1 ← nbe.View.val v s
+  let b ←
+    match v1 with
+    | nbe.Val.Neutral _ _ => _root_.Aeneas.Std.Result.ok true
+    | _ => _root_.Aeneas.Std.Result.ok false
+  if b
+  then
+    let o ← nbe.region.Engine.get_whnf self s
+    match o with
+    | none => _root_.Aeneas.Std.Result.ok s
+    | some w =>
+      let v2 ← nbe.Engine.view self
+      let v3 ← nbe.View.val v2 w
+      let b1 ←
+        match v3 with
+        | nbe.Val.Neutral h _ =>
+          do
+          let b2 ←
+            match h with
+            | nbe.Head.Stuck _ => _root_.Aeneas.Std.Result.ok true
+            | _ => _root_.Aeneas.Std.Result.ok false
+          if b2
+          then _root_.Aeneas.Std.Result.ok false
+          else _root_.Aeneas.Std.Result.ok true
+        | _ => _root_.Aeneas.Std.Result.ok false
+      if b1
+      then _root_.Aeneas.Std.Result.ok w
+      else _root_.Aeneas.Std.Result.ok s
+  else _root_.Aeneas.Std.Result.ok s
+
 /-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(U, T)> for (U, T)}]
     Source: '/rustc/library/core/src/tuple.rs', lines 28:12-28:74; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
     Name pattern: [core::cmp::PartialEq<(@U, @T), (@U, @T)>] -/
@@ -12836,7 +12939,7 @@ def Pair.Insts.CoreCmpEq {U : Type _} {T : Type _} (cmpEqInst : core.cmp.Eq U)
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::level_eq]:
-    Source: 'src/nbe.rs', lines 6334:4-6345:5 -/
+    Source: 'src/nbe.rs', lines 6430:4-6441:5 -/
 def nbe.Engine.level_eq
   (self : nbe.Engine) (a : Std.U32) (b : Std.U32) :
   Result (Bool × nbe.Engine)
@@ -12869,7 +12972,7 @@ def nbe.Engine.level_eq
     | some r => _root_.Aeneas.Std.Result.ok (r, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::levels]:
-    Source: 'src/nbe.rs', lines 1400:4-1402:5 -/
+    Source: 'src/nbe.rs', lines 1404:4-1406:5 -/
 def nbe.View.levels
   (self : nbe.View) (l : nbe.List) : Result (Slice Std.U32) := do
   let i ← lift (UScalar.cast .Usize l)
@@ -12884,7 +12987,7 @@ def nbe.List.Insts.CoreCmpPartialEqList.eq
   _root_.Aeneas.Std.Result.ok (Decidable.decide (self = other))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::levels_eq]: loop 0:
-    Source: 'src/nbe.rs', lines 6355:8-6360:9 -/
+    Source: 'src/nbe.rs', lines 6451:8-6456:9 -/
 @[rust_loop]
 def nbe.Engine.levels_eq_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (a : nbe.List)
@@ -12909,7 +13012,7 @@ def nbe.Engine.levels_eq_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::levels_eq]:
-    Source: 'src/nbe.rs', lines 6347:4-6362:5 -/
+    Source: 'src/nbe.rs', lines 6443:4-6458:5 -/
 def nbe.Engine.levels_eq
   (self : nbe.Engine) (a : nbe.List) (b : nbe.List) :
   Result (Bool × nbe.Engine)
@@ -12932,15 +13035,6 @@ def nbe.Engine.levels_eq
       match s2 with
       | Sum.inl e => _root_.Aeneas.Std.Result.ok (true, e)
       | Sum.inr self1 => _root_.Aeneas.Std.Result.ok (false, self1)
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::val]:
-    Source: 'src/nbe.rs', lines 1396:4-1398:5 -/
-def nbe.View.val (self : nbe.View) (v : nbe.V) : Result nbe.Val := do
-  let i ← lift (UScalar.cast .Usize v)
-  let s ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Slot)
-      self.s.vals i
-  _root_.Aeneas.Std.Result.ok s.val
 
 /-- [leap_kernel::nbe::{impl core::cmp::PartialEq<leap_kernel::nbe::Class> for leap_kernel::nbe::Class}::eq]:
     Source: 'src/nbe.rs', lines 212:22-212:31
@@ -13020,6 +13114,11 @@ def nbe.Head.Insts.CoreCmpPartialEqHead.eq
           else _root_.Aeneas.Std.Result.ok false
         else _root_.Aeneas.Std.Result.ok false
       | _ => _root_.Aeneas.Std.Result.fail panic
+    | nbe.Head.Stuck __self_0 =>
+      match other with
+      | nbe.Head.Stuck __arg1_0 =>
+        nbe.V.Insts.CoreCmpPartialEqV.eq __self_0 __arg1_0
+      | _ => _root_.Aeneas.Std.Result.fail panic
     | nbe.Head.Const __self_0 __self_1 __self_2 =>
       match other with
       | nbe.Head.Const __arg1_0 __arg1_1 __arg1_2 =>
@@ -13035,7 +13134,7 @@ def nbe.Head.Insts.CoreCmpPartialEqHead.eq
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_head]:
-    Source: 'src/nbe.rs', lines 6364:4-6372:5 -/
+    Source: 'src/nbe.rs', lines 6461:4-6469:5 -/
 def nbe.Engine.same_head
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result (Bool × nbe.Engine)
@@ -13064,12 +13163,8 @@ def nbe.Engine.same_head
     | _ => _root_.Aeneas.Std.Result.ok (false, self)
   | _ => _root_.Aeneas.Std.Result.ok (false, self)
 
-/-- [leap_kernel::nbe::NONE]
-    Source: 'src/nbe.rs', lines 98:0-98:27 -/
-@[global_simps, irreducible] def nbe.NONE : Std.U32 := core.num.U32.MAX
-
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Slot}::new]:
-    Source: 'src/nbe.rs', lines 266:4-272:5 -/
+    Source: 'src/nbe.rs', lines 268:4-274:5 -/
 def nbe.Slot.new (val : nbe.Val) : Result nbe.Slot := do
   _root_.Aeneas.Std.Result.ok
     { val, whnf_or_domain := nbe.NONE, red := nbe.NONE }
@@ -13091,7 +13186,7 @@ def nbe.id (len : Std.Usize) : Result Std.U32 := do
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::push]:
-    Source: 'src/nbe.rs', lines 2168:4-2172:5 -/
+    Source: 'src/nbe.rs', lines 2172:4-2176:5 -/
 def nbe.Engine.push
   (self : nbe.Engine) (val : nbe.Val) : Result (nbe.V × nbe.Engine) := do
   let i := alloc.vec.Vec.len self.s.vals
@@ -13121,7 +13216,7 @@ def num_bigint.biguint.BigUint.Insts.CoreHashHash : core.hash.Hash
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_nat_id]:
-    Source: 'src/nbe/region.rs', lines 1336:4-1342:5 -/
+    Source: 'src/nbe/region.rs', lines 1349:4-1355:5 -/
 def nbe.region.Engine.insert_nat_id
   (self : nbe.Engine) (n : alloc.sync.Arc num_bigint.biguint.BigUint)
   (v : nbe.V) :
@@ -13153,7 +13248,7 @@ def nbe.region.Engine.insert_nat_id
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_nat_id]:
-    Source: 'src/nbe/region.rs', lines 1323:4-1333:5 -/
+    Source: 'src/nbe/region.rs', lines 1336:4-1346:5 -/
 def nbe.region.Engine.lookup_nat_id
   (self : nbe.Engine) (n : alloc.sync.Arc num_bigint.biguint.BigUint) :
   Result (Option nbe.V)
@@ -13191,12 +13286,12 @@ def nbe.region.Engine.lookup_nat_id
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::in_region]:
-    Source: 'src/nbe/region.rs', lines 302:4-304:5 -/
+    Source: 'src/nbe/region.rs', lines 307:4-309:5 -/
 def nbe.region.Engine.in_region (self : nbe.Engine) : Result Bool := do
   _root_.Aeneas.Std.Result.ok (core.option.Option.is_some self.region)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat]:
-    Source: 'src/nbe.rs', lines 2227:4-2248:5 -/
+    Source: 'src/nbe.rs', lines 2231:4-2252:5 -/
 def nbe.Engine.nat
   (self : nbe.Engine) (n : num_bigint.biguint.BigUint) :
   Result (nbe.V × nbe.Engine)
@@ -13250,14 +13345,14 @@ def nbe.Engine.nat
     | some v => _root_.Aeneas.Std.Result.ok (v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Spine}::end]:
-    Source: 'src/nbe.rs', lines 285:4-287:5 -/
+    Source: 'src/nbe.rs', lines 287:4-289:5 -/
 def nbe.Spine.end (self : nbe.Spine) : Result Std.Usize := do
   let o ← lift (U32.checked_add self.start self.len)
   let i ← core.option.Option.expect o (toStr "spine end overflow")
   _root_.Aeneas.Std.Result.ok (UScalar.cast .Usize i)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::args]:
-    Source: 'src/nbe.rs', lines 1503:4-1506:5 -/
+    Source: 'src/nbe.rs', lines 1507:4-1510:5 -/
 def nbe.View.args (self : nbe.View) (sp : Std.U32) : Result (Slice nbe.V) := do
   let i ← lift (UScalar.cast .Usize sp)
   let s ←
@@ -13269,7 +13364,7 @@ def nbe.View.args (self : nbe.View) (sp : Std.U32) : Result (Slice nbe.V) := do
     self.s.spine_args { start := i1, «end» := i2 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_predecessor]:
-    Source: 'src/nbe.rs', lines 6322:4-6331:5 -/
+    Source: 'src/nbe.rs', lines 6418:4-6427:5 -/
 def nbe.Engine.nat_predecessor
   (self : nbe.Engine) (v : nbe.V) : Result (nbe.V × nbe.Engine) := do
   let v1 ← nbe.Engine.view self
@@ -13290,6 +13385,181 @@ def nbe.Engine.nat_predecessor
     let n ← Shared0BigUint.Insts.CoreOpsArithSubBigUintBigUint.sub bu bu1
     nbe.Engine.nat self n
   | _ => _root_.Aeneas.Std.Result.fail panic
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fail]:
+    Source: 'src/nbe.rs', lines 2040:4-2043:5 -/
+def nbe.Engine.fail
+  {T1 : Type _} (coreconvertIntoT1FailureInst : core.convert.Into T1
+  nbe.Failure) (self : nbe.Engine) (failure : T1) :
+  Result (nbe.Fail × nbe.Engine)
+  := do
+  let f ← coreconvertIntoT1FailureInst.into failure
+  _root_.Aeneas.Std.Result.ok ((), { self with failure := (some f) })
+
+/-- [leap_kernel::nbe::{impl core::convert::From<leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::nbe::Failure}::from]:
+    Source: 'src/nbe.rs', lines 83:4-85:5
+    Visibility: public -/
+def nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.from
+  (e : error_ast.Error error.Diagnostic) : Result nbe.Failure := do
+  _root_.Aeneas.Std.Result.ok (nbe.Failure.Error e)
+
+/-- Trait implementation: [leap_kernel::nbe::{impl core::convert::From<leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::nbe::Failure}]
+    Source: 'src/nbe.rs', lines 82:0-86:1 -/
+@[reducible]
+def nbe.Failure.Insts.CoreConvertFromErrorDiagnostic : core.convert.From
+  nbe.Failure (error_ast.Error error.Diagnostic) := {
+  «from» := nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.from
+}
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unknown_decl]:
+    Source: 'src/nbe.rs', lines 2111:4-2114:5 -/
+def nbe.Engine.unknown_decl
+  (self : nbe.Engine) (n : Std.U32) : Result (nbe.Fail × nbe.Engine) := do
+  let error1 ← env.Environment.unknown_constant self.env n
+  nbe.Engine.fail (core.convert.IntoFrom
+    nbe.Failure.Insts.CoreConvertFromErrorDiagnostic) self error1
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::decl]:
+    Source: 'src/nbe.rs', lines 2102:4-2107:5 -/
+def nbe.Engine.decl
+  (self : nbe.Engine) (n : Std.U32) :
+  Result ((core.result.Result env.Decl nbe.Fail) × nbe.Engine)
+  := do
+  let o ← env.Environment.get_opt self.env n
+  match o with
+  | none =>
+    let (f, self1) ← nbe.Engine.unknown_decl self n
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self1)
+  | some d => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok d, self)
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_proj_opaque]: loop 0:
+    Source: 'src/nbe.rs', lines 6277:18-6277:78 -/
+@[rust_loop]
+def nbe.Engine.check_proj_opaque_loop
+  (self : nbe.Engine) (t : term.Terms) (e : env.Environment)
+  (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec Std.U32)
+  (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
+  (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (i5 : Std.Usize)
+  (o2 : Option nbe.region.RegionFrame)
+  (hm : std.collections.hash.map.HashMap Std.U64 Unit rustc_hash.FxBuildHasher
+  alloc.alloc.Global)
+  (hm1 : std.collections.hash.map.HashMap Std.U32 Std.U64
+  rustc_hash.FxBuildHasher alloc.alloc.Global)
+  (hm2 : std.collections.hash.map.HashMap (Bool × Std.U32 × nbe.EnvId ×
+  Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+  (o3 : Option Std.U32) (b4 : Bool) (o4 : Option nbe.Failure) (v5 : nbe.V)
+  (s1 : nbe.V) :
+  Result nbe.V
+  := do
+  let v6 ←
+    nbe.Engine.view
+      {
+        self
+          with
+          t,
+          env := e,
+          context := c,
+          s,
+          params := v,
+          locals := v1,
+          local_binders := v2,
+          local_infer := t1,
+          local_eval := t2,
+          local_values := v3,
+          scope := i,
+          unsafe_ := b,
+          known := k,
+          config := c1,
+          string_expansion_supported := o,
+          eager := b1,
+          native := n,
+          wanted := o1,
+          d := i1,
+          depth := i2,
+          depth_limit := i3,
+          budget := b2,
+          admission := a,
+          in_whnf := b3,
+          first_trial_env := i4,
+          trial_evals := v4,
+          region_at := i5,
+          region := o2,
+          dropped_whnf_fps := hm,
+          region_subst_keys := hm1,
+          closures := hm2,
+          probe := o3,
+          aborted := b4,
+          failure := o4
+      }
+  let v7 ← nbe.View.val v6 s1
+  let s2 ←
+    match v7 with
+    | nbe.Val.Neutral h _ =>
+      match h with
+      | nbe.Head.Proj _ _ next =>
+        _root_.Aeneas.Std.Result.ok (Sum.inr (t, e, c, s, v, v1, v2, t1, t2,
+          v3, i, b, k, c1, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, i5, o2,
+          hm, hm1, hm2, o3, b4, o4, v5, next))
+      | _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+    | _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+  match s2 with
+  | Sum.inl _ => _root_.Aeneas.Std.Result.ok s1
+  | Sum.inr t3 =>
+    let (t4, e1, c2, s3, v8, v9, v10, t5, t6, v11, i6, b5, k1, c3, o5, b6, n1,
+      o6, i7, i8, i9, b7, a1, b8, i10, v12, i11, o7, hm3, hm4, hm5, o8, b9, o9,
+      v13, v14) :=
+      t3
+    nbe.Engine.check_proj_opaque_loop self t4 e1 c2 s3 v8 v9 v10 t5 t6 v11 i6
+      b5 k1 c3 o5 b6 n1 o6 i7 i8 i9 b7 a1 b8 i10 v12 i11 o7 hm3 hm4 hm5 o8 b9
+      o9 v13 v14
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_proj_opaque]:
+    Source: 'src/nbe.rs', lines 6273:4-6284:5 -/
+def nbe.Engine.check_proj_opaque
+  (self : nbe.Engine) (v : nbe.V) :
+  Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
+  := do
+  let v1 ← nbe.Engine.view self
+  let v2 ← nbe.View.val v1 v
+  match v2 with
+  | nbe.Val.Neutral h _ =>
+    match h with
+    | nbe.Head.Proj _ _ s =>
+      let s1 ←
+        nbe.Engine.check_proj_opaque_loop self self.t self.env self.context
+          self.s self.params self.locals self.local_binders self.local_infer
+          self.local_eval self.local_values self.scope self.unsafe_ self.known
+          self.config self.string_expansion_supported self.eager self.native
+          self.wanted self.d self.depth self.depth_limit self.budget
+          self.admission self.in_whnf self.first_trial_env self.trial_evals
+          self.region_at self.region self.dropped_whnf_fps
+          self.region_subst_keys self.closures self.probe self.aborted
+          self.failure v s
+      let v3 ← nbe.Engine.view self
+      let v4 ← nbe.View.val v3 s1
+      match v4 with
+      | nbe.Val.Neutral h1 _ =>
+        match h1 with
+        | nbe.Head.Const c _ c1 =>
+          match c1 with
+          | nbe.Class.Opaque =>
+            let (r, self1) ← nbe.Engine.decl self c
+            match r with
+            | core.result.Result.Ok _ =>
+              _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self1)
+            | core.result.Result.Err e =>
+              _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
+          | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self)
+        | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self)
+      | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self)
+    | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self)
+  | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self)
 
 /-- [leap_kernel::nbe::{impl core::convert::From<&'_0 str> for leap_kernel::nbe::Failure}::from]:
     Source: 'src/nbe.rs', lines 93:4-95:5
@@ -13322,7 +13592,7 @@ def nbe.LookupErr.into_failure
       (toStr "variable outside its pruned environment")
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fail_lookup]:
-    Source: 'src/nbe.rs', lines 2063:4-2066:5 -/
+    Source: 'src/nbe.rs', lines 2067:4-2070:5 -/
 def nbe.Engine.fail_lookup
   (self : nbe.Engine) (err : nbe.LookupErr) :
   Result (nbe.Fail × nbe.Engine)
@@ -13336,7 +13606,7 @@ def nbe.Engine.fail_lookup
 def nbe.ENV_PRUNED : Result Std.U32 := 1#u32 <<< 30#i32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::EnvNode}::is_frame]:
-    Source: 'src/nbe.rs', lines 365:4-367:5 -/
+    Source: 'src/nbe.rs', lines 368:4-370:5 -/
 def nbe.EnvNode.is_frame (self : nbe.EnvNode) : Result Bool := do
   let i ← nbe.ENV_PRUNED
   _root_.Aeneas.Std.Result.ok (Decidable.decide (self.link >= i))
@@ -13354,19 +13624,19 @@ def nbe.ENV_LINK_MASK : Result Std.U32 := do
   i - 1#u32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::EnvNode}::frame_start]:
-    Source: 'src/nbe.rs', lines 381:4-384:5 -/
+    Source: 'src/nbe.rs', lines 384:4-387:5 -/
 def nbe.EnvNode.frame_start (self : nbe.EnvNode) : Result Std.U32 := do
   let i ← nbe.ENV_LINK_MASK
   _root_.Aeneas.Std.Result.ok (self.link &&& i)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::EnvNode}::is_cons]:
-    Source: 'src/nbe.rs', lines 360:4-362:5 -/
+    Source: 'src/nbe.rs', lines 363:4-365:5 -/
 def nbe.EnvNode.is_cons (self : nbe.EnvNode) : Result Bool := do
   let i ← nbe.ENV_PRUNED
   _root_.Aeneas.Std.Result.ok (Decidable.decide (self.link < i))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::EnvNode}::base_env]:
-    Source: 'src/nbe.rs', lines 375:4-378:5 -/
+    Source: 'src/nbe.rs', lines 378:4-381:5 -/
 def nbe.EnvNode.base_env (self : nbe.EnvNode) : Result nbe.EnvId := do
   _root_.Aeneas.Std.Result.ok self.link
 
@@ -13376,14 +13646,14 @@ def nbe.EnvNode.base_env (self : nbe.EnvNode) : Result nbe.EnvId := do
 def nbe.ENV_DENSE : Result Std.U32 := 1#u32 <<< 31#i32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::EnvNode}::is_dense]:
-    Source: 'src/nbe.rs', lines 370:4-372:5 -/
+    Source: 'src/nbe.rs', lines 373:4-375:5 -/
 def nbe.EnvNode.is_dense (self : nbe.EnvNode) : Result Bool := do
   let i ← nbe.ENV_DENSE
   let i1 ← lift (self.link &&& i)
   _root_.Aeneas.Std.Result.ok (i1 != 0#u32)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::lookup]: loop 0:
-    Source: 'src/nbe.rs', lines 1526:8-1556:9 -/
+    Source: 'src/nbe.rs', lines 1530:8-1560:9 -/
 @[rust_loop]
 def nbe.View.lookup_loop
   (self : nbe.View) (t : term.Terms) (s : nbe.Store) (e : env.Environment)
@@ -13469,7 +13739,7 @@ def nbe.View.lookup_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::lookup]:
-    Source: 'src/nbe.rs', lines 1509:4-1557:5 -/
+    Source: 'src/nbe.rs', lines 1513:4-1561:5 -/
 def nbe.View.lookup
   (self : nbe.View) (env1 : nbe.EnvId) (i : Std.U32) :
   Result (core.result.Result nbe.V nbe.LookupErr)
@@ -13531,7 +13801,7 @@ def nbe.EnvId.Insts.CoreCmpPartialEqEnvId.eq
   _root_.Aeneas.Std.Result.ok (Decidable.decide (self = other))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::env_agree]: loop 0:
-    Source: 'src/nbe.rs', lines 1574:12-1592:13 -/
+    Source: 'src/nbe.rs', lines 1578:12-1596:13 -/
 @[rust_loop]
 def nbe.View.env_agree_loop0
   (t : term.Terms) (s : nbe.Store) (e : env.Environment) (k : nbe.Known)
@@ -13626,7 +13896,7 @@ def nbe.View.env_agree_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::env_agree]: loop 1:
-    Source: 'src/nbe.rs', lines 1597:8-1605:5 -/
+    Source: 'src/nbe.rs', lines 1601:8-1609:5 -/
 @[rust_loop]
 def nbe.View.env_agree_loop1
   (self : nbe.View) (t : term.Terms) (s : nbe.Store) (e : env.Environment)
@@ -13678,7 +13948,7 @@ def nbe.View.env_agree_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::env_agree]:
-    Source: 'src/nbe.rs', lines 1563:4-1605:5 -/
+    Source: 'src/nbe.rs', lines 1567:4-1609:5 -/
 def nbe.View.env_agree
   (self : nbe.View) (e1 : nbe.EnvId) (e2 : nbe.EnvId) (bits : Std.U64) :
   Result (core.result.Result Bool nbe.LookupErr)
@@ -13742,7 +14012,7 @@ def nbe.View.env_agree
     | Sum.inr r => _root_.Aeneas.Std.Result.ok r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_closure]:
-    Source: 'src/nbe.rs', lines 6241:4-6265:5 -/
+    Source: 'src/nbe.rs', lines 6243:4-6267:5 -/
 def nbe.Engine.same_closure
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -13819,7 +14089,7 @@ def nbe.Engine.same_closure
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::binds_unused]:
-    Source: 'src/nbe.rs', lines 5684:4-5689:5 -/
+    Source: 'src/nbe.rs', lines 5682:4-5687:5 -/
 def nbe.Engine.binds_unused
   (self : nbe.Engine) (p : nbe.V) : Result (Bool × nbe.Engine) := do
   let v ← nbe.Engine.view self
@@ -13836,16 +14106,6 @@ def nbe.Engine.binds_unused
     let i1 ← lift (i &&& 1#u64)
     _root_.Aeneas.Std.Result.ok (Decidable.decide (i1 = 0#u64), self)
   | _ => _root_.Aeneas.Std.Result.ok (false, self)
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fail]:
-    Source: 'src/nbe.rs', lines 2036:4-2039:5 -/
-def nbe.Engine.fail
-  {T1 : Type _} (coreconvertIntoT1FailureInst : core.convert.Into T1
-  nbe.Failure) (self : nbe.Engine) (failure : T1) :
-  Result (nbe.Fail × nbe.Engine)
-  := do
-  let f ← coreconvertIntoT1FailureInst.into failure
-  _root_.Aeneas.Std.Result.ok ((), { self with failure := (some f) })
 
 /-- [leap_kernel::nbe::diagnostic::{leap_kernel::nbe::Engine<'_0>}::diagnostic_state]:
     Source: 'src/nbe/diagnostic.rs', lines 73:4-81:5 -/
@@ -13883,7 +14143,7 @@ def nbe.diagnostic.Engine.diagnostic'
     })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_error]:
-    Source: 'src/nbe.rs', lines 5590:4-5595:5 -/
+    Source: 'src/nbe.rs', lines 5588:4-5593:5 -/
 def nbe.Engine.projection_error
   (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32) (message : Str) :
   Result (nbe.Fail × nbe.Engine)
@@ -13896,7 +14156,7 @@ def nbe.Engine.projection_error
     (nbe.diagnostic.DiagnosticExpr.Projection s n i) e)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type_expected]:
-    Source: 'src/nbe.rs', lines 5497:4-5501:5 -/
+    Source: 'src/nbe.rs', lines 5495:4-5499:5 -/
 def nbe.Engine.value_type_expected
   (self : nbe.Engine) (source : nbe.V) : Result (nbe.Fail × nbe.Engine) := do
   nbe.diagnostic.Engine.diagnostic' self
@@ -13904,7 +14164,7 @@ def nbe.Engine.value_type_expected
     (nbe.diagnostic.DiagnosticExpr.Value source))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnMut<(&'_5 &'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 5427:22-5427:68 -/
+    Source: 'src/nbe.rs', lines 5425:22-5425:68 -/
 def
   nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut
   (c : nbe.Engine.check_constant.closure_1) (tupled_args : Std.U32) :
@@ -13916,7 +14176,7 @@ def
   _root_.Aeneas.Std.Result.ok (! b, c)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnOnce<(&'_5 &'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5427:22-5427:68 -/
+    Source: 'src/nbe.rs', lines 5425:22-5425:68 -/
 def
   nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once
   (c : nbe.Engine.check_constant.closure_1) (i : Std.U32) : Result Bool := do
@@ -13926,7 +14186,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnOnce<(&'_5 &'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5427:22-5427:68 -/
+    Source: 'src/nbe.rs', lines 5425:22-5425:68 -/
 @[reducible]
 def
   nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool
@@ -13937,7 +14197,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnMut<(&'_5 &'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5427:22-5427:68 -/
+    Source: 'src/nbe.rs', lines 5425:22-5425:68 -/
 @[reducible]
 def
   nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool
@@ -13950,7 +14210,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 5424:17-5424:62 -/
+    Source: 'src/nbe.rs', lines 5422:17-5422:62 -/
 def
   nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut
   (c : nbe.Engine.check_constant.closure) (tupled_args : Std.U32) :
@@ -13962,7 +14222,7 @@ def
   _root_.Aeneas.Std.Result.ok (! b, c)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5424:17-5424:62 -/
+    Source: 'src/nbe.rs', lines 5422:17-5422:62 -/
 def
   nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
   (c : nbe.Engine.check_constant.closure) (i : Std.U32) : Result Bool := do
@@ -13972,7 +14232,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5424:17-5424:62 -/
+    Source: 'src/nbe.rs', lines 5422:17-5422:62 -/
 @[reducible]
 def
   nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool
@@ -13983,7 +14243,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5424:17-5424:62 -/
+    Source: 'src/nbe.rs', lines 5422:17-5422:62 -/
 @[reducible]
 def
   nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool
@@ -13994,42 +14254,6 @@ def
     nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut
 }
 
-/-- [leap_kernel::nbe::{impl core::convert::From<leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::nbe::Failure}::from]:
-    Source: 'src/nbe.rs', lines 83:4-85:5
-    Visibility: public -/
-def nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.from
-  (e : error_ast.Error error.Diagnostic) : Result nbe.Failure := do
-  _root_.Aeneas.Std.Result.ok (nbe.Failure.Error e)
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::convert::From<leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::nbe::Failure}]
-    Source: 'src/nbe.rs', lines 82:0-86:1 -/
-@[reducible]
-def nbe.Failure.Insts.CoreConvertFromErrorDiagnostic : core.convert.From
-  nbe.Failure (error_ast.Error error.Diagnostic) := {
-  «from» := nbe.Failure.Insts.CoreConvertFromErrorDiagnostic.from
-}
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unknown_decl]:
-    Source: 'src/nbe.rs', lines 2107:4-2110:5 -/
-def nbe.Engine.unknown_decl
-  (self : nbe.Engine) (n : Std.U32) : Result (nbe.Fail × nbe.Engine) := do
-  let error1 ← env.Environment.unknown_constant self.env n
-  nbe.Engine.fail (core.convert.IntoFrom
-    nbe.Failure.Insts.CoreConvertFromErrorDiagnostic) self error1
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::decl]:
-    Source: 'src/nbe.rs', lines 2098:4-2103:5 -/
-def nbe.Engine.decl
-  (self : nbe.Engine) (n : Std.U32) :
-  Result ((core.result.Result env.Decl nbe.Fail) × nbe.Engine)
-  := do
-  let o ← env.Environment.get_opt self.env n
-  match o with
-  | none =>
-    let (f, self1) ← nbe.Engine.unknown_decl self n
-    _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self1)
-  | some d => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok d, self)
-
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::names]:
     Source: 'src/env.rs', lines 341:4-343:5 -/
 def env.Environment.impl.names
@@ -14039,7 +14263,7 @@ def env.Environment.impl.names
   _root_.Aeneas.Std.Result.ok self.names
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::name]:
-    Source: 'src/nbe.rs', lines 1437:4-1439:5 -/
+    Source: 'src/nbe.rs', lines 1441:4-1443:5 -/
 def nbe.View.name (self : nbe.View) (n : Std.U32) : Result Str := do
   let a ← env.Environment.impl.names self.env
   let i ← lift (UScalar.cast .Usize n)
@@ -14236,7 +14460,7 @@ def error.universe_arity
     error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant]:
-    Source: 'src/nbe.rs', lines 5395:4-5433:5 -/
+    Source: 'src/nbe.rs', lines 5393:4-5431:5 -/
 def nbe.Engine.check_constant
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
   Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
@@ -14362,7 +14586,7 @@ def nbe.Engine.check_constant
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2411:39-2411:76 -/
+    Source: 'src/nbe.rs', lines 2415:39-2415:76 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once
   (c : nbe.Engine.neutral_apply_slice_inner.closure_2) (tupled_args : nbe.V) :
@@ -14372,7 +14596,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (i < c))
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2411:39-2411:76 -/
+    Source: 'src/nbe.rs', lines 2415:39-2415:76 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
@@ -14383,17 +14607,17 @@ def
 }
 
 /-- [leap_kernel::nbe::neu_hash_args::K]
-    Source: 'src/nbe.rs', lines 304:4-304:41 -/
+    Source: 'src/nbe.rs', lines 307:4-307:41 -/
 @[global_simps, irreducible]
 def nbe.neu_hash_args.K : Std.U64 := 5871781006564002453#u64
 
 /-- [leap_kernel::nbe::head_hash::K]
-    Source: 'src/nbe.rs', lines 292:4-292:41 -/
+    Source: 'src/nbe.rs', lines 294:4-294:41 -/
 @[global_simps, irreducible]
 def nbe.head_hash.K : Std.U64 := 5871781006564002453#u64
 
 /-- [leap_kernel::nbe::head_hash]:
-    Source: 'src/nbe.rs', lines 291:0-300:1 -/
+    Source: 'src/nbe.rs', lines 293:0-303:1 -/
 def nbe.head_hash (head : nbe.Head) : Result Std.U64 := do
   match head with
   | nbe.Head.Var lvl ty =>
@@ -14413,6 +14637,11 @@ def nbe.head_hash (head : nbe.Head) : Result Std.U64 := do
     let i1 ← lift (core.num.U64.wrapping_mul a nbe.head_hash.K)
     let i2 ← lift (i1 ^^^ b)
     _root_.Aeneas.Std.Result.ok (core.num.U64.wrapping_mul i2 nbe.head_hash.K)
+  | nbe.Head.Stuck f =>
+    let a ← table.pack 5#u32 f
+    let i ← lift (core.num.U64.wrapping_mul a nbe.head_hash.K)
+    let i1 ← lift (i ^^^ 0#u64)
+    _root_.Aeneas.Std.Result.ok (core.num.U64.wrapping_mul i1 nbe.head_hash.K)
   | nbe.Head.Const n l _ =>
     let a ← table.pack 4#u32 n
     let b ← lift (core.convert.num.FromU64U32.from l)
@@ -14421,7 +14650,7 @@ def nbe.head_hash (head : nbe.Head) : Result Std.U64 := do
     _root_.Aeneas.Std.Result.ok (core.num.U64.wrapping_mul i1 nbe.head_hash.K)
 
 /-- [leap_kernel::nbe::neu_hash_args]: loop 0:
-    Source: 'src/nbe.rs', lines 306:4-308:5 -/
+    Source: 'src/nbe.rs', lines 309:4-311:5 -/
 @[rust_loop]
 def nbe.neu_hash_args_loop
   (iter : core.slice.iter.Iter nbe.V) (h : Std.U64) : Result Std.U64 := do
@@ -14437,7 +14666,7 @@ def nbe.neu_hash_args_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::neu_hash_args]:
-    Source: 'src/nbe.rs', lines 303:0-310:1 -/
+    Source: 'src/nbe.rs', lines 306:0-313:1 -/
 def nbe.neu_hash_args
   (head : nbe.Head) (args : Slice nbe.V) : Result Std.U32 := do
   let i ← nbe.head_hash head
@@ -14453,7 +14682,7 @@ def nbe.neu_hash_args
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 i4)
 
 /-- [leap_kernel::nbe::neu_hash_of]:
-    Source: 'src/nbe.rs', lines 326:0-335:1 -/
+    Source: 'src/nbe.rs', lines 329:0-338:1 -/
 def nbe.neu_hash_of
   (vals : Slice nbe.Slot) (spines : Slice nbe.Spine) (spine_args : Slice nbe.V)
   (v : nbe.V) :
@@ -14474,7 +14703,7 @@ def nbe.neu_hash_of
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call]:
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2412:22-2412:71 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnTupleVU32.call
   (c : nbe.Engine.neutral_apply_slice_inner.closure_1) (tupled_args : nbe.V) :
@@ -14487,7 +14716,7 @@ def
   nbe.neu_hash_of s s1 s2 tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2412:22-2412:71 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32.call_mut
   (state : nbe.Engine.neutral_apply_slice_inner.closure_1) (args : nbe.V) :
@@ -14499,7 +14728,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2412:22-2412:71 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32.call_once
   (c : nbe.Engine.neutral_apply_slice_inner.closure_1) (v : nbe.V) :
@@ -14511,7 +14740,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2412:22-2412:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32
@@ -14522,7 +14751,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2412:22-2412:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32
@@ -14535,7 +14764,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2412:22-2412:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnTupleVU32
@@ -14557,7 +14786,7 @@ impl_def nbe.Head.Insts.CoreCmpPartialEqHead : core.cmp.PartialEq nbe.Head
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}::call]:
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2397:22-2411:9 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnTupleVBool.call
   (c : nbe.Engine.neutral_apply_slice_inner.closure) (tupled_args : nbe.V) :
@@ -14610,7 +14839,7 @@ def
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2397:22-2411:9 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
   (state : nbe.Engine.neutral_apply_slice_inner.closure) (args : nbe.V) :
@@ -14622,7 +14851,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}::call_once]:
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2397:22-2411:9 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnOnceTupleVBool.call_once
   (c : nbe.Engine.neutral_apply_slice_inner.closure) (v : nbe.V) :
@@ -14634,7 +14863,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}]
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2397:22-2411:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnOnceTupleVBool
@@ -14645,7 +14874,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}]
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2397:22-2411:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnMutTupleVBool
@@ -14658,7 +14887,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}]
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2397:22-2411:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnTupleVBool
@@ -14671,7 +14900,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2333:38-2333:75 -/
+    Source: 'src/nbe.rs', lines 2337:38-2337:75 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once
   (c : nbe.Engine.neutral_apply_head_inner.closure_2) (tupled_args : nbe.V) :
@@ -14681,7 +14910,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (i < c))
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2333:38-2333:75 -/
+    Source: 'src/nbe.rs', lines 2337:38-2337:75 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
@@ -14692,7 +14921,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call]:
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2334:22-2334:71 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnTupleVU32.call
   (c : nbe.Engine.neutral_apply_head_inner.closure_1) (tupled_args : nbe.V) :
@@ -14705,7 +14934,7 @@ def
   nbe.neu_hash_of s s1 s2 tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2334:22-2334:71 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32.call_mut
   (state : nbe.Engine.neutral_apply_head_inner.closure_1) (args : nbe.V) :
@@ -14717,7 +14946,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2334:22-2334:71 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32.call_once
   (c : nbe.Engine.neutral_apply_head_inner.closure_1) (v : nbe.V) :
@@ -14729,7 +14958,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2334:22-2334:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32
@@ -14740,7 +14969,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2334:22-2334:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32
@@ -14753,7 +14982,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2334:22-2334:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnTupleVU32
@@ -14778,7 +15007,7 @@ impl_def Slice.Insts.CoreCmpPartialEqSlice {T : Type _} {U : Type _}
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}::call]:
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2321:22-2333:9 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnTupleVBool.call
   (c : nbe.Engine.neutral_apply_head_inner.closure) (tupled_args : nbe.V) :
@@ -14816,7 +15045,7 @@ def
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2321:22-2333:9 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
   (state : nbe.Engine.neutral_apply_head_inner.closure) (args : nbe.V) :
@@ -14828,7 +15057,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}::call_once]:
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2321:22-2333:9 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnOnceTupleVBool.call_once
   (c : nbe.Engine.neutral_apply_head_inner.closure) (v : nbe.V) :
@@ -14840,7 +15069,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}]
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2321:22-2333:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnOnceTupleVBool
@@ -14851,7 +15080,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}]
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2321:22-2333:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnMutTupleVBool
@@ -14864,7 +15093,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}]
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2321:22-2333:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnTupleVBool
@@ -14874,19 +15103,6 @@ def
     nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnMutTupleVBool
   call :=
     nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnTupleVBool.call
-}
-
-/-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::V}::clone]:
-    Source: 'src/nbe.rs', lines 153:9-153:14
-    Visibility: public -/
-def nbe.V.Insts.CoreCloneClone.clone (self : nbe.V) : Result nbe.V := do
-  _root_.Aeneas.Std.Result.ok self
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::V}]
-    Source: 'src/nbe.rs', lines 153:9-153:14 -/
-@[reducible]
-def nbe.V.Insts.CoreCloneClone : core.clone.Clone nbe.V := {
-  clone := nbe.V.Insts.CoreCloneClone.clone
 }
 
 /-- [leap_kernel::nbe::env_index::{leap_kernel::nbe::env_index::IdIndex<T>}::widen]: loop 0:
@@ -15179,13 +15395,6 @@ def nbe.env_index.IdIndex.get
     nbe.env_index.IdIndex.get_loop NonZeroIdInst
       coreopsfunctionFnT1TupleTBoolInst self hash «matches» mask tag i3
 
-/-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::V}]
-    Source: 'src/nbe.rs', lines 153:16-153:20 -/
-@[reducible]
-def nbe.V.Insts.CoreMarkerCopy : core.marker.Copy nbe.V := {
-  cloneInst := nbe.V.Insts.CoreCloneClone
-}
-
 /-- [leap_kernel::nbe::env_index::{impl leap_kernel::nbe::env_index::NonZeroId for leap_kernel::nbe::V}::from_raw]:
     Source: 'src/nbe/env_index.rs', lines 32:4-34:5 -/
 def nbe.V.Insts.Leap_kernelNbeEnv_indexNonZeroId.from_raw
@@ -15209,7 +15418,7 @@ def nbe.V.Insts.Leap_kernelNbeEnv_indexNonZeroId : nbe.env_index.NonZeroId
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner]:
-    Source: 'src/nbe.rs', lines 2311:4-2365:5 -/
+    Source: 'src/nbe.rs', lines 2315:4-2369:5 -/
 def nbe.Engine.neutral_apply_head_inner
   (self : nbe.Engine) (scratch : Bool) (head : nbe.Head) (args : Slice nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -15333,7 +15542,7 @@ def nbe.Engine.neutral_apply_head_inner
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_scratch]:
-    Source: 'src/nbe.rs', lines 2306:4-2308:5 -/
+    Source: 'src/nbe.rs', lines 2310:4-2312:5 -/
 def nbe.Engine.neutral_apply_head_scratch
   (self : nbe.Engine) (head : nbe.Head) (args : Slice nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -15341,7 +15550,7 @@ def nbe.Engine.neutral_apply_head_scratch
   nbe.Engine.neutral_apply_head_inner self true head args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head]:
-    Source: 'src/nbe.rs', lines 2297:4-2302:5 -/
+    Source: 'src/nbe.rs', lines 2301:4-2306:5 -/
 def nbe.Engine.neutral_apply_head
   (self : nbe.Engine) (head : nbe.Head) (args : Slice nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -15352,12 +15561,12 @@ def nbe.Engine.neutral_apply_head
   else nbe.Engine.neutral_apply_head_inner self false head args
 
 /-- [leap_kernel::nbe::neu_hash_parts::K]
-    Source: 'src/nbe.rs', lines 314:4-314:41 -/
+    Source: 'src/nbe.rs', lines 317:4-317:41 -/
 @[global_simps, irreducible]
 def nbe.neu_hash_parts.K : Std.U64 := 5871781006564002453#u64
 
 /-- [leap_kernel::nbe::neu_hash_parts]: loop 0:
-    Source: 'src/nbe.rs', lines 316:4-318:5 -/
+    Source: 'src/nbe.rs', lines 319:4-321:5 -/
 @[rust_loop]
 def nbe.neu_hash_parts_loop0
   (iter : core.slice.iter.Iter nbe.V) (h : Std.U64) : Result Std.U64 := do
@@ -15373,7 +15582,7 @@ def nbe.neu_hash_parts_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::neu_hash_parts]: loop 1:
-    Source: 'src/nbe.rs', lines 319:4-321:5 -/
+    Source: 'src/nbe.rs', lines 322:4-324:5 -/
 @[rust_loop]
 def nbe.neu_hash_parts_loop1
   (iter : core.slice.iter.Iter nbe.V) (h : Std.U64) : Result Std.U64 := do
@@ -15389,7 +15598,7 @@ def nbe.neu_hash_parts_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::neu_hash_parts]:
-    Source: 'src/nbe.rs', lines 313:0-323:1 -/
+    Source: 'src/nbe.rs', lines 316:0-326:1 -/
 def nbe.neu_hash_parts
   (head : nbe.Head) («prefix» : Slice nbe.V) (extra : Slice nbe.V) :
   Result Std.U32
@@ -15413,7 +15622,7 @@ def nbe.neu_hash_parts
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 i6)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner]:
-    Source: 'src/nbe.rs', lines 2381:4-2446:5 -/
+    Source: 'src/nbe.rs', lines 2385:4-2450:5 -/
 def nbe.Engine.neutral_apply_slice_inner
   (self : nbe.Engine) (scratch : Bool) (head : nbe.Head) (prefix_sp : Std.U32)
   (extra : Slice nbe.V) :
@@ -15564,7 +15773,7 @@ def nbe.Engine.neutral_apply_slice_inner
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_scratch]:
-    Source: 'src/nbe.rs', lines 2376:4-2378:5 -/
+    Source: 'src/nbe.rs', lines 2380:4-2382:5 -/
 def nbe.Engine.neutral_apply_slice_scratch
   (self : nbe.Engine) (head : nbe.Head) (prefix_sp : Std.U32)
   (extra : Slice nbe.V) :
@@ -15573,7 +15782,7 @@ def nbe.Engine.neutral_apply_slice_scratch
   nbe.Engine.neutral_apply_slice_inner self true head prefix_sp extra
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice]:
-    Source: 'src/nbe.rs', lines 2367:4-2372:5 -/
+    Source: 'src/nbe.rs', lines 2371:4-2376:5 -/
 def nbe.Engine.neutral_apply_slice
   (self : nbe.Engine) (head : nbe.Head) (prefix_sp : Std.U32)
   (extra : Slice nbe.V) :
@@ -15585,7 +15794,7 @@ def nbe.Engine.neutral_apply_slice
   else nbe.Engine.neutral_apply_slice_inner self false head prefix_sp extra
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class::{impl core::ops::function::FnOnce<(&'_4 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_5 leap_kernel::env::Kind> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class::{closure#1}<'v, 'a, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 1462:43-1462:54 -/
+    Source: 'src/nbe.rs', lines 1466:43-1466:54 -/
 def
   nbe.View.class.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once
   (_ : nbe.View.class.closure_1) (tupled_args : alloc.sync.Arc env.Decl) :
@@ -15595,7 +15804,7 @@ def
   _root_.Aeneas.Std.Result.ok d.kind
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class::{impl core::ops::function::FnOnce<(&'_4 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_5 leap_kernel::env::Kind> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class::{closure#1}<'v, 'a, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 1462:43-1462:54 -/
+    Source: 'src/nbe.rs', lines 1466:43-1466:54 -/
 @[reducible]
 def
   nbe.View.class.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind
@@ -15606,7 +15815,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class::{impl core::ops::function::FnOnce<(&'_4 leap_kernel::env::DeclMeta,), u8> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class::{closure}<'v, 'a, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 1451:66-1451:77 -/
+    Source: 'src/nbe.rs', lines 1455:66-1455:77 -/
 def
   nbe.View.class.closure.Insts.CoreOpsFunctionFnOnceTupleShared2DeclMetaU8.call_once
   (_ : nbe.View.class.closure) (tupled_args : env.DeclMeta) :
@@ -15615,7 +15824,7 @@ def
   _root_.Aeneas.Std.Result.ok tupled_args.class
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class::{impl core::ops::function::FnOnce<(&'_4 leap_kernel::env::DeclMeta,), u8> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class::{closure}<'v, 'a, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 1451:66-1451:77 -/
+    Source: 'src/nbe.rs', lines 1455:66-1455:77 -/
 @[reducible]
 def nbe.View.class.closure.Insts.CoreOpsFunctionFnOnceTupleShared2DeclMetaU8 :
   core.ops.function.FnOnce nbe.View.class.closure env.DeclMeta Std.U8 := {
@@ -15632,7 +15841,7 @@ def env.Environment.impl.decls
   _root_.Aeneas.Std.Result.ok (alloc.sync.Arc.deref self.decls)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::class]:
-    Source: 'src/nbe.rs', lines 1449:4-1475:5 -/
+    Source: 'src/nbe.rs', lines 1453:4-1479:5 -/
 def nbe.View.class (self : nbe.View) (n : Std.U32) : Result nbe.Class := do
   let b ← core.slice.Slice.is_empty self.decl_meta
   if b
@@ -15694,21 +15903,8 @@ def nbe.View.class (self : nbe.View) (n : Std.U32) : Result nbe.Class := do
     | 7#uscalar => _root_.Aeneas.Std.Result.ok nbe.Class.QuotMk
     | _ => _root_.Aeneas.Std.Result.ok nbe.Class.Opaque
 
-/-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::V}::default]:
-    Source: 'src/nbe.rs', lines 153:67-153:74
-    Visibility: public -/
-def nbe.V.Insts.CoreDefaultDefault.default : Result nbe.V := do
-  _root_.Aeneas.Std.Result.ok (core.default.DefaultU32.default)
-
-/-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::V}]
-    Source: 'src/nbe.rs', lines 153:67-153:74 -/
-@[reducible]
-def nbe.V.Insts.CoreDefaultDefault : core.default.Default nbe.V := {
-  default := nbe.V.Insts.CoreDefaultDefault.default
-}
-
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_head]:
-    Source: 'src/nbe/region.rs', lines 1380:4-1386:5 -/
+    Source: 'src/nbe/region.rs', lines 1393:4-1399:5 -/
 def nbe.region.Engine.insert_head
   (self : nbe.Engine) (key : Std.U64) (v : nbe.V) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -15729,7 +15925,7 @@ def nbe.region.Engine.insert_head
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_head]:
-    Source: 'src/nbe/region.rs', lines 1367:4-1377:5 -/
+    Source: 'src/nbe/region.rs', lines 1380:4-1390:5 -/
 def nbe.region.Engine.lookup_head
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ←
@@ -15818,7 +16014,7 @@ def env.Environment.contains_decl
       o2 ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constant]:
-    Source: 'src/nbe.rs', lines 2273:4-2287:5 -/
+    Source: 'src/nbe.rs', lines 2277:4-2291:5 -/
 def nbe.Engine.constant
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
   Result (nbe.V × nbe.Engine)
@@ -15840,7 +16036,7 @@ def nbe.Engine.constant
   | some v => _root_.Aeneas.Std.Result.ok (v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_function_expected]:
-    Source: 'src/nbe.rs', lines 5117:4-5128:5 -/
+    Source: 'src/nbe.rs', lines 5113:4-5124:5 -/
 def nbe.Engine.major_function_expected
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (args : Slice nbe.V) :
   Result (nbe.Fail × nbe.Engine)
@@ -15871,7 +16067,7 @@ def nbe.Engine.major_function_expected
       (nbe.diagnostic.DiagnosticExpr.Value value) e)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::positive_under]: loop 0:
-    Source: 'src/nbe.rs', lines 4986:16-4995:5 -/
+    Source: 'src/nbe.rs', lines 4982:16-4991:5 -/
 @[rust_loop]
 def nbe.Engine.positive_under_loop
   (params : Slice Std.U32) (args : Slice Std.U32) (s : nbe.Store) (p : Std.U32)
@@ -15894,7 +16090,7 @@ def nbe.Engine.positive_under_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::positive_under]:
-    Source: 'src/nbe.rs', lines 4978:4-4995:5 -/
+    Source: 'src/nbe.rs', lines 4974:4-4991:5 -/
 def nbe.Engine.positive_under
   (self : nbe.Engine) (l : Std.U32) (params : Slice Std.U32)
   (args : Slice Std.U32) :
@@ -15922,7 +16118,7 @@ def nbe.Engine.positive_under
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::positive_instance]:
-    Source: 'src/nbe.rs', lines 4969:4-4975:5 -/
+    Source: 'src/nbe.rs', lines 4965:4-4971:5 -/
 def nbe.Engine.positive_instance
   (self : nbe.Engine) (l : Std.U32) (params : Slice Std.U32)
   (levels : nbe.List) :
@@ -15940,7 +16136,7 @@ def nbe.Engine.positive_instance
     nbe.Engine.positive_under self l params s1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{impl core::ops::function::FnMut<(&'_4 &'_2 leap_kernel::env::Rule,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{closure}<'a, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/nbe.rs', lines 4872:43-4872:58 -/
+    Source: 'src/nbe.rs', lines 4868:43-4868:58 -/
 def
   nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnMutTupleShared3Shared1RuleBool.call_mut
   (c : nbe.Engine.iota.closure) (tupled_args : env.Rule) :
@@ -15949,7 +16145,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.ctor = c), c)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{impl core::ops::function::FnOnce<(&'_4 &'_2 leap_kernel::env::Rule,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 4872:43-4872:58 -/
+    Source: 'src/nbe.rs', lines 4868:43-4868:58 -/
 def
   nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnOnceTupleShared3Shared1RuleBool.call_once
   (c : nbe.Engine.iota.closure) (r : env.Rule) : Result Bool := do
@@ -15959,7 +16155,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{impl core::ops::function::FnOnce<(&'_4 &'_2 leap_kernel::env::Rule,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 4872:43-4872:58 -/
+    Source: 'src/nbe.rs', lines 4868:43-4868:58 -/
 @[reducible]
 def
   nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnOnceTupleShared3Shared1RuleBool
@@ -15969,7 +16165,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{impl core::ops::function::FnMut<(&'_4 &'_2 leap_kernel::env::Rule,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 4872:43-4872:58 -/
+    Source: 'src/nbe.rs', lines 4868:43-4868:58 -/
 @[reducible]
 def
   nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnMutTupleShared3Shared1RuleBool
@@ -15981,7 +16177,7 @@ def
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::set_whnf]:
-    Source: 'src/nbe/region.rs', lines 341:4-352:5 -/
+    Source: 'src/nbe/region.rs', lines 346:4-357:5 -/
 def nbe.region.Engine.set_whnf
   (self : nbe.Engine) (v : nbe.V) (out : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -16023,7 +16219,7 @@ def nbe.region.Engine.set_whnf
       _root_.Aeneas.Std.Result.ok { self with s := { self.s with vals := v1 } }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::set_red]:
-    Source: 'src/nbe/region.rs', lines 331:4-338:5 -/
+    Source: 'src/nbe/region.rs', lines 336:4-343:5 -/
 def nbe.region.Engine.set_red
   (self : nbe.Engine) (v : nbe.V) (red : Std.U32) : Result nbe.Engine := do
   match self.region with
@@ -16047,7 +16243,7 @@ def nbe.region.Engine.set_red
       _root_.Aeneas.Std.Result.ok { self with s := { self.s with vals := v1 } }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::finish_increment_pending]: loop 0:
-    Source: 'src/nbe.rs', lines 4799:8-4808:9 -/
+    Source: 'src/nbe.rs', lines 4776:8-4785:9 -/
 @[rust_loop]
 def nbe.Engine.finish_increment_pending_loop
   (pending : alloc.vec.Vec (nbe.V × nbe.V)) (e : nbe.Engine)
@@ -16079,7 +16275,7 @@ def nbe.Engine.finish_increment_pending_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::finish_increment_pending]:
-    Source: 'src/nbe.rs', lines 4797:4-4810:5 -/
+    Source: 'src/nbe.rs', lines 4774:4-4787:5 -/
 def nbe.Engine.finish_increment_pending
   (self : nbe.Engine) (number : num_bigint.biguint.BigUint)
   («by» : num_bigint.biguint.BigUint) (pending : alloc.vec.Vec (nbe.V × nbe.V))
@@ -16092,7 +16288,7 @@ def nbe.Engine.finish_increment_pending
   nbe.Engine.finish_increment_pending_loop pending self number «by» one
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands::{impl core::ops::function::FnOnce<(num_bigint::biguint::BigUint,), (num_bigint::biguint::BigUint, num_bigint::biguint::BigUint)> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands::{closure}<'a, '_1>}::call_once]:
-    Source: 'src/nbe.rs', lines 4605:34-4605:44 -/
+    Source: 'src/nbe.rs', lines 4582:34-4582:44 -/
 def
   nbe.Engine.native_operands.closure.Insts.CoreOpsFunctionFnOnceTupleBigUintPairBigUintBigUint.call_once
   (c : nbe.Engine.native_operands.closure)
@@ -16102,7 +16298,7 @@ def
   _root_.Aeneas.Std.Result.ok (c, tupled_args)
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands::{impl core::ops::function::FnOnce<(num_bigint::biguint::BigUint,), (num_bigint::biguint::BigUint, num_bigint::biguint::BigUint)> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands::{closure}<'a, '_1>}]
-    Source: 'src/nbe.rs', lines 4605:34-4605:44 -/
+    Source: 'src/nbe.rs', lines 4582:34-4582:44 -/
 @[reducible]
 def
   nbe.Engine.native_operands.closure.Insts.CoreOpsFunctionFnOnceTupleBigUintPairBigUintBigUint
@@ -16114,7 +16310,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::push_closed_frame]: loop 0:
-    Source: 'src/nbe.rs', lines 1801:8-1803:9 -/
+    Source: 'src/nbe.rs', lines 1805:8-1807:9 -/
 @[rust_loop]
 def nbe.View.push_closed_frame_loop
   (iter : core.slice.iter.Iter nbe.V) (todo : alloc.vec.Vec (nbe.V × Bool)) :
@@ -16129,7 +16325,7 @@ def nbe.View.push_closed_frame_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::push_closed_frame]:
-    Source: 'src/nbe.rs', lines 1798:4-1804:5 -/
+    Source: 'src/nbe.rs', lines 1802:4-1808:5 -/
 def nbe.View.push_closed_frame
   (self : nbe.View) (start : Std.U32) (mask : Std.U64)
   (todo : alloc.vec.Vec (nbe.V × Bool)) :
@@ -16147,7 +16343,7 @@ def nbe.View.push_closed_frame
   nbe.View.push_closed_frame_loop iter todo
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::push_env_values]: loop 1:
-    Source: 'src/nbe.rs', lines 1780:20-1782:21 -/
+    Source: 'src/nbe.rs', lines 1784:20-1786:21 -/
 @[rust_loop]
 def nbe.View.push_env_values_loop0_loop0
   (iter : core.slice.iter.Iter nbe.V) (todo : alloc.vec.Vec (nbe.V × Bool)) :
@@ -16162,7 +16358,7 @@ def nbe.View.push_env_values_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::push_env_values]: loop 0:
-    Source: 'src/nbe.rs', lines 1774:14-1795:5 -/
+    Source: 'src/nbe.rs', lines 1778:14-1799:5 -/
 @[rust_loop]
 def nbe.View.push_env_values_loop0
   (self : nbe.View) (t : term.Terms) (s : nbe.Store) (e : env.Environment)
@@ -16215,7 +16411,7 @@ def nbe.View.push_env_values_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::push_env_values]:
-    Source: 'src/nbe.rs', lines 1773:4-1795:5 -/
+    Source: 'src/nbe.rs', lines 1777:4-1799:5 -/
 @[reducible]
 def nbe.View.push_env_values
   (self : nbe.View) (e : nbe.EnvId) (todo : alloc.vec.Vec (nbe.V × Bool)) :
@@ -16224,7 +16420,7 @@ def nbe.View.push_env_values
   nbe.View.push_env_values_loop0 self self.t self.s self.env self.known e todo
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::push_spine_args]: loop 0:
-    Source: 'src/nbe.rs', lines 1767:8-1769:9 -/
+    Source: 'src/nbe.rs', lines 1771:8-1773:9 -/
 @[rust_loop]
 def nbe.View.push_spine_args_loop
   (iter : core.slice.iter.Iter nbe.V) (todo : alloc.vec.Vec (nbe.V × Bool)) :
@@ -16239,7 +16435,7 @@ def nbe.View.push_spine_args_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::push_spine_args]:
-    Source: 'src/nbe.rs', lines 1766:4-1770:5 -/
+    Source: 'src/nbe.rs', lines 1770:4-1774:5 -/
 def nbe.View.push_spine_args
   (self : nbe.View) (sp : Std.U32) (todo : alloc.vec.Vec (nbe.V × Bool)) :
   Result (alloc.vec.Vec (nbe.V × Bool))
@@ -16250,7 +16446,7 @@ def nbe.View.push_spine_args
   nbe.View.push_spine_args_loop iter todo
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::closed_loop]: loop 0:
-    Source: 'src/nbe.rs', lines 4557:8-4593:5 -/
+    Source: 'src/nbe.rs', lines 4534:8-4570:5 -/
 @[rust_loop]
 def nbe.Engine.closed_loop_loop
   (self : nbe.Engine) (todo : alloc.vec.Vec (nbe.V × Bool)) (t : term.Terms)
@@ -16363,11 +16559,17 @@ def nbe.Engine.closed_loop_loop
               | Sum.inl p1 =>
                 let (todo2, head) := p1
                 let todo3 ← alloc.vec.Vec.push todo2 (v5, true)
-                let todo4 ←
+                let s4 ←
                   match head with
-                  | nbe.Head.Proj _ _ s4 =>
-                    alloc.vec.Vec.push todo3 (s4, false)
-                  | _ => _root_.Aeneas.Std.Result.ok todo3
+                  | nbe.Head.Proj _ _ s5 =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inl s5)
+                  | nbe.Head.Stuck s5 =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inl s5)
+                  | _ => _root_.Aeneas.Std.Result.ok (Sum.inr todo3)
+                let todo4 ←
+                  match s4 with
+                  | Sum.inl s5 => alloc.vec.Vec.push todo3 (s5, false)
+                  | Sum.inr v8 => _root_.Aeneas.Std.Result.ok v8
                 let v8 ←
                   nbe.Engine.view
                     {
@@ -16562,7 +16764,7 @@ def nbe.Engine.closed_loop_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::closed_loop]:
-    Source: 'src/nbe.rs', lines 4555:4-4593:5 -/
+    Source: 'src/nbe.rs', lines 4532:4-4570:5 -/
 def nbe.Engine.closed_loop
   (self : nbe.Engine) (root : nbe.V) : Result (Bool × nbe.Engine) := do
   let y ←
@@ -16581,7 +16783,7 @@ def nbe.Engine.closed_loop
   _root_.Aeneas.Std.Result.ok (b, { self with s })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::closed]:
-    Source: 'src/nbe.rs', lines 4546:4-4552:5 -/
+    Source: 'src/nbe.rs', lines 4523:4-4529:5 -/
 def nbe.Engine.closed
   (self : nbe.Engine) (root : nbe.V) : Result (Bool × nbe.Engine) := do
   let s := alloc.vec.Vec.deref self.s.closed
@@ -16661,7 +16863,7 @@ def limits.Budget.beat
         { self with left := i, cancel := ct })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::heartbeat]:
-    Source: 'src/nbe.rs', lines 4506:4-4511:5 -/
+    Source: 'src/nbe.rs', lines 4483:4-4488:5 -/
 def nbe.Engine.heartbeat
   (self : nbe.Engine) :
   Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
@@ -16679,7 +16881,7 @@ def nbe.Engine.heartbeat
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::charge_probe]:
-    Source: 'src/nbe.rs', lines 4491:4-4501:5 -/
+    Source: 'src/nbe.rs', lines 4468:4-4478:5 -/
 def nbe.Engine.charge_probe
   (self : nbe.Engine) :
   Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
@@ -16708,13 +16910,13 @@ def nbe.Engine.charge_probe
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure#1}<'a, '_1>}::call_once]:
-    Source: 'src/nbe.rs', lines 4484:40-4484:47 -/
+    Source: 'src/nbe.rs', lines 4461:40-4461:47 -/
 def nbe.Engine.step.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32.call_once
   (_ : nbe.Engine.step.closure_1) (tupled_args : nbe.V) : Result Std.U32 := do
   _root_.Aeneas.Std.Result.ok tupled_args
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure#1}<'a, '_1>}]
-    Source: 'src/nbe.rs', lines 4484:40-4484:47 -/
+    Source: 'src/nbe.rs', lines 4461:40-4461:47 -/
 @[reducible]
 def nbe.Engine.step.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32 :
   core.ops.function.FnOnce nbe.Engine.step.closure_1 nbe.V Std.U32 := {
@@ -16723,7 +16925,7 @@ def nbe.Engine.step.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32 :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 4319:34-4319:60 -/
+    Source: 'src/nbe.rs', lines 4297:34-4297:60 -/
 def
   nbe.Engine.can_reclaim.closure.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once
   (c : nbe.Engine.can_reclaim.closure) (tupled_args : nbe.V) :
@@ -16733,7 +16935,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (i < c))
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 4319:34-4319:60 -/
+    Source: 'src/nbe.rs', lines 4297:34-4297:60 -/
 @[reducible]
 def nbe.Engine.can_reclaim.closure.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
   : core.ops.function.FnOnce nbe.Engine.can_reclaim.closure nbe.V Bool := {
@@ -16742,7 +16944,7 @@ def nbe.Engine.can_reclaim.closure.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim]:
-    Source: 'src/nbe.rs', lines 4318:4-4321:5 -/
+    Source: 'src/nbe.rs', lines 4296:4-4299:5 -/
 def nbe.Engine.can_reclaim
   (self : nbe.Engine) (start : Std.Usize)
   (result : core.result.Result nbe.V nbe.Fail) :
@@ -16764,7 +16966,7 @@ def nbe.Engine.can_reclaim
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::spine]:
-    Source: 'src/nbe.rs', lines 1477:4-1482:5 -/
+    Source: 'src/nbe.rs', lines 1481:4-1486:5 -/
 def nbe.View.spine
   (self : nbe.View) (v : nbe.V) : Result (nbe.Head × Std.U32) := do
   let v1 ← nbe.View.val self v
@@ -16773,7 +16975,7 @@ def nbe.View.spine
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply]:
-    Source: 'src/nbe.rs', lines 2449:4-2452:5 -/
+    Source: 'src/nbe.rs', lines 2453:4-2456:5 -/
 def nbe.Engine.neutral_apply
   (self : nbe.Engine) (f : nbe.V) (a : nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -16864,7 +17066,7 @@ def Slice.Insts.CoreCmpEq {T : Type _} (cmpEqInst : core.cmp.Eq T) :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::list]:
-    Source: 'src/nbe.rs', lines 2174:4-2213:5 -/
+    Source: 'src/nbe.rs', lines 2178:4-2217:5 -/
 def nbe.Engine.list
   (self : nbe.Engine) (levels : Slice Std.U32) :
   Result (nbe.List × nbe.Engine)
@@ -16985,7 +17187,7 @@ def nbe.Engine.list
       | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::named]:
-    Source: 'src/nbe.rs', lines 2289:4-2292:5 -/
+    Source: 'src/nbe.rs', lines 2293:4-2296:5 -/
 def nbe.Engine.named
   (self : nbe.Engine) (n : Std.U32) (levels : Slice Std.U32) :
   Result (nbe.V × nbe.Engine)
@@ -17102,7 +17304,7 @@ def synthetic.require
     (env1, text)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::known]:
-    Source: 'src/nbe.rs', lines 2113:4-2123:5 -/
+    Source: 'src/nbe.rs', lines 2117:4-2127:5 -/
 def nbe.Engine.impl.known
   (self : nbe.Engine) (n : Option Std.U32) (what : Str) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -17131,7 +17333,7 @@ def nbe.Engine.impl.known
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nat_value]:
-    Source: 'src/nbe.rs', lines 1441:4-1446:5 -/
+    Source: 'src/nbe.rs', lines 1445:4-1450:5 -/
 def nbe.View.nat_value
   (self : nbe.View) (v : nbe.V) :
   Result (Option num_bigint.biguint.BigUint)
@@ -17148,7 +17350,7 @@ def nbe.View.nat_value
   | _ => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_constructor]:
-    Source: 'src/nbe.rs', lines 4202:4-4213:5 -/
+    Source: 'src/nbe.rs', lines 4178:4-4189:5 -/
 def nbe.Engine.nat_constructor
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -18735,7 +18937,7 @@ def nbe.string_schema.supported
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_expansion_supported]:
-    Source: 'src/nbe.rs', lines 4181:4-4190:5 -/
+    Source: 'src/nbe.rs', lines 4157:4-4166:5 -/
 def nbe.Engine.impl.string_expansion_supported
   (self : nbe.Engine) : Result (Bool × nbe.Engine) := do
   match self.string_expansion_supported with
@@ -18746,7 +18948,7 @@ def nbe.Engine.impl.string_expansion_supported
   | some supported => _root_.Aeneas.Std.Result.ok (supported, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fail_str]:
-    Source: 'src/nbe.rs', lines 2043:4-2046:5 -/
+    Source: 'src/nbe.rs', lines 2047:4-2050:5 -/
 def nbe.Engine.fail_str
   (self : nbe.Engine) (message : Str) : Result (nbe.Fail × nbe.Engine) := do
   let f ←
@@ -18755,7 +18957,7 @@ def nbe.Engine.fail_str
   _root_.Aeneas.Std.Result.ok ((), { self with failure := (some f) })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_type]:
-    Source: 'src/nbe.rs', lines 4193:4-4199:5 -/
+    Source: 'src/nbe.rs', lines 4169:4-4175:5 -/
 def nbe.Engine.string_type
   (self : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -18779,7 +18981,7 @@ def nbe.Engine.string_type
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_parts]:
-    Source: 'src/nbe.rs', lines 4133:4-4141:5 -/
+    Source: 'src/nbe.rs', lines 4109:4-4117:5 -/
 def nbe.Engine.string_parts
   (self : nbe.Engine) :
   Result ((core.result.Result (Std.U32 × Std.U32 × Std.U32 × Std.U32 × Std.U32)
@@ -18820,7 +19022,7 @@ def nbe.Engine.string_parts
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_uses_binder]:
-    Source: 'src/nbe.rs', lines 4083:4-4088:5 -/
+    Source: 'src/nbe.rs', lines 4059:4-4064:5 -/
 def nbe.Engine.pi_uses_binder
   (self : nbe.Engine) (pi : nbe.Pi) : Result (Bool × nbe.Engine) := do
   match pi with
@@ -18839,7 +19041,7 @@ def nbe.Engine.pi_uses_binder
     _root_.Aeneas.Std.Result.ok (! b, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::never_zero]:
-    Source: 'src/nbe.rs', lines 4025:4-4030:5 -/
+    Source: 'src/nbe.rs', lines 4001:4-4006:5 -/
 def nbe.Engine.never_zero
   (self : nbe.Engine) (n : Std.U32) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -18855,30 +19057,8 @@ def nbe.Engine.never_zero
   | core.result.Result.Err e =>
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app::{impl core::ops::function::FnOnce<(&'_2 num_bigint::biguint::BigUint,), num_bigint::biguint::BigUint> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app::{closure}<'a, '_1, '_2>}::call_once]:
-    Source: 'src/nbe.rs', lines 3771:60-3771:86 -/
-def
-  nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint.call_once
-  (_ : nbe.Engine.eval_app.closure) (tupled_args : num_bigint.biguint.BigUint)
-  :
-  Result num_bigint.biguint.BigUint
-  := do
-  let bu ← num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one
-  Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add tupled_args bu
-
-/-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app::{impl core::ops::function::FnOnce<(&'_2 num_bigint::biguint::BigUint,), num_bigint::biguint::BigUint> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app::{closure}<'a, '_1, '_2>}]
-    Source: 'src/nbe.rs', lines 3771:60-3771:86 -/
-@[reducible]
-def
-  nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint
-  : core.ops.function.FnOnce nbe.Engine.eval_app.closure
-  num_bigint.biguint.BigUint num_bigint.biguint.BigUint := {
-  call_once :=
-    nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint.call_once
-}
-
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::import_level]:
-    Source: 'src/nbe.rs', lines 3281:4-3299:5 -/
+    Source: 'src/nbe.rs', lines 3286:4-3304:5 -/
 def nbe.Engine.import_level
   (self : nbe.Engine) (l : Std.U32) : Result (Std.U32 × nbe.Engine) := do
   let key ← lift (core.convert.num.FromU64U32.from l)
@@ -18927,7 +19107,7 @@ def nbe.Engine.import_level
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::universe_args]:
-    Source: 'src/nbe.rs', lines 1643:4-1645:5 -/
+    Source: 'src/nbe.rs', lines 1647:4-1649:5 -/
 def nbe.View.universe_args
   (self : nbe.View) (e : Std.U32) :
   Result (smallvec.SmallVec (Array Std.U32 4#usize) Std.U32)
@@ -18937,7 +19117,7 @@ def nbe.View.universe_args
   scope_backend.Storage.const_universe_args_from_packed s pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::const_levels]: loop 0:
-    Source: 'src/nbe.rs', lines 3323:8-3325:9 -/
+    Source: 'src/nbe.rs', lines 3328:8-3330:9 -/
 @[rust_loop]
 def nbe.Engine.const_levels_loop
   (iter : core.slice.iter.Iter Std.U32) (self : nbe.Engine)
@@ -18955,7 +19135,7 @@ def nbe.Engine.const_levels_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::const_levels]:
-    Source: 'src/nbe.rs', lines 3313:4-3331:5 -/
+    Source: 'src/nbe.rs', lines 3318:4-3336:5 -/
 def nbe.Engine.const_levels
   (self : nbe.Engine) (e : Std.U32) : Result (nbe.List × nbe.Engine) := do
   let key ← lift (core.convert.num.FromU64U32.from e)
@@ -19110,7 +19290,7 @@ def term.Universes.subst_level
     _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::subst_level]:
-    Source: 'src/nbe.rs', lines 3236:4-3256:5 -/
+    Source: 'src/nbe.rs', lines 3241:4-3261:5 -/
 def nbe.Engine.subst_level
   (self : nbe.Engine) (env1 : nbe.EnvId) (l : Std.U32) :
   Result (Std.U32 × nbe.Engine)
@@ -19161,7 +19341,7 @@ def nbe.Engine.subst_level
     | some r => _root_.Aeneas.Std.Result.ok (r, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::subst_list]: loop 0:
-    Source: 'src/nbe.rs', lines 3269:8-3272:9 -/
+    Source: 'src/nbe.rs', lines 3274:8-3277:9 -/
 @[rust_loop]
 def nbe.Engine.subst_list_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (i : Std.U32)
@@ -19187,7 +19367,7 @@ def nbe.Engine.subst_list_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::subst_list]:
-    Source: 'src/nbe.rs', lines 3258:4-3278:5 -/
+    Source: 'src/nbe.rs', lines 3263:4-3283:5 -/
 def nbe.Engine.subst_list
   (self : nbe.Engine) (env1 : nbe.EnvId) (list : nbe.List) :
   Result (nbe.List × nbe.Engine)
@@ -19235,7 +19415,7 @@ def nbe.Engine.subst_list
       | some r => _root_.Aeneas.Std.Result.ok (r, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_const_head]:
-    Source: 'src/nbe.rs', lines 3708:4-3733:5 -/
+    Source: 'src/nbe.rs', lines 3712:4-3737:5 -/
 def nbe.Engine.eval_const_head
   (self : nbe.Engine) (env1 : nbe.EnvId) (head : Std.U32)
   (hp : scope_backend.PackedNode) :
@@ -19299,8 +19479,38 @@ def nbe.Engine.eval_const_head
         let c ← nbe.View.class v n
         _root_.Aeneas.Std.Result.ok (nbe.Head.Const n l c, self)
 
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_stuck]:
+    Source: 'src/nbe.rs', lines 3694:4-3701:5 -/
+def nbe.Engine.apply_stuck
+  (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V) :
+  Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
+  := do
+  let v ← nbe.Engine.view self
+  let v1 ← nbe.View.val v f
+  match v1 with
+  | nbe.Val.Pi _ _ _ =>
+    let (v2, self1) ←
+      nbe.Engine.neutral_apply_head self (nbe.Head.Stuck f) args
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
+  | nbe.Val.Sort _ =>
+    let (v2, self1) ←
+      nbe.Engine.neutral_apply_head self (nbe.Head.Stuck f) args
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
+  | nbe.Val.Nat _ =>
+    let (v2, self1) ←
+      nbe.Engine.neutral_apply_head self (nbe.Head.Stuck f) args
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
+  | nbe.Val.Str _ =>
+    let (v2, self1) ←
+      nbe.Engine.neutral_apply_head self (nbe.Head.Stuck f) args
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
+  | _ =>
+    let (f1, self1) ←
+      nbe.Engine.fail_str self (toStr "application of an internal value")
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Err f1, self1)
+
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_literal]:
-    Source: 'src/nbe/region.rs', lines 1451:4-1457:5 -/
+    Source: 'src/nbe/region.rs', lines 1464:4-1470:5 -/
 def nbe.region.Engine.insert_literal
   (self : nbe.Engine) (e : Std.U32) (v : nbe.V) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -19326,7 +19536,7 @@ def nbe.region.Engine.insert_literal
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_literal]:
-    Source: 'src/nbe/region.rs', lines 1438:4-1448:5 -/
+    Source: 'src/nbe/region.rs', lines 1451:4-1461:5 -/
 def nbe.region.Engine.lookup_literal
   (self : nbe.Engine) (e : Std.U32) : Result (Option nbe.V) := do
   let o ←
@@ -19351,7 +19561,7 @@ def nbe.region.Engine.lookup_literal
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::literal]:
-    Source: 'src/nbe.rs', lines 3604:4-3620:5 -/
+    Source: 'src/nbe.rs', lines 3609:4-3625:5 -/
 def nbe.Engine.literal
   (self : nbe.Engine) (e : Std.U32) : Result (nbe.V × nbe.Engine) := do
   let o ← nbe.region.Engine.lookup_literal self e
@@ -19399,7 +19609,7 @@ def scope_backend.Storage.loose_from_packed
   | _ => _root_.Aeneas.Std.Result.ok (core.convert.num.FromU64U16.from p.rng)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::complete_env]: loop 0:
-    Source: 'src/nbe.rs', lines 2861:8-2892:5 -/
+    Source: 'src/nbe.rs', lines 2866:8-2897:5 -/
 @[rust_loop]
 def nbe.Engine.complete_env_loop0
   (self : nbe.Engine) (t : term.Terms) (e : env.Environment)
@@ -19583,7 +19793,7 @@ def nbe.Engine.complete_env_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::complete_env]: loop 1:
-    Source: 'src/nbe.rs', lines 2887:12-2889:13 -/
+    Source: 'src/nbe.rs', lines 2892:12-2894:13 -/
 @[rust_loop]
 def nbe.Engine.complete_env_loop1
   (todo : alloc.vec.Vec nbe.EnvId) (s : nbe.Store) : Result nbe.Store := do
@@ -19599,7 +19809,7 @@ def nbe.Engine.complete_env_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::complete_env]:
-    Source: 'src/nbe.rs', lines 2859:4-2892:5 -/
+    Source: 'src/nbe.rs', lines 2864:4-2897:5 -/
 def nbe.Engine.complete_env
   (self : nbe.Engine) (env1 : nbe.EnvId) :
   Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
@@ -19646,7 +19856,7 @@ def nbe.env_id (len : Std.Usize) : Result nbe.EnvId := do
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_frame]:
-    Source: 'src/nbe.rs', lines 2836:4-2856:5 -/
+    Source: 'src/nbe.rs', lines 2841:4-2861:5 -/
 def nbe.Engine.sparse_frame
   (self : nbe.Engine) (parent : nbe.EnvId) (len : Std.U32) (subst : Std.U32)
   (mask : Std.U64) (start : Std.U32) (value : nbe.V) :
@@ -19671,7 +19881,7 @@ def nbe.Engine.sparse_frame
     { self with s := { self.s with envs := v } })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::root_of]:
-    Source: 'src/nbe.rs', lines 1687:4-1692:5 -/
+    Source: 'src/nbe.rs', lines 1691:4-1696:5 -/
 def nbe.View.root_of
   (self : nbe.View) (env1 : nbe.EnvId) : Result nbe.EnvId := do
   let i ← lift (UScalar.cast .Usize env1)
@@ -19699,7 +19909,7 @@ def nbe.frame_id (len : Std.Usize) : Result Std.U32 := do
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_sparse]: loop 1:
-    Source: 'src/nbe.rs', lines 2810:12-2812:13 -/
+    Source: 'src/nbe.rs', lines 2815:12-2817:13 -/
 @[rust_loop]
 def nbe.Engine.prune_sparse_loop0_loop0
   (values : Slice (Std.U32 × nbe.V)) (e : nbe.Engine) (i : Std.U32)
@@ -19730,7 +19940,7 @@ def nbe.Engine.prune_sparse_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_sparse]: loop 2:
-    Source: 'src/nbe.rs', lines 2819:16-2823:17 -/
+    Source: 'src/nbe.rs', lines 2824:16-2828:17 -/
 @[rust_loop]
 def nbe.Engine.prune_sparse_loop0_loop1
   (values : Slice (Std.U32 × nbe.V)) (e : nbe.Engine) (i : Std.U32)
@@ -19756,7 +19966,7 @@ def nbe.Engine.prune_sparse_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_sparse]: loop 0:
-    Source: 'src/nbe.rs', lines 2807:8-2828:9 -/
+    Source: 'src/nbe.rs', lines 2812:8-2833:9 -/
 @[rust_loop]
 def nbe.Engine.prune_sparse_loop0
   (values : Slice (Std.U32 × nbe.V)) (self : nbe.Engine) (i : Std.U32)
@@ -19802,7 +20012,7 @@ def nbe.Engine.prune_sparse_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_sparse]:
-    Source: 'src/nbe.rs', lines 2801:4-2833:5 -/
+    Source: 'src/nbe.rs', lines 2806:4-2838:5 -/
 def nbe.Engine.prune_sparse
   (self : nbe.Engine) (env1 : nbe.EnvId) (values : Slice (Std.U32 × nbe.V)) :
   Result (nbe.EnvId × nbe.Engine)
@@ -19838,7 +20048,7 @@ def scope_backend.Storage.extra_pair
     ArrayU322.Insts.Leap_kernelStoragePageRecord self.extra i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::extra]:
-    Source: 'src/nbe.rs', lines 1616:4-1621:5 -/
+    Source: 'src/nbe.rs', lines 1620:4-1625:5 -/
 def nbe.View.impl.extra
   (self : nbe.View) (idx : Std.U32) : Result (Array Std.U32 2#usize) := do
   let i ← lift (UScalar.cast .Usize idx)
@@ -19850,7 +20060,7 @@ def nbe.View.impl.extra
   | some pair => _root_.Aeneas.Std.Result.ok pair
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::view_node::{impl core::ops::function::FnOnce<(u32,), [u32; 2usize]> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::view_node::{closure}<'v, 'a, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 1638:35-1638:56 -/
+    Source: 'src/nbe.rs', lines 1642:35-1642:56 -/
 def
   nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
   (c : nbe.View.view_node.closure) (tupled_args : Std.U32) :
@@ -19859,7 +20069,7 @@ def
   nbe.View.impl.extra c tupled_args
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::view_node::{impl core::ops::function::FnOnce<(u32,), [u32; 2usize]> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::view_node::{closure}<'v, 'a, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 1638:35-1638:56 -/
+    Source: 'src/nbe.rs', lines 1642:35-1642:56 -/
 @[reducible]
 def nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322 :
   core.ops.function.FnOnce nbe.View.view_node.closure Std.U32 (Array Std.U32
@@ -19869,7 +20079,7 @@ def nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322 :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::view_node]:
-    Source: 'src/nbe.rs', lines 1637:4-1639:5 -/
+    Source: 'src/nbe.rs', lines 1641:4-1643:5 -/
 def nbe.View.view_node
   (self : nbe.View) (e : Std.U32) : Result scope_backend.NodeView := do
   let pn ← nbe.View.impl.packed self e
@@ -19989,7 +20199,7 @@ def nbe.union_vars
   nbe.union_vars_loop1 body vars bound merged 0#usize j
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::exact_vars]: loop 1:
-    Source: 'src/nbe.rs', lines 2606:16-2609:17 -/
+    Source: 'src/nbe.rs', lines 2611:16-2614:17 -/
 @[rust_loop]
 def nbe.Engine.exact_vars_loop0_loop0
   (t : term.Terms) (e : env.Environment) (c : synthetic.Context)
@@ -20027,7 +20237,7 @@ def nbe.Engine.exact_vars_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::exact_vars]: loop 0:
-    Source: 'src/nbe.rs', lines 2599:18-2662:9 -/
+    Source: 'src/nbe.rs', lines 2604:18-2667:9 -/
 @[rust_loop]
 def nbe.Engine.exact_vars_loop0
   (self : nbe.Engine) (ret : alloc.vec.Vec (Std.U32 × Bool)) (t : term.Terms)
@@ -20371,7 +20581,7 @@ def nbe.Engine.exact_vars_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::exact_vars]:
-    Source: 'src/nbe.rs', lines 2594:4-2663:5 -/
+    Source: 'src/nbe.rs', lines 2599:4-2668:5 -/
 def nbe.Engine.exact_vars
   (self : nbe.Engine) (e : Std.U32) : Result nbe.Engine := do
   let b ←
@@ -20399,7 +20609,7 @@ def nbe.Engine.exact_vars
     _root_.Aeneas.Std.Result.ok { self with s }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_slice]: loop 1:
-    Source: 'src/nbe.rs', lines 3080:20-3090:17 -/
+    Source: 'src/nbe.rs', lines 3085:20-3095:17 -/
 @[rust_loop]
 def nbe.Engine.collect_values_slice_loop0_loop0
   (self : nbe.Engine) (out : Slice nbe.V) (m : Std.U64) (node : nbe.EnvNode)
@@ -20426,7 +20636,7 @@ def nbe.Engine.collect_values_slice_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_slice]: loop 2:
-    Source: 'src/nbe.rs', lines 3105:20-3110:21 -/
+    Source: 'src/nbe.rs', lines 3110:20-3115:21 -/
 @[rust_loop]
 def nbe.Engine.collect_values_slice_loop0_loop1
   (self : nbe.Engine) (out : Slice nbe.V) (m : Std.U64) (count : Std.Usize)
@@ -20454,7 +20664,7 @@ def nbe.Engine.collect_values_slice_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_slice]: loop 0:
-    Source: 'src/nbe.rs', lines 3076:8-3131:9 -/
+    Source: 'src/nbe.rs', lines 3081:8-3136:9 -/
 @[rust_loop]
 def nbe.Engine.collect_values_slice_loop0
   (self : nbe.Engine) (out : Slice nbe.V) (m : Std.U64) (node : nbe.EnvNode)
@@ -20565,7 +20775,7 @@ def nbe.Engine.collect_values_slice_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_slice]:
-    Source: 'src/nbe.rs', lines 3065:4-3133:5 -/
+    Source: 'src/nbe.rs', lines 3070:4-3138:5 -/
 def nbe.Engine.collect_values_slice
   (self : nbe.Engine) (env1 : nbe.EnvId) (m : Std.U64) (out : Slice nbe.V) :
   Result ((core.result.Result Std.Usize nbe.LookupErr) × (Slice nbe.V))
@@ -20577,7 +20787,7 @@ def nbe.Engine.collect_values_slice
   nbe.Engine.collect_values_slice_loop0 self out m node 0#usize
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2987:42-2987:79 -/
+    Source: 'src/nbe.rs', lines 2992:42-2992:79 -/
 def
   nbe.Engine.intern_frame_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once
   (c : nbe.Engine.intern_frame_inner.closure_2) (tupled_args : nbe.V) :
@@ -20587,7 +20797,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (i < c))
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2987:42-2987:79 -/
+    Source: 'src/nbe.rs', lines 2992:42-2992:79 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
@@ -20598,12 +20808,12 @@ def
 }
 
 /-- [leap_kernel::nbe::frame_hash_one::K]
-    Source: 'src/nbe.rs', lines 470:4-470:41 -/
+    Source: 'src/nbe.rs', lines 473:4-473:41 -/
 @[global_simps, irreducible]
 def nbe.frame_hash_one.K : Std.U64 := 5871781006564002453#u64
 
 /-- [leap_kernel::nbe::frame_hash_one]:
-    Source: 'src/nbe.rs', lines 469:0-474:1 -/
+    Source: 'src/nbe.rs', lines 472:0-477:1 -/
 def nbe.frame_hash_one
   (subst : Std.U32) (mask : Std.U64) (value : nbe.V) : Result Std.U32 := do
   let i ← lift (core.convert.num.FromU64U32.from subst)
@@ -20618,12 +20828,12 @@ def nbe.frame_hash_one
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 i6)
 
 /-- [leap_kernel::nbe::frame_hash::K]
-    Source: 'src/nbe.rs', lines 460:4-460:41 -/
+    Source: 'src/nbe.rs', lines 463:4-463:41 -/
 @[global_simps, irreducible]
 def nbe.frame_hash.K : Std.U64 := 5871781006564002453#u64
 
 /-- [leap_kernel::nbe::frame_hash]: loop 0:
-    Source: 'src/nbe.rs', lines 462:4-464:5 -/
+    Source: 'src/nbe.rs', lines 465:4-467:5 -/
 @[rust_loop]
 def nbe.frame_hash_loop
   (iter : core.slice.iter.Iter nbe.V) (hash : Std.U64) : Result Std.U64 := do
@@ -20639,7 +20849,7 @@ def nbe.frame_hash_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::frame_hash]:
-    Source: 'src/nbe.rs', lines 459:0-466:1 -/
+    Source: 'src/nbe.rs', lines 462:0-469:1 -/
 def nbe.frame_hash
   (subst : Std.U32) (mask : Std.U64) (values : Slice nbe.V) :
   Result Std.U32
@@ -20656,7 +20866,7 @@ def nbe.frame_hash
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 i3)
 
 /-- [leap_kernel::nbe::env_frame_hash]:
-    Source: 'src/nbe.rs', lines 477:0-486:1 -/
+    Source: 'src/nbe.rs', lines 480:0-489:1 -/
 def nbe.env_frame_hash
   (envs : Slice nbe.EnvNode) (values : Slice nbe.V) (id : nbe.EnvId) :
   Result Std.U32
@@ -20678,7 +20888,7 @@ def nbe.env_frame_hash
     nbe.frame_hash f.subst f.presence s
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2989:22-2989:66 -/
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
   (c : nbe.Engine.intern_frame_inner.closure_1) (tupled_args : nbe.EnvId) :
@@ -20690,7 +20900,7 @@ def
   nbe.env_frame_hash s s1 tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2989:22-2989:66 -/
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
   (state : nbe.Engine.intern_frame_inner.closure_1) (args : nbe.EnvId) :
@@ -20702,7 +20912,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2989:22-2989:66 -/
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
   (c : nbe.Engine.intern_frame_inner.closure_1) (ei : nbe.EnvId) :
@@ -20714,7 +20924,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2989:22-2989:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
@@ -20725,7 +20935,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2989:22-2989:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32
@@ -20738,7 +20948,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2989:22-2989:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
@@ -20751,7 +20961,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call]:
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2982:22-2988:9 -/
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
   (c : nbe.Engine.intern_frame_inner.closure) (tupled_args : nbe.EnvId) :
@@ -20778,7 +20988,7 @@ def
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2982:22-2988:9 -/
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
   (state : nbe.Engine.intern_frame_inner.closure) (args : nbe.EnvId) :
@@ -20790,7 +21000,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2982:22-2988:9 -/
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
   (c : nbe.Engine.intern_frame_inner.closure) (ei : nbe.EnvId) :
@@ -20802,7 +21012,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2982:22-2988:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
@@ -20813,7 +21023,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2982:22-2988:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
@@ -20826,7 +21036,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2982:22-2988:9 -/
 @[reducible]
 def nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
   : core.ops.function.Fn nbe.Engine.intern_frame_inner.closure nbe.EnvId Bool
@@ -20838,7 +21048,7 @@ def nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2923:22-2923:66 -/
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
   (c : nbe.Engine.intern_frame_one_inner.closure_1) (tupled_args : nbe.EnvId) :
@@ -20850,7 +21060,7 @@ def
   nbe.env_frame_hash s s1 tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2923:22-2923:66 -/
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
   (state : nbe.Engine.intern_frame_one_inner.closure_1) (args : nbe.EnvId) :
@@ -20862,7 +21072,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2923:22-2923:66 -/
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
   (c : nbe.Engine.intern_frame_one_inner.closure_1) (ei : nbe.EnvId) :
@@ -20874,7 +21084,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2923:22-2923:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
@@ -20885,7 +21095,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2923:22-2923:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32
@@ -20898,7 +21108,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2923:22-2923:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
@@ -20911,7 +21121,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call]:
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2919:22-2922:9 -/
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
   (c : nbe.Engine.intern_frame_one_inner.closure) (tupled_args : nbe.EnvId) :
@@ -20930,7 +21140,7 @@ def
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2919:22-2922:9 -/
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
   (state : nbe.Engine.intern_frame_one_inner.closure) (args : nbe.EnvId) :
@@ -20942,7 +21152,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2919:22-2922:9 -/
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
   (c : nbe.Engine.intern_frame_one_inner.closure) (ei : nbe.EnvId) :
@@ -20954,7 +21164,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2919:22-2922:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
@@ -20965,7 +21175,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2919:22-2922:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
@@ -20978,7 +21188,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2919:22-2922:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
@@ -21034,7 +21244,7 @@ def nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId : nbe.env_index.NonZeroId
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner]:
-    Source: 'src/nbe.rs', lines 2909:4-2952:5 -/
+    Source: 'src/nbe.rs', lines 2914:4-2957:5 -/
 def nbe.Engine.intern_frame_one_inner
   (self : nbe.Engine) (scratch : Bool) (subst : Std.U32) (m : Std.U64)
   (v : nbe.V) :
@@ -21141,7 +21351,7 @@ def nbe.Engine.intern_frame_one_inner
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_scratch]:
-    Source: 'src/nbe.rs', lines 2904:4-2906:5 -/
+    Source: 'src/nbe.rs', lines 2909:4-2911:5 -/
 def nbe.Engine.intern_frame_one_scratch
   (self : nbe.Engine) (subst : Std.U32) (m : Std.U64) (v : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -21149,7 +21359,7 @@ def nbe.Engine.intern_frame_one_scratch
   nbe.Engine.intern_frame_one_inner self true subst m v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one]:
-    Source: 'src/nbe.rs', lines 2895:4-2900:5 -/
+    Source: 'src/nbe.rs', lines 2900:4-2905:5 -/
 def nbe.Engine.intern_frame_one
   (self : nbe.Engine) (subst : Std.U32) (m : Std.U64) (v : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -21160,7 +21370,7 @@ def nbe.Engine.intern_frame_one
   else nbe.Engine.intern_frame_one_inner self false subst m v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner]:
-    Source: 'src/nbe.rs', lines 2969:4-3020:5 -/
+    Source: 'src/nbe.rs', lines 2974:4-3025:5 -/
 def nbe.Engine.intern_frame_inner
   (self : nbe.Engine) (scratch : Bool) (subst : Std.U32) (m : Std.U64)
   (captured : Slice nbe.V) :
@@ -21297,7 +21507,7 @@ def nbe.Engine.intern_frame_inner
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_scratch]:
-    Source: 'src/nbe.rs', lines 2964:4-2966:5 -/
+    Source: 'src/nbe.rs', lines 2969:4-2971:5 -/
 def nbe.Engine.intern_frame_scratch
   (self : nbe.Engine) (subst : Std.U32) (m : Std.U64) (captured : Slice nbe.V)
   :
@@ -21306,7 +21516,7 @@ def nbe.Engine.intern_frame_scratch
   nbe.Engine.intern_frame_inner self true subst m captured
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame]:
-    Source: 'src/nbe.rs', lines 2955:4-2960:5 -/
+    Source: 'src/nbe.rs', lines 2960:4-2965:5 -/
 def nbe.Engine.intern_frame
   (self : nbe.Engine) (subst : Std.U32) (m : Std.U64) (captured : Slice nbe.V)
   :
@@ -21318,7 +21528,7 @@ def nbe.Engine.intern_frame
   else nbe.Engine.intern_frame_inner self false subst m captured
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::lookup]:
-    Source: 'src/nbe.rs', lines 2090:4-2095:5 -/
+    Source: 'src/nbe.rs', lines 2094:4-2099:5 -/
 def nbe.Engine.lookup
   (self : nbe.Engine) (env1 : nbe.EnvId) (i : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -21339,7 +21549,7 @@ def nbe.EnvId.Insts.CoreDefaultDefault.default : Result nbe.EnvId := do
   _root_.Aeneas.Std.Result.ok (core.default.DefaultU32.default)
 
 /-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::PrunedSlot}::default]:
-    Source: 'src/nbe.rs', lines 394:22-394:29
+    Source: 'src/nbe.rs', lines 397:22-397:29
     Visibility: public -/
 def nbe.PrunedSlot.Insts.CoreDefaultDefault.default
   : Result nbe.PrunedSlot := do
@@ -21348,25 +21558,25 @@ def nbe.PrunedSlot.Insts.CoreDefaultDefault.default
   _root_.Aeneas.Std.Result.ok { env := ei, pruned := ei1 }
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::PrunedSlot}::clone]:
-    Source: 'src/nbe.rs', lines 394:9-394:14
+    Source: 'src/nbe.rs', lines 397:9-397:14
     Visibility: public -/
 def nbe.PrunedSlot.Insts.CoreCloneClone.clone
   (self : nbe.PrunedSlot) : Result nbe.PrunedSlot := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::PrunedSlot}]
-    Source: 'src/nbe.rs', lines 394:9-394:14 -/
+    Source: 'src/nbe.rs', lines 397:9-397:14 -/
 @[reducible]
 def nbe.PrunedSlot.Insts.CoreCloneClone : core.clone.Clone nbe.PrunedSlot := {
   clone := nbe.PrunedSlot.Insts.CoreCloneClone.clone
 }
 
 /-- [leap_kernel::nbe::PRUNED_CACHE_BITS]
-    Source: 'src/nbe.rs', lines 392:0-392:34 -/
+    Source: 'src/nbe.rs', lines 395:0-395:34 -/
 @[global_simps, irreducible] def nbe.PRUNED_CACHE_BITS : Std.U32 := 10#u32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::PrunedCache}::alloc]:
-    Source: 'src/nbe.rs', lines 439:4-441:5 -/
+    Source: 'src/nbe.rs', lines 442:4-444:5 -/
 def nbe.PrunedCache.alloc (_ : nbe.PrunedCache) : Result nbe.PrunedCache := do
   let ps ← nbe.PrunedSlot.Insts.CoreDefaultDefault.default
   let i ← lift (Std.Usize.wrapping_shl 1#usize nbe.PRUNED_CACHE_BITS)
@@ -21374,12 +21584,12 @@ def nbe.PrunedCache.alloc (_ : nbe.PrunedCache) : Result nbe.PrunedCache := do
   _root_.Aeneas.Std.Result.ok { slots := v }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::PrunedCache}::idx::K]
-    Source: 'src/nbe.rs', lines 408:8-408:45 -/
+    Source: 'src/nbe.rs', lines 411:8-411:45 -/
 @[global_simps, irreducible]
 def nbe.PrunedCache.idx.K : Std.U64 := 11400714819323198485#u64
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::PrunedCache}::idx]:
-    Source: 'src/nbe.rs', lines 407:4-411:5 -/
+    Source: 'src/nbe.rs', lines 410:4-414:5 -/
 def nbe.PrunedCache.idx
   (env1 : nbe.EnvId) (mask : Std.U64) : Result Std.Usize := do
   let i ← lift (core.convert.num.FromU64U32.from env1)
@@ -21401,7 +21611,7 @@ impl_def nbe.EnvId.Insts.CoreCmpPartialEqEnvId : core.cmp.PartialEq nbe.EnvId
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::PrunedCache}::insert]:
-    Source: 'src/nbe.rs', lines 428:4-435:5 -/
+    Source: 'src/nbe.rs', lines 431:4-438:5 -/
 def nbe.PrunedCache.insert
   (self : nbe.PrunedCache) (env1 : nbe.EnvId) (mask : Std.U64)
   (pruned : nbe.EnvId) :
@@ -21430,7 +21640,7 @@ def nbe.PrunedCache.insert
 @[global_simps, irreducible] def nbe.UNUSED : nbe.V := 0#u32
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark::{impl core::ops::function::FnOnce<(&'_2 alloc::boxed::Box<leap_kernel::nbe::region::RegionFrame>,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 313:46-313:68 -/
+    Source: 'src/nbe/region.rs', lines 318:46-318:68 -/
 def
   nbe.region.Engine.active_envs_mark.closure.Insts.CoreOpsFunctionFnOnceTupleShared2BoxRegionFrameU32.call_once
   (_ : nbe.region.Engine.active_envs_mark.closure)
@@ -21440,7 +21650,7 @@ def
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 tupled_args.envs_mark)
 
 /-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark::{impl core::ops::function::FnOnce<(&'_2 alloc::boxed::Box<leap_kernel::nbe::region::RegionFrame>,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 313:46-313:68 -/
+    Source: 'src/nbe/region.rs', lines 318:46-318:68 -/
 @[reducible]
 def
   nbe.region.Engine.active_envs_mark.closure.Insts.CoreOpsFunctionFnOnceTupleShared2BoxRegionFrameU32
@@ -21451,7 +21661,7 @@ def
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_envs_mark]:
-    Source: 'src/nbe/region.rs', lines 312:4-314:5 -/
+    Source: 'src/nbe/region.rs', lines 317:4-319:5 -/
 def nbe.region.Engine.active_envs_mark
   (self : nbe.Engine) : Result Std.U32 := do
   let o ← core.option.Option.as_ref self.region
@@ -21460,7 +21670,7 @@ def nbe.region.Engine.active_envs_mark
     o core.num.U32.MAX ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune]:
-    Source: 'src/nbe.rs', lines 3025:4-3061:5 -/
+    Source: 'src/nbe.rs', lines 3030:4-3066:5 -/
 def nbe.Engine.prune
   (self : nbe.Engine) (env1 : nbe.EnvId) (m : Std.U64) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -21595,7 +21805,7 @@ def nbe.Engine.prune
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::PrunedCache}::get]:
-    Source: 'src/nbe.rs', lines 414:4-425:5 -/
+    Source: 'src/nbe.rs', lines 417:4-428:5 -/
 def nbe.PrunedCache.get
   (self : nbe.PrunedCache) (env1 : nbe.EnvId) (mask : Std.U64)
   (envs : Slice nbe.EnvNode) :
@@ -21621,7 +21831,7 @@ def nbe.PrunedCache.get
     else _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::masked_key]:
-    Source: 'src/nbe.rs', lines 2577:4-2591:5 -/
+    Source: 'src/nbe.rs', lines 2582:4-2596:5 -/
 def nbe.Engine.masked_key
   (self : nbe.Engine) (env1 : nbe.EnvId) (m : Std.U64) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -21726,7 +21936,7 @@ def alloc.vec.Vec.Insts.CoreHashHash {T : Type _} (A : Type _)
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]: loop 0:
-    Source: 'src/nbe.rs', lines 2677:12-2680:13 -/
+    Source: 'src/nbe.rs', lines 2682:12-2685:13 -/
 @[rust_loop]
 def nbe.Engine.sparse_key_loop0
   (vars : alloc.vec.Vec Std.U32) (mask : Std.U64) (i : Std.Usize) :
@@ -21746,7 +21956,7 @@ def nbe.Engine.sparse_key_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]: loop 2:
-    Source: 'src/nbe.rs', lines 2706:16-2719:17 -/
+    Source: 'src/nbe.rs', lines 2711:16-2724:17 -/
 @[rust_loop]
 def nbe.Engine.sparse_key_loop1_loop0
   (e : nbe.Engine) (i : Std.U32) (e1 : Std.U32) (cache_key : Std.U64)
@@ -21790,7 +22000,7 @@ def nbe.Engine.sparse_key_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]: loop 3:
-    Source: 'src/nbe.rs', lines 2725:20-2734:21 -/
+    Source: 'src/nbe.rs', lines 2730:20-2739:21 -/
 @[rust_loop]
 def nbe.Engine.sparse_key_loop1_loop1
   (e : nbe.Engine) (i : Std.U32) (e1 : Std.U32) (cache_key : Std.U64)
@@ -21822,7 +22032,7 @@ def nbe.Engine.sparse_key_loop1_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]: loop 1:
-    Source: 'src/nbe.rs', lines 2704:12-2756:13 -/
+    Source: 'src/nbe.rs', lines 2709:12-2761:13 -/
 @[rust_loop]
 def nbe.Engine.sparse_key_loop1
   (e : nbe.Engine) (i : Std.U32) (e1 : Std.U32) (cache_key : Std.U64)
@@ -21909,7 +22119,7 @@ def nbe.Engine.sparse_key_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]:
-    Source: 'src/nbe.rs', lines 2667:4-2797:5 -/
+    Source: 'src/nbe.rs', lines 2672:4-2802:5 -/
 def nbe.Engine.sparse_key
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -22175,7 +22385,7 @@ def nbe.Engine.sparse_key
   | some key => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok key, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fast_key_env_slow]:
-    Source: 'src/nbe.rs', lines 3421:4-3444:5 -/
+    Source: 'src/nbe.rs', lines 3426:4-3449:5 -/
 def nbe.Engine.fast_key_env_slow
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -22232,7 +22442,7 @@ def nbe.Engine.fast_key_env_slow
       else nbe.Engine.sparse_key self env1 e
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fast_key_env_inline]:
-    Source: 'src/nbe.rs', lines 3409:4-3417:5 -/
+    Source: 'src/nbe.rs', lines 3414:4-3422:5 -/
 def nbe.Engine.fast_key_env_inline
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32)
   («meta» : scope_backend.PackedMeta) :
@@ -22253,7 +22463,7 @@ def nbe.Engine.fast_key_env_inline
       nbe.Engine.masked_key self env1 i1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::identity_levels]: loop 0:
-    Source: 'src/nbe.rs', lines 1494:8-1498:9 -/
+    Source: 'src/nbe.rs', lines 1498:8-1502:9 -/
 @[rust_loop]
 def nbe.View.identity_levels_loop
   (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter Std.U32)
@@ -22285,7 +22495,7 @@ def nbe.View.identity_levels_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::identity_levels]:
-    Source: 'src/nbe.rs', lines 1489:4-1500:5 -/
+    Source: 'src/nbe.rs', lines 1493:4-1504:5 -/
 def nbe.View.identity_levels
   (self : nbe.View) (params : Slice Std.U32) (levels : nbe.List) :
   Result Bool
@@ -22308,7 +22518,7 @@ def nbe.View.identity_levels
     | Sum.inr _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_subst_id]:
-    Source: 'src/nbe/region.rs', lines 1402:4-1409:5 -/
+    Source: 'src/nbe/region.rs', lines 1415:4-1422:5 -/
 def nbe.region.Engine.insert_subst_id
   (self : nbe.Engine) (key : Std.U64) (sid : Std.U32) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -22336,7 +22546,7 @@ def nbe.region.Engine.insert_subst_id
       { self with region := o1, region_subst_keys := hm }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_subst_id]:
-    Source: 'src/nbe/region.rs', lines 1389:4-1399:5 -/
+    Source: 'src/nbe/region.rs', lines 1402:4-1412:5 -/
 def nbe.region.Engine.lookup_subst_id
   (self : nbe.Engine) (key : Std.U64) : Result (Option Std.U32) := do
   let o ←
@@ -22356,7 +22566,7 @@ def nbe.region.Engine.lookup_subst_id
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::subst_root]:
-    Source: 'src/nbe.rs', lines 3207:4-3234:5 -/
+    Source: 'src/nbe.rs', lines 3212:4-3239:5 -/
 def nbe.Engine.subst_root
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -22410,7 +22620,7 @@ def nbe.Engine.subst_root
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_pushed]: loop 0:
-    Source: 'src/nbe.rs', lines 3148:12-3153:13 -/
+    Source: 'src/nbe.rs', lines 3153:12-3158:13 -/
 @[rust_loop]
 def nbe.Engine.collect_values_pushed_loop0
   (pushed : Slice nbe.V) (out : Slice nbe.V) (k : Std.Usize)
@@ -22433,7 +22643,7 @@ def nbe.Engine.collect_values_pushed_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_pushed]: loop 1:
-    Source: 'src/nbe.rs', lines 3158:8-3163:9 -/
+    Source: 'src/nbe.rs', lines 3163:8-3168:9 -/
 @[rust_loop]
 def nbe.Engine.collect_values_pushed_loop1
   (pushed : Slice nbe.V) (out : Slice nbe.V) (k : Std.Usize)
@@ -22456,7 +22666,7 @@ def nbe.Engine.collect_values_pushed_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_pushed]:
-    Source: 'src/nbe.rs', lines 3137:4-3174:5 -/
+    Source: 'src/nbe.rs', lines 3142:4-3179:5 -/
 def nbe.Engine.collect_values_pushed
   (self : nbe.Engine) (base : nbe.EnvId) (pushed : Slice nbe.V) (m : Std.U64)
   (out : Slice nbe.V) :
@@ -22504,7 +22714,7 @@ def nbe.Engine.collect_values_pushed
     else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok count, out1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_pushed]:
-    Source: 'src/nbe.rs', lines 3178:4-3204:5 -/
+    Source: 'src/nbe.rs', lines 3183:4-3209:5 -/
 def nbe.Engine.prune_pushed
   (self : nbe.Engine) (base : nbe.EnvId) (pushed : Slice nbe.V) (m : Std.U64) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -22575,7 +22785,7 @@ def nbe.Engine.prune_pushed
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self1)
 
 /-- [leap_kernel::nbe::binding_hash]:
-    Source: 'src/nbe.rs', lines 455:0-457:1 -/
+    Source: 'src/nbe.rs', lines 458:0-460:1 -/
 def nbe.binding_hash
   (parent : nbe.EnvId) (value : nbe.V) : Result Std.U32 := do
   let i ← table.pack parent value
@@ -22584,7 +22794,7 @@ def nbe.binding_hash
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 i2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}::call]:
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2498:22-2501:9 -/
 def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
   (c : nbe.Engine.extend_inner.closure_1) (tupled_args : nbe.EnvId) :
   Result Std.U32
@@ -22595,7 +22805,7 @@ def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
   nbe.binding_hash n.parent n.value
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2498:22-2501:9 -/
 def
   nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
   (state : nbe.Engine.extend_inner.closure_1) (args : nbe.EnvId) :
@@ -22607,7 +22817,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}::call_once]:
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2498:22-2501:9 -/
 def
   nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
   (c : nbe.Engine.extend_inner.closure_1) (ei : nbe.EnvId) :
@@ -22619,7 +22829,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}]
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2498:22-2501:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
   : core.ops.function.FnOnce nbe.Engine.extend_inner.closure_1 nbe.EnvId
@@ -22629,7 +22839,7 @@ def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}]
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2498:22-2501:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32 :
   core.ops.function.FnMut nbe.Engine.extend_inner.closure_1 nbe.EnvId Std.U32
@@ -22641,7 +22851,7 @@ def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32 :
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}]
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2498:22-2501:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32 :
   core.ops.function.Fn nbe.Engine.extend_inner.closure_1 nbe.EnvId Std.U32 := {
@@ -22652,7 +22862,7 @@ def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32 :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call]:
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2494:22-2497:9 -/
 def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
   (c : nbe.Engine.extend_inner.closure) (tupled_args : nbe.EnvId) :
   Result Bool
@@ -22667,7 +22877,7 @@ def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2494:22-2497:9 -/
 def
   nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
   (state : nbe.Engine.extend_inner.closure) (args : nbe.EnvId) :
@@ -22679,7 +22889,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2494:22-2497:9 -/
 def
   nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
   (c : nbe.Engine.extend_inner.closure) (ei : nbe.EnvId) : Result Bool := do
@@ -22689,7 +22899,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2494:22-2497:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool :
   core.ops.function.FnOnce nbe.Engine.extend_inner.closure nbe.EnvId Bool := {
@@ -22698,7 +22908,7 @@ def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool :
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2494:22-2497:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool :
   core.ops.function.FnMut nbe.Engine.extend_inner.closure nbe.EnvId Bool := {
@@ -22709,7 +22919,7 @@ def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool :
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2494:22-2497:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool :
   core.ops.function.Fn nbe.Engine.extend_inner.closure nbe.EnvId Bool := {
@@ -22720,7 +22930,7 @@ def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 2536:12-2540:13 -/
+    Source: 'src/nbe.rs', lines 2541:12-2545:13 -/
 @[rust_loop]
 def nbe.Engine.extend_inner_loop
   (iter : core.ops.range.Range Std.U32) (t : term.Terms) (e : env.Environment)
@@ -22763,7 +22973,7 @@ def nbe.Engine.extend_inner_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner]:
-    Source: 'src/nbe.rs', lines 2486:4-2573:5 -/
+    Source: 'src/nbe.rs', lines 2491:4-2578:5 -/
 def nbe.Engine.extend_inner
   (self : nbe.Engine) (scratch : Bool) (parent : nbe.EnvId) (value : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -22992,7 +23202,7 @@ def nbe.Engine.extend_inner
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_scratch]:
-    Source: 'src/nbe.rs', lines 2481:4-2483:5 -/
+    Source: 'src/nbe.rs', lines 2486:4-2488:5 -/
 def nbe.Engine.extend_scratch
   (self : nbe.Engine) (parent : nbe.EnvId) (value : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -23000,7 +23210,7 @@ def nbe.Engine.extend_scratch
   nbe.Engine.extend_inner self true parent value
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend]:
-    Source: 'src/nbe.rs', lines 2472:4-2477:5 -/
+    Source: 'src/nbe.rs', lines 2477:4-2482:5 -/
 def nbe.Engine.extend
   (self : nbe.Engine) (parent : nbe.EnvId) (value : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -23011,7 +23221,7 @@ def nbe.Engine.extend
   else nbe.Engine.extend_inner self false parent value
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_proj]:
-    Source: 'src/nbe.rs', lines 2455:4-2457:5 -/
+    Source: 'src/nbe.rs', lines 2459:4-2461:5 -/
 def nbe.Engine.neutral_proj
   (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32) :
   Result (nbe.V × nbe.Engine)
@@ -23020,7 +23230,7 @@ def nbe.Engine.neutral_proj
   nbe.Engine.neutral_apply_head self (nbe.Head.Proj n i s) s1
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_var]:
-    Source: 'src/nbe/region.rs', lines 1358:4-1364:5 -/
+    Source: 'src/nbe/region.rs', lines 1371:4-1377:5 -/
 def nbe.region.Engine.insert_var
   (self : nbe.Engine) (key : Std.U64) (v : nbe.V) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -23041,7 +23251,7 @@ def nbe.region.Engine.insert_var
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_var]:
-    Source: 'src/nbe/region.rs', lines 1345:4-1355:5 -/
+    Source: 'src/nbe/region.rs', lines 1358:4-1368:5 -/
 def nbe.region.Engine.lookup_var
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ←
@@ -23061,7 +23271,7 @@ def nbe.region.Engine.lookup_var
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fresh]:
-    Source: 'src/nbe.rs', lines 2250:4-2269:5 -/
+    Source: 'src/nbe.rs', lines 2254:4-2273:5 -/
 def nbe.Engine.fresh
   (self : nbe.Engine) (level : Std.U32) (ty : nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -23098,7 +23308,7 @@ def nbe.Engine.fresh
         { self1 with s := { self1.s with vars := t1 } })
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_sort]:
-    Source: 'src/nbe/region.rs', lines 1314:4-1320:5 -/
+    Source: 'src/nbe/region.rs', lines 1327:4-1333:5 -/
 def nbe.region.Engine.insert_sort
   (self : nbe.Engine) (key : Std.U64) (v : nbe.V) : Result nbe.Engine := do
   let (o, as_mut_back) ← core.option.Option.as_mut self.region
@@ -23119,7 +23329,7 @@ def nbe.region.Engine.insert_sort
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_sort]:
-    Source: 'src/nbe/region.rs', lines 1301:4-1311:5 -/
+    Source: 'src/nbe/region.rs', lines 1314:4-1324:5 -/
 def nbe.region.Engine.lookup_sort
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ←
@@ -23139,7 +23349,7 @@ def nbe.region.Engine.lookup_sort
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sort]:
-    Source: 'src/nbe.rs', lines 2217:4-2225:5 -/
+    Source: 'src/nbe.rs', lines 2221:4-2229:5 -/
 def nbe.Engine.sort
   (self : nbe.Engine) (l : Std.U32) : Result (nbe.V × nbe.Engine) := do
   let key ← lift (core.convert.num.FromU64U32.from l)
@@ -23174,7 +23384,7 @@ def nbe.diagnostic.Engine.binder_failure
       _root_.Aeneas.Std.Result.ok ((), { self with failure := o1 })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::under]:
-    Source: 'src/nbe.rs', lines 2157:4-2166:5 -/
+    Source: 'src/nbe.rs', lines 2161:4-2170:5 -/
 def nbe.Engine.under
   {T : Type _} {T2 : Type _}
   (coreopsfunctionFnOnceT2PairMutAEngineVResultTFailInst :
@@ -23199,7 +23409,7 @@ derive_closure_mono nbe.Engine.under
 
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fail_depth_limit]:
-    Source: 'src/nbe.rs', lines 2050:4-2059:5 -/
+    Source: 'src/nbe.rs', lines 2054:4-2063:5 -/
 def nbe.Engine.fail_depth_limit
   (self : nbe.Engine) : Result (nbe.Fail × nbe.Engine) := do
   let d ←
@@ -23211,7 +23421,7 @@ def nbe.Engine.fail_depth_limit
   _root_.Aeneas.Std.Result.ok ((), { self with failure := (some f) })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::guarded]:
-    Source: 'src/nbe.rs', lines 2145:4-2154:5 -/
+    Source: 'src/nbe.rs', lines 2149:4-2158:5 -/
 def nbe.Engine.guarded
   {T : Type _} {T2 : Type _}
   (coreopsfunctionFnOnceT2TupleMutAEngineResultTFailInst :
@@ -23235,7 +23445,7 @@ derive_closure_mono nbe.Engine.guarded
 
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_count]:
-    Source: 'src/nbe.rs', lines 2136:4-2143:5 -/
+    Source: 'src/nbe.rs', lines 2140:4-2147:5 -/
 def nbe.Engine.native_count
   (self : nbe.Engine) (n : num_bigint.biguint.BigUint) (op : Str) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -23277,7 +23487,7 @@ def nbe.Engine.native_count
   | some v => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::oversized_nat]:
-    Source: 'src/nbe.rs', lines 2130:4-2134:5 -/
+    Source: 'src/nbe.rs', lines 2134:4-2138:5 -/
 def nbe.Engine.oversized_nat
   (self : nbe.Engine) : Result (nbe.Fail × nbe.Engine) := do
   let d ←
@@ -23318,7 +23528,7 @@ def alloc.string.String.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq String
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::take_error_if_msg]:
-    Source: 'src/nbe.rs', lines 2078:4-2087:5 -/
+    Source: 'src/nbe.rs', lines 2082:4-2091:5 -/
 def nbe.Engine.take_error_if_msg
   (self : nbe.Engine) (expected : Str) :
   Result ((Option (error_ast.Error error.Diagnostic)) × nbe.Engine)
@@ -23357,7 +23567,7 @@ def nbe.Engine.take_error_if_msg
     | nbe.Failure.Diagnostic _ => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nat_zero]:
-    Source: 'src/nbe.rs', lines 1860:4-1868:5 -/
+    Source: 'src/nbe.rs', lines 1864:4-1872:5 -/
 def nbe.View.nat_zero (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
   match v1 with
@@ -23383,7 +23593,7 @@ def nbe.View.nat_zero (self : nbe.View) (v : nbe.V) : Result Bool := do
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::spine_len]:
-    Source: 'src/nbe.rs', lines 1485:4-1487:5 -/
+    Source: 'src/nbe.rs', lines 1489:4-1491:5 -/
 def nbe.View.spine_len (self : nbe.View) (sp : Std.U32) : Result Std.U32 := do
   let i ← lift (UScalar.cast .Usize sp)
   let s ←
@@ -23392,7 +23602,7 @@ def nbe.View.spine_len (self : nbe.View) (sp : Std.U32) : Result Std.U32 := do
   _root_.Aeneas.Std.Result.ok s.len
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::has_nat_predecessor]:
-    Source: 'src/nbe.rs', lines 1850:4-1858:5 -/
+    Source: 'src/nbe.rs', lines 1854:4-1862:5 -/
 def nbe.View.has_nat_predecessor
   (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
@@ -23424,7 +23634,7 @@ def nbe.View.has_nat_predecessor
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_eager_argument]:
-    Source: 'src/nbe.rs', lines 1836:4-1847:5 -/
+    Source: 'src/nbe.rs', lines 1840:4-1851:5 -/
 def nbe.View.is_eager_argument
   (self : nbe.View) (a : Std.U32) : Result Bool := do
   let p ← nbe.View.impl.packed self a
@@ -23460,7 +23670,7 @@ def nbe.View.is_eager_argument
       else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank::{impl core::ops::function::FnOnce<(&'_4 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_5 leap_kernel::env::Kind> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank::{closure}<'v, 'a, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 1824:43-1824:54 -/
+    Source: 'src/nbe.rs', lines 1828:43-1828:54 -/
 def
   nbe.View.delta_rank.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once
   (_ : nbe.View.delta_rank.closure) (tupled_args : alloc.sync.Arc env.Decl) :
@@ -23470,7 +23680,7 @@ def
   _root_.Aeneas.Std.Result.ok d.kind
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank::{impl core::ops::function::FnOnce<(&'_4 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_5 leap_kernel::env::Kind> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank::{closure}<'v, 'a, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 1824:43-1824:54 -/
+    Source: 'src/nbe.rs', lines 1828:43-1828:54 -/
 @[reducible]
 def
   nbe.View.delta_rank.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind
@@ -23481,7 +23691,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank]:
-    Source: 'src/nbe.rs', lines 1816:4-1832:5 -/
+    Source: 'src/nbe.rs', lines 1820:4-1836:5 -/
 def nbe.View.delta_rank
   (self : nbe.View) (v : nbe.V) : Result (Std.U8 × Std.U32) := do
   let v1 ← nbe.View.val self v
@@ -23526,7 +23736,7 @@ def nbe.View.delta_rank
   | _ => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure::{impl core::ops::function::FnOnce<(&'_4 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_5 leap_kernel::env::Kind> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure::{closure#1}<'v, 'a, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 1811:47-1811:58 -/
+    Source: 'src/nbe.rs', lines 1815:47-1815:58 -/
 def
   nbe.View.nonrec_structure.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once
   (_ : nbe.View.nonrec_structure.closure_1)
@@ -23537,7 +23747,7 @@ def
   _root_.Aeneas.Std.Result.ok d.kind
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure::{impl core::ops::function::FnOnce<(&'_4 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_5 leap_kernel::env::Kind> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure::{closure#1}<'v, 'a, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 1811:47-1811:58 -/
+    Source: 'src/nbe.rs', lines 1815:47-1815:58 -/
 @[reducible]
 def
   nbe.View.nonrec_structure.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind
@@ -23548,7 +23758,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure::{impl core::ops::function::FnOnce<(&'_4 leap_kernel::env::DeclMeta,), bool> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure::{closure}<'v, 'a, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 1809:62-1809:82 -/
+    Source: 'src/nbe.rs', lines 1813:62-1813:82 -/
 def
   nbe.View.nonrec_structure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2DeclMetaBool.call_once
   (_ : nbe.View.nonrec_structure.closure) (tupled_args : env.DeclMeta) :
@@ -23558,7 +23768,7 @@ def
   _root_.Aeneas.Std.Result.ok (i != 0#u8)
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure::{impl core::ops::function::FnOnce<(&'_4 leap_kernel::env::DeclMeta,), bool> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure::{closure}<'v, 'a, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 1809:62-1809:82 -/
+    Source: 'src/nbe.rs', lines 1813:62-1813:82 -/
 @[reducible]
 def
   nbe.View.nonrec_structure.closure.Insts.CoreOpsFunctionFnOnceTupleShared2DeclMetaBool
@@ -23569,7 +23779,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nonrec_structure]:
-    Source: 'src/nbe.rs', lines 1807:4-1813:5 -/
+    Source: 'src/nbe.rs', lines 1811:4-1817:5 -/
 def nbe.View.nonrec_structure
   (self : nbe.View) (n : Std.U32) : Result Bool := do
   let b ← core.slice.Slice.is_empty self.decl_meta
@@ -23612,7 +23822,7 @@ def nbe.View.nonrec_structure
       o ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_type_or_literal]:
-    Source: 'src/nbe.rs', lines 1758:4-1763:5 -/
+    Source: 'src/nbe.rs', lines 1762:4-1767:5 -/
 def nbe.View.is_type_or_literal
   (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
@@ -23623,7 +23833,7 @@ def nbe.View.is_type_or_literal
   | _ => _root_.Aeneas.Std.Result.ok true
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_type]:
-    Source: 'src/nbe.rs', lines 1752:4-1754:5 -/
+    Source: 'src/nbe.rs', lines 1756:4-1758:5 -/
 def nbe.View.is_type (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
   match v1 with
@@ -23633,7 +23843,7 @@ def nbe.View.is_type (self : nbe.View) (v : nbe.V) : Result Bool := do
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::reducible]: loop 0:
-    Source: 'src/nbe.rs', lines 1700:12-1714:5 -/
+    Source: 'src/nbe.rs', lines 1704:12-1718:5 -/
 @[rust_loop]
 def nbe.View.reducible_loop
   (self : nbe.View) (v : nbe.V) (t : term.Terms) (s : nbe.Store)
@@ -23644,7 +23854,6 @@ def nbe.View.reducible_loop
   match v1 with
   | nbe.Val.Neutral h _ =>
     match h with
-    | nbe.Head.Var _ _ => _root_.Aeneas.Std.Result.ok false
     | nbe.Head.Local id =>
       let i ← lift (UScalar.cast .Usize id)
       let li ←
@@ -23659,17 +23868,18 @@ def nbe.View.reducible_loop
       | nbe.Class.Inductive => _root_.Aeneas.Std.Result.ok false
       | nbe.Class.Opaque => _root_.Aeneas.Std.Result.ok false
       | _ => _root_.Aeneas.Std.Result.ok true
+    | _ => _root_.Aeneas.Std.Result.ok false
   | _ => _root_.Aeneas.Std.Result.ok false
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::reducible]:
-    Source: 'src/nbe.rs', lines 1698:4-1714:5 -/
+    Source: 'src/nbe.rs', lines 1702:4-1718:5 -/
 @[reducible]
 def nbe.View.reducible (self : nbe.View) (v : nbe.V) : Result Bool := do
   nbe.View.reducible_loop self v self.t self.s self.env self.known
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::reduces_first]:
-    Source: 'src/nbe.rs', lines 1743:4-1749:5 -/
+    Source: 'src/nbe.rs', lines 1747:4-1753:5 -/
 def nbe.View.reduces_first (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
   match v1 with
@@ -23681,7 +23891,7 @@ def nbe.View.reduces_first (self : nbe.View) (v : nbe.V) : Result Bool := do
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_eliminator]:
-    Source: 'src/nbe.rs', lines 1731:4-1739:5 -/
+    Source: 'src/nbe.rs', lines 1735:4-1743:5 -/
 def nbe.View.is_eliminator (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
   match v1 with
@@ -23697,7 +23907,7 @@ def nbe.View.is_eliminator (self : nbe.View) (v : nbe.V) : Result Bool := do
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_definition]:
-    Source: 'src/nbe.rs', lines 1723:4-1728:5 -/
+    Source: 'src/nbe.rs', lines 1727:4-1732:5 -/
 def nbe.View.is_definition (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
   match v1 with
@@ -23711,7 +23921,7 @@ def nbe.View.is_definition (self : nbe.View) (v : nbe.V) : Result Bool := do
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_constructor]:
-    Source: 'src/nbe.rs', lines 1716:4-1721:5 -/
+    Source: 'src/nbe.rs', lines 1720:4-1725:5 -/
 def nbe.View.is_constructor (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
   match v1 with
@@ -23725,7 +23935,7 @@ def nbe.View.is_constructor (self : nbe.View) (v : nbe.V) : Result Bool := do
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_pi]:
-    Source: 'src/nbe.rs', lines 1694:4-1696:5 -/
+    Source: 'src/nbe.rs', lines 1698:4-1700:5 -/
 def nbe.View.is_pi (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
   match v1 with
@@ -23738,7 +23948,7 @@ def nbe.View.is_pi (self : nbe.View) (v : nbe.V) : Result Bool := do
 @[global_simps, irreducible] def nbe.SPINE : Std.Usize := 16#usize
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::peel_apps_from]: loop 1:
-    Source: 'src/nbe.rs', lines 1670:16-1678:17 -/
+    Source: 'src/nbe.rs', lines 1674:16-1682:17 -/
 @[rust_loop]
 def nbe.View.peel_apps_from_loop0_loop0
   (self : nbe.View) (t : term.Terms) (s : nbe.Store) (e : env.Environment)
@@ -23760,7 +23970,7 @@ def nbe.View.peel_apps_from_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::peel_apps_from]: loop 0:
-    Source: 'src/nbe.rs', lines 1663:16-1684:5 -/
+    Source: 'src/nbe.rs', lines 1667:16-1688:5 -/
 @[rust_loop]
 def nbe.View.peel_apps_from_loop0
   (self : nbe.View) (t : term.Terms) (s : nbe.Store) (e : env.Environment)
@@ -23799,7 +24009,7 @@ def nbe.View.peel_apps_from_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::peel_apps_from]:
-    Source: 'src/nbe.rs', lines 1655:4-1684:5 -/
+    Source: 'src/nbe.rs', lines 1659:4-1688:5 -/
 def nbe.View.peel_apps_from
   (self : nbe.View) (e : Std.U32) (n : Std.Usize)
   (buf : Array Std.U32 16#usize) (spill : alloc.vec.Vec Std.U32) :
@@ -23823,7 +24033,7 @@ def scope_backend.Storage.str_literal_at
   alloc.string.String.Insts.CoreOpsDerefDerefStr.deref s
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::str_literal]:
-    Source: 'src/nbe.rs', lines 1647:4-1649:5 -/
+    Source: 'src/nbe.rs', lines 1651:4-1653:5 -/
 def nbe.View.str_literal (self : nbe.View) (e : Std.U32) : Result Str := do
   let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.t
   let pn ← nbe.View.impl.packed self e
@@ -23831,7 +24041,7 @@ def nbe.View.str_literal (self : nbe.View) (e : Std.U32) : Result Str := do
   scope_backend.Storage.str_literal_at s i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::quot_family]: loop 0:
-    Source: 'src/nbe.rs', lines 1414:8-1420:9 -/
+    Source: 'src/nbe.rs', lines 1418:8-1424:9 -/
 @[rust_loop]
 def nbe.View.quot_family_loop0
   (self : nbe.View) (iter : core.ops.range.Range Std.Usize) (t : term.Terms)
@@ -23857,7 +24067,7 @@ def nbe.View.quot_family_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::quot_family]: loop 1:
-    Source: 'src/nbe.rs', lines 1428:8-1434:9 -/
+    Source: 'src/nbe.rs', lines 1432:8-1438:9 -/
 @[rust_loop]
 def nbe.View.quot_family_loop1
   (self : nbe.View) (t : term.Terms) (s : nbe.Store) (e : env.Environment)
@@ -23878,7 +24088,7 @@ def nbe.View.quot_family_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::quot_family]:
-    Source: 'src/nbe.rs', lines 1412:4-1435:5 -/
+    Source: 'src/nbe.rs', lines 1416:4-1439:5 -/
 def nbe.View.quot_family
   (self : nbe.View) (n : Std.U32) (binders : Std.Usize) (domain : Bool) :
   Result (Option Std.U32)
@@ -23922,18 +24132,18 @@ def nbe.View.quot_family
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::nbe::Step::Done]:
-    Source: 'src/nbe.rs', lines 1303:4-1303:14 -/
+    Source: 'src/nbe.rs', lines 1306:4-1306:14 -/
 def nbe.Step.Done.constructor (b : Bool) : Result nbe.Step := do
   _root_.Aeneas.Std.Result.ok (nbe.Step.Done b)
 
 /-- [leap_kernel::nbe::Step::{impl core::ops::function::FnOnce<(bool,), leap_kernel::nbe::Step> for leap_kernel::nbe::Step::Done}::call_once]:
-    Source: 'src/nbe.rs', lines 1303:4-1303:14 -/
+    Source: 'src/nbe.rs', lines 1306:4-1306:14 -/
 def nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep.call_once
   (_ : Unit) (args : Bool) : Result nbe.Step := do
   nbe.Step.Done.constructor args
 
 /-- Trait implementation: [leap_kernel::nbe::Step::{impl core::ops::function::FnOnce<(bool,), leap_kernel::nbe::Step> for leap_kernel::nbe::Step::Done}]
-    Source: 'src/nbe.rs', lines 1303:4-1303:14 -/
+    Source: 'src/nbe.rs', lines 1306:4-1306:14 -/
 @[reducible]
 def nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep :
   core.ops.function.FnOnce Unit Bool nbe.Step := {
@@ -23941,7 +24151,7 @@ def nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep :
 }
 
 /-- [leap_kernel::nbe::numeral_bytes]:
-    Source: 'src/nbe.rs', lines 1296:0-1299:1 -/
+    Source: 'src/nbe.rs', lines 1299:0-1302:1 -/
 def nbe.numeral_bytes (n : num_bigint.biguint.BigUint) : Result Std.U64 := do
   let i ← num_bigint.biguint.BigUint.bits n
   let limbs ← core.num.U64.div_ceil i 64#u64
@@ -23950,7 +24160,7 @@ def nbe.numeral_bytes (n : num_bigint.biguint.BigUint) : Result Std.U64 := do
   else _root_.Aeneas.Std.Result.ok (Std.U64.wrapping_mul limbs 8#u64)
 
 /-- [leap_kernel::nbe::{impl core::cmp::PartialEq<leap_kernel::nbe::Native> for leap_kernel::nbe::Native}::eq]:
-    Source: 'src/nbe.rs', lines 1280:22-1280:31
+    Source: 'src/nbe.rs', lines 1283:22-1283:31
     Visibility: public -/
 def nbe.Native.Insts.CoreCmpPartialEqNative.eq
   (self : nbe.Native) (other : nbe.Native) : Result Bool := do
@@ -23984,7 +24194,7 @@ def table.Table.live_size
   _root_.Aeneas.Std.Result.ok (Std.Usize.wrapping_mul self.len i)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::table]:
-    Source: 'src/nbe.rs', lines 1073:8-1075:9 -/
+    Source: 'src/nbe.rs', lines 1076:8-1078:9 -/
 def nbe.Store.live_size.table
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (t : table.Table T) :
@@ -23993,7 +24203,7 @@ def nbe.Store.live_size.table
   table.Table.live_size coremarkerCopyInst coredefaultDefaultInst t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::{impl core::ops::function::FnMut<(&'_0 leap_kernel::table::Table<T>,), usize> for for<'_0_1> leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::table<'_0_1, T>[TraitClause0, TraitClause1]}::call_mut]:
-    Source: 'src/nbe.rs', lines 1073:8-1075:9 -/
+    Source: 'src/nbe.rs', lines 1076:8-1078:9 -/
 def
   nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -24006,7 +24216,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, ())
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::table::Table<T>,), usize> for for<'_0_1> leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::table<'_0_1, T>[TraitClause0, TraitClause1]}::call_once]:
-    Source: 'src/nbe.rs', lines 1073:8-1075:9 -/
+    Source: 'src/nbe.rs', lines 1076:8-1078:9 -/
 def
   nbe.Store.live_size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize.call_once
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -24017,7 +24227,7 @@ def
   nbe.Store.live_size.table coremarkerCopyInst coredefaultDefaultInst args
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::table::Table<T>,), usize> for for<'_0_1> leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::table<'_0_1, T>[TraitClause0, TraitClause1]}]
-    Source: 'src/nbe.rs', lines 1073:8-1075:9 -/
+    Source: 'src/nbe.rs', lines 1076:8-1078:9 -/
 @[reducible]
 def nbe.Store.live_size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -24029,7 +24239,7 @@ def nbe.Store.live_size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::{impl core::ops::function::FnMut<(&'_0 leap_kernel::table::Table<T>,), usize> for for<'_0_1> leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::table<'_0_1, T>[TraitClause0, TraitClause1]}]
-    Source: 'src/nbe.rs', lines 1073:8-1075:9 -/
+    Source: 'src/nbe.rs', lines 1076:8-1078:9 -/
 @[reducible]
 def nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -24044,7 +24254,7 @@ def nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::map]:
-    Source: 'src/nbe.rs', lines 1070:8-1072:9 -/
+    Source: 'src/nbe.rs', lines 1073:8-1075:9 -/
 def nbe.Store.live_size.map
   {K : Type _} {T : Type _}
   (m : std.collections.hash.map.HashMap K T rustc_hash.FxBuildHasher
@@ -24057,7 +24267,7 @@ def nbe.Store.live_size.map
   _root_.Aeneas.Std.Result.ok (Std.Usize.wrapping_mul i i2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size::vec]:
-    Source: 'src/nbe.rs', lines 1067:8-1069:9 -/
+    Source: 'src/nbe.rs', lines 1070:8-1072:9 -/
 def nbe.Store.live_size.vec
   {T : Type _} (v : alloc.vec.Vec T) : Result Std.Usize := do
   let i := alloc.vec.Vec.len v
@@ -24098,7 +24308,7 @@ def TupleVUT.Insts.CoreDefaultDefault {V : Type _} {U : Type _} {T : Type _}
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::live_size]:
-    Source: 'src/nbe.rs', lines 1066:4-1192:5 -/
+    Source: 'src/nbe.rs', lines 1069:4-1195:5 -/
 def nbe.Store.live_size (self : nbe.Store) : Result Std.Usize := do
   let (um_base_len, um_tail_len) ←
     verified_interner.Interner.entry_counts level_ast.Univ.Insts.CoreHashHash
@@ -24281,12 +24491,12 @@ def nbe.Store.live_size (self : nbe.Store) : Result Std.Usize := do
   _root_.Aeneas.Std.Result.ok (Std.Usize.wrapping_add i98 i99)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Signature}::ignorable]:
-    Source: 'src/nbe.rs', lines 511:4-513:5 -/
+    Source: 'src/nbe.rs', lines 514:4-516:5 -/
 def nbe.Signature.ignorable (self : nbe.Signature) : Result Std.U64 := do
   _root_.Aeneas.Std.Result.ok (self.argument_props ||| self.absent)
 
 /-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::Signature}::default]:
-    Source: 'src/nbe.rs', lines 500:22-500:29
+    Source: 'src/nbe.rs', lines 503:22-503:29
     Visibility: public -/
 def nbe.Signature.Insts.CoreDefaultDefault.default : Result nbe.Signature := do
   _root_.Aeneas.Std.Result.ok
@@ -24413,7 +24623,7 @@ def nbe.add_arity (a : Std.Usize) (b : Std.Usize) : Result Std.Usize := do
   core.option.Option.expect o (toStr "declaration arity overflow")
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_eval_region]:
-    Source: 'src/nbe/region.rs', lines 1478:4-1482:5 -/
+    Source: 'src/nbe/region.rs', lines 1491:4-1495:5 -/
 def nbe.region.Engine.insert_eval_region
   (self : nbe.Engine) (key : Std.U64) (v : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -24430,7 +24640,7 @@ def nbe.region.Engine.insert_eval_region
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_eval_region]:
-    Source: 'src/nbe/region.rs', lines 1460:4-1475:5 -/
+    Source: 'src/nbe/region.rs', lines 1473:4-1488:5 -/
 def nbe.region.Engine.lookup_eval_region
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ← core.option.Option.as_ref self.region
@@ -24497,7 +24707,7 @@ def TupleWVUT.Insts.CoreCmpEq {W : Type _} {V : Type _} {U : Type _} {T :
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_closure]:
-    Source: 'src/nbe/region.rs', lines 1428:4-1435:5 -/
+    Source: 'src/nbe/region.rs', lines 1441:4-1448:5 -/
 def nbe.region.Engine.insert_closure
   (self : nbe.Engine) (is_pi : Bool) (d : Std.U32) (env1 : nbe.EnvId)
   (b : Std.U32) (v : nbe.V) :
@@ -24531,7 +24741,7 @@ def nbe.region.Engine.insert_closure
     _root_.Aeneas.Std.Result.ok { self with region := o1 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_closure]:
-    Source: 'src/nbe/region.rs', lines 1412:4-1425:5 -/
+    Source: 'src/nbe/region.rs', lines 1425:4-1438:5 -/
 def nbe.region.Engine.lookup_closure
   (self : nbe.Engine) (is_pi : Bool) (d : Std.U32) (env1 : nbe.EnvId)
   (b : Std.U32) :
@@ -24583,7 +24793,7 @@ def nbe.region.Engine.lookup_closure
   | Sum.inr o => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_unfolded]:
-    Source: 'src/nbe/region.rs', lines 1290:4-1296:5 -/
+    Source: 'src/nbe/region.rs', lines 1303:4-1309:5 -/
 def nbe.region.Engine.insert_unfolded
   (self : nbe.Engine) (key : (Std.U32 × nbe.List)) (v : nbe.V) :
   Result nbe.Engine
@@ -24613,7 +24823,7 @@ def nbe.region.Engine.insert_unfolded
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_unfolded]:
-    Source: 'src/nbe/region.rs', lines 1279:4-1287:5 -/
+    Source: 'src/nbe/region.rs', lines 1292:4-1300:5 -/
 def nbe.region.Engine.lookup_unfolded
   (self : nbe.Engine) (key : (Std.U32 × nbe.List)) :
   Result (Option nbe.V)
@@ -24639,7 +24849,7 @@ def nbe.region.Engine.lookup_unfolded
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::record_congruence]:
-    Source: 'src/nbe.rs', lines 905:4-911:5 -/
+    Source: 'src/nbe.rs', lines 908:4-914:5 -/
 def nbe.Store.record_congruence
   (self : nbe.Store) (eager : Std.Usize) (key : Std.U64) (equal : Bool)
   (decided : Bool) :
@@ -24665,7 +24875,7 @@ def nbe.Store.record_congruence
     else _root_.Aeneas.Std.Result.ok self
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::record_congruence_region]:
-    Source: 'src/nbe/region.rs', lines 1260:4-1276:5 -/
+    Source: 'src/nbe/region.rs', lines 1273:4-1289:5 -/
 def nbe.region.Engine.record_congruence_region
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) (eq : Bool)
   (within_budget : Bool) :
@@ -24710,7 +24920,7 @@ def nbe.region.Engine.record_congruence_region
       else _root_.Aeneas.Std.Result.ok self
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_conv_verdict]:
-    Source: 'src/nbe/region.rs', lines 1245:4-1257:5 -/
+    Source: 'src/nbe/region.rs', lines 1258:4-1270:5 -/
 def nbe.region.Engine.insert_conv_verdict
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) (verdict : Bool) :
   Result nbe.Engine
@@ -24763,7 +24973,7 @@ def nbe.region.Engine.insert_conv_verdict
         }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::is_incongruent]:
-    Source: 'src/nbe/region.rs', lines 1232:4-1242:5 -/
+    Source: 'src/nbe/region.rs', lines 1245:4-1255:5 -/
 def nbe.region.Engine.is_incongruent
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) : Result Bool := do
   match self.region with
@@ -24807,7 +25017,7 @@ def nbe.region.Engine.is_incongruent
           _root_.Aeneas.Std.Result.ok (core.option.Option.is_some o1)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::is_unequal]:
-    Source: 'src/nbe/region.rs', lines 1219:4-1229:5 -/
+    Source: 'src/nbe/region.rs', lines 1232:4-1242:5 -/
 def nbe.region.Engine.is_unequal
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) : Result Bool := do
   match self.region with
@@ -24851,7 +25061,7 @@ def nbe.region.Engine.is_unequal
           _root_.Aeneas.Std.Result.ok (core.option.Option.is_some o1)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::is_equal]:
-    Source: 'src/nbe/region.rs', lines 1206:4-1216:5 -/
+    Source: 'src/nbe/region.rs', lines 1219:4-1229:5 -/
 def nbe.region.Engine.is_equal
   (self : nbe.Engine) (eager : Std.Usize) (key : Std.U64) : Result Bool := do
   match self.region with
@@ -24895,7 +25105,7 @@ def nbe.region.Engine.is_equal
           _root_.Aeneas.Std.Result.ok (core.option.Option.is_some o1)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_prop]:
-    Source: 'src/nbe/region.rs', lines 1197:4-1203:5 -/
+    Source: 'src/nbe/region.rs', lines 1210:4-1216:5 -/
 def nbe.region.Engine.insert_prop
   (self : nbe.Engine) (ty : nbe.V) (r : Bool) : Result nbe.Engine := do
   match self.region with
@@ -24920,7 +25130,7 @@ def nbe.region.Engine.insert_prop
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_prop]:
-    Source: 'src/nbe/region.rs', lines 1184:4-1194:5 -/
+    Source: 'src/nbe/region.rs', lines 1197:4-1207:5 -/
 def nbe.region.Engine.lookup_prop
   (self : nbe.Engine) (ty : nbe.V) : Result (Option Bool) := do
   let o ←
@@ -24946,7 +25156,7 @@ def nbe.region.Engine.lookup_prop
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_checked]:
-    Source: 'src/nbe/region.rs', lines 1175:4-1181:5 -/
+    Source: 'src/nbe/region.rs', lines 1188:4-1194:5 -/
 def nbe.region.Engine.insert_checked
   (self : nbe.Engine) (key : Std.U64) (t : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -24969,7 +25179,7 @@ def nbe.region.Engine.insert_checked
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_checked]:
-    Source: 'src/nbe/region.rs', lines 1162:4-1172:5 -/
+    Source: 'src/nbe/region.rs', lines 1175:4-1185:5 -/
 def nbe.region.Engine.lookup_checked
   (self : nbe.Engine) (key : Std.U64) : Result (Option nbe.V) := do
   let o ←
@@ -24989,7 +25199,7 @@ def nbe.region.Engine.lookup_checked
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_type]:
-    Source: 'src/nbe/region.rs', lines 1153:4-1159:5 -/
+    Source: 'src/nbe/region.rs', lines 1166:4-1172:5 -/
 def nbe.region.Engine.insert_type
   (self : nbe.Engine) (v : nbe.V) (t : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -25014,7 +25224,7 @@ def nbe.region.Engine.insert_type
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_type]:
-    Source: 'src/nbe/region.rs', lines 1140:4-1150:5 -/
+    Source: 'src/nbe/region.rs', lines 1153:4-1163:5 -/
 def nbe.region.Engine.lookup_type
   (self : nbe.Engine) (v : nbe.V) : Result (Option nbe.V) := do
   let o ←
@@ -25040,7 +25250,7 @@ def nbe.region.Engine.lookup_type
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::insert_infer]:
-    Source: 'src/nbe/region.rs', lines 1131:4-1137:5 -/
+    Source: 'src/nbe/region.rs', lines 1144:4-1150:5 -/
 def nbe.region.Engine.insert_infer
   (self : nbe.Engine) (key : Std.U64) (val : (nbe.V × Std.U32)) :
   Result nbe.Engine
@@ -25065,7 +25275,7 @@ def nbe.region.Engine.insert_infer
       }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::lookup_infer]:
-    Source: 'src/nbe/region.rs', lines 1118:4-1128:5 -/
+    Source: 'src/nbe/region.rs', lines 1131:4-1141:5 -/
 def nbe.region.Engine.lookup_infer
   (self : nbe.Engine) (key : Std.U64) : Result (Option (nbe.V × Std.U32)) := do
   let o ←
@@ -25087,7 +25297,7 @@ def nbe.region.Engine.lookup_infer
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::truncate_to_frame]:
-    Source: 'src/nbe/region.rs', lines 735:4-746:5 -/
+    Source: 'src/nbe/region.rs', lines 741:4-752:5 -/
 def nbe.region.Engine.truncate_to_frame
   (self : nbe.Engine) (frame : nbe.region.RegionFrame) :
   Result nbe.Engine
@@ -25130,7 +25340,7 @@ def nbe.region.Engine.truncate_to_frame
     }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_conv_region]: loop 0:
-    Source: 'src/nbe/region.rs', lines 1105:8-1109:9 -/
+    Source: 'src/nbe/region.rs', lines 1118:8-1122:9 -/
 @[rust_loop]
 def nbe.region.Engine.exit_conv_region_loop
   (iter : core.slice.iter.Iter Std.U64) (e : nbe.Engine) (eager : Std.Usize)
@@ -25156,7 +25366,7 @@ def nbe.region.Engine.exit_conv_region_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_conv_region]:
-    Source: 'src/nbe/region.rs', lines 1096:4-1113:5 -/
+    Source: 'src/nbe/region.rs', lines 1109:4-1126:5 -/
 def nbe.region.Engine.exit_conv_region
   (self : nbe.Engine) (result : core.result.Result Bool nbe.Fail)
   (visited : Slice Std.U64) (eager : Std.Usize) :
@@ -25181,7 +25391,7 @@ def nbe.region.Engine.exit_conv_region
     _root_.Aeneas.Std.Result.ok (result, { self with region := o1 })
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::stamp_region_whnf_on_exit]:
-    Source: 'src/nbe/region.rs', lines 1088:4-1092:5 -/
+    Source: 'src/nbe/region.rs', lines 1101:4-1105:5 -/
 def nbe.region.Engine.stamp_region_whnf_on_exit
   (self : nbe.Engine) (key : nbe.V) (target : nbe.V) : Result nbe.Engine := do
   let i ← lift (UScalar.cast .Usize key)
@@ -25239,7 +25449,7 @@ def table.Table.entries
   else _root_.Aeneas.Std.Result.ok (alloc.vec.Vec.new (Std.U64 × T))
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::set_domain]:
-    Source: 'src/nbe/region.rs', lines 355:4-362:5 -/
+    Source: 'src/nbe/region.rs', lines 360:4-367:5 -/
 def nbe.region.Engine.set_domain
   (self : nbe.Engine) (v : nbe.V) (dom : nbe.V) : Result nbe.Engine := do
   match self.region with
@@ -25263,7 +25473,7 @@ def nbe.region.Engine.set_domain
       _root_.Aeneas.Std.Result.ok { self with s := { self.s with vals := v1 } }
 
 /-- [leap_kernel::nbe::region::resolve_values]: loop 0:
-    Source: 'src/nbe/region.rs', lines 206:4-211:5 -/
+    Source: 'src/nbe/region.rs', lines 207:4-212:5 -/
 @[rust_loop]
 def nbe.region.resolve_values_loop
   (installed : Slice nbe.V)
@@ -25284,7 +25494,7 @@ def nbe.region.resolve_values_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::resolve_values]:
-    Source: 'src/nbe/region.rs', lines 204:0-213:1 -/
+    Source: 'src/nbe/region.rs', lines 205:0-214:1 -/
 def nbe.region.resolve_values
   (refs : alloc.vec.Vec nbe.region.ValRef) (installed : Slice nbe.V) :
   Result (alloc.vec.Vec nbe.V)
@@ -25293,7 +25503,7 @@ def nbe.region.resolve_values
   nbe.region.resolve_values_loop installed iter (alloc.vec.Vec.new nbe.V)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::reinstall_plan]: loop 2:
-    Source: 'src/nbe/region.rs', lines 826:20-832:21 -/
+    Source: 'src/nbe/region.rs', lines 832:20-838:21 -/
 @[rust_loop]
 def nbe.region.Engine.reinstall_plan_loop0_loop0
   (iter : alloc.vec.into_iter.IntoIter nbe.region.ValRef) (e : nbe.Engine)
@@ -25327,7 +25537,7 @@ def nbe.region.Engine.reinstall_plan_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::reinstall_plan]: loop 0:
-    Source: 'src/nbe/region.rs', lines 754:13-979:9 -/
+    Source: 'src/nbe/region.rs', lines 760:13-992:9 -/
 @[rust_loop]
 def nbe.region.Engine.reinstall_plan_loop0
   (iter : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter
@@ -25658,6 +25868,15 @@ def nbe.region.Engine.reinstall_plan_loop0
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                       nbe.V) new_vals j
                 _root_.Aeneas.Std.Result.ok (iter1, nbe.Head.Proj n i2 v5)
+              | nbe.region.EvacHead.Stuck f =>
+                do
+                let v5 ←
+                  match f with
+                  | nbe.region.ValRef.Pre vv => _root_.Aeneas.Std.Result.ok vv
+                  | nbe.region.ValRef.Plan j =>
+                    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                      nbe.V) new_vals j
+                _root_.Aeneas.Std.Result.ok (iter1, nbe.Head.Stuck v5)
             let s := alloc.vec.Vec.deref new_vals
             let resolved_args ← nbe.region.resolve_values args s
             let s1 := alloc.vec.Vec.deref resolved_args
@@ -25689,7 +25908,7 @@ def nbe.region.Engine.reinstall_plan_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::reinstall_plan]: loop 1:
-    Source: 'src/nbe/region.rs', lines 982:8-995:9 -/
+    Source: 'src/nbe/region.rs', lines 995:8-1008:9 -/
 @[rust_loop]
 def nbe.region.Engine.reinstall_plan_loop1
   (iter : alloc.vec.into_iter.IntoIter (Std.Usize × nbe.region.ValRef))
@@ -25735,7 +25954,7 @@ def nbe.region.Engine.reinstall_plan_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::reinstall_plan]:
-    Source: 'src/nbe/region.rs', lines 749:4-998:5 -/
+    Source: 'src/nbe/region.rs', lines 755:4-1011:5 -/
 def nbe.region.Engine.reinstall_plan
   (self : nbe.Engine) (plan : nbe.region.EvacPlan) :
   Result ((alloc.vec.Vec nbe.V) × nbe.Engine)
@@ -25761,7 +25980,7 @@ def nbe.region.Engine.reinstall_plan
   _root_.Aeneas.Std.Result.ok (v, e1)
 
 /-- [leap_kernel::nbe::region::plan_index]:
-    Source: 'src/nbe/region.rs', lines 188:0-190:1 -/
+    Source: 'src/nbe/region.rs', lines 189:0-191:1 -/
 def nbe.region.plan_index
   (index : std.collections.hash.map.HashMap Std.U32 Std.Usize
   rustc_hash.FxBuildHasher alloc.alloc.Global) (id : Std.U32) :
@@ -25775,7 +25994,7 @@ def nbe.region.plan_index
   core.option.Option.expect o (toStr "missing copy plan dependency")
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), leap_kernel::nbe::region::EnvRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#4}<'_0, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe/region.rs', lines 659:44-665:29 -/
+    Source: 'src/nbe/region.rs', lines 664:44-670:29 -/
 def
   nbe.region.Engine.evacuate.closure_4.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
   (c : nbe.region.Engine.evacuate.closure_4) (tupled_args : nbe.EnvId) :
@@ -25790,7 +26009,7 @@ def
     _root_.Aeneas.Std.Result.ok (nbe.region.EnvRef.Plan i2)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), leap_kernel::nbe::region::ValRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#3}<'_0, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe/region.rs', lines 652:44-658:29 -/
+    Source: 'src/nbe/region.rs', lines 657:44-663:29 -/
 def
   nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleVValRef.call
   (c : nbe.region.Engine.evacuate.closure_3) (tupled_args : nbe.V) :
@@ -25805,7 +26024,7 @@ def
     _root_.Aeneas.Std.Result.ok (nbe.region.ValRef.Plan i2)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}::call]:
-    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+    Source: 'src/nbe/region.rs', lines 592:66-592:78 -/
 def
   nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
   (c : nbe.region.Engine.evacuate.closure_2) (tupled_args : nbe.EnvId) :
@@ -25814,7 +26033,7 @@ def
   nbe.EnvId.Insts.CoreCmpPartialEqEnvId.eq tupled_args c
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+    Source: 'src/nbe/region.rs', lines 592:66-592:78 -/
 def
   nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
   (state : nbe.region.Engine.evacuate.closure_2) (args : nbe.EnvId) :
@@ -25826,7 +26045,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+    Source: 'src/nbe/region.rs', lines 592:66-592:78 -/
 def
   nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
   (c : nbe.region.Engine.evacuate.closure_2) (ei : nbe.EnvId) :
@@ -25838,7 +26057,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+    Source: 'src/nbe/region.rs', lines 592:66-592:78 -/
 @[reducible]
 def
   nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
@@ -25849,7 +26068,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+    Source: 'src/nbe/region.rs', lines 592:66-592:78 -/
 @[reducible]
 def
   nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
@@ -25862,7 +26081,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 587:66-587:78 -/
+    Source: 'src/nbe/region.rs', lines 592:66-592:78 -/
 @[reducible]
 def nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleEnvIdBool
   : core.ops.function.Fn nbe.region.Engine.evacuate.closure_2 nbe.EnvId Bool
@@ -25874,7 +26093,7 @@ def nbe.region.Engine.evacuate.closure_2.Insts.CoreOpsFunctionFnTupleEnvIdBool
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), leap_kernel::nbe::region::EnvRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure#1}<'_0, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe/region.rs', lines 551:44-557:29 -/
+    Source: 'src/nbe/region.rs', lines 556:44-562:29 -/
 def
   nbe.region.Engine.evacuate.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdEnvRef.call
   (c : nbe.region.Engine.evacuate.closure_1) (tupled_args : nbe.EnvId) :
@@ -25889,7 +26108,7 @@ def
     _root_.Aeneas.Std.Result.ok (nbe.region.EnvRef.Plan i2)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), leap_kernel::nbe::region::ValRef> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate::{closure}<'_0, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe/region.rs', lines 544:44-550:29 -/
+    Source: 'src/nbe/region.rs', lines 549:44-555:29 -/
 def nbe.region.Engine.evacuate.closure.Insts.CoreOpsFunctionFnTupleVValRef.call
   (c : nbe.region.Engine.evacuate.closure) (tupled_args : nbe.V) :
   Result nbe.region.ValRef
@@ -25903,7 +26122,7 @@ def nbe.region.Engine.evacuate.closure.Insts.CoreOpsFunctionFnTupleVValRef.call
     _root_.Aeneas.Std.Result.ok (nbe.region.ValRef.Plan i2)
 
 /-- [leap_kernel::nbe::region::plan_values]: loop 0:
-    Source: 'src/nbe/region.rs', lines 194:4-200:5 -/
+    Source: 'src/nbe/region.rs', lines 195:4-201:5 -/
 @[rust_loop]
 def nbe.region.plan_values_loop
   (index : std.collections.hash.map.HashMap Std.U32 Std.Usize
@@ -25929,7 +26148,7 @@ def nbe.region.plan_values_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::plan_values]:
-    Source: 'src/nbe/region.rs', lines 192:0-202:1 -/
+    Source: 'src/nbe/region.rs', lines 193:0-203:1 -/
 def nbe.region.plan_values
   (values : Slice nbe.V) (mark : Std.Usize)
   (index : std.collections.hash.map.HashMap Std.U32 Std.Usize
@@ -25952,7 +26171,7 @@ def alloc.vec.Vec.Insts.CoreDefaultDefault (T : Type _) : core.default.Default
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 5:
-    Source: 'src/nbe/region.rs', lines 640:36-644:37 -/
+    Source: 'src/nbe/region.rs', lines 645:36-649:37 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0
   (iter : core.slice.iter.Iter nbe.V) (t : term.Terms) (s : nbe.Store)
@@ -26033,7 +26252,7 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 6:
-    Source: 'src/nbe/region.rs', lines 505:32-509:33 -/
+    Source: 'src/nbe/region.rs', lines 510:32-514:33 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1
   (iter : core.slice.iter.Iter nbe.V) (t : term.Terms) (s : nbe.Store)
@@ -26114,7 +26333,7 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 7:
-    Source: 'src/nbe/region.rs', lines 524:36-528:37 -/
+    Source: 'src/nbe/region.rs', lines 529:36-533:37 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2
   (iter : core.slice.iter.Iter nbe.V) (t : term.Terms) (s : nbe.Store)
@@ -26195,7 +26414,7 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 4:
-    Source: 'src/nbe/region.rs', lines 458:16-698:17 -/
+    Source: 'src/nbe/region.rs', lines 463:16-704:17 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0_loop0
   (work : alloc.vec.Vec nbe.region.EvacWork) (t : term.Terms) (s : nbe.Store)
@@ -26309,6 +26528,13 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                           (vals_mark, val_map) r
                       _root_.Aeneas.Std.Result.ok (nbe.region.EvacHead.Proj n1
                         i9 vr)
+                    | nbe.Head.Stuck f =>
+                      do
+                      let vr ←
+                        nbe.region.Engine.evacuate.closure_3.Insts.CoreOpsFunctionFnTupleVValRef.call
+                          (vals_mark, val_map) f
+                      _root_.Aeneas.Std.Result.ok (nbe.region.EvacHead.Stuck
+                        vr)
                     | nbe.Head.Const n1 ls c1 =>
                       _root_.Aeneas.Std.Result.ok (nbe.region.EvacHead.Const n1
                         ls c1)
@@ -26436,7 +26662,7 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                 match slot.val with
                 | nbe.Val.Neutral head sp =>
                   do
-                  let work3 ←
+                  let s4 ←
                     match head with
                     | nbe.Head.Var _ ty =>
                       do
@@ -26450,13 +26676,28 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                             (core.borrow.Borrow.Blanket Std.U32)
                             U32.Insts.CoreHashHash core.cmp.EqU32 seen_vals2 ty
                         if b7
-                        then _root_.Aeneas.Std.Result.ok work2
+                        then
+                          _root_.Aeneas.Std.Result.ok (Sum.inr (work2, head,
+                            sp))
                         else
-                          alloc.vec.Vec.push work2 (nbe.region.EvacWork.Val ty
-                            false)
-                      else _root_.Aeneas.Std.Result.ok work2
+                          let work3 ←
+                            alloc.vec.Vec.push work2 (nbe.region.EvacWork.Val
+                              ty false)
+                          _root_.Aeneas.Std.Result.ok (Sum.inr (work3, head,
+                            sp))
+                      else
+                        _root_.Aeneas.Std.Result.ok (Sum.inr (work2, head, sp))
                     | nbe.Head.Proj _ _ r =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inl (head, r))
+                    | nbe.Head.Stuck r =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inl (head, r))
+                    | _ =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inr (work2, head, sp))
+                  let (work3, head1, sp1) ←
+                    match s4 with
+                    | Sum.inl p =>
                       do
+                      let (head2, r) := p
                       let i9 ← lift (UScalar.cast .Usize r)
                       if i9 >= vals_mark
                       then
@@ -26467,25 +26708,27 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                             (core.borrow.Borrow.Blanket Std.U32)
                             U32.Insts.CoreHashHash core.cmp.EqU32 seen_vals2 r
                         if b7
-                        then _root_.Aeneas.Std.Result.ok work2
+                        then _root_.Aeneas.Std.Result.ok (work2, head2, sp)
                         else
-                          alloc.vec.Vec.push work2 (nbe.region.EvacWork.Val r
-                            false)
-                      else _root_.Aeneas.Std.Result.ok work2
-                    | _ => _root_.Aeneas.Std.Result.ok work2
-                  let i9 ← lift (UScalar.cast .Usize sp)
+                          let work4 ←
+                            alloc.vec.Vec.push work2 (nbe.region.EvacWork.Val r
+                              false)
+                          _root_.Aeneas.Std.Result.ok (work4, head2, sp)
+                      else _root_.Aeneas.Std.Result.ok (work2, head2, sp)
+                    | Sum.inr t3 => _root_.Aeneas.Std.Result.ok t3
+                  let i9 ← lift (UScalar.cast .Usize sp1)
                   let spn ←
                     alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
                       nbe.Spine) s1.spines i9
                   let i10 ← lift (UScalar.cast .Usize spn.start)
                   let i11 ← nbe.Spine.end spn
-                  let s4 ←
+                  let s5 ←
                     alloc.vec.Vec.index
                       (core.slice.index.SliceIndexRangeUsizeSlice nbe.V)
                       s1.spine_args { start := i10, «end» := i11 }
                   let iter ←
                     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-                      s4
+                      s5
                   let work4 ←
                     nbe.region.Engine.evacuate_loop0_loop0_loop0_loop0 iter t s
                       v v1 v2 t1 t2 v3 i b k c o b1 n o1 i1 i2 i3 b2 a b3 i4 v4
@@ -26494,7 +26737,7 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
                       env_map subst_map seen_vals2 seen_envs pending_stamps1
                       work3 evacuated_vals s1 pass_roots extra_roots pass
                       collect_stamps root i6 v5 b5 v5 head sp
-                      slot.whnf_or_domain slot.red head sp spn s4
+                      slot.whnf_or_domain slot.red head1 sp1 spn s5
                   _root_.Aeneas.Std.Result.ok (Sum.inr work4)
                 | nbe.Val.Lam _ env1 _ =>
                   _root_.Aeneas.Std.Result.ok (Sum.inl env1)
@@ -27036,7 +27279,7 @@ def nbe.region.Engine.evacuate_loop0_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 2:
-    Source: 'src/nbe/region.rs', lines 453:12-699:13 -/
+    Source: 'src/nbe/region.rs', lines 458:12-705:13 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop0
   (pass_roots : alloc.vec.Vec nbe.V) (t : term.Terms) (s : nbe.Store)
@@ -27135,7 +27378,7 @@ def nbe.region.Engine.evacuate_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 3:
-    Source: 'src/nbe/region.rs', lines 702:16-706:17 -/
+    Source: 'src/nbe/region.rs', lines 708:16-712:17 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0_loop1
   (iter : core.slice.iter.Iter (nbe.V × nbe.V)) (t : term.Terms)
@@ -27212,7 +27455,7 @@ def nbe.region.Engine.evacuate_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 0:
-    Source: 'src/nbe/region.rs', lines 451:8-713:9 -/
+    Source: 'src/nbe/region.rs', lines 456:8-719:9 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop0
   (t : term.Terms) (s : nbe.Store) (v : alloc.vec.Vec Std.U32)
@@ -27302,7 +27545,7 @@ def nbe.region.Engine.evacuate_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]: loop 1:
-    Source: 'src/nbe/region.rs', lines 716:8-723:9 -/
+    Source: 'src/nbe/region.rs', lines 722:8-729:9 -/
 @[rust_loop]
 def nbe.region.Engine.evacuate_loop1
   (iter : alloc.vec.into_iter.IntoIter (nbe.V × nbe.V)) (vals_mark : Std.Usize)
@@ -27330,7 +27573,7 @@ def nbe.region.Engine.evacuate_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::evacuate]:
-    Source: 'src/nbe/region.rs', lines 422:4-733:5 -/
+    Source: 'src/nbe/region.rs', lines 427:4-739:5 -/
 def nbe.region.Engine.evacuate
   (self : nbe.Engine) (roots : Slice nbe.V) (live_root_count : Std.Usize)
   (vals_mark : Std.Usize) (envs_mark : Std.Usize) (substs_mark : Std.Usize)
@@ -27384,12 +27627,12 @@ def nbe.region.Engine.evacuate
     { items, nats, whnf_stamps, root_refs, evacuated_vals }
 
 /-- [leap_kernel::nbe::region::MAX_REDO_KEYS]
-    Source: 'src/nbe/region.rs', lines 161:0-161:36 -/
+    Source: 'src/nbe/region.rs', lines 162:0-162:36 -/
 @[global_simps, irreducible]
 def nbe.region.MAX_REDO_KEYS : Std.Usize := 65536#usize
 
 /-- [leap_kernel::nbe::region::redo_roots]: loop 0:
-    Source: 'src/nbe/region.rs', lines 168:4-173:5 -/
+    Source: 'src/nbe/region.rs', lines 169:4-174:5 -/
 @[rust_loop]
 def nbe.region.redo_roots_loop0
   (iter : core.slice.iter.Iter (Std.U64 × nbe.V))
@@ -27422,7 +27665,7 @@ def nbe.region.redo_roots_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::redo_roots]: loop 1:
-    Source: 'src/nbe/region.rs', lines 176:20-176:49 -/
+    Source: 'src/nbe/region.rs', lines 177:20-177:49 -/
 @[rust_loop]
 def nbe.region.redo_roots_loop1
   (seen : std.collections.hash.map.HashMap Std.U64 Unit
@@ -27464,7 +27707,7 @@ def nbe.region.redo_roots_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::redo_roots]:
-    Source: 'src/nbe/region.rs', lines 166:0-185:1 -/
+    Source: 'src/nbe/region.rs', lines 167:0-186:1 -/
 def nbe.region.redo_roots
   (seen : std.collections.hash.map.HashMap Std.U64 Unit
   rustc_hash.FxBuildHasher alloc.alloc.Global) (frame : nbe.region.RegionFrame)
@@ -27676,7 +27919,7 @@ def nbe.region.REGION_INNER_TRIGGER : Result Std.Usize :=
   256#usize * 1024#usize
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 0:
-    Source: 'src/nbe/region.rs', lines 1008:8-1010:9 -/
+    Source: 'src/nbe/region.rs', lines 1021:8-1023:9 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop0
   (iter : core.slice.iter.Iter (Std.U64 × nbe.V)) (roots : alloc.vec.Vec nbe.V)
@@ -27693,7 +27936,7 @@ def nbe.region.Engine.transfer_region_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 1:
-    Source: 'src/nbe/region.rs', lines 1013:8-1015:9 -/
+    Source: 'src/nbe/region.rs', lines 1026:8-1028:9 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop1
   (iter : core.slice.iter.Iter (Std.U64 × nbe.V)) (roots : alloc.vec.Vec nbe.V)
@@ -27710,7 +27953,7 @@ def nbe.region.Engine.transfer_region_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 2:
-    Source: 'src/nbe/region.rs', lines 1037:12-1040:13 -/
+    Source: 'src/nbe/region.rs', lines 1050:12-1053:13 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop2
   (iter : alloc.vec.into_iter.IntoIter Std.U64) (t : term.Terms)
@@ -27758,7 +28001,7 @@ def nbe.region.Engine.transfer_region_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 3:
-    Source: 'src/nbe/region.rs', lines 1043:8-1051:9 -/
+    Source: 'src/nbe/region.rs', lines 1056:8-1064:9 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop3
   (iter : alloc.vec.into_iter.IntoIter (Std.U64 × nbe.V)) (e : nbe.Engine)
@@ -27800,7 +28043,7 @@ def nbe.region.Engine.transfer_region_loop3
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]: loop 4:
-    Source: 'src/nbe/region.rs', lines 1052:8-1055:9 -/
+    Source: 'src/nbe/region.rs', lines 1065:8-1068:9 -/
 @[rust_loop]
 def nbe.region.Engine.transfer_region_loop4
   (iter : alloc.vec.into_iter.IntoIter (Std.U64 × nbe.V)) (e : nbe.Engine)
@@ -27824,7 +28067,7 @@ def nbe.region.Engine.transfer_region_loop4
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::transfer_region]:
-    Source: 'src/nbe/region.rs', lines 1003:4-1059:5 -/
+    Source: 'src/nbe/region.rs', lines 1016:4-1072:5 -/
 def nbe.region.Engine.transfer_region
   (self : nbe.Engine) (frame : nbe.region.RegionFrame) (live : Slice nbe.V)
   (resume : Bool) :
@@ -27907,7 +28150,7 @@ def nbe.region.Engine.transfer_region
   _root_.Aeneas.Std.Result.ok (v, e1)
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_whnf_region]: loop 0:
-    Source: 'src/nbe/region.rs', lines 1073:12-1075:13 -/
+    Source: 'src/nbe/region.rs', lines 1086:12-1088:13 -/
 @[rust_loop]
 def nbe.region.Engine.exit_whnf_region_loop0
   (iter : core.slice.iter.Iter nbe.V) (e : nbe.Engine) (val : nbe.V) :
@@ -27922,7 +28165,7 @@ def nbe.region.Engine.exit_whnf_region_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_whnf_region]: loop 1:
-    Source: 'src/nbe/region.rs', lines 1080:8-1084:9 -/
+    Source: 'src/nbe/region.rs', lines 1093:8-1097:9 -/
 @[rust_loop]
 def nbe.region.Engine.exit_whnf_region_loop1
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (mark : Std.Usize)
@@ -27943,7 +28186,7 @@ def nbe.region.Engine.exit_whnf_region_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::exit_whnf_region]:
-    Source: 'src/nbe/region.rs', lines 1069:4-1086:5 -/
+    Source: 'src/nbe/region.rs', lines 1082:4-1099:5 -/
 def nbe.region.Engine.exit_whnf_region
   (self : nbe.Engine) (result : core.result.Result nbe.V nbe.Fail)
   (trail : Slice nbe.V) :
@@ -27982,7 +28225,7 @@ def nbe.region.Engine.exit_whnf_region
     _root_.Aeneas.Std.Result.ok (result, { self with region := o1 })
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::checkpoint_region]:
-    Source: 'src/nbe/region.rs', lines 1062:4-1065:5 -/
+    Source: 'src/nbe/region.rs', lines 1075:4-1078:5 -/
 def nbe.region.Engine.checkpoint_region
   (self : nbe.Engine) (live : Slice nbe.V) :
   Result ((alloc.vec.Vec nbe.V) × nbe.Engine)
@@ -27992,7 +28235,7 @@ def nbe.region.Engine.checkpoint_region
   nbe.region.Engine.transfer_region { self with region := o1 } frame live true
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::region_should_checkpoint]:
-    Source: 'src/nbe/region.rs', lines 409:4-417:5 -/
+    Source: 'src/nbe/region.rs', lines 414:4-422:5 -/
 def nbe.region.Engine.region_should_checkpoint
   (self : nbe.Engine) : Result Bool := do
   let o ← core.option.Option.as_ref self.region
@@ -28166,7 +28409,7 @@ def nbe.region.ScratchTables.Insts.CoreDefaultDefault.default
     }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::open_region]:
-    Source: 'src/nbe/region.rs', lines 389:4-403:5 -/
+    Source: 'src/nbe/region.rs', lines 394:4-408:5 -/
 def nbe.region.Engine.open_region (self : nbe.Engine) : Result nbe.Engine := do
   let i := alloc.vec.Vec.len self.s.vals
   let i1 := alloc.vec.Vec.len self.s.spines
@@ -28200,7 +28443,7 @@ def nbe.region.Engine.open_region (self : nbe.Engine) : Result nbe.Engine := do
     }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::maybe_open_region]:
-    Source: 'src/nbe/region.rs', lines 367:4-386:5 -/
+    Source: 'src/nbe/region.rs', lines 372:4-391:5 -/
 def nbe.region.Engine.maybe_open_region
   (self : nbe.Engine) (loop_entry_vals : Std.Usize) :
   Result (Bool × nbe.Engine)
@@ -28239,30 +28482,8 @@ def nbe.region.Engine.maybe_open_region
               let self1 ← nbe.region.Engine.open_region self
               _root_.Aeneas.Std.Result.ok (true, self1)
 
-/-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::get_whnf]:
-    Source: 'src/nbe/region.rs', lines 317:4-328:5 -/
-def nbe.region.Engine.get_whnf
-  (self : nbe.Engine) (v : nbe.V) : Result (Option nbe.V) := do
-  let i ← lift (UScalar.cast .Usize v)
-  let s ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Slot)
-      self.s.vals i
-  if s.whnf_or_domain != nbe.NONE
-  then _root_.Aeneas.Std.Result.ok (some s.whnf_or_domain)
-  else
-    match self.region with
-    | none => _root_.Aeneas.Std.Result.ok none
-    | some f =>
-      let i1 ← lift (UScalar.cast .Usize v)
-      if i1 < f.vals_mark
-      then
-        let i2 ← lift (core.convert.num.FromU64U32.from v)
-        table.Table.get nbe.V.Insts.CoreMarkerCopy
-          nbe.V.Insts.CoreDefaultDefault f.scratch.whnf i2
-      else _root_.Aeneas.Std.Result.ok none
-
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark::{impl core::ops::function::FnOnce<(&'_2 alloc::boxed::Box<leap_kernel::nbe::region::RegionFrame>,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/nbe/region.rs', lines 308:46-308:68 -/
+    Source: 'src/nbe/region.rs', lines 313:46-313:68 -/
 def
   nbe.region.Engine.active_vals_mark.closure.Insts.CoreOpsFunctionFnOnceTupleShared2BoxRegionFrameU32.call_once
   (_ : nbe.region.Engine.active_vals_mark.closure)
@@ -28272,7 +28493,7 @@ def
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 tupled_args.vals_mark)
 
 /-- Trait implementation: [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark::{impl core::ops::function::FnOnce<(&'_2 alloc::boxed::Box<leap_kernel::nbe::region::RegionFrame>,), u32> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/nbe/region.rs', lines 308:46-308:68 -/
+    Source: 'src/nbe/region.rs', lines 313:46-313:68 -/
 @[reducible]
 def
   nbe.region.Engine.active_vals_mark.closure.Insts.CoreOpsFunctionFnOnceTupleShared2BoxRegionFrameU32
@@ -28283,7 +28504,7 @@ def
 }
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::active_vals_mark]:
-    Source: 'src/nbe/region.rs', lines 307:4-309:5 -/
+    Source: 'src/nbe/region.rs', lines 312:4-314:5 -/
 def nbe.region.Engine.active_vals_mark
   (self : nbe.Engine) : Result Std.U32 := do
   let o ← core.option.Option.as_ref self.region
@@ -28292,7 +28513,7 @@ def nbe.region.Engine.active_vals_mark
     o core.num.U32.MAX ()
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::val_fingerprint::{impl core::ops::function::Fn<(&'_2 mut u64, u64), ()> for leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::val_fingerprint::{closure}<'_0, '_1>}::call]:
-    Source: 'src/nbe/region.rs', lines 220:18-222:9 -/
+    Source: 'src/nbe/region.rs', lines 221:18-223:9 -/
 def
   nbe.region.Engine.val_fingerprint.closure.Insts.CoreOpsFunctionFnPairMut2U64U64Tuple.call
   (_ : nbe.region.Engine.val_fingerprint.closure)
@@ -28307,7 +28528,7 @@ def
 mutual
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::val_fingerprint]: loop 0:
-    Source: 'src/nbe/region.rs', lines 280:16-282:17 -/
+    Source: 'src/nbe/region.rs', lines 285:16-287:17 -/
 @[rust_loop]
 def nbe.region.Engine.val_fingerprint_loop
   (self : nbe.Engine) (iter : core.slice.iter.Iter nbe.V) (t : term.Terms)
@@ -28381,7 +28602,7 @@ def nbe.region.Engine.val_fingerprint_loop
 partial_fixpoint
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::val_fingerprint]:
-    Source: 'src/nbe/region.rs', lines 218:4-287:5 -/
+    Source: 'src/nbe/region.rs', lines 219:4-292:5 -/
 def nbe.region.Engine.val_fingerprint
   (self : nbe.Engine) (v : nbe.V) (depth : Std.U8) : Result Std.U64 := do
   if depth = 0#u8
@@ -28442,6 +28663,17 @@ def nbe.region.Engine.val_fingerprint
             nbe.region.Engine.val_fingerprint.closure.Insts.CoreOpsFunctionFnPairMut2U64U64Tuple.call
               () (h3, i3)
           _root_.Aeneas.Std.Result.ok h4
+        | nbe.Head.Stuck f =>
+          do
+          let (_, h2) ←
+            nbe.region.Engine.val_fingerprint.closure.Insts.CoreOpsFunctionFnPairMut2U64U64Tuple.call
+              () (h, 15#u64)
+          let i1 ← lift (Std.U8.wrapping_sub depth 1#u8)
+          let i2 ← nbe.region.Engine.val_fingerprint self f i1
+          let (_, h3) ←
+            nbe.region.Engine.val_fingerprint.closure.Insts.CoreOpsFunctionFnPairMut2U64U64Tuple.call
+              () (h2, i2)
+          _root_.Aeneas.Std.Result.ok h3
         | nbe.Head.Const n ls _ =>
           do
           let (_, h2) ←
@@ -28552,12 +28784,12 @@ partial_fixpoint
 end
 
 /-- [leap_kernel::nbe::region::MAX_REDO_ROOTS]
-    Source: 'src/nbe/region.rs', lines 162:0-162:37 -/
+    Source: 'src/nbe/region.rs', lines 163:0-163:37 -/
 @[global_simps, irreducible]
 def nbe.region.MAX_REDO_ROOTS : Std.Usize := 32768#usize
 
 /-- [leap_kernel::nbe::region::{leap_kernel::nbe::Engine<'_0>}::record_expensive_whnf]:
-    Source: 'src/nbe/region.rs', lines 290:4-299:5 -/
+    Source: 'src/nbe/region.rs', lines 295:4-304:5 -/
 def nbe.region.Engine.record_expensive_whnf
   (self : nbe.Engine) (v : nbe.V) : Result nbe.Engine := do
   let o ← core.option.Option.as_ref self.region
@@ -28669,7 +28901,7 @@ def table.Table.match_capacity
     self working
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::PrunedCache}::clear]:
-    Source: 'src/nbe.rs', lines 443:4-447:5 -/
+    Source: 'src/nbe.rs', lines 446:4-450:5 -/
 def nbe.PrunedCache.clear
   (self : nbe.PrunedCache) : Result nbe.PrunedCache := do
   let b ← alloc.vec.Vec.is_empty alloc.alloc.Global self.slots
@@ -28683,42 +28915,42 @@ def nbe.PrunedCache.clear
     _root_.Aeneas.Std.Result.ok { slots := v }
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::EnvNode}::clone]:
-    Source: 'src/nbe.rs', lines 337:9-337:14
+    Source: 'src/nbe.rs', lines 340:9-340:14
     Visibility: public -/
 def nbe.EnvNode.Insts.CoreCloneClone.clone
   (self : nbe.EnvNode) : Result nbe.EnvNode := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::EnvNode}]
-    Source: 'src/nbe.rs', lines 337:9-337:14 -/
+    Source: 'src/nbe.rs', lines 340:9-340:14 -/
 @[reducible]
 def nbe.EnvNode.Insts.CoreCloneClone : core.clone.Clone nbe.EnvNode := {
   clone := nbe.EnvNode.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::EnvNode}]
-    Source: 'src/nbe.rs', lines 337:16-337:20 -/
+    Source: 'src/nbe.rs', lines 340:16-340:20 -/
 @[reducible]
 def nbe.EnvNode.Insts.CoreMarkerCopy : core.marker.Copy nbe.EnvNode := {
   cloneInst := nbe.EnvNode.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Slot}::clone]:
-    Source: 'src/nbe.rs', lines 257:9-257:14
+    Source: 'src/nbe.rs', lines 259:9-259:14
     Visibility: public -/
 def nbe.Slot.Insts.CoreCloneClone.clone
   (self : nbe.Slot) : Result nbe.Slot := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Slot}]
-    Source: 'src/nbe.rs', lines 257:9-257:14 -/
+    Source: 'src/nbe.rs', lines 259:9-259:14 -/
 @[reducible]
 def nbe.Slot.Insts.CoreCloneClone : core.clone.Clone nbe.Slot := {
   clone := nbe.Slot.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::Slot}]
-    Source: 'src/nbe.rs', lines 257:16-257:20 -/
+    Source: 'src/nbe.rs', lines 259:16-259:20 -/
 @[reducible]
 def nbe.Slot.Insts.CoreMarkerCopy : core.marker.Copy nbe.Slot := {
   cloneInst := nbe.Slot.Insts.CoreCloneClone
@@ -29501,7 +29733,7 @@ def TupleVUT.Insts.CoreCmpEq {V : Type _} {U : Type _} {T : Type _} (cmpEqInst
 }
 
 /-- [leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_whnf]: loop 0:
-    Source: 'src/nbe/reduction.rs', lines 462:12-468:13 -/
+    Source: 'src/nbe/reduction.rs', lines 463:12-469:13 -/
 @[rust_loop]
 def nbe.reduction.Engine.scoped_whnf_loop
   (iter : alloc.vec.drain.Drain nbe.reduction.Evaluation alloc.alloc.Global)
@@ -29525,7 +29757,7 @@ def nbe.reduction.Engine.scoped_whnf_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 3591:8-3593:9 -/
+    Source: 'src/nbe.rs', lines 3596:8-3598:9 -/
 @[rust_loop]
 def nbe.Engine.eval_under_args_mut_loop
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (env1 : nbe.EnvId) :
@@ -29540,7 +29772,7 @@ def nbe.Engine.eval_under_args_mut_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]: loop 1:
-    Source: 'src/nbe.rs', lines 3915:16-3917:17 -/
+    Source: 'src/nbe.rs', lines 3865:16-3867:17 -/
 @[rust_loop]
 def nbe.Engine.eval_lam_args_loop0_loop0
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (env1 : nbe.EnvId)
@@ -29562,7 +29794,7 @@ def nbe.Engine.eval_lam_args_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]: loop 1:
-    Source: 'src/nbe.rs', lines 3950:20-3957:21 -/
+    Source: 'src/nbe.rs', lines 3901:20-3908:21 -/
 @[rust_loop]
 def nbe.Engine.apply_many_loop0_loop0
   (args : Slice nbe.V) (e : nbe.Engine) (f : nbe.V) (i : Std.Usize)
@@ -29599,7 +29831,7 @@ def nbe.Engine.apply_many_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]: loop 1:
-    Source: 'src/nbe.rs', lines 4266:8-4270:9 -/
+    Source: 'src/nbe.rs', lines 4243:12-4247:13 -/
 @[rust_loop]
 def nbe.Engine.nat_from_whnf_loop1
   (pending : alloc.vec.Vec nbe.V) (e : nbe.Engine) : Result nbe.Engine := do
@@ -29620,7 +29852,7 @@ def nbe.Engine.nat_from_whnf_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk]: loop 0:
-    Source: 'src/nbe.rs', lines 4333:12-4335:13 -/
+    Source: 'src/nbe.rs', lines 4311:12-4313:13 -/
 @[rust_loop]
 def nbe.Engine.whnf_walk_loop0
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (cur : nbe.V) :
@@ -29635,7 +29867,7 @@ def nbe.Engine.whnf_walk_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk]: loop 1:
-    Source: 'src/nbe.rs', lines 4337:16-4339:17 -/
+    Source: 'src/nbe.rs', lines 4315:16-4317:17 -/
 @[rust_loop]
 def nbe.Engine.whnf_walk_loop1
   (iter : core.slice.iter.Iter nbe.V) (e : nbe.Engine) :
@@ -29650,7 +29882,7 @@ def nbe.Engine.whnf_walk_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]: loop 1:
-    Source: 'src/nbe.rs', lines 4377:16-4381:17 -/
+    Source: 'src/nbe.rs', lines 4355:16-4359:17 -/
 @[rust_loop]
 def nbe.Engine.whnf_walk_inner_loop0_loop0
   (iter : core.slice.iter.Iter nbe.V) (e : nbe.Engine) (v : nbe.V)
@@ -29679,7 +29911,7 @@ def nbe.Engine.whnf_walk_inner_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 2:
-    Source: 'src/nbe.rs', lines 5904:24-5909:25 -/
+    Source: 'src/nbe.rs', lines 5902:24-5907:25 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop0
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (check1 : Bool)
@@ -29719,7 +29951,7 @@ def nbe.Engine.infer_compound_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 4:
-    Source: 'src/nbe.rs', lines 5992:44-5994:45 -/
+    Source: 'src/nbe.rs', lines 5990:44-5992:45 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop1_loop0
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (check1 : Bool)
@@ -29760,7 +29992,7 @@ def nbe.Engine.infer_compound_loop1_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 5:
-    Source: 'src/nbe.rs', lines 6024:40-6026:41 -/
+    Source: 'src/nbe.rs', lines 6022:40-6024:41 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop1_loop1
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (check1 : Bool)
@@ -29801,7 +30033,7 @@ def nbe.Engine.infer_compound_loop1_loop1_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 7:
-    Source: 'src/nbe.rs', lines 5992:44-5994:45 -/
+    Source: 'src/nbe.rs', lines 5990:44-5992:45 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop2_loop0
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (check1 : Bool)
@@ -29840,7 +30072,7 @@ def nbe.Engine.infer_compound_loop1_loop2_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 8:
-    Source: 'src/nbe.rs', lines 6024:40-6026:41 -/
+    Source: 'src/nbe.rs', lines 6022:40-6024:41 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop2_loop1
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (check1 : Bool)
@@ -29878,7 +30110,7 @@ def nbe.Engine.infer_compound_loop1_loop2_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv]: loop 0:
-    Source: 'src/nbe.rs', lines 6177:8-6179:9 -/
+    Source: 'src/nbe.rs', lines 6175:8-6177:9 -/
 @[rust_loop]
 def nbe.Engine.conv_loop
   (iter : smallvec.IntoIter (Array Std.U64 4#usize) Std.U64)
@@ -29896,13 +30128,13 @@ def nbe.Engine.conv_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]: loop 1:
-    Source: 'src/nbe.rs', lines 6200:16-6204:17 -/
+    Source: 'src/nbe.rs', lines 6199:16-6203:17 -/
 @[rust_loop]
 def nbe.Engine.conv_inner_loop0_loop0
   (iter : core.slice.iter.Iter Std.U64) (e : nbe.Engine) (x : nbe.V)
   (y : nbe.V) (eager : Std.Usize) (owned : Bool)
   (visited : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
-  (loop_entry_vals : Std.Usize) (mark : Std.U32)
+  (loop_entry_vals : Std.Usize) (unfolded : Bool) (mark : Std.U32)
   («prefix» : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
   (e1 : env.Environment) (c : synthetic.Context)
   (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
@@ -29926,21 +30158,24 @@ def nbe.Engine.conv_inner_loop0_loop0
           smallvec.SmallVec.push (ArrayT4.Insts.SmallvecArray Std.U64) «prefix»
             k
         nbe.Engine.conv_inner_loop0_loop0 iter1 e x y eager owned visited
-          loop_entry_vals mark prefix1 e1 c s s1 s2 e2 c1 s3 s4 s5 e3 c2
+          loop_entry_vals unfolded mark prefix1 e1 c s s1 s2 e2 c1 s3 s4 s5 e3
+          c2
       else
         nbe.Engine.conv_inner_loop0_loop0 iter1 e x y eager owned visited
-          loop_entry_vals mark «prefix» e1 c s s1 s2 e2 c1 s3 s4 s5 e3 c2
+          loop_entry_vals unfolded mark «prefix» e1 c s s1 s2 e2 c1 s3 s4 s5 e3
+          c2
     else
       nbe.Engine.conv_inner_loop0_loop0 iter1 e x y eager owned visited
-        loop_entry_vals mark «prefix» e1 c s s1 s2 e2 c1 s3 s4 s5 e3 c2
+        loop_entry_vals unfolded mark «prefix» e1 c s s1 s2 e2 c1 s3 s4 s5 e3
+        c2
 partial_fixpoint monotonicity by kernel_monotonicity
 
--- aeneas-recursion {"open_helpers":{"nbe.reduction.Engine.scoped_whnf_open":"nbe.reduction.Engine.scoped_whnf","nbe.reduction.Engine.scoped_eval_open":"nbe.reduction.Engine.scoped_eval","nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open":"nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once","nbe.Engine.under01Boolcongruent_stepclosure_open":"nbe.Engine.under01Boolcongruent_stepclosure","nbe.Engine.eval_open":"nbe.Engine.eval","nbe.Engine.eval_leaf_open":"nbe.Engine.eval_leaf","nbe.Engine.eval_memo_keyed_open":"nbe.Engine.eval_memo_keyed","nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo_open":"nbe.Engine.eval_memo","nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_under_args_mut_open":"nbe.Engine.eval_under_args_mut","nbe.Engine.eval_under_args_open":"nbe.Engine.eval_under_args","nbe.Engine.local_open":"nbe.Engine.local","nbe.Engine.make_local_open":"nbe.Engine.make_local","nbe.Engine.eval_compound_open":"nbe.Engine.eval_compound","nbe.Engine.apply_open":"nbe.Engine.apply","nbe.Engine.eval_app_loop0_open":"nbe.Engine.eval_app_loop0","nbe.Engine.eval_app_loop1_open":"nbe.Engine.eval_app_loop1","nbe.Engine.eval_app_loop2_open":"nbe.Engine.eval_app_loop2","nbe.Engine.eval_app_loop3_open":"nbe.Engine.eval_app_loop3","nbe.Engine.eval_app_loop4_open":"nbe.Engine.eval_app_loop4","nbe.Engine.eval_app_loop5_open":"nbe.Engine.eval_app_loop5","nbe.Engine.eval_app_loop5_loop0_open":"nbe.Engine.eval_app_loop5_loop0","nbe.Engine.eval_app_loop5_loop1_open":"nbe.Engine.eval_app_loop5_loop1","nbe.Engine.eval_app_loop5_loop2_open":"nbe.Engine.eval_app_loop5_loop2","nbe.Engine.eval_app_loop5_loop3_open":"nbe.Engine.eval_app_loop5_loop3","nbe.Engine.eval_app_open":"nbe.Engine.eval_app","nbe.Engine.eval_lam_args_loop0_open":"nbe.Engine.eval_lam_args_loop0","nbe.Engine.eval_lam_args_open":"nbe.Engine.eval_lam_args","nbe.Engine.eval_let_loop_open":"nbe.Engine.eval_let_loop","nbe.Engine.eval_let_open":"nbe.Engine.eval_let","nbe.Engine.apply_many_loop0_open":"nbe.Engine.apply_many_loop0","nbe.Engine.apply_many_open":"nbe.Engine.apply_many","nbe.Engine.apply_spine_open":"nbe.Engine.apply_spine","nbe.Engine.project_open":"nbe.Engine.project","nbe.Engine.lam_domain_open":"nbe.Engine.lam_domain","nbe.Engine.ty_value_open":"nbe.Engine.ty_value","nbe.Engine.ty_pi_open":"nbe.Engine.ty_pi","nbe.Engine.pi_domain_open":"nbe.Engine.pi_domain","nbe.Engine.pi_apply_open":"nbe.Engine.pi_apply","nbe.Engine.instantiate_open":"nbe.Engine.instantiate","nbe.Engine.string_list_loop_open":"nbe.Engine.string_list_loop","nbe.Engine.string_list_open":"nbe.Engine.string_list","nbe.Engine.string_constructor_open":"nbe.Engine.string_constructor","nbe.Engine.as_nat_open":"nbe.Engine.as_nat","nbe.Engine.nat_from_whnf_loop0_open":"nbe.Engine.nat_from_whnf_loop0","nbe.Engine.nat_from_whnf_open":"nbe.Engine.nat_from_whnf","nbe.Engine.whnf_open":"nbe.Engine.whnf","nbe.Engine.observe_whnf_open":"nbe.Engine.observe_whnf","nbe.Engine.whnf_walk_open":"nbe.Engine.whnf_walk","nbe.Engine.whnf_walk_inner_loop0_open":"nbe.Engine.whnf_walk_inner_loop0","nbe.Engine.whnf_walk_inner_open":"nbe.Engine.whnf_walk_inner","nbe.Engine.step_open":"nbe.Engine.step","nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open":"nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once","nbe.Engine.definition_open":"nbe.Engine.definition","nbe.Engine.unfold_open":"nbe.Engine.unfold","nbe.Engine.unfold_body_open":"nbe.Engine.unfold_body","nbe.Engine.native_operands_open":"nbe.Engine.native_operands","nbe.Engine.native_arithmetic_open":"nbe.Engine.native_arithmetic","nbe.Engine.increment_operand_loop_open":"nbe.Engine.increment_operand_loop","nbe.Engine.increment_operand_open":"nbe.Engine.increment_operand","nbe.Engine.iota_open":"nbe.Engine.iota","nbe.Engine.k_constructor_open":"nbe.Engine.k_constructor","nbe.Engine.structure_eta_loop_open":"nbe.Engine.structure_eta_loop","nbe.Engine.structure_eta_open":"nbe.Engine.structure_eta","nbe.Engine.proof_only_structure_loop_open":"nbe.Engine.proof_only_structure_loop","nbe.Engine.proof_only_structure_open":"nbe.Engine.proof_only_structure","nbe.Engine.fields_are_proofs_open":"nbe.Engine.fields_are_proofs","nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open":"nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once","nbe.Engine.major_premise_loop_open":"nbe.Engine.major_premise_loop","nbe.Engine.major_premise_open":"nbe.Engine.major_premise","nbe.Engine.constructor_of_family_loop_open":"nbe.Engine.constructor_of_family_loop","nbe.Engine.constructor_of_family_open":"nbe.Engine.constructor_of_family","nbe.Engine.same_family_instance_loop_open":"nbe.Engine.same_family_instance_loop","nbe.Engine.same_family_instance_open":"nbe.Engine.same_family_instance","nbe.Engine.quot_open":"nbe.Engine.quot","nbe.Engine.const_type_open":"nbe.Engine.const_type","nbe.Engine.head_type_open":"nbe.Engine.head_type","nbe.Engine.value_type_open":"nbe.Engine.value_type","nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.spine_type_loop_open":"nbe.Engine.spine_type_loop","nbe.Engine.spine_type_open":"nbe.Engine.spine_type","nbe.Engine.checked_head_type_open":"nbe.Engine.checked_head_type","nbe.Engine.checked_type_open":"nbe.Engine.checked_type","nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once_open":"nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once","nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open":"nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once_open":"nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once","nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open":"nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once","nbe.Engine.value_sort_level_open":"nbe.Engine.value_sort_level","nbe.Engine.source_sort_level_open":"nbe.Engine.source_sort_level","nbe.Engine.sort_level_open":"nbe.Engine.sort_level","nbe.Engine.type_level_open":"nbe.Engine.type_level","nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_open":"nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once","nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open":"nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once","nbe.Engine.is_prop_type_open":"nbe.Engine.is_prop_type","nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once_open":"nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once","nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open":"nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once","nbe.Engine.projection_type_loop0_open":"nbe.Engine.projection_type_loop0","nbe.Engine.projection_type_loop0_loop0_open":"nbe.Engine.projection_type_loop0_loop0","nbe.Engine.projection_type_open":"nbe.Engine.projection_type","nbe.Engine.infer_open":"nbe.Engine.infer","nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open":"nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once","nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open":"nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once","nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open":"nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once","nbe.Engine.infer_compound_loop0_open":"nbe.Engine.infer_compound_loop0","nbe.Engine.infer_compound_loop1_open":"nbe.Engine.infer_compound_loop1","nbe.Engine.infer_compound_loop1_loop1_open":"nbe.Engine.infer_compound_loop1_loop1","nbe.Engine.infer_compound_loop1_loop2_open":"nbe.Engine.infer_compound_loop1_loop2","nbe.Engine.infer_compound_open":"nbe.Engine.infer_compound","nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open":"nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open":"nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once_open":"nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once","nbe.Engine.check_argument_open":"nbe.Engine.check_argument","nbe.Engine.conv_types_open":"nbe.Engine.conv_types","nbe.Engine.conv_open":"nbe.Engine.conv","nbe.Engine.conv_inner_loop0_open":"nbe.Engine.conv_inner_loop0","nbe.Engine.conv_inner_open":"nbe.Engine.conv_inner","nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once_open":"nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once","nbe.Engine.conv_step_open":"nbe.Engine.conv_step","nbe.Engine.congruent_open":"nbe.Engine.congruent","nbe.Engine.congruent_body_open":"nbe.Engine.congruent_body","nbe.Engine.congruent_step_loop_open":"nbe.Engine.congruent_step_loop","nbe.Engine.congruent_step_open":"nbe.Engine.congruent_step","nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once_open":"nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once","nbe.Engine.conv_spines_loop_open":"nbe.Engine.conv_spines_loop","nbe.Engine.conv_spines_open":"nbe.Engine.conv_spines","nbe.Engine.probe_spines_loop_open":"nbe.Engine.probe_spines_loop","nbe.Engine.probe_spines_open":"nbe.Engine.probe_spines","nbe.Engine.conv_delta_open":"nbe.Engine.conv_delta","nbe.Engine.conv_cold_open":"nbe.Engine.conv_cold","nbe.Engine.proof_irrelevant_open":"nbe.Engine.proof_irrelevant","nbe.Engine.static_proof_open":"nbe.Engine.static_proof","nbe.Engine.signature_open":"nbe.Engine.signature","nbe.Engine.declared_signature_open":"nbe.Engine.declared_signature","nbe.Engine.telescope_signature_open":"nbe.Engine.telescope_signature","nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once_open":"nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once","nbe.Engine.conv_pis_open":"nbe.Engine.conv_pis","nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open":"nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop","nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open":"nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut","nbe.Engine.body_type_open":"nbe.Engine.body_type","nbe.Engine.conv_lambdas_open":"nbe.Engine.conv_lambdas","nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open":"nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop","nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open":"nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut","nbe.Engine.conv_eta_open":"nbe.Engine.conv_eta","nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once_open":"nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once","nbe.Engine.conv_structure_eta_loop_open":"nbe.Engine.conv_structure_eta_loop","nbe.Engine.conv_structure_eta_open":"nbe.Engine.conv_structure_eta","nbe.Engine.conv_unit_open":"nbe.Engine.conv_unit"},"mutual_groups":[["nbe.reduction.Engine.scoped_whnf","nbe.reduction.Engine.scoped_eval","nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once","nbe.Engine.under01Boolcongruent_stepclosure","nbe.Engine.eval","nbe.Engine.eval_leaf","nbe.Engine.eval_memo_keyed","nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo","nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_under_args_mut","nbe.Engine.eval_under_args","nbe.Engine.local","nbe.Engine.make_local","nbe.Engine.eval_compound","nbe.Engine.apply","nbe.Engine.eval_app_loop0","nbe.Engine.eval_app_loop1","nbe.Engine.eval_app_loop2","nbe.Engine.eval_app_loop3","nbe.Engine.eval_app_loop4","nbe.Engine.eval_app_loop5","nbe.Engine.eval_app_loop5_loop0","nbe.Engine.eval_app_loop5_loop1","nbe.Engine.eval_app_loop5_loop2","nbe.Engine.eval_app_loop5_loop3","nbe.Engine.eval_app","nbe.Engine.eval_lam_args_loop0","nbe.Engine.eval_lam_args","nbe.Engine.eval_let_loop","nbe.Engine.eval_let","nbe.Engine.apply_many_loop0","nbe.Engine.apply_many","nbe.Engine.apply_spine","nbe.Engine.project","nbe.Engine.lam_domain","nbe.Engine.ty_value","nbe.Engine.ty_pi","nbe.Engine.pi_domain","nbe.Engine.pi_apply","nbe.Engine.instantiate","nbe.Engine.string_list_loop","nbe.Engine.string_list","nbe.Engine.string_constructor","nbe.Engine.as_nat","nbe.Engine.nat_from_whnf_loop0","nbe.Engine.nat_from_whnf","nbe.Engine.whnf","nbe.Engine.observe_whnf","nbe.Engine.whnf_walk","nbe.Engine.whnf_walk_inner_loop0","nbe.Engine.whnf_walk_inner","nbe.Engine.step","nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once","nbe.Engine.definition","nbe.Engine.unfold","nbe.Engine.unfold_body","nbe.Engine.native_operands","nbe.Engine.native_arithmetic","nbe.Engine.increment_operand_loop","nbe.Engine.increment_operand","nbe.Engine.iota","nbe.Engine.k_constructor","nbe.Engine.structure_eta_loop","nbe.Engine.structure_eta","nbe.Engine.proof_only_structure_loop","nbe.Engine.proof_only_structure","nbe.Engine.fields_are_proofs","nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once","nbe.Engine.major_premise_loop","nbe.Engine.major_premise","nbe.Engine.constructor_of_family_loop","nbe.Engine.constructor_of_family","nbe.Engine.same_family_instance_loop","nbe.Engine.same_family_instance","nbe.Engine.quot","nbe.Engine.const_type","nbe.Engine.head_type","nbe.Engine.value_type","nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.spine_type_loop","nbe.Engine.spine_type","nbe.Engine.checked_head_type","nbe.Engine.checked_type","nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once","nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once","nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once","nbe.Engine.value_sort_level","nbe.Engine.source_sort_level","nbe.Engine.sort_level","nbe.Engine.type_level","nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once","nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once","nbe.Engine.is_prop_type","nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once","nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once","nbe.Engine.projection_type_loop0","nbe.Engine.projection_type_loop0_loop0","nbe.Engine.projection_type","nbe.Engine.infer","nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once","nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once","nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once","nbe.Engine.infer_compound_loop0","nbe.Engine.infer_compound_loop1","nbe.Engine.infer_compound_loop1_loop1","nbe.Engine.infer_compound_loop1_loop2","nbe.Engine.infer_compound","nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once","nbe.Engine.check_argument","nbe.Engine.conv_types","nbe.Engine.conv","nbe.Engine.conv_inner_loop0","nbe.Engine.conv_inner","nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once","nbe.Engine.conv_step","nbe.Engine.congruent","nbe.Engine.congruent_body","nbe.Engine.congruent_step_loop","nbe.Engine.congruent_step","nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once","nbe.Engine.conv_spines_loop","nbe.Engine.conv_spines","nbe.Engine.probe_spines_loop","nbe.Engine.probe_spines","nbe.Engine.conv_delta","nbe.Engine.conv_cold","nbe.Engine.proof_irrelevant","nbe.Engine.static_proof","nbe.Engine.signature","nbe.Engine.declared_signature","nbe.Engine.telescope_signature","nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once","nbe.Engine.conv_pis","nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop","nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut","nbe.Engine.body_type","nbe.Engine.conv_lambdas","nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop","nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut","nbe.Engine.conv_eta","nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once","nbe.Engine.conv_structure_eta_loop","nbe.Engine.conv_structure_eta","nbe.Engine.conv_unit"]]}
+-- aeneas-recursion {"open_helpers":{"nbe.reduction.Engine.scoped_whnf_open":"nbe.reduction.Engine.scoped_whnf","nbe.reduction.Engine.scoped_eval_open":"nbe.reduction.Engine.scoped_eval","nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open":"nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once","nbe.Engine.under01Boolcongruent_stepclosure_open":"nbe.Engine.under01Boolcongruent_stepclosure","nbe.Engine.eval_open":"nbe.Engine.eval","nbe.Engine.eval_leaf_open":"nbe.Engine.eval_leaf","nbe.Engine.eval_memo_keyed_open":"nbe.Engine.eval_memo_keyed","nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo_open":"nbe.Engine.eval_memo","nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_under_args_mut_open":"nbe.Engine.eval_under_args_mut","nbe.Engine.eval_under_args_open":"nbe.Engine.eval_under_args","nbe.Engine.local_open":"nbe.Engine.local","nbe.Engine.make_local_open":"nbe.Engine.make_local","nbe.Engine.eval_compound_open":"nbe.Engine.eval_compound","nbe.Engine.apply_open":"nbe.Engine.apply","nbe.Engine.eval_app_loop0_open":"nbe.Engine.eval_app_loop0","nbe.Engine.eval_app_loop1_open":"nbe.Engine.eval_app_loop1","nbe.Engine.eval_app_loop2_open":"nbe.Engine.eval_app_loop2","nbe.Engine.eval_app_loop3_open":"nbe.Engine.eval_app_loop3","nbe.Engine.eval_app_loop3_loop0_open":"nbe.Engine.eval_app_loop3_loop0","nbe.Engine.eval_app_loop3_loop1_open":"nbe.Engine.eval_app_loop3_loop1","nbe.Engine.eval_app_loop3_loop2_open":"nbe.Engine.eval_app_loop3_loop2","nbe.Engine.eval_app_open":"nbe.Engine.eval_app","nbe.Engine.eval_lam_args_loop0_open":"nbe.Engine.eval_lam_args_loop0","nbe.Engine.eval_lam_args_open":"nbe.Engine.eval_lam_args","nbe.Engine.eval_let_loop_open":"nbe.Engine.eval_let_loop","nbe.Engine.eval_let_open":"nbe.Engine.eval_let","nbe.Engine.apply_many_loop0_open":"nbe.Engine.apply_many_loop0","nbe.Engine.apply_many_open":"nbe.Engine.apply_many","nbe.Engine.apply_spine_open":"nbe.Engine.apply_spine","nbe.Engine.try_project_open":"nbe.Engine.try_project","nbe.Engine.project_open":"nbe.Engine.project","nbe.Engine.step_proj_open":"nbe.Engine.step_proj","nbe.Engine.lam_domain_open":"nbe.Engine.lam_domain","nbe.Engine.ty_value_open":"nbe.Engine.ty_value","nbe.Engine.ty_pi_open":"nbe.Engine.ty_pi","nbe.Engine.pi_domain_open":"nbe.Engine.pi_domain","nbe.Engine.pi_apply_open":"nbe.Engine.pi_apply","nbe.Engine.instantiate_open":"nbe.Engine.instantiate","nbe.Engine.string_list_loop_open":"nbe.Engine.string_list_loop","nbe.Engine.string_list_open":"nbe.Engine.string_list","nbe.Engine.string_constructor_open":"nbe.Engine.string_constructor","nbe.Engine.as_nat_open":"nbe.Engine.as_nat","nbe.Engine.nat_from_whnf_loop0_open":"nbe.Engine.nat_from_whnf_loop0","nbe.Engine.nat_from_whnf_open":"nbe.Engine.nat_from_whnf","nbe.Engine.whnf_open":"nbe.Engine.whnf","nbe.Engine.observe_whnf_open":"nbe.Engine.observe_whnf","nbe.Engine.whnf_walk_open":"nbe.Engine.whnf_walk","nbe.Engine.whnf_walk_inner_loop0_open":"nbe.Engine.whnf_walk_inner_loop0","nbe.Engine.whnf_walk_inner_open":"nbe.Engine.whnf_walk_inner","nbe.Engine.step_open":"nbe.Engine.step","nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open":"nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once","nbe.Engine.definition_open":"nbe.Engine.definition","nbe.Engine.unfold_open":"nbe.Engine.unfold","nbe.Engine.unfold_body_open":"nbe.Engine.unfold_body","nbe.Engine.native_operands_open":"nbe.Engine.native_operands","nbe.Engine.native_arithmetic_open":"nbe.Engine.native_arithmetic","nbe.Engine.increment_operand_loop_open":"nbe.Engine.increment_operand_loop","nbe.Engine.increment_operand_open":"nbe.Engine.increment_operand","nbe.Engine.iota_open":"nbe.Engine.iota","nbe.Engine.k_constructor_open":"nbe.Engine.k_constructor","nbe.Engine.structure_eta_loop_open":"nbe.Engine.structure_eta_loop","nbe.Engine.structure_eta_open":"nbe.Engine.structure_eta","nbe.Engine.proof_only_structure_loop_open":"nbe.Engine.proof_only_structure_loop","nbe.Engine.proof_only_structure_open":"nbe.Engine.proof_only_structure","nbe.Engine.fields_are_proofs_open":"nbe.Engine.fields_are_proofs","nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open":"nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once","nbe.Engine.major_premise_loop_open":"nbe.Engine.major_premise_loop","nbe.Engine.major_premise_open":"nbe.Engine.major_premise","nbe.Engine.constructor_of_family_loop_open":"nbe.Engine.constructor_of_family_loop","nbe.Engine.constructor_of_family_open":"nbe.Engine.constructor_of_family","nbe.Engine.same_family_instance_loop_open":"nbe.Engine.same_family_instance_loop","nbe.Engine.same_family_instance_open":"nbe.Engine.same_family_instance","nbe.Engine.quot_open":"nbe.Engine.quot","nbe.Engine.const_type_open":"nbe.Engine.const_type","nbe.Engine.head_type_open":"nbe.Engine.head_type","nbe.Engine.value_type_open":"nbe.Engine.value_type","nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open":"nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.spine_type_loop_open":"nbe.Engine.spine_type_loop","nbe.Engine.spine_type_open":"nbe.Engine.spine_type","nbe.Engine.checked_head_type_open":"nbe.Engine.checked_head_type","nbe.Engine.checked_type_open":"nbe.Engine.checked_type","nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once_open":"nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once","nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open":"nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once_open":"nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once","nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open":"nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once","nbe.Engine.value_sort_level_open":"nbe.Engine.value_sort_level","nbe.Engine.source_sort_level_open":"nbe.Engine.source_sort_level","nbe.Engine.sort_level_open":"nbe.Engine.sort_level","nbe.Engine.type_level_open":"nbe.Engine.type_level","nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_open":"nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once","nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open":"nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once","nbe.Engine.is_prop_type_open":"nbe.Engine.is_prop_type","nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once_open":"nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once","nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open":"nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once","nbe.Engine.projection_type_loop0_open":"nbe.Engine.projection_type_loop0","nbe.Engine.projection_type_loop0_loop0_open":"nbe.Engine.projection_type_loop0_loop0","nbe.Engine.projection_type_open":"nbe.Engine.projection_type","nbe.Engine.infer_open":"nbe.Engine.infer","nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open":"nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once","nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open":"nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once","nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open":"nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once","nbe.Engine.infer_compound_loop0_open":"nbe.Engine.infer_compound_loop0","nbe.Engine.infer_compound_loop1_open":"nbe.Engine.infer_compound_loop1","nbe.Engine.infer_compound_loop1_loop1_open":"nbe.Engine.infer_compound_loop1_loop1","nbe.Engine.infer_compound_loop1_loop2_open":"nbe.Engine.infer_compound_loop1_loop2","nbe.Engine.infer_compound_open":"nbe.Engine.infer_compound","nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open":"nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open":"nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once_open":"nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once","nbe.Engine.check_argument_open":"nbe.Engine.check_argument","nbe.Engine.conv_types_open":"nbe.Engine.conv_types","nbe.Engine.conv_open":"nbe.Engine.conv","nbe.Engine.conv_inner_loop0_open":"nbe.Engine.conv_inner_loop0","nbe.Engine.conv_inner_open":"nbe.Engine.conv_inner","nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once_open":"nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once","nbe.Engine.infer_for_conv_open":"nbe.Engine.infer_for_conv","nbe.Engine.conv_step_open":"nbe.Engine.conv_step","nbe.Engine.congruent_open":"nbe.Engine.congruent","nbe.Engine.congruent_body_open":"nbe.Engine.congruent_body","nbe.Engine.congruent_step_loop_open":"nbe.Engine.congruent_step_loop","nbe.Engine.congruent_step_open":"nbe.Engine.congruent_step","nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once_open":"nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once","nbe.Engine.conv_spines_loop_open":"nbe.Engine.conv_spines_loop","nbe.Engine.conv_spines_open":"nbe.Engine.conv_spines","nbe.Engine.probe_spines_loop_open":"nbe.Engine.probe_spines_loop","nbe.Engine.probe_spines_open":"nbe.Engine.probe_spines","nbe.Engine.conv_delta_open":"nbe.Engine.conv_delta","nbe.Engine.conv_cold_open":"nbe.Engine.conv_cold","nbe.Engine.proof_irrelevant_open":"nbe.Engine.proof_irrelevant","nbe.Engine.static_proof_open":"nbe.Engine.static_proof","nbe.Engine.signature_open":"nbe.Engine.signature","nbe.Engine.declared_signature_open":"nbe.Engine.declared_signature","nbe.Engine.telescope_signature_open":"nbe.Engine.telescope_signature","nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once_open":"nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once","nbe.Engine.conv_pis_open":"nbe.Engine.conv_pis","nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open":"nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop","nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open":"nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut","nbe.Engine.body_type_open":"nbe.Engine.body_type","nbe.Engine.conv_lambdas_open":"nbe.Engine.conv_lambdas","nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open":"nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop","nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open":"nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut","nbe.Engine.conv_eta_open":"nbe.Engine.conv_eta","nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once_open":"nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once","nbe.Engine.conv_structure_eta_loop_open":"nbe.Engine.conv_structure_eta_loop","nbe.Engine.conv_structure_eta_open":"nbe.Engine.conv_structure_eta","nbe.Engine.conv_unit_open":"nbe.Engine.conv_unit"},"mutual_groups":[["nbe.reduction.Engine.scoped_whnf","nbe.reduction.Engine.scoped_eval","nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once","nbe.Engine.under01Boolcongruent_stepclosure","nbe.Engine.eval","nbe.Engine.eval_leaf","nbe.Engine.eval_memo_keyed","nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo","nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.eval_under_args_mut","nbe.Engine.eval_under_args","nbe.Engine.local","nbe.Engine.make_local","nbe.Engine.eval_compound","nbe.Engine.apply","nbe.Engine.eval_app_loop0","nbe.Engine.eval_app_loop1","nbe.Engine.eval_app_loop2","nbe.Engine.eval_app_loop3","nbe.Engine.eval_app_loop3_loop0","nbe.Engine.eval_app_loop3_loop1","nbe.Engine.eval_app_loop3_loop2","nbe.Engine.eval_app","nbe.Engine.eval_lam_args_loop0","nbe.Engine.eval_lam_args","nbe.Engine.eval_let_loop","nbe.Engine.eval_let","nbe.Engine.apply_many_loop0","nbe.Engine.apply_many","nbe.Engine.apply_spine","nbe.Engine.try_project","nbe.Engine.project","nbe.Engine.step_proj","nbe.Engine.lam_domain","nbe.Engine.ty_value","nbe.Engine.ty_pi","nbe.Engine.pi_domain","nbe.Engine.pi_apply","nbe.Engine.instantiate","nbe.Engine.string_list_loop","nbe.Engine.string_list","nbe.Engine.string_constructor","nbe.Engine.as_nat","nbe.Engine.nat_from_whnf_loop0","nbe.Engine.nat_from_whnf","nbe.Engine.whnf","nbe.Engine.observe_whnf","nbe.Engine.whnf_walk","nbe.Engine.whnf_walk_inner_loop0","nbe.Engine.whnf_walk_inner","nbe.Engine.step","nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once","nbe.Engine.definition","nbe.Engine.unfold","nbe.Engine.unfold_body","nbe.Engine.native_operands","nbe.Engine.native_arithmetic","nbe.Engine.increment_operand_loop","nbe.Engine.increment_operand","nbe.Engine.iota","nbe.Engine.k_constructor","nbe.Engine.structure_eta_loop","nbe.Engine.structure_eta","nbe.Engine.proof_only_structure_loop","nbe.Engine.proof_only_structure","nbe.Engine.fields_are_proofs","nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once","nbe.Engine.major_premise_loop","nbe.Engine.major_premise","nbe.Engine.constructor_of_family_loop","nbe.Engine.constructor_of_family","nbe.Engine.same_family_instance_loop","nbe.Engine.same_family_instance","nbe.Engine.quot","nbe.Engine.const_type","nbe.Engine.head_type","nbe.Engine.value_type","nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once","nbe.Engine.spine_type_loop","nbe.Engine.spine_type","nbe.Engine.checked_head_type","nbe.Engine.checked_type","nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once","nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once","nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once","nbe.Engine.value_sort_level","nbe.Engine.source_sort_level","nbe.Engine.sort_level","nbe.Engine.type_level","nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once","nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once","nbe.Engine.is_prop_type","nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once","nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once","nbe.Engine.projection_type_loop0","nbe.Engine.projection_type_loop0_loop0","nbe.Engine.projection_type","nbe.Engine.infer","nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once","nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once","nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once","nbe.Engine.infer_compound_loop0","nbe.Engine.infer_compound_loop1","nbe.Engine.infer_compound_loop1_loop1","nbe.Engine.infer_compound_loop1_loop2","nbe.Engine.infer_compound","nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once","nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once","nbe.Engine.check_argument","nbe.Engine.conv_types","nbe.Engine.conv","nbe.Engine.conv_inner_loop0","nbe.Engine.conv_inner","nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once","nbe.Engine.infer_for_conv","nbe.Engine.conv_step","nbe.Engine.congruent","nbe.Engine.congruent_body","nbe.Engine.congruent_step_loop","nbe.Engine.congruent_step","nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once","nbe.Engine.conv_spines_loop","nbe.Engine.conv_spines","nbe.Engine.probe_spines_loop","nbe.Engine.probe_spines","nbe.Engine.conv_delta","nbe.Engine.conv_cold","nbe.Engine.proof_irrelevant","nbe.Engine.static_proof","nbe.Engine.signature","nbe.Engine.declared_signature","nbe.Engine.telescope_signature","nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once","nbe.Engine.conv_pis","nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop","nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut","nbe.Engine.body_type","nbe.Engine.conv_lambdas","nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop","nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut","nbe.Engine.conv_eta","nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once","nbe.Engine.conv_structure_eta_loop","nbe.Engine.conv_structure_eta","nbe.Engine.conv_unit"]]}
 
 /-- [leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_whnf]:
-    Source: 'src/nbe/reduction.rs', lines 436:4-471:5 -/
+    Source: 'src/nbe/reduction.rs', lines 437:4-472:5 -/
 def nbe.reduction.Engine.scoped_whnf_open
-  (rec51 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V
+  (rec50 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -29954,7 +30189,7 @@ def nbe.reduction.Engine.scoped_whnf_open
       self.trial_evals i2
       { env := nbe.NONE, expr := 0#u32, value := nbe.UNUSED }
   let (result, self1) ←
-    rec51 { self with first_trial_env := i1, trial_evals := v1 } v false
+    rec50 { self with first_trial_env := i1, trial_evals := v1 } v false
   let i3 := alloc.vec.Vec.len checkpoint.vals
   let b ← nbe.Engine.can_reclaim self1 i3 result
   let a ←
@@ -30014,7 +30249,7 @@ def nbe.reduction.Engine.scoped_whnf_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_eval]:
-    Source: 'src/nbe/reduction.rs', lines 476:4-486:5 -/
+    Source: 'src/nbe/reduction.rs', lines 477:4-487:5 -/
 def nbe.reduction.Engine.scoped_eval_open
   (rec2 : nbe.reduction.Engine.scoped_eval.closure → nbe.Engine → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -30066,7 +30301,7 @@ def nbe.reduction.Engine.scoped_eval_open
   | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
 
 /-- [leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_eval::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_eval::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe/reduction.rs', lines 483:33-483:62 -/
+    Source: 'src/nbe/reduction.rs', lines 484:33-484:62 -/
 def
   nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open
   (rec16 : nbe.Engine → nbe.EnvId → scope_backend.PackedNode → Result
@@ -30078,7 +30313,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::under::<_, _, bool, leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}<_, _, _, _, _, _, _>>]:
-    Source: 'src/nbe.rs', lines 2157:4-2166:5 -/
+    Source: 'src/nbe.rs', lines 2161:4-2170:5 -/
 def nbe.Engine.under01Boolcongruent_stepclosure_open
   (rec125 : nbe.Engine.congruent_step.closure → (nbe.Engine × nbe.V) → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine ×
@@ -30104,7 +30339,7 @@ def nbe.Engine.under01Boolcongruent_stepclosure_open
     _root_.Aeneas.Std.Result.ok (r, { self2 with d := i1 }, (b, v, v1, i2))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval]:
-    Source: 'src/nbe.rs', lines 3336:4-3347:5 -/
+    Source: 'src/nbe.rs', lines 3341:4-3352:5 -/
 def nbe.Engine.eval_open
   (rec5 : nbe.Engine → nbe.EnvId → Std.U32 → scope_backend.PackedNode → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -30128,7 +30363,7 @@ def nbe.Engine.eval_open
   | _ => rec5 self env1 e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_leaf]:
-    Source: 'src/nbe.rs', lines 3350:4-3406:5 -/
+    Source: 'src/nbe.rs', lines 3355:4-3411:5 -/
 def nbe.Engine.eval_leaf_open
   (rec14 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -30240,7 +30475,7 @@ def nbe.Engine.eval_leaf_open
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed]:
-    Source: 'src/nbe.rs', lines 3449:4-3514:5 -/
+    Source: 'src/nbe.rs', lines 3454:4-3519:5 -/
 def nbe.Engine.eval_memo_keyed_open
   (rec1 : nbe.Engine → nbe.EnvId → Std.U32 → scope_backend.PackedNode → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -30432,7 +30667,7 @@ def nbe.Engine.eval_memo_keyed_open
         | some v => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3477:29-3477:58 -/
+    Source: 'src/nbe.rs', lines 3482:29-3482:58 -/
 def
   nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
   (rec16 : nbe.Engine → nbe.EnvId → scope_backend.PackedNode → Result
@@ -30444,7 +30679,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3511:29-3511:58 -/
+    Source: 'src/nbe.rs', lines 3516:29-3516:58 -/
 def
   nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
   (rec16 : nbe.Engine → nbe.EnvId → scope_backend.PackedNode → Result
@@ -30456,7 +30691,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo]:
-    Source: 'src/nbe.rs', lines 3519:4-3540:5 -/
+    Source: 'src/nbe.rs', lines 3524:4-3545:5 -/
 def nbe.Engine.eval_memo_open
   (rec6 : nbe.Engine → nbe.EnvId → Std.U32 → scope_backend.PackedNode → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -30529,7 +30764,7 @@ def nbe.Engine.eval_memo_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3525:36-3525:65 -/
+    Source: 'src/nbe.rs', lines 3530:36-3530:65 -/
 def
   nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
   (rec16 : nbe.Engine → nbe.EnvId → scope_backend.PackedNode → Result
@@ -30541,7 +30776,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3532:33-3532:63 -/
+    Source: 'src/nbe.rs', lines 3537:33-3537:63 -/
 def
   nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
   (rec16 : nbe.Engine → nbe.EnvId → scope_backend.PackedNode → Result
@@ -30553,7 +30788,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args_mut]:
-    Source: 'src/nbe.rs', lines 3550:4-3596:5 -/
+    Source: 'src/nbe.rs', lines 3555:4-3601:5 -/
 def nbe.Engine.eval_under_args_mut_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -30686,7 +30921,7 @@ def nbe.Engine.eval_under_args_mut_open
       | Sum.inr t => _root_.Aeneas.Std.Result.ok t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args]:
-    Source: 'src/nbe.rs', lines 3599:4-3602:5 -/
+    Source: 'src/nbe.rs', lines 3604:4-3607:5 -/
 def nbe.Engine.eval_under_args_open
   (rec12 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.Usize → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine × nbe.EnvId × Std.Usize))
@@ -30699,7 +30934,7 @@ def nbe.Engine.eval_under_args_open
   _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::local]:
-    Source: 'src/nbe.rs', lines 3622:4-3635:5 -/
+    Source: 'src/nbe.rs', lines 3627:4-3640:5 -/
 def nbe.Engine.local_open
   (rec15 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -30750,7 +30985,7 @@ def nbe.Engine.local_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::make_local]:
-    Source: 'src/nbe.rs', lines 3637:4-3657:5 -/
+    Source: 'src/nbe.rs', lines 3642:4-3662:5 -/
 def nbe.Engine.make_local_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -30810,15 +31045,15 @@ def nbe.Engine.make_local_open
     | some v => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_compound]:
-    Source: 'src/nbe.rs', lines 3659:4-3685:5 -/
+    Source: 'src/nbe.rs', lines 3664:4-3690:5 -/
 def nbe.Engine.eval_compound_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec28 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 → Result
+  (rec25 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec32 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 → Result
+  (rec29 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec36 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
+  (rec34 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -30827,7 +31062,7 @@ def nbe.Engine.eval_compound_open
   match pk with
   | scope_backend.PackedKind.App =>
     let (f, a) ← scope_backend.PackedNode.binary p
-    rec28 self env1 f a
+    rec25 self env1 f a
   | scope_backend.PackedKind.Lam =>
     let (d, b) ← scope_backend.PackedNode.binary p
     let (v, self1) ← nbe.Engine.push self (nbe.Val.Lam d env1 b)
@@ -30842,7 +31077,7 @@ def nbe.Engine.eval_compound_open
     let a ← nbe.View.impl.extra v i
     let value ← Array.index_usize a 0#usize
     let body ← Array.index_usize a 1#usize
-    rec32 self env1 value body
+    rec29 self env1 value body
   | scope_backend.PackedKind.Proj =>
     let s ← scope_backend.PackedNode.unary p
     let v ← nbe.Engine.view self
@@ -30852,12 +31087,12 @@ def nbe.Engine.eval_compound_open
     let i1 ← Array.index_usize a 1#usize
     let (r, self1) ← rec4 self env1 s
     match r with
-    | core.result.Result.Ok val => rec36 self1 val n i1
+    | core.result.Result.Ok val => rec34 self1 val n i1
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply]:
-    Source: 'src/nbe.rs', lines 3687:4-3705:5 -/
+    Source: 'src/nbe.rs', lines 3703:4-3709:5 -/
 def nbe.Engine.apply_open
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -30867,246 +31102,89 @@ def nbe.Engine.apply_open
   let v ← nbe.Engine.view self
   let v1 ← nbe.View.val v f
   match v1 with
-  | nbe.Val.Neutral h sp =>
-    match h with
-    | nbe.Head.Const n _ c =>
-      match sp with
-      | 0#uscalar =>
-        match c with
-        | nbe.Class.Constructor =>
-          let b ←
-            core.option.Option.Insts.CoreCmpPartialEqOption.eq
-              core.cmp.PartialEqU32 (some n) self.known.nat_succ
-          if b
-          then
-            let v2 ← nbe.Engine.view self
-            let o ← nbe.View.nat_value v2 a
-            let b1 := core.option.Option.is_some o
-            if b1
-            then
-              let v3 ← nbe.Engine.view self
-              let o1 ← nbe.View.nat_value v3 a
-              let bu ← core.option.Option.unwrap o1
-              let bu1 ←
-                num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one
-              let n1 ←
-                Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add bu bu1
-              let i ← nbe.numeral_bytes n1
-              if i <= self.config.nat_max_size
-              then
-                let (v4, self1) ← nbe.Engine.nat self n1
-                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v4, self1)
-              else
-                let (v4, self1) ← nbe.Engine.neutral_apply self f a
-                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v4, self1)
-            else
-              let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
-              let (v3, self1) ← nbe.Engine.neutral_apply_slice self h sp s
-              _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v3, self1)
-          else
-            let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
-            let (v2, self1) ← nbe.Engine.neutral_apply_slice self h sp s
-            _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
-        | _ =>
-          let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
-          let (v2, self1) ← nbe.Engine.neutral_apply_slice self h sp s
-          _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
-      | _ =>
-        let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
-        let (v2, self1) ← nbe.Engine.neutral_apply_slice self h sp s
-        _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
-    | _ =>
-      let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
-      let (v2, self1) ← nbe.Engine.neutral_apply_slice self h sp s
-      _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
+  | nbe.Val.Neutral head sp =>
+    let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+    let (v2, self1) ← nbe.Engine.neutral_apply_slice self head sp s
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
   | nbe.Val.Lam _ env1 body =>
     let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
     rec13 self env1 s body
   | _ =>
-    let e ←
-      core.convert.IntoFrom.into
-        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-        "application of a non-function")
-    let (f1, self1) ←
-      nbe.diagnostic.Engine.diagnostic' self
-        (nbe.diagnostic.DiagnosticKind.FunExpected
-        (nbe.diagnostic.DiagnosticExpr.Application f a) e)
-    _root_.Aeneas.Std.Result.ok (core.result.Result.Err f1, self1)
+    let s ← lift (Array.to_slice (Array.make 1#usize [ a ]))
+    nbe.Engine.apply_stuck self f s
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 0:
-    Source: 'src/nbe.rs', lines 3774:20-3779:32 -/
+    Source: 'src/nbe.rs', lines 3763:16-3768:66 -/
 def nbe.Engine.eval_app_loop0_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec18 : nbe.Engine → nbe.EnvId → Slice Std.U32 → nbe.Head → Std.Usize →
+    Array nbe.V 4#usize → Std.Usize → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec18 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Slice Std.U32 → Std.U32 → nbe.List → nbe.Class →
-    Std.U32 → nbe.Class → Std.Usize → nbe.V → nbe.V → nbe.Class →
-    scope_backend.PackedKind → scope_backend.PackedKind → Std.U32 →
-    env.Environment → synthetic.Context → Slice scope_backend.PackedNode →
-    Slice (Array Std.U32 2#usize) → Slice env.DeclMeta → env.Environment →
-    synthetic.Context → Slice scope_backend.PackedNode → Slice (Array Std.U32
-    2#usize) → Slice env.DeclMeta → env.Environment → synthetic.Context →
-    Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
-  (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
-  (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
-  (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
-  (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V) (f : nbe.V)
-  (c : nbe.Class) (pk : scope_backend.PackedKind)
-  (pk1 : scope_backend.PackedKind) (i1 : Std.U32) (e : env.Environment)
-  (c1 : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
-  (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
-  (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context) :
+  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (h : nbe.Head)
+  (i : Std.Usize) (vals : Array nbe.V 4#usize) (k : Std.Usize) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
   if i > 0#usize
   then
-    let i2 ← lift (Std.Usize.wrapping_sub i 1#usize)
-    let i3 ← Slice.index_usize args i2
-    let (r, self1) ← rec4 self env1 i3
+    let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i2 ← Slice.index_usize args i1
+    let (r, self1) ← rec4 self env1 i2
     match r with
     | core.result.Result.Ok val =>
-      let (r1, self2) ← rec17 self1 f val
-      match r1 with
-      | core.result.Result.Ok val1 =>
-        rec18 self2 env1 first_f first_a fp f2 a2 head hp args n l «class» n1
-          class1 i2 a val1 c pk pk1 i1 e c1 s s1 s2 e1 c2 s3 s4 s5 e2 c3
-      | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r1, self2)
+      let a ← Array.update vals k val
+      let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
+      rec18 self1 env1 args h i1 a k1
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
-  else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok f, self)
+  else
+    let s ←
+      core.array.Array.index (core.ops.index.IndexSlice
+        (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V)) vals
+        { «end» := k }
+    let (v, self1) ← nbe.Engine.neutral_apply_head self h s
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 1:
-    Source: 'src/nbe.rs', lines 3783:16-3787:61 -/
+    Source: 'src/nbe.rs', lines 3773:16-3778:66 -/
 def nbe.Engine.eval_app_loop1_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec19 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Slice Std.U32 → Std.U32 → nbe.List → nbe.Class →
-    Std.U32 → nbe.Class → Std.Usize → nbe.V → smallvec.SmallVec (Array nbe.V
-    16#usize) nbe.V → nbe.Class → scope_backend.PackedKind →
-    scope_backend.PackedKind → Std.U32 → env.Environment → synthetic.Context →
-    Slice scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
-    env.DeclMeta → env.Environment → synthetic.Context → Slice
-    scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
-    env.DeclMeta → env.Environment → synthetic.Context → Result
-    ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
-  (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
-  (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
-  (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
-  (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V)
-  (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) (c : nbe.Class)
-  (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
-  (i1 : Std.U32) (e : env.Environment) (c1 : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
-  (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
-  (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context) :
+  (rec19 : nbe.Engine → nbe.EnvId → Slice Std.U32 → nbe.Head → Std.Usize →
+    Array nbe.V 16#usize → Std.Usize → Result ((core.result.Result nbe.V
+    nbe.Fail) × nbe.Engine))
+  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (h : nbe.Head)
+  (i : Std.Usize) (vals : Array nbe.V 16#usize) (k : Std.Usize) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
   if i > 0#usize
   then
-    let i2 ← lift (Std.Usize.wrapping_sub i 1#usize)
-    let i3 ← Slice.index_usize args i2
-    let (r, self1) ← rec4 self env1 i3
+    let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
+    let i2 ← Slice.index_usize args i1
+    let (r, self1) ← rec4 self env1 i2
     match r with
     | core.result.Result.Ok val =>
-      let vals1 ←
-        smallvec.SmallVec.push (ArrayT16.Insts.SmallvecArray nbe.V) vals val
-      rec19 self1 env1 first_f first_a fp f2 a2 head hp args n l «class» n1
-        class1 i2 a vals1 c pk pk1 i1 e c1 s s1 s2 e1 c2 s3 s4 s5 e2 c3
+      let a ← Array.update vals k val
+      let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
+      rec19 self1 env1 args h i1 a k1
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
   else
-    let s6 ←
-      smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
-        (ArrayT16.Insts.SmallvecArray nbe.V) vals
-    let (v, self1) ←
-      nbe.Engine.neutral_apply_head self (nbe.Head.Const n l «class») s6
+    let s ←
+      core.array.Array.index (core.ops.index.IndexSlice
+        (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V)) vals
+        { «end» := k }
+    let (v, self1) ← nbe.Engine.neutral_apply_head self h s
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 2:
-    Source: 'src/nbe.rs', lines 3792:16-3797:66 -/
+    Source: 'src/nbe.rs', lines 3781:12-3785:57 -/
 def nbe.Engine.eval_app_loop2_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec20 : nbe.Engine → nbe.EnvId → Slice Std.U32 → Std.U32 → nbe.List →
-    nbe.Class → Std.Usize → Array nbe.V 4#usize → Std.Usize → Result
-    ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
-  (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 4#usize) (k : Std.Usize) :
-  Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
-  := do
-  if i > 0#usize
-  then
-    let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
-    let i2 ← Slice.index_usize args i1
-    let (r, self1) ← rec4 self env1 i2
-    match r with
-    | core.result.Result.Ok val =>
-      let a ← Array.update vals k val
-      let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
-      rec20 self1 env1 args n l «class» i1 a k1
-    | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
-  else
-    let s ←
-      core.array.Array.index (core.ops.index.IndexSlice
-        (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V)) vals
-        { «end» := k }
-    let (v, self1) ←
-      nbe.Engine.neutral_apply_head self (nbe.Head.Const n l «class») s
-    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 3:
-    Source: 'src/nbe.rs', lines 3802:16-3807:66 -/
-def nbe.Engine.eval_app_loop3_open
-  (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
-    nbe.Fail) × nbe.Engine))
-  (rec21 : nbe.Engine → nbe.EnvId → Slice Std.U32 → Std.U32 → nbe.List →
-    nbe.Class → Std.Usize → Array nbe.V 16#usize → Std.Usize → Result
-    ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
-  (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 16#usize) (k : Std.Usize) :
-  Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
-  := do
-  if i > 0#usize
-  then
-    let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
-    let i2 ← Slice.index_usize args i1
-    let (r, self1) ← rec4 self env1 i2
-    match r with
-    | core.result.Result.Ok val =>
-      let a ← Array.update vals k val
-      let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
-      rec21 self1 env1 args n l «class» i1 a k1
-    | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
-  else
-    let s ←
-      core.array.Array.index (core.ops.index.IndexSlice
-        (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V)) vals
-        { «end» := k }
-    let (v, self1) ←
-      nbe.Engine.neutral_apply_head self (nbe.Head.Const n l «class») s
-    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 4:
-    Source: 'src/nbe.rs', lines 3810:12-3814:57 -/
-def nbe.Engine.eval_app_loop4_open
-  (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
-    nbe.Fail) × nbe.Engine))
-  (rec22 : nbe.Engine → nbe.EnvId → Slice Std.U32 → Std.U32 → nbe.List →
-    nbe.Class → Std.Usize → alloc.vec.Vec nbe.V → Result ((core.result.Result
-    nbe.V nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
-  (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : alloc.vec.Vec nbe.V) :
+  (rec20 : nbe.Engine → nbe.EnvId → Slice Std.U32 → nbe.Head → Std.Usize →
+    alloc.vec.Vec nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.Engine))
+  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (h : nbe.Head)
+  (i : Std.Usize) (vals : alloc.vec.Vec nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
   if i > 0#usize
@@ -31117,41 +31195,29 @@ def nbe.Engine.eval_app_loop4_open
     match r with
     | core.result.Result.Ok val =>
       let vals1 ← alloc.vec.Vec.push vals val
-      rec22 self1 env1 args n l «class» i1 vals1
+      rec20 self1 env1 args h i1 vals1
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
   else
     let s := alloc.vec.Vec.deref vals
-    let (v, self1) ←
-      nbe.Engine.neutral_apply_head self (nbe.Head.Const n l «class») s
+    let (v, self1) ← nbe.Engine.neutral_apply_head self h s
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 5:
-    Source: 'src/nbe.rs', lines 3819:8-3889:5 -/
-def nbe.Engine.eval_app_loop5_open
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 3:
+    Source: 'src/nbe.rs', lines 3790:8-3839:5 -/
+def nbe.Engine.eval_app_loop3_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec23 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
+  (rec21 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize →
     scope_backend.PackedKind → scope_backend.PackedKind → env.Environment →
     synthetic.Context → Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine) (nbe.V × nbe.Engine)))
-  (rec24 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize → nbe.Head →
-    Std.U32 → Std.U32 → nbe.List → Std.U32 → Std.U32 → nbe.V →
-    smallvec.SmallVec (Array nbe.V 16#usize) nbe.V → scope_backend.PackedKind →
-    scope_backend.PackedKind → Std.U32 → env.Environment → synthetic.Context →
-    Slice scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
-    env.DeclMeta → env.Environment → synthetic.Context → Slice
-    scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
-    env.DeclMeta → env.Environment → synthetic.Context → Result
-    ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec25 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
+  (rec22 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize → nbe.Head →
     Std.U32 → nbe.Head → Std.U32 → Array nbe.V 4#usize → Std.Usize →
@@ -31160,7 +31226,7 @@ def nbe.Engine.eval_app_loop5_open
     Slice (Array Std.U32 2#usize) → Slice env.DeclMeta → env.Environment →
     synthetic.Context → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec26 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
+  (rec23 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize → nbe.Head →
     Std.U32 → nbe.Head → Std.U32 → Array nbe.V 16#usize → Std.Usize →
@@ -31169,7 +31235,7 @@ def nbe.Engine.eval_app_loop5_open
     Slice (Array Std.U32 2#usize) → Slice env.DeclMeta → env.Environment →
     synthetic.Context → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec27 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
+  (rec24 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize → nbe.Head →
     Std.U32 → nbe.Head → Std.U32 → alloc.vec.Vec nbe.V →
@@ -31178,7 +31244,7 @@ def nbe.Engine.eval_app_loop5_open
     Slice (Array Std.U32 2#usize) → Slice env.DeclMeta → env.Environment →
     synthetic.Context → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec30 : nbe.Engine → nbe.EnvId → Slice Std.U32 → Std.Usize → nbe.EnvId →
+  (rec27 : nbe.Engine → nbe.EnvId → Slice Std.U32 → Std.Usize → nbe.EnvId →
     nbe.V → Std.U32 → Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail)
     × nbe.Engine))
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
@@ -31197,160 +31263,33 @@ def nbe.Engine.eval_app_loop5_open
     let s ←
       match v1 with
       | nbe.Val.Neutral h sp =>
-        do
-        let s1 : _root_.Sum (nbe.Known × nbe.Head) (_root_.Sum (nbe.Engine ×
-          nbe.EnvId × Std.U32 × Std.U32 × scope_backend.PackedNode × Std.U32 ×
-          Std.U32 × Std.U32 × scope_backend.PackedNode × (Slice Std.U32) ×
-          nbe.V × Std.Usize × scope_backend.PackedKind ×
-          scope_backend.PackedKind × env.Environment × synthetic.Context)
-          ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) ←
-          if sp = 0#u32
+        if i <= 4#usize
+        then
+          do
+          let vals := Array.repeat 4#usize nbe.UNUSED
+          let (r, self1) ←
+            rec22 self env1 first_f first_a fp f2 a2 head hp args f i h sp h sp
+              vals 0#usize pk pk1 nbe.UNUSED e c self.packed self.extra
+              self.decl_meta self.env self.context
+          _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
+        else
+          if i <= nbe.SPINE
           then
             do
-            let s2 : _root_.Sum (_ × nbe.Head) _ ←
-              match h with
-              | nbe.Head.Const n l c1 =>
-                do
-                let s3 : _root_.Sum (_ × nbe.Class) _ ←
-                  match c1 with
-                  | nbe.Class.Definition =>
-                    _root_.Aeneas.Std.Result.ok (Sum.inl (self.known,
-                      nbe.Class.Definition))
-                  | nbe.Class.Recursor =>
-                    _root_.Aeneas.Std.Result.ok (Sum.inl (self.known,
-                      nbe.Class.Recursor))
-                  | nbe.Class.QuotLift =>
-                    _root_.Aeneas.Std.Result.ok (Sum.inl (self.known,
-                      nbe.Class.QuotLift))
-                  | nbe.Class.QuotInd =>
-                    _root_.Aeneas.Std.Result.ok (Sum.inl (self.known,
-                      nbe.Class.QuotInd))
-                  | nbe.Class.QuotMk =>
-                    _root_.Aeneas.Std.Result.ok (Sum.inl (self.known,
-                      nbe.Class.QuotMk))
-                  | nbe.Class.Constructor =>
-                    do
-                    let b ←
-                      core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                        core.cmp.PartialEqU32 (some n) self.known.nat_succ
-                    if b
-                    then
-                      let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
-                      let i2 ← Slice.index_usize args i1
-                      let (r, self1) ← rec4 self env1 i2
-                      let s4 ←
-                        match r with
-                        | core.result.Result.Ok val =>
-                          do
-                          let v2 ← nbe.Engine.view self1
-                          let o ← nbe.View.nat_value v2 val
-                          let s5 ←
-                            match o with
-                            | none =>
-                              _root_.Aeneas.Std.Result.ok (Sum.inl
-                                self1.config)
-                            | some num =>
-                              do
-                              let bu ←
-                                num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one
-                              let n1 ←
-                                Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add
-                                  num bu
-                              let i3 ← nbe.numeral_bytes n1
-                              if i3 <= self1.config.nat_max_size
-                              then
-                                let (f1, self2) ← nbe.Engine.nat self1 n1
-                                _root_.Aeneas.Std.Result.ok (Sum.inr (self2,
-                                  env1, first_f, first_a, fp, f2, a2, head, hp,
-                                  args, f1, i1, pk, pk1, e, c))
-                              else
-                                _root_.Aeneas.Std.Result.ok (Sum.inl
-                                  self1.config)
-                          match s5 with
-                          | Sum.inl c2 =>
-                            let i3 ← lift (Std.Usize.wrapping_add i1 1#usize)
-                            let vals ←
-                              smallvec.SmallVec.with_capacity
-                                (ArrayT16.Insts.SmallvecArray nbe.V) i3
-                            let vals1 ←
-                              smallvec.SmallVec.push
-                                (ArrayT16.Insts.SmallvecArray nbe.V) vals val
-                            let (r1, self2) ←
-                              rec24 { self1 with config := c2 } env1 first_f
-                                first_a fp f2 a2 head hp args f i1 h sp n l sp
-                                n val vals1 pk pk1 i2 e c self.packed
-                                self.extra self.decl_meta self.env self.context
-                                self1.packed self1.extra self1.decl_meta
-                                self1.env self1.context
-                            _root_.Aeneas.Std.Result.ok (Sum.inl (r1, self2))
-                          | Sum.inr t =>
-                            _root_.Aeneas.Std.Result.ok (Sum.inr t)
-                        | core.result.Result.Err _ =>
-                          _root_.Aeneas.Std.Result.ok (Sum.inl (r, self1))
-                      match s4 with
-                      | Sum.inl p =>
-                        _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr p))
-                      | Sum.inr t =>
-                        _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl t))
-                    else
-                      _root_.Aeneas.Std.Result.ok (Sum.inl (self.known,
-                        nbe.Class.Constructor))
-                  | nbe.Class.Inductive =>
-                    _root_.Aeneas.Std.Result.ok (Sum.inl (self.known,
-                      nbe.Class.Inductive))
-                  | nbe.Class.Opaque =>
-                    _root_.Aeneas.Std.Result.ok (Sum.inl (self.known,
-                      nbe.Class.Opaque))
-                match s3 with
-                | Sum.inl p =>
-                  let (k, c2) := p
-                  _root_.Aeneas.Std.Result.ok (Sum.inl (k, nbe.Head.Const n l
-                    c2))
-                | Sum.inr s4 => _root_.Aeneas.Std.Result.ok (Sum.inr s4)
-              | _ => _root_.Aeneas.Std.Result.ok (Sum.inl (self.known, h))
-            match s2 with
-            | Sum.inl _ => _root_.Aeneas.Std.Result.ok s2
-            | Sum.inr _ => _root_.Aeneas.Std.Result.ok s2
-          else _root_.Aeneas.Std.Result.ok (Sum.inl (self.known, h))
-        let s2 ←
-          match s1 with
-          | Sum.inl p =>
-            let (k, h1) := p
-            if i <= 4#usize
-            then
-              do
-              let vals := Array.repeat 4#usize nbe.UNUSED
-              let (r, self1) ←
-                rec25 { self with known := k } env1 first_f first_a fp f2 a2
-                  head hp args f i h sp h1 sp vals 0#usize pk pk1 nbe.UNUSED e
-                  c self.packed self.extra self.decl_meta self.env self.context
-              _root_.Aeneas.Std.Result.ok (Sum.inl (r, self1))
-            else
-              if i <= nbe.SPINE
-              then
-                do
-                let vals := Array.repeat 16#usize nbe.UNUSED
-                let (r, self1) ←
-                  rec26 { self with known := k } env1 first_f first_a fp f2 a2
-                    head hp args f i h sp h1 sp vals 0#usize pk pk1 nbe.SPINE
-                    nbe.UNUSED e c self.packed self.extra self.decl_meta
-                    self.env self.context
-                _root_.Aeneas.Std.Result.ok (Sum.inl (r, self1))
-              else
-                do
-                let vals := alloc.vec.Vec.with_capacity nbe.V i
-                let (r, self1) ←
-                  rec27 { self with known := k } env1 first_f first_a fp f2 a2
-                    head hp args f i h sp h1 sp vals pk pk1 nbe.SPINE e c
-                    self.packed self.extra self.decl_meta self.env self.context
-                _root_.Aeneas.Std.Result.ok (Sum.inl (r, self1))
-          | Sum.inr s3 =>
-            match s3 with
-            | Sum.inl t => _root_.Aeneas.Std.Result.ok (Sum.inr t)
-            | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inl p)
-        match s2 with
-        | Sum.inl p => _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr p))
-        | Sum.inr t => _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl t))
+            let vals := Array.repeat 16#usize nbe.UNUSED
+            let (r, self1) ←
+              rec23 self env1 first_f first_a fp f2 a2 head hp args f i h sp h
+                sp vals 0#usize pk pk1 nbe.SPINE nbe.UNUSED e c self.packed
+                self.extra self.decl_meta self.env self.context
+            _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
+          else
+            do
+            let vals := alloc.vec.Vec.with_capacity nbe.V i
+            let (r, self1) ←
+              rec24 self env1 first_f first_a fp f2 a2 head hp args f i h sp h
+                sp vals pk pk1 nbe.SPINE e c self.packed self.extra
+                self.decl_meta self.env self.context
+            _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
       | nbe.Val.Lam _ lenv body =>
         do
         let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
@@ -31374,7 +31313,7 @@ def nbe.Engine.eval_app_loop5_open
               if b
               then _root_.Aeneas.Std.Result.ok (Sum.inl self1)
               else
-                let (r1, self2) ← rec30 self1 env1 args i1 lenv val body
+                let (r1, self2) ← rec27 self1 env1 args i1 lenv val body
                 match r1 with
                 | core.result.Result.Ok val1 =>
                   let (next, val2) := val1
@@ -31401,10 +31340,10 @@ def nbe.Engine.eval_app_loop5_open
             | Sum.inl t => _root_.Aeneas.Std.Result.ok (Sum.inr t)
             | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inl p)
           match s3 with
-          | Sum.inl p => _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr p))
+          | Sum.inl p => _root_.Aeneas.Std.Result.ok (Sum.inr p)
           | Sum.inr t => _root_.Aeneas.Std.Result.ok (Sum.inl t)
         | core.result.Result.Err _ =>
-          _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (r, self1)))
+          _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
       | _ =>
         do
         let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
@@ -31417,85 +31356,31 @@ def nbe.Engine.eval_app_loop5_open
           | core.result.Result.Ok val1 =>
             _root_.Aeneas.Std.Result.ok (Sum.inl (self2, val1, i1))
           | core.result.Result.Err _ =>
-            _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (r1, self2)))
+            _root_.Aeneas.Std.Result.ok (Sum.inr (r1, self2))
         | core.result.Result.Err _ =>
-          _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (r, self1)))
+          _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
     let s1 ←
       match s with
       | Sum.inl t =>
         let (self1, f1, i1) := t
         _root_.Aeneas.Std.Result.ok (Sum.inr (self1, env1, first_f, first_a,
           fp, f2, a2, head, hp, args, f1, i1, pk, pk1, e, c))
-      | Sum.inr s2 =>
-        match s2 with
-        | Sum.inl t => _root_.Aeneas.Std.Result.ok (Sum.inr t)
-        | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inl p)
+      | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inl p)
     match s1 with
     | Sum.inl p => _root_.Aeneas.Std.Result.ok (Sum.inl p)
     | Sum.inr t =>
       let (e1, ei, i1, i2, pn, i3, i4, i5, pn1, s2, v2, i6, pk2, pk3, e2, c1)
         :=
         t
-      rec23 e1 ei i1 i2 pn i3 i4 i5 pn1 s2 v2 i6 pk2 pk3 e2 c1
+      rec21 e1 ei i1 i2 pn i3 i4 i5 pn1 s2 v2 i6 pk2 pk3 e2 c1
   else _root_.Aeneas.Std.Result.ok (Sum.inr (f, self))
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 6:
-    Source: 'src/nbe.rs', lines 3848:24-3852:69 -/
-def nbe.Engine.eval_app_loop5_loop0_open
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 4:
+    Source: 'src/nbe.rs', lines 3807:24-3812:79 -/
+def nbe.Engine.eval_app_loop3_loop0_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec24 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize → nbe.Head →
-    Std.U32 → Std.U32 → nbe.List → Std.U32 → Std.U32 → nbe.V →
-    smallvec.SmallVec (Array nbe.V 16#usize) nbe.V → scope_backend.PackedKind →
-    scope_backend.PackedKind → Std.U32 → env.Environment → synthetic.Context →
-    Slice scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
-    env.DeclMeta → env.Environment → synthetic.Context → Slice
-    scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
-    env.DeclMeta → env.Environment → synthetic.Context → Result
-    ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
-  (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
-  (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
-  (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (n : Std.U32) (l : nbe.List) (sp1 : Std.U32) (n1 : Std.U32)
-  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V)
-  (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
-  (i1 : Std.U32) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
-  (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
-  (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context) :
-  Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
-  := do
-  if i > 0#usize
-  then
-    let i2 ← lift (Std.Usize.wrapping_sub i 1#usize)
-    let i3 ← Slice.index_usize args i2
-    let (r, self1) ← rec4 self env1 i3
-    match r with
-    | core.result.Result.Ok val =>
-      let vals1 ←
-        smallvec.SmallVec.push (ArrayT16.Insts.SmallvecArray nbe.V) vals val
-      rec24 self1 env1 first_f first_a fp f2 a2 head hp args f i2 h sp n l sp1
-        n1 a vals1 pk pk1 i1 e c s s1 s2 e1 c1 s3 s4 s5 e2 c2
-    | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
-  else
-    let s6 ←
-      smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
-        (ArrayT16.Insts.SmallvecArray nbe.V) vals
-    let (v, self1) ←
-      nbe.Engine.neutral_apply_head self (nbe.Head.Const n l
-        nbe.Class.Constructor) s6
-    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 7:
-    Source: 'src/nbe.rs', lines 3857:24-3862:79 -/
-def nbe.Engine.eval_app_loop5_loop1_open
-  (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
-    nbe.Fail) × nbe.Engine))
-  (rec25 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
+  (rec22 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize → nbe.Head →
     Std.U32 → nbe.Head → Std.U32 → Array nbe.V 4#usize → Std.Usize →
@@ -31525,7 +31410,7 @@ def nbe.Engine.eval_app_loop5_loop1_open
     | core.result.Result.Ok val =>
       let a ← Array.update vals k val
       let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
-      rec25 self1 env1 first_f first_a fp f2 a2 head hp args f i1 h sp h1 sp1 a
+      rec22 self1 env1 first_f first_a fp f2 a2 head hp args f i1 h sp h1 sp1 a
         k1 pk pk1 v e c s s1 s2 e1 c1
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
   else
@@ -31536,12 +31421,12 @@ def nbe.Engine.eval_app_loop5_loop1_open
     let (v1, self1) ← nbe.Engine.neutral_apply_slice self h1 sp1 s3
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v1, self1)
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 8:
-    Source: 'src/nbe.rs', lines 3867:24-3872:79 -/
-def nbe.Engine.eval_app_loop5_loop2_open
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 5:
+    Source: 'src/nbe.rs', lines 3817:24-3822:79 -/
+def nbe.Engine.eval_app_loop3_loop1_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec26 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
+  (rec23 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize → nbe.Head →
     Std.U32 → nbe.Head → Std.U32 → Array nbe.V 16#usize → Std.Usize →
@@ -31571,7 +31456,7 @@ def nbe.Engine.eval_app_loop5_loop2_open
     | core.result.Result.Ok val =>
       let a ← Array.update vals k val
       let k1 ← lift (Std.Usize.wrapping_add k 1#usize)
-      rec26 self1 env1 first_f first_a fp f2 a2 head hp args f i2 h sp h1 sp1 a
+      rec23 self1 env1 first_f first_a fp f2 a2 head hp args f i2 h sp h1 sp1 a
         k1 pk pk1 i1 v e c s s1 s2 e1 c1
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
   else
@@ -31582,12 +31467,12 @@ def nbe.Engine.eval_app_loop5_loop2_open
     let (v1, self1) ← nbe.Engine.neutral_apply_slice self h1 sp1 s3
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v1, self1)
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 9:
-    Source: 'src/nbe.rs', lines 3875:20-3879:70 -/
-def nbe.Engine.eval_app_loop5_loop3_open
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 6:
+    Source: 'src/nbe.rs', lines 3825:20-3829:70 -/
+def nbe.Engine.eval_app_loop3_loop2_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec27 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
+  (rec24 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize → nbe.Head →
     Std.U32 → nbe.Head → Std.U32 → alloc.vec.Vec nbe.V →
@@ -31615,7 +31500,7 @@ def nbe.Engine.eval_app_loop5_loop3_open
     match r with
     | core.result.Result.Ok val =>
       let vals1 ← alloc.vec.Vec.push vals val
-      rec27 self1 env1 first_f first_a fp f2 a2 head hp args f i2 h sp h1 sp1
+      rec24 self1 env1 first_f first_a fp f2 a2 head hp args f i2 h sp h1 sp1
         vals1 pk pk1 i1 e c s s1 s2 e1 c1
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
   else
@@ -31624,43 +31509,22 @@ def nbe.Engine.eval_app_loop5_loop3_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]:
-    Source: 'src/nbe.rs', lines 3736:4-3889:5 -/
+    Source: 'src/nbe.rs', lines 3740:4-3839:5 -/
 def nbe.Engine.eval_app_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec18 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Slice Std.U32 → Std.U32 → nbe.List → nbe.Class →
-    Std.U32 → nbe.Class → Std.Usize → nbe.V → nbe.V → nbe.Class →
-    scope_backend.PackedKind → scope_backend.PackedKind → Std.U32 →
-    env.Environment → synthetic.Context → Slice scope_backend.PackedNode →
-    Slice (Array Std.U32 2#usize) → Slice env.DeclMeta → env.Environment →
-    synthetic.Context → Slice scope_backend.PackedNode → Slice (Array Std.U32
-    2#usize) → Slice env.DeclMeta → env.Environment → synthetic.Context →
-    Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec19 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
-    scope_backend.PackedNode → Slice Std.U32 → Std.U32 → nbe.List → nbe.Class →
-    Std.U32 → nbe.Class → Std.Usize → nbe.V → smallvec.SmallVec (Array nbe.V
-    16#usize) nbe.V → nbe.Class → scope_backend.PackedKind →
-    scope_backend.PackedKind → Std.U32 → env.Environment → synthetic.Context →
-    Slice scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
-    env.DeclMeta → env.Environment → synthetic.Context → Slice
-    scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
-    env.DeclMeta → env.Environment → synthetic.Context → Result
-    ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec20 : nbe.Engine → nbe.EnvId → Slice Std.U32 → Std.U32 → nbe.List →
-    nbe.Class → Std.Usize → Array nbe.V 4#usize → Std.Usize → Result
-    ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec21 : nbe.Engine → nbe.EnvId → Slice Std.U32 → Std.U32 → nbe.List →
-    nbe.Class → Std.Usize → Array nbe.V 16#usize → Std.Usize → Result
-    ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec22 : nbe.Engine → nbe.EnvId → Slice Std.U32 → Std.U32 → nbe.List →
-    nbe.Class → Std.Usize → alloc.vec.Vec nbe.V → Result ((core.result.Result
-    nbe.V nbe.Fail) × nbe.Engine))
-  (rec23 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
+  (rec18 : nbe.Engine → nbe.EnvId → Slice Std.U32 → nbe.Head → Std.Usize →
+    Array nbe.V 4#usize → Std.Usize → Result ((core.result.Result nbe.V
+    nbe.Fail) × nbe.Engine))
+  (rec19 : nbe.Engine → nbe.EnvId → Slice Std.U32 → nbe.Head → Std.Usize →
+    Array nbe.V 16#usize → Std.Usize → Result ((core.result.Result nbe.V
+    nbe.Fail) × nbe.Engine))
+  (rec20 : nbe.Engine → nbe.EnvId → Slice Std.U32 → nbe.Head → Std.Usize →
+    alloc.vec.Vec nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.Engine))
+  (rec21 : nbe.Engine → nbe.EnvId → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Std.U32 → Std.U32 → Std.U32 →
     scope_backend.PackedNode → Slice Std.U32 → nbe.V → Std.Usize →
     scope_backend.PackedKind → scope_backend.PackedKind → env.Environment →
@@ -31689,48 +31553,9 @@ def nbe.Engine.eval_app_open
       let (r, self2) ← rec4 self1 env1 first_a
       match r with
       | core.result.Result.Ok val =>
-        match h with
-        | nbe.Head.Const n _ c =>
-          match c with
-          | nbe.Class.Constructor =>
-            let b2 ←
-              core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                core.cmp.PartialEqU32 (some n) self2.known.nat_succ
-            if b2
-            then
-              let v1 ← nbe.Engine.view self2
-              let o ← nbe.View.nat_value v1 val
-              match o with
-              | none =>
-                let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
-                let (v2, self3) ← nbe.Engine.neutral_apply_head self2 h s
-                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self3)
-              | some num =>
-                let bu ←
-                  num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one
-                let next ←
-                  Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add num bu
-                let i ← nbe.numeral_bytes next
-                if i <= self2.config.nat_max_size
-                then
-                  let (v2, self3) ← nbe.Engine.nat self2 next
-                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self3)
-                else
-                  let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
-                  let (v2, self3) ← nbe.Engine.neutral_apply_head self2 h s
-                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self3)
-            else
-              let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
-              let (v1, self3) ← nbe.Engine.neutral_apply_head self2 h s
-              _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v1, self3)
-          | _ =>
-            let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
-            let (v1, self3) ← nbe.Engine.neutral_apply_head self2 h s
-            _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v1, self3)
-        | _ =>
-          let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
-          let (v1, self3) ← nbe.Engine.neutral_apply_head self2 h s
-          _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v1, self3)
+        let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
+        let (v1, self3) ← nbe.Engine.neutral_apply_head self2 h s
+        _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v1, self3)
       | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self2)
     else
       let (r, self1) ← rec4 self env1 first_f
@@ -31756,102 +31581,19 @@ def nbe.Engine.eval_app_open
     if b1
     then
       let (h, self1) ← nbe.Engine.eval_const_head self env1 head hp
-      match h with
-      | nbe.Head.Const n l «class» =>
-        let i := Slice.len args
-        let b2 ←
-          nbe.Class.Insts.CoreCmpPartialEqClass.eq «class»
-            nbe.Class.Constructor
-        let s ←
-          if b2
-          then
-            do
-            let b3 ←
-              core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                core.cmp.PartialEqU32 (some n) self1.known.nat_succ
-            let s1 ←
-              if b3
-              then
-                if i > 0#usize
-                then
-                  do
-                  let i1 ← lift (Std.Usize.wrapping_sub i 1#usize)
-                  let i2 ← Slice.index_usize args i1
-                  let (r, self2) ← rec4 self1 env1 i2
-                  match r with
-                  | core.result.Result.Ok val =>
-                    let v2 ← nbe.Engine.view self2
-                    let o ← nbe.View.nat_value v2 val
-                    let next_num ←
-                      core.option.Option.map
-                        nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint
-                        o ()
-                    let s2 ←
-                      match next_num with
-                      | none =>
-                        _root_.Aeneas.Std.Result.ok (Sum.inl self2.config)
-                      | some next_num1 =>
-                        do
-                        let i3 ← nbe.numeral_bytes next_num1
-                        if i3 <= self2.config.nat_max_size
-                        then
-                          let (f, self3) ← nbe.Engine.nat self2 next_num1
-                          let (r1, self4) ←
-                            rec18 self3 env1 first_f first_a fp f2 a2 head hp
-                              args n l «class» n «class» i1 val f
-                              nbe.Class.Constructor
-                              scope_backend.PackedKind.Const
-                              scope_backend.PackedKind.App i2 self.env
-                              self.context self1.packed self1.extra
-                              self1.decl_meta self1.env self1.context
-                              self2.packed self2.extra self2.decl_meta
-                              self2.env self2.context
-                          _root_.Aeneas.Std.Result.ok (Sum.inr (r1, self4))
-                        else _root_.Aeneas.Std.Result.ok (Sum.inl self2.config)
-                    match s2 with
-                    | Sum.inl c =>
-                      let i3 ← lift (Std.Usize.wrapping_add i1 1#usize)
-                      let vals ←
-                        smallvec.SmallVec.with_capacity
-                          (ArrayT16.Insts.SmallvecArray nbe.V) i3
-                      let vals1 ←
-                        smallvec.SmallVec.push (ArrayT16.Insts.SmallvecArray
-                          nbe.V) vals val
-                      let (r1, self3) ←
-                        rec19 { self2 with config := c } env1 first_f first_a
-                          fp f2 a2 head hp args n l «class» n «class» i1 val
-                          vals1 nbe.Class.Constructor
-                          scope_backend.PackedKind.Const
-                          scope_backend.PackedKind.App i2 self.env self.context
-                          self1.packed self1.extra self1.decl_meta self1.env
-                          self1.context self2.packed self2.extra
-                          self2.decl_meta self2.env self2.context
-                      _root_.Aeneas.Std.Result.ok (Sum.inr (r1, self3))
-                    | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inr p)
-                  | core.result.Result.Err _ =>
-                    _root_.Aeneas.Std.Result.ok (Sum.inr (r, self2))
-                else _root_.Aeneas.Std.Result.ok (Sum.inl ())
-              else _root_.Aeneas.Std.Result.ok (Sum.inl ())
-            match s1 with
-            | Sum.inl _ => _root_.Aeneas.Std.Result.ok (Sum.inl self1)
-            | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inr p)
-          else _root_.Aeneas.Std.Result.ok (Sum.inl self1)
-        match s with
-        | Sum.inl self2 =>
-          if i <= 4#usize
-          then
-            let vals := Array.repeat 4#usize nbe.UNUSED
-            rec20 self2 env1 args n l «class» i vals 0#usize
-          else
-            if i <= nbe.SPINE
-            then
-              let vals := Array.repeat 16#usize nbe.UNUSED
-              rec21 self2 env1 args n l «class» i vals 0#usize
-            else
-              let vals := alloc.vec.Vec.with_capacity nbe.V i
-              rec22 self2 env1 args n l «class» i vals
-        | Sum.inr p => _root_.Aeneas.Std.Result.ok p
-      | _ => _root_.Aeneas.Std.Result.fail panic
+      let i := Slice.len args
+      if i <= 4#usize
+      then
+        let vals := Array.repeat 4#usize nbe.UNUSED
+        rec18 self1 env1 args h i vals 0#usize
+      else
+        if i <= nbe.SPINE
+        then
+          let vals := Array.repeat 16#usize nbe.UNUSED
+          rec19 self1 env1 args h i vals 0#usize
+        else
+          let vals := alloc.vec.Vec.with_capacity nbe.V i
+          rec20 self1 env1 args h i vals
     else
       let (r, self1) ← rec4 self env1 head
       match r with
@@ -31859,7 +31601,7 @@ def nbe.Engine.eval_app_open
         let i := Slice.len args
         let s : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
           (nbe.V × nbe.Engine) ←
-          rec23 self1 env1 first_f first_a fp f2 a2 head hp args val i
+          rec21 self1 env1 first_f first_a fp f2 a2 head hp args val i
             scope_backend.PackedKind.Const scope_backend.PackedKind.App
             self.env self.context
         match s with
@@ -31870,13 +31612,13 @@ def nbe.Engine.eval_app_open
       | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]: loop 0:
-    Source: 'src/nbe.rs', lines 3906:8-3923:9 -/
+    Source: 'src/nbe.rs', lines 3856:8-3873:9 -/
 def nbe.Engine.eval_lam_args_loop0_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec29 : Slice Std.U32 → nbe.Engine → nbe.EnvId → Std.Usize → nbe.EnvId →
+  (rec26 : Slice Std.U32 → nbe.Engine → nbe.EnvId → Std.Usize → nbe.EnvId →
     nbe.V → Std.U32 → Array nbe.V 16#usize → Std.Usize → nbe.V →
     env.Environment → synthetic.Context → Result ((core.result.Result
     (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine))
@@ -31945,13 +31687,13 @@ def nbe.Engine.eval_lam_args_loop0_open
     match s1 with
     | Sum.inl t =>
       let (e2, ei, i1, ei1, v1, i2, a, i3, v2, e3, c1) := t
-      rec29 args e2 ei i1 ei1 v1 i2 a i3 v2 e3 c1
+      rec26 args e2 ei i1 ei1 v1 i2 a i3 v2 e3 c1
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]:
-    Source: 'src/nbe.rs', lines 3894:4-3926:5 -/
+    Source: 'src/nbe.rs', lines 3844:4-3876:5 -/
 def nbe.Engine.eval_lam_args_open
-  (rec29 : Slice Std.U32 → nbe.Engine → nbe.EnvId → Std.Usize → nbe.EnvId →
+  (rec26 : Slice Std.U32 → nbe.Engine → nbe.EnvId → Std.Usize → nbe.EnvId →
     nbe.V → Std.U32 → Array nbe.V 16#usize → Std.Usize → nbe.V →
     env.Environment → synthetic.Context → Result ((core.result.Result
     (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine))
@@ -31961,17 +31703,17 @@ def nbe.Engine.eval_lam_args_open
   := do
   let pushed := Array.repeat 16#usize nbe.UNUSED
   let a ← Array.update pushed 0#usize first_a
-  rec29 args self env1 i lenv first_a body a 1#usize nbe.UNUSED self.env
+  rec26 args self env1 i lenv first_a body a 1#usize nbe.UNUSED self.env
     self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_let]: loop 0:
-    Source: 'src/nbe.rs', lines 3931:16-3941:5 -/
+    Source: 'src/nbe.rs', lines 3881:16-3891:5 -/
 def nbe.Engine.eval_let_loop_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec31 : Std.U32 → nbe.Engine → nbe.EnvId → Std.U32 → Result
+  (rec28 : Std.U32 → nbe.Engine → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (value : Std.U32) (self : nbe.Engine) (env1 : nbe.EnvId) (body : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -31993,30 +31735,28 @@ def nbe.Engine.eval_let_loop_open
       let nv ← Array.index_usize a 0#usize
       let nb ← Array.index_usize a 1#usize
       let (env2, self2) ← nbe.Engine.extend self1 env1 val
-      rec31 nv self2 env2 nb
+      rec28 nv self2 env2 nb
     else
       let s ← lift (Array.to_slice (Array.make 1#usize [ val ]))
       rec13 self1 env1 s body
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_let]:
-    Source: 'src/nbe.rs', lines 3929:4-3941:5 -/
+    Source: 'src/nbe.rs', lines 3879:4-3891:5 -/
 def nbe.Engine.eval_let_open
-  (rec31 : Std.U32 → nbe.Engine → nbe.EnvId → Std.U32 → Result
+  (rec28 : Std.U32 → nbe.Engine → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (env1 : nbe.EnvId) (value : Std.U32) (body : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
-  rec31 value self env1 body
+  rec28 value self env1 body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]: loop 0:
-    Source: 'src/nbe.rs', lines 3944:8-3982:5 -/
+    Source: 'src/nbe.rs', lines 3895:8-3918:5 -/
 def nbe.Engine.apply_many_loop0_open
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
-    nbe.Fail) × nbe.Engine))
-  (rec33 : Slice nbe.V → nbe.Engine → nbe.V → Std.Usize → env.Environment →
+  (rec30 : Slice nbe.V → nbe.Engine → nbe.V → Std.Usize → env.Environment →
     synthetic.Context → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
   (args : Slice nbe.V) (self : nbe.Engine) (f : nbe.V) (i : Std.Usize)
@@ -32028,149 +31768,50 @@ def nbe.Engine.apply_many_loop0_open
   then
     let v ← nbe.Engine.view self
     let v1 ← nbe.View.val v f
-    let s : _root_.Sum _ (_root_.Sum _ ((core.result.Result nbe.V nbe.Fail) ×
-      _)) ←
-      match v1 with
-      | nbe.Val.Neutral head sp =>
-        if sp = 0#u32
-        then
-          match head with
-          | nbe.Head.Const n _ c1 =>
-            match c1 with
-            | nbe.Class.Constructor =>
-              do
-              let b ←
-                core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                  core.cmp.PartialEqU32 (some n) self.known.nat_succ
-              if b
-              then
-                let v2 ← nbe.Engine.view self
-                let v3 ← Slice.index_usize args i
-                let o ← nbe.View.nat_value v2 v3
-                let b1 := core.option.Option.is_some o
-                if b1
-                then
-                  let v4 ← nbe.Engine.view self
-                  let v5 ← Slice.index_usize args i
-                  let o1 ← nbe.View.nat_value v4 v5
-                  let bu ← core.option.Option.unwrap o1
-                  let bu1 ←
-                    num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one
-                  let n1 ←
-                    Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add bu
-                      bu1
-                  let i2 ← nbe.numeral_bytes n1
-                  if i2 <= self.config.nat_max_size
-                  then
-                    let (f1, self1) ← nbe.Engine.nat self n1
-                    let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
-                    _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (self1, f1,
-                      i3, e, c)))
-                  else
-                    let s1 ←
-                      core.slice.index.Slice.index
-                        (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V)
-                        args { start := i }
-                    let (v6, self1) ←
-                      nbe.Engine.neutral_apply_slice self head sp s1
-                    _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
-                      (core.result.Result.Ok v6, self1)))
-                else
-                  let s1 ←
-                    core.slice.index.Slice.index
-                      (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V)
-                      args { start := i }
-                  let (v4, self1) ←
-                    nbe.Engine.neutral_apply_slice self head sp s1
-                  _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
-                    (core.result.Result.Ok v4, self1)))
-              else
-                let s1 ←
-                  core.slice.index.Slice.index
-                    (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) args
-                    { start := i }
-                let (v2, self1) ←
-                  nbe.Engine.neutral_apply_slice self head sp s1
-                _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
-                  (core.result.Result.Ok v2, self1)))
-            | _ =>
-              do
-              let s1 ←
-                core.slice.index.Slice.index
-                  (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) args
-                  { start := i }
-              let (v2, self1) ← nbe.Engine.neutral_apply_slice self head sp s1
-              _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
-                (core.result.Result.Ok v2, self1)))
-          | _ =>
-            do
-            let s1 ←
-              core.slice.index.Slice.index
-                (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) args
-                { start := i }
-            let (v2, self1) ← nbe.Engine.neutral_apply_slice self head sp s1
-            _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
-              (core.result.Result.Ok v2, self1)))
-        else
-          do
-          let s1 ←
-            core.slice.index.Slice.index
-              (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) args
-              { start := i }
-          let (v2, self1) ← nbe.Engine.neutral_apply_slice self head sp s1
-          _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (core.result.Result.Ok
-            v2, self1)))
-      | nbe.Val.Lam i2 env1 body =>
-        do
-        let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
-        let (e1, i4, cur_body) ←
-          nbe.Engine.apply_many_loop0_loop0 args self f i3 i2 env1 body env1
-            body i body e c
-        let s1 ←
-          core.slice.index.Slice.index
-            (core.slice.index.SliceIndexRangeUsizeSlice nbe.V) args
-            { start := i, «end» := i4 }
-        let (r, self1) ← rec13 e1 env1 s1 cur_body
-        match r with
-        | core.result.Result.Ok val =>
-          _root_.Aeneas.Std.Result.ok (Sum.inl (self1, val, i4))
-        | core.result.Result.Err _ =>
-          _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (r, self1)))
-      | _ =>
-        do
-        let v2 ← Slice.index_usize args i
-        let (r, self1) ← rec17 self f v2
-        match r with
-        | core.result.Result.Ok val =>
-          let i2 ← lift (Std.Usize.wrapping_add i 1#usize)
-          _root_.Aeneas.Std.Result.ok (Sum.inl (self1, val, i2))
-        | core.result.Result.Err _ =>
-          _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (r, self1)))
-    match s with
-    | Sum.inl t => let (self1, f1, i2) := t
-                   rec33 args self1 f1 i2 e c
-    | Sum.inr s1 =>
-      match s1 with
-      | Sum.inl t => let (e1, v2, i2, e2, c1) := t
-                     rec33 args e1 v2 i2 e2 c1
-      | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+    match v1 with
+    | nbe.Val.Neutral head sp =>
+      let s ←
+        core.slice.index.Slice.index
+          (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) args
+          { start := i }
+      let (v2, self1) ← nbe.Engine.neutral_apply_slice self head sp s
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self1)
+    | nbe.Val.Lam i2 env1 body =>
+      let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
+      let (e1, i4, cur_body) ←
+        nbe.Engine.apply_many_loop0_loop0 args self f i3 i2 env1 body env1 body
+          i body e c
+      let s ←
+        core.slice.index.Slice.index
+          (core.slice.index.SliceIndexRangeUsizeSlice nbe.V) args
+          { start := i, «end» := i4 }
+      let (r, self1) ← rec13 e1 env1 s cur_body
+      match r with
+      | core.result.Result.Ok val => rec30 args self1 val i4 e c
+      | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
+    | _ =>
+      let s ←
+        core.slice.index.Slice.index
+          (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) args
+          { start := i }
+      nbe.Engine.apply_stuck self f s
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok f, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]:
-    Source: 'src/nbe.rs', lines 3942:4-3982:5 -/
+    Source: 'src/nbe.rs', lines 3893:4-3918:5 -/
 def nbe.Engine.apply_many_open
-  (rec33 : Slice nbe.V → nbe.Engine → nbe.V → Std.Usize → env.Environment →
+  (rec30 : Slice nbe.V → nbe.Engine → nbe.V → Std.Usize → env.Environment →
     synthetic.Context → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
-  rec33 args self f 0#usize self.env self.context
+  rec30 args self f 0#usize self.env self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_spine]:
-    Source: 'src/nbe.rs', lines 3984:4-3990:5 -/
+    Source: 'src/nbe.rs', lines 3920:4-3926:5 -/
 def nbe.Engine.apply_spine_open
-  (rec34 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
+  (rec31 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (f : nbe.V) (sp : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -32186,45 +31827,44 @@ def nbe.Engine.apply_spine_open
     let s1 ←
       smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
         (ArrayT16.Insts.SmallvecArray nbe.V) args
-    rec34 self f s1
+    rec31 self f s1
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::project]:
-    Source: 'src/nbe.rs', lines 3992:4-4021:5 -/
-def nbe.Engine.project_open
-  (rec45 : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V)
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::try_project]:
+    Source: 'src/nbe.rs', lines 3933:4-3971:5 -/
+def nbe.Engine.try_project_open
+  (rec44 : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V)
     nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec101 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool → Result
+  (rec100 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32) :
-  Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
+  (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32)
+  (check_opaque : Bool) :
+  Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   := do
   let v ← nbe.Engine.view self
   let v1 ← nbe.View.val v s
-  let s1 : _root_.Sum _ ((core.result.Result nbe.V nbe.Fail) × _) ←
+  let s1 : _root_.Sum _ ((core.result.Result (Option nbe.V) nbe.Fail) × _) ←
     match v1 with
     | nbe.Val.Str _ =>
       do
-      let (r, self1) ← rec45 self s
+      let (r, self1) ← rec44 self s
       match r with
       | core.result.Result.Ok val =>
         match val with
-        | none =>
-          let (v2, self2) ← nbe.Engine.neutral_proj self1 s n i
-          _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok v2,
-            self2))
+        | none => _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
         | some c =>
-          let (r1, self2) ← rec49 self1 c
+          let (r1, self2) ← rec48 self1 c
           match r1 with
           | core.result.Result.Ok val1 =>
             _root_.Aeneas.Std.Result.ok (Sum.inl (self2, val1))
-          | core.result.Result.Err _ =>
-            _root_.Aeneas.Std.Result.ok (Sum.inr (r1, self2))
-      | core.result.Result.Err e =>
-        _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e, self1))
+          | core.result.Result.Err e =>
+            _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
+              self2))
+      | core.result.Result.Err _ =>
+        _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
     | _ => _root_.Aeneas.Std.Result.ok (Sum.inl (self, s))
   match s1 with
   | Sum.inl p =>
@@ -32233,89 +31873,222 @@ def nbe.Engine.project_open
     let v3 ← nbe.View.val v2 s2
     match v3 with
     | nbe.Val.Neutral head sp =>
-      match head with
-      | nbe.Head.Const c _ c1 =>
-        match c1 with
-        | nbe.Class.Constructor =>
-          let (r, self2) ← nbe.Engine.decl self1 c
-          match r with
-          | core.result.Result.Ok val =>
-            match val.kind with
-            | env.Kind.Constructor induct params fields =>
-              if induct = n
-              then
-                let i1 ← lift (UScalar.cast .Usize i)
-                if i1 < fields
+      let s3 : _root_.Sum nbe.Head _ ←
+        if check_opaque
+        then
+          match head with
+          | nbe.Head.Const c l c1 =>
+            do
+            let s4 : _root_.Sum nbe.Class ((core.result.Result (Option nbe.V)
+              nbe.Fail) × _) ←
+              match c1 with
+              | nbe.Class.Definition =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl nbe.Class.Definition)
+              | nbe.Class.Recursor =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl nbe.Class.Recursor)
+              | nbe.Class.QuotLift =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl nbe.Class.QuotLift)
+              | nbe.Class.QuotInd =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl nbe.Class.QuotInd)
+              | nbe.Class.QuotMk =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl nbe.Class.QuotMk)
+              | nbe.Class.Constructor =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl nbe.Class.Constructor)
+              | nbe.Class.Inductive =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl nbe.Class.Inductive)
+              | nbe.Class.Opaque =>
+                do
+                let (r, self2) ← nbe.Engine.decl self1 c
+                match r with
+                | core.result.Result.Ok _ =>
+                  _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
+                    none, self2))
+                | core.result.Result.Err e =>
+                  _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err
+                    e, self2))
+            match s4 with
+            | Sum.inl c2 =>
+              _root_.Aeneas.Std.Result.ok (Sum.inl (nbe.Head.Const c l c2))
+            | Sum.inr p1 => _root_.Aeneas.Std.Result.ok (Sum.inr p1)
+          | _ => _root_.Aeneas.Std.Result.ok (Sum.inl head)
+        else _root_.Aeneas.Std.Result.ok (Sum.inl head)
+      match s3 with
+      | Sum.inl head1 =>
+        match head1 with
+        | nbe.Head.Const c _ c1 =>
+          match c1 with
+          | nbe.Class.Constructor =>
+            let (r, self2) ← nbe.Engine.decl self1 c
+            match r with
+            | core.result.Result.Ok val =>
+              match val.kind with
+              | env.Kind.Constructor induct params fields =>
+                if induct = n
                 then
-                  let v4 ← nbe.Engine.view self2
-                  let i2 ← nbe.View.spine_len v4 sp
-                  let i3 ← lift (UScalar.cast .Usize i2)
-                  let i4 ← nbe.add_arity params fields
-                  if i3 = i4
+                  let i1 ← lift (UScalar.cast .Usize i)
+                  if i1 < fields
                   then
-                    let (r1, self3) ← nbe.Engine.never_zero self2 n
-                    match r1 with
-                    | core.result.Result.Ok val1 =>
-                      if val1
-                      then
-                        let v5 ← nbe.Engine.view self3
-                        let s3 ← nbe.View.args v5 sp
-                        let i5 ← lift (UScalar.cast .Usize i)
-                        let i6 ← lift (Std.Usize.wrapping_add params i5)
-                        let v6 ← Slice.index_usize s3 i6
-                        _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v6,
+                    let v4 ← nbe.Engine.view self2
+                    let i2 ← nbe.View.spine_len v4 sp
+                    let i3 ← lift (UScalar.cast .Usize i2)
+                    let i4 ← nbe.add_arity params fields
+                    if i3 = i4
+                    then
+                      let (r1, self3) ← nbe.Engine.never_zero self2 n
+                      match r1 with
+                      | core.result.Result.Ok val1 =>
+                        if val1
+                        then
+                          let v5 ← nbe.Engine.view self3
+                          let s4 ← nbe.View.args v5 sp
+                          let i5 ← lift (UScalar.cast .Usize i)
+                          let i6 ← lift (Std.Usize.wrapping_add params i5)
+                          let v6 ← Slice.index_usize s4 i6
+                          _root_.Aeneas.Std.Result.ok (core.result.Result.Ok
+                            (some v6), self3)
+                        else
+                          let (r2, self4) ← rec84 self3 s2
+                          match r2 with
+                          | core.result.Result.Ok val2 =>
+                            let (r3, self5) ← rec100 self4 s2 val2 n i true
+                            match r3 with
+                            | core.result.Result.Ok _ =>
+                              let v5 ← nbe.Engine.view self5
+                              let s4 ← nbe.View.args v5 sp
+                              let i5 ← lift (UScalar.cast .Usize i)
+                              let i6 ← lift (Std.Usize.wrapping_add params i5)
+                              let v6 ← Slice.index_usize s4 i6
+                              _root_.Aeneas.Std.Result.ok
+                                (core.result.Result.Ok (some v6), self5)
+                            | core.result.Result.Err e =>
+                              _root_.Aeneas.Std.Result.ok
+                                (core.result.Result.Err e, self5)
+                          | core.result.Result.Err e =>
+                            _root_.Aeneas.Std.Result.ok (core.result.Result.Err
+                              e, self4)
+                      | core.result.Result.Err e =>
+                        _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
                           self3)
-                      else
-                        let (r2, self4) ← rec85 self3 s2
-                        match r2 with
-                        | core.result.Result.Ok val2 =>
-                          let (r3, self5) ← rec101 self4 s2 val2 n i true
-                          match r3 with
-                          | core.result.Result.Ok _ =>
-                            let v5 ← nbe.Engine.view self5
-                            let s3 ← nbe.View.args v5 sp
-                            let i5 ← lift (UScalar.cast .Usize i)
-                            let i6 ← lift (Std.Usize.wrapping_add params i5)
-                            let v6 ← Slice.index_usize s3 i6
-                            _root_.Aeneas.Std.Result.ok (core.result.Result.Ok
-                              v6, self5)
-                          | core.result.Result.Err _ =>
-                            _root_.Aeneas.Std.Result.ok (r3, self5)
-                        | core.result.Result.Err _ =>
-                          _root_.Aeneas.Std.Result.ok (r2, self4)
-                    | core.result.Result.Err e =>
-                      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
-                        self3)
+                    else
+                      _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none,
+                        self2)
                   else
-                    let (v5, self3) ← nbe.Engine.neutral_proj self2 s2 n i
-                    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v5,
-                      self3)
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none,
+                      self2)
                 else
-                  let (v4, self3) ← nbe.Engine.neutral_proj self2 s2 n i
-                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v4, self3)
-              else
-                let (v4, self3) ← nbe.Engine.neutral_proj self2 s2 n i
-                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v4, self3)
-            | _ =>
-              let (v4, self3) ← nbe.Engine.neutral_proj self2 s2 n i
-              _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v4, self3)
-          | core.result.Result.Err e =>
-            _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self2)
-        | _ =>
-          let (v4, self2) ← nbe.Engine.neutral_proj self1 s2 n i
-          _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v4, self2)
-      | _ =>
-        let (v4, self2) ← nbe.Engine.neutral_proj self1 s2 n i
-        _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v4, self2)
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none,
+                    self2)
+              | _ =>
+                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self2)
+            | core.result.Result.Err e =>
+              _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self2)
+          | _ =>
+            _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
+        | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
+      | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
     | _ =>
-      let (f, self2) ←
-        nbe.Engine.projection_error self1 s2 n i (toStr
-          "projection of a non-structure value")
-      _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self2)
+      let v4 ← nbe.Engine.view self1
+      let v5 ← nbe.View.val v4 s2
+      match v5 with
+      | nbe.Val.LamType _ _ _ =>
+        let (f, self2) ←
+          nbe.Engine.fail_str self1 (toStr "projection of an internal value")
+        _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self2)
+      | nbe.Val.Unused =>
+        let (f, self2) ←
+          nbe.Engine.fail_str self1 (toStr "projection of an internal value")
+        _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self2)
+      | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::project]:
+    Source: 'src/nbe.rs', lines 3974:4-3979:5 -/
+def nbe.Engine.project_open
+  (rec33 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Bool → Result
+    ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
+  (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32) :
+  Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
+  := do
+  let (r, self1) ← rec33 self s n i false
+  match r with
+  | core.result.Result.Ok val =>
+    match val with
+    | none =>
+      let (v, self2) ← nbe.Engine.neutral_proj self1 s n i
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self2)
+    | some field =>
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Ok field, self1)
+  | core.result.Result.Err e =>
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step_proj]:
+    Source: 'src/nbe.rs', lines 3981:4-3997:5 -/
+def nbe.Engine.step_proj_open
+  (rec32 : nbe.Engine → nbe.V → Std.U32 → Result ((core.result.Result nbe.V
+    nbe.Fail) × nbe.Engine))
+  (rec33 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Bool → Result
+    ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.Engine))
+  (self : nbe.Engine) (n : Std.U32) (i : Std.U32) (s : nbe.V) (sp : Std.U32) :
+  Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
+  := do
+  let (r, self1) ← rec48 self s
+  match r with
+  | core.result.Result.Ok val =>
+    let b ← nbe.V.Insts.CoreCmpPartialEqV.eq val s
+    let s1 : _root_.Sum _ ((core.result.Result (Option nbe.V) nbe.Fail) × _) ←
+      if b
+      then
+        do
+        let v ← nbe.Engine.view self1
+        let v1 ← nbe.View.val v val
+        match v1 with
+        | nbe.Val.Neutral h _ =>
+          match h with
+          | nbe.Head.Const c _ c1 =>
+            match c1 with
+            | nbe.Class.Opaque =>
+              let (r1, self2) ← nbe.Engine.decl self1 c
+              match r1 with
+              | core.result.Result.Ok _ =>
+                _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
+                  none, self2))
+              | core.result.Result.Err e =>
+                _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
+                  self2))
+            | _ =>
+              _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok none,
+                self1))
+          | _ =>
+            _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok none,
+              self1))
+        | nbe.Val.Str _ => _root_.Aeneas.Std.Result.ok (Sum.inl self1)
+        | _ =>
+          _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok none,
+            self1))
+      else _root_.Aeneas.Std.Result.ok (Sum.inl self1)
+    match s1 with
+    | Sum.inl self2 =>
+      let (r1, self3) ← rec33 self2 val n i true
+      match r1 with
+      | core.result.Result.Ok val1 =>
+        match val1 with
+        | none => _root_.Aeneas.Std.Result.ok (r1, self3)
+        | some field =>
+          let (r2, self4) ← rec32 self3 field sp
+          let r3 ←
+            core.result.Result.map
+              (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
+              nbe.V) r2 ()
+          _root_.Aeneas.Std.Result.ok (r3, self4)
+      | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r1, self3)
+    | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+  | core.result.Result.Err e =>
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
+
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::lam_domain]:
-    Source: 'src/nbe.rs', lines 4032:4-4045:5 -/
+    Source: 'src/nbe.rs', lines 4008:4-4021:5 -/
 def nbe.Engine.lam_domain_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32350,7 +32123,7 @@ def nbe.Engine.lam_domain_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::ty_value]:
-    Source: 'src/nbe.rs', lines 4048:4-4053:5 -/
+    Source: 'src/nbe.rs', lines 4024:4-4029:5 -/
 def nbe.Engine.ty_value_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32363,11 +32136,11 @@ def nbe.Engine.ty_value_open
   | nbe.Ty.Term env1 e => rec4 self env1 e
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::ty_pi]:
-    Source: 'src/nbe.rs', lines 4058:4-4073:5 -/
+    Source: 'src/nbe.rs', lines 4034:4-4049:5 -/
 def nbe.Engine.ty_pi_open
-  (rec38 : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec37 : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (t : nbe.Ty) :
   Result ((core.result.Result (Option nbe.Pi) nbe.Fail) × nbe.Engine)
@@ -32391,10 +32164,10 @@ def nbe.Engine.ty_pi_open
       else _root_.Aeneas.Std.Result.ok (Sum.inl t)
   match s with
   | Sum.inl t1 =>
-    let (r, self1) ← rec38 self t1
+    let (r, self1) ← rec37 self t1
     match r with
     | core.result.Result.Ok val =>
-      let (r1, self2) ← rec49 self1 val
+      let (r1, self2) ← rec48 self1 val
       match r1 with
       | core.result.Result.Ok val1 =>
         let v ← nbe.Engine.view self2
@@ -32414,24 +32187,24 @@ def nbe.Engine.ty_pi_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_domain]:
-    Source: 'src/nbe.rs', lines 4075:4-4080:5 -/
+    Source: 'src/nbe.rs', lines 4051:4-4056:5 -/
 def nbe.Engine.pi_domain_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (pi : nbe.Pi) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
   match pi with
   | nbe.Pi.Term env1 d _ => rec4 self env1 d
-  | nbe.Pi.Closure p _ _ => rec37 self p
-  | nbe.Pi.Value p => rec37 self p
+  | nbe.Pi.Closure p _ _ => rec36 self p
+  | nbe.Pi.Value p => rec36 self p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_apply]:
-    Source: 'src/nbe.rs', lines 4091:4-4107:5 -/
+    Source: 'src/nbe.rs', lines 4067:4-4083:5 -/
 def nbe.Engine.pi_apply_open
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (pi : nbe.Pi) (a : nbe.V) :
   Result ((core.result.Result nbe.Ty nbe.Fail) × nbe.Engine)
@@ -32443,7 +32216,7 @@ def nbe.Engine.pi_apply_open
       _root_.Aeneas.Std.Result.ok (Sum.inl (env1, b))
     | nbe.Pi.Value p =>
       do
-      let (r, self1) ← rec42 self p a
+      let (r, self1) ← rec41 self p a
       let r1 ←
         core.result.Result.map nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy
           r ()
@@ -32489,11 +32262,11 @@ def nbe.Engine.pi_apply_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::instantiate]:
-    Source: 'src/nbe.rs', lines 4110:4-4129:5 -/
+    Source: 'src/nbe.rs', lines 4086:4-4105:5 -/
 def nbe.Engine.instantiate_open
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (p : nbe.V) (a : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -32521,15 +32294,15 @@ def nbe.Engine.instantiate_open
     | some v2 => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v2, self)
   | nbe.Val.LamType _ env1 body =>
     let (env2, self1) ← nbe.Engine.extend self env1 a
-    rec102 self1 false env2 body
+    rec101 self1 false env2 body
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_list]: loop 0:
-    Source: 'src/nbe.rs', lines 4157:8-4165:5 -/
+    Source: 'src/nbe.rs', lines 4133:8-4141:5 -/
 def nbe.Engine.string_list_loop_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec43 : nbe.Engine → alloc.vec.Vec Char → nbe.V → nbe.V → nbe.V → Std.Usize
+  (rec42 : nbe.Engine → alloc.vec.Vec Char → nbe.V → nbe.V → nbe.V → Std.Usize
     → Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.V × nbe.Engine)))
   (self : nbe.Engine) (chars : alloc.vec.Vec Char) (of_nat : nbe.V)
@@ -32553,7 +32326,7 @@ def nbe.Engine.string_list_loop_open
       | core.result.Result.Ok val1 =>
         let (r2, self4) ← rec17 self3 val1 list
         match r2 with
-        | core.result.Result.Ok val2 => rec43 self4 chars of_nat val2 cons i1
+        | core.result.Result.Ok val2 => rec42 self4 chars of_nat val2 cons i1
         | core.result.Result.Err _ =>
           _root_.Aeneas.Std.Result.ok (Sum.inl (r2, self4))
       | core.result.Result.Err _ =>
@@ -32563,11 +32336,11 @@ def nbe.Engine.string_list_loop_open
   else _root_.Aeneas.Std.Result.ok (Sum.inr (list, self))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_list]:
-    Source: 'src/nbe.rs', lines 4144:4-4165:5 -/
+    Source: 'src/nbe.rs', lines 4120:4-4141:5 -/
 def nbe.Engine.string_list_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec43 : nbe.Engine → alloc.vec.Vec Char → nbe.V → nbe.V → nbe.V → Std.Usize
+  (rec42 : nbe.Engine → alloc.vec.Vec Char → nbe.V → nbe.V → nbe.V → Std.Usize
     → Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.V × nbe.Engine)))
   (self : nbe.Engine) (s : nbe.V) :
@@ -32605,7 +32378,7 @@ def nbe.Engine.string_list_open
           let i := alloc.vec.Vec.len chars
           let s6 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) ×
             nbe.Engine) (nbe.V × nbe.Engine) ←
-            rec43 self7 chars of_nat1 val1 val2 i
+            rec42 self7 chars of_nat1 val1 val2 i
           match s6 with
           | Sum.inl p => _root_.Aeneas.Std.Result.ok p
           | Sum.inr p =>
@@ -32618,11 +32391,11 @@ def nbe.Engine.string_list_open
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_constructor]:
-    Source: 'src/nbe.rs', lines 4169:4-4177:5 -/
+    Source: 'src/nbe.rs', lines 4145:4-4153:5 -/
 def nbe.Engine.string_constructor_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec44 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec43 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (s : nbe.V) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
@@ -32630,7 +32403,7 @@ def nbe.Engine.string_constructor_open
   let (b, self1) ← nbe.Engine.impl.string_expansion_supported self
   if b
   then
-    let (r, self2) ← rec44 self1 s
+    let (r, self2) ← rec43 self1 s
     match r with
     | core.result.Result.Ok val =>
       let (r1, self3) ← nbe.Engine.string_parts self2
@@ -32652,31 +32425,31 @@ def nbe.Engine.string_constructor_open
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::as_nat]:
-    Source: 'src/nbe.rs', lines 4216:4-4219:5 -/
+    Source: 'src/nbe.rs', lines 4192:4-4195:5 -/
 def nbe.Engine.as_nat_open
-  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
+  (rec47 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)
   := do
-  let (r, self1) ← rec49 self v
+  let (r, self1) ← rec48 self v
   match r with
-  | core.result.Result.Ok val => rec48 self1 val
+  | core.result.Result.Ok val => rec47 self1 val
   | core.result.Result.Err e =>
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]: loop 0:
-    Source: 'src/nbe.rs', lines 4229:12-4272:5 -/
+    Source: 'src/nbe.rs', lines 4205:12-4250:5 -/
 def nbe.Engine.nat_from_whnf_loop0_open
-  (rec47 : nbe.Engine → nbe.V → Std.U64 → alloc.vec.Vec nbe.V → env.Environment
+  (rec46 : nbe.Engine → nbe.V → Std.U64 → alloc.vec.Vec nbe.V → env.Environment
     → synthetic.Context → Result (_root_.Sum (nbe.Engine × nbe.V × Std.U64 ×
     (alloc.vec.Vec nbe.V) × (Option num_bigint.biguint.BigUint))
     ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)))
-  (rec51 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V
+  (rec50 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (v : nbe.V) (succs : Std.U64)
   (pending : alloc.vec.Vec nbe.V) (e : env.Environment) (c : synthetic.Context)
@@ -32785,7 +32558,7 @@ def nbe.Engine.nat_from_whnf_loop0_open
                             | _ => _root_.Aeneas.Std.Result.ok false
                           if b3
                           then
-                            let (r, self2) ← rec51 self1 pred true
+                            let (r, self2) ← rec50 self1 pred true
                             match r with
                             | core.result.Result.Ok val =>
                               _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl
@@ -32863,13 +32636,13 @@ def nbe.Engine.nat_from_whnf_loop0_open
   | Sum.inr s1 =>
     match s1 with
     | Sum.inl t => let (e1, v2, i, v3, e2, c1) := t
-                   rec47 e1 v2 i v3 e2 c1
+                   rec46 e1 v2 i v3 e2 c1
     | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inr p)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]:
-    Source: 'src/nbe.rs', lines 4225:4-4272:5 -/
+    Source: 'src/nbe.rs', lines 4201:4-4250:5 -/
 def nbe.Engine.nat_from_whnf_open
-  (rec47 : nbe.Engine → nbe.V → Std.U64 → alloc.vec.Vec nbe.V → env.Environment
+  (rec46 : nbe.Engine → nbe.V → Std.U64 → alloc.vec.Vec nbe.V → env.Environment
     → synthetic.Context → Result (_root_.Sum (nbe.Engine × nbe.V × Std.U64 ×
     (alloc.vec.Vec nbe.V) × (Option num_bigint.biguint.BigUint))
     ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
@@ -32881,20 +32654,24 @@ def nbe.Engine.nat_from_whnf_open
   let s : _root_.Sum (nbe.Engine × nbe.V × Std.U64 × (alloc.vec.Vec nbe.V) ×
     (Option num_bigint.biguint.BigUint)) ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine) ←
-    rec47 self v 0#u64 (alloc.vec.Vec.new nbe.V) self.env self.context
+    rec46 self v 0#u64 (alloc.vec.Vec.new nbe.V) self.env self.context
   match s with
   | Sum.inl t =>
     let (e, _, _, pending, number) := t
-    let e1 ← nbe.Engine.nat_from_whnf_loop1 pending e
-    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok number, e1)
+    let b := core.option.Option.is_none number
+    if b
+    then
+      let e1 ← nbe.Engine.nat_from_whnf_loop1 pending e
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Ok number, e1)
+    else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok number, e)
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf]:
-    Source: 'src/nbe.rs', lines 4276:4-4299:5 -/
+    Source: 'src/nbe.rs', lines 4254:4-4277:5 -/
 def nbe.Engine.whnf_open
-  (rec50 : nbe.Engine → nbe.V → Std.U32 → Std.Usize → Result
+  (rec49 : nbe.Engine → nbe.V → Std.U32 → Std.Usize → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec51 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V
+  (rec50 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -32911,13 +32688,13 @@ def nbe.Engine.whnf_open
     match o with
     | none =>
       if self.in_whnf
-      then rec51 self v false
+      then rec50 self v false
       else
         let start := alloc.vec.Vec.len self.s.vals
         let b1 ← nbe.region.Engine.in_region { self with in_whnf := true }
         if b1
         then
-          let (result, self1) ← rec51 { self with in_whnf := true } v false
+          let (result, self1) ← rec50 { self with in_whnf := true } v false
           _root_.Aeneas.Std.Result.ok (result, { self1 with in_whnf := false })
         else
           if start >= self.admission.observe_at
@@ -32934,41 +32711,41 @@ def nbe.Engine.whnf_open
                   match c with
                   | nbe.Class.Definition =>
                     let (result, self1) ←
-                      rec50 { self with in_whnf := true } v «name» start
+                      rec49 { self with in_whnf := true } v «name» start
                     _root_.Aeneas.Std.Result.ok (result,
                       { self1 with in_whnf := false })
                   | _ =>
                     let (result, self1) ←
-                      rec51 { self with in_whnf := true } v false
+                      rec50 { self with in_whnf := true } v false
                     _root_.Aeneas.Std.Result.ok (result,
                       { self1 with in_whnf := false })
                 | _ =>
                   let (result, self1) ←
-                    rec51 { self with in_whnf := true } v false
+                    rec50 { self with in_whnf := true } v false
                   _root_.Aeneas.Std.Result.ok (result,
                     { self1 with in_whnf := false })
               | _ =>
                 let (result, self1) ←
-                  rec51 { self with in_whnf := true } v false
+                  rec50 { self with in_whnf := true } v false
                 _root_.Aeneas.Std.Result.ok (result,
                   { self1 with in_whnf := false })
             else
-              let (result, self1) ← rec51 { self with in_whnf := true } v false
+              let (result, self1) ← rec50 { self with in_whnf := true } v false
               _root_.Aeneas.Std.Result.ok (result,
                 { self1 with in_whnf := false })
           else
-            let (result, self1) ← rec51 { self with in_whnf := true } v false
+            let (result, self1) ← rec50 { self with in_whnf := true } v false
             _root_.Aeneas.Std.Result.ok (result,
               { self1 with in_whnf := false })
     | some w => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok w, self)
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::observe_whnf]:
-    Source: 'src/nbe.rs', lines 4304:4-4316:5 -/
+    Source: 'src/nbe.rs', lines 4282:4-4294:5 -/
 def nbe.Engine.observe_whnf_open
   (rec0 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec51 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V
+  (rec50 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (v : nbe.V) («name» : Std.U32) (start : Std.Usize) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -33011,7 +32788,7 @@ def nbe.Engine.observe_whnf_open
     else _root_.Aeneas.Std.Result.ok (Sum.inl ())
   match s with
   | Sum.inl _ =>
-    let (result, self1) ← rec51 self v false
+    let (result, self1) ← rec50 self v false
     let b1 ← nbe.Engine.can_reclaim self1 start result
     if b1
     then
@@ -33025,9 +32802,9 @@ def nbe.Engine.observe_whnf_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk]:
-    Source: 'src/nbe.rs', lines 4323:4-4343:5 -/
+    Source: 'src/nbe.rs', lines 4301:4-4321:5 -/
 def nbe.Engine.whnf_walk_open
-  (rec53 : nbe.Engine → nbe.V → Bool → Bool → smallvec.SmallVec (Array nbe.V
+  (rec52 : nbe.Engine → nbe.V → Bool → Bool → smallvec.SmallVec (Array nbe.V
     8#usize) nbe.V → Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine ×
     Bool × (smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)))
   (self : nbe.Engine) (v : nbe.V) (scanning_nat : Bool) :
@@ -33038,7 +32815,7 @@ def nbe.Engine.whnf_walk_open
     then _root_.Aeneas.Std.Result.ok false
     else nbe.region.Engine.in_region self
   let trail ← smallvec.SmallVec.new (ArrayT8.Insts.SmallvecArray nbe.V)
-  let (res, self1, owned, trail1) ← rec53 self v scanning_nat false trail
+  let (res, self1, owned, trail1) ← rec52 self v scanning_nat false trail
   if owned
   then
     let s ←
@@ -33076,14 +32853,14 @@ def nbe.Engine.whnf_walk_open
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (res, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 4359:12-4438:5 -/
+    Source: 'src/nbe.rs', lines 4337:12-4416:5 -/
 def nbe.Engine.whnf_walk_inner_loop0_open
-  (rec52 : nbe.V → nbe.Engine → nbe.V → Bool → Bool → smallvec.SmallVec (Array
+  (rec51 : nbe.V → nbe.Engine → nbe.V → Bool → Bool → smallvec.SmallVec (Array
     nbe.V 8#usize) nbe.V → Std.Usize → nbe.V → Std.Usize → Std.Usize →
     env.Environment → synthetic.Context → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine × Bool × (smallvec.SmallVec (Array nbe.V 8#usize)
     nbe.V)))
-  (rec54 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result (Option
+  (rec53 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result (Option
     nbe.V) nbe.Fail) × nbe.Engine))
   (cur : nbe.V) (self : nbe.Engine) (v : nbe.V) (scanning_nat : Bool)
   (owned : Bool) (trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V)
@@ -33183,7 +32960,7 @@ def nbe.Engine.whnf_walk_inner_loop0_open
         else
           _root_.Aeneas.Std.Result.ok ({ self with known := k }, trail, cur,
             tortoise)
-      let (r, self2) ← rec54 self1 cur1 true
+      let (r, self2) ← rec53 self1 cur1 true
       match r with
       | core.result.Result.Ok val =>
         match val with
@@ -33274,7 +33051,7 @@ def nbe.Engine.whnf_walk_inner_loop0_open
                 else _root_.Aeneas.Std.Result.ok (tortoise1, power, steps1)
               if scanning_nat
               then
-                rec52 r1 self2 v scanning_nat owned trail2 loop_entry_vals
+                rec51 r1 self2 v scanning_nat owned trail2 loop_entry_vals
                   tortoise2 power1 steps2 e c
               else
                 let i := alloc.vec.Vec.len self2.s.vals
@@ -33287,16 +33064,16 @@ def nbe.Engine.whnf_walk_inner_loop0_open
                       nbe.region.Engine.maybe_open_region self2 loop_entry_vals
                     if b3
                     then
-                      rec52 r1 self3 v scanning_nat true trail2 loop_entry_vals
+                      rec51 r1 self3 v scanning_nat true trail2 loop_entry_vals
                         tortoise2 power1 steps2 e c
                     else
-                      rec52 r1 self3 v scanning_nat owned trail2
+                      rec51 r1 self3 v scanning_nat owned trail2
                         loop_entry_vals tortoise2 power1 steps2 e c
                   else
-                    rec52 r1 self2 v scanning_nat owned trail2 loop_entry_vals
+                    rec51 r1 self2 v scanning_nat owned trail2 loop_entry_vals
                       tortoise2 power1 steps2 e c
                 else
-                  rec52 r1 self2 v scanning_nat owned trail2 loop_entry_vals
+                  rec51 r1 self2 v scanning_nat owned trail2 loop_entry_vals
                     tortoise2 power1 steps2 e c
           else
             if scanning_nat
@@ -33317,9 +33094,9 @@ def nbe.Engine.whnf_walk_inner_loop0_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok w, self, owned, trail)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]:
-    Source: 'src/nbe.rs', lines 4345:4-4438:5 -/
+    Source: 'src/nbe.rs', lines 4323:4-4416:5 -/
 def nbe.Engine.whnf_walk_inner_open
-  (rec52 : nbe.V → nbe.Engine → nbe.V → Bool → Bool → smallvec.SmallVec (Array
+  (rec51 : nbe.V → nbe.Engine → nbe.V → Bool → Bool → smallvec.SmallVec (Array
     nbe.V 8#usize) nbe.V → Std.Usize → nbe.V → Std.Usize → Std.Usize →
     env.Environment → synthetic.Context → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine × Bool × (smallvec.SmallVec (Array nbe.V 8#usize)
@@ -33330,13 +33107,13 @@ def nbe.Engine.whnf_walk_inner_open
     (smallvec.SmallVec (Array nbe.V 8#usize) nbe.V))
   := do
   let loop_entry_vals := alloc.vec.Vec.len self.s.vals
-  rec52 v self v scanning_nat owned trail loop_entry_vals v 1#usize 0#usize
+  rec51 v self v scanning_nat owned trail loop_entry_vals v 1#usize 0#usize
     self.env self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step]:
-    Source: 'src/nbe.rs', lines 4441:4-4486:5 -/
+    Source: 'src/nbe.rs', lines 4419:4-4463:5 -/
 def nbe.Engine.step_open
-  (rec55 : nbe.Engine.step.closure → nbe.Engine → Result ((core.result.Result
+  (rec54 : nbe.Engine.step.closure → nbe.Engine → Result ((core.result.Result
     (Option nbe.V) nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (v : nbe.V) (whnf : Bool) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
@@ -33357,7 +33134,7 @@ def nbe.Engine.step_open
         let (r1, self2) ←
           nbe.Engine.guarded
             ({
-              call_once := rec55
+              call_once := rec54
               } :
               core.ops.function.FnOnce
               nbe.Engine.step.closure
@@ -33387,32 +33164,28 @@ def nbe.Engine.step_open
   | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<core::option::Option<leap_kernel::nbe::V>, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 4451:29-4483:9 -/
+    Source: 'src/nbe.rs', lines 4429:29-4460:9 -/
 def
   nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec35 : nbe.Engine → nbe.V → Std.U32 → Result ((core.result.Result nbe.V
+  (rec32 : nbe.Engine → nbe.V → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec36 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
-    nbe.V nbe.Fail) × nbe.Engine))
-  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
+  (rec35 : nbe.Engine → Std.U32 → Std.U32 → nbe.V → Std.U32 → Result
+    ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
+  (rec47 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
-    nbe.Engine))
-  (rec57 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Bool → Result
+  (rec56 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Bool → Result
     ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
-  (rec63 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
+  (rec62 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
     ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
-  (rec77 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
+  (rec76 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
     ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.step.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   := do
   let (h, i, v, b) := c
   match h with
-  | nbe.Head.Var _ _ =>
-    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, tupled_args)
   | nbe.Head.Local id =>
     let i1 ← lift (UScalar.cast .Usize id)
     let li ←
@@ -33425,7 +33198,7 @@ def
       let (r, en) ← rec4 tupled_args nbe.ROOT value
       match r with
       | core.result.Result.Ok val =>
-        let (r1, tupled_args1) ← rec35 en val i
+        let (r1, tupled_args1) ← rec32 en val i
         let r2 ←
           core.result.Result.map
             (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
@@ -33433,71 +33206,13 @@ def
         _root_.Aeneas.Std.Result.ok (r2, tupled_args1)
       | core.result.Result.Err e =>
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en)
-  | nbe.Head.Proj n i1 s =>
-    let (r, en) ← rec49 tupled_args s
-    match r with
-    | core.result.Result.Ok val =>
-      let b1 ← nbe.V.Insts.CoreCmpPartialEqV.eq val s
-      let s1 : _root_.Sum _ ((core.result.Result (Option nbe.V) nbe.Fail) × _)
-        ←
-        if b1
-        then
-          do
-          let v1 ← nbe.Engine.view en
-          let v2 ← nbe.View.val v1 val
-          let b2 ←
-            match v2 with
-            | nbe.Val.Str _ => _root_.Aeneas.Std.Result.ok true
-            | _ => _root_.Aeneas.Std.Result.ok false
-          if b2
-          then _root_.Aeneas.Std.Result.ok (Sum.inl en)
-          else
-            _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok none,
-              en))
-        else _root_.Aeneas.Std.Result.ok (Sum.inl en)
-      match s1 with
-      | Sum.inl en1 =>
-        let (r1, tupled_args1) ← rec36 en1 val n i1
-        match r1 with
-        | core.result.Result.Ok val1 =>
-          let s2 : _root_.Sum _ ((core.result.Result (Option nbe.V) nbe.Fail) ×
-            _) ←
-            if i = 0#u32
-            then
-              do
-              let b2 ← nbe.V.Insts.CoreCmpPartialEqV.eq val1 v
-              if b2
-              then
-                _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
-                  none, tupled_args1))
-              else _root_.Aeneas.Std.Result.ok (Sum.inl tupled_args1)
-            else _root_.Aeneas.Std.Result.ok (Sum.inl tupled_args1)
-          match s2 with
-          | Sum.inl en2 =>
-            let (r2, tupled_args2) ← rec35 en2 val1 i
-            match r2 with
-            | core.result.Result.Ok val2 =>
-              let b2 ←
-                core.cmp.PartialEq.ne.trait_default
-                  nbe.V.Insts.CoreCmpPartialEqV val2 v
-              let o ← core.bool.Bool.then_some b2 val2
-              _root_.Aeneas.Std.Result.ok (core.result.Result.Ok o,
-                tupled_args2)
-            | core.result.Result.Err e =>
-              _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
-                tupled_args2)
-          | Sum.inr p => _root_.Aeneas.Std.Result.ok p
-        | core.result.Result.Err e =>
-          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, tupled_args1)
-      | Sum.inr p => _root_.Aeneas.Std.Result.ok p
-    | core.result.Result.Err e =>
-      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en)
+  | nbe.Head.Proj n i1 s => rec35 tupled_args n i1 s i
   | nbe.Head.Const n levels c1 =>
     match c1 with
-    | nbe.Class.Definition => rec57 tupled_args n levels i b
-    | nbe.Class.Recursor => rec63 tupled_args n levels i
-    | nbe.Class.QuotLift => rec77 tupled_args n levels i
-    | nbe.Class.QuotInd => rec77 tupled_args n levels i
+    | nbe.Class.Definition => rec56 tupled_args n levels i b
+    | nbe.Class.Recursor => rec62 tupled_args n levels i
+    | nbe.Class.QuotLift => rec76 tupled_args n levels i
+    | nbe.Class.QuotInd => rec76 tupled_args n levels i
     | nbe.Class.Constructor =>
       let b1 ←
         core.option.Option.Insts.CoreCmpPartialEqOption.eq
@@ -33508,23 +33223,49 @@ def
         let i1 ← nbe.View.spine_len v1 i
         if i1 = 1#u32
         then
-          let (r, tupled_args1) ← rec48 tupled_args v
+          let (r, en) ← nbe.Engine.decl tupled_args n
           match r with
-          | core.result.Result.Ok _ =>
-            _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none,
-              tupled_args1)
+          | core.result.Result.Ok val =>
+            let (en1, b2) ←
+              match val.kind with
+              | env.Kind.Constructor induct _ _ =>
+                do
+                let b3 ←
+                  core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                    core.cmp.PartialEqU32 (some induct) en.known.nat
+                if b3
+                then _root_.Aeneas.Std.Result.ok (en, true)
+                else _root_.Aeneas.Std.Result.ok (en, false)
+              | _ => _root_.Aeneas.Std.Result.ok (en, false)
+            if b2
+            then
+              let (r1, tupled_args1) ← rec47 en1 v
+              match r1 with
+              | core.result.Result.Ok val1 =>
+                match val1 with
+                | none =>
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none,
+                    tupled_args1)
+                | some num =>
+                  let (v2, tupled_args2) ← nbe.Engine.nat tupled_args1 num
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (some v2),
+                    tupled_args2)
+              | core.result.Result.Err e =>
+                _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
+                  tupled_args1)
+            else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, en1)
           | core.result.Result.Err e =>
-            _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
-              tupled_args1)
+            _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en)
         else
           _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, tupled_args)
       else
         _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, tupled_args)
     | _ =>
       _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, tupled_args)
+  | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, tupled_args)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::definition]:
-    Source: 'src/nbe.rs', lines 4514:4-4529:5 -/
+    Source: 'src/nbe.rs', lines 4491:4-4506:5 -/
 def nbe.Engine.definition_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -33573,41 +33314,41 @@ def nbe.Engine.definition_open
   | some _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok o, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unfold]:
-    Source: 'src/nbe.rs', lines 4531:4-4536:5 -/
+    Source: 'src/nbe.rs', lines 4508:4-4513:5 -/
 def nbe.Engine.unfold_open
-  (rec58 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
+  (rec57 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
     ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
-  (rec60 : nbe.Engine → Std.U32 → Std.U32 → Bool → Result ((core.result.Result
+  (rec59 : nbe.Engine → Std.U32 → Std.U32 → Bool → Result ((core.result.Result
     (Option nbe.V) nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32)
   (whnf : Bool) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec60 self n sp whnf
+  let (r, self1) ← rec59 self n sp whnf
   match r with
   | core.result.Result.Ok val =>
     match val with
-    | none => rec58 self1 n levels sp
+    | none => rec57 self1 n levels sp
     | some _ => _root_.Aeneas.Std.Result.ok (r, self1)
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unfold_body]:
-    Source: 'src/nbe.rs', lines 4538:4-4543:5 -/
+    Source: 'src/nbe.rs', lines 4515:4-4520:5 -/
 def nbe.Engine.unfold_body_open
-  (rec35 : nbe.Engine → nbe.V → Std.U32 → Result ((core.result.Result nbe.V
+  (rec32 : nbe.Engine → nbe.V → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec56 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result
+  (rec55 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result
     (Option nbe.V) nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec56 self n levels
+  let (r, self1) ← rec55 self n levels
   match r with
   | core.result.Result.Ok val =>
     match val with
     | none => _root_.Aeneas.Std.Result.ok (r, self1)
     | some h =>
-      let (r1, self2) ← rec35 self1 h sp
+      let (r1, self2) ← rec32 self1 h sp
       let r2 ←
         core.result.Result.map
           (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
@@ -33616,11 +33357,11 @@ def nbe.Engine.unfold_body_open
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands]:
-    Source: 'src/nbe.rs', lines 4596:4-4606:5 -/
+    Source: 'src/nbe.rs', lines 4573:4-4583:5 -/
 def nbe.Engine.native_operands_open
-  (rec46 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
+  (rec45 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
-  (rec62 : nbe.Engine → nbe.V → Std.U32 → nbe.V → Result ((core.result.Result
+  (rec61 : nbe.Engine → nbe.V → Std.U32 → nbe.V → Result ((core.result.Result
     (Option num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (op : native.Op) (n : Std.U32) (arg0 : nbe.V)
   (arg1 : nbe.V) (whnf : Bool) :
@@ -33661,7 +33402,7 @@ def nbe.Engine.native_operands_open
                 | _ => _root_.Aeneas.Std.Result.ok false
               if b2
               then
-                let (r, self1) ← rec62 self arg0 n arg1
+                let (r, self1) ← rec61 self arg0 n arg1
                 match r with
                 | core.result.Result.Ok val =>
                   _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (self1, val)))
@@ -33684,7 +33425,7 @@ def nbe.Engine.native_operands_open
     match s with
     | Sum.inl _ =>
       do
-      let (r, self1) ← rec46 self arg0
+      let (r, self1) ← rec45 self arg0
       match r with
       | core.result.Result.Ok val =>
         _root_.Aeneas.Std.Result.ok (Sum.inl (self1, val))
@@ -33700,7 +33441,7 @@ def nbe.Engine.native_operands_open
     match left with
     | none => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
     | some a =>
-      let (r, self2) ← rec46 self1 arg1
+      let (r, self2) ← rec45 self1 arg1
       match r with
       | core.result.Result.Ok val =>
         let o ←
@@ -33713,9 +33454,9 @@ def nbe.Engine.native_operands_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_arithmetic]:
-    Source: 'src/nbe.rs', lines 4613:4-4718:5 -/
+    Source: 'src/nbe.rs', lines 4590:4-4695:5 -/
 def nbe.Engine.native_arithmetic_open
-  (rec59 : nbe.Engine → native.Op → Std.U32 → nbe.V → nbe.V → Bool → Result
+  (rec58 : nbe.Engine → native.Op → Std.U32 → nbe.V → nbe.V → Bool → Result
     ((core.result.Result (Option (num_bigint.biguint.BigUint ×
     num_bigint.biguint.BigUint)) nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (n : Std.U32) (sp : Std.U32) (whnf : Bool) :
@@ -33791,7 +33532,7 @@ def nbe.Engine.native_arithmetic_open
               then _root_.Aeneas.Std.Result.ok (some nbe.PROBE_BUDGET)
               else _root_.Aeneas.Std.Result.ok e.probe
             let (operands, self1) ←
-              rec59 { e with probe := o2 } op n arg0 arg1 whnf
+              rec58 { e with probe := o2 } op n arg0 arg1 whnf
             let s1 : _root_.Sum _ ((core.result.Result (Option nbe.V) nbe.Fail)
               × _) ←
               if probed
@@ -34128,17 +33869,17 @@ def nbe.Engine.native_arithmetic_open
           else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::increment_operand]: loop 0:
-    Source: 'src/nbe.rs', lines 4728:12-4754:13 -/
+    Source: 'src/nbe.rs', lines 4705:12-4731:13 -/
 def nbe.Engine.increment_operand_loop_open
-  (rec46 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
+  (rec45 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
-  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
+  (rec47 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
-  (rec54 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result (Option
+  (rec53 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result (Option
     nbe.V) nbe.Fail) × nbe.Engine))
-  (rec58 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
+  (rec57 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
     ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
-  (rec61 : nbe.Engine → nbe.V → Std.U32 → nbe.V → nbe.V → alloc.vec.Vec (nbe.V
+  (rec60 : nbe.Engine → nbe.V → Std.U32 → nbe.V → nbe.V → alloc.vec.Vec (nbe.V
     × nbe.V) → Bool → env.Environment → synthetic.Context → Result
     ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine))
@@ -34243,7 +33984,7 @@ def nbe.Engine.increment_operand_loop_open
             else _root_.Aeneas.Std.Result.ok (Sum.inl ())
           match s2 with
           | Sum.inl _ =>
-            let (r, self1) ← rec54 self cur true
+            let (r, self1) ← rec53 self cur true
             match r with
             | core.result.Result.Ok val =>
               match val with
@@ -34268,7 +34009,7 @@ def nbe.Engine.increment_operand_loop_open
     | Sum.inl p =>
       do
       let (self1, cur1) := p
-      let (r, self2) ← rec48 self1 cur1
+      let (r, self2) ← rec47 self1 cur1
       let s2 : _root_.Sum ((core.result.Result (Option
         num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine) (nbe.Engine × nbe.V
         × Std.U32 × nbe.V × nbe.V × (alloc.vec.Vec (nbe.V × nbe.V)) × Bool ×
@@ -34286,7 +34027,7 @@ def nbe.Engine.increment_operand_loop_open
               if b
               then _root_.Aeneas.Std.Result.ok (Sum.inl (self2, val, none))
               else
-                let (r1, self3) ← rec46 self2 rhs
+                let (r1, self3) ← rec45 self2 rhs
                 let s4 ←
                   match r1 with
                   | core.result.Result.Ok val1 =>
@@ -34383,7 +34124,7 @@ def nbe.Engine.increment_operand_loop_open
                       | nbe.Val.Neutral h sp =>
                         match h with
                         | nbe.Head.Const _ levels _ =>
-                          let (r1, self4) ← rec58 e1 add levels sp
+                          let (r1, self4) ← rec57 e1 add levels sp
                           match r1 with
                           | core.result.Result.Ok val1 =>
                             let i ←
@@ -34423,12 +34164,12 @@ def nbe.Engine.increment_operand_loop_open
   | Sum.inl p => _root_.Aeneas.Std.Result.ok p
   | Sum.inr t =>
     let (e1, v2, i, v3, v4, v5, b, e2, c1) := t
-    rec61 e1 v2 i v3 v4 v5 b e2 c1
+    rec60 e1 v2 i v3 v4 v5 b e2 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::increment_operand]:
-    Source: 'src/nbe.rs', lines 4723:4-4794:5 -/
+    Source: 'src/nbe.rs', lines 4700:4-4771:5 -/
 def nbe.Engine.increment_operand_open
-  (rec61 : nbe.Engine → nbe.V → Std.U32 → nbe.V → nbe.V → alloc.vec.Vec (nbe.V
+  (rec60 : nbe.Engine → nbe.V → Std.U32 → nbe.V → nbe.V → alloc.vec.Vec (nbe.V
     × nbe.V) → Bool → env.Environment → synthetic.Context → Result
     ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine))
@@ -34438,35 +34179,35 @@ def nbe.Engine.increment_operand_open
   := do
   let o ← nbe.region.Engine.get_whnf self root
   let stamp_root := core.option.Option.is_none o
-  rec61 self root add rhs root (alloc.vec.Vec.new (nbe.V × nbe.V)) stamp_root
+  rec60 self root add rhs root (alloc.vec.Vec.new (nbe.V × nbe.V)) stamp_root
     self.env self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota]:
-    Source: 'src/nbe.rs', lines 4812:4-4936:5 -/
+    Source: 'src/nbe.rs', lines 4789:4-4932:5 -/
 def nbe.Engine.iota_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec34 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
+  (rec31 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec45 : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V)
+  (rec44 : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V)
     nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec64 : nbe.Engine → Std.U32 → Std.Usize → nbe.V → Result
+  (rec63 : nbe.Engine → Std.U32 → Std.Usize → nbe.V → Result
     ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
-  (rec66 : nbe.Engine → Std.U32 → nbe.V → Bool → Result ((core.result.Result
+  (rec65 : nbe.Engine → Std.U32 → nbe.V → Bool → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
-  (rec72 : nbe.Engine → Std.U32 → nbe.List → Slice nbe.V → Result
+  (rec71 : nbe.Engine → Std.U32 → nbe.List → Slice nbe.V → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec74 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Std.Usize → nbe.V →
+  (rec73 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Std.Usize → nbe.V →
     Result ((core.result.Result Bool nbe.Fail) × nbe.Engine))
-  (rec76 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec75 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec90 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
+  (rec89 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
@@ -34511,7 +34252,7 @@ def nbe.Engine.iota_open
                 _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
                   none, self1))
               else
-                let (r1, self2) ← rec64 self1 induct params major
+                let (r1, self2) ← rec63 self1 induct params major
                 match r1 with
                 | core.result.Result.Ok val1 =>
                   match val1 with
@@ -34533,7 +34274,7 @@ def nbe.Engine.iota_open
                 do
                 let i6 := alloc.vec.Vec.len rules
                 let (r1, self3) ←
-                  rec66 self2 induct major1 (Decidable.decide (i6 = 1#usize))
+                  rec65 self2 induct major1 (Decidable.decide (i6 = 1#usize))
                 match r1 with
                 | core.result.Result.Ok val1 =>
                   _root_.Aeneas.Std.Result.ok (Sum.inl (self3, val1))
@@ -34543,21 +34284,87 @@ def nbe.Engine.iota_open
             match s3 with
             | Sum.inl p1 =>
               let (self3, major2) := p1
-              let (r1, self4) ← rec49 self3 major2
-              match r1 with
-              | core.result.Result.Ok val1 =>
-                let v4 ← nbe.Engine.view self4
-                let v5 ← nbe.View.val v4 val1
-                let s4 : _root_.Sum _ ((core.result.Result (Option nbe.V)
+              let v4 ← nbe.Engine.view self3
+              let v5 ← nbe.View.val v4 major2
+              let (k1, c, already_succ_lit) ←
+                match v5 with
+                | nbe.Val.Neutral h msp =>
+                  match h with
+                  | nbe.Head.Const c1 _ c2 =>
+                    match c2 with
+                    | nbe.Class.Constructor =>
+                      do
+                      let b1 ←
+                        core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                          core.cmp.PartialEqU32 (some c1) self3.known.nat_succ
+                      let (c3, already_succ_lit1) ←
+                        if b1
+                        then
+                          do
+                          let v6 ← nbe.Engine.view self3
+                          let i6 ← nbe.View.spine_len v6 msp
+                          if i6 = 1#u32
+                          then
+                            let v7 ← nbe.Engine.view self3
+                            let s4 ← nbe.View.args v7 msp
+                            let pred ← Slice.index_usize s4 0#usize
+                            let v8 ← nbe.Engine.view self3
+                            let o ← nbe.View.nat_value v8 pred
+                            match o with
+                            | none =>
+                              _root_.Aeneas.Std.Result.ok (self3.config, false)
+                            | some num =>
+                              let i7 ← nbe.numeral_bytes num
+                              let i8 ←
+                                lift (core.num.U64.saturating_add i7 8#u64)
+                              _root_.Aeneas.Std.Result.ok (self3.config,
+                                Decidable.decide (i8 <=
+                                self3.config.nat_max_size))
+                          else
+                            _root_.Aeneas.Std.Result.ok (self3.config, false)
+                        else _root_.Aeneas.Std.Result.ok (self3.config, false)
+                      _root_.Aeneas.Std.Result.ok (self3.known, c3,
+                        already_succ_lit1)
+                    | _ =>
+                      _root_.Aeneas.Std.Result.ok (self3.known, self3.config,
+                        false)
+                  | _ =>
+                    _root_.Aeneas.Std.Result.ok (self3.known, self3.config,
+                      false)
+                | _ =>
+                  _root_.Aeneas.Std.Result.ok (self3.known, self3.config,
+                    false)
+              let s4 : _root_.Sum _ ((core.result.Result (Option nbe.V)
+                nbe.Fail) × _) ←
+                if already_succ_lit
+                then
+                  _root_.Aeneas.Std.Result.ok (Sum.inl
+                    ({ self3 with known := k1, config := c }, major2))
+                else
+                  do
+                  let (r1, self4) ←
+                    rec48 { self3 with known := k1, config := c } major2
+                  match r1 with
+                  | core.result.Result.Ok val1 =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inl (self4, val1))
+                  | core.result.Result.Err e =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inr
+                      (core.result.Result.Err e, self4))
+              match s4 with
+              | Sum.inl p2 =>
+                let (self4, major3) := p2
+                let v6 ← nbe.Engine.view self4
+                let v7 ← nbe.View.val v6 major3
+                let s5 : _root_.Sum _ ((core.result.Result (Option nbe.V)
                   nbe.Fail) × _) ←
-                  match v5 with
+                  match v7 with
                   | nbe.Val.Nat _ =>
                     do
-                    let (r2, self5) ← nbe.Engine.nat_constructor self4 val1
-                    match r2 with
-                    | core.result.Result.Ok val2 =>
+                    let (r1, self5) ← nbe.Engine.nat_constructor self4 major3
+                    match r1 with
+                    | core.result.Result.Ok val1 =>
                       _root_.Aeneas.Std.Result.ok (Sum.inl (self5, false,
-                        val2))
+                        val1))
                     | core.result.Result.Err e =>
                       _root_.Aeneas.Std.Result.ok (Sum.inr
                         (core.result.Result.Err e, self5))
@@ -34568,54 +34375,55 @@ def nbe.Engine.iota_open
                         (core.result.Result.Ok none, self4))
                     else
                       do
-                      let (r2, self5) ← rec45 self4 val1
-                      match r2 with
-                      | core.result.Result.Ok val2 =>
-                        match val2 with
+                      let (r1, self5) ← rec44 self4 major3
+                      match r1 with
+                      | core.result.Result.Ok val1 =>
+                        match val1 with
                         | none =>
-                          _root_.Aeneas.Std.Result.ok (Sum.inr (r2, self5))
-                        | some c =>
-                          let (r3, self6) ← rec49 self5 c
-                          match r3 with
-                          | core.result.Result.Ok val3 =>
+                          _root_.Aeneas.Std.Result.ok (Sum.inr (r1, self5))
+                        | some c1 =>
+                          let (r2, self6) ← rec48 self5 c1
+                          match r2 with
+                          | core.result.Result.Ok val2 =>
                             _root_.Aeneas.Std.Result.ok (Sum.inl (self6, true,
-                              val3))
+                              val2))
                           | core.result.Result.Err e =>
                             _root_.Aeneas.Std.Result.ok (Sum.inr
                               (core.result.Result.Err e, self6))
                       | core.result.Result.Err _ =>
-                        _root_.Aeneas.Std.Result.ok (Sum.inr (r2, self5))
+                        _root_.Aeneas.Std.Result.ok (Sum.inr (r1, self5))
                   | _ =>
-                    _root_.Aeneas.Std.Result.ok (Sum.inl (self4, false, val1))
-                match s4 with
+                    _root_.Aeneas.Std.Result.ok (Sum.inl (self4, false,
+                      major3))
+                match s5 with
                 | Sum.inl t =>
-                  let (self5, string_major, major3) := t
-                  let v6 ← nbe.Engine.view self5
-                  let v7 ← nbe.View.val v6 major3
-                  match v7 with
+                  let (self5, string_major, major4) := t
+                  let v8 ← nbe.Engine.view self5
+                  let v9 ← nbe.View.val v8 major4
+                  match v9 with
                   | nbe.Val.Neutral h csp =>
                     match h with
-                    | nbe.Head.Const c clevels c1 =>
-                      match c1 with
+                    | nbe.Head.Const c1 clevels c2 =>
+                      match c2 with
                       | nbe.Class.Constructor =>
-                        let s5 := alloc.vec.Vec.deref rules
-                        let i6 ← core.slice.Slice.iter s5
+                        let s6 := alloc.vec.Vec.deref rules
+                        let i6 ← core.slice.Slice.iter s6
                         let (o, _) ←
                           core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
                             nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnMutTupleShared3Shared1RuleBool
-                            i6 c
+                            i6 c1
                         match o with
                         | none =>
                           _root_.Aeneas.Std.Result.ok (core.result.Result.Ok
                             none, self5)
                         | some rule =>
-                          let (r2, self6) ← nbe.Engine.decl self5 c
-                          match r2 with
-                          | core.result.Result.Ok val2 =>
-                            match val2.kind with
+                          let (r1, self6) ← nbe.Engine.decl self5 c1
+                          match r1 with
+                          | core.result.Result.Ok val1 =>
+                            match val1.kind with
                             | env.Kind.Constructor ctor_induct ctor_params
                               fields =>
-                              let s6 : _root_.Sum _ ((core.result.Result
+                              let s7 : _root_.Sum _ ((core.result.Result
                                 (Option nbe.V) nbe.Fail) × _) ←
                                 if string_major
                                 then
@@ -34627,15 +34435,15 @@ def nbe.Engine.iota_open
                                     _root_.Aeneas.Std.Result.ok (Sum.inl self6)
                                 else
                                   _root_.Aeneas.Std.Result.ok (Sum.inl self6)
-                              match s6 with
+                              match s7 with
                               | Sum.inl self7 =>
                                 if fields != rule.nfields
                                 then
                                   _root_.Aeneas.Std.Result.ok
                                     (core.result.Result.Ok none, self7)
                                 else
-                                  let v8 ← nbe.Engine.view self7
-                                  let i7 ← nbe.View.spine_len v8 csp
+                                  let v10 ← nbe.Engine.view self7
+                                  let i7 ← nbe.View.spine_len v10 csp
                                   let i8 ← lift (UScalar.cast .Usize i7)
                                   let i9 ← nbe.add_arity ctor_params fields
                                   if i8 != i9
@@ -34643,43 +34451,43 @@ def nbe.Engine.iota_open
                                     _root_.Aeneas.Std.Result.ok
                                       (core.result.Result.Ok none, self7)
                                   else
-                                    let s7 : _root_.Sum nbe.Engine
+                                    let s8 : _root_.Sum nbe.Engine
                                       ((core.result.Result (Option nbe.V)
                                       nbe.Fail) × nbe.Engine) ←
                                       if k
-                                      then _root_.Aeneas.Std.Result.ok s6
+                                      then _root_.Aeneas.Std.Result.ok s7
                                       else
                                         do
-                                        let v9 ← nbe.Engine.view self7
-                                        let s8 ← nbe.View.args v9 sp
-                                        let s9 ←
+                                        let v11 ← nbe.Engine.view self7
+                                        let s9 ← nbe.View.args v11 sp
+                                        let s10 ←
                                           core.slice.index.Slice.index
                                             (core.slice.index.SliceIndexRangeToUsizeSlice
-                                            nbe.V) s8 { «end» := major_index }
+                                            nbe.V) s9 { «end» := major_index }
                                         let «prefix» ←
                                           smallvec.SmallVec.from_slice
                                             (ArrayT16.Insts.SmallvecArray
                                             nbe.V) nbe.V.Insts.CoreMarkerCopy
-                                            s9
-                                        let s10 ←
+                                            s10
+                                        let s11 ←
                                           smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
                                             (ArrayT16.Insts.SmallvecArray
                                             nbe.V) «prefix»
-                                        let (r3, self8) ←
-                                          rec72 self7 n levels s10
-                                        match r3 with
-                                        | core.result.Result.Ok val3 =>
-                                          let (r4, self9) ← rec80 self8 val3
-                                          match r4 with
-                                          | core.result.Result.Ok val4 =>
-                                            let (r5, self10) ←
-                                              rec90 self9 val4 val3
-                                            match r5 with
-                                            | core.result.Result.Ok val5 =>
+                                        let (r2, self8) ←
+                                          rec71 self7 n levels s11
+                                        match r2 with
+                                        | core.result.Result.Ok val2 =>
+                                          let (r3, self9) ← rec79 self8 val2
+                                          match r3 with
+                                          | core.result.Result.Ok val3 =>
+                                            let (r4, self10) ←
+                                              rec89 self9 val3 val2
+                                            match r4 with
+                                            | core.result.Result.Ok val4 =>
                                               let positive ←
                                                 term.Universes.positive
-                                                  self10.s.u val5
-                                              let s11 : _root_.Sum _
+                                                  self10.s.u val4
+                                              let s12 : _root_.Sum _
                                                 ((core.result.Result (Option
                                                 nbe.V) nbe.Fail) × _) ←
                                                 if string_major
@@ -34696,24 +34504,24 @@ def nbe.Engine.iota_open
                                                 else
                                                   _root_.Aeneas.Std.Result.ok
                                                     (Sum.inl ())
-                                              match s11 with
+                                              match s12 with
                                               | Sum.inl _ =>
-                                                let s12 : _root_.Sum _
+                                                let s13 : _root_.Sum _
                                                   ((core.result.Result (Option
                                                   nbe.V) nbe.Fail) × _) ←
                                                   if positive
                                                   then
                                                     do
-                                                    let (r6, self11) ←
-                                                      rec74 self10 ctor_induct
+                                                    let (r5, self11) ←
+                                                      rec73 self10 ctor_induct
                                                         clevels csp ctor_params
-                                                        val3
-                                                    match r6 with
+                                                        val2
+                                                    match r5 with
                                                     | core.result.Result.Ok
-                                                      val6 =>
+                                                      val5 =>
                                                       _root_.Aeneas.Std.Result.ok
                                                         (Sum.inl (self11,
-                                                        val6))
+                                                        val5))
                                                     | core.result.Result.Err e
                                                       =>
                                                       _root_.Aeneas.Std.Result.ok
@@ -34722,19 +34530,19 @@ def nbe.Engine.iota_open
                                                         e, self11))
                                                   else
                                                     do
-                                                    let (r6, self11) ←
-                                                      rec85 self10 major3
-                                                    match r6 with
+                                                    let (r5, self11) ←
+                                                      rec84 self10 major4
+                                                    match r5 with
                                                     | core.result.Result.Ok
-                                                      val6 =>
-                                                      let (r7, self12) ←
-                                                        rec76 self11 val6 val3
-                                                      match r7 with
+                                                      val5 =>
+                                                      let (r6, self12) ←
+                                                        rec75 self11 val5 val2
+                                                      match r6 with
                                                       | core.result.Result.Ok
-                                                        val7 =>
+                                                        val6 =>
                                                         _root_.Aeneas.Std.Result.ok
                                                           (Sum.inl (self12,
-                                                          val7))
+                                                          val6))
                                                       | core.result.Result.Err
                                                         e =>
                                                         _root_.Aeneas.Std.Result.ok
@@ -34747,9 +34555,9 @@ def nbe.Engine.iota_open
                                                         (Sum.inr
                                                         (core.result.Result.Err
                                                         e, self11))
-                                                match s12 with
-                                                | Sum.inl p2 =>
-                                                  let (self11, inhabits) := p2
+                                                match s13 with
+                                                | Sum.inl p3 =>
+                                                  let (self11, inhabits) := p3
                                                   if inhabits
                                                   then
                                                     _root_.Aeneas.Std.Result.ok
@@ -34763,12 +34571,12 @@ def nbe.Engine.iota_open
                                                       (Sum.inr
                                                       (core.result.Result.Err
                                                       f, self12))
-                                                | Sum.inr p2 =>
+                                                | Sum.inr p3 =>
                                                   _root_.Aeneas.Std.Result.ok
-                                                    (Sum.inr p2)
-                                              | Sum.inr p2 =>
+                                                    (Sum.inr p3)
+                                              | Sum.inr p3 =>
                                                 _root_.Aeneas.Std.Result.ok
-                                                  (Sum.inr p2)
+                                                  (Sum.inr p3)
                                             | core.result.Result.Err e =>
                                               _root_.Aeneas.Std.Result.ok
                                                 (Sum.inr
@@ -34781,7 +34589,7 @@ def nbe.Engine.iota_open
                                         | core.result.Result.Err e =>
                                           _root_.Aeneas.Std.Result.ok (Sum.inr
                                             (core.result.Result.Err e, self8))
-                                    match s7 with
+                                    match s8 with
                                     | Sum.inl e =>
                                       let o1 ←
                                         std.collections.hash.map.HashMap.get
@@ -34805,14 +34613,14 @@ def nbe.Engine.iota_open
                                           rule.rhs, levels)
                                       match o1 with
                                       | none =>
-                                        let (r3, self8) ←
+                                        let (r2, self8) ←
                                           nbe.Engine.subst_root e n levels
-                                        match r3 with
-                                        | core.result.Result.Ok val3 =>
-                                          let (r4, self9) ←
-                                            rec4 self8 val3 rule.rhs
-                                          match r4 with
-                                          | core.result.Result.Ok val4 =>
+                                        match r2 with
+                                        | core.result.Result.Ok val2 =>
+                                          let (r3, self9) ←
+                                            rec4 self8 val2 rule.rhs
+                                          match r3 with
+                                          | core.result.Result.Ok val3 =>
                                             let b1 ←
                                               nbe.region.Engine.in_region self9
                                             if b1
@@ -34821,18 +34629,18 @@ def nbe.Engine.iota_open
                                                 smallvec.SmallVec.new
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V)
-                                              let v9 ← nbe.Engine.view self9
-                                              let args ← nbe.View.args v9 sp
-                                              let v10 ← nbe.Engine.view self9
+                                              let v11 ← nbe.Engine.view self9
+                                              let args ← nbe.View.args v11 sp
+                                              let v12 ← nbe.Engine.view self9
                                               let ctor_args ←
-                                                nbe.View.args v10 csp
+                                                nbe.View.args v12 csp
                                               let i10 ←
                                                 lift (Std.Usize.wrapping_add
                                                   params motives)
                                               let i11 ←
                                                 lift (Std.Usize.wrapping_add
                                                   i10 minors)
-                                              let s8 ←
+                                              let s9 ←
                                                 core.slice.index.Slice.index
                                                   (core.slice.index.SliceIndexRangeToUsizeSlice
                                                   nbe.V) args { «end» := i11 }
@@ -34841,12 +34649,12 @@ def nbe.Engine.iota_open
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V)
                                                   nbe.V.Insts.CoreMarkerCopy
-                                                  applied s8
+                                                  applied s9
                                               let i12 := Slice.len ctor_args
                                               let i13 ←
                                                 lift (Std.Usize.wrapping_sub
                                                   i12 rule.nfields)
-                                              let s9 ←
+                                              let s10 ←
                                                 core.slice.index.Slice.index
                                                   (core.slice.index.SliceIndexRangeFromUsizeSlice
                                                   nbe.V) ctor_args
@@ -34856,11 +34664,11 @@ def nbe.Engine.iota_open
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V)
                                                   nbe.V.Insts.CoreMarkerCopy
-                                                  applied1 s9
+                                                  applied1 s10
                                               let i14 ←
                                                 lift (Std.Usize.wrapping_add
                                                   major_index 1#usize)
-                                              let s10 ←
+                                              let s11 ←
                                                 core.slice.index.Slice.index
                                                   (core.slice.index.SliceIndexRangeFromUsizeSlice
                                                   nbe.V) args { start := i14 }
@@ -34869,18 +34677,18 @@ def nbe.Engine.iota_open
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V)
                                                   nbe.V.Insts.CoreMarkerCopy
-                                                  applied2 s10
-                                              let s11 ←
+                                                  applied2 s11
+                                              let s12 ←
                                                 smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V) applied3
-                                              let (r5, self10) ←
-                                                rec34 self9 val4 s11
-                                              let r6 ←
+                                              let (r4, self10) ←
+                                                rec31 self9 val3 s12
+                                              let r5 ←
                                                 core.result.Result.map
                                                   (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
-                                                  nbe.V) r5 ()
-                                              _root_.Aeneas.Std.Result.ok (r6,
+                                                  nbe.V) r4 ()
+                                              _root_.Aeneas.Std.Result.ok (r5,
                                                 self10)
                                             else
                                               let (_, hm) ←
@@ -34894,12 +34702,12 @@ def nbe.Engine.iota_open
                                                   U32.Insts.CoreHashHash)
                                                   rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
                                                   self9.s.rules (n, rule.rhs,
-                                                  levels) val4
+                                                  levels) val3
                                               let applied ←
                                                 smallvec.SmallVec.new
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V)
-                                              let v9 ←
+                                              let v11 ←
                                                 nbe.Engine.view
                                                   {
                                                     self9
@@ -34911,8 +34719,8 @@ def nbe.Engine.iota_open
                                                             rules := hm
                                                         }
                                                   }
-                                              let args ← nbe.View.args v9 sp
-                                              let v10 ←
+                                              let args ← nbe.View.args v11 sp
+                                              let v12 ←
                                                 nbe.Engine.view
                                                   {
                                                     self9
@@ -34925,14 +34733,14 @@ def nbe.Engine.iota_open
                                                         }
                                                   }
                                               let ctor_args ←
-                                                nbe.View.args v10 csp
+                                                nbe.View.args v12 csp
                                               let i10 ←
                                                 lift (Std.Usize.wrapping_add
                                                   params motives)
                                               let i11 ←
                                                 lift (Std.Usize.wrapping_add
                                                   i10 minors)
-                                              let s8 ←
+                                              let s9 ←
                                                 core.slice.index.Slice.index
                                                   (core.slice.index.SliceIndexRangeToUsizeSlice
                                                   nbe.V) args { «end» := i11 }
@@ -34941,12 +34749,12 @@ def nbe.Engine.iota_open
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V)
                                                   nbe.V.Insts.CoreMarkerCopy
-                                                  applied s8
+                                                  applied s9
                                               let i12 := Slice.len ctor_args
                                               let i13 ←
                                                 lift (Std.Usize.wrapping_sub
                                                   i12 rule.nfields)
-                                              let s9 ←
+                                              let s10 ←
                                                 core.slice.index.Slice.index
                                                   (core.slice.index.SliceIndexRangeFromUsizeSlice
                                                   nbe.V) ctor_args
@@ -34956,11 +34764,11 @@ def nbe.Engine.iota_open
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V)
                                                   nbe.V.Insts.CoreMarkerCopy
-                                                  applied1 s9
+                                                  applied1 s10
                                               let i14 ←
                                                 lift (Std.Usize.wrapping_add
                                                   major_index 1#usize)
-                                              let s10 ←
+                                              let s11 ←
                                                 core.slice.index.Slice.index
                                                   (core.slice.index.SliceIndexRangeFromUsizeSlice
                                                   nbe.V) args { start := i14 }
@@ -34969,13 +34777,13 @@ def nbe.Engine.iota_open
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V)
                                                   nbe.V.Insts.CoreMarkerCopy
-                                                  applied2 s10
-                                              let s11 ←
+                                                  applied2 s11
+                                              let s12 ←
                                                 smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
                                                   (ArrayT16.Insts.SmallvecArray
                                                   nbe.V) applied3
-                                              let (r5, self10) ←
-                                                rec34
+                                              let (r4, self10) ←
+                                                rec31
                                                   {
                                                     self9
                                                       with
@@ -34985,12 +34793,12 @@ def nbe.Engine.iota_open
                                                             with
                                                             rules := hm
                                                         }
-                                                  } val4 s11
-                                              let r6 ←
+                                                  } val3 s12
+                                              let r5 ←
                                                 core.result.Result.map
                                                   (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
-                                                  nbe.V) r5 ()
-                                              _root_.Aeneas.Std.Result.ok (r6,
+                                                  nbe.V) r4 ()
+                                              _root_.Aeneas.Std.Result.ok (r5,
                                                 self10)
                                           | core.result.Result.Err e1 =>
                                             _root_.Aeneas.Std.Result.ok
@@ -34999,22 +34807,22 @@ def nbe.Engine.iota_open
                                         | core.result.Result.Err e1 =>
                                           _root_.Aeneas.Std.Result.ok
                                             (core.result.Result.Err e1, self8)
-                                      | some v9 =>
+                                      | some v11 =>
                                         let applied ←
                                           smallvec.SmallVec.new
                                             (ArrayT16.Insts.SmallvecArray
                                             nbe.V)
-                                        let v10 ← nbe.Engine.view e
-                                        let args ← nbe.View.args v10 sp
-                                        let v11 ← nbe.Engine.view e
-                                        let ctor_args ← nbe.View.args v11 csp
+                                        let v12 ← nbe.Engine.view e
+                                        let args ← nbe.View.args v12 sp
+                                        let v13 ← nbe.Engine.view e
+                                        let ctor_args ← nbe.View.args v13 csp
                                         let i10 ←
                                           lift (Std.Usize.wrapping_add params
                                             motives)
                                         let i11 ←
                                           lift (Std.Usize.wrapping_add i10
                                             minors)
-                                        let s8 ←
+                                        let s9 ←
                                           core.slice.index.Slice.index
                                             (core.slice.index.SliceIndexRangeToUsizeSlice
                                             nbe.V) args { «end» := i11 }
@@ -35022,12 +34830,12 @@ def nbe.Engine.iota_open
                                           smallvec.SmallVec.extend_from_slice
                                             (ArrayT16.Insts.SmallvecArray
                                             nbe.V) nbe.V.Insts.CoreMarkerCopy
-                                            applied s8
+                                            applied s9
                                         let i12 := Slice.len ctor_args
                                         let i13 ←
                                           lift (Std.Usize.wrapping_sub i12
                                             rule.nfields)
-                                        let s9 ←
+                                        let s10 ←
                                           core.slice.index.Slice.index
                                             (core.slice.index.SliceIndexRangeFromUsizeSlice
                                             nbe.V) ctor_args { start := i13 }
@@ -35035,11 +34843,11 @@ def nbe.Engine.iota_open
                                           smallvec.SmallVec.extend_from_slice
                                             (ArrayT16.Insts.SmallvecArray
                                             nbe.V) nbe.V.Insts.CoreMarkerCopy
-                                            applied1 s9
+                                            applied1 s10
                                         let i14 ←
                                           lift (Std.Usize.wrapping_add
                                             major_index 1#usize)
-                                        let s10 ←
+                                        let s11 ←
                                           core.slice.index.Slice.index
                                             (core.slice.index.SliceIndexRangeFromUsizeSlice
                                             nbe.V) args { start := i14 }
@@ -35047,20 +34855,20 @@ def nbe.Engine.iota_open
                                           smallvec.SmallVec.extend_from_slice
                                             (ArrayT16.Insts.SmallvecArray
                                             nbe.V) nbe.V.Insts.CoreMarkerCopy
-                                            applied2 s10
-                                        let s11 ←
+                                            applied2 s11
+                                        let s12 ←
                                           smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
                                             (ArrayT16.Insts.SmallvecArray
                                             nbe.V) applied3
-                                        let (r3, self8) ← rec34 e v9 s11
-                                        let r4 ←
+                                        let (r2, self8) ← rec31 e v11 s12
+                                        let r3 ←
                                           core.result.Result.map
                                             (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
-                                            nbe.V) r3 ()
-                                        _root_.Aeneas.Std.Result.ok (r4, self8)
-                                    | Sum.inr p2 =>
-                                      _root_.Aeneas.Std.Result.ok p2
-                              | Sum.inr p2 => _root_.Aeneas.Std.Result.ok p2
+                                            nbe.V) r2 ()
+                                        _root_.Aeneas.Std.Result.ok (r3, self8)
+                                    | Sum.inr p3 =>
+                                      _root_.Aeneas.Std.Result.ok p3
+                              | Sum.inr p3 => _root_.Aeneas.Std.Result.ok p3
                             | _ =>
                               _root_.Aeneas.Std.Result.ok
                                 (core.result.Result.Ok none, self6)
@@ -35076,9 +34884,8 @@ def nbe.Engine.iota_open
                   | _ =>
                     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none,
                       self5)
-                | Sum.inr p2 => _root_.Aeneas.Std.Result.ok p2
-              | core.result.Result.Err e =>
-                _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self4)
+                | Sum.inr p3 => _root_.Aeneas.Std.Result.ok p3
+              | Sum.inr p2 => _root_.Aeneas.Std.Result.ok p2
             | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
           | Sum.inr p => _root_.Aeneas.Std.Result.ok p
     | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
@@ -35086,23 +34893,23 @@ def nbe.Engine.iota_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::k_constructor]:
-    Source: 'src/nbe.rs', lines 4939:4-4963:5 -/
+    Source: 'src/nbe.rs', lines 4935:4-4959:5 -/
 def nbe.Engine.k_constructor_open
-  (rec34 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
+  (rec31 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (induct : Std.U32) (params : Std.Usize) (major : nbe.V) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec80 self major
+  let (r, self1) ← rec79 self major
   match r with
   | core.result.Result.Ok val =>
-    let (r1, self2) ← rec49 self1 val
+    let (r1, self2) ← rec48 self1 val
     match r1 with
     | core.result.Result.Ok val1 =>
       let v ← nbe.Engine.view self2
@@ -35146,13 +34953,13 @@ def nbe.Engine.k_constructor_open
                     let s3 ←
                       smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
                         (ArrayT8.Insts.SmallvecArray nbe.V) type_args
-                    let (r3, self5) ← rec34 self4 c s3
+                    let (r3, self5) ← rec31 self4 c s3
                     match r3 with
                     | core.result.Result.Ok val3 =>
-                      let (r4, self6) ← rec80 self5 val3
+                      let (r4, self6) ← rec79 self5 val3
                       match r4 with
                       | core.result.Result.Ok val4 =>
-                        let (r5, self7) ← rec115 self6 val4 val1
+                        let (r5, self7) ← rec114 self6 val4 val1
                         match r5 with
                         | core.result.Result.Ok val5 =>
                           if val5
@@ -35184,11 +34991,11 @@ def nbe.Engine.k_constructor_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::structure_eta]: loop 0:
-    Source: 'src/nbe.rs', lines 5065:8-5070:5 -/
+    Source: 'src/nbe.rs', lines 5061:8-5066:5 -/
 def nbe.Engine.structure_eta_loop_open
-  (rec36 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
+  (rec34 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
-  (rec65 : core.ops.range.Range Std.Usize → nbe.Engine → Std.U32 → nbe.V →
+  (rec64 : core.ops.range.Range Std.Usize → nbe.Engine → Std.U32 → nbe.V →
     smallvec.SmallVec (Array nbe.V 16#usize) nbe.V → Result (_root_.Sum
     (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize) nbe.V))
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -35204,34 +35011,34 @@ def nbe.Engine.structure_eta_loop_open
   | none => _root_.Aeneas.Std.Result.ok (Sum.inl (self, ctor_args))
   | some f =>
     let i ← lift (UScalar.cast .U32 f)
-    let (r, self1) ← rec36 self major induct i
+    let (r, self1) ← rec34 self major induct i
     match r with
     | core.result.Result.Ok val =>
       let ctor_args1 ←
         smallvec.SmallVec.push (ArrayT16.Insts.SmallvecArray nbe.V) ctor_args
           val
-      rec65 iter1 self1 induct major ctor_args1
+      rec64 iter1 self1 induct major ctor_args1
     | core.result.Result.Err _ =>
       _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::structure_eta]:
-    Source: 'src/nbe.rs', lines 4999:4-5070:5 -/
+    Source: 'src/nbe.rs', lines 4995:4-5066:5 -/
 def nbe.Engine.structure_eta_open
-  (rec34 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
+  (rec31 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec65 : core.ops.range.Range Std.Usize → nbe.Engine → Std.U32 → nbe.V →
+  (rec64 : core.ops.range.Range Std.Usize → nbe.Engine → Std.U32 → nbe.V →
     smallvec.SmallVec (Array nbe.V 16#usize) nbe.V → Result (_root_.Sum
     (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize) nbe.V))
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
-  (rec68 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
+  (rec67 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec96 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
+  (rec95 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (induct : Std.U32) (major : nbe.V) (single_rule : Bool) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -35252,7 +35059,7 @@ def nbe.Engine.structure_eta_open
         if b1
         then
           do
-          let (r, self1) ← rec85 self major
+          let (r, self1) ← rec84 self major
           match r with
           | core.result.Result.Ok val =>
             _root_.Aeneas.Std.Result.ok (Sum.inl (self1, val))
@@ -35260,7 +35067,7 @@ def nbe.Engine.structure_eta_open
             _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
         else
           do
-          let (r, self1) ← rec80 self major
+          let (r, self1) ← rec79 self major
           match r with
           | core.result.Result.Ok val =>
             _root_.Aeneas.Std.Result.ok (Sum.inl (self1, val))
@@ -35269,7 +35076,7 @@ def nbe.Engine.structure_eta_open
       match s with
       | Sum.inl p =>
         let (self1, ty) := p
-        let (r, self2) ← rec49 self1 ty
+        let (r, self2) ← rec48 self1 ty
         match r with
         | core.result.Result.Ok val =>
           let v3 ← nbe.Engine.view self2
@@ -35283,7 +35090,7 @@ def nbe.Engine.structure_eta_open
                 _root_.Aeneas.Std.Result.ok (core.result.Result.Ok major,
                   self2)
               else
-                let (r1, self3) ← rec96 self2 val
+                let (r1, self3) ← rec95 self2 val
                 match r1 with
                 | core.result.Result.Ok val1 =>
                   let (r2, self4) ← nbe.Engine.decl self3 induct
@@ -35414,7 +35221,7 @@ def nbe.Engine.structure_eta_open
                                                       major, self6))
                                                   else
                                                     let (r4, self7) ←
-                                                      rec68 self6 induct ls sp
+                                                      rec67 self6 induct ls sp
                                                     match r4 with
                                                     | core.result.Result.Ok
                                                       val4 =>
@@ -35464,7 +35271,7 @@ def nbe.Engine.structure_eta_open
                                     (smallvec.SmallVec (Array nbe.V 16#usize)
                                     nbe.V)) ((core.result.Result nbe.V
                                     nbe.Fail) × nbe.Engine) ←
-                                    rec65 { start := 0#usize, «end» := fields }
+                                    rec64 { start := 0#usize, «end» := fields }
                                       self8 induct major ctor_args1
                                   match s6 with
                                   | Sum.inl p1 =>
@@ -35473,7 +35280,7 @@ def nbe.Engine.structure_eta_open
                                       smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
                                         (ArrayT16.Insts.SmallvecArray nbe.V)
                                         ctor_args2
-                                    rec34 e c s7
+                                    rec31 e c s7
                                   | Sum.inr p1 =>
                                     _root_.Aeneas.Std.Result.ok p1
                                 | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
@@ -35503,18 +35310,18 @@ def nbe.Engine.structure_eta_open
   | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok major, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_only_structure]: loop 0:
-    Source: 'src/nbe.rs', lines 5083:8-5092:5 -/
+    Source: 'src/nbe.rs', lines 5079:8-5088:5 -/
 def nbe.Engine.proof_only_structure_loop_open
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec67 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → Std.Usize →
+  (rec66 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → Std.Usize →
     Result (_root_.Sum ((core.result.Result Bool nbe.Fail) × nbe.Engine)
     ((core.result.Result Bool nbe.Fail) × nbe.Engine × (core.ops.range.Range
     Std.Usize) × (core.ops.range.Range Std.Usize → core.ops.range.Range
     Std.Usize))))
-  (rec69 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
+  (rec68 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (ty : nbe.V)
   (start : Std.Usize) :
@@ -35527,23 +35334,23 @@ def nbe.Engine.proof_only_structure_loop_open
     core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
   match o with
   | none =>
-    let (r, self1) ← rec69 self ty
+    let (r, self1) ← rec68 self ty
     _root_.Aeneas.Std.Result.ok (Sum.inl (r, self1))
   | some i =>
     let i1 ← lift (Std.Usize.wrapping_add start i)
     let a ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V)
         self.s.spine_args i1
-    let (r, self1) ← rec49 self ty
+    let (r, self1) ← rec48 self ty
     match r with
     | core.result.Result.Ok val =>
       let v ← nbe.Engine.view self1
       let b ← nbe.View.is_pi v val
       if b
       then
-        let (r1, self2) ← rec42 self1 val a
+        let (r1, self2) ← rec41 self1 val a
         match r1 with
-        | core.result.Result.Ok val1 => rec67 iter1 self2 val1 start
+        | core.result.Result.Ok val1 => rec66 iter1 self2 val1 start
         | core.result.Result.Err e =>
           _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
             self2, iter1, fun r2 => r2))
@@ -35555,14 +35362,14 @@ def nbe.Engine.proof_only_structure_loop_open
         iter1, fun r1 => r1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_only_structure]:
-    Source: 'src/nbe.rs', lines 5074:4-5092:5 -/
+    Source: 'src/nbe.rs', lines 5070:4-5088:5 -/
 def nbe.Engine.proof_only_structure_open
-  (rec67 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → Std.Usize →
+  (rec66 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → Std.Usize →
     Result (_root_.Sum ((core.result.Result Bool nbe.Fail) × nbe.Engine)
     ((core.result.Result Bool nbe.Fail) × nbe.Engine × (core.ops.range.Range
     Std.Usize) × (core.ops.range.Range Std.Usize → core.ops.range.Range
     Std.Usize))))
-  (rec78 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
+  (rec77 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (induct : Std.U32) (ls : nbe.List) (sp : Std.U32) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -35575,7 +35382,7 @@ def nbe.Engine.proof_only_structure_open
       let i ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.U32)
           ctors 0#usize
-      let (r1, self2) ← rec78 self1 i ls
+      let (r1, self2) ← rec77 self1 i ls
       match r1 with
       | core.result.Result.Ok val1 =>
         let i1 ← lift (UScalar.cast .Usize sp)
@@ -35587,7 +35394,7 @@ def nbe.Engine.proof_only_structure_open
           ((core.result.Result Bool nbe.Fail) × nbe.Engine ×
           (core.ops.range.Range Std.Usize) × (core.ops.range.Range Std.Usize →
           core.ops.range.Range Std.Usize)) ←
-          rec67 { start := 0#usize, «end» := params } self2 val1 start
+          rec66 { start := 0#usize, «end» := params } self2 val1 start
         match s1 with
         | Sum.inl p => _root_.Aeneas.Std.Result.ok p
         | Sum.inr t =>
@@ -35600,37 +35407,37 @@ def nbe.Engine.proof_only_structure_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs]:
-    Source: 'src/nbe.rs', lines 5096:4-5112:5 -/
+    Source: 'src/nbe.rs', lines 5092:4-5108:5 -/
 def nbe.Engine.fields_are_proofs_open
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec70 : nbe.Engine.fields_are_proofs.closure → (nbe.Engine × nbe.V) → Result
+  (rec69 : nbe.Engine.fields_are_proofs.closure → (nbe.Engine × nbe.V) → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine))
-  (rec96 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
+  (rec95 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (ty : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec49 self ty
+  let (r, self1) ← rec48 self ty
   match r with
   | core.result.Result.Ok val =>
     let v ← nbe.Engine.view self1
     let b ← nbe.View.is_pi v val
     if b
     then
-      let (r1, self2) ← rec37 self1 val
+      let (r1, self2) ← rec36 self1 val
       match r1 with
       | core.result.Result.Ok val1 =>
-        let (r2, self3) ← rec96 self2 val1
+        let (r2, self3) ← rec95 self2 val1
         match r2 with
         | core.result.Result.Ok val2 =>
           if val2
           then
             nbe.Engine.under
               ({
-                call_once := rec70
+                call_once := rec69
                 } :
                 core.ops.function.FnOnce
                 nbe.Engine.fields_are_proofs.closure
@@ -35664,34 +35471,34 @@ def nbe.Engine.fields_are_proofs_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5108:24-5111:9 -/
+    Source: 'src/nbe.rs', lines 5104:24-5107:9 -/
 def
   nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec69 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
+  (rec68 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))
   (c : nbe.Engine.fields_are_proofs.closure)
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   := do
   let (e, x) := tupled_args
-  let (r, en) ← rec42 e c x
+  let (r, en) ← rec41 e c x
   match r with
-  | core.result.Result.Ok val => rec69 en val
+  | core.result.Result.Ok val => rec68 en val
   | core.result.Result.Err e1 =>
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_premise]: loop 0:
-    Source: 'src/nbe.rs', lines 5132:8-5144:5 -/
+    Source: 'src/nbe.rs', lines 5128:8-5140:5 -/
 def nbe.Engine.major_premise_loop_open
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec71 : Slice nbe.V → core.iter.adapters.enumerate.Enumerate
+  (rec70 : Slice nbe.V → core.iter.adapters.enumerate.Enumerate
     (core.slice.iter.Iter nbe.V) → nbe.Engine → Std.U32 → nbe.List → nbe.V →
     Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
@@ -35706,14 +35513,14 @@ def nbe.Engine.major_premise_loop_open
       (core.iter.traits.iterator.IteratorSliceIter nbe.V) iter
   match o with
   | none =>
-    let (r, self1) ← rec49 self ty
+    let (r, self1) ← rec48 self ty
     match r with
     | core.result.Result.Ok val =>
       let v ← nbe.Engine.view self1
       let b ← nbe.View.is_pi v val
       if b
       then
-        let (r1, self2) ← rec37 self1 val
+        let (r1, self2) ← rec36 self1 val
         _root_.Aeneas.Std.Result.ok (Sum.inl (r1, self2))
       else
         let (f, self2) ←
@@ -35723,17 +35530,17 @@ def nbe.Engine.major_premise_loop_open
       _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
   | some p =>
     let (position, a) := p
-    let (r, self1) ← rec49 self ty
+    let (r, self1) ← rec48 self ty
     match r with
     | core.result.Result.Ok val =>
       let v ← nbe.Engine.view self1
       let b ← nbe.View.is_pi v val
       if b
       then
-        let (r1, self2) ← rec42 self1 val a
+        let (r1, self2) ← rec41 self1 val a
         match r1 with
         | core.result.Result.Ok val1 =>
-          rec71 «prefix» iter1 self2 n levels val1
+          rec70 «prefix» iter1 self2 n levels val1
         | core.result.Result.Err _ =>
           _root_.Aeneas.Std.Result.ok (Sum.inr (r1, self2))
       else
@@ -35747,19 +35554,19 @@ def nbe.Engine.major_premise_loop_open
       _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_premise]:
-    Source: 'src/nbe.rs', lines 5130:4-5144:5 -/
+    Source: 'src/nbe.rs', lines 5126:4-5140:5 -/
 def nbe.Engine.major_premise_open
-  (rec71 : Slice nbe.V → core.iter.adapters.enumerate.Enumerate
+  (rec70 : Slice nbe.V → core.iter.adapters.enumerate.Enumerate
     (core.slice.iter.Iter nbe.V) → nbe.Engine → Std.U32 → nbe.List → nbe.V →
     Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
-  (rec78 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
+  (rec77 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List)
   («prefix» : Slice nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec78 self n levels
+  let (r, self1) ← rec77 self n levels
   match r with
   | core.result.Result.Ok val =>
     let i ← core.slice.Slice.iter «prefix»
@@ -35768,20 +35575,20 @@ def nbe.Engine.major_premise_open
         (core.iter.traits.iterator.IteratorSliceIter nbe.V) i
     let s : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
       ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) ←
-      rec71 «prefix» iter self1 n levels val
+      rec70 «prefix» iter self1 n levels val
     match s with
     | Sum.inl p => _root_.Aeneas.Std.Result.ok p
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constructor_of_family]: loop 0:
-    Source: 'src/nbe.rs', lines 5172:8-5179:5 -/
+    Source: 'src/nbe.rs', lines 5168:8-5175:5 -/
 def nbe.Engine.constructor_of_family_loop_open
-  (rec73 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
+  (rec72 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
     → Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize))))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (cs : Std.Usize)
   (es : Std.Usize) :
@@ -35802,22 +35609,22 @@ def nbe.Engine.constructor_of_family_loop_open
     let ea ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V)
         self.s.spine_args i2
-    let (r, self1) ← rec115 self ca ea
+    let (r, self1) ← rec114 self ca ea
     match r with
     | core.result.Result.Ok val =>
       if val
-      then rec73 iter1 self1 cs es
+      then rec72 iter1 self1 cs es
       else
         _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1, iter1, fun r1 => r1))
     | core.result.Result.Err _ =>
       _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1, iter1, fun r1 => r1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constructor_of_family]:
-    Source: 'src/nbe.rs', lines 5150:4-5179:5 -/
+    Source: 'src/nbe.rs', lines 5146:4-5175:5 -/
 def nbe.Engine.constructor_of_family_open
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec73 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
+  (rec72 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
     → Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize))))
@@ -35825,7 +35632,7 @@ def nbe.Engine.constructor_of_family_open
   (params : Std.Usize) (expected : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec49 self expected
+  let (r, self1) ← rec48 self expected
   match r with
   | core.result.Result.Ok val =>
     let v ← nbe.Engine.view self1
@@ -35860,7 +35667,7 @@ def nbe.Engine.constructor_of_family_open
                 nbe.Fail) × nbe.Engine × (core.ops.range.Range Std.Usize) ×
                 (core.ops.range.Range Std.Usize → core.ops.range.Range
                 Std.Usize)) ←
-                rec73 { start := 0#usize, «end» := params } self2 cs es
+                rec72 { start := 0#usize, «end» := params } self2 cs es
               match s2 with
               | Sum.inl e =>
                 _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true, e)
@@ -35875,13 +35682,13 @@ def nbe.Engine.constructor_of_family_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_family_instance]: loop 0:
-    Source: 'src/nbe.rs', lines 5199:8-5206:5 -/
+    Source: 'src/nbe.rs', lines 5195:8-5202:5 -/
 def nbe.Engine.same_family_instance_loop_open
-  (rec75 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
+  (rec74 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
     → Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize))))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (as_ : Std.Usize)
   (es : Std.Usize) :
@@ -35902,32 +35709,32 @@ def nbe.Engine.same_family_instance_loop_open
     let e ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V)
         self.s.spine_args i2
-    let (r, self1) ← rec115 self a e
+    let (r, self1) ← rec114 self a e
     match r with
     | core.result.Result.Ok val =>
       if val
-      then rec75 iter1 self1 as_ es
+      then rec74 iter1 self1 as_ es
       else
         _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1, iter1, fun r1 => r1))
     | core.result.Result.Err _ =>
       _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1, iter1, fun r1 => r1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_family_instance]:
-    Source: 'src/nbe.rs', lines 5180:4-5206:5 -/
+    Source: 'src/nbe.rs', lines 5176:4-5202:5 -/
 def nbe.Engine.same_family_instance_open
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec75 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
+  (rec74 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
     → Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize))))
   (self : nbe.Engine) (actual : nbe.V) (expected : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec49 self actual
+  let (r, self1) ← rec48 self actual
   match r with
   | core.result.Result.Ok val =>
-    let (r1, self2) ← rec49 self1 expected
+    let (r1, self2) ← rec48 self1 expected
     match r1 with
     | core.result.Result.Ok val1 =>
       let v ← nbe.Engine.view self2
@@ -35981,7 +35788,7 @@ def nbe.Engine.same_family_instance_open
                       nbe.Fail) × nbe.Engine × (core.ops.range.Range Std.Usize)
                       × (core.ops.range.Range Std.Usize → core.ops.range.Range
                       Std.Usize)) ←
-                      rec75 { start := 0#usize, «end» := len } self3 as_ es
+                      rec74 { start := 0#usize, «end» := len } self3 as_ es
                     match s3 with
                     | Sum.inl e =>
                       _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true,
@@ -36004,19 +35811,19 @@ def nbe.Engine.same_family_instance_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quot]:
-    Source: 'src/nbe.rs', lines 5211:4-5267:5 -/
+    Source: 'src/nbe.rs', lines 5207:4-5263:5 -/
 def nbe.Engine.quot_open
-  (rec34 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
+  (rec31 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec72 : nbe.Engine → Std.U32 → nbe.List → Slice nbe.V → Result
+  (rec71 : nbe.Engine → Std.U32 → nbe.List → Slice nbe.V → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec76 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec75 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
@@ -36036,7 +35843,7 @@ def nbe.Engine.quot_open
     let v2 ← nbe.Engine.view self
     let s ← nbe.View.args v2 sp
     let major ← Slice.index_usize s major_index
-    let (r, self1) ← rec49 self major
+    let (r, self1) ← rec48 self major
     match r with
     | core.result.Result.Ok val =>
       let v3 ← nbe.Engine.view self1
@@ -36106,12 +35913,12 @@ def nbe.Engine.quot_open
                         if level_agrees
                         then
                           do
-                          let (r1, self3) ← rec115 self2 mtype arg0
+                          let (r1, self3) ← rec114 self2 mtype arg0
                           match r1 with
                           | core.result.Result.Ok val1 =>
                             if val1
                             then
-                              let (r2, self4) ← rec115 self3 mrel arg1
+                              let (r2, self4) ← rec114 self3 mrel arg1
                               match r2 with
                               | core.result.Result.Ok val2 =>
                                 _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
@@ -36156,13 +35963,13 @@ def nbe.Engine.quot_open
                   let s7 ←
                     smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
                       (ArrayT8.Insts.SmallvecArray nbe.V) «prefix»
-                  let (r1, self2) ← rec72 { self1 with s := s4 } n levels s7
+                  let (r1, self2) ← rec71 { self1 with s := s4 } n levels s7
                   match r1 with
                   | core.result.Result.Ok val1 =>
-                    let (r2, self3) ← rec85 self2 val
+                    let (r2, self3) ← rec84 self2 val
                     match r2 with
                     | core.result.Result.Ok val2 =>
-                      let (r3, self4) ← rec76 self3 val2 val1
+                      let (r3, self4) ← rec75 self3 val2 val1
                       match r3 with
                       | core.result.Result.Ok val3 =>
                         _root_.Aeneas.Std.Result.ok (Sum.inl (self4, val3))
@@ -36213,7 +36020,7 @@ def nbe.Engine.quot_open
                   let s8 ←
                     smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
                       (ArrayT8.Insts.SmallvecArray nbe.V) applied2
-                  let (r1, self3) ← rec34 self2 f s8
+                  let (r1, self3) ← rec31 self2 f s8
                   let r2 ←
                     core.result.Result.map
                       (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
@@ -36233,7 +36040,7 @@ def nbe.Engine.quot_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::const_type]:
-    Source: 'src/nbe.rs', lines 5271:4-5291:5 -/
+    Source: 'src/nbe.rs', lines 5267:4-5287:5 -/
 def nbe.Engine.const_type_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -36297,13 +36104,13 @@ def nbe.Engine.const_type_open
   | some v => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::head_type]:
-    Source: 'src/nbe.rs', lines 5293:4-5303:5 -/
+    Source: 'src/nbe.rs', lines 5289:4-5300:5 -/
 def nbe.Engine.head_type_open
-  (rec78 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
+  (rec77 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec101 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool → Result
+  (rec100 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (h : nbe.Head) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -36318,22 +36125,23 @@ def nbe.Engine.head_type_open
         self.s.locals i
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok li.ty, self)
   | nbe.Head.Proj n i s =>
-    let (r, self1) ← rec80 self s
+    let (r, self1) ← rec79 self s
     match r with
-    | core.result.Result.Ok val => rec101 self1 s val n i false
+    | core.result.Result.Ok val => rec100 self1 s val n i false
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
-  | nbe.Head.Const n levels _ => rec78 self n levels
+  | nbe.Head.Stuck f => rec79 self f
+  | nbe.Head.Const n levels _ => rec77 self n levels
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type]:
-    Source: 'src/nbe.rs', lines 5306:4-5339:5 -/
+    Source: 'src/nbe.rs', lines 5303:4-5336:5 -/
 def nbe.Engine.value_type_open
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec79 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
+  (rec78 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine))
-  (rec81 : nbe.Engine.value_type.closure → nbe.Engine → Result
+  (rec80 : nbe.Engine.value_type.closure → nbe.Engine → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec93 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
+  (rec92 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -36353,7 +36161,7 @@ def nbe.Engine.value_type_open
         if b
         then _root_.Aeneas.Std.Result.ok (Sum.inl h)
         else
-          let (r, self1) ← rec79 self h
+          let (r, self1) ← rec78 self h
           _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
       | _ => _root_.Aeneas.Std.Result.ok (Sum.inl h)
     match s with
@@ -36364,7 +36172,7 @@ def nbe.Engine.value_type_open
         let (r, self1) ←
           nbe.Engine.guarded
             ({
-              call_once := rec81
+              call_once := rec80
               } :
               core.ops.function.FnOnce
               nbe.Engine.value_type.closure
@@ -36382,7 +36190,7 @@ def nbe.Engine.value_type_open
       | some t => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok t, self)
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
   | nbe.Val.Lam _ env1 body =>
-    let (r, self1) ← rec37 self v
+    let (r, self1) ← rec36 self v
     match r with
     | core.result.Result.Ok val =>
       let (v3, self2) ← nbe.Engine.push self1 (nbe.Val.LamType val env1 body)
@@ -36418,7 +36226,7 @@ def nbe.Engine.value_type_open
       nbe.Engine.fail_str self (toStr "an unused argument was used")
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self1)
   | _ =>
-    let (r, self1) ← rec93 self v
+    let (r, self1) ← rec92 self v
     match r with
     | core.result.Result.Ok val =>
       let (v3, self2) ← nbe.Engine.sort self1 val
@@ -36427,37 +36235,37 @@ def nbe.Engine.value_type_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5334:37-5334:69 -/
+    Source: 'src/nbe.rs', lines 5331:37-5331:69 -/
 def
   nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
-  (rec83 : nbe.Engine → nbe.Head → Std.U32 → Bool → Result ((core.result.Result
+  (rec82 : nbe.Engine → nbe.Head → Std.U32 → Bool → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.value_type.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
   let (h, i) := c
-  rec83 tupled_args h i false
+  rec82 tupled_args h i false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::spine_type]: loop 0:
-    Source: 'src/nbe.rs', lines 5353:8-5381:5 -/
+    Source: 'src/nbe.rs', lines 5350:8-5378:5 -/
 def nbe.Engine.spine_type_loop_open
-  (rec38 : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec37 : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec39 : nbe.Engine → nbe.Ty → Result ((core.result.Result (Option nbe.Pi)
+  (rec38 : nbe.Engine → nbe.Ty → Result ((core.result.Result (Option nbe.Pi)
     nbe.Fail) × nbe.Engine))
-  (rec40 : nbe.Engine → nbe.Pi → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec39 : nbe.Engine → nbe.Pi → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec41 : nbe.Engine → nbe.Pi → nbe.V → Result ((core.result.Result nbe.Ty
+  (rec40 : nbe.Engine → nbe.Pi → nbe.V → Result ((core.result.Result nbe.Ty
     nbe.Fail) × nbe.Engine))
-  (rec82 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.Head → Std.U32 →
+  (rec81 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.Head → Std.U32 →
     Bool → nbe.V → Std.U32 → Std.U32 → Std.Usize → Std.Usize → nbe.Ty → Slice
     scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
     env.DeclMeta → env.Environment → synthetic.Context → env.Environment →
     synthetic.Context → Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (h : nbe.Head)
   (sp : Std.U32) (check1 : Bool) (t : nbe.V) (start : Std.U32) (len : Std.U32)
@@ -36472,14 +36280,14 @@ def nbe.Engine.spine_type_loop_open
     core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
   match o with
   | none =>
-    let (r, self1) ← rec38 self ty
+    let (r, self1) ← rec37 self ty
     _root_.Aeneas.Std.Result.ok (Sum.inl (r, self1))
   | some position =>
     let i ← lift (Std.Usize.wrapping_add start1 position)
     let a ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V)
         self.s.spine_args i
-    let (r, self1) ← rec39 self ty
+    let (r, self1) ← rec38 self ty
     let s3 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
       (nbe.Engine × nbe.Head × Std.U32 × Bool × nbe.V × Std.U32 × Std.U32 ×
       Std.Usize × Std.Usize × nbe.Ty × (core.ops.range.Range Std.Usize) ×
@@ -36520,13 +36328,13 @@ def nbe.Engine.spine_type_loop_open
             if check1
             then
               do
-              let (r1, self2) ← rec40 self1 pi
+              let (r1, self2) ← rec39 self1 pi
               match r1 with
               | core.result.Result.Ok val1 =>
-                let (r2, self3) ← rec85 self2 a
+                let (r2, self3) ← rec84 self2 a
                 match r2 with
                 | core.result.Result.Ok val2 =>
-                  let (r3, self4) ← rec115 self3 val1 val2
+                  let (r3, self4) ← rec114 self3 val1 val2
                   let s5 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × _)
                     _ ←
                     match r3 with
@@ -36576,7 +36384,7 @@ def nbe.Engine.spine_type_loop_open
             | Sum.inl t1 =>
               do
               let (self2, iter2, pi1) := t1
-              let (r1, self3) ← rec41 self2 pi1 a
+              let (r1, self3) ← rec40 self2 pi1 a
               match r1 with
               | core.result.Result.Ok val1 =>
                 _root_.Aeneas.Std.Result.ok (Sum.inr (self3, h, sp, check1, t,
@@ -36598,20 +36406,20 @@ def nbe.Engine.spine_type_loop_open
       let (e2, h1, i1, b, v, i2, i3, i4, i5, t2, r1, s4, s5, s6, e3, c2, e4,
         c3) :=
         t1
-      rec82 r1 e2 h1 i1 b v i2 i3 i4 i5 t2 s4 s5 s6 e3 c2 e4 c3
+      rec81 r1 e2 h1 i1 b v i2 i3 i4 i5 t2 s4 s5 s6 e3 c2 e4 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::spine_type]:
-    Source: 'src/nbe.rs', lines 5343:4-5381:5 -/
+    Source: 'src/nbe.rs', lines 5340:4-5378:5 -/
 def nbe.Engine.spine_type_open
-  (rec79 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
+  (rec78 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine))
-  (rec82 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.Head → Std.U32 →
+  (rec81 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.Head → Std.U32 →
     Bool → nbe.V → Std.U32 → Std.U32 → Std.Usize → Std.Usize → nbe.Ty → Slice
     scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
     env.DeclMeta → env.Environment → synthetic.Context → env.Environment →
     synthetic.Context → Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
-  (rec84 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
+  (rec83 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine))
   (self : nbe.Engine) (h : nbe.Head) (sp : Std.U32) (check1 : Bool) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -36620,7 +36428,7 @@ def nbe.Engine.spine_type_open
     if check1
     then
       do
-      let (r, self1) ← rec84 self h
+      let (r, self1) ← rec83 self h
       match r with
       | core.result.Result.Ok val =>
         _root_.Aeneas.Std.Result.ok (Sum.inl (self1, val, self.env,
@@ -36629,7 +36437,7 @@ def nbe.Engine.spine_type_open
         _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
     else
       do
-      let (r, self1) ← rec79 self h
+      let (r, self1) ← rec78 self h
       match r with
       | core.result.Result.Ok val =>
         _root_.Aeneas.Std.Result.ok (Sum.inl (self1, val, self.env,
@@ -36647,7 +36455,7 @@ def nbe.Engine.spine_type_open
     let len ← lift (UScalar.cast .Usize s1.len)
     let s2 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
       ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) ←
-      rec82 { start := 0#usize, «end» := len } self1 h sp check1 t1 s1.start
+      rec81 { start := 0#usize, «end» := len } self1 h sp check1 t1 s1.start
         s1.len start len (nbe.Ty.Value t1) self1.packed self1.extra
         self1.decl_meta self1.env self1.context e c
     match s2 with
@@ -36656,35 +36464,36 @@ def nbe.Engine.spine_type_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_head_type]:
-    Source: 'src/nbe.rs', lines 5383:4-5393:5 -/
+    Source: 'src/nbe.rs', lines 5380:4-5391:5 -/
 def nbe.Engine.checked_head_type_open
-  (rec79 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
+  (rec78 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec101 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool → Result
+  (rec100 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (h : nbe.Head) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
   match h with
   | nbe.Head.Proj n i s =>
-    let (r, self1) ← rec85 self s
+    let (r, self1) ← rec84 self s
     match r with
-    | core.result.Result.Ok val => rec101 self1 s val n i true
+    | core.result.Result.Ok val => rec100 self1 s val n i true
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
+  | nbe.Head.Stuck f => rec84 self f
   | nbe.Head.Const n levels _ =>
     let (r, self1) ← nbe.Engine.check_constant self n levels
     match r with
-    | core.result.Result.Ok _ => rec79 self1 h
+    | core.result.Result.Ok _ => rec78 self1 h
     | core.result.Result.Err e =>
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
-  | _ => rec79 self h
+  | _ => rec78 self h
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type]:
-    Source: 'src/nbe.rs', lines 5437:4-5494:5 -/
+    Source: 'src/nbe.rs', lines 5435:4-5492:5 -/
 def nbe.Engine.checked_type_open
-  (rec86 : nbe.Engine.checked_type.closure → nbe.Engine → Result
+  (rec85 : nbe.Engine.checked_type.closure → nbe.Engine → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -36696,7 +36505,7 @@ def nbe.Engine.checked_type_open
     let (r, self1) ←
       nbe.Engine.guarded
         ({
-          call_once := rec86
+          call_once := rec85
           } :
           core.ops.function.FnOnce
           nbe.Engine.checked_type.closure
@@ -36715,28 +36524,28 @@ def nbe.Engine.checked_type_open
   | some t => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok t, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5441:29-5491:9 -/
+    Source: 'src/nbe.rs', lines 5439:29-5489:9 -/
 def
   nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once_open
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec83 : nbe.Engine → nbe.Head → Std.U32 → Bool → Result ((core.result.Result
+  (rec82 : nbe.Engine → nbe.Head → Std.U32 → Bool → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec87 : nbe.Engine.checked_type.closure.closure' → (nbe.Engine × nbe.V) →
+  (rec86 : nbe.Engine.checked_type.closure.closure' → (nbe.Engine × nbe.V) →
     Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec88 : nbe.Engine.checked_type.closure.closure_1 → (nbe.Engine × nbe.V) →
+  (rec87 : nbe.Engine.checked_type.closure.closure_1 → (nbe.Engine × nbe.V) →
     Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
-  (rec89 : nbe.Engine.checked_type.closure.closure_2 → (nbe.Engine × nbe.V) →
+  (rec88 : nbe.Engine.checked_type.closure.closure_2 → (nbe.Engine × nbe.V) →
     Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
-  (rec90 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
+  (rec89 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
     nbe.Fail) × nbe.Engine))
-  (rec91 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
+  (rec90 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
     ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.checked_type.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -36744,21 +36553,21 @@ def
   let v ← nbe.Engine.view tupled_args
   let v1 ← nbe.View.val v c
   match v1 with
-  | nbe.Val.Neutral h sp => rec83 tupled_args h sp true
+  | nbe.Val.Neutral h sp => rec82 tupled_args h sp true
   | nbe.Val.Lam dom env1 body =>
-    let (r, en) ← rec102 tupled_args true env1 dom
+    let (r, en) ← rec101 tupled_args true env1 dom
     match r with
     | core.result.Result.Ok val =>
-      let (r1, en1) ← rec91 en val env1 dom
+      let (r1, en1) ← rec90 en val env1 dom
       match r1 with
       | core.result.Result.Ok _ =>
-        let (r2, en2) ← rec37 en1 c
+        let (r2, en2) ← rec36 en1 c
         match r2 with
         | core.result.Result.Ok val1 =>
           let (r3, en3) ←
             nbe.Engine.under
               ({
-                call_once := rec87
+                call_once := rec86
                 } :
                 core.ops.function.FnOnce
                 nbe.Engine.checked_type.closure.closure'
@@ -36782,19 +36591,19 @@ def
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en1)
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, en)
   | nbe.Val.Pi dom env1 body =>
-    let (r, en) ← rec102 tupled_args true env1 dom
+    let (r, en) ← rec101 tupled_args true env1 dom
     match r with
     | core.result.Result.Ok val =>
-      let (r1, en1) ← rec91 en val env1 dom
+      let (r1, en1) ← rec90 en val env1 dom
       match r1 with
       | core.result.Result.Ok val1 =>
-        let (r2, en2) ← rec37 en1 c
+        let (r2, en2) ← rec36 en1 c
         match r2 with
         | core.result.Result.Ok val2 =>
           let (r3, en3) ←
             nbe.Engine.under
               ({
-                call_once := rec88
+                call_once := rec87
                 } :
                 core.ops.function.FnOnce
                 nbe.Engine.checked_type.closure.closure_1
@@ -36820,16 +36629,16 @@ def
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en1)
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, en)
   | nbe.Val.LamType dom _ _ =>
-    let (r, en) ← rec85 tupled_args dom
+    let (r, en) ← rec84 tupled_args dom
     match r with
     | core.result.Result.Ok val =>
-      let (r1, en1) ← rec90 en val dom
+      let (r1, en1) ← rec89 en val dom
       match r1 with
       | core.result.Result.Ok val1 =>
         let (r2, en2) ←
           nbe.Engine.under
             ({
-              call_once := rec89
+              call_once := rec88
               } :
               core.ops.function.FnOnce
               nbe.Engine.checked_type.closure.closure_2
@@ -36856,7 +36665,7 @@ def
     let s := alloc.vec.Vec.deref tupled_args.params
     let b ← term.Universes.level_allowed tupled_args.s.u l s
     if b
-    then rec80 tupled_args c
+    then rec79 tupled_args c
     else
       let s1 := alloc.vec.Vec.deref tupled_args.params
       let err ←
@@ -36865,7 +36674,7 @@ def
         nbe.Engine.fail (core.convert.IntoFrom
           nbe.Failure.Insts.CoreConvertFromErrorDiagnostic) tupled_args err
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, tupled_args1)
-  | nbe.Val.Nat _ => rec80 tupled_args c
+  | nbe.Val.Nat _ => rec79 tupled_args c
   | nbe.Val.Str _ => nbe.Engine.string_type tupled_args
   | nbe.Val.Unused =>
     let (f, tupled_args1) ←
@@ -36873,10 +36682,10 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, tupled_args1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5461:29-5464:17 -/
+    Source: 'src/nbe.rs', lines 5459:29-5462:17 -/
 def
   nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.checked_type.closure.closure')
   (tupled_args : (nbe.Engine × nbe.V)) :
@@ -36885,15 +36694,15 @@ def
   let (ei, i) := c
   let (e, x) := tupled_args
   let (inner, en) ← nbe.Engine.extend e ei x
-  rec102 en true inner i
+  rec101 en true inner i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5471:38-5475:17 -/
+    Source: 'src/nbe.rs', lines 5469:38-5473:17 -/
 def
   nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once_open
-  (rec91 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
+  (rec90 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
     ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.checked_type.closure.closure_1)
   (tupled_args : (nbe.Engine × nbe.V)) :
@@ -36902,47 +36711,47 @@ def
   let (ei, i) := c
   let (e, x) := tupled_args
   let (inner, en) ← nbe.Engine.extend e ei x
-  let (r, en1) ← rec102 en true inner i
+  let (r, en1) ← rec101 en true inner i
   match r with
-  | core.result.Result.Ok val => rec91 en1 val inner i
+  | core.result.Result.Ok val => rec90 en1 val inner i
   | core.result.Result.Err e1 =>
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5482:39-5486:17 -/
+    Source: 'src/nbe.rs', lines 5480:39-5484:17 -/
 def
   nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec90 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
+  (rec89 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
     nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.checked_type.closure.closure_2)
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   := do
   let (e, x) := tupled_args
-  let (r, en) ← rec42 e c x
+  let (r, en) ← rec41 e c x
   match r with
   | core.result.Result.Ok val =>
-    let (r1, en1) ← rec85 en val
+    let (r1, en1) ← rec84 en val
     match r1 with
-    | core.result.Result.Ok val1 => rec90 en1 val1 val
+    | core.result.Result.Ok val1 => rec89 en1 val1 val
     | core.result.Result.Err e1 =>
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en1)
   | core.result.Result.Err e1 =>
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_sort_level]:
-    Source: 'src/nbe.rs', lines 5504:4-5514:5 -/
+    Source: 'src/nbe.rs', lines 5502:4-5512:5 -/
 def nbe.Engine.value_sort_level_open
-  (rec92 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
+  (rec91 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (ty : nbe.V) (source : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec92 self ty
+  let (r, self1) ← rec91 self ty
   match r with
   | core.result.Result.Ok _ => _root_.Aeneas.Std.Result.ok (r, self1)
   | core.result.Result.Err _ =>
@@ -36955,14 +36764,14 @@ def nbe.Engine.value_sort_level_open
     else _root_.Aeneas.Std.Result.ok (core.result.Result.Err (), self2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::source_sort_level]:
-    Source: 'src/nbe.rs', lines 5517:4-5529:5 -/
+    Source: 'src/nbe.rs', lines 5515:4-5527:5 -/
 def nbe.Engine.source_sort_level_open
-  (rec92 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
+  (rec91 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (t : nbe.V) (env1 : nbe.EnvId) (source : Std.U32) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec92 self t
+  let (r, self1) ← rec91 self t
   match r with
   | core.result.Result.Ok _ => _root_.Aeneas.Std.Result.ok (r, self1)
   | core.result.Result.Err _ =>
@@ -36978,14 +36787,14 @@ def nbe.Engine.source_sort_level_open
     else _root_.Aeneas.Std.Result.ok (core.result.Result.Err (), self2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sort_level]:
-    Source: 'src/nbe.rs', lines 5531:4-5537:5 -/
+    Source: 'src/nbe.rs', lines 5529:4-5535:5 -/
 def nbe.Engine.sort_level_open
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
   (self : nbe.Engine) (t : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec49 self t
+  let (r, self1) ← rec48 self t
   match r with
   | core.result.Result.Ok val =>
     let v ← nbe.Engine.view self1
@@ -37000,16 +36809,16 @@ def nbe.Engine.sort_level_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level]:
-    Source: 'src/nbe.rs', lines 5540:4-5561:5 -/
+    Source: 'src/nbe.rs', lines 5538:4-5559:5 -/
 def nbe.Engine.type_level_open
-  (rec94 : nbe.Engine.type_level.closure → nbe.Engine → Result
+  (rec93 : nbe.Engine.type_level.closure → nbe.Engine → Result
     ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (ty : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   := do
   nbe.Engine.guarded
     ({
-      call_once := rec94
+      call_once := rec93
       } :
       core.ops.function.FnOnce
       nbe.Engine.type_level.closure
@@ -37021,47 +36830,47 @@ def nbe.Engine.type_level_open
       nbe.Engine)) self ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5541:21-5560:9 -/
+    Source: 'src/nbe.rs', lines 5539:21-5558:9 -/
 def
   nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_open
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec90 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
+  (rec89 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
     nbe.Fail) × nbe.Engine))
-  (rec93 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
+  (rec92 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
     nbe.Engine))
-  (rec95 : nbe.Engine.type_level.closure.closure' → (nbe.Engine × nbe.V) →
+  (rec94 : nbe.Engine.type_level.closure.closure' → (nbe.Engine × nbe.V) →
     Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.type_level.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   := do
-  let (r, en) ← rec49 tupled_args c
+  let (r, en) ← rec48 tupled_args c
   match r with
   | core.result.Result.Ok val =>
     let v ← nbe.Engine.view en
     let v1 ← nbe.View.val v val
     match v1 with
     | nbe.Val.Neutral _ _ =>
-      let (r1, en1) ← rec80 en val
+      let (r1, en1) ← rec79 en val
       match r1 with
-      | core.result.Result.Ok val1 => rec90 en1 val1 val
+      | core.result.Result.Ok val1 => rec89 en1 val1 val
       | core.result.Result.Err e =>
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en1)
     | nbe.Val.Pi _ _ _ =>
-      let (r1, en1) ← rec37 en val
+      let (r1, en1) ← rec36 en val
       match r1 with
       | core.result.Result.Ok val1 =>
-        let (r2, en2) ← rec93 en1 val1
+        let (r2, en2) ← rec92 en1 val1
         match r2 with
         | core.result.Result.Ok val2 =>
           let (r3, en3) ←
             nbe.Engine.under
               ({
-                call_once := rec95
+                call_once := rec94
                 } :
                 core.ops.function.FnOnce
                 nbe.Engine.type_level.closure.closure'
@@ -37083,16 +36892,16 @@ def
       | core.result.Result.Err e =>
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en1)
     | nbe.Val.LamType _ _ _ =>
-      let (r1, en1) ← rec37 en val
+      let (r1, en1) ← rec36 en val
       match r1 with
       | core.result.Result.Ok val1 =>
-        let (r2, en2) ← rec93 en1 val1
+        let (r2, en2) ← rec92 en1 val1
         match r2 with
         | core.result.Result.Ok val2 =>
           let (r3, en3) ←
             nbe.Engine.under
               ({
-                call_once := rec95
+                call_once := rec94
                 } :
                 core.ops.function.FnOnce
                 nbe.Engine.type_level.closure.closure'
@@ -37124,35 +36933,35 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5548:43-5551:21 -/
+    Source: 'src/nbe.rs', lines 5546:43-5549:21 -/
 def
   nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec93 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
+  (rec92 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
     nbe.Engine))
   (c : nbe.Engine.type_level.closure.closure')
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   := do
   let (e, x) := tupled_args
-  let (r, en) ← rec42 e c x
+  let (r, en) ← rec41 e c x
   match r with
-  | core.result.Result.Ok val => rec93 en val
+  | core.result.Result.Ok val => rec92 en val
   | core.result.Result.Err e1 =>
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type]:
-    Source: 'src/nbe.rs', lines 5564:4-5587:5 -/
+    Source: 'src/nbe.rs', lines 5562:4-5585:5 -/
 def nbe.Engine.is_prop_type_open
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec97 : nbe.Engine.is_prop_type.closure → nbe.Engine → Result
+  (rec96 : nbe.Engine.is_prop_type.closure → nbe.Engine → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (ty : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec49 self ty
+  let (r, self1) ← rec48 self ty
   match r with
   | core.result.Result.Ok val =>
     let o ← nbe.region.Engine.lookup_prop self1 val
@@ -37161,7 +36970,7 @@ def nbe.Engine.is_prop_type_open
       let (r1, self2) ←
         nbe.Engine.guarded
           ({
-            call_once := rec97
+            call_once := rec96
             } :
             core.ops.function.FnOnce
             nbe.Engine.is_prop_type.closure
@@ -37181,16 +36990,16 @@ def nbe.Engine.is_prop_type_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5569:29-5584:9 -/
+    Source: 'src/nbe.rs', lines 5567:29-5582:9 -/
 def
   nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once_open
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec90 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
+  (rec89 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Std.U32
     nbe.Fail) × nbe.Engine))
-  (rec98 : nbe.Engine.is_prop_type.closure.closure' → (nbe.Engine × nbe.V) →
+  (rec97 : nbe.Engine.is_prop_type.closure.closure' → (nbe.Engine × nbe.V) →
     Result ((core.result.Result Bool nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.is_prop_type.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -37199,10 +37008,10 @@ def
   let v1 ← nbe.View.val v c
   match v1 with
   | nbe.Val.Neutral _ _ =>
-    let (r, en) ← rec80 tupled_args c
+    let (r, en) ← rec79 tupled_args c
     match r with
     | core.result.Result.Ok val =>
-      let (r1, en1) ← rec90 en val c
+      let (r1, en1) ← rec89 en val c
       match r1 with
       | core.result.Result.Ok val1 =>
         let (b, tupled_args1) ← nbe.Engine.level_eq en1 val1 0#u32
@@ -37212,12 +37021,12 @@ def
     | core.result.Result.Err e =>
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en)
   | nbe.Val.Pi _ _ _ =>
-    let (r, en) ← rec37 tupled_args c
+    let (r, en) ← rec36 tupled_args c
     match r with
     | core.result.Result.Ok val =>
       nbe.Engine.under
         ({
-          call_once := rec98
+          call_once := rec97
           } :
           core.ops.function.FnOnce
           nbe.Engine.is_prop_type.closure.closure'
@@ -37232,12 +37041,12 @@ def
     | core.result.Result.Err e =>
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en)
   | nbe.Val.LamType _ _ _ =>
-    let (r, en) ← rec37 tupled_args c
+    let (r, en) ← rec36 tupled_args c
     match r with
     | core.result.Result.Ok val =>
       nbe.Engine.under
         ({
-          call_once := rec98
+          call_once := rec97
           } :
           core.ops.function.FnOnce
           nbe.Engine.is_prop_type.closure.closure'
@@ -37258,32 +37067,32 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, tupled_args1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5573:30-5576:17 -/
+    Source: 'src/nbe.rs', lines 5571:30-5574:17 -/
 def
   nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec96 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
+  (rec95 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))
   (c : nbe.Engine.is_prop_type.closure.closure')
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   := do
   let (e, x) := tupled_args
-  let (r, en) ← rec42 e c x
+  let (r, en) ← rec41 e c x
   match r with
-  | core.result.Result.Ok val => rec96 en val
+  | core.result.Result.Ok val => rec95 en val
   | core.result.Result.Err e1 =>
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]: loop 0:
-    Source: 'src/nbe.rs', lines 5643:8-5680:5 -/
+    Source: 'src/nbe.rs', lines 5641:8-5678:5 -/
 def nbe.Engine.projection_type_loop0_open
-  (rec39 : nbe.Engine → nbe.Ty → Result ((core.result.Result (Option nbe.Pi)
+  (rec38 : nbe.Engine → nbe.Ty → Result ((core.result.Result (Option nbe.Pi)
     nbe.Fail) × nbe.Engine))
-  (rec41 : nbe.Engine → nbe.Pi → nbe.V → Result ((core.result.Result nbe.Ty
+  (rec40 : nbe.Engine → nbe.Pi → nbe.V → Result ((core.result.Result nbe.Ty
     nbe.Fail) × nbe.Engine))
-  (rec99 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → nbe.V →
+  (rec98 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → nbe.V →
     Std.U32 → Std.U32 → Bool → nbe.V → Std.U32 → nbe.List → Std.U32 → Std.U32 →
     alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → alloc.vec.Vec
     Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 →
@@ -37298,7 +37107,7 @@ def nbe.Engine.projection_type_loop0_open
     scope_backend.PackedNode → Slice (Array Std.U32 2#usize) → Slice
     env.DeclMeta → env.Environment → synthetic.Context → Result (_root_.Sum
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine)))
-  (rec100 : core.ops.range.Range Std.U32 → nbe.Engine → nbe.V → nbe.V → Std.U32
+  (rec99 : core.ops.range.Range Std.U32 → nbe.Engine → nbe.V → nbe.V → Std.U32
     → Std.U32 → Bool → nbe.V → Std.U32 → nbe.List → Std.U32 → Std.U32 →
     alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → alloc.vec.Vec
     Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 →
@@ -37342,10 +37151,10 @@ def nbe.Engine.projection_type_loop0_open
   | none =>
     let s13 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
       (nbe.V × nbe.Engine) ←
-      rec100 { start := 0#u32, «end» := i } self s st n i check1 st1 sn ls sp
-        i1 v i2 params indices ctors b b1 i3 v1 result i4 b2 b3 o params1
-        indices1 result1 prop ty start s1 s2 s3 e c s4 s5 s6 e1 c1 s7 s8 s9 e2
-        c2 s10 s11 s12 e3 c3 self.packed self.extra self.decl_meta self.env
+      rec99 { start := 0#u32, «end» := i } self s st n i check1 st1 sn ls sp i1
+        v i2 params indices ctors b b1 i3 v1 result i4 b2 b3 o params1 indices1
+        result1 prop ty start s1 s2 s3 e c s4 s5 s6 e1 c1 s7 s8 s9 e2 c2 s10
+        s11 s12 e3 c3 self.packed self.extra self.decl_meta self.env
         self.context
     match s13 with
     | Sum.inl _ => _root_.Aeneas.Std.Result.ok s13
@@ -37355,7 +37164,7 @@ def nbe.Engine.projection_type_loop0_open
     let a ←
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V)
         self.s.spine_args i5
-    let (r, self1) ← rec39 self ty
+    let (r, self1) ← rec38 self ty
     match r with
     | core.result.Result.Ok val =>
       match val with
@@ -37365,10 +37174,10 @@ def nbe.Engine.projection_type_loop0_open
             "invalid structure projection")
         _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err f, self2))
       | some pi =>
-        let (r1, self2) ← rec41 self1 pi a
+        let (r1, self2) ← rec40 self1 pi a
         match r1 with
         | core.result.Result.Ok val1 =>
-          rec99 iter1 self2 s st n i check1 st1 sn ls sp i1 v i2 params indices
+          rec98 iter1 self2 s st n i check1 st1 sn ls sp i1 v i2 params indices
             ctors b b1 i3 v1 result i4 b2 b3 o params1 indices1 result1 prop
             val1 start s1 s2 s3 e c s4 s5 s6 e1 c1 s7 s8 s9 e2 c2 s10 s11 s12
             e3 c3
@@ -37379,19 +37188,19 @@ def nbe.Engine.projection_type_loop0_open
       _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e4, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]: loop 1:
-    Source: 'src/nbe.rs', lines 5650:8-5680:5 -/
+    Source: 'src/nbe.rs', lines 5648:8-5678:5 -/
 def nbe.Engine.projection_type_loop0_loop0_open
-  (rec36 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
+  (rec34 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
-  (rec39 : nbe.Engine → nbe.Ty → Result ((core.result.Result (Option nbe.Pi)
+  (rec38 : nbe.Engine → nbe.Ty → Result ((core.result.Result (Option nbe.Pi)
     nbe.Fail) × nbe.Engine))
-  (rec40 : nbe.Engine → nbe.Pi → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec39 : nbe.Engine → nbe.Pi → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec41 : nbe.Engine → nbe.Pi → nbe.V → Result ((core.result.Result nbe.Ty
+  (rec40 : nbe.Engine → nbe.Pi → nbe.V → Result ((core.result.Result nbe.Ty
     nbe.Fail) × nbe.Engine))
-  (rec96 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
+  (rec95 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))
-  (rec100 : core.ops.range.Range Std.U32 → nbe.Engine → nbe.V → nbe.V → Std.U32
+  (rec99 : core.ops.range.Range Std.U32 → nbe.Engine → nbe.V → nbe.V → Std.U32
     → Std.U32 → Bool → nbe.V → Std.U32 → nbe.List → Std.U32 → Std.U32 →
     alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → alloc.vec.Vec
     Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 →
@@ -37435,7 +37244,7 @@ def nbe.Engine.projection_type_loop0_loop0_open
     core.iter.range.IteratorRange.next core.iter.range.StepU32 iter
   match o1 with
   | none =>
-    let (r, self1) ← rec39 self ty
+    let (r, self1) ← rec38 self ty
     match r with
     | core.result.Result.Ok val =>
       match val with
@@ -37445,7 +37254,7 @@ def nbe.Engine.projection_type_loop0_loop0_open
             "invalid structure projection")
         _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err f, self2))
       | some pi =>
-        let (r1, self2) ← rec40 self1 pi
+        let (r1, self2) ← rec39 self1 pi
         let s16 ←
           match r1 with
           | core.result.Result.Ok val1 =>
@@ -37454,7 +37263,7 @@ def nbe.Engine.projection_type_loop0_loop0_open
               if prop
               then
                 do
-                let (r2, self3) ← rec96 self2 val1
+                let (r2, self3) ← rec95 self2 val1
                 match r2 with
                 | core.result.Result.Ok val2 =>
                   if val2
@@ -37482,7 +37291,7 @@ def nbe.Engine.projection_type_loop0_loop0_open
     | core.result.Result.Err e5 =>
       _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e5, self1))
   | some f =>
-    let (r, self1) ← rec39 self ty
+    let (r, self1) ← rec38 self ty
     match r with
     | core.result.Result.Ok val =>
       match val with
@@ -37503,10 +37312,10 @@ def nbe.Engine.projection_type_loop0_loop0_open
               if prop
               then
                 do
-                let (r1, self3) ← rec40 self2 pi
+                let (r1, self3) ← rec39 self2 pi
                 match r1 with
                 | core.result.Result.Ok val1 =>
-                  let (r2, self4) ← rec96 self3 val1
+                  let (r2, self4) ← rec95 self3 val1
                   match r2 with
                   | core.result.Result.Ok val2 =>
                     if val2
@@ -37528,7 +37337,7 @@ def nbe.Engine.projection_type_loop0_loop0_open
               | Sum.inl p =>
                 do
                 let (self3, r1) := p
-                let (r2, self4) ← rec36 self3 s n f
+                let (r2, self4) ← rec34 self3 s n f
                 match r2 with
                 | core.result.Result.Ok val1 =>
                   _root_.Aeneas.Std.Result.ok (Sum.inr (self4, r1, val1))
@@ -37545,7 +37354,7 @@ def nbe.Engine.projection_type_loop0_loop0_open
           | Sum.inl t =>
             do
             let (self3, iter2, field) := t
-            let (r1, self4) ← rec41 self3 pi field
+            let (r1, self4) ← rec40 self3 pi field
             match r1 with
             | core.result.Result.Ok val1 =>
               _root_.Aeneas.Std.Result.ok (Sum.inr (self4, s, st, n, i, check1,
@@ -37565,7 +37374,7 @@ def nbe.Engine.projection_type_loop0_loop0_open
             i19, r1, s18, s19, s20, e6, c5, s21, s22, s23, e7, c6, s24, s25,
             s26, e8, c7, s27, s28, s29, e9, c8, s30, s31, s32, e10, c9) :=
             t
-          rec100 r1 e5 v2 v3 i5 i6 b5 v4 i7 l i8 i9 v5 i10 i11 i12 v6 b6 b7 i13
+          rec99 r1 e5 v2 v3 i5 i6 b5 v4 i7 l i8 i9 v5 i10 i11 i12 v6 b6 b7 i13
             v7 i14 i15 b8 b9 o2 i16 i17 i18 b10 t1 i19 s18 s19 s20 e6 c5 s21
             s22 s23 e7 c6 s24 s25 s26 e8 c7 s27 s28 s29 e9 c8 s30 s31 s32 e10
             c9
@@ -37573,15 +37382,15 @@ def nbe.Engine.projection_type_loop0_loop0_open
       _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e5, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]:
-    Source: 'src/nbe.rs', lines 5597:4-5680:5 -/
+    Source: 'src/nbe.rs', lines 5595:4-5678:5 -/
 def nbe.Engine.projection_type_open
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec78 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
+  (rec77 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec96 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
+  (rec95 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))
-  (rec99 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → nbe.V →
+  (rec98 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → nbe.V →
     Std.U32 → Std.U32 → Bool → nbe.V → Std.U32 → nbe.List → Std.U32 → Std.U32 →
     alloc.vec.Vec Std.U32 → Std.U32 → Std.Usize → Std.Usize → alloc.vec.Vec
     Std.U32 → Bool → Bool → Std.Usize → alloc.vec.Vec Std.U32 → Std.U32 →
@@ -37600,7 +37409,7 @@ def nbe.Engine.projection_type_open
   (check1 : Bool) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec49 self st
+  let (r, self1) ← rec48 self st
   match r with
   | core.result.Result.Ok val =>
     let v ← nbe.Engine.view self1
@@ -37746,7 +37555,7 @@ def nbe.Engine.projection_type_open
                                 true))
                             else
                               do
-                              let (r2, self4) ← rec96 self3 val
+                              let (r2, self4) ← rec95 self3 val
                               match r2 with
                               | core.result.Result.Ok val2 =>
                                 _root_.Aeneas.Std.Result.ok (Sum.inl (self4,
@@ -37766,7 +37575,7 @@ def nbe.Engine.projection_type_open
                           alloc.vec.Vec.index
                             (core.slice.index.SliceIndexUsizeSlice Std.U32)
                             ctors 0#usize
-                        let (r2, self4) ← rec78 e i6 ls
+                        let (r2, self4) ← rec77 e i6 ls
                         match r2 with
                         | core.result.Result.Ok val2 =>
                           let i7 ← lift (UScalar.cast .Usize sp)
@@ -37777,7 +37586,7 @@ def nbe.Engine.projection_type_open
                           let start ← lift (UScalar.cast .Usize s3.start)
                           let s4 : _root_.Sum ((core.result.Result nbe.V
                             nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine) ←
-                            rec99 { start := 0#usize, «end» := params } self4 s
+                            rec98 { start := 0#usize, «end» := params } self4 s
                               st n i check1 val sn ls sp d.name d.params 
                               d.ty params indices ctors b b1 i1 v2 result i2
                               d.unsafe_ d.partial d.identity params indices
@@ -37818,21 +37627,21 @@ def nbe.Engine.projection_type_open
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer]:
-    Source: 'src/nbe.rs', lines 5695:4-5812:5 -/
+    Source: 'src/nbe.rs', lines 5693:4-5810:5 -/
 def nbe.Engine.infer_open
   (rec14 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec78 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
+  (rec77 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec103 : nbe.Engine.infer.closure → nbe.Engine → Result ((core.result.Result
+  (rec102 : nbe.Engine.infer.closure → nbe.Engine → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
-  (rec104 : nbe.Engine.infer.closure_1 → nbe.Engine → Result
+  (rec103 : nbe.Engine.infer.closure_1 → nbe.Engine → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec105 : nbe.Engine.infer.closure_2 → nbe.Engine → Result
+  (rec104 : nbe.Engine.infer.closure_2 → nbe.Engine → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -37857,16 +37666,16 @@ def nbe.Engine.infer_open
             match i1 with
             | 0#uscalar =>
               _root_.Aeneas.Std.Result.ok (core.result.Result.Ok ty, self1)
-            | _ => rec85 self1 val
-          | _ => rec85 self1 val
-        | _ => rec85 self1 val
-      else rec80 self1 val
+            | _ => rec84 self1 val
+          | _ => rec84 self1 val
+        | _ => rec84 self1 val
+      else rec79 self1 val
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
   | scope_backend.PackedKind.Free =>
     let i ← scope_backend.PackedNode.unary p
     let (r, self1) ← rec14 self i
     match r with
-    | core.result.Result.Ok val => rec80 self1 val
+    | core.result.Result.Ok val => rec79 self1 val
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
   | scope_backend.PackedKind.Sort =>
     let l ← scope_backend.PackedNode.unary p
@@ -37937,7 +37746,7 @@ def nbe.Engine.infer_open
         else _root_.Aeneas.Std.Result.ok (Sum.inl self1)
       match s1 with
       | Sum.inl self2 =>
-        let (r, self3) ← rec78 self2 n levels
+        let (r, self3) ← rec77 self2 n levels
         match r with
         | core.result.Result.Ok val =>
           let i1 ← lift (UScalar.cast .Usize e)
@@ -38040,7 +37849,7 @@ def nbe.Engine.infer_open
                 let (r1, self2) ←
                   nbe.Engine.guarded
                     ({
-                      call_once := rec103
+                      call_once := rec102
                       } :
                       core.ops.function.FnOnce
                       nbe.Engine.infer.closure
@@ -38118,7 +37927,7 @@ def nbe.Engine.infer_open
               let (r2, self4) ←
                 nbe.Engine.guarded
                   ({
-                    call_once := rec105
+                    call_once := rec104
                     } :
                     core.ops.function.FnOnce
                     nbe.Engine.infer.closure_2
@@ -38142,7 +37951,7 @@ def nbe.Engine.infer_open
         else
           nbe.Engine.guarded
             ({
-              call_once := rec104
+              call_once := rec103
               } :
               core.ops.function.FnOnce
               nbe.Engine.infer.closure_1
@@ -38157,49 +37966,49 @@ def nbe.Engine.infer_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 5783:41-5783:81 -/
+    Source: 'src/nbe.rs', lines 5781:41-5781:81 -/
 def
   nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open
-  (rec110 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec109 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.infer.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
   let (ei, i, pn) := c
-  rec110 tupled_args true ei i pn
+  rec109 tupled_args true ei i pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#1}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 5799:40-5799:80 -/
+    Source: 'src/nbe.rs', lines 5797:40-5797:80 -/
 def
   nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open
-  (rec110 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec109 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.infer.closure_1) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
   let (b, ei, i, pn) := c
-  rec110 tupled_args b ei i pn
+  rec109 tupled_args b ei i pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 5807:37-5807:77 -/
+    Source: 'src/nbe.rs', lines 5805:37-5805:77 -/
 def
   nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open
-  (rec110 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec109 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.infer.closure_2) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   := do
   let (b, ei, i, pn) := c
-  rec110 tupled_args b ei i pn
+  rec109 tupled_args b ei i pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 0:
-    Source: 'src/nbe.rs', lines 5830:20-5846:21 -/
+    Source: 'src/nbe.rs', lines 5828:20-5844:21 -/
 def nbe.Engine.infer_compound_loop0_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec106 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec105 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Std.U32 → Std.U32 → Std.U32 → scope_backend.PackedNode → Slice Std.U32 →
     nbe.EnvId → Std.Usize → Std.U32 → env.Environment → synthetic.Context →
     Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -38274,7 +38083,7 @@ def nbe.Engine.infer_compound_loop0_open
     let b ← core.slice.Slice.is_empty args1
     if b
     then
-      let (r, self) ← rec102 e false env2 head
+      let (r, self) ← rec101 e false env2 head
       _root_.Aeneas.Std.Result.ok (Sum.inl (r, self))
     else
       _root_.Aeneas.Std.Result.ok (Sum.inr (e, head, hp, args1, env2,
@@ -38283,34 +38092,34 @@ def nbe.Engine.infer_compound_loop0_open
     match s1 with
     | Sum.inl t =>
       let (e3, b, ei, i1, pn, i2, i3, i4, pn1, s2, ei1, i5, i6, e4, c1) := t
-      rec106 e3 b ei i1 pn i2 i3 i4 pn1 s2 ei1 i5 i6 e4 c1
+      rec105 e3 b ei i1 pn i2 i3 i4 pn1 s2 ei1 i5 i6 e4 c1
     | Sum.inr p1 => _root_.Aeneas.Std.Result.ok (Sum.inl p1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 1:
-    Source: 'src/nbe.rs', lines 5901:16-6050:13 -/
+    Source: 'src/nbe.rs', lines 5899:16-6048:13 -/
 def nbe.Engine.infer_compound_loop1_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec38 : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec37 : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec39 : nbe.Engine → nbe.Ty → Result ((core.result.Result (Option nbe.Pi)
+  (rec38 : nbe.Engine → nbe.Ty → Result ((core.result.Result (Option nbe.Pi)
     nbe.Fail) × nbe.Engine))
-  (rec40 : nbe.Engine → nbe.Pi → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec39 : nbe.Engine → nbe.Pi → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec107 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec106 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Std.U32 → Std.U32 → Std.U32 → scope_backend.PackedNode → Slice Std.U32 →
     nbe.EnvId → Std.Usize → nbe.Ty → Std.Usize → Std.U32 → env.Environment →
     synthetic.Context → Slice Std.U32 → Slice scope_backend.PackedNode → Slice
     (Array Std.U32 2#usize) → Slice env.DeclMeta → env.Environment →
     synthetic.Context → Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
-  (rec108 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec107 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Std.U32 → Std.U32 → Std.U32 → scope_backend.PackedNode → Slice Std.U32 →
     nbe.EnvId → Std.Usize → nbe.Ty → Std.Usize → nbe.EnvId → Std.U32 → Std.U32
     → nbe.EnvId → Std.U32 → Std.U32 → Option Std.U32 → Array nbe.V 16#usize →
@@ -38323,7 +38132,7 @@ def nbe.Engine.infer_compound_loop1_open
     env.DeclMeta → env.Environment → synthetic.Context → Result (_root_.Sum
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.Engine × nbe.Ty ×
     Std.Usize)))
-  (rec109 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec108 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Std.U32 → Std.U32 → Std.U32 → scope_backend.PackedNode → Slice Std.U32 →
     nbe.EnvId → Std.Usize → nbe.Ty → Std.Usize → nbe.V → nbe.EnvId → Std.U32 →
     nbe.EnvId → Std.U32 → Std.U32 → Option Std.U32 → Array nbe.V 16#usize →
@@ -38334,7 +38143,7 @@ def nbe.Engine.infer_compound_loop1_open
     env.DeclMeta → env.Environment → synthetic.Context → Result (_root_.Sum
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.Engine × nbe.Ty ×
     Std.Usize)))
-  (rec114 : nbe.Engine → Std.U32 → nbe.EnvId → Std.U32 → nbe.V → nbe.Ty →
+  (rec113 : nbe.Engine → Std.U32 → nbe.EnvId → Std.U32 → nbe.V → nbe.Ty →
     Std.Usize → Result ((core.result.Result Unit nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
   (p : scope_backend.PackedNode) (first_f : Std.U32) (first_a : Std.U32)
@@ -38349,7 +38158,7 @@ def nbe.Engine.infer_compound_loop1_open
   := do
   if idx > 0#usize
   then
-    let (r, self1) ← rec39 self t
+    let (r, self1) ← rec38 self t
     let s3 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
       (nbe.Engine × Bool × nbe.EnvId × Std.U32 × scope_backend.PackedNode ×
       Std.U32 × Std.U32 × Std.U32 × scope_backend.PackedNode × (Slice Std.U32)
@@ -38397,10 +38206,10 @@ def nbe.Engine.infer_compound_loop1_open
                   if check1
                   then
                     do
-                    let (r1, self2) ← rec40 self1 pi
+                    let (r1, self2) ← rec39 self1 pi
                     match r1 with
                     | core.result.Result.Ok val1 =>
-                      let (r2, self3) ← rec114 self2 e env1 a val1 t 0#usize
+                      let (r2, self3) ← rec113 self2 e env1 a val1 t 0#usize
                       match r2 with
                       | core.result.Result.Ok _ =>
                         _root_.Aeneas.Std.Result.ok (Sum.inl (self3, a))
@@ -38454,7 +38263,7 @@ def nbe.Engine.infer_compound_loop1_open
                 let pushed := Array.repeat 16#usize nbe.UNUSED
                 let s5 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) ×
                   nbe.Engine) (nbe.Engine × nbe.Ty × Std.Usize) ←
-                  rec108 self1 check1 env1 e p first_f first_a head hp args
+                  rec107 self1 check1 env1 e p first_f first_a head hp args
                     head_env args_len t idx pe_env d b pe_env d b cur_pi_expr
                     pushed 0#usize i nbe.UNUSED e1 c args1 s s1 s2 e2 c1
                     self.packed self.extra self.decl_meta self.env self.context
@@ -38473,10 +38282,10 @@ def nbe.Engine.infer_compound_loop1_open
                   if check1
                   then
                     do
-                    let (r1, self2) ← rec40 self1 pi
+                    let (r1, self2) ← rec39 self1 pi
                     match r1 with
                     | core.result.Result.Ok val1 =>
-                      let (r2, self3) ← rec114 self2 e env1 a val1 t 0#usize
+                      let (r2, self3) ← rec113 self2 e env1 a val1 t 0#usize
                       match r2 with
                       | core.result.Result.Ok _ =>
                         _root_.Aeneas.Std.Result.ok (Sum.inl (self3, a))
@@ -38531,7 +38340,7 @@ def nbe.Engine.infer_compound_loop1_open
                 let pushed := Array.repeat 16#usize nbe.UNUSED
                 let s5 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) ×
                   nbe.Engine) (nbe.Engine × nbe.Ty × Std.Usize) ←
-                  rec109 self1 check1 env1 e p first_f first_a head hp args
+                  rec108 self1 check1 env1 e p first_f first_a head hp args
                     head_env args_len t idx p1 pe_env b pe_env 0#u32 b none
                     pushed 0#usize i nbe.UNUSED e1 c args1 s s1 s2 e2 c1
                     self.packed self.extra self.decl_meta self.env self.context
@@ -38546,10 +38355,10 @@ def nbe.Engine.infer_compound_loop1_open
                 if check1
                 then
                   do
-                  let (r1, self2) ← rec37 self1 p1
+                  let (r1, self2) ← rec36 self1 p1
                   match r1 with
                   | core.result.Result.Ok val1 =>
-                    let (r2, self3) ← rec114 self2 e env1 a val1 t idx1
+                    let (r2, self3) ← rec113 self2 e env1 a val1 t idx1
                     match r2 with
                     | core.result.Result.Ok _ =>
                       _root_.Aeneas.Std.Result.ok (Sum.inl (self3, idx1, p1,
@@ -38584,7 +38393,7 @@ def nbe.Engine.infer_compound_loop1_open
                     | Sum.inl p3 =>
                       do
                       let (self4, av) := p3
-                      let (r1, self5) ← rec42 self4 p2 av
+                      let (r1, self5) ← rec41 self4 p2 av
                       match r1 with
                       | core.result.Result.Ok val1 =>
                         _root_.Aeneas.Std.Result.ok (Sum.inr (self5,
@@ -38619,14 +38428,14 @@ def nbe.Engine.infer_compound_loop1_open
       let (e3, b, ei, i1, pn, i2, i3, i4, pn1, s4, ei1, i5, t2, i6, i7, e4, c2,
         s5, s6, s7, s8, e5, c3) :=
         t1
-      rec107 e3 b ei i1 pn i2 i3 i4 pn1 s4 ei1 i5 t2 i6 i7 e4 c2 s5 s6 s7 s8 e5
+      rec106 e3 b ei i1 pn i2 i3 i4 pn1 s4 ei1 i5 t2 i6 i7 e4 c2 s5 s6 s7 s8 e5
         c3
   else
-    let (r, self1) ← rec38 self t
+    let (r, self1) ← rec37 self t
     _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 3:
-    Source: 'src/nbe.rs', lines 5964:32-6012:33 -/
+    Source: 'src/nbe.rs', lines 5962:32-6010:33 -/
 def nbe.Engine.infer_compound_loop1_loop1_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -38634,9 +38443,9 @@ def nbe.Engine.infer_compound_loop1_loop1_open
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine × nbe.EnvId × Std.Usize))
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec108 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec107 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Std.U32 → Std.U32 → Std.U32 → scope_backend.PackedNode → Slice Std.U32 →
     nbe.EnvId → Std.Usize → nbe.Ty → Std.Usize → nbe.EnvId → Std.U32 → Std.U32
     → nbe.EnvId → Std.U32 → Std.U32 → Option Std.U32 → Array nbe.V 16#usize →
@@ -38649,7 +38458,7 @@ def nbe.Engine.infer_compound_loop1_loop1_open
     env.DeclMeta → env.Environment → synthetic.Context → Result (_root_.Sum
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.Engine × nbe.Ty ×
     Std.Usize)))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (e : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e1 : Std.U32)
   (p : scope_backend.PackedNode) (first_f : Std.U32) (first_a : Std.U32)
@@ -38702,12 +38511,12 @@ def nbe.Engine.infer_compound_loop1_loop1_open
           let v1 ← nbe.Engine.view self
           let b2 ← nbe.View.is_eager_argument v1 a
           let (r, self1) ←
-            rec102 { self with eager := (self.eager || b2) } true env1 a
+            rec101 { self with eager := (self.eager || b2) } true env1 a
           let (self2, r1) ←
             match r with
             | core.result.Result.Ok «at» =>
               do
-              let (r2, self3) ← rec115 self1 dom_v «at»
+              let (r2, self3) ← rec114 self1 dom_v «at»
               _root_.Aeneas.Std.Result.ok (self3, r2)
             | core.result.Result.Err err =>
               _root_.Aeneas.Std.Result.ok (self1, core.result.Result.Err err)
@@ -38743,7 +38552,7 @@ def nbe.Engine.infer_compound_loop1_loop1_open
                       self.env self.context self2.packed self2.extra
                       self2.decl_meta self2.env self2.context
                   _root_.Aeneas.Std.Result.ok (e7, nbe.Ty.Term fe pe)
-              let (r2, self3) ← rec102 e6 true env1 a
+              let (r2, self3) ← rec101 e6 true env1 a
               match r2 with
               | core.result.Result.Ok val1 =>
                 let (f, self4) ←
@@ -38903,13 +38712,13 @@ def nbe.Engine.infer_compound_loop1_loop1_open
         i8, ei3, i9, i10, o, a1, i11, i12, v1, e7, c4, s13, s14, s15, s16, e8,
         c5, s17, s18, s19, e9, c6, s20, s21, s22, e10, c7) :=
         t1
-      rec108 e6 b2 ei i1 pn i2 i3 i4 pn1 s12 ei1 i5 t2 i6 ei2 i7 i8 ei3 i9 i10
+      rec107 e6 b2 ei i1 pn i2 i3 i4 pn1 s12 ei1 i5 t2 i6 ei2 i7 i8 ei3 i9 i10
         o a1 i11 i12 v1 e7 c4 s13 s14 s15 s16 e8 c5 s17 s18 s19 e9 c6 s20 s21
         s22 e10 c7
     | Sum.inr t1 => _root_.Aeneas.Std.Result.ok (Sum.inr t1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 6:
-    Source: 'src/nbe.rs', lines 5964:32-6012:33 -/
+    Source: 'src/nbe.rs', lines 5962:32-6010:33 -/
 def nbe.Engine.infer_compound_loop1_loop2_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -38917,11 +38726,11 @@ def nbe.Engine.infer_compound_loop1_loop2_open
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine × nbe.EnvId × Std.Usize))
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec109 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec108 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Std.U32 → Std.U32 → Std.U32 → scope_backend.PackedNode → Slice Std.U32 →
     nbe.EnvId → Std.Usize → nbe.Ty → Std.Usize → nbe.V → nbe.EnvId → Std.U32 →
     nbe.EnvId → Std.U32 → Std.U32 → Option Std.U32 → Array nbe.V 16#usize →
@@ -38932,7 +38741,7 @@ def nbe.Engine.infer_compound_loop1_loop2_open
     env.DeclMeta → env.Environment → synthetic.Context → Result (_root_.Sum
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.Engine × nbe.Ty ×
     Std.Usize)))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
   (p : scope_backend.PackedNode) (first_f : Std.U32) (first_a : Std.U32)
@@ -38962,7 +38771,7 @@ def nbe.Engine.infer_compound_loop1_loop2_open
           if b1
           then
             do
-            let (r, self1) ← rec37 self p1
+            let (r, self1) ← rec36 self p1
             match r with
             | core.result.Result.Ok val =>
               _root_.Aeneas.Std.Result.ok (Sum.inl (self1, pi_env, n, val))
@@ -38994,12 +38803,12 @@ def nbe.Engine.infer_compound_loop1_loop2_open
           let v1 ← nbe.Engine.view self1
           let b1 ← nbe.View.is_eager_argument v1 a
           let (r, self2) ←
-            rec102 { self1 with eager := (self1.eager || b1) } true env1 a
+            rec101 { self1 with eager := (self1.eager || b1) } true env1 a
           let (self3, r1) ←
             match r with
             | core.result.Result.Ok «at» =>
               do
-              let (r2, self4) ← rec115 self2 dom_v «at»
+              let (r2, self4) ← rec114 self2 dom_v «at»
               _root_.Aeneas.Std.Result.ok (self4, r2)
             | core.result.Result.Err err =>
               _root_.Aeneas.Std.Result.ok (self2, core.result.Result.Err err)
@@ -39036,7 +38845,7 @@ def nbe.Engine.infer_compound_loop1_loop2_open
                       self1.decl_meta self1.env self1.context self3.packed
                       self3.extra self3.decl_meta self3.env self3.context
                   _root_.Aeneas.Std.Result.ok (e5, nbe.Ty.Term fe pe)
-              let (r2, self4) ← rec102 e4 true env1 a
+              let (r2, self4) ← rec101 e4 true env1 a
               match r2 with
               | core.result.Result.Ok val1 =>
                 let (f, self5) ←
@@ -39194,41 +39003,41 @@ def nbe.Engine.infer_compound_loop1_loop2_open
         i7, ei3, i8, i9, o, a1, i10, i11, v2, e5, c3, s10, s11, s12, s13, e6,
         c4, s14, s15, s16, e7, c5) :=
         t1
-      rec109 e4 b1 ei i1 pn i2 i3 i4 pn1 s9 ei1 i5 t2 i6 v1 ei2 i7 ei3 i8 i9 o
+      rec108 e4 b1 ei i1 pn i2 i3 i4 pn1 s9 ei1 i5 t2 i6 v1 ei2 i7 ei3 i8 i9 o
         a1 i10 i11 v2 e5 c3 s10 s11 s12 s13 e6 c4 s14 s15 s16 e7 c5
     | Sum.inr t1 => _root_.Aeneas.Std.Result.ok (Sum.inr t1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]:
-    Source: 'src/nbe.rs', lines 5814:4-6120:5 -/
+    Source: 'src/nbe.rs', lines 5812:4-6118:5 -/
 def nbe.Engine.infer_compound_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec91 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
+  (rec90 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
     ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
-  (rec101 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool → Result
+  (rec100 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Std.U32 → Bool → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec106 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec105 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Std.U32 → Std.U32 → Std.U32 → scope_backend.PackedNode → Slice Std.U32 →
     nbe.EnvId → Std.Usize → Std.U32 → env.Environment → synthetic.Context →
     Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × Std.U32 × scope_backend.PackedNode × (Slice Std.U32) ×
     nbe.EnvId × Std.Usize)))
-  (rec107 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
+  (rec106 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
     → Std.U32 → Std.U32 → Std.U32 → scope_backend.PackedNode → Slice Std.U32 →
     nbe.EnvId → Std.Usize → nbe.Ty → Std.Usize → Std.U32 → env.Environment →
     synthetic.Context → Slice Std.U32 → Slice scope_backend.PackedNode → Slice
     (Array Std.U32 2#usize) → Slice env.DeclMeta → env.Environment →
     synthetic.Context → Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)))
-  (rec111 : nbe.Engine.infer_compound.closure → (nbe.Engine × nbe.V) → Result
+  (rec110 : nbe.Engine.infer_compound.closure → (nbe.Engine × nbe.V) → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec112 : nbe.Engine.infer_compound.closure_1 → (nbe.Engine × nbe.V) → Result
+  (rec111 : nbe.Engine.infer_compound.closure_1 → (nbe.Engine × nbe.V) → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec113 : nbe.Engine.infer_compound.closure_2 → (nbe.Engine × nbe.V) → Result
+  (rec112 : nbe.Engine.infer_compound.closure_2 → (nbe.Engine × nbe.V) → Result
     ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
   (p : scope_backend.PackedNode) :
@@ -39268,10 +39077,10 @@ def nbe.Engine.infer_compound_open
             if b
             then
               let (dom, body) ← scope_backend.PackedNode.binary hp
-              let (r1, self1) ← rec102 self true env1 dom
+              let (r1, self1) ← rec101 self true env1 dom
               match r1 with
               | core.result.Result.Ok val =>
-                let (r2, self2) ← rec91 self1 val env1 dom
+                let (r2, self2) ← rec90 self1 val env1 dom
                 match r2 with
                 | core.result.Result.Ok _ =>
                   let (r3, self3) ← rec4 self2 env1 dom
@@ -39280,7 +39089,7 @@ def nbe.Engine.infer_compound_open
                     let (r4, self4) ←
                       nbe.Engine.under
                         ({
-                          call_once := rec111
+                          call_once := rec110
                           } :
                           core.ops.function.FnOnce
                           nbe.Engine.infer_compound.closure
@@ -39298,13 +39107,13 @@ def nbe.Engine.infer_compound_open
                       let v1 ← nbe.Engine.view self4
                       let b1 ← nbe.View.is_eager_argument v1 a
                       let (r5, self5) ←
-                        rec102 { self4 with eager := (self4.eager || b1) } true
+                        rec101 { self4 with eager := (self4.eager || b1) } true
                           env1 a
                       let (self6, r6) ←
                         match r5 with
                         | core.result.Result.Ok «at» =>
                           do
-                          let (r7, self7) ← rec115 self5 val1 «at»
+                          let (r7, self7) ← rec114 self5 val1 «at»
                           _root_.Aeneas.Std.Result.ok (self7, r7)
                         | core.result.Result.Err err =>
                           _root_.Aeneas.Std.Result.ok (self5,
@@ -39331,7 +39140,7 @@ def nbe.Engine.infer_compound_open
                                 let (inner, self9) ←
                                   nbe.Engine.extend self8 env1 val3
                                 let (r8, self10) ←
-                                  rec102 self9 false inner body
+                                  rec101 self9 false inner body
                                 _root_.Aeneas.Std.Result.ok (Sum.inr (r8,
                                   self10))
                               | core.result.Result.Err _ =>
@@ -39340,11 +39149,11 @@ def nbe.Engine.infer_compound_open
                             else
                               let (inner, self8) ←
                                 nbe.Engine.extend self7 env1 nbe.UNUSED
-                              let (r7, self9) ← rec102 self8 false inner body
+                              let (r7, self9) ← rec101 self8 false inner body
                               _root_.Aeneas.Std.Result.ok (Sum.inr (r7, self9))
                         else
                           let (r7, self7) ←
-                            rec102 { self6 with eager := self4.eager } true
+                            rec101 { self6 with eager := self4.eager } true
                               env1 a
                           match r7 with
                           | core.result.Result.Ok val3 =>
@@ -39394,7 +39203,7 @@ def nbe.Engine.infer_compound_open
           let s1 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) ×
             nbe.Engine) (nbe.Engine × Std.U32 × scope_backend.PackedNode ×
             (Slice Std.U32) × nbe.EnvId × Std.Usize) ←
-            rec106 self check1 env1 e p first_f first_a head hp args env1
+            rec105 self check1 env1 e p first_f first_a head hp args env1
               args_len core.num.U32.MAX self.env self.context
           match s1 with
           | Sum.inl p1 => _root_.Aeneas.Std.Result.ok (Sum.inr p1)
@@ -39402,13 +39211,13 @@ def nbe.Engine.infer_compound_open
       match s with
       | Sum.inl t =>
         let (e1, head1, hp1, args1, head_env, args_len1) := t
-        let (r1, self1) ← rec102 e1 check1 head_env head1
+        let (r1, self1) ← rec101 e1 check1 head_env head1
         match r1 with
         | core.result.Result.Ok val =>
           let idx := Slice.len args1
           let s1 : _root_.Sum ((core.result.Result nbe.V nbe.Fail) ×
             nbe.Engine) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) ←
-            rec107 self1 check1 env1 e p first_f first_a head1 hp1 args1
+            rec106 self1 check1 env1 e p first_f first_a head1 hp1 args1
               head_env args_len1 (nbe.Ty.Value val) idx core.num.U32.MAX
               self.env self.context args e1.packed e1.extra e1.decl_meta 
               e1.env e1.context
@@ -39423,10 +39232,10 @@ def nbe.Engine.infer_compound_open
       if check1
       then
         do
-        let (r, self1) ← rec102 self true env1 dom
+        let (r, self1) ← rec101 self true env1 dom
         match r with
         | core.result.Result.Ok val =>
-          let (r1, self2) ← rec91 self1 val env1 dom
+          let (r1, self2) ← rec90 self1 val env1 dom
           match r1 with
           | core.result.Result.Ok _ =>
             _root_.Aeneas.Std.Result.ok (Sum.inl (self2, dom, body))
@@ -39447,7 +39256,7 @@ def nbe.Engine.infer_compound_open
           let (result, self3) ←
             nbe.Engine.under
               ({
-                call_once := rec112
+                call_once := rec111
                 } :
                 core.ops.function.FnOnce
                 nbe.Engine.infer_compound.closure_1
@@ -39476,10 +39285,10 @@ def nbe.Engine.infer_compound_open
     | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
   | scope_backend.PackedKind.Pi =>
     let (dom, body) ← scope_backend.PackedNode.binary p
-    let (r, self1) ← rec102 self check1 env1 dom
+    let (r, self1) ← rec101 self check1 env1 dom
     match r with
     | core.result.Result.Ok val =>
-      let (r1, self2) ← rec91 self1 val env1 dom
+      let (r1, self2) ← rec90 self1 val env1 dom
       match r1 with
       | core.result.Result.Ok val1 =>
         let (r2, self3) ← rec4 self2 env1 dom
@@ -39488,7 +39297,7 @@ def nbe.Engine.infer_compound_open
           let (r3, self4) ←
             nbe.Engine.under
               ({
-                call_once := rec113
+                call_once := rec112
                 } :
                 core.ops.function.FnOnce
                 nbe.Engine.infer_compound.closure_2
@@ -39524,19 +39333,19 @@ def nbe.Engine.infer_compound_open
       if check1
       then
         do
-        let (r, self1) ← rec102 self true env1 ty
+        let (r, self1) ← rec101 self true env1 ty
         match r with
         | core.result.Result.Ok val =>
-          let (r1, self2) ← rec91 self1 val env1 ty
+          let (r1, self2) ← rec90 self1 val env1 ty
           match r1 with
           | core.result.Result.Ok _ =>
-            let (r2, self3) ← rec102 self2 true env1 value
+            let (r2, self3) ← rec101 self2 true env1 value
             match r2 with
             | core.result.Result.Ok val1 =>
               let (r3, self4) ← rec4 self3 env1 ty
               match r3 with
               | core.result.Result.Ok val2 =>
-                let (r4, self5) ← rec115 self4 val2 val1
+                let (r4, self5) ← rec114 self4 val2 val1
                 match r4 with
                 | core.result.Result.Ok val3 =>
                   if val3
@@ -39569,7 +39378,7 @@ def nbe.Engine.infer_compound_open
       match r with
       | core.result.Result.Ok val =>
         let (inner, self3) ← nbe.Engine.extend self2 env1 val
-        rec102 self3 check1 inner body1
+        rec101 self3 check1 inner body1
       | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self2)
     | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
   | scope_backend.PackedKind.Proj =>
@@ -39579,13 +39388,13 @@ def nbe.Engine.infer_compound_open
     let a ← nbe.View.impl.extra v i
     let n ← Array.index_usize a 0#usize
     let i1 ← Array.index_usize a 1#usize
-    let (r, self1) ← rec102 self check1 env1 s
+    let (r, self1) ← rec101 self check1 env1 s
     match r with
     | core.result.Result.Ok val =>
       let (r1, self2) ← rec4 self1 env1 s
       match r1 with
       | core.result.Result.Ok val1 =>
-        let (r2, self3) ← rec101 self2 val1 val n i1 check1
+        let (r2, self3) ← rec100 self2 val1 val n i1 check1
         match r2 with
         | core.result.Result.Ok _ => _root_.Aeneas.Std.Result.ok (r2, self3)
         | core.result.Result.Err _ =>
@@ -39596,10 +39405,10 @@ def nbe.Engine.infer_compound_open
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5860:50-5863:21 -/
+    Source: 'src/nbe.rs', lines 5858:50-5861:21 -/
 def
   nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.infer_compound.closure) (tupled_args : (nbe.Engine × nbe.V))
   :
@@ -39608,13 +39417,13 @@ def
   let (ei, i) := c
   let (e, x) := tupled_args
   let (inner, en) ← nbe.Engine.extend e ei x
-  rec102 en true inner i
+  rec101 en true inner i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6059:48-6062:21 -/
+    Source: 'src/nbe.rs', lines 6057:48-6060:21 -/
 def
   nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.infer_compound.closure_1)
   (tupled_args : (nbe.Engine × nbe.V)) :
@@ -39623,15 +39432,15 @@ def
   let (ei, i) := c
   let (e, x) := tupled_args
   let (inner, en) ← nbe.Engine.extend e ei x
-  rec102 en true inner i
+  rec101 en true inner i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 6074:46-6078:17 -/
+    Source: 'src/nbe.rs', lines 6072:46-6076:17 -/
 def
   nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once_open
-  (rec91 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
+  (rec90 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
     ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.infer_compound.closure_2)
   (tupled_args : (nbe.Engine × nbe.V)) :
@@ -39640,18 +39449,18 @@ def
   let (ei, b, i) := c
   let (e, x) := tupled_args
   let (inner, en) ← nbe.Engine.extend e ei x
-  let (r, en1) ← rec102 en b inner i
+  let (r, en1) ← rec101 en b inner i
   match r with
-  | core.result.Result.Ok val => rec91 en1 val inner i
+  | core.result.Result.Ok val => rec90 en1 val inner i
   | core.result.Result.Err e1 =>
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_argument]:
-    Source: 'src/nbe.rs', lines 6123:4-6152:5 -/
+    Source: 'src/nbe.rs', lines 6121:4-6150:5 -/
 def nbe.Engine.check_argument_open
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (e : Std.U32) (env1 : nbe.EnvId) (a : Std.U32)
   (dom : nbe.V) (fn_type : nbe.Ty) (remaining : Std.Usize) :
@@ -39659,12 +39468,12 @@ def nbe.Engine.check_argument_open
   := do
   let v ← nbe.Engine.view self
   let b ← nbe.View.is_eager_argument v a
-  let (r, self1) ← rec102 { self with eager := (self.eager || b) } true env1 a
+  let (r, self1) ← rec101 { self with eager := (self.eager || b) } true env1 a
   let (self2, r1) ←
     match r with
     | core.result.Result.Ok «at» =>
       do
-      let (r2, self3) ← rec115 self1 dom «at»
+      let (r2, self3) ← rec114 self1 dom «at»
       _root_.Aeneas.Std.Result.ok (self3, r2)
     | core.result.Result.Err e1 =>
       _root_.Aeneas.Std.Result.ok (self1, core.result.Result.Err e1)
@@ -39675,7 +39484,7 @@ def nbe.Engine.check_argument_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
         { self2 with eager := self.eager })
     else
-      let (r2, self3) ← rec102 { self2 with eager := self.eager } true env1 a
+      let (r2, self3) ← rec101 { self2 with eager := self.eager } true env1 a
       match r2 with
       | core.result.Result.Ok val1 =>
         let (f, self4) ←
@@ -39690,9 +39499,9 @@ def nbe.Engine.check_argument_open
       { self2 with eager := self.eager })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_types]:
-    Source: 'src/nbe.rs', lines 6157:4-6162:5 -/
+    Source: 'src/nbe.rs', lines 6155:4-6160:5 -/
 def nbe.Engine.conv_types_open
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -39700,12 +39509,12 @@ def nbe.Engine.conv_types_open
   let b ← nbe.V.Insts.CoreCmpPartialEqV.eq x y
   if b
   then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true, self)
-  else rec116 self x y
+  else rec115 self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv]:
-    Source: 'src/nbe.rs', lines 6168:4-6181:5 -/
+    Source: 'src/nbe.rs', lines 6166:4-6179:5 -/
 def nbe.Engine.conv_open
-  (rec118 : nbe.Engine → nbe.V → nbe.V → Std.Usize → Bool → smallvec.SmallVec
+  (rec117 : nbe.Engine → nbe.V → nbe.V → Std.Usize → Bool → smallvec.SmallVec
     (Array Std.U64 4#usize) Std.U64 → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine × Bool × (smallvec.SmallVec (Array Std.U64 4#usize)
     Std.U64)))
@@ -39714,7 +39523,7 @@ def nbe.Engine.conv_open
   := do
   let visited ← smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray Std.U64)
   let eager ← lift (core.convert.num.FromUsizeBool.from self.eager)
-  let (res, self1, owned, visited1) ← rec118 self x y eager false visited
+  let (res, self1, owned, visited1) ← rec117 self x y eager false visited
   if owned
   then
     let s ←
@@ -39732,17 +39541,18 @@ def nbe.Engine.conv_open
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (res, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 6193:12-6237:5 -/
+    Source: 'src/nbe.rs', lines 6192:12-6239:5 -/
 def nbe.Engine.conv_inner_loop0_open
-  (rec117 : nbe.Engine → nbe.V → nbe.V → Std.Usize → Bool → smallvec.SmallVec
-    (Array Std.U64 4#usize) Std.U64 → Std.Usize → env.Environment →
+  (rec116 : nbe.Engine → nbe.V → nbe.V → Std.Usize → Bool → smallvec.SmallVec
+    (Array Std.U64 4#usize) Std.U64 → Std.Usize → Bool → env.Environment →
     synthetic.Context → Result ((core.result.Result Bool nbe.Fail) × nbe.Engine
     × Bool × (smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)))
-  (rec119 : nbe.Engine.conv_inner.closure → nbe.Engine → Result
+  (rec118 : nbe.Engine.conv_inner.closure → nbe.Engine → Result
     ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (eager : Std.Usize)
   (owned : Bool) (visited : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
-  (loop_entry_vals : Std.Usize) (e : env.Environment) (c : synthetic.Context) :
+  (loop_entry_vals : Std.Usize) (unfolded : Bool) (e : env.Environment)
+  (c : synthetic.Context) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Bool ×
     (smallvec.SmallVec (Array Std.U64 4#usize) Std.U64))
   := do
@@ -39776,8 +39586,8 @@ def nbe.Engine.conv_inner_loop0_open
                     (ArrayT4.Insts.SmallvecArray Std.U64) visited
                 let (e1, prefix1) ←
                   nbe.Engine.conv_inner_loop0_loop0 iter self2 x y eager owned
-                    visited loop_entry_vals mark «prefix» e c self.packed
-                    self.extra self.decl_meta self.env self.context
+                    visited loop_entry_vals unfolded mark «prefix» e c
+                    self.packed self.extra self.decl_meta self.env self.context
                     self1.packed self1.extra self1.decl_meta self1.env
                     self1.context
                 let s ← lift (Array.to_slice (Array.make 2#usize [ x, y ]))
@@ -39820,7 +39630,7 @@ def nbe.Engine.conv_inner_loop0_open
               let (r2, self4) ←
                 nbe.Engine.guarded
                   ({
-                    call_once := rec119
+                    call_once := rec118
                     } :
                     core.ops.function.FnOnce
                     nbe.Engine.conv_inner.closure
@@ -39829,35 +39639,46 @@ def nbe.Engine.conv_inner_loop0_open
                     nbe.Step
                     nbe.Fail)
                     ×
-                    nbe.Engine)) self3 (x1, y1)
+                    nbe.Engine)) self3 (x1, y1, unfolded)
               match r2 with
               | core.result.Result.Ok val1 =>
-                match val1 with
-                | nbe.Step.Done r3 =>
-                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok r3, self4,
-                    owned, visited2)
-                | nbe.Step.Next a b4 =>
-                  let i1 := alloc.vec.Vec.len self4.s.vals
-                  if i1 >= self4.region_at
+                let s : _root_.Sum _ ((core.result.Result Bool nbe.Fail) × _ ×
+                  _ × _) ←
+                  match val1 with
+                  | nbe.Step.Done r3 =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
+                      r3, self4, owned, visited2))
+                  | nbe.Step.Next a b4 =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inl (self4, unfolded, a,
+                      b4))
+                  | nbe.Step.Unfolded a b4 =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inl (self4, true, a, b4))
+                match s with
+                | Sum.inl t =>
+                  let (self5, unfolded1, a, b4) := t
+                  let i1 := alloc.vec.Vec.len self5.s.vals
+                  if i1 >= self5.region_at
                   then
-                    let b5 := core.option.Option.is_none self4.region
+                    let b5 := core.option.Option.is_none self5.region
                     if b5
                     then
-                      let (b6, self5) ←
-                        nbe.region.Engine.maybe_open_region self4
+                      let (b6, self6) ←
+                        nbe.region.Engine.maybe_open_region self5
                           loop_entry_vals
                       if b6
                       then
-                        rec117 self5 a b4 eager true visited2 loop_entry_vals e
-                          c
+                        rec116 self6 a b4 eager true visited2 loop_entry_vals
+                          unfolded1 e c
                       else
-                        rec117 self5 a b4 eager owned visited2 loop_entry_vals
-                          e c
+                        rec116 self6 a b4 eager owned visited2 loop_entry_vals
+                          unfolded1 e c
                     else
-                      rec117 self4 a b4 eager owned visited2 loop_entry_vals e
-                        c
+                      rec116 self5 a b4 eager owned visited2 loop_entry_vals
+                        unfolded1 e c
                   else
-                    rec117 self4 a b4 eager owned visited2 loop_entry_vals e c
+                    rec116 self5 a b4 eager owned visited2 loop_entry_vals
+                      unfolded1 e c
+                | Sum.inr t => _root_.Aeneas.Std.Result.ok t
               | core.result.Result.Err e1 =>
                 _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self4,
                   owned, visited2)
@@ -39868,10 +39689,10 @@ def nbe.Engine.conv_inner_loop0_open
       _root_.Aeneas.Std.Result.ok (r, self1, owned, visited)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]:
-    Source: 'src/nbe.rs', lines 6183:4-6237:5 -/
+    Source: 'src/nbe.rs', lines 6181:4-6239:5 -/
 def nbe.Engine.conv_inner_open
-  (rec117 : nbe.Engine → nbe.V → nbe.V → Std.Usize → Bool → smallvec.SmallVec
-    (Array Std.U64 4#usize) Std.U64 → Std.Usize → env.Environment →
+  (rec116 : nbe.Engine → nbe.V → nbe.V → Std.Usize → Bool → smallvec.SmallVec
+    (Array Std.U64 4#usize) Std.U64 → Std.Usize → Bool → env.Environment →
     synthetic.Context → Result ((core.result.Result Bool nbe.Fail) × nbe.Engine
     × Bool × (smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)))
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (eager : Std.Usize)
@@ -39881,36 +39702,52 @@ def nbe.Engine.conv_inner_open
     (smallvec.SmallVec (Array Std.U64 4#usize) Std.U64))
   := do
   let loop_entry_vals := alloc.vec.Vec.len self.s.vals
-  rec117 self x y eager owned visited loop_entry_vals self.env self.context
+  rec116 self x y eager owned visited loop_entry_vals false self.env
+    self.context
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::Step, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6224:31-6224:54 -/
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::Step, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
+    Source: 'src/nbe.rs', lines 6223:44-6223:77 -/
 def
-  nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once_open
-  (rec120 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.Step
-    nbe.Fail) × nbe.Engine))
+  nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once_open
+  (rec120 : nbe.Engine → nbe.V → nbe.V → Bool → Result ((core.result.Result
+    nbe.Step nbe.Fail) × nbe.Engine))
   (c : nbe.Engine.conv_inner.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)
   := do
-  let (v, v1) := c
-  rec120 tupled_args v v1
+  let (v, v1, b) := c
+  rec120 tupled_args v v1 b
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_for_conv]:
+    Source: 'src/nbe.rs', lines 6311:4-6314:5 -/
+def nbe.Engine.infer_for_conv_open
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+    nbe.Engine))
+  (self : nbe.Engine) (x : nbe.V) :
+  Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
+  := do
+  let (r, self1) ← rec79 self x
+  match r with
+  | core.result.Result.Ok _ =>
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self1)
+  | core.result.Result.Err e =>
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_step]:
-    Source: 'src/nbe.rs', lines 6267:4-6319:5 -/
+    Source: 'src/nbe.rs', lines 6360:4-6415:5 -/
 def nbe.Engine.conv_step_open
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec127 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
-  (rec130 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.Step
-    nbe.Fail) × nbe.Engine))
-  (rec131 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.Step
-    nbe.Fail) × nbe.Engine))
+  (rec130 : nbe.Engine → nbe.V → nbe.V → Bool → Result ((core.result.Result
+    nbe.Step nbe.Fail) × nbe.Engine))
+  (rec131 : nbe.Engine → nbe.V → nbe.V → Bool → Result ((core.result.Result
+    nbe.Step nbe.Fail) × nbe.Engine))
   (rec138 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec142 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
+  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (unfolded : Bool) :
   Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)
   := do
   let v ← nbe.Engine.view self
@@ -40053,88 +39890,104 @@ def nbe.Engine.conv_step_open
                 _root_.Aeneas.Std.Result.ok (Sum.inl
                   { self with env := e, context := c })
               else
-                let (b5, self1) ←
-                  nbe.Engine.same_head { self with env := e, context := c } x y
-                let s5 : _root_.Sum _ ((core.result.Result nbe.Step nbe.Fail) ×
-                  _) ←
-                  if b5
-                  then
-                    do
-                    let (r, self2) ← rec127 self1 x y
-                    match r with
-                    | core.result.Result.Ok val =>
-                      if val
-                      then
-                        _root_.Aeneas.Std.Result.ok (Sum.inr
-                          (core.result.Result.Ok (nbe.Step.Done true), self2))
-                      else _root_.Aeneas.Std.Result.ok (Sum.inl self2)
-                    | core.result.Result.Err e1 =>
-                      _root_.Aeneas.Std.Result.ok (Sum.inr
-                        (core.result.Result.Err e1, self2))
-                  else _root_.Aeneas.Std.Result.ok (Sum.inl self1)
-                match s5 with
-                | Sum.inl self2 =>
-                  let v10 ← nbe.Engine.view self2
-                  let v11 ← nbe.View.val v10 x
-                  let v12 ← nbe.Engine.view self2
-                  let v13 ← nbe.View.val v12 y
+                let v10 ← nbe.Engine.view { self with env := e, context := c }
+                let v11 ← nbe.View.val v10 x
+                let b5 ←
                   match v11 with
-                  | nbe.Val.Neutral h spx =>
+                  | nbe.Val.Neutral h _ =>
+                    match h with
+                    | nbe.Head.Stuck _ => _root_.Aeneas.Std.Result.ok true
+                    | _ => _root_.Aeneas.Std.Result.ok false
+                  | _ => _root_.Aeneas.Std.Result.ok false
+                if b5
+                then
+                  _root_.Aeneas.Std.Result.ok (Sum.inl
+                    { self with env := e, context := c })
+                else
+                  let (b6, self1) ←
+                    nbe.Engine.same_head { self with env := e, context := c } x
+                      y
+                  let s5 : _root_.Sum _ ((core.result.Result nbe.Step nbe.Fail)
+                    × _) ←
+                    if b6
+                    then
+                      do
+                      let (r, self2) ← rec127 self1 x y
+                      match r with
+                      | core.result.Result.Ok val =>
+                        if val
+                        then
+                          _root_.Aeneas.Std.Result.ok (Sum.inr
+                            (core.result.Result.Ok (nbe.Step.Done true),
+                            self2))
+                        else _root_.Aeneas.Std.Result.ok (Sum.inl self2)
+                      | core.result.Result.Err e1 =>
+                        _root_.Aeneas.Std.Result.ok (Sum.inr
+                          (core.result.Result.Err e1, self2))
+                    else _root_.Aeneas.Std.Result.ok (Sum.inl self1)
+                  match s5 with
+                  | Sum.inl self2 =>
+                    let v12 ← nbe.Engine.view self2
+                    let v13 ← nbe.View.val v12 x
+                    let v14 ← nbe.Engine.view self2
+                    let v15 ← nbe.View.val v14 y
                     match v13 with
-                    | nbe.Val.Neutral h1 spy =>
-                      match h with
-                      | nbe.Head.Proj nx ix sx =>
-                        match h1 with
-                        | nbe.Head.Proj ny iy sy =>
-                          if nx = ny
-                          then
-                            if ix = iy
+                    | nbe.Val.Neutral h spx =>
+                      match v15 with
+                      | nbe.Val.Neutral h1 spy =>
+                        match h with
+                        | nbe.Head.Proj nx ix sx =>
+                          match h1 with
+                          | nbe.Head.Proj ny iy sy =>
+                            if nx = ny
                             then
-                              let b6 ←
-                                core.cmp.PartialEq.ne.trait_default
-                                  nbe.V.Insts.CoreCmpPartialEqV sx sy
-                              if b6
+                              if ix = iy
                               then
-                                let v14 ← nbe.Engine.view self2
-                                let i ← nbe.View.spine_len v14 spx
-                                let v15 ← nbe.Engine.view self2
-                                let i1 ← nbe.View.spine_len v15 spy
-                                if i = i1
+                                let b7 ←
+                                  core.cmp.PartialEq.ne.trait_default
+                                    nbe.V.Insts.CoreCmpPartialEqV sx sy
+                                if b7
                                 then
-                                  let (r, self3) ← rec116 self2 sx sy
-                                  match r with
-                                  | core.result.Result.Ok val =>
-                                    if val
-                                    then
-                                      let (r1, self4) ← rec127 self3 x y
-                                      match r1 with
-                                      | core.result.Result.Ok val1 =>
-                                        if val1
-                                        then
+                                  let v16 ← nbe.Engine.view self2
+                                  let i ← nbe.View.spine_len v16 spx
+                                  let v17 ← nbe.Engine.view self2
+                                  let i1 ← nbe.View.spine_len v17 spy
+                                  if i = i1
+                                  then
+                                    let (r, self3) ← rec115 self2 sx sy
+                                    match r with
+                                    | core.result.Result.Ok val =>
+                                      if val
+                                      then
+                                        let (r1, self4) ← rec127 self3 x y
+                                        match r1 with
+                                        | core.result.Result.Ok val1 =>
+                                          if val1
+                                          then
+                                            _root_.Aeneas.Std.Result.ok
+                                              (Sum.inr (core.result.Result.Ok
+                                              (nbe.Step.Done true), self4))
+                                          else
+                                            _root_.Aeneas.Std.Result.ok
+                                              (Sum.inl self4)
+                                        | core.result.Result.Err e1 =>
                                           _root_.Aeneas.Std.Result.ok (Sum.inr
-                                            (core.result.Result.Ok
-                                            (nbe.Step.Done true), self4))
-                                        else
-                                          _root_.Aeneas.Std.Result.ok (Sum.inl
-                                            self4)
-                                      | core.result.Result.Err e1 =>
-                                        _root_.Aeneas.Std.Result.ok (Sum.inr
-                                          (core.result.Result.Err e1, self4))
-                                    else
-                                      _root_.Aeneas.Std.Result.ok (Sum.inl
-                                        self3)
-                                  | core.result.Result.Err e1 =>
-                                    _root_.Aeneas.Std.Result.ok (Sum.inr
-                                      (core.result.Result.Err e1, self3))
+                                            (core.result.Result.Err e1, self4))
+                                      else
+                                        _root_.Aeneas.Std.Result.ok (Sum.inl
+                                          self3)
+                                    | core.result.Result.Err e1 =>
+                                      _root_.Aeneas.Std.Result.ok (Sum.inr
+                                        (core.result.Result.Err e1, self3))
+                                  else _root_.Aeneas.Std.Result.ok s5
                                 else _root_.Aeneas.Std.Result.ok s5
                               else _root_.Aeneas.Std.Result.ok s5
                             else _root_.Aeneas.Std.Result.ok s5
-                          else _root_.Aeneas.Std.Result.ok s5
+                          | _ => _root_.Aeneas.Std.Result.ok s5
                         | _ => _root_.Aeneas.Std.Result.ok s5
                       | _ => _root_.Aeneas.Std.Result.ok s5
                     | _ => _root_.Aeneas.Std.Result.ok s5
-                  | _ => _root_.Aeneas.Std.Result.ok s5
-                | Sum.inr _ => _root_.Aeneas.Std.Result.ok s5
+                  | Sum.inr _ => _root_.Aeneas.Std.Result.ok s5
             else
               _root_.Aeneas.Std.Result.ok (Sum.inl
                 { self with env := e, context := c })
@@ -40143,13 +39996,13 @@ def nbe.Engine.conv_step_open
             let v9 ← nbe.Engine.view e1
             let b4 ← nbe.View.reducible v9 x
             if b4
-            then rec130 e1 x y
+            then rec130 e1 x y unfolded
             else
               let v10 ← nbe.Engine.view e1
               let b5 ← nbe.View.reducible v10 y
               if b5
-              then rec130 e1 x y
-              else rec131 e1 x y
+              then rec130 e1 x y unfolded
+              else rec131 e1 x y unfolded
           | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
         | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
       | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
@@ -40157,7 +40010,7 @@ def nbe.Engine.conv_step_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent]:
-    Source: 'src/nbe.rs', lines 6378:4-6401:5 -/
+    Source: 'src/nbe.rs', lines 6475:4-6498:5 -/
 def nbe.Engine.congruent_open
   (rec124 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine × Std.U32))
@@ -40207,7 +40060,7 @@ def nbe.Engine.congruent_open
           _root_.Aeneas.Std.Result.ok (r, self1, budget1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_body]:
-    Source: 'src/nbe.rs', lines 6405:4-6417:5 -/
+    Source: 'src/nbe.rs', lines 6502:4-6514:5 -/
 def nbe.Engine.congruent_body_open
   (rec124 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine × Std.U32))
@@ -40233,7 +40086,7 @@ def nbe.Engine.congruent_body_open
         _root_.Aeneas.Std.Result.ok (r, self1, budget1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step]: loop 0:
-    Source: 'src/nbe.rs', lines 6437:16-6449:17 -/
+    Source: 'src/nbe.rs', lines 6534:16-6546:17 -/
 def nbe.Engine.congruent_step_loop_open
   (rec121 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine × Std.U32))
@@ -40289,12 +40142,12 @@ def nbe.Engine.congruent_step_loop_open
         c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step]:
-    Source: 'src/nbe.rs', lines 6419:4-6475:5 -/
+    Source: 'src/nbe.rs', lines 6516:4-6572:5 -/
 def nbe.Engine.congruent_step_open
   (rec3 : nbe.Engine → nbe.V → nbe.Engine.congruent_step.closure → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine ×
     nbe.Engine.congruent_step.closure))
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
   (rec121 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine × Std.U32))
@@ -40467,10 +40320,10 @@ def nbe.Engine.congruent_step_open
         budget))
   match s with
   | Sum.inl _ =>
-    let (r, self1) ← rec37 self x
+    let (r, self1) ← rec36 self x
     match r with
     | core.result.Result.Ok val =>
-      let (r1, self2) ← rec37 self1 y
+      let (r1, self2) ← rec36 self1 y
       match r1 with
       | core.result.Result.Ok val1 =>
         let (r2, self3, budget1) ← rec121 self2 val val1 budget
@@ -40499,12 +40352,12 @@ def nbe.Engine.congruent_step_open
   | Sum.inr t => _root_.Aeneas.Std.Result.ok t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 6460:31-6471:17 -/
+    Source: 'src/nbe.rs', lines 6557:31-6568:17 -/
 def
   nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (rec121 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine × Std.U32))
@@ -40536,10 +40389,10 @@ def
           c))
     else
       do
-      let (r, en) ← rec42 e v v2
+      let (r, en) ← rec41 e v v2
       match r with
       | core.result.Result.Ok val =>
-        let (r1, en1) ← rec42 en v1 v2
+        let (r1, en1) ← rec41 en v1 v2
         match r1 with
         | core.result.Result.Ok val1 =>
           _root_.Aeneas.Std.Result.ok (Sum.inl (b, en1, val, val1))
@@ -40562,9 +40415,9 @@ def
   | Sum.inr t => _root_.Aeneas.Std.Result.ok t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_spines]: loop 0:
-    Source: 'src/nbe.rs', lines 6503:8-6513:5 -/
+    Source: 'src/nbe.rs', lines 6600:8-6610:5 -/
 def nbe.Engine.conv_spines_loop_open
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec126 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → nbe.V →
     Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → Std.U64
@@ -40617,7 +40470,7 @@ def nbe.Engine.conv_spines_loop_open
         if b1
         then
           do
-          let (r, self) ← rec116 e a b
+          let (r, self) ← rec115 e a b
           match r with
           | core.result.Result.Ok val =>
             if val
@@ -40641,7 +40494,7 @@ def nbe.Engine.conv_spines_loop_open
       rec126 r e3 v v1 i1 i2 i3 i4 i5 i6 i7 e4 c2 s4 s5 s6 e5 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_spines]:
-    Source: 'src/nbe.rs', lines 6478:4-6513:5 -/
+    Source: 'src/nbe.rs', lines 6575:4-6610:5 -/
 def nbe.Engine.conv_spines_open
   (rec126 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → nbe.V →
     Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → Std.U64
@@ -40715,9 +40568,9 @@ def nbe.Engine.conv_spines_open
       | Sum.inr p2 => _root_.Aeneas.Std.Result.ok p2
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::probe_spines]: loop 0:
-    Source: 'src/nbe.rs', lines 6545:8-6566:5 -/
+    Source: 'src/nbe.rs', lines 6642:8-6663:5 -/
 def nbe.Engine.probe_spines_loop_open
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec128 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → nbe.V →
     Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → Std.U64
@@ -40799,7 +40652,7 @@ def nbe.Engine.probe_spines_loop_open
         then _root_.Aeneas.Std.Result.ok (Sum.inl (e, decided, iter2))
         else
           let (r, self) ←
-            rec116 { e with probe := (some nbe.PROBE_BUDGET) } a b
+            rec115 { e with probe := (some nbe.PROBE_BUDGET) } a b
           let (b2, b3) ←
             core.mem.take Bool.Insts.CoreDefaultDefault self.aborted
           if b2
@@ -40856,7 +40709,7 @@ def nbe.Engine.probe_spines_loop_open
       | Sum.inr t => _root_.Aeneas.Std.Result.ok (Sum.inr t)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::probe_spines]:
-    Source: 'src/nbe.rs', lines 6519:4-6566:5 -/
+    Source: 'src/nbe.rs', lines 6616:4-6663:5 -/
 def nbe.Engine.probe_spines_open
   (rec127 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
@@ -41010,11 +40863,11 @@ def nbe.Engine.probe_spines_open
         | Sum.inr p2 => _root_.Aeneas.Std.Result.ok p2
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_delta]:
-    Source: 'src/nbe.rs', lines 6568:4-6658:5 -/
+    Source: 'src/nbe.rs', lines 6687:4-6786:5 -/
 def nbe.Engine.conv_delta_open
-  (rec54 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result (Option
+  (rec53 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result (Option
     nbe.V) nbe.Fail) × nbe.Engine))
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec121 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine × Std.U32))
@@ -41022,11 +40875,11 @@ def nbe.Engine.conv_delta_open
     nbe.Fail) × nbe.Engine))
   (rec129 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
-  (rec131 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.Step
-    nbe.Fail) × nbe.Engine))
+  (rec131 : nbe.Engine → nbe.V → nbe.V → Bool → Result ((core.result.Result
+    nbe.Step nbe.Fail) × nbe.Engine))
   (rec132 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result (Option
     Bool) nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
+  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (unfolded : Bool) :
   Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)
   := do
   let v ← nbe.Engine.view self
@@ -41035,14 +40888,14 @@ def nbe.Engine.conv_delta_open
     if b
     then
       do
-      let (r, self1) ← rec54 self x false
+      let (r, self1) ← rec53 self x false
       match r with
       | core.result.Result.Ok val =>
         match val with
         | none => _root_.Aeneas.Std.Result.ok (Sum.inl self1)
         | some r1 =>
           _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
-            (nbe.Step.Next r1 y), self1))
+            (nbe.Step.Unfolded r1 y), self1))
       | core.result.Result.Err e =>
         _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e, self1))
     else _root_.Aeneas.Std.Result.ok (Sum.inl self)
@@ -41055,14 +40908,14 @@ def nbe.Engine.conv_delta_open
       if b1
       then
         do
-        let (r, self2) ← rec54 self1 y false
+        let (r, self2) ← rec53 self1 y false
         match r with
         | core.result.Result.Ok val =>
           match val with
           | none => _root_.Aeneas.Std.Result.ok (Sum.inl self2)
           | some r1 =>
             _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
-              (nbe.Step.Next x r1), self2))
+              (nbe.Step.Unfolded x r1), self2))
         | core.result.Result.Err e =>
           _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
             self2))
@@ -41116,14 +40969,14 @@ def nbe.Engine.conv_delta_open
               if b2
               then
                 do
-                let (r1, self6) ← rec54 self5 x false
+                let (r1, self6) ← rec53 self5 x false
                 match r1 with
                 | core.result.Result.Ok val1 =>
                   match val1 with
                   | none => _root_.Aeneas.Std.Result.ok (Sum.inl self6)
                   | some r2 =>
                     _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
-                      (nbe.Step.Next r2 y), self6))
+                      (nbe.Step.Unfolded r2 y), self6))
                 | core.result.Result.Err e =>
                   _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err
                     e, self6))
@@ -41137,14 +40990,15 @@ def nbe.Engine.conv_delta_open
                 if b3
                 then
                   do
-                  let (r1, self7) ← rec54 self6 y false
+                  let (r1, self7) ← rec53 self6 y false
                   match r1 with
                   | core.result.Result.Ok val1 =>
                     match val1 with
                     | none => _root_.Aeneas.Std.Result.ok (Sum.inl self7)
                     | some r2 =>
                       _root_.Aeneas.Std.Result.ok (Sum.inr
-                        (core.result.Result.Ok (nbe.Step.Next x r2), self7))
+                        (core.result.Result.Ok (nbe.Step.Unfolded x r2),
+                        self7))
                   | core.result.Result.Err e =>
                     _root_.Aeneas.Std.Result.ok (Sum.inr
                       (core.result.Result.Err e, self7))
@@ -41186,7 +41040,7 @@ def nbe.Engine.conv_delta_open
                                 ry
                             if b8
                             then
-                              let (r1, self9) ← rec54 self8 x false
+                              let (r1, self9) ← rec53 self8 x false
                               match r1 with
                               | core.result.Result.Ok val1 =>
                                 _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
@@ -41195,7 +41049,7 @@ def nbe.Engine.conv_delta_open
                                 _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl
                                   (core.result.Result.Err e, self9)))
                             else
-                              let (r1, self9) ← rec54 self8 y false
+                              let (r1, self9) ← rec53 self8 y false
                               match r1 with
                               | core.result.Result.Ok val1 =>
                                 _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
@@ -41208,10 +41062,10 @@ def nbe.Engine.conv_delta_open
                         match s6 with
                         | Sum.inl self9 =>
                           do
-                          let (r1, self10) ← rec54 self9 x false
+                          let (r1, self10) ← rec53 self9 x false
                           match r1 with
                           | core.result.Result.Ok val1 =>
-                            let (r2, self11) ← rec54 self10 y false
+                            let (r2, self11) ← rec53 self10 y false
                             match r2 with
                             | core.result.Result.Ok val2 =>
                               _root_.Aeneas.Std.Result.ok (Sum.inl (self11,
@@ -41235,10 +41089,10 @@ def nbe.Engine.conv_delta_open
                         | none =>
                           match sy with
                           | none =>
-                            let (r1, self10) ← rec54 self9 x false
+                            let (r1, self10) ← rec53 self9 x false
                             match r1 with
                             | core.result.Result.Ok val1 =>
-                              let (r2, self11) ← rec54 self10 y false
+                              let (r2, self11) ← rec53 self10 y false
                               match r2 with
                               | core.result.Result.Ok val2 =>
                                 let b7 := core.option.Option.is_some val1
@@ -41249,8 +41103,8 @@ def nbe.Engine.conv_delta_open
                                   let v10 ←
                                     lift (core.option.Option.unwrap_or val2 y)
                                   _root_.Aeneas.Std.Result.ok (Sum.inr
-                                    (core.result.Result.Ok (nbe.Step.Next v9
-                                    v10), self11))
+                                    (core.result.Result.Ok (nbe.Step.Unfolded
+                                    v9 v10), self11))
                                 else
                                   let b8 := core.option.Option.is_some val2
                                   if b8
@@ -41262,8 +41116,8 @@ def nbe.Engine.conv_delta_open
                                       lift (core.option.Option.unwrap_or val2
                                         y)
                                     _root_.Aeneas.Std.Result.ok (Sum.inr
-                                      (core.result.Result.Ok (nbe.Step.Next v9
-                                      v10), self11))
+                                      (core.result.Result.Ok (nbe.Step.Unfolded
+                                      v9 v10), self11))
                                   else
                                     _root_.Aeneas.Std.Result.ok (Sum.inl
                                       self11)
@@ -41277,25 +41131,25 @@ def nbe.Engine.conv_delta_open
                             let v9 ← lift (core.option.Option.unwrap_or none x)
                             let v10 ← lift (core.option.Option.unwrap_or sy y)
                             _root_.Aeneas.Std.Result.ok (Sum.inr
-                              (core.result.Result.Ok (nbe.Step.Next v9 v10),
-                              self9))
+                              (core.result.Result.Ok (nbe.Step.Unfolded v9
+                              v10), self9))
                         | some _ =>
                           let v9 ← lift (core.option.Option.unwrap_or sx x)
                           let v10 ← lift (core.option.Option.unwrap_or sy y)
                           _root_.Aeneas.Std.Result.ok (Sum.inr
-                            (core.result.Result.Ok (nbe.Step.Next v9 v10),
+                            (core.result.Result.Ok (nbe.Step.Unfolded v9 v10),
                             self9))
                       | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inr p)
                     else
                       do
-                      let (r1, self8) ← rec54 self7 x false
+                      let (r1, self8) ← rec53 self7 x false
                       match r1 with
                       | core.result.Result.Ok val1 =>
                         match val1 with
                         | none => _root_.Aeneas.Std.Result.ok (Sum.inl self8)
                         | some r2 =>
                           _root_.Aeneas.Std.Result.ok (Sum.inr
-                            (core.result.Result.Ok (nbe.Step.Next r2 y),
+                            (core.result.Result.Ok (nbe.Step.Unfolded r2 y),
                             self8))
                       | core.result.Result.Err e =>
                         _root_.Aeneas.Std.Result.ok (Sum.inr
@@ -41304,14 +41158,14 @@ def nbe.Engine.conv_delta_open
                     if b5
                     then
                       do
-                      let (r1, self8) ← rec54 self7 y false
+                      let (r1, self8) ← rec53 self7 y false
                       match r1 with
                       | core.result.Result.Ok val1 =>
                         match val1 with
                         | none => _root_.Aeneas.Std.Result.ok (Sum.inl self8)
                         | some r2 =>
                           _root_.Aeneas.Std.Result.ok (Sum.inr
-                            (core.result.Result.Ok (nbe.Step.Next x r2),
+                            (core.result.Result.Ok (nbe.Step.Unfolded x r2),
                             self8))
                       | core.result.Result.Err e =>
                         _root_.Aeneas.Std.Result.ok (Sum.inr
@@ -41366,35 +41220,87 @@ def nbe.Engine.conv_delta_open
                                   let i1 ← nbe.View.spine_len v12 spy
                                   if i = i1
                                   then
-                                    let (r1, self10) ← rec116 self9 sx sy
-                                    match r1 with
-                                    | core.result.Result.Ok val1 =>
-                                      if val1
+                                    let sx_w ←
+                                      nbe.Engine.cached_proj_receiver self9 sx
+                                    let sy_w ←
+                                      nbe.Engine.cached_proj_receiver self9 sy
+                                    let b7 ←
+                                      nbe.V.Insts.CoreCmpPartialEqV.eq sx_w
+                                        sy_w
+                                    let s7 : _root_.Sum (nbe.Engine × Bool)
+                                      ((core.result.Result nbe.Step nbe.Fail) ×
+                                      nbe.Engine) ←
+                                      if b7
                                       then
-                                        let (r2, self11) ← rec127 self10 x y
-                                        match r2 with
-                                        | core.result.Result.Ok val2 =>
-                                          if val2
+                                        _root_.Aeneas.Std.Result.ok (Sum.inl
+                                          (self9, true))
+                                      else
+                                        do
+                                        let (b8, self10) ←
+                                          nbe.Engine.same_head self9 sx sy
+                                        let s8 : _root_.Sum _
+                                          ((core.result.Result nbe.Step
+                                          nbe.Fail) × _) ←
+                                          if b8
+                                          then
+                                            do
+                                            let (r1, self11) ←
+                                              rec115 self10 sx sy
+                                            match r1 with
+                                            | core.result.Result.Ok val1 =>
+                                              _root_.Aeneas.Std.Result.ok
+                                                (Sum.inl (self11, val1))
+                                            | core.result.Result.Err e =>
+                                              _root_.Aeneas.Std.Result.ok
+                                                (Sum.inr
+                                                (core.result.Result.Err e,
+                                                self11))
+                                          else
+                                            do
+                                            let (r1, self11) ←
+                                              rec115 self10 sx_w sy_w
+                                            match r1 with
+                                            | core.result.Result.Ok val1 =>
+                                              _root_.Aeneas.Std.Result.ok
+                                                (Sum.inl (self11, val1))
+                                            | core.result.Result.Err e =>
+                                              _root_.Aeneas.Std.Result.ok
+                                                (Sum.inr
+                                                (core.result.Result.Err e,
+                                                self11))
+                                        match s8 with
+                                        | Sum.inl _ =>
+                                          _root_.Aeneas.Std.Result.ok s8
+                                        | Sum.inr _ =>
+                                          _root_.Aeneas.Std.Result.ok s8
+                                    match s7 with
+                                    | Sum.inl p =>
+                                      let (e, recv_eq) := p
+                                      if recv_eq
+                                      then
+                                        let (r1, self10) ← rec127 e x y
+                                        match r1 with
+                                        | core.result.Result.Ok val1 =>
+                                          if val1
                                           then
                                             _root_.Aeneas.Std.Result.ok
                                               (core.result.Result.Ok
-                                              (nbe.Step.Done true), self11)
-                                          else rec131 self11 x y
-                                        | core.result.Result.Err e =>
+                                              (nbe.Step.Done true), self10)
+                                          else rec131 self10 x y unfolded
+                                        | core.result.Result.Err e1 =>
                                           _root_.Aeneas.Std.Result.ok
-                                            (core.result.Result.Err e, self11)
-                                      else rec131 self10 x y
-                                    | core.result.Result.Err e =>
-                                      _root_.Aeneas.Std.Result.ok
-                                        (core.result.Result.Err e, self10)
-                                  else rec131 self9 x y
-                                else rec131 self9 x y
-                              else rec131 self9 x y
-                            else rec131 self9 x y
-                          | _ => rec131 self9 x y
-                        | _ => rec131 self9 x y
-                      | _ => rec131 self9 x y
-                    | _ => rec131 self9 x y
+                                            (core.result.Result.Err e1, self10)
+                                      else rec131 e x y unfolded
+                                    | Sum.inr p =>
+                                      _root_.Aeneas.Std.Result.ok p
+                                  else rec131 self9 x y unfolded
+                                else rec131 self9 x y unfolded
+                              else rec131 self9 x y unfolded
+                            else rec131 self9 x y unfolded
+                          | _ => rec131 self9 x y unfolded
+                        | _ => rec131 self9 x y unfolded
+                      | _ => rec131 self9 x y unfolded
+                    | _ => rec131 self9 x y unfolded
                   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
                 | Sum.inr p => _root_.Aeneas.Std.Result.ok p
               | Sum.inr p => _root_.Aeneas.Std.Result.ok p
@@ -41409,12 +41315,18 @@ def nbe.Engine.conv_delta_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_cold]:
-    Source: 'src/nbe.rs', lines 6660:4-6694:5 -/
+    Source: 'src/nbe.rs', lines 6788:4-6840:5 -/
 def nbe.Engine.conv_cold_open
-  (rec45 : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V)
+  (rec44 : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V)
     nbe.Fail) × nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+    nbe.Fail) × nbe.Engine))
+  (rec119 : nbe.Engine → nbe.V → Result ((core.result.Result Unit nbe.Fail) ×
+    nbe.Engine))
+  (rec127 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+    nbe.Fail) × nbe.Engine))
   (rec132 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result (Option
     Bool) nbe.Fail) × nbe.Engine))
   (rec142 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
@@ -41425,155 +41337,291 @@ def nbe.Engine.conv_cold_open
     nbe.Fail) × nbe.Engine))
   (rec149 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
-  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
+  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (unfolded : Bool) :
   Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec132 self x y
-  match r with
-  | core.result.Result.Ok val =>
-    match val with
-    | none =>
-      let v ← nbe.Engine.view self1
-      let v1 ← nbe.View.val v x
-      let v2 ← nbe.Engine.view self1
-      let v3 ← nbe.View.val v2 y
-      let s : _root_.Sum _ ((core.result.Result nbe.Step nbe.Fail) × _) ←
-        match v1 with
-        | nbe.Val.Neutral _ _ =>
-          match v3 with
-          | nbe.Val.Lam _ _ _ =>
-            do
-            let (r1, self2) ← rec145 self1 y x
-            let r2 ←
-              core.result.Result.map
-                nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r1 ()
-            _root_.Aeneas.Std.Result.ok (Sum.inr (r2, self2))
-          | nbe.Val.Nat _ =>
-            do
-            let (r1, self2) ← nbe.Engine.nat_constructor self1 y
-            match r1 with
-            | core.result.Result.Ok val1 =>
-              _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
-                (nbe.Step.Next x val1), self2))
-            | core.result.Result.Err e =>
-              _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
-                self2))
-          | nbe.Val.Str _ =>
-            do
-            let (r1, self2) ← rec45 self1 y
-            match r1 with
-            | core.result.Result.Ok val1 =>
-              match val1 with
-              | none => _root_.Aeneas.Std.Result.ok (Sum.inl self2)
-              | some c =>
-                let (r2, self3) ← rec49 self2 c
-                match r2 with
-                | core.result.Result.Ok val2 =>
-                  _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
-                    (nbe.Step.Next x val2), self3))
-                | core.result.Result.Err e =>
-                  _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err
-                    e, self3))
-            | core.result.Result.Err e =>
-              _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
-                self2))
-          | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self1)
-        | nbe.Val.Lam _ _ _ =>
-          match v3 with
-          | nbe.Val.Neutral _ _ =>
-            do
-            let (r1, self2) ← rec145 self1 x y
-            let r2 ←
-              core.result.Result.map
-                nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r1 ()
-            _root_.Aeneas.Std.Result.ok (Sum.inr (r2, self2))
-          | nbe.Val.Lam _ _ _ =>
-            do
-            let (r1, self2) ← rec142 self1 x y
-            let r2 ←
-              core.result.Result.map
-                nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r1 ()
-            _root_.Aeneas.Std.Result.ok (Sum.inr (r2, self2))
-          | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self1)
-        | nbe.Val.Nat _ =>
-          match v3 with
-          | nbe.Val.Neutral _ _ =>
-            do
-            let (r1, self2) ← nbe.Engine.nat_constructor self1 x
-            match r1 with
-            | core.result.Result.Ok val1 =>
-              _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
-                (nbe.Step.Next val1 y), self2))
-            | core.result.Result.Err e =>
-              _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
-                self2))
-          | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self1)
-        | nbe.Val.Str _ =>
-          match v3 with
-          | nbe.Val.Neutral _ _ =>
-            do
-            let (r1, self2) ← rec45 self1 x
-            match r1 with
-            | core.result.Result.Ok val1 =>
-              match val1 with
-              | none => _root_.Aeneas.Std.Result.ok (Sum.inl self2)
-              | some c =>
-                let (r2, self3) ← rec49 self2 c
-                match r2 with
-                | core.result.Result.Ok val2 =>
-                  _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Ok
-                    (nbe.Step.Next val2 y), self3))
-                | core.result.Result.Err e =>
-                  _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err
-                    e, self3))
-            | core.result.Result.Err e =>
-              _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
-                self2))
-          | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self1)
-        | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self1)
-      match s with
-      | Sum.inl self2 =>
-        let (r1, self3) ← rec148 self2 x y
-        match r1 with
-        | core.result.Result.Ok val1 =>
-          if val1
-          then
-            _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (nbe.Step.Done
-              true), self3)
-          else
-            let (r2, self4) ← rec148 self3 y x
-            match r2 with
-            | core.result.Result.Ok val2 =>
-              if val2
-              then
-                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok
-                  (nbe.Step.Done true), self4)
-              else
-                let (r3, self5) ← rec149 self4 x y
-                let r4 ←
-                  core.result.Result.map
-                    nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r3
-                    ()
-                _root_.Aeneas.Std.Result.ok (r4, self5)
-            | core.result.Result.Err e =>
-              _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self4)
+  let v ← nbe.Engine.view self
+  let v1 ← nbe.View.val v x
+  let b ←
+    match v1 with
+    | nbe.Val.Neutral h _ =>
+      match h with
+      | nbe.Head.Proj _ _ _ => _root_.Aeneas.Std.Result.ok true
+      | _ => _root_.Aeneas.Std.Result.ok false
+    | _ => _root_.Aeneas.Std.Result.ok false
+  let s : _root_.Sum _ ((core.result.Result nbe.Step nbe.Fail) × _) ←
+    if b
+    then
+      do
+      let (r, self1) ← nbe.Engine.check_proj_opaque self x
+      match r with
+      | core.result.Result.Ok _ => _root_.Aeneas.Std.Result.ok (Sum.inl self1)
+      | core.result.Result.Err e =>
+        _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e, self1))
+    else _root_.Aeneas.Std.Result.ok (Sum.inl self)
+  match s with
+  | Sum.inl self1 =>
+    let v2 ← nbe.Engine.view self1
+    let v3 ← nbe.View.val v2 y
+    let b1 ←
+      match v3 with
+      | nbe.Val.Neutral h _ =>
+        match h with
+        | nbe.Head.Proj _ _ _ => _root_.Aeneas.Std.Result.ok true
+        | _ => _root_.Aeneas.Std.Result.ok false
+      | _ => _root_.Aeneas.Std.Result.ok false
+    let s1 : _root_.Sum nbe.Engine ((core.result.Result nbe.Step nbe.Fail) ×
+      nbe.Engine) ←
+      if b1
+      then
+        do
+        let (r, self2) ← nbe.Engine.check_proj_opaque self1 y
+        match r with
+        | core.result.Result.Ok _ =>
+          _root_.Aeneas.Std.Result.ok (Sum.inl self2)
         | core.result.Result.Err e =>
-          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self3)
+          _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
+            self2))
+      else _root_.Aeneas.Std.Result.ok s
+    match s1 with
+    | Sum.inl self2 =>
+      let s2 : _root_.Sum nbe.Engine ((core.result.Result nbe.Step nbe.Fail) ×
+        nbe.Engine) ←
+        if unfolded
+        then
+          do
+          let v4 ← nbe.Engine.view self2
+          let v5 ← nbe.View.val v4 x
+          let v6 ← nbe.Engine.view self2
+          let v7 ← nbe.View.val v6 y
+          match v5 with
+          | nbe.Val.Neutral h spx =>
+            match v7 with
+            | nbe.Val.Neutral h1 spy =>
+              match h with
+              | nbe.Head.Stuck fx =>
+                match h1 with
+                | nbe.Head.Stuck fy =>
+                  let v8 ← nbe.Engine.view self2
+                  let i ← nbe.View.spine_len v8 spx
+                  let v9 ← nbe.Engine.view self2
+                  let i1 ← nbe.View.spine_len v9 spy
+                  if i = i1
+                  then
+                    let (r, self3) ← rec115 self2 fx fy
+                    match r with
+                    | core.result.Result.Ok val =>
+                      if val
+                      then
+                        let (r1, self4) ← rec127 self3 x y
+                        match r1 with
+                        | core.result.Result.Ok val1 =>
+                          if val1
+                          then
+                            _root_.Aeneas.Std.Result.ok (Sum.inr
+                              (core.result.Result.Ok (nbe.Step.Done true),
+                              self4))
+                          else _root_.Aeneas.Std.Result.ok (Sum.inl self4)
+                        | core.result.Result.Err e =>
+                          _root_.Aeneas.Std.Result.ok (Sum.inr
+                            (core.result.Result.Err e, self4))
+                      else _root_.Aeneas.Std.Result.ok (Sum.inl self3)
+                    | core.result.Result.Err e =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inr
+                        (core.result.Result.Err e, self3))
+                  else _root_.Aeneas.Std.Result.ok s1
+                | _ => _root_.Aeneas.Std.Result.ok s1
+              | _ => _root_.Aeneas.Std.Result.ok s1
+            | _ => _root_.Aeneas.Std.Result.ok s1
+          | _ => _root_.Aeneas.Std.Result.ok s1
+        else _root_.Aeneas.Std.Result.ok s1
+      match s2 with
+      | Sum.inl e =>
+        let s3 : _root_.Sum nbe.Engine ((core.result.Result nbe.Step nbe.Fail)
+          × nbe.Engine) ←
+          if unfolded
+          then _root_.Aeneas.Std.Result.ok s2
+          else
+            do
+            let v4 ← nbe.Engine.view e
+            let v5 ← nbe.View.val v4 x
+            let b2 ←
+              match v5 with
+              | nbe.Val.Neutral h _ =>
+                match h with
+                | nbe.Head.Stuck _ => _root_.Aeneas.Std.Result.ok true
+                | _ => _root_.Aeneas.Std.Result.ok false
+              | _ => _root_.Aeneas.Std.Result.ok false
+            if b2
+            then
+              let (r, self3) ← rec119 e x
+              match r with
+              | core.result.Result.Ok _ =>
+                _root_.Aeneas.Std.Result.ok (Sum.inl self3)
+              | core.result.Result.Err e1 =>
+                _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err
+                  e1, self3))
+            else _root_.Aeneas.Std.Result.ok s2
+        match s3 with
+        | Sum.inl self3 =>
+          let (r, self4) ← rec132 self3 x y
+          match r with
+          | core.result.Result.Ok val =>
+            match val with
+            | none =>
+              let v4 ← nbe.Engine.view self4
+              let v5 ← nbe.View.val v4 x
+              let v6 ← nbe.Engine.view self4
+              let v7 ← nbe.View.val v6 y
+              let s4 : _root_.Sum _ ((core.result.Result nbe.Step nbe.Fail) ×
+                _) ←
+                match v5 with
+                | nbe.Val.Neutral _ _ =>
+                  match v7 with
+                  | nbe.Val.Lam _ _ _ =>
+                    do
+                    let (r1, self5) ← rec145 self4 y x
+                    let r2 ←
+                      core.result.Result.map
+                        nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep
+                        r1 ()
+                    _root_.Aeneas.Std.Result.ok (Sum.inr (r2, self5))
+                  | nbe.Val.Nat _ =>
+                    do
+                    let (r1, self5) ← nbe.Engine.nat_constructor self4 y
+                    match r1 with
+                    | core.result.Result.Ok val1 =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inr
+                        (core.result.Result.Ok (nbe.Step.Next x val1), self5))
+                    | core.result.Result.Err e1 =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inr
+                        (core.result.Result.Err e1, self5))
+                  | nbe.Val.Str _ =>
+                    do
+                    let (r1, self5) ← rec44 self4 y
+                    match r1 with
+                    | core.result.Result.Ok val1 =>
+                      match val1 with
+                      | none => _root_.Aeneas.Std.Result.ok (Sum.inl self5)
+                      | some c =>
+                        let (r2, self6) ← rec48 self5 c
+                        match r2 with
+                        | core.result.Result.Ok val2 =>
+                          _root_.Aeneas.Std.Result.ok (Sum.inr
+                            (core.result.Result.Ok (nbe.Step.Next x val2),
+                            self6))
+                        | core.result.Result.Err e1 =>
+                          _root_.Aeneas.Std.Result.ok (Sum.inr
+                            (core.result.Result.Err e1, self6))
+                    | core.result.Result.Err e1 =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inr
+                        (core.result.Result.Err e1, self5))
+                  | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self4)
+                | nbe.Val.Lam _ _ _ =>
+                  match v7 with
+                  | nbe.Val.Neutral _ _ =>
+                    do
+                    let (r1, self5) ← rec145 self4 x y
+                    let r2 ←
+                      core.result.Result.map
+                        nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep
+                        r1 ()
+                    _root_.Aeneas.Std.Result.ok (Sum.inr (r2, self5))
+                  | nbe.Val.Lam _ _ _ =>
+                    do
+                    let (r1, self5) ← rec142 self4 x y
+                    let r2 ←
+                      core.result.Result.map
+                        nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep
+                        r1 ()
+                    _root_.Aeneas.Std.Result.ok (Sum.inr (r2, self5))
+                  | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self4)
+                | nbe.Val.Nat _ =>
+                  match v7 with
+                  | nbe.Val.Neutral _ _ =>
+                    do
+                    let (r1, self5) ← nbe.Engine.nat_constructor self4 x
+                    match r1 with
+                    | core.result.Result.Ok val1 =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inr
+                        (core.result.Result.Ok (nbe.Step.Next val1 y), self5))
+                    | core.result.Result.Err e1 =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inr
+                        (core.result.Result.Err e1, self5))
+                  | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self4)
+                | nbe.Val.Str _ =>
+                  match v7 with
+                  | nbe.Val.Neutral _ _ =>
+                    do
+                    let (r1, self5) ← rec44 self4 x
+                    match r1 with
+                    | core.result.Result.Ok val1 =>
+                      match val1 with
+                      | none => _root_.Aeneas.Std.Result.ok (Sum.inl self5)
+                      | some c =>
+                        let (r2, self6) ← rec48 self5 c
+                        match r2 with
+                        | core.result.Result.Ok val2 =>
+                          _root_.Aeneas.Std.Result.ok (Sum.inr
+                            (core.result.Result.Ok (nbe.Step.Next val2 y),
+                            self6))
+                        | core.result.Result.Err e1 =>
+                          _root_.Aeneas.Std.Result.ok (Sum.inr
+                            (core.result.Result.Err e1, self6))
+                    | core.result.Result.Err e1 =>
+                      _root_.Aeneas.Std.Result.ok (Sum.inr
+                        (core.result.Result.Err e1, self5))
+                  | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self4)
+                | _ => _root_.Aeneas.Std.Result.ok (Sum.inl self4)
+              match s4 with
+              | Sum.inl self5 =>
+                let (r1, self6) ← rec148 self5 x y
+                match r1 with
+                | core.result.Result.Ok val1 =>
+                  if val1
+                  then
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok
+                      (nbe.Step.Done true), self6)
+                  else
+                    let (r2, self7) ← rec148 self6 y x
+                    match r2 with
+                    | core.result.Result.Ok val2 =>
+                      if val2
+                      then
+                        _root_.Aeneas.Std.Result.ok (core.result.Result.Ok
+                          (nbe.Step.Done true), self7)
+                      else
+                        let (r3, self8) ← rec149 self7 x y
+                        let r4 ←
+                          core.result.Result.map
+                            nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep
+                            r3 ()
+                        _root_.Aeneas.Std.Result.ok (r4, self8)
+                    | core.result.Result.Err e1 =>
+                      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1,
+                        self7)
+                | core.result.Result.Err e1 =>
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1,
+                    self6)
+              | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+            | some r1 =>
+              _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (nbe.Step.Done
+                r1), self4)
+          | core.result.Result.Err e1 =>
+            _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self4)
+        | Sum.inr p => _root_.Aeneas.Std.Result.ok p
       | Sum.inr p => _root_.Aeneas.Std.Result.ok p
-    | some r1 =>
-      _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (nbe.Step.Done r1),
-        self1)
-  | core.result.Result.Err e =>
-    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
+    | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+  | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_irrelevant]:
-    Source: 'src/nbe.rs', lines 6697:4-6711:5 -/
+    Source: 'src/nbe.rs', lines 6843:4-6857:5 -/
 def nbe.Engine.proof_irrelevant_open
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec96 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
+  (rec95 : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Fail) ×
     nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec133 : nbe.Engine → nbe.V → Result ((core.result.Result (Option Bool)
     nbe.Fail) × nbe.Engine))
@@ -41609,18 +41657,18 @@ def nbe.Engine.proof_irrelevant_open
             then
               _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self2)
             else
-              let (r2, self3) ← rec80 self2 x
+              let (r2, self3) ← rec79 self2 x
               match r2 with
               | core.result.Result.Ok val2 =>
-                let (r3, self4) ← rec96 self3 val2
+                let (r3, self4) ← rec95 self3 val2
                 match r3 with
                 | core.result.Result.Ok val3 =>
                   if val3
                   then
-                    let (r4, self5) ← rec80 self4 y
+                    let (r4, self5) ← rec79 self4 y
                     match r4 with
                     | core.result.Result.Ok val4 =>
-                      let (r5, self6) ← rec115 self5 val2 val4
+                      let (r5, self6) ← rec114 self5 val2 val4
                       let r6 ←
                         core.result.Result.map
                           (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
@@ -41640,7 +41688,7 @@ def nbe.Engine.proof_irrelevant_open
       | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::static_proof]:
-    Source: 'src/nbe.rs', lines 6714:4-6732:5 -/
+    Source: 'src/nbe.rs', lines 6860:4-6878:5 -/
 def nbe.Engine.static_proof_open
   (rec134 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.Signature
     nbe.Fail) × nbe.Engine))
@@ -41688,7 +41736,7 @@ def nbe.Engine.static_proof_open
   | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::signature]:
-    Source: 'src/nbe.rs', lines 6739:4-6757:5 -/
+    Source: 'src/nbe.rs', lines 6885:4-6903:5 -/
 def nbe.Engine.signature_open
   (rec135 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.Signature
     nbe.Fail) × nbe.Engine))
@@ -41736,9 +41784,9 @@ def nbe.Engine.signature_open
   | some sig => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok sig, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::declared_signature]:
-    Source: 'src/nbe.rs', lines 6761:4-6767:5 -/
+    Source: 'src/nbe.rs', lines 6907:4-6913:5 -/
 def nbe.Engine.declared_signature_open
-  (rec78 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
+  (rec77 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (rec136 : nbe.Engine → nbe.V → Std.U32 → Result ((core.result.Result
     nbe.Signature nbe.Fail) × nbe.Engine))
@@ -41752,7 +41800,7 @@ def nbe.Engine.declared_signature_open
     let (levels, u) ← term.Universes.param_levels self1.s.u s
     let s1 := alloc.vec.Vec.deref levels
     let (l, self2) ← nbe.Engine.list { self1 with s := { self1.s with u } } s1
-    let (r1, self3) ← rec78 self2 n l
+    let (r1, self3) ← rec77 self2 n l
     match r1 with
     | core.result.Result.Ok val1 => rec136 self3 val1 0#u32
     | core.result.Result.Err e =>
@@ -41761,13 +41809,13 @@ def nbe.Engine.declared_signature_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature]:
-    Source: 'src/nbe.rs', lines 6810:4-6839:5 -/
+    Source: 'src/nbe.rs', lines 6956:4-6985:5 -/
 def nbe.Engine.telescope_signature_open
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec93 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
+  (rec92 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
     nbe.Engine))
   (rec137 : nbe.Engine.telescope_signature.closure → (nbe.Engine × nbe.V) →
     Result ((core.result.Result nbe.Signature nbe.Fail) × nbe.Engine))
@@ -41778,7 +41826,7 @@ def nbe.Engine.telescope_signature_open
   if k >= 64#u32
   then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok sig, self)
   else
-    let (r, self1) ← rec93 self t
+    let (r, self1) ← rec92 self t
     match r with
     | core.result.Result.Ok val =>
       let (b, self2) ← nbe.Engine.level_eq self1 val 0#u32
@@ -41804,17 +41852,17 @@ def nbe.Engine.telescope_signature_open
               _root_.Aeneas.Std.Result.ok { sig with known := i1 }
             else _root_.Aeneas.Std.Result.ok sig
           _root_.Aeneas.Std.Result.ok (self2, s)
-      let (r1, self4) ← rec49 self3 t
+      let (r1, self4) ← rec48 self3 t
       match r1 with
       | core.result.Result.Ok val1 =>
         let v ← nbe.Engine.view self4
         let b1 ← nbe.View.is_pi v val1
         if b1
         then
-          let (r2, self5) ← rec37 self4 val1
+          let (r2, self5) ← rec36 self4 val1
           match r2 with
           | core.result.Result.Ok val2 =>
-            let (r3, self6) ← rec93 self5 val2
+            let (r3, self6) ← rec92 self5 val2
             match r3 with
             | core.result.Result.Ok val3 =>
               let (b2, self7) ← nbe.Engine.level_eq self6 val3 0#u32
@@ -41863,10 +41911,10 @@ def nbe.Engine.telescope_signature_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::Signature, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6831:35-6834:9 -/
+    Source: 'src/nbe.rs', lines 6977:35-6980:9 -/
 def
   nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once_open
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (rec136 : nbe.Engine → nbe.V → Std.U32 → Result ((core.result.Result
     nbe.Signature nbe.Fail) × nbe.Engine))
@@ -41876,7 +41924,7 @@ def
   := do
   let (v, i) := c
   let (e, x) := tupled_args
-  let (r, en) ← rec42 e v x
+  let (r, en) ← rec41 e v x
   match r with
   | core.result.Result.Ok val =>
     let i1 ← lift (Std.U32.wrapping_add i 1#u32)
@@ -41885,7 +41933,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis]:
-    Source: 'src/nbe.rs', lines 6841:4-6872:5 -/
+    Source: 'src/nbe.rs', lines 6987:4-7018:5 -/
 def nbe.Engine.conv_pis_open
   (rec140 : nbe.Engine.conv_pis.closure → Unit → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine.conv_pis.closure × (nbe.Engine.conv_pis.closure
@@ -41900,14 +41948,14 @@ def nbe.Engine.conv_pis_open
   _root_.Aeneas.Std.Result.ok (res, { self1 with d := self.d })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 6845:16-6869:10 -/
+    Source: 'src/nbe.rs', lines 6991:16-7015:10 -/
 def
   nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
+  (rec41 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec139 : nbe.V → nbe.V → nbe.Engine → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.V × nbe.V × nbe.Engine))
@@ -41931,10 +41979,10 @@ def
           let (f, e2) ← nbe.Engine.fail_depth_limit e1
           _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, v, v1, e2)
         else
-          let (r1, e2) ← rec37 e1 v
+          let (r1, e2) ← rec36 e1 v
           match r1 with
           | core.result.Result.Ok val1 =>
-            let (r2, e3) ← rec37 e2 v1
+            let (r2, e3) ← rec36 e2 v1
             match r2 with
             | core.result.Result.Ok val2 =>
               let b1 ←
@@ -41945,7 +41993,7 @@ def
                 if b1
                 then
                   do
-                  let (r3, e4) ← rec116 e3 val1 val2
+                  let (r3, e4) ← rec115 e3 val1 val2
                   match r3 with
                   | core.result.Result.Ok val3 =>
                     if val3
@@ -41976,10 +42024,10 @@ def
                     let i3 ← lift (Std.U32.wrapping_add e8.d 1#u32)
                     _root_.Aeneas.Std.Result.ok ({ e8 with d := i3 }, v3)
                   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
-                let (r3, e7) ← rec42 e6 v v2
+                let (r3, e7) ← rec41 e6 v v2
                 match r3 with
                 | core.result.Result.Ok val3 =>
-                  let (r4, e8) ← rec42 e7 v1 v2
+                  let (r4, e8) ← rec41 e7 v1 v2
                   match r4 with
                   | core.result.Result.Ok val4 =>
                     let v3 ← nbe.Engine.view e8
@@ -41991,10 +42039,10 @@ def
                       if b4
                       then rec139 val3 val4 e8 i
                       else
-                        let (r5, e9) ← rec116 e8 val3 val4
+                        let (r5, e9) ← rec115 e8 val3 val4
                         _root_.Aeneas.Std.Result.ok (r5, val3, val4, e9)
                     else
-                      let (r5, e9) ← rec116 e8 val3 val4
+                      let (r5, e9) ← rec115 e8 val3 val4
                       _root_.Aeneas.Std.Result.ok (r5, val3, val4, e9)
                   | core.result.Result.Err e9 =>
                     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e9,
@@ -42011,7 +42059,7 @@ def
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, v, v1, e1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 6843:19-6869:9 -/
+    Source: 'src/nbe.rs', lines 6989:19-7015:9 -/
 def
   nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open
   (rec139 : nbe.V → nbe.V → nbe.Engine → Std.U32 → Result ((core.result.Result
@@ -42039,9 +42087,9 @@ def
   _root_.Aeneas.Std.Result.ok (r, (v2, v3, e1, i), back, back1, back2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::body_type]:
-    Source: 'src/nbe.rs', lines 6875:4-6881:5 -/
+    Source: 'src/nbe.rs', lines 7021:4-7027:5 -/
 def nbe.Engine.body_type_open
-  (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
+  (rec101 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (lam : nbe.V) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -42051,11 +42099,11 @@ def nbe.Engine.body_type_open
   match v2 with
   | nbe.Val.Lam _ env1 body =>
     let (env2, self1) ← nbe.Engine.extend self env1 v
-    rec102 self1 true env2 body
+    rec101 self1 true env2 body
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas]:
-    Source: 'src/nbe.rs', lines 6886:4-6922:5 -/
+    Source: 'src/nbe.rs', lines 7032:4-7068:5 -/
 def nbe.Engine.conv_lambdas_open
   (rec144 : nbe.Engine.conv_lambdas.closure → Unit → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine.conv_lambdas.closure ×
@@ -42070,16 +42118,16 @@ def nbe.Engine.conv_lambdas_open
   _root_.Aeneas.Std.Result.ok (res, { self1 with d := self.d })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 6890:16-6919:10 -/
+    Source: 'src/nbe.rs', lines 7036:16-7065:10 -/
 def
   nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec141 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -42105,10 +42153,10 @@ def
           let (f, e2) ← nbe.Engine.fail_depth_limit e1
           _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, v, v1, e2)
         else
-          let (r1, e2) ← rec37 e1 v
+          let (r1, e2) ← rec36 e1 v
           match r1 with
           | core.result.Result.Ok val1 =>
-            let (r2, e3) ← rec37 e2 v1
+            let (r2, e3) ← rec36 e2 v1
             match r2 with
             | core.result.Result.Ok val2 =>
               let b1 ←
@@ -42119,7 +42167,7 @@ def
                 if b1
                 then
                   do
-                  let (r3, e4) ← rec116 e3 val1 val2
+                  let (r3, e4) ← rec115 e3 val1 val2
                   match r3 with
                   | core.result.Result.Ok val3 =>
                     if val3
@@ -42160,12 +42208,12 @@ def
                         let (r6, e9) ← rec141 e8 v1 v2
                         match r6 with
                         | core.result.Result.Ok val6 =>
-                          let (r7, e10) ← rec115 e9 val5 val6
+                          let (r7, e10) ← rec114 e9 val5 val6
                           match r7 with
                           | core.result.Result.Ok val7 =>
                             if val7
                             then
-                              let (r8, e11) ← rec116 e10 val3 val4
+                              let (r8, e11) ← rec115 e10 val3 val4
                               _root_.Aeneas.Std.Result.ok (r8, v, v1, e11)
                             else
                               _root_.Aeneas.Std.Result.ok
@@ -42193,7 +42241,7 @@ def
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, v, v1, e1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 6888:19-6919:9 -/
+    Source: 'src/nbe.rs', lines 7034:19-7065:9 -/
 def
   nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open
   (rec143 : nbe.V → nbe.V → nbe.Engine → Std.U32 → Result ((core.result.Result
@@ -42221,38 +42269,38 @@ def
   _root_.Aeneas.Std.Result.ok (r, (v2, v3, e1, i), back, back1, back2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta]:
-    Source: 'src/nbe.rs', lines 6926:4-6947:5 -/
+    Source: 'src/nbe.rs', lines 7072:4-7093:5 -/
 def nbe.Engine.conv_eta_open
-  (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec36 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec146 : nbe.Engine.conv_eta.closure → (nbe.Engine × nbe.V) → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (lam : nbe.V) (other : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   := do
-  let (r, self1) ← rec80 self other
+  let (r, self1) ← rec79 self other
   match r with
   | core.result.Result.Ok val =>
-    let (r1, self2) ← rec49 self1 val
+    let (r1, self2) ← rec48 self1 val
     match r1 with
     | core.result.Result.Ok val1 =>
       let v ← nbe.Engine.view self2
       let b ← nbe.View.is_pi v val1
       if b
       then
-        let (r2, self3) ← rec37 self2 lam
+        let (r2, self3) ← rec36 self2 lam
         match r2 with
         | core.result.Result.Ok val2 =>
-          let (r3, self4) ← rec37 self3 val1
+          let (r3, self4) ← rec36 self3 val1
           match r3 with
           | core.result.Result.Ok val3 =>
-            let (r4, self5) ← rec116 self4 val2 val3
+            let (r4, self5) ← rec115 self4 val2 val3
             match r4 with
             | core.result.Result.Ok val4 =>
               if val4
@@ -42285,16 +42333,16 @@ def nbe.Engine.conv_eta_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6937:23-6946:9 -/
+    Source: 'src/nbe.rs', lines 7083:23-7092:9 -/
 def
   nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
-  (rec85 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec84 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec141 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -42312,14 +42360,14 @@ def
       let (r2, en2) ← rec141 en1 v v2
       match r2 with
       | core.result.Result.Ok val2 =>
-        let (r3, en3) ← rec85 en2 val1
+        let (r3, en3) ← rec84 en2 val1
         match r3 with
         | core.result.Result.Ok val3 =>
-          let (r4, en4) ← rec115 en3 val2 val3
+          let (r4, en4) ← rec114 en3 val2 val3
           match r4 with
           | core.result.Result.Ok val4 =>
             if val4
-            then rec116 en4 val val1
+            then rec115 en4 val val1
             else _root_.Aeneas.Std.Result.ok (r4, en4)
           | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r4, en4)
         | core.result.Result.Err e1 =>
@@ -42332,11 +42380,11 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta]: loop 0:
-    Source: 'src/nbe.rs', lines 6975:8-6983:5 -/
+    Source: 'src/nbe.rs', lines 7128:8-7136:5 -/
 def nbe.Engine.conv_structure_eta_loop_open
-  (rec36 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
+  (rec34 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
-  (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec147 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → Std.U32 →
     Std.Usize → Std.Usize → Result (_root_.Sum nbe.Engine ((core.result.Result
@@ -42354,7 +42402,7 @@ def nbe.Engine.conv_structure_eta_loop_open
   | none => _root_.Aeneas.Std.Result.ok (Sum.inl self)
   | some f =>
     let i ← lift (UScalar.cast .U32 f)
-    let (r, self1) ← rec36 self x induct i
+    let (r, self1) ← rec34 self x induct i
     match r with
     | core.result.Result.Ok val =>
       let i1 ← lift (Std.Usize.wrapping_add start params)
@@ -42362,7 +42410,7 @@ def nbe.Engine.conv_structure_eta_loop_open
       let field ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V)
           self1.s.spine_args i2
-      let (r1, self2) ← rec116 self1 val field
+      let (r1, self2) ← rec115 self1 val field
       match r1 with
       | core.result.Result.Ok val1 =>
         if val1
@@ -42377,11 +42425,11 @@ def nbe.Engine.conv_structure_eta_loop_open
         iter1, fun r1 => r1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta]:
-    Source: 'src/nbe.rs', lines 6951:4-6983:5 -/
+    Source: 'src/nbe.rs', lines 7097:4-7136:5 -/
 def nbe.Engine.conv_structure_eta_open
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (rec147 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → Std.U32 →
     Std.Usize → Std.Usize → Result (_root_.Sum nbe.Engine ((core.result.Result
@@ -42395,88 +42443,103 @@ def nbe.Engine.conv_structure_eta_open
   match v1 with
   | nbe.Val.Neutral h sp =>
     match h with
-    | nbe.Head.Const c _ c1 =>
-      match c1 with
-      | nbe.Class.Constructor =>
-        let v2 ← nbe.Engine.view self
-        let b ← nbe.View.is_type v2 x
-        if b
+    | nbe.Head.Const c _ «class» =>
+      let b ← nbe.Class.Insts.CoreCmpPartialEqClass.eq «class» nbe.Class.Opaque
+      if b
+      then
+        let (r, self1) ← nbe.Engine.decl self c
+        match r with
+        | core.result.Result.Ok _ =>
+          _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false, self1)
+        | core.result.Result.Err e =>
+          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
+      else
+        let b1 ←
+          core.cmp.PartialEq.ne.trait_default
+            nbe.Class.Insts.CoreCmpPartialEqClass «class» nbe.Class.Constructor
+        if b1
         then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false, self)
         else
-          let (r, self1) ← nbe.Engine.decl self c
-          match r with
-          | core.result.Result.Ok val =>
-            match val.kind with
-            | env.Kind.Constructor induct params fields =>
-              let v3 ← nbe.Engine.view self1
-              let b1 ← nbe.View.nonrec_structure v3 induct
-              if b1
-              then
-                let v4 ← nbe.Engine.view self1
-                let i ← nbe.View.spine_len v4 sp
-                let i1 ← lift (UScalar.cast .Usize i)
-                let i2 ← nbe.add_arity params fields
-                if i1 != i2
+          let v2 ← nbe.Engine.view self
+          let b2 ← nbe.View.is_type v2 x
+          if b2
+          then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false, self)
+          else
+            let (r, self1) ← nbe.Engine.decl self c
+            match r with
+            | core.result.Result.Ok val =>
+              match val.kind with
+              | env.Kind.Constructor induct params fields =>
+                let v3 ← nbe.Engine.view self1
+                let b3 ← nbe.View.nonrec_structure v3 induct
+                if b3
                 then
-                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false,
-                    self1)
-                else
-                  let (r1, self2) ← rec80 self1 x
-                  match r1 with
-                  | core.result.Result.Ok val1 =>
-                    let (r2, self3) ← rec80 self2 y
-                    match r2 with
-                    | core.result.Result.Ok val2 =>
-                      let (r3, self4) ← rec115 self3 val1 val2
-                      match r3 with
-                      | core.result.Result.Ok val3 =>
-                        if val3
-                        then
-                          let i3 ← lift (UScalar.cast .Usize sp)
-                          let s ←
-                            alloc.vec.Vec.index
-                              (core.slice.index.SliceIndexUsizeSlice nbe.Spine)
-                              self4.s.spines i3
-                          let start ← lift (UScalar.cast .Usize s.start)
-                          let s1 : _root_.Sum nbe.Engine ((core.result.Result
-                            Bool nbe.Fail) × nbe.Engine × (core.ops.range.Range
-                            Std.Usize) × (core.ops.range.Range Std.Usize →
-                            core.ops.range.Range Std.Usize)) ←
-                            rec147 { start := 0#usize, «end» := fields } self4
-                              x induct params start
-                          match s1 with
-                          | Sum.inl e => _root_.Aeneas.Std.Result.ok (r3, e)
-                          | Sum.inr t =>
-                            let (r4, self5, _, _) := t
-                            _root_.Aeneas.Std.Result.ok (r4, self5)
-                        else _root_.Aeneas.Std.Result.ok (r3, self4)
-                      | core.result.Result.Err _ =>
-                        _root_.Aeneas.Std.Result.ok (r3, self4)
+                  let v4 ← nbe.Engine.view self1
+                  let i ← nbe.View.spine_len v4 sp
+                  let i1 ← lift (UScalar.cast .Usize i)
+                  let i2 ← nbe.add_arity params fields
+                  if i1 != i2
+                  then
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false,
+                      self1)
+                  else
+                    let (r1, self2) ← rec79 self1 x
+                    match r1 with
+                    | core.result.Result.Ok val1 =>
+                      let (r2, self3) ← rec79 self2 y
+                      match r2 with
+                      | core.result.Result.Ok val2 =>
+                        let (r3, self4) ← rec114 self3 val1 val2
+                        match r3 with
+                        | core.result.Result.Ok val3 =>
+                          if val3
+                          then
+                            let i3 ← lift (UScalar.cast .Usize sp)
+                            let s ←
+                              alloc.vec.Vec.index
+                                (core.slice.index.SliceIndexUsizeSlice
+                                nbe.Spine) self4.s.spines i3
+                            let start ← lift (UScalar.cast .Usize s.start)
+                            let s1 : _root_.Sum nbe.Engine ((core.result.Result
+                              Bool nbe.Fail) × nbe.Engine ×
+                              (core.ops.range.Range Std.Usize) ×
+                              (core.ops.range.Range Std.Usize →
+                              core.ops.range.Range Std.Usize)) ←
+                              rec147 { start := 0#usize, «end» := fields }
+                                self4 x induct params start
+                            match s1 with
+                            | Sum.inl e => _root_.Aeneas.Std.Result.ok (r3, e)
+                            | Sum.inr t =>
+                              let (r4, self5, _, _) := t
+                              _root_.Aeneas.Std.Result.ok (r4, self5)
+                          else _root_.Aeneas.Std.Result.ok (r3, self4)
+                        | core.result.Result.Err _ =>
+                          _root_.Aeneas.Std.Result.ok (r3, self4)
+                      | core.result.Result.Err e =>
+                        _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
+                          self3)
                     | core.result.Result.Err e =>
                       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
-                        self3)
-                  | core.result.Result.Err e =>
-                    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
-                      self2)
-              else
+                        self2)
+                else
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false,
+                    self1)
+              | _ =>
                 _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false,
                   self1)
-            | _ =>
-              _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false, self1)
-          | core.result.Result.Err e =>
-            _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
-      | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false, self)
+            | core.result.Result.Err e =>
+              _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
     | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false, self)
   | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_unit]:
-    Source: 'src/nbe.rs', lines 6986:4-7013:5 -/
+    Source: 'src/nbe.rs', lines 7139:4-7166:5 -/
 def nbe.Engine.conv_unit_open
-  (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
+  (rec79 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
-  (rec115 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
+  (rec114 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -42491,10 +42554,10 @@ def nbe.Engine.conv_unit_open
     if b1
     then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false, self)
     else
-      let (r, self1) ← rec80 self x
+      let (r, self1) ← rec79 self x
       match r with
       | core.result.Result.Ok val =>
-        let (r1, self2) ← rec49 self1 val
+        let (r1, self2) ← rec48 self1 val
         match r1 with
         | core.result.Result.Ok val1 =>
           let v2 ← nbe.Engine.view self2
@@ -42538,10 +42601,10 @@ def nbe.Engine.conv_unit_open
                             | _ => _root_.Aeneas.Std.Result.ok false
                           if b3
                           then
-                            let (r4, self5) ← rec80 self4 y
+                            let (r4, self5) ← rec79 self4 y
                             match r4 with
                             | core.result.Result.Ok val4 =>
-                              rec115 self5 val1 val4
+                              rec114 self5 val1 val4
                             | core.result.Result.Err e =>
                               _root_.Aeneas.Std.Result.ok
                                 (core.result.Result.Err e, self5)
@@ -42608,27 +42671,21 @@ derive_open_mono nbe.Engine.eval_compound_open 4
 
 derive_open_mono nbe.Engine.apply_open 1
 
-derive_open_mono nbe.Engine.eval_app_loop0_open 3
+derive_open_mono nbe.Engine.eval_app_loop0_open 2
 
 derive_open_mono nbe.Engine.eval_app_loop1_open 2
 
 derive_open_mono nbe.Engine.eval_app_loop2_open 2
 
-derive_open_mono nbe.Engine.eval_app_loop3_open 2
+derive_open_mono nbe.Engine.eval_app_loop3_open 8
 
-derive_open_mono nbe.Engine.eval_app_loop4_open 2
+derive_open_mono nbe.Engine.eval_app_loop3_loop0_open 2
 
-derive_open_mono nbe.Engine.eval_app_loop5_open 9
+derive_open_mono nbe.Engine.eval_app_loop3_loop1_open 2
 
-derive_open_mono nbe.Engine.eval_app_loop5_loop0_open 2
+derive_open_mono nbe.Engine.eval_app_loop3_loop2_open 2
 
-derive_open_mono nbe.Engine.eval_app_loop5_loop1_open 2
-
-derive_open_mono nbe.Engine.eval_app_loop5_loop2_open 2
-
-derive_open_mono nbe.Engine.eval_app_loop5_loop3_open 2
-
-derive_open_mono nbe.Engine.eval_app_open 8
+derive_open_mono nbe.Engine.eval_app_open 6
 
 derive_open_mono nbe.Engine.eval_lam_args_loop0_open 3
 
@@ -42638,13 +42695,17 @@ derive_open_mono nbe.Engine.eval_let_loop_open 3
 
 derive_open_mono nbe.Engine.eval_let_open 1
 
-derive_open_mono nbe.Engine.apply_many_loop0_open 3
+derive_open_mono nbe.Engine.apply_many_loop0_open 2
 
 derive_open_mono nbe.Engine.apply_many_open 1
 
 derive_open_mono nbe.Engine.apply_spine_open 1
 
-derive_open_mono nbe.Engine.project_open 4
+derive_open_mono nbe.Engine.try_project_open 4
+
+derive_open_mono nbe.Engine.project_open 1
+
+derive_open_mono nbe.Engine.step_proj_open 3
 
 derive_open_mono nbe.Engine.lam_domain_open 1
 
@@ -42682,7 +42743,7 @@ derive_open_mono nbe.Engine.whnf_walk_inner_open 1
 
 derive_open_mono nbe.Engine.step_open 1
 
-derive_open_mono nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open 8
+derive_open_mono nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open 7
 
 derive_open_mono nbe.Engine.definition_open 1
 
@@ -42810,7 +42871,9 @@ derive_open_mono nbe.Engine.conv_inner_loop0_open 2
 
 derive_open_mono nbe.Engine.conv_inner_open 1
 
-derive_open_mono nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once_open 1
+derive_open_mono nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once_open 1
+
+derive_open_mono nbe.Engine.infer_for_conv_open 1
 
 derive_open_mono nbe.Engine.conv_step_open 6
 
@@ -42834,7 +42897,7 @@ derive_open_mono nbe.Engine.probe_spines_open 3
 
 derive_open_mono nbe.Engine.conv_delta_open 7
 
-derive_open_mono nbe.Engine.conv_cold_open 7
+derive_open_mono nbe.Engine.conv_cold_open 10
 
 derive_open_mono nbe.Engine.proof_irrelevant_open 4
 
@@ -42874,7 +42937,7 @@ derive_open_mono nbe.Engine.conv_unit_open 3
 
 @[irreducible]
 def nbe.reduction.Engine.scoped_whnf_fix := aeneas_fix% [
-  nbe.reduction.Engine.scoped_whnf_open [51],
+  nbe.reduction.Engine.scoped_whnf_open [50],
   nbe.reduction.Engine.scoped_eval_open [2],
   nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open [16],
   nbe.Engine.under01Boolcongruent_stepclosure_open [125],
@@ -42890,143 +42953,143 @@ def nbe.reduction.Engine.scoped_whnf_fix := aeneas_fix% [
   nbe.Engine.eval_under_args_open [12],
   nbe.Engine.local_open [15],
   nbe.Engine.make_local_open [4],
-  nbe.Engine.eval_compound_open [4, 28, 32, 36],
+  nbe.Engine.eval_compound_open [4, 25, 29, 34],
   nbe.Engine.apply_open [13],
-  nbe.Engine.eval_app_loop0_open [4, 17, 18],
+  nbe.Engine.eval_app_loop0_open [4, 18],
   nbe.Engine.eval_app_loop1_open [4, 19],
   nbe.Engine.eval_app_loop2_open [4, 20],
-  nbe.Engine.eval_app_loop3_open [4, 21],
-  nbe.Engine.eval_app_loop4_open [4, 22],
-  nbe.Engine.eval_app_loop5_open [4, 13, 17, 23, 24, 25, 26, 27, 30],
-  nbe.Engine.eval_app_loop5_loop0_open [4, 24],
-  nbe.Engine.eval_app_loop5_loop1_open [4, 25],
-  nbe.Engine.eval_app_loop5_loop2_open [4, 26],
-  nbe.Engine.eval_app_loop5_loop3_open [4, 27],
-  nbe.Engine.eval_app_open [4, 17, 18, 19, 20, 21, 22, 23],
-  nbe.Engine.eval_lam_args_loop0_open [4, 13, 29],
-  nbe.Engine.eval_lam_args_open [29],
-  nbe.Engine.eval_let_loop_open [4, 13, 31],
-  nbe.Engine.eval_let_open [31],
-  nbe.Engine.apply_many_loop0_open [13, 17, 33],
-  nbe.Engine.apply_many_open [33],
-  nbe.Engine.apply_spine_open [34],
-  nbe.Engine.project_open [45, 49, 85, 101],
+  nbe.Engine.eval_app_loop3_open [4, 13, 17, 21, 22, 23, 24, 27],
+  nbe.Engine.eval_app_loop3_loop0_open [4, 22],
+  nbe.Engine.eval_app_loop3_loop1_open [4, 23],
+  nbe.Engine.eval_app_loop3_loop2_open [4, 24],
+  nbe.Engine.eval_app_open [4, 17, 18, 19, 20, 21],
+  nbe.Engine.eval_lam_args_loop0_open [4, 13, 26],
+  nbe.Engine.eval_lam_args_open [26],
+  nbe.Engine.eval_let_loop_open [4, 13, 28],
+  nbe.Engine.eval_let_open [28],
+  nbe.Engine.apply_many_loop0_open [13, 30],
+  nbe.Engine.apply_many_open [30],
+  nbe.Engine.apply_spine_open [31],
+  nbe.Engine.try_project_open [44, 48, 84, 100],
+  nbe.Engine.project_open [33],
+  nbe.Engine.step_proj_open [32, 33, 48],
   nbe.Engine.lam_domain_open [4],
   nbe.Engine.ty_value_open [4],
-  nbe.Engine.ty_pi_open [38, 49],
-  nbe.Engine.pi_domain_open [4, 37],
-  nbe.Engine.pi_apply_open [42],
-  nbe.Engine.instantiate_open [13, 102],
-  nbe.Engine.string_list_loop_open [17, 43],
-  nbe.Engine.string_list_open [17, 43],
-  nbe.Engine.string_constructor_open [17, 44],
-  nbe.Engine.as_nat_open [48, 49],
-  nbe.Engine.nat_from_whnf_loop0_open [47, 51],
-  nbe.Engine.nat_from_whnf_open [47],
-  nbe.Engine.whnf_open [50, 51],
-  nbe.Engine.observe_whnf_open [0, 51],
-  nbe.Engine.whnf_walk_open [53],
-  nbe.Engine.whnf_walk_inner_loop0_open [52, 54],
-  nbe.Engine.whnf_walk_inner_open [52],
-  nbe.Engine.step_open [55],
-  nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open [4, 35, 36, 48, 49, 57, 63, 77],
+  nbe.Engine.ty_pi_open [37, 48],
+  nbe.Engine.pi_domain_open [4, 36],
+  nbe.Engine.pi_apply_open [41],
+  nbe.Engine.instantiate_open [13, 101],
+  nbe.Engine.string_list_loop_open [17, 42],
+  nbe.Engine.string_list_open [17, 42],
+  nbe.Engine.string_constructor_open [17, 43],
+  nbe.Engine.as_nat_open [47, 48],
+  nbe.Engine.nat_from_whnf_loop0_open [46, 50],
+  nbe.Engine.nat_from_whnf_open [46],
+  nbe.Engine.whnf_open [49, 50],
+  nbe.Engine.observe_whnf_open [0, 50],
+  nbe.Engine.whnf_walk_open [52],
+  nbe.Engine.whnf_walk_inner_loop0_open [51, 53],
+  nbe.Engine.whnf_walk_inner_open [51],
+  nbe.Engine.step_open [54],
+  nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open [4, 32, 35, 47, 56, 62, 76],
   nbe.Engine.definition_open [4],
-  nbe.Engine.unfold_open [58, 60],
-  nbe.Engine.unfold_body_open [35, 56],
-  nbe.Engine.native_operands_open [46, 62],
-  nbe.Engine.native_arithmetic_open [59],
-  nbe.Engine.increment_operand_loop_open [46, 48, 54, 58, 61],
-  nbe.Engine.increment_operand_open [61],
-  nbe.Engine.iota_open [4, 34, 45, 49, 64, 66, 72, 74, 76, 80, 85, 90],
-  nbe.Engine.k_constructor_open [34, 49, 80, 115],
-  nbe.Engine.structure_eta_loop_open [36, 65],
-  nbe.Engine.structure_eta_open [34, 49, 65, 68, 80, 85, 96],
-  nbe.Engine.proof_only_structure_loop_open [42, 49, 67, 69],
-  nbe.Engine.proof_only_structure_open [67, 78],
-  nbe.Engine.fields_are_proofs_open [37, 49, 70, 96],
-  nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open [42, 69],
-  nbe.Engine.major_premise_loop_open [37, 42, 49, 71],
-  nbe.Engine.major_premise_open [71, 78],
-  nbe.Engine.constructor_of_family_loop_open [73, 115],
-  nbe.Engine.constructor_of_family_open [49, 73],
-  nbe.Engine.same_family_instance_loop_open [75, 115],
-  nbe.Engine.same_family_instance_open [49, 75],
-  nbe.Engine.quot_open [34, 49, 72, 76, 85, 115],
+  nbe.Engine.unfold_open [57, 59],
+  nbe.Engine.unfold_body_open [32, 55],
+  nbe.Engine.native_operands_open [45, 61],
+  nbe.Engine.native_arithmetic_open [58],
+  nbe.Engine.increment_operand_loop_open [45, 47, 53, 57, 60],
+  nbe.Engine.increment_operand_open [60],
+  nbe.Engine.iota_open [4, 31, 44, 48, 63, 65, 71, 73, 75, 79, 84, 89],
+  nbe.Engine.k_constructor_open [31, 48, 79, 114],
+  nbe.Engine.structure_eta_loop_open [34, 64],
+  nbe.Engine.structure_eta_open [31, 48, 64, 67, 79, 84, 95],
+  nbe.Engine.proof_only_structure_loop_open [41, 48, 66, 68],
+  nbe.Engine.proof_only_structure_open [66, 77],
+  nbe.Engine.fields_are_proofs_open [36, 48, 69, 95],
+  nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open [41, 68],
+  nbe.Engine.major_premise_loop_open [36, 41, 48, 70],
+  nbe.Engine.major_premise_open [70, 77],
+  nbe.Engine.constructor_of_family_loop_open [72, 114],
+  nbe.Engine.constructor_of_family_open [48, 72],
+  nbe.Engine.same_family_instance_loop_open [74, 114],
+  nbe.Engine.same_family_instance_open [48, 74],
+  nbe.Engine.quot_open [31, 48, 71, 75, 84, 114],
   nbe.Engine.const_type_open [4],
-  nbe.Engine.head_type_open [78, 80, 101],
-  nbe.Engine.value_type_open [37, 79, 81, 93],
-  nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open [83],
-  nbe.Engine.spine_type_loop_open [38, 39, 40, 41, 82, 85, 115],
-  nbe.Engine.spine_type_open [79, 82, 84],
-  nbe.Engine.checked_head_type_open [79, 85, 101],
-  nbe.Engine.checked_type_open [86],
-  nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once_open [37, 80, 83, 85, 87, 88, 89, 90, 91, 102],
-  nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open [102],
-  nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once_open [91, 102],
-  nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open [42, 85, 90],
-  nbe.Engine.value_sort_level_open [92],
-  nbe.Engine.source_sort_level_open [92],
-  nbe.Engine.sort_level_open [49],
-  nbe.Engine.type_level_open [94],
-  nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_open [37, 49, 80, 90, 93, 95],
-  nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open [42, 93],
-  nbe.Engine.is_prop_type_open [49, 97],
-  nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once_open [37, 80, 90, 98],
-  nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open [42, 96],
-  nbe.Engine.projection_type_loop0_open [39, 41, 99, 100],
-  nbe.Engine.projection_type_loop0_loop0_open [36, 39, 40, 41, 96, 100],
-  nbe.Engine.projection_type_open [49, 78, 96, 99],
-  nbe.Engine.infer_open [14, 78, 80, 85, 103, 104, 105],
-  nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open [110],
-  nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open [110],
-  nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open [110],
-  nbe.Engine.infer_compound_loop0_open [4, 102, 106],
-  nbe.Engine.infer_compound_loop1_open [4, 13, 37, 38, 39, 40, 42, 107, 108, 109, 114],
-  nbe.Engine.infer_compound_loop1_loop1_open [4, 12, 13, 102, 108, 115],
-  nbe.Engine.infer_compound_loop1_loop2_open [4, 12, 13, 37, 102, 109, 115],
-  nbe.Engine.infer_compound_open [4, 91, 101, 102, 106, 107, 111, 112, 113, 115],
-  nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open [102],
-  nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open [102],
-  nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once_open [91, 102],
-  nbe.Engine.check_argument_open [102, 115],
-  nbe.Engine.conv_types_open [116],
-  nbe.Engine.conv_open [118],
-  nbe.Engine.conv_inner_loop0_open [117, 119],
-  nbe.Engine.conv_inner_open [117],
-  nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once_open [120],
-  nbe.Engine.conv_step_open [116, 127, 130, 131, 138, 142],
+  nbe.Engine.head_type_open [77, 79, 100],
+  nbe.Engine.value_type_open [36, 78, 80, 92],
+  nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open [82],
+  nbe.Engine.spine_type_loop_open [37, 38, 39, 40, 81, 84, 114],
+  nbe.Engine.spine_type_open [78, 81, 83],
+  nbe.Engine.checked_head_type_open [78, 84, 100],
+  nbe.Engine.checked_type_open [85],
+  nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once_open [36, 79, 82, 84, 86, 87, 88, 89, 90, 101],
+  nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open [101],
+  nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once_open [90, 101],
+  nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open [41, 84, 89],
+  nbe.Engine.value_sort_level_open [91],
+  nbe.Engine.source_sort_level_open [91],
+  nbe.Engine.sort_level_open [48],
+  nbe.Engine.type_level_open [93],
+  nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_open [36, 48, 79, 89, 92, 94],
+  nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open [41, 92],
+  nbe.Engine.is_prop_type_open [48, 96],
+  nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once_open [36, 79, 89, 97],
+  nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open [41, 95],
+  nbe.Engine.projection_type_loop0_open [38, 40, 98, 99],
+  nbe.Engine.projection_type_loop0_loop0_open [34, 38, 39, 40, 95, 99],
+  nbe.Engine.projection_type_open [48, 77, 95, 98],
+  nbe.Engine.infer_open [14, 77, 79, 84, 102, 103, 104],
+  nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open [109],
+  nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open [109],
+  nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open [109],
+  nbe.Engine.infer_compound_loop0_open [4, 101, 105],
+  nbe.Engine.infer_compound_loop1_open [4, 13, 36, 37, 38, 39, 41, 106, 107, 108, 113],
+  nbe.Engine.infer_compound_loop1_loop1_open [4, 12, 13, 101, 107, 114],
+  nbe.Engine.infer_compound_loop1_loop2_open [4, 12, 13, 36, 101, 108, 114],
+  nbe.Engine.infer_compound_open [4, 90, 100, 101, 105, 106, 110, 111, 112, 114],
+  nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open [101],
+  nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open [101],
+  nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once_open [90, 101],
+  nbe.Engine.check_argument_open [101, 114],
+  nbe.Engine.conv_types_open [115],
+  nbe.Engine.conv_open [117],
+  nbe.Engine.conv_inner_loop0_open [116, 118],
+  nbe.Engine.conv_inner_open [116],
+  nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once_open [120],
+  nbe.Engine.infer_for_conv_open [79],
+  nbe.Engine.conv_step_open [115, 127, 130, 131, 138, 142],
   nbe.Engine.congruent_open [124],
   nbe.Engine.congruent_body_open [124],
   nbe.Engine.congruent_step_loop_open [121, 123],
-  nbe.Engine.congruent_step_open [3, 37, 121, 123],
-  nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once_open [17, 42, 121, 122],
-  nbe.Engine.conv_spines_loop_open [116, 126],
+  nbe.Engine.congruent_step_open [3, 36, 121, 123],
+  nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once_open [17, 41, 121, 122],
+  nbe.Engine.conv_spines_loop_open [115, 126],
   nbe.Engine.conv_spines_open [126, 134],
-  nbe.Engine.probe_spines_loop_open [116, 128],
+  nbe.Engine.probe_spines_loop_open [115, 128],
   nbe.Engine.probe_spines_open [127, 128, 134],
-  nbe.Engine.conv_delta_open [54, 116, 121, 127, 129, 131, 132],
-  nbe.Engine.conv_cold_open [45, 49, 132, 142, 145, 148, 149],
-  nbe.Engine.proof_irrelevant_open [80, 96, 115, 133],
+  nbe.Engine.conv_delta_open [53, 115, 121, 127, 129, 131, 132],
+  nbe.Engine.conv_cold_open [44, 48, 115, 119, 127, 132, 142, 145, 148, 149],
+  nbe.Engine.proof_irrelevant_open [79, 95, 114, 133],
   nbe.Engine.static_proof_open [134],
   nbe.Engine.signature_open [135],
-  nbe.Engine.declared_signature_open [78, 136],
-  nbe.Engine.telescope_signature_open [37, 49, 93, 137],
-  nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once_open [42, 136],
+  nbe.Engine.declared_signature_open [77, 136],
+  nbe.Engine.telescope_signature_open [36, 48, 92, 137],
+  nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once_open [41, 136],
   nbe.Engine.conv_pis_open [140],
-  nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open [37, 42, 116, 139],
+  nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open [36, 41, 115, 139],
   nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open [139],
-  nbe.Engine.body_type_open [102],
+  nbe.Engine.body_type_open [101],
   nbe.Engine.conv_lambdas_open [144],
-  nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open [17, 37, 115, 116, 141, 143],
+  nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open [17, 36, 114, 115, 141, 143],
   nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open [143],
-  nbe.Engine.conv_eta_open [37, 49, 80, 116, 146],
-  nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once_open [17, 85, 115, 116, 141],
-  nbe.Engine.conv_structure_eta_loop_open [36, 116, 147],
-  nbe.Engine.conv_structure_eta_open [80, 115, 147],
-  nbe.Engine.conv_unit_open [49, 80, 115]]
+  nbe.Engine.conv_eta_open [36, 48, 79, 115, 146],
+  nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once_open [17, 84, 114, 115, 141],
+  nbe.Engine.conv_structure_eta_loop_open [34, 115, 147],
+  nbe.Engine.conv_structure_eta_open [79, 114, 147],
+  nbe.Engine.conv_unit_open [48, 79, 114]]
 
 /-- [leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_whnf]:
-    Source: 'src/nbe/reduction.rs', lines 436:4-471:5 -/
+    Source: 'src/nbe/reduction.rs', lines 437:4-472:5 -/
 @[irreducible]
 def nbe.reduction.Engine.scoped_whnf
   (self : nbe.Engine) (v : nbe.V) :
@@ -43035,7 +43098,7 @@ def nbe.reduction.Engine.scoped_whnf
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 0) self v
 
 /-- [leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_eval]:
-    Source: 'src/nbe/reduction.rs', lines 476:4-486:5 -/
+    Source: 'src/nbe/reduction.rs', lines 477:4-487:5 -/
 @[irreducible]
 def nbe.reduction.Engine.scoped_eval
   (self : nbe.Engine) (env1 : nbe.EnvId) (expr : Std.U32)
@@ -43045,7 +43108,7 @@ def nbe.reduction.Engine.scoped_eval
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 1) self env1 expr p
 
 /-- [leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_eval::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_eval::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe/reduction.rs', lines 483:33-483:62 -/
+    Source: 'src/nbe/reduction.rs', lines 484:33-484:62 -/
 @[irreducible]
 def
   nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
@@ -43055,7 +43118,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 2) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::under::<_, _, bool, leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}<_, _, _, _, _, _, _>>]:
-    Source: 'src/nbe.rs', lines 2157:4-2166:5 -/
+    Source: 'src/nbe.rs', lines 2161:4-2170:5 -/
 @[irreducible]
 def nbe.Engine.under01Boolcongruent_stepclosure
   (self : nbe.Engine) (dom : nbe.V) (f : nbe.Engine.congruent_step.closure) :
@@ -43065,7 +43128,7 @@ def nbe.Engine.under01Boolcongruent_stepclosure
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 3) self dom f
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval]:
-    Source: 'src/nbe.rs', lines 3336:4-3347:5 -/
+    Source: 'src/nbe.rs', lines 3341:4-3352:5 -/
 @[irreducible]
 def nbe.Engine.eval
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32) :
@@ -43074,7 +43137,7 @@ def nbe.Engine.eval
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 4) self env1 e
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_leaf]:
-    Source: 'src/nbe.rs', lines 3350:4-3406:5 -/
+    Source: 'src/nbe.rs', lines 3355:4-3411:5 -/
 @[irreducible]
 def nbe.Engine.eval_leaf
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32)
@@ -43084,7 +43147,7 @@ def nbe.Engine.eval_leaf
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 5) self env1 e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed]:
-    Source: 'src/nbe.rs', lines 3449:4-3514:5 -/
+    Source: 'src/nbe.rs', lines 3454:4-3519:5 -/
 @[irreducible]
 def nbe.Engine.eval_memo_keyed
   (self : nbe.Engine) (key : nbe.EnvId) (e : Std.U32)
@@ -43094,7 +43157,7 @@ def nbe.Engine.eval_memo_keyed
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 6) self key e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3477:29-3477:58 -/
+    Source: 'src/nbe.rs', lines 3482:29-3482:58 -/
 @[irreducible]
 def
   nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -43104,7 +43167,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 7) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3511:29-3511:58 -/
+    Source: 'src/nbe.rs', lines 3516:29-3516:58 -/
 @[irreducible]
 def
   nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -43114,7 +43177,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 8) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo]:
-    Source: 'src/nbe.rs', lines 3519:4-3540:5 -/
+    Source: 'src/nbe.rs', lines 3524:4-3545:5 -/
 @[irreducible]
 def nbe.Engine.eval_memo
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32)
@@ -43124,7 +43187,7 @@ def nbe.Engine.eval_memo
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 9) self env1 e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3525:36-3525:65 -/
+    Source: 'src/nbe.rs', lines 3530:36-3530:65 -/
 @[irreducible]
 def
   nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -43134,7 +43197,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 10) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3532:33-3532:63 -/
+    Source: 'src/nbe.rs', lines 3537:33-3537:63 -/
 @[irreducible]
 def
   nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -43144,7 +43207,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 11) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args_mut]:
-    Source: 'src/nbe.rs', lines 3550:4-3596:5 -/
+    Source: 'src/nbe.rs', lines 3555:4-3601:5 -/
 @[irreducible]
 def nbe.Engine.eval_under_args_mut
   (self : nbe.Engine) (env1 : nbe.EnvId) (pushed : Slice nbe.V) (n : Std.Usize)
@@ -43156,7 +43219,7 @@ def nbe.Engine.eval_under_args_mut
     body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args]:
-    Source: 'src/nbe.rs', lines 3599:4-3602:5 -/
+    Source: 'src/nbe.rs', lines 3604:4-3607:5 -/
 @[irreducible]
 def nbe.Engine.eval_under_args
   (self : nbe.Engine) (env1 : nbe.EnvId) (pushed : Slice nbe.V)
@@ -43166,7 +43229,7 @@ def nbe.Engine.eval_under_args
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 13) self env1 pushed body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::local]:
-    Source: 'src/nbe.rs', lines 3622:4-3635:5 -/
+    Source: 'src/nbe.rs', lines 3627:4-3640:5 -/
 @[irreducible]
 def nbe.Engine.local
   (self : nbe.Engine) (i : Std.U32) :
@@ -43175,7 +43238,7 @@ def nbe.Engine.local
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 14) self i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::make_local]:
-    Source: 'src/nbe.rs', lines 3637:4-3657:5 -/
+    Source: 'src/nbe.rs', lines 3642:4-3662:5 -/
 @[irreducible]
 def nbe.Engine.make_local
   (self : nbe.Engine) (i : Std.U32) :
@@ -43184,7 +43247,7 @@ def nbe.Engine.make_local
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 15) self i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_compound]:
-    Source: 'src/nbe.rs', lines 3659:4-3685:5 -/
+    Source: 'src/nbe.rs', lines 3664:4-3690:5 -/
 @[irreducible]
 def nbe.Engine.eval_compound
   (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode) :
@@ -43193,7 +43256,7 @@ def nbe.Engine.eval_compound
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 16) self env1 p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply]:
-    Source: 'src/nbe.rs', lines 3687:4-3705:5 -/
+    Source: 'src/nbe.rs', lines 3703:4-3709:5 -/
 @[irreducible]
 def nbe.Engine.apply
   (self : nbe.Engine) (f : nbe.V) (a : nbe.V) :
@@ -43202,89 +43265,42 @@ def nbe.Engine.apply
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 17) self f a
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 0:
-    Source: 'src/nbe.rs', lines 3774:20-3779:32 -/
+    Source: 'src/nbe.rs', lines 3763:16-3768:66 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop0
-  (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
-  (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
-  (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
-  (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
-  (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V) (f : nbe.V)
-  (c : nbe.Class) (pk : scope_backend.PackedKind)
-  (pk1 : scope_backend.PackedKind) (i1 : Std.U32) (e : env.Environment)
-  (c1 : synthetic.Context) (s : Slice scope_backend.PackedNode)
-  (s1 : Slice (Array Std.U32 2#usize)) (s2 : Slice env.DeclMeta)
-  (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
-  (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context) :
+  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (h : nbe.Head)
+  (i : Std.Usize) (vals : Array nbe.V 4#usize) (k : Std.Usize) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 18) self env1 first_f
-    first_a fp f2 a2 head hp args n l «class» n1 class1 i a f c pk pk1 i1 e c1
-    s s1 s2 e1 c2 s3 s4 s5 e2 c3
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 18) self env1 args h i
+    vals k
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 1:
-    Source: 'src/nbe.rs', lines 3783:16-3787:61 -/
+    Source: 'src/nbe.rs', lines 3773:16-3778:66 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop1
-  (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
-  (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
-  (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
-  (args : Slice Std.U32) (n : Std.U32) (l : nbe.List) («class» : nbe.Class)
-  (n1 : Std.U32) (class1 : nbe.Class) (i : Std.Usize) (a : nbe.V)
-  (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V) (c : nbe.Class)
-  (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
-  (i1 : Std.U32) (e : env.Environment) (c1 : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
-  (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c2 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
-  (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c3 : synthetic.Context) :
+  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (h : nbe.Head)
+  (i : Std.Usize) (vals : Array nbe.V 16#usize) (k : Std.Usize) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 19) self env1 first_f
-    first_a fp f2 a2 head hp args n l «class» n1 class1 i a vals c pk pk1 i1 e
-    c1 s s1 s2 e1 c2 s3 s4 s5 e2 c3
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 19) self env1 args h i
+    vals k
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 2:
-    Source: 'src/nbe.rs', lines 3792:16-3797:66 -/
+    Source: 'src/nbe.rs', lines 3781:12-3785:57 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop2
-  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
-  (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 4#usize) (k : Std.Usize) :
+  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (h : nbe.Head)
+  (i : Std.Usize) (vals : alloc.vec.Vec nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 20) self env1 args n l
-    «class» i vals k
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 20) self env1 args h i
+    vals
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 3:
-    Source: 'src/nbe.rs', lines 3802:16-3807:66 -/
+    Source: 'src/nbe.rs', lines 3790:8-3839:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop3
-  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
-  (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : Array nbe.V 16#usize) (k : Std.Usize) :
-  Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
-  :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 21) self env1 args n l
-    «class» i vals k
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 4:
-    Source: 'src/nbe.rs', lines 3810:12-3814:57 -/
-@[rust_loop, irreducible]
-def nbe.Engine.eval_app_loop4
-  (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
-  (l : nbe.List) («class» : nbe.Class) (i : Std.Usize)
-  (vals : alloc.vec.Vec nbe.V) :
-  Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
-  :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 22) self env1 args n l
-    «class» i vals
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 5:
-    Source: 'src/nbe.rs', lines 3819:8-3889:5 -/
-@[rust_loop, irreducible]
-def nbe.Engine.eval_app_loop5
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
@@ -43294,35 +43310,13 @@ def nbe.Engine.eval_app_loop5
   Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 23) self env1 first_f
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 21) self env1 first_f
     first_a fp f2 a2 head hp args f i pk pk1 e c
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 6:
-    Source: 'src/nbe.rs', lines 3848:24-3852:69 -/
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 4:
+    Source: 'src/nbe.rs', lines 3807:24-3812:79 -/
 @[rust_loop, irreducible]
-def nbe.Engine.eval_app_loop5_loop0
-  (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
-  (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
-  (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
-  (args : Slice Std.U32) (f : nbe.V) (i : Std.Usize) (h : nbe.Head)
-  (sp : Std.U32) (n : Std.U32) (l : nbe.List) (sp1 : Std.U32) (n1 : Std.U32)
-  (a : nbe.V) (vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V)
-  (pk : scope_backend.PackedKind) (pk1 : scope_backend.PackedKind)
-  (i1 : Std.U32) (e : env.Environment) (c : synthetic.Context)
-  (s : Slice scope_backend.PackedNode) (s1 : Slice (Array Std.U32 2#usize))
-  (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context)
-  (s3 : Slice scope_backend.PackedNode) (s4 : Slice (Array Std.U32 2#usize))
-  (s5 : Slice env.DeclMeta) (e2 : env.Environment) (c2 : synthetic.Context) :
-  Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
-  :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 24) self env1 first_f
-    first_a fp f2 a2 head hp args f i h sp n l sp1 n1 a vals pk pk1 i1 e c s s1
-    s2 e1 c1 s3 s4 s5 e2 c2
-
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 7:
-    Source: 'src/nbe.rs', lines 3857:24-3862:79 -/
-@[rust_loop, irreducible]
-def nbe.Engine.eval_app_loop5_loop1
+def nbe.Engine.eval_app_loop3_loop0
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
@@ -43335,14 +43329,14 @@ def nbe.Engine.eval_app_loop5_loop1
   (e1 : env.Environment) (c1 : synthetic.Context) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 25) self env1 first_f
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 22) self env1 first_f
     first_a fp f2 a2 head hp args f i h sp h1 sp1 vals k pk pk1 v e c s s1 s2
     e1 c1
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 8:
-    Source: 'src/nbe.rs', lines 3867:24-3872:79 -/
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 5:
+    Source: 'src/nbe.rs', lines 3817:24-3822:79 -/
 @[rust_loop, irreducible]
-def nbe.Engine.eval_app_loop5_loop2
+def nbe.Engine.eval_app_loop3_loop1
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
@@ -43355,14 +43349,14 @@ def nbe.Engine.eval_app_loop5_loop2
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 26) self env1 first_f
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 23) self env1 first_f
     first_a fp f2 a2 head hp args f i h sp h1 sp1 vals k pk pk1 i1 v e c s s1
     s2 e1 c1
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 9:
-    Source: 'src/nbe.rs', lines 3875:20-3879:70 -/
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 6:
+    Source: 'src/nbe.rs', lines 3825:20-3829:70 -/
 @[rust_loop, irreducible]
-def nbe.Engine.eval_app_loop5_loop3
+def nbe.Engine.eval_app_loop3_loop2
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) (fp : scope_backend.PackedNode) (f2 : Std.U32)
   (a2 : Std.U32) (head : Std.U32) (hp : scope_backend.PackedNode)
@@ -43374,23 +43368,23 @@ def nbe.Engine.eval_app_loop5_loop3
   (s2 : Slice env.DeclMeta) (e1 : env.Environment) (c1 : synthetic.Context) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 27) self env1 first_f
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 24) self env1 first_f
     first_a fp f2 a2 head hp args f i h sp h1 sp1 vals pk pk1 i1 e c s s1 s2 e1
     c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]:
-    Source: 'src/nbe.rs', lines 3736:4-3889:5 -/
+    Source: 'src/nbe.rs', lines 3740:4-3839:5 -/
 @[irreducible]
 def nbe.Engine.eval_app
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
   (first_a : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 28) self env1 first_f
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 25) self env1 first_f
     first_a
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]: loop 0:
-    Source: 'src/nbe.rs', lines 3906:8-3923:9 -/
+    Source: 'src/nbe.rs', lines 3856:8-3873:9 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_lam_args_loop0
   (args : Slice Std.U32) (e : nbe.Engine) (env1 : nbe.EnvId) (i : Std.Usize)
@@ -43399,131 +43393,151 @@ def nbe.Engine.eval_lam_args_loop0
   (e1 : env.Environment) (c : synthetic.Context) :
   Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 29) args e env1 i lenv
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 26) args e env1 i lenv
     first_a body pushed n v e1 c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]:
-    Source: 'src/nbe.rs', lines 3894:4-3926:5 -/
+    Source: 'src/nbe.rs', lines 3844:4-3876:5 -/
 @[irreducible]
 def nbe.Engine.eval_lam_args
   (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (i : Std.Usize)
   (lenv : nbe.EnvId) (first_a : nbe.V) (body : Std.U32) :
   Result ((core.result.Result (Std.Usize × nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 30) self env1 args i lenv
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 27) self env1 args i lenv
     first_a body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_let]: loop 0:
-    Source: 'src/nbe.rs', lines 3931:16-3941:5 -/
+    Source: 'src/nbe.rs', lines 3881:16-3891:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_let_loop
   (value : Std.U32) (self : nbe.Engine) (env1 : nbe.EnvId) (body : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 31) value self env1 body
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 28) value self env1 body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_let]:
-    Source: 'src/nbe.rs', lines 3929:4-3941:5 -/
+    Source: 'src/nbe.rs', lines 3879:4-3891:5 -/
 @[reducible]
 def nbe.Engine.eval_let
   (self : nbe.Engine) (env1 : nbe.EnvId) (value : Std.U32) (body : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 32) self env1 value body
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 29) self env1 value body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]: loop 0:
-    Source: 'src/nbe.rs', lines 3944:8-3982:5 -/
+    Source: 'src/nbe.rs', lines 3895:8-3918:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.apply_many_loop0
   (args : Slice nbe.V) (self : nbe.Engine) (f : nbe.V) (i : Std.Usize)
   (e : env.Environment) (c : synthetic.Context) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 33) args self f i e c
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 30) args self f i e c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]:
-    Source: 'src/nbe.rs', lines 3942:4-3982:5 -/
+    Source: 'src/nbe.rs', lines 3893:4-3918:5 -/
 @[reducible]
 def nbe.Engine.apply_many
   (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 34) self f args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 31) self f args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_spine]:
-    Source: 'src/nbe.rs', lines 3984:4-3990:5 -/
+    Source: 'src/nbe.rs', lines 3920:4-3926:5 -/
 @[irreducible]
 def nbe.Engine.apply_spine
   (self : nbe.Engine) (f : nbe.V) (sp : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 35) self f sp
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 32) self f sp
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::try_project]:
+    Source: 'src/nbe.rs', lines 3933:4-3971:5 -/
+@[irreducible]
+def nbe.Engine.try_project
+  (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32)
+  (check_opaque : Bool) :
+  Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
+  :=
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 33) self s n i
+    check_opaque
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::project]:
-    Source: 'src/nbe.rs', lines 3992:4-4021:5 -/
+    Source: 'src/nbe.rs', lines 3974:4-3979:5 -/
 @[irreducible]
 def nbe.Engine.project
   (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 36) self s n i
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 34) self s n i
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step_proj]:
+    Source: 'src/nbe.rs', lines 3981:4-3997:5 -/
+@[irreducible]
+def nbe.Engine.step_proj
+  (self : nbe.Engine) (n : Std.U32) (i : Std.U32) (s : nbe.V) (sp : Std.U32) :
+  Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
+  :=
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 35) self n i s sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::lam_domain]:
-    Source: 'src/nbe.rs', lines 4032:4-4045:5 -/
+    Source: 'src/nbe.rs', lines 4008:4-4021:5 -/
 @[irreducible]
 def nbe.Engine.lam_domain
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 37) self v
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 36) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::ty_value]:
-    Source: 'src/nbe.rs', lines 4048:4-4053:5 -/
+    Source: 'src/nbe.rs', lines 4024:4-4029:5 -/
 @[irreducible]
 def nbe.Engine.ty_value
   (self : nbe.Engine) (t : nbe.Ty) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 38) self t
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 37) self t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::ty_pi]:
-    Source: 'src/nbe.rs', lines 4058:4-4073:5 -/
+    Source: 'src/nbe.rs', lines 4034:4-4049:5 -/
 @[irreducible]
 def nbe.Engine.ty_pi
   (self : nbe.Engine) (t : nbe.Ty) :
   Result ((core.result.Result (Option nbe.Pi) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 39) self t
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 38) self t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_domain]:
-    Source: 'src/nbe.rs', lines 4075:4-4080:5 -/
+    Source: 'src/nbe.rs', lines 4051:4-4056:5 -/
 @[irreducible]
 def nbe.Engine.pi_domain
   (self : nbe.Engine) (pi : nbe.Pi) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 40) self pi
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 39) self pi
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_apply]:
-    Source: 'src/nbe.rs', lines 4091:4-4107:5 -/
+    Source: 'src/nbe.rs', lines 4067:4-4083:5 -/
 @[irreducible]
 def nbe.Engine.pi_apply
   (self : nbe.Engine) (pi : nbe.Pi) (a : nbe.V) :
   Result ((core.result.Result nbe.Ty nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 41) self pi a
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 40) self pi a
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::instantiate]:
-    Source: 'src/nbe.rs', lines 4110:4-4129:5 -/
+    Source: 'src/nbe.rs', lines 4086:4-4105:5 -/
 @[irreducible]
 def nbe.Engine.instantiate
   (self : nbe.Engine) (p : nbe.V) (a : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 42) self p a
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 41) self p a
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_list]: loop 0:
-    Source: 'src/nbe.rs', lines 4157:8-4165:5 -/
+    Source: 'src/nbe.rs', lines 4133:8-4141:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.string_list_loop
   (self : nbe.Engine) (chars : alloc.vec.Vec Char) (of_nat : nbe.V)
@@ -43531,39 +43545,39 @@ def nbe.Engine.string_list_loop
   Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 43) self chars of_nat list
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 42) self chars of_nat list
     cons i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_list]:
-    Source: 'src/nbe.rs', lines 4144:4-4165:5 -/
+    Source: 'src/nbe.rs', lines 4120:4-4141:5 -/
 @[irreducible]
 def nbe.Engine.string_list
   (self : nbe.Engine) (s : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 44) self s
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 43) self s
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_constructor]:
-    Source: 'src/nbe.rs', lines 4169:4-4177:5 -/
+    Source: 'src/nbe.rs', lines 4145:4-4153:5 -/
 @[irreducible]
 def nbe.Engine.string_constructor
   (self : nbe.Engine) (s : nbe.V) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 45) self s
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 44) self s
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::as_nat]:
-    Source: 'src/nbe.rs', lines 4216:4-4219:5 -/
+    Source: 'src/nbe.rs', lines 4192:4-4195:5 -/
 @[irreducible]
 def nbe.Engine.as_nat
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 46) self v
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 45) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]: loop 0:
-    Source: 'src/nbe.rs', lines 4229:12-4272:5 -/
+    Source: 'src/nbe.rs', lines 4205:12-4250:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.nat_from_whnf_loop0
   (self : nbe.Engine) (v : nbe.V) (succs : Std.U64)
@@ -43573,48 +43587,48 @@ def nbe.Engine.nat_from_whnf_loop0
     (Option num_bigint.biguint.BigUint)) ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 47) self v succs pending e
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 46) self v succs pending e
     c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]:
-    Source: 'src/nbe.rs', lines 4225:4-4272:5 -/
+    Source: 'src/nbe.rs', lines 4201:4-4250:5 -/
 @[irreducible]
 def nbe.Engine.nat_from_whnf
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 48) self v
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 47) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf]:
-    Source: 'src/nbe.rs', lines 4276:4-4299:5 -/
+    Source: 'src/nbe.rs', lines 4254:4-4277:5 -/
 @[irreducible]
 def nbe.Engine.whnf
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 49) self v
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 48) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::observe_whnf]:
-    Source: 'src/nbe.rs', lines 4304:4-4316:5 -/
+    Source: 'src/nbe.rs', lines 4282:4-4294:5 -/
 @[irreducible]
 def nbe.Engine.observe_whnf
   (self : nbe.Engine) (v : nbe.V) («name» : Std.U32) (start : Std.Usize) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 50) self v «name» start
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 49) self v «name» start
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk]:
-    Source: 'src/nbe.rs', lines 4323:4-4343:5 -/
+    Source: 'src/nbe.rs', lines 4301:4-4321:5 -/
 @[irreducible]
 def nbe.Engine.whnf_walk
   (self : nbe.Engine) (v : nbe.V) (scanning_nat : Bool) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 51) self v scanning_nat
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 50) self v scanning_nat
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 4359:12-4438:5 -/
+    Source: 'src/nbe.rs', lines 4337:12-4416:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.whnf_walk_inner_loop0
   (cur : nbe.V) (self : nbe.Engine) (v : nbe.V) (scanning_nat : Bool)
@@ -43624,11 +43638,11 @@ def nbe.Engine.whnf_walk_inner_loop0
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine × Bool ×
     (smallvec.SmallVec (Array nbe.V 8#usize) nbe.V))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 52) cur self v
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 51) cur self v
     scanning_nat owned trail loop_entry_vals tortoise power steps e c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]:
-    Source: 'src/nbe.rs', lines 4345:4-4438:5 -/
+    Source: 'src/nbe.rs', lines 4323:4-4416:5 -/
 @[irreducible]
 def nbe.Engine.whnf_walk_inner
   (self : nbe.Engine) (v : nbe.V) (scanning_nat : Bool) (owned : Bool)
@@ -43636,58 +43650,58 @@ def nbe.Engine.whnf_walk_inner
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine × Bool ×
     (smallvec.SmallVec (Array nbe.V 8#usize) nbe.V))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 53) self v scanning_nat
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 52) self v scanning_nat
     owned trail
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step]:
-    Source: 'src/nbe.rs', lines 4441:4-4486:5 -/
+    Source: 'src/nbe.rs', lines 4419:4-4463:5 -/
 @[irreducible]
 def nbe.Engine.step
   (self : nbe.Engine) (v : nbe.V) (whnf : Bool) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 54) self v whnf
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 53) self v whnf
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<core::option::Option<leap_kernel::nbe::V>, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 4451:29-4483:9 -/
+    Source: 'src/nbe.rs', lines 4429:29-4460:9 -/
 @[irreducible]
 def
   nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
   (c : nbe.Engine.step.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 55) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 54) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::definition]:
-    Source: 'src/nbe.rs', lines 4514:4-4529:5 -/
+    Source: 'src/nbe.rs', lines 4491:4-4506:5 -/
 @[irreducible]
 def nbe.Engine.definition
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 56) self n levels
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 55) self n levels
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unfold]:
-    Source: 'src/nbe.rs', lines 4531:4-4536:5 -/
+    Source: 'src/nbe.rs', lines 4508:4-4513:5 -/
 @[irreducible]
 def nbe.Engine.unfold
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32)
   (whnf : Bool) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 57) self n levels sp whnf
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 56) self n levels sp whnf
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unfold_body]:
-    Source: 'src/nbe.rs', lines 4538:4-4543:5 -/
+    Source: 'src/nbe.rs', lines 4515:4-4520:5 -/
 @[irreducible]
 def nbe.Engine.unfold_body
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 58) self n levels sp
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 57) self n levels sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands]:
-    Source: 'src/nbe.rs', lines 4596:4-4606:5 -/
+    Source: 'src/nbe.rs', lines 4573:4-4583:5 -/
 @[irreducible]
 def nbe.Engine.native_operands
   (self : nbe.Engine) (op : native.Op) (n : Std.U32) (arg0 : nbe.V)
@@ -43695,20 +43709,20 @@ def nbe.Engine.native_operands
   Result ((core.result.Result (Option (num_bigint.biguint.BigUint ×
     num_bigint.biguint.BigUint)) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 59) self op n arg0 arg1
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 58) self op n arg0 arg1
     whnf
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_arithmetic]:
-    Source: 'src/nbe.rs', lines 4613:4-4718:5 -/
+    Source: 'src/nbe.rs', lines 4590:4-4695:5 -/
 @[irreducible]
 def nbe.Engine.native_arithmetic
   (self : nbe.Engine) (n : Std.U32) (sp : Std.U32) (whnf : Bool) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 60) self n sp whnf
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 59) self n sp whnf
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::increment_operand]: loop 0:
-    Source: 'src/nbe.rs', lines 4728:12-4754:13 -/
+    Source: 'src/nbe.rs', lines 4705:12-4731:13 -/
 @[rust_loop, irreducible]
 def nbe.Engine.increment_operand_loop
   (self : nbe.Engine) (root : nbe.V) (add : Std.U32) (rhs : nbe.V)
@@ -43717,40 +43731,40 @@ def nbe.Engine.increment_operand_loop
   Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 61) self root add rhs cur
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 60) self root add rhs cur
     pending stamp_root e c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::increment_operand]:
-    Source: 'src/nbe.rs', lines 4723:4-4794:5 -/
+    Source: 'src/nbe.rs', lines 4700:4-4771:5 -/
 @[irreducible]
 def nbe.Engine.increment_operand
   (self : nbe.Engine) (root : nbe.V) (add : Std.U32) (rhs : nbe.V) :
   Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
     nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 62) self root add rhs
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 61) self root add rhs
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota]:
-    Source: 'src/nbe.rs', lines 4812:4-4936:5 -/
+    Source: 'src/nbe.rs', lines 4789:4-4932:5 -/
 @[irreducible]
 def nbe.Engine.iota
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 63) self n levels sp
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 62) self n levels sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::k_constructor]:
-    Source: 'src/nbe.rs', lines 4939:4-4963:5 -/
+    Source: 'src/nbe.rs', lines 4935:4-4959:5 -/
 @[irreducible]
 def nbe.Engine.k_constructor
   (self : nbe.Engine) (induct : Std.U32) (params : Std.Usize) (major : nbe.V) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 64) self induct params
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 63) self induct params
     major
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::structure_eta]: loop 0:
-    Source: 'src/nbe.rs', lines 5065:8-5070:5 -/
+    Source: 'src/nbe.rs', lines 5061:8-5066:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.structure_eta_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
@@ -43759,21 +43773,21 @@ def nbe.Engine.structure_eta_loop
   Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize)
     nbe.V)) ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 65) iter self induct major
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 64) iter self induct major
     ctor_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::structure_eta]:
-    Source: 'src/nbe.rs', lines 4999:4-5070:5 -/
+    Source: 'src/nbe.rs', lines 4995:4-5066:5 -/
 @[irreducible]
 def nbe.Engine.structure_eta
   (self : nbe.Engine) (induct : Std.U32) (major : nbe.V) (single_rule : Bool) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 66) self induct major
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 65) self induct major
     single_rule
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_only_structure]: loop 0:
-    Source: 'src/nbe.rs', lines 5083:8-5092:5 -/
+    Source: 'src/nbe.rs', lines 5079:8-5088:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.proof_only_structure_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (ty : nbe.V)
@@ -43783,28 +43797,28 @@ def nbe.Engine.proof_only_structure_loop
     Std.Usize) × (core.ops.range.Range Std.Usize → core.ops.range.Range
     Std.Usize)))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 67) iter self ty start
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 66) iter self ty start
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_only_structure]:
-    Source: 'src/nbe.rs', lines 5074:4-5092:5 -/
+    Source: 'src/nbe.rs', lines 5070:4-5088:5 -/
 @[irreducible]
 def nbe.Engine.proof_only_structure
   (self : nbe.Engine) (induct : Std.U32) (ls : nbe.List) (sp : Std.U32) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 68) self induct ls sp
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 67) self induct ls sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs]:
-    Source: 'src/nbe.rs', lines 5096:4-5112:5 -/
+    Source: 'src/nbe.rs', lines 5092:4-5108:5 -/
 @[irreducible]
 def nbe.Engine.fields_are_proofs
   (self : nbe.Engine) (ty : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 69) self ty
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 68) self ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5108:24-5111:9 -/
+    Source: 'src/nbe.rs', lines 5104:24-5107:9 -/
 @[irreducible]
 def
   nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
@@ -43812,10 +43826,10 @@ def
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 70) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 69) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_premise]: loop 0:
-    Source: 'src/nbe.rs', lines 5132:8-5144:5 -/
+    Source: 'src/nbe.rs', lines 5128:8-5140:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.major_premise_loop
   («prefix» : Slice nbe.V)
@@ -43824,21 +43838,21 @@ def nbe.Engine.major_premise_loop
   Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 71) «prefix» iter self n
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 70) «prefix» iter self n
     levels ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_premise]:
-    Source: 'src/nbe.rs', lines 5130:4-5144:5 -/
+    Source: 'src/nbe.rs', lines 5126:4-5140:5 -/
 @[irreducible]
 def nbe.Engine.major_premise
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List)
   («prefix» : Slice nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 72) self n levels «prefix»
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 71) self n levels «prefix»
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constructor_of_family]: loop 0:
-    Source: 'src/nbe.rs', lines 5172:8-5179:5 -/
+    Source: 'src/nbe.rs', lines 5168:8-5175:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.constructor_of_family_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (cs : Std.Usize)
@@ -43847,21 +43861,21 @@ def nbe.Engine.constructor_of_family_loop
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize)))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 73) iter self cs es
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 72) iter self cs es
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constructor_of_family]:
-    Source: 'src/nbe.rs', lines 5150:4-5179:5 -/
+    Source: 'src/nbe.rs', lines 5146:4-5175:5 -/
 @[irreducible]
 def nbe.Engine.constructor_of_family
   (self : nbe.Engine) (induct : Std.U32) (levels : nbe.List) (sp : Std.U32)
   (params : Std.Usize) (expected : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 74) self induct levels sp
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 73) self induct levels sp
     params expected
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_family_instance]: loop 0:
-    Source: 'src/nbe.rs', lines 5199:8-5206:5 -/
+    Source: 'src/nbe.rs', lines 5195:8-5202:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.same_family_instance_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (as_ : Std.Usize)
@@ -43870,65 +43884,65 @@ def nbe.Engine.same_family_instance_loop
     nbe.Engine × (core.ops.range.Range Std.Usize) × (core.ops.range.Range
     Std.Usize → core.ops.range.Range Std.Usize)))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 75) iter self as_ es
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 74) iter self as_ es
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_family_instance]:
-    Source: 'src/nbe.rs', lines 5180:4-5206:5 -/
+    Source: 'src/nbe.rs', lines 5176:4-5202:5 -/
 @[irreducible]
 def nbe.Engine.same_family_instance
   (self : nbe.Engine) (actual : nbe.V) (expected : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 76) self actual expected
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 75) self actual expected
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quot]:
-    Source: 'src/nbe.rs', lines 5211:4-5267:5 -/
+    Source: 'src/nbe.rs', lines 5207:4-5263:5 -/
 @[irreducible]
 def nbe.Engine.quot
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 77) self n levels sp
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 76) self n levels sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::const_type]:
-    Source: 'src/nbe.rs', lines 5271:4-5291:5 -/
+    Source: 'src/nbe.rs', lines 5267:4-5287:5 -/
 @[irreducible]
 def nbe.Engine.const_type
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 78) self n levels
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 77) self n levels
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::head_type]:
-    Source: 'src/nbe.rs', lines 5293:4-5303:5 -/
+    Source: 'src/nbe.rs', lines 5289:4-5300:5 -/
 @[irreducible]
 def nbe.Engine.head_type
   (self : nbe.Engine) (h : nbe.Head) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 79) self h
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 78) self h
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type]:
-    Source: 'src/nbe.rs', lines 5306:4-5339:5 -/
+    Source: 'src/nbe.rs', lines 5303:4-5336:5 -/
 @[irreducible]
 def nbe.Engine.value_type
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 80) self v
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 79) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5334:37-5334:69 -/
+    Source: 'src/nbe.rs', lines 5331:37-5331:69 -/
 @[irreducible]
 def
   nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
   (c : nbe.Engine.value_type.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 81) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 80) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::spine_type]: loop 0:
-    Source: 'src/nbe.rs', lines 5353:8-5381:5 -/
+    Source: 'src/nbe.rs', lines 5350:8-5378:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.spine_type_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (h : nbe.Head)
@@ -43940,48 +43954,48 @@ def nbe.Engine.spine_type_loop
   Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 82) iter self h sp check1
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 81) iter self h sp check1
     t start len start1 len1 ty s s1 s2 e c e1 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::spine_type]:
-    Source: 'src/nbe.rs', lines 5343:4-5381:5 -/
+    Source: 'src/nbe.rs', lines 5340:4-5378:5 -/
 @[irreducible]
 def nbe.Engine.spine_type
   (self : nbe.Engine) (h : nbe.Head) (sp : Std.U32) (check1 : Bool) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 83) self h sp check1
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 82) self h sp check1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_head_type]:
-    Source: 'src/nbe.rs', lines 5383:4-5393:5 -/
+    Source: 'src/nbe.rs', lines 5380:4-5391:5 -/
 @[irreducible]
 def nbe.Engine.checked_head_type
   (self : nbe.Engine) (h : nbe.Head) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 84) self h
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 83) self h
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type]:
-    Source: 'src/nbe.rs', lines 5437:4-5494:5 -/
+    Source: 'src/nbe.rs', lines 5435:4-5492:5 -/
 @[irreducible]
 def nbe.Engine.checked_type
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 85) self v
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 84) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5441:29-5491:9 -/
+    Source: 'src/nbe.rs', lines 5439:29-5489:9 -/
 @[irreducible]
 def
   nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once
   (c : nbe.Engine.checked_type.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 86) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 85) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5461:29-5464:17 -/
+    Source: 'src/nbe.rs', lines 5459:29-5462:17 -/
 @[irreducible]
 def
   nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
@@ -43989,10 +44003,10 @@ def
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 87) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 86) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5471:38-5475:17 -/
+    Source: 'src/nbe.rs', lines 5469:38-5473:17 -/
 @[irreducible]
 def
   nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once
@@ -44000,10 +44014,10 @@ def
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 88) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 87) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5482:39-5486:17 -/
+    Source: 'src/nbe.rs', lines 5480:39-5484:17 -/
 @[irreducible]
 def
   nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
@@ -44011,56 +44025,56 @@ def
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 89) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 88) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_sort_level]:
-    Source: 'src/nbe.rs', lines 5504:4-5514:5 -/
+    Source: 'src/nbe.rs', lines 5502:4-5512:5 -/
 @[irreducible]
 def nbe.Engine.value_sort_level
   (self : nbe.Engine) (ty : nbe.V) (source : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 90) self ty source
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 89) self ty source
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::source_sort_level]:
-    Source: 'src/nbe.rs', lines 5517:4-5529:5 -/
+    Source: 'src/nbe.rs', lines 5515:4-5527:5 -/
 @[irreducible]
 def nbe.Engine.source_sort_level
   (self : nbe.Engine) (t : nbe.V) (env1 : nbe.EnvId) (source : Std.U32) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 91) self t env1 source
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 90) self t env1 source
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sort_level]:
-    Source: 'src/nbe.rs', lines 5531:4-5537:5 -/
+    Source: 'src/nbe.rs', lines 5529:4-5535:5 -/
 @[irreducible]
 def nbe.Engine.sort_level
   (self : nbe.Engine) (t : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 92) self t
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 91) self t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level]:
-    Source: 'src/nbe.rs', lines 5540:4-5561:5 -/
+    Source: 'src/nbe.rs', lines 5538:4-5559:5 -/
 @[irreducible]
 def nbe.Engine.type_level
   (self : nbe.Engine) (ty : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 93) self ty
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 92) self ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5541:21-5560:9 -/
+    Source: 'src/nbe.rs', lines 5539:21-5558:9 -/
 @[irreducible]
 def
   nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once
   (c : nbe.Engine.type_level.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 94) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 93) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5548:43-5551:21 -/
+    Source: 'src/nbe.rs', lines 5546:43-5549:21 -/
 @[irreducible]
 def
   nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
@@ -44068,29 +44082,29 @@ def
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 95) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 94) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type]:
-    Source: 'src/nbe.rs', lines 5564:4-5587:5 -/
+    Source: 'src/nbe.rs', lines 5562:4-5585:5 -/
 @[irreducible]
 def nbe.Engine.is_prop_type
   (self : nbe.Engine) (ty : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 96) self ty
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 95) self ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5569:29-5584:9 -/
+    Source: 'src/nbe.rs', lines 5567:29-5582:9 -/
 @[irreducible]
 def
   nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once
   (c : nbe.Engine.is_prop_type.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 97) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 96) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5573:30-5576:17 -/
+    Source: 'src/nbe.rs', lines 5571:30-5574:17 -/
 @[irreducible]
 def
   nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
@@ -44098,10 +44112,10 @@ def
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 98) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 97) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]: loop 0:
-    Source: 'src/nbe.rs', lines 5643:8-5680:5 -/
+    Source: 'src/nbe.rs', lines 5641:8-5678:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.projection_type_loop0
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (s : nbe.V)
@@ -44125,13 +44139,13 @@ def nbe.Engine.projection_type_loop0
   Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 99) iter self s st n i
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 98) iter self s st n i
     check1 st1 sn ls sp i1 v i2 params indices ctors b b1 i3 v1 result i4 b2 b3
     o params1 indices1 result1 prop ty start s1 s2 s3 e c s4 s5 s6 e1 c1 s7 s8
     s9 e2 c2 s10 s11 s12 e3 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]: loop 1:
-    Source: 'src/nbe.rs', lines 5650:8-5680:5 -/
+    Source: 'src/nbe.rs', lines 5648:8-5678:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.projection_type_loop0_loop0
   (iter : core.ops.range.Range Std.U32) (self : nbe.Engine) (s : nbe.V)
@@ -44157,62 +44171,62 @@ def nbe.Engine.projection_type_loop0_loop0
   Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V
     × nbe.Engine))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 100) iter self s st n i
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 99) iter self s st n i
     check1 st1 sn ls sp i1 v i2 params indices ctors b b1 i3 v1 result i4 b2 b3
     o params1 indices1 result1 prop ty start s1 s2 s3 e c s4 s5 s6 e1 c1 s7 s8
     s9 e2 c2 s10 s11 s12 e3 c3 s13 s14 s15 e4 c4
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]:
-    Source: 'src/nbe.rs', lines 5597:4-5680:5 -/
+    Source: 'src/nbe.rs', lines 5595:4-5678:5 -/
 @[irreducible]
 def nbe.Engine.projection_type
   (self : nbe.Engine) (s : nbe.V) (st : nbe.V) (n : Std.U32) (i : Std.U32)
   (check1 : Bool) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 101) self s st n i check1
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 100) self s st n i check1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer]:
-    Source: 'src/nbe.rs', lines 5695:4-5812:5 -/
+    Source: 'src/nbe.rs', lines 5693:4-5810:5 -/
 @[irreducible]
 def nbe.Engine.infer
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 102) self check1 env1 e
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 101) self check1 env1 e
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 5783:41-5783:81 -/
+    Source: 'src/nbe.rs', lines 5781:41-5781:81 -/
 @[irreducible]
 def
   nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
   (c : nbe.Engine.infer.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 103) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 102) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#1}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 5799:40-5799:80 -/
+    Source: 'src/nbe.rs', lines 5797:40-5797:80 -/
 @[irreducible]
 def
   nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
   (c : nbe.Engine.infer.closure_1) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 104) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 103) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 5807:37-5807:77 -/
+    Source: 'src/nbe.rs', lines 5805:37-5805:77 -/
 @[irreducible]
 def
   nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
   (c : nbe.Engine.infer.closure_2) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 105) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 104) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 0:
-    Source: 'src/nbe.rs', lines 5830:20-5846:21 -/
+    Source: 'src/nbe.rs', lines 5828:20-5844:21 -/
 @[rust_loop, irreducible]
 def nbe.Engine.infer_compound_loop0
   (e : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e1 : Std.U32)
@@ -44224,11 +44238,11 @@ def nbe.Engine.infer_compound_loop0
     (nbe.Engine × Std.U32 × scope_backend.PackedNode × (Slice Std.U32) ×
     nbe.EnvId × Std.Usize))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 106) e check1 env1 e1 p
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 105) e check1 env1 e1 p
     first_f first_a head hp args env2 args_len i e2 c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 1:
-    Source: 'src/nbe.rs', lines 5901:16-6050:13 -/
+    Source: 'src/nbe.rs', lines 5899:16-6048:13 -/
 @[rust_loop, irreducible]
 def nbe.Engine.infer_compound_loop1
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -44242,12 +44256,12 @@ def nbe.Engine.infer_compound_loop1
   Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 107) self check1 env1 e p
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 106) self check1 env1 e p
     first_f first_a head hp args head_env args_len t idx i e1 c args1 s s1 s2
     e2 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 3:
-    Source: 'src/nbe.rs', lines 5964:32-6012:33 -/
+    Source: 'src/nbe.rs', lines 5962:32-6010:33 -/
 @[rust_loop, irreducible]
 def nbe.Engine.infer_compound_loop1_loop1
   (e : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e1 : Std.U32)
@@ -44267,13 +44281,13 @@ def nbe.Engine.infer_compound_loop1_loop1
   Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 108) e check1 env1 e1 p
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 107) e check1 env1 e1 p
     first_f first_a head hp args head_env args_len t idx pe_env d b pe_env1 d1
     b1 cur_pi_expr pushed n i v e2 c args1 s s1 s2 e3 c1 s3 s4 s5 e4 c2 s6 s7
     s8 e5 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 6:
-    Source: 'src/nbe.rs', lines 5964:32-6012:33 -/
+    Source: 'src/nbe.rs', lines 5962:32-6010:33 -/
 @[rust_loop, irreducible]
 def nbe.Engine.infer_compound_loop1_loop2
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -44291,22 +44305,22 @@ def nbe.Engine.infer_compound_loop1_loop2
   Result (_root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
     (nbe.Engine × nbe.Ty × Std.Usize))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 109) self check1 env1 e p
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 108) self check1 env1 e p
     first_f first_a head hp args head_env args_len t idx p1 pe_env b pi_env dom
     body cur_pi_expr pushed n i v e1 c args1 s s1 s2 e2 c1 s3 s4 s5 e3 c2
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]:
-    Source: 'src/nbe.rs', lines 5814:4-6120:5 -/
+    Source: 'src/nbe.rs', lines 5812:4-6118:5 -/
 @[irreducible]
 def nbe.Engine.infer_compound
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
   (p : scope_backend.PackedNode) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 110) self check1 env1 e p
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 109) self check1 env1 e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5860:50-5863:21 -/
+    Source: 'src/nbe.rs', lines 5858:50-5861:21 -/
 @[irreducible]
 def
   nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
@@ -44314,10 +44328,10 @@ def
   :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 111) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 110) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6059:48-6062:21 -/
+    Source: 'src/nbe.rs', lines 6057:48-6060:21 -/
 @[irreducible]
 def
   nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
@@ -44325,10 +44339,10 @@ def
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 112) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 111) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 6074:46-6078:17 -/
+    Source: 'src/nbe.rs', lines 6072:46-6076:17 -/
 @[irreducible]
 def
   nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
@@ -44336,52 +44350,53 @@ def
   (tupled_args : (nbe.Engine × nbe.V)) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 113) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 112) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_argument]:
-    Source: 'src/nbe.rs', lines 6123:4-6152:5 -/
+    Source: 'src/nbe.rs', lines 6121:4-6150:5 -/
 @[irreducible]
 def nbe.Engine.check_argument
   (self : nbe.Engine) (e : Std.U32) (env1 : nbe.EnvId) (a : Std.U32)
   (dom : nbe.V) (fn_type : nbe.Ty) (remaining : Std.Usize) :
   Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 114) self e env1 a dom
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 113) self e env1 a dom
     fn_type remaining
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_types]:
-    Source: 'src/nbe.rs', lines 6157:4-6162:5 -/
+    Source: 'src/nbe.rs', lines 6155:4-6160:5 -/
 @[irreducible]
 def nbe.Engine.conv_types
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 115) self x y
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 114) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv]:
-    Source: 'src/nbe.rs', lines 6168:4-6181:5 -/
+    Source: 'src/nbe.rs', lines 6166:4-6179:5 -/
 @[irreducible]
 def nbe.Engine.conv
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 116) self x y
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 115) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 6193:12-6237:5 -/
+    Source: 'src/nbe.rs', lines 6192:12-6239:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.conv_inner_loop0
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (eager : Std.Usize)
   (owned : Bool) (visited : smallvec.SmallVec (Array Std.U64 4#usize) Std.U64)
-  (loop_entry_vals : Std.Usize) (e : env.Environment) (c : synthetic.Context) :
+  (loop_entry_vals : Std.Usize) (unfolded : Bool) (e : env.Environment)
+  (c : synthetic.Context) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Bool ×
     (smallvec.SmallVec (Array Std.U64 4#usize) Std.U64))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 117) self x y eager owned
-    visited loop_entry_vals e c
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 116) self x y eager owned
+    visited loop_entry_vals unfolded e c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]:
-    Source: 'src/nbe.rs', lines 6183:4-6237:5 -/
+    Source: 'src/nbe.rs', lines 6181:4-6239:5 -/
 @[irreducible]
 def nbe.Engine.conv_inner
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (eager : Std.Usize)
@@ -44390,30 +44405,39 @@ def nbe.Engine.conv_inner
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine × Bool ×
     (smallvec.SmallVec (Array Std.U64 4#usize) Std.U64))
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 118) self x y eager owned
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 117) self x y eager owned
     visited
 
-/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::Step, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6224:31-6224:54 -/
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::Step, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
+    Source: 'src/nbe.rs', lines 6223:44-6223:77 -/
 @[irreducible]
 def
-  nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once
+  nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once
   (c : nbe.Engine.conv_inner.closure) (tupled_args : nbe.Engine) :
   Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 119) c tupled_args
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 118) c tupled_args
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_for_conv]:
+    Source: 'src/nbe.rs', lines 6311:4-6314:5 -/
+@[irreducible]
+def nbe.Engine.infer_for_conv
+  (self : nbe.Engine) (x : nbe.V) :
+  Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
+  :=
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 119) self x
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_step]:
-    Source: 'src/nbe.rs', lines 6267:4-6319:5 -/
+    Source: 'src/nbe.rs', lines 6360:4-6415:5 -/
 @[irreducible]
 def nbe.Engine.conv_step
-  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
+  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (unfolded : Bool) :
   Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 120) self x y
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 120) self x y unfolded
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent]:
-    Source: 'src/nbe.rs', lines 6378:4-6401:5 -/
+    Source: 'src/nbe.rs', lines 6475:4-6498:5 -/
 @[irreducible]
 def nbe.Engine.congruent
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32) :
@@ -44422,7 +44446,7 @@ def nbe.Engine.congruent
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 121) self x y budget
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_body]:
-    Source: 'src/nbe.rs', lines 6405:4-6417:5 -/
+    Source: 'src/nbe.rs', lines 6502:4-6514:5 -/
 @[irreducible]
 def nbe.Engine.congruent_body
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32) :
@@ -44431,7 +44455,7 @@ def nbe.Engine.congruent_body
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 122) self x y budget
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step]: loop 0:
-    Source: 'src/nbe.rs', lines 6437:16-6449:17 -/
+    Source: 'src/nbe.rs', lines 6534:16-6546:17 -/
 @[rust_loop, irreducible]
 def nbe.Engine.congruent_step_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (x : nbe.V)
@@ -44448,7 +44472,7 @@ def nbe.Engine.congruent_step_loop
     hx sx hy sy hx1 sx1 hy1 sy1 ax ay len e c s s1 s2 e1 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step]:
-    Source: 'src/nbe.rs', lines 6419:4-6475:5 -/
+    Source: 'src/nbe.rs', lines 6516:4-6572:5 -/
 @[irreducible]
 def nbe.Engine.congruent_step
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32) :
@@ -44457,7 +44481,7 @@ def nbe.Engine.congruent_step
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 124) self x y budget
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 6460:31-6471:17 -/
+    Source: 'src/nbe.rs', lines 6557:31-6568:17 -/
 @[irreducible]
 def
   nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once
@@ -44469,7 +44493,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 125) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_spines]: loop 0:
-    Source: 'src/nbe.rs', lines 6503:8-6513:5 -/
+    Source: 'src/nbe.rs', lines 6600:8-6610:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.conv_spines_loop
   (iter : core.ops.range.Range Std.Usize) (e : nbe.Engine) (x : nbe.V)
@@ -44486,7 +44510,7 @@ def nbe.Engine.conv_spines_loop
     lenx ay leny ignorable e1 c s s1 s2 e2 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_spines]:
-    Source: 'src/nbe.rs', lines 6478:4-6513:5 -/
+    Source: 'src/nbe.rs', lines 6575:4-6610:5 -/
 @[irreducible]
 def nbe.Engine.conv_spines
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44495,7 +44519,7 @@ def nbe.Engine.conv_spines
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 127) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::probe_spines]: loop 0:
-    Source: 'src/nbe.rs', lines 6545:8-6566:5 -/
+    Source: 'src/nbe.rs', lines 6642:8-6663:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.probe_spines_loop
   (iter : core.ops.range.Range Std.Usize) (e : nbe.Engine) (x : nbe.V)
@@ -44526,7 +44550,7 @@ def nbe.Engine.probe_spines_loop
     lenx ay leny ignorable decided e1 c s s1 s2 e2 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::probe_spines]:
-    Source: 'src/nbe.rs', lines 6519:4-6566:5 -/
+    Source: 'src/nbe.rs', lines 6616:4-6663:5 -/
 @[irreducible]
 def nbe.Engine.probe_spines
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44535,25 +44559,25 @@ def nbe.Engine.probe_spines
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 129) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_delta]:
-    Source: 'src/nbe.rs', lines 6568:4-6658:5 -/
+    Source: 'src/nbe.rs', lines 6687:4-6786:5 -/
 @[irreducible]
 def nbe.Engine.conv_delta
-  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
+  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (unfolded : Bool) :
   Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 130) self x y
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 130) self x y unfolded
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_cold]:
-    Source: 'src/nbe.rs', lines 6660:4-6694:5 -/
+    Source: 'src/nbe.rs', lines 6788:4-6840:5 -/
 @[irreducible]
 def nbe.Engine.conv_cold
-  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
+  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (unfolded : Bool) :
   Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)
   :=
-  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 131) self x y
+  (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 131) self x y unfolded
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_irrelevant]:
-    Source: 'src/nbe.rs', lines 6697:4-6711:5 -/
+    Source: 'src/nbe.rs', lines 6843:4-6857:5 -/
 @[irreducible]
 def nbe.Engine.proof_irrelevant
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44562,7 +44586,7 @@ def nbe.Engine.proof_irrelevant
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 132) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::static_proof]:
-    Source: 'src/nbe.rs', lines 6714:4-6732:5 -/
+    Source: 'src/nbe.rs', lines 6860:4-6878:5 -/
 @[irreducible]
 def nbe.Engine.static_proof
   (self : nbe.Engine) (v : nbe.V) :
@@ -44571,7 +44595,7 @@ def nbe.Engine.static_proof
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 133) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::signature]:
-    Source: 'src/nbe.rs', lines 6739:4-6757:5 -/
+    Source: 'src/nbe.rs', lines 6885:4-6903:5 -/
 @[irreducible]
 def nbe.Engine.signature
   (self : nbe.Engine) (n : Std.U32) :
@@ -44580,7 +44604,7 @@ def nbe.Engine.signature
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 134) self n
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::declared_signature]:
-    Source: 'src/nbe.rs', lines 6761:4-6767:5 -/
+    Source: 'src/nbe.rs', lines 6907:4-6913:5 -/
 @[irreducible]
 def nbe.Engine.declared_signature
   (self : nbe.Engine) (n : Std.U32) :
@@ -44589,7 +44613,7 @@ def nbe.Engine.declared_signature
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 135) self n
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature]:
-    Source: 'src/nbe.rs', lines 6810:4-6839:5 -/
+    Source: 'src/nbe.rs', lines 6956:4-6985:5 -/
 @[irreducible]
 def nbe.Engine.telescope_signature
   (self : nbe.Engine) (t : nbe.V) (k : Std.U32) :
@@ -44598,7 +44622,7 @@ def nbe.Engine.telescope_signature
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 136) self t k
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::Signature, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6831:35-6834:9 -/
+    Source: 'src/nbe.rs', lines 6977:35-6980:9 -/
 @[irreducible]
 def
   nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once
@@ -44609,7 +44633,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 137) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis]:
-    Source: 'src/nbe.rs', lines 6841:4-6872:5 -/
+    Source: 'src/nbe.rs', lines 6987:4-7018:5 -/
 @[irreducible]
 def nbe.Engine.conv_pis
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44618,7 +44642,7 @@ def nbe.Engine.conv_pis
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 138) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 6845:16-6869:10 -/
+    Source: 'src/nbe.rs', lines 6991:16-7015:10 -/
 @[rust_loop, irreducible]
 def
   nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
@@ -44628,7 +44652,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 139) v v1 e i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 6843:19-6869:9 -/
+    Source: 'src/nbe.rs', lines 6989:19-7015:9 -/
 @[irreducible]
 def
   nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
@@ -44641,7 +44665,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 140) c ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::body_type]:
-    Source: 'src/nbe.rs', lines 6875:4-6881:5 -/
+    Source: 'src/nbe.rs', lines 7021:4-7027:5 -/
 @[irreducible]
 def nbe.Engine.body_type
   (self : nbe.Engine) (lam : nbe.V) (v : nbe.V) :
@@ -44650,7 +44674,7 @@ def nbe.Engine.body_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 141) self lam v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas]:
-    Source: 'src/nbe.rs', lines 6886:4-6922:5 -/
+    Source: 'src/nbe.rs', lines 7032:4-7068:5 -/
 @[irreducible]
 def nbe.Engine.conv_lambdas
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44659,7 +44683,7 @@ def nbe.Engine.conv_lambdas
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 142) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 6890:16-6919:10 -/
+    Source: 'src/nbe.rs', lines 7036:16-7065:10 -/
 @[rust_loop, irreducible]
 def
   nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
@@ -44669,7 +44693,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 143) v v1 e i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 6888:19-6919:9 -/
+    Source: 'src/nbe.rs', lines 7034:19-7065:9 -/
 @[irreducible]
 def
   nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
@@ -44682,7 +44706,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 144) c ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta]:
-    Source: 'src/nbe.rs', lines 6926:4-6947:5 -/
+    Source: 'src/nbe.rs', lines 7072:4-7093:5 -/
 @[irreducible]
 def nbe.Engine.conv_eta
   (self : nbe.Engine) (lam : nbe.V) (other : nbe.V) :
@@ -44691,7 +44715,7 @@ def nbe.Engine.conv_eta
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 145) self lam other
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6937:23-6946:9 -/
+    Source: 'src/nbe.rs', lines 7083:23-7092:9 -/
 @[irreducible]
 def
   nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once
@@ -44701,7 +44725,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 146) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta]: loop 0:
-    Source: 'src/nbe.rs', lines 6975:8-6983:5 -/
+    Source: 'src/nbe.rs', lines 7128:8-7136:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.conv_structure_eta_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (x : nbe.V)
@@ -44714,7 +44738,7 @@ def nbe.Engine.conv_structure_eta_loop
     params start
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta]:
-    Source: 'src/nbe.rs', lines 6951:4-6983:5 -/
+    Source: 'src/nbe.rs', lines 7097:4-7136:5 -/
 @[irreducible]
 def nbe.Engine.conv_structure_eta
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44723,7 +44747,7 @@ def nbe.Engine.conv_structure_eta
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 148) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_unit]:
-    Source: 'src/nbe.rs', lines 6986:4-7013:5 -/
+    Source: 'src/nbe.rs', lines 7139:4-7166:5 -/
 @[irreducible]
 def nbe.Engine.conv_unit
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44767,27 +44791,21 @@ derive_fix_eq nbe.Engine.eval_compound nbe.Engine.eval_compound_open [nbe.Engine
 
 derive_fix_eq nbe.Engine.apply nbe.Engine.apply_open [nbe.Engine.eval_under_args]
 
-derive_fix_eq nbe.Engine.eval_app_loop0 nbe.Engine.eval_app_loop0_open [nbe.Engine.eval, nbe.Engine.apply, nbe.Engine.eval_app_loop0]
+derive_fix_eq nbe.Engine.eval_app_loop0 nbe.Engine.eval_app_loop0_open [nbe.Engine.eval, nbe.Engine.eval_app_loop0]
 
 derive_fix_eq nbe.Engine.eval_app_loop1 nbe.Engine.eval_app_loop1_open [nbe.Engine.eval, nbe.Engine.eval_app_loop1]
 
 derive_fix_eq nbe.Engine.eval_app_loop2 nbe.Engine.eval_app_loop2_open [nbe.Engine.eval, nbe.Engine.eval_app_loop2]
 
-derive_fix_eq nbe.Engine.eval_app_loop3 nbe.Engine.eval_app_loop3_open [nbe.Engine.eval, nbe.Engine.eval_app_loop3]
+derive_fix_eq nbe.Engine.eval_app_loop3 nbe.Engine.eval_app_loop3_open [nbe.Engine.eval, nbe.Engine.eval_under_args, nbe.Engine.apply, nbe.Engine.eval_app_loop3, nbe.Engine.eval_app_loop3_loop0, nbe.Engine.eval_app_loop3_loop1, nbe.Engine.eval_app_loop3_loop2, nbe.Engine.eval_lam_args]
 
-derive_fix_eq nbe.Engine.eval_app_loop4 nbe.Engine.eval_app_loop4_open [nbe.Engine.eval, nbe.Engine.eval_app_loop4]
+derive_fix_eq nbe.Engine.eval_app_loop3_loop0 nbe.Engine.eval_app_loop3_loop0_open [nbe.Engine.eval, nbe.Engine.eval_app_loop3_loop0]
 
-derive_fix_eq nbe.Engine.eval_app_loop5 nbe.Engine.eval_app_loop5_open [nbe.Engine.eval, nbe.Engine.eval_under_args, nbe.Engine.apply, nbe.Engine.eval_app_loop5, nbe.Engine.eval_app_loop5_loop0, nbe.Engine.eval_app_loop5_loop1, nbe.Engine.eval_app_loop5_loop2, nbe.Engine.eval_app_loop5_loop3, nbe.Engine.eval_lam_args]
+derive_fix_eq nbe.Engine.eval_app_loop3_loop1 nbe.Engine.eval_app_loop3_loop1_open [nbe.Engine.eval, nbe.Engine.eval_app_loop3_loop1]
 
-derive_fix_eq nbe.Engine.eval_app_loop5_loop0 nbe.Engine.eval_app_loop5_loop0_open [nbe.Engine.eval, nbe.Engine.eval_app_loop5_loop0]
+derive_fix_eq nbe.Engine.eval_app_loop3_loop2 nbe.Engine.eval_app_loop3_loop2_open [nbe.Engine.eval, nbe.Engine.eval_app_loop3_loop2]
 
-derive_fix_eq nbe.Engine.eval_app_loop5_loop1 nbe.Engine.eval_app_loop5_loop1_open [nbe.Engine.eval, nbe.Engine.eval_app_loop5_loop1]
-
-derive_fix_eq nbe.Engine.eval_app_loop5_loop2 nbe.Engine.eval_app_loop5_loop2_open [nbe.Engine.eval, nbe.Engine.eval_app_loop5_loop2]
-
-derive_fix_eq nbe.Engine.eval_app_loop5_loop3 nbe.Engine.eval_app_loop5_loop3_open [nbe.Engine.eval, nbe.Engine.eval_app_loop5_loop3]
-
-derive_fix_eq nbe.Engine.eval_app nbe.Engine.eval_app_open [nbe.Engine.eval, nbe.Engine.apply, nbe.Engine.eval_app_loop0, nbe.Engine.eval_app_loop1, nbe.Engine.eval_app_loop2, nbe.Engine.eval_app_loop3, nbe.Engine.eval_app_loop4, nbe.Engine.eval_app_loop5]
+derive_fix_eq nbe.Engine.eval_app nbe.Engine.eval_app_open [nbe.Engine.eval, nbe.Engine.apply, nbe.Engine.eval_app_loop0, nbe.Engine.eval_app_loop1, nbe.Engine.eval_app_loop2, nbe.Engine.eval_app_loop3]
 
 derive_fix_eq nbe.Engine.eval_lam_args_loop0 nbe.Engine.eval_lam_args_loop0_open [nbe.Engine.eval, nbe.Engine.eval_under_args, nbe.Engine.eval_lam_args_loop0]
 
@@ -44797,13 +44815,17 @@ derive_fix_eq nbe.Engine.eval_let_loop nbe.Engine.eval_let_loop_open [nbe.Engine
 
 derive_fix_eq nbe.Engine.eval_let nbe.Engine.eval_let_open [nbe.Engine.eval_let_loop]
 
-derive_fix_eq nbe.Engine.apply_many_loop0 nbe.Engine.apply_many_loop0_open [nbe.Engine.eval_under_args, nbe.Engine.apply, nbe.Engine.apply_many_loop0]
+derive_fix_eq nbe.Engine.apply_many_loop0 nbe.Engine.apply_many_loop0_open [nbe.Engine.eval_under_args, nbe.Engine.apply_many_loop0]
 
 derive_fix_eq nbe.Engine.apply_many nbe.Engine.apply_many_open [nbe.Engine.apply_many_loop0]
 
 derive_fix_eq nbe.Engine.apply_spine nbe.Engine.apply_spine_open [nbe.Engine.apply_many]
 
-derive_fix_eq nbe.Engine.project nbe.Engine.project_open [nbe.Engine.string_constructor, nbe.Engine.whnf, nbe.Engine.checked_type, nbe.Engine.projection_type]
+derive_fix_eq nbe.Engine.try_project nbe.Engine.try_project_open [nbe.Engine.string_constructor, nbe.Engine.whnf, nbe.Engine.checked_type, nbe.Engine.projection_type]
+
+derive_fix_eq nbe.Engine.project nbe.Engine.project_open [nbe.Engine.try_project]
+
+derive_fix_eq nbe.Engine.step_proj nbe.Engine.step_proj_open [nbe.Engine.apply_spine, nbe.Engine.try_project, nbe.Engine.whnf]
 
 derive_fix_eq nbe.Engine.lam_domain nbe.Engine.lam_domain_open [nbe.Engine.eval]
 
@@ -44841,7 +44863,7 @@ derive_fix_eq nbe.Engine.whnf_walk_inner nbe.Engine.whnf_walk_inner_open [nbe.En
 
 derive_fix_eq nbe.Engine.step nbe.Engine.step_open [nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once]
 
-derive_fix_eq nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open [nbe.Engine.eval, nbe.Engine.apply_spine, nbe.Engine.project, nbe.Engine.nat_from_whnf, nbe.Engine.whnf, nbe.Engine.unfold, nbe.Engine.iota, nbe.Engine.quot]
+derive_fix_eq nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open [nbe.Engine.eval, nbe.Engine.apply_spine, nbe.Engine.step_proj, nbe.Engine.nat_from_whnf, nbe.Engine.unfold, nbe.Engine.iota, nbe.Engine.quot]
 
 derive_fix_eq nbe.Engine.definition nbe.Engine.definition_open [nbe.Engine.eval]
 
@@ -44965,11 +44987,13 @@ derive_fix_eq nbe.Engine.conv_types nbe.Engine.conv_types_open [nbe.Engine.conv]
 
 derive_fix_eq nbe.Engine.conv nbe.Engine.conv_open [nbe.Engine.conv_inner]
 
-derive_fix_eq nbe.Engine.conv_inner_loop0 nbe.Engine.conv_inner_loop0_open [nbe.Engine.conv_inner_loop0, nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once]
+derive_fix_eq nbe.Engine.conv_inner_loop0 nbe.Engine.conv_inner_loop0_open [nbe.Engine.conv_inner_loop0, nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once]
 
 derive_fix_eq nbe.Engine.conv_inner nbe.Engine.conv_inner_open [nbe.Engine.conv_inner_loop0]
 
-derive_fix_eq nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once_open [nbe.Engine.conv_step]
+derive_fix_eq nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once_open [nbe.Engine.conv_step]
+
+derive_fix_eq nbe.Engine.infer_for_conv nbe.Engine.infer_for_conv_open [nbe.Engine.value_type]
 
 derive_fix_eq nbe.Engine.conv_step nbe.Engine.conv_step_open [nbe.Engine.conv, nbe.Engine.conv_spines, nbe.Engine.conv_delta, nbe.Engine.conv_cold, nbe.Engine.conv_pis, nbe.Engine.conv_lambdas]
 
@@ -44993,7 +45017,7 @@ derive_fix_eq nbe.Engine.probe_spines nbe.Engine.probe_spines_open [nbe.Engine.c
 
 derive_fix_eq nbe.Engine.conv_delta nbe.Engine.conv_delta_open [nbe.Engine.step, nbe.Engine.conv, nbe.Engine.congruent, nbe.Engine.conv_spines, nbe.Engine.probe_spines, nbe.Engine.conv_cold, nbe.Engine.proof_irrelevant]
 
-derive_fix_eq nbe.Engine.conv_cold nbe.Engine.conv_cold_open [nbe.Engine.string_constructor, nbe.Engine.whnf, nbe.Engine.proof_irrelevant, nbe.Engine.conv_lambdas, nbe.Engine.conv_eta, nbe.Engine.conv_structure_eta, nbe.Engine.conv_unit]
+derive_fix_eq nbe.Engine.conv_cold nbe.Engine.conv_cold_open [nbe.Engine.string_constructor, nbe.Engine.whnf, nbe.Engine.conv, nbe.Engine.infer_for_conv, nbe.Engine.conv_spines, nbe.Engine.proof_irrelevant, nbe.Engine.conv_lambdas, nbe.Engine.conv_eta, nbe.Engine.conv_structure_eta, nbe.Engine.conv_unit]
 
 derive_fix_eq nbe.Engine.proof_irrelevant nbe.Engine.proof_irrelevant_open [nbe.Engine.value_type, nbe.Engine.is_prop_type, nbe.Engine.conv_types, nbe.Engine.static_proof]
 
@@ -45032,7 +45056,7 @@ derive_fix_eq nbe.Engine.conv_structure_eta nbe.Engine.conv_structure_eta_open [
 derive_fix_eq nbe.Engine.conv_unit nbe.Engine.conv_unit_open [nbe.Engine.whnf, nbe.Engine.value_type, nbe.Engine.conv_types]
 
 /-- Trait implementation: [leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_eval::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::reduction::{leap_kernel::nbe::Engine<'_0>}::scoped_eval::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe/reduction.rs', lines 483:33-483:62 -/
+    Source: 'src/nbe/reduction.rs', lines 484:33-484:62 -/
 @[reducible]
 def
   nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail
@@ -45043,7 +45067,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 3477:29-3477:58 -/
+    Source: 'src/nbe.rs', lines 3482:29-3482:58 -/
 @[reducible]
 def
   nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45054,7 +45078,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 3511:29-3511:58 -/
+    Source: 'src/nbe.rs', lines 3516:29-3516:58 -/
 @[reducible]
 def
   nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45065,7 +45089,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 3525:36-3525:65 -/
+    Source: 'src/nbe.rs', lines 3530:36-3530:65 -/
 @[reducible]
 def
   nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45076,7 +45100,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 3532:33-3532:63 -/
+    Source: 'src/nbe.rs', lines 3537:33-3537:63 -/
 @[reducible]
 def
   nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45087,7 +45111,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<core::option::Option<leap_kernel::nbe::V>, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 4451:29-4483:9 -/
+    Source: 'src/nbe.rs', lines 4429:29-4460:9 -/
 @[reducible]
 def
   nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail
@@ -45098,7 +45122,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5108:24-5111:9 -/
+    Source: 'src/nbe.rs', lines 5104:24-5107:9 -/
 @[reducible]
 def
   nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail
@@ -45109,7 +45133,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5334:37-5334:69 -/
+    Source: 'src/nbe.rs', lines 5331:37-5331:69 -/
 @[reducible]
 def
   nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45120,7 +45144,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5441:29-5491:9 -/
+    Source: 'src/nbe.rs', lines 5439:29-5489:9 -/
 @[reducible]
 def
   nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail
@@ -45131,7 +45155,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5461:29-5464:17 -/
+    Source: 'src/nbe.rs', lines 5459:29-5462:17 -/
 @[reducible]
 def
   nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail
@@ -45142,7 +45166,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5471:38-5475:17 -/
+    Source: 'src/nbe.rs', lines 5469:38-5473:17 -/
 @[reducible]
 def
   nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail
@@ -45154,7 +45178,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5482:39-5486:17 -/
+    Source: 'src/nbe.rs', lines 5480:39-5484:17 -/
 @[reducible]
 def
   nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail
@@ -45166,7 +45190,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5541:21-5560:9 -/
+    Source: 'src/nbe.rs', lines 5539:21-5558:9 -/
 @[reducible]
 def
   nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail
@@ -45177,7 +45201,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5548:43-5551:21 -/
+    Source: 'src/nbe.rs', lines 5546:43-5549:21 -/
 @[reducible]
 def
   nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail
@@ -45188,7 +45212,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5569:29-5584:9 -/
+    Source: 'src/nbe.rs', lines 5567:29-5582:9 -/
 @[reducible]
 def
   nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail
@@ -45199,7 +45223,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5573:30-5576:17 -/
+    Source: 'src/nbe.rs', lines 5571:30-5574:17 -/
 @[reducible]
 def
   nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail
@@ -45210,7 +45234,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 5783:41-5783:81 -/
+    Source: 'src/nbe.rs', lines 5781:41-5781:81 -/
 @[reducible]
 def
   nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail
@@ -45221,7 +45245,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#1}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 5799:40-5799:80 -/
+    Source: 'src/nbe.rs', lines 5797:40-5797:80 -/
 @[reducible]
 def
   nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail
@@ -45232,7 +45256,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 5807:37-5807:77 -/
+    Source: 'src/nbe.rs', lines 5805:37-5805:77 -/
 @[reducible]
 def
   nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail
@@ -45243,7 +45267,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5860:50-5863:21 -/
+    Source: 'src/nbe.rs', lines 5858:50-5861:21 -/
 @[reducible]
 def
   nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail
@@ -45254,7 +45278,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 6059:48-6062:21 -/
+    Source: 'src/nbe.rs', lines 6057:48-6060:21 -/
 @[reducible]
 def
   nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail
@@ -45265,7 +45289,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 6074:46-6078:17 -/
+    Source: 'src/nbe.rs', lines 6072:46-6076:17 -/
 @[reducible]
 def
   nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail
@@ -45275,19 +45299,19 @@ def
     nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
 }
 
-/-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::Step, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 6224:31-6224:54 -/
+/-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::Step, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
+    Source: 'src/nbe.rs', lines 6223:44-6223:77 -/
 @[reducible]
 def
-  nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail
+  nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail
   : core.ops.function.FnOnce nbe.Engine.conv_inner.closure nbe.Engine
   ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine) := {
   call_once :=
-    nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once
+    nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::Signature, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 6831:35-6834:9 -/
+    Source: 'src/nbe.rs', lines 6977:35-6980:9 -/
 @[reducible]
 def
   nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail
@@ -45298,7 +45322,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 6937:23-6946:9 -/
+    Source: 'src/nbe.rs', lines 7083:23-7092:9 -/
 @[reducible]
 def
   nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail
@@ -45309,7 +45333,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::take_failure]:
-    Source: 'src/nbe.rs', lines 2070:4-2074:5 -/
+    Source: 'src/nbe.rs', lines 2074:4-2078:5 -/
 def nbe.Engine.take_failure
   (self : nbe.Engine) : Result (nbe.Failure × nbe.Engine) := do
   let (o, o1) := core.option.Option.take self.failure
@@ -45319,12 +45343,12 @@ def nbe.Engine.take_failure
   _root_.Aeneas.Std.Result.ok (f, { self with failure := o1 })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::wanted]:
-    Source: 'src/nbe.rs', lines 1990:4-1992:5 -/
+    Source: 'src/nbe.rs', lines 1994:4-1996:5 -/
 def nbe.Engine.impl.wanted (self : nbe.Engine) : Result (Option Std.U32) := do
   _root_.Aeneas.Std.Result.ok self.wanted
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::export_level]:
-    Source: 'src/nbe.rs', lines 3302:4-3311:5 -/
+    Source: 'src/nbe.rs', lines 3307:4-3316:5 -/
 def nbe.Engine.export_level
   (self : nbe.Engine) (l : Std.U32) : Result (Std.U32 × nbe.Engine) := do
   let i ← lift (UScalar.cast .Usize l)
@@ -45355,7 +45379,7 @@ def nbe.Engine.export_level
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}<'a, '_1, '_2, '_3>}::call_once]: loop 0:
-    Source: 'src/nbe.rs', lines 7062:24-7064:25 -/
+    Source: 'src/nbe.rs', lines 7216:24-7218:25 -/
 @[rust_loop]
 def
   nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
@@ -45386,7 +45410,7 @@ partial_fixpoint monotonicity by kernel_monotonicity
 mutual
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote]:
-    Source: 'src/nbe.rs', lines 7018:4-7077:5 -/
+    Source: 'src/nbe.rs', lines 7171:4-7231:5 -/
 def nbe.Engine.quote
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -45407,7 +45431,7 @@ def nbe.Engine.quote
 partial_fixpoint
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}<'a, '_1, '_2, '_3>}::call_once]: loop 1:
-    Source: 'src/nbe.rs', lines 7069:16-7075:13 -/
+    Source: 'src/nbe.rs', lines 7223:16-7229:13 -/
 @[rust_loop]
 def
   nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1
@@ -45436,7 +45460,7 @@ def
 partial_fixpoint
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 7019:21-7076:9 -/
+    Source: 'src/nbe.rs', lines 7172:21-7230:9 -/
 def
   nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once
   (c : nbe.Engine.quote.closure) (tupled_args : nbe.Engine) :
@@ -45483,6 +45507,14 @@ def
           _root_.Aeneas.Std.Result.ok (Sum.inl ({ en with t }, h, sp, e))
         | core.result.Result.Err _ =>
           _root_.Aeneas.Std.Result.ok (Sum.inr (r, en))
+      | nbe.Head.Stuck f =>
+        do
+        let (r, tupled_args1) ← nbe.Engine.quote tupled_args f
+        match r with
+        | core.result.Result.Ok val =>
+          _root_.Aeneas.Std.Result.ok (Sum.inl (tupled_args1, h, sp, val))
+        | core.result.Result.Err _ =>
+          _root_.Aeneas.Std.Result.ok (Sum.inr (r, tupled_args1))
       | nbe.Head.Const n l c1 =>
         do
         let v2 ← nbe.Engine.view tupled_args
@@ -45498,20 +45530,20 @@ def
         _root_.Aeneas.Std.Result.ok (Sum.inl ({ e with t }, h, sp, e1))
     match s with
     | Sum.inl t =>
-      let (e, _, sp1, e1) := t
+      let (en, _, sp1, e) := t
       let i ← lift (UScalar.cast .Usize sp1)
       let s1 ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.Spine)
-          e.s.spines i
+          en.s.spines i
       let i1 ← lift (UScalar.cast .Usize s1.len)
       let s2 : _root_.Sum (nbe.Engine × Std.U32) ((core.result.Result Std.U32
         nbe.Fail) × nbe.Engine) ←
         nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1
-          { start := 0#usize, «end» := i1 } e e1 s1.start
+          { start := 0#usize, «end» := i1 } en e s1.start
       match s2 with
       | Sum.inl p =>
-        let (e2, e3) := p
-        _root_.Aeneas.Std.Result.ok (core.result.Result.Ok e3, e2)
+        let (e1, e2) := p
+        _root_.Aeneas.Std.Result.ok (core.result.Result.Ok e2, e1)
       | Sum.inr p => _root_.Aeneas.Std.Result.ok p
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
   | nbe.Val.Sort l =>
@@ -45571,7 +45603,7 @@ def
 partial_fixpoint
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote_body]:
-    Source: 'src/nbe.rs', lines 7079:4-7086:5 -/
+    Source: 'src/nbe.rs', lines 7233:4-7240:5 -/
 def nbe.Engine.quote_body
   (self : nbe.Engine) (v : nbe.V) (x : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -45600,7 +45632,7 @@ partial_fixpoint
 end
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 7019:21-7076:9 -/
+    Source: 'src/nbe.rs', lines 7172:21-7230:9 -/
 @[reducible]
 def
   nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail
@@ -48290,7 +48322,7 @@ def nbe.diagnostic.verdict
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err error3, engine2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::level_of_sort]:
-    Source: 'src/nbe.rs', lines 7270:4-7273:5 -/
+    Source: 'src/nbe.rs', lines 7424:4-7427:5 -/
 def nbe.Engine.level_of_sort
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -48300,7 +48332,7 @@ def nbe.Engine.level_of_sort
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_term]:
-    Source: 'src/nbe.rs', lines 7250:4-7253:5 -/
+    Source: 'src/nbe.rs', lines 7404:4-7407:5 -/
 def nbe.Engine.infer_term
   (self : nbe.Engine) (check1 : Bool) (e : Std.U32) :
   Result ((core.result.Result nbe.V (error_ast.Error error.Diagnostic)) ×
@@ -48310,7 +48342,7 @@ def nbe.Engine.infer_term
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_expected]:
-    Source: 'src/nbe.rs', lines 7256:4-7267:5 -/
+    Source: 'src/nbe.rs', lines 7410:4-7421:5 -/
 def nbe.Engine.type_expected
   {T1 : Type _} (coreconvertIntoT1StringInst : core.convert.Into T1 String)
   (self : nbe.Engine) (error1 : error_ast.Error error.Diagnostic)
@@ -48688,7 +48720,7 @@ def term.Terms.abstract_free
   else term.scope_adapter.close self e var depth
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::locals]:
-    Source: 'src/nbe.rs', lines 1998:4-2000:5 -/
+    Source: 'src/nbe.rs', lines 2002:4-2004:5 -/
 def nbe.Engine.impl.locals
   (self : nbe.Engine) : Result (Slice (Std.U32 × (Option Std.U32))) := do
   _root_.Aeneas.Std.Result.ok (alloc.vec.Vec.deref self.locals)
@@ -49117,7 +49149,7 @@ def check.Checker.bind
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::push_local]:
-    Source: 'src/nbe.rs', lines 2007:4-2012:5 -/
+    Source: 'src/nbe.rs', lines 2011:4-2016:5 -/
 def nbe.Engine.push_local
   (self : nbe.Engine) (ty : Std.U32) (value : Option Std.U32) :
   Result (Std.U32 × nbe.Engine)
@@ -49316,7 +49348,7 @@ def quotient.check_eq
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck4)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::NONE]
-    Source: 'src/nbe.rs', lines 1226:4-1229:6 -/
+    Source: 'src/nbe.rs', lines 1229:4-1232:6 -/
 @[global_simps, irreducible]
 def nbe.Known.NONE : nbe.Known :=
   {
@@ -49357,7 +49389,7 @@ def table.Lossy.Insts.CoreDefaultDefault.default
     }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::init]:
-    Source: 'src/nbe.rs', lines 886:4-900:5 -/
+    Source: 'src/nbe.rs', lines 889:4-903:5 -/
 def nbe.Store.init (self : nbe.Store) : Result nbe.Store := do
   let s ← nbe.Slot.new nbe.Val.Unused
   let v ← alloc.vec.Vec.push self.vals s
@@ -49396,7 +49428,7 @@ def nbe.Store.init (self : nbe.Store) : Result nbe.Store := do
     }
 
 /-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::PrunedCache}::default]:
-    Source: 'src/nbe.rs', lines 400:16-400:23
+    Source: 'src/nbe.rs', lines 403:16-403:23
     Visibility: public -/
 def nbe.PrunedCache.Insts.CoreDefaultDefault.default
   : Result nbe.PrunedCache := do
@@ -49404,7 +49436,7 @@ def nbe.PrunedCache.Insts.CoreDefaultDefault.default
   _root_.Aeneas.Std.Result.ok { slots := v }
 
 /-- [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::Store}::default]:
-    Source: 'src/nbe.rs', lines 627:4-691:5
+    Source: 'src/nbe.rs', lines 630:4-694:5
     Visibility: public -/
 def nbe.Store.Insts.CoreDefaultDefault.default : Result nbe.Store := do
   let u ← term.Universes.Insts.CoreDefaultDefault.default
@@ -49650,7 +49682,7 @@ def env.Environment.get
     o (self, n)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::into_parts]:
-    Source: 'src/nbe.rs', lines 2015:4-2017:5 -/
+    Source: 'src/nbe.rs', lines 2019:4-2021:5 -/
 def nbe.Engine.into_parts
   (self : nbe.Engine) : Result (term.Terms × nbe.Store) := do
   _root_.Aeneas.Std.Result.ok (self.t, self.s)
@@ -49662,7 +49694,7 @@ def check.Checker.into_parts
   nbe.Engine.into_parts self.en
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::env::CheckingCache,), core::option::Option<&'_3 [leap_kernel::env::DeclMeta]>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 1916:26-1916:52 -/
+    Source: 'src/nbe.rs', lines 1920:26-1920:52 -/
 def
   nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta.call_once
   (_ : nbe.Engine.new.closure_2) (tupled_args : env.CheckingCache) :
@@ -49672,7 +49704,7 @@ def
     tupled_args.decl_meta
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::env::CheckingCache,), core::option::Option<&'_3 [leap_kernel::env::DeclMeta]>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 1916:26-1916:52 -/
+    Source: 'src/nbe.rs', lines 1920:26-1920:52 -/
 @[reducible]
 def
   nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta
@@ -49695,7 +49727,7 @@ def storage.Base.contiguous
   _root_.Aeneas.Std.Result.ok (alloc.vec.Vec.deref self.values)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::term::Frozen,), &'_3 [[u32; 2usize]]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#1}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 1913:38-1913:64 -/
+    Source: 'src/nbe.rs', lines 1917:38-1917:64 -/
 def
   nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322.call_once
   (_ : nbe.Engine.new.closure_1) (tupled_args : term.Frozen) :
@@ -49705,7 +49737,7 @@ def
   storage.Base.contiguous b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::term::Frozen,), &'_3 [[u32; 2usize]]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 1913:38-1913:64 -/
+    Source: 'src/nbe.rs', lines 1917:38-1917:64 -/
 @[reducible]
 def
   nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322
@@ -49722,7 +49754,7 @@ def term.Frozen.impl.packed
   _root_.Aeneas.Std.Result.ok (alloc.sync.Arc.deref self.packed)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::term::Frozen,), &'_3 [leap_kernel::scope_backend::PackedNode]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 1912:39-1912:66 -/
+    Source: 'src/nbe.rs', lines 1916:39-1916:66 -/
 def
   nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode.call_once
   (_ : nbe.Engine.new.closure) (tupled_args : term.Frozen) :
@@ -49732,7 +49764,7 @@ def
   storage.Base.contiguous b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::term::Frozen,), &'_3 [leap_kernel::scope_backend::PackedNode]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 1912:39-1912:66 -/
+    Source: 'src/nbe.rs', lines 1916:39-1916:66 -/
 @[reducible]
 def
   nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode
@@ -49814,7 +49846,7 @@ def synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::resolved]:
-    Source: 'src/nbe.rs', lines 1235:4-1252:5 -/
+    Source: 'src/nbe.rs', lines 1238:4-1255:5 -/
 def nbe.Known.resolved
   {T0 : Type _} (coreopsfunctionFnT0TupleSharedStrOptionU32Inst :
   core.ops.function.Fn T0 Str (Option Std.U32)) («name» : T0) :
@@ -49889,7 +49921,7 @@ def synthetic.known
   else _root_.Aeneas.Std.Result.ok context.known
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Known}::new]:
-    Source: 'src/nbe.rs', lines 1231:4-1233:5 -/
+    Source: 'src/nbe.rs', lines 1234:4-1236:5 -/
 def nbe.Known.new
   (env1 : env.Environment) (context : synthetic.Context) :
   Result nbe.Known
@@ -49897,7 +49929,7 @@ def nbe.Known.new
   synthetic.known env1 context
 
 /-- [leap_kernel::nbe::{impl core::cmp::PartialEq<leap_kernel::nbe::Known> for leap_kernel::nbe::Known}::eq]:
-    Source: 'src/nbe.rs', lines 1206:22-1206:31
+    Source: 'src/nbe.rs', lines 1209:22-1209:31
     Visibility: public -/
 def nbe.Known.Insts.CoreCmpPartialEqKnown.eq
   (self : nbe.Known) (other : nbe.Known) : Result Bool := do
@@ -49985,7 +50017,7 @@ def nbe.Known.Insts.CoreCmpPartialEqKnown.eq
   else _root_.Aeneas.Std.Result.ok false
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::cmp::PartialEq<leap_kernel::nbe::Known> for leap_kernel::nbe::Known}]
-    Source: 'src/nbe.rs', lines 1206:22-1206:31 -/
+    Source: 'src/nbe.rs', lines 1209:22-1209:31 -/
 @[reducible]
 impl_def nbe.Known.Insts.CoreCmpPartialEqKnown : core.cmp.PartialEq nbe.Known
   nbe.Known := {
@@ -49995,7 +50027,7 @@ impl_def nbe.Known.Insts.CoreCmpPartialEqKnown : core.cmp.PartialEq nbe.Known
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::keep_verdicts_for]:
-    Source: 'src/nbe.rs', lines 854:4-859:5 -/
+    Source: 'src/nbe.rs', lines 857:4-862:5 -/
 def nbe.Store.keep_verdicts_for
   (self : nbe.Store) (known : nbe.Known) : Result nbe.Store := do
   let b ←
@@ -50028,7 +50060,7 @@ def limits.Budget.unlimited : Result limits.Budget := do
     { left := core.num.U64.MAX, cancel := ct, reached := none }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new]:
-    Source: 'src/nbe.rs', lines 1876:4-1953:5 -/
+    Source: 'src/nbe.rs', lines 1880:4-1957:5 -/
 def nbe.Engine.new
   (config : limits.Config) (t : term.Terms) (frozen : Option term.Frozen)
   (env1 : env.Environment) (context : synthetic.Context) (s : nbe.Store)
@@ -50175,7 +50207,7 @@ def nbe.Engine.new
     }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::new_local_context]:
-    Source: 'src/nbe.rs', lines 914:4-917:5 -/
+    Source: 'src/nbe.rs', lines 917:4-920:5 -/
 def nbe.Store.new_local_context (self : nbe.Store) : Result nbe.Store := do
   let o ← lift (U32.checked_add self.context 1#u32)
   let i ← core.option.Option.expect o (toStr "local context overflow")
@@ -54507,7 +54539,7 @@ def parse.Input.literal_dependencies
   parse.Input.literal_dependencies_loop iter self
 
 /-- [leap_kernel::nbe::canonical_string_package]:
-    Source: 'src/nbe.rs', lines 1199:0-1201:1 -/
+    Source: 'src/nbe.rs', lines 1202:0-1204:1 -/
 def nbe.canonical_string_package
   (t : term.Terms) (env1 : env.Environment) (known : nbe.Known) :
   Result Bool
@@ -59106,7 +59138,7 @@ def parse.Input.finish_package
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (result, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::into_verdicts]:
-    Source: 'src/nbe.rs', lines 845:4-847:5 -/
+    Source: 'src/nbe.rs', lines 848:4-850:5 -/
 def nbe.Store.into_verdicts
   (self : nbe.Store) :
   Result (nbe.Known × (std.collections.hash.map.HashMap Std.U32 Bool
@@ -59129,7 +59161,7 @@ def synthetic.Context.impl.known
   _root_.Aeneas.Std.Result.ok self.known
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::for_context::{impl core::ops::function::FnOnce<(u64,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Store}::for_context::{closure}<'_0>}::call_once]:
-    Source: 'src/nbe.rs', lines 876:39-876:66 -/
+    Source: 'src/nbe.rs', lines 879:39-879:66 -/
 def
   nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool.call_once
   (c : nbe.Store.for_context.closure) (tupled_args : Std.U64) :
@@ -59138,7 +59170,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args != c.generation)
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Store}::for_context::{impl core::ops::function::FnOnce<(u64,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Store}::for_context::{closure}<'_0>}]
-    Source: 'src/nbe.rs', lines 876:39-876:66 -/
+    Source: 'src/nbe.rs', lines 879:39-879:66 -/
 @[reducible]
 def nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool :
   core.ops.function.FnOnce nbe.Store.for_context.closure Std.U64 Bool := {
@@ -59147,7 +59179,7 @@ def nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::for_context]:
-    Source: 'src/nbe.rs', lines 875:4-882:5 -/
+    Source: 'src/nbe.rs', lines 878:4-885:5 -/
 def nbe.Store.for_context
   (self : nbe.Store) (context : synthetic.Context) : Result nbe.Store := do
   let b ←
@@ -59175,7 +59207,7 @@ def nbe.Store.for_context
       { self1 with generation := (some context.generation) }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::verdicts]:
-    Source: 'src/nbe.rs', lines 866:4-868:5 -/
+    Source: 'src/nbe.rs', lines 869:4-871:5 -/
 def nbe.Store.verdicts
   (self : nbe.Store) :
   Result ((std.collections.hash.map.HashMap Std.U32 Bool
@@ -59187,7 +59219,7 @@ def nbe.Store.verdicts
   _root_.Aeneas.Std.Result.ok (self.native, back)
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::Store}]
-    Source: 'src/nbe.rs', lines 626:0-692:1 -/
+    Source: 'src/nbe.rs', lines 629:0-695:1 -/
 @[reducible]
 def nbe.Store.Insts.CoreDefaultDefault : core.default.Default nbe.Store := {
   default := nbe.Store.Insts.CoreDefaultDefault.default
@@ -59301,7 +59333,7 @@ def parse.Input.visible_operations
   parse.Input.visible_operations_loop self (alloc.vec.Vec.new Std.U32) 0#usize
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::with_verdicts]:
-    Source: 'src/nbe.rs', lines 841:4-843:5 -/
+    Source: 'src/nbe.rs', lines 844:4-846:5 -/
 def nbe.Store.with_verdicts
   (known : nbe.Known)
   (verdicts : std.collections.hash.map.HashMap Std.U32 Bool
@@ -59318,7 +59350,7 @@ def nbe.Store.with_verdicts
 def nbe.region.REGION_TRIGGER : Std.Usize := 1000000#usize
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::start_attempt]:
-    Source: 'src/nbe.rs', lines 1974:4-1981:5 -/
+    Source: 'src/nbe.rs', lines 1978:4-1985:5 -/
 def nbe.Engine.start_attempt
   (self : nbe.Engine) (budget : limits.Budget) : Result nbe.Engine := do
   let b ← limits.Budget.is_limited budget
@@ -59339,7 +59371,7 @@ def limits.Budget.fixed (heartbeats : Std.U64) : Result limits.Budget := do
     { left := heartbeats, cancel := ct, reached := none }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::without_native]:
-    Source: 'src/nbe.rs', lines 1958:4-1970:5 -/
+    Source: 'src/nbe.rs', lines 1962:4-1974:5 -/
 def nbe.Engine.without_native
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
   (heartbeats : Std.U64) (depth : Std.U32) :
@@ -59695,18 +59727,1004 @@ def native.Verifier.eq_nat
   let (nat, self1) ← native.Verifier.impl.nat self
   native.Verifier.eq self1 x.eq nat m n
 
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_opaque_atom]: loop 0:
+    Source: 'src/nbe.rs', lines 6290:12-6307:5 -/
+@[rust_loop]
+def nbe.Engine.same_opaque_atom_loop
+  (self : nbe.Engine) (t : term.Terms) (e : env.Environment)
+  (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec Std.U32)
+  (v1 : alloc.vec.Vec (Std.U32 × (Option Std.U32)))
+  (v2 : alloc.vec.Vec (Std.U32 × Std.U32)) (t1 : table.Table nbe.V)
+  (t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32)
+  (b : Bool) (k : nbe.Known) (c1 : limits.Config) (o : Option Bool) (b1 : Bool)
+  (n : nbe.Native) (o1 : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32)
+  (i3 : Std.U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
+  (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (i5 : Std.Usize)
+  (o2 : Option nbe.region.RegionFrame)
+  (hm : std.collections.hash.map.HashMap Std.U64 Unit rustc_hash.FxBuildHasher
+  alloc.alloc.Global)
+  (hm1 : std.collections.hash.map.HashMap Std.U32 Std.U64
+  rustc_hash.FxBuildHasher alloc.alloc.Global)
+  (hm2 : std.collections.hash.map.HashMap (Bool × Std.U32 × nbe.EnvId ×
+  Std.U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+  (o3 : Option Std.U32) (b4 : Bool) (o4 : Option nbe.Failure) (x : nbe.V)
+  (y : nbe.V) :
+  Result (Bool × nbe.Engine)
+  := do
+  let b5 ← nbe.V.Insts.CoreCmpPartialEqV.eq x y
+  if b5
+  then
+    _root_.Aeneas.Std.Result.ok (true,
+      {
+        self
+          with
+          t,
+          env := e,
+          context := c,
+          s,
+          params := v,
+          locals := v1,
+          local_binders := v2,
+          local_infer := t1,
+          local_eval := t2,
+          local_values := v3,
+          scope := i,
+          unsafe_ := b,
+          known := k,
+          config := c1,
+          string_expansion_supported := o,
+          eager := b1,
+          native := n,
+          wanted := o1,
+          d := i1,
+          depth := i2,
+          depth_limit := i3,
+          budget := b2,
+          admission := a,
+          in_whnf := b3,
+          first_trial_env := i4,
+          trial_evals := v4,
+          region_at := i5,
+          region := o2,
+          dropped_whnf_fps := hm,
+          region_subst_keys := hm1,
+          closures := hm2,
+          probe := o3,
+          aborted := b4,
+          failure := o4
+      })
+  else
+    let v5 ←
+      nbe.Engine.view
+        {
+          self
+            with
+            t,
+            env := e,
+            context := c,
+            s,
+            params := v,
+            locals := v1,
+            local_binders := v2,
+            local_infer := t1,
+            local_eval := t2,
+            local_values := v3,
+            scope := i,
+            unsafe_ := b,
+            known := k,
+            config := c1,
+            string_expansion_supported := o,
+            eager := b1,
+            native := n,
+            wanted := o1,
+            d := i1,
+            depth := i2,
+            depth_limit := i3,
+            budget := b2,
+            admission := a,
+            in_whnf := b3,
+            first_trial_env := i4,
+            trial_evals := v4,
+            region_at := i5,
+            region := o2,
+            dropped_whnf_fps := hm,
+            region_subst_keys := hm1,
+            closures := hm2,
+            probe := o3,
+            aborted := b4,
+            failure := o4
+        }
+    let v6 ← nbe.View.val v5 x
+    let v7 ←
+      nbe.Engine.view
+        {
+          self
+            with
+            t,
+            env := e,
+            context := c,
+            s,
+            params := v,
+            locals := v1,
+            local_binders := v2,
+            local_infer := t1,
+            local_eval := t2,
+            local_values := v3,
+            scope := i,
+            unsafe_ := b,
+            known := k,
+            config := c1,
+            string_expansion_supported := o,
+            eager := b1,
+            native := n,
+            wanted := o1,
+            d := i1,
+            depth := i2,
+            depth_limit := i3,
+            budget := b2,
+            admission := a,
+            in_whnf := b3,
+            first_trial_env := i4,
+            trial_evals := v4,
+            region_at := i5,
+            region := o2,
+            dropped_whnf_fps := hm,
+            region_subst_keys := hm1,
+            closures := hm2,
+            probe := o3,
+            aborted := b4,
+            failure := o4
+        }
+    let v8 ← nbe.View.val v7 y
+    match v6 with
+    | nbe.Val.Neutral h i6 =>
+      match v8 with
+      | nbe.Val.Neutral h1 i7 =>
+        match h with
+        | nbe.Head.Proj nx ix sx =>
+          match i6 with
+          | 0#uscalar =>
+            match h1 with
+            | nbe.Head.Proj ny iy sy =>
+              match i7 with
+              | 0#uscalar =>
+                if nx = ny
+                then
+                  if ix = iy
+                  then
+                    nbe.Engine.same_opaque_atom_loop self t e c s v v1 v2 t1 t2
+                      v3 i b k c1 o b1 n o1 i1 i2 i3 b2 a b3 i4 v4 i5 o2 hm hm1
+                      hm2 o3 b4 o4 sx sy
+                  else
+                    _root_.Aeneas.Std.Result.ok (false,
+                      {
+                        self
+                          with
+                          t,
+                          env := e,
+                          context := c,
+                          s,
+                          params := v,
+                          locals := v1,
+                          local_binders := v2,
+                          local_infer := t1,
+                          local_eval := t2,
+                          local_values := v3,
+                          scope := i,
+                          unsafe_ := b,
+                          known := k,
+                          config := c1,
+                          string_expansion_supported := o,
+                          eager := b1,
+                          native := n,
+                          wanted := o1,
+                          d := i1,
+                          depth := i2,
+                          depth_limit := i3,
+                          budget := b2,
+                          admission := a,
+                          in_whnf := b3,
+                          first_trial_env := i4,
+                          trial_evals := v4,
+                          region_at := i5,
+                          region := o2,
+                          dropped_whnf_fps := hm,
+                          region_subst_keys := hm1,
+                          closures := hm2,
+                          probe := o3,
+                          aborted := b4,
+                          failure := o4
+                      })
+                else
+                  _root_.Aeneas.Std.Result.ok (false,
+                    {
+                      self
+                        with
+                        t,
+                        env := e,
+                        context := c,
+                        s,
+                        params := v,
+                        locals := v1,
+                        local_binders := v2,
+                        local_infer := t1,
+                        local_eval := t2,
+                        local_values := v3,
+                        scope := i,
+                        unsafe_ := b,
+                        known := k,
+                        config := c1,
+                        string_expansion_supported := o,
+                        eager := b1,
+                        native := n,
+                        wanted := o1,
+                        d := i1,
+                        depth := i2,
+                        depth_limit := i3,
+                        budget := b2,
+                        admission := a,
+                        in_whnf := b3,
+                        first_trial_env := i4,
+                        trial_evals := v4,
+                        region_at := i5,
+                        region := o2,
+                        dropped_whnf_fps := hm,
+                        region_subst_keys := hm1,
+                        closures := hm2,
+                        probe := o3,
+                        aborted := b4,
+                        failure := o4
+                    })
+              | _ =>
+                _root_.Aeneas.Std.Result.ok (false,
+                  {
+                    self
+                      with
+                      t,
+                      env := e,
+                      context := c,
+                      s,
+                      params := v,
+                      locals := v1,
+                      local_binders := v2,
+                      local_infer := t1,
+                      local_eval := t2,
+                      local_values := v3,
+                      scope := i,
+                      unsafe_ := b,
+                      known := k,
+                      config := c1,
+                      string_expansion_supported := o,
+                      eager := b1,
+                      native := n,
+                      wanted := o1,
+                      d := i1,
+                      depth := i2,
+                      depth_limit := i3,
+                      budget := b2,
+                      admission := a,
+                      in_whnf := b3,
+                      first_trial_env := i4,
+                      trial_evals := v4,
+                      region_at := i5,
+                      region := o2,
+                      dropped_whnf_fps := hm,
+                      region_subst_keys := hm1,
+                      closures := hm2,
+                      probe := o3,
+                      aborted := b4,
+                      failure := o4
+                  })
+            | _ =>
+              _root_.Aeneas.Std.Result.ok (false,
+                {
+                  self
+                    with
+                    t,
+                    env := e,
+                    context := c,
+                    s,
+                    params := v,
+                    locals := v1,
+                    local_binders := v2,
+                    local_infer := t1,
+                    local_eval := t2,
+                    local_values := v3,
+                    scope := i,
+                    unsafe_ := b,
+                    known := k,
+                    config := c1,
+                    string_expansion_supported := o,
+                    eager := b1,
+                    native := n,
+                    wanted := o1,
+                    d := i1,
+                    depth := i2,
+                    depth_limit := i3,
+                    budget := b2,
+                    admission := a,
+                    in_whnf := b3,
+                    first_trial_env := i4,
+                    trial_evals := v4,
+                    region_at := i5,
+                    region := o2,
+                    dropped_whnf_fps := hm,
+                    region_subst_keys := hm1,
+                    closures := hm2,
+                    probe := o3,
+                    aborted := b4,
+                    failure := o4
+                })
+          | _ =>
+            _root_.Aeneas.Std.Result.ok (false,
+              {
+                self
+                  with
+                  t,
+                  env := e,
+                  context := c,
+                  s,
+                  params := v,
+                  locals := v1,
+                  local_binders := v2,
+                  local_infer := t1,
+                  local_eval := t2,
+                  local_values := v3,
+                  scope := i,
+                  unsafe_ := b,
+                  known := k,
+                  config := c1,
+                  string_expansion_supported := o,
+                  eager := b1,
+                  native := n,
+                  wanted := o1,
+                  d := i1,
+                  depth := i2,
+                  depth_limit := i3,
+                  budget := b2,
+                  admission := a,
+                  in_whnf := b3,
+                  first_trial_env := i4,
+                  trial_evals := v4,
+                  region_at := i5,
+                  region := o2,
+                  dropped_whnf_fps := hm,
+                  region_subst_keys := hm1,
+                  closures := hm2,
+                  probe := o3,
+                  aborted := b4,
+                  failure := o4
+              })
+        | nbe.Head.Const _ _ c2 =>
+          match i6 with
+          | 0#uscalar =>
+            match h1 with
+            | nbe.Head.Const _ _ c3 =>
+              match i7 with
+              | 0#uscalar =>
+                match c2 with
+                | nbe.Class.Opaque =>
+                  match c3 with
+                  | nbe.Class.Opaque =>
+                    nbe.Engine.same_head
+                      {
+                        self
+                          with
+                          t,
+                          env := e,
+                          context := c,
+                          s,
+                          params := v,
+                          locals := v1,
+                          local_binders := v2,
+                          local_infer := t1,
+                          local_eval := t2,
+                          local_values := v3,
+                          scope := i,
+                          unsafe_ := b,
+                          known := k,
+                          config := c1,
+                          string_expansion_supported := o,
+                          eager := b1,
+                          native := n,
+                          wanted := o1,
+                          d := i1,
+                          depth := i2,
+                          depth_limit := i3,
+                          budget := b2,
+                          admission := a,
+                          in_whnf := b3,
+                          first_trial_env := i4,
+                          trial_evals := v4,
+                          region_at := i5,
+                          region := o2,
+                          dropped_whnf_fps := hm,
+                          region_subst_keys := hm1,
+                          closures := hm2,
+                          probe := o3,
+                          aborted := b4,
+                          failure := o4
+                      } x y
+                  | _ =>
+                    _root_.Aeneas.Std.Result.ok (false,
+                      {
+                        self
+                          with
+                          t,
+                          env := e,
+                          context := c,
+                          s,
+                          params := v,
+                          locals := v1,
+                          local_binders := v2,
+                          local_infer := t1,
+                          local_eval := t2,
+                          local_values := v3,
+                          scope := i,
+                          unsafe_ := b,
+                          known := k,
+                          config := c1,
+                          string_expansion_supported := o,
+                          eager := b1,
+                          native := n,
+                          wanted := o1,
+                          d := i1,
+                          depth := i2,
+                          depth_limit := i3,
+                          budget := b2,
+                          admission := a,
+                          in_whnf := b3,
+                          first_trial_env := i4,
+                          trial_evals := v4,
+                          region_at := i5,
+                          region := o2,
+                          dropped_whnf_fps := hm,
+                          region_subst_keys := hm1,
+                          closures := hm2,
+                          probe := o3,
+                          aborted := b4,
+                          failure := o4
+                      })
+                | _ =>
+                  _root_.Aeneas.Std.Result.ok (false,
+                    {
+                      self
+                        with
+                        t,
+                        env := e,
+                        context := c,
+                        s,
+                        params := v,
+                        locals := v1,
+                        local_binders := v2,
+                        local_infer := t1,
+                        local_eval := t2,
+                        local_values := v3,
+                        scope := i,
+                        unsafe_ := b,
+                        known := k,
+                        config := c1,
+                        string_expansion_supported := o,
+                        eager := b1,
+                        native := n,
+                        wanted := o1,
+                        d := i1,
+                        depth := i2,
+                        depth_limit := i3,
+                        budget := b2,
+                        admission := a,
+                        in_whnf := b3,
+                        first_trial_env := i4,
+                        trial_evals := v4,
+                        region_at := i5,
+                        region := o2,
+                        dropped_whnf_fps := hm,
+                        region_subst_keys := hm1,
+                        closures := hm2,
+                        probe := o3,
+                        aborted := b4,
+                        failure := o4
+                    })
+              | _ =>
+                _root_.Aeneas.Std.Result.ok (false,
+                  {
+                    self
+                      with
+                      t,
+                      env := e,
+                      context := c,
+                      s,
+                      params := v,
+                      locals := v1,
+                      local_binders := v2,
+                      local_infer := t1,
+                      local_eval := t2,
+                      local_values := v3,
+                      scope := i,
+                      unsafe_ := b,
+                      known := k,
+                      config := c1,
+                      string_expansion_supported := o,
+                      eager := b1,
+                      native := n,
+                      wanted := o1,
+                      d := i1,
+                      depth := i2,
+                      depth_limit := i3,
+                      budget := b2,
+                      admission := a,
+                      in_whnf := b3,
+                      first_trial_env := i4,
+                      trial_evals := v4,
+                      region_at := i5,
+                      region := o2,
+                      dropped_whnf_fps := hm,
+                      region_subst_keys := hm1,
+                      closures := hm2,
+                      probe := o3,
+                      aborted := b4,
+                      failure := o4
+                  })
+            | _ =>
+              _root_.Aeneas.Std.Result.ok (false,
+                {
+                  self
+                    with
+                    t,
+                    env := e,
+                    context := c,
+                    s,
+                    params := v,
+                    locals := v1,
+                    local_binders := v2,
+                    local_infer := t1,
+                    local_eval := t2,
+                    local_values := v3,
+                    scope := i,
+                    unsafe_ := b,
+                    known := k,
+                    config := c1,
+                    string_expansion_supported := o,
+                    eager := b1,
+                    native := n,
+                    wanted := o1,
+                    d := i1,
+                    depth := i2,
+                    depth_limit := i3,
+                    budget := b2,
+                    admission := a,
+                    in_whnf := b3,
+                    first_trial_env := i4,
+                    trial_evals := v4,
+                    region_at := i5,
+                    region := o2,
+                    dropped_whnf_fps := hm,
+                    region_subst_keys := hm1,
+                    closures := hm2,
+                    probe := o3,
+                    aborted := b4,
+                    failure := o4
+                })
+          | _ =>
+            _root_.Aeneas.Std.Result.ok (false,
+              {
+                self
+                  with
+                  t,
+                  env := e,
+                  context := c,
+                  s,
+                  params := v,
+                  locals := v1,
+                  local_binders := v2,
+                  local_infer := t1,
+                  local_eval := t2,
+                  local_values := v3,
+                  scope := i,
+                  unsafe_ := b,
+                  known := k,
+                  config := c1,
+                  string_expansion_supported := o,
+                  eager := b1,
+                  native := n,
+                  wanted := o1,
+                  d := i1,
+                  depth := i2,
+                  depth_limit := i3,
+                  budget := b2,
+                  admission := a,
+                  in_whnf := b3,
+                  first_trial_env := i4,
+                  trial_evals := v4,
+                  region_at := i5,
+                  region := o2,
+                  dropped_whnf_fps := hm,
+                  region_subst_keys := hm1,
+                  closures := hm2,
+                  probe := o3,
+                  aborted := b4,
+                  failure := o4
+              })
+        | _ =>
+          _root_.Aeneas.Std.Result.ok (false,
+            {
+              self
+                with
+                t,
+                env := e,
+                context := c,
+                s,
+                params := v,
+                locals := v1,
+                local_binders := v2,
+                local_infer := t1,
+                local_eval := t2,
+                local_values := v3,
+                scope := i,
+                unsafe_ := b,
+                known := k,
+                config := c1,
+                string_expansion_supported := o,
+                eager := b1,
+                native := n,
+                wanted := o1,
+                d := i1,
+                depth := i2,
+                depth_limit := i3,
+                budget := b2,
+                admission := a,
+                in_whnf := b3,
+                first_trial_env := i4,
+                trial_evals := v4,
+                region_at := i5,
+                region := o2,
+                dropped_whnf_fps := hm,
+                region_subst_keys := hm1,
+                closures := hm2,
+                probe := o3,
+                aborted := b4,
+                failure := o4
+            })
+      | _ =>
+        _root_.Aeneas.Std.Result.ok (false,
+          {
+            self
+              with
+              t,
+              env := e,
+              context := c,
+              s,
+              params := v,
+              locals := v1,
+              local_binders := v2,
+              local_infer := t1,
+              local_eval := t2,
+              local_values := v3,
+              scope := i,
+              unsafe_ := b,
+              known := k,
+              config := c1,
+              string_expansion_supported := o,
+              eager := b1,
+              native := n,
+              wanted := o1,
+              d := i1,
+              depth := i2,
+              depth_limit := i3,
+              budget := b2,
+              admission := a,
+              in_whnf := b3,
+              first_trial_env := i4,
+              trial_evals := v4,
+              region_at := i5,
+              region := o2,
+              dropped_whnf_fps := hm,
+              region_subst_keys := hm1,
+              closures := hm2,
+              probe := o3,
+              aborted := b4,
+              failure := o4
+          })
+    | _ =>
+      _root_.Aeneas.Std.Result.ok (false,
+        {
+          self
+            with
+            t,
+            env := e,
+            context := c,
+            s,
+            params := v,
+            locals := v1,
+            local_binders := v2,
+            local_infer := t1,
+            local_eval := t2,
+            local_values := v3,
+            scope := i,
+            unsafe_ := b,
+            known := k,
+            config := c1,
+            string_expansion_supported := o,
+            eager := b1,
+            native := n,
+            wanted := o1,
+            d := i1,
+            depth := i2,
+            depth_limit := i3,
+            budget := b2,
+            admission := a,
+            in_whnf := b3,
+            first_trial_env := i4,
+            trial_evals := v4,
+            region_at := i5,
+            region := o2,
+            dropped_whnf_fps := hm,
+            region_subst_keys := hm1,
+            closures := hm2,
+            probe := o3,
+            aborted := b4,
+            failure := o4
+        })
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_opaque_atom]:
+    Source: 'src/nbe.rs', lines 6288:4-6307:5 -/
+@[reducible]
+def nbe.Engine.same_opaque_atom
+  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
+  Result (Bool × nbe.Engine)
+  := do
+  nbe.Engine.same_opaque_atom_loop self self.t self.env self.context 
+    self.s self.params self.locals self.local_binders self.local_infer
+    self.local_eval self.local_values self.scope self.unsafe_ self.known
+    self.config self.string_expansion_supported self.eager self.native
+    self.wanted self.d self.depth self.depth_limit self.budget self.admission
+    self.in_whnf self.first_trial_env self.trial_evals self.region_at
+    self.region self.dropped_whnf_fps self.region_subst_keys self.closures
+    self.probe self.aborted self.failure x y
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_entry]: loop 0:
+    Source: 'src/nbe.rs', lines 6321:12-6358:5 -/
+@[rust_loop]
+def nbe.Engine.conv_entry_loop
+  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (e : env.Environment)
+  (c : synthetic.Context) :
+  Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
+  := do
+  let b ← nbe.V.Insts.CoreCmpPartialEqV.eq x y
+  if b
+  then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true, self)
+  else
+    let (r, self1) ← nbe.Engine.same_closure self x y
+    match r with
+    | core.result.Result.Ok val =>
+      if val
+      then _root_.Aeneas.Std.Result.ok (r, self1)
+      else
+        let v ← nbe.Engine.view self1
+        let v1 ← nbe.View.val v x
+        let b1 ←
+          match v1 with
+          | nbe.Val.Neutral h _ =>
+            match h with
+            | nbe.Head.Local _ => _root_.Aeneas.Std.Result.ok true
+            | _ => _root_.Aeneas.Std.Result.ok false
+          | _ => _root_.Aeneas.Std.Result.ok false
+        let s : _root_.Sum _ (_root_.Sum _ ((core.result.Result Bool nbe.Fail)
+          × _)) ←
+          if b1
+          then
+            do
+            let v2 ← nbe.Engine.view self1
+            let b2 ← nbe.View.reducible v2 x
+            if b2
+            then
+              let (r1, self2) ← nbe.Engine.step self1 x false
+              match r1 with
+              | core.result.Result.Ok val1 =>
+                match val1 with
+                | none => _root_.Aeneas.Std.Result.ok (Sum.inl self2)
+                | some r2 =>
+                  _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (self2, r2, y,
+                    e, c)))
+              | core.result.Result.Err e1 =>
+                _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
+                  (core.result.Result.Err e1, self2)))
+            else _root_.Aeneas.Std.Result.ok (Sum.inl self1)
+          else _root_.Aeneas.Std.Result.ok (Sum.inl self1)
+        match s with
+        | Sum.inl self2 =>
+          let v2 ← nbe.Engine.view self2
+          let v3 ← nbe.View.val v2 y
+          let b2 ←
+            match v3 with
+            | nbe.Val.Neutral h _ =>
+              match h with
+              | nbe.Head.Local _ => _root_.Aeneas.Std.Result.ok true
+              | _ => _root_.Aeneas.Std.Result.ok false
+            | _ => _root_.Aeneas.Std.Result.ok false
+          let s1 : _root_.Sum nbe.Engine (_root_.Sum (nbe.Engine × nbe.V ×
+            nbe.V × env.Environment × synthetic.Context) ((core.result.Result
+            Bool nbe.Fail) × nbe.Engine)) ←
+            if b2
+            then
+              do
+              let v4 ← nbe.Engine.view self2
+              let b3 ← nbe.View.reducible v4 y
+              if b3
+              then
+                let (r1, self3) ← nbe.Engine.step self2 y false
+                match r1 with
+                | core.result.Result.Ok val1 =>
+                  match val1 with
+                  | none => _root_.Aeneas.Std.Result.ok (Sum.inl self3)
+                  | some r2 =>
+                    _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (self3, x,
+                      r2, e, c)))
+                | core.result.Result.Err e1 =>
+                  _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
+                    (core.result.Result.Err e1, self3)))
+              else _root_.Aeneas.Std.Result.ok s
+            else _root_.Aeneas.Std.Result.ok s
+          match s1 with
+          | Sum.inl self3 =>
+            let (b3, self4) ← nbe.Engine.same_opaque_atom self3 x y
+            if b3
+            then nbe.Engine.conv self4 x y
+            else
+              let (r1, self5) ← nbe.Engine.check_proj_opaque self4 x
+              match r1 with
+              | core.result.Result.Ok _ =>
+                let (r2, self6) ← nbe.Engine.check_proj_opaque self5 y
+                match r2 with
+                | core.result.Result.Ok _ =>
+                  let v4 ← nbe.Engine.view self6
+                  let v5 ← nbe.View.val v4 x
+                  let v6 ← nbe.Engine.view self6
+                  let v7 ← nbe.View.val v6 y
+                  let s2 ←
+                    match v5 with
+                    | nbe.Val.Lam _ _ _ =>
+                      match v7 with
+                      | nbe.Val.Lam _ _ _ =>
+                        _root_.Aeneas.Std.Result.ok (Sum.inr true)
+                      | _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                    | nbe.Val.Sort _ =>
+                      match v7 with
+                      | nbe.Val.Sort _ =>
+                        _root_.Aeneas.Std.Result.ok (Sum.inr true)
+                      | _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                    | nbe.Val.Nat _ =>
+                      match v7 with
+                      | nbe.Val.Nat _ =>
+                        _root_.Aeneas.Std.Result.ok (Sum.inr true)
+                      | _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                    | nbe.Val.Str _ =>
+                      match v7 with
+                      | nbe.Val.Str _ =>
+                        _root_.Aeneas.Std.Result.ok (Sum.inr true)
+                      | _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                    | _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                  let b4 ←
+                    match s2 with
+                    | Sum.inl _ => _root_.Aeneas.Std.Result.ok false
+                    | Sum.inr b5 => _root_.Aeneas.Std.Result.ok b5
+                  let s3 ←
+                    if b4
+                    then _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                    else
+                      do
+                      let v8 ← nbe.Engine.view self6
+                      let b5 ← nbe.View.is_pi v8 x
+                      let s4 ←
+                        if b5
+                        then
+                          do
+                          let v9 ← nbe.Engine.view self6
+                          let b6 ← nbe.View.is_pi v9 y
+                          if b6
+                          then _root_.Aeneas.Std.Result.ok (Sum.inr ())
+                          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                        else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                      match s4 with
+                      | Sum.inl _ =>
+                        let v9 ← nbe.Engine.view self6
+                        let b6 ← nbe.View.has_nat_predecessor v9 x
+                        let s5 ←
+                          if b6
+                          then
+                            do
+                            let v10 ← nbe.Engine.view self6
+                            let b7 ← nbe.View.has_nat_predecessor v10 y
+                            if b7
+                            then _root_.Aeneas.Std.Result.ok (Sum.inr ())
+                            else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                        match s5 with
+                        | Sum.inl _ =>
+                          let v10 ← nbe.Engine.view self6
+                          let b7 ← nbe.View.nat_zero v10 x
+                          if b7
+                          then
+                            let v11 ← nbe.Engine.view self6
+                            let cheap ← nbe.View.nat_zero v11 y
+                            _root_.Aeneas.Std.Result.ok (Sum.inr cheap)
+                          else _root_.Aeneas.Std.Result.ok (Sum.inr false)
+                        | Sum.inr _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                      | Sum.inr _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                  let cheap ←
+                    match s3 with
+                    | Sum.inl _ => _root_.Aeneas.Std.Result.ok true
+                    | Sum.inr b5 => _root_.Aeneas.Std.Result.ok b5
+                  if cheap
+                  then nbe.Engine.conv self6 x y
+                  else
+                    let v8 ← nbe.Engine.view self6
+                    let b5 ← nbe.View.is_type_or_literal v8 x
+                    if b5
+                    then nbe.Engine.conv self6 x y
+                    else
+                      let (r3, self7) ← nbe.Engine.static_proof self6 x
+                      match r3 with
+                      | core.result.Result.Ok val1 =>
+                        let b6 ←
+                          core.cmp.PartialEq.ne.trait_default
+                            (core.option.Option.Insts.CoreCmpPartialEqOption
+                            core.cmp.PartialEqBool) val1 (some false)
+                        if b6
+                        then
+                          let (r4, self8) ← nbe.Engine.infer_for_conv self7 x
+                          match r4 with
+                          | core.result.Result.Ok _ =>
+                            nbe.Engine.conv self8 x y
+                          | core.result.Result.Err e1 =>
+                            _root_.Aeneas.Std.Result.ok (core.result.Result.Err
+                              e1, self8)
+                        else nbe.Engine.conv self7 x y
+                      | core.result.Result.Err e1 =>
+                        _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1,
+                          self7)
+                | core.result.Result.Err e1 =>
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1,
+                    self6)
+              | core.result.Result.Err e1 =>
+                _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self5)
+          | Sum.inr s2 =>
+            match s2 with
+            | Sum.inl t =>
+              let (e1, v4, v5, e2, c1) := t
+              nbe.Engine.conv_entry_loop e1 v4 v5 e2 c1
+            | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+        | Sum.inr s1 =>
+          match s1 with
+          | Sum.inl t =>
+            let (e1, v2, v3, e2, c1) := t
+            nbe.Engine.conv_entry_loop e1 v2 v3 e2 c1
+          | Sum.inr p => _root_.Aeneas.Std.Result.ok p
+    | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_entry]:
+    Source: 'src/nbe.rs', lines 6319:4-6358:5 -/
+@[reducible]
+def nbe.Engine.conv_entry
+  (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
+  Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
+  := do
+  nbe.Engine.conv_entry_loop self x y self.env self.context
+
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::types_agree]:
-    Source: 'src/nbe.rs', lines 7289:4-7292:5 -/
+    Source: 'src/nbe.rs', lines 7443:4-7446:5 -/
 def nbe.Engine.types_agree
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
     nbe.Engine)
   := do
-  let (r, self1) ← nbe.Engine.conv_types self x y
+  let (r, self1) ← nbe.Engine.conv_entry self x y
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_term]:
-    Source: 'src/nbe.rs', lines 7244:4-7247:5 -/
+    Source: 'src/nbe.rs', lines 7398:4-7401:5 -/
 def nbe.Engine.eval_term
   (self : nbe.Engine) (e : Std.U32) :
   Result ((core.result.Result nbe.V (error_ast.Error error.Diagnostic)) ×
@@ -59716,7 +60734,7 @@ def nbe.Engine.eval_term
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_value_binders]: loop 1:
-    Source: 'src/nbe.rs', lines 7228:8-7236:5 -/
+    Source: 'src/nbe.rs', lines 7382:8-7390:5 -/
 @[rust_loop]
 def nbe.Engine.check_value_binders_loop0_loop0
   (iter : core.slice.iter.Iter (nbe.V × nbe.EnvId × Std.U32))
@@ -59752,7 +60770,7 @@ def nbe.Engine.check_value_binders_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_value_binders]: loop 0:
-    Source: 'src/nbe.rs', lines 7199:35-7236:5 -/
+    Source: 'src/nbe.rs', lines 7353:35-7390:5 -/
 @[rust_loop]
 def nbe.Engine.check_value_binders_loop0
   (self : nbe.Engine) (v : Std.U32) (t : Std.U32) (saved_d : Std.U32)
@@ -59869,7 +60887,7 @@ def nbe.Engine.check_value_binders_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_value_binders]:
-    Source: 'src/nbe.rs', lines 7194:4-7236:5 -/
+    Source: 'src/nbe.rs', lines 7348:4-7390:5 -/
 def nbe.Engine.check_value_binders
   (self : nbe.Engine) (v : Std.U32) (t : Std.U32) (saved_d : Std.U32) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -59881,7 +60899,7 @@ def nbe.Engine.check_value_binders
     nbe.ROOT self.env self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_value]:
-    Source: 'src/nbe.rs', lines 7180:4-7192:5 -/
+    Source: 'src/nbe.rs', lines 7334:4-7346:5 -/
 def nbe.Engine.check_value
   (self : nbe.Engine) (value : Std.U32) (ty : Std.U32) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -59925,7 +60943,7 @@ def nbe.Engine.check_value
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_decl_value]:
-    Source: 'src/nbe.rs', lines 7175:4-7178:5 -/
+    Source: 'src/nbe.rs', lines 7329:4-7332:5 -/
 def nbe.Engine.check_decl_value
   (self : nbe.Engine) (value : Std.U32) (ty : Std.U32) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -59935,7 +60953,7 @@ def nbe.Engine.check_decl_value
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_telescope_inner]: loop 1:
-    Source: 'src/nbe.rs', lines 7120:8-7122:9 -/
+    Source: 'src/nbe.rs', lines 7274:8-7276:9 -/
 @[rust_loop]
 def nbe.Engine.check_telescope_inner_loop0_loop0
   (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter Std.U32))
@@ -59955,7 +60973,7 @@ def nbe.Engine.check_telescope_inner_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_telescope_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 7101:16-7124:5 -/
+    Source: 'src/nbe.rs', lines 7255:16-7278:5 -/
 @[rust_loop]
 def nbe.Engine.check_telescope_inner_loop0
   (self : nbe.Engine) (e : Std.U32) (saved_d : Std.U32) (env1 : nbe.EnvId)
@@ -60026,7 +61044,7 @@ def nbe.Engine.check_telescope_inner_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_telescope_inner]:
-    Source: 'src/nbe.rs', lines 7097:4-7124:5 -/
+    Source: 'src/nbe.rs', lines 7251:4-7278:5 -/
 def nbe.Engine.check_telescope_inner
   (self : nbe.Engine) (e : Std.U32) (saved_d : Std.U32) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -60035,7 +61053,7 @@ def nbe.Engine.check_telescope_inner
   nbe.Engine.check_telescope_inner_loop0 self e saved_d nbe.ROOT sorts
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_telescope]:
-    Source: 'src/nbe.rs', lines 7126:4-7171:5 -/
+    Source: 'src/nbe.rs', lines 7280:4-7325:5 -/
 def nbe.Engine.check_telescope
   (self : nbe.Engine) (ty : Std.U32) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -60137,7 +61155,7 @@ def nbe.Engine.check_telescope
   | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_decl_type]:
-    Source: 'src/nbe.rs', lines 7091:4-7094:5 -/
+    Source: 'src/nbe.rs', lines 7245:4-7248:5 -/
 def nbe.Engine.check_decl_type
   (self : nbe.Engine) (ty : Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -65712,7 +66730,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::initialize_locals]:
-    Source: 'src/nbe.rs', lines 2002:4-2005:5 -/
+    Source: 'src/nbe.rs', lines 2006:4-2009:5 -/
 def nbe.Engine.initialize_locals
   (self : nbe.Engine) (locals : alloc.vec.Vec (Std.U32 × (Option Std.U32))) :
   Result nbe.Engine
@@ -67030,7 +68048,7 @@ def check.Checker.certify
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::read_back]:
-    Source: 'src/nbe.rs', lines 7295:4-7298:5 -/
+    Source: 'src/nbe.rs', lines 7449:4-7452:5 -/
 def nbe.Engine.read_back
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -67040,7 +68058,7 @@ def nbe.Engine.read_back
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::weak_head]:
-    Source: 'src/nbe.rs', lines 7283:4-7286:5 -/
+    Source: 'src/nbe.rs', lines 7437:4-7440:5 -/
 def nbe.Engine.weak_head
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V (error_ast.Error error.Diagnostic)) ×
@@ -67050,7 +68068,7 @@ def nbe.Engine.weak_head
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_nat_succ]:
-    Source: 'src/nbe.rs', lines 2125:4-2127:5 -/
+    Source: 'src/nbe.rs', lines 2129:4-2131:5 -/
 def nbe.Engine.is_nat_succ
   (self : nbe.Engine) (n : Std.U32) : Result Bool := do
   core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
@@ -67855,7 +68873,7 @@ def inductive.check_computation_rules
   inductive.check_computation_rules_loop iter input config checks
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::reset_keeping_verdicts]:
-    Source: 'src/nbe.rs', lines 836:4-838:5 -/
+    Source: 'src/nbe.rs', lines 839:4-841:5 -/
 def nbe.Store.reset_keeping_verdicts
   (self : nbe.Store) : Result nbe.Store := do
   let (hm, _) ←
@@ -71228,7 +72246,7 @@ def inductive.recursor_declarations
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_sort_zero]:
-    Source: 'src/nbe.rs', lines 7276:4-7280:5 -/
+    Source: 'src/nbe.rs', lines 7430:4-7434:5 -/
 def nbe.Engine.is_sort_zero
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -71893,7 +72911,7 @@ def inductive.check_formers_and_domains
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, ck1, params1)
 
 /-- [leap_kernel::nbe::recursor_dependency_names]:
-    Source: 'src/nbe.rs', lines 1257:0-1265:1 -/
+    Source: 'src/nbe.rs', lines 1260:0-1268:1 -/
 def nbe.recursor_dependency_names
   (known : nbe.Known) :
   Result ((Array (Option Std.U32) 5#usize) × (Array (Option Std.U32) 3#usize) ×
@@ -88848,7 +89866,7 @@ def expr_ast.Node.Insts.CoreHashHash : core.hash.Hash expr_ast.Node := {
 }
 
 /-- [leap_kernel::nbe::literal_dependency_names]:
-    Source: 'src/nbe.rs', lines 1268:0-1275:1 -/
+    Source: 'src/nbe.rs', lines 1271:0-1278:1 -/
 def nbe.literal_dependency_names
   (env1 : env.Environment) :
   Result ((Array (Option Std.U32) 3#usize) × (Array (Option Std.U32) 10#usize))
@@ -101952,14 +102970,14 @@ def limits.recursion_limit
     _root_.Aeneas.Std.Result.ok (core.cmp.impls.OrdU32.min physical i)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::limit_recursion]:
-    Source: 'src/nbe.rs', lines 1994:4-1996:5 -/
+    Source: 'src/nbe.rs', lines 1998:4-2000:5 -/
 def nbe.Engine.limit_recursion
   (self : nbe.Engine) (max_rec_depth : Std.U32) : Result nbe.Engine := do
   let i ← limits.recursion_limit max_rec_depth nbe.DEPTH_LIMIT
   _root_.Aeneas.Std.Result.ok { self with depth_limit := i }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_on_demand]:
-    Source: 'src/nbe.rs', lines 1984:4-1986:5 -/
+    Source: 'src/nbe.rs', lines 1988:4-1990:5 -/
 def nbe.Engine.native_on_demand (self : nbe.Engine) : Result nbe.Engine := do
   _root_.Aeneas.Std.Result.ok { self with native := nbe.Native.OnDemand }
 
@@ -101989,7 +103007,7 @@ def limits.Limits.impl.max_rec_depth
   _root_.Aeneas.Std.Result.ok self.max_rec_depth
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_level_zero]:
-    Source: 'src/nbe.rs', lines 7239:4-7241:5 -/
+    Source: 'src/nbe.rs', lines 7393:4-7395:5 -/
 def nbe.Engine.is_level_zero
   (self : nbe.Engine) (l : Std.U32) : Result (Bool × nbe.Engine) := do
   nbe.Engine.level_eq self l 0#u32
@@ -102445,7 +103463,7 @@ def table.Table.size
   _root_.Aeneas.Std.Result.ok (Std.Usize.wrapping_mul i i1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size::table]:
-    Source: 'src/nbe.rs', lines 936:8-938:9 -/
+    Source: 'src/nbe.rs', lines 939:8-941:9 -/
 def nbe.Store.size.table
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
   (coredefaultDefaultInst : core.default.Default T) (t : table.Table T) :
@@ -102454,7 +103472,7 @@ def nbe.Store.size.table
   table.Table.size coremarkerCopyInst coredefaultDefaultInst t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size::{impl core::ops::function::FnMut<(&'_0 leap_kernel::table::Table<T>,), usize> for for<'_0_1> leap_kernel::nbe::{leap_kernel::nbe::Store}::size::table<'_0_1, T>[TraitClause0, TraitClause1]}::call_mut]:
-    Source: 'src/nbe.rs', lines 936:8-938:9 -/
+    Source: 'src/nbe.rs', lines 939:8-941:9 -/
 def
   nbe.Store.size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -102466,7 +103484,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, ())
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::table::Table<T>,), usize> for for<'_0_1> leap_kernel::nbe::{leap_kernel::nbe::Store}::size::table<'_0_1, T>[TraitClause0, TraitClause1]}::call_once]:
-    Source: 'src/nbe.rs', lines 936:8-938:9 -/
+    Source: 'src/nbe.rs', lines 939:8-941:9 -/
 def
   nbe.Store.size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize.call_once
   {T : Type _} (coremarkerCopyInst : core.marker.Copy T)
@@ -102477,7 +103495,7 @@ def
   nbe.Store.size.table coremarkerCopyInst coredefaultDefaultInst args
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Store}::size::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::table::Table<T>,), usize> for for<'_0_1> leap_kernel::nbe::{leap_kernel::nbe::Store}::size::table<'_0_1, T>[TraitClause0, TraitClause1]}]
-    Source: 'src/nbe.rs', lines 936:8-938:9 -/
+    Source: 'src/nbe.rs', lines 939:8-941:9 -/
 @[reducible]
 def nbe.Store.size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize {T :
   Type _} (coremarkerCopyInst : core.marker.Copy T) (coredefaultDefaultInst :
@@ -102489,7 +103507,7 @@ def nbe.Store.size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize {T :
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Store}::size::{impl core::ops::function::FnMut<(&'_0 leap_kernel::table::Table<T>,), usize> for for<'_0_1> leap_kernel::nbe::{leap_kernel::nbe::Store}::size::table<'_0_1, T>[TraitClause0, TraitClause1]}]
-    Source: 'src/nbe.rs', lines 936:8-938:9 -/
+    Source: 'src/nbe.rs', lines 939:8-941:9 -/
 @[reducible]
 def nbe.Store.size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize {T :
   Type _} (coremarkerCopyInst : core.marker.Copy T) (coredefaultDefaultInst :
@@ -102504,7 +103522,7 @@ def nbe.Store.size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize {T :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size::map_cap]:
-    Source: 'src/nbe.rs', lines 925:8-932:9 -/
+    Source: 'src/nbe.rs', lines 928:8-935:9 -/
 def nbe.Store.size.map_cap
   (K : Type _) (T : Type _) (cap : Std.Usize) : Result Std.Usize := do
   if cap = 0#usize
@@ -102521,7 +103539,7 @@ def nbe.Store.size.map_cap
     _root_.Aeneas.Std.Result.ok (Std.Usize.wrapping_mul buckets i3)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size::map]:
-    Source: 'src/nbe.rs', lines 933:8-935:9 -/
+    Source: 'src/nbe.rs', lines 936:8-938:9 -/
 def nbe.Store.size.map
   {K : Type _} {T : Type _}
   (m : std.collections.hash.map.HashMap K T rustc_hash.FxBuildHasher
@@ -102532,7 +103550,7 @@ def nbe.Store.size.map
   nbe.Store.size.map_cap K T i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size::vec]:
-    Source: 'src/nbe.rs', lines 922:8-924:9 -/
+    Source: 'src/nbe.rs', lines 925:8-927:9 -/
 def nbe.Store.size.vec
   {T : Type _} (v : alloc.vec.Vec T) : Result Std.Usize := do
   let i ← alloc.vec.Vec.capacity alloc.alloc.Global v
@@ -102540,7 +103558,7 @@ def nbe.Store.size.vec
   _root_.Aeneas.Std.Result.ok (Std.Usize.wrapping_mul i i1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::PrunedCache}::size]:
-    Source: 'src/nbe.rs', lines 449:4-451:5 -/
+    Source: 'src/nbe.rs', lines 452:4-454:5 -/
 def nbe.PrunedCache.size (self : nbe.PrunedCache) : Result Std.Usize := do
   let i ← alloc.vec.Vec.capacity alloc.alloc.Global self.slots
   let i1 ← core.mem.size_of nbe.PrunedSlot
@@ -102751,7 +103769,7 @@ def nbe.Store.size.source (self : nbe.Store) : Result Std.Usize := do
 opaque nbe.Store.size.sealed (self : nbe.Store) : {r : Result Std.Usize // r = @nbe.Store.size.source self} := ⟨_, rfl⟩
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::size]:
-    Source: 'src/nbe.rs', lines 921:4-1061:5 -/
+    Source: 'src/nbe.rs', lines 924:4-1064:5 -/
 def nbe.Store.size (self : nbe.Store) : Result Std.Usize :=
   (@nbe.Store.size.sealed self).1
 
@@ -102761,7 +103779,7 @@ theorem nbe.Store.size.eq_source : @nbe.Store.size = @nbe.Store.size.source := b
   exact (@nbe.Store.size.sealed self).2
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::release_values]:
-    Source: 'src/nbe.rs', lines 824:4-832:5 -/
+    Source: 'src/nbe.rs', lines 827:4-835:5 -/
 def nbe.Store.release_values (self : nbe.Store) : Result nbe.Store := do
   let (hm, _) ←
     core.mem.take
@@ -102785,7 +103803,7 @@ def nbe.Store.release_values (self : nbe.Store) : Result nbe.Store := do
     }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::clear]:
-    Source: 'src/nbe.rs', lines 698:4-819:5 -/
+    Source: 'src/nbe.rs', lines 701:4-822:5 -/
 def nbe.Store.clear (self : nbe.Store) : Result nbe.Store := do
   let u ← term.Universes.Insts.CoreDefaultDefault.default
   let level_eqs ← std.collections.hash.map.HashMap.clear self.level_eqs
@@ -117287,6 +118305,8 @@ def nbe.Head.Insts.CoreHashHash.hash
     let state2 ← U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
     let state3 ← U32.Insts.CoreHashHash.hash corehashHasherInst __self_1 state2
     nbe.V.Insts.CoreHashHash.hash corehashHasherInst __self_2 state3
+  | nbe.Head.Stuck __self_0 =>
+    nbe.V.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
   | nbe.Head.Const __self_0 __self_1 __self_2 =>
     let state2 ← U32.Insts.CoreHashHash.hash corehashHasherInst __self_0 state1
     let state3 ←
@@ -117325,6 +118345,10 @@ def nbe.Head.Insts.CoreFmtDebug.fmt
       Dyn.mk _ (core.fmt.DebugShared nbe.V.Insts.CoreFmtDebug) __self_2
     core.fmt.Formatter.debug_tuple_field3_finish f (toStr "Proj") __self_01
       __self_11 __self_21
+  | nbe.Head.Stuck __self_0 =>
+    let __self_01 :=
+      Dyn.mk _ (core.fmt.DebugShared nbe.V.Insts.CoreFmtDebug) __self_0
+    core.fmt.Formatter.debug_tuple_field1_finish f (toStr "Stuck") __self_01
   | nbe.Head.Const __self_0 __self_1 __self_2 =>
     let __self_01 := Dyn.mk _ core.fmt.DebugU32 __self_0
     let __self_11 := Dyn.mk _ nbe.List.Insts.CoreFmtDebug __self_1
@@ -117341,27 +118365,27 @@ def nbe.Head.Insts.CoreFmtDebug : core.fmt.Debug nbe.Head := {
 }
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Val}::clone]:
-    Source: 'src/nbe.rs', lines 236:9-236:14
+    Source: 'src/nbe.rs', lines 238:9-238:14
     Visibility: public -/
 def nbe.Val.Insts.CoreCloneClone.clone (self : nbe.Val) : Result nbe.Val := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Val}]
-    Source: 'src/nbe.rs', lines 236:9-236:14 -/
+    Source: 'src/nbe.rs', lines 238:9-238:14 -/
 @[reducible]
 def nbe.Val.Insts.CoreCloneClone : core.clone.Clone nbe.Val := {
   clone := nbe.Val.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::Val}]
-    Source: 'src/nbe.rs', lines 236:16-236:20 -/
+    Source: 'src/nbe.rs', lines 238:16-238:20 -/
 @[reducible]
 def nbe.Val.Insts.CoreMarkerCopy : core.marker.Copy nbe.Val := {
   cloneInst := nbe.Val.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::nbe::{impl core::fmt::Debug for leap_kernel::nbe::Val}::fmt]:
-    Source: 'src/nbe.rs', lines 236:22-236:27
+    Source: 'src/nbe.rs', lines 238:22-238:27
     Visibility: public -/
 def nbe.Val.Insts.CoreFmtDebug.fmt
   (self : nbe.Val) (f : core.fmt.Formatter) :
@@ -117403,49 +118427,49 @@ def nbe.Val.Insts.CoreFmtDebug.fmt
   | nbe.Val.Unused => core.fmt.Formatter.write_str f (toStr "Unused")
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::fmt::Debug for leap_kernel::nbe::Val}]
-    Source: 'src/nbe.rs', lines 236:22-236:27 -/
+    Source: 'src/nbe.rs', lines 238:22-238:27 -/
 @[reducible]
 def nbe.Val.Insts.CoreFmtDebug : core.fmt.Debug nbe.Val := {
   fmt := nbe.Val.Insts.CoreFmtDebug.fmt
 }
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Spine}::clone]:
-    Source: 'src/nbe.rs', lines 276:9-276:14
+    Source: 'src/nbe.rs', lines 278:9-278:14
     Visibility: public -/
 def nbe.Spine.Insts.CoreCloneClone.clone
   (self : nbe.Spine) : Result nbe.Spine := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Spine}]
-    Source: 'src/nbe.rs', lines 276:9-276:14 -/
+    Source: 'src/nbe.rs', lines 278:9-278:14 -/
 @[reducible]
 def nbe.Spine.Insts.CoreCloneClone : core.clone.Clone nbe.Spine := {
   clone := nbe.Spine.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::Spine}]
-    Source: 'src/nbe.rs', lines 276:16-276:20 -/
+    Source: 'src/nbe.rs', lines 278:16-278:20 -/
 @[reducible]
 def nbe.Spine.Insts.CoreMarkerCopy : core.marker.Copy nbe.Spine := {
   cloneInst := nbe.Spine.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::nbe::_#1]
-    Source: 'src/nbe.rs', lines 387:0-387:60 -/
+    Source: 'src/nbe.rs', lines 390:0-390:60 -/
 @[global_simps, irreducible]
 def nbe._1 : Result Unit := do
   let i ← core.mem.size_of nbe.EnvNode
   massert (i = 32#usize)
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::PrunedSlot}]
-    Source: 'src/nbe.rs', lines 394:16-394:20 -/
+    Source: 'src/nbe.rs', lines 397:16-397:20 -/
 @[reducible]
 def nbe.PrunedSlot.Insts.CoreMarkerCopy : core.marker.Copy nbe.PrunedSlot := {
   cloneInst := nbe.PrunedSlot.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::PrunedSlot}]
-    Source: 'src/nbe.rs', lines 394:22-394:29 -/
+    Source: 'src/nbe.rs', lines 397:22-397:29 -/
 @[reducible]
 def nbe.PrunedSlot.Insts.CoreDefaultDefault : core.default.Default
   nbe.PrunedSlot := {
@@ -117453,7 +118477,7 @@ def nbe.PrunedSlot.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::PrunedCache}::clone]:
-    Source: 'src/nbe.rs', lines 400:9-400:14
+    Source: 'src/nbe.rs', lines 403:9-403:14
     Visibility: public -/
 def nbe.PrunedCache.Insts.CoreCloneClone.clone
   (self : nbe.PrunedCache) : Result nbe.PrunedCache := do
@@ -117462,7 +118486,7 @@ def nbe.PrunedCache.Insts.CoreCloneClone.clone
   _root_.Aeneas.Std.Result.ok { slots := v }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::PrunedCache}]
-    Source: 'src/nbe.rs', lines 400:9-400:14 -/
+    Source: 'src/nbe.rs', lines 403:9-403:14 -/
 @[reducible]
 def nbe.PrunedCache.Insts.CoreCloneClone : core.clone.Clone nbe.PrunedCache
   := {
@@ -117470,7 +118494,7 @@ def nbe.PrunedCache.Insts.CoreCloneClone : core.clone.Clone nbe.PrunedCache
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::PrunedCache}]
-    Source: 'src/nbe.rs', lines 400:16-400:23 -/
+    Source: 'src/nbe.rs', lines 403:16-403:23 -/
 @[reducible]
 def nbe.PrunedCache.Insts.CoreDefaultDefault : core.default.Default
   nbe.PrunedCache := {
@@ -117478,28 +118502,28 @@ def nbe.PrunedCache.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Signature}::clone]:
-    Source: 'src/nbe.rs', lines 500:9-500:14
+    Source: 'src/nbe.rs', lines 503:9-503:14
     Visibility: public -/
 def nbe.Signature.Insts.CoreCloneClone.clone
   (self : nbe.Signature) : Result nbe.Signature := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Signature}]
-    Source: 'src/nbe.rs', lines 500:9-500:14 -/
+    Source: 'src/nbe.rs', lines 503:9-503:14 -/
 @[reducible]
 def nbe.Signature.Insts.CoreCloneClone : core.clone.Clone nbe.Signature := {
   clone := nbe.Signature.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::Signature}]
-    Source: 'src/nbe.rs', lines 500:16-500:20 -/
+    Source: 'src/nbe.rs', lines 503:16-503:20 -/
 @[reducible]
 def nbe.Signature.Insts.CoreMarkerCopy : core.marker.Copy nbe.Signature := {
   cloneInst := nbe.Signature.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::default::Default for leap_kernel::nbe::Signature}]
-    Source: 'src/nbe.rs', lines 500:22-500:29 -/
+    Source: 'src/nbe.rs', lines 503:22-503:29 -/
 @[reducible]
 def nbe.Signature.Insts.CoreDefaultDefault : core.default.Default nbe.Signature
   := {
@@ -117507,12 +118531,12 @@ def nbe.Signature.Insts.CoreDefaultDefault : core.default.Default nbe.Signature
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::verdict_known]:
-    Source: 'src/nbe.rs', lines 849:4-851:5 -/
+    Source: 'src/nbe.rs', lines 852:4-854:5 -/
 def nbe.Store.impl.verdict_known (self : nbe.Store) : Result nbe.Known := do
   _root_.Aeneas.Std.Result.ok self.verdict_known
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Store}::recorded_verdicts]:
-    Source: 'src/nbe.rs', lines 861:4-863:5 -/
+    Source: 'src/nbe.rs', lines 864:4-866:5 -/
 def nbe.Store.recorded_verdicts
   (self : nbe.Store) :
   Result (std.collections.hash.map.HashMap Std.U32 Bool
@@ -117521,42 +118545,42 @@ def nbe.Store.recorded_verdicts
   _root_.Aeneas.Std.Result.ok self.native
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Known}::clone]:
-    Source: 'src/nbe.rs', lines 1206:9-1206:14
+    Source: 'src/nbe.rs', lines 1209:9-1209:14
     Visibility: public -/
 def nbe.Known.Insts.CoreCloneClone.clone
   (self : nbe.Known) : Result nbe.Known := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Known}]
-    Source: 'src/nbe.rs', lines 1206:9-1206:14 -/
+    Source: 'src/nbe.rs', lines 1209:9-1209:14 -/
 @[reducible]
 def nbe.Known.Insts.CoreCloneClone : core.clone.Clone nbe.Known := {
   clone := nbe.Known.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::Known}]
-    Source: 'src/nbe.rs', lines 1206:16-1206:20 -/
+    Source: 'src/nbe.rs', lines 1209:16-1209:20 -/
 @[reducible]
 def nbe.Known.Insts.CoreMarkerCopy : core.marker.Copy nbe.Known := {
   cloneInst := nbe.Known.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::StructuralPartialEq for leap_kernel::nbe::Known}]
-    Source: 'src/nbe.rs', lines 1206:22-1206:31 -/
+    Source: 'src/nbe.rs', lines 1209:22-1209:31 -/
 @[reducible]
 def nbe.Known.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq nbe.Known := {
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::cmp::Eq for leap_kernel::nbe::Known}]
-    Source: 'src/nbe.rs', lines 1206:33-1206:35 -/
+    Source: 'src/nbe.rs', lines 1209:33-1209:35 -/
 @[reducible]
 def nbe.Known.Insts.CoreCmpEq : core.cmp.Eq nbe.Known := {
   partialEqInst := nbe.Known.Insts.CoreCmpPartialEqKnown
 }
 
 /-- [leap_kernel::nbe::{impl core::fmt::Debug for leap_kernel::nbe::Known}::fmt]:
-    Source: 'src/nbe.rs', lines 1206:37-1206:42
+    Source: 'src/nbe.rs', lines 1209:37-1209:42
     Visibility: public -/
 def nbe.Known.Insts.CoreFmtDebug.fmt
   (self : nbe.Known) (f : core.fmt.Formatter) :
@@ -117620,42 +118644,42 @@ def nbe.Known.Insts.CoreFmtDebug.fmt
   core.fmt.Formatter.debug_struct_fields_finish f (toStr "Known") s values
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::fmt::Debug for leap_kernel::nbe::Known}]
-    Source: 'src/nbe.rs', lines 1206:37-1206:42 -/
+    Source: 'src/nbe.rs', lines 1209:37-1209:42 -/
 @[reducible]
 def nbe.Known.Insts.CoreFmtDebug : core.fmt.Debug nbe.Known := {
   fmt := nbe.Known.Insts.CoreFmtDebug.fmt
 }
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Native}::clone]:
-    Source: 'src/nbe.rs', lines 1280:9-1280:14
+    Source: 'src/nbe.rs', lines 1283:9-1283:14
     Visibility: public -/
 def nbe.Native.Insts.CoreCloneClone.clone
   (self : nbe.Native) : Result nbe.Native := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::Native}]
-    Source: 'src/nbe.rs', lines 1280:9-1280:14 -/
+    Source: 'src/nbe.rs', lines 1283:9-1283:14 -/
 @[reducible]
 def nbe.Native.Insts.CoreCloneClone : core.clone.Clone nbe.Native := {
   clone := nbe.Native.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::Native}]
-    Source: 'src/nbe.rs', lines 1280:16-1280:20 -/
+    Source: 'src/nbe.rs', lines 1283:16-1283:20 -/
 @[reducible]
 def nbe.Native.Insts.CoreMarkerCopy : core.marker.Copy nbe.Native := {
   cloneInst := nbe.Native.Insts.CoreCloneClone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::StructuralPartialEq for leap_kernel::nbe::Native}]
-    Source: 'src/nbe.rs', lines 1280:22-1280:31 -/
+    Source: 'src/nbe.rs', lines 1283:22-1283:31 -/
 @[reducible]
 def nbe.Native.Insts.CoreMarkerStructuralPartialEq :
   core.marker.StructuralPartialEq nbe.Native := {
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::cmp::PartialEq<leap_kernel::nbe::Native> for leap_kernel::nbe::Native}]
-    Source: 'src/nbe.rs', lines 1280:22-1280:31 -/
+    Source: 'src/nbe.rs', lines 1283:22-1283:31 -/
 @[reducible]
 impl_def nbe.Native.Insts.CoreCmpPartialEqNative : core.cmp.PartialEq
   nbe.Native nbe.Native := {
@@ -117665,35 +118689,35 @@ impl_def nbe.Native.Insts.CoreCmpPartialEqNative : core.cmp.PartialEq
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::cmp::Eq for leap_kernel::nbe::Native}]
-    Source: 'src/nbe.rs', lines 1280:33-1280:35 -/
+    Source: 'src/nbe.rs', lines 1283:33-1283:35 -/
 @[reducible]
 def nbe.Native.Insts.CoreCmpEq : core.cmp.Eq nbe.Native := {
   partialEqInst := nbe.Native.Insts.CoreCmpPartialEqNative
 }
 
 /-- [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::View<'v, 'a>}::clone]:
-    Source: 'src/nbe.rs', lines 1383:9-1383:14
+    Source: 'src/nbe.rs', lines 1387:9-1387:14
     Visibility: public -/
 def nbe.View.Insts.CoreCloneClone.clone
   (self : nbe.View) : Result nbe.View := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::clone::Clone for leap_kernel::nbe::View<'v, 'a>}]
-    Source: 'src/nbe.rs', lines 1383:9-1383:14 -/
+    Source: 'src/nbe.rs', lines 1387:9-1387:14 -/
 @[reducible]
 def nbe.View.Insts.CoreCloneClone : core.clone.Clone nbe.View := {
   clone := nbe.View.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{impl core::marker::Copy for leap_kernel::nbe::View<'v, 'a>}]
-    Source: 'src/nbe.rs', lines 1383:16-1383:20 -/
+    Source: 'src/nbe.rs', lines 1387:16-1387:20 -/
 @[reducible]
 def nbe.View.Insts.CoreMarkerCopy : core.marker.Copy nbe.View := {
   cloneInst := nbe.View.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::head_value]:
-    Source: 'src/nbe.rs', lines 2461:4-2468:5 -/
+    Source: 'src/nbe.rs', lines 2465:4-2473:5 -/
 def nbe.Engine.head_value
   (self : nbe.Engine) (h : nbe.Head) : Result (nbe.V × nbe.Engine) := do
   match h with
@@ -117705,6 +118729,7 @@ def nbe.Engine.head_value
         self.s.locals i
     _root_.Aeneas.Std.Result.ok (li.head, self)
   | nbe.Head.Proj n i s => nbe.Engine.neutral_proj self s n i
+  | nbe.Head.Stuck f => _root_.Aeneas.Std.Result.ok (f, self)
   | nbe.Head.Const n l _ => nbe.Engine.constant self n l
 
 /-- [leap_kernel::node_memo::{impl core::clone::Clone for leap_kernel::node_memo::NodeMemo<T>}::clone]:

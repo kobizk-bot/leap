@@ -100,6 +100,10 @@ private theorem visitValue_next
                 obtain ⟨_, ref, converted⟩ := bind_eq_ok converted
                 cases Result.ok_injective converted
                 exact .proj (plan_val_child vals ref)
+              | Stuck =>
+                obtain ⟨_, ref, converted⟩ := bind_eq_ok converted
+                cases Result.ok_injective converted
+                exact .stuck (plan_val_child vals ref)
             simp only [lift, bind_ok] at copied
             obtain ⟨spine, get, copied⟩ := bind_eq_ok copied
             obtain ⟨_, last, copied⟩ := bind_eq_ok copied

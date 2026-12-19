@@ -57,6 +57,7 @@ def retagHead (S_new : Std.U32 → Bool) : CHead → CHead
   | .loc id i ty val => .loc id i (retagVal S_new ty) val
   | .const n us c => .const n us (retagClass S_new n c)
   | .proj o f r => .proj o f (retagVal S_new r)
+  | .stuck fn => .stuck (retagVal S_new fn)
 
 def retagVal (S_new : Std.U32 → Bool) : CVal → CVal
   | .neutral h args => .neutral (retagHead S_new h) (retagSpine S_new args)
@@ -403,6 +404,7 @@ theorem retagHead_below (S_new : Std.U32 → Bool) (k : Nat) :
   | .loc _ _ ty _, .loc hty => .loc (retagVal_below S_new k ty hty)
   | .const _ _ _, .const => .const
   | .proj _ _ recv, .proj hr => .proj (retagVal_below S_new k recv hr)
+  | .stuck fn, .stuck hf => .stuck (retagVal_below S_new k fn hf)
 
 theorem retagSpine_below (S_new : Std.U32 → Bool) (k : Nat) :
     ∀ xs : List CVal, (∀ a ∈ xs, a.Below k) → ∀ a ∈ retagSpine S_new xs, a.Below k
@@ -548,6 +550,9 @@ theorem retagHead_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : S
        fun h => by cases h with
         | projOwner => exact .projOwner
         | projRecv h1 => exact .projRecv ((retagVal_names_iff node S_new recv c).mpr h1)⟩
+  | .stuck fn, c =>
+      ⟨fun h => by cases h with | stuck h1 => exact .stuck ((retagVal_names_iff node S_new fn c).mp h1),
+       fun h => by cases h with | stuck h1 => exact .stuck ((retagVal_names_iff node S_new fn c).mpr h1)⟩
 termination_by structural h => h
 
 theorem retagVal_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool) :
@@ -683,6 +688,7 @@ theorem sameHead_retag {W : World} {S_new : Std.U32 → Bool} (hS1 : Stage1World
   · rcases hs with ⟨rfl, rfl, hf1, hf2⟩
     exact ⟨rfl, rfl, hS1.classFits_retag hf1, hS1.classFits_retag hf2⟩
   · rcases hs with ⟨rfl, rfl, rfl⟩; exact ⟨rfl, rfl, rfl⟩
+  · subst hs; rfl
 
 theorem neutralApp_retag {W : World} {S_new : Std.U32 → Bool} (hS1 : Stage1World W S_new)
     {h : CHead} {args : List CVal} {a : CVal} (hna : NeutralApplication W h args a) :
@@ -730,7 +736,7 @@ theorem projStuck_retag {W : World} {S_new : Std.U32 → Bool}
         cases S_new c <;> trivial
       | _ => trivial
     | _ => trivial
-  | str _ => trivial
+  | str _ | sort _ | pi _ _ _ | lam _ _ _ | nat _ => trivial
   | _ => cases hp
 
 theorem natZeroV_retag {W : World} {S_new : Std.U32 → Bool} {v : CVal} (h : NatZeroV W v) :
@@ -845,6 +851,7 @@ theorem tagRel_retag {W : World} {S_new : Std.U32 → Bool} (hS1 : Stage1World W
   | loc _ ih => exact .loc ih
   | const hf1 hf2 => exact .const (hS1.classFits_retag hf1) (hS1.classFits_retag hf2)
   | proj _ ih => exact .proj ih
+  | stuck _ ih => exact .stuck ih
   | nil => exact .nil
   | cons _ _ ih1 ih2 => exact .cons ih1 ih2
   | env _ ih => exact .env ih
@@ -873,6 +880,7 @@ theorem derives_applySpine_neutral_opaque {W : World} {Δ : Ctx} {n : Std.U32} {
     cases hf
     cases ha with
     | neutralApp _ => exact ih2 rfl
+    | stuckApp hs => cases hs
   | _ => cases hf
 
 /-- Helper: `.vtype g (.neutral (.const n us cls) args) τ` requires `(W.decl n).isSome`. -/
@@ -939,7 +947,8 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
   | proj h1 _ _ ih1 ih2 => exact .proj h1 ih1 ih2
   | beta _ ih =>
     exact .beta (by simpa [RekindMotive, retagForm, retagEnv_push] using ih)
-  | succLit h1 => exact .succLit h1
+  | @stuckApp _ f _ h1 =>
+    exact .stuckApp (by cases f <;> simp [StuckHead, retagVal] at h1 ⊢)
   | neutralApp h1 =>
     dsimp only [RekindMotive, retagForm, retagVal]
     rw [retagSpine_append]
@@ -988,6 +997,10 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
     have hfn := hS1.not_new_of_cls_ne_ind h1 (fun h => by cases h)
     exact .stepNative ⟨by rw [rekindWorld_cls_false hfn]; exact h1.1, h1.2⟩ h2 h3
       ih1 ih2 (hS1.nativeResult_retag h6)
+  | stepSucc h1 h2 h3 h4 h5 _ ih =>
+    have hfn := hS1.not_new_of_nonInd h3 (by intro _ _ _ _ _ _ _ _ _ h'; rw [h4] at h'; cases h')
+    exact .stepSucc h1 ⟨by rw [rekindWorld_cls_false hfn]; exact h2.1, h2.2⟩
+      (by rw [rekindWorld_decl_false hfn]; exact h3) h4 h5 ih
   | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 =>
     have hfn := hS1.not_new_of_nonInd h1 (by intro _ _ _ _ _ _ _ _ _ h'; rw [h2] at h'; cases h')
     exact .stepDelta (by rw [rekindWorld_decl_false hfn]; exact h1) h2 h3 h4
@@ -1144,6 +1157,7 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
       (piAvoids_retag h3) (piAvoids_retag h4) ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8
   | convNeutral h1 _ ih => exact .convNeutral (hS1.sameHead_retag h1) ih
   | convProj _ _ _ ih1 ih2 ih3 => exact .convProj ih1 ih2 ih3
+  | convStuck _ _ _ ih1 ih2 ih3 => exact .convStuck ih1 ih2 ih3
   | convStrEq h1 h2 => exact .convStrEq h1 h2
   | convNatZero h1 h2 => exact .convNatZero (Stage1World.natZeroV_retag h1) (Stage1World.natZeroV_retag h2)
   | convNatPred h1 h2 _ _ ih1 ih2 =>
@@ -1246,6 +1260,7 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
     exact .headConst (d := rekindDecl S_new n d) (by simp [rekindWorld, h1]) (by simpa using h2)
       (fun hg => ⟨fun hu => (rekindDecl_safe S_new n d).mpr ((h3 hg).1 hu), (h3 hg).2⟩) ih
   | headProj _ _ ih1 ih2 => exact .headProj ih1 ih2
+  | headStuck _ ih => exact .headStuck ih
   | inferBound h1 h2 _ ih => exact .inferBound h1 (by simp [retagEnv_cell, h2]) ih
   | @inferFree Δ g σ e i lid l h1 h2 h3 =>
     exact .inferFree (lid := lid) (l := retagLocal S_new l) h1 (by simp [retagCtx, retagLocals, h2]) h3

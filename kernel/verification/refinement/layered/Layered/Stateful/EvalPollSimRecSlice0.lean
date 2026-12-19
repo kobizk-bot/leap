@@ -27,10 +27,12 @@ derive_l014_rec Engine.eval_memo_keyed
 derive_l014_rec Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
 derive_l014_rec Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
 derive_l014_rec Engine.eval_compound
-split_l014_rec Engine.project 120
-split_l014_rec Engine.project 80
-split_l014_rec Engine.project 24
+split_l014_rec Engine.try_project 120
+split_l014_rec Engine.try_project 80
+split_l014_rec Engine.try_project 24
+derive_l014_rec Engine.try_project
 derive_l014_rec Engine.project
+derive_l014_rec Engine.step_proj
 split_l014_rec Engine.projection_type 88
 split_l014_rec Engine.projection_type 80
 split_l014_rec Engine.projection_type 64

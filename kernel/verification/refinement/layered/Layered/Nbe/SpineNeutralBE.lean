@@ -79,6 +79,7 @@ theorem head_eq_true {a b : nbe.Head}
         subst h1'; subst h2'; subst h3; rfl
       · simp at h
     · simp at h
+  · exact congrArg nbe.Head.Stuck (v_eq_true h)
   · simp only [lift, bind_ok] at h
     split at h
     · rename_i h1
