@@ -2175,9 +2175,9 @@ fn import_refuses_private_import_adopted_copies_differing_in_non_dep() {
 
 /// Read-only diagnostic and frontend-linter frames must not shift `rt.host.runs` (`_uniq` IDs) for subsequent
 /// elaboration commands: a `set_option doc.verso true` module whose preceding declaration is deferred
-/// (`LEAP_TEST_DEFER_LINT=1`) on one build and linted synchronously (`LEAP_PROFILE_BUILD=1`) on another must
-/// produce bit-identical artifacts and promote to a portable user-cache entry across worktrees of opposite
-/// path-length parity.
+/// (`LEAP_TEST_LINT_MODE=defer`) on one build and linted synchronously in place (`LEAP_TEST_LINT_MODE=sync` →
+/// `run_prepared_frontend_linters_sync`) on another must produce bit-identical artifacts and promote to a portable
+/// user-cache entry across worktrees of opposite path-length parity.
 #[test]
 fn verso_docstring_artifact_matches_across_sync_and_deferred_linting() {
     use std::fs;
@@ -2192,8 +2192,8 @@ fn verso_docstring_artifact_matches_across_sync_and_deferred_linting() {
     // A module that:
     // 1. Triggers `FileNameVerdict::Full` (like `ProofWidgets.Data.Html.Elab`), so a second worktree must
     //    rebuild from scratch and compare artifacts via `write_conditional` to become portable.
-    // 2. Has a preceding declaration whose frontend linting is forced deferred in wt1 (`LEAP_TEST_DEFER_LINT=1`)
-    //    and forced synchronous in wt2-longer (`LEAP_PROFILE_BUILD=1`).
+    // 2. Has a preceding declaration whose frontend linting is forced deferred in wt1 (`LEAP_TEST_LINT_MODE=defer`)
+    //    and forced in-place synchronous in wt2-longer (`LEAP_TEST_LINT_MODE=sync`).
     // 3. Follows with a `doc.verso true` declaration referencing a local parameter (`{name}`x``), which serializes
     //    the parameter's `_uniq` FVarId (encoding `rt.host.runs`) into `Lean.versoDocStringExt`.
     let dep_verso = r#"import Lean
@@ -2243,12 +2243,12 @@ def versoWithLocalRef (x : Nat) : Nat := x + precedingDecl
             .env_remove("LEAN_PATH")
             .env_remove("LEAP_LEAN_PATH")
             .env_remove("LEAP_PROFILE_BUILD")
-            .env_remove("LEAP_TEST_DEFER_LINT")
+            .env_remove("LEAP_TEST_LINT_MODE")
             .current_dir(ws)
             .args(["build", "App.Use"]);
         match mode {
-            "defer" => { command.env("LEAP_TEST_DEFER_LINT", "1"); }
-            "sync" => { command.env("LEAP_PROFILE_BUILD", "1"); }
+            "defer" => { command.env("LEAP_TEST_LINT_MODE", "defer"); }
+            "sync" => { command.env("LEAP_TEST_LINT_MODE", "sync"); }
             _ => {}
         }
         run_fixture_command(&mut command)
