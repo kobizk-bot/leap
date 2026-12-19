@@ -3662,7 +3662,7 @@ struct Slot {
     session: std::sync::Mutex<(u64, Option<String>)>,
     /// The sessions the slot's thread is to serve; none for the base's.
     queue: Option<std::sync::mpsc::Sender<Session>>,
-    /// The slot's own checking threads, which carry its name: the inputs it serves check on them.
+    /// The checking threads bound to the inputs this slot serves.
     checkers: leap_kernel::parse::Checkers,
 }
 
@@ -3693,12 +3693,22 @@ thread_local! {
 
 fn new_slot(host: &mut Host, queue: Option<std::sync::mpsc::Sender<Session>>) -> &'static Slot {
     let index = host.slots.len() as u32;
+    // Sessions run at the same priority and can reuse one another's idle checkers. Keep the
+    // base separate, and give profiled sessions their own threads for inherited counters and
+    // per-endpoint CPU time.
+    let checkers = if queue.is_some() && !crate::instr::enabled() {
+        static SESSIONS: std::sync::LazyLock<leap_kernel::parse::Checkers> =
+            std::sync::LazyLock::new(|| leap_kernel::parse::checker_pool("kernel-check".into()));
+        SESSIONS.clone()
+    } else {
+        leap_kernel::parse::checker_pool(endpoint_name(index))
+    };
     let slot: &'static Slot = Box::leak(Box::new(Slot {
         index,
         cancel: std::sync::atomic::AtomicBool::new(false),
         session: std::sync::Mutex::new((0, None)),
         queue,
-        checkers: leap_kernel::parse::checker_pool(endpoint_name(index)),
+        checkers,
     }));
     host.slots.push(slot);
     slot
@@ -5028,7 +5038,7 @@ fn write_bootstrap_image_bounded(
 
 /// Read section bytes in parallel batches with `pread` so cold disk I/O overlaps with replay.
 fn replay_bootstrap_sections(kernel: &mut Kernel, partial_axioms: &[(u32, WireName)], tail: &[(NativeModule<u32>, SectionAt)]) -> Result<(), String> {
-    // An endpoint's image writer replays on the slot's own checking threads, as its requests check.
+    // An endpoint's image writer replays on the same checking threads as its requests.
     if let Some(slot) = SLOT.get() {
         kernel.input.bind_checkers(slot.checkers.clone());
     }
@@ -8274,6 +8284,122 @@ mod tests {
         ).unwrap();
         assert!(base.declared(&st, b_n));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_and_replay_bootstrap_two_wave_fork_aligns_replayed_count() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-live-two-wave-fork-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("BaseA");
+        let p_n = st.names.of("PrefixP");
+        let w1p_n = st.names.of("Wave1Proof");
+        let w1_n = st.names.of("Wave1A");
+        let w2_n = st.names.of("Wave2B");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_p = Const { name: p_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_w1p = Const { name: w1p_n, lparams: vec![], ty: st.cnst(p_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_w1 = Const { name: w1_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_w2 = Const { name: w2_n, lparams: vec![], ty: st.cnst(w1_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+
+        let mut prod = BuildKernel::start_bin(&bin).unwrap();
+        prod.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() };
+        prod.begin_module(m0).unwrap();
+        prod.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
+        let base_img = dir.join("base.image");
+        prod.write_image(&base_img).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() };
+        prod.begin_module(m1.clone()).unwrap();
+        prod.check(&st, &env, &[&c_p]).unwrap();
+        let (h1, sec1) = prod.commit_module(Provenance::Source).unwrap();
+        drop(prod);
+
+        let sec0_path = dir.join("m0.sec");
+        let sec1_path = dir.join("m1.sec");
+        std::fs::write(&sec0_path, &sec0).unwrap();
+        std::fs::write(&sec1_path, &sec1).unwrap();
+        let at1 = SectionAt { path: sec1_path, offset: 0, len: sec1.len() as u64, hash: h1 };
+        let boot = BootstrapSections {
+            partial_axioms: Vec::new(),
+            sections: vec![
+                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() },
+                 SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
+                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() },
+                 at1.clone()),
+            ],
+        };
+
+        let mut zygote = BuildKernel::start_bin(&bin).unwrap();
+        zygote.load_and_replay_bootstrap_async(
+            Some((base_img, vec![(0, h0)])),
+            boot,
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        zygote.await_bootstrap_image().unwrap();
+
+        // Exercise the exact production seeding helper used by `finish_live_ws_bootstrap`.
+        let suffix_imported = vec![(m1, at1)];
+        let mut kernel_replayed: Vec<(u32, SectionAt, bool)> = Vec::new();
+        crate::build::driver::seed_live_replayed_suffix(&mut kernel_replayed, &suffix_imported);
+        // `register_modules` freezes the worker's `replayed_count` (== 1 from the suffix).
+        zygote.register_modules(&[(2, "M2".into()), (3, "M3".into())]).unwrap();
+
+        // Wave 1: fork lane for M2 (imports M1 from frozen live prefix).
+        let lane1_name = format!("leap-live-two-wave-1-{pid}");
+        let (_s1, frozen1) = zygote.fork_async(&lane1_name, 1).unwrap();
+        assert_eq!(frozen1, 1, "RegisterModules must freeze the 1 live-replayed suffix section");
+        assert!(kernel_replayed[frozen1..].is_empty());
+        let mut lane1 = BuildKernel::connect(&lane1_name).unwrap();
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(1, h1)], partial_axioms: Vec::new() };
+        lane1.begin_module(m2.clone()).unwrap();
+        lane1.check(&st, &env, &[&c_w1p, &c_w1]).unwrap();
+        let (h2, sec2) = lane1.commit_module(Provenance::Source).unwrap();
+        assert!(lane1.take_refusals().is_empty());
+        drop(lane1);
+
+        // Zygote imports wave-1 M2 without an intervening freeze, appending to `kernel_replayed`.
+        let sec2_path = dir.join("m2.sec");
+        std::fs::write(&sec2_path, &sec2).unwrap();
+        let at2 = SectionAt { path: sec2_path, offset: 0, len: sec2.len() as u64, hash: h2 };
+        zygote.import_section_async(m2.clone(), at2.clone()).unwrap();
+        kernel_replayed.push((m2.index, at2, false));
+
+        // Wave 2: fork lane for M3 (imports M2). Because `kernel_replayed` was seeded with M1,
+        // `&kernel_replayed[frozen2..]` contains M2 instead of skipping it.
+        let lane2_name = format!("leap-live-two-wave-2-{pid}");
+        let (_s2, frozen2) = zygote.fork_async(&lane2_name, 1).unwrap();
+        assert_eq!(frozen2, 1);
+        let extra = &kernel_replayed[frozen2..];
+        assert_eq!(extra.len(), 1);
+        assert_eq!(extra[0].0, 2);
+
+        let mut lane2 = BuildKernel::connect(&lane2_name).unwrap();
+        for &(idx, ref at, _) in extra {
+            assert_eq!(idx, m2.index);
+            lane2.import_section_async(m2.clone(), at.clone()).unwrap();
+        }
+        lane2.flush_imports().unwrap();
+        let m3 = NativeModule { index: 3, name: "M3".into(), imports: vec![(2, h2)], partial_axioms: Vec::new() };
+        lane2.begin_module(m3).unwrap();
+        lane2.check(&st, &env, &[&c_w2]).unwrap();
+        let (_h3, _sec3) = lane2.commit_module(Provenance::Source).unwrap();
+        assert!(lane2.take_refusals().is_empty(), "wave-2 lane must see wave-1 M2 without refusals");
+        assert!(lane2.declared(&st, w2_n));
+
+        drop(lane2);
+        drop(zygote);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

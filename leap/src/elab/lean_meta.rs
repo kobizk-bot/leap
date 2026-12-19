@@ -187,6 +187,8 @@ pub struct MetaHost<C: Core> {
     can_unfold_elabs: std::rc::Rc<std::cell::RefCell<Vec<Box<Elab<C>>>>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
     frozen_mctxs: info::FrozenContexts,
+    /// Cross-call instantiation cache for the active non-frozen `MetavarContext`.
+    live_inst_cache: Option<terms::LiveInstCache>,
     /// The declaration's last tactic context handed to Lean code's info trees and its projection history, which the
     /// next live conversion continues.
     info_projection: Option<info::Projection>,
@@ -248,6 +250,9 @@ pub struct MetaHost<C: Core> {
     simp_runs: Vec<simp::ActiveRun>,
     /// Native simproc tables by their immutable roots and their default-set interpretation. Source states are held.
     simprocs_cache: rustc_hash::FxHashMap<([usize; 4], bool), (Obj<lean_rt::views::MetaSimpSimprocs>, std::rc::Rc<simp::SimprocsOf>)>,
+    /// Cached `Sum Simproc DSimproc` callbacks from `builtinSimprocDeclsRef.procs` for the natively-ported
+    /// `Lean.Meta.Grind` builtin simprocs, keyed by the immutable `BuiltinSimprocs` object pointer.
+    builtin_grind_simprocs: Option<(Obj, FxHashMap<crate::elab::simp_grind::GrindSimproc, Obj>)>,
     /// The last immutable `SimpCongrTheorems` state seen across the Lean boundary.
     simp_congr_cache: Option<(Obj<simp::CongrTheorems>, simp::CongrView)>,
     /// The native caches of the `Simp.State` the last native `mainCore` returned, for the call that is handed that
@@ -563,6 +568,7 @@ impl<C: Core> TaskContext<C> {
         c.core_state = h.replace_core_state(c.core_state.take());
         // The engine's view of the module's constants is the running native call's.
         h.elab_held().m.swap_branch_view(&mut c.branch_view);
+        h.live_inst_cache = None;
         let e = &mut self.elaboration;
         h.hs.exchange_task_bindings(&mut e.bindings);
         swap(&mut h.sync, &mut e.sync);
@@ -2165,6 +2171,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         info_conv: None,
         can_unfold_elabs: Default::default(),
         frozen_mctxs: Default::default(),
+        live_inst_cache: None,
         info_projection: None,
         info_history: Default::default(),
         completion_index: None,
@@ -2202,6 +2209,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         simp_counts: simp::Counts::default(),
         simp_runs: Vec::new(),
         simprocs_cache: Default::default(),
+        builtin_grind_simprocs: None,
         simp_congr_cache: None,
         simp_state_caches: None,
         grind_simprocs: grind::Simprocs::default(),
@@ -3409,6 +3417,13 @@ pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
     env::build_image_caches(&mut meta.rt).unwrap_or_else(|e| panic!("the images' import caches: {}", e.0));
 }
 
+/// Pre-initialize call/literal tables for loaded native modules with persisted resolved slots on disk
+/// so multi-lane builds share them read-only via CoW across forked lanes.
+pub fn warm_native_tables<C: Core>(e: &mut Elab<C>) -> usize {
+    let Some(mut meta) = Meta::enter(e) else { return 0 };
+    meta.rt.warm_native_tables()
+}
+
 /// Release clean `Section::Ir` pages of imported images from this process's page tables (`MADV_DONTNEED`)
 /// after preparing functions (e.g. startup or `absorb_learned`).
 pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
@@ -3478,35 +3493,45 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
     let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
     let raw_learned = meta.rt.learned();
     let slots = meta.rt.learned_slots();
-    if raw_learned.is_empty() && slots.is_empty() { return; }
+    let tables = meta.rt.learned_tables();
+    if raw_learned.is_empty() && slots.is_empty() && tables.is_empty() { return; }
     // Only a declaration in an image or build region present at the fork is the zygote's object at the same address.
     let (images, regions) = INHERITED.get();
     let region_bounds: Vec<(usize, usize)> = meta.rt.host.exts.mapped_build_regions()[..regions].iter().map(|r| (r.begin, r.size)).collect();
     let ranges = inherited_ranges(&meta.rt.host.im.modules()[..images], &region_bounds);
     let learned: Vec<_> = raw_learned.into_iter().map(|(n, a, c)| (n, inherited_address(&ranges, a), c)).collect();
-    let bytes = bincode::serialize(&(learned, slots)).expect("encode what a process learned");
+    let bytes = bincode::serialize(&(learned, slots, tables)).expect("encode what a process learned");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let path = dir.join(format!("{module}.bin"));
     let tmp = dir.join(format!("{module}.tmp"));
     std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }
 
-/// What a forked process learned ([`save_learned`]): its functions, and the slots of native code it resolved.
-pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32, u32)>);
+/// What a forked process learned ([`save_learned`]): its functions, the native slots it resolved,
+/// and the inherited native module descriptors whose tables it initialized.
+pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32, u32)>, Vec<usize>);
 
-/// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations, prepared code
-/// and resolved slots the processes forked next inherit. Returns the declarations added, the functions prepared and the
-/// slots resolved. An address a process kept is in an image or build region present at its fork
-/// ([`note_inherited_images`]), which is mapped here at the same address: the zygote never unmaps either, as images and
-/// build regions are only released with `MADV_DONTNEED`. A row whose address is in none of this process's images and
-/// build regions is another process tree's (a learned file left from an earlier build): it is taken by its name alone.
-pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned], slots: &[(usize, u32, u32)]) -> (usize, usize, usize) {
-    let Some(mut meta) = Meta::enter(e) else { return (0, 0, 0) };
+/// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations, prepared code,
+/// resolved slots, and initialized native module tables the processes forked next inherit. Returns the declarations
+/// added, the functions prepared, the slots resolved, and the tables initialized. An address a process kept is in an
+/// image or build region present at its fork ([`note_inherited_images`]), which is mapped here at the same address: the
+/// zygote never unmaps either, as images and build regions are only released with `MADV_DONTNEED`. A row whose address
+/// is in none of this process's images and build regions is another process tree's (a learned file left from an earlier
+/// build): it is taken by its name alone.
+pub fn absorb_learned<C: Core>(
+    e: &mut Elab<C>,
+    learned: &[lean_rt::learned::Learned],
+    slots: &[(usize, u32, u32)],
+    tables: &[usize],
+) -> (usize, usize, usize, usize) {
+    let Some(mut meta) = Meta::enter(e) else { return (0, 0, 0, 0) };
     let regions: Vec<(usize, usize)> = meta.rt.host.exts.mapped_build_regions().iter().map(|r| (r.begin, r.size)).collect();
     let ranges = inherited_ranges(meta.rt.host.im.modules(), &regions);
     let learned: Vec<_> = learned.iter().map(|(n, a, c)| (n.clone(), inherited_address(&ranges, *a), *c)).collect();
     let (added, prepared) = meta.rt.absorb(&learned);
-    (added, prepared, meta.rt.absorb_slots(slots))
+    let resolved = meta.rt.absorb_slots(slots);
+    let tables_added = meta.rt.absorb_tables(tables);
+    (added, prepared, resolved, tables_added)
 }
 
 /// Count the images and mapped build regions a lane's process inherited from its zygote, for [`save_learned`]: its first
@@ -4020,31 +4045,40 @@ fn frontend_lint_commands_addr<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Option<usiz
     addr
 }
 
-/// The reference cells `[init]` declarations hold, as their values (no field) or in a field of them (`Std.Mutex`), by
-/// address, with the declaration's name and the field.
-fn initialized_ref_holders<C: Core>(rt: &mut Rt<MetaHost<C>>) -> rustc_hash::FxHashMap<usize, (String, Option<usize>)> {
-    let mut fs: Vec<(String, u32)> = rt.inits.keys().copied().filter(|&f| rt.has_value(f)).map(|f| (rt.name_of(f), f)).collect();
-    fs.sort_unstable();
-    let mut out = rustc_hash::FxHashMap::default();
-    for (name, f) in fs {
+/// Of the reference cells `cells`, those `[init]` declarations hold, as their values (no field) or in a field of them
+/// (`Std.Mutex`), by address, with the declaration's name and the field.
+fn initialized_ref_holders<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, cells: &rustc_hash::FxHashSet<usize>,
+) -> rustc_hash::FxHashMap<usize, (String, Option<usize>)> {
+    let fs: Vec<u32> = rt.inits.keys().copied().filter(|&f| rt.has_value(f)).collect();
+    let mut best: rustc_hash::FxHashMap<usize, (String, u32, Option<usize>)> = rustc_hash::FxHashMap::default();
+    for f in fs {
         let Ok(v) = rt.call_objs(f, Vec::new()) else { continue };
         let v = v.borrow();
-        let mut cells = Vec::new();
+        let mut held = Vec::new();
         if v.as_any_ref().is_some() {
-            cells.push((v.addr(), None));
+            held.push((v.addr(), None));
         } else if !v.is_scalar() && v.obj_tag() <= usize::from(lean_rt::obj::MAX_CTOR_TAG) {
             for i in 0..v.num_objs() {
                 let field = v.field(i);
                 if field.as_any_ref().is_some() {
-                    cells.push((field.addr(), Some(i)));
+                    held.push((field.addr(), Some(i)));
                 }
             }
         }
-        for (cell, field) in cells {
-            out.entry(cell).or_insert_with(|| (name.clone(), field));
+        let mut name: Option<String> = None;
+        for (cell, field) in held {
+            if !cells.contains(&cell) {
+                continue;
+            }
+            // A cell two declarations hold is named by the first of them by `(name, f)`, keeping its earliest field.
+            let n = name.get_or_insert_with(|| rt.name_of(f));
+            if best.get(&cell).is_none_or(|(held_by, held_f, _)| (n.as_str(), f) < (held_by.as_str(), *held_f)) {
+                best.insert(cell, (n.clone(), f, field));
+            }
         }
     }
-    out
+    best.into_iter().map(|(cell, (name, _, field))| (cell, (name, field))).collect()
 }
 
 /// A watched command observed `fileName`. When it is diagnostic (it leaves the environment, its scopes and the parser
@@ -4149,7 +4183,7 @@ fn diagnostic_command_digest<C: Core>(
     let mut h = blake3::Hasher::new_derive_key("leap fileName diagnostic command v1");
     let mut named = Vec::with_capacity(changed.len());
     if !changed.is_empty() {
-        let holders = initialized_ref_holders(rt);
+        let holders = initialized_ref_holders(rt, &changed.iter().map(|(addr, ..)| *addr).collect());
         for (addr, _, _, value) in &changed {
             let (name, field) = holders.get(addr)?.clone();
             let mut vh = blake3::Hasher::new();
@@ -4262,6 +4296,7 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     let Some(mut meta) = Meta::enter(e) else { return };
     let rt = &mut meta.rt;
     rt.host.frozen_mctxs.clear();
+    rt.host.live_inst_cache = None;
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
@@ -4319,6 +4354,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.run_lmvar_counts.clear();
     rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
+    rt.host.live_inst_cache = None;
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
@@ -4375,6 +4411,7 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.run_lmvar_counts.clear();
     rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
+    rt.host.live_inst_cache = None;
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
@@ -6092,6 +6129,7 @@ pub fn forget_terms<C: Core>() {
         }
         m.rt.host.sync.end_declaration();
         m.rt.host.frozen_mctxs.forget_tactics();
+        m.rt.host.live_inst_cache = None;
         m.rt.host.info_projection = None;
         m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
@@ -6742,6 +6780,7 @@ impl<C: Core> Elab<C> {
         self.info.lazy.clear();
         if let Some(mut m) = Meta::<C>::enter_alone() {
             m.rt.host.frozen_mctxs.forget_tactics();
+            m.rt.host.live_inst_cache = None;
         }
     }
 

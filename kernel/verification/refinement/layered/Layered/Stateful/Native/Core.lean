@@ -765,11 +765,8 @@ theorem derives_mono_known {W : Layered.Nbe.World} {knW : nbe.Known}
   | convStepR _ _ _ ih1 ih2 ih3 => exact .convStepR ih1 ih2 ih3
   | convWhnfL _ _ _ ih1 ih2 ih3 => exact .convWhnfL ih1 ih2 ih3
   | convWhnfR _ _ _ ih1 ih2 ih3 => exact .convWhnfR ih1 ih2 ih3
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
-    exact .convLam ih1 ih2 ih3 ih4 h5 h6 h7 h8 ih5 ih6 ih7 ih8 ih9
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    exact .convLamNested ih1 ih2 ih3 ih4 h5 h6 h7 h8 ih5 ih6 h11 h12 ih7 ih8
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 => exact .bodiesTyped ih1 ih2 ih3 ih4
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    exact .convLam ih1 ih2 ih3 ih4 h5 h6 h7 h8 ih5 ih6 ih7 ih8
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     exact .convPi h1 h2 ih1 ih2 ih3 ih4 h7 h8 h9 h10 ih5 ih6 ih7 ih8
   | convPiUnused h1 h2 h3 h4 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>

@@ -294,10 +294,7 @@ theorem cleanInputs_dropNatKnown_iff (W : World) (S_drop : U32 → Bool) (F_ok :
   have hce : ∀ e σ, CleanEnvFor (dropNatKnownWorld W S_drop) S_drop F_ok e σ ↔ CleanEnvFor W S_drop F_ok e σ := by
     intro e σ
     simp only [cleanEnvFor_iff, avoids_world_eq (W₁ := dropNatKnownWorld W S_drop) (W₂ := W) rfl, hv]
-  have hcb : ∀ b σ, CleanEnvForBody (dropNatKnownWorld W S_drop) S_drop F_ok b σ ↔ CleanEnvForBody W S_drop F_ok b σ := by
-    intro b σ
-    simp only [cleanEnvForBody_iff, avoids_world_eq (W₁ := dropNatKnownWorld W S_drop) (W₂ := W) rfl, hv]
-  cases f <;> simp only [CleanInputs, hv, hh, hsp, hce, hcb, cleanTerm_dropNatKnown, stringKnownClean_dropNatKnown]
+  cases f <;> simp only [CleanInputs, hv, hh, hsp, hce, cleanTerm_dropNatKnown, stringKnownClean_dropNatKnown]
 
 theorem cleanOutputs_dropNatKnown_iff (W : World) (S_drop : U32 → Bool) (F_ok : Nat → Prop) (f : Form) :
     CleanOutputs (dropNatKnownWorld W S_drop) S_drop F_ok f ↔ CleanOutputs W S_drop F_ok f := by
@@ -758,12 +755,6 @@ def NoNatInputs (W : World) (S_drop : U32 → Bool) (F_ok : Nat → Prop) : Form
   | .sameFamily a e => NoNatVal W S_drop F_ok a ∧ NoNatVal W S_drop F_ok e
   | .convArgs xs ys => NoNatSpine W S_drop F_ok xs ∧ NoNatSpine W S_drop F_ok ys
   | .conv x y => NoNatVal W S_drop F_ok x ∧ NoNatVal W S_drop F_ok y
-  | .bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ _ dx =>
-      CleanNoNatTerm W S_drop F_ok d₁ ∧ NoNatEnvFor W S_drop F_ok d₁ σ₁ ∧
-      CleanNoNatTerm W S_drop F_ok b₁ ∧ NoNatEnvForBody W S_drop F_ok b₁ σ₁ ∧
-      CleanNoNatTerm W S_drop F_ok d₂ ∧ NoNatEnvFor W S_drop F_ok d₂ σ₂ ∧
-      CleanNoNatTerm W S_drop F_ok b₂ ∧ NoNatEnvForBody W S_drop F_ok b₂ σ₂ ∧
-      NoNatVal W S_drop F_ok dx
   | .cong x y => NoNatVal W S_drop F_ok x ∧ NoNatVal W S_drop F_ok y
   | .congBody x y => NoNatVal W S_drop F_ok x ∧ NoNatVal W S_drop F_ok y
   | .congArgs xs ys => NoNatSpine W S_drop F_ok xs ∧ NoNatSpine W S_drop F_ok ys
@@ -933,8 +924,6 @@ theorem noNatInputs_maskForm {W : World} {S_drop : U32 → Bool} {F_ok : Nat →
   obtain ⟨hv, hh, hsp, hcs⟩ := noNatVal_maskVal (W := W) (S_drop := S_drop) (F_ok := F_ok)
   have hce : ∀ e σ, NoNatEnvFor W S_drop F_ok e σ → NoNatEnvFor W S_drop F_ok e (maskEnv W S_drop F_ok σ) := by
     intro e σ hσ; cases σ; exact hcs _ 0 _ hσ
-  have hcb : ∀ b σ, NoNatEnvForBody W S_drop F_ok b σ → NoNatEnvForBody W S_drop F_ok b (maskEnv W S_drop F_ok σ) := by
-    intro b σ hσ; cases σ; exact hcs _ 0 _ hσ
   cases f with
   | eval σ e _ => exact ⟨hce e σ h.1, h.2⟩
   | apply f a _ => exact ⟨hv f h.1, hv a h.2⟩
@@ -962,10 +951,6 @@ theorem noNatInputs_maskForm {W : World} {S_drop : U32 → Bool} {F_ok : Nat →
   | sameFamily a e => exact ⟨hv a h.1, hv e h.2⟩
   | convArgs xs ys => exact ⟨hsp xs h.1, hsp ys h.2⟩
   | conv x y => exact ⟨hv x h.1, hv y h.2⟩
-  | bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ _ dx =>
-    exact ⟨h.1, hce d₁ σ₁ h.2.1, h.2.2.1, hcb b₁ σ₁ h.2.2.2.1,
-      h.2.2.2.2.1, hce d₂ σ₂ h.2.2.2.2.2.1, h.2.2.2.2.2.2.1, hcb b₂ σ₂ h.2.2.2.2.2.2.2.1,
-      hv dx h.2.2.2.2.2.2.2.2⟩
   | cong x y => exact ⟨hv x h.1, hv y h.2⟩
   | congBody x y => exact ⟨hv x h.1, hv y h.2⟩
   | congArgs xs ys => exact ⟨hsp xs h.1, hsp ys h.2⟩
@@ -1286,31 +1271,14 @@ theorem derives_swap_nat_known
     obtain ⟨cy', d1⟩ := ih1 hLoc hin.2
     exact ⟨trivial, .convWhnfR d1 (fun hd => (ih2 hd hLoc ⟨hin.1, cy'⟩).2)
       (fun hd => (ih3 hd hLoc ⟨cy', hin.1⟩).2)⟩
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     obtain ⟨cdx, d1⟩ := ih1 hLoc hin.1
     obtain ⟨cdy, d2⟩ := ih2 hLoc hin.2
     obtain ⟨cbx, d5⟩ := ih5 hLoc ⟨hin.1, ⟨cdx, trivial⟩⟩
     obtain ⟨cby, d6⟩ := ih6 hLoc ⟨hin.2, ⟨cdx, trivial⟩⟩
-    obtain ⟨_, d7⟩ := ih7 hLoc ⟨hin.1.1, hin.1.2.2.1, hin.1.2.1, hin.1.2.2.2,
-      hin.2.1, hin.2.2.2.1, hin.2.2.1, hin.2.2.2.2, cdx⟩
     exact ⟨trivial, .convLam d1 d2 (fun hd => (ih3 hd hLoc ⟨cdx, cdy⟩).2)
-      (fun hd => (ih4 hd hLoc ⟨cdy, cdx⟩).2) h5 h6 h7 h8 d5 d6 d7
-      (fun hd => (ih8 hd hLoc ⟨cbx, cby⟩).2) (fun hd => (ih9 hd hLoc ⟨cby, cbx⟩).2)⟩
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    obtain ⟨cdx, d1⟩ := ih1 hLoc hin.1
-    obtain ⟨cdy, d2⟩ := ih2 hLoc hin.2
-    obtain ⟨cbx, d5⟩ := ih5 hLoc ⟨hin.1, ⟨cdx, trivial⟩⟩
-    obtain ⟨cby, d6⟩ := ih6 hLoc ⟨hin.2, ⟨cdx, trivial⟩⟩
-    exact ⟨trivial, .convLamNested d1 d2 (fun hd => (ih3 hd hLoc ⟨cdx, cdy⟩).2)
-      (fun hd => (ih4 hd hLoc ⟨cdy, cdx⟩).2) h5 h6 h7 h8 d5 d6 h11 h12
+      (fun hd => (ih4 hd hLoc ⟨cdy, cdx⟩).2) h5 h6 h7 h8 d5 d6
       (fun hd => (ih7 hd hLoc ⟨cbx, cby⟩).2) (fun hd => (ih8 hd hLoc ⟨cby, cbx⟩).2)⟩
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    obtain ⟨ct1, d1⟩ := ih1 (noNatLocals_rescope hLoc _ _ _ _)
-      ⟨noNatEnvFor_push hin.2.2.2.1 ⟨hin.2.2.2.2.2.2.2.2, trivial⟩, hin.2.2.1⟩
-    obtain ⟨ct2, d2⟩ := ih2 (noNatLocals_rescope hLoc _ _ _ _)
-      ⟨noNatEnvFor_push hin.2.2.2.2.2.2.2.1 ⟨hin.2.2.2.2.2.2.2.2, trivial⟩, hin.2.2.2.2.2.2.1⟩
-    exact ⟨trivial, .bodiesTyped d1 d2 (fun hd => (ih3 hd hLoc ⟨ct1, ct2⟩).2)
-      (fun hd => (ih4 hd hLoc ⟨ct2, ct1⟩).2)⟩
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     obtain ⟨cdx, d1⟩ := ih1 hLoc hin.1
     obtain ⟨cdy, d2⟩ := ih2 hLoc hin.2
@@ -1869,9 +1837,6 @@ theorem noNatInputs_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {F_ok 
   have hE : ∀ e σ, NoNatEnvFor W₁ S_drop F_ok e σ → NoNatEnvFor W₂ S_drop F_ok e σ := fun e σ hσ =>
     noNatEnvFor_iff.mpr fun i a hc hna =>
       hSame a ((noNatEnvFor_iff.mp hσ) i a hc (fun hav => hna ((avoids_world_eq hNode).mp hav)))
-  have hEB : ∀ b σ, NoNatEnvForBody W₁ S_drop F_ok b σ → NoNatEnvForBody W₂ S_drop F_ok b σ := fun b σ hσ =>
-    noNatEnvForBody_iff.mpr fun i a hc hna =>
-      hSame a ((noNatEnvForBody_iff.mp hσ) i a hc (fun hav => hna ((avoids_world_eq hNode).mp hav)))
   cases f with
   | eval σ e _ => exact ⟨hE e σ h.1, hT e h.2⟩
   | apply f a _ => exact ⟨hSame f h.1, hSame a h.2⟩
@@ -1899,11 +1864,6 @@ theorem noNatInputs_world_imp {W₁ W₂ : World} {S_drop : U32 → Bool} {F_ok 
   | sameFamily a e => exact ⟨hSame a h.1, hSame e h.2⟩
   | convArgs xs ys => exact ⟨hS xs h.1, hS ys h.2⟩
   | conv x y => exact ⟨hSame x h.1, hSame y h.2⟩
-  | bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ _ dx =>
-    exact ⟨hT d₁ h.1, hE d₁ σ₁ h.2.1, hT b₁ h.2.2.1, hEB b₁ σ₁ h.2.2.2.1,
-      hT d₂ h.2.2.2.2.1, hE d₂ σ₂ h.2.2.2.2.2.1,
-      hT b₂ h.2.2.2.2.2.2.1, hEB b₂ σ₂ h.2.2.2.2.2.2.2.1,
-      hSame dx h.2.2.2.2.2.2.2.2⟩
   | cong x y => exact ⟨hSame x h.1, hSame y h.2⟩
   | congBody x y => exact ⟨hSame x h.1, hSame y h.2⟩
   | congArgs xs ys => exact ⟨hS xs h.1, hS ys h.2⟩

@@ -239,6 +239,21 @@ impl MappedRows {
         (binding_word & !BINDING_PAYLOAD_MASK) == BINDING_IR
     }
 
+    /// `(arity, is_extern, is_registered_binding, is_missing)` for row `id` without decoding `Fun<H>`
+    /// or touching IR image pages.
+    #[inline(always)]
+    pub(crate) fn quick_slot_info(&self, id: usize) -> (u16, bool, bool, bool) {
+        let base = id * FLAT_ROW_BYTES;
+        let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]) as usize;
+        let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
+        let sig = &self.signatures[signature..];
+        let is_extern = sig[0] != 0;
+        let arity = u16::from_le_bytes([sig[2], sig[3]]);
+        let tag = binding_word & !BINDING_PAYLOAD_MASK;
+        (arity, is_extern, tag == BINDING_REGISTERED, tag == BINDING_MISSING)
+    }
+
     #[inline]
     pub(crate) fn decode_fun<H: Host>(&self, id: usize, registered: &FxHashMap<u32, (Kind<H>, bool)>) -> Fun<H> {
         let base = id * FLAT_ROW_BYTES;

@@ -111,9 +111,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | convStepR _ _ _ ih1 ih2 ih3 => exact sound_convStepR ih1 ih2 ih3
   | convWhnfL _ _ _ ih1 ih2 ih3 => exact sound_convWhnfL ih1 ih2 ih3
   | convWhnfR _ _ _ ih1 ih2 ih3 => exact sound_convWhnfR ih1 ih2 ih3
-  | convLam _ _ _ _ h5 h6 h7 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 _ ih8 ih9 => exact sound_convLam ih1 ih2 ih3 ih4 h5 h6 h7 ih5 ih6 ih8 ih9
-  | convLamNested _ _ _ _ h5 h6 h7 _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 => exact sound_convLam ih1 ih2 ih3 ih4 h5 h6 h7 ih5 ih6 ih7 ih8
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 => exact sound_bodiesTyped ih1 ih2 ih3 ih4
+  | convLam _ _ _ _ h5 h6 h7 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih8 ih9 => exact sound_convLam ih1 ih2 ih3 ih4 h5 h6 h7 ih5 ih6 ih8 ih9
   | convPi h1 h2 _ _ _ _ h7 h8 h9 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 => exact sound_convPi h1 h2 ih1 ih2 ih3 ih4 h7 h8 h9 ih5 ih6 ih7 ih8
   | convPiUnused h1 h2 h3 h4 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 => exact sound_convPiUnused h1 h2 h3 h4 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8
   | convNeutral h1 _ ih => exact sound_convNeutral h1 ih

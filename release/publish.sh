@@ -4,9 +4,10 @@
 # into OUT (its tarball leap-TAG-linux-x86_64.tar.gz, whose directory and metadata.json now carry TAG, its SHA256SUMS,
 # metadata.json and build.json); the GitHub Release TAG of zksecurity/leap at the build's commit, with those files and
 # this checkout's CHANGELOG section of TAG as its notes; then TAG in the lists of releases, release/tags.txt and
-# release/versions.txt (release/index.sh), committed and pushed to main. A build serves any tag: publishing it again
-# under another one costs only this step. A tag's files never change: publishing a published tag checks that its
-# release has the same files. The release's binary cache is built apart, per package (release/cache-package.sh).
+# release/versions.txt (release/index.sh), committed and merged into main through the merge queue. A build serves any
+# tag: publishing it again under another one costs only this step. A tag's files never change: publishing a published
+# tag checks that its release has the same files. The release's binary cache is built apart, per package
+# (release/cache-package.sh).
 set -euo pipefail
 build=$(realpath "$1")
 tag=$2
@@ -71,15 +72,38 @@ else
     "$out/$name.tar.gz" "${files[@]}"
 fi
 
-# The lists of releases, committed to main: a push that main moved under merges it first.
+# The lists of releases, committed and landed on main as a pull request in the merge queue (main takes changes only
+# through it), whose events go to the T3 thread T3CODE_THREAD_ID names; published once it merged. A run again after a
+# failure goes on with the branch release-lists-TAG and its open pull request.
 cp "$work/tags.txt" "$work/versions.txt" "$here/"
 if ! git -C "$here" diff --quiet -- tags.txt versions.txt; then
+  branch=release-lists-$tag
   git -C "$here" commit -q -m "release: $tag in the lists of releases" -- tags.txt versions.txt
-  for attempt in 1 2 3 4 5; do
-    git -C "$here" push -q origin HEAD:main && break
-    [ "$attempt" != 5 ] || { echo "release/publish.sh: could not push the lists of releases to main" >&2; exit 1; }
-    git -C "$here" fetch -q origin refs/heads/main:refs/remotes/origin/main
-    git -C "$here" merge -q --no-edit origin/main
+  # The branch of a run before keeps its commits as parents, not its lists: these, made from the current main, replace them.
+  if git -C "$here" fetch -q origin "refs/heads/$branch" 2> /dev/null; then
+    git -C "$here" merge -q -s ours --no-edit FETCH_HEAD
+  fi
+  git -C "$here" push -q origin "HEAD:refs/heads/$branch"
+  number=$(gh pr list -R zksecurity/leap --head "$branch" --base main --state open --json number -q '.[0].number')
+  if [ -z "$number" ]; then
+    url=$(gh pr create -R zksecurity/leap --base main --head "$branch" --title "release: $tag in the lists of releases" \
+      --body "The lists of releases with $tag.
+
+Thread: ${T3CODE_THREAD_ID:?release/publish.sh: T3CODE_THREAD_ID names the thread its pull request reports to}")
+    number=${url##*/}
+  fi
+  pr() {
+    gh api graphql -F n="$number" -f query='query($n: Int!) { repository(owner: "zksecurity", name: "leap") {
+      pullRequest(number: $n) { merged state isInMergeQueue autoMergeRequest { enabledAt } } } }' --jq .data.repository.pullRequest
+  }
+  [ "$(pr | jq '.isInMergeQueue or .autoMergeRequest != null')" = true ] || gh pr merge "$number" -R zksecurity/leap --auto --merge ||
+    { echo "release/publish.sh: could not queue the lists of releases (pull request #$number)" >&2; exit 1; }
+  echo "release/publish.sh: waiting for pull request #$number to merge the lists of releases" >&2
+  while state=$(pr) && [ "$(jq -r .merged <<< "$state")" != true ]; do
+    [ "$(jq -r '.state == "OPEN" and (.isInMergeQueue or .autoMergeRequest != null)' <<< "$state")" = true ] ||
+      { echo "release/publish.sh: pull request #$number of the lists of releases left the merge queue unmerged" >&2; exit 1; }
+    sleep 60
   done
+  [ "$(jq -r .merged <<< "$state")" = true ] || { echo "release/publish.sh: reading pull request #$number failed" >&2; exit 1; }
 fi
 echo "release/publish.sh: $tag published (latest: $(awk '$3 == "active" {print $2}' "$here/versions.txt"))"

@@ -77,6 +77,10 @@ pub struct Conv {
     mvars_seen: rustc_hash::FxHashSet<u32>,
     lmvars: Vec<u32>,
     lmvars_seen: rustc_hash::FxHashSet<u32>,
+    tactic_unrecorded: rustc_hash::FxHashSet<Expr>,
+    recorded_levels: rustc_hash::FxHashSet<Level>,
+    recorded_todo: Vec<Expr>,
+    recorded_level_todo: Vec<Level>,
     /// The holes of the trees made so far that the conversion's assignment can fill: native holes, and those of Lean
     /// code's trees it named.
     holes: Vec<u32>,
@@ -247,7 +251,7 @@ fn with_conv<C: Core, T>(rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Conv, &mut Rt<H<
     r
 }
 
-fn empty_mctx_obj<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<MetavarContext>> {
+pub(super) fn empty_mctx_obj<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<MetavarContext>> {
     if let Some(m) = &rt.host.info_empty_mctx {
         return Ok(m.clone());
     }
@@ -306,6 +310,8 @@ impl Conv {
             tactic_roots: None,
             stxs: Default::default(), elaborators: Default::default(), lean_levels: Default::default(), lean_exprs: Default::default(), lean_mctxs: Default::default(), lean_lctxs: Default::default(),
             mvars: Vec::new(), mvars_seen: Default::default(), lmvars: Vec::new(), lmvars_seen: Default::default(),
+            tactic_unrecorded: Default::default(), recorded_levels: Default::default(),
+            recorded_todo: Vec::new(), recorded_level_todo: Vec::new(),
             holes: Vec::new(), lazy_bodies: None, lazy_prefix: Obj::<lean::Name>::of_str("_leap_async_body"), insts: Default::default(),
         }
     }
@@ -387,21 +393,63 @@ impl Conv {
         if self.live {
             return Ok(boundary::lean_expr(&mut rt.host, e));
         }
-        self.expr_rec(rt, e, 0)
+        self.expr_rec(rt, e, 0, false)
     }
 
-    fn expr_rec<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr, depth: u32) -> R<Obj<lean::Expr>> {
-        if let Some(o) = self.exprs.get(&e.0) {
-            return Ok(o.clone());
+    fn drain_tactic_unrecorded<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) {
+        let st = rt.elab().m.st_ref();
+        self.recorded_todo.clear();
+        self.recorded_todo.push(e);
+        while let Some(cur) = self.recorded_todo.pop() {
+            match st.get(cur) {
+                E::MVar(i) => {
+                    if self.mvars_seen.insert(i) {
+                        self.mvars.push(i);
+                    }
+                }
+                E::Sort(l) => self.collect_recorded_level(&st.lv, l),
+                E::Const(_, us) => {
+                    for &l in st.lv.list_get(us) {
+                        self.collect_recorded_level(&st.lv, l);
+                    }
+                }
+                E::App(f, a) => {
+                    if self.tactic_unrecorded.remove(&f) { self.recorded_todo.push(f); }
+                    if self.tactic_unrecorded.remove(&a) { self.recorded_todo.push(a); }
+                }
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => {
+                    if self.tactic_unrecorded.remove(&d) { self.recorded_todo.push(d); }
+                    if self.tactic_unrecorded.remove(&b) { self.recorded_todo.push(b); }
+                }
+                E::Let(_, t, v, b, _) => {
+                    if self.tactic_unrecorded.remove(&t) { self.recorded_todo.push(t); }
+                    if self.tactic_unrecorded.remove(&v) { self.recorded_todo.push(v); }
+                    if self.tactic_unrecorded.remove(&b) { self.recorded_todo.push(b); }
+                }
+                E::Proj(_, _, x) | E::MData(_, x) => {
+                    if self.tactic_unrecorded.remove(&x) { self.recorded_todo.push(x); }
+                }
+                _ => {}
+            }
         }
-        let lasting = rt.elab().m.st_ref().ex.is_lasting(e);
+    }
+
+    fn expr_rec<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr, depth: u32, record: bool) -> R<Obj<lean::Expr>> {
+        if let Some(o) = self.exprs.get(&e.0) {
+            let o = o.clone();
+            if record && !self.tactic_unrecorded.is_empty() && self.tactic_unrecorded.remove(&e) {
+                self.drain_tactic_unrecorded(rt, e);
+            }
+            return Ok(o);
+        }
+        let lasting = { let ex = &rt.elab().m.st_ref().ex; ex.is_lasting(e) && !ex.has_any_mvar(e) };
         if lasting && let Some(o) = rt.host.info_lasting_exprs.get(&e.0) {
             let o = o.clone();
             self.exprs.insert(e.0, o.clone());
             return Ok(o);
         }
-        if depth >= 512 {
-            return self.expr_iter(rt, e);
+        if depth >= 2048 {
+            return self.expr_iter(rt, e, record);
         }
         use super::terms::constructors::{mk_app, mk_binding, mk_const, mk_fvar, mk_let, mk_mvar, mk_sort};
         use super::terms::{mk_bvar, mk_mdata, mk_proj};
@@ -409,12 +457,26 @@ impl Conv {
         let o = match n {
             E::BVar(j) => mk_bvar(rt, j as usize)?,
             E::FVar(i) => mk_fvar(self.fvar(rt, i)),
-            E::MVar(m) => mk_mvar(self.mvar(rt, m)),
+            E::MVar(m) => {
+                if record && self.mvars_seen.insert(m) {
+                    self.mvars.push(m);
+                }
+                mk_mvar(self.mvar(rt, m))
+            }
             E::Sort(l) => {
+                if record {
+                    self.collect_recorded_level(&rt.elab().m.st_ref().lv, l);
+                }
                 let l = self.level(rt, l)?;
                 mk_sort(rt, l)?
             }
             E::Const(c, us) => {
+                if record {
+                    let lv = &rt.elab().m.st_ref().lv;
+                    for &l in lv.list_get(us) {
+                        self.collect_recorded_level(lv, l);
+                    }
+                }
                 let c = syntax::lean_name_owned(&mut rt.host, c);
                 let us = self.levels(rt, us)?;
                 mk_const(rt, c, us)?
@@ -437,31 +499,31 @@ impl Conv {
                 Obj::<lean::Expr>::lit_impl(data, l)
             }
             E::App(f, a) => {
-                let f = self.expr_rec(rt, f, depth + 1)?;
-                let a = self.expr_rec(rt, a, depth + 1)?;
+                let f = self.expr_rec(rt, f, depth + 1, record)?;
+                let a = self.expr_rec(rt, a, depth + 1, record)?;
                 mk_app(rt, f, a)?
             }
             E::Lam(y, bi, t, b) | E::Pi(y, bi, t, b) => {
-                let t = self.expr_rec(rt, t, depth + 1)?;
-                let b = self.expr_rec(rt, b, depth + 1)?;
+                let t = self.expr_rec(rt, t, depth + 1, record)?;
+                let b = self.expr_rec(rt, b, depth + 1, record)?;
                 let y = syntax::lean_name_owned(&mut rt.host, y);
                 let bi = handles::bi_byte(bi) as u8;
                 mk_binding(rt, if matches!(n, E::Lam(..)) { 6 } else { 7 }, y, t, b, bi)?
             }
             E::Let(y, t, v, b, nondep) => {
-                let t = self.expr_rec(rt, t, depth + 1)?;
-                let v = self.expr_rec(rt, v, depth + 1)?;
-                let b = self.expr_rec(rt, b, depth + 1)?;
+                let t = self.expr_rec(rt, t, depth + 1, record)?;
+                let v = self.expr_rec(rt, v, depth + 1, record)?;
+                let b = self.expr_rec(rt, b, depth + 1, record)?;
                 let y = syntax::lean_name_owned(&mut rt.host, y);
                 mk_let(rt, y, t, v, b, nondep)?
             }
             E::MData(kv, y) => {
-                let y = self.expr_rec(rt, y, depth + 1)?;
+                let y = self.expr_rec(rt, y, depth + 1, record)?;
                 let kv = typed(handles::kvmap(&mut rt.host, kv))?;
                 mk_mdata(rt, kv, y)?
             }
             E::Proj(s, j, y) => {
-                let y = self.expr_rec(rt, y, depth + 1)?;
+                let y = self.expr_rec(rt, y, depth + 1, record)?;
                 let s = syntax::lean_name_owned(&mut rt.host, s);
                 let index = handles::projection_index(&mut rt.host, j);
                 mk_proj(rt, s, typed(index)?, y)?
@@ -469,6 +531,8 @@ impl Conv {
         };
         if lasting {
             rt.host.info_lasting_exprs.insert(e.0, o.clone());
+        } else if !record && rt.elab().m.st_ref().ex.has_any_mvar(e) {
+            self.tactic_unrecorded.insert(e);
         }
         self.exprs.insert(e.0, o.clone());
         Ok(o)
@@ -476,15 +540,18 @@ impl Conv {
 
     #[cold]
     #[inline(never)]
-    fn expr_iter<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<Obj<lean::Expr>> {
+    fn expr_iter<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr, record: bool) -> R<Obj<lean::Expr>> {
         use super::terms::constructors::{mk_app, mk_binding, mk_const, mk_fvar, mk_let, mk_mvar, mk_sort};
         use super::terms::{mk_bvar, mk_mdata, mk_proj};
         let mut stack: smallvec::SmallVec<[(Expr, bool); 16]> = smallvec::smallvec![(e, false)];
         while let Some((x, ready)) = stack.pop() {
             if self.exprs.contains_key(&x.0) {
+                if record && !self.tactic_unrecorded.is_empty() && self.tactic_unrecorded.remove(&x) {
+                    self.drain_tactic_unrecorded(rt, x);
+                }
                 continue;
             }
-            let lasting = rt.elab().m.st_ref().ex.is_lasting(x);
+            let lasting = { let ex = &rt.elab().m.st_ref().ex; ex.is_lasting(x) && !ex.has_any_mvar(x) };
             if lasting && let Some(o) = rt.host.info_lasting_exprs.get(&x.0) {
                 self.exprs.insert(x.0, o.clone());
                 continue;
@@ -494,12 +561,26 @@ impl Conv {
                 let leaf = match n {
                     E::BVar(j) => Some(mk_bvar(rt, j as usize)?),
                     E::FVar(i) => Some(mk_fvar(self.fvar(rt, i))),
-                    E::MVar(m) => Some(mk_mvar(self.mvar(rt, m))),
+                    E::MVar(m) => {
+                        if record && self.mvars_seen.insert(m) {
+                            self.mvars.push(m);
+                        }
+                        Some(mk_mvar(self.mvar(rt, m)))
+                    }
                     E::Sort(l) => {
+                        if record {
+                            self.collect_recorded_level(&rt.elab().m.st_ref().lv, l);
+                        }
                         let l = self.level(rt, l)?;
                         Some(mk_sort(rt, l)?)
                     }
                     E::Const(c, us) => {
+                        if record {
+                            let lv = &rt.elab().m.st_ref().lv;
+                            for &l in lv.list_get(us) {
+                                self.collect_recorded_level(lv, l);
+                            }
+                        }
                         let c = syntax::lean_name_owned(&mut rt.host, c);
                         let us = self.levels(rt, us)?;
                         Some(mk_const(rt, c, us)?)
@@ -523,32 +604,34 @@ impl Conv {
                     }
                     E::App(f, a) => {
                         stack.push((x, true));
-                        if !self.exprs.contains_key(&a.0) { stack.push((a, false)); }
-                        if !self.exprs.contains_key(&f.0) { stack.push((f, false)); }
+                        if !self.exprs.contains_key(&a.0) || (record && self.tactic_unrecorded.contains(&a)) { stack.push((a, false)); }
+                        if !self.exprs.contains_key(&f.0) || (record && self.tactic_unrecorded.contains(&f)) { stack.push((f, false)); }
                         None
                     }
                     E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
                         stack.push((x, true));
-                        if !self.exprs.contains_key(&b.0) { stack.push((b, false)); }
-                        if !self.exprs.contains_key(&t.0) { stack.push((t, false)); }
+                        if !self.exprs.contains_key(&b.0) || (record && self.tactic_unrecorded.contains(&b)) { stack.push((b, false)); }
+                        if !self.exprs.contains_key(&t.0) || (record && self.tactic_unrecorded.contains(&t)) { stack.push((t, false)); }
                         None
                     }
                     E::Let(_, t, v, b, _) => {
                         stack.push((x, true));
-                        if !self.exprs.contains_key(&b.0) { stack.push((b, false)); }
-                        if !self.exprs.contains_key(&v.0) { stack.push((v, false)); }
-                        if !self.exprs.contains_key(&t.0) { stack.push((t, false)); }
+                        if !self.exprs.contains_key(&b.0) || (record && self.tactic_unrecorded.contains(&b)) { stack.push((b, false)); }
+                        if !self.exprs.contains_key(&v.0) || (record && self.tactic_unrecorded.contains(&v)) { stack.push((v, false)); }
+                        if !self.exprs.contains_key(&t.0) || (record && self.tactic_unrecorded.contains(&t)) { stack.push((t, false)); }
                         None
                     }
                     E::Proj(_, _, y) | E::MData(_, y) => {
                         stack.push((x, true));
-                        if !self.exprs.contains_key(&y.0) { stack.push((y, false)); }
+                        if !self.exprs.contains_key(&y.0) || (record && self.tactic_unrecorded.contains(&y)) { stack.push((y, false)); }
                         None
                     }
                 };
                 if let Some(o) = leaf {
                     if lasting {
                         rt.host.info_lasting_exprs.insert(x.0, o.clone());
+                    } else if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
+                        self.tactic_unrecorded.insert(x);
                     }
                     self.exprs.insert(x.0, o);
                 }
@@ -579,6 +662,8 @@ impl Conv {
             };
             if lasting {
                 rt.host.info_lasting_exprs.insert(x.0, o.clone());
+            } else if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
+                self.tactic_unrecorded.insert(x);
             }
             self.exprs.insert(x.0, o);
         }
@@ -600,16 +685,43 @@ impl Conv {
         self.recorded_term(rt, e)
     }
 
-    /// Keep a recorded expression's metavariables for its tree context to interpret.
-    fn recorded_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<Obj<lean::Expr>> {
-        for &reference in self.tactic_history.term_references(&rt.elab().m, e) {
-            match reference {
-                Reference::Expr(i) if self.mvars_seen.insert(i) => self.mvars.push(i),
-                Reference::Level(i) if self.lmvars_seen.insert(i) => self.lmvars.push(i),
+    fn collect_recorded_level(&mut self, lv: &crate::level::LevelStore, l: Level) {
+        if !lv.has_mvar(l) || !self.recorded_levels.insert(l) {
+            return;
+        }
+        self.recorded_level_todo.clear();
+        self.recorded_level_todo.push(l);
+        while let Some(cur) = self.recorded_level_todo.pop() {
+            match lv.get(cur) {
+                crate::level::LNode::MVar(i) => {
+                    if self.lmvars_seen.insert(i) {
+                        self.lmvars.push(i);
+                    }
+                }
+                crate::level::LNode::Succ(x) => {
+                    if lv.has_mvar(x) && self.recorded_levels.insert(x) {
+                        self.recorded_level_todo.push(x);
+                    }
+                }
+                crate::level::LNode::Max(a, b) | crate::level::LNode::IMax(a, b) => {
+                    if lv.has_mvar(b) && self.recorded_levels.insert(b) {
+                        self.recorded_level_todo.push(b);
+                    }
+                    if lv.has_mvar(a) && self.recorded_levels.insert(a) {
+                        self.recorded_level_todo.push(a);
+                    }
+                }
                 _ => {}
             }
         }
-        self.expr(rt, e)
+    }
+
+    /// Keep a recorded expression's metavariables for its tree context to interpret.
+    fn recorded_term<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr) -> R<Obj<lean::Expr>> {
+        if self.live {
+            return Ok(boundary::lean_expr(&mut rt.host, e));
+        }
+        self.expr_rec(rt, e, 0, true)
     }
 
     /// A term info's term as the elaborator recorded it: in a declaration's trees, its metavariables kept, which the
@@ -1373,6 +1485,7 @@ impl Conv {
                 m = state::add_user_name(m, un, name.borrow());
             }
         }
+        self.lmvars.sort_unstable();
         let num_levels = self.lmvars.len();
         for (idx, &l) in self.lmvars.iter().enumerate() {
             let name = Self::var(&self.lmvar_prefix, self.var_bases[2], l);
@@ -2549,6 +2662,19 @@ mod tests {
     }
 
     #[test]
+    fn collect_recorded_level_visits_max_left_to_right() {
+        let mut lv = crate::level::LevelStore::new();
+        let u = lv.mvar(0);
+        let v = lv.mvar(1);
+        let mx = lv.max(u, v);
+        let uniq = Obj::<lean::Name>::of_str("_uniq");
+        let ngen = Obj::<lean::Name>::of_str("_leap_test_ngen");
+        let mut conv = Conv::new([uniq.clone(), uniq.clone(), uniq, ngen], [0, 0, 0], Obj::scalar(0), None, None, false, false);
+        conv.collect_recorded_level(&lv, mx);
+        assert_eq!(conv.lmvars, vec![0, 1]);
+    }
+
+    #[test]
     fn lazy_body_holes_are_substituted_with_outer_trees() {
         let lazy_id = lean_rt::name::mk_num(Obj::<lean::Name>::of_str("_leap_async_body"), 0);
         let postponed = lean_rt::name::mk_num(Obj::<lean::Name>::of_str("_uniq"), 7);
@@ -2695,6 +2821,32 @@ mod tests {
                 drop(tree_orig);
                 rt.host.frozen_mctxs.forget_tactics();
                 assert!(!rt.host.frozen_mctxs.frozen_trees.contains_key(&frozen_addr), "unreferenced frozen tree should be swept");
+
+                // 6. Tactic-to-recorded cache reuse records both expr and level mvars, and finish_mctx declares level mvars in creation order.
+                let u0 = rt.elab().m.new_lmvar();
+                let u1 = rt.elab().m.new_lmvar();
+                let u_rev = rt.elab().m.st().lv.max(u1, u0);
+                let s_rev = rt.elab().m.st().sort(u_rev);
+                let m_expr = rt.elab().m.new_mvar(s_rev, crate::meta::MKind::Natural);
+                let E::MVar(m_id) = rt.elab().m.st_ref().get(m_expr) else { unreachable!() };
+                let mixed = rt.elab().m.st().app(m_expr, s_rev);
+                let uniq3 = Obj::<lean::Name>::of_str("_uniq");
+                let ngen3 = Obj::<lean::Name>::of_str("_leap_test_ngen3");
+                let shell = Shell::of(empty_m.borrow().erase());
+                let shell_mctx = shell.object().downcast::<MetavarContext>().unwrap();
+                let mut conv3 = Conv::new([uniq3.clone(), uniq3.clone(), uniq3, ngen3], [7000, 8000, 9000], Obj::scalar(0), Some(shell_mctx.clone()), Some(shell), false, false);
+                // First convert without recording (tactic path), populating exprs + tactic_unrecorded.
+                let o1 = conv3.expr(rt, mixed).unwrap();
+                assert!(conv3.mvars.is_empty());
+                assert!(conv3.lmvars.is_empty());
+                assert!(conv3.tactic_unrecorded.contains(&mixed));
+                // Then record the same cached term; both expr mvar and both level mvars must be collected.
+                let o2 = conv3.recorded_term(rt, mixed).unwrap();
+                assert!(o1.borrow().same(o2.borrow()));
+                assert!(conv3.mvars.contains(&m_id), "cached expr mvar missed by recorded_term");
+                assert_eq!(conv3.lmvars.len(), 2, "cached level mvars missed by recorded_term");
+                conv3.declare(rt).unwrap();
+                assert_eq!(conv3.lmvars, vec![0, 1], "level mvars must be declared in creation order");
             });
         }).unwrap().join().unwrap();
     }

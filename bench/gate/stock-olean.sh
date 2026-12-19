@@ -5400,3 +5400,139 @@ LEAN
 foc_rc=$?
 row frontend-options-concurrent-write $(( foc_rc == 0 )) "$foc_detail"
 rm -rf "$foc_dir" "$foc_home"
+
+# Edit-after-stock-build subset target: a stock-converted dependency set whose warmed `parsers-base-*.bin`
+# holds a Lean-written parser from one dependency module (`Dep.Parser`) must not panic in `parse::cache::bind`
+# when a subsequent single-module build targets a workspace file (`App.PlainOnly`) that does not import it.
+slp_dir=$(mktemp -d "${TMPDIR:-/tmp}/leap-slp-XXXXXX")
+slp_home=$w/home-slp
+mkdir -p "$slp_home/.cache/leap/toolchains"
+ln -sfn "$set" "$slp_home/.cache/leap/toolchains/$LEAN_ELAN"
+slp_detail=$(
+  set -euo pipefail
+  export HOME="$slp_home"
+  mkdir -p "$slp_dir/dep/Dep" "$slp_dir/app/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$slp_dir/dep/lean-toolchain"
+  cat > "$slp_dir/dep/lakefile.toml" <<'TOML'
+name = "dep"
+defaultTargets = ["Dep"]
+
+[[lean_lib]]
+name = "Dep"
+TOML
+  cat > "$slp_dir/dep/Dep/Parser.lean" <<'LEAN'
+import Lean
+open Lean Parser PrettyPrinter
+namespace DepParser
+def customParser (p : Parser) : Parser :=
+  { fn := fun c s => p.fn c s }
+@[combinator_formatter customParser] def customParser.formatter (p : Formatter) : Formatter := p
+@[combinator_parenthesizer customParser] def customParser.parenthesizer (p : Parenthesizer) : Parenthesizer := p
+@[term_parser] def customTerm : Parser :=
+  leading_parser "my_custom_kw " >> customParser termParser
+macro_rules
+  | `(my_custom_kw $t:term) => `($t)
+end DepParser
+LEAN
+  cat > "$slp_dir/dep/Dep/Plain.lean" <<'LEAN'
+namespace DepPlain
+def plainVal : Nat := 7
+end DepPlain
+LEAN
+  # Include >= 32 reachable dependency modules so `warm_dependency_set` runs `--startup-only`
+  # and compiles `DepParser.customParser` into the shared `parsers-base-*.bin` archive.
+  {
+    echo "import Dep.Parser"
+    echo "import Dep.Plain"
+    for i in $(seq -w 1 32); do
+      printf 'namespace DepPad%s\ndef padVal : Nat := %d\nend DepPad%s\n' "$i" "$((10#$i))" "$i" > "$slp_dir/dep/Dep/Pad${i}.lean"
+      echo "import Dep.Pad${i}"
+    done
+  } > "$slp_dir/dep/Dep.lean"
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$slp_dir/app/lean-toolchain"
+  cat > "$slp_dir/app/lakefile.toml" <<TOML
+name = "app"
+defaultTargets = ["App"]
+
+[[require]]
+name = "dep"
+path = "../dep"
+
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$slp_dir/app/App/UseParser.lean" <<'LEAN'
+import Dep
+def usedVal : Nat := my_custom_kw 42
+LEAN
+  cat > "$slp_dir/app/App/PlainOnly.lean" <<'LEAN'
+import Dep.Plain
+def plainOnlyVal : Nat := DepPlain.plainVal + 1
+LEAN
+  cat > "$slp_dir/app/App.lean" <<'LEAN'
+import App.UseParser
+import App.PlainOnly
+LEAN
+
+  # Build stock .oleans for the dependency package via Lake.
+  (cd "$slp_dir/app" && PATH="$TC:$PATH" "$TC/lake" build Dep) > "$slp_dir/lake.log" 2>&1
+  # Full leap build: converts Dep (35 modules) from stock .oleans, warms parsers-base-*.bin with
+  # DepParser.customParser via `--startup-only`, and builds App.
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$slp_dir/leap-full.log" 2>&1
+  parsers_base=$(grep -l -a 'my_custom_kw' "$HOME/.cache/leap/snapshots"/*/parsers-base-*.bin 2>/dev/null | head -n 1 || true)
+  [ -n "$parsers_base" ] || { echo "expected warmed parsers-base-*.bin containing my_custom_kw after full build"; exit 1; }
+  parsers_ino=$(stat -c '%i:%s:%Y' "$parsers_base")
+  run_checking_open() {
+    local target_file=$1 expected_ino=$2 out_log=$3; shift 3
+    python3 - "$target_file" "$out_log" "$BIN" "$@" <<'PY'
+import ctypes, os, select, subprocess, sys
+target, out_log, bin_path, cmd_args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+libc = ctypes.CDLL("libc.so.6", use_errno=True)
+IN_OPEN = 0x00000020
+IN_NONBLOCK = 0x00000800
+fd = libc.inotify_init1(IN_NONBLOCK)
+assert fd >= 0, f"inotify_init1 failed: {ctypes.get_errno()}"
+wd = libc.inotify_add_watch(fd, os.fsencode(target), IN_OPEN)
+assert wd >= 0, f"inotify_add_watch failed: {ctypes.get_errno()}"
+try:
+    with open(out_log, "wb") as logf:
+        proc = subprocess.Popen(["bash", "-c", 'exec -a leap "$0" "$@"', bin_path, *cmd_args], stdout=logf, stderr=subprocess.STDOUT)
+        opened = False
+        while True:
+            rc = proc.poll()
+            if select.select([fd], [], [], 0.05 if rc is None else 0)[0]:
+                data = os.read(fd, 4096)
+                if data:
+                    opened = True
+            if rc is not None:
+                break
+        if rc != 0:
+            sys.stderr.write(open(out_log, "r", errors="replace").read())
+            sys.exit(rc)
+        if not opened:
+            sys.stderr.write(f"build did not open warmed parsers-base archive {target}\n")
+            sys.exit(1)
+finally:
+    os.close(fd)
+PY
+    [ "$(stat -c '%i:%s:%Y' "$target_file")" = "$expected_ino" ] || { echo "parsers-base archive metadata changed during $out_log"; exit 1; }
+  }
+  # 1. Edit App/PlainOnly.lean (does not import Dep.Parser) and run full default `leap build` (1 uncached module).
+  printf '\n-- comment edit 1\n' >> "$slp_dir/app/App/PlainOnly.lean"
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    run_checking_open "$parsers_base" "$parsers_ino" "$slp_dir/leap-default-edit.log" build)
+  # 2. Edit App/PlainOnly.lean again and rebuild explicit subset target `App.PlainOnly`.
+  printf '\n-- comment edit 2\n' >> "$slp_dir/app/App/PlainOnly.lean"
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    run_checking_open "$parsers_base" "$parsers_ino" "$slp_dir/leap-plain.log" build App.PlainOnly)
+  # 3. Also edit App/UseParser.lean (which DOES use DepParser.customParser) and rebuild it.
+  printf '\n-- comment edit 3\n' >> "$slp_dir/app/App/UseParser.lean"
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    run_checking_open "$parsers_base" "$parsers_ino" "$slp_dir/leap-use.log" build App.UseParser)
+  echo "ok"
+) 2>&1
+slp_rc=$?
+row stock-dep-subset-lean-parser $(( slp_rc == 0 )) "$slp_detail"
+rm -rf "$slp_dir" "$slp_home"

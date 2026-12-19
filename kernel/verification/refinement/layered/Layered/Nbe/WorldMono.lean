@@ -406,14 +406,9 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | convStepR _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convStepR (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
   | convWhnfL _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convWhnfL (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
   | convWhnfR _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convWhnfR (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro _ hX; exact .convLam (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8)
-      (ih5 hX) (ih6 hX) (ih7 hX) (fun hd => ih8 hd hX) (fun hd => ih9 hd hX)
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro _ hX; exact .convLamNested (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8)
-      (ih5 hX) (ih6 hX) (by wm hX h11) (by wm hX h12) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    intro _ hX; exact .bodiesTyped (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX)
+      (ih5 hX) (ih6 hX) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro _ hX; exact .convPi (by wm hX h1) (by wm hX h2) (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h7) (by wm hX h8) (by wm hX h9) (by wm hX h10)
       (ih5 hX) (ih6 hX) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)

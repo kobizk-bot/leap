@@ -107,14 +107,9 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | convStepR _ _ _ ih1 ih2 ih3 => intro c; exact .convStepR (ih1 c) (fun hd => ih2 hd c) (fun hd => ih3 hd c)
   | convWhnfL _ _ _ ih1 ih2 ih3 => intro c; exact .convWhnfL (ih1 c) (fun hd => ih2 hd c) (fun hd => ih3 hd c)
   | convWhnfR _ _ _ ih1 ih2 ih3 => intro c; exact .convWhnfR (ih1 c) (fun hd => ih2 hd c) (fun hd => ih3 hd c)
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro c; exact .convLam (ih1 c) (ih2 c) (fun hd => ih3 hd c) (fun hd => ih4 hd c) h5 h6 h7 h8
-      (ih5 c) (ih6 c) (ih7 c) (fun hd => ih8 hd c) (fun hd => ih9 hd c)
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro c; exact .convLamNested (ih1 c) (ih2 c) (fun hd => ih3 hd c) (fun hd => ih4 hd c) h5 h6 h7 h8
-      (ih5 c) (ih6 c) h11 h12 (fun hd => ih7 hd c) (fun hd => ih8 hd c)
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    intro c; exact .bodiesTyped (ih1 c) (ih2 c) (fun hd => ih3 hd c) (fun hd => ih4 hd c)
+      (ih5 c) (ih6 c) (fun hd => ih7 hd c) (fun hd => ih8 hd c)
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro c; exact .convPi h1 h2 (ih1 c) (ih2 c) (fun hd => ih3 hd c) (fun hd => ih4 hd c) h7 h8 h9 h10
       (ih5 c) (ih6 c) (fun hd => ih7 hd c) (fun hd => ih8 hd c)

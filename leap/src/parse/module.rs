@@ -1,7 +1,7 @@
 //! Parsing a file (`Lean/Parser/Module.lean`): the header, then one command at a time from where the last one
 //! stopped, recovering from errors as stock does; and the [`Frontend`] a driver runs a file with, which keeps
 //! the parser state between commands.
-use super::engine::{Ctx, Engine, Interp, Scope, St, line_starts};
+use super::engine::{Ctx, Engine, Interp, Pid, Scope, St, line_starts};
 use super::eval::{Preds, Rt};
 use super::parsers::{Parsers, Src};
 use super::state::{Entry, Export, Import};
@@ -24,6 +24,7 @@ pub struct File {
     /// (`Parsers::parser_of_decl`), [`File::rewind`] and parse the command again.
     pub needed: Vec<Name>,
     pub needed_scoped: Vec<Name>,
+    pub needed_lean_binds: Vec<Pid>,
     /// The errors parsing the last command reported (`parseCommand`'s messages): where each is, where its range ends,
     /// and its text.
     pub errors: Vec<(u32, Option<u32>, String)>,
@@ -43,7 +44,7 @@ pub struct Mark {
 
 impl File {
     pub fn new(src: &str) -> File {
-        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new(), errors: Vec::new(), verso: false, verso_module: None }
+        File { src: src.into(), lines: line_starts(src), pos: 0, recovering: false, has_leading: true, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new(), needed_lean_binds: Vec::new(), errors: Vec::new(), verso: false, verso_module: None }
     }
 
     pub fn mark(&self) -> Mark {
@@ -119,6 +120,7 @@ impl File {
         self.lean_error = e.lean_error.take();
         self.needed = std::mem::take(&mut e.needed);
         self.needed_scoped = std::mem::take(&mut e.needed_scoped);
+        self.needed_lean_binds = std::mem::take(&mut e.needed_lean_binds);
         for (n, k) in e.unsupported.drain() {
             *self.unsupported.entry(n).or_default() += k;
         }
@@ -239,8 +241,13 @@ impl Frontend {
                 self.file.command(ps, &mut rt, &scope)
             };
             if let Some(failure) = self.file.lean_error.take() { ps.failures.push(failure); }
-            if self.file.needed.is_empty() && self.file.needed_scoped.is_empty() {
+            if self.file.needed.is_empty() && self.file.needed_scoped.is_empty() && self.file.needed_lean_binds.is_empty() {
                 return stx;
+            }
+            for pid in std::mem::take(&mut self.file.needed_lean_binds) {
+                if let Err((decl, e)) = ps.bind_lean_pid(src, pid) {
+                    ps.failures.push((decl, e));
+                }
             }
             for ns in std::mem::take(&mut self.file.needed_scoped) {
                 self.materialize_scoped(ps, src, ns);
