@@ -1564,6 +1564,14 @@ mod tests {
                 drop(map);
                 assert_eq!(cache.borrow().ref_count(), 1);
                 assert_eq!(rt.host.exts.imported_consts_cache.len(), old);
+
+                // A header made from the runtime images is independent of the installed
+                // directory, even when it is the active header.
+                rt.elab().m.modules = Some(crate::modules::Modules::empty());
+                rt.elab().module = Name::ANON;
+                let empty = Obj::none();
+                let found = imported_lookup::<_, false>(rt, caller.ref_handle(), || empty.borrow(), name).unwrap();
+                assert!(found.index().unwrap().is_some());
             });
         }).unwrap().join().unwrap();
     }

@@ -2137,6 +2137,9 @@ enum Src {
 /// index reaches is translated here.
 pub(super) struct Imported {
     header: State,
+    /// Only a header built from the native module directory can use it for constant lookup.
+    /// A header enumerating the runtime's images can include modules absent from the directory.
+    from_modules: bool,
     /// Each module and its main olean level, or `None` when only its IR is imported.
     srcs: Vec<(Src, Option<OLeanLevel>)>,
     /// Whether each imported module has its `.ir` part loaded (so its `extraConstNames` includes all IR decls).
@@ -2345,7 +2348,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     let mut h = Obj::ctor(0, [main, array(imports), array(Vec::new()), array(modules), array(module_names), opaque(1).to_owned(), array(all), array(data)], 5);
     h.set_scalar_field::<u32>(8, 0, 1);
     h.set_scalar_field::<u8>(8, 4, is_module as u8);
-    Ok(Imported { header: State::from(h), srcs, ir_loaded, image_pos, build_pos, images_without_data, builds_without_data, by_native_module, ir_unknown_checked_len: 0 })
+    Ok(Imported { header: State::from(h), from_modules: known.is_some(), srcs, ir_loaded, image_pos, build_pos, images_without_data, builds_without_data, by_native_module, ir_unknown_checked_len: 0 })
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private, exported or IR only): its imports, constants and the
@@ -5831,8 +5834,9 @@ impl Imported {
     /// branch and the caller's exporting mode cannot change a module's imported constants.
     fn entry<const VALUE: bool>(&self, modules: &crate::modules::Modules, env: &crate::env::Env, name: Name) -> Option<ImportedLookup> {
         let mut first: Option<ImportedEntry> = None;
-        let copies = env.index_of(name).into_iter().chain(env.copies(name).into_iter().flatten().map(|&i| i as usize));
-        for i in copies {
+        let copies = env.copies(name);
+        let single = if copies.is_none() { env.index_of(name) } else { None };
+        for i in single.into_iter().chain(copies.into_iter().flatten().map(|&i| i as usize)) {
             for m in modules.installed_holders(i) {
                 let Some(&position) = self.by_native_module.get(&modules.name(m)) else { continue };
                 let Some(level) = self.srcs[position].1 else { continue };
@@ -5856,7 +5860,9 @@ fn imported_lookup<'a, C: Core, const VALUE: bool>(
         return cached_imported_lookup(rt, cache(), root, name).map(ImportedLookup::Lean);
     };
     let module = rt.elab().module;
-    if rt.host.exts.headers.get(&module.0).is_some_and(|imports| imports.header.ref_handle().field(7).same(handle.get().module_data.ref_handle()))
+    if let Some(imports) = rt.host.exts.headers.get(&module.0)
+        && imports.from_modules
+        && imports.header.ref_handle().field(7).same(handle.get().module_data.ref_handle())
         && rt.host.elab_ref().m.installed_modules().is_some()
     {
         let c = super::syntax::native_name_ref(&mut rt.host, name.erase());
