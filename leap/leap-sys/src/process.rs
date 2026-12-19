@@ -335,17 +335,19 @@ pub fn fork_child_pidfd(what: &str) -> io::Result<Option<(libc::pid_t, OwnedFd)>
             }
             Ok(None)
         }
-        Some(pid) => {
-            // SAFETY: `pidfd_open` returns a fresh owned pidfd when >= 0.
-            let pidfd = unsafe {
-                let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0);
-                if fd < 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                OwnedFd::from_raw_fd(fd as i32)
-            };
-            Ok(Some((pid, pidfd)))
+        Some(pid) => Ok(Some((pid, pidfd_open(pid)?))),
+    }
+}
+
+/// A pidfd of process `pid`, which polls readable once it has exited: of a child, also before it is reaped.
+pub fn pidfd_open(pid: libc::pid_t) -> io::Result<OwnedFd> {
+    // SAFETY: `pidfd_open` returns a fresh owned pidfd when >= 0.
+    unsafe {
+        let fd = libc::syscall(libc::SYS_pidfd_open, pid, 0);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
         }
+        Ok(OwnedFd::from_raw_fd(fd as i32))
     }
 }
 

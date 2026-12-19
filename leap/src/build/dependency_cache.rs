@@ -24,8 +24,10 @@ const DEFERRED: &str = "beside";
 /// How many artifacts' deferred suffixes a frame of the deferred pack holds: a reader that needs one fetches its frame.
 const FRAME: usize = 16;
 
-/// The zstd window of an archive (`--long=27`): a decoder takes up to 128 MiB for it.
-pub(super) const WINDOW_LOG: u32 = 27;
+/// The zstd window of an archive and of its deferred pack's frames (`--long=23`): a decoder takes up to 8 MiB for it, which
+/// `leap cache get` holds while the archive streams in and `leap cache get --full` once per frame it decodes. Mathlib's
+/// archive is about 3% larger than with a 128 MiB window, whose decoder would hold about 120 MiB more.
+pub(super) const WINDOW_LOG: u32 = 23;
 
 /// The server's directory of the binary's Lean version: `LEAP_CACHE_URL`, else [`DEFAULT_URL`].
 pub(crate) fn url() -> String {
@@ -531,7 +533,7 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Derived, String>
 }
 
 /// The archive of the cache files `files` (paths relative to the user's cache `cache`), as `OUT/FORMAT/KEY.tar.zst`
-/// with its SHA-256 beside it: zstd at level 19 with a window of 2^27, compressed on `threads` threads. Its path.
+/// with its SHA-256 beside it: zstd at level 19 with a window of 2^`WINDOW_LOG`, compressed on `threads` threads. Its path.
 pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, threads: u32) -> Result<PathBuf, String> {
     let archive = out.join(archive_path(key));
     // An archive is one workspace's dependency set with what its build derived from that set: another workspace's pack
