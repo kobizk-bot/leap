@@ -1,8 +1,8 @@
 module
 
 /-! `simp`'s unused arguments as stock's linter finds them. A `let` the simprocs' discrimination tree unfolds while it
-matches a term is used, also in a branch `reduceIte` then drops; what a discharger's `simp` records belongs to the
-discharger goal's info hole, which no tree has. The one unused argument is the `let` of `untouched`. -/
+matches a term is used, also in a branch `reduceIte` then drops; in Lean 4.37 a single-entry `.suffix` (`simp only
+[↓reduceIte]`) skips wildcard reduction so `s` is unused there as well as in `untouched`. -/
 
 public theorem let_in_dropped_branch (n : Nat) (hodd : ¬ n % 2 = 1) : True := by
   let s : Nat → Nat := fun k => k + 1

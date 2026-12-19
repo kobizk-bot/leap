@@ -333,8 +333,8 @@ fn parser_aliases_registered_by_import_initializers() {
 #[test]
 fn lazy_imported_parsers_resolve_categories_at_declaration_and_use() {
     check_project(&[
-        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/parser_categories_producer.lean")),
-        ("CompPoly", include_str!("../fixtures/parser_categories_importer.lean")),
+        ("Aeneas.Command", include_str!("../fixtures/parser_categories_producer.lean")),
+        ("Aeneas", include_str!("../fixtures/parser_categories_importer.lean")),
     ]);
 }
 
@@ -594,7 +594,7 @@ fn build_module_data_is_the_modules_own() {
     assert!(messages.contains("listed: true true"), "{messages}");
 }
 
-/// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
+/// Lean code reads imported constants via `Environment.constants.map₁`: folding over its keys and looking up module indices.
 #[test]
 fn const2modidx_reads_as_a_map() {
     check_project(&[("CompPoly", include_str!("../fixtures/const2modidx_keys.lean"))]);
@@ -2100,9 +2100,9 @@ fn abandoned_async_theorem_keeps_its_signature() {
 #[test]
 fn scoped_imports_decode_after_globals_before_finalization() {
     check_project(&[
-        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/scoped_import_definitions.lean")),
-        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/scoped_import_entries.lean")),
-        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/scoped_import_more.lean")),
-        ("CompPoly", include_str!("../fixtures/scoped_import_consumer.lean")),
+        ("Aeneas.Command", include_str!("../fixtures/scoped_import_definitions.lean")),
+        ("Aeneas.Data", include_str!("../fixtures/scoped_import_entries.lean")),
+        ("Aeneas.Tactic", include_str!("../fixtures/scoped_import_more.lean")),
+        ("Aeneas", include_str!("../fixtures/scoped_import_consumer.lean")),
     ]);
 }

@@ -161,14 +161,16 @@ fn fixture_header_decides_module_file() {
 
 /// `simp`'s unused arguments as stock's linter finds them: a `let` the simprocs' discrimination tree unfolds while it
 /// matches a term, in a branch `reduceIte` then drops, is used, and what a discharger's `simp` records is not the
-/// command's. Of the fixture's arguments, only the `let` of `untouched` is unused.
+/// command's. In Lean 4.37, a single-entry `.suffix` (`simp only [↓reduceIte]`) skips wildcard reduction, so the `let`
+/// of `let_with_reduce_ite` (line 19) and `untouched` (line 31) are unused.
 #[test]
 fn unused_simp_args_as_stock() {
     let project = check_project(&[("CompPoly", include_str!("../fixtures/unused_simp_args.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
     let unused: Vec<&str> = messages.lines().filter(|l| l.contains("This simp argument is unused")).collect();
-    assert_eq!(unused.len(), 1, "{messages}");
-    assert!(unused[0].starts_with("31:"), "{messages}");
+    assert_eq!(unused.len(), 2, "{messages}");
+    assert!(unused[0].starts_with("19:"), "{messages}");
+    assert!(unused[1].starts_with("31:"), "{messages}");
 }
 
 /// The linters that read info trees find stock's: Batteries' `unnecessarySeqFocus` and Mathlib's `unusedTactic` on
@@ -639,9 +641,9 @@ fn tactics_propagate_runtime_limits_and_backtrack_ordinary_errors() {
 #[test]
 fn library_search_skips_ir_only_modules() {
     check_project(&[
-        ("CompPoly.Fields.Goldilocks.Fast", include_str!("../fixtures/library_search_ir_only_box.lean")),
-        ("CompPoly.Fields.Goldilocks", include_str!("../fixtures/library_search_ir_only_user.lean")),
-        ("CompPoly.Fields.Goldilocks.Bytes", include_str!("../fixtures/library_search_ir_only_meta.lean")),
+        ("CompPoly.Fields.BLS12_377", include_str!("../fixtures/library_search_ir_only_box.lean")),
+        ("CompPoly.Fields.BLS12_381", include_str!("../fixtures/library_search_ir_only_user.lean")),
+        ("CompPoly.Fields.BN254", include_str!("../fixtures/library_search_ir_only_meta.lean")),
         ("CompPoly", include_str!("../fixtures/library_search_ir_only_root.lean")),
     ]);
 }

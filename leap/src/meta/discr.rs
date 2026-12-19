@@ -286,6 +286,14 @@ impl InstTrieVis for Trie {
     }
 }
 
+/// Shape of a `MatchTree` node's visible outgoing edges.
+#[derive(Clone, Copy)]
+pub enum ChildShape<N> {
+    None,
+    One(Key, N),
+    Many,
+}
+
 /// The part of a discrimination tree used by `getMatch`, including trees
 /// whose nodes and values are stored in several backing indexes.
 pub trait MatchTree {
@@ -296,9 +304,29 @@ pub trait MatchTree {
     fn push_values(&self, node: Self::Node, out: &mut Vec<Self::Value>);
     fn edge(&self, m: &mut Meta, node: Self::Node, key: Key) -> Option<Self::Node>;
     fn has_children(&self, m: &mut Meta, node: Self::Node) -> bool;
-    /// Whether `node` has any visible child other than `Key::Star`.
-    fn has_non_star_children(&self, m: &mut Meta, node: Self::Node) -> bool;
+    /// Visible values stored directly at `node`, capped at `2` (distinguishing `0`, `1`, and `>= 2`).
+    fn visible_vals_capped(&self, m: &Meta, node: Self::Node) -> usize;
+    /// Visible outgoing edges of `node`: none, one unique `(key, child)`, or more than one.
+    fn unique_child(&self, m: &mut Meta, node: Self::Node) -> ChildShape<Self::Node>;
     fn push_child_keys(&self, m: &mut Meta, node: Self::Node, out: &mut Vec<Key>);
+
+    /// Whether `node` is a Lean 4.37 `.suffix` subtree — a linear chain with no intermediate
+    /// visible values and a single visible value at its leaf.
+    fn is_single_suffix(&self, m: &mut Meta, mut node: Self::Node) -> bool {
+        loop {
+            let vals = self.visible_vals_capped(m, node);
+            match self.unique_child(m, node) {
+                ChildShape::None => return vals == 1,
+                ChildShape::One(_, next) => {
+                    if vals != 0 {
+                        return false;
+                    }
+                    node = next;
+                }
+                ChildShape::Many => return false,
+            }
+        }
+    }
 
     fn may_match_prefix(&self, m: &mut Meta, k: Key) -> bool {
         let root = self.root();
@@ -328,7 +356,20 @@ impl<Tr: TrieRead + ?Sized> MatchTree for Tr {
     fn push_values(&self, node: u32, out: &mut Vec<u32>) { out.extend_from_slice(self.vals(node)); }
     fn edge(&self, _m: &mut Meta, node: u32, key: Key) -> Option<u32> { match_edge(self, node, key) }
     fn has_children(&self, _m: &mut Meta, node: u32) -> bool { !self.is_leaf(node) }
-    fn has_non_star_children(&self, _m: &mut Meta, node: u32) -> bool { self.children(node).next().is_some() }
+    fn visible_vals_capped(&self, _m: &Meta, node: u32) -> usize { self.vals(node).len().min(2) }
+    fn unique_child(&self, _m: &mut Meta, node: u32) -> ChildShape<u32> {
+        let mut only = self.star(node).map(|s| (Key::Star, s));
+        for (k, c) in self.children(node) {
+            if only.is_some() {
+                return ChildShape::Many;
+            }
+            only = Some((k, c));
+        }
+        match only {
+            None => ChildShape::None,
+            Some((k, c)) => ChildShape::One(k, c),
+        }
+    }
     fn push_child_keys(&self, _m: &mut Meta, node: u32, out: &mut Vec<Key>) { push_child_keys(self, node, out) }
 }
 
@@ -509,18 +550,85 @@ impl MatchTree for SimpMatchTree<'_> {
             || self.local.zip(local).is_some_and(|(trie, node)| !trie.is_leaf(node))
     }
 
-    fn has_non_star_children(&self, m: &mut Meta, (mapped, added, local): Self::Node) -> bool {
-        if let Some((trie, node)) = self.mapped_trie().zip(mapped)
-            && trie.children(node).any(|(_, c)| self.mapped_vis(m, c) & VIS_SUBTREE != 0)
-        {
-            return true;
+    fn visible_vals_capped(&self, m: &Meta, (mapped, added, local): Self::Node) -> usize {
+        let mut count = 0usize;
+        if let (Some(set), Some(trie), Some(node)) = (self.mapped, self.mapped_trie(), mapped) {
+            for &i in trie.vals(node) {
+                let t = set.thm(i);
+                if t.scope.is_none_or(|ns| self.active.contains(&ns))
+                    && entry_visible(&m.visible, &m.modules, &m.st.names, t.module, t.origin)
+                {
+                    count += 1;
+                    if count >= 2 {
+                        return 2;
+                    }
+                }
+            }
         }
-        if let Some((trie, node)) = self.added_trie().zip(added)
-            && trie.children(node).any(|(_, c)| self.added_vis(m, c) & VIS_SUBTREE != 0)
-        {
-            return true;
+        if let (Some(set), Some(trie), Some(node)) = (self.added, self.added_trie(), added) {
+            for &i in trie.vals(node) {
+                let t = set.thm(i);
+                if t.scope.is_none_or(|ns| self.active.contains(&ns))
+                    && entry_visible(&m.visible, &m.modules, &m.st.names, t.module, t.origin)
+                {
+                    count += 1;
+                    if count >= 2 {
+                        return 2;
+                    }
+                }
+            }
         }
-        self.local.zip(local).is_some_and(|(trie, node)| trie.children(node).next().is_some())
+        if let Some((trie, node)) = self.local.zip(local) {
+            count += trie.vals(node).len();
+        }
+        count.min(2)
+    }
+
+    fn unique_child(&self, m: &mut Meta, (mapped, added, local): Self::Node) -> ChildShape<Self::Node> {
+        let mut only: Option<Key> = None;
+        let mut see = |k: Key| -> bool {
+            match only {
+                None => {
+                    only = Some(k);
+                    true
+                }
+                Some(prev) => prev == k,
+            }
+        };
+        if let Some((trie, node)) = self.mapped_trie().zip(mapped) {
+            if let Some(s) = trie.star(node) && self.mapped_vis(m, s) & VIS_SUBTREE != 0 && !see(Key::Star) {
+                return ChildShape::Many;
+            }
+            for (k, c) in trie.children(node) {
+                if self.mapped_vis(m, c) & VIS_SUBTREE != 0 && !see(k) {
+                    return ChildShape::Many;
+                }
+            }
+        }
+        if let Some((trie, node)) = self.added_trie().zip(added) {
+            if let Some(s) = trie.star(node) && self.added_vis(m, s) & VIS_SUBTREE != 0 && !see(Key::Star) {
+                return ChildShape::Many;
+            }
+            for (k, c) in trie.children(node) {
+                if self.added_vis(m, c) & VIS_SUBTREE != 0 && !see(k) {
+                    return ChildShape::Many;
+                }
+            }
+        }
+        if let Some((trie, node)) = self.local.zip(local) {
+            if trie.star(node).is_some() && !see(Key::Star) {
+                return ChildShape::Many;
+            }
+            for (k, _) in trie.children(node) {
+                if !see(k) {
+                    return ChildShape::Many;
+                }
+            }
+        }
+        match only {
+            None => ChildShape::None,
+            Some(k) => ChildShape::One(k, self.edge(m, (mapped, added, local), k).expect("visible child key has edge")),
+        }
     }
 
     fn push_child_keys(&self, m: &mut Meta, (mapped, added, local): Self::Node, out: &mut Vec<Key>) {
@@ -2122,6 +2230,31 @@ impl Meta {
         })
     }
 
+    fn dt_match_suffix<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, todo: &mut Vec<Expr>, n: Tr::Node, out: &mut Vec<Tr::Value>) -> R<()> {
+        let ChildShape::One(key, next) = trie.unique_child(self, n) else {
+            if todo.is_empty() {
+                trie.push_values(n, out);
+            }
+            return Ok(());
+        };
+        let Some(e) = todo.pop() else {
+            return Ok(());
+        };
+        if key == Key::Star {
+            self.dt_match_suffix(trie, todo, next, out)?;
+        } else {
+            let (k, args) = self.dt_key_args_mode(e, false, true)?;
+            if k == key {
+                let len = todo.len();
+                todo.extend(args);
+                self.dt_match_suffix(trie, todo, next, out)?;
+                todo.truncate(len);
+            }
+        }
+        todo.push(e);
+        Ok(())
+    }
+
     fn dt_match_loop<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, todo: &mut Vec<Expr>, n: Tr::Node, out: &mut Vec<Tr::Value>) -> R<()> {
         if todo.is_empty() {
             trie.push_values(n, out);
@@ -2130,16 +2263,20 @@ impl Meta {
         if !trie.has_children(self, n) {
             return Ok(());
         }
-        let e = todo.pop().unwrap();
-        if !trie.has_non_star_children(self, n) {
-            // Matching Lean 4.37's `DiscrTree.matchesSuffix`: a wildcard-only position skips
-            // reducing `e` (e.g. an `Eq.rec` proof cast whose `toCtorWhenK` would force huge `Nat` defeq).
-            if let Some(s) = trie.edge(self, n, Key::Star) {
-                self.dt_match_loop(trie, todo, s, out)?;
-            }
+        if let ChildShape::One(Key::Star, next) = trie.unique_child(self, n)
+            && trie.visible_vals_capped(self, n) == 0
+            && trie.is_single_suffix(self, next)
+        {
+            // Matching Lean 4.37's `DiscrTree.matchesSuffix`: only a single-value `.suffix`
+            // subtree skips `dt_key_args_mode` at `Key::Star` positions (avoiding reducing e.g.
+            // an `Eq.rec` proof cast while still reducing under multi-entry `.chain` nodes like
+            // default `simprocs.pre[ite/5]` = `[reduceIte, dreduceIte]`).
+            let e = todo.pop().unwrap();
+            self.dt_match_suffix(trie, todo, next, out)?;
             todo.push(e);
             return Ok(());
         }
+        let e = todo.pop().unwrap();
         let (k, args) = self.dt_key_args_mode(e, false, true)?;
         if let Some(s) = trie.edge(self, n, Key::Star) {
             self.dt_match_loop(trie, todo, s, out)?;
@@ -2572,6 +2709,71 @@ mod tests {
         trie.insert(&root_keys, 7);
         assert_eq!(m.dt_get_match(&trie, alias_app).unwrap(), vec![7]);
         assert_eq!(m.dt_get_match(&trie, root_app).unwrap(), vec![7]);
+    }
+
+    #[test]
+    fn dt_match_star_skip_matches_lean_437_single_value_suffix() {
+        let mut st = crate::env::Store::empty();
+        let u1 = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(u1);
+        let nat_n = st.names.of("Nat");
+        let f_n = st.names.of("f");
+        let g_n = st.names.of("g");
+        let h_n = st.names.of("h");
+        let x_n = st.names.of("x");
+        let y_n = st.names.of("y");
+        let nat_ty = st.cnst(nat_n, &[]);
+        let inner = st.pi(y_n, crate::expr::BI::Default, nat_ty, nat_ty);
+        let f_ty = st.pi(x_n, crate::expr::BI::Default, nat_ty, inner);
+        let axiom = |name, ty| crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(vec![
+            axiom(nat_n, type0),
+            axiom(f_n, f_ty),
+            axiom(g_n, nat_ty),
+            axiom(h_n, nat_ty),
+        ]);
+        let mut m = Meta::new(st, env, crate::info::Info::default());
+        let nat_ty = m.st.cnst(nat_n, &[]);
+        let f_c = m.st.cnst(f_n, &[]);
+        let g_c = m.st.cnst(g_n, &[]);
+        let h_c = m.st.cnst(h_n, &[]);
+        let s_n = m.st.names.of("s");
+        let s_e = m.push_local(s_n, nat_ty, Some(h_c), crate::expr::BI::Default, false);
+        let s_id = m.fvar_id(s_e);
+        let term = m.st.apps(f_c, &[s_e, g_c]);
+
+        let match_tracking = |m: &mut Meta, trie: &Trie| -> (Vec<u32>, bool) {
+            let mut zset = rustc_hash::FxHashSet::default();
+            zset.insert(s_id);
+            let (res, used) = m.with_zeta_delta(false, zset, |m| {
+                m.with_zeta_delta_tracking(|m| m.dt_get_match(trie, term))
+            });
+            (res.unwrap(), used.contains(&s_id))
+        };
+
+        // 1. Single-value `.suffix` (`[f/2, *, *] -> [1]`): skips reducing `s`, does not unfold it.
+        let mut single_star = Trie::new();
+        single_star.insert(&[Key::Const(f_n, 2), Key::Star, Key::Star], 1);
+        assert_eq!(match_tracking(&mut m, &single_star), (vec![1], false));
+
+        // 2. Multi-value leaf (`[f/2, *, *] -> [1, 2]`): not a `.suffix`, reduces `s` and marks it used.
+        let mut multi_star = Trie::new();
+        multi_star.insert(&[Key::Const(f_n, 2), Key::Star, Key::Star], 1);
+        multi_star.insert(&[Key::Const(f_n, 2), Key::Star, Key::Star], 2);
+        assert_eq!(match_tracking(&mut m, &multi_star), (vec![1, 2], true));
+
+        // 3. Single-value `.suffix` with a non-star key after `*` (`[f/2, *, g/0] -> [3]`):
+        //    skips reducing `s` at `*` and still matches `g` at position 2.
+        let mut star_then_const = Trie::new();
+        star_then_const.insert(&[Key::Const(f_n, 2), Key::Star, Key::Const(g_n, 0)], 3);
+        assert_eq!(match_tracking(&mut m, &star_then_const), (vec![3], false));
+
+        // 4. Branching below `*` (`[f/2, *, g/0] -> [3]` and `[f/2, *, h/0] -> [4]`):
+        //    not a `.suffix` at the shared `*` node, so `s` is reduced and marked used.
+        let mut branching = Trie::new();
+        branching.insert(&[Key::Const(f_n, 2), Key::Star, Key::Const(g_n, 0)], 3);
+        branching.insert(&[Key::Const(f_n, 2), Key::Star, Key::Const(h_n, 0)], 4);
+        assert_eq!(match_tracking(&mut m, &branching), (vec![3], true));
     }
 }
 
