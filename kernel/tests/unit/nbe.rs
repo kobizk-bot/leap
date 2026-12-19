@@ -2782,36 +2782,73 @@ mod tests {
 
     #[test]
     fn region_successor_scan_preserves_post_mark_steps() {
-        for prefix_zero in [false, true] {
+        for prefix_base in [false, true] {
             let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
             input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
+            let mut env = input.env;
+            let mut t = std::mem::take(&mut input.t);
+            let nat_n = env.name_map()["Nat"];
+            let nat_e = t.constant(nat_n, &[]);
+            let stuck_n = env.str_name(0, "region_stuck_nat");
+            env.insert(Decl {
+                name: stuck_n,
+                params: vec![],
+                ty: nat_e,
+                kind: Kind::Axiom,
+                safety: Safety::Safe,
+            })
+            .unwrap();
             let mut en = Engine::new(
                 crate::limits::Config::DEFAULT,
-                std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+                t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
             );
-            let succ = en.named(input.env.name_map()["Nat.succ"], &[]);
-            let name = input.env.name_map()["Nat.zero"];
-            let mut chain = if prefix_zero {
-                let zero = en.named(name, &[]);
+            let succ = en.named(env.name_map()["Nat.succ"], &[]);
+            // 1. Stuck chain (`Nat.succ^1200 stuck_n`): every post-mark successor keeps its
+            // STUCK mark across checkpointing; only a protected prefix base needs one step.
+            let mut stuck_chain = if prefix_base {
+                let base = en.named(stuck_n, &[]);
+                en.open_region();
+                base
+            } else {
+                en.open_region();
+                en.named(stuck_n, &[])
+            };
+            for _ in 0..1200 {
+                stuck_chain = en.neutral_apply(succ, stuck_chain);
+            }
+            en.probe = Some(2048);
+            assert_eq!(en.as_nat(stuck_chain).ok().flatten(), None);
+            assert!(en.probe.unwrap() < 2048);
+            en.probe = None;
+            stuck_chain = en.checkpoint_region(&[stuck_chain])[0];
+            en.probe = Some(2048);
+            assert_eq!(en.as_nat(stuck_chain).ok().flatten(), None);
+            assert_eq!(en.probe, Some(if prefix_base { 2047 } else { 2048 }));
+            en.probe = None;
+            assert!(en.exit_conv_region(Ok(true), &[], 0).is_ok());
+
+            // 2. Reducible chain (`Nat.succ^1200 Nat.zero`): `whnf` folds to literal `1200`,
+            // which survives checkpointing as a literal with zero further probes.
+            let zero_n = env.name_map()["Nat.zero"];
+            let mut zero_chain = if prefix_base {
+                let zero = en.named(zero_n, &[]);
                 en.open_region();
                 zero
             } else {
                 en.open_region();
-                en.named(name, &[])
+                en.named(zero_n, &[])
             };
             for _ in 0..1200 {
-                chain = en.neutral_apply(succ, chain);
+                zero_chain = en.neutral_apply(succ, zero_chain);
             }
             en.probe = Some(2048);
-            assert_eq!(en.as_nat(chain).ok().flatten(), Some(BigUint::from(1200u32)));
-            assert!(en.probe.unwrap() < 2048);
+            let folded = en.whnf(zero_chain).unwrap();
+            assert_eq!(en.view().nat_value(folded), Some(&BigUint::from(1200u32)));
             en.probe = None;
-            chain = en.checkpoint_region(&[chain])[0];
+            let folded = en.checkpoint_region(&[folded])[0];
             en.probe = Some(2048);
-            assert_eq!(en.as_nat(chain).ok().flatten(), Some(BigUint::from(1200u32)));
-            // Every successor kept its STUCK mark. The terminal zero
-            // needs one more step only if its slot was protected.
-            assert_eq!(en.probe, Some(if prefix_zero { 2047 } else { 2048 }));
+            assert_eq!(en.as_nat(folded).ok().flatten(), Some(BigUint::from(1200u32)));
+            assert_eq!(en.probe, Some(2048));
             en.probe = None;
             assert!(en.exit_conv_region(Ok(true), &[], 0).is_ok());
         }

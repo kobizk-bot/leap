@@ -3926,6 +3926,7 @@ impl<'a> Engine<'a> {
     /// application (or an expandable string literal). Returns `Ok(None)` when no field
     /// is selected; when `check_opaque` is set (demanded reduction), looks up opaque
     /// constant heads so undeclared receivers raise `UnknownConstant`.
+    #[inline(always)]
     fn try_project(&mut self, s: V, n: Name, i: u32, check_opaque: bool) -> Result<Option<V>> {
         let s = match self.view().val(s) {
             Val::Str(_) => {
@@ -3966,10 +3967,30 @@ impl<'a> Engine<'a> {
         Ok(None)
     }
 
+    #[inline(never)]
     fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
         match self.try_project(s, n, i, false)? {
             Some(field) => Ok(field),
             None => Ok(self.neutral_proj(s, n, i)),
+        }
+    }
+
+    #[inline(never)]
+    fn step_proj(&mut self, n: Name, i: u32, s: V, sp: u32) -> Result<Option<V>> {
+        let s_red = self.whnf(s)?;
+        if s_red == s {
+            match self.view().val(s_red) {
+                Val::Str(_) => {}
+                Val::Neutral(Head::Const(c, _, Class::Opaque), _) => {
+                    self.decl(c)?;
+                    return Ok(None);
+                }
+                _ => return Ok(None),
+            }
+        }
+        match self.try_project(s_red, n, i, true)? {
+            Some(field) => self.apply_spine(field, sp).map(Some),
+            None => Ok(None),
         }
     }
 
@@ -4411,23 +4432,7 @@ impl<'a> Engine<'a> {
                 }
                 None => Ok(None),
             },
-            Head::Proj(n, i, s) => {
-                let s_red = en.whnf(s)?;
-                if s_red == s {
-                    match en.view().val(s_red) {
-                        Val::Str(_) => {}
-                        Val::Neutral(Head::Const(c, _, Class::Opaque), _) => {
-                            en.decl(c)?;
-                            return Ok(None);
-                        }
-                        _ => return Ok(None),
-                    }
-                }
-                match en.try_project(s_red, n, i, true)? {
-                    Some(field) => en.apply_spine(field, sp).map(Some),
-                    None => Ok(None),
-                }
-            }
+            Head::Proj(n, i, s) => en.step_proj(n, i, s, sp),
             // Fold a unary `Nat.succ` over any closed numeral (literal, `Nat.zero`,
             // or definition/let reducing to one), checking `nat_max_size`.
             Head::Const(n, _, Class::Constructor)
@@ -4809,7 +4814,24 @@ impl<'a> Engine<'a> {
         if !self.view().is_constructor(major) {
             major = self.structure_eta(induct, major, rules.len() == 1)?;
         }
-        major = self.whnf(major)?;
+        // Skip folding a fitting `Nat.succ (Val::Nat(n))` to `Val::Nat(n + 1)` only to
+        // unfold it right back to `Nat.succ (Val::Nat(n))` in `nat_constructor` below.
+        let already_succ_lit = matches!(
+            self.view().val(major),
+            Val::Neutral(Head::Const(c, _, Class::Constructor), msp)
+                if Some(c) == self.known.nat_succ
+                    && self.view().spine_len(msp) == 1
+                    && match self.view().nat_value(self.view().args(msp)[0]) {
+                        Some(num) => {
+                            let limbs = num.iter_u64_digits().len() as u64;
+                            limbs.saturating_add(1).saturating_mul(8) <= self.config.nat_max_size
+                        }
+                        None => false,
+                    }
+        );
+        if !already_succ_lit {
+            major = self.whnf(major)?;
+        }
         let mut string_major = false;
         major = match self.view().val(major) {
             Val::Nat(_) => self.nat_constructor(major)?,
@@ -6183,27 +6205,20 @@ impl<'a> Engine<'a> {
             if visited.len() < CONV_VISITED_LIMIT {
                 visited.push(key);
             }
-            match self.guarded(|en| en.conv_step(x, y, unfolded))? {
+            let (a, b) = match self.guarded(|en| en.conv_step(x, y, unfolded))? {
                 Step::Done(r) => return Ok(r),
-                Step::Next(a, b) => {
-                    (x, y) = (a, b);
-                    if self.s.vals.len() >= self.region_at
-                        && self.region.is_none()
-                        && self.maybe_open_region(loop_entry_vals)
-                    {
-                        *owned = true;
-                    }
-                }
+                Step::Next(a, b) => (a, b),
                 Step::Unfolded(a, b) => {
                     unfolded = true;
-                    (x, y) = (a, b);
-                    if self.s.vals.len() >= self.region_at
-                        && self.region.is_none()
-                        && self.maybe_open_region(loop_entry_vals)
-                    {
-                        *owned = true;
-                    }
+                    (a, b)
                 }
+            };
+            (x, y) = (a, b);
+            if self.s.vals.len() >= self.region_at
+                && self.region.is_none()
+                && self.maybe_open_region(loop_entry_vals)
+            {
+                *owned = true;
             }
         }
     }
@@ -6622,6 +6637,7 @@ impl<'a> Engine<'a> {
         Ok(decided)
     }
 
+    #[inline(never)]
     fn conv_proj_receiver(&mut self, v: V) -> Result<Option<V>> {
         if let Val::Neutral(Head::Proj(n, i, s), sp) = self.view().val(v)
             && matches!(self.view().val(s), Val::Neutral(..))
