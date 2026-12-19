@@ -3724,56 +3724,6 @@ finish_proof recheck_phys_frame_proof := by
       subst e
       exact ⟨diagnostics idx diag found, fun utf8 => strings utf8 idx diag found⟩
 
-private theorem internerEntriesLoop0_tail
-    {K V : Type} (hash : core.hash.Hash K) (eq : core.cmp.Eq K) :
-    ∀ (iter : alloc.vec.into_iter.IntoIter (K × V)) (i : verified_interner.Interner K V)
-      (acc out : alloc.vec.Vec (K × V)),
-      verified_interner.Interner.entries_loop0 hash eq iter i acc = .ok out →
-      ∀ j : verified_interner.Interner K V, j.tail = i.tail →
-        verified_interner.Interner.entries_loop0 hash eq iter j acc = .ok out := by
-  intro iter i acc out run
-  let Post (f : alloc.vec.into_iter.IntoIter (K × V) →
-      alloc.vec.Vec (K × V) → Result (alloc.vec.Vec (K × V))) :=
-    ∀ step collected result, f step collected = .ok result →
-      ∀ j : verified_interner.Interner K V, j.tail = i.tail →
-        verified_interner.Interner.entries_loop0 hash eq step j collected = .ok result
-  have replay : Post (fun step collected => verified_interner.Interner.entries_loop0 hash eq step i collected) := by
-    refine verified_interner.Interner.entries_loop0.fixpoint_induct (motive := Post) _ _ _ ?_ ?_
-    · unfold Post
-      admissible_ok_imp
-    · intro _ ih step collected result run j tail
-      obtain ⟨⟨item, next⟩, iterRun, run⟩ := bind_eq_ok run
-      rw [verified_interner.Interner.entries_loop0.eq_def, iterRun, bind_ok]
-      cases item with
-      | none => exact run
-      | some entry =>
-        rcases entry with ⟨key, value⟩
-        obtain ⟨present, read, run⟩ := bind_eq_ok run
-        obtain ⟨entries, pushed, run⟩ := bind_eq_ok run
-        change Std.bind (std.collections.hash.map.HashMap.contains_key eq hash
-          rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-          (core.borrow.Borrow.Blanket K) hash eq j.tail key) _ = _
-        rw [tail, read, bind_ok, pushed, bind_ok]
-        exact ih _ _ _ run j tail
-  exact replay iter acc out run
-
-private theorem hintEntries_before_retire {i : verified_interner.Interner U32 U32}
-    {leases : Usize} {v : alloc.vec.Vec (U32 × U32)}
-    (run : verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord { i with leases := leases } = .ok v) :
-    verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord i = .ok v := by
-  unfold verified_interner.Interner.entries at run ⊢
-  simp only [lift, bind_ok] at run ⊢
-  obtain ⟨_, values, run⟩ := bind_eq_ok run
-  obtain ⟨_, iter, run⟩ := bind_eq_ok run
-  obtain ⟨_, accum, run⟩ := bind_eq_ok run
-  have same := internerEntriesLoop0_tail _ _ _ _ _ _ accum i rfl
-  rw [values, bind_ok, iter, bind_ok, same, bind_ok]
-  exact run
-
 private theorem ActiveBatch.retire_store
     {s₀ s : parse.Input} {k : Model.K} {g : RepGhost} {n : Nat} {batch : parse.Batch}
     {t' : term.Terms} {lease : term.TermsLease} {stores : alloc.vec.Vec nbe.Store}
@@ -3843,10 +3793,7 @@ private theorem ActiveBatch.retire_store
     untouched := h.untouched
     hintChains := fun prior => by
       have old := h.hintChains prior
-      refine ⟨old.headsIn, old.prevDown, old.prevKeysIn, old.prevInj, old.headNotPrev,
-        old.headsInj, ?_⟩
-      intro entries run
-      exact old.headsListed entries (hintEntries_before_retire run)
+      exact ⟨old.headsIn, old.prevDown, old.prevKeysIn, old.prevInj, old.headNotPrev, old.headsInj⟩
     extendsImage := fun img same prior => by
       obtain ⟨witness⟩ := h.extendsImage img same prior
       exact ⟨{ witness with all := witness.all }⟩ }
@@ -4793,7 +4740,7 @@ private theorem settlement_import_attachedP
       (fun _ d look => ⟨d, look, RowKept.refl d⟩)
     hintChains := fun _ =>
       let h := phys.store.hints
-      ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
+      ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj⟩
     image := ?_
     extendsImage := fun img same prior =>
       extendingBase_after_diagnostic before.terms grow step.growth (frame.extendsImage img same prior)
@@ -6048,65 +5995,6 @@ private theorem mapLedger_hold_empty {ml ml' : env.MapLedger} {lbl : U64}
   have hpush := dispatch_vec_push_val hv
   simpa [hemp] using hpush
 
-private theorem entries_cloned_loop1_spec :
-    ∀ (xs : List (U32 × U32)) (acc out : alloc.vec.Vec (U32 × U32)),
-      storage.producer.Map.entries_cloned_loop1 core.clone.CloneU32 core.clone.CloneU32 ⟨xs⟩ acc = .ok out →
-      out.val = acc.val ++ xs := by
-  intro xs
-  induction xs with
-  | nil =>
-    intro acc out h
-    rw [storage.producer.Map.entries_cloned_loop1.eq_1] at h
-    simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
-      bind_ok] at h
-    cases Result.ok_injective h
-    simp
-  | cons p ps ih =>
-    intro acc out h
-    rw [storage.producer.Map.entries_cloned_loop1.eq_1] at h
-    simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
-      bind_ok, core.clone.CloneU32] at h
-    obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
-    have hval : acc1.val = acc.val ++ [p] := dispatch_vec_push_val hpush
-    have hrec := ih acc1 out h
-    rw [hrec, hval, List.append_assoc]
-    rfl
-
-private theorem entries_loop0_empty_tail {m : verified_interner.Interner U32 U32}
-    (htail : m.tail.contents.entries = []) :
-    ∀ (iter : alloc.vec.into_iter.IntoIter (U32 × U32)) (acc out : alloc.vec.Vec (U32 × U32)),
-      verified_interner.Interner.entries_loop0 U32.Insts.CoreHashHash core.cmp.EqU32 iter m acc = .ok out →
-      out.val = acc.val ++ iter.val := by
-  intro iter acc out run
-  let Post (f : alloc.vec.into_iter.IntoIter (U32 × U32) → alloc.vec.Vec (U32 × U32) →
-      Result (alloc.vec.Vec (U32 × U32))) :=
-    ∀ it a r, f it a = .ok r → r.val = a.val ++ it.val
-  have replay : Post (fun it a => verified_interner.Interner.entries_loop0 U32.Insts.CoreHashHash core.cmp.EqU32 it m a) := by
-    refine verified_interner.Interner.entries_loop0.fixpoint_induct (motive := Post) _ _ _ ?_ ?_
-    · unfold Post; admissible_ok_imp
-    · intro _ ih it a r h
-      obtain ⟨⟨item, next⟩, hnext, h⟩ := bind_eq_ok h
-      unfold alloc.vec.into_iter.IteratorIntoIter.next at hnext
-      split at hnext
-      · rename_i hval
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-        cases Result.ok_injective h
-        simp [hval]
-      · rename_i p ps hval
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-        obtain ⟨present, hpres, h⟩ := bind_eq_ok h
-        have hfalse : present = false := by
-          simp [std.collections.hash.map.HashMap.contains_key, KernelModel.FiniteMap.search, htail] at hpres
-          exact hpres
-        subst present
-        simp only [Bool.false_eq_true, ↓reduceIte] at h
-        obtain ⟨a1, hpush, h⟩ := bind_eq_ok h
-        have ha1 : a1.val = a.val ++ [p] := dispatch_vec_push_val hpush
-        have hrec := ih _ _ _ h
-        rw [hrec, ha1, List.append_assoc]
-        simp [hval]
-  exact replay iter acc out run
-
 private theorem finiteMap_search_u32 (k : U32) (xs : List (U32 × U32)) :
     KernelModel.FiniteMap.search (core.borrow.Borrow.Blanket U32) core.cmp.EqU32 k xs =
       Result.ok (xs.find? (fun p => decide (p.1 = k))) := by
@@ -6119,68 +6007,6 @@ private theorem finiteMap_search_u32 (k : U32) (xs : List (U32 × U32)) :
     by_cases hpk : p.1 = k
     · subst hpk; simp
     · simp [hpk, ih]
-
-private theorem list_find?_of_nodup_mem {α β : Type} [DecidableEq α]
-    {xs : List (α × β)} (hnodup : (xs.map Prod.fst).Nodup) {e : α × β} (hmem : e ∈ xs) :
-    xs.find? (fun p => decide (p.1 = e.1)) = some e := by
-  induction xs with
-  | nil => cases hmem
-  | cons p ps ih =>
-    simp only [List.map_cons, List.nodup_cons] at hnodup
-    rcases List.mem_cons.mp hmem with rfl | htail
-    · simp [List.find?]
-    · have hne : p.1 ≠ e.1 := fun heq => hnodup.1 (heq ▸ List.mem_map_of_mem htail)
-      simp [List.find?, hne, ih hnodup.2 htail]
-
-private theorem hintEntries_of_empty_tail {m : verified_interner.Interner U32 U32}
-    (hflat : m.base.flat = none) (htail : m.tail.contents.entries = [])
-    {v : alloc.vec.Vec (U32 × U32)}
-    (h : verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord m = .ok v) :
-    (v.val.map (·.1)).Nodup ∧ ∀ e ∈ v.val, Layered.Check.hintGet m e.1 = Result.ok (some e.2) := by
-  have tailOrder : KernelModel.mapOrder m.tail = [] :=
-    List.perm_nil.mp (htail ▸ KernelModel.mapOrder_perm m.tail)
-  have tailLoop (acc : alloc.vec.Vec (U32 × U32)) :
-      verified_interner.Interner.entries_loop1 core.clone.CloneU32 core.clone.CloneU32 ⟨[]⟩ acc = .ok acc := by
-    rw [verified_interner.Interner.entries_loop1.eq_1]
-    simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
-      bind_ok]
-    rfl
-  unfold verified_interner.Interner.entries at h
-  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
-  obtain ⟨v0, hv0, h⟩ := bind_eq_ok h
-  obtain ⟨it, hit, h⟩ := bind_eq_ok h
-  have hitEq : it = v0 := (Result.ok_injective hit).symm
-  subst it
-  obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
-  simp only [SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter,
-    std.collections.hash.map.HashMap.iter, tailOrder, bind_ok, tailLoop] at h
-  have hvEq : v1 = v := Result.ok_injective h
-  subst hvEq
-  have hv1Val : v1.val = v0.val := by
-    have h0 := entries_loop0_empty_tail htail v0 (alloc.vec.Vec.new _) v1 hv1
-    simpa [alloc.vec.Vec.new] using h0
-  have hv0Val : v0.val = KernelModel.mapOrder m.base.local := by
-    unfold storage.producer.Map.entries_cloned at hv0
-    simp only [hflat, bind_ok] at hv0
-    obtain ⟨_, _, hv0⟩ := bind_eq_ok hv0
-    simp only [SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter,
-      std.collections.hash.map.HashMap.iter, bind_ok] at hv0
-    have h1 := entries_cloned_loop1_spec (KernelModel.mapOrder m.base.local) _ v0 hv0
-    simpa [alloc.vec.Vec.with_capacity] using h1
-  have hperm : v1.val.Perm m.base.local.contents.entries := by
-    rw [hv1Val, hv0Val]
-    exact KernelModel.mapOrder_perm m.base.local
-  refine ⟨?_, ?_⟩
-  · exact m.base.local.contents.unique.perm (hperm.symm.map Prod.fst)
-  · intro e he
-    have hmem : e ∈ m.base.local.contents.entries := hperm.subset he
-    have hlook : m.base.local.contents.entries.find? (fun p => decide (p.1 = e.1)) = some e :=
-      list_find?_of_nodup_mem m.base.local.contents.unique hmem
-    simp [Layered.Check.hintGet, verified_interner.Interner.get, storage.Map.get,
-      std.collections.hash.map.HashMap.get, lift, alloc.sync.Arc.deref,
-      htail, finiteMap_search_u32, hlook]
 
 private theorem finiteMap_search_u32_lookup (k : U32) (m : KernelModel.FiniteMap U32 U32) :
     ∃ p, KernelModel.FiniteMap.search (core.borrow.Borrow.Blanket U32) core.cmp.EqU32 k m.entries = Result.ok p ∧
@@ -6313,7 +6139,7 @@ private theorem hintChains_after_freeze {t t' : term.Terms}
   have hPrevEq : sc1.hints.previous = t.scope.hints.previous := by rw [hshape]
   rw [hHeadsEq] at hhH
   rw [hPrevEq] at hhP
-  obtain ⟨hHf, _, _, hHtail, hHlook, _⟩ :=
+  obtain ⟨hHf, _, _, _, hHlook, _⟩ :=
     Layered.Terms.interner_freeze_spec hHints.headsFlat hHints.headsUndo hhH
   obtain ⟨hPf, _, _, _, hPlook, _⟩ :=
     Layered.Terms.interner_freeze_spec hHints.prevFlat hHints.prevUndo hhP
@@ -6328,8 +6154,7 @@ private theorem hintChains_after_freeze {t t' : term.Terms}
     fun n p hr => by rw [hLen]; exact hPrior.prevKeysIn n p ((hPrevGet n).symm.trans hr),
     fun n n' p hr hr' => hPrior.prevInj n n' p ((hPrevGet n).symm.trans hr) ((hPrevGet n').symm.trans hr'),
     fun k h n hr hr' => hPrior.headNotPrev k h n ((hHeadsGet k).symm.trans hr) ((hPrevGet n).symm.trans hr'),
-    fun k k' h hr hr' => hPrior.headsInj k k' h ((hHeadsGet k).symm.trans hr) ((hHeadsGet k').symm.trans hr'),
-    fun v hv => hintEntries_of_empty_tail hHf hHtail hv⟩
+    fun k k' h hr hr' => hPrior.headsInj k k' h ((hHeadsGet k).symm.trans hr) ((hHeadsGet k').symm.trans hr')⟩
 
 private theorem terms_freeze_singleBaseImage {t t' : term.Terms}
     (hFreeze : term.Terms.freeze t = .ok t') :
@@ -6848,7 +6673,7 @@ private theorem ActiveBatch.fork_leased
       hintChains := fun prior => by
         have old := h.hintChains prior
         refine ⟨old.headsIn, old.prevDown, old.prevKeysIn, old.prevInj, old.headNotPrev,
-          old.headsInj, fun entries run => old.headsListed entries (hintEntries_before_retire run)⟩
+          old.headsInj⟩
       extendsImage := fun img same prior => by
         obtain ⟨w⟩ := h.extendsImage img same prior
         exact ⟨{ w with all := w.all }⟩ },
@@ -8740,7 +8565,7 @@ private theorem queryLoopPost_of_step {s out : parse.Input} {t1 : term.Terms}
   mapKeep := hmap1.trans hnext.mapKeep
   hintChains := fun _ =>
     let h := hnext.state.phys.terms.store.hints
-    ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
+    ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj⟩
   image := fun img himg => hnext.image img (singleBaseImage_of_packing hpk1 hbk1 hmap1 himg)
   extendsImage := fun img himg hext =>
     hnext.extendsImage img (singleBaseImage_of_packing hpk1 hbk1 hmap1 himg)
@@ -9020,7 +8845,7 @@ theorem query_loop_simP {cfg : limits.Config}
       mapKeep := hmap2
       hintChains := fun _ =>
         let h := hp2.terms.terms.store.hints
-        ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
+        ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj⟩
       image := fun img himg => singleBaseImage_of_packing hpk2 hbk2 hmap2 himg
       extendsImage := fun img _ hext => extendingBase_of_prefix hrep.phys.terms hp2.terms.terms hgrow1 hext
       strings := fun hutf8 => by unfold TermStringsUtf8 at hutf8 ⊢; rw [hstr2]; exact hutf8

@@ -701,8 +701,12 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
   maybeWriteFrontendOptions frontend
   let noTargets := specs == ["--no-targets"]
   let (targets, custom) ← if noTargets then pure (#[], #[]) else resolveTargets ws specs
-  let kept ← if noTargets then pure #[] else if (← keep.pathExists) then IO.FS.lines keep else pure #[]
-  let rootMods ← if kept.isEmpty then pure #[] else rootModules ws
+  let keptText? ←
+    if noTargets then pure none
+    else if (← keep.pathExists) then
+      try some <$> IO.FS.readFile keep catch _ => pure none
+    else pure none
+  let rootMods ← if (keptText?.getD "").isEmpty then pure #[] else rootModules ws
   let mut seeds : Array Json := #[]
   let mut seenSeeds : NameSet := {}
   for (_, mods) in targets do
@@ -779,6 +783,8 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     ("targets", Json.arr (targets.map (·.1))),
     ("seedModules", Json.arr seeds),
     ("rootModules", toJson (rootMods.map (·.name.toString))),
+    ("keptChecked", toJson (!noTargets)),
+    ("keptText", match keptText? with | none => Json.null | some s => toJson s),
     ("libs", Json.arr libs),
     ("exes", Json.arr exes),
     ("packages", Json.arr packages),

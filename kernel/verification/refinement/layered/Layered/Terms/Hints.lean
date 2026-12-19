@@ -14,8 +14,8 @@ Defines `HintMapsOK` and `HintChainsOK` for the mutable hint interners (`heads`,
   fast path).
 
 Proves preservation across `TermHints::default`, `TermHints::insert`, `TermHints::clear_all_if_above`,
-`TermHints::pop`, `Storage::rewind_loop`, `Interner::{freeze, fork_leased, retire, clear_local}`,
-and `Interner::entries` (`headsListed`).
+`TermHints::pop`, `Storage::rewind_loop`, `Interner::{freeze, fork_leased, retire, clear_local}`
+and shows that the snapshot cursor enumerates each visible head once.
 -/
 
 set_option autoImplicit false
@@ -481,90 +481,82 @@ theorem interner_freeze_spec {m m' : verified_interner.Interner U32 U32}
               rfl
           rw [hfound2]
 
-private theorem entries_cloned_loop1_val :
-    ∀ (iter : std.collections.hash.map.Iter U32 U32) (acc out : alloc.vec.Vec (U32 × U32)),
-      storage.producer.Map.entries_cloned_loop1 core.clone.CloneU32 core.clone.CloneU32 iter acc = ok out →
-      out.val = acc.val ++ iter.remaining := by
-  partial_induct storage.producer.Map.entries_cloned_loop1
-  intro loop ih iter acc out h
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  unfold std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next at hnext
-  cases hrem : iter.remaining with
-  | nil =>
-    rw [hrem] at hnext
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    cases Result.ok_injective h
-    simp
-  | cons p rest =>
-    rw [hrem] at hnext
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    simp only [bind_ok] at h
-    obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
-    have hacc1 : acc1.val = acc.val ++ [p] := vec_push_val hpush
-    rw [ih ⟨rest⟩ acc1 out h, hacc1, List.append_assoc]
-    rfl
+/-- Entries still visible to a snapshot. All tail keys shadow the base, even after
+the iterator has returned their values. -/
+noncomputable def hintEntries (it : verified_interner.LocalEntries U32 U32) : List (U32 × U32) :=
+  it.base.remaining.filter (fun p => !(it.tail.contents.lookup p.1).isSome) ++ it.remaining.remaining
 
-private theorem interner_entries_loop0_val (m : verified_interner.Interner U32 U32) :
-    ∀ (iter : alloc.vec.into_iter.IntoIter (U32 × U32)) (acc out : alloc.vec.Vec (U32 × U32)),
-      verified_interner.Interner.entries_loop0 U32.Insts.CoreHashHash core.cmp.EqU32 iter m acc = ok out →
-      out.val = acc.val ++ iter.val.filter (fun p => !(m.tail.contents.lookup p.1).isSome) := by
-  partial_induct verified_interner.Interner.entries_loop0
-  intro loop ih iter acc out h
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  unfold alloc.vec.into_iter.IteratorIntoIter.next at hnext
-  split at hnext
-  · rename_i hnil
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    cases Result.ok_injective h
-    simp [hnil]
-  · rename_i p rest hcons
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    rcases p with ⟨key, val⟩
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    rw [hm_contains_u32 key] at hb
+/-- Creating the iterator succeeds on each mutable hint map, whose base is local. -/
+theorem interner_local_entries_eq {m : verified_interner.Interner U32 U32} (hflat : m.base.flat = none) :
+    verified_interner.Interner.local_entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash m =
+      ok ⟨⟨KernelModel.mapOrder m.base.local⟩, m.tail, ⟨KernelModel.mapOrder m.tail⟩⟩ := by
+  simp only [verified_interner.Interner.local_entries, lift, alloc.sync.Arc.deref, storage.Map.local_entries,
+    hflat, core.option.Option.is_none, Option.isNone, massert, ↓reduceIte, bind_ok,
+    std.collections.hash.map.HashMap.iter]
+
+private theorem visible_base_next (it : verified_interner.LocalEntries U32 U32)
+    (xs : List (U32 × U32)) (out : _root_.Sum (std.collections.hash.map.Iter U32 U32)
+      (U32 × U32 × std.collections.hash.map.Iter U32 U32))
+    (run : verified_interner.LocalEntries.next_loop
+      U32.Insts.CoreHashHash core.cmp.EqU32 it ⟨xs⟩ = ok out) :
+    let visible := fun l : List (U32 × U32) => l.filter (fun p => !(it.tail.contents.lookup p.1).isSome)
+    match out with
+    | .inl rest => visible xs = [] ∧ rest.remaining = []
+    | .inr (k, v, rest) => visible xs = (k, v) :: visible rest.remaining := by
+  induction xs with
+  | nil =>
+    rw [verified_interner.LocalEntries.next_loop.eq_1] at run
+    simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
+      bind_ok] at run
+    cases Result.ok_injective run
+    exact ⟨rfl, rfl⟩
+  | cons p xs ih =>
+    rcases p with ⟨k, v⟩
+    rw [verified_interner.LocalEntries.next_loop.eq_1] at run
+    simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
+      bind_ok, Std.uncurry] at run
+    obtain ⟨b, hb, run⟩ := bind_eq_ok run
+    rw [hm_contains_u32 k] at hb
     cases Result.ok_injective hb
-    obtain ⟨acc1, hstep, h⟩ := bind_eq_ok h
-    rw [ih _ acc1 out h]
-    have hfilt : iter.val.filter (fun p => !(m.tail.contents.lookup p.1).isSome) =
-        ((key, val) :: rest).filter (fun p => !(m.tail.contents.lookup p.1).isSome) := by
-      rw [hcons]
-    rw [hfilt]
-    have hrest : (alloc.vec.Vec.from rest (by
-      have := iter.property; rw [hcons] at this; exact Nat.le_of_succ_le this)).val = rest :=
-      Slice.from_val rest _
-    cases hlk : m.tail.contents.lookup key with
-    | some v =>
-      simp only [hlk, Option.isSome_some, ↓reduceIte] at hstep
-      cases Result.ok_injective hstep
-      simp [hlk, hrest]
+    cases h : it.tail.contents.lookup k with
+    | some val =>
+      simp only [h, Option.isSome_some, ↓reduceIte] at run
+      specialize ih run
+      cases out <;> simpa only [List.filter_cons, h, Option.isSome_some, Bool.not_true, Bool.false_eq_true,
+        ↓reduceIte] using ih
     | none =>
-      simp only [hlk, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at hstep
-      have hacc1 : acc1.val = acc.val ++ [(key, val)] := vec_push_val hstep
-      rw [hacc1]
-      simp [hlk, hrest, List.append_assoc]
+      simp only [h, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at run
+      cases Result.ok_injective run
+      simp [h]
 
-private theorem interner_entries_loop1_val :
-    ∀ (iter : std.collections.hash.map.Iter U32 U32) (acc out : alloc.vec.Vec (U32 × U32)),
-      verified_interner.Interner.entries_loop1 core.clone.CloneU32 core.clone.CloneU32 iter acc = ok out →
-      out.val = acc.val ++ iter.remaining := by
-  partial_induct verified_interner.Interner.entries_loop1
-  intro loop ih iter acc out h
-  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  unfold std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next at hnext
-  cases hrem : iter.remaining with
-  | nil =>
-    rw [hrem] at hnext
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    cases Result.ok_injective h
-    simp
-  | cons p rest =>
-    rw [hrem] at hnext
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    simp only [bind_ok] at h
-    obtain ⟨acc1, hpush, h⟩ := bind_eq_ok h
-    have hacc1 : acc1.val = acc.val ++ [p] := vec_push_val hpush
-    rw [ih ⟨rest⟩ acc1 out h, hacc1, List.append_assoc]
-    rfl
+theorem hintEntries_next {it rest : verified_interner.LocalEntries U32 U32} {item : Option (U32 × U32)}
+    (run : verified_interner.LocalEntries.next
+      U32.Insts.CoreHashHash core.cmp.EqU32 core.marker.CopyU32 core.marker.CopyU32 it = ok (item, rest)) :
+    hintEntries it = match item with
+    | none => []
+    | some p => p :: hintEntries rest := by
+  unfold verified_interner.LocalEntries.next at run
+  obtain ⟨out, step, run⟩ := bind_eq_ok run
+  have spec := visible_base_next it it.base.remaining out step
+  cases out with
+  | inr row =>
+    rcases row with ⟨k, v, base⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+    simp only [hintEntries, spec, List.cons_append]
+  | inl base =>
+    obtain ⟨empty, last⟩ := spec
+    cases tail : it.remaining.remaining with
+    | nil =>
+      simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
+        tail, bind_ok] at run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      simp only [hintEntries, empty, tail, List.nil_append]
+    | cons p ps =>
+      simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
+        tail, bind_ok] at run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
+      simp only [hintEntries, empty, last, tail, List.filter_nil, List.nil_append]
 
 private theorem lookup_of_mem_entries {m : KernelModel.FiniteMap U32 U32} {p : U32 × U32}
     (hp : p ∈ m.entries) : m.lookup p.1 = some p.2 := by
@@ -581,42 +573,22 @@ private theorem lookup_of_mem_entries {m : KernelModel.FiniteMap U32 U32} {p : U
     convert congrArg (Option.map Prod.snd) hf
     rfl
 
-theorem interner_entries_spec {m : verified_interner.Interner U32 U32}
-    (hflat : m.base.flat = none) {v : alloc.vec.Vec (U32 × U32)}
-    (h : verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord m = ok v) :
-    (v.val.map Prod.fst).Nodup ∧ ∀ e ∈ v.val, hintGet m e.1 = ok (some e.2) := by
-  unfold verified_interner.Interner.entries at h
-  simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
-  obtain ⟨v0, hv0, h⟩ := bind_eq_ok h
-  obtain ⟨it0, hit0, h⟩ := bind_eq_ok h
-  obtain ⟨e0, he0, h⟩ := bind_eq_ok h
-  obtain ⟨it1, hit1, h⟩ := bind_eq_ok h
-  have hv0val : v0.val = KernelModel.mapOrder m.base.local := by
-    unfold storage.producer.Map.entries_cloned at hv0
-    obtain ⟨_, -, hv0⟩ := bind_eq_ok hv0
-    rw [hflat] at hv0
-    simp only [bind_ok] at hv0
-    obtain ⟨itB, hitB, hv0⟩ := bind_eq_ok hv0
-    unfold SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter
-      std.collections.hash.map.HashMap.iter at hitB
-    cases Result.ok_injective hitB
-    have hl := entries_cloned_loop1_val _ _ _ hv0
-    simpa [alloc.vec.Vec.with_capacity] using hl
-  unfold alloc.vec.IntoIteratorVec.into_iter at hit0
-  cases Result.ok_injective hit0
-  unfold SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter
-    std.collections.hash.map.HashMap.iter at hit1
-  cases Result.ok_injective hit1
-  have he0val : e0.val = (KernelModel.mapOrder m.base.local).filter
-      (fun p => !(m.tail.contents.lookup p.1).isSome) := by
-    have hl := interner_entries_loop0_val m _ _ _ he0
-    simpa [hv0val, alloc.vec.Vec.new] using hl
-  have hvval : v.val = (KernelModel.mapOrder m.base.local).filter
+theorem interner_local_entries_spec {m : verified_interner.Interner U32 U32}
+    {v : verified_interner.LocalEntries U32 U32}
+    (h : verified_interner.Interner.local_entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash m = ok v) :
+    ((hintEntries v).map Prod.fst).Nodup ∧ ∀ e ∈ hintEntries v, hintGet m e.1 = ok (some e.2) := by
+  have hflat : m.base.flat = none := by
+    cases hf : m.base.flat with
+    | none => rfl
+    | some f =>
+      simp [verified_interner.Interner.local_entries, lift, alloc.sync.Arc.deref,
+        storage.Map.local_entries, hf, core.option.Option.is_none, massert] at h
+  have hvval : hintEntries v = (KernelModel.mapOrder m.base.local).filter
       (fun p => !(m.tail.contents.lookup p.1).isSome) ++ KernelModel.mapOrder m.tail := by
-    have hl := interner_entries_loop1_val _ _ _ h
-    simpa [he0val] using hl
+    rw [interner_local_entries_eq hflat] at h
+    cases Result.ok_injective h
+    rfl
   have hpermB := KernelModel.mapOrder_perm m.base.local
   have hpermT := KernelModel.mapOrder_perm m.tail
   have hndB : ((KernelModel.mapOrder m.base.local).map Prod.fst).Nodup :=
@@ -1961,13 +1933,6 @@ theorem HintChainsOK.headsInj {s : scope_backend.Storage} (h : HintChainsOK s) :
       hintGet s.hints.heads k' = ok (some x) → k = k' := fun k k' x h1 h2 => by
   rw [interner_get_eq h.headsFlat] at h1 h2
   exact h.maps.headsInj k k' x (Result.ok_injective h1) (Result.ok_injective h2)
-
-theorem HintChainsOK.headsListed {s : scope_backend.Storage} (h : HintChainsOK s) :
-    ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-        PairU32U32.Insts.Leap_kernelStoragePageRecord s.hints.heads = ok v →
-      (v.val.map Prod.fst).Nodup ∧ ∀ e ∈ v.val, hintGet s.hints.heads e.1 = ok (some e.2) :=
-  fun _ hv => interner_entries_spec h.headsFlat hv
 
 /-! ### 5. Establishment and preservation across every `Storage` operation -/
 

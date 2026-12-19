@@ -845,7 +845,7 @@ private theorem InputSamePages.repPacked {s out : parse.Input} {rows : U32 → O
   · have hints : out.t.scope.hints = s.t.scope.hints := by rw [frame.scope.shape]
     simpa only [HintIndexOK, hints, terms.termLen, names.len] using p.hintsOK
   · have h := hs.store.hints
-    exact ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
+    exact ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj⟩
 
 private theorem trimDisplayRead {s out : parse.Input} {rows : U32 → Option env.Decl}
     (frame : InputSamePages s out) (p : RepPacked s rows) :

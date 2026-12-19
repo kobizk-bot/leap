@@ -1,7 +1,7 @@
 module
 
-public meta import CompPoly.Bivariate.Kronecker
-public import CompPoly.Bivariate.Kronecker
+public meta import CompPoly.Bivariate.Bytes
+public import CompPoly.Bivariate.Bytes
 
 public section
 

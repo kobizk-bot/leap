@@ -333,6 +333,66 @@ mod tests {
         assert_eq!(input.t.node(sort), first);
         assert_ne!(input.t.node(bound), second);
     }
+
+    #[test]
+    fn hint_sections_match_full_sort_with_shadowed_and_packed_heads() {
+        use crate::{hint_index, verified_node_eq::fingerprint};
+
+        let sort = Node::Sort(0);
+        let tag = fingerprint(&sort) as u32;
+        let bound = Node::Bound(tag.wrapping_sub(fingerprint(&Node::Bound(0)) as u32));
+        assert_eq!(fingerprint(&bound) as u32, tag);
+        assert_ne!(fingerprint(&bound), fingerprint(&sort));
+
+        // Put the older collision in the mutable base or the separate image index.
+        for packed in [false, true] {
+            let mut input = Input::new(NonZeroUsize::MIN);
+            let first = input.t.node(sort.clone());
+            let other = input.t.node(Node::Bound(7));
+            input.t.freeze();
+            if packed {
+                input = from_image(encoded(&input), NonZeroUsize::MIN).unwrap();
+            }
+            let (fork, lease) = input.t.fork_leased();
+            let before = encoded(&input);
+            let checkpoint = input.t.checkpoint();
+            let second = input.t.node(bound.clone());
+            assert_ne!(first, second);
+            input.t.node(Node::App(other, second));
+            let unhinted = input.t.import_node_with_hints(Node::Bound(9), false);
+
+            let nodes = input.t.node_len() as u32;
+            let names = input.env.names().len() as u32;
+            let entries = (0..nodes).filter(|&id| id != unhinted).map(|id| {
+                let node = input.t.unpack(id);
+                (hint_index::key(&node, nodes, names).unwrap(), fingerprint(&node), id)
+            }).collect();
+            let (directory, records) = hint_index::build(entries, hint_index::keys(nodes, names));
+            let image = encoded(&input);
+            assert_eq!(image.u32s(HINTS), records);
+            assert_eq!(image.u32s(HINT_TABLE), directory);
+
+            // Popping the collision restores the same ID in the tail and in the shared base.
+            input.t.rewind(checkpoint);
+            let restored = encoded(&input);
+            assert_eq!(restored.u32s(HINTS), before.u32s(HINTS));
+            assert_eq!(restored.u32s(HINT_TABLE), before.u32s(HINT_TABLE));
+            if !packed {
+                assert_eq!(input.t.hints.heads.get_local(&tag), Some(&first));
+                let mut heads = input.t.hints.heads.local_entries();
+                let mut restored_heads = Vec::new();
+                while let Some((key, id)) = heads.next() {
+                    if key == tag {
+                        restored_heads.push(id);
+                    }
+                }
+                assert_eq!(restored_heads, [first]);
+            }
+            drop(fork);
+            input.t.retire(lease);
+        }
+    }
+
     #[test]
     fn the_hint_index_finds_the_nodes_hash_consing_found() {
         use crate::verified_node_eq::fingerprint;

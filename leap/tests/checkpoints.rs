@@ -324,6 +324,21 @@ fn scratch() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").expect("home directory")).join("code/leap-scratch")
 }
 
+/// The toolchain set this checkout's revision reads (`deps/leap/KEY`, KEY `bench/leapmeta-key.py dir HEAD`'s), which
+/// every fixture build runs on (`LEAP_TOOLCHAIN`), not the machine's installed one, which another revision's job may
+/// have linked to its own.
+fn toolchain_set() -> PathBuf {
+    static SET: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SET.get_or_init(|| {
+        let key_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bench/leapmeta-key.py");
+        let key = Command::new("python3").args(["-B", key_script.to_str().unwrap(), "dir", "HEAD"]).output().unwrap();
+        assert!(key.status.success(), "{}", String::from_utf8_lossy(&key.stderr));
+        let set = scratch().join("deps/leap").join(String::from_utf8_lossy(&key.stdout).trim());
+        assert!(set.join("modules.txt").is_file(), "{}", set.display());
+        set
+    }).clone()
+}
+
 /// A project of the fixture modules `files`, in import order, on the dependencies' pinned data, each fixture module
 /// compared with stock's compile of its source.
 fn fixture(files: &[(&str, &str)]) -> Project {
@@ -367,6 +382,7 @@ fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, 
         .arg(out)
         .arg(target)
         .env("LEAP_LEAN_PATH", project.lean_path(&scratch))
+        .env("LEAP_TOOLCHAIN", toolchain_set())
         .env("LEAP_BUILD_CACHE", run_cache())
         // One lane, unless the test asks for lanes.
         .env("LEAP_BUILD_LANES", "1");
