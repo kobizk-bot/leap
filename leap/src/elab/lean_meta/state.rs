@@ -300,6 +300,9 @@ pub(super) struct LocalContexts {
     converted_step: FxHashMap<(Option<usize>, u32, crate::name::Name, crate::expr::BI), usize>,
     converted_ctx: FxHashMap<u32, Option<usize>>,
     insts_of: FxHashMap<u32, Obj<Array<lean::LocalInstance>>>,
+    /// `ctx_of.len()` and `matched.len()` after the last mid-command sweep.
+    collected_at: usize,
+    matched_collected_at: usize,
 }
 
 pub struct Sync<C: Core> {
@@ -771,6 +774,46 @@ impl<C: Core> Sync<C> {
         });
     }
 
+    /// Sweep unreferenced Lean-side local-context caches once they have doubled since the last sweep.
+    fn maybe_collect_locals(&mut self) {
+        let threshold = self.locals.collected_at.saturating_mul(2).max(4096);
+        let matched_threshold = self.locals.matched_collected_at.saturating_mul(2).max(16384);
+        if self.locals.ctx_of.len() >= threshold || self.locals.matched.len() >= matched_threshold {
+            self.collect_locals();
+        }
+    }
+
+    /// Release unreferenced Lean `LocalContext` entries from `ctx_of` / `by_last_slot` and unreferenced
+    /// `LocalDecl` values from `matched` when nothing outside those maps (nor `lctx_of` / `converted`)
+    /// holds them. Direct address lookups in `ctx_of` and pointer-identity matches on `matched` values
+    /// cannot miss once sole-referenced (a dropped `by_last_slot` prefix falls back to ordinary
+    /// conversion), while engine-keyed caches (`lctx_of`, `converted`, `insts_of`) stay hot.
+    fn collect_locals(&mut self) {
+        // Drop unreferenced metavariable contexts first so dead `MetavarDecl.lctx` fields release their references.
+        self.collect_versions();
+        self.locals.ctx_of.retain(|_, (l, _)| !l.borrow().erase().is_sole_reference());
+        let ctx_of = &self.locals.ctx_of;
+        self.locals.by_last_slot.retain(|_, addrs| {
+            addrs.retain(|a| ctx_of.contains_key(a));
+            !addrs.is_empty()
+        });
+        // Sweep `matched` last so declarations freed by dropping dead `ctx_of` entries above are reclaimed too.
+        self.locals.matched.retain(|_, d| !d.borrow().erase().is_sole_reference());
+
+        fn shrink_map<K: Eq + std::hash::Hash, V>(m: &mut FxHashMap<K, V>) {
+            let floor = m.len().max(1024);
+            if m.capacity() > floor.saturating_mul(4) {
+                m.shrink_to(floor);
+            }
+        }
+        shrink_map(&mut self.locals.ctx_of);
+        shrink_map(&mut self.locals.by_last_slot);
+        shrink_map(&mut self.locals.matched);
+
+        self.locals.collected_at = self.locals.ctx_of.len();
+        self.locals.matched_collected_at = self.locals.matched.len();
+    }
+
     /// Forget everything of the declaration.
     pub fn end_declaration(&mut self) {
         debug_assert!(self.runs.is_empty(), "a native simp run's callback context outlives its run");
@@ -790,6 +833,8 @@ impl<C: Core> Sync<C> {
         crate::shared::clear_map(&mut self.locals.ctx_of);
         crate::shared::clear_map(&mut self.locals.by_last_slot);
         crate::shared::clear_map(&mut self.locals.alternatives);
+        self.locals.collected_at = 0;
+        self.locals.matched_collected_at = 0;
         self.active_ctx_alts = None;
         self.active_rc_alts = None;
         self.callbacks.entries.clear();
@@ -1268,7 +1313,9 @@ pub(super) fn whnf_ctx<'a, C: Core>(
     }
     let mut decls: Vec<_> = decls.into_iter().collect();
     decls.sort_unstable_by_key(|&(i, _)| i);
-    convert_ctx(rt, l, &decls.into_iter().map(|(_, d)| d).collect::<Vec<_>>())
+    let c = convert_ctx(rt, l, &decls.into_iter().map(|(_, d)| d).collect::<Vec<_>>())?;
+    rt.host.sync.maybe_collect_locals();
+    Ok(c)
 }
 
 /// The engine context of a Lean `LocalContext`: its variables in Lean's order, those Lean added becoming the
@@ -1298,6 +1345,7 @@ pub fn to_ctx_typed<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalCon
         None => convert_ctx(rt, l, &slot_decls(&slots))?,
     };
     rt.host.sync.cache_context(l, c);
+    rt.host.sync.maybe_collect_locals();
     Ok(c)
 }
 /// An ID with several declarations names the one of engine context `c`.

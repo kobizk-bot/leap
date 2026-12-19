@@ -82,7 +82,7 @@ impl<C: Core> Elab<C> {
         let type_stx = self.view_type_syntax(view);
         let ((ps, mut ty), autos) = self.with_auto_bound(|me| me.elab_binders_then(binders.args(), |me, ps| {
             let ctx = me.m.lctx();
-            let (mut ty, indices) = me.with_auto_bound(|me| {
+            let (ty, indices) = me.with_auto_bound(|me| {
                 let ty = if let Some(t) = &type_stx {
                     me.elab_type(t)?
                 } else {
@@ -94,8 +94,8 @@ impl<C: Core> Elab<C> {
                 me.synthesize(Postpone::No)?;
                 Ok(me.m.instantiate_mvars(ty))
             })?;
-            let indices = me.add_auto_bound(indices, Vec::new(), std::slice::from_mut(&mut ty))?;
-            let ty = me.m.mk_forall(&indices, ty)?;
+            let indices = me.collect_auto_bound(indices, Vec::new())?;
+            let ty = me.mk_forall_bound(&indices, ty, false)?;
             me.m.set_lctx(ctx);
             Ok((ps, ty))
         }))?;
