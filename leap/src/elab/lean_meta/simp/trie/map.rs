@@ -493,6 +493,41 @@ lean_rt::prim! {
     }
 }
 
+#[inline]
+fn name_in_phm(names: Ref<lean::PersistentHashMap<lean::Name, Any>>, name: Ref<lean::Name>) -> bool {
+    phm::phm_find(names, name.hash(), |k| Ok::<_, Infallible>(k.eq(name)))
+        .unwrap_or_else(|never| match never {})
+        .is_some()
+}
+
+lean_rt::prim! {
+    /// `Lean.Meta.SimpLemmaNames.contains`.
+    fn simp_lemma_names_contains[C: Core](rt: H<C>) for lean_rt::overrides::SimpLemmaNamesContains => (names, origin) -> bool {
+        decl_keyed_origin_contains(rt, names, origin)
+    }
+}
+
+lean_rt::prim! {
+    /// `Lean.Meta.SimpTheorems.isLemma`.
+    fn simp_theorems_is_lemma[C: Core](rt: H<C>) for lean_rt::overrides::SimpTheoremsIsLemma => (thms, origin) -> bool {
+        decl_keyed_origin_contains(rt, thms.lemma_names(), origin)
+    }
+}
+
+lean_rt::prim! {
+    /// `Lean.Meta.SimpTheorems.isDeclToUnfold`.
+    fn simp_theorems_is_decl_to_unfold[C: Core](_rt: H<C>) for lean_rt::overrides::SimpTheoremsIsDeclToUnfold => (thms, decl_name) -> bool {
+        Ok(name_in_phm(thms.to_unfold(), decl_name))
+    }
+}
+
+lean_rt::prim! {
+    /// `Lean.Meta.SimpTheorems.isLetDeclToUnfold`.
+    fn simp_theorems_is_let_decl_to_unfold[C: Core](_rt: H<C>) for lean_rt::overrides::SimpTheoremsIsLetDeclToUnfold => (thms, fvar_id) -> bool {
+        Ok(name_in_phm(thms.to_unfold(), fvar_id))
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(add_instance::<C>());
     rt.over_sig(add_imported_instance::<C>());
@@ -502,6 +537,10 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(alter_simproc::<C>());
     rt.over_sig(add_theorem::<C>());
     rt.over_sig(add_entry::<C>());
+    rt.over_sig(simp_lemma_names_contains::<C>());
+    rt.over_sig(simp_theorems_is_lemma::<C>());
+    rt.over_sig(simp_theorems_is_decl_to_unfold::<C>());
+    rt.over_sig(simp_theorems_is_let_decl_to_unfold::<C>());
 }
 
 #[cfg(test)]
