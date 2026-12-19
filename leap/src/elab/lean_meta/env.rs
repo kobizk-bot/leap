@@ -8525,7 +8525,7 @@ fn fn_returns_ok_param<C: Core>(rt: &Rt<H<C>>, f: u32, ar: usize, alpha_pos: usi
         return false;
     }
     let func = &rt.fns[idx];
-    if func.host || func.kind.as_prim().is_some() {
+    if func.host || !matches!(func.kind, lean_rt::interp::Kind::Ir) {
         return false;
     }
     let Some(head) = func.head.as_ref() else { return false };
@@ -16338,6 +16338,22 @@ mod import_tests {
                 let (slow, slow_p) = scoped_state(rt, ext_obj.borrow(), descr_obj.borrow(), ctx.borrow(), target, |_, _, _| Ok(arr)).unwrap();
                 assert_eq!(matches!(fast_p, ImportPurity::Pure), matches!(slow_p, ImportPurity::Pure));
                 assert!(same(fast.ref_handle(), slow.ref_handle()), "fast scoped_state must match generic decode");
+
+                // A redirected `_redArg` (`Kind::Expand` with `host == false`) must be rejected even if its
+                // retained IR body looks like an identity.
+                let [_, csimp_decode, _] = scoped_globals(rt, descr_obj.borrow()).expect("CSimp.ext globals");
+                let csimp_decode = csimp_decode.to_owned();
+                let (decode_f, _, _) = csimp_decode.borrow().closure_info().expect("CSimp.ext decode closure");
+                let prev_kind = std::mem::replace(
+                    &mut rt.fns[decode_f as usize].kind,
+                    lean_rt::interp::Kind::Expand(0),
+                );
+                let prev_host = std::mem::replace(&mut rt.fns[decode_f as usize].host, false);
+                let rejected = !is_identity_import_m_decode(rt, csimp_decode.borrow());
+                rt.fns[decode_f as usize].kind = prev_kind;
+                rt.fns[decode_f as usize].host = prev_host;
+                assert!(rejected, "Kind::Expand with host == false must not be certified as identity");
+                assert!(is_identity_import_m_decode(rt, csimp_decode.borrow()));
             })
             .unwrap()
             .join()
