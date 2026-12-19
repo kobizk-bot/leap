@@ -4198,6 +4198,12 @@ impl<C: Core> Elab<C> {
             super::lean_meta::LeanMethod::DoneSame => return Ok(Step::Done(SRes::same(e))),
             super::lean_meta::LeanMethod::Custom(f) => return self.lean_meta_method(&f, ctx, e, true),
         }
+        // `Meta.unfold`, `Split.simpMatch`, `Split.simpIfTarget`, and `Eqns.normalizeEqn` construct
+        // `Simp.Methods` without overriding `dpost`, which defaults to `fun e => return .done e`
+        // (short-circuiting `dsimpReduce` just as `simp_post` short-circuits `postDefault`).
+        if ctx.unfold_pre.is_some_and(|u| !matches!(u, UnfoldPre::MatcherPushArg)) {
+            return Ok(Step::Done(SRes::same(e)));
+        }
         if let Some(r) = self.rewrite(ctx, e, true, true)? {
             return Ok(Step::Visit(r));
         }
@@ -6159,7 +6165,47 @@ mod rewrite_tests {
         let r_nondep = el.simp(&mut ctx_rw, nondep_proj).unwrap();
         let expected_nondep = el.m.st.mk(E::Proj(ops_n, ProjIndex::Small(0), other_ops_c));
         assert_eq!(r_nondep.expr, expected_nondep);
-        assert!(r_nondep.proof.is_some());
+        let proof = r_nondep.proof.expect("expected Eq.ndrec proof for non-dependent projection");
+        assert_eq!(el.m.st_ref().const_name(el.m.st_ref().app_fn(proof)), Some(eq_ndrec_n));
+        assert!(el.m.is_type_correct(proof), "expected Eq.ndrec proof to type-check");
+    }
+
+    /// `dsimp_post` returns `.done` for `UnfoldPre` passes (other than `MatcherPushArg`), matching
+    /// Lean's `Simp.Methods.dpost` default so `Eqns.normalizeEqn` does not run `dsimpReduce` and
+    /// fold raw kernel `Nat` literals into `OfNat.ofNat`.
+    #[test]
+    fn dsimp_post_returns_done_for_unfold_pre_without_folding_raw_nat_lits() {
+        let mut st = Store::empty();
+        let (nat_n, f_n, of_nat_n, inst_n) = (
+            st.names.of("Nat"),
+            st.names.of("f"),
+            st.names.of("OfNat.ofNat"),
+            st.names.of("instOfNatNat"),
+        );
+        let one = st.lv.one();
+        let type0 = st.sort(one);
+        let nat_e = st.cnst(nat_n, &[]);
+        let f_ty = st.pi(Name::ANON, BI::Default, nat_e, nat_e);
+        let decls = vec![
+            Const { name: nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false },
+            Const { name: f_n, lparams: vec![], ty: f_ty, kind: Kind::Axiom, unsafe_: false },
+            Const { name: of_nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false },
+            Const { name: inst_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false },
+        ];
+        let mut el = Elab::new(Meta::new(st, Env::new(decls), Default::default()));
+        let f_c = el.m.st.cnst(f_n, &[]);
+        let raw_zero = el.m.st.nat_lit(0);
+        let term = el.m.st.app(f_c, raw_zero);
+
+        let mut eqn_ctx = SimpCtx::new(Vec::new(), SimpCfg { dsimp: true, eta_struct: 2, congr_consts: false, ..SimpCfg::neutral() });
+        eqn_ctx.unfold_pre = Some(UnfoldPre::Eqn);
+        assert_eq!(el.dsimp(&mut eqn_ctx, term).unwrap(), term);
+
+        let mut default_ctx = SimpCtx::new(Vec::new(), SimpCfg::default());
+        let folded = el.dsimp(&mut default_ctx, term).unwrap();
+        let folded_zero = el.mk_nat_lit_expr(0);
+        let expected_folded = el.m.st.app(f_c, folded_zero);
+        assert_eq!(folded, expected_folded);
     }
 }
 
