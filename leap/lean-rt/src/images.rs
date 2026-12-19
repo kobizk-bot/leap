@@ -21,6 +21,9 @@ pub struct Module {
     /// its private `.olean` part (or, outside the module system, the IR's own `.olean`), once loaded.
     ir_olean: OnceLock<Region>,
     ir_provided: bool,
+    /// Whether `ir` is an actual separate `.ir` / artifact IR part (true for provided artifact IR or a search-path
+    /// `.ir` file; false when the search path fell back to `.olean`, e.g. non-module or `writeIR := false`).
+    pub has_ir_part: bool,
 }
 
 // SAFETY: names are made persistent at import, region mappings live for the process, and
@@ -329,18 +332,18 @@ impl Images {
         let mut modules = Vec::new();
         let mut seen = NameSet::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
-        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<[Region; 3]>, bool)>);
+        type Image = (Region, Option<Region>, PathBuf, bool, Option<([Region; 3], Option<[Region; 3]>, bool)>);
         let mut stack: Vec<(Ref<'static, crate::views::Name>, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
-            let (ir, ir_sig, path, olean) = match img {
+            let (ir, ir_sig, path, has_ir_part, olean) = match img {
                 Some(x) => x,
                 None => {
                     if !seen.insert(NameKey::of(n)) {
                         continue;
                     }
                     let given = provided(&crate::name::to_string(n));
-                    let (ir, ir_sig, path) = match given.as_ref().and_then(|p| p.ir.map(|ir| (ir, p.path.clone()))) {
-                        Some((ir, path)) => (ir, None, path),
+                    let (ir, ir_sig, path, has_ir_part) = match given.as_ref().and_then(|p| p.ir.map(|ir| (ir, p.path.clone()))) {
+                        Some((ir, path)) => (ir, None, path, true),
                         None => {
                             let Some(path) = self.locate(n) else {
                                 return Err(region::Error::Format(format!("module {} not found", crate::name::to_string(n))));
@@ -349,13 +352,13 @@ impl Images {
                             let ir_path = path.with_extension("ir");
                             if ir_path.exists() {
                                 let sig = region::read(&path.with_extension("ir.sig"), &[])?;
-                                (region::read(&ir_path, &[sig])?, Some(sig), path)
+                                (region::read(&ir_path, &[sig])?, Some(sig), path, true)
                             } else {
-                                (region::read(&path.with_extension("olean"), &[])?, None, path)
+                                (region::read(&path.with_extension("olean"), &[])?, None, path, false)
                             }
                         }
                     };
-                    (ir, ir_sig, path, given.map(|p| (p.olean, p.cold_olean, p.ir.is_some())))
+                    (ir, ir_sig, path, has_ir_part, given.map(|p| (p.olean, p.cold_olean, p.ir.is_some())))
                 }
             };
             let imports = ir.root().field(module_data::IMPORTS);
@@ -364,7 +367,7 @@ impl Images {
                 (!seen.contains(&NameRef(m))).then_some((i + 1, m))
             });
             if let Some((next, m)) = next_import {
-                stack.push((n, Some((ir, ir_sig, path, olean)), next));
+                stack.push((n, Some((ir, ir_sig, path, has_ir_part, olean)), next));
                 stack.push((m, None, 0));
             } else {
                 let n = n.lasting();
@@ -373,7 +376,7 @@ impl Images {
                     Some((parts, cold, _)) => (OnceLock::from(parts), cold),
                     None => (OnceLock::new(), None),
                 };
-                modules.push(Module { name: n, ir, ir_sig, olean, cold_olean, path, ir_olean: OnceLock::new(), ir_provided });
+                modules.push(Module { name: n, ir, ir_sig, olean, cold_olean, path, ir_olean: OnceLock::new(), ir_provided, has_ir_part });
             }
         }
         Ok(modules)
