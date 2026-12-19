@@ -74,8 +74,10 @@ start=$SECONDS
 mkdir "${dir}2"
 tar -C "$dir" --exclude=./.lake/build --exclude='./.lake/packages/*/.lake' -cf - . | tar -C "${dir}2" -xf -
 dir=${dir}2
-# Twice: the first build there verifies the dependencies' path-scoped entries and makes the whole dependency set only
-# after it compiles, the second derives that set's snapshot and startup caches, as a user's next build does.
+# There `@NAME` first, whose modules outside MODULE's imports get their second-path builds too, then the workspace's
+# module twice: the first build there verifies the dependencies' path-scoped entries and makes the whole dependency set
+# only after it compiles, the second derives that set's snapshot and startup caches, as a user's next build does.
+(cd "$dir" && "$leap" build "@$name") >> "$log" 2>&1 || { echo "release/cache-package.sh: $name did not build again ($log)" >&2; exit 4; }
 for _ in 1 2; do
   printf '\n' >> "$dir/Cache.lean"
   (cd "$dir" && "$leap" build) >> "$log" 2>&1 ||
