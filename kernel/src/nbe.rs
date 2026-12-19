@@ -1695,14 +1695,14 @@ impl<'v, 'a> View<'v, 'a> {
         matches!(self.val(v), Val::Pi(..) | Val::LamType(..))
     }
 
-    fn reducible(self, mut v: V) -> bool {
+    fn reducible(self, context: &crate::synthetic::Context, mut v: V) -> bool {
         loop {
             match self.val(v) {
+                Val::Neutral(Head::Const(n, _, Class::Definition), sp) => {
+                    return !context.is_opaque_def(n) || (self.spine_len(sp) == 2 && context.is_hidden_native(n));
+                }
                 Val::Neutral(Head::Const(_, _, c), _) => {
-                    return matches!(
-                        c,
-                        Class::Definition | Class::Recursor | Class::QuotLift | Class::QuotInd
-                    );
+                    return matches!(c, Class::Recursor | Class::QuotLift | Class::QuotInd);
                 }
                 Val::Neutral(Head::Local(id), _) => {
                     return self.s.locals[id as usize].value.is_some();
@@ -1720,11 +1720,9 @@ impl<'v, 'a> View<'v, 'a> {
         )
     }
 
-    fn is_definition(self, v: V) -> bool {
-        matches!(
-            self.val(v),
-            Val::Neutral(Head::Const(_, _, Class::Definition), _)
-        )
+    fn is_definition(self, context: &crate::synthetic::Context, v: V) -> bool {
+        matches!(self.val(v), Val::Neutral(Head::Const(n, _, Class::Definition), sp)
+            if !context.is_opaque_def(n) || (self.spine_len(sp) == 2 && context.is_hidden_native(n)))
     }
 
     /// Whether `v` is an application of a recursor or a quotient eliminator.
@@ -1740,10 +1738,10 @@ impl<'v, 'a> View<'v, 'a> {
 
     /// Whether `v` is a let-bound local or a projection out of a reducible term,
     /// which reduce before any comparison of heads.
-    fn reduces_first(self, v: V) -> bool {
+    fn reduces_first(self, context: &crate::synthetic::Context, v: V) -> bool {
         match self.val(v) {
-            Val::Neutral(Head::Local(_), _) => self.reducible(v),
-            Val::Neutral(Head::Proj(_, _, s), _) => self.reducible(s),
+            Val::Neutral(Head::Local(_), _) => self.reducible(context, v),
+            Val::Neutral(Head::Proj(_, _, s), _) => self.reducible(context, s),
             _ => false,
         }
     }
@@ -1813,10 +1811,13 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    fn delta_rank(self, v: V) -> (u8, u32) {
+    fn delta_rank(self, context: &crate::synthetic::Context, v: V) -> (u8, u32) {
         let Val::Neutral(Head::Const(n, _, Class::Definition), _) = self.val(v) else {
             return (0, 0);
         };
+        if context.is_opaque_def(n) {
+            return (0, 0);
+        }
         if !self.decl_meta.is_empty() {
             let m = self.decl_meta[n as usize];
             return ((m.flags >> 2) & 3, m.height);
@@ -2029,68 +2030,6 @@ impl<'a> Engine<'a> {
             env: self.env,
             known: &self.known,
         }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn reducible_masked(&self, mut v: V) -> bool {
-        let view = self.view();
-        loop {
-            match view.val(v) {
-                Val::Neutral(Head::Const(n, _, c), sp) => {
-                    return match c {
-                        Class::Definition => {
-                            !self.context.is_opaque_def(n)
-                                || (view.spine_len(sp) == 2
-                                    && crate::native::Op::of(view.name(n)).is_some())
-                        }
-                        Class::Recursor | Class::QuotLift | Class::QuotInd => true,
-                        _ => false,
-                    };
-                }
-                Val::Neutral(Head::Local(id), _) => {
-                    return view.s.locals[id as usize].value.is_some();
-                }
-                Val::Neutral(Head::Proj(_, _, s), _) => v = s,
-                _ => return false,
-            }
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn is_definition_masked(&self, v: V) -> bool {
-        let view = self.view();
-        match view.val(v) {
-            Val::Neutral(Head::Const(n, _, Class::Definition), sp) => {
-                !self.context.is_opaque_def(n)
-                    || (view.spine_len(sp) == 2 && crate::native::Op::of(view.name(n)).is_some())
-            }
-            _ => false,
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn reduces_first_masked(&self, v: V) -> bool {
-        match self.view().val(v) {
-            Val::Neutral(Head::Local(_), _) => self.reducible_masked(v),
-            Val::Neutral(Head::Proj(_, _, s), _) => self.reducible_masked(s),
-            _ => false,
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn delta_rank_masked(&self, v: V) -> (u8, u32) {
-        let view = self.view();
-        let Val::Neutral(Head::Const(n, _, Class::Definition), _) = view.val(v) else {
-            return (0, 0);
-        };
-        if self.context.is_opaque_def(n) {
-            return (0, 0);
-        }
-        view.delta_rank(v)
     }
 
     #[cold]
@@ -6357,15 +6296,9 @@ impl<'a> Engine<'a> {
         if self.view().nat_zero(x) && self.view().nat_zero(y) {
             return Ok(Step::Done(true));
         }
-        let masked = self.context.has_opaque();
         let neutrals =
             matches!(self.view().val(x), Val::Neutral(..)) && matches!(self.view().val(y), Val::Neutral(..));
-        let rx = if masked {
-            self.reducible_masked(x)
-        } else {
-            self.view().reducible(x)
-        };
-        if neutrals && !rx {
+        if neutrals && !self.view().reducible(self.context, x) {
             if self.same_head(x, y) && self.conv_spines(x, y)? {
                 return Ok(Step::Done(true));
             }
@@ -6383,14 +6316,7 @@ impl<'a> Engine<'a> {
                 return Ok(Step::Done(true));
             }
         }
-        let ry = if rx {
-            true
-        } else if masked {
-            self.reducible_masked(y)
-        } else {
-            self.view().reducible(y)
-        };
-        if ry {
+        if self.view().reducible(self.context, x) || self.view().reducible(self.context, y) {
             return self.conv_delta(x, y);
         }
         self.conv_cold(x, y)
@@ -6644,15 +6570,14 @@ impl<'a> Engine<'a> {
     }
 
     fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
-        let masked = self.context.has_opaque();
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
-        if (if masked { self.reduces_first_masked(x) } else { self.view().reduces_first(x) })
+        if self.view().reduces_first(self.context, x)
             && let Some(r) = self.step(x, false)?
         {
             return Ok(Step::Next(r, y));
         }
-        if (if masked { self.reduces_first_masked(y) } else { self.view().reduces_first(y) })
+        if self.view().reduces_first(self.context, y)
             && let Some(r) = self.step(y, false)?
         {
             return Ok(Step::Next(x, r));
@@ -6663,11 +6588,7 @@ impl<'a> Engine<'a> {
         // costly to unfold, then have their arguments compared in full, both
         // under a budget.
         let same = self.same_head(x, y);
-        let rank = if masked {
-            self.delta_rank_masked(x).0
-        } else {
-            self.view().delta_rank(x).0
-        };
+        let rank = self.view().delta_rank(self.context, x).0;
         let mut budget = PROBE_BUDGET;
         if same
             && rank > 0
@@ -6688,23 +6609,9 @@ impl<'a> Engine<'a> {
         {
             return Ok(Step::Next(x, r));
         }
-        let is_dx = if masked {
-            self.is_definition_masked(x)
-        } else {
-            self.view().is_definition(x)
-        };
-        let is_dy = if masked {
-            self.is_definition_masked(y)
-        } else {
-            self.view().is_definition(y)
-        };
-        match (is_dx, is_dy) {
+        match (self.view().is_definition(self.context, x), self.view().is_definition(self.context, y)) {
             (true, true) => {
-                let (rx, ry) = if masked {
-                    (self.delta_rank_masked(x), self.delta_rank_masked(y))
-                } else {
-                    (self.view().delta_rank(x), self.view().delta_rank(y))
-                };
+                let (rx, ry) = (self.view().delta_rank(self.context, x), self.view().delta_rank(self.context, y));
                 let (sx, sy) = if self.same_head(x, y) || rx == ry {
                     (self.step(x, false)?, self.step(y, false)?)
                 } else if rx > ry {

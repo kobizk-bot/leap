@@ -47,10 +47,10 @@ pub struct NativeModule<A = (u32, WireName)> {
     pub name: String,
     pub imports: Vec<(u32, crate::artifact::Hash)>,
     pub(crate) partial_axioms: Vec<A>,
-    pub expose_all: bool,
-    pub expose_private_of: Vec<u32>,
+    pub(crate) expose_all: bool,
+    pub(crate) expose_private_of: Vec<u32>,
     /// Safe non-partial definitions owned by this module that are exported as axioms (registered after import).
-    pub unexposed_defs: HiddenNames,
+    pub(crate) unexposed_defs: HiddenNames,
 }
 
 impl NativeModule {
@@ -86,7 +86,7 @@ impl<A> NativeModule<A> {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct BootstrapSections {
     pub partial_axioms: Vec<(u32, WireName)>,
-    pub unexposed_defs: HiddenByModule,
+    pub(crate) unexposed_defs: HiddenByModule,
     pub sections: Vec<(NativeModule<u32>, SectionAt)>,
 }
 
@@ -160,7 +160,7 @@ pub struct KernelSources {
     /// The partial definitions the build's modules export as axioms, by module (`Artifacts::partial_axioms`).
     pub partial_axioms: Vec<(u32, WireName)>,
     /// The safe non-partial definitions the build's modules export as axioms, grouped by module.
-    pub unexposed_defs: HiddenByModule,
+    pub(crate) unexposed_defs: HiddenByModule,
     /// Append-only kernel-written trust journal shared across kernel restarts and isolated workers in this build.
     pub trust_log: Option<std::path::PathBuf>,
 }
@@ -1333,7 +1333,7 @@ impl BuildKernel {
     }
 
     /// Register unexposed safe non-partial definitions `(module_index, display_names)` outside any module.
-    pub fn register_unexposed_defs(&mut self, entries: &[(u32, HiddenNames)]) -> Result<(), String> {
+    pub(crate) fn register_unexposed_defs(&mut self, entries: &[(u32, HiddenNames)]) -> Result<(), String> {
         if entries.is_empty() { return Ok(()); }
         match self {
             Self::Background(w) => {

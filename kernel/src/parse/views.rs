@@ -66,6 +66,8 @@ pub(crate) struct ModuleViews {
     partial_definitions: Vec<Arc<Decl>>,
     /// Per-`Name` `owner_ordinal + 1` for registered unexposed safe definitions (`0` if exposed/not registered).
     unexposed_owner: Arc<Vec<u32>>,
+    /// Registered native arithmetic names, which remain eligible for closed reduction.
+    unexposed_native: Vec<Name>,
     /// Checkpoint undo log for `unexposed_owner` updates.
     unexposed_undo: Vec<Name>,
     /// Active checking-view body visibility mask for the entered module, or `None` when unmasked / `expose_all`.
@@ -85,6 +87,7 @@ pub(crate) struct ViewsMark {
     blocks: usize,
     unexposed_undo: usize,
     unexposed_len: usize,
+    unexposed_native: usize,
 }
 
 impl ModuleViews {
@@ -116,6 +119,7 @@ impl ModuleViews {
             copy_of: self.copy_of.clone(),
             repeated: self.repeated.share(),
             unexposed_owner: Arc::clone(&self.unexposed_owner),
+            unexposed_native: self.unexposed_native.clone(),
             ..Self::default()
         }
     }
@@ -138,6 +142,7 @@ impl ModuleViews {
             blocks: self.installed_blocks.len(),
             unexposed_undo: self.unexposed_undo.len(),
             unexposed_len: self.unexposed_owner.len(),
+            unexposed_native: self.unexposed_native.len(),
         }
     }
     /// Keep the changes since `mark`; the view ends with the checkpoint that entered it.
@@ -184,6 +189,7 @@ impl ModuleViews {
                 table[name as usize] = 0;
             }
             table.truncate(mark.unexposed_len);
+            self.unexposed_native.truncate(mark.unexposed_native);
         }
         if self.current.is_none() {
             self.direct_imports.clear();
@@ -296,6 +302,7 @@ impl ModuleViews {
         }
         self.current_opaque = Some(Arc::new(crate::synthetic::OpaqueMask {
             unexposed_owner: Arc::clone(&self.unexposed_owner),
+            unexposed_native: self.unexposed_native.clone(),
             current,
             private_visible,
         }));
@@ -674,7 +681,10 @@ impl Input {
         if table.len() <= max_name {
             table.resize(max_name + 1, 0);
         }
-        for n in resolved {
+        for (n, native) in resolved {
+            if native {
+                self.views.unexposed_native.push(n);
+            }
             if self.transaction.is_some() {
                 self.views.unexposed_undo.push(n);
             }
@@ -684,7 +694,7 @@ impl Input {
     }
 
     /// Resolve and validate the entire batch before changing the registration table.
-    fn resolve_unexposed(&self, module: u32, display_names: &[Name]) -> Result<(u32, Vec<Name>, usize)> {
+    fn resolve_unexposed(&self, module: u32, display_names: &[Name]) -> Result<(u32, Vec<(Name, bool)>, usize)> {
         let &owner = self.views.modules.get(&module).ok_or("unknown unexposed definition owner")?;
         let mut resolved = Vec::with_capacity(display_names.len());
         let mut seen = rustc_hash::FxHashSet::default();
@@ -709,7 +719,7 @@ impl Input {
                 return Err("unexposed definition is already registered".into());
             }
             max_name = max_name.max(n as usize);
-            resolved.push(n);
+            resolved.push((n, crate::native::Op::of(&self.env.names()[n as usize]).is_some()));
         }
         let tag = owner.checked_add(1).ok_or("module ordinal overflow")?;
         Ok((tag, resolved, max_name))

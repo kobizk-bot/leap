@@ -61,6 +61,7 @@ pub(crate) type Resolutions = [Option<Name>; SPELLINGS.len()];
 /// (`import all`) has its body hidden during checking.
 pub(crate) struct OpaqueMask {
     pub(crate) unexposed_owner: Arc<Vec<u32>>,
+    pub(crate) unexposed_native: Vec<Name>,
     pub(crate) current: u32,
     pub(crate) private_visible: Vec<u64>,
 }
@@ -131,10 +132,10 @@ impl Context {
             opaque: None,
         }
     }
-    /// Whether this checking context carries an active body-visibility mask.
-    #[inline(always)]
-    pub(crate) fn has_opaque(&self) -> bool {
-        self.opaque.is_some()
+    /// Native arithmetic can still reduce a hidden definition on closed arguments.
+    /// The verifier checks the operation against the installed body before use.
+    pub(crate) fn is_hidden_native(&self, n: Name) -> bool {
+        self.opaque.as_ref().is_some_and(|mask| mask.unexposed_native.contains(&n))
     }
     /// Whether `n` is an imported non-exposed safe definition whose body is hidden in this checking context.
     #[inline(always)]
