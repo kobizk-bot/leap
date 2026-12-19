@@ -148,6 +148,9 @@ impl Meta {
         e: Expr,
         cache: &mut FxHashMap<Expr, Expr>,
     ) -> R<Expr> {
+        if i <= first_mvar && i == fvars.len() {
+            return self.elim_and_abstract(fvars, e);
+        }
         let e = self.elim(fvars, e, cache)?;
         if i <= first_mvar {
             return Ok(self.abstract_fvars_newer(e, &fvars[..i]));

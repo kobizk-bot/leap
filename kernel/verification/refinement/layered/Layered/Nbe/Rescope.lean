@@ -304,22 +304,12 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | convWhnfR _ _ _ ih1 ih2 ih3 =>
     intro ps sc u p _
     exact .convWhnfR (ih1 ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial) (fun hd => ih3 hd ps sc u p trivial)
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro ps sc u p _
     exact .convLam (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
       (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial) h5 h6 h7 h8
-      (ih5 ps sc u p trivial) (ih6 ps sc u p trivial) (ih7 ps sc u p trivial)
-      (fun hd => ih8 hd ps sc u p trivial) (fun hd => ih9 hd ps sc u p trivial)
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro ps sc u p _
-    exact .convLamNested (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
-      (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial) h5 h6 h7 h8
-      (ih5 ps sc u p trivial) (ih6 ps sc u p trivial) h11 h12
+      (ih5 ps sc u p trivial) (ih6 ps sc u p trivial)
       (fun hd => ih7 hd ps sc u p trivial) (fun hd => ih8 hd ps sc u p trivial)
-  | bodiesTyped h1 h2 _ _ _ _ ih3 ih4 =>
-    intro ps sc u p _
-    exact .bodiesTyped (by simpa [Ctx.rescope] using h1) (by simpa [Ctx.rescope] using h2)
-      (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial)
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro ps sc u p _
     exact .convPi h1 h2 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)

@@ -550,9 +550,11 @@ elab "#wrap_bad" : command => do
     }
 }
 
-/// Restoring the message log after a kernel refusal was logged (either directly via `modify` or via
-/// `#guard_msgs` asserting the expected kernel error) leaves the module building on both async and sync
-/// `addDecl` paths, publishing the fallback axiom so an importer's `#print axioms` reports it.
+/// Restoring the message log (and awaited snapshot tasks under `Elab.async true`, as `#guard_msgs`
+/// does) after a kernel refusal was logged leaves the module building, publishing the fallback axiom
+/// so an importer's `#print axioms` reports it. Under `Elab.async true`, restoring only `messages`
+/// leaves the async checking task in `snapshotTasks`, so the build fails with the kernel error just
+/// as stock Lean does.
 #[test]
 fn captured_kernel_refusal_leaves_module_building() {
     use std::fs;
@@ -573,17 +575,27 @@ elab "#drop_bad" : command => do
   elabCommand (← `(#add_bad))
   modify fun st => { st with messages := saved }
 
+elab "#drop_bad_captured" : command => do
+  let saved := (← get).messages
+  let savedTasks := (← get).snapshotTasks
+  elabCommand (← `(#add_bad))
+  let newTasks := (← get).snapshotTasks
+  for t in newTasks[savedTasks.size:] do
+    let _ := t.task.get
+  modify fun st => { st with messages := saved, snapshotTasks := savedTasks }
+
 "##;
     let cases = [
-        ("drop-async", format!("{base}#drop_bad\n")),
-        ("drop-sync", format!("{base}set_option Elab.async false in\n#drop_bad\n")),
-        ("guard-async", format!("{base}/-- error: (kernel) declaration type mismatch, 'suppressedRefusal' has type\n  True\nbut it is expected to have type\n  False -/\n#guard_msgs in\n#add_bad\n")),
-        ("guard-sync", format!("{base}set_option Elab.async false in\n/-- error: (kernel) declaration type mismatch, 'suppressedRefusal' has type\n  True\nbut it is expected to have type\n  False -/\n#guard_msgs in\n#add_bad\n")),
+        ("drop-async", false, format!("{base}#drop_bad\n")),
+        ("drop-async-captured", true, format!("{base}#drop_bad_captured\n")),
+        ("drop-sync", true, format!("{base}set_option Elab.async false in\n#drop_bad\n")),
+        ("guard-async", true, format!("{base}/-- error: (kernel) declaration type mismatch, 'suppressedRefusal' has type\n  True\nbut it is expected to have type\n  False -/\n#guard_msgs in\n#add_bad\n")),
+        ("guard-sync", true, format!("{base}set_option Elab.async false in\n/-- error: (kernel) declaration type mismatch, 'suppressedRefusal' has type\n  True\nbut it is expected to have type\n  False -/\n#guard_msgs in\n#add_bad\n")),
     ];
     let use_src = "import Bad\n#print axioms suppressedRefusal\n";
     let lakefile = "import Lake\nopen Lake DSL\n\npackage captured_refusal\n\n@[default_target]\nlean_lib Bad\n\n@[default_target]\nlean_lib Use\n";
     let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
-    for (label, src) in cases {
+    for (label, expect_ok, src) in cases {
         let fixture = Project::temporary("captured-kernel-refusal");
         let root = &fixture.0;
         let (leap, leap_home, elan) = leap_install(root);
@@ -609,7 +621,6 @@ elab "#drop_bad" : command => do
         let output = run_fixture_command(&mut command);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{label}: leap build must exit 0\nstdout:\n{stdout}\nstderr:\n{stderr}");
 
         let leap_dir = ws.join(".lake/leap");
         let mut bad_row = None;
@@ -632,6 +643,18 @@ elab "#drop_bad" : command => do
                 }
             }
         }
+        if !expect_ok {
+            assert!(!output.status.success(), "{label}: leap build must fail when async task survives message-only restore\nstdout:\n{stdout}\nstderr:\n{stderr}");
+            assert!(
+                bad_msgs.contains("(kernel) declaration type mismatch"),
+                "{label}: expected kernel type mismatch in Bad.messages, got {bad_msgs:?}"
+            );
+            let bad = bad_row.unwrap_or_else(|| panic!("{label}: no status.jsonl row for Bad"));
+            assert_eq!(bad["status"], "failed", "{label}: expected failed status for Bad, got {bad}");
+            assert_eq!(written_artifacts, 0, "{label}: failed build must not publish artifacts");
+            continue;
+        }
+        assert!(output.status.success(), "{label}: leap build must exit 0\nstdout:\n{stdout}\nstderr:\n{stderr}");
         assert!(bad_msgs.is_empty(), "{label}: expected empty Bad.messages, got {bad_msgs:?}");
         assert!(
             use_msgs.contains("'suppressedRefusal' depends on axioms: [suppressedRefusal]"),

@@ -3,14 +3,11 @@ import Layered.Nbe.Sound.MetaleanHelpers
 /-!
 # Per-Rule Preservation Proofs: Rescoped Checks & Bidirectional Checker
 
-Per-rule preservation proofs against the frozen `Judgments.lean` and `Motives.lean` at
-`db1a7b6e21`:
-1. `sound_bodiesTyped` (`Derives.bodiesTyped` → `MotiveBodiesTyped`, exercising rescoped
-   `.infer .full` premises via `MotiveInferIO` inside `MotiveInferFull` without `ps = L.ps`);
-2. `sound_convEta` (`Derives.convEta` → full `MotiveConv` including both orientations of
+Per-rule preservation proofs against `Judgments.lean` and `Motives.lean`:
+1. `sound_convEta` (`Derives.convEta` → full `MotiveConv` including both orientations of
    `HalfTypedConstConv`, exercising rescoped `.infer .full` & `.vtype .full` + `Defeq.lam_eta_eq`);
-3. `sound_convEtaR` (`Derives.convEtaR` → full `MotiveConv`, symmetric to `convEta`);
-4. `sound_checkValueBase` (`Derives.checkValueBase` → `MotiveCheckValue`).
+2. `sound_convEtaR` (`Derives.convEtaR` → full `MotiveConv`, symmetric to `convEta`);
+3. `sound_checkValueBase` (`Derives.checkValueBase` → `MotiveCheckValue`).
 -/
 
 set_option autoImplicit false
@@ -65,129 +62,7 @@ theorem Defeq.beta_wk_last {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
   rw [hlamWk]
   exact hbeta
 
-/-! ### 1. `bodiesTyped` (`Derives.bodiesTyped` → `MotiveBodiesTyped`) -/
-
-theorem sound_bodiesTyped {W : World} {g : GenContextC} {Δ : Ctx}
-    {d₁ : Std.U32} {σ₁ : CEnv} {b₁ d₂ : Std.U32} {σ₂ : CEnv} {b₂ : Std.U32}
-    {k : Nat} {dx : CVal}
-    {ps₁ sc₁ u₁ p₁ t₁ ps₂ sc₂ u₂ p₂ t₂} {dirT : Bool}
-    (ih1 : SoundnessMotive W g (Δ.rescope ps₁ sc₁ u₁ p₁) (.infer .full (σ₁.push (.rigidVar k dx)) b₁ t₁))
-    (ih2 : SoundnessMotive W g (Δ.rescope ps₂ sc₂ u₂ p₂) (.infer .full (σ₂.push (.rigidVar k dx)) b₂ t₂))
-    (ihC1 : dirT = true → SoundnessMotive W g Δ (.conv t₁ t₂))
-    (ihC2 : dirT = false → SoundnessMotive W g Δ (.conv t₂ t₁)) :
-    SoundnessMotive W g Δ (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx) := by
-  intro L hL n Γ ρ D₁ D₂ D' B₁ B₂ T₁ T₂ uD hΓ hρ hloc hσ₁B hσ₂B hdxB hlam1 hlam2 hdxRep hTy1 hTy2 hD12 hD1'
-  -- Footprint inclusions into `Form.inputNames W Δ (.bodiesTyped ...)`
-  have hL1 : WorldAgreesC W g (Form.inputNames W (Δ.rescope ps₁ sc₁ u₁ p₁)
-      (.infer .io (σ₁.push (.rigidVar k dx)) b₁ t₁)) L := by
-    refine hL.of_sub ?_
-    rintro x (hx | hx | hx)
-    · exact .inl hx
-    · rcases cEnvNames_push_elim hx with hv | hs
-      · cases hv with
-        | neuHead hh => cases hh with | rigid hr => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr hr))))))
-        | neuSpine ha _ => cases ha
-      · exact .inr (.inr (.inl hs))
-    · exact .inr (.inr (.inr (.inl hx)))
-  have hL2 : WorldAgreesC W g (Form.inputNames W (Δ.rescope ps₂ sc₂ u₂ p₂)
-      (.infer .io (σ₂.push (.rigidVar k dx)) b₂ t₂)) L := by
-    refine hL.of_sub ?_
-    rintro x (hx | hx | hx)
-    · exact .inl hx
-    · rcases cEnvNames_push_elim hx with hv | hs
-      · cases hv with
-        | neuHead hh => cases hh with | rigid hr => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr hr))))))
-        | neuSpine ha _ => cases ha
-      · exact .inr (.inr (.inr (.inr (.inr (.inl hs)))))
-    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl hx))))))
-  have hfoot1 : ∀ c, CValNames W.node t₁ c →
-      CFootprint W g (Form.inputNames W Δ (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx)) c := by
-    intro c hc
-    refine (ih1.1.1 c hc).of_sub ?_
-    rintro x (hx | hx | hx)
-    · exact .inl hx
-    · rcases cEnvNames_push_elim hx with hv | hs
-      · cases hv with
-        | neuHead hh => cases hh with | rigid hr => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr hr))))))
-        | neuSpine ha _ => cases ha
-      · exact .inr (.inr (.inl hs))
-    · exact .inr (.inr (.inr (.inl hx)))
-  have hfoot2 : ∀ c, CValNames W.node t₂ c →
-      CFootprint W g (Form.inputNames W Δ (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx)) c := by
-    intro c hc
-    refine (ih2.1.1 c hc).of_sub ?_
-    rintro x (hx | hx | hx)
-    · exact .inl hx
-    · rcases cEnvNames_push_elim hx with hv | hs
-      · cases hv with
-        | neuHead hh => cases hh with | rigid hr => exact .inr (.inr (.inr (.inr (.inr (.inr (.inr hr))))))
-        | neuSpine ha _ => cases ha
-      · exact .inr (.inr (.inr (.inr (.inr (.inl hs)))))
-    · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl hx))))))
-  -- Unpack both lambda representations
-  cases hlam1 with
-  | @lam _ _ _ ps₁₀ hnd₁₀ len₁ m₁ Ξ₁ φ₁ ls₁ sub₁ d₁' b₁' vals₁ hsub₁ henv₁ hfm₁ hcb₁ hcells₁ hreps₁ _ _ hb₁Den hb₁pt =>
-    cases hlam2 with
-    | @lam _ _ _ ps₂₀ hnd₂₀ len₂ m₂ Ξ₂ φ₂ ls₂ sub₂ d₂' b₂' vals₂ hsub₂ henv₂ hfm₂ hcb₂ hcells₂ hreps₂ _ _ hb₂Den hb₂pt =>
-      have hσ₁Rep : CEnvRepOn W L Γ ρ σ₁ ps₁₀ hnd₁₀ len₁ ls₁ sub₁
-          (fun i => ¬ Avoids W d₁ i ∨ ¬ Avoids W b₁ (i + 1)) :=
-        ⟨hsub₁, henv₁, hcb₁, fun i hi hs => ⟨vals₁ ⟨i, hi⟩, hcells₁ i hi hs, hreps₁ i hi hs⟩⟩
-      have hσ₂Rep : CEnvRepOn W L Γ ρ σ₂ ps₂₀ hnd₂₀ len₂ ls₂ sub₂
-          (fun i => ¬ Avoids W d₂ i ∨ ¬ Avoids W b₂ (i + 1)) :=
-        ⟨hsub₂, henv₂, hcb₂, fun i hi hs => ⟨vals₂ ⟨i, hi⟩, hcells₂ i hi hs, hreps₂ i hi hs⟩⟩
-      obtain ⟨TB₁₀, hB₁Ty, _⟩ := Defeq.lam_inv hTy1 hΓ
-      obtain ⟨TB₂₀, hB₂Ty, _⟩ := Defeq.lam_inv hTy2 hΓ
-      have hΓ' : L.E[Γ.snoc D'] ⊢ ok := hΓ.snoc ⟨uD, hD1'.right⟩
-      have hB₁Ty' : L.E[Γ.snoc D'] ⊢ (b₁'{ls₁}).subst sub₁.lift : TB₁₀ := Defeq.snocConv hD1' hB₁Ty
-      have hB₂Ty' : L.E[Γ.snoc D'] ⊢ (b₂'{ls₂}).subst sub₂.lift : TB₂₀ :=
-        Defeq.snocConv (hD12.symm.trans hD1') hB₂Ty
-      have hρ' : RigidDomBelow (ρ.extendRigid k).rigid (k + 1) := hρ.extend
-      have hloc' : LocalsPartialOK W L (Γ.snoc D') (ρ.extendRigid k) Δ.locals := hloc.extendRigid
-      have hrvB : (CVal.rigidVar k dx).Below (k + 1) := CVal.Below.rigidVar hdxB
-      have hσ₁'B : (σ₁.push (.rigidVar k dx)).Below (k + 1) :=
-        (hσ₁B.mono (Nat.le_succ k)).push hrvB
-      have hσ₂'B : (σ₂.push (.rigidVar k dx)).Below (k + 1) :=
-        (hσ₂B.mono (Nat.le_succ k)).push hrvB
-      have hσ₁'Rep : CEnvRepOn W L (Γ.snoc D') (ρ.extendRigid k) (σ₁.push (.rigidVar k dx))
-          ps₁₀ hnd₁₀ (len₁ + 1) ls₁ sub₁.lift (fun i => ¬ Avoids W b₁ i) :=
-        CEnvRepOn.wk_snoc_rigid hΓ' hσ₁B hdxB hdxRep (hσ₁Rep.mono (fun _ hi => .inr hi))
-      have hσ₂'Rep : CEnvRepOn W L (Γ.snoc D') (ρ.extendRigid k) (σ₂.push (.rigidVar k dx))
-          ps₂₀ hnd₂₀ (len₂ + 1) ls₂ sub₂.lift (fun i => ¬ Avoids W b₂ i) :=
-        CEnvRepOn.wk_snoc_rigid hΓ' hσ₂B hdxB hdxRep (hσ₂Rep.mono (fun _ hi => .inr hi))
-      obtain ⟨ht₁B, TB₁, hTB₁Rep, hB₁TB₁⟩ :=
-        ih1.1.2 L hL1 (k + 1) (Γ.snoc D') (ρ.extendRigid k) ps₁₀ hnd₁₀ (len₁ + 1) (Ξ₁.snocVar d₁')
-          (Leap.EndStatement.liftFree φ₁) ls₁ sub₁.lift b₁'
-          hΓ' hρ' hloc' hσ₁'B hfm₁.lift hσ₁'Rep hb₁Den hb₁pt ⟨TB₁₀, hB₁Ty'⟩
-      obtain ⟨ht₂B, TB₂, hTB₂Rep, hB₂TB₂⟩ :=
-        ih2.1.2 L hL2 (k + 1) (Γ.snoc D') (ρ.extendRigid k) ps₂₀ hnd₂₀ (len₂ + 1) (Ξ₂.snocVar d₂')
-          (Leap.EndStatement.liftFree φ₂) ls₂ sub₂.lift b₂'
-          hΓ' hρ' hloc' hσ₂'B hfm₂.lift hσ₂'Rep hb₂Den hb₂pt ⟨TB₂₀, hB₂Ty'⟩
-      have ⟨uT₁, hTB₁Sort⟩ := hB₁TB₁.regular
-      have ⟨uT₂, hTB₂Sort⟩ := hB₂TB₂.regular
-      have hTBeq : L.E[Γ.snoc D'] ⊢ TB₁ ≡ TB₂ : .sort uT₁ := by
-        cases hdir : dirT with
-        | true =>
-          have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv t₁ t₂)) L :=
-            hL.mono (fun c hc => by
-              rcases hc with hc | hc | hc
-              · exact .ofKey (.inl hc)
-              · exact hfoot1 c hc
-              · exact hfoot2 c hc)
-          exact ihC1 hdir L hLC (k + 1) (Γ.snoc D') (ρ.extendRigid k) TB₁ TB₂
-            (.sort uT₁) (.sort uT₂) hΓ' hρ' hloc' ht₁B ht₂B hTB₁Rep hTB₂Rep hTB₁Sort hTB₂Sort
-        | false =>
-          have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv t₂ t₁)) L :=
-            hL.mono (fun c hc => by
-              rcases hc with hc | hc | hc
-              · exact .ofKey (.inl hc)
-              · exact hfoot2 c hc
-              · exact hfoot1 c hc)
-          have hsym := ihC2 hdir L hLC (k + 1) (Γ.snoc D') (ρ.extendRigid k) TB₂ TB₁
-            (.sort uT₂) (.sort uT₁) hΓ' hρ' hloc' ht₂B ht₁B hTB₂Rep hTB₁Rep hTB₂Sort hTB₁Sort
-          exact Defeq.retype L.hE hΓ' hsym.symm hTB₁Sort
-      exact ⟨uT₁, TB₁, TB₂, hB₁TB₁, hB₂TB₂, hTBeq⟩
-
-/-! ### 2. `convEta` and `convEtaR` (`Derives.convEta` / `Derives.convEtaR` → full `MotiveConv`) -/
+/-! ### 1. `convEta` and `convEtaR` (`Derives.convEta` / `Derives.convEtaR` → full `MotiveConv`) -/
 
 /-- Shared core proof for the two-sided η-conversion step between `.lam d σ b` and `.neutral h args`. -/
 private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}

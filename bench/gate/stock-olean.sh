@@ -4594,8 +4594,16 @@ target b.o pkg : System.FilePath := do
   let srcJob ← inputTextFile <| pkg.dir / "c" / "b.c"
   buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
 
+target hook.count pkg : Unit := do
+  Job.async do
+    unless (← getNoBuild) do
+      let log := pkg.dir / "hook.count.log"
+      let prev ← if ← log.pathExists then IO.FS.readFile log else pure ""
+      IO.FS.writeFile log (prev ++ "run\n")
+
 lean_lib NatA where
   precompileModules := true
+  extraDepTargets := #[`hook.count]
   moreLinkObjs := #[shared.o, a.o]
 
 lean_lib NatB where
@@ -4637,6 +4645,8 @@ LEAN
 
   out_both=$(run_scp_in "$nat_ws" "$LEAP" build --no-olean App/Both.lean)
   printf '%s\n' "$out_both" | grep -qF "BOTH=1012,1023"
+  hook_runs=$(wc -l < "$nat_ws/hook.count.log")
+  [ "$hook_runs" -eq 1 ] || { echo "expected hook.count to execute once on no-manifest cold build, got $hook_runs"; exit 1; }
   nc_count=$(find "$nat_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
   [ "$nc_count" -eq 1 ] || { echo "expected 1 context-keyed natives-check dir after priming Both, got $nc_count"; exit 1; }
   nc_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat_ws/.lake/leap/natives-check")
@@ -4768,7 +4778,154 @@ LEAN
   printf '%s\n' "$out9_edit" | grep -qF "SUM9=145"
   check_state_clean "$nat9_ws/.lake/leap"
 
-  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + 9-lib retention + inline build_natives seeding + partial native rebuild)"
+  # Step 9: Workspace with a pre-existing `lake-manifest.json` (like real git-checked-out repos):
+  # cold `leap build` completes in a single `LakeOptions meta` pass with inline natives + inline
+  # `natives-check` seeding, and the immediate next cached-plan edit and subset switch must hit the
+  # unified `natives-check` table without spawning `Building native libraries...`. Changing `CC` or
+  # editing a C source must still invalidate cleanly.
+  nat_in_ws="$scp_dir/nat-inline-ws"
+  mkdir -p "$nat_in_ws/c" "$nat_in_ws/NatA" "$nat_in_ws/NatB" "$nat_in_ws/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$nat_in_ws/lean-toolchain"
+  cat > "$nat_in_ws/lake-manifest.json" <<'JSON'
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages": [],
+ "name": "scpinline",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}
+JSON
+  cat > "$nat_in_ws/c/a.c" <<'C'
+#include <stdint.h>
+uint32_t scp_in_a(uint32_t x) { return x + 10; }
+C
+  cat > "$nat_in_ws/c/b.c" <<'C'
+#include <stdint.h>
+uint32_t scp_in_b(uint32_t x) { return x + 20; }
+C
+  cat > "$nat_in_ws/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package scpinline
+
+target env.stamp pkg : System.FilePath := do
+  let stamp := pkg.buildDir / "env.stamp"
+  let cc := (← getLeanCc).toString
+  Job.async do
+    addPureTrace cc "cc"
+    buildFileUnlessUpToDate' stamp do
+      let probe ← Lake.captureProc {
+        cmd := "sh"
+        args := #["-c", "printf '%s|%s|%s' \"$(command -v lean)\" \"${LAKE_NO_CACHE:-}\" \"${LEAN_CC:-}\""]
+      }
+      IO.FS.createDirAll pkg.buildDir
+      IO.FS.writeFile stamp probe
+    return stamp
+
+target a.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "a.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "a.c"
+  let cc := (← getLeanCc).toString
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] cc (extraDepTrace := pure (BuildTrace.ofHash (pureHash cc) cc))
+
+target b.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "b.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "b.c"
+  let cc := (← getLeanCc).toString
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] cc (extraDepTrace := pure (BuildTrace.ofHash (pureHash cc) cc))
+
+lean_lib NatA where
+  precompileModules := true
+  extraDepTargets := #[`env.stamp]
+  moreLinkObjs := #[a.o]
+
+lean_lib NatB where
+  precompileModules := true
+  moreLinkObjs := #[b.o]
+
+@[default_target]
+lean_lib App
+LEAN
+  cat > "$nat_in_ws/NatA/Core.lean" <<'LEAN'
+namespace NatA
+@[extern "scp_in_a"]
+opaque f (x : UInt32) : UInt32
+end NatA
+LEAN
+  cat > "$nat_in_ws/NatB/Core.lean" <<'LEAN'
+namespace NatB
+@[extern "scp_in_b"]
+opaque g (x : UInt32) : UInt32
+end NatB
+LEAN
+  cat > "$nat_in_ws/App/Both.lean" <<'LEAN'
+import NatA.Core
+import NatB.Core
+#eval s!"IN_BOTH={NatA.f 1},{NatB.g 2}"
+LEAN
+  cat > "$nat_in_ws/App/OnlyA.lean" <<'LEAN'
+import NatA.Core
+#eval s!"IN_A={NatA.f 3}"
+LEAN
+
+  manifest_before=$(stat -c '%Y:%i' "$nat_in_ws/lake-manifest.json")
+  out_in_cold=$(unset LEAN_CC; run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_in_cold" | grep -qF "IN_BOTH=11,22"
+  manifest_after=$(stat -c '%Y:%i' "$nat_in_ws/lake-manifest.json")
+  [ "$manifest_before" = "$manifest_after" ] || { echo "pre-existing lake-manifest.json was rewritten on cold build"; exit 1; }
+  cold_nat_banners=$(printf '%s\n' "$out_in_cold" | grep -cF "Building native libraries..." || true)
+  [ "$cold_nat_banners" -eq 1 ] || { echo "expected single inline native build banner on cold build, got $cold_nat_banners: $out_in_cold"; exit 1; }
+  expected_child_env="$nat_in_ws/.lake/leap/bin/lean|1|"
+  got_inline_env=$(cat "$nat_in_ws/.lake/build/env.stamp")
+  [ "$got_inline_env" = "$expected_child_env" ] || { echo "inline native rawProc env mismatch: expected '$expected_child_env', got '$got_inline_env'"; exit 1; }
+  in_nc_count=$(find "$nat_in_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$in_nc_count" -eq 1 ] || { echo "expected 1 unified natives-check dir after inline cold build, got $in_nc_count"; exit 1; }
+  in_nc_rows=$(python3 -c 'import glob, json, sys; t = glob.glob(sys.argv[1] + "/*/table.json"); assert len(t) == 1; print(len(json.load(open(t[0]))["rows"]))' "$nat_in_ws/.lake/leap/natives-check")
+  [ "$in_nc_rows" -eq 2 ] || { echo "expected 2 inline natives-check rows, got $in_nc_rows"; exit 1; }
+
+  # First cached-plan edit immediately after cold build must hit unified natives-check with zero rebuilds.
+  printf '\n-- first edit after cold inline build\n' >> "$nat_in_ws/App/Both.lean"
+  out_in_edit=$(unset LEAN_CC; run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/Both.lean)
+  printf '%s\n' "$out_in_edit" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_in_edit" | grep -qF "IN_BOTH=11,22"
+  ! printf '%s\n' "$out_in_edit" | grep -qF "Building native libraries..." || { echo "first edit after inline cold build missed natives-check: $out_in_edit"; exit 1; }
+
+  # Immediate subset sibling switch also hits unified natives-check with 1 table dir.
+  out_in_sub=$(unset LEAN_CC; run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/OnlyA.lean)
+  printf '%s\n' "$out_in_sub" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_in_sub" | grep -qF "IN_A=13"
+  ! printf '%s\n' "$out_in_sub" | grep -qF "Building native libraries..." || { echo "subset switch after inline cold build missed natives-check: $out_in_sub"; exit 1; }
+  in_nc_count2=$(find "$nat_in_ws/.lake/leap/natives-check" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$in_nc_count2" -eq 1 ] || { echo "expected still 1 unified natives-check dir, got $in_nc_count2"; exit 1; }
+
+  # Deterministic standalone `LakeOptions natives` path (cached workspace plan + missing native output):
+  # must preserve prepared PATH + LAKE_NO_CACHE=1 in rawProc when recreating `env.stamp`.
+  rm -f "$nat_in_ws/.lake/build/env.stamp"
+  out_in_standalone=$(unset LEAN_CC; run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/OnlyA.lean)
+  printf '%s\n' "$out_in_standalone" | grep -qF "Using cached workspace plan."
+  printf '%s\n' "$out_in_standalone" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_in_standalone" | grep -qF "IN_A=13"
+  got_standalone_env=$(cat "$nat_in_ws/.lake/build/env.stamp")
+  [ "$got_standalone_env" = "$expected_child_env" ] || { echo "standalone native rawProc env mismatch: expected '$expected_child_env', got '$got_standalone_env'"; exit 1; }
+
+  # Changing LEAN_CC invalidates the per-library natives-check row cleanly (withNativesSysroot observes LEAN_CC),
+  # reruns native compilation with `my-cc.sh`, and updates `env.stamp` with the new compiler.
+  cat > "$nat_in_ws/my-cc.sh" <<SH
+#!/bin/sh
+touch "$nat_in_ws/cc.ran"
+exec cc "\$@"
+SH
+  chmod +x "$nat_in_ws/my-cc.sh"
+  out_in_cc=$(LEAN_CC="$nat_in_ws/my-cc.sh" run_scp_in "$nat_in_ws" "$LEAP" build --no-olean App/OnlyA.lean)
+  printf '%s\n' "$out_in_cc" | grep -qF "Building native libraries..."
+  printf '%s\n' "$out_in_cc" | grep -qF "IN_A=13"
+  [ -f "$nat_in_ws/cc.ran" ] || { echo "changing LEAN_CC did not rerun native compiler"; exit 1; }
+  expected_cc_env="$nat_in_ws/.lake/leap/bin/lean|1|$nat_in_ws/my-cc.sh"
+  got_cc_env=$(cat "$nat_in_ws/.lake/build/env.stamp")
+  [ "$got_cc_env" = "$expected_cc_env" ] || { echo "LEAN_CC native rawProc env mismatch: expected '$expected_cc_env', got '$got_cc_env'"; exit 1; }
+  check_state_clean "$nat_in_ws/.lake/leap"
+
+  echo "ok (sibling catalog hit, lexical symlink + external ws_link, primed-vs-reconfigure parity on .. / . / // / stray symlink / facets, per-library natives-check + 9-lib retention + inline build_natives seeding + pre-manifest inline natives-check hit + partial native rebuild)"
 ) 2>&1
 scp_rc=$?
 row sibling-catalog-parity $(( scp_rc == 0 )) "$scp_detail"
@@ -5400,3 +5557,139 @@ LEAN
 foc_rc=$?
 row frontend-options-concurrent-write $(( foc_rc == 0 )) "$foc_detail"
 rm -rf "$foc_dir" "$foc_home"
+
+# Edit-after-stock-build subset target: a stock-converted dependency set whose warmed `parsers-base-*.bin`
+# holds a Lean-written parser from one dependency module (`Dep.Parser`) must not panic in `parse::cache::bind`
+# when a subsequent single-module build targets a workspace file (`App.PlainOnly`) that does not import it.
+slp_dir=$(mktemp -d "${TMPDIR:-/tmp}/leap-slp-XXXXXX")
+slp_home=$w/home-slp
+mkdir -p "$slp_home/.cache/leap/toolchains"
+ln -sfn "$set" "$slp_home/.cache/leap/toolchains/$LEAN_ELAN"
+slp_detail=$(
+  set -euo pipefail
+  export HOME="$slp_home"
+  mkdir -p "$slp_dir/dep/Dep" "$slp_dir/app/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$slp_dir/dep/lean-toolchain"
+  cat > "$slp_dir/dep/lakefile.toml" <<'TOML'
+name = "dep"
+defaultTargets = ["Dep"]
+
+[[lean_lib]]
+name = "Dep"
+TOML
+  cat > "$slp_dir/dep/Dep/Parser.lean" <<'LEAN'
+import Lean
+open Lean Parser PrettyPrinter
+namespace DepParser
+def customParser (p : Parser) : Parser :=
+  { fn := fun c s => p.fn c s }
+@[combinator_formatter customParser] def customParser.formatter (p : Formatter) : Formatter := p
+@[combinator_parenthesizer customParser] def customParser.parenthesizer (p : Parenthesizer) : Parenthesizer := p
+@[term_parser] def customTerm : Parser :=
+  leading_parser "my_custom_kw " >> customParser termParser
+macro_rules
+  | `(my_custom_kw $t:term) => `($t)
+end DepParser
+LEAN
+  cat > "$slp_dir/dep/Dep/Plain.lean" <<'LEAN'
+namespace DepPlain
+def plainVal : Nat := 7
+end DepPlain
+LEAN
+  # Include >= 32 reachable dependency modules so `warm_dependency_set` runs `--startup-only`
+  # and compiles `DepParser.customParser` into the shared `parsers-base-*.bin` archive.
+  {
+    echo "import Dep.Parser"
+    echo "import Dep.Plain"
+    for i in $(seq -w 1 32); do
+      printf 'namespace DepPad%s\ndef padVal : Nat := %d\nend DepPad%s\n' "$i" "$((10#$i))" "$i" > "$slp_dir/dep/Dep/Pad${i}.lean"
+      echo "import Dep.Pad${i}"
+    done
+  } > "$slp_dir/dep/Dep.lean"
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$slp_dir/app/lean-toolchain"
+  cat > "$slp_dir/app/lakefile.toml" <<TOML
+name = "app"
+defaultTargets = ["App"]
+
+[[require]]
+name = "dep"
+path = "../dep"
+
+[[lean_lib]]
+name = "App"
+TOML
+  cat > "$slp_dir/app/App/UseParser.lean" <<'LEAN'
+import Dep
+def usedVal : Nat := my_custom_kw 42
+LEAN
+  cat > "$slp_dir/app/App/PlainOnly.lean" <<'LEAN'
+import Dep.Plain
+def plainOnlyVal : Nat := DepPlain.plainVal + 1
+LEAN
+  cat > "$slp_dir/app/App.lean" <<'LEAN'
+import App.UseParser
+import App.PlainOnly
+LEAN
+
+  # Build stock .oleans for the dependency package via Lake.
+  (cd "$slp_dir/app" && PATH="$TC:$PATH" "$TC/lake" build Dep) > "$slp_dir/lake.log" 2>&1
+  # Full leap build: converts Dep (35 modules) from stock .oleans, warms parsers-base-*.bin with
+  # DepParser.customParser via `--startup-only`, and builds App.
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$slp_dir/leap-full.log" 2>&1
+  parsers_base=$(grep -l -a 'my_custom_kw' "$HOME/.cache/leap/snapshots"/*/parsers-base-*.bin 2>/dev/null | head -n 1 || true)
+  [ -n "$parsers_base" ] || { echo "expected warmed parsers-base-*.bin containing my_custom_kw after full build"; exit 1; }
+  parsers_ino=$(stat -c '%i:%s:%Y' "$parsers_base")
+  run_checking_open() {
+    local target_file=$1 expected_ino=$2 out_log=$3; shift 3
+    python3 - "$target_file" "$out_log" "$BIN" "$@" <<'PY'
+import ctypes, os, select, subprocess, sys
+target, out_log, bin_path, cmd_args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+libc = ctypes.CDLL("libc.so.6", use_errno=True)
+IN_OPEN = 0x00000020
+IN_NONBLOCK = 0x00000800
+fd = libc.inotify_init1(IN_NONBLOCK)
+assert fd >= 0, f"inotify_init1 failed: {ctypes.get_errno()}"
+wd = libc.inotify_add_watch(fd, os.fsencode(target), IN_OPEN)
+assert wd >= 0, f"inotify_add_watch failed: {ctypes.get_errno()}"
+try:
+    with open(out_log, "wb") as logf:
+        proc = subprocess.Popen(["bash", "-c", 'exec -a leap "$0" "$@"', bin_path, *cmd_args], stdout=logf, stderr=subprocess.STDOUT)
+        opened = False
+        while True:
+            rc = proc.poll()
+            if select.select([fd], [], [], 0.05 if rc is None else 0)[0]:
+                data = os.read(fd, 4096)
+                if data:
+                    opened = True
+            if rc is not None:
+                break
+        if rc != 0:
+            sys.stderr.write(open(out_log, "r", errors="replace").read())
+            sys.exit(rc)
+        if not opened:
+            sys.stderr.write(f"build did not open warmed parsers-base archive {target}\n")
+            sys.exit(1)
+finally:
+    os.close(fd)
+PY
+    [ "$(stat -c '%i:%s:%Y' "$target_file")" = "$expected_ino" ] || { echo "parsers-base archive metadata changed during $out_log"; exit 1; }
+  }
+  # 1. Edit App/PlainOnly.lean (does not import Dep.Parser) and run full default `leap build` (1 uncached module).
+  printf '\n-- comment edit 1\n' >> "$slp_dir/app/App/PlainOnly.lean"
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    run_checking_open "$parsers_base" "$parsers_ino" "$slp_dir/leap-default-edit.log" build)
+  # 2. Edit App/PlainOnly.lean again and rebuild explicit subset target `App.PlainOnly`.
+  printf '\n-- comment edit 2\n' >> "$slp_dir/app/App/PlainOnly.lean"
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    run_checking_open "$parsers_base" "$parsers_ino" "$slp_dir/leap-plain.log" build App.PlainOnly)
+  # 3. Also edit App/UseParser.lean (which DOES use DepParser.customParser) and rebuild it.
+  printf '\n-- comment edit 3\n' >> "$slp_dir/app/App/UseParser.lean"
+  (cd "$slp_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    run_checking_open "$parsers_base" "$parsers_ino" "$slp_dir/leap-use.log" build App.UseParser)
+  echo "ok"
+) 2>&1
+slp_rc=$?
+row stock-dep-subset-lean-parser $(( slp_rc == 0 )) "$slp_detail"
+rm -rf "$slp_dir" "$slp_home"

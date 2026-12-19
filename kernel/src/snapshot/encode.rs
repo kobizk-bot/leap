@@ -539,7 +539,75 @@ fn write_decls<W: Write + Seek>(
     Ok(decl_index)
 }
 
-/// Sections 10 and 11 of an input extending the loaded `img`: each key's hints merge the base's bucket with the
+/// Collect the mutable chains without keeping their cursor across the merge with the packed image.
+fn new_hint_entries(input: &Input, node_count: u32, name_count: u32) -> Vec<(u32, u32)> {
+    let mut new_entries: Vec<(u32, u32)> = Vec::new();
+    let mut heads = input.t.hints.heads.local_entries();
+    while let Some((_, head)) = heads.next() {
+        let mut next = Some(head);
+        while let Some(id) = next {
+            let p = input.t.packed_uncached(id as usize);
+            let key = packed_hint_key(p, node_count, name_count).expect("a hinted node of the image");
+            new_entries.push((key, id));
+            next = input.t.hints.previous.get(&id).copied();
+        }
+    }
+    new_entries
+}
+
+/// The hint index uses only the primary payload of a packed node. For projections this is the structure.
+fn packed_hint_key(p: crate::scope_backend::PackedNode, nodes: u32, names: u32) -> Option<u32> {
+    use crate::scope_backend::PackedKind;
+    match p.kind() {
+        PackedKind::App | PackedKind::Lam | PackedKind::Pi | PackedKind::Let | PackedKind::Proj =>
+            (p.unary() < nodes).then_some(p.unary()),
+        PackedKind::Const => if p.unary() < names { nodes.checked_add(p.unary()) } else { None },
+        _ => nodes.checked_add(names),
+    }
+}
+
+/// A bucket shares one index key, so its first word is available for sorting by fingerprint.
+/// Within a low-word tie, sort by high word and then by descending node ID, and restore the low word.
+pub(super) fn order_hint_bucket(input: &Input, entries: &mut [(u32, u32)]) {
+    let mut i = 0;
+    while i < entries.len() {
+        let id = entries[i].1;
+        entries[i].0 = crate::verified_node_eq::fingerprint(&input.t.unpack_uncached(id)) as u32;
+        i += 1;
+    }
+    entries.sort_unstable_by_key(|&(low, _)| low);
+    let mut start = 0;
+    while start < entries.len() {
+        let low = entries[start].0;
+        let mut end = start + 1;
+        while end < entries.len() && entries[end].0 == low {
+            end += 1;
+        }
+        if end > start + 1 {
+            let group = &mut entries[start..end];
+            let mut j = 0;
+            while j < group.len() {
+                let id = group[j].1;
+                let hash = crate::verified_node_eq::fingerprint(&input.t.unpack_uncached(id));
+                group[j].0 = (hash >> 32) as u32;
+                j += 1;
+            }
+            group.sort_unstable_by_key(|&(high, id)| (u64::from(high) << 32) | u64::from(!id));
+            fill_hint_word(group, low);
+        }
+        start = end;
+    }
+}
+
+fn fill_hint_word(entries: &mut [(u32, u32)], word: u32) {
+    let mut i = 0;
+    while i < entries.len() {
+        entries[i].0 = word;
+        i += 1;
+    }
+}
+
+/// Sections 12 and 13 of an input extending the loaded `img`: each key's hints merge the base's bucket with the
 /// input's own hinted nodes under that key, in hint order.
 fn write_hints_extending<W: Write + Seek>(
     out: &mut flat::Writer<W>,
@@ -553,18 +621,8 @@ fn write_hints_extending<W: Write + Seek>(
     let old_names = narrow(img.records(NAMES));
     let old_dir = img.u32s(HINT_TABLE);
     let old_hints = img.u32s(HINTS);
-    let mut new_entries: Vec<(u32, u64, u32)> = Vec::new();
-    for (_, head) in input.t.hints.heads.entries() {
-        let mut next = Some(head);
-        while let Some(id) = next {
-            let node = input.t.unpack_uncached(id);
-            let key = crate::hint_index::key(&node, node_count, name_count).expect("a hinted node of the image");
-            let fp = crate::verified_node_eq::fingerprint(&node);
-            new_entries.push((key, fp, id));
-            next = input.t.hints.previous.get(&id).copied();
-        }
-    }
-    new_entries.sort_unstable_by_key(|&(key, hash, id)| (key, hash as u32, hash, std::cmp::Reverse(id)));
+    let mut new_entries = new_hint_entries(input, node_count, name_count);
+    new_entries.sort_unstable_by_key(|&(key, _)| key);
     let mut written_hints = 0u32;
     let mut ni = 0usize;
     for nk in 0..total_keys {
@@ -580,7 +638,11 @@ fn write_hints_extending<W: Write + Seek>(
         while ni_end < new_entries.len() && new_entries[ni_end].0 == nk {
             ni_end += 1;
         }
-        written_hints = write_hint_bucket(out, input, old_bucket, &new_entries[ni..ni_end], written_hints)?;
+        let bucket = &mut new_entries[ni..ni_end];
+        order_hint_bucket(input, bucket);
+        written_hints = write_hint_bucket(out, input, old_bucket, bucket, written_hints)?;
+        // The directory pass needs each bucket's index key again.
+        fill_hint_word(bucket, nk);
         ni = ni_end;
     }
     assert_eq!(ni, new_entries.len(), "a hinted node's key beyond the index");
@@ -607,7 +669,7 @@ fn write_hint_bucket<W: Write + Seek>(
     out: &mut flat::Writer<W>,
     input: &Input,
     old_bucket: &[u32],
-    new: &[(u32, u64, u32)],
+    new: &[(u32, u32)],
     mut written: u32,
 ) -> io::Result<u32> {
     if new.is_empty() {
@@ -618,8 +680,8 @@ fn write_hint_bucket<W: Write + Seek>(
         return Ok(written);
     }
     if old_bucket.is_empty() {
-        for &(_, hash, id) in new {
-            out.u32s(HINTS, &[hash as u32, id])?;
+        for &(low, id) in new {
+            out.u32s(HINTS, &[low, id])?;
         }
         return Ok(written.checked_add(new.len() as u32).expect("hint index exhausted"));
     }
@@ -627,13 +689,13 @@ fn write_hint_bucket<W: Write + Seek>(
     let (mut oi, mut nj) = (0usize, 0usize);
     while oi < old_pairs && nj < new.len() {
         let (old_low, old_id) = (old_bucket[oi * 2], old_bucket[oi * 2 + 1]);
-        let (_, new_hash, new_id) = new[nj];
-        let new_low = new_hash as u32;
+        let (new_low, new_id) = new[nj];
         let take_old = match old_low.cmp(&new_low) {
             std::cmp::Ordering::Less => true,
             std::cmp::Ordering::Greater => false,
             std::cmp::Ordering::Equal => {
                 let old_hash = crate::verified_node_eq::fingerprint(&input.t.unpack_uncached(old_id));
+                let new_hash = crate::verified_node_eq::fingerprint(&input.t.unpack_uncached(new_id));
                 (old_hash, std::cmp::Reverse(old_id)) <= (new_hash, std::cmp::Reverse(new_id))
             }
         };
@@ -651,8 +713,8 @@ fn write_hint_bucket<W: Write + Seek>(
         written = written.checked_add((old_pairs - oi) as u32).expect("hint index exhausted");
     }
     while nj < new.len() {
-        let (_, new_hash, new_id) = new[nj];
-        out.u32s(HINTS, &[new_hash as u32, new_id])?;
+        let (new_low, new_id) = new[nj];
+        out.u32s(HINTS, &[new_low, new_id])?;
         nj += 1;
         written = written.checked_add(1).expect("hint index exhausted");
     }
@@ -669,7 +731,8 @@ fn write_hints_fresh<W: Write + Seek>(
     total_keys: u32,
 ) -> io::Result<()> {
     let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
-    for (_, head) in input.t.hints.heads.entries() {
+    let mut heads = input.t.hints.heads.local_entries();
+    while let Some((_, head)) = heads.next() {
         let mut next = Some(head);
         while let Some(id) = next {
             ids.push(id);

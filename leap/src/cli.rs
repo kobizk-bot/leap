@@ -2568,11 +2568,31 @@ fn run_leap_lean(
     defines: &[(String, String)],
     mode: LeanInvocationMode,
 ) -> i32 {
+    let mut raw_max_errors: usize = 100;
     if mode == LeanInvocationMode::RawLean {
         let mut include_end_pos = false;
         for (k, v) in defines {
-            if k == "printMessageEndPos" {
-                include_end_pos = v == "true";
+            match k.as_str() {
+                "printMessageEndPos" => match v.as_str() {
+                    "true" => include_end_pos = true,
+                    "false" => include_end_pos = false,
+                    _ => {
+                        eprintln!(
+                            "error: invalid -D parameter, invalid configuration option '{v}' value, it must be true/false"
+                        );
+                        return 1;
+                    }
+                },
+                "maxErrors" => {
+                    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                        eprintln!(
+                            "error: invalid -D parameter, invalid configuration option '{v}' value, it must be a natural number"
+                        );
+                        return 1;
+                    }
+                    raw_max_errors = v.parse::<usize>().unwrap_or(usize::MAX);
+                }
+                _ => {}
             }
         }
         cfg.replay_deps = false;
@@ -2596,14 +2616,73 @@ fn run_leap_lean(
     let is_ad_hoc = mode == LeanInvocationMode::RawLean || !defines.is_empty();
     let update_set = !is_ad_hoc;
 
-    if mode == LeanInvocationMode::RawLean {
-        let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        if let Err((pos, msg)) = crate::build::plan::parse_imports(&source) {
-            let (line, col) = byte_pos_to_line_col(&source, pos);
-            println!("{file}:{line}:{col}: error: {msg}");
-            return 1;
+    let raw_header = if mode == LeanInvocationMode::RawLean {
+        let bytes = std::fs::read(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        let decoded = crate::build::driver::decode_lossy_utf8(&bytes);
+        let stripped = match crate::parse::module::strip_hash_lang(&decoded) {
+            Ok(s) => s,
+            Err(msg) => {
+                eprintln!("{msg}");
+                return 1;
+            }
+        };
+        let source = crate::lsp::file_map::crlf_to_lf(stripped);
+        let parsed = crate::parse::module::parse_raw_header_or_builtin(&source, |src_text| {
+            let base = try_toolchain_set().ok()?;
+            if !crate::build::deps::DependencySet::is_complete(&base) {
+                return None;
+            }
+            let set = crate::build::deps::DependencySet::load(&base);
+            let temp = TempDir::new("leap-raw-header");
+            let snap = temp.path().join("snap");
+            let _lease = crate::build::driver::deps_snapshot(&set, &snap, &base);
+            let mut m = crate::load_with_artifacts(snap.to_str()?, &set.dir.join("artifacts"));
+            let pexport = crate::parse::state::Export::load(
+                set.dir.join(crate::build::deps::BUILTIN_PARSER).to_str()?,
+                &mut m.st.names,
+            );
+            let mut tables = crate::parse::parsers::PlainStore {
+                st: &mut m.st,
+                env: &m.env,
+                ns: &crate::parse::parsers::TopScope,
+            };
+            let mut src_env = crate::parse::parsers::Src::new(&mut tables, None);
+            let ps = crate::parse::parsers::Parsers::new(&mut src_env, &pexport);
+            let mut preds = crate::parse::eval::Preds::new(Default::default());
+            let mut rt = crate::parse::eval::Rt::new(&mut src_env, &ps.k, src_text.into(), &mut preds);
+            Some(crate::parse::module::parse_raw_header_with_parsers(src_text, &ps, &mut rt))
+        });
+        match parsed {
+            Ok(parsed) => Some(parsed),
+            Err(errors) => {
+                let include_end_pos = matches!(cfg.output, OutputMode::RawLean { include_end_pos: true });
+                let fmap = crate::parse::module::LeanFileMap::new(&source);
+                let mut num_errors = 0usize;
+                for (pos, end_pos, msg) in errors {
+                    num_errors += 1;
+                    let max_reached = raw_max_errors != 0 && num_errors > raw_max_errors;
+                    let (line, col) = fmap.to_position(pos);
+                    let end = match (include_end_pos, end_pos) {
+                        (true, Some(ep)) => {
+                            let (el, ec) = fmap.to_position(ep);
+                            format!("-{el}:{ec}")
+                        }
+                        _ => String::new(),
+                    };
+                    if max_reached {
+                        println!(
+                            "{file}:{line}:{col}{end}: error: maximum number of errors ({raw_max_errors}; from option `maxErrors`) reached, exiting"
+                        );
+                        break;
+                    }
+                    println!("{file}:{line}:{col}{end}: error: {msg}");
+                }
+                return 1;
+            }
         }
-    }
+    } else {
+        None
+    };
 
     if has_lakefile(&ws_abs) {
         check_lean_toolchain(&ws_abs);
@@ -2690,18 +2769,18 @@ fn run_leap_lean(
                 }
             }
         }
-        let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        let (is_module, imports) = match crate::build::plan::parse_imports(&source) {
-            Ok(parsed) => parsed,
-            Err((pos, msg)) => {
-                let (line, col) = byte_pos_to_line_col(&source, pos);
-                if mode == LeanInvocationMode::RawLean {
-                    println!("{file}:{line}:{col}: error: {msg}");
-                } else {
+        let (is_module, imports) = if let Some(parsed) = raw_header {
+            parsed
+        } else {
+            let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+            match crate::build::plan::parse_imports(&source) {
+                Ok(parsed) => parsed,
+                Err((pos, msg)) => {
+                    let (line, col) = byte_pos_to_line_col(&source, pos);
                     let shown = file_in_ws.strip_prefix(&ws_abs).unwrap_or(&file_in_ws);
                     eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
+                    return 1;
                 }
-                return 1;
             }
         };
         let ws_imports: Vec<String> = {
@@ -2765,18 +2844,18 @@ fn run_leap_lean(
 
     // Outside a Lake workspace: check standalone file directly over the base toolchain set.
     crate::elab::lean_meta::prepare_script_cache().unwrap_or_else(|e| fail(&e));
-    let source = std::fs::read_to_string(&file_lex).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-    let (is_module, imports) = match crate::build::plan::parse_imports(&source) {
-        Ok(parsed) => parsed,
-        Err((pos, msg)) => {
-            let (line, col) = byte_pos_to_line_col(&source, pos);
-            if mode == LeanInvocationMode::RawLean {
-                println!("{file}:{line}:{col}: error: {msg}");
-            } else {
+    let (is_module, imports) = if let Some(parsed) = raw_header {
+        parsed
+    } else {
+        let source = std::fs::read_to_string(&file_lex).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        match crate::build::plan::parse_imports(&source) {
+            Ok(parsed) => parsed,
+            Err((pos, msg)) => {
+                let (line, col) = byte_pos_to_line_col(&source, pos);
                 let shown = file_lex.strip_prefix(&ws_lex).unwrap_or(&file_lex);
                 eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
+                return 1;
             }
-            return 1;
         }
     };
     let base = toolchain_set();
@@ -3105,15 +3184,82 @@ impl Workspace {
         }
     }
 
-    /// Strip all paths under `prefix` (such as Leap's own `.lake/leap/config` lakefile.olean cache directory)
-    /// from an [`Observed`] set and its transient captured values.
+    /// Strip `target` and any atomic staging sibling (`<name>.tmp` or `<name>.tmp.<pid>.<nanos>`) in the same
+    /// directory from `obs` and its transient captured values (e.g. `frontend-options.json` written by `LakeOptions`).
+    fn strip_observed_tmp_siblings(obs: &mut lean_rt::prims::io::Observed, target: &Path) {
+        let abs = std::path::absolute(target).unwrap_or_else(|_| target.to_path_buf());
+        let Some(name) = abs.file_name().and_then(|n| n.to_str()) else { return };
+        let exact_tmp = format!("{name}.tmp");
+        let prefix_tmp = format!("{name}.tmp.");
+        let parent_raw = target.parent();
+        let parent_abs = abs.parent();
+        let matches = |p: &Path| {
+            if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                return false;
+            }
+            if p == target || p == abs.as_path() {
+                return true;
+            }
+            let same_parent = p.parent().is_some_and(|pp| parent_raw == Some(pp) || parent_abs == Some(pp));
+            same_parent
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == exact_tmp || n.starts_with(&prefix_tmp))
+        };
+        obs.read.retain(|p| !matches(p));
+        obs.listed.retain(|p| !matches(p));
+        obs.stat.retain(|p| !matches(p));
+        obs.lstat.retain(|p| !matches(p));
+        obs.real.retain(|p| !matches(p));
+        obs.captured.read.retain(|p, _| !matches(p));
+        obs.captured.listed.retain(|p, _| !matches(p));
+        obs.captured.stat.retain(|p, _| !matches(p));
+        obs.captured.lstat.retain(|p, _| !matches(p));
+        obs.captured.real.retain(|p, _| !matches(p));
+        obs.captured.changed_paths.retain(|p| !matches(p));
+    }
+
+    /// Strip all paths strictly contained under `prefix` (such as Leap's own `.lake/leap/config` lakefile.olean
+    /// cache directory) from an [`Observed`] set and its transient captured values. Rejects a symlinked `prefix`,
+    /// `..` components, and any symlink component beneath `prefix` so external files are never stripped.
     fn strip_observed_prefix(obs: &mut lean_rt::prims::io::Observed, prefix: &Path) {
+        if std::fs::symlink_metadata(prefix).is_ok_and(|m| m.file_type().is_symlink()) {
+            return;
+        }
         let abs = std::path::absolute(prefix).unwrap_or_else(|_| prefix.to_path_buf());
+        if std::fs::symlink_metadata(&abs).is_ok_and(|m| m.file_type().is_symlink()) {
+            return;
+        }
         let canon = std::fs::canonicalize(prefix).ok();
         let matches = |p: &Path| {
-            p.starts_with(prefix)
-                || p.starts_with(&abs)
-                || canon.as_deref().is_some_and(|c| p.starts_with(c))
+            if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                return false;
+            }
+            let matched_root = if let Ok(rel) = p.strip_prefix(prefix) {
+                Some((prefix, rel))
+            } else if let Ok(rel) = p.strip_prefix(&abs) {
+                Some((abs.as_path(), rel))
+            } else if let Some(ref c) = canon
+                && let Ok(rel) = p.strip_prefix(c)
+            {
+                Some((c.as_path(), rel))
+            } else {
+                None
+            };
+            let Some((root, rel)) = matched_root else {
+                return false;
+            };
+            let mut cur = root.to_path_buf();
+            for comp in rel.components() {
+                let std::path::Component::Normal(part) = comp else {
+                    return false;
+                };
+                cur.push(part);
+                if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return false;
+                }
+            }
+            true
         };
         obs.read.retain(|p| !matches(p));
         obs.listed.retain(|p| !matches(p));
@@ -3150,35 +3296,37 @@ impl Workspace {
             .join(plan_cache::context_key(resolver, leap, dir, prefix))
     }
 
-    fn store_native_check_rows(
-        state: &Path,
-        resolver: &Path,
-        leap: &Path,
-        dir: &Path,
-        prefix: &Path,
+    /// Fixed resolver environment shared across `LakeOptions meta` (inline natives), `LakeOptions natives`,
+    /// and `LakeOptions natives-check` (all three load the workspace with `self.prefix` under the ambient
+    /// process environment and switch `wsNat` to `self.state` + `noCache := true` inside `LakeOptions.lean`).
+    fn native_check_given(res: &Path) -> [(&'static str, String); 1] {
+        resolver_given(res)
+    }
+
+    fn store_native_check_snapshots(
+        entry: &Path,
         base_obs: &lean_rt::prims::io::Observed,
-        rows: &[(CheckedNative, lean_rt::prims::io::Observed)],
-        given: &[(&str, String)],
+        base_snap: &plan_cache::Snapshot,
+        rows: &[(CheckedNative, lean_rt::prims::io::Observed, plan_cache::Snapshot)],
     ) {
         if !plan_cache::can_cache(base_obs) {
             return;
         }
-        let encoded: Vec<(String, Vec<u8>, &lean_rt::prims::io::Observed)> = rows
+        let encoded: Vec<(String, Vec<u8>, &lean_rt::prims::io::Observed, &plan_cache::Snapshot)> = rows
             .iter()
-            .filter(|(r, obs)| r.up_to_date && plan_cache::can_cache(obs))
-            .filter_map(|(r, obs)| {
+            .filter(|(r, obs, _)| r.up_to_date && plan_cache::can_cache(obs))
+            .filter_map(|(r, obs, snap)| {
                 let spec = format!("{} {}", r.package, r.library);
                 let bytes = serde_json::to_vec(r).ok()?;
-                Some((spec, bytes, obs))
+                Some((spec, bytes, obs, snap))
             })
             .collect();
         if encoded.is_empty() {
             return;
         }
-        let entry = Self::native_check_entry_in(state, resolver, leap, dir, prefix);
-        let pairs: Vec<(&str, &[u8], &lean_rt::prims::io::Observed)> =
-            encoded.iter().map(|(k, b, o)| (k.as_str(), b.as_slice(), *o)).collect();
-        let _ = plan_cache::store_keyed_values(&entry, base_obs, &pairs, given);
+        let pairs: Vec<(&str, &[u8], &lean_rt::prims::io::Observed, &plan_cache::Snapshot)> =
+            encoded.iter().map(|(k, b, o, s)| (k.as_str(), b.as_slice(), *o, *s)).collect();
+        let _ = plan_cache::store_keyed_values_snapshots(entry, base_obs, base_snap, &pairs);
     }
 
     /// Resolve `targets` in pure Rust from the cached target-independent [`WorkspaceCatalog`] when valid,
@@ -3470,12 +3618,12 @@ impl Workspace {
         }
         let run_tag = unique_suffix();
         // Under `--olean-only` or `--no-targets`, never prepare a native sysroot or trigger inline native builds in `LakeOptions meta`.
-        let (natives_sysroot_arg, natives_out_opt, natives_search_opt) = if cfg.olean_only || is_no_targets {
+        let (natives_sysroot_arg, natives_search_opt, natives_out_opt) = if cfg.olean_only || is_no_targets {
             (String::new(), None, None)
         } else {
             let (sysroot, search) = self.prepare_lake_sysroot(&leap);
             let out = self.state.join(format!("natives-built-{run_tag}.json"));
-            (sysroot.display().to_string(), Some(out), Some(search))
+            (sysroot.display().to_string(), Some(search), Some(out))
         };
         let inline_stock_eligible = !is_no_targets && !cfg.no_olean && self.has_lake_build();
         let stock_list_opt = inline_stock_eligible.then(|| self.state.join(format!("stock-modules-{run_tag}.txt")));
@@ -3496,6 +3644,8 @@ impl Workspace {
         let _meta_tmp_guard = TempPath::new(PathBuf::from(format!("{}.tmp", meta_out.display())));
         let _natives_guard = natives_out_opt.as_ref().map(|p| TempPath::new(p.clone()));
         let _natives_tmp_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
+        let _natives_env_start_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.env-start", p.display()))));
+        let _natives_env_start_tmp_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.env-start.tmp", p.display()))));
         let _natives_check_guard = natives_check_out_opt.as_ref().map(|p| TempPath::new(p.clone()));
         let _natives_check_tmp_guard = natives_check_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
         let _natives_check_sep_guard = natives_check_sep_opt.as_ref().map(|p| TempPath::new(p.clone()));
@@ -3518,6 +3668,13 @@ impl Workspace {
             run_env.push(("LEAP_OBSERVED_AFTER_RENAME", natives_out_abs.display().to_string()));
             run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
             run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+            if let Some(ref search) = natives_search_opt {
+                let env_start_abs = PathBuf::from(format!("{}.env-start", natives_out_abs.display()));
+                run_env.push(("LEAP_NATIVES_CHILD_ENV_START", env_start_abs.display().to_string()));
+                run_env.push(("LEAP_NATIVES_CHILD_PATH", search.clone()));
+                run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
+                run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
+            }
         }
         let mut args = vec![
             String::from("meta"),
@@ -3533,17 +3690,23 @@ impl Workspace {
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
         self.start_pack_prewarm();
-        let mut saved_natives_check: Option<Vec<(CheckedNative, lean_rt::prims::io::Observed)>> = None;
+        let mut announced_natives = false;
         for again in [false, true] {
             let _ = std::fs::remove_file(&meta_out);
             let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
             if let Some(ref natives_out) = natives_out_opt {
                 let _ = std::fs::remove_file(natives_out);
                 let _ = std::fs::remove_file(format!("{}.tmp", natives_out.display()));
+                let _ = std::fs::remove_file(format!("{}.env-start", natives_out.display()));
+                let _ = std::fs::remove_file(format!("{}.env-start.tmp", natives_out.display()));
             }
             if let Some(ref check_out) = natives_check_out_opt {
                 let _ = std::fs::remove_file(check_out);
                 let _ = std::fs::remove_file(format!("{}.tmp", check_out.display()));
+            }
+            if let Some(ref check_sep) = natives_check_sep_opt {
+                let _ = std::fs::remove_file(check_sep);
+                let _ = std::fs::remove_file(format!("{}.tmp", check_sep.display()));
             }
             if let Some(ref after_obs) = natives_after_obs_opt {
                 let _ = std::fs::remove_file(after_obs);
@@ -3551,6 +3714,7 @@ impl Workspace {
             let mut meta_handled = false;
             let mut resolved: Option<Result<(Plan, Vec<u8>, crate::build::plan::ScannedHeaders, crate::build::plan::WorkspaceCatalog, Vec<crate::build::toml_workspace::ExtractedPkgConfig>), String>> = None;
             let mut inline_natives_sent = false;
+            let mut inline_natives_checked_only = false;
             let mut inline_stock_sent = false;
             let (code, observed, output) = run_resolver_interactive(
                 &resolver,
@@ -3584,7 +3748,7 @@ impl Workspace {
                             let _ = write_atomic(&diag_plan_path, json);
                         }
                         if let Some(mut pipe) = stdin.take() {
-                            let (avail_natives, verified_natives) = if !cfg.olean_only && !plan.natives.is_empty() && !again {
+                            let (avail_natives, verified_natives) = if !cfg.olean_only && !plan.natives.is_empty() {
                                 if cfg.reconfigure {
                                     (Vec::new(), rustc_hash::FxHashSet::default())
                                 } else {
@@ -3593,21 +3757,35 @@ impl Workspace {
                             } else {
                                 (Vec::new(), rustc_hash::FxHashSet::default())
                             };
-                            if !cfg.olean_only && !plan.natives.is_empty() && !again {
-                                let unverified: Vec<&crate::build::plan::Natives> = plan
-                                    .natives
-                                    .iter()
-                                    .filter(|n| !verified_natives.contains(&(n.package.clone(), n.library.clone())))
-                                    .collect();
-                                if !unverified.is_empty() {
-                                    log_progress(cfg, "Building native libraries...");
-                                    let lines: String = unverified
-                                        .iter()
-                                        .map(|n| format!("{} {}\n", n.package, n.library))
-                                        .collect();
-                                    let _ = std::io::Write::write_all(&mut pipe, lines.as_bytes());
+                            if !cfg.olean_only && !plan.natives.is_empty() {
+                                let prev_inline = self.inline_natives.borrow();
+                                let has_prev_inline = |pkg: &str, lib: &str| {
+                                    prev_inline.as_ref().is_some_and(|rows| {
+                                        rows.iter().any(|b| b.package == pkg && b.library == lib)
+                                    })
+                                };
+                                let mut to_build_lines = String::new();
+                                let mut to_check_lines = String::new();
+                                for n in &plan.natives {
+                                    if verified_natives.contains(&(n.package.clone(), n.library.clone())) {
+                                        continue;
+                                    }
+                                    if again && has_prev_inline(&n.package, &n.library) {
+                                        to_check_lines.push_str(&format!("@NATIVES_CHECK\t{} {}\n", n.package, n.library));
+                                    } else {
+                                        to_build_lines.push_str(&format!("{} {}\n", n.package, n.library));
+                                    }
+                                }
+                                if !to_build_lines.is_empty() || !to_check_lines.is_empty() {
+                                    if !to_build_lines.is_empty() && !announced_natives {
+                                        log_progress(cfg, "Building native libraries...");
+                                        announced_natives = true;
+                                    }
+                                    let _ = std::io::Write::write_all(&mut pipe, to_build_lines.as_bytes());
+                                    let _ = std::io::Write::write_all(&mut pipe, to_check_lines.as_bytes());
                                     let _ = std::io::Write::flush(&mut pipe);
-                                    inline_natives_sent = true;
+                                    inline_natives_sent = !to_build_lines.is_empty();
+                                    inline_natives_checked_only = to_build_lines.is_empty() && !to_check_lines.is_empty();
                                 }
                             }
                             if !again
@@ -3695,14 +3873,60 @@ impl Workspace {
                 None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
             };
             let mut inline_natives_linked = false;
+            if again {
+                *self.inline_natives.borrow_mut() = None;
+            }
             if inline_natives_sent
                 && let Some(ref natives_out) = natives_out_opt
                 && let Ok(text) = std::fs::read_to_string(natives_out)
-                && let Ok(rows) = serde_json::from_str::<Vec<BuiltNative>>(&text)
+                && let Ok(mut rows) = serde_json::from_str::<Vec<BuiltNative>>(&text)
             {
                 let _ = std::fs::remove_file(natives_out);
+                if again
+                    && let Some(ref check_out) = natives_check_out_opt
+                    && let Ok(nc_bytes) = std::fs::read(check_out)
+                    && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
+                {
+                    for row in nc_rows {
+                        if row.up_to_date
+                            && !rows.iter().any(|b| b.package == row.package && b.library == row.library)
+                        {
+                            rows.push(BuiltNative {
+                                package: row.package,
+                                library: row.library,
+                                objects: row.objects,
+                                libraries: row.libraries,
+                            });
+                        }
+                    }
+                }
                 inline_natives_linked = rows.iter().any(|r| !r.objects.is_empty() || !r.libraries.is_empty());
                 *self.inline_natives.borrow_mut() = Some(rows);
+            } else if inline_natives_checked_only {
+                if let Some(ref natives_out) = natives_out_opt {
+                    let _ = std::fs::remove_file(natives_out);
+                }
+                // Replace pass-1 inline rows with ONLY the libraries verified up-to-date under the retry
+                // workspace, using their freshly-resolved paths; any stale library drops out so `natives()`
+                // rebuilds it cleanly.
+                let fresh_rows: Vec<BuiltNative> = natives_check_out_opt
+                    .as_ref()
+                    .and_then(|p| std::fs::read(p).ok())
+                    .and_then(|bytes| serde_json::from_slice::<Vec<CheckedNative>>(&bytes).ok())
+                    .map(|nc_rows| {
+                        nc_rows
+                            .into_iter()
+                            .filter(|row| row.up_to_date)
+                            .map(|row| BuiltNative {
+                                package: row.package,
+                                library: row.library,
+                                objects: row.objects,
+                                libraries: row.libraries,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                *self.inline_natives.borrow_mut() = (!fresh_rows.is_empty()).then_some(fresh_rows);
             }
             if inline_stock_sent
                 && !inline_natives_linked
@@ -3719,6 +3943,8 @@ impl Workspace {
             if let Some(ref natives_out) = natives_out_opt {
                 ephemeral_strip.push(natives_out.clone());
                 ephemeral_strip.push(PathBuf::from(format!("{}.tmp", natives_out.display())));
+                ephemeral_strip.push(PathBuf::from(format!("{}.env-start", natives_out.display())));
+                ephemeral_strip.push(PathBuf::from(format!("{}.env-start.tmp", natives_out.display())));
             }
             if let Some(ref check_out) = natives_check_out_opt {
                 ephemeral_strip.push(check_out.clone());
@@ -3738,10 +3964,9 @@ impl Workspace {
                 ephemeral_strip.push(stock_out.clone());
                 ephemeral_strip.push(PathBuf::from(format!("{}.tmp", stock_out.display())));
             }
-            ephemeral_strip.push(frontend_cache_out.clone());
-            ephemeral_strip.push(PathBuf::from(format!("{}.tmp", frontend_cache_out.display())));
             let ephemeral_refs: Vec<&Path> = ephemeral_strip.iter().map(PathBuf::as_path).collect();
             Self::strip_observed_paths(&mut meta_observed, &ephemeral_refs);
+            Self::strip_observed_tmp_siblings(&mut meta_observed, &frontend_cache_out);
             Self::strip_observed_prefix(&mut meta_observed, &self.lake_config_dir());
             meta_observed.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
             meta_observed.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
@@ -3762,54 +3987,8 @@ impl Workspace {
             let mut strip_list = ephemeral_strip;
             strip_list.push(kept_path);
             let strip_refs: Vec<&Path> = strip_list.iter().map(PathBuf::as_path).collect();
-            if inline_natives_sent
-                && let (Some(check_out), Some(after_obs_path)) = (&natives_check_out_opt, &natives_after_obs_opt)
-                && let Ok(nc_bytes) = std::fs::read(check_out)
-                && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
-                && let Ok(after_bytes) = std::fs::read(after_obs_path)
-                && let Ok(after_segs) = serde_json::from_slice::<Vec<lean_rt::prims::io::Observed>>(&after_bytes)
-                && after_segs.len() >= nc_rows.len()
-            {
-                let mut ok_pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::new();
-                for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
-                    if row.up_to_date {
-                        Self::strip_observed_paths(&mut lib_obs, &strip_refs);
-                        lib_obs.clear_captured();
-                        if plan_cache::can_cache(&lib_obs) {
-                            ok_pairs.push((row, lib_obs));
-                        }
-                    }
-                }
-                if !ok_pairs.is_empty() {
-                    saved_natives_check = Some(ok_pairs);
-                }
-            }
-            let natives_check_payload = if let (Some(ok_pairs), Some(search)) =
-                (saved_natives_check.as_ref(), &natives_search_opt)
-                && plan_cache::can_cache(&catalog_obs)
-            {
-                let mut nc_given: Vec<(String, String)> = resolver_given(&resolver)
-                    .into_iter()
-                    .map(|(k, v)| (k.to_owned(), v))
-                    .collect();
-                nc_given.push(("LEAP_TOOLCHAIN".to_owned(), self.base.display().to_string()));
-                nc_given.push(("LAKE_NO_CACHE".to_owned(), "1".to_owned()));
-                nc_given.push(("PATH".to_owned(), search.clone()));
-                Some((
-                    self.state.clone(),
-                    resolver.clone(),
-                    leap.clone(),
-                    self.dir.clone(),
-                    self.prefix.clone(),
-                    catalog_obs.clone(),
-                    ok_pairs.clone(),
-                    nc_given,
-                ))
-            } else {
-                None
-            };
-            std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
             let inner_given = resolver_given(&resolver);
+            std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
             let source_set: std::collections::HashSet<&Path> = plan
                 .modules
                 .iter()
@@ -3818,6 +3997,41 @@ impl Workspace {
                 .collect();
             let catalog_snap = if plan_cache::can_cache(&catalog_obs) {
                 plan_cache::snapshot_from_observed(&catalog_obs, &inner_given)
+            } else {
+                None
+            };
+            // Pair inline `natives-check` rows only with the same attempt's valid `catalog_snap`, under the
+            // shared `inner_given` environment used by `meta`, `natives`, and `natives-check`.
+            let natives_check_payload = if (inline_natives_sent || inline_natives_checked_only)
+                && let (Some(cat_snap), Some(check_out), Some(after_obs_path)) =
+                    (catalog_snap.as_ref(), &natives_check_out_opt, &natives_after_obs_opt)
+                && let Ok(nc_bytes) = std::fs::read(check_out)
+                && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
+                && let Ok(after_bytes) = std::fs::read(after_obs_path)
+                && let Ok(after_segs) = serde_json::from_slice::<Vec<lean_rt::prims::io::Observed>>(&after_bytes)
+                && after_segs.len() >= nc_rows.len()
+            {
+                let mut ok_pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed, plan_cache::Snapshot)> = Vec::new();
+                for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
+                    if row.up_to_date {
+                        Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                        Self::strip_observed_prefix(&mut lib_obs, &self.lake_config_dir());
+                        if plan_cache::can_cache(&lib_obs)
+                            && let Some(lib_snap) = plan_cache::snapshot_from_observed(&lib_obs, &inner_given)
+                        {
+                            lib_obs.clear_captured();
+                            ok_pairs.push((row, lib_obs, lib_snap));
+                        }
+                    }
+                }
+                if !ok_pairs.is_empty() {
+                    let mut base_obs = catalog_obs.clone();
+                    base_obs.clear_captured();
+                    let nc_entry = Self::native_check_entry_in(&self.state, &resolver, &leap, &self.dir, &self.prefix);
+                    Some((nc_entry, base_obs, cat_snap.clone(), ok_pairs))
+                } else {
+                    None
+                }
             } else {
                 None
             };
@@ -3854,9 +4068,8 @@ impl Workspace {
                     if let Some((cat_bytes, cat_snap)) = catalog_payload {
                         let _ = plan_cache::store_value_snapshot(&catalog_entry_bg, &cat_bytes, &catalog_obs, &cat_snap);
                     }
-                    if let Some((state_bg, res_bg, leap_bg, dir_bg, prefix_bg, base_obs, ok_pairs, nc_given)) = natives_check_payload {
-                        let nc_given_ref: Vec<(&str, String)> = nc_given.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                        Self::store_native_check_rows(&state_bg, &res_bg, &leap_bg, &dir_bg, &prefix_bg, &base_obs, &ok_pairs, &nc_given_ref);
+                    if let Some((nc_entry, base_obs, base_snap, ok_pairs)) = natives_check_payload {
+                        Self::store_native_check_snapshots(&nc_entry, &base_obs, &base_snap, &ok_pairs);
                     }
                 }));
                 *self.plan_entry.borrow_mut() = Some((entry, plan_hash));
@@ -3968,8 +4181,16 @@ impl Workspace {
         let mut run_out_guard = TempPath::new(run_out.clone());
         let mut run_log_guard = TempPath::new(run_out.with_extension("log"));
         let _run_targets_guard = TempPath::new(run_out.with_extension("targets"));
-        let exact_set = (link_exes && plan.targets.iter().any(|t| t.exe.is_some()))
-            || std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1");
+        let exact_set = if std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1") {
+            ExactSet::All
+        } else if link_exes {
+            let exe_roots: Vec<String> = plan.targets.iter()
+                .filter_map(|t| t.exe.as_ref().map(|e| e.root.clone()))
+                .collect();
+            if exe_roots.is_empty() { ExactSet::None } else { ExactSet::Targets(exe_roots) }
+        } else {
+            ExactSet::None
+        };
         let base_dir = if !matches!(dep_match, DependencySetMatch::Complete(_)) && !dependencies.is_empty() {
             // Cold or partial-cache dependency build: build remaining dependencies and workspace targets together
             // in one process over either the cached dependency prefix set (when a substantial downward-closed
@@ -4006,11 +4227,15 @@ impl Workspace {
             let extra: Vec<_> = modules.iter().filter(|m| !dep_names.contains(m.as_str())).cloned().collect();
             drop(dep_names);
             all_targets.extend(extra);
-            failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_path, packed_msgs, &run_out, Some(all_targets), modules, cfg, exact_set, raw_target_file);
+            let warm_natives = native_files.clone();
+            failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_path, packed_msgs, &run_out, Some(all_targets), modules, cfg, &exact_set, raw_target_file);
             let full = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
             if full.is_some() && !has_ad_hoc {
                 let dep_mods = plan.dependencies();
                 self.keep(&dep_mods);
+            }
+            if failed.is_empty() && !cfg.olean_only && let Some(ref packed) = full {
+                self.warm_dependency_set(plan, &warm_natives, &verified_natives, &packed.dir);
             }
             full.map(|p| p.dir).unwrap_or(base_path)
         } else {
@@ -4032,7 +4257,7 @@ impl Workspace {
                 Some(p) => (p.dir, p.messages),
                 None => (self.base.clone(), Vec::new()),
             };
-            let own_failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_dir, packed_msgs, &run_out, None, modules, cfg, exact_set, raw_target_file);
+            let own_failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_dir, packed_msgs, &run_out, None, modules, cfg, &exact_set, raw_target_file);
             for m in own_failed {
                 if !failed.contains(&m) {
                     failed.push(m);
@@ -4100,6 +4325,116 @@ impl Workspace {
         finish_report(&failed, cfg)
     }
 
+    /// Populate the shared startup snapshot, parser caches, IR directory, and region pack for a newly
+    /// packed external dependency set so the very first incremental edit after `setup` hits warm caches.
+    fn warm_dependency_set(
+        &self,
+        plan: &Plan,
+        native_files: &[crate::build::plan::NativeFile],
+        verified_natives: &rustc_hash::FxHashSet<(String, String)>,
+        dep_dir: &Path,
+    ) {
+        if plan.dependencies().len() < 32 || !crate::build::deps::DependencySet::is_complete(dep_dir) {
+            return;
+        }
+        let _dep_lease = crate::build::deps::acquire_reader_lease(dep_dir);
+        let (dep_roots, dep_natives) = {
+            let dep_set = load_set(dep_dir);
+            if dep_set.layers.is_none() {
+                drop(dep_set);
+                release_loaded_sets();
+                return;
+            }
+            let snap_key = crate::build::cache::dependency_set(&dep_set.key());
+            let snap_dir = crate::build::cache::cache_root(&crate::elab::lean_meta::cache_dir()).join(&snap_key);
+            if crate::build::cache::snapshot_complete(&snap_dir, &snap_key) {
+                drop(dep_set);
+                release_loaded_sets();
+                return;
+            }
+            let dep_names: rustc_hash::FxHashSet<&str> =
+                dep_set.modules.iter().map(|m| m.header.module.as_str()).collect();
+            if dep_names.contains("Leap.StartupSeed") {
+                drop(dep_set);
+                release_loaded_sets();
+                return;
+            }
+            // Warm the shared dependency set across all of its maximal modules (not just the current
+            // target's direct imports), because the resulting snapshot and `parsers-base` archive are
+            // keyed solely by `dep_set` and shared with every other target built over this dependency set.
+            let dep_names_list: Vec<&str> = dep_set.modules.iter().map(|m| m.header.module.as_str()).collect();
+            let edges = dep_set.import_edges();
+            let dep_roots = maximal_dep_roots(&dep_names_list, &edges);
+            let dep_natives: Vec<crate::build::plan::Natives> = plan
+                .natives
+                .iter()
+                .filter(|n| {
+                    verified_natives.contains(&(n.package.clone(), n.library.clone()))
+                        && n.modules.iter().any(|m| dep_names.contains(m.as_str()))
+                })
+                .cloned()
+                .collect();
+            (dep_roots, dep_natives)
+        };
+        release_loaded_sets();
+        if dep_roots.is_empty() {
+            return;
+        }
+        let work = self.state.join(format!("warm-{}", unique_suffix()));
+        let _work_guard = TempPath::new(work.clone());
+        if std::fs::create_dir_all(&work).is_err() {
+            return;
+        }
+        let seed_file = work.join("StartupSeed.lean");
+        if std::fs::write(&seed_file, "").is_err() {
+            return;
+        }
+        let imports: Vec<serde_json::Value> = dep_roots
+            .iter()
+            .map(|m| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": false}))
+            .collect();
+        let warm_plan = serde_json::json!({
+            "targets": [],
+            "env": [],
+            "natives": dep_natives,
+            "nativeFiles": native_files,
+            "modules": [{
+                "name": "Leap.StartupSeed",
+                "file": seed_file,
+                "package": null,
+                "module": false,
+                "imports": imports,
+                "settings": [],
+                "precompile": false
+            }]
+        });
+        let plan_path = work.join("plan.json");
+        if std::fs::write(&plan_path, warm_plan.to_string()).is_err() {
+            return;
+        }
+        drop((dep_roots, dep_natives, imports, warm_plan));
+        let build_out = work.join("build");
+        let log_path = work.join("warm.log");
+        let Ok(log_file) = std::fs::File::create(&log_path) else { return };
+        let Ok(err_file) = log_file.try_clone() else { return };
+        let Ok(exe) = std::env::current_exe() else { return };
+        let mut build = Command::new(exe);
+        own_build(&mut build);
+        build
+            .arg("build")
+            .arg("--plan")
+            .arg(&plan_path)
+            .arg(dep_dir)
+            .arg(&build_out)
+            .arg("--startup-only")
+            .arg("Leap.StartupSeed")
+            .stdin(Stdio::null())
+            .stdout(log_file)
+            .stderr(err_file);
+        crate::elab::return_freed_memory();
+        let _ = build.status();
+    }
+
     /// Move this invocation's `run_out` (`build-<tag>`) and `run_out.log` into `.lake/leap/build` and
     /// `.lake/leap/build.log` under a short workspace lock, preserving the previous complete `build` directory
     /// and returning an error if publication fails.
@@ -4148,7 +4483,7 @@ impl Workspace {
         with_dependencies: Option<Vec<String>>,
         requested: &[String],
         cfg: BuildCfg,
-        exact_set: bool,
+        exact_set: &ExactSet,
         raw_target_file: Option<&str>,
     ) -> Vec<String> {
         let is_deps = with_dependencies.is_some();
@@ -4210,8 +4545,15 @@ impl Workspace {
         let cache = crate::build::user_cache::UserCache::open();
         let settings = plan.settings();
         let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true, !is_deps);
-        let any_iface_hit = hits.iter().any(|(_, _, _, is_iface)| *is_iface);
-        if hits.len() == unbuilt.len() && (!exact_set || !any_iface_hit) {
+        let any_required_iface_hit = match exact_set {
+            ExactSet::None => false,
+            ExactSet::All => hits.iter().any(|(_, _, _, is_iface)| *is_iface),
+            ExactSet::Targets(roots) => {
+                let needed = transitive_module_closure(plan, roots);
+                hits.iter().any(|(m, _, _, is_iface)| *is_iface && needed.contains(m.as_str()))
+            }
+        };
+        if hits.len() == unbuilt.len() && !any_required_iface_hit {
             let hits: Vec<(String, crate::build::user_cache::Entry, bool)> =
                 hits.into_iter().map(|(m, _, entry, is_iface)| (m, entry, is_iface)).collect();
             cached_build(&cache, out, &hits);
@@ -4378,8 +4720,22 @@ impl Workspace {
             if let Some(j) = cfg.jobs {
                 build.env("LEAP_BUILD_LANES", j.to_string());
             }
-            if exact_set {
-                build.env("LEAP_EXACT_SET", "1");
+            match exact_set {
+                ExactSet::All => {
+                    build.env("LEAP_EXACT_SET", "1");
+                    build.env_remove("LEAP_EXACT_TARGETS");
+                }
+                ExactSet::Targets(roots) => {
+                    build.env_remove("LEAP_EXACT_SET");
+                    build.env(
+                        "LEAP_EXACT_TARGETS",
+                        serde_json::to_string(roots).expect("serialize exact targets"),
+                    );
+                }
+                ExactSet::None => {
+                    build.env_remove("LEAP_EXACT_SET");
+                    build.env_remove("LEAP_EXACT_TARGETS");
+                }
             }
             // Retain only the file paths and Lake warnings for modules the child process can emit, and spill
             // workspace-prefix replay buffers to temp files so the parent CLI stays tiny while the child runs.
@@ -4657,16 +5013,12 @@ impl Workspace {
         if let Some(mut obs) = observed
             && plan_cache::can_cache(&obs)
         {
-            for p in [&list, &out, &out_tmp, temp.path()] {
-                let canon = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-                for q in [p, canon.as_path()] {
-                    obs.read.remove(q);
-                    obs.stat.remove(q);
-                    obs.lstat.remove(q);
-                    obs.real.remove(q);
-                }
+            Self::strip_observed_paths(&mut obs, &[list.as_path(), out.as_path(), out_tmp.as_path(), temp.path()]);
+            Self::strip_observed_prefix(&mut obs, &self.lake_config_dir());
+            if let Some(snap) = plan_cache::snapshot_from_observed(&obs, &given) {
+                obs.clear_captured();
+                let _ = plan_cache::store_value_snapshot(&entry, &bytes, &obs, &snap);
             }
-            let _ = plan_cache::store_value(&entry, &bytes, &obs, &given);
         }
         Some(rows)
     }
@@ -4676,7 +5028,11 @@ impl Workspace {
     /// packages. Cached per library under `.lake/leap/natives-check/` by `plan_cache` observations so subset sibling
     /// switches and single-file plans hit in <1ms without spawning Lake, while any C source or lakefile edit
     /// immediately invalidates the cache without running any compiler.
-    fn check_natives_up_to_date_for(&self, libs: &[(&str, &str)], cached_only: bool) -> Option<Vec<CheckedNative>> {
+    fn check_natives_up_to_date_for(
+        &self,
+        libs: &[(&str, &str)],
+        cached_only: bool,
+    ) -> Option<Vec<CheckedNative>> {
         if libs.is_empty() {
             return Some(Vec::new());
         }
@@ -4695,11 +5051,7 @@ impl Workspace {
         let mut specs: Vec<(&str, &str)> = libs.to_vec();
         specs.sort_unstable();
         specs.dedup();
-        let search = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-        let mut given = resolver_given(&res).to_vec();
-        given.push(on);
-        given.push(("LAKE_NO_CACHE", "1".into()));
-        given.push(("PATH", search.clone()));
+        let given = Self::native_check_given(&res);
         let entry = Self::native_check_entry_in(&self.state, &res, &leap, &self.dir, &self.prefix);
         let spec_keys: Vec<String> = specs.iter().map(|(pkg, lib)| format!("{pkg} {lib}")).collect();
         let key_refs: Vec<&str> = spec_keys.iter().map(String::as_str).collect();
@@ -4743,7 +5095,7 @@ impl Workspace {
         let ready_abs = std::path::absolute(&ready).unwrap_or_else(|_| ready.clone());
         let sep_abs = std::path::absolute(&sep).unwrap_or_else(|_| sep.clone());
         let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
-        let mut run_env = given.clone();
+        let mut run_env = given.to_vec();
         run_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
         run_env.push(("LEAP_OBSERVED_AFTER_RENAME", ready_abs.display().to_string()));
         run_env.push(("LEAP_OBSERVED_AFTER_SEP", sep_abs.display().to_string()));
@@ -4752,6 +5104,7 @@ impl Workspace {
             String::from("natives-check"),
             list.display().to_string(),
             out.display().to_string(),
+            self.prefix.display().to_string(),
             self.state.display().to_string(),
         ];
         let (code, observed, _) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
@@ -4776,12 +5129,26 @@ impl Workspace {
                 after_obs_path.as_path(),
             ];
             Self::strip_observed_paths(&mut ws_obs, &strip_refs);
-            let mut pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::with_capacity(fresh_rows.len());
-            for (row, mut lib_obs) in fresh_rows.iter().cloned().zip(after_segs) {
-                Self::strip_observed_paths(&mut lib_obs, &strip_refs);
-                pairs.push((row, lib_obs));
+            Self::strip_observed_prefix(&mut ws_obs, &self.lake_config_dir());
+            if plan_cache::can_cache(&ws_obs)
+                && let Some(base_snap) = plan_cache::snapshot_from_observed(&ws_obs, &given)
+            {
+                ws_obs.clear_captured();
+                let mut rows: Vec<(CheckedNative, lean_rt::prims::io::Observed, plan_cache::Snapshot)> =
+                    Vec::with_capacity(fresh_rows.len());
+                for (row, mut lib_obs) in fresh_rows.iter().cloned().zip(after_segs) {
+                    Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                    Self::strip_observed_prefix(&mut lib_obs, &self.lake_config_dir());
+                    if row.up_to_date
+                        && plan_cache::can_cache(&lib_obs)
+                        && let Some(lib_snap) = plan_cache::snapshot_from_observed(&lib_obs, &given)
+                    {
+                        lib_obs.clear_captured();
+                        rows.push((row, lib_obs, lib_snap));
+                    }
+                }
+                Self::store_native_check_snapshots(&entry, &ws_obs, &base_snap, &rows);
             }
-            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &ws_obs, &pairs, &given);
         }
         found.extend(fresh_rows);
         Some(found)
@@ -5012,6 +5379,8 @@ impl Workspace {
         let _list_guard = TempPath::new(list.clone());
         let _built_guard = TempPath::new(built.clone());
         let _built_tmp_guard = TempPath::new(built_tmp.clone());
+        let _built_env_start_guard = TempPath::new(PathBuf::from(format!("{}.env-start", built.display())));
+        let _built_env_start_tmp_guard = TempPath::new(PathBuf::from(format!("{}.env-start.tmp", built.display())));
         let _ready_guard = TempPath::new(ready.clone());
         let _ready_tmp_guard = TempPath::new(ready_tmp.clone());
         let _check_guard = TempPath::new(check_out.clone());
@@ -5034,17 +5403,27 @@ impl Workspace {
         let built_abs = std::path::absolute(&built).unwrap_or_else(|_| built.clone());
         let check_sep_abs = std::path::absolute(&check_sep).unwrap_or_else(|_| check_sep.clone());
         let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
-        let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
-        let run_env = [
-            ("LAKE_NO_CACHE", "1".into()),
-            ("PATH", search.clone()),
-            ("LEAN_GITHASH", githash.clone()),
-            ("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()),
-            ("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()),
-            ("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()),
-            ("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()),
+        let args = [
+            String::from("natives"),
+            list.display().to_string(),
+            built.display().to_string(),
+            self.prefix.display().to_string(),
+            sysroot.display().to_string(),
         ];
+        let nc_given = Self::native_check_given(&res);
+        let mut run_env = nc_given.to_vec();
+        run_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
+        run_env.push(("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()));
+        run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
+        run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+        let env_start_abs = PathBuf::from(format!("{}.env-start", built_abs.display()));
+        run_env.push(("LEAP_NATIVES_CHILD_ENV_START", env_start_abs.display().to_string()));
+        run_env.push(("LEAP_NATIVES_CHILD_PATH", search));
+        run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
+        run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
         let (code, observed, output) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
+        drop(_built_env_start_guard);
+        drop(_built_env_start_tmp_guard);
         if code == 0 { self.store_lake_configs(&githash); }
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
             let formatted = format_resolver_output(&output);
@@ -5074,16 +5453,27 @@ impl Workspace {
                 after_obs_path.as_path(),
             ];
             Self::strip_observed_paths(&mut ws_obs, &strip_refs);
-            let mut pairs: Vec<(CheckedNative, lean_rt::prims::io::Observed)> = Vec::with_capacity(nc_rows.len());
-            for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
-                Self::strip_observed_paths(&mut lib_obs, &strip_refs);
-                pairs.push((row, lib_obs));
+            Self::strip_observed_prefix(&mut ws_obs, &self.lake_config_dir());
+            if plan_cache::can_cache(&ws_obs)
+                && let Some(base_snap) = plan_cache::snapshot_from_observed(&ws_obs, &nc_given)
+            {
+                ws_obs.clear_captured();
+                let mut rows: Vec<(CheckedNative, lean_rt::prims::io::Observed, plan_cache::Snapshot)> =
+                    Vec::with_capacity(nc_rows.len());
+                for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
+                    Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                    Self::strip_observed_prefix(&mut lib_obs, &self.lake_config_dir());
+                    if row.up_to_date
+                        && plan_cache::can_cache(&lib_obs)
+                        && let Some(lib_snap) = plan_cache::snapshot_from_observed(&lib_obs, &nc_given)
+                    {
+                        lib_obs.clear_captured();
+                        rows.push((row, lib_obs, lib_snap));
+                    }
+                }
+                let nc_entry = Self::native_check_entry_in(&self.state, &res, &leap, &self.dir, &self.prefix);
+                Self::store_native_check_snapshots(&nc_entry, &ws_obs, &base_snap, &rows);
             }
-            let mut nc_given = resolver_given(&res).to_vec();
-            nc_given.push(("LEAP_TOOLCHAIN", self.base.display().to_string()));
-            nc_given.push(("LAKE_NO_CACHE", "1".into()));
-            nc_given.push(("PATH", search));
-            Self::store_native_check_rows(&self.state, &res, &leap, &self.dir, &self.prefix, &ws_obs, &pairs, &nc_given);
         }
         serde_json::from_str(&std::fs::read_to_string(&built).unwrap_or_else(|e| fail(&format!("{}: {e}", built.display()))))
             .unwrap_or_else(|e| fail(&format!("{}: {e}", built.display())))
@@ -6256,6 +6646,15 @@ enum DependencySetMatch {
     Partial { packed: PackedDeps, covered: rustc_hash::FxHashSet<String> },
     /// Too few dependency modules are cached to form a reusable dependency set.
     None,
+}
+
+/// Which modules must end the build with exact (non-`ifaceHit`) manifests in `.lake/leap/set`:
+/// `All` when `LEAP_EXACT_SET=1` (e.g. LSP dependency builds), `Targets(roots)` for executable roots
+/// whose launchers require their transitive import closure in `set`, or `None` for plain library builds.
+enum ExactSet {
+    None,
+    All,
+    Targets(Vec<String>),
 }
 
 /// User-requested target scope for diagnostic reporting and failure gating, kept distinct from
@@ -7702,6 +8101,26 @@ pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn Fn
     r
 }
 
+/// Return every module name in `names` that is not publicly (non-meta) imported by any other module in
+/// `edges`, so warming a shared dependency set covers 100% of its modules regardless of which target
+/// triggered the warm-up.
+fn maximal_dep_roots(names: &[&str], edges: &[Vec<(u32, bool, bool, bool)>]) -> Vec<String> {
+    let mut imported = vec![false; names.len()];
+    for imps in edges {
+        for &(j, public, _all, meta) in imps {
+            if public && !meta && (j as usize) < imported.len() {
+                imported[j as usize] = true;
+            }
+        }
+    }
+    names
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| !imported[i])
+        .map(|(_, &name)| name.to_owned())
+        .collect()
+}
+
 thread_local! {
     /// The dependency sets this command has loaded, by directory ([`load_set`]).
     static LOADED_SETS: std::cell::RefCell<rustc_hash::FxHashMap<PathBuf, std::rc::Rc<crate::build::deps::DependencySet>>> = Default::default();
@@ -7787,9 +8206,15 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
     let prefix = toolchain_prefix();
     let entry = crate::elab::lean_meta::cache_dir().join("options")
         .join(plan_cache::key(&resolver_path, &leap, dir, &prefix, &[]));
-    let (mut rows, mut observed) = plan_cache::lookup_rows(&entry, &resolver_given(&resolver_path)).unwrap_or_default();
-    let missing: Vec<&str> = modules.iter().copied().filter(|m| !rows.contains_key(*m)).collect();
-    if !missing.is_empty() {
+    let (mut rows, mut prev) = match plan_cache::lookup_rows_with_snapshot(&entry, &resolver_given(&resolver_path)) {
+        Some((rows, obs, snap)) => (rows, Some((obs, snap))),
+        None => (Default::default(), None),
+    };
+    for _attempt in 0..2 {
+        let missing: Vec<&str> = modules.iter().copied().filter(|m| !rows.contains_key(*m)).collect();
+        if missing.is_empty() {
+            break;
+        }
         let githash = resolver_githash(&resolver_path);
         let tc_key = crate::artifact::hex(&load_set(&toolchain).key());
         let frontend = load_frontend_options(&resolver_path);
@@ -7800,33 +8225,59 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
             }
             crate::build::toml_workspace::NativeTomlResult::Fallback => None,
         };
-        if let Some((resolved, run, snapshot, mutated)) = native {
-            rows.extend(resolved);
-            if !mutated && snapshot.is_some() {
-                plan_cache::merge(&mut observed, run);
-                plan_cache::store_rows(&entry, &rows, &observed, &given);
-            }
+        let (resolved, run_and_snap): (
+            serde_json::Map<String, serde_json::Value>,
+            Option<(lean_rt::prims::io::Observed, plan_cache::Snapshot)>,
+        ) = if let Some((resolved, run, snapshot, mutated)) = native {
+            let captured = (!mutated).then_some(snapshot).flatten().map(|s| (run, s));
+            (resolved, captured)
         } else {
             let resolver = resolver(&toolchain, std::slice::from_ref(&on));
             let list = entry.with_extension(format!("modules-{}", unique_suffix()));
             std::fs::create_dir_all(entry.parent().expect("the options' directory")).expect("create the options' directory");
             std::fs::write(&list, missing.join("\n")).expect("write the modules to resolve");
             let args = [String::from("options"), list.display().to_string(), prefix.display().to_string()];
-            let mut env = vec![on, ("LEAN_GITHASH", githash)];
+            let frontend_cache_out = frontend_options_cache_path(&resolver);
+            let mut env = vec![on.clone(), ("LEAN_GITHASH", githash)];
             if !frontend_options_available(&resolver) {
-                env.push(("LEAP_FRONTEND_OPTIONS_OUT", frontend_options_cache_path(&resolver).display().to_string()));
+                env.push(("LEAP_FRONTEND_OPTIONS_OUT", frontend_cache_out.display().to_string()));
             }
             let (code, run, output) = run_resolver(&resolver, &args, &leap, dir, &env);
             let _ = std::fs::remove_file(&list);
             if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
             let resolved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&output).expect("resolved Lake module options");
-            rows.extend(resolved);
-            if let Some(mut run) = run {
+            let captured = run.and_then(|mut run| {
+                Workspace::strip_observed_paths(&mut run, &[list.as_path()]);
+                Workspace::strip_observed_tmp_siblings(&mut run, &frontend_cache_out);
+                Workspace::strip_observed_prefix(&mut run, &dir.join(".lake/leap/config"));
+                run.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+                run.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+                let given = resolver_given(&resolver);
+                let snap = plan_cache::snapshot_from_observed(&run, &given)?;
                 run.clear_captured();
-                plan_cache::merge(&mut observed, run);
-                plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver));
+                Some((run, snap))
+            });
+            (resolved, captured)
+        };
+        if let Some((prev_obs, prev_snap)) = prev.take() {
+            if let Some((run, run_snap)) = run_and_snap
+                && let Some((merged_obs, merged_snap)) =
+                    plan_cache::merge_with_snapshot(&prev_obs, &prev_snap, &run, &run_snap)
+            {
+                rows.extend(resolved);
+                plan_cache::store_rows_snapshot(&entry, &rows, &merged_obs, &merged_snap);
+                break;
             }
+            // Conflicting or unverified overlap with previously cached rows: discard stale cached rows and
+            // re-resolve all requested modules together from a single consistent configuration.
+            rows.clear();
+            continue;
         }
+        rows.extend(resolved);
+        if let Some((run, run_snap)) = run_and_snap {
+            plan_cache::store_rows_snapshot(&entry, &rows, &run, &run_snap);
+        }
+        break;
     }
     modules.iter().map(|&m| (m.to_owned(), rows[m].clone())).collect()
 }
@@ -8588,7 +9039,11 @@ fn run_program_core(
         .env_remove("LEAP_OBSERVED_AFTER_SEP")
         .env_remove("LEAP_OBSERVED_AFTER_OUT")
         .env_remove("LEAP_LAKE_CONFIG_FROM")
-        .env_remove("LEAP_LAKE_CONFIG_TO");
+        .env_remove("LEAP_LAKE_CONFIG_TO")
+        .env_remove("LEAP_NATIVES_CHILD_ENV_START")
+        .env_remove("LEAP_NATIVES_CHILD_PATH")
+        .env_remove("LEAP_NATIVES_CHILD_NO_CACHE")
+        .env_remove("LEAP_NATIVES_CHILD_TOOLCHAIN");
     for (k, v) in env {
         match v {
             Some(v) => { build.env(k, v); }
@@ -9215,9 +9670,10 @@ fn try_workspace_plan_with_progress(
     let (plan, mut scanned) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
     let json = serde_json::to_vec(&plan).expect("serialize build plan");
     if let Some(ref mut obs) = observed {
+        let meta_tmp = PathBuf::from(format!("{}.tmp", meta_out.display()));
         let fe_cache = frontend_options_cache_path(&resolver);
-        let fe_tmp = PathBuf::from(format!("{}.tmp", fe_cache.display()));
-        Workspace::strip_observed_paths(obs, &[fe_cache.as_path(), fe_tmp.as_path()]);
+        Workspace::strip_observed_paths(obs, &[meta_out.as_path(), meta_tmp.as_path()]);
+        Workspace::strip_observed_tmp_siblings(obs, &fe_cache);
         Workspace::strip_observed_prefix(obs, &ws.lake_config_dir());
         obs.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
         obs.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
@@ -12215,5 +12671,197 @@ package dep
         assert!(loaded.layers.is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn strip_observed_prefix_rejects_escapes_and_symlinked_root() {
+        let dir = std::env::temp_dir().join(format!("leap-strip-prefix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws = dir.join("ws");
+        let cfg = ws.join(".lake/leap/config");
+        std::fs::create_dir_all(cfg.join("0")).unwrap();
+        let lakefile = ws.join("lakefile.lean");
+        let trace = cfg.join("0/lakefile.olean.trace");
+        std::fs::write(&lakefile, "package t\n").unwrap();
+        std::fs::write(&trace, "ok\n").unwrap();
+        std::os::unix::fs::symlink(&lakefile, cfg.join("link-file")).unwrap();
+        std::os::unix::fs::symlink(&ws, cfg.join("link-ws")).unwrap();
+
+        let escape_dotdot = cfg.join("../../../ws/lakefile.lean");
+        let link_file = cfg.join("link-file");
+        let link_desc = cfg.join("link-ws/lakefile.lean");
+
+        let mut obs = lean_rt::prims::io::Observed::default();
+        for p in [&trace, &lakefile, &escape_dotdot, &link_file, &link_desc] {
+            obs.read.insert(p.clone());
+            obs.captured.changed_paths.insert(p.clone());
+        }
+        super::Workspace::strip_observed_prefix(&mut obs, &cfg);
+        assert!(!obs.read.contains(&trace));
+        assert!(!obs.captured.changed_paths.contains(&trace));
+        for kept in [&lakefile, &escape_dotdot, &link_file, &link_desc] {
+            assert!(obs.read.contains(kept), "must not strip {}", kept.display());
+            assert!(obs.captured.changed_paths.contains(kept), "must not strip changed {}", kept.display());
+        }
+
+        // If the config directory itself is a symlink to the workspace root, nothing may be stripped.
+        let sym_cfg = ws.join(".lake/leap/sym-config");
+        std::os::unix::fs::symlink(&ws, &sym_cfg).unwrap();
+        let mut obs_sym = lean_rt::prims::io::Observed::default();
+        obs_sym.read.insert(lakefile.clone());
+        obs_sym.read.insert(sym_cfg.join("lakefile.lean"));
+        obs_sym.captured.changed_paths.insert(sym_cfg.join("lakefile.lean"));
+        super::Workspace::strip_observed_prefix(&mut obs_sym, &sym_cfg);
+        assert!(obs_sym.read.contains(&lakefile));
+        assert!(obs_sym.read.contains(&sym_cfg.join("lakefile.lean")));
+        assert!(obs_sym.captured.changed_paths.contains(&sym_cfg.join("lakefile.lean")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn natives_check_cache_ignores_lake_config_writes_and_tracks_real_inputs() {
+        let dir = std::env::temp_dir().join(format!("leap-natives-config-strip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws_dir = dir.join("ws");
+        let state = ws_dir.join(".lake/leap");
+        let cfg = state.join("config");
+        std::fs::create_dir_all(cfg.join("0")).unwrap();
+        let lakefile = ws_dir.join("lakefile.lean");
+        let c_src = ws_dir.join("add.c");
+        let cfg_trace = cfg.join("0/lakefile.lean.trace");
+        std::fs::write(&lakefile, "package t\n").unwrap();
+        std::fs::write(&c_src, "int add(int x) { return x + 1; }\n").unwrap();
+        std::fs::write(&cfg_trace, "trace-v1\n").unwrap();
+
+        let h_lake = blake3::hash(b"package t\n").to_hex().to_string();
+        let h_c = blake3::hash(b"int add(int x) { return x + 1; }\n").to_hex().to_string();
+        let h_trace = blake3::hash(b"trace-v1\n").to_hex().to_string();
+
+        let mut ws_obs = lean_rt::prims::io::Observed::default();
+        ws_obs.read.insert(lakefile.clone());
+        ws_obs.read.insert(cfg_trace.clone());
+        ws_obs.captured.read.insert(
+            lakefile.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_lake)),
+        );
+        ws_obs.captured.read.insert(
+            cfg_trace.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_trace)),
+        );
+        // Simulate Lake writing its redirected lakefile trace inside `.lake/leap/config/`.
+        ws_obs.captured.changed_paths.insert(cfg_trace.clone());
+
+        let mut lib_obs = lean_rt::prims::io::Observed::default();
+        lib_obs.read.insert(c_src.clone());
+        lib_obs.captured.read.insert(
+            c_src.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_c)),
+        );
+        lib_obs.captured.changed_paths.insert(cfg_trace.clone());
+
+        // Without stripping `.lake/leap/config`, point-of-use snapshot capture declines to cache.
+        assert!(crate::build::plan_cache::snapshot_from_observed(&ws_obs, &[]).is_none());
+        assert!(crate::build::plan_cache::snapshot_from_observed(&lib_obs, &[]).is_none());
+
+        super::Workspace::strip_observed_prefix(&mut ws_obs, &cfg);
+        super::Workspace::strip_observed_prefix(&mut lib_obs, &cfg);
+        let base_snap = crate::build::plan_cache::snapshot_from_observed(&ws_obs, &[]).expect("base snap");
+        let lib_snap = crate::build::plan_cache::snapshot_from_observed(&lib_obs, &[]).expect("lib snap");
+        ws_obs.clear_captured();
+        lib_obs.clear_captured();
+
+        let res = dir.join("resolver");
+        let leap = dir.join("leap-elab");
+        let prefix = dir.join("prefix");
+        let row = super::CheckedNative {
+            package: "t".into(),
+            library: "T".into(),
+            up_to_date: true,
+            objects: vec!["add.o".into()],
+            libraries: vec![],
+        };
+        let entry = super::Workspace::native_check_entry_in(&state, &res, &leap, &ws_dir, &prefix);
+        super::Workspace::store_native_check_snapshots(
+            &entry,
+            &ws_obs,
+            &base_snap,
+            &[(row, lib_obs, lib_snap)],
+        );
+
+        // Touching or deleting `.lake/leap/config` must not invalidate the cached natives-check row.
+        std::fs::write(&cfg_trace, "trace-v2\n").unwrap();
+        assert_eq!(crate::build::plan_cache::lookup_keyed_values(&entry, &["t T"], &[]).len(), 1);
+        std::fs::remove_dir_all(&cfg).unwrap();
+        assert_eq!(crate::build::plan_cache::lookup_keyed_values(&entry, &["t T"], &[]).len(), 1);
+
+        // Editing the real C source must invalidate immediately.
+        std::fs::write(&c_src, "int add(int x) { return x + 2; }\n").unwrap();
+        assert!(crate::build::plan_cache::lookup_keyed_values(&entry, &["t T"], &[]).is_empty());
+
+        // Changing an observed env var (e.g. ambient LAKE_NO_CACHE or custom env) must invalidate the unified
+        // natives-check table, while matching env hits the same entry across meta / natives / natives-check.
+        let env_var = "LEAP_TEST_NATIVES_UNIFIED_ENV";
+        let env_entry = state.join("natives-check/00000000000000000000000000000011");
+        let row_env = super::CheckedNative {
+            package: "t".into(),
+            library: "EnvLib".into(),
+            up_to_date: true,
+            objects: vec!["a.o".into()],
+            libraries: vec![],
+        };
+        let mut obs_env = lean_rt::prims::io::Observed::default();
+        obs_env.env.insert(env_var.into());
+        obs_env.captured.env.insert(env_var.into(), None);
+        let snap_env = crate::build::plan_cache::snapshot_from_observed(&obs_env, &[]).expect("env snap");
+        obs_env.clear_captured();
+
+        let empty_lib = lean_rt::prims::io::Observed::default();
+        let empty_snap = crate::build::plan_cache::snapshot_from_observed(&empty_lib, &[]).expect("empty snap");
+        super::Workspace::store_native_check_snapshots(
+            &env_entry,
+            &obs_env,
+            &snap_env,
+            &[(row_env, empty_lib, empty_snap)],
+        );
+
+        assert_eq!(
+            crate::build::plan_cache::lookup_keyed_values(&env_entry, &["t EnvLib"], &[]).len(),
+            1,
+            "matching ambient env must hit unified natives-check entry"
+        );
+        let changed_given = [(env_var, "1".to_owned())];
+        assert!(
+            crate::build::plan_cache::lookup_keyed_values(&env_entry, &["t EnvLib"], &changed_given).is_empty(),
+            "changed observed env var must miss unified natives-check entry"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn maximal_dep_roots_covers_all_unimported_branches_of_dependency_set() {
+        // DAG: 0 (Init) <-pub- 1 (BranchA), 0 <-pub- 2 (BranchB) <-pub- 3 (TopB),
+        //      4 (PrivOnly) <-priv- 3, 5 (MetaOnly) <-meta- 3, 6 (Isolated)
+        let names = ["Init", "BranchA", "BranchB", "TopB", "PrivOnly", "MetaOnly", "Isolated"];
+        let edges = vec![
+            vec![],
+            vec![(0, true, false, false)],
+            vec![(0, true, false, false)],
+            vec![(2, true, false, false), (4, false, false, false), (5, true, false, true)],
+            vec![],
+            vec![],
+            vec![],
+        ];
+        assert_eq!(
+            super::maximal_dep_roots(&names, &edges),
+            vec![
+                "BranchA".to_owned(),
+                "TopB".to_owned(),
+                "PrivOnly".to_owned(),
+                "MetaOnly".to_owned(),
+                "Isolated".to_owned(),
+            ]
+        );
     }
 }

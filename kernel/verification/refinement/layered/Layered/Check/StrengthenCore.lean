@@ -504,9 +504,6 @@ noncomputable def maskForm (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat
   | .sameFamily a e => .sameFamily (maskVal W₀ S_new F_ok a) (maskVal W₀ S_new F_ok e)
   | .convArgs xs ys => .convArgs (maskSpine W₀ S_new F_ok xs) (maskSpine W₀ S_new F_ok ys)
   | .conv x y => .conv (maskVal W₀ S_new F_ok x) (maskVal W₀ S_new F_ok y)
-  | .bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx =>
-      .bodiesTyped d₁ (maskEnv W₀ S_new F_ok σ₁) b₁ d₂ (maskEnv W₀ S_new F_ok σ₂) b₂ k
-        (maskVal W₀ S_new F_ok dx)
   | .cong x y => .cong (maskVal W₀ S_new F_ok x) (maskVal W₀ S_new F_ok y)
   | .congBody x y => .congBody (maskVal W₀ S_new F_ok x) (maskVal W₀ S_new F_ok y)
   | .congArgs xs ys => .congArgs (maskSpine W₀ S_new F_ok xs) (maskSpine W₀ S_new F_ok ys)
@@ -982,10 +979,6 @@ def CleanInputs (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat → Prop) 
   | .sameFamily a e => CleanVal W₀ S_new F_ok a ∧ CleanVal W₀ S_new F_ok e
   | .convArgs xs ys => CleanSpine W₀ S_new F_ok xs ∧ CleanSpine W₀ S_new F_ok ys
   | .conv x y => CleanVal W₀ S_new F_ok x ∧ CleanVal W₀ S_new F_ok y
-  | .bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ _ dx =>
-      CleanTerm W₀ S_new F_ok d₁ ∧ CleanTerm W₀ S_new F_ok b₁ ∧ CleanEnvForBody W₀ S_new F_ok b₁ σ₁ ∧
-      CleanTerm W₀ S_new F_ok d₂ ∧ CleanTerm W₀ S_new F_ok b₂ ∧ CleanEnvForBody W₀ S_new F_ok b₂ σ₂ ∧
-      CleanVal W₀ S_new F_ok dx
   | .cong x y => CleanVal W₀ S_new F_ok x ∧ CleanVal W₀ S_new F_ok y
   | .congBody x y => CleanVal W₀ S_new F_ok x ∧ CleanVal W₀ S_new F_ok y
   | .congArgs xs ys => CleanSpine W₀ S_new F_ok xs ∧ CleanSpine W₀ S_new F_ok ys
@@ -1039,7 +1032,6 @@ def CleanOutputs (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat → Prop)
   | .sameFamily .. => True
   | .convArgs .. => True
   | .conv .. => True
-  | .bodiesTyped .. => True
   | .cong .. => True
   | .congBody .. => True
   | .congArgs .. => True
@@ -1093,10 +1085,6 @@ private theorem sameClosure_mask_world_eq {W₀ W : World} {S_new : Std.U32 → 
 
 private theorem mask_isPi {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop} {v : CVal}
     (h : IsPi v) : IsPi (maskVal W₀ S_new F_ok v) := by
-  cases v <;> exact h
-
-private theorem mask_isLam {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop} {v : CVal}
-    (h : IsLam v) : IsLam (maskVal W₀ S_new F_ok v) := by
   cases v <;> exact h
 
 private theorem mask_not_isTypeV {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop} {v : CVal}
@@ -2248,92 +2236,6 @@ private theorem strengthen_convLam
         CleanInputs W₀ S_new F_ok (Form.apply (CVal.lam d₂ σ₂ b₂) (CVal.rigidVar k dx) by') →
           CleanOutputs W₀ S_new F_ok (Form.apply (CVal.lam d₂ σ₂ b₂) (CVal.rigidVar k dx) by') ∧
             Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.apply (CVal.lam d₂ σ₂ b₂) (CVal.rigidVar k dx) by')))
-    (ih7 : ∀ {Δ₀ : Ctx},
-      LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-        CleanInputs W₀ S_new F_ok (Form.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx) →
-          CleanOutputs W₀ S_new F_ok (Form.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx) ∧
-            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx)))
-    (ih8 : dirB = true →
-      ∀ {Δ₀ : Ctx},
-        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-          CleanInputs W₀ S_new F_ok (Form.conv bx by') →
-            CleanOutputs W₀ S_new F_ok (Form.conv bx by') ∧
-              Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv bx by')))
-    (ih9 : dirB = false →
-      ∀ {Δ₀ : Ctx},
-        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-          CleanInputs W₀ S_new F_ok (Form.conv by' bx) →
-            CleanOutputs W₀ S_new F_ok (Form.conv by' bx) ∧
-              Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv by' bx)))
-    {Δ₀ : Ctx}
-    (hLoc : LocalsSubClosed W₀ S_new F_ok Δ₀ Δ)
-    (hin : CleanInputs W₀ S_new F_ok (Form.conv (CVal.lam d₁ σ₁ b₁) (CVal.lam d₂ σ₂ b₂))) :
-    CleanOutputs W₀ S_new F_ok (Form.conv (CVal.lam d₁ σ₁ b₁) (CVal.lam d₂ σ₂ b₂)) ∧
-      Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv (CVal.lam d₁ σ₁ b₁) (CVal.lam d₂ σ₂ b₂))) := by
-  obtain ⟨cdx, d1⟩ := ih1 hLoc hin.1
-  obtain ⟨cdy, d2⟩ := ih2 hLoc hin.2
-  obtain ⟨cbx, d5⟩ := ih5 hLoc ⟨hin.1, ⟨cdx, trivial⟩⟩
-  obtain ⟨cby, d6⟩ := ih6 hLoc ⟨hin.2, ⟨cdx, trivial⟩⟩
-  obtain ⟨_, d7⟩ := ih7 hLoc ⟨hin.1.1, hin.1.2.1, hin.1.2.2.2, hin.2.1, hin.2.2.1, hin.2.2.2.2, cdx⟩
-  exact ⟨trivial, .convLam d1 d2
-    (fun hd => (ih3 hd hLoc ⟨cdx, cdy⟩).2) (fun hd => (ih4 hd hLoc ⟨cdy, cdx⟩).2)
-    (mask_below.2.2 h5) (mask_below.2.2 h6) (mask_below.1 h7) (mask_below.1 h8) d5 d6 d7
-    (fun hd => (ih8 hd hLoc ⟨cbx, cby⟩).2) (fun hd => (ih9 hd hLoc ⟨cby, cbx⟩).2)⟩
-
-private theorem strengthen_convLamNested
-    {W₀ : World}
-    {S_new : U32 → Bool}
-    {F_ok : Nat → Prop}
-    {Δ : Ctx}
-    {d₁ : U32}
-    {σ₁ : CEnv}
-    {b₁ : U32}
-    {d₂ : U32}
-    {σ₂ : CEnv}
-    {b₂ : U32}
-    {dx : CVal}
-    {dy : CVal}
-    {k : Nat}
-    {bx : CVal}
-    {by' : CVal}
-    {dirD : Bool}
-    {dirB : Bool}
-    (h5 : CEnv.Below k σ₁)
-    (h6 : CEnv.Below k σ₂)
-    (h7 : CVal.Below k dx)
-    (h8 : CVal.Below k dy)
-    (h11 : IsLam bx)
-    (h12 : IsLam by')
-    (ih1 : ∀ {Δ₀ : Ctx},
-      LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-        CleanInputs W₀ S_new F_ok (Form.dom (CVal.lam d₁ σ₁ b₁) dx) →
-          CleanOutputs W₀ S_new F_ok (Form.dom (CVal.lam d₁ σ₁ b₁) dx) ∧
-            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.dom (CVal.lam d₁ σ₁ b₁) dx)))
-    (ih2 : ∀ {Δ₀ : Ctx},
-      LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-        CleanInputs W₀ S_new F_ok (Form.dom (CVal.lam d₂ σ₂ b₂) dy) →
-          CleanOutputs W₀ S_new F_ok (Form.dom (CVal.lam d₂ σ₂ b₂) dy) ∧
-            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.dom (CVal.lam d₂ σ₂ b₂) dy)))
-    (ih3 : dirD = true →
-      ∀ {Δ₀ : Ctx},
-        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-          CleanInputs W₀ S_new F_ok (Form.conv dx dy) →
-            CleanOutputs W₀ S_new F_ok (Form.conv dx dy) ∧ Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv dx dy)))
-    (ih4 : dirD = false →
-      ∀ {Δ₀ : Ctx},
-        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-          CleanInputs W₀ S_new F_ok (Form.conv dy dx) →
-            CleanOutputs W₀ S_new F_ok (Form.conv dy dx) ∧ Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv dy dx)))
-    (ih5 : ∀ {Δ₀ : Ctx},
-      LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-        CleanInputs W₀ S_new F_ok (Form.apply (CVal.lam d₁ σ₁ b₁) (CVal.rigidVar k dx) bx) →
-          CleanOutputs W₀ S_new F_ok (Form.apply (CVal.lam d₁ σ₁ b₁) (CVal.rigidVar k dx) bx) ∧
-            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.apply (CVal.lam d₁ σ₁ b₁) (CVal.rigidVar k dx) bx)))
-    (ih6 : ∀ {Δ₀ : Ctx},
-      LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-        CleanInputs W₀ S_new F_ok (Form.apply (CVal.lam d₂ σ₂ b₂) (CVal.rigidVar k dx) by') →
-          CleanOutputs W₀ S_new F_ok (Form.apply (CVal.lam d₂ σ₂ b₂) (CVal.rigidVar k dx) by') ∧
-            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.apply (CVal.lam d₂ σ₂ b₂) (CVal.rigidVar k dx) by')))
     (ih7 : dirB = true →
       ∀ {Δ₀ : Ctx},
         LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
@@ -2355,10 +2257,9 @@ private theorem strengthen_convLamNested
   obtain ⟨cdy, d2⟩ := ih2 hLoc hin.2
   obtain ⟨cbx, d5⟩ := ih5 hLoc ⟨hin.1, ⟨cdx, trivial⟩⟩
   obtain ⟨cby, d6⟩ := ih6 hLoc ⟨hin.2, ⟨cdx, trivial⟩⟩
-  exact ⟨trivial, .convLamNested d1 d2
+  exact ⟨trivial, .convLam d1 d2
     (fun hd => (ih3 hd hLoc ⟨cdx, cdy⟩).2) (fun hd => (ih4 hd hLoc ⟨cdy, cdx⟩).2)
     (mask_below.2.2 h5) (mask_below.2.2 h6) (mask_below.1 h7) (mask_below.1 h8) d5 d6
-    (mask_isLam h11) (mask_isLam h12)
     (fun hd => (ih7 hd hLoc ⟨cbx, cby⟩).2) (fun hd => (ih8 hd hLoc ⟨cby, cbx⟩).2)⟩
 
 private theorem strengthen_convPi
@@ -4573,17 +4474,8 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
     obtain ⟨cy', d1⟩ := ih1 hLoc hin.2
     exact ⟨trivial, .convWhnfR d1 (fun hd => (ih2 hd hLoc ⟨hin.1, cy'⟩).2)
       (fun hd => (ih3 hd hLoc ⟨cy', hin.1⟩).2)⟩
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
-    exact strengthen_convLam h5 h6 h7 h8 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 hLoc hin
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    exact strengthen_convLamNested h5 h6 h7 h8 h11 h12 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 hLoc hin
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    obtain ⟨hd1, hb1, hσ1, hd2, hb2, hσ2, hdx⟩ := hin
-    obtain ⟨ct1, d1⟩ := ih1 (hLoc.rescope _ _ _ _) ⟨cleanEnvFor_push hσ1 ⟨hdx, trivial⟩, hb1⟩
-    obtain ⟨ct2, d2⟩ := ih2 (hLoc.rescope _ _ _ _) ⟨cleanEnvFor_push hσ2 ⟨hdx, trivial⟩, hb2⟩
-    rw [maskForm, maskEnv_push_clean (a := .rigidVar _ _) ⟨hdx, trivial⟩] at d1 d2
-    exact ⟨trivial, .bodiesTyped d1 d2
-      (fun hd => (ih3 hd hLoc ⟨ct1, ct2⟩).2) (fun hd => (ih4 hd hLoc ⟨ct2, ct1⟩).2)⟩
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    exact strengthen_convLam h5 h6 h7 h8 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 hLoc hin
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     exact strengthen_convPi h1 h2 h7 h8 h9 h10 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 hLoc hin
   | convPiUnused h1 h2 h3 h4 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>

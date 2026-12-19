@@ -209,7 +209,7 @@ pub struct NsView<'a> {
     pub scope: &'a Scope,
     pub namespaces: &'a crate::name::NameSet,
     /// The namespaces the file's `namespace` and `section` commands registered.
-    pub file: &'a rustc_hash::FxHashSet<Name>,
+    pub file: &'a super::PersistentSet<Name>,
 }
 
 impl crate::parse::eval::NsScope for NsView<'_> {
@@ -933,6 +933,35 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Whether `stx` can elaborate while the previous command's deferred linters and kernel check are still pending.
+    /// Commands that may inspect linter state (`#guard_msgs`, `#postprocess_traces`, `run_cmd`, `#eval`, `#print`,
+    /// macros, `initialize`, etc.) return `false` so the caller flushes the pending command first.
+    pub(crate) fn is_overlap_safe_command(&self, stx: &crate::parse::stx::Stx) -> bool {
+        let k = &self.k;
+        let Some(kind) = stx.node_kind() else { return false };
+        if kind == k.in_cmd {
+            let args = stx.args();
+            return args.len() >= 3
+                && self.is_overlap_safe_command(&args[0])
+                && self.is_overlap_safe_command(&args[2]);
+        }
+        kind == k.declaration
+            || kind == k.mutual_cmd
+            || kind == k.section
+            || kind == k.noncomputable_section
+            || kind == k.end
+            || kind == k.namespace
+            || kind == k.open
+            || kind == k.export
+            || kind == k.variable
+            || kind == k.universe
+            || kind == k.set_option
+            || kind == k.include
+            || kind == k.omit
+            || kind == k.attribute
+            || kind == k.module_doc
+    }
+
     /// Restore registrations shadowed by local simp attributes in the scopes being left.
     pub(crate) fn leave_local_simp_scope(&mut self, depth: usize) {
         self.m.leave_local_simp_scope(depth);
@@ -1002,11 +1031,13 @@ impl<C: Core> Elab<C> {
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
-        // `runTermElabM`'s `withSaveInfoContext`.
+        // `runTermElabM`'s `withSaveInfoContext` and `Command.liftCoreM`'s fresh Core message scope.
         let result = self.with_save_info_context(|me| {
-            let r = me.elab_declaration(c, &vars);
-            me.scope = scope;
-            me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
+            me.with_core_messages(|me| {
+                let r = me.elab_declaration(c, &vars);
+                me.scope = scope;
+                me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
+            })
         });
         if result.is_err() {
             let proof_started = self.proof_branch_starts.remove(&name).is_some();
@@ -1135,19 +1166,21 @@ impl<C: Core> Elab<C> {
             let scope = me.scope.clone();
             scope.sync(&mut me.m);
             me.with_command_aux_names(|me| {
-                let r = me.elab_mutual_defs(&mut views, &vars);
-                me.scope = scope;
-                me.file_declaration_add(&cmds, &names, examples, r)?;
-                for (i, d) in cmds.iter().enumerate() {
-                    me.def_deriving(d, names[i])?;
-                }
-                for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
-                    if !example {
-                        me.after_compile_ranges.push((name, source.clone()));
+                me.with_core_messages(|me| {
+                    let r = me.elab_mutual_defs(&mut views, &vars);
+                    me.scope = scope;
+                    me.file_declaration_add(&cmds, &names, examples, r)?;
+                    for (i, d) in cmds.iter().enumerate() {
+                        me.def_deriving(d, names[i])?;
                     }
-                }
-                me.log_goals_accomplished_fork(&cmds, &names, examples);
-                Ok(())
+                    for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
+                        if !example {
+                            me.after_compile_ranges.push((name, source.clone()));
+                        }
+                    }
+                    me.log_goals_accomplished_fork(&cmds, &names, examples);
+                    Ok(())
+                })
             })
         })
     }
@@ -1549,7 +1582,7 @@ impl<C: Core> Elab<C> {
             self.command_aux_name_idx = self.aux_name_idx;
         }
         let generator = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone());
-        let result = self.file_inductive_block(cmds, command_view, in_mutual);
+        let result = self.with_core_messages(|me| me.file_inductive_block(cmds, command_view, in_mutual));
         (self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = generator;
         if from_cmd {
             self.aux_name_idx = self.command_aux_name_idx;
@@ -3463,7 +3496,7 @@ impl<C: Core> Elab<C> {
     /// anonymous one (which a top-level `section` registers, and which the module's records never carry) or an
     /// exported import declares it.
     pub(super) fn register_namespace(&mut self, ns: Name) -> R<()> {
-        if self.file_namespaces.insert(ns) && ns != Name::ANON && !self.m.namespace_exported(ns) {
+        if self.file_namespaces.insert(ns).is_none() && ns != Name::ANON && !self.m.namespace_exported(ns) {
             self.new_namespaces.push(ns);
         }
         Ok(())

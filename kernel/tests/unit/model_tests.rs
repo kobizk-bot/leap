@@ -419,10 +419,14 @@ fn reused_locals_stay_fresh_for_open_terms_and_nested_binders() {
 }
 
 #[test]
-fn lambda_conversion_checks_the_body_before_untyped_beta() {
+fn lambda_conversion_matches_stock_on_untyped_beta_while_infer_rejects() {
     // At the first domain point the inner function has an empty domain and
-    // denotes the proof; at the second it applies normally. Untyped beta would
-    // erase that distinction, giving equal bodies but unequal outer graphs.
+    // denotes the proof; at the second it applies normally. Untyped beta erases
+    // that distinction, giving equal reduced bodies despite unequal set-model
+    // graphs. Returning `true` from direct `defeq` matches stock Lean 4.36
+    // (`tests/stock-defeq-lambdas.lean`) and is sound because `left` fails full
+    // inference (`Statement/AnswerHolds.lean` conditions `defEqUnder` soundness
+    // on both operands being well typed at a common type).
     let mut t = Terms::new();
     let mut env = Environment::new();
     let mut model = Reading::new();
@@ -450,18 +454,28 @@ fn lambda_conversion_checks_the_body_before_untyped_beta() {
     let applied = t.app(inner, az);
     let left = t.node(Node::Lam(a, applied));
     let right = t.node(Node::Lam(a, ao));
+    let nested_left = t.node(Node::Lam(a, left));
+    let nested_right = t.node(Node::Lam(a, right));
     let left_value = model.closed(&t, left).unwrap();
     let right_value = model.closed(&t, right).unwrap();
+    let nested_left_value = model.closed(&t, nested_left).unwrap();
+    let nested_right_value = model.closed(&t, nested_right).unwrap();
     assert_ne!(left_value, model.proof);
     assert_ne!(right_value, model.proof);
     assert_ne!(left_value, right_value);
+    assert_ne!(nested_left_value, nested_right_value);
     assert_eq!(model.application(left_value, zero).unwrap(), model.proof);
     assert_eq!(model.application(left_value, one).unwrap(), one);
     assert_eq!(model.application(right_value, zero).unwrap(), one);
     let mut checker = Checker::new(crate::limits::Config::DEFAULT, t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
     assert!(checker.infer(right, true).is_ok());
     assert!(checker.infer(left, true).is_err());
-    assert!(!checker.defeq(left, right).unwrap_or(false));
+    assert!(checker.infer(nested_right, true).is_ok());
+    assert!(checker.infer(nested_left, true).is_err());
+    assert!(checker.defeq(left, right).unwrap());
+    assert!(checker.defeq(right, left).unwrap());
+    assert!(checker.defeq(nested_left, nested_right).unwrap());
+    assert!(checker.defeq(nested_right, nested_left).unwrap());
 }
 
 #[test]

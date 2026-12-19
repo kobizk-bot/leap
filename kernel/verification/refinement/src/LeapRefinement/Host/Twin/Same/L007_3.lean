@@ -4,9 +4,12 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L007_3
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
+public import LeapRefinement.Host.Twin.Same.L000_11
 public import LeapRefinement.Host.Twin.Same.L000_6
 public import LeapRefinement.Host.Twin.Same.L001_5
+public import LeapRefinement.Host.Twin.Same.L001_7
 public import LeapRefinement.Host.Twin.Same.L002_0
+public import LeapRefinement.Host.Twin.Same.L003_5
 public import LeapRefinement.Host.Twin.Same.L004_6
 public import LeapRefinement.Host.Twin.Same.L005_5
 public import LeapRefinement.Host.Twin.Same.L006_3
@@ -21,4 +24,5 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L007_3 Kernel.parse.views.Input.
 derive_same_for LeapRefinement.Host.Twin.Bodies.L007_3 Kernel.parse.views.Input.replay_declaration_name
 derive_same_for LeapRefinement.Host.Twin.Bodies.L007_3 Kernel.parse.views.ModuleViews.select_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L007_3 Kernel.scope_backend.Storage.meta_of
+derive_same_for LeapRefinement.Host.Twin.Bodies.L007_3 Kernel.snapshot.write_bootstrap
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L007_3

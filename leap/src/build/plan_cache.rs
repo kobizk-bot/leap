@@ -17,10 +17,12 @@
 use super::plan::Plan;
 use lean_rt::prims::io::{Observed, Spawn};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How many entries a workspace keeps: the most recently used.
@@ -148,7 +150,7 @@ pub(crate) fn now() -> i64 {
 
 /// What each observation of a resolver's run gives, in the order of its [`Observed`], with the read files' stamps
 /// when it was taken (`taken`), which the comparison of two snapshots ([`Snapshot::same`]) leaves out.
-const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0003";
+const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0004";
 const CACHE_BIN_FILE: &str = "cache.bin";
 const CACHE_BIN_MIN_MODULES: usize = 32;
 
@@ -645,6 +647,7 @@ struct SpawnKey {
     cwd: PathBuf,
     env: Vec<(String, Option<String>)>,
     inherit_env: bool,
+    capture_stdout: bool,
 }
 
 impl SpawnKey {
@@ -655,68 +658,86 @@ impl SpawnKey {
             cwd: s.cwd.clone(),
             env: s.env.clone(),
             inherit_env: s.inherit_env,
+            capture_stdout: s.capture_stdout,
         }
     }
 }
 
 #[derive(Default)]
 struct QueryCacheState {
-    depth: usize,
     epoch: u64,
     entries: HashMap<SpawnKey, (Option<i32>, String)>,
 }
 
-static QUERY_CACHE: Mutex<Option<QueryCacheState>> = Mutex::new(None);
+#[derive(Default)]
+struct ThreadQueryScope {
+    depth: usize,
+    cache: Option<Arc<Mutex<QueryCacheState>>>,
+}
 
-/// Scoped memoization of read-only Git queries ([`run_query`]) across the plan, catalog, and `natives-check`
-/// cache lookups of one CLI command. Cleared on [`invalidate_query_cache`] and when the last scope drops.
-pub struct QueryScope(());
+thread_local! {
+    static QUERY_CACHE: RefCell<ThreadQueryScope> = RefCell::new(ThreadQueryScope::default());
+}
+
+fn current_query_cache() -> Option<Arc<Mutex<QueryCacheState>>> {
+    QUERY_CACHE.with(|cell| cell.borrow().cache.clone())
+}
+
+/// Thread-scoped memoization of read-only Git queries ([`run_query`]) across the plan, catalog, and `natives-check`
+/// cache lookups of one CLI command. Cleared on [`invalidate_query_cache`] and when the thread's last scope drops.
+/// Isolated per thread so concurrent commands or tests never share cached query answers.
+pub struct QueryScope(PhantomData<*const ()>);
 
 impl QueryScope {
     pub fn enter() -> Self {
-        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        let state = guard.get_or_insert_with(QueryCacheState::default);
-        state.depth += 1;
-        Self(())
+        QUERY_CACHE.with(|cell| {
+            let mut scope = cell.borrow_mut();
+            if scope.depth == 0 {
+                scope.cache = Some(Arc::new(Mutex::new(QueryCacheState::default())));
+            }
+            scope.depth += 1;
+        });
+        Self(PhantomData)
     }
 }
 
 impl Drop for QueryScope {
     fn drop(&mut self) {
-        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(state) = guard.as_mut() {
-            state.depth = state.depth.saturating_sub(1);
-            if state.depth == 0 {
-                state.entries.clear();
-                state.epoch = state.epoch.wrapping_add(1);
+        QUERY_CACHE.with(|cell| {
+            let mut scope = cell.borrow_mut();
+            scope.depth = scope.depth.saturating_sub(1);
+            if scope.depth == 0
+                && let Some(cache) = scope.cache.take()
+            {
+                let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+                guard.entries.clear();
+                guard.epoch = guard.epoch.wrapping_add(1);
             }
-        }
+        });
     }
 }
 
-/// Discard memoized read-only Git query results (called around subprocesses that may mutate the workspace).
+/// Discard memoized read-only Git query results for the current thread (called around subprocesses that may mutate
+/// the workspace).
 pub fn invalidate_query_cache() {
-    let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(state) = guard.as_mut() {
-        state.entries.clear();
-        state.epoch = state.epoch.wrapping_add(1);
+    if let Some(cache) = current_query_cache() {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard.entries.clear();
+        guard.epoch = guard.epoch.wrapping_add(1);
     }
 }
 
 /// Query `s` run again as the resolver ran it: its exit status and the hash of its output.
-fn run_query(s: &Spawn) -> (Option<i32>, String) {
-    let cached_key = {
-        let guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.as_ref() {
-            Some(state) if state.depth > 0 => {
-                let key = SpawnKey::of(s);
-                if let Some(hit) = state.entries.get(&key) {
-                    return hit.clone();
-                }
-                Some((key, state.epoch))
-            }
-            _ => None,
+fn run_query(s: &Spawn, cache: Option<&Mutex<QueryCacheState>>) -> (Option<i32>, String) {
+    let cached_key = if let Some(cache) = cache {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let key = SpawnKey::of(s);
+        if let Some(hit) = guard.entries.get(&key) {
+            return hit.clone();
         }
+        Some((key, guard.epoch))
+    } else {
+        None
     };
     let mut c = std::process::Command::new(&s.cmd);
     c.args(&s.args).current_dir(&s.cwd).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -729,17 +750,22 @@ fn run_query(s: &Spawn) -> (Option<i32>, String) {
             None => c.env_remove(name),
         };
     }
-    let res = match c.output() {
-        Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
-        Err(_) => (None, String::new()),
+    let res = if s.capture_stdout {
+        match c.output() {
+            Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
+            Err(_) => (None, String::new()),
+        }
+    } else {
+        c.stdout(std::process::Stdio::null());
+        match c.status() {
+            Ok(st) => (st.code(), String::new()),
+            Err(_) => (None, String::new()),
+        }
     };
-    if let Some((key, epoch)) = cached_key {
-        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(state) = guard.as_mut()
-            && state.depth > 0
-            && state.epoch == epoch
-        {
-            state.entries.insert(key, res.clone());
+    if let (Some(cache), Some((key, epoch))) = (cache, cached_key) {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.epoch == epoch {
+            guard.entries.insert(key, res.clone());
         }
     }
     res
@@ -1012,13 +1038,14 @@ fn snapshot_with_captured(
         })
         .collect();
 
+    let query_cache = current_query_cache();
     let spawned_list: Vec<&Spawn> = o.spawned.iter().collect();
     let spawned = super::par::map(&spawned_list, |sp| {
         base_spawned
             .iter()
             .find(|(k, _)| k == sp)
             .map(|(_, v)| (*v).clone())
-            .unwrap_or_else(|| run_query(sp))
+            .unwrap_or_else(|| run_query(sp, query_cache.as_deref()))
     });
 
     Some(Snapshot { taken, stamps, read, listed, stat, lstat, real, env, spawned })
@@ -1407,6 +1434,15 @@ pub fn refresh_file(entry: &Path, path: &Path, expected_bytes: &[u8], expected_p
 /// The rows (a JSON object by module) of an entry `entry` of the resolver's `options` (`cli::lake_options`), and what
 /// the runs that made them observed, when each observation still gives what it gave.
 pub fn lookup_rows(entry: &Path, given: &[(&str, String)]) -> Option<(serde_json::Map<String, serde_json::Value>, Observed)> {
+    lookup_rows_with_snapshot(entry, given).map(|(r, o, _)| (r, o))
+}
+
+/// Like [`lookup_rows`], also returning the validated current [`Snapshot`] so callers extending cached rows can
+/// merge observations and snapshots without re-reading disk.
+pub(crate) fn lookup_rows_with_snapshot(
+    entry: &Path,
+    given: &[(&str, String)],
+) -> Option<(serde_json::Map<String, serde_json::Value>, Observed, Snapshot)> {
     let dir = entry.parent()?;
     if !dir.is_dir() {
         return None;
@@ -1420,23 +1456,43 @@ pub fn lookup_rows(entry: &Path, given: &[(&str, String)]) -> Option<(serde_json
     };
     let observed: Observed = serde_json::from_slice(&observed_bytes).ok()?;
     let recorded: Snapshot = serde_json::from_slice(&snapshot_bytes).ok()?;
-    if !snapshot_with(&observed, &HashSet::new(), Some(&recorded), given)?.same(&recorded) {
+    let now = snapshot_with(&observed, &HashSet::new(), Some(&recorded), given)?;
+    if !now.same(&recorded) {
         return None;
     }
-    Some((serde_json::from_slice(&rows_bytes).ok()?, observed))
+    Some((serde_json::from_slice(&rows_bytes).ok()?, observed, now))
 }
 
 /// Keep `rows`, made by runs that observed `observed`, as the entry `entry`, unless a run started a process other than
 /// a query.
 pub fn store_rows(entry: &Path, rows: &serde_json::Map<String, serde_json::Value>, observed: &Observed, given: &[(&str, String)]) {
     let Some(snapshot) = snapshot_with(observed, &HashSet::new(), None, given) else { return };
+    store_rows_snapshot(entry, rows, observed, &snapshot);
+}
+
+/// Persist `rows` alongside `observed` and a pre-captured [`Snapshot`] at `entry`, clearing any transient captured
+/// payloads before writing `observed.json`.
+pub(crate) fn store_rows_snapshot(
+    entry: &Path,
+    rows: &serde_json::Map<String, serde_json::Value>,
+    observed: &Observed,
+    snapshot: &Snapshot,
+) {
     let Some(dir) = entry.parent() else { return };
     if std::fs::create_dir_all(dir).is_err() {
         return;
     }
+    let mut clean_obs;
+    let obs_ref = if observed.captured.is_empty() {
+        observed
+    } else {
+        clean_obs = observed.clone();
+        clean_obs.clear_captured();
+        &clean_obs
+    };
     let rows_bytes = serde_json::to_vec(rows).expect("rows as JSON");
-    let observed_bytes = serde_json::to_vec(observed).expect("observations as JSON");
-    let snapshot_bytes = serde_json::to_vec(&snapshot).expect("a snapshot as JSON");
+    let observed_bytes = serde_json::to_vec(obs_ref).expect("observations as JSON");
+    let snapshot_bytes = serde_json::to_vec(snapshot).expect("a snapshot as JSON");
     // Written beside its place in a unique staging directory and published under `.lock`.
     let work = entry.with_extension(format!("tmp-{}", unique_suffix()));
     let _ = std::fs::remove_dir_all(&work);
@@ -1545,7 +1601,15 @@ pub(crate) fn store_value_snapshot(entry: &Path, value_bytes: &[u8], observed: &
     if std::fs::create_dir_all(dir).is_err() {
         return false;
     }
-    let observed_bytes = serde_json::to_vec(observed).expect("observations as JSON");
+    let mut clean_obs;
+    let obs_ref = if observed.captured.is_empty() {
+        observed
+    } else {
+        clean_obs = observed.clone();
+        clean_obs.clear_captured();
+        &clean_obs
+    };
+    let observed_bytes = serde_json::to_vec(obs_ref).expect("observations as JSON");
     let snapshot_bytes = serde_json::to_vec(snapshot).expect("a snapshot as JSON");
     let work = entry.with_extension(format!("tmp-{}", unique_suffix()));
     let _ = std::fs::remove_dir_all(&work);
@@ -1677,6 +1741,18 @@ pub fn store_keyed_values(
     store_keyed_values_capped(entry, base_observed, rows, given, MAX_KEYED_ROWS)
 }
 
+/// Merge `(key, value_bytes, row_observed, row_snapshot)` rows sharing `(base_observed, base_snapshot)` into
+/// the context-keyed table at `entry` without re-reading disk, clearing any transient captured values before
+/// persisting `table.json`.
+pub(crate) fn store_keyed_values_snapshots(
+    entry: &Path,
+    base_observed: &Observed,
+    base_snapshot: &Snapshot,
+    rows: &[(&str, &[u8], &Observed, &Snapshot)],
+) -> bool {
+    store_keyed_values_snapshots_capped(entry, base_observed, base_snapshot, rows, MAX_KEYED_ROWS)
+}
+
 fn store_keyed_values_capped(
     entry: &Path,
     base_observed: &Observed,
@@ -1697,6 +1773,21 @@ fn store_keyed_values_capped(
     if prepared.is_empty() {
         return false;
     }
+    let refs: Vec<(&str, &[u8], &Observed, &Snapshot)> =
+        prepared.iter().map(|(k, v, o, s)| (*k, *v, *o, s)).collect();
+    store_keyed_values_snapshots_capped(entry, base_observed, &base_snapshot, &refs, max_rows)
+}
+
+fn store_keyed_values_snapshots_capped(
+    entry: &Path,
+    base_observed: &Observed,
+    base_snapshot: &Snapshot,
+    rows: &[(&str, &[u8], &Observed, &Snapshot)],
+    max_rows: usize,
+) -> bool {
+    if rows.is_empty() {
+        return true;
+    }
     let Some(dir) = entry.parent() else { return false };
     if std::fs::create_dir_all(dir).is_err() {
         return false;
@@ -1708,10 +1799,14 @@ fn store_keyed_values_capped(
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     let base_idx = table.snaps.len();
-    table.snaps.push(KeyedSnapshot { observed: base_observed.clone(), snapshot: base_snapshot });
-    for (k, v, row_obs, row_snap) in prepared {
+    let mut clean_base = base_observed.clone();
+    clean_base.clear_captured();
+    table.snaps.push(KeyedSnapshot { observed: clean_base, snapshot: base_snapshot.clone() });
+    for &(k, v, row_obs, row_snap) in rows {
         let lib_idx = table.snaps.len();
-        table.snaps.push(KeyedSnapshot { observed: row_obs.clone(), snapshot: row_snap });
+        let mut clean_row = row_obs.clone();
+        clean_row.clear_captured();
+        table.snaps.push(KeyedSnapshot { observed: clean_row, snapshot: row_snap.clone() });
         let seq = table.next_seq;
         table.next_seq = table.next_seq.wrapping_add(1);
         table.rows.insert(k.to_owned(), KeyedRow { value: v.to_vec(), base_snap: base_idx, lib_snap: lib_idx, seq });
@@ -1784,9 +1879,131 @@ pub fn merge(o: &mut Observed, more: Observed) {
     o.stat_untracked |= more.stat_untracked;
     o.real.extend(more.real);
     o.env.extend(more.env);
+    o.cwd |= more.cwd;
     for s in more.spawned {
         if !o.spawned.contains(&s) { o.spawned.push(s); }
     }
+}
+
+/// Merge two `(Observed, Snapshot)` pairs without re-reading disk, returning `None` if any overlapping path,
+/// directory listing, stat/lstat/realpath, env variable, or spawned query disagrees between the two snapshots.
+pub(crate) fn merge_with_snapshot(
+    base_obs: &Observed,
+    base_snap: &Snapshot,
+    more_obs: &Observed,
+    more_snap: &Snapshot,
+) -> Option<(Observed, Snapshot)> {
+    let valid_lens = |o: &Observed, s: &Snapshot| {
+        o.read.len() == s.read.len()
+            && o.read.len() == s.stamps.len()
+            && o.listed.len() == s.listed.len()
+            && o.stat.len() == s.stat.len()
+            && o.lstat.len() == s.lstat.len()
+            && o.real.len() == s.real.len()
+            && o.env.len() == s.env.len()
+            && o.spawned.len() == s.spawned.len()
+    };
+    if !valid_lens(base_obs, base_snap) || !valid_lens(more_obs, more_snap) {
+        return None;
+    }
+    let taken = base_snap.taken.min(more_snap.taken);
+    let mut read_map: std::collections::BTreeMap<PathBuf, (Option<Stamp>, Content)> = std::collections::BTreeMap::new();
+    for (p, (&st, c)) in base_obs.read.iter().zip(base_snap.stamps.iter().zip(&base_snap.read)) {
+        read_map.insert(p.clone(), (st, c.clone()));
+    }
+    for (p, (&st, c)) in more_obs.read.iter().zip(more_snap.stamps.iter().zip(&more_snap.read)) {
+        if let Some((prev_st, prev_c)) = read_map.get_mut(p) {
+            if prev_c != c {
+                return None;
+            }
+            if prev_st.is_none() {
+                *prev_st = st;
+            }
+        } else {
+            read_map.insert(p.clone(), (st, c.clone()));
+        }
+    }
+    fn merge_map<K: Ord + Clone, V: PartialEq + Clone>(
+        a_keys: &std::collections::BTreeSet<K>,
+        a_vals: &[V],
+        b_keys: &std::collections::BTreeSet<K>,
+        b_vals: &[V],
+    ) -> Option<(std::collections::BTreeSet<K>, Vec<V>)> {
+        let mut map: std::collections::BTreeMap<K, V> = std::collections::BTreeMap::new();
+        for (k, v) in a_keys.iter().zip(a_vals) {
+            map.insert(k.clone(), v.clone());
+        }
+        for (k, v) in b_keys.iter().zip(b_vals) {
+            if let Some(prev) = map.get(k) {
+                if prev != v {
+                    return None;
+                }
+            } else {
+                map.insert(k.clone(), v.clone());
+            }
+        }
+        let mut keys = std::collections::BTreeSet::new();
+        let mut vals = Vec::with_capacity(map.len());
+        for (k, v) in map {
+            keys.insert(k);
+            vals.push(v);
+        }
+        Some((keys, vals))
+    }
+    let (listed, listed_vals) = merge_map(&base_obs.listed, &base_snap.listed, &more_obs.listed, &more_snap.listed)?;
+    let (stat, stat_vals) = merge_map(&base_obs.stat, &base_snap.stat, &more_obs.stat, &more_snap.stat)?;
+    let (lstat, lstat_vals) = merge_map(&base_obs.lstat, &base_snap.lstat, &more_obs.lstat, &more_snap.lstat)?;
+    let (real, real_vals) = merge_map(&base_obs.real, &base_snap.real, &more_obs.real, &more_snap.real)?;
+    let (env, env_vals) = merge_map(&base_obs.env, &base_snap.env, &more_obs.env, &more_snap.env)?;
+
+    let mut spawned = base_obs.spawned.clone();
+    let mut spawned_vals = base_snap.spawned.clone();
+    for (s, out) in more_obs.spawned.iter().zip(&more_snap.spawned) {
+        if let Some(idx) = spawned.iter().position(|prev| prev == s) {
+            if &spawned_vals[idx] != out {
+                return None;
+            }
+        } else {
+            spawned.push(s.clone());
+            spawned_vals.push(out.clone());
+        }
+    }
+
+    let mut read = std::collections::BTreeSet::new();
+    let mut stamps = Vec::with_capacity(read_map.len());
+    let mut read_vals = Vec::with_capacity(read_map.len());
+    for (p, (st, c)) in read_map {
+        read.insert(p);
+        stamps.push(st);
+        read_vals.push(c);
+    }
+    let mut read_details = base_obs.read_details.clone();
+    read_details.extend(more_obs.read_details.iter().cloned());
+    let out_obs = Observed {
+        read,
+        read_details,
+        listed,
+        stat,
+        lstat,
+        stat_untracked: base_obs.stat_untracked || more_obs.stat_untracked,
+        real,
+        env,
+        spawned,
+        cwd: base_obs.cwd || more_obs.cwd,
+        ..Observed::default()
+    };
+    let out_snap = Snapshot {
+        taken,
+        stamps,
+        read: read_vals,
+        listed: listed_vals,
+        stat: stat_vals,
+        lstat: lstat_vals,
+        real: real_vals,
+        env: env_vals,
+        spawned: spawned_vals,
+    };
+    Some((out_obs, out_snap))
 }
 
 #[cfg(test)]
@@ -1848,7 +2065,7 @@ mod tests {
         o.lstat.insert(d.join("link"));
         o.real.insert(d.join("C.lean"));
         o.spawned.push(Spawn { cmd: "git".into(), args: vec!["rev-parse".into(), "--is-inside-work-tree".into()], cwd: d.to_owned(),
-            env: Vec::new(), inherit_env: true });
+            env: Vec::new(), inherit_env: true, capture_stdout: true });
         let p = plan(d);
         let base = snapshot(&o, &p, None, &[]).unwrap();
         let same = |what: &str| assert!(snapshot(&o, &p, Some(&base), &[]).unwrap().same(&base), "{what}");
@@ -1879,7 +2096,7 @@ mod tests {
             undo();
             same(what);
         }
-        o.spawned.push(Spawn { cmd: "git".into(), args: vec!["fetch".into()], cwd: d.to_owned(), env: Vec::new(), inherit_env: true });
+        o.spawned.push(Spawn { cmd: "git".into(), args: vec!["fetch".into()], cwd: d.to_owned(), env: Vec::new(), inherit_env: true, capture_stdout: true });
         assert!(snapshot(&o, &p, None, &[]).is_none(), "a run that starts a process other than a query");
     }
 
@@ -1887,7 +2104,7 @@ mod tests {
     #[test]
     fn lakes_git_queries() {
         let git = |args: &[&str]| Spawn { cmd: "git".into(), args: args.iter().map(|a| a.to_string()).collect(), cwd: "/".into(),
-            env: Vec::new(), inherit_env: true };
+            env: Vec::new(), inherit_env: true, capture_stdout: true };
         for args in [&["rev-parse", "--verify", "--end-of-options", "HEAD"][..], &["remote", "get-url", "origin"], &["diff", "--exit-code", "HEAD"]] {
             assert!(is_query(&git(args)), "{args:?}");
         }
@@ -2152,6 +2369,121 @@ mod tests {
         assert!(table.rows.contains_key("pkg K5"));
         // 1 shared base_snap + 4 per-row lib_snaps = 5 surviving snapshots (older ones compacted away).
         assert_eq!(table.snaps.len(), 5, "unreferenced snapshots must be compacted away");
+    }
+
+    #[test]
+    fn store_keyed_values_snapshots_clears_captured_and_preserves_point_of_use_hash() {
+        let dir = Dir::new("keyed-snapshots");
+        let base_file = dir.0.join("lakefile.lean");
+        let lib_file = dir.0.join("c.c");
+        std::fs::write(&base_file, "-- v1\n").unwrap();
+        std::fs::write(&lib_file, "int x = 1;\n").unwrap();
+
+        let h_base = blake3::hash(b"-- v1\n").to_hex().to_string();
+        let h_lib = blake3::hash(b"int x = 1;\n").to_hex().to_string();
+        let mut obs_base = Observed::default();
+        obs_base.read.insert(base_file.clone());
+        obs_base.env.insert("LAKE_NO_CACHE".into());
+        obs_base.captured.read.insert(
+            base_file.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_base)),
+        );
+        obs_base.captured.env.insert("LAKE_NO_CACHE".into(), Some("1".into()));
+
+        let mut obs_lib = Observed::default();
+        obs_lib.read.insert(lib_file.clone());
+        obs_lib.captured.read.insert(
+            lib_file.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_lib)),
+        );
+
+        let given = [("LAKE_NO_CACHE", "1".into())];
+        // Mismatched given env must be rejected at snapshot capture time.
+        assert!(snapshot_from_observed(&obs_base, &[("LAKE_NO_CACHE", "0".into())]).is_none());
+        let base_snap = snapshot_from_observed(&obs_base, &given).expect("base snapshot from captured");
+        let lib_snap = snapshot_from_observed(&obs_lib, &given).expect("lib snapshot from captured");
+
+        // Concurrent edit after capture: storing the pre-captured snapshot must record v1, not v2.
+        std::fs::write(&lib_file, "int x = 2;\n").unwrap();
+
+        let ctx = dir.0.join("natives-check/00000000000000000000000000000002");
+        assert!(store_keyed_values_snapshots(
+            &ctx,
+            &obs_base,
+            &base_snap,
+            &[("pkg Lib", b"ok", &obs_lib, &lib_snap)],
+        ));
+        // Edited disk content must miss (no stale hit).
+        assert!(lookup_keyed_values(&ctx, &["pkg Lib"], &given).is_empty());
+        // Restoring v1 must hit with matching env, and miss with a different env.
+        std::fs::write(&lib_file, "int x = 1;\n").unwrap();
+        assert!(lookup_keyed_values(&ctx, &["pkg Lib"], &[("LAKE_NO_CACHE", "0".into())]).is_empty());
+        let hits = lookup_keyed_values(&ctx, &["pkg Lib"], &given);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].1, b"ok");
+        // Persisted table.json must not retain transient captured payloads.
+        let table: KeyedTable = serde_json::from_slice(&std::fs::read(ctx.join("table.json")).unwrap()).unwrap();
+        assert!(table.snaps.iter().all(|ks| ks.observed.captured.is_empty()));
+    }
+
+    #[test]
+    fn merge_with_snapshot_and_store_rows_snapshot_reject_stale_edits_and_conflicts() {
+        let dir = Dir::new("merge-rows-snap");
+        let shared = dir.0.join("lakefile.lean");
+        let extra = dir.0.join("dep.toml");
+        std::fs::write(&shared, "-- v1\n").unwrap();
+        std::fs::write(&extra, "name = \"dep\"\n").unwrap();
+
+        let h_shared_v1 = blake3::hash(b"-- v1\n").to_hex().to_string();
+        let h_shared_v2 = blake3::hash(b"-- v2\n").to_hex().to_string();
+        let h_extra = blake3::hash(b"name = \"dep\"\n").to_hex().to_string();
+
+        let mut obs1 = Observed::default();
+        obs1.read.insert(shared.clone());
+        obs1.captured.read.insert(
+            shared.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_shared_v1.clone())),
+        );
+        let snap1 = snapshot_from_observed(&obs1, &[]).expect("snap1");
+
+        let mut obs2 = Observed::default();
+        obs2.read.insert(shared.clone());
+        obs2.read.insert(extra.clone());
+        obs2.captured.read.insert(
+            shared.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_shared_v1)),
+        );
+        obs2.captured.read.insert(
+            extra.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_extra.clone())),
+        );
+        let snap2 = snapshot_from_observed(&obs2, &[]).expect("snap2");
+
+        // Conflicting overlap on `shared` must be rejected.
+        let mut obs_conflict = Observed::default();
+        obs_conflict.read.insert(shared.clone());
+        obs_conflict.captured.read.insert(
+            shared.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(h_shared_v2)),
+        );
+        let snap_conflict = snapshot_from_observed(&obs_conflict, &[]).expect("snap_conflict");
+        assert!(merge_with_snapshot(&obs1, &snap1, &obs_conflict, &snap_conflict).is_none());
+
+        // Agreeing overlap merges cleanly and persists the captured v1 hash even if `extra` is edited before store.
+        let (merged_obs, merged_snap) = merge_with_snapshot(&obs1, &snap1, &obs2, &snap2).expect("merge");
+        std::fs::write(&extra, "name = \"edited\"\n").unwrap();
+        let entry = dir.0.join("options/00000000000000000000000000000001");
+        let mut rows = serde_json::Map::new();
+        rows.insert("A".into(), serde_json::json!({"opt": 1}));
+        store_rows_snapshot(&entry, &rows, &merged_obs, &merged_snap);
+
+        // Edited disk file must miss (no stale hit from re-reading disk at store time).
+        assert!(lookup_rows_with_snapshot(&entry, &[]).is_none());
+        // Restoring original disk content hits and returns the validated snapshot.
+        std::fs::write(&extra, "name = \"dep\"\n").unwrap();
+        let (got_rows, got_obs, _) = lookup_rows_with_snapshot(&entry, &[]).expect("hit after restore");
+        assert_eq!(got_rows.get("A"), Some(&serde_json::json!({"opt": 1})));
+        assert!(got_obs.captured.is_empty());
     }
 
     #[test]
@@ -2543,6 +2875,7 @@ mod tests {
             cwd: d.to_path_buf(),
             env: Vec::new(),
             inherit_env: true,
+            capture_stdout: true,
         };
         obs.spawned.push(sp);
         obs.captured.spawned.push(None);
@@ -2555,5 +2888,126 @@ mod tests {
         let entry_sp = d.join("meta").join("e2");
         assert!(store_value_snapshot(&entry_sp, b"ok", &stored_sp, &snap_sp));
         assert!(lookup_value(&entry_sp, &[]).is_none(), "stale captured git query must invalidate against live state");
+
+        // Exit-code-only (`capture_stdout: false`, e.g. Lake's `git diff --exit-code HEAD` with stdout=.null)
+        // must hit when clean and invalidate when dirty (even with non-empty diff output).
+        assert!(std::process::Command::new("git").args(["init", "-q"]).arg(d).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["config", "user.email", "t@e"]).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["config", "user.name", "t"]).status().unwrap().success());
+        std::fs::write(d.join("tracked.txt"), "v1\n").unwrap();
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["add", "tracked.txt"]).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["commit", "-q", "-m", "init"]).status().unwrap().success());
+
+        let mut obs_null = Observed::default();
+        obs_null.captured.taken = now();
+        obs_null.spawned.push(Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("diff"), String::from("--exit-code"), String::from("HEAD")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: false,
+        });
+        obs_null.captured.spawned.push(Some((Some(0), String::new())));
+        let snap_null = snapshot_from_observed(&obs_null, &[]).expect("null-stdout git diff must build snapshot");
+        let mut stored_null = obs_null.clone();
+        stored_null.clear_captured();
+        let entry_null = d.join("meta").join("e3");
+        assert!(store_value_snapshot(&entry_null, b"ok", &stored_null, &snap_null));
+        assert!(lookup_value(&entry_null, &[]).is_some(), "clean repo must hit null-stdout git diff");
+        std::fs::write(d.join("tracked.txt"), "v2\n").unwrap();
+        assert!(lookup_value(&entry_null, &[]).is_none(), "dirty repo must invalidate null-stdout git diff");
+        std::fs::write(d.join("tracked.txt"), "v1\n").unwrap();
+        assert!(lookup_value(&entry_null, &[]).is_some(), "restored repo must hit null-stdout git diff again");
+
+        // Mixed piped (`capture_stdout: true`) and all-null (`capture_stdout: false`) spawns must round-trip
+        // through `CacheBin` (`bincode`) as well as JSON.
+        let mut obs_mix = Observed::default();
+        obs_mix.spawned.push(Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("rev-parse"), String::from("--is-inside-work-tree")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: true,
+        });
+        obs_mix.spawned.push(Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("diff"), String::from("--exit-code"), String::from("HEAD")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: false,
+        });
+        std::fs::write(d.join("A.lean"), "def a := 1\n").unwrap();
+        let mut p = plan(d);
+        let template = p.modules[0].clone();
+        while p.modules.len() < CACHE_BIN_MIN_MODULES {
+            let mut m = template.clone();
+            m.name = format!("M{}", p.modules.len());
+            p.modules.push(m);
+        }
+        let p_bytes = serde_json::to_vec(&p).unwrap();
+        let p_hash = *blake3::hash(&p_bytes).as_bytes();
+        let snap_mix = snapshot(&obs_mix, &p, None, &[]).expect("mixed spawn snapshot");
+        let entry_bin = d.join("plans").join("mixed-bin");
+        assert!(store_snapshot_in_context(&entry_bin, None, &p_bytes, &obs_mix, &snap_mix));
+        write_cache_bin(&entry_bin, &obs_mix, &snap_mix, &p, p_hash);
+        let (rt_obs, rt_snap, _, rt_hash, _) = read_cache_bin(&entry_bin).expect("CacheBin must round-trip mixed spawns");
+        assert_eq!(rt_hash, p_hash);
+        assert_eq!(rt_obs.spawned.len(), 2);
+        assert!(rt_obs.spawned[0].capture_stdout);
+        assert!(!rt_obs.spawned[1].capture_stdout);
+        assert!(rt_snap.same(&snap_mix));
+        assert!(lookup(&entry_bin, &[]).is_some(), "CacheBin lookup must hit for clean repo");
+        std::fs::write(d.join("tracked.txt"), "v2\n").unwrap();
+        assert!(lookup(&entry_bin, &[]).is_none(), "CacheBin lookup must miss when null-stdout git diff turns dirty");
+    }
+
+    #[test]
+    fn query_scope_is_isolated_per_thread() {
+        let dir = Dir::new("query-scope-iso");
+        let d = dir.path();
+        std::fs::write(d.join("A.lean"), "def a := 1\n").unwrap();
+        let mut o = Observed::default();
+        o.spawned.push(Spawn {
+            cmd: "git".into(),
+            args: vec!["rev-parse".into(), "--is-inside-work-tree".into()],
+            cwd: d.to_owned(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: true,
+        });
+        let p = plan(d);
+
+        // Another thread holding an active `QueryScope` must not cause this thread's snapshots to memoize.
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _scope = QueryScope::enter();
+            entered_tx.send(()).unwrap();
+            let _ = done_rx.recv();
+        });
+        entered_rx.recv().unwrap();
+
+        let before = snapshot(&o, &p, None, &[]).unwrap();
+        assert!(std::process::Command::new("git").arg("init").arg("-q").arg(d).status().unwrap().success());
+        let after = snapshot(&o, &p, Some(&before), &[]).unwrap();
+        assert!(!after.same(&before), "concurrent QueryScope on another thread must not cache this thread's git query");
+
+        let _ = done_tx.send(());
+        holder.join().unwrap();
+
+        // On the same thread, an active `QueryScope` still memoizes across snapshots until invalidated or dropped.
+        {
+            let _scope = QueryScope::enter();
+            let s1 = snapshot(&o, &p, None, &[]).unwrap();
+            std::fs::remove_dir_all(d.join(".git")).unwrap();
+            let s2 = snapshot(&o, &p, Some(&s1), &[]).unwrap();
+            assert!(s2.same(&s1), "same-thread QueryScope should memoize within scope");
+            invalidate_query_cache();
+            let s3 = snapshot(&o, &p, Some(&s1), &[]).unwrap();
+            assert!(!s3.same(&s1), "invalidate_query_cache must clear the current thread's scope");
+        }
     }
 }

@@ -21,6 +21,6 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_6 Kernel.scope_backen
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_6 Kernel.scope_backend.Storage.view_node
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_6 Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_6 Kernel.scope_backend.StorageView.polymorphic_at
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_6 Kernel.snapshot.encode.shared_base_image
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_6 Kernel.snapshot.encode.write_hints_extending_loop0_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_6 Kernel.snapshot.encode.new_hint_entries_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_6 Kernel.snapshot.encode.order_hint_bucket_loop0
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L002_6

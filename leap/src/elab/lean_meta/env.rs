@@ -95,6 +95,7 @@ impl ImageEntryTable {
 
 #[path = "env/realize.rs"]
 mod realize;
+pub(super) use realize::{freeze_current, with_lint_scope};
 
 #[derive(Clone)]
 pub(super) struct Checkpoint(realize::View);
@@ -606,6 +607,8 @@ struct CheckedEnvironment {
     kernel: State,
     scope: usize,
     exporting: bool,
+    no_lean_async: bool,
+    no_extra: bool,
 }
 
 struct RegistryArray {
@@ -1405,6 +1408,12 @@ pub struct Exts {
     /// The Lean names `contains` found in this declaration and module (a constant found stays found until either
     /// changes).
     pub found: Found,
+    /// Imported constants of the current module found by `contains` (private/non-exporting view): immutable across
+    /// all branches, `async_realized` entries, and `asyncConstsMap` additions within the module.
+    pub found_imported: Found,
+    /// Publicly imported constants of the current module found by `contains` (exporting view): immutable across
+    /// all branches, `async_realized` entries, and `asyncConstsMap` additions within the module.
+    pub found_imported_public: Found,
     /// The last environment whose shape was checked, owned until the declaration ends.
     checked_env: Option<CheckedEnvironment>,
     /// The environment layers of native work Lean code entered that took records Lean code can still drop, each
@@ -4358,8 +4367,8 @@ fn module_constant_map_in<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'a>) -> R<
     let (made_at, addr) = constants.materialized.get();
     if made_at == revision && let Some(existing) = constants.cache.get(addr) { return Ok(existing); }
     let epoch = constants.epoch_scope;
-    // Captured readers can carry distinct bindings at the same epoch.
-    let cacheable = constants.bindings.ptr_eq(&rt.host.exts.added_at);
+    // Captured readers can carry distinct bindings or `extra` overlays at the same epoch.
+    let cacheable = constants.extra.is_none() && constants.bindings.ptr_eq(&rt.host.exts.added_at);
     let module = rt.elab().module;
     if cacheable && let Some((m, e, r, o)) = &rt.host.exts.module_constant_map
         && *m == module.0 && *e == epoch && *r == revision
@@ -4420,7 +4429,25 @@ pub(super) fn imported_constant_map<'a, C: Core>(rt: &mut Rt<H<C>>, consts: Ref<
             map
         }
     };
-    let kept = constants.cache.keep(map.into_obj());
+    let mut map_obj = map.into_obj();
+    if let Some(extra) = &constants.extra
+        && extra.values().any(|ci| ci.0.is_none())
+    {
+        let mut raw = map_obj
+            .borrow()
+            .downcast::<lean_rt::views::HashMapRaw<lean::Name, Any>>()
+            .expect("importedConstantMap is a HashMapRaw")
+            .to_owned();
+        drop(map_obj);
+        for (&n, ci) in extra.iter() {
+            if ci.0.is_none() {
+                let key = super::syntax::lean_name_owned(&mut rt.host, Name(n));
+                raw = maps::hashmap_raw_erase_name(raw, key.borrow());
+            }
+        }
+        map_obj = raw.erase();
+    }
+    let kept = constants.cache.keep(map_obj);
     constants.imported.set(kept.addr());
     Ok(kept)
 }
@@ -5504,24 +5531,40 @@ lean_rt::prim! {
         let skip = skip_realize & 1 != 0;
         if let Some(checked) = &rt.host.exts.checked_env
             && checked.object.ref_handle().same(env_ref)
-            && !has_lean_async(Env::of_checked(env_ref, checked).expect("checked environment"))
         {
-            if !checked.exporting
+            if !name_ref.is_scalar()
+                && checked.no_extra
                 && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
-                && (!skip || rt.host.elab_ref().async_realized.is_empty())
-                && !name_ref.is_scalar()
-                && rt.host.exts.found.contains(name_ref)
             {
-                return Ok(1);
+                if !checked.exporting {
+                    if rt.host.exts.found_imported.contains(name_ref)
+                        || ((!skip || rt.host.elab_ref().async_realized.is_empty())
+                            && rt.host.exts.found.contains(name_ref))
+                    {
+                        return Ok(1);
+                    }
+                } else if rt.host.exts.found_imported_public.contains(name_ref) {
+                    return Ok(1);
+                }
             }
             let checked_env = Env::of_checked(env_ref, checked).expect("checked environment");
-            return Ok(in_environments_view(rt, |rt| environment_contains_miss(rt, checked_env, name_ref, skip))? as u8);
-        }
-        let checked = Env::of(env_ref)?;
-        if !checked.engine() || has_lean_async(checked) {
+            let no_lean_async = checked.no_lean_async;
+            let hit = in_environments_view(rt, |rt| environment_contains_miss(rt, checked_env, name_ref, skip))?;
+            if hit != 0 || no_lean_async {
+                return Ok(hit as u8);
+            }
             return rt.fallback_fn((env, name, skip_realize));
         }
-        Ok(in_environments_view(rt, |rt| environment_contains_miss(rt, checked, name_ref, skip))? as u8)
+        let checked = Env::of(env_ref)?;
+        if !checked.engine() {
+            return rt.fallback_fn((env, name, skip_realize));
+        }
+        let no_lean_async = !has_lean_async(checked);
+        let hit = in_environments_view(rt, |rt| environment_contains_miss(rt, checked, name_ref, skip))?;
+        if hit != 0 || no_lean_async {
+            return Ok(hit as u8);
+        }
+        rt.fallback_fn((env, name, skip_realize))
     }
 }
 
@@ -5577,12 +5620,18 @@ fn contains_any<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u6
     contains_any_named(rt, env, name, n)
 }
 fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n: Name) -> R<u64> {
+    let consts = env.constants();
     // Holding the checked object prevents its address from being reused and keeps its shape immutable.
     if rt.host.exts.checked_env.as_ref().is_none_or(|checked| !checked.object.ref_handle().same(env.get())) {
-        rt.host.exts.checked_env = Some(CheckedEnvironment { object: State::of(env.get()), kernel: State::of(env.kernel()),
-            scope: env.scope(), exporting: env.exporting() });
+        rt.host.exts.checked_env = Some(CheckedEnvironment {
+            object: State::of(env.get()),
+            kernel: State::of(env.kernel()),
+            scope: env.scope(),
+            exporting: env.exporting(),
+            no_lean_async: !has_lean_async(env),
+            no_extra: constants_ref(consts).extra.is_none(),
+        });
     }
-    let consts = env.constants();
     if kernel_only_binding(rt, consts, n) {
         return Ok(0);
     }
@@ -5590,9 +5639,25 @@ fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n
         return Ok(present as u64);
     }
     if env.exporting() {
-        return Ok((!hidden(rt, env, n) && rt.elab().m.contains_public(n)) as u64);
+        if !name.is_scalar() && rt.host.exts.found_imported_public.contains(name) {
+            return Ok(1);
+        }
+        let found = !hidden(rt, env, n) && rt.elab().m.contains_public(n);
+        if found
+            && !name.is_scalar()
+            && !rt.host.exts.added_at.contains_key(&n.0)
+            && !rt.elab().async_realized.contains(&n)
+            && rt.elab().is_imported_const(n)
+        {
+            rt.host.exts.found_imported_public.insert(name);
+        }
+        return Ok(found as u64);
     }
-    if !name.is_scalar() && rt.host.exts.found.contains(name) { return Ok(1); }
+    if !name.is_scalar()
+        && (rt.host.exts.found_imported.contains(name) || rt.host.exts.found.contains(name))
+    {
+        return Ok(1);
+    }
     if rt.host.exts.added_at.contains_key(&n.0) {
         return Ok((!hidden(rt, env, n) && rt.elab().m.contains(n)) as u64);
     }
@@ -5601,6 +5666,9 @@ fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n
     let found = rt.elab().m.contains(n);
     if found && !name.is_scalar() {
         rt.host.exts.found.insert(name);
+        if !rt.elab().async_realized.contains(&n) && rt.elab().is_imported_const(n) {
+            rt.host.exts.found_imported.insert(name);
+        }
     }
     Ok(found as u64)
 }
@@ -7313,6 +7381,11 @@ pub(super) fn persistent_ext_idx(ext: Ref<'_>) -> usize {
     ext_idx(ext.field(0))
 }
 
+/// Whether `env` belongs to the currently active realization scope (so `exts.base` / `exts.versions` belong to it).
+pub(super) fn is_active_scope<C: Core>(rt: &Rt<H<C>>, env: Env<'_>) -> bool {
+    env.scope() == 0 || env.scope() == rt.host.exts.realizations.active()
+}
+
 /// Fast read-only probe of extension `i`'s currently built state address in `env` without forcing records or scopes.
 /// Returns `None` if not yet built or if pending records/scope catch-ups would change its state.
 pub(super) fn built_state_snapshot<C: Core>(rt: &Rt<H<C>>, i: usize, env: Ref<'_>) -> R<Option<usize>> {
@@ -8976,6 +9049,8 @@ fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.retired_views.clear();
     rt.host.exts.discarded.clear();
     rt.host.exts.found.clear();
+    rt.host.exts.found_imported.clear();
+    rt.host.exts.found_imported_public.clear();
     rt.host.exts.carried.clear();
     rt.host.exts.pinned_catch_ups.clear();
     rt.host.exts.scope_log.clear();
@@ -12773,9 +12848,12 @@ struct AddDecl<'a> {
 /// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
 /// borrowed), in a snapshot task where `addDecl` checks in a task (`Leap.addDeclWarnIfUsesSorry`): the exception's
 /// result when it throws.
-fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Option<Obj>> {
-    let r = lean_rt::calls::add_decl_warn_if_uses_sorry(rt, call.decl.to_owned(), call.ctx, call.state, Erased)?;
-    Ok((r.borrow().obj_tag() != 0).then(|| r.erase()))
+fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, marker_id: u64) -> R<Result<bool, Obj>> {
+    let r = lean_rt::calls::add_decl_warn_if_uses_sorry(rt, Obj::<lean_rt::view::Nat>::of_u64(marker_id), call.decl.to_owned(), call.ctx, call.state, Erased)?;
+    if r.borrow().obj_tag() != 0 {
+        return Ok(Err(r.erase()));
+    }
+    Ok(Ok(r.borrow().erase().field(0).unbox() != 0))
 }
 
 /// `addDecl`, its arguments `a` borrowed. With `Elab.async`, Lean checks a definition, theorem, opaque or axiom in a
@@ -13015,7 +13093,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
     match if d.is_scalar() { 4 } else { d.obj_tag() } {
         0..=3 | 5 => {}
         6 => {
-            if let Some(error) = warn_if_uses_sorry(rt, call)? {
+            if let Err(error) = warn_if_uses_sorry(rt, call, 0)? {
                 return Ok(error);
             }
             return add_inductive_decl(rt, call, nested_frontend);
@@ -13043,11 +13121,18 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
     let added: Vec<Name> = aux.iter().map(|x| x.name).collect();
     super::supersede_hidden(rt, &added).map_err(lean_rt::interp::Trap)?;
     // `warnIfUsesSorry` before the kernel checks the declaration; it logs nothing unless the declaration mentions
-    // `sorryAx`.
+    // `sorryAx`. Allocate the async marker ID up front so if `warnIfUsesSorry` emits an async task, it tags that
+    // exact same `SnapshotTask` with `marker_id` (`AddDecl.lean:181-198`), keeping warning and refusal together.
+    let pre_marker_id = if async_check && !nested_frontend { Some(rt.elab().alloc_decl_kernel_seq()) } else { None };
     let elab = rt.elab();
-    if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, call)? {
-        return Ok(error);
-    }
+    let had_sorry_task = if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) {
+        match warn_if_uses_sorry(rt, call, pre_marker_id.unwrap_or(0))? {
+            Ok(pushed) => pushed,
+            Err(error) => return Ok(error),
+        }
+    } else {
+        false
+    };
     // An attribute's realizations for a declaration the current command hides (its equations) are the native
     // elaborator's. Realizations for an already visible declaration run in the attribute's context and keep their
     // original proofs and export metadata, and the handler's own declarations (`mkAuxLemma`) are added as any
@@ -13119,16 +13204,50 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         } {
             let d = aux.into_iter().next().expect("one declaration checked after its command");
             let name = d.name;
+            let (marker_id, inherited_log) = if async_check {
+                let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
+                let inherited = if !had_sorry_task {
+                    let log = state.take_with(rt, |rt, st| {
+                        let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
+                    })?;
+                    Some(log)
+                } else {
+                    None
+                };
+                (Some(id), inherited)
+            } else {
+                (None, None)
+            };
             let elab = rt.elab();
+            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
             let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
-            if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
+            let pub_res = elab.publish_lean_const(c, export, limits.check_limit());
+            elab.live_add_decl = prev_add_decl;
+            if let Err(e) = pub_res {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
             rt.elab().m.kernel_refuse(name, text, fallback, replacement);
             added_constants(rt, &[name], state)?;
             return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
         }
+        let (marker_id, inherited_log) = if async_check {
+            let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
+            let inherited = if !had_sorry_task {
+                let log = state.take_with(rt, |rt, st| {
+                    let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
+                })?;
+                Some(log)
+            } else {
+                None
+            };
+            (Some(id), inherited)
+        } else {
+            (None, None)
+        };
         let elab = rt.elab();
+        let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
         let result = (|| {
@@ -13154,6 +13273,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
             Ok(())
         })();
+        elab.live_add_decl = prev_add_decl;
         if let Err(e) = result {
             let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
@@ -13202,8 +13322,26 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
         } else {
             let kind = x.kind;
+            let (marker_id, inherited_log) = if async_check {
+                let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
+                let inherited = if !had_sorry_task {
+                    let log = call.state.take_with(rt, |rt, st| {
+                        let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
+                    })?;
+                    Some(log)
+                } else {
+                    None
+                };
+                (Some(id), inherited)
+            } else {
+                (None, None)
+            };
             supersede_staged(rt, name)?;
-            rt.elab().queue_aux_decl(x);
+            let elab = rt.elab();
+            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
+            elab.queue_aux_decl(x);
+            elab.live_add_decl = prev_add_decl;
             if !staged_sync {
                 rt.elab().fork_on_add(kind, true);
             }

@@ -9,6 +9,7 @@ public import LeapRefinement.Host.Generated.Reads.L000_7
 public import LeapRefinement.Host.Generated.Reads.L001_1
 public import LeapRefinement.Host.Generated.Reads.L001_5
 public import LeapRefinement.Host.Generated.Reads.L001_7
+public import LeapRefinement.Host.Generated.Reads.L001_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 

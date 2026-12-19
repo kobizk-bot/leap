@@ -253,10 +253,10 @@ This counts conditional mathematical redundancies. Applying them in the executab
 
 Each subsection below states the **Check and disposition**, followed by its **Exact premise at the call** and **Derivation, source of the premise and implementation status**:
 
-### 1. `conv_lambdas` innermost body type inference/comparison. **Removable.**
+### 1. `conv_lambdas` innermost body type inference/comparison. **Removed from Rust.**
 
 - **Exact premise at the call:** Separately typed lambdas in one world, successful domain conversion and strong recursive comparison of their opened bodies. At an explicitly shared Π, a homogeneous recursive comparison suffices.
-- **Derivation, source of the premise and implementation status:** **Proved given** disciplines 1–4. `Defeq.lam_inv` types both bodies, `Defeq.snocConvTy` aligns the binder contexts, strong success types the right body at the left body type. Use `Defeq.lamDF` and retype the result. At a shared function type use `TypeEq.forallE_inj` to align the codomains. The strong route retains the domain comparison. Expression proof in `Checker/Fast/Infer.lean::isDefEqLamTele`. The value-opening, recursive success and cache lemmas are open.
+- **Derivation, source of the premise and implementation status:** **Proved and removed from `kernel/src/nbe.rs`.** `Defeq.lam_inv` types both bodies, `Defeq.snocConvTy` aligns the binder contexts, strong success types the right body at the left body type. Use `Defeq.lamDF` and retype the result. At a shared function type use `TypeEq.forallE_inj` to align the codomains. The strong route retains the domain comparison. Expression proof in `Checker/Fast/Infer.lean::isDefEqLamTele`. In the refinement proof, `CacheOK.equal` → `ConversionEvidence` → `derives_sound` → `conv_lam_core` proves the strong comparison on separately typed operands.
 
 ### 2. `conv_eta` body type operations. **Removable.**
 
@@ -493,11 +493,11 @@ A bare neutral major can be stuck; a K-like replacement, if applicable at all, r
 
 The Lean value kernel (`Metalean/Checker/Value/`) proves the nine operation contracts, declaration admission (including nested admissibility and environment-wide prefix witnesses), exact-key per-declaration memoisation, unified arbitrary-arity named heads (`VHead.head` / `KExpr.head`), source-order constructor/minor field permutations (`Perm`) in the core value kernel, generalized derived projections, verified literal and `Nat`-operation recognisers (`AccelVerify.lean`), and raw `Export.Decl` stream ingestion with post-certification of types, block shapes, and exported recursor computation rules (`Raw.lean`, `RawSound.lean`, runnable via `metalean value`).
 
-`kernel/src/nbe.rs` uses flat n-ary neutral spines with projections as heads (`Head::Proj(Name, u32, V)`), lockstep λ checking against a known Π (`check_value`), dependency-ordered job scheduling, and stuck-projection conversion by receiver conversion (matching Lean). Sites 3 and 9 of the check-removal table above are already gone from Rust; the other nine removable sites remain.
+`kernel/src/nbe.rs` uses flat n-ary neutral spines with projections as heads (`Head::Proj(Name, u32, V)`), lockstep λ checking against a known Π (`check_value`), dependency-ordered job scheduling, and stuck-projection conversion by receiver conversion (matching Lean). Sites 1, 3 and 9 of the check-removal table above are already gone from Rust, leaving the other eight removable sites.
 
-Measured on Mathlib (about 595 G instructions total), the remaining removable checks account for:
+In the baseline Mathlib measurement (about 595 G instructions total, taken while nine removable sites remained in Rust), those checks accounted for:
 
-- **Sites 1, 2 and 4 together** (body-type inference/comparison in `conv_lambdas` and `conv_eta`, plus the `congruent_body` cache ban at an opened λ body root): **48 G** (72% of everything the eleven removals buy).
+- **Sites 1, 2 and 4 together** (body-type inference/comparison in `conv_lambdas` and `conv_eta`, plus the `congruent_body` cache ban at an opened λ body root, with site 1 now removed from Rust and sites 2 and 4 kept): **48 G** (72% of everything the eleven removals buy).
 - **Sites 5 and 6** (non-K ι major fitting and quotient major fitting): **7 G**.
 - **Site 11** (round-trip WHNF/readback rechecking in declaration certification and positivity): **5 G**.
 - **Sites 7 and 10** (possibly-Prop constructor recheck in `project` and projecting-major recheck in `structure_eta`): **1 G**.
@@ -507,11 +507,11 @@ The table below lists the principal remaining differences between the Lean value
 
 Each subsection below is titled by **Rank & category**, followed by the **Lean value kernel** status, the **Rust kernel** status, and the **Side that changes and why**:
 
-### **1. Checks & caches** (48 G / 72% of check removals, measured as the cost of those checks on Mathlib)
+### **1. Checks & caches** (48 G / 72% of check removals in the baseline Mathlib measurement for sites 1, 2 and 4 together)
 
 - **Lean value kernel (`Metalean/Checker/Value/`):** Omits sites 1, 2 and 4: `convM` aligns λ domains and recurses with strong `ConvPost` on separately typed bodies without inferring body types; `equal` stores only proved strong equalities, so hits at an opened λ body root are sound.
-- **Rust kernel (`kernel/src/nbe.rs`):** Keeps sites 1, 2 and 4 (`conv_lambdas`, `conv_eta`, `congruent_body`) because its `equal` cache is populated by speculative probes, `Step::Next` promotions, proof/absent-arg spine skipping and eager/lazy comparisons whose strong-equality invariant for separately typed terms is not yet established.
-- **Side that changes and why:** **Rust (after proving strong `equal` cache).** Proving that every positive entry of Rust's `equal` cache is strong (discharging `Step::Next`, `congruent`, proof/absent-arg skipping and `conv_spines`) lets Rust delete sites 1, 2 and 4 for the 48 G win. Lean's strong-cache design is already the target.
+- **Rust kernel (`kernel/src/nbe.rs`):** Removes site 1 (`conv_lambdas` body-type check), proved via `CacheOK.equal` → `ConversionEvidence` → `derives_sound` → `conv_lam_core` on separately typed operands, and keeps sites 2 (`conv_eta`) and 4 (`congruent_body`). Because `conv_eta` keeps its body-type check, the ill-typed eta control (`fun x : BoundaryA => (fun _ : F x => F x) BoundaryZero` vs axiom `F`, `kernel/tests/stock-defeq-lambdas.lean`) still returns `true` on stock Lean 4.36 and an error (`AppTypeMismatch`) on Leap.
+- **Side that changes and why:** **Rust (sites 2 and 4 remain).** Site 1 is removed using the proved strong `equal`-cache chain (`CacheOK.equal` → `ConversionEvidence` → `derives_sound` → `conv_lam_core`). Sites 2 (`conv_eta`) and 4 (`congruent_body`) remain to be removed from this group. Lean's strong-cache design is already the target.
 
 ### **2. Caches & keys** (pruned captures, IDs, cross-declaration reuse)
 
