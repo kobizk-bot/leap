@@ -10,7 +10,7 @@
 //! module: the user's cache takes a module's entry only under the module's own key (`build::user_cache`), so a module of
 //! other content builds from source. `LEAP_CACHE_URL` names the server's directory of the binary's Lean version, by
 //! default [`DEFAULT_URL`]'s. A pack holds each artifact's prefix up to its first theorem-proof node with its record
-//! (`partial/HASH.json`, [`super::partial`]); the rest of each artifact is in `ID.deferred` beside the pack, in
+//! (`partial/HASH.json`, [`super::partial`]); the rest of each artifact is in a deferred pack beside it, in
 //! independent zstd frames of [`FRAME`] artifacts each, which a reader that needs a deferred part fetches by range.
 use crate::artifact::Hash;
 use std::io::{Read, Write};
@@ -79,7 +79,8 @@ fn pack_path(id: &str) -> String {
     format!("{}/packs/{id}.tar.zst", crate::artifact::hex(&crate::artifact::toolchain()))
 }
 
-/// The path of the deferred pack of the pack `id`, beside it: `FORMAT/packs/ID.deferred`.
+/// The path of the deferred pack `id` (its SHA-256 in hex), which a pack names in its `deferred` file:
+/// `FORMAT/packs/ID.deferred`.
 fn deferred_path(id: &str) -> String {
     format!("{}/packs/{id}.deferred", crate::artifact::hex(&crate::artifact::toolchain()))
 }
@@ -252,18 +253,30 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, progress
         // Of the package whose closure the workspace's set is, also the pack of what the build derived from the set.
         let derived_pack = manifest.derived.iter().filter(|_| derived);
         for id in manifest.packs.iter().chain(derived_pack) {
-            if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+            if !is_sha256(id) {
                 return Err(format!("{url}: a pack not named by a SHA-256: {id}"));
             }
             let pack_url = format!("{server}/{}", pack_path(id));
-            let (pack_files, pack_bytes) = stream_pack(&pack_url, id, &staging, progress)?;
-            artifacts.extend(check_artifacts(&pack_files, &pack_url, &files_dir, &format!("{server}/{}", deferred_path(id)))?);
+            let (mut pack_files, pack_bytes) = stream_pack(&pack_url, id, &staging, progress)?;
+            // The deferred pack the pack names, by its SHA-256; a pack of no cut artifact names none.
+            let deferred_url = match pack_files.iter().position(|rel| rel == Path::new("deferred")) {
+                Some(i) => {
+                    let named = std::fs::read_to_string(files_dir.join(pack_files.remove(i))).map_err(|e| format!("{pack_url}: {e}"))?;
+                    let named = named.trim();
+                    if !is_sha256(named) { return Err(format!("{pack_url}: a deferred pack not named by a SHA-256: {named}")); }
+                    format!("{server}/{}", deferred_path(named))
+                }
+                None => String::new(),
+            };
+            artifacts.extend(check_artifacts(&pack_files, &pack_url, &files_dir, &deferred_url)?);
             files.extend(pack_files);
             bytes += pack_bytes;
         }
-        // The index entries, which the manifest holds.
+        // The index entries, which the manifest holds, each under its key.
         for (name, entry) in &manifest.index {
-            let rel = Path::new("index").join(name);
+            let key = crate::artifact::of_hex(name).ok().filter(|key| crate::artifact::hex(key) == *name)
+                .ok_or_else(|| format!("{url}: an index entry not named by its key: {name}"))?;
+            let rel = Path::new("index").join(crate::artifact::hex(&key));
             let to = files_dir.join(&rel);
             std::fs::create_dir_all(to.parent().expect("the index's directory")).map_err(|e| format!("{}: {e}", to.display()))?;
             std::fs::write(&to, serde_json::to_vec(entry).expect("an index entry")).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -284,6 +297,11 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, progress
             Err(e)
         }
     }
+}
+
+/// Whether `name` is a SHA-256 in lowercase hex, as packs are named.
+fn is_sha256(name: &str) -> bool {
+    name.len() == 64 && name.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// The pack `id` at `url`, unpacked into `staging`'s `files` as it streams in and checked against its SHA-256, which `id`
@@ -395,8 +413,8 @@ fn sha256(file: &Path) -> Result<String, String> {
 }
 
 /// The zstd-compressed tar archive of a pack, `archive` (named `what` in errors), unpacked into `staging`: its files'
-/// paths. A pack holds regular files: `artifacts/NAME` and `partial/NAME`, or under `snapshots/NAME/` and `startup/NAME/`
-/// what a build derived from the set ([`derived_files`]).
+/// paths. A pack holds regular files: `artifacts/NAME` and `partial/NAME` with `deferred`, which names its deferred pack,
+/// or under `snapshots/NAME/` and `startup/NAME/` what a build derived from the set ([`derived_files`]).
 fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf>, String> {
     let mut decoder = zstd::stream::read::Decoder::new(archive).map_err(|e| format!("{what}: {e}"))?;
     decoder.window_log_max(WINDOW_LOG).map_err(|e| format!("{what}: {e}"))?;
@@ -409,6 +427,7 @@ fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf
         let safe = rel.components().all(|c| matches!(c, std::path::Component::Normal(_)))
             && match rel.components().next().map(|c| c.as_os_str()) {
                 Some(d) if d == "artifacts" || d == "partial" => depth == 2,
+                Some(d) if d == "deferred" => depth == 1,
                 Some(d) if d == "snapshots" || d == "startup" => depth >= 3,
                 _ => false,
             };
@@ -597,8 +616,8 @@ pub(crate) fn write_manifest(key: &Hash, manifest: &Manifest, out: &Path) -> Res
 /// The pack of the cache files `files` (paths relative to the user's cache `cache`): zstd at level 19 with a window of
 /// 2^`WINDOW_LOG`, compressed on `threads` threads, its files in the order `files` gives them and their tar headers
 /// without owner or time, so that the same files make the same bytes. It goes to `OUT/FORMAT/packs/ID.tar.zst`, ID its
-/// SHA-256, with its artifacts' deferred parts in `ID.deferred` beside it; `OUT` keeps a pack it has already. Its ID and
-/// path.
+/// SHA-256, with its artifacts' deferred parts beside it in a deferred pack named by its own SHA-256, which the pack's
+/// `deferred` file names; `OUT` keeps either when it has it. Its ID and path.
 pub(crate) fn write_pack(cache: &Path, files: &[PathBuf], out: &Path, threads: u32) -> Result<(String, PathBuf), String> {
     let dir = out.join(pack_path("x")).parent().expect("the packs' directory").to_path_buf();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -694,25 +713,28 @@ pub(crate) fn write_pack(cache: &Path, files: &[PathBuf], out: &Path, threads: u
         let path = Path::new("partial").join(format!("{}.json", crate::artifact::hex(&hash)));
         entry(&mut tar, &path, &serde_json::to_vec(&records[&hash]).expect("a record"))?;
     }
+    // The deferred pack, by its SHA-256, which the pack's own then covers.
+    let deferred_id = (!split.is_empty()).then(|| sha256(&deferred_staging)).transpose()?;
+    if let Some(deferred_id) = &deferred_id { entry(&mut tar, Path::new("deferred"), deferred_id.as_bytes())?; }
     let encoder = tar.into_inner().map_err(|e| format!("{}: {e}", staging.display()))?;
     let mut file = encoder.finish().map_err(|e| format!("{}: {e}", staging.display()))?;
     file.flush().map_err(|e| format!("{}: {e}", staging.display()))?;
     drop(file);
     let id = sha256(&staging)?;
     let pack = out.join(pack_path(&id));
-    let deferred = out.join(deferred_path(&id));
+    // Each goes in unless `OUT` has it, the same bytes: the deferred pack first, which the pack names.
+    match &deferred_id {
+        Some(deferred_id) if !out.join(deferred_path(deferred_id)).exists() => {
+            let deferred = out.join(deferred_path(deferred_id));
+            std::fs::rename(&deferred_staging, &deferred).map_err(|e| format!("{}: {e}", deferred.display()))?;
+        }
+        _ => { let _ = std::fs::remove_file(&deferred_staging); }
+    }
     if pack.exists() {
-        // The same files packed before: the same bytes.
         let _ = std::fs::remove_file(&staging);
-        let _ = std::fs::remove_file(&deferred_staging);
-        return Ok((id, pack));
-    }
-    if split.is_empty() {
-        let _ = std::fs::remove_file(&deferred_staging);
     } else {
-        std::fs::rename(&deferred_staging, &deferred).map_err(|e| format!("{}: {e}", deferred.display()))?;
+        std::fs::rename(&staging, &pack).map_err(|e| format!("{}: {e}", pack.display()))?;
     }
-    std::fs::rename(&staging, &pack).map_err(|e| format!("{}: {e}", pack.display()))?;
     Ok((id, pack))
 }
 
@@ -823,7 +845,7 @@ pub(super) mod tests {
         assert!(matches!(admitted(&taken, "P", &[own, other]), Ok(Got::Unpacked { .. })));
         assert!(taken.join("index").join(crate::artifact::hex(&other)).exists());
         let lettered = crate::artifact::hex(&[0xab; 32]);
-        for (name, value) in [(lettered.to_uppercase(), entry(&hash)), ("k".to_string(), entry(&hash)), (lettered, serde_json::json!({"artifact": "a"}))] {
+        for (name, value) in [(lettered.to_uppercase(), entry(&hash)), ("k".to_string(), entry(&hash)), ("../../x".to_string(), entry(&hash)), (lettered, serde_json::json!({"artifact": "a"}))] {
             let out = root.join("out-bad");
             let _ = std::fs::remove_dir_all(&out);
             write_manifest(&[8; 32], &Manifest { packs: vec![id.clone()], index: [(name.clone(), value)].into(), derived: None }, &out).unwrap();
@@ -861,13 +883,14 @@ pub(super) mod tests {
             admit_entries(&files, &what, staging, cache, true)?;
             Ok(files.len())
         };
-        // The artifact's prefix and its record; the deferred pack beside the pack.
-        assert_eq!(unpack(&pack, &staging, &to).unwrap(), 2);
+        // The artifact's prefix, its record and the name of the deferred pack, which is beside the pack.
+        assert_eq!(unpack(&pack, &staging, &to).unwrap(), 3);
+        let deferred = std::fs::read_to_string(staging.join("deferred")).unwrap();
+        assert_eq!(deferred, sha256(&out.join(deferred_path(&deferred))).unwrap());
         let record = super::super::partial::record(&to, &hash).unwrap().unwrap();
         assert_eq!(record.cold_exts, Some(vec!["Lean.declRangeExt".to_string()]), "the cold extensions the module data names");
         let whole = std::fs::read(from.join(&artifact)).unwrap();
         assert_eq!(std::fs::read(to.join(&artifact)).unwrap(), &whole[..record.cut as usize]);
-        assert!(out.join(deferred_path(&id)).is_file());
         std::fs::create_dir_all(from.join("index")).unwrap();
         std::fs::write(from.join("index/k"), "{}").unwrap();
         for (name, bytes) in [("a.oleap", std::fs::read(from.join(&artifact)).unwrap()), (artifact.file_name().unwrap().to_str().unwrap(), b"other".to_vec()), ("k", b"{}".to_vec())] {
@@ -1024,7 +1047,9 @@ pub(super) mod tests {
         // artifact completes from it.
         let whole = std::fs::read(from.join(&artifact)).unwrap();
         let record = super::super::partial::record(&cache, &hash).unwrap().unwrap();
-        assert_eq!(record.deferred.url, format!("{good_server}/{}", deferred_path(&id)));
+        let deferred = std::fs::read_dir(good.join(pack_path(&id)).parent().unwrap()).unwrap().flatten()
+            .find_map(|e| e.file_name().to_str()?.strip_suffix(".deferred").map(str::to_owned)).unwrap();
+        assert_eq!(record.deferred.url, format!("{good_server}/{}", deferred_path(&deferred)));
         assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), &whole[..record.cut as usize]);
         super::super::partial::complete(&cache, &hash, &cache.join(&artifact)).unwrap();
         assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), whole);
