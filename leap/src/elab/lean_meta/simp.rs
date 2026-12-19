@@ -147,6 +147,8 @@ pub struct LeanSimproc {
     pub post: bool,
     pub dsimp: bool,
     pub native: bool,
+    /// Whether this entry came from a forced `DiscrTree.Trie.node` rather than `.suffix` in Lean 4.37.
+    pub forced: bool,
     pub keys: Vec<Key>,
     pub h: Rc<LeanFn>,
 }
@@ -1091,8 +1093,8 @@ pub struct SimprocsOf {
     erased: Vec<Name>,
     natives: Vec<(Name, bool)>,
     procs: Vec<LeanSimproc>,
-    /// The table's simprocs with their discrimination trees, shared by the contexts that take them first.
-    indexes: std::cell::OnceCell<(Rc<Vec<LeanSimproc>>, crate::meta::discr::Trie, crate::meta::discr::Trie)>,
+    /// The table's simprocs with their discrimination trees, shared by every context that includes this table.
+    indexes: std::cell::OnceCell<crate::elab::simp::SimprocTable>,
 }
 
 /// Whether `sp` extends the default set in this environment's extension registry.
@@ -1111,7 +1113,7 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, 
     trie_entries(rt, sp.pre(), &mut entries).map_err(|e| format!("{e:?}"))?;
     trie_entries(rt, sp.post(), &mut entries).map_err(|e| format!("{e:?}"))?;
     let (mut natives, mut procs) = (Vec::new(), Vec::new());
-    for e in entries {
+    for (e, forced) in entries {
         let e = e.borrow();
         let (ole, proc_) = (e.to_simproc_o_lean_entry(), e.proc());
         let name = native_name_ref(&mut rt.host, ole.decl_name());
@@ -1125,16 +1127,16 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, 
         // `Simproc` (constructor 0) or `DSimproc` (1), each of one field.
         let (dsimp, f) = (proc_.obj_tag() == 1, proc_.field(0).to_owned());
         let h = Rc::new(LeanFn { f: f.erase() });
-        procs.push(LeanSimproc { name, post, dsimp, native, keys, h });
+        procs.push(LeanSimproc { name, post, dsimp, native, forced, keys, h });
     }
     Ok(SimprocsOf { default, erased, natives, procs, indexes: Default::default() })
 }
 
 /// Add the simprocs `s` gives to `ctx` (`SimprocsArray.erase` erases from every set): the native ones run only as the
-/// simprocs array has them, all with the default set, else the ones listed. Each of its simprocs, native and erased
-/// ones included, enters the run's discrimination trees, as each stays in the table's tree that Lean's
-/// `simprocCore` matches before it skips the erased ones: matching reduces the term's arguments along the keys,
-/// which unfolds the let variables of the run's `zetaDeltaSet` it meets.
+/// simprocs array has them, all with the default set, else the ones listed. Each table stays separate in
+/// `ctx.lean_simproc_tables` so its discrimination tree matches independently as Lean's `simprocArrayCore` does
+/// (preserving per-table `.suffix` vs `.chain` wildcard-reduction decisions). Native and erased simprocs stay in the
+/// table's tree, as Lean matches the table before skipping erased entries.
 fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
     ctx.simprocs |= s.default;
     ctx.erased_simprocs.extend(s.erased.iter().copied());
@@ -1144,29 +1146,29 @@ fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
             ctx.native_phases.insert((n, post));
         }
     }
-    if ctx.lean_simprocs.is_empty() {
-        let (procs, pre, post) = s.indexes.get_or_init(|| {
-            let (mut pre, mut post) = (crate::meta::discr::Trie::new(), crate::meta::discr::Trie::new());
-            for (i, sp) in s.procs.iter().enumerate() {
-                if sp.post { post.insert(&sp.keys, i as u32); } else { pre.insert(&sp.keys, i as u32); }
-            }
-            (Rc::new(s.procs.clone()), pre, post)
-        });
-        ctx.lean_simproc_pre = pre.clone();
-        ctx.lean_simproc_post = post.clone();
-        ctx.lean_simprocs = procs.clone();
+    if s.procs.is_empty() {
         return;
     }
-    for sp in &s.procs {
-        ctx.add_lean_simproc(sp.clone());
-    }
+    let table = s.indexes.get_or_init(|| {
+        let (mut pre, mut post) = (crate::meta::discr::Trie::new(), crate::meta::discr::Trie::new());
+        for (i, sp) in s.procs.iter().enumerate() {
+            let trie = if sp.post { &mut post } else { &mut pre };
+            trie.insert(&sp.keys, i as u32);
+            if sp.forced {
+                trie.mark_forced(&sp.keys);
+            }
+        }
+        crate::elab::simp::SimprocTable { procs: Rc::new(s.procs.clone()), pre, post }
+    });
+    ctx.lean_simproc_tables.push(table.clone());
 }
 
-/// The entries of every node of a `DiscrTree` (its root map).
+/// The entries of every node of a `DiscrTree` (its root map), together with whether each entry came
+/// from a forced `Trie.node` (`true`) rather than a single-entry `.suffix` (`false`).
 fn trie_entries<C: Core, T: lean_rt::verified::Shape + 'static>(
     rt: &mut Rt<H<C>>,
     root: Ref<'_, DiscrTree<T>>,
-    out: &mut Vec<Obj<T>>,
+    out: &mut Vec<(Obj<T>, bool)>,
 ) -> R<()> {
     let mut ts = Vec::new();
     phm_all(root, &mut ts);
@@ -1175,10 +1177,10 @@ fn trie_entries<C: Core, T: lean_rt::verified::Shape + 'static>(
         match t.borrow().try_concrete().expect("a concrete trie node") {
             lean_rt::containers::ConcreteDiscrTrie::Chain { child, .. } => stack.push(child.to_owned()),
             lean_rt::containers::ConcreteDiscrTrie::Node { vs, children } => {
-                out.extend(vs.iter().map(Ref::to_owned));
+                out.extend(vs.iter().map(|v| (v.to_owned(), true)));
                 stack.extend(children.iter().map(|c| c.snd().to_owned()));
             }
-            lean_rt::containers::ConcreteDiscrTrie::Suffix { v, .. } => out.push(v.to_owned()),
+            lean_rt::containers::ConcreteDiscrTrie::Suffix { v, .. } => out.push((v.to_owned(), false)),
             lean_rt::containers::ConcreteDiscrTrie::Lazy { t: thunk } => {
                 let forced = lean_rt::prims::sys::thunk_force(rt, thunk)?
                     .downcast::<DiscrTrie<T>>()
@@ -2016,7 +2018,10 @@ impl<C: Core> Elab<C> {
             }
             if rt.trace_frames {
                 let names = &rt.elab().m.st_ref().names;
-                let procs: Vec<String> = ctx.lean_simprocs.iter().map(|s| names.display(s.name).to_string()).collect();
+                let procs: Vec<String> = ctx.lean_simproc_tables.iter()
+                    .flat_map(|t| t.procs.iter())
+                    .map(|s| names.display(s.name).to_string())
+                    .collect();
                 eprintln!("[simp] simprocs (only {only}, sets {}, listed {}): {}", sets_n, listed_n, procs.join(" "));
             }
             Ok(Ok(()))
@@ -2528,36 +2533,186 @@ mod tests {
     #[test]
     fn simproc_indexes_hold_every_entry_in_order_with_context_additions() {
         let make_proc = |i: u32| LeanSimproc {
-            name: Name(i + 10), post: i % 2 == 0, dsimp: false, native: i % 7 == 0,
+            name: Name(i + 10), post: i % 2 == 0, dsimp: false, native: i % 7 == 0, forced: false,
             keys: vec![Key::Const(Name(i % 5 + 100), 1), Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
         let s = SimprocsOf { default: true, erased: vec![Name(2), Name(12)], natives: vec![(Name(1), true), (Name(2), true)],
             procs: (0..40).map(make_proc).collect(), indexes: Default::default() };
-        let compare = |a: &SimpCtx, b: &SimpCtx| {
-            assert_eq!(a.lean_simprocs.iter().map(|sp| (sp.name, sp.native)).collect::<Vec<_>>(),
-                b.lean_simprocs.iter().map(|sp| (sp.name, sp.native)).collect::<Vec<_>>());
-            assert_eq!(serde_json::to_value(&a.lean_simproc_pre).unwrap(), serde_json::to_value(&b.lean_simproc_pre).unwrap());
-            assert_eq!(serde_json::to_value(&a.lean_simproc_post).unwrap(), serde_json::to_value(&b.lean_simproc_post).unwrap());
-        };
         for erased in [None, Some(Name(13)), None] {
             let mut actual = SimpCtx::new(Vec::new(), SimpCfg::default());
             let mut expected = SimpCtx::new(Vec::new(), SimpCfg::default());
             if let Some(n) = erased { actual.erased_simprocs.insert(n); }
             add_simprocs(&mut actual, &s);
             for sp in &s.procs { expected.add_lean_simproc(sp.clone()); }
-            compare(&actual, &expected);
+            assert_eq!(actual.lean_simproc_tables.len(), 1);
+            assert_eq!(actual.lean_simproc_tables[0].procs.iter().map(|sp| (sp.name, sp.native)).collect::<Vec<_>>(),
+                expected.lean_simproc_tables[0].procs.iter().map(|sp| (sp.name, sp.native)).collect::<Vec<_>>());
+            assert_eq!(serde_json::to_value(&actual.lean_simproc_tables[0].pre).unwrap(),
+                serde_json::to_value(&expected.lean_simproc_tables[0].pre).unwrap());
+            assert_eq!(serde_json::to_value(&actual.lean_simproc_tables[0].post).unwrap(),
+                serde_json::to_value(&expected.lean_simproc_tables[0].post).unwrap());
             assert!(actual.erased_simprocs.contains(&Name(12)));
             assert!(actual.listed_simprocs.contains(&Name(1)));
             assert!(!actual.listed_simprocs.contains(&Name(2)));
             actual.add_lean_simproc(make_proc(50));
-            expected.add_lean_simproc(make_proc(50));
-            // Appending a second set must keep its vector indices after those of the first set.
+            // Appending a second Simprocs table keeps it separate from the first table.
             add_simprocs(&mut actual, &s);
-            for sp in &s.procs { expected.add_lean_simproc(sp.clone()); }
-            compare(&actual, &expected);
+            assert_eq!(actual.lean_simproc_tables.len(), 2);
+            assert_eq!(actual.lean_simproc_tables[0].procs.len(), 41);
+            assert_eq!(actual.lean_simproc_tables[1].procs.len(), 40);
         }
         assert!(s.indexes.get().is_some());
+    }
+
+    #[test]
+    fn simproc_suffix_matching_preserves_forced_and_per_table_semantics() {
+        let mut st = crate::env::Store::empty();
+        let u1 = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(u1);
+        let nat_n = st.names.of("Nat");
+        let f_n = st.names.of("f");
+        let g_n = st.names.of("g");
+        let h_n = st.names.of("h");
+        let x_n = st.names.of("x");
+        let y_n = st.names.of("y");
+        let nat_ty = st.cnst(nat_n, &[]);
+        let inner = st.pi(y_n, crate::expr::BI::Default, nat_ty, nat_ty);
+        let f_ty = st.pi(x_n, crate::expr::BI::Default, nat_ty, inner);
+        let axiom = |name, ty| crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(vec![
+            axiom(nat_n, type0),
+            axiom(f_n, f_ty),
+            axiom(g_n, nat_ty),
+            axiom(h_n, nat_ty),
+        ]);
+        let mut el = crate::elab::Elab::new(crate::meta::Meta::new(st, env, Default::default()));
+        let nat_ty = el.m.st.cnst(nat_n, &[]);
+        let f_c = el.m.st.cnst(f_n, &[]);
+        let g_c = el.m.st.cnst(g_n, &[]);
+        let h_c = el.m.st.cnst(h_n, &[]);
+        let s_n = el.m.st.names.of("s");
+        let s_e = el.m.push_local(s_n, nat_ty, Some(h_c), crate::expr::BI::Default, false);
+        let s_id = el.m.fvar_id(s_e);
+        let term = el.m.st.apps(f_c, &[s_e, g_c]);
+
+        let mk_proc = |id: u32, forced: bool| LeanSimproc {
+            name: Name(id), post: false, dsimp: false, native: false, forced,
+            keys: vec![Key::Const(f_n, 2), Key::Star, Key::Star],
+            h: Rc::new(LeanFn { f: Obj::scalar(0) }),
+        };
+        let mk_table = |procs: Vec<LeanSimproc>| SimprocsOf {
+            default: false, erased: Vec::new(), natives: Vec::new(), procs, indexes: Default::default(),
+        };
+        let run = |el: &mut crate::elab::Elab<crate::meta::Meta>, ctx: &mut SimpCtx| -> (usize, bool) {
+            let mut zset = rustc_hash::FxHashSet::default();
+            zset.insert(s_id);
+            let saved_z = el.m.enter_zeta_delta(false, zset);
+            let saved_t = el.m.enter_zeta_tracking();
+            let mut count = 0usize;
+            for ti in 0..ctx.lean_simproc_tables.len() {
+                let table = &ctx.lean_simproc_tables[ti];
+                count += el.m.dt_get_match_with_extra(&table.pre, term).unwrap().len();
+            }
+            let used = el.m.exit_zeta_tracking(saved_t);
+            el.m.exit_zeta_delta(saved_z);
+            (count, used.contains(&s_id))
+        };
+
+        // 1. Single unforced simproc (e.g. `simp only [↓reduceIte]`): `.suffix` skips reducing `s`.
+        let mut ctx_single = SimpCtx::new(Vec::new(), SimpCfg::default());
+        add_simprocs(&mut ctx_single, &mk_table(vec![mk_proc(1, false)]));
+        assert_eq!(run(&mut el, &mut ctx_single), (1, false));
+
+        // 2. Single forced simproc (e.g. `simp only [↓reduceIte, ↓reduceIte]`): `.node` reduces `s`.
+        let mut ctx_forced = SimpCtx::new(Vec::new(), SimpCfg::default());
+        add_simprocs(&mut ctx_forced, &mk_table(vec![mk_proc(1, true)]));
+        assert_eq!(run(&mut el, &mut ctx_forced), (1, true));
+
+        // 3. Two separate tables each with a single unforced simproc: matched independently, skips reducing `s`.
+        let mut ctx_two_tables = SimpCtx::new(Vec::new(), SimpCfg::default());
+        add_simprocs(&mut ctx_two_tables, &mk_table(vec![mk_proc(1, false)]));
+        add_simprocs(&mut ctx_two_tables, &mk_table(vec![mk_proc(2, false)]));
+        assert_eq!(ctx_two_tables.lean_simproc_tables.len(), 2);
+        assert_eq!(run(&mut el, &mut ctx_two_tables), (2, false));
+
+        // 4. One table containing two simprocs at the same path: `.chain` reduces `s`.
+        let mut ctx_one_table_two = SimpCtx::new(Vec::new(), SimpCfg::default());
+        add_simprocs(&mut ctx_one_table_two, &mk_table(vec![mk_proc(1, false), mk_proc(2, false)]));
+        assert_eq!(run(&mut el, &mut ctx_one_table_two), (2, true));
+    }
+
+    #[test]
+    fn run_simproc_tables_short_circuits_later_multi_entry_table_on_visit() {
+        let mut st = crate::env::Store::empty();
+        let u0 = crate::level::LevelStore::ZERO;
+        let u1 = st.lv.succ(u0);
+        let prop = st.sort(u0);
+        let type0 = st.sort(u1);
+        let nat_n = st.names.of("Nat");
+        let false_n = st.names.of("False");
+        let ite_n = st.names.of("ite");
+        let dec_n = st.names.of("Decidable");
+        let dec_false_n = st.names.of("instDecidableFalse");
+        let eq_n = st.names.of("Eq");
+        let eq_refl_n = st.names.of("Eq.refl");
+        let ite_false_n = st.names.of("ite_eq_right_of_eq_false");
+        let reduce_ite_n = st.names.of("reduceIte");
+        let dreduce_ite_n = st.names.of("dreduceIte");
+        let h_n = st.names.of("h");
+        let n_n = st.names.of("n");
+        let s_n = st.names.of("s");
+        let nat_ty = st.cnst(nat_n, &[]);
+        let false_e = st.cnst(false_n, &[]);
+        let dec_false_e = st.cnst(dec_false_n, &[]);
+        let h_c = st.cnst(h_n, &[]);
+        let n_c = st.cnst(n_n, &[]);
+        let axiom = |name, ty| crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(vec![
+            axiom(nat_n, type0),
+            axiom(false_n, prop),
+            axiom(dec_n, type0),
+            axiom(dec_false_n, type0),
+            axiom(ite_n, type0),
+            axiom(eq_n, type0),
+            axiom(eq_refl_n, type0),
+            axiom(ite_false_n, type0),
+            axiom(h_n, nat_ty),
+            axiom(n_n, nat_ty),
+        ]);
+        let mut el = crate::elab::Elab::new(crate::meta::Meta::new(st, env, Default::default()));
+        let nat_ty = el.m.st.cnst(nat_n, &[]);
+        let s_e = el.m.push_local(s_n, nat_ty, Some(h_c), crate::expr::BI::Default, false);
+        let s_id = el.m.fvar_id(s_e);
+        let ite_c = el.m.st.cnst(ite_n, &[u1]);
+        let ite_term = el.m.st.apps(ite_c, &[nat_ty, false_e, dec_false_e, s_e, n_c]);
+
+        let ite_keys = vec![Key::Const(ite_n, 5), Key::Star, Key::Star, Key::Star, Key::Star, Key::Star];
+        let mk_ite = |name: Name, native: bool| LeanSimproc {
+            name, post: false, dsimp: false, native, forced: false,
+            keys: ite_keys.clone(), h: Rc::new(LeanFn { f: Obj::scalar(0) }),
+        };
+        let table0 = SimprocsOf {
+            default: false, erased: Vec::new(), natives: vec![(reduce_ite_n, false)],
+            procs: vec![mk_ite(reduce_ite_n, true)], indexes: Default::default(),
+        };
+        let table1 = SimprocsOf {
+            default: true, erased: Vec::new(), natives: vec![(reduce_ite_n, false)],
+            procs: vec![mk_ite(reduce_ite_n, true), mk_ite(dreduce_ite_n, false)], indexes: Default::default(),
+        };
+        let mut ctx = SimpCtx::new(Vec::new(), SimpCfg::default());
+        add_simprocs(&mut ctx, &table0);
+        add_simprocs(&mut ctx, &table1);
+
+        let mut zset = rustc_hash::FxHashSet::default();
+        zset.insert(s_id);
+        let saved_z = el.m.enter_zeta_delta(false, zset);
+        let saved_t = el.m.enter_zeta_tracking();
+        let step = el.run_simproc_tables(&mut ctx, ite_term, false).unwrap();
+        let used = el.m.exit_zeta_tracking(saved_t);
+        el.m.exit_zeta_delta(saved_z);
+        assert!(matches!(step, Some(crate::elab::simp::Step::Visit(r)) if r.expr == n_c));
+        assert!(!used.contains(&s_id), "table 0 `.visit` must short-circuit table 1's multi-entry ite trie");
     }
 
     fn key(name: &str) -> Obj<lean::DiscrKey> {

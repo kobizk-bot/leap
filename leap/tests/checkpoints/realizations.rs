@@ -51,9 +51,9 @@ fn aux_decls_reach_lean_code_with_their_full_names() {
 #[test]
 fn sibling_modules_realize_their_own_equation() {
     check_project(&[
-        ("CompPoly.Fields.Goldilocks.Fast", include_str!("../fixtures/sibling_realization_base.lean")),
-        ("CompPoly.Fields.Goldilocks", include_str!("../fixtures/sibling_realization_a.lean")),
-        ("CompPoly.Fields.Goldilocks.Bytes", include_str!("../fixtures/sibling_realization_b.lean")),
+        ("CompPoly.Fields.BLS12_377", include_str!("../fixtures/sibling_realization_base.lean")),
+        ("CompPoly.Fields.BLS12_381", include_str!("../fixtures/sibling_realization_a.lean")),
+        ("CompPoly.Fields.BN254", include_str!("../fixtures/sibling_realization_b.lean")),
         ("CompPoly", include_str!("../fixtures/sibling_realization_importer.lean")),
     ]);
 }

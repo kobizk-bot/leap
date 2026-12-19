@@ -1,4 +1,4 @@
-import CompPoly.Bivariate.Kronecker
+import Aeneas.Tactic
 
 open Lean
 /-- info: before 52 12126 14 -/
