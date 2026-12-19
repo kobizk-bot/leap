@@ -249,7 +249,8 @@ elab "names_apply_back_frames" : tactic => withMainContext do
     -- writeback does not require splitting the entire probe result.
     let writeback := valTy.find? fun e =>
       e.isForall && (e.bindingDomain!.isConstOf ``nbe.Engine.conv_lambdas.closure ||
-        e.bindingDomain!.isConstOf ``nbe.Engine.conv_pis.closure)
+        e.bindingDomain!.isConstOf ``nbe.Engine.conv_pis.closure ||
+        e.bindingDomain!.isConstOf ``nbe.Engine.conv_structure_eta.closure)
     if valTy.isAppOfArity ``Prod 2 && writeback.isSome then
       prodHyps := prodHyps.push (← Term.exprToSyntax ld.toExpr)
   unless prodHyps.isEmpty do

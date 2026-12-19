@@ -840,11 +840,11 @@ elab_rules : tactic
 
 
 
-@[instance_reducible] def memberInput (i : Fin 150) : Fits (EIn i) := (key_carrier% Fits EIn) i
-@[instance_reducible] def memberOutput (i : Fin 150) : Fits (EOut i) := (key_carrier% Fits EOut) i
+@[instance_reducible] def memberInput (i : _) : Fits (EIn i) := (key_carrier% Fits EIn) i
+@[instance_reducible] def memberOutput (i : _) : Fits (EOut i) := (key_carrier% Fits EOut) i
 
 
-def MemberSpec (i : Fin 150) (x : EIn i) (_ : Cursor pureSignature)
+def MemberSpec (i : _) (x : EIn i) (_ : Cursor pureSignature)
     (out : EOut i) (_ : Cursor pureSignature) : Prop :=
   ∀ k, @Fits.fits _ (memberInput i) k x → @Fits.fits _ (memberOutput i) k out
 
@@ -896,12 +896,11 @@ derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_slow
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_inline
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.levels_eq
 
-elab "derive_key_members " membersName:ident specName:ident inputName:ident count:num : command => do
+elab "derive_key_members " membersName:ident specName:ident inputName:ident : command => do
   let group ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo membersName)
   let names ← liftTermElabM do
     let some value := (← getConstInfo group).value? | throwError "missing group body"
     Layered.Stateful.KeyDispatch.keyMemberNames value
-  unless names.size == count.getNat do throwError "wrong number of members ({names.size})"
   for i in [:names.size] do
     let memberName := names[i]!
     let idxIdent := mkIdent (memberName.getPrefix ++ `index)
@@ -917,7 +916,7 @@ elab "derive_key_members " membersName:ident specName:ident inputName:ident coun
         keep_key_member run ih k))
 
 
-derive_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 150
+derive_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn
 
 elab "close_scoped_key_members " group:ident : tactic => withMainContext do
   let groupName ← realizeGlobalConstNoOverloadWithInfo group

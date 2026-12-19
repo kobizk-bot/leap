@@ -3,7 +3,7 @@ import Layered.Nbe.Physical.Contracts
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.Twin.Bodies.L014_0
 
-/-! The evaluator group's knot on the twin: each of the 150 members' contract is its `Proof.Core` field's spec read
+/-! The evaluator group's knot on the twin: each of the members' contract is its `Proof.Core` field's spec read
 pointwise (one input, one returning value), and `Body.mutual_spec` gives every member's run its contract from the
 members' step obligations. -/
 
@@ -680,7 +680,7 @@ elab "knot_dispatch " family:ident args:ident* : tactic => withMainContext do
   closeMainGoal `knot_dispatch proof
 
 /-- Each member's contract read at one call. -/
-def memberPost (W : World) : (i : Fin 150) → In i → Out i → Prop := by
+def memberPost (W : World) : (i : _) → In i → Out i → Prop := by
   knot_dispatch Post W
 
 theorem post_of.reduction_Engine_scoped_whnf {W : World} {F : In reduction.Engine.scoped_whnf.index → Core pureSignature (Out reduction.Engine.scoped_whnf.index)}
@@ -4197,7 +4197,7 @@ theorem of_post.Engine_constructor_of_family_loop {W : World} {F : In Engine.con
 /-- A member's run specification: it consumes a prefix, and on a legal cursor its value satisfies the member's
 contract. -/
 def memberSpec (W : World) (c : PureClosures)
-    (o : Option InputId) (i : Fin 150) (x : In i) (q : Cursor pureSignature) (w : Out i)
+    (o : Option InputId) (i : _) (x : In i) (q : Cursor pureSignature) (w : Out i)
     (mid : Cursor pureSignature) : Prop :=
   (∃ u, q = u ++ mid) ∧ (AllReplies (LegalReply c o) q → memberPost W i x w)
 
@@ -4205,7 +4205,7 @@ def memberSpec (W : World) (c : PureClosures)
 theorem evaluator_knot {W : World} {c : PureClosures}
     {o : Option InputId}
     (hstep : ∀ i x, MBodySpec (memberSpec W c o) (memberSpec W c o i x) (members i x))
-    (i : Fin 150) (x : In i) :
+    (i : _) (x : In i) :
     CoreSpec (memberSpec W c o i x) ((Body.mutual members i x).eval (Body.mutual members i x).entry) :=
   Body.mutual_spec members hstep i x
 

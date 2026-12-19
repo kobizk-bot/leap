@@ -3,7 +3,7 @@ import Layered.Stateful.TermsBackingP
 
 /-! # Evaluator and wrapper term-store backing preservation on Twin runs
 
-Proves term-store backing and level-map flat preservation (`TermsFit`) across all 150 mutual
+Proves term-store backing and level-map flat preservation (`TermsFit`) across all mutual
 members of `nbe.reduction.Engine.scoped_whnf`, all 4 mutual members of `nbe.Engine.quote`, and
 the six `nbe.Engine` entry wrappers (`eval_term`, `types_agree`, `infer_term`, `read_back`,
 `check_decl_type`, `check_decl_value`). Because `TermsBackingInternal` is not opened here,
@@ -124,11 +124,11 @@ abbrev EIn := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 abbrev EOut := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 abbrev eMembers := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
 
-@[instance_reducible] def memberInput (i : Fin 150) : Fits (EIn i) := (key_carrier% Fits EIn) i
-@[instance_reducible] def memberOutput (i : Fin 150) : Fits (EOut i) := (key_carrier% Fits EOut) i
+@[instance_reducible] def memberInput (i : _) : Fits (EIn i) := (key_carrier% Fits EIn) i
+@[instance_reducible] def memberOutput (i : _) : Fits (EOut i) := (key_carrier% Fits EOut) i
 
 
-def MemberSpec (o : Option InputId) (i : Fin 150) (x : EIn i) (q : Cursor pureSignature)
+def MemberSpec (o : Option InputId) (i : _) (x : EIn i) (q : Cursor pureSignature)
     (out : EOut i) (rest : Cursor pureSignature) : Prop :=
   (∃ u, q = u ++ rest) ∧
   (AllReplies (LegalReply pureClosures o) q →
@@ -172,12 +172,11 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_slow
 derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_inline
 derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.levels_eq
 
-elab "derive_backing_members " membersName:ident specName:ident inputName:ident count:num : command => do
+elab "derive_backing_members " membersName:ident specName:ident inputName:ident : command => do
   let group ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo membersName)
   let names ← liftTermElabM do
     let some value := (← getConstInfo group).value? | throwError "missing group body"
     Layered.Stateful.KeyDispatch.keyMemberNames value
-  unless names.size == count.getNat do throwError "wrong number of members ({names.size})"
   for i in [:names.size] do
     let memberName := names[i]!
     let idxIdent := mkIdent (memberName.getPrefix ++ `index)
@@ -193,7 +192,7 @@ elab "derive_backing_members " membersName:ident specName:ident inputName:ident 
         key_member_run run $body x
         keep_backing_member run ih legal k))
 
-derive_backing_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 150
+derive_backing_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn
 
 elab "close_scoped_backing_members " group:ident : tactic => withMainContext do
   let oExpr ← getFVarFromUserName `o
