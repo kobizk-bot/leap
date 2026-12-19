@@ -1695,6 +1695,8 @@ impl<'v, 'a> View<'v, 'a> {
         matches!(self.val(v), Val::Pi(..) | Val::LamType(..))
     }
 
+    /// A hidden definition is neutral except for a possible primitive arithmetic step.
+    /// The caller checks the operands before allowing that step.
     fn reducible(self, context: &crate::synthetic::Context, mut v: V) -> bool {
         loop {
             match self.val(v) {

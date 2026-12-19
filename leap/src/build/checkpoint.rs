@@ -510,7 +510,7 @@ fn install_prefetched_artifact_timed(
     } else {
         cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
         let defs = const_entries.iter().filter_map(|&(idx, name, _)| {
-            (forms.get(&name) == Some(&Exported::Axiom) && sec.is_safe_total_def(idx as usize))
+            (forms.get(&name) == Some(&Exported::Axiom) && sec.is_non_partial_def(idx as usize))
                 .then(|| crate::kernel::worker::wire_name(&meta.st.names, name))
         }).collect();
         cx.artifacts.record_unexposed_defs_list(k, defs)
@@ -879,7 +879,7 @@ fn install_repack_only_artifact(
     } else {
         cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
         let defs = const_entries.iter().filter_map(|&(idx, name, _)| {
-            (forms.get(&name) == Some(&Exported::Axiom) && sec.is_safe_total_def(idx as usize))
+            (forms.get(&name) == Some(&Exported::Axiom) && sec.is_non_partial_def(idx as usize))
                 .then(|| crate::kernel::worker::wire_name(&meta.st.names, name))
         }).collect();
         cx.artifacts.record_unexposed_defs_list(k, defs)
@@ -3914,7 +3914,7 @@ impl<'a> Zygote<'a> {
                     let const_sec = artifact.section(Section::Constants).map_err(|e| format!("{m}: {e}"))?;
                     let cs = super::const_section::ConstSection::parse(const_sec)
                         .map_err(|e| format!("{m}: {e}"))?;
-                    self.cx.artifacts.record_unexposed_defs_list(k, cs.unexposed_safe_defs(&meta.visibility));
+                    self.cx.artifacts.record_unexposed_defs_list(k, cs.unexposed_defs(&meta.visibility));
                 }
                 if self.cx.e.m.root_kernels.sources.partial_axioms.len() == prev_pa {
                     self.cx.e.m.root_kernels.sources.partial_axioms

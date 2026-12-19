@@ -512,8 +512,8 @@ fn build_with(
     // The snapshot's own data from the snapshot itself; `snap` may be a run's mirror of it (`lean_meta::writable_snapshot`).
     let partial_axioms = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
-    let unexposed_defs = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_UNEXPOSED_DEFS)).expect("the set's unexposed safe definitions"))
-        .expect("the set's unexposed safe definitions");
+    let unexposed_defs = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_UNEXPOSED_DEFS)).expect("the set's unexposed definitions"))
+        .expect("the set's unexposed definitions");
     let mut artifacts = super::artifacts::Artifacts::new(
         stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts),
         &set,
@@ -1844,7 +1844,7 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
 pub(super) const SET_DATA: &str = "set-data.json";
 /// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
 pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
-/// Safe non-partial definitions exported as axioms from the dependency set, grouped by module index.
+/// Non-partial definitions exported as axioms from the dependency set, grouped by module index.
 pub(super) const SET_UNEXPOSED_DEFS: &str = "unexposed-defs.bin";
 /// Metadata recorded when a snapshot was extended directly from an earlier published base prefix snapshot.
 const BASE_PREFIX_META: &str = "base-prefix.bin";
@@ -2187,9 +2187,9 @@ fn deps_snapshot_with_hook(
             .expect("write the set's partial axiom exports");
             std::fs::write(
                 temp.join(SET_UNEXPOSED_DEFS),
-                bincode::serialize(&unexposed_defs).expect("the set's unexposed safe definitions"),
+                bincode::serialize(&unexposed_defs).expect("the set's unexposed definitions"),
             )
-            .expect("write the set's unexposed safe definitions");
+            .expect("write the set's unexposed definitions");
             drop(partial_axioms);
             drop(unexposed_defs);
             let mut st = crate::env::Store::empty();
@@ -2246,9 +2246,9 @@ fn deps_snapshot_with_hook(
             .expect("write the set's partial axiom exports");
             std::fs::write(
                 temp.join(SET_UNEXPOSED_DEFS),
-                bincode::serialize(&unexposed_defs).expect("the set's unexposed safe definitions"),
+                bincode::serialize(&unexposed_defs).expect("the set's unexposed definitions"),
             )
-            .expect("write the set's unexposed safe definitions");
+            .expect("write the set's unexposed definitions");
             drop(partial_axioms);
             drop(unexposed_defs);
             drop(raw_partial_axioms);
@@ -5935,7 +5935,7 @@ mod tests {
             let dup = st.names.of("Shared.Dup");
             let hidden = st.names.of("M1.hidden");
             let cs = vec![
-                Const { name: hidden, lparams: vec![], ty: prop, unsafe_: false,
+                Const { name: hidden, lparams: vec![], ty: prop, unsafe_: true,
                     kind: Kind::Def { value: prop, hints: crate::env::Hints::Regular(1), all: crate::env::Block::Alone, partial: false } },
                 Const { name: b, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
                 Const { name: dup, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },

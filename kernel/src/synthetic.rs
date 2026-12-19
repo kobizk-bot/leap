@@ -55,9 +55,9 @@ pub(crate) fn is_spelling(env: &Environment, n: Name) -> bool {
 /// How each spelling resolves, by its position in [`SPELLINGS`].
 pub(crate) type Resolutions = [Option<Name>; SPELLINGS.len()];
 
-/// Active checking-view body visibility mask for non-exposed safe definitions of imported `module` files.
-/// `unexposed_owner[n]` stores `owner_ordinal + 1` (or `0` when `n` is exposed/not a masked safe definition).
-/// Inside `current`, any unexposed safe definition whose owner is neither `current` nor in `private_visible`
+/// Active checking-view body visibility mask for non-exposed definitions of imported `module` files.
+/// `unexposed_owner[n]` stores `owner_ordinal + 1` (or `0` when `n` is exposed/not a masked definition).
+/// Inside `current`, any unexposed definition whose owner is neither `current` nor in `private_visible`
 /// (`import all`) has its body hidden during checking.
 pub(crate) struct OpaqueMask {
     pub(crate) unexposed_owner: Arc<Vec<u32>>,
@@ -111,6 +111,11 @@ impl Context {
         let known = crate::nbe::Known::resolved(|text| position(text).and_then(|i| names[i]));
         Self { generation, names, known, live: false, opaque }
     }
+    /// A spelling-only refresh stays in the same checking view. Entering, leaving or
+    /// rolling back a masked view forces a new generation and captures the active mask.
+    pub(crate) fn refreshed_mask(&self, force: bool, active: &Option<Arc<OpaqueMask>>) -> Option<Arc<OpaqueMask>> {
+        if force { active.clone() } else { self.opaque.clone() }
+    }
     /// Live spelling resolution carrying the active checking-view body visibility mask.
     pub(crate) fn live_with_opaque(opaque: Option<Arc<OpaqueMask>>) -> Self {
         Self {
@@ -137,7 +142,7 @@ impl Context {
     pub(crate) fn is_hidden_native(&self, n: Name) -> bool {
         self.opaque.as_ref().is_some_and(|mask| mask.unexposed_native.contains(&n))
     }
-    /// Whether `n` is an imported non-exposed safe definition whose body is hidden in this checking context.
+    /// Whether `n` is an imported non-exposed definition whose body is hidden in this checking context.
     #[inline(always)]
     pub(crate) fn is_opaque_def(&self, n: Name) -> bool {
         match &self.opaque {

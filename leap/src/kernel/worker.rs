@@ -49,7 +49,7 @@ pub struct NativeModule<A = (u32, WireName)> {
     pub(crate) partial_axioms: Vec<A>,
     pub(crate) expose_all: bool,
     pub(crate) expose_private_of: Vec<u32>,
-    /// Safe non-partial definitions owned by this module that are exported as axioms (registered after import).
+    /// Non-partial definitions owned by this module that are exported as axioms (registered after import).
     pub(crate) unexposed_defs: HiddenNames,
 }
 
@@ -159,7 +159,7 @@ pub struct KernelSources {
     pub imported: Vec<(NativeModule, SectionAt)>,
     /// The partial definitions the build's modules export as axioms, by module (`Artifacts::partial_axioms`).
     pub partial_axioms: Vec<(u32, WireName)>,
-    /// The safe non-partial definitions the build's modules export as axioms, grouped by module.
+    /// The non-partial definitions the build's modules export as axioms, grouped by module.
     pub(crate) unexposed_defs: HiddenByModule,
     /// Append-only kernel-written trust journal shared across kernel restarts and isolated workers in this build.
     pub trust_log: Option<std::path::PathBuf>,
@@ -210,7 +210,7 @@ enum Request {
     RegisterModule { index: u32, name: String },
     /// Batch of `(index, name)` module registrations in a single round-trip, outside any module.
     RegisterModules(Vec<(u32, String)>),
-    /// Batch of `(module_index, unexposed_safe_def_names)` registrations, outside any module.
+    /// Batch of `(module_index, unexposed_def_names)` registrations, outside any module.
     RegisterUnexposedDefs(Vec<(u32, HiddenNames)>),
     /// Install a module built in this build from its kernel section, over its imports already installed.
     /// After module elaboration begins, the kernel accepts only digests it committed itself in this build.
@@ -1332,7 +1332,7 @@ impl BuildKernel {
         }
     }
 
-    /// Register unexposed safe non-partial definitions `(module_index, display_names)` outside any module.
+    /// Register unexposed non-partial definitions `(module_index, display_names)` outside any module.
     pub(crate) fn register_unexposed_defs(&mut self, entries: &[(u32, HiddenNames)]) -> Result<(), String> {
         if entries.is_empty() { return Ok(()); }
         match self {
@@ -2143,7 +2143,7 @@ pub struct Worker {
     active_module: Option<u32>,
     /// The build's modules the worker knows by index ([`BuildKernel::register_module`]).
     registered: Vec<(u32, String)>,
-    /// Unexposed safe definitions registered on this worker, for restaging.
+    /// Unexposed definitions registered on this worker, for restaging.
     /// The workers this one replaced ([`BuildKernel::restage`]), each ending once its sessions have.
     retired: Vec<Child>,
     /// Kernel-owned trust journal shared across restarts and restages in this build; removed when the owner drops.
@@ -5159,7 +5159,7 @@ fn write_bootstrap_image_bounded(
     Ok(order)
 }
 
-/// Register unexposed safe definitions for modules already present in a loaded bootstrap prefix image.
+/// Register unexposed definitions for modules already present in a loaded bootstrap prefix image.
 fn register_prefix_unexposed(
     kernel: &mut Kernel,
     unexposed_defs: &HiddenByModule,

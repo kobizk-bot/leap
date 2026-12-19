@@ -516,7 +516,7 @@ impl DependencySet {
 
     /// Read `Section::Module` (and `Section::Constants` headers when `visibility["axioms"]` is non-empty) once in
     /// parallel for [`super::driver::deps_snapshot`]: skips `parser` while returning `SetModuleData`, the raw
-    /// `visibility` JSON line, `partial_axioms`, and unexposed safe total definitions for each module in build order.
+    /// `visibility` JSON line, `partial_axioms`, and unexposed non-partial definitions for each module in build order.
     #[allow(clippy::type_complexity)]
     pub(crate) fn snapshot_module_data(
         &self,
@@ -548,7 +548,7 @@ impl DependencySet {
                     a.section(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)),
                 )
                 .unwrap_or_else(|e| panic!("{}: {e}", a.header.module));
-                cs.unexposed_safe_defs(&raw.visibility)
+                cs.unexposed_defs(&raw.visibility)
             } else {
                 Vec::new()
             };

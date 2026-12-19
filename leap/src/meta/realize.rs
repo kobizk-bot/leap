@@ -33,9 +33,9 @@ pub struct Root {
     pub imports: Vec<u32>,
     /// The imported partial definitions the root sees as axioms.
     pub partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>,
-    /// Whether the root sees all imported unexposed safe definitions (non-`module` root).
+    /// Whether the root sees all imported unexposed definitions (non-`module` root).
     pub expose_all: bool,
-    /// Imported module indices whose unexposed safe definitions this root exposes (`import all`).
+    /// Imported module indices whose unexposed definitions this root exposes (`import all`).
     pub expose_private_of: Vec<u32>,
     /// The imported sections of the root's import closure, each with the partial axioms its module sees.
     pub sections: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,

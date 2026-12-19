@@ -569,13 +569,13 @@ impl Gadgets {
     fn find(t: &Terms, env: &Environment, context: &crate::synthetic::Context) -> Self {
         let canonical = |name: &str, binary: bool| {
             let n = crate::synthetic::resolve(env, context, name)?;
-            if context.is_opaque_def(n) {
-                return None;
-            }
             let d = env.decls().get(&n)?;
             let Kind::Definition { value, .. } = d.kind else {
                 return None;
             };
+            if context.is_opaque_def(n) {
+                return None;
+            }
             if d.unsafe_ || d.partial || d.params.len() != 1 {
                 return None;
             }

@@ -64,7 +64,7 @@ pub(crate) struct ModuleViews {
     minted: Map<Name, Name>,
     /// Full declarations of the current view's imported partial axioms.
     partial_definitions: Vec<Arc<Decl>>,
-    /// Per-`Name` `owner_ordinal + 1` for registered unexposed safe definitions (`0` if exposed/not registered).
+    /// Per-`Name` `owner_ordinal + 1` for registered unexposed definitions (`0` if exposed/not registered).
     unexposed_owner: Arc<Vec<u32>>,
     /// Registered native arithmetic names, which remain eligible for closed reduction.
     unexposed_native: Vec<Name>,
@@ -268,13 +268,16 @@ impl ModuleViews {
     }
     /// Select the active checking-view body visibility mask before resolving competing copies.
     fn select_opaque_mask(&mut self, expose_all: bool, expose_private_of: &[u32]) -> Result<()> {
+        self.current_opaque = self.opaque_mask(expose_all, expose_private_of)?;
+        Ok(())
+    }
+    fn opaque_mask(&self, expose_all: bool, expose_private_of: &[u32]) -> Result<Option<Arc<crate::synthetic::OpaqueMask>>> {
         let current = self.current.expect("an entered module");
         if expose_all {
             if !expose_private_of.is_empty() {
                 return Err("expose_private_of must be empty when expose_all is set".into());
             }
-            self.current_opaque = None;
-            return Ok(());
+            return Ok(None);
         }
         let mut private_visible = if expose_private_of.is_empty() {
             Vec::new()
@@ -297,16 +300,14 @@ impl ModuleViews {
             i += 1;
         }
         if self.unexposed_owner.is_empty() {
-            self.current_opaque = None;
-            return Ok(());
+            return Ok(None);
         }
-        self.current_opaque = Some(Arc::new(crate::synthetic::OpaqueMask {
+        Ok(Some(Arc::new(crate::synthetic::OpaqueMask {
             unexposed_owner: Arc::clone(&self.unexposed_owner),
             unexposed_native: self.unexposed_native.clone(),
             current,
             private_visible,
-        }));
-        Ok(())
+        })))
     }
     /// Select the export form of one installed declaration, before resolving competing copies.
     fn select_partial_axioms(&mut self, env: &mut Environment, axioms: &[(u32, Name)]) -> Result<()> {
@@ -372,8 +373,8 @@ impl ModuleViews {
             }
             chosen = match chosen {
                 None => Some(c),
-                Some(prev) if subsumes(t, env, self.current_opaque.as_deref(), c, prev) => {
-                    if subsumes(t, env, self.current_opaque.as_deref(), prev, c) {
+                Some(prev) if subsumes(t, env, &self.current_opaque, c, prev) => {
+                    if subsumes(t, env, &self.current_opaque, prev, c) {
                         if ranks.is_none() {
                             *ranks = Some(self.canonical_ranks());
                         }
@@ -384,7 +385,7 @@ impl ModuleViews {
                         Some(c)
                     }
                 }
-                Some(prev) if subsumes(t, env, self.current_opaque.as_deref(), prev, c) => Some(prev),
+                Some(prev) if subsumes(t, env, &self.current_opaque, prev, c) => Some(prev),
                 Some(_) => {
                     return Err(crate::error::Error::structured(
                         crate::error::KernelException::AlreadyDeclared { name: display },
@@ -548,13 +549,19 @@ fn add_dependents(dependents: &mut [Vec<usize>], parents: &[u32], module: usize)
     }
 }
 
+/// The exported axiom form retains the declaration's safety bit.
+fn axiom_form(mask: &Option<Arc<crate::synthetic::OpaqueMask>>, name: Name, d: &crate::env::Decl) -> bool {
+    matches!(d.kind, Kind::Axiom)
+        || (matches!(d.kind, Kind::Definition { .. }) && !d.partial && mask.as_ref().is_some_and(|m| m.is_hidden(name)))
+}
+
 /// Stock's `subsumesInfo`: `a` may stand for `b` when both have the same type and universe parameters and `a` is a
 /// theorem and `b` a theorem or a safe axiom (including a masked non-exposed safe definition), or both are axioms of
 /// the same safety with propositional types.
 fn subsumes(
     t: &Terms,
     env: &Environment,
-    opaque: Option<&crate::synthetic::OpaqueMask>,
+    opaque: &Option<Arc<crate::synthetic::OpaqueMask>>,
     a_name: Name,
     b_name: Name,
 ) -> bool {
@@ -566,23 +573,12 @@ fn subsumes(
         matches!(d.kind, Kind::Opaque)
             && matches!(d.identity.as_deref(), Some(Identity::Body { theorem: true, .. } | Identity::Theorem { .. }))
     };
-    let axiom_safety = |name: Name, d: &crate::env::Decl| {
-        if matches!(d.kind, Kind::Definition { .. })
-            && !d.unsafe_
-            && !d.partial
-            && opaque.is_some_and(|m| m.is_hidden(name))
-        {
-            Some(false)
-        } else if matches!(d.kind, Kind::Axiom) {
-            Some(d.unsafe_)
-        } else {
-            None
-        }
-    };
     if theorem(a) {
-        return theorem(b) || axiom_safety(b_name, b) == Some(false);
+        return theorem(b) || (axiom_form(opaque, b_name, b) && !b.unsafe_);
     }
-    matches!((axiom_safety(a_name, a), axiom_safety(b_name, b)), (Some(sa), Some(sb)) if sa == sb)
+    axiom_form(opaque, a_name, a)
+        && axiom_form(opaque, b_name, b)
+        && a.unsafe_ == b.unsafe_
         && prop_cheap(t, env, a.ty)
 }
 
@@ -663,7 +659,7 @@ impl Input {
         None
     }
 
-    /// Register safe, non-partial definitions owned by `module` as unexposed (body-hidden to downstream `module`
+    /// Register non-partial definitions owned by `module` as unexposed (body-hidden to downstream `module`
     /// views that do not include `module` in `expose_private_of`).
     pub fn register_unexposed_defs(&mut self, module: u32, display_names: &[Name]) -> Result<()> {
         self.transaction_ready()?;
@@ -709,8 +705,8 @@ impl Input {
                 .decls()
                 .get(&n)
                 .ok_or("unexposed definition has no installed declaration")?;
-            if !matches!(d.kind, Kind::Definition { .. }) || d.unsafe_ || d.partial {
-                return Err("unexposed definition must name a safe total definition".into());
+            if !matches!(d.kind, Kind::Definition { .. }) || d.partial {
+                return Err("unexposed definition must name a non-partial definition".into());
             }
             if !seen.insert(n) {
                 return Err("duplicate unexposed definition".into());
@@ -719,7 +715,7 @@ impl Input {
                 return Err("unexposed definition is already registered".into());
             }
             max_name = max_name.max(n as usize);
-            resolved.push((n, crate::native::Op::of(&self.env.names()[n as usize]).is_some()));
+            resolved.push((n, !d.unsafe_ && crate::native::Op::of(&self.env.names()[n as usize]).is_some()));
         }
         let tag = owner.checked_add(1).ok_or("module ordinal overflow")?;
         Ok((tag, resolved, max_name))
@@ -952,7 +948,7 @@ impl Input {
             self.context = Arc::new(crate::synthetic::Context::new(
                 self.generations,
                 names,
-                self.views.current_opaque.clone(),
+                self.context.refreshed_mask(force, &self.views.current_opaque),
             ));
         }
     }

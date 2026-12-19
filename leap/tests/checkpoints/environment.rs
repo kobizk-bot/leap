@@ -2172,3 +2172,24 @@ fn import_refuses_private_import_adopted_copies_differing_in_non_dep() {
     assert_eq!(row["reason"], "import CompPoly.Bivariate.Kronecker failed, environment already contains 'importConflictT' \
         from CompPoly.Bivariate.Bytes", "{row}");
 }
+
+/// Ordinary imports hide the body during kernel checking. A second path through an
+/// `import all` makes the same body available to a private proof.
+#[test]
+fn kernel_observes_imported_definition_visibility() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/import_body_source.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/import_body_ordinary.lean")),
+        ("CompPoly", include_str!("../fixtures/import_body_all.lean")),
+    ]);
+}
+
+/// Both exports are unsafe axioms of the same proposition, so the two import paths agree.
+#[test]
+fn kernel_merges_unexposed_unsafe_proof_with_unsafe_axiom() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", "module\npublic unsafe def sameUnsafe : True := True.intro\n"),
+        ("CompPoly.Bivariate.CMvEquiv", "module\npublic unsafe axiom sameUnsafe : True\n"),
+        ("CompPoly", "module\nimport CompPoly.Bivariate.Bytes\nimport CompPoly.Bivariate.CMvEquiv\n"),
+    ]);
+}

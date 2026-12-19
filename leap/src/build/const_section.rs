@@ -1204,11 +1204,11 @@ impl<'a> ConstSection<'a> {
         (head.ty, head.flags)
     }
 
-    /// Whether constant `idx` is a safe, non-partial definition (`Kind::Def` with `!unsafe_ && !partial`).
+    /// Whether constant `idx` is a non-partial definition (`Kind::Def` with `!partial`).
     #[inline]
-    pub(crate) fn is_safe_total_def(&self, idx: usize) -> bool {
+    pub(crate) fn is_non_partial_def(&self, idx: usize) -> bool {
         let flags = self.record_head(idx).flags;
-        (flags & 0xff) == 1 && (flags & ((1 << 8) | (1 << 9))) == 0
+        (flags & 0xff) == 1 && (flags & (1 << 9)) == 0
     }
 
     /// Decode name node `id` into a [`crate::kernel::worker::WireName`] without interning into `Names`.
@@ -1228,11 +1228,11 @@ impl<'a> ConstSection<'a> {
         chain
     }
 
-    /// Structural names of safe, non-partial definitions in this section that appear in `visibility["axioms"]`,
+    /// Structural names of non-partial definitions in this section that appear in `visibility["axioms"]`,
     /// reading only constant record headers (no types, bodies, or proofs decoded).
-    pub(crate) fn unexposed_safe_defs(&self, visibility: &serde_json::Value) -> Vec<crate::kernel::worker::WireName> {
+    pub(crate) fn unexposed_defs(&self, visibility: &serde_json::Value) -> Vec<crate::kernel::worker::WireName> {
         super::artifacts::unexposed_names(visibility, (0..self.num_consts)
-            .filter(|&idx| self.is_safe_total_def(idx))
+            .filter(|&idx| self.is_non_partial_def(idx))
             .map(|idx| self.decode_wire_name(self.record_head(idx).name)))
     }
 

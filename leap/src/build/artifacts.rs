@@ -39,7 +39,7 @@ pub(super) struct Artifacts {
     baseline_override: Vec<bool>,
     /// Partial definitions that their declaring module exports as axioms.
     partial_axioms: Vec<(u32, WireName)>,
-    /// Safe non-partial definitions exported as axioms, grouped by owning module index.
+    /// Non-partial definitions exported as axioms, grouped by owning module index.
     unexposed_defs: HiddenByModule,
 }
 
@@ -195,7 +195,7 @@ impl Artifacts {
         self.partial_axioms.truncate(len);
     }
 
-    /// Safe non-partial definitions that their declaring module exports as axioms, grouped by module.
+    /// Non-partial definitions that their declaring module exports as axioms, grouped by module.
     pub(super) fn unexposed_defs(&self) -> &HiddenByModule {
         &self.unexposed_defs
     }
@@ -212,7 +212,7 @@ impl Artifacts {
         visibility: &serde_json::Value,
     ) -> HiddenNames {
         let defs = unexposed_names(visibility, consts.into_iter().filter_map(|c| {
-            (!c.unsafe_ && matches!(c.kind, crate::env::Kind::Def { partial: false, .. }))
+            matches!(c.kind, crate::env::Kind::Def { partial: false, .. })
                 .then(|| wire_name(&st.names, c.name))
         }));
         self.record_unexposed_defs_list(k, defs)
@@ -220,7 +220,9 @@ impl Artifacts {
 
     pub(super) fn record_unexposed_defs_list(&mut self, k: usize, defs: Vec<WireName>) -> HiddenNames {
         let names: HiddenNames = defs.into();
-        if !names.is_empty() {
+        if names.is_empty() {
+            self.unexposed_defs.remove(&(k as u32));
+        } else {
             self.unexposed_defs.insert(k as u32, names.clone());
         }
         names
@@ -355,7 +357,7 @@ pub(super) fn unexposed_names(visibility: &serde_json::Value, defs: impl Iterato
 }
 
 /// Build [`BootstrapSections`] directly from module names, direct import indices, exported partial axioms,
-/// unexposed safe definitions, placed kernel sections, and module visibility.
+/// unexposed definitions, placed kernel sections, and module visibility.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bootstrap_sections_from<T>(
     names: &[String],

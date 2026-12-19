@@ -1911,3 +1911,42 @@ fn masked_native_op_verifies_cold_and_warm_in_non_live_context() {
         }
     }
 }
+
+/// Lean's `subsumesInfo` compares the safety bits of exported axiom forms, including
+/// those from unsafe definitions. An `import all` sees the original definition.
+#[test]
+fn unexposed_unsafe_definition_keeps_axiom_safety() {
+    use crate::declaration::Safety;
+    use crate::env::Hints;
+    for unsafe_ in [false, true] {
+        let mut b = base();
+        let cp = b.input.checkpoint().unwrap();
+        b.input.enter_module_view(0, "Def", &[], &[], false, &[]).unwrap();
+        let n = b.input.env.name("proof");
+        b.input.declare(Declaration::Definition {
+            signature: Signature { name: n, params: vec![], ty: b.p },
+            value: b.hp,
+            hints: Hints::Regular(1),
+            safety: Safety::Unsafe,
+        }).unwrap();
+        b.input.flush().unwrap();
+        b.input.commit_checkpoint(&cp).unwrap();
+        b.input.register_unexposed_defs(0, &[n]).unwrap();
+
+        let cp = b.input.checkpoint().unwrap();
+        b.input.enter_module_view(1, "Ax", &[], &[], false, &[]).unwrap();
+        let copy = b.input.declaration_name(n);
+        b.input.declare(Declaration::Axiom {
+            signature: Signature { name: copy, params: vec![], ty: b.p },
+            unsafe_,
+        }).unwrap();
+        b.input.commit_checkpoint(&cp).unwrap();
+
+        for (private, accepted) in [(&[][..], unsafe_), (&[0][..], false)] {
+            let cp = b.input.checkpoint().unwrap();
+            let imported = b.input.enter_module_view(2, "Root", &[0, 1], &[], false, private);
+            assert_eq!(imported.is_ok(), accepted, "unsafe={unsafe_}, private={private:?}");
+            b.input.rollback(cp).unwrap();
+        }
+    }
+}
