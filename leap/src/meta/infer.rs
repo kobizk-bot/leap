@@ -294,8 +294,7 @@ impl Meta {
                 self.infer_dep_mvar = outer_mvar | dep_mvar;
                 self.infer_dep_alias = outer_alias | dep_alias;
                 let t = res?;
-                // A reduction stopped at the recursion limit can leave an incomplete type.
-                if self.hb.timeout == Some(super::Timeout::RecDepth) {
+                if !self.reduction_complete() {
                     return Ok(t);
                 }
                 if cache_closed && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
@@ -899,7 +898,7 @@ impl Meta {
                 _ => break None,
             }
         };
-        if !has_mvar {
+        if !has_mvar && self.reduction_complete() {
             self.caches.is_class.insert(ty, (self.environment_generation, r));
         }
         Ok(r)

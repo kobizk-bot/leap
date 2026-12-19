@@ -1469,14 +1469,17 @@ fn slot_decls<'a>(slots: &[Ref<'a, Opt<lean::LocalDecl>>]) -> Vec<Ref<'a, lean::
 /// The engine context of Lean's local declarations `decls` of local context `l`, converted from none.
 fn convert_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, decls: &[Ref<'_, lean::LocalDecl>]) -> R<Ctx> {
     let mut known = Vec::new();
-    let mut i = 0;
-    while i < decls.len() {
-        match known_decl(rt, l, decls[i])? {
-            Some(x) => known.push(x),
-            None => break,
+    for &d in decls {
+        let Some(x) = known_decl(rt, l, Ctx(0), d)? else { break };
+        known.push(x);
+        // After the first ID with multiple declarations, its dependents
+        // need the resolved prefix to determine which declaration they use.
+        let st = rt.host.elab_ref().m.st_ref();
+        if !st.aliased_roots.is_empty() && st.aliased_roots.contains_key(&st.fvar_root(x)) {
+            break;
         }
-        i += 1;
     }
+    let i = known.len();
     // Lean's user names of the known variables in this context (`LocalDecl.userName`; `MVarId.rename` changes one
     // context's).
     let names: Vec<crate::name::Name> = decls[..i].iter()
@@ -1529,7 +1532,7 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
     for &d in decls {
         let parts = decl_parts(d);
         let id = parts.id;
-        if let Some(x) = known_decl(rt, l, d)? {
+        if let Some(x) = known_decl(rt, l, c, d)? {
             let n = native_name_ref(&mut rt.host, parts.user_name);
             let bi = parts.bi;
             let m = &mut rt.elab().m;
@@ -1543,10 +1546,10 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
         }
         rt.elab().m.set_lctx(c);
         let un = native_name_ref(&mut rt.host, parts.user_name);
-        let ty = to_expr(&mut rt.host, parts.ty.erase())?;
+        let ty = to_expr_in(rt, c, parts.ty.erase())?;
         let (bi, nondep) = (parts.bi, parts.nondep);
         let val = match parts.val {
-            Some(v) => Some(to_expr(&mut rt.host, v.erase())?),
+            Some(v) => Some(to_expr_in(rt, c, v.erase())?),
             None => None,
         };
         // A variable Lean's terms mentioned before a context declared it gets its declaration here.
@@ -1580,18 +1583,20 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
 
 /// The engine's free variable for Lean's local declaration `d` of local context `l`: one of its ID with the same
 /// kind, let opacity, type and value, which the ID names from now on.
-fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, d: Ref<'_, lean::LocalDecl>) -> R<Option<u32>> {
+fn known_decl<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, c: Ctx, d: Ref<'_, lean::LocalDecl>,
+) -> R<Option<u32>> {
     let id = decl_parts(d).id;
     let key = NameRef(id);
     let Some(&x) = rt.host.hs.fvar_of.get(&key) else { return Ok(None) };
-    if same_decl(rt, l, x, d)? {
+    if same_decl(rt, l, c, x, d)? {
         return Ok(Some(x));
     }
     // Check alternative declarations for the same ID newest first. Conversions only append to them.
     let n = rt.host.hs.fvar_alts().get(&key).map_or(0, |xs| xs.len());
     for i in 1..=n {
         let y = rt.host.hs.fvar_alts()[&key][n - i];
-        if y != x && same_decl(rt, l, y, d)? {
+        if y != x && same_decl(rt, l, c, y, d)? {
             rt.host.hs.map_fvar(NameKey::of(id), y);
             return Ok(Some(y));
         }
@@ -1601,13 +1606,20 @@ fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
 
 /// Whether the engine's free variable `x` has the kind, let opacity, type and value of Lean's local declaration `d` of local
 /// context `l`.
-fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, x: u32, d: Ref<'_, lean::LocalDecl>) -> R<bool> {
+fn same_decl<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, c: Ctx, x: u32, d: Ref<'_, lean::LocalDecl>,
+) -> R<bool> {
     if rt.host.sync.locals.matched.get(&x).is_some_and(|o| o.borrow().same(d)) {
-        return Ok(true);
+        // A shared Lean declaration can mention an earlier FVarId whose type,
+        // value or let opacity differs between the two contexts.
+        let m = &mut rt.elab().m;
+        if c.0 == 0 || m.st_ref().fvar_alias.is_empty() { return Ok(true); }
+        let (ty, val) = (m.fdecl(x).ty, m.fdecl(x).val);
+        return Ok(m.fvars_in_context(c, ty) == ty && val.is_none_or(|v| m.fvars_in_context(c, v) == v));
     }
     let parts = decl_parts(d);
-    let ty = to_expr(&mut rt.host, parts.ty.erase())?;
-    let val = match parts.val { None => None, Some(v) => Some(to_expr(&mut rt.host, v.erase())?) };
+    let ty = to_expr_in(rt, c, parts.ty.erase())?;
+    let val = match parts.val { None => None, Some(v) => Some(to_expr_in(rt, c, v.erase())?) };
     let kind = local_kind(rt, l, &parts)?;
     let m = &mut rt.elab().m;
     let native = m.fdecl(x).clone();
@@ -2245,11 +2257,16 @@ fn retyped<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, old: Ref<'_, lean::Metavar
     Ok(a != b)
 }
 
+/// Both Lean constructors and native term handles use the declarations of `ctx`.
+fn to_expr_in<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ctx, o: Ref<'_>) -> R<Expr> {
+    let e = to_expr(&mut rt.host, o)?;
+    Ok(rt.elab().m.fvars_in_context(ctx, e))
+}
+
 /// The store term of `o` with the metavariables `moved` maps replaced: terms made through a name before this
 /// synchronization gave it a metavariable of its own.
 fn to_expr_moved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ctx, o: Ref<'_>, moved: &FxHashMap<Expr, Expr>) -> R<Expr> {
-    let e = to_expr(&mut rt.host, o)?;
-    let e = rt.elab().m.fvars_in_context(ctx, e);
+    let e = to_expr_in(rt, ctx, o)?;
     if moved.is_empty() {
         return Ok(e);
     }
