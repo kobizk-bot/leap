@@ -58,6 +58,7 @@ impl File {
         let scope = Rc::new(Scope { tokens: ps.header_tokens.clone(), ..ps.builtin.clone() });
         let c = Parsers::ctx(scope);
         let mut e = Engine::new(&ps.g, rt, &ps.k, &self.src, &self.lines, ps.antiquot_expr);
+        e.verso_k = Some(&ps.verso_k);
         let mut s = St::new(self.src.len(), 0);
         e.whitespace(&c, &mut s);
         if !s.has_error() {
@@ -84,6 +85,7 @@ impl File {
     pub fn command(&mut self, ps: &Parsers, rt: &mut dyn Interp, scope: &Rc<Scope>) -> Stx {
         let c = Ctx { verso: self.verso, verso_module: self.verso_module, ..Parsers::ctx(scope.clone()) };
         let mut e = Engine::new(&ps.g, rt, &ps.k, &self.src, &self.lines, ps.antiquot_expr);
+        e.verso_k = Some(&ps.verso_k);
         let mut stx;
         self.errors.clear();
         loop {

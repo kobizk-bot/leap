@@ -110,6 +110,7 @@ pub struct Parsers {
     flat: Option<FlatParsers>,
     pub g: Graph,
     pub k: Kinds,
+    pub verso_k: std::cell::OnceCell<super::verso::VersoKinds>,
     c: Consts,
     memo: Memo,
     /// The builtin state.
@@ -384,6 +385,7 @@ impl Parsers {
             flat: None,
             g: Graph::default(),
             k: Kinds::new(names),
+            verso_k: std::cell::OnceCell::new(),
             c: Consts::new(names),
             memo: Memo::default(),
             builtin: Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds: Default::default() },
@@ -428,6 +430,7 @@ impl Parsers {
             flat: Some(flat),
             g,
             k,
+            verso_k: std::cell::OnceCell::new(),
             c,
             memo: Memo::default(),
             builtin,
