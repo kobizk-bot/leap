@@ -2018,26 +2018,35 @@ mod tests {
                 let kb = mk_const_key("SumTest.collB", Some(77), 0);
                 let kc = mk_const_key("SumTest.collC", Some(77), 0);
                 let ku = mk_const_key("SumTest.uniq", None, 2);
+                let kbig: Obj<DiscrKey> = Obj::ctor(
+                    2,
+                    [Obj::ctor(0, [Obj::<Nat>::of_big((num_bigint::BigInt::from(1u64) << 64) + 1u64).erase()], 0)],
+                    0,
+                )
+                .downcast()
+                .expect("DiscrKey.lit big nat");
                 let ksub1 = mk_const_key("SumTest.sub1", None, 0);
                 let ksub2 = mk_const_key("SumTest.sub2", None, 0);
 
-                // Module 1 (prefix): ka -> ksub1 -> suffix([ksub1, ksub2], 1, t1), kb (suffix), ku (node).
+                // Module 1 (prefix): ka -> ksub1 -> suffix([ksub1, ksub2], 1, t1), kb (suffix), ku (node), kbig (big nat lit > 2^64).
                 let m1 = Obj::array_of([
                     Obj::pair(ka.clone(), Obj::<DiscrTrie<lean::MetaSimpTheorem>>::chain(ksub1.clone(), mk_suffix_trie(&[ksub1.clone(), ksub2.clone()], 1, mk_simp_thm("SumTest.t1", 10)))),
                     Obj::pair(kb.clone(), mk_suffix_trie(&[ksub1.clone()], 0, mk_simp_thm("SumTest.t2", 20))),
                     Obj::pair(ku.clone(), Obj::<DiscrTrie<lean::MetaSimpTheorem>>::node(Obj::array_of([mk_simp_thm("SumTest.t3", 30)].into_iter()), Obj::empty())),
+                    Obj::pair(kbig.clone(), mk_suffix_trie(&[ksub1.clone()], 0, mk_simp_thm("SumTest.tbig1", 60))),
                 ].into_iter());
                 // Module 2 (prefix): kc (new colliding), kb (second trie for kb -> lazy in prefix).
                 let m2 = Obj::array_of([
                     Obj::pair(kc.clone(), mk_suffix_trie(&[ksub2.clone()], 1, mk_simp_thm("SumTest.t4", 40))),
                     Obj::pair(kb.clone(), mk_suffix_trie(&[ksub1.clone()], 0, mk_simp_thm("SumTest.t2", 25))),
                 ].into_iter());
-                // Module 3 (tail): ka (moves ka after kb/kc in collision node + creates nested lazy merge under ksub1).
+                // Module 3 (tail): ka (moves ka after kb/kc in collision node + creates nested lazy merge under ksub1), kbig (merges big nat lit).
                 let m3 = Obj::array_of([
                     Obj::pair(ka.clone(), Obj::<DiscrTrie<lean::MetaSimpTheorem>>::node(
                         Obj::array_of([mk_simp_thm("SumTest.t5", 50)].into_iter()),
                         Obj::array_of([Obj::pair(ksub1.clone(), mk_suffix_trie(&[ksub1.clone(), ksub2.clone()], 1, mk_simp_thm("SumTest.t1", 99)))].into_iter()),
                     )),
+                    Obj::pair(kbig.clone(), mk_suffix_trie(&[ksub2.clone()], 0, mk_simp_thm("SumTest.tbig2", 61))),
                 ].into_iter());
 
                 let mods_lean = Obj::array_of([m1.clone(), m2.clone(), m3.clone()].into_iter());
@@ -2189,7 +2198,10 @@ mod tests {
                     let got = rt.call_objs(find_fn, vec![actual_scoped.clone(), ns.clone()]).expect("find actual");
                     let exp = rt.call_objs(find_fn, vec![expected_scoped.clone(), ns]).expect("find expected");
                     assert!(!got.borrow().is_scalar() && !exp.borrow().is_scalar());
-                    assert_eq!(got.borrow().field(0).field(2).unbox(), exp.borrow().field(0).field(2).unbox());
+                    let (got_pa, exp_pa) = (got.borrow().field(0), exp.borrow().field(0));
+                    assert_eq!(got_pa.field(2).unbox(), exp_pa.field(2).unbox());
+                    assert_eq!(got_pa.field(1).array_get(0).unbox(), j + 1);
+                    assert_eq!(exp_pa.field(1).array_get(0).unbox(), j + 1);
                 }
                 // Divergent views beyond `MAX_CACHED_FINAL_PER_SLOT` stay strictly bounded.
                 for len in 25..=32usize {

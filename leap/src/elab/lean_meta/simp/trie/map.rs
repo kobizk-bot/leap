@@ -37,7 +37,7 @@ impl MapKey for DiscrKeyKey {
             DiscrKeyView::Other => 2411,
             DiscrKeyView::Arrow => 17,
             DiscrKeyView::Lit(k) => mix_hash(1879, match k.field0().view() {
-                LiteralView::NatVal(n) => n.val().to_u64_wrapping(),
+                LiteralView::NatVal(n) => lean_rt::prims::num::nat_hash_val(n.val()),
                 LiteralView::StrVal(s) => lean_rt::name::string_hash(s.val().bytes()),
             }),
             DiscrKeyView::Fvar(k) => mix_hash(3541, mix_hash(mix_hash(0, k.field0().hash()), k.field1().to_u64_wrapping())),
