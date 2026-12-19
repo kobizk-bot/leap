@@ -53,6 +53,59 @@ pub(crate) fn note_decoded<'a>(decl: impl FnOnce() -> Ref<'a, IrDecl>) {
 /// it computed the function's value (a constant).
 pub type Learned = (Vec<u8>, usize, bool);
 
+/// Union of lane reports for one runtime. Function ids stay fixed in its directory.
+/// Keep encoded names only until the runtime can identify them, including declarations
+/// that only a lane has seen. A name match must be exact before carrying over a computed bit.
+#[derive(Default)]
+pub struct LearnedSet {
+    by_id: Vec<u8>,
+    unresolved: hashbrown::HashMap<Vec<u8>, u8, rustc_hash::FxBuildHasher>,
+}
+
+impl LearnedSet {
+    const SEEN: u8 = 1;
+    const COMPUTED: u8 = 2;
+    const DECL: u8 = 4;
+
+    /// Leave each new fact in report order, with the cumulative computed flag used by `absorb`.
+    pub fn retain_new<H: Host>(&mut self, rt: &Rt<H>, rows: &mut Vec<Learned>) {
+        // Absorbing a report can register a declaration that no later lane reports.
+        // Match only the newly assigned ids, leaving the imported directory untouched.
+        let first = self.by_id.len();
+        self.by_id.resize(rt.fns.len(), 0);
+        for id in first..self.by_id.len() {
+            if self.unresolved.is_empty() { break; }
+            let name = encode_name(rt.fns.imported_name(id));
+            if let Some(flags) = self.unresolved.remove(name.as_slice()) {
+                self.by_id[id] = flags;
+            }
+        }
+        rows.retain_mut(|(name, addr, computed)| {
+            let flags = if let Some(id) = rt.find_encoded(name) {
+                &mut self.by_id[id as usize]
+            } else {
+                self.unresolved.entry_ref(name.as_slice()).or_default()
+            };
+            let need = Self::SEEN | if *computed { Self::COMPUTED } else { 0 }
+                | if *addr != 0 { Self::DECL } else { 0 };
+            if *flags & need == need { return false; }
+            *flags |= need;
+            *computed = *flags & Self::COMPUTED != 0;
+            true
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unresolved_len(&self) -> usize { self.unresolved.len() }
+
+    /// The process-independent rows, including names still unknown to the parent.
+    pub fn persisted<H: Host>(&self, rt: &Rt<H>) -> Vec<(Vec<u8>, bool)> {
+        let known = self.by_id.iter().enumerate().filter(|&(_, &flags)| flags != 0)
+            .map(|(i, &flags)| (encode_name(rt.fns.imported_name(i)), flags & Self::COMPUTED != 0));
+        known.chain(self.unresolved.iter().map(|(name, &flags)| (name.clone(), flags & Self::COMPUTED != 0))).collect()
+    }
+}
+
 impl<H: Host> Rt<H> {
     /// Start recording what this process learns: call right after the fork.
     pub fn begin_learning(&mut self) {
