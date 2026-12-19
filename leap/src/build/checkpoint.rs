@@ -1972,7 +1972,7 @@ impl<'a> Zygote<'a> {
                         &pre.sections[dep_len..],
                         &pre.manifest.modules,
                         &self.lane.selected,
-                        |k| self.baseline_overrides[k].or_else(|| self.published_artifact(k)),
+                        |k| self.baseline_overrides[k].or_else(|| self.published[k].flatten()),
                         |k| self.cached_from_user[k] || self.baseline_overrides[k].is_some(),
                     );
                     let mut preinstalled_order = Vec::with_capacity(preinstalled.len());
@@ -4312,7 +4312,7 @@ impl<'a> Zygote<'a> {
         let number = self.restages;
         let image = self.root.join(format!("kernel-{number}.image"));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-        let swap_worker = self.remaining_unpublished() > 1;
+        let swap_worker = self.remaining_unpublished() > 1 && !self.has_reachable_ws_preinstalled();
         let snapshot_replayed_len = self.cx.e.m.kernel_replayed.len();
         let manifest = {
             let installed = self.cx.e.m.kernel.as_ref().unwrap().installed_sections();
