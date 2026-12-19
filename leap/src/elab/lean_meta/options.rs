@@ -102,7 +102,7 @@ impl BranchScopeOptions {
     pub(in crate::elab) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Self> {
         let scope = rt.elab().scope.options.clone();
         let mut publish = |value: Ref<'_, lean::Options>| -> R<PublishedObj<lean_rt::views::Options>> {
-            let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, value.erase(), bx(0) as usize)?;
+            let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, 0, value.erase(), bx(0) as usize)?;
             let lasting = lasting.downcast::<lean_rt::views::Options>().map_err(lean_rt::interp::Trap)?;
             PublishedObj::pure(lasting).map_err(lean_rt::interp::Trap)
         };

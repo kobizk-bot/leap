@@ -590,7 +590,7 @@ impl<C: Core> Host for MetaHost<C> {
         rt.elab().print_console(fd, &String::from_utf8_lossy(b));
         Ok(())
     }
-    fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, previous: usize) -> lean_rt::interp::R<Obj> { env::retain_cell_value(rt, value, previous) }
+    fn retain_cell_value(rt: &mut Rt<Self>, target: usize, value: Ref<'_>, previous: usize) -> lean_rt::interp::R<Obj> { env::retain_cell_value(rt, target, value, previous) }
     fn check_global_constant(rt: &mut Rt<Self>, value: Ref<'_>) -> bool { env::check_global_constant(rt, value) }
     /// A runtime exception the override's native code swallowed ends it, as Lean's would have.
     #[inline(always)]

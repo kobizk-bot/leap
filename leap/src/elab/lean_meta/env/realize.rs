@@ -276,7 +276,7 @@ impl Exts {
 /// Convert the value written into a cell that outlives its invocation, replacing `previous`: as a changed extension
 /// state is, sharing the parts earlier writes already certified, so that a cell updated once per command (a module's
 /// list of commands, linter states) costs what changed, not what it holds.
-pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, value: Ref<'_>, previous: usize) -> R<Obj> {
+pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, target: usize, value: Ref<'_>, previous: usize) -> R<Obj> {
     if rt.host.exts.realizations.invocation == BOOTSTRAP_CONTEXT {
         // Before the elaborator attaches, values cannot contain its local handles. Any cells
         // reachable from them will have a different context from later elaboration calls.
@@ -284,7 +284,7 @@ pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, 
         return Ok(value.to_owned());
     }
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_cell(rt, value, previous);
+    let r = objects.copy_cell(rt, target, value, previous);
     rt.host.exts.realizations.objects = objects;
     r
 }
@@ -340,6 +340,13 @@ pub(super) fn imported_state_checked<C: Core>(rt: &mut Rt<H<C>>, input: Ref<'_>,
     r
 }
 
+pub(super) fn imported_state_checked_escaped<C: Core>(rt: &mut Rt<H<C>>, input: Ref<'_>, previous: Ref<'_>) -> R<(Obj, bool, bool)> {
+    let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
+    let r = objects.copy_import_checked_escaped(rt, input, previous);
+    rt.host.exts.realizations.objects = objects;
+    r
+}
+
 pub(in crate::elab::lean_meta) fn check_global_constant<C: Core>(rt: &mut Rt<H<C>>, value: Ref<'_>) -> bool {
     rt.host.exts.realizations.objects.is_immutable_graph(value, &mut rt.host.hs, &rt.host.im)
 }
@@ -354,6 +361,14 @@ pub(super) fn is_immutable_graph<C: Core>(rt: &mut Rt<H<C>>, value: Ref<'_>) -> 
 
 pub(super) fn certify_pure_root<C: Core>(rt: &mut Rt<H<C>>, root: Ref<'_>) {
     rt.host.exts.realizations.objects.certify_pure_root(root, &mut rt.host.hs, &rt.host.im);
+}
+
+pub(super) fn note_escaped_cell<C: Core>(rt: &mut Rt<H<C>>, addr: usize) {
+    rt.host.exts.realizations.objects.note_escaped_cell(addr);
+}
+
+pub(super) fn certify_escaped<C: Core>(rt: &mut Rt<H<C>>, root: Ref<'_>) {
+    rt.host.exts.realizations.objects.certify_escaped(root, &mut rt.host.hs, &rt.host.im);
 }
 
 pub(super) fn certify_imported_pair<C: Core>(rt: &mut Rt<H<C>>, entries: Ref<'_>, whole: Ref<'_>, payload_stable: bool) {

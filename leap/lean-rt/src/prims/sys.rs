@@ -35,20 +35,20 @@ pub fn pure_thunk(value: Obj) -> Obj {
 
 /// Consume a value for storage in a cell that can outlive this native invocation.
 pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: Ref<'_>, value: Obj) -> R<Obj> {
-    if target.object_kind() == ObjKind::Task { return retain_stored(rt, value, bx(0) as usize); }
+    if target.object_kind() == ObjKind::Task { return retain_stored(rt, target.addr(), value, bx(0) as usize); }
     // A cell reachable from a cached global constant outlives every native invocation.
     if !target.is_persistent() && target.cell_context() == *H::cell_context(rt) { return Ok(value); }
     let previous = target.cell_value_addr();
     // An emptied cell (`ST.Ref.take`) replaces what was taken from it.
     let previous = if previous == 0 { rt.taken.remove(&target.addr()).unwrap_or(bx(0) as usize) } else { previous };
-    let result = retain_stored(rt, value, previous);
+    let result = retain_stored(rt, target.addr(), value, previous);
     target.set_cell_context(ESCAPED_CONTEXT);
     result
 }
 
 /// Convert an owned value for storage outside its current native context.
-fn retain_stored<H: Host>(rt: &mut Rt<H>, value: Obj, previous: usize) -> R<Obj> {
-    H::retain_cell_value(rt, value.borrow(), previous)
+fn retain_stored<H: Host>(rt: &mut Rt<H>, target: usize, value: Obj, previous: usize) -> R<Obj> {
+    H::retain_cell_value(rt, target, value.borrow(), previous)
 }
 
 // `ST.Ref`: `(σ α : erased) (r : @& Ref) ... (world)`.
@@ -80,7 +80,7 @@ pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<()>
     rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
         let previous = rt.taken.remove(&reference.addr()).unwrap_or(bx(0) as usize);
-        let value = retain_stored(rt, value, previous)?;
+        let value = retain_stored(rt, reference.addr(), value, previous)?;
         reference.put_shared_ref(value);
         return Ok(());
     }
@@ -94,7 +94,7 @@ pub fn swap_ref<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<Ob
     rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
         let previous = reference.read_ref_cell(false);
-        let value = retain_stored(rt, value, previous.borrow().addr())?;
+        let value = retain_stored(rt, reference.addr(), value, previous.borrow().addr())?;
         return Ok(reference.swap_shared_ref(value));
     }
     let value = stored(rt, reference, value)?;
@@ -164,7 +164,7 @@ fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
         let beats = H::heartbeats(rt);
         // The application consumes its reference to the closure. Keep one to restore on a runtime trap.
         let result = rt.apply_obj::<Obj>(function.clone(), [Obj::scalar(0)])
-            .and_then(|value| if shared { retain_stored(rt, value, bx(0) as usize) } else { stored(rt, thunk, value) });
+            .and_then(|value| if shared { retain_stored(rt, thunk.addr(), value, bx(0) as usize) } else { stored(rt, thunk, value) });
         H::set_heartbeats(rt, beats);
         let now_shared = thunk.is_shared_cell();
         match result {
