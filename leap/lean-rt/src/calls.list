@@ -553,3 +553,5 @@ Leap.checkDeprecatedOpenedNameAt as check_deprecated_opened_name_at
 Leap.checkDeclAutomationAttr as check_decl_automation_attr
 Leap.checkAttributeTargetDeprecated as check_attribute_target_deprecated
 Leap.checkAttributeCommandAutomationAttr as check_attribute_command_automation_attr
+Lean.Core.instantiateValueLevelParams as core_instantiate_value_level_params
+Lean.Expr.betaRev as expr_beta_rev

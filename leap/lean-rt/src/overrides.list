@@ -385,3 +385,8 @@ _private.Lean.Compiler.LCNF.ExplicitBoxing.0.Lean.Compiler.LCNF.run as LcnfExpli
 Leap.foldConstsResult._redArg as FoldConstsResult
 Lean.Expr.getUsedConstants as ExprUsedConstants
 Lean.parseImports' as ParseImports
+Lean.Meta.deltaExpand as MetaDeltaExpand
+Lean.Meta.SimpLemmaNames.contains as SimpLemmaNamesContains
+Lean.Meta.SimpTheorems.isLemma as SimpTheoremsIsLemma
+Lean.Meta.SimpTheorems.isDeclToUnfold as SimpTheoremsIsDeclToUnfold
+Lean.Meta.SimpTheorems.isLetDeclToUnfold as SimpTheoremsIsLetDeclToUnfold
