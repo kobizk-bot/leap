@@ -49,8 +49,11 @@ TOML
 echo "import $module" > "$dir/Cache.lean"
 # Mathlib's post-update hook would fetch stock Lean's build of it, which leap's cache does not hold.
 (cd "$dir" && MATHLIB_NO_CACHE_ON_UPDATE=1 "$lake" update) >> "$log" 2>&1 || { echo "release/cache-package.sh: $name at v$lean did not resolve ($log)" >&2; exit 1; }
-# The other packages of the workspace, from its manifest: those pinned by git revision, with their URL and directory.
-python3 -c 'import json, sys
+# The other packages of the workspace, from its manifest: those pinned by git revision, with their URL and directory. A
+# release whose cache holds one archive per workspace (its `leap cache` packs no single package) lists none.
+: > "$out/dependencies.tsv"
+"$leap" cache --help > "$work/cache-help"
+grep -q 'pack DIR PACKAGE' "$work/cache-help" && python3 -c 'import json, sys
 for p in json.load(open(sys.argv[1]))["packages"]:
     if p.get("type") == "git" and p["name"] != sys.argv[2]:
         print("\t".join([p["name"], p["url"], p["rev"], p.get("subDir") or "."]))' "$dir/lake-manifest.json" "$name" > "$out/dependencies.tsv"
