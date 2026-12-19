@@ -6255,6 +6255,8 @@ impl<'a> Engine<'a> {
 
     /// Match stock `whnf_core(..., cheap_proj = true)`'s lookup of opaque
     /// constant heads under a demanded projection.
+    #[cold]
+    #[inline(never)]
     fn check_proj_opaque(&mut self, v: V) -> Result<()> {
         let Val::Neutral(Head::Proj(_, _, mut s), _) = self.view().val(v) else {
             return Ok(());
@@ -6442,6 +6444,7 @@ impl<'a> Engine<'a> {
         true
     }
 
+    #[inline(always)]
     fn same_head(&mut self, x: V, y: V) -> bool {
         let (Val::Neutral(hx, _), Val::Neutral(hy, _)) = (self.view().val(x), self.view().val(y)) else {
             return false;
@@ -6731,7 +6734,7 @@ impl<'a> Engine<'a> {
             && sx != sy
             && self.view().spine_len(spx) == self.view().spine_len(spy)
         {
-            let sx = match self.get_whnf(sx) {
+            let sx_w = match self.get_whnf(sx) {
                 Some(w)
                     if matches!(
                         self.view().val(w),
@@ -6742,7 +6745,7 @@ impl<'a> Engine<'a> {
                 }
                 _ => sx,
             };
-            let sy = match self.get_whnf(sy) {
+            let sy_w = match self.get_whnf(sy) {
                 Some(w)
                     if matches!(
                         self.view().val(w),
@@ -6753,7 +6756,14 @@ impl<'a> Engine<'a> {
                 }
                 _ => sy,
             };
-            if self.conv(sx, sy)? && self.conv_spines(x, y)? {
+            let recv_eq = if sx_w == sy_w {
+                true
+            } else if self.same_head(sx, sy) {
+                self.conv(sx, sy)?
+            } else {
+                self.conv(sx_w, sy_w)?
+            };
+            if recv_eq && self.conv_spines(x, y)? {
                 return Ok(Step::Done(true));
             }
         }
@@ -6761,8 +6771,12 @@ impl<'a> Engine<'a> {
     }
 
     fn conv_cold(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
-        self.check_proj_opaque(x)?;
-        self.check_proj_opaque(y)?;
+        if matches!(self.view().val(x), Val::Neutral(Head::Proj(..), _)) {
+            self.check_proj_opaque(x)?;
+        }
+        if matches!(self.view().val(y), Val::Neutral(Head::Proj(..), _)) {
+            self.check_proj_opaque(y)?;
+        }
         if unfolded
             && let (Val::Neutral(Head::Stuck(fx), spx), Val::Neutral(Head::Stuck(fy), spy)) =
                 (self.view().val(x), self.view().val(y))
