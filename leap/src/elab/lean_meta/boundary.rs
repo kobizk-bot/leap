@@ -1077,14 +1077,17 @@ pub(super) fn check_interrupted_of<C: Core>(
     Ok(None)
 }
 
-/// `Core.checkMaxHeartbeats moduleName` in the caller's `CoreM` (`cctx`, `csref`); Lean constructs the timeout exception.
-pub(super) fn check_max_heartbeats_of<C: Core>(
-    rt: &mut Rt<H<C>>,
-    module: Result<Ref<'_, lean_rt::view::Str>, &str>,
-    cctx: Ref<'_, lean::CoreContext>,
-    csref: Ref<'_, StRef<lean::CoreState>>,
+/// `Core.checkSystem moduleName`'s common case in the caller's `CoreM` (`cctx`, `csref`); Lean constructs cancellation
+/// and timeout exceptions.
+pub(super) fn check_system_of<C: Core>(
+    rt: &mut Rt<H<C>>, module: Result<Ref<'_, lean_rt::view::Str>, &str>,
+    cctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>,
 ) -> R<Option<Obj<IoResult<Any>>>> {
+    if let Some(err) = check_interrupted_of(rt, cctx, csref)? {
+        return Ok(Some(err));
+    }
     let cold = cctx.to_cold();
+    // `checkMaxHeartbeats`.
     let (limit, init) = (cold.max_heartbeats(), cold.init_heartbeats());
     let max = match limit.small() {
         Some(v) => v as u64,
@@ -1105,18 +1108,6 @@ pub(super) fn check_max_heartbeats_of<C: Core>(
         }
     }
     Ok(None)
-}
-
-/// `Core.checkSystem moduleName`'s common case in the caller's `CoreM` (`cctx`, `csref`); Lean constructs cancellation
-/// and timeout exceptions.
-pub(super) fn check_system_of<C: Core>(
-    rt: &mut Rt<H<C>>, module: Result<Ref<'_, lean_rt::view::Str>, &str>,
-    cctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>,
-) -> R<Option<Obj<IoResult<Any>>>> {
-    if let Some(err) = check_interrupted_of(rt, cctx, csref)? {
-        return Ok(Some(err));
-    }
-    check_max_heartbeats_of(rt, module, cctx, csref)
 }
 
 

@@ -319,7 +319,7 @@ impl DeltaExpand<'_> {
             Some(b) => Some(b - 1),
             None => None,
         };
-        if let Some(err) = super::super::boundary::check_max_heartbeats_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
+        if let Some(err) = super::super::boundary::check_system_of(rt, Ok(self.component.borrow()), self.core.ctx, self.core.state)? {
             return Ok(Step::Error(err.rethrow()));
         }
         macro_rules! visit {
