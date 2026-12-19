@@ -1173,6 +1173,16 @@ impl BuildKernel {
         }
     }
 
+    /// Settle the pending batch if its response arrives within `timeout_ms` (or nothing is pending).
+    /// Returns `Ok(true)` once no pending batch remains, `Ok(false)` while the worker is still checking.
+    pub fn try_finish(&mut self, timeout_ms: i32) -> Result<bool, String> {
+        match self {
+            Self::Background(w) => w.try_finish(timeout_ms),
+            #[cfg(test)]
+            Self::Local(_) => Ok(true),
+        }
+    }
+
     /// The declarations the kernel refused in the batches checked so far, with their replacements, once.
     pub fn take_refusals(&mut self) -> Vec<Refusal> {
         match self {
@@ -1443,6 +1453,8 @@ impl BuildKernel {
                 let complete_from = |sections: BootstrapSections, from: usize| {
                     let BootstrapSections { partial_axioms, sections } = sections;
                     let (kept, replayed) = sections.split_at(from.min(sections.len()));
+                    let ats: Vec<SectionAt> = replayed.iter().map(|(_, at)| at.clone()).collect();
+                    crate::build::partial::complete_sections(&ats);
                     // Every section that cannot be completed is a cache failure, all of them recorded together, so that
                     // one run again builds all their modules.
                     let replayed = crate::build::par::map(replayed, |(m, at)| crate::build::partial::try_kernel_section(at).map(|at| (m.clone(), at)));
@@ -2599,6 +2611,17 @@ impl Worker {
             if self.lost.is_some() { panic!("{error}"); }
             error
         })
+    }
+
+    fn try_finish(&mut self, timeout_ms: i32) -> Result<bool, String> {
+        if (self.pending.is_some() || self.pending_bootstrap.is_some())
+            && self.output.buffer().is_empty()
+            && !leap_sys::process::poll_read(self.fd, timeout_ms).unwrap_or(false)
+        {
+            return Ok(false);
+        }
+        self.finish()?;
+        Ok(true)
     }
 
     /// Settle queued work for callers that handle a lost endpoint themselves.

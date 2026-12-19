@@ -1682,6 +1682,11 @@ impl Exts {
         self.consts.clear();
         // A view only the table holds is out of Lean code's reach.
         self.async_views.retain(|v| v.ref_handle().is_shared() && !v.ref_handle().is_persistent());
+        self.collect_realizations();
+    }
+
+    /// Reclaim expired/retired realization contexts, extension versions and retired objects immediately.
+    pub(super) fn collect_realizations(&mut self) {
         loop {
             self.collect_versions();
             let collected = self.realizations.collect();
@@ -1699,13 +1704,7 @@ impl Exts {
 
     pub(super) fn retain_declared_realizations(&mut self, keep: impl FnMut(u32) -> bool) {
         self.realizations.retain_declared(keep);
-        loop {
-            self.collect_versions();
-            let collected = self.realizations.collect();
-            let retired = std::mem::take(&mut *self.retired_objects.borrow_mut());
-            if retired.is_empty() && !collected { break; }
-            drop(retired);
-        }
+        self.collect_realizations();
     }
 
     pub fn end_declaration(&mut self) {
