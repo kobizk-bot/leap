@@ -815,11 +815,11 @@ mod tests {
                     assert_eq!(e1.obj_tag(), e2.obj_tag(), "{msg}: exception tag");
                     if e1.obj_tag() == 0 {
                         // `Exception.error ref msg`: verify `MessageData.tagged` tag matches (e.g. `runtime.maxRecDepth`).
-                        let m1 = e1.field(1);
-                        let m2 = e2.field(1);
-                        assert_eq!(m1.obj_tag(), m2.obj_tag(), "{msg}: message tag");
-                        if m1.obj_tag() == 11 {
-                            assert_eq!(name_str(m1.field(0)), name_str(m2.field(0)), "{msg}: tagged message name");
+                        let m1 = e1.field(1).downcast::<lean::MessageData>().expect("expected MessageData");
+                        let m2 = e2.field(1).downcast::<lean::MessageData>().expect("actual MessageData");
+                        assert_eq!(m1.erase().obj_tag(), m2.erase().obj_tag(), "{msg}: message tag");
+                        if let (lean::MessageDataView::Tagged(t1), lean::MessageDataView::Tagged(t2)) = (m1.view(), m2.view()) {
+                            assert_eq!(name_str(t1.field0().erase()), name_str(t2.field0().erase()), "{msg}: tagged message name");
                         }
                     } else {
                         assert_eq!(e1.field(0).unbox(), e2.field(0).unbox(), "{msg}: internal exception id");
