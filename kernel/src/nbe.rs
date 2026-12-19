@@ -4445,7 +4445,10 @@ impl<'a> Engine<'a> {
                     en.decl(n)?.kind,
                     Kind::Constructor { induct, .. } if Some(induct) == en.known.nat
                 ) {
-                    Ok(en.nat_from_whnf(v)?.map(|num| en.nat(num)))
+                    Ok(match en.nat_from_whnf(v)? {
+                        Some(num) => Some(en.nat(num)),
+                        None => None,
+                    })
                 } else {
                     Ok(None)
                 }
