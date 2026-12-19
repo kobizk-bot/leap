@@ -2790,7 +2790,13 @@ impl<H: Host> Rt<H> {
                 }
                 let native = if !self.trace {
                     let cached = fun.native;
-                    cached.or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
+                    // The entry keeps the native code an earlier call found. An image loaded later can add native
+                    // code for a function prepared as IR, so the lookup repeats until one is found.
+                    let known = match self.entry[f as usize] {
+                        Entry::Native(n) => Some(n),
+                        _ => None,
+                    };
+                    cached.or(known).or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
                 } else {
                     None
                 };
