@@ -550,7 +550,13 @@ fn build_with(
     // The snapshot's own data from the snapshot itself; `snap` may be a run's mirror of it (`lean_meta::writable_snapshot`).
     let partial_axioms = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
-    let mut artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), &set, &layout, partial_axioms);
+    let mut artifacts = super::artifacts::Artifacts::new_with_digests(
+        stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts),
+        &set,
+        &layout,
+        partial_axioms,
+        Some(&set_digests),
+    );
     if let Some(hashes) = early_kernel_hashes.take() {
         for (k, hash) in hashes {
             artifacts.set_kernel(k as usize, hash);

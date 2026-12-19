@@ -228,6 +228,7 @@ pub(crate) struct CandidateEntry {
     norm_src: PathBuf,
     path_dependent: bool,
     pub(crate) from_stand_in: bool,
+    stand_in: Option<bool>,
     pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
 }
 
@@ -247,6 +248,8 @@ pub(crate) struct Entry {
     /// Whether the entry depends on an absolute file outside the workspace/package tree (e.g. a toolchain binary):
     /// reusable across worktrees on the same machine, omitted from portable release dependency packs.
     pub(crate) has_external_abs: bool,
+    /// Cached stand-in origin flag (`Origin::StandIn`) when recorded in the index entry, avoiding per-hit artifact opens.
+    pub(crate) stand_in: Option<bool>,
     /// Cached per-level interface digests (`pub`, `meta`, `all`) when recorded by the producer.
     pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
 }
@@ -533,6 +536,7 @@ impl UserCache {
             stock_files,
             path_dependent: cand.path_dependent,
             has_external_abs,
+            stand_in: cand.stand_in,
             self_digests: cand.self_digests,
         })
     }
@@ -570,6 +574,11 @@ impl UserCache {
         let reads_json = entry["reads"].as_array().expect("an index entry's reads").clone();
         let messages = entry["messages"].as_str().expect("an index entry's messages").to_owned();
         let self_digests = entry.get("self_digests").and_then(|v| serde_json::from_value(v.clone()).ok());
+        let stand_in = if from_stand_in {
+            Some(true)
+        } else {
+            entry.get("stand_in").and_then(|v| v.as_bool())
+        };
         Some(CandidateEntry {
             artifact,
             messages,
@@ -578,6 +587,7 @@ impl UserCache {
             norm_src: source.to_path_buf(),
             path_dependent,
             from_stand_in,
+            stand_in,
             self_digests,
         })
     }
@@ -672,6 +682,11 @@ impl UserCache {
             expected_source_path.is_some(),
         )?;
         let self_digests = entry.get("self_digests").and_then(|v| serde_json::from_value(v.clone()).ok());
+        let stand_in = if !stock_files.is_empty() {
+            Some(true)
+        } else {
+            entry.get("stand_in").and_then(|v| v.as_bool())
+        };
         Some(Entry {
             artifact,
             messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(),
@@ -680,6 +695,7 @@ impl UserCache {
             stock_files,
             path_dependent,
             has_external_abs,
+            stand_in,
             self_digests,
         })
     }
@@ -897,6 +913,9 @@ impl UserCache {
         self_digests: Option<crate::build::interface::SelfDigests>,
     ) {
         let mut entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": recorded_reads});
+        if let Ok(origin) = crate::artifact::Artifact::read_origin(&crate::artifact::path(&self.store, artifact)) {
+            entry["stand_in"] = serde_json::Value::Bool(origin == crate::artifact::Origin::StandIn);
+        }
         if let Some(d) = self_digests {
             entry["self_digests"] = serde_json::to_value(d).expect("self_digests");
         }
@@ -1318,12 +1337,12 @@ fn stand_in_key(key: &Hash, workspace: &Path, source: &Path, real_source: &Path)
 /// Whether the artifact `artifact` in `cache`'s store is a stand-in of stock's build of the module.
 pub(crate) fn stand_in_artifact(cache: &UserCache, artifact: &Hash) -> bool {
     let path = crate::artifact::path(cache.store(), artifact);
-    crate::artifact::Artifact::map(&path, artifact).is_ok_and(|a| a.header.origin == crate::artifact::Origin::StandIn)
+    crate::artifact::Artifact::read_origin(&path).is_ok_and(|o| o == crate::artifact::Origin::StandIn)
 }
 
 /// Whether the artifact of `entry` is a stand-in of stock's build of the module (converted from its `.olean`).
 pub(crate) fn stand_in(cache: &UserCache, entry: &Entry) -> bool {
-    stand_in_artifact(cache, &entry.artifact)
+    entry.stand_in.unwrap_or_else(|| stand_in_artifact(cache, &entry.artifact))
 }
 
 fn leap_built_artifact(cache: &UserCache, artifact: &Hash) -> bool {
@@ -2440,6 +2459,61 @@ mod tests {
         assert!(ext_hit.has_external_abs);
         std::fs::write(&tool_bin, b"cadical-v2").unwrap();
         assert!(cache.lookup_in(&key_ext, &src2, &wt2.join("app"), false).is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stand_in_flag_is_cached_in_index_and_falls_back_to_read_origin() {
+        use crate::artifact::{Artifact, Header, Origin, Section};
+        let root = std::env::temp_dir().join(format!("leap-user-cache-origin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache::open_in(root.clone(), None);
+        let build = root.join("build");
+        let ws = root.join("ws");
+        for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let src = ws.join("M.lean");
+        std::fs::write(&src, "def x := 1\n").unwrap();
+        let olean = ws.join("M.olean");
+        std::fs::write(&olean, b"stock-olean").unwrap();
+        let olean_hash = *blake3::hash(b"stock-olean").as_bytes();
+
+        let mk_art = |origin: Origin, body: &[u8]| {
+            let hdr = Header { module: "M".into(), origin, base: [1; 32], direct: Vec::new() };
+            crate::artifact::store(&build, &hdr, &[], &[(Section::Constants, body)]).unwrap()
+        };
+        let built_art = mk_art(Origin::Built, b"built");
+        let standin_art = mk_art(Origin::StandIn, b"standin");
+        let boot_art = mk_art(Origin::Bootstrap, b"boot");
+
+        assert_eq!(Artifact::read_origin(&crate::artifact::path(&build, &built_art)).unwrap(), Origin::Built);
+        assert_eq!(Artifact::read_origin(&crate::artifact::path(&build, &standin_art)).unwrap(), Origin::StandIn);
+        assert_eq!(Artifact::read_origin(&crate::artifact::path(&build, &boot_art)).unwrap(), Origin::Bootstrap);
+
+        let key_built = [90; 32];
+        assert!(cache.record(&[91; 32], &key_built, &built_art, "", &[], &src, &ws, &build, false));
+        let hit_built = cache.lookup_in(&key_built, &src, &ws, false).unwrap();
+        assert_eq!(hit_built.stand_in, Some(false));
+        assert!(!super::stand_in(&cache, &hit_built));
+
+        let key_standin = [92; 32];
+        assert!(cache.record_stand_in(&[93; 32], &key_standin, &standin_art, "", &src, &ws, &[(olean, olean_hash)], &build));
+        let hit_standin = cache.lookup_in(&key_standin, &src, &ws, false).unwrap();
+        assert_eq!(hit_standin.stand_in, Some(true));
+        assert!(super::stand_in(&cache, &hit_standin));
+
+        // Legacy index entry without `"stand_in"` falls back to `Artifact::read_origin`.
+        let key_legacy = [94; 32];
+        cache.write_index(&key_legacy, &serde_json::json!({
+            "artifact": crate::artifact::hex(&standin_art),
+            "messages": "",
+            "reads": [],
+        }));
+        let hit_legacy = cache.lookup_in(&key_legacy, &src, &ws, false).unwrap();
+        assert_eq!(hit_legacy.stand_in, None);
+        assert!(super::stand_in(&cache, &hit_legacy));
 
         let _ = std::fs::remove_dir_all(&root);
     }

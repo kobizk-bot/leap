@@ -11510,6 +11510,7 @@ package dep
                 stock_files: Vec::new(),
                 path_dependent,
                 has_external_abs: false,
+                stand_in: None,
                 self_digests: None,
             },
         );
@@ -12458,6 +12459,7 @@ package dep
             stock_files: Vec::new(),
             path_dependent: false,
             has_external_abs: false,
+            stand_in: None,
             self_digests: sd,
         };
 
@@ -12637,6 +12639,7 @@ package dep
             stock_files: Vec::new(),
             path_dependent: false,
             has_external_abs: false,
+            stand_in: None,
             self_digests: None,
         };
         let mk_mod = |name: &str, imps: &[&str]| crate::build::plan::Module {
