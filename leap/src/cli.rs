@@ -5555,7 +5555,7 @@ impl Workspace {
     /// user's cache had one, `Missing` when none was there. An archive with an artifact of another module, or an entry
     /// under another key, is refused, with a warning.
     fn admit_archives(&self, plan: &Plan, native_keys: &std::collections::HashMap<String, String>,
-        downloads: Vec<(String, crate::build::dependency_cache::Fetched)>, cfg: BuildCfg) -> crate::build::dependency_cache::Got
+        downloads: impl IntoIterator<Item = (String, crate::build::dependency_cache::Fetched)>, cfg: BuildCfg) -> crate::build::dependency_cache::Got
     {
         use crate::build::dependency_cache::{Fetched, Got};
         let cache = crate::elab::lean_meta::cache_dir();
@@ -5921,16 +5921,13 @@ impl Workspace {
         }
         let keys = self.archive_keys(&plan);
         let pinned = !keys.is_empty();
-        // The dependency packages' native libraries, which a build of the workspace links, build while the archive
-        // downloads: those of libraries with dependency modules. The root package's, which the user may be editing, are
+        // The dependency packages' native libraries, which a build of the workspace links, build while the archives
+        // download: those of libraries with dependency modules. The root package's, which the user may be editing, are
         // left to `leap build`.
         let dependency_modules: rustc_hash::FxHashSet<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
         plan.natives.retain(|n| n.modules.iter().any(|m| dependency_modules.contains(m)));
-        let downloads = std::thread::scope(|s| {
-            let fetch = s.spawn(move || download_archives(keys, cfg));
-            if pinned { self.natives(&plan, cfg); }
-            fetch.join().expect("the download")
-        });
+        let downloads = download_archives(keys, cfg);
+        if pinned { self.natives(&plan, cfg); }
         // The archives enter the user's cache under the keys of their modules, which take the native libraries'.
         let (rows, verified) = self.available_natives(&plan);
         let got = self.admit_archives(&plan, &plan.native_fingerprints(&rows, &verified), downloads, cfg);
@@ -6025,23 +6022,29 @@ impl Workspace {
 
 /// The archives of the workspace's dependency packages (`keys`, [`Workspace::archive_keys`]) downloaded and checked, not
 /// yet in the user's cache ([`Workspace::admit_archives`]): a package whose download fails, with a warning, as missing.
+/// The downloads run at once, each on its own thread, and come in the order of `keys` as each ends, so that the archives
+/// that came first are admitted while the others still download.
 fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, cfg: BuildCfg)
-    -> Vec<(String, crate::build::dependency_cache::Fetched)>
+    -> impl Iterator<Item = (String, crate::build::dependency_cache::Fetched)>
 {
     use crate::build::dependency_cache::Fetched;
     // A run that caches apart from the read-only home cache takes cached modules from the home cache alone: an archive
     // unpacked into its own cache would never be read.
-    if let Some(home) = crate::elab::lean_meta::cache_base_dir() {
-        return keys.into_iter().map(|(package, key, _)| {
-            (package, if crate::build::dependency_cache::had(&key, &home) { Fetched::Had } else { Fetched::Missing })
-        }).collect();
-    }
-    keys.into_iter().map(|(package, key, top)| {
-        let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
-        let fetched = crate::build::dependency_cache::download(&key, &crate::elab::lean_meta::cache_dir(), top, downloading)
-            .unwrap_or_else(|e| { log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")); Fetched::Missing });
-        (package, fetched)
-    }).collect()
+    let home = crate::elab::lean_meta::cache_base_dir();
+    let downloads: Vec<std::thread::JoinHandle<(String, Fetched)>> = keys.into_iter().map(|(package, key, top)| {
+        let home = home.clone();
+        std::thread::spawn(move || {
+            if let Some(home) = home {
+                return (package, if crate::build::dependency_cache::had(&key, &home) { Fetched::Had } else { Fetched::Missing });
+            }
+            let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
+            // The top package's archive, the largest, shows its progress.
+            let fetched = crate::build::dependency_cache::download(&key, &crate::elab::lean_meta::cache_dir(), top, top, downloading)
+                .unwrap_or_else(|e| { log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")); Fetched::Missing });
+            (package, fetched)
+        })
+    }).collect();
+    downloads.into_iter().map(|d| d.join().expect("a download"))
 }
 
 fn exe_output_path(ws_dir: &Path, exe_file: &Path) -> PathBuf {

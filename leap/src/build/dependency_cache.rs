@@ -102,9 +102,10 @@ pub(crate) enum Got {
 /// The server's archive of `key`, verified against its SHA-256 and unpacked into the user's cache `cache`
 /// (`~/.cache/leap`): each file written beside its place and renamed into it, a file the cache already has kept. Once
 /// unpacked, `downloads/KEY` in the cache records it, and a later `get` of the key downloads nothing. A server without
-/// the archive is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`).
-pub(crate) fn download(key: &Hash, cache: &Path, derived: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
-    download_from(&url(), key, cache, derived, downloading)
+/// the archive is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`). With `progress`, curl's progress bar
+/// on standard error when it is a terminal: for one of the downloads that run at once, whose bars would overwrite each other.
+pub(crate) fn download(key: &Hash, cache: &Path, derived: bool, progress: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
+    download_from(&url(), key, cache, derived, progress, downloading)
 }
 
 /// What [`download`] found.
@@ -203,7 +204,7 @@ pub(crate) fn had(key: &Hash, cache: &Path) -> bool {
 }
 
 /// [`get`] from the server directory `server`.
-fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
+fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, progress: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
     let url = format!("{server}/{}", archive_path(key));
     let deferred_url = format!("{server}/{}", deferred_path(key));
     if had(key, cache) { return Ok(Fetched::Had); }
@@ -228,7 +229,7 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, download
         // The archive streams from curl through the SHA-256 into the decoder and the untar, so that it is unpacked when it
         // has arrived. Its files enter the cache only after the whole archive matched its SHA-256.
         let mut curl = std::process::Command::new("curl");
-        let progress = std::io::IsTerminal::is_terminal(&std::io::stderr());
+        let progress = progress && std::io::IsTerminal::is_terminal(&std::io::stderr());
         let curl_err = staging.join("curl.err");
         // curl retries a server's transient error (HTTP 408, 429, 5xx), which comes before any of the archive's bytes; a
         // retry after some had been written would fail the SHA-256.
@@ -672,7 +673,7 @@ pub(super) mod tests {
 
     /// A download from `server` admitted with every module its artifacts are of and every index key it stages.
     fn get_from(server: &str, key: &Hash, cache: &Path, derived: bool, downloading: impl FnOnce()) -> Result<Got, String> {
-        match download_from(server, key, cache, derived, downloading)? {
+        match download_from(server, key, cache, derived, false, downloading)? {
             Fetched::Staged(mut staged) => {
                 staged.admit_artifacts(cache, |_| true)?;
                 let keys = staged.index_keys().into_iter().collect();
@@ -711,7 +712,7 @@ pub(super) mod tests {
         let out = root.join("out");
         pack(&key, &from, &files, &out, 2).unwrap();
         let server = serve(out.clone());
-        let admitted = |cache: &Path, module: &str, keys: &[[u8; 32]]| match download_from(&server, &key, cache, true, || {}).unwrap() {
+        let admitted = |cache: &Path, module: &str, keys: &[[u8; 32]]| match download_from(&server, &key, cache, true, false, || {}).unwrap() {
             Fetched::Staged(mut staged) => {
                 assert_eq!(staged.modules().collect::<Vec<_>>(), ["P"]);
                 staged.admit_artifacts(cache, |m| m == module)?;
@@ -743,7 +744,7 @@ pub(super) mod tests {
             archive_of(&bad, &[Path::new("index").join(&name)], &out);
             std::fs::write(out.join(archive_path(&[8; 32])).with_extension("zst.sha256"), sha256(&out.join(archive_path(&[8; 32]))).unwrap()).unwrap();
             let into = root.join("into");
-            assert!(download_from(&serve(out), &[8; 32], &into, true, || {}).is_err(), "{name}");
+            assert!(download_from(&serve(out), &[8; 32], &into, true, false, || {}).is_err(), "{name}");
             assert!(!into.join("index").join(&name).exists(), "{name}");
         }
         let _ = std::fs::remove_dir_all(&root);
