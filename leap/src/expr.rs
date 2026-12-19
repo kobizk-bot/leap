@@ -750,8 +750,7 @@ struct FrontEntry {
 
 const FRONT_MIN_BITS: u32 = 10;
 const APP_TABLE_MIN_BITS: u32 = 11;
-const APP_TABLE_KEEP_BITS: u32 = 14;
-const APP_TABLE_DIRECT_BITS: u32 = 14;
+const APP_TABLE_CACHE_MIN_BITS: u32 = 14;
 const APP_TABLE_MAX_BITS: u32 = 16;
 
 pub struct Exprs {
@@ -764,11 +763,10 @@ pub struct Exprs {
     properties: Slab<u32>,
     local: LocalTable,
     local_hashes: Vec<u32>,
-    /// Generation-tagged open-addressed table for `App(f, a)` interning: `[f, a, result, gen]` (16 bytes/slot).
-    /// While `app_table_exact` is true (`checkpoint.0 == 0` and at most `1 << 17` apps), this table is the sole
-    /// authoritative index for local `App` nodes (avoiding `LocalTable` probes and `StoredNode` reads) and also
-    /// caches closed `base`/`persisted` `App` hits. Past `1 << 17` apps it spills once into `self.local` and falls
-    /// back to a bounded 256 KiB direct-mapped cache.
+    /// Generation-tagged slots `[f, a, result, gen]` for interning applications, bounded by
+    /// `1 << APP_TABLE_MAX_BITS` slots. In exact mode this is the only index of local applications.
+    /// Once the largest table passes half full or terms become lasting, spill into `local` and
+    /// use the same storage as a two-way cache. A rewind with no checkpoint restores exact mode.
     app_table: Box<[[u32; 4]]>,
     app_table_shift: u32,
     app_table_len: usize,
@@ -1207,15 +1205,9 @@ impl Exprs {
     }
 
     #[inline(always)]
-    fn clear_app_table(&mut self) {
+    fn clear_app_table(&mut self, exact: bool) {
         self.app_table_len = 0;
-        self.app_table_exact = self.checkpoint.0 == 0;
-        if self.app_table.len() > (1 << APP_TABLE_KEEP_BITS) {
-            self.app_table = vec![[0; 4]; 1 << APP_TABLE_MIN_BITS].into_boxed_slice();
-            self.app_table_shift = 32 - APP_TABLE_MIN_BITS;
-            self.app_table_gen = 1;
-            return;
-        }
+        self.app_table_exact = exact;
         self.app_table_gen = self.app_table_gen.wrapping_add(1);
         if self.app_table_gen == 0 {
             self.app_table.fill([0; 4]);
@@ -1228,24 +1220,16 @@ impl Exprs {
         if !self.app_table_exact {
             return;
         }
-        self.app_table_exact = false;
         let count = self.nodes.len();
         if count > 0 {
             let cap = (count * 2).next_power_of_two().max(self.local.slots.len()).max(1 << 12);
             self.local.rebuild(cap, self.local_hashes.iter().enumerate().map(|(i, &h)| (i as u32, h)));
         }
-        if self.app_table.len() != (1 << APP_TABLE_DIRECT_BITS) {
-            self.app_table = vec![[0; 4]; 1 << APP_TABLE_DIRECT_BITS].into_boxed_slice();
-            self.app_table_shift = 32 - APP_TABLE_DIRECT_BITS;
-            self.app_table_gen = 1;
-        } else {
-            self.app_table_gen = self.app_table_gen.wrapping_add(1);
-            if self.app_table_gen == 0 {
-                self.app_table.fill([0; 4]);
-                self.app_table_gen = 1;
-            }
+        if self.app_table.len() < (1 << APP_TABLE_CACHE_MIN_BITS) {
+            self.app_table = vec![[0; 4]; 1 << APP_TABLE_CACHE_MIN_BITS].into_boxed_slice();
+            self.app_table_shift = 32 - APP_TABLE_CACHE_MIN_BITS;
         }
-        self.app_table_len = 0;
+        self.clear_app_table(false);
     }
 
     #[inline(never)]
@@ -1929,7 +1913,7 @@ impl Exprs {
         self.checkpoint = (self.nodes.len(), self.bignats.len(), self.strs.len(), self.kvs.len());
         self.local_has_closed = self.checkpoint.0 > 0;
         self.clear_front();
-        self.clear_app_table();
+        self.clear_app_table(self.checkpoint.0 == 0);
     }
     /// Forget the terms made since the checkpoint, and the first uses of persisted ones.
     pub fn rewind(&mut self) {
@@ -1949,7 +1933,7 @@ impl Exprs {
             self.local.rebuild(cap, self.local_hashes.iter().enumerate().map(|(i, &hh)| (i as u32, hh)));
         }
         self.clear_front();
-        self.clear_app_table();
+        self.clear_app_table(self.checkpoint.0 == 0);
         // Instantiations never cross a rewind. Retain ordinary tables but let a
         // large declaration return its buckets before the next one starts.
         self.inst1_puts = 0;
@@ -2328,6 +2312,73 @@ mod tests {
             assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i as u32))), Some(e));
         }
         assert_eq!(st.ex.nodes.plen(), (n + 2 * OPEN_RUN as u32) as usize);
+    }
+
+    #[test]
+    fn application_table_reuses_storage_without_reusing_rewound_terms() {
+        let mut st = crate::env::Store::empty();
+        let f = st.fvar(1);
+        let mut t = f;
+        let mut spine = Vec::new();
+        for _ in 0..1 << (APP_TABLE_MAX_BITS - 1) {
+            let next = st.app(t, f);
+            spine.push((t, next));
+            t = next;
+        }
+        assert!(st.ex.app_table_exact);
+        let slots = st.ex.app_table.as_ptr();
+        let last = st.app(t, f);
+        assert!(!st.ex.app_table_exact);
+        assert_eq!(st.ex.app_table.as_ptr(), slots);
+        for &(parent, child) in spine.iter().rev() {
+            assert_eq!(st.app(parent, f), child);
+        }
+        assert_eq!(st.app(t, f), last);
+
+        st.ex.rewind();
+        assert!(st.ex.app_table_exact);
+        assert_eq!(st.ex.app_table.as_ptr(), slots);
+        let x = st.fvar(2);
+        let y = st.fvar(3);
+        assert_eq!((x, y), spine[0]);
+        let xx = st.app(x, x);
+        assert_ne!(xx, y);
+        assert_eq!(st.get(xx), E::App(x, x));
+
+        st.set_checkpoint();
+        assert!(!st.ex.app_table_exact);
+        let fresh = st.fvar(4);
+        let prior = st.app(fresh, xx);
+        st.ex.rewind();
+        assert_eq!(st.app(x, x), xx);
+        let other = st.fvar(5);
+        let z = st.fvar(6);
+        assert_eq!((fresh, prior), (other, z));
+        let after = st.app(other, xx);
+        assert_ne!(after, z);
+        assert_eq!(st.get(after), E::App(other, xx));
+    }
+
+    #[test]
+    fn application_table_wrap_discards_generation_one() {
+        let mut st = crate::env::Store::empty();
+        let x = st.fvar(1);
+        let xx = st.app(x, x);
+        assert_eq!(st.ex.app_table_gen, 1);
+        st.ex.app_table_gen = u32::MAX;
+        st.ex.rewind();
+        let y = st.fvar(2);
+        let z = st.fvar(3);
+        assert_eq!((y, z), (x, xx));
+        assert_eq!(st.ex.app_table_gen, 1);
+        assert_ne!(st.app(y, y), z);
+
+        let b = st.bvar(0);
+        let bb = st.app(b, b);
+        let kept = st.persist(bb).unwrap();
+        st.ex.rewind();
+        let b = st.bvar(0);
+        assert_eq!(st.app(b, b), kept);
     }
 
     #[test]
