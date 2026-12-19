@@ -6377,14 +6377,14 @@ pub(crate) fn covers_workspace_hits(
 pub(super) fn build_dep_kernel_manifest(
     dep_count: usize,
     dep_sections: &[(u32, crate::artifact::Hash)],
-    base_artifacts: &[crate::artifact::Hash],
+    base_artifacts: &crate::artifact::Hash,
     modules: impl Iterator<Item = (u32, String, crate::artifact::Hash, crate::artifact::Hash)>,
 ) -> WsKernelManifest {
     WsKernelManifest {
         version: WS_MANIFEST_VERSION,
         dep_count,
         dep_sections_hash: hash_dep_sections(dep_sections),
-        base_artifacts: super::deps::DependencySet::key_of(base_artifacts),
+        base_artifacts: *base_artifacts,
         modules: modules
             .map(|(index, name, artifact, kernel_hash)| WsKernelManifestEntry { index, name, artifact, kernel_hash })
             .collect(),
@@ -6440,7 +6440,7 @@ fn build_dep_kernel_manifest_with(
     let manifest = build_dep_kernel_manifest(
         toolchain_len,
         &installed[..toolchain_len],
-        &base_hashes[..toolchain_len],
+        &super::deps::DependencySet::key_of(&base_hashes[..toolchain_len]),
         (toolchain_len..dep_end).filter_map(|k| {
             let art_hash = if k < layout_deps { base_hashes[k] } else { dep_hashes[k - layout_deps] };
             let k_hash = kernel_hash(k)?;
@@ -6759,7 +6759,7 @@ mod tests {
         let manifest = build_dep_kernel_manifest(
             tc_sections.len(),
             &tc_sections,
-            &tc_artifacts,
+            &tc_key,
             [
                 (2u32, "Mathlib.A".to_string(), [0xa2u8; 32], [0x22u8; 32]),
                 (3u32, "Mathlib.B".to_string(), [0xa3u8; 32], [0x33u8; 32]),
