@@ -444,7 +444,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       have hop1v := Layered.Nbe.vec_push hop1
       have h02 := (hq1.trans hxT).trans hqB
       have hih3 := (hih.grow h03.xN h03.locals).push hvx2 (fun p hp => by
-        obtain ⟨v, hv⟩ := forall₂_mem_right (hih.grow h02.xN h02.locals).1 hp
+        obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right (hih.grow h02.xN h02.locals).1 _ hp
         have := hv.lt_len
         change p.1.val < x2.val
         rw [hx2len]
@@ -490,7 +490,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
         hrep03.trans hq' hrep'⟩
       · have hxq_lt : ∀ q ∈ xq, q.1.val < x2.val := by
           intro q hq
-          obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
+          obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrun.1 _ hq
           have h1 := hv.lt_len
           obtain ⟨ad, had⟩ := (hxT.trans hqB).locals
           have : ckT.en.locals.val.length ≤ ck2.en.locals.val.length := by rw [had]; simp
@@ -703,7 +703,7 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
   have hT := hx1.trans hq'
   have hfr1 : ∀ q ∈ recOpened w ++ [zq], ck1.en.locals.val.length ≤ q.1.val := hfr
   have hlt1 : ∀ q ∈ fqs, q.1.val < ck1.en.locals.val.length := fun q hq => by
-    obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrun.1 _ hq
     exact hv.lt_len
   have hl01 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
     obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp

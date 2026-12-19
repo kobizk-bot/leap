@@ -4340,11 +4340,11 @@ impl Workspace {
         let _dep_lease = crate::build::deps::acquire_reader_lease(dep_dir);
         let (dep_roots, dep_natives) = {
             let dep_set = load_set(dep_dir);
-            if dep_set.layers.is_none() {
+            let Some(layers) = dep_set.layers else {
                 drop(dep_set);
                 release_loaded_sets();
                 return;
-            }
+            };
             let snap_key = crate::build::cache::dependency_set(&dep_set.key());
             let snap_dir = crate::build::cache::cache_root(&crate::elab::lean_meta::cache_dir()).join(&snap_key);
             if crate::build::cache::snapshot_complete(&snap_dir, &snap_key) {
@@ -4359,12 +4359,25 @@ impl Workspace {
                 release_loaded_sets();
                 return;
             }
-            // Warm the shared dependency set across all of its maximal modules (not just the current
-            // target's direct imports), because the resulting snapshot and `parsers-base` archive are
-            // keyed solely by `dep_set` and shared with every other target built over this dependency set.
+            // Warm the shared dependency set across all maximal external modules (not just the current
+            // target's direct imports, and excluding unused toolchain modules like `Lake` so the warmed
+            // `startup/` prefix matches `Layout::canonical_roots`), because the resulting snapshot,
+            // `startup/` cache, and `parsers-base` archive are shared across every target over `dep_set`.
+            let ext_end = dep_set.modules.len();
+            let ext_names: rustc_hash::FxHashSet<&str> = if ext_end > layers.toolchain {
+                dep_set.modules[layers.toolchain..ext_end]
+                    .iter()
+                    .map(|m| m.header.module.as_str())
+                    .collect()
+            } else {
+                Default::default()
+            };
             let dep_names_list: Vec<&str> = dep_set.modules.iter().map(|m| m.header.module.as_str()).collect();
             let edges = dep_set.import_edges();
-            let dep_roots = maximal_dep_roots(&dep_names_list, &edges);
+            let dep_roots: Vec<String> = maximal_dep_roots(&dep_names_list, &edges)
+                .into_iter()
+                .filter(|name| ext_names.contains(name.as_str()))
+                .collect();
             let dep_natives: Vec<crate::build::plan::Natives> = plan
                 .natives
                 .iter()
@@ -8882,6 +8895,10 @@ fn rerun_past_cache_misses() -> i32 {
 /// send to the run as it does `SIGINT`, the run gets too.
 fn wait_through_signals(child: &mut std::process::Child) -> std::process::ExitStatus {
     const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+    // The run's pidfd, which polls readable once the run ends: the wait between looks for signals sees its end at once,
+    // and a signal interrupts it. The run stays unreaped until its status is taken, so a signal by its pid reaches it alone.
+    let pidfd = leap_sys::process::pidfd_open(child.id() as libc::pid_t)
+        .unwrap_or_else(|e| fail(&format!("wait for the build: {e}")));
     let mut signalled: Option<std::time::Instant> = None;
     loop {
         if let Some(status) = child.try_wait().unwrap_or_else(|e| fail(&format!("wait for the build: {e}"))) { return status; }
@@ -8896,7 +8913,11 @@ fn wait_through_signals(child: &mut std::process::Child) -> std::process::ExitSt
                 return child.wait().unwrap_or_else(|e| fail(&format!("wait for the build: {e}")));
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        match leap_sys::process::poll_read(std::os::fd::AsRawFd::as_raw_fd(&pidfd), 10) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => fail(&format!("wait for the build: {e}")),
+        }
     }
 }
 

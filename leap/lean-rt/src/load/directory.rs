@@ -127,18 +127,18 @@ impl FunctionIndex {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Location {
-    region: u32,
+pub(crate) struct Location {
+    pub(crate) region: u32,
     offset: u64,
 }
 
-struct Regions {
+pub(crate) struct Regions {
     ordered: Vec<Region>,
     by_address: Vec<usize>,
 }
 
 impl Regions {
-    fn new(images: &Images) -> Self {
+    pub(crate) fn new(images: &Images) -> Self {
         let ordered: Vec<_> = images.modules().iter().flat_map(|m| [m.ir_sig.unwrap_or(m.ir), m.ir]).collect();
         let mut by_address: Vec<_> = (0..ordered.len()).collect();
         by_address.sort_unstable_by_key(|&i| ordered[i].begin);
@@ -146,7 +146,7 @@ impl Regions {
     }
 
     /// The location of the object at `address`, or of the scalar it is.
-    fn locate(&self, address: usize) -> Option<Location> {
+    pub(crate) fn locate(&self, address: usize) -> Option<Location> {
         if address & 1 == 1 { return Some(Location { region: u32::MAX, offset: address as u64 }); }
         let end = self.by_address.partition_point(|&i| self.ordered[i].begin <= address);
         let region = *self.by_address.get(end.checked_sub(1)?)?;
@@ -165,7 +165,7 @@ impl Regions {
 }
 
 const FLAT_ROW_BYTES: usize = 32;
-const DIRECTORY_FORMAT_VERSION: u32 = 3;
+const DIRECTORY_FORMAT_VERSION: u32 = 5;
 
 const BINDING_SHIFT: u32 = 29;
 const BINDING_PAYLOAD_MASK: u32 = (1u32 << BINDING_SHIFT) - 1;
@@ -182,9 +182,27 @@ pub(crate) struct MappedRows {
     sig_table: u16,
     signatures: &'static [u8],
     len: usize,
+    /// Optional per-image mask restricting resolved IR declarations to the target's actual import closure.
+    allowed_modules: Option<Box<[bool]>>,
 }
 
 impl MappedRows {
+    /// Restrict decoded IR declarations to images marked `true` in `mask`.
+    pub(crate) fn set_allowed_modules(&mut self, mask: Box<[bool]>) {
+        self.allowed_modules = Some(mask);
+    }
+
+    #[inline(always)]
+    fn is_allowed_region(&self, decl_region: u32) -> bool {
+        match &self.allowed_modules {
+            None => true,
+            Some(mask) => {
+                decl_region == u32::MAX
+                    || mask.get((decl_region / 2) as usize).copied().unwrap_or(false)
+            }
+        }
+    }
+
     /// Both sidecars are whole, permanent, read-only file mappings.
     pub(crate) fn release_pages(&self) {
         crate::region::release_arena_slice(self.rows);
@@ -219,22 +237,29 @@ impl MappedRows {
     }
 
     #[inline]
-    pub(crate) fn decl_addr_at(&self, id: usize) -> usize {
+    pub(crate) fn decl_addr_at(&self, id: usize) -> Option<usize> {
         let base = id * FLAT_ROW_BYTES;
         let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
         let region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        if !self.is_allowed_region(region) {
+            return None;
+        }
         let offset = u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]);
-        if region == u32::MAX {
+        Some(if region == u32::MAX {
             offset as usize
         } else {
             self.regions[region as usize].begin + offset as usize
-        }
+        })
     }
 
     #[inline(always)]
     pub(crate) fn is_pure_ir_at(&self, id: usize) -> bool {
         let base = id * FLAT_ROW_BYTES;
         let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        if !self.is_allowed_region(decl_region) {
+            return false;
+        }
         let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
         (binding_word & !BINDING_PAYLOAD_MASK) == BINDING_IR
     }
@@ -245,12 +270,16 @@ impl MappedRows {
     pub(crate) fn quick_slot_info(&self, id: usize) -> (u16, bool, bool, bool) {
         let base = id * FLAT_ROW_BYTES;
         let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
-        let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]) as usize;
+        let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
         let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
+        let tag = binding_word & !BINDING_PAYLOAD_MASK;
+        if !self.is_allowed_region(decl_region) {
+            return (0, true, tag == BINDING_REGISTERED, true);
+        }
+        let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]) as usize;
         let sig = &self.signatures[signature..];
         let is_extern = sig[0] != 0;
         let arity = u16::from_le_bytes([sig[2], sig[3]]);
-        let tag = binding_word & !BINDING_PAYLOAD_MASK;
         (arity, is_extern, tag == BINDING_REGISTERED, tag == BINDING_MISSING)
     }
 
@@ -261,11 +290,18 @@ impl MappedRows {
         let name_region = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
         let name_offset = u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]);
+        let name = self.resolve_raw(name_region, name_offset).expect("ir-rows name location");
+        if !self.is_allowed_region(decl_region) {
+            let (kind, host) = registered
+                .get(&(id as u32))
+                .cloned()
+                .unwrap_or((Kind::Missing, false));
+            return Fun::new_deferred(name, None, kind, host);
+        }
         let decl_offset = u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]);
         let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]);
         let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
         assert!((signature as usize) < self.signatures.len(), "ir-rows signature offset out of bounds");
-        let name = self.resolve_raw(name_region, name_offset).expect("ir-rows name location");
         let source = self.resolve_raw(decl_region, decl_offset).expect("ir-rows decl location");
         assert!(!source.is_scalar(), "ir-rows decl is scalar");
         let payload = binding_word & BINDING_PAYLOAD_MASK;
@@ -327,6 +363,10 @@ struct Directory {
     /// Function IDs whose binding is `BINDING_REGISTERED` (host overrides and runtime primitives), resolved eagerly
     /// while all other rows decode lazily from the `mmap`ped `ir-rows` sidecar.
     registered_ids: Vec<u32>,
+    /// Unconditional cross-module duplicate IR declaration or `@[export]` symbol pairs `(a, b)` in `0..modules.len()`.
+    ir_dup_collisions: Vec<(u32, u32)>,
+    /// Unconditional cross-module `(provider_mod, consumer_mod)` pairs from `@[extern]`->`@[export]` and `[init]` links.
+    extern_links: Vec<(u32, u32)>,
 }
 
 pub(super) struct PrefixRestore {
@@ -334,6 +374,8 @@ pub(super) struct PrefixRestore {
     pub(super) fns: usize,
     pub(super) name_hashes: Vec<u64>,
     pub(super) exports: Vec<(String, u32)>,
+    pub(super) ir_dup_collisions: Vec<(u32, u32)>,
+    pub(super) extern_links: Vec<(u32, u32)>,
     pub(super) signatures: &'static [u8],
     pub(super) row_sig_offsets: Vec<u32>,
 }
@@ -493,6 +535,7 @@ impl Cache {
             || dir.inits.iter().chain(&dir.reduced).chain(&dir.exported).any(|(a, b)| !valid(a) || !valid(b))
             || dir.exports.iter().any(|(_, id)| !valid(id))
             || dir.registered_ids.iter().any(|id| !valid(id))
+            || dir.ir_dup_collisions.iter().chain(&dir.extern_links).any(|&(a, b)| (a as usize) >= dir.modules.len() || (b as usize) >= dir.modules.len())
         {
             return Ok(None);
         }
@@ -511,6 +554,7 @@ impl Cache {
                 sig_table,
                 signatures,
                 len: n,
+                allowed_modules: None,
             };
             let mut registered = FxHashMap::with_capacity_and_hasher(dir.registered_ids.len(), Default::default());
             for &id in &dir.registered_ids {
@@ -569,11 +613,15 @@ impl Cache {
         rt.reduced_original = dir.reduced;
         rt.exported_original = dir.exported;
         rt.export_symbols = std::sync::Arc::new(dir.exports.iter().cloned().collect());
+        rt.ir_dup_collisions = dir.ir_dup_collisions.clone();
+        rt.extern_links = dir.extern_links.clone();
         Ok(Some(PrefixRestore {
             modules: dir.modules.len(),
             fns: n,
             name_hashes,
             exports: if need_prefix { dir.exports } else { Vec::new() },
+            ir_dup_collisions: if need_prefix { dir.ir_dup_collisions } else { Vec::new() },
+            extern_links: if need_prefix { dir.extern_links } else { Vec::new() },
             signatures,
             row_sig_offsets,
         }))
@@ -664,6 +712,8 @@ impl Cache {
             exported: rt.exported_original.clone(),
             exports,
             registered_ids,
+            ir_dup_collisions: rt.ir_dup_collisions.clone(),
+            extern_links: rt.extern_links.clone(),
         };
         let payload = bincode::serialize(&dir).expect("serialize imported IR directory");
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
