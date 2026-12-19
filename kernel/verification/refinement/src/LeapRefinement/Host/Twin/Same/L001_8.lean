@@ -10,6 +10,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.positive
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.verified_leaf_scope.parameters_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.verified_level_store.make_max
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.verified_level_store.rewind

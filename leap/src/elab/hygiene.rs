@@ -107,6 +107,41 @@ pub(crate) fn set_next_scope(n: u64) {
     });
 }
 
+/// The command-local quotation context fields (`idx`, `next`, `realizing`), leaving the monotonic
+/// `used` set shared across the module untouched.
+#[derive(Clone, Copy)]
+pub(crate) struct SavedQuotScope {
+    idx: Option<u32>,
+    next: u64,
+    realizing: bool,
+}
+
+pub(crate) fn save_quot_scope() -> SavedQuotScope {
+    QUOT.with(|q| {
+        let q = q.borrow();
+        SavedQuotScope { idx: q.idx, next: q.next, realizing: q.realizing }
+    })
+}
+
+pub(crate) fn with_quot_scope<T>(saved: SavedQuotScope, f: impl FnOnce() -> T) -> T {
+    let prev = QUOT.with(|q| {
+        let mut q = q.borrow_mut();
+        SavedQuotScope {
+            idx: std::mem::replace(&mut q.idx, saved.idx),
+            next: std::mem::replace(&mut q.next, saved.next),
+            realizing: std::mem::replace(&mut q.realizing, saved.realizing),
+        }
+    });
+    let r = f();
+    QUOT.with(|q| {
+        let mut q = q.borrow_mut();
+        q.idx = prev.idx;
+        q.next = prev.next;
+        q.realizing = prev.realizing;
+    });
+    r
+}
+
 /// Lean's `Name.hash`.
 pub fn name_hash(names: &Names, n: Name) -> u64 {
     names.lean_hash(n)

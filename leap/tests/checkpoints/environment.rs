@@ -651,11 +651,7 @@ fn leap_install(root: &std::path::Path) -> (PathBuf, PathBuf, PathBuf) {
     use std::{fs, os::unix::fs::symlink};
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     let elan = std::env::var_os("ELAN_HOME").map_or_else(|| home.join(".elan"), PathBuf::from);
-    let key_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bench/leapmeta-key.py");
-    let key = Command::new("python3").args(["-B", key_script.to_str().unwrap(), "dir", "HEAD"]).output().unwrap();
-    assert!(key.status.success(), "{}", String::from_utf8_lossy(&key.stderr));
-    let set = scratch().join("deps/leap").join(String::from_utf8_lossy(&key.stdout).trim());
-    assert!(set.join("modules.txt").is_file(), "{}", set.display());
+    let set = toolchain_set();
     let leap = root.join("bin/leap");
     fs::create_dir(leap.parent().unwrap()).unwrap();
     symlink(env!("CARGO_BIN_EXE_leap-elab"), &leap).unwrap();
@@ -2095,4 +2091,84 @@ fn instance_priorities_preserve_natural_number_order_across_imports() {
         ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/instance_priority_producer.lean")),
         ("CompPoly", include_str!("../fixtures/instance_priority_consumer.lean")),
     ]);
+}
+
+/// Depth-1 bounded linter deferral runs every command's linters once in its own frozen environment after its
+/// kernel batch finishes, so linters that only log on errors, silent `IO.Ref`-mutating linters, environment-reading
+/// linters and stateful linters match stock Lean across async and `Elab.async false` commands.
+#[test]
+fn deferred_linters_observe_kernel_refusals_and_frozen_env() {
+    let project = fixture_failing(&[
+        ("Aeneas", include_str!("../fixtures/strict_linter_defs.lean")),
+        ("AeneasMeta", include_str!("../fixtures/strict_linter_use.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "AeneasMeta", &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+    let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+    assert_eq!(messages, include_str!("../fixtures/strict_linter_use.messages"));
+
+    // A snapshot task whose error was already marked reported makes `hasErrors` true for async linters
+    // while leaving the CLI build succeeding with no error reported (`Language/Basic.lean:417-423`).
+    let clean = fixture_failing(&[
+        ("Aeneas", include_str!("../fixtures/strict_linter_defs.lean")),
+        ("AeneasMeta", "import Aeneas\nchildReportedErr\n"),
+    ]);
+    let clean_out = clean.0.join("out");
+    let clean_stderr = run_build(&clean, &clean_out, "AeneasMeta", &[]);
+    let clean_row = rows(&clean_out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap_or_else(|| panic!("{clean_stderr}"));
+    assert_eq!(clean_row["status"], "built", "{clean_row}\n{clean_stderr}");
+    let clean_msgs = std::fs::read_to_string(clean_out.join("AeneasMeta.messages")).unwrap();
+    assert_eq!(clean_msgs, "2:0-2:16: info: ERR_ONLY_LINTER_SAW_ERROR\n");
+}
+
+/// Two modules that declare a theorem of one name whose types differ only in a `let`'s `nonDep` (`have` against `let`):
+/// Lean's import compares the types by `Expr` equality, so a module importing both is refused, naming the module that
+/// declared the name first.
+#[test]
+fn import_refuses_copies_whose_types_differ_in_non_dep() {
+    let importer = "CompPoly";
+    let project = fixture_failing_importer(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/import_conflict_have.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/import_conflict_let.lean")),
+        (importer, include_str!("../fixtures/import_conflict_importer.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build_header_references(&project, &out, importer, &[]);
+    let all = rows(&out);
+    for dep in ["CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"] {
+        let r = all.iter().find(|r| r["module"] == dep).unwrap_or_else(|| panic!("{dep}: {stderr}"));
+        assert_eq!((&r["status"], &r["onStandIns"]), (&"built".into(), &false.into()), "{r}\n{stderr}");
+    }
+    let row = all.into_iter().find(|r| r["module"] == importer).unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!((&row["status"], &row["stage"]), (&"failed".into(), &"import".into()), "{row}\n{stderr}");
+    assert_eq!(row["reason"], "import CompPoly.Data.Classes.LawfulBEq failed, environment already contains 'importConflictT' \
+        from CompPoly.Data.Bytes.Bias", "{row}");
+}
+
+/// When module B transitively loads module A behind a private import (`Mid` does `module; import A`,
+/// `B` does `module; import Mid`, so `A`'s theorem is in `B`'s `loaded` closure but not `visible`)
+/// and declares the same theorem name with a type differing only in `let`'s `nonDep`, B must not
+/// adopt A's loaded slot, so a module importing both A and B still sees both copies and fails.
+#[test]
+fn import_refuses_private_import_adopted_copies_differing_in_non_dep() {
+    let importer = "CompPoly";
+    let project = fixture_failing_importer(&[
+        ("CompPoly.Bivariate.Bytes", "module\npublic theorem importConflictT : (have x := 1; x = x) := rfl\n"),
+        ("CompPoly.Bivariate.CMvEquiv", "module\nimport CompPoly.Bivariate.Bytes\n"),
+        ("CompPoly.Bivariate.Kronecker", "module\nimport CompPoly.Bivariate.CMvEquiv\nset_option cleanup.letToHave false in\npublic theorem importConflictT : (let x := 1; x = x) := rfl\n"),
+        (importer, "import CompPoly.Bivariate.Bytes\nimport CompPoly.Bivariate.Kronecker\n"),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build_header_references(&project, &out, importer, &[]);
+    let all = rows(&out);
+    for dep in ["CompPoly.Bivariate.Bytes", "CompPoly.Bivariate.CMvEquiv", "CompPoly.Bivariate.Kronecker"] {
+        let r = all.iter().find(|r| r["module"] == dep).unwrap_or_else(|| panic!("{dep}: {stderr}"));
+        assert_eq!((&r["status"], &r["onStandIns"]), (&"built".into(), &false.into()), "{r}\n{stderr}");
+    }
+    let row = all.into_iter().find(|r| r["module"] == importer).unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!((&row["status"], &row["stage"]), (&"failed".into(), &"import".into()), "{row}\n{stderr}");
+    assert_eq!(row["reason"], "import CompPoly.Bivariate.Kronecker failed, environment already contains 'importConflictT' \
+        from CompPoly.Bivariate.Bytes", "{row}");
 }

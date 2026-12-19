@@ -208,7 +208,7 @@ inductive storage.VacantEntry (K : Type _) (V : Type _) where
 | Overlay : storage.Map K V → K → storage.VacantEntry K V
 
 /-- [leap_kernel::verified_interner::Interner]
-    Source: 'src/verified_interner.rs', lines 70:0-75:1
+    Source: 'src/verified_interner.rs', lines 79:0-84:1
     Visibility: public -/
 structure verified_interner.Interner (K : Type _) (V : Type _) where
   base : alloc.sync.Arc (storage.Map K V)
@@ -1268,13 +1268,13 @@ def parse.Input.params_within_fast.closure_1 :=
   node_memo.NodeMemo (Option Std.U128) × Std.U128
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{closure#1}]
-    Source: 'src/snapshot/encode.rs', lines 588:55-598:5 -/
+    Source: 'src/snapshot/encode.rs', lines 650:55-660:5 -/
 def snapshot.encode.write_hints_extending.closure_1 (_ : Type _) :=
   Std.U32 × Std.U32 × Std.U32 × Std.U32 × Slice Std.U32 × Std.Usize ×
-  alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
+  alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}]
-    Source: 'src/snapshot/encode.rs', lines 699:55-705:5 -/
+    Source: 'src/snapshot/encode.rs', lines 762:55-768:5 -/
 def snapshot.encode.write_hints_fresh.closure_3 (_ : Type _) :=
   Std.Usize × alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
 
@@ -3942,7 +3942,7 @@ structure parse.Batch where
   store_max : Std.Usize
 
 /-- [leap_kernel::verified_interner::InternerLease]
-    Source: 'src/verified_interner.rs', lines 79:0-81:1 -/
+    Source: 'src/verified_interner.rs', lines 88:0-90:1 -/
 structure verified_interner.InternerLease where
   held : Unit
 
@@ -4664,25 +4664,43 @@ structure snapshot.encode.Pools where
   words : alloc.vec.Vec Std.U32
   bytes : alloc.vec.Vec Std.U8
 
+/-- [leap_kernel::verified_interner::LocalEntries]
+    Source: 'src/verified_interner.rs', lines 58:0-62:1 -/
+structure verified_interner.LocalEntries (K : Type _) (V : Type _) where
+  base : std.collections.hash.map.Iter K V
+  tail : std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher
+    alloc.alloc.Global
+  remaining : std.collections.hash.map.Iter K V
+
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}]
-    Source: 'src/snapshot/encode.rs', lines 684:33-684:99 -/
+    Source: 'src/snapshot/encode.rs', lines 747:33-747:99 -/
 @[reducible]
 def snapshot.encode.write_hints_fresh.closure_2 (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}]
-    Source: 'src/snapshot/encode.rs', lines 679:64-683:5 -/
+    Source: 'src/snapshot/encode.rs', lines 742:64-746:5 -/
 def snapshot.encode.write_hints_fresh.closure_1 (_ : Type _) :=
   parse.Input × Std.U32 × Std.U32
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure}]
-    Source: 'src/snapshot/encode.rs', lines 671:80-671:111 -/
+    Source: 'src/snapshot/encode.rs', lines 733:80-733:111 -/
 @[reducible]
 def snapshot.encode.write_hints_fresh.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{closure}]
-    Source: 'src/snapshot/encode.rs', lines 567:37-567:103 -/
+    Source: 'src/snapshot/encode.rs', lines 625:37-625:52 -/
 @[reducible]
 def snapshot.encode.write_hints_extending.closure (_ : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket::{closure#1}]
+    Source: 'src/snapshot/encode.rs', lines 595:39-595:93 -/
+@[reducible]
+def snapshot.encode.order_hint_bucket.closure_1 := Unit
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 578:33-578:48 -/
+@[reducible]
+def snapshot.encode.order_hint_bucket.closure := Unit
 
 /-- [leap_kernel::storage::producer::SortedSource]
     Source: 'src/storage/producer.rs', lines 24:0-27:1 -/
@@ -4692,7 +4710,7 @@ inductive storage.producer.SortedSource where
 | Local : storage.producer.SortedSource
 
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{closure}]
-    Source: 'src/storage/producer.rs', lines 142:22-142:42 -/
+    Source: 'src/storage/producer.rs', lines 118:22-118:42 -/
 @[reducible]
 def storage.producer.Map.sorted_sources_uncached.closure (_ : Type _) (_ :
   Type _) :=

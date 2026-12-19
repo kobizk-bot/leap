@@ -11,7 +11,7 @@ impl<C: Core> Elab<C> {
     /// made parameters, added as an axiom, then the declaration's attributes (hook in `file_declaration`).
     pub(super) fn file_axiom(&mut self, c: &Syntax) -> R<()> {
         let name = self.file_decl_name(c)?;
-        self.with_aux_name_base(name, |me| me.file_axiom_named(c, name))
+        self.with_aux_name_base(name, |me| me.with_core_messages(|me| me.file_axiom_named(c, name)))
     }
 
     fn file_axiom_named(&mut self, c: &Syntax, name: Name) -> R<()> {
@@ -176,19 +176,20 @@ impl<C: Core> Elab<C> {
         self.m.submit_pending_kernel_declarations()?;
         self.set_exporting(false);
         self.with_discarded_environment(|me| {
-            me.in_example = true;
-            let r = f(me).and_then(|()| me.after_compilation());
-            // Check an elaborated example before discarding its environment. An example with elaboration
-            // errors already has its diagnostic.
-            let check = me.scope_option("debug.skipKernelTC").as_deref() != Some("true");
-            r.and_then(|()| {
-                if !check || me.has_errors()? {
-                    Ok(())
-                } else if me.m.opts().elab_async {
-                    me.in_task_log(|me| me.report_command_kernel_refusals(0))
-                } else {
-                    me.report_command_kernel_refusals(0)
-                }
+            me.with_core_messages(|me| {
+                me.in_example = true;
+                let r = f(me).and_then(|()| me.after_compilation());
+                // Check an elaborated example before discarding its environment. An example with its
+                // own elaboration errors already has its diagnostic (and avoids surfacing unrelated
+                // kernel refusals on error-recovered bodies, e.g. indexed projections in `invalidProjection`).
+                let check = me.scope_option("debug.skipKernelTC").as_deref() != Some("true");
+                r.and_then(|()| {
+                    if !check || me.has_errors()? {
+                        Ok(())
+                    } else {
+                        me.report_command_kernel_refusals(0)
+                    }
+                })
             })
         })
     }

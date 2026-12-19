@@ -3777,7 +3777,7 @@ struct Slot {
     session: std::sync::Mutex<(u64, Option<String>)>,
     /// The sessions the slot's thread is to serve; none for the base's.
     queue: Option<std::sync::mpsc::Sender<Session>>,
-    /// The slot's own checking threads, which carry its name: the inputs it serves check on them.
+    /// The checking threads bound to the inputs this slot serves.
     checkers: leap_kernel::parse::Checkers,
 }
 
@@ -3808,12 +3808,22 @@ thread_local! {
 
 fn new_slot(host: &mut Host, queue: Option<std::sync::mpsc::Sender<Session>>) -> &'static Slot {
     let index = host.slots.len() as u32;
+    // Sessions run at the same priority and can reuse one another's idle checkers. Keep the
+    // base separate, and give profiled sessions their own threads for inherited counters and
+    // per-endpoint CPU time.
+    let checkers = if queue.is_some() && !crate::instr::enabled() {
+        static SESSIONS: std::sync::LazyLock<leap_kernel::parse::Checkers> =
+            std::sync::LazyLock::new(|| leap_kernel::parse::checker_pool("kernel-check".into()));
+        SESSIONS.clone()
+    } else {
+        leap_kernel::parse::checker_pool(endpoint_name(index))
+    };
     let slot: &'static Slot = Box::leak(Box::new(Slot {
         index,
         cancel: std::sync::atomic::AtomicBool::new(false),
         session: std::sync::Mutex::new((0, None)),
         queue,
-        checkers: leap_kernel::parse::checker_pool(endpoint_name(index)),
+        checkers,
     }));
     host.slots.push(slot);
     slot
@@ -5185,7 +5195,7 @@ fn replay_bootstrap_sections(
     unexposed_defs: &[(u32, Vec<WireName>)],
     tail: &[(NativeModule<u32>, SectionAt)],
 ) -> Result<(), String> {
-    // An endpoint's image writer replays on the slot's own checking threads, as its requests check.
+    // An endpoint's image writer replays on the same checking threads as its requests.
     if let Some(slot) = SLOT.get() {
         kernel.input.bind_checkers(slot.checkers.clone());
     }
@@ -5566,7 +5576,7 @@ mod tests {
 
     /// Module `index` without imports.
     fn native(index: u32) -> NativeModule {
-        NativeModule { index, name: format!("Module{index}"), imports: Vec::new(), partial_axioms: Vec::new() }
+        NativeModule { index, name: format!("Module{index}"), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }
     }
 
     /// The kernel section's fixture for the artifacts' format (`artifact::FORMAT`): an axiom, a definition, a theorem,
@@ -6771,7 +6781,7 @@ mod tests {
         let bootstrap = |n: usize| BootstrapSections {
             partial_axioms: Vec::new(),
             unexposed_defs: Vec::new(), sections: all_sections[..n].iter().map(|(m, at)| {
-                (NativeModule { index: m.index, name: m.name.clone(), imports: m.imports.clone(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}, at.clone())
+                (NativeModule { index: m.index, name: m.name.clone(), imports: m.imports.clone(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }, at.clone())
             }).collect(),
         };
         let order: Vec<(u32, crate::artifact::Hash)> = all_sections.iter().map(|(m, a)| (m.index, a.hash)).collect();
@@ -6961,7 +6971,7 @@ mod tests {
         };
         let env = Env::new(vec![c_nat.clone(), c_zero.clone(), c_succ.clone(), c_deep.clone(), c_bad.clone()]);
 
-        let native = |index: u32| NativeModule { index, name: format!("M{index}"), imports: Vec::new(), partial_axioms: Vec::new() };
+        let native = |index: u32| NativeModule { index, name: format!("M{index}"), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         bk.register_module(0, "M0").unwrap();
         bk.register_module(1, "M1").unwrap();
         bk.register_module(2, "M2").unwrap();
@@ -7049,7 +7059,7 @@ mod tests {
             unsafe_: false,
         };
 
-        let native = NativeModule { index: 0, name: "CpMod".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let native = NativeModule { index: 0, name: "CpMod".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         bk.register_module(0, "CpMod").unwrap();
         bk.begin_module(native).unwrap();
         let cp0 = bk.command_checkpoint(0).unwrap();
@@ -7124,7 +7134,7 @@ mod tests {
             let mut reqs = Vec::new();
             for r in [
                 Request::RegisterModule { index, name: mod_name.into() },
-                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}),
+                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }),
                 Request::Check(pkt, Vec::new()),
                 Request::CommitModule(Provenance::Source),
                 Request::Quit,
@@ -7139,7 +7149,7 @@ mod tests {
             let hash: crate::artifact::Hash = bytes[..32].try_into().unwrap();
             let path = dir.join(fname);
             std::fs::write(&path, &bytes[32..]).unwrap();
-            (NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}, SectionAt { path, offset: 0, len: (bytes.len() - 32) as u64, hash })
+            (NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }, SectionAt { path, offset: 0, len: (bytes.len() - 32) as u64, hash })
         };
         let (m_dep, at_dep) = make_section(0, "Dep", &d_dep, "dep.sec");
         let (m_pre, at_pre) = make_section(1, "Pre", &d_pre, "pre.sec");
@@ -7182,8 +7192,8 @@ mod tests {
             Request::AllowPreexisting(vec![(1, at_pre.hash)]),
             Request::LoadBootstrapImage(dep_img, vec![(0, at_dep.hash)]),
             Request::RegisterModules(vec![(1, "Pre".into()), (2, "NonPrefix".into())]),
-            Request::ImportSection(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}, at_pre),
-            Request::ImportSection(NativeModule { index: m_non.index, name: m_non.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}, at_non),
+            Request::ImportSection(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }, at_pre),
+            Request::ImportSection(NativeModule { index: m_non.index, name: m_non.name.clone(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }, at_non),
             Request::Declared(name(&st, d_dep.name)),
             Request::Declared(name(&st, d_pre.name)),
             Request::Declared(name(&st, d_non.name)),
@@ -7254,7 +7264,7 @@ mod tests {
         let c_valid = Const { name: valid_n, lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
 
         let mut env = Env::new(vec![c_nat.clone(), c_zero.clone()]);
-        let native = |index: u32| NativeModule { index, name: format!("S{index}"), imports: Vec::new(), partial_axioms: Vec::new() };
+        let native = |index: u32| NativeModule { index, name: format!("S{index}"), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         for idx in 0..4 {
             bk.register_module(idx, &format!("S{idx}")).unwrap();
         }
@@ -7333,7 +7343,7 @@ mod tests {
         if let BuildKernel::Background(w) = &mut bk_root {
             w.request(&Request::NewRoot);
             w.done().unwrap();
-            w.request(&Request::EnterRoot { index: 0, name: "Root".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new()});
+            w.request(&Request::EnterRoot { index: 0, name: "Root".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new()});
             w.done().unwrap();
             assert!(!w.kept.in_module());
         }
@@ -7809,7 +7819,7 @@ mod tests {
             let mut reqs = Vec::new();
             for r in [
                 Request::RegisterModule { index, name: mod_name.into() },
-                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}),
+                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }),
                 Request::Check(pkt, Vec::new()),
                 Request::CommitModule(Provenance::Source),
                 Request::Quit,
@@ -7825,7 +7835,7 @@ mod tests {
             let path = dir.join(fname);
             std::fs::write(&path, &bytes[32..]).unwrap();
             (
-                NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                 SectionAt { path, offset: 0, len: (bytes.len() - 32) as u64, hash },
             )
         };
@@ -7876,8 +7886,8 @@ mod tests {
             (3, "StillPending".into()),
             (4, "PendingTwo".into()),
         ]).unwrap();
-        bk.import_section_async(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}, at_pre.clone()).unwrap();
-        bk.import_section_async(NativeModule { index: m_after.index, name: m_after.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}, at_after.clone()).unwrap();
+        bk.import_section_async(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }, at_pre.clone()).unwrap();
+        bk.import_section_async(NativeModule { index: m_after.index, name: m_after.name.clone(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }, at_after.clone()).unwrap();
 
         // 3. Restage while modules 3 and 4 are still absent from the snapshot.
         let restage1 = dir.join("restage-1.image");
@@ -7896,7 +7906,7 @@ mod tests {
         let (m_p3, at_p3) = make_section(3, "StillPending", &d_pend1, "pend1.sec");
         trust.lock().unwrap().mark_committed(3, at_p3.hash).unwrap();
         bk.import_section_async(
-            NativeModule { index: m_p3.index, name: m_p3.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+            NativeModule { index: m_p3.index, name: m_p3.name.clone(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
             at_p3.clone(),
         ).unwrap();
         assert!(bk.declared(&st, d_pend1.name));
@@ -7912,7 +7922,7 @@ mod tests {
             assert_eq!(w.registered, vec![(4, "PendingTwo".into())]);
         }
         let env = crate::env::Env::new(Vec::new());
-        bk.begin_module(NativeModule { index: 4, name: "PendingTwo".into(), imports: vec![(0, at_dep.hash), (1, at_pre.hash), (2, at_after.hash), (3, at_p3.hash)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}).unwrap();
+        bk.begin_module(NativeModule { index: 4, name: "PendingTwo".into(), imports: vec![(0, at_dep.hash), (1, at_pre.hash), (2, at_after.hash), (3, at_p3.hash)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }).unwrap();
         bk.check(&st, &env, &[&d_pend2]).unwrap();
         let (_h4, _bytes4) = bk.commit_module(Provenance::Source).unwrap();
         assert!(bk.declared(&st, d_dep.name));
@@ -7948,7 +7958,7 @@ mod tests {
             let mut reqs = Vec::new();
             for r in [
                 Request::RegisterModule { index, name: mod_name.into() },
-                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}),
+                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }),
                 Request::Check(pkt, Vec::new()),
                 Request::CommitModule(Provenance::Source),
                 Request::Quit,
@@ -7964,7 +7974,7 @@ mod tests {
             let path = dir.join(fname);
             std::fs::write(&path, &bytes[32..]).unwrap();
             (
-                NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                 SectionAt { path, offset: 0, len: (bytes.len() - 32) as u64, hash },
             )
         };
@@ -7996,7 +8006,7 @@ mod tests {
         bk.load_bootstrap_image(&dep_img, vec![(0, at_dep.hash)]).unwrap();
         bk.register_modules(&[(1, "Pre".into()), (2, "Pend".into())]).unwrap();
         bk.allow_preexisting(vec![(1, at_pre.hash)]).unwrap();
-        bk.import_section_async(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}, at_pre.clone()).unwrap();
+        bk.import_section_async(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }, at_pre.clone()).unwrap();
 
         let installed_before = bk.installed_sections().to_vec();
         let replayed_before = bk.replayed_since_image();
@@ -8017,7 +8027,7 @@ mod tests {
         bk.write_image(&restage_img).unwrap();
         bk.restage_with(&mut start_worker, &restage_img, installed_before, &[]).unwrap();
         let env = crate::env::Env::new(Vec::new());
-        bk.begin_module(NativeModule { index: 2, name: "Pend".into(), imports: vec![(0, at_dep.hash), (1, at_pre.hash)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}).unwrap();
+        bk.begin_module(NativeModule { index: 2, name: "Pend".into(), imports: vec![(0, at_dep.hash), (1, at_pre.hash)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }).unwrap();
         bk.check(&st, &env, &[&d_pend]).unwrap();
         let _ = bk.commit_module(Provenance::Source).unwrap();
         assert!(bk.declared(&st, d_dep.name));
@@ -8049,7 +8059,7 @@ mod tests {
             let mut reqs = Vec::new();
             for r in [
                 Request::RegisterModule { index, name: mod_name.into() },
-                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}),
+                Request::BeginModule(NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }),
                 Request::Check(Writer::transport(&st, &[c]), Vec::new()),
                 Request::CommitModule(Provenance::Source),
                 Request::Quit,
@@ -8065,13 +8075,13 @@ mod tests {
             let path = dir.join(fname);
             std::fs::write(&path, &bytes[32..]).unwrap();
             (
-                NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                NativeModule { index, name: mod_name.into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                 SectionAt { path, offset: 0, len: (bytes.len() - 32) as u64, hash },
             )
         };
         let (m_dep, at_dep) = make_section(0, "Dep", &d_dep, "dep.sec");
         let (_, at_next) = make_section(1, "Next", &d_next, "next.sec");
-        let m_next = NativeModule { index: 1, name: "Next".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m_next = NativeModule { index: 1, name: "Next".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         let dep_img = dir.join("dep.image");
         write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), unexposed_defs: Vec::new(), sections: vec![(m_dep, at_dep.clone())] }, None).unwrap();
 
@@ -8165,7 +8175,7 @@ mod tests {
         let mut frozen = None;
         let trust = Mutex::new(TrustState::new());
 
-        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         let mut reqs1 = Vec::new();
         for r in [
             Request::RegisterModules(vec![(0, "M0".into()), (1, "M1".into()), (2, "M2".into())]),
@@ -8184,7 +8194,7 @@ mod tests {
         let m0_hash: crate::artifact::Hash = m0_bytes[..32].try_into().unwrap();
 
         // Pass 1: check M1 (populating `kernel.to.names` with `Pkg.Other.Helper` at low IDs) then `Fork`.
-        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         let mut reqs2 = Vec::new();
         for r in [
             Request::BeginModule(m1),
@@ -8201,7 +8211,7 @@ mod tests {
         for _ in 0..3 { receive::<Response>(&mut cur).unwrap().result.unwrap(); }
 
         // Pass 2: fresh `Store` in `requests` on the same `kernel`; checking M2 must resolve `Pkg.Alpha.Base` cleanly.
-        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         let mut reqs3 = Vec::new();
         for r in [
             Request::BeginModule(m2),
@@ -8244,7 +8254,7 @@ mod tests {
         let c_bad = Const { name: bad_n, lparams: vec![], ty: st.cnst(missing_n, &[]), kind: Kind::Axiom, unsafe_: false };
 
         let env = crate::env::Env::new(Vec::new());
-        base.begin_module(NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()}).unwrap();
+        base.begin_module(NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }).unwrap();
         base.check(&st, &env, &[&c_base]).unwrap();
         let (m0_hash, _) = base.commit_module(Provenance::Source).unwrap();
         base.publish_frozen().unwrap();
@@ -8255,9 +8265,9 @@ mod tests {
         base.fork_async(&s2, 2).unwrap();
         base.fork_async(&s3, 1).unwrap();
 
-        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
-        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
-        let m3 = NativeModule { index: 3, name: "M3".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
+        let m3 = NativeModule { index: 3, name: "M3".into(), imports: vec![(0, m0_hash)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
 
         let r1 = BuildKernel::start_repack_session(&s1, &[], m1.clone(), Some(Writer::transport(&st, &[&c_left])), Provenance::Source).unwrap();
         let r2 = BuildKernel::start_repack_session(&s2, &[], m2.clone(), Some(Writer::transport(&st, &[&c_right])), Provenance::Source).unwrap();
@@ -8301,11 +8311,11 @@ mod tests {
 
         let mut producer = BuildKernel::start_bin(&bin).unwrap();
         producer.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
-        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         producer.begin_module(m0.clone()).unwrap();
         producer.check(&st, &env, &[&c_a]).unwrap();
         let (h0, sec0) = producer.commit_module(Provenance::Source).unwrap();
-        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         producer.begin_module(m1.clone()).unwrap();
         producer.check(&st, &env, &[&c_b]).unwrap();
         let (h1, sec1) = producer.commit_module(Provenance::Source).unwrap();
@@ -8375,19 +8385,19 @@ mod tests {
 
         let mut producer = BuildKernel::start_bin(&bin).unwrap();
         producer.register_modules(&[(0, "M0".into()), (1, "M1".into()), (2, "M2".into())]).unwrap();
-        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         producer.begin_module(m0.clone()).unwrap();
         producer.check(&st, &env, &[&c_a]).unwrap();
         let (h0, sec0) = producer.commit_module(Provenance::Source).unwrap();
         let boot_img = dir.join("boot.image");
         producer.write_image(&boot_img).unwrap();
 
-        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         producer.begin_module(m1.clone()).unwrap();
         producer.check(&st, &env, &[&c_b]).unwrap();
         let (h1, sec1) = producer.commit_module(Provenance::Source).unwrap();
 
-        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         producer.begin_module(m2.clone()).unwrap();
         producer.check(&st, &env, &[&c_c]).unwrap();
         let (h2, sec2) = producer.commit_module(Provenance::Source).unwrap();
@@ -8459,6 +8469,123 @@ mod tests {
     }
 
     #[test]
+    fn load_and_replay_bootstrap_two_wave_fork_aligns_replayed_count() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-live-two-wave-fork-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("BaseA");
+        let p_n = st.names.of("PrefixP");
+        let w1p_n = st.names.of("Wave1Proof");
+        let w1_n = st.names.of("Wave1A");
+        let w2_n = st.names.of("Wave2B");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_p = Const { name: p_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_w1p = Const { name: w1p_n, lparams: vec![], ty: st.cnst(p_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_w1 = Const { name: w1_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_w2 = Const { name: w2_n, lparams: vec![], ty: st.cnst(w1_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(Vec::new());
+
+        let mut prod = BuildKernel::start_bin(&bin).unwrap();
+        prod.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
+        prod.begin_module(m0).unwrap();
+        prod.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
+        let base_img = dir.join("base.image");
+        prod.write_image(&base_img).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
+        prod.begin_module(m1.clone()).unwrap();
+        prod.check(&st, &env, &[&c_p]).unwrap();
+        let (h1, sec1) = prod.commit_module(Provenance::Source).unwrap();
+        drop(prod);
+
+        let sec0_path = dir.join("m0.sec");
+        let sec1_path = dir.join("m1.sec");
+        std::fs::write(&sec0_path, &sec0).unwrap();
+        std::fs::write(&sec1_path, &sec1).unwrap();
+        let at1 = SectionAt { path: sec1_path, offset: 0, len: sec1.len() as u64, hash: h1 };
+        let boot = BootstrapSections {
+            partial_axioms: Vec::new(),
+            unexposed_defs: Vec::new(),
+            sections: vec![
+                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
+                 SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
+                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
+                 at1.clone()),
+            ],
+        };
+
+        let mut zygote = BuildKernel::start_bin(&bin).unwrap();
+        zygote.load_and_replay_bootstrap_async(
+            Some((base_img, vec![(0, h0)])),
+            boot,
+            vec![(0, h0), (1, h1)],
+        ).unwrap();
+        zygote.await_bootstrap_image().unwrap();
+
+        // Exercise the exact production seeding helper used by `finish_live_ws_bootstrap`.
+        let suffix_imported = vec![(m1, at1)];
+        let mut kernel_replayed: Vec<(u32, SectionAt, bool)> = Vec::new();
+        crate::build::driver::seed_live_replayed_suffix(&mut kernel_replayed, &suffix_imported);
+        // `register_modules` freezes the worker's `replayed_count` (== 1 from the suffix).
+        zygote.register_modules(&[(2, "M2".into()), (3, "M3".into())]).unwrap();
+
+        // Wave 1: fork lane for M2 (imports M1 from frozen live prefix).
+        let lane1_name = format!("leap-live-two-wave-1-{pid}");
+        let (_s1, frozen1) = zygote.fork_async(&lane1_name, 1).unwrap();
+        assert_eq!(frozen1, 1, "RegisterModules must freeze the 1 live-replayed suffix section");
+        assert!(kernel_replayed[frozen1..].is_empty());
+        let mut lane1 = BuildKernel::connect(&lane1_name).unwrap();
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(1, h1)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
+        lane1.begin_module(m2.clone()).unwrap();
+        lane1.check(&st, &env, &[&c_w1p, &c_w1]).unwrap();
+        let (h2, sec2) = lane1.commit_module(Provenance::Source).unwrap();
+        assert!(lane1.take_refusals().is_empty());
+        drop(lane1);
+
+        // Zygote imports wave-1 M2 without an intervening freeze, appending to `kernel_replayed`.
+        let sec2_path = dir.join("m2.sec");
+        std::fs::write(&sec2_path, &sec2).unwrap();
+        let at2 = SectionAt { path: sec2_path, offset: 0, len: sec2.len() as u64, hash: h2 };
+        zygote.import_section_async(m2.clone(), at2.clone()).unwrap();
+        kernel_replayed.push((m2.index, at2, false));
+
+        // Wave 2: fork lane for M3 (imports M2). Because `kernel_replayed` was seeded with M1,
+        // `&kernel_replayed[frozen2..]` contains M2 instead of skipping it.
+        let lane2_name = format!("leap-live-two-wave-2-{pid}");
+        let (_s2, frozen2) = zygote.fork_async(&lane2_name, 1).unwrap();
+        assert_eq!(frozen2, 1);
+        let extra = &kernel_replayed[frozen2..];
+        assert_eq!(extra.len(), 1);
+        assert_eq!(extra[0].0, 2);
+
+        let mut lane2 = BuildKernel::connect(&lane2_name).unwrap();
+        for &(idx, ref at, _) in extra {
+            assert_eq!(idx, m2.index);
+            lane2.import_section_async(m2.clone(), at.clone()).unwrap();
+        }
+        lane2.flush_imports().unwrap();
+        let m3 = NativeModule { index: 3, name: "M3".into(), imports: vec![(2, h2)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
+        lane2.begin_module(m3).unwrap();
+        lane2.check(&st, &env, &[&c_w2]).unwrap();
+        let (_h3, _sec3) = lane2.commit_module(Provenance::Source).unwrap();
+        assert!(lane2.take_refusals().is_empty(), "wave-2 lane must see wave-1 M2 without refusals");
+        assert!(lane2.declared(&st, w2_n));
+
+        drop(lane2);
+        drop(zygote);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn load_and_replay_bootstrap_with_concurrent_start_restage_and_check() {
         let exe = std::env::current_exe().unwrap();
         let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
@@ -8480,14 +8607,14 @@ mod tests {
 
         let mut prod = BuildKernel::start_bin(&bin).unwrap();
         prod.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
-        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         prod.begin_module(m0.clone()).unwrap();
         prod.check(&st, &env, &[&c_a]).unwrap();
         let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
         let base_img = dir.join("base.image");
         prod.write_image(&base_img).unwrap();
 
-        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         prod.begin_module(m1.clone()).unwrap();
         prod.check(&st, &env, &[&c_b]).unwrap();
         let (h1, sec1) = prod.commit_module(Provenance::Source).unwrap();
@@ -8501,9 +8628,9 @@ mod tests {
         let boot = BootstrapSections {
             partial_axioms: Vec::new(),
             unexposed_defs: Vec::new(), sections: vec![
-                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                  SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
-                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                  at1.clone()),
             ],
         };
@@ -8524,7 +8651,7 @@ mod tests {
 
         // Check M2 concurrently while restage runs in the background.
         w.register_modules(&[(2, "M2".into())]).unwrap();
-        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(1, h1)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(1, h1)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         w.begin_module(m2).unwrap();
         w.check(&st, &env, &[&c_c]).unwrap();
         let (_h2, _sec2) = w.commit_module(Provenance::Source).unwrap();
@@ -8606,14 +8733,14 @@ mod tests {
 
         let mut prod = BuildKernel::start_bin(&bin).unwrap();
         prod.register_modules(&[(0, "M0".into()), (1, "M1".into())]).unwrap();
-        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         prod.begin_module(m0.clone()).unwrap();
         prod.check(&st, &env, &[&c_a]).unwrap();
         let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
         let base_img = dir.join("base.image");
         prod.write_image(&base_img).unwrap();
 
-        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         prod.begin_module(m1.clone()).unwrap();
         prod.check(&st, &env, &[&c_b]).unwrap();
         let (h1, sec1) = prod.commit_module(Provenance::Source).unwrap();
@@ -8627,9 +8754,9 @@ mod tests {
         let boot = BootstrapSections {
             partial_axioms: Vec::new(),
             unexposed_defs: Vec::new(), sections: vec![
-                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                  SectionAt { path: sec0_path, offset: 0, len: sec0.len() as u64, hash: h0 }),
-                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                  at1.clone()),
             ],
         };
@@ -8659,7 +8786,7 @@ mod tests {
         worker_b.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
 
         worker_a.register_modules(&[(2, "M2".into())]).unwrap();
-        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         worker_a.begin_module(m2).unwrap();
 
         worker_b.load_and_replay_bootstrap_async(
@@ -8705,9 +8832,9 @@ mod tests {
             BootstrapSections {
                 partial_axioms: Vec::new(),
                 unexposed_defs: Vec::new(), sections: vec![
-                    (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                    (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                      SectionAt { path: dir.join("m0.sec"), offset: 0, len: sec0.len() as u64, hash: h0 }),
-                    (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                    (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                      at1.clone()),
                 ],
             },
@@ -8744,11 +8871,11 @@ mod tests {
             BootstrapSections {
                 partial_axioms: Vec::new(),
                 unexposed_defs: Vec::new(), sections: vec![
-                    (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                    (NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                      SectionAt { path: dir.join("m0.sec"), offset: 0, len: sec0.len() as u64, hash: h0 }),
-                    (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                    (NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                      at1.clone()),
-                    (NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0), (1, h1)], partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                    (NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0), (1, h1)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                      missing_at2),
                 ],
             },
@@ -8793,7 +8920,7 @@ mod tests {
         let env = crate::env::Env::new(Vec::new());
         let mut prod = BuildKernel::start_bin(&bin).unwrap();
         prod.register_modules(&[(0, "M0".into())]).unwrap();
-        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()};
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() };
         prod.begin_module(m0.clone()).unwrap();
         prod.check(&st, &env, &[&c_a]).unwrap();
         let (h0, sec0) = prod.commit_module(Provenance::Source).unwrap();
@@ -8822,7 +8949,7 @@ mod tests {
             BootstrapSections {
                 partial_axioms: Vec::new(),
                 unexposed_defs: Vec::new(), sections: vec![(
-                    NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new() , expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new()},
+                    NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Vec::new() },
                     at0.clone(),
                 )],
             },

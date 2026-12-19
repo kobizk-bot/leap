@@ -3,16 +3,21 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L006_4
 public import LeapRefinement.Host.ReadsWithin
+public import LeapRefinement.Host.Generated.Reads.L000_10
 public import LeapRefinement.Host.Generated.Reads.L000_11
 public import LeapRefinement.Host.Generated.Reads.L000_7
+public import LeapRefinement.Host.Generated.Reads.L000_8
+public import LeapRefinement.Host.Generated.Reads.L000_9
 public import LeapRefinement.Host.Generated.Reads.L001_1
 public import LeapRefinement.Host.Generated.Reads.L001_5
 public import LeapRefinement.Host.Generated.Reads.L001_6
 public import LeapRefinement.Host.Generated.Reads.L001_7
 public import LeapRefinement.Host.Generated.Reads.L002_5
+public import LeapRefinement.Host.Generated.Reads.L002_6
+public import LeapRefinement.Host.Generated.Reads.L002_7
 public import LeapRefinement.Host.Generated.Reads.L003_0
-public import LeapRefinement.Host.Generated.Reads.L003_5
 public import LeapRefinement.Host.Generated.Reads.L003_6
+public import LeapRefinement.Host.Generated.Reads.L003_7
 public import LeapRefinement.Host.Generated.Reads.L004_6
 public import LeapRefinement.Host.Generated.Reads.L004_7
 public import LeapRefinement.Host.Generated.Reads.L005_0
@@ -33,5 +38,5 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure_1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.thaw.from_image
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.thaw.thaw'
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.write_bootstrap
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L006_4 Kernel.snapshot.write_staged
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L006_4

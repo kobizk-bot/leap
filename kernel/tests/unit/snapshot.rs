@@ -333,6 +333,136 @@ mod tests {
         assert_eq!(input.t.node(sort), first);
         assert_ne!(input.t.node(bound), second);
     }
+
+    #[test]
+    fn hint_sections_match_full_sort_with_shadowed_and_packed_heads() {
+        use crate::{hint_index, verified_node_eq::fingerprint};
+
+        let sort = Node::Sort(0);
+        let tag = fingerprint(&sort) as u32;
+        let bound = Node::Bound(tag.wrapping_sub(fingerprint(&Node::Bound(0)) as u32));
+        assert_eq!(fingerprint(&bound) as u32, tag);
+        assert_ne!(fingerprint(&bound), fingerprint(&sort));
+
+        // Put the older collision in the mutable base or the separate image index.
+        for packed in [false, true] {
+            let mut input = Input::new(NonZeroUsize::MIN);
+            let first = input.t.node(sort.clone());
+            let other = input.t.node(Node::Bound(7));
+            input.t.freeze();
+            if packed {
+                input = from_image(encoded(&input), NonZeroUsize::MIN).unwrap();
+            }
+            let (fork, lease) = input.t.fork_leased();
+            let before = encoded(&input);
+            let checkpoint = input.t.checkpoint();
+            let second = input.t.node(bound.clone());
+            assert_ne!(first, second);
+            input.t.node(Node::App(other, second));
+            let unhinted = input.t.import_node_with_hints(Node::Bound(9), false);
+
+            let nodes = input.t.node_len() as u32;
+            let names = input.env.names().len() as u32;
+            let entries = (0..nodes).filter(|&id| id != unhinted).map(|id| {
+                let node = input.t.unpack(id);
+                (hint_index::key(&node, nodes, names).unwrap(), fingerprint(&node), id)
+            }).collect();
+            let (directory, records) = hint_index::build(entries, hint_index::keys(nodes, names));
+            let image = encoded(&input);
+            assert_eq!(image.u32s(HINTS), records);
+            assert_eq!(image.u32s(HINT_TABLE), directory);
+
+            // Popping the collision restores the same ID in the tail and in the shared base.
+            input.t.rewind(checkpoint);
+            let restored = encoded(&input);
+            assert_eq!(restored.u32s(HINTS), before.u32s(HINTS));
+            assert_eq!(restored.u32s(HINT_TABLE), before.u32s(HINT_TABLE));
+            if !packed {
+                assert_eq!(input.t.hints.heads.get_local(&tag), Some(&first));
+                let mut heads = input.t.hints.heads.local_entries();
+                let mut restored_heads = Vec::new();
+                while let Some((key, id)) = heads.next() {
+                    if key == tag {
+                        restored_heads.push(id);
+                    }
+                }
+                assert_eq!(restored_heads, [first]);
+            }
+            drop(fork);
+            input.t.retire(lease);
+        }
+    }
+
+    #[test]
+    fn extending_hint_buckets_match_full_sort_on_fingerprint_and_id_ties() {
+        use crate::{hint_index, verified_node_eq::fingerprint};
+
+        // These distinct two-limb naturals have the same polynomial fingerprint.
+        let a = Node::Nat(Arc::new(BigUint::new(vec![2_954_322_389, 1])));
+        let b = Node::Nat(Arc::new(BigUint::new(vec![0, 2_870_863_338])));
+        let hash = fingerprint(&a);
+        assert_eq!(fingerprint(&b), hash);
+        let c = Node::Bound((hash as u32).wrapping_sub(fingerprint(&Node::Bound(0)) as u32));
+        assert_eq!(fingerprint(&c) as u32, hash as u32);
+        assert_ne!(fingerprint(&c), hash);
+
+        // A chain already visits newer IDs first. Start in the opposite order here so dropping
+        // the ID tiebreak changes the result. All of these nodes belong to the final leaf bucket.
+        let mut leaves = Input::new(NonZeroUsize::MIN);
+        let older = leaves.t.node(a.clone());
+        let newer = leaves.t.node(b.clone());
+        let mut ids = vec![older, newer, leaves.t.node(c.clone())];
+        for digit in [1u32, 2, 3] {
+            let prefix = crate::verified_node_eq::mix_hint(10, u64::from(digit));
+            let high = (hash as u32).wrapping_sub(crate::verified_node_eq::mix_hint(prefix, 0) as u32);
+            let n = Node::Nat(Arc::new(BigUint::new(vec![digit, high])));
+            assert_eq!(fingerprint(&n) as u32, hash as u32);
+            assert_ne!(fingerprint(&n), hash);
+            ids.push(leaves.t.node(n));
+        }
+        let mut pairs: Vec<_> = ids.iter().map(|&id| (0, id)).collect();
+        encode::order_hint_bucket(&leaves, &mut pairs);
+        ids.sort_unstable_by_key(|&id| (fingerprint(&leaves.t.unpack(id)), std::cmp::Reverse(id)));
+        assert_eq!(pairs, ids.iter().map(|&id| (hash as u32, id)).collect::<Vec<_>>());
+
+        // Exercise the same tie within the mutable bucket and across the merge with the base.
+        for split in [false, true] {
+            let mut input = Input::new(NonZeroUsize::MIN);
+            let f = input.t.node(Node::Sort(0));
+            if split {
+                input.t.node(a.clone());
+            }
+            let mut input = from_image(encoded(&input), NonZeroUsize::MIN).unwrap();
+            let base_count = input.t.node_len();
+            let older = input.t.node(a.clone());
+            assert_eq!((older as usize) < base_count, split);
+            input.t.node(c.clone());
+            let newer = input.t.node(b.clone());
+            assert!(older < newer);
+            let name = input.env.name("HintBucket");
+            let constant = input.t.constant(name, &[]);
+            input.t.node(Node::Lam(newer, older));
+            input.t.node(Node::Pi(older, newer));
+            input.t.node(Node::Let(constant, older, newer));
+            input.t.node(Node::Proj(name, 0, constant));
+            // Many applications share one key, alongside singleton and empty buckets.
+            for i in 0..4096 {
+                let x = input.t.node(Node::Bound(i));
+                input.t.node(Node::App(f, x));
+            }
+            let nodes = input.t.node_len() as u32;
+            let names = input.env.names().len() as u32;
+            let entries = (0..nodes).map(|id| {
+                let node = input.t.unpack(id);
+                (hint_index::key(&node, nodes, names).unwrap(), fingerprint(&node), id)
+            }).collect();
+            let (directory, records) = hint_index::build(entries, hint_index::keys(nodes, names));
+            let image = encoded(&input);
+            assert_eq!(image.u32s(HINTS), records);
+            assert_eq!(image.u32s(HINT_TABLE), directory);
+        }
+    }
+
     #[test]
     fn the_hint_index_finds_the_nodes_hash_consing_found() {
         use crate::verified_node_eq::fingerprint;

@@ -10,7 +10,7 @@ bench/leap-build/message-deviations.tsv for the projects' messages (applied by c
 A failing verdict ends with the commands that run exactly its failing items again in a built checkout (rerun.sh).
 verdict.py --rerun OUT PART [ITEM...]: the same judgement of rerun.sh's results in OUT, for PART alone; exit status 0
 when they pass."""
-import json, os, shlex, statistics, subprocess, sys
+import fnmatch, itertools, json, os, re, shlex, statistics, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -92,7 +92,7 @@ STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'mix-taken', 'mix-run', 'mix
                      'fault-install', 'mathlib', 'lsp-never', 'lsp-always', 'path-olean', 'path-source', 'path-symlink',
                      'native-olean-only', 'lsp-native-never-always', 'concurrent-plans', 'lean-dash-d', 'lake-lean-args',
                      'lake-config-coexistence', 'dep-warning-replay', 'metadata-cache-invalidation', 'lake-target-facets',
-                     'single-file-plan-isolation', 'olean-limits', 'legacy-private-parser-import', 'delayed-mvar-let-preserve', 'olean-adoption', 'sibling-catalog-parity', 'staged-query-shim-replay']
+                     'single-file-plan-isolation', 'olean-limits', 'legacy-private-parser-import', 'delayed-mvar-let-preserve', 'olean-adoption', 'sibling-catalog-parity', 'staged-query-shim-replay', 'stock-dep-subset-lean-parser']
 
 
 def stock_olean(out, failures):
@@ -108,15 +108,21 @@ def stock_olean(out, failures):
 
 
 def checkpoints(out, failures):
-    """The elaborator's checkpoints test binary (bench/gate/checkpoints.sh's OUT/checkpoints/result.json):
-    must build and run to completion without crashing."""
+    """The elaborator's checkpoints test binary (bench/gate/checkpoints.sh's OUT/checkpoints/result.json): must build,
+    run to completion without crashing, and pass every test; each failing test is a failure of its own."""
     path = out / 'checkpoints/result.json'
     if not path.is_file():
         failures.append(('checkpoints', '', 'no result (see checkpoints.log)'))
         return
     r = json.loads(path.read_text())
-    if not r.get('completed') or r.get('passed', 0) == 0:
+    if not r.get('completed') or r.get('passed', 0) + r.get('failed', 0) == 0:
         failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
+        return
+    names = r.get('failedTests') or []
+    for name in names:
+        failures.append(('checkpoints', name, 'failed (see checkpoints/checkpoints.log)'))
+    if r.get('failed', 0) > len(names):
+        failures.append(('checkpoints', '', f"{r['failed']} tests failed (see checkpoints/checkpoints.log)"))
 
 
 def unit(out, failures):
@@ -517,9 +523,48 @@ ITEMIZED = ('core', 'tests', 'ignored', 'projects')
 WHOLE = {'', 'core', 'lean', 'session'}
 
 
+# The shard profiles (bench/gate/inputs.txt) whose shared data each part reads, as the shards that run it read it (the
+# mathlib parts: their three), and what a part reads beyond them: the projects' sets over another Lean core than
+# published (project-set.sh's deps/by-core); the ignored tests' CompPoly (bench/ignored-tests.sh: its snapshot, its
+# exports' lean path, modules and metadata, its packages' builds), which no shard runs; and the checks' fixtures'
+# CompPoly and Aeneas (leap/tests/checkpoints.rs: their exports, parser data, dependency sets and checkouts).
+PART_PROFILES = {'core': ('core-tests',), 'tests': ('core-tests',), 'unit': ('core-tests',), 'core-tests': ('core-tests',),
+                 'projects': ('projects',), 'checks': ('checks',), 'stock-olean': ('checks',), 'checkpoints': ('checks',),
+                 'lsp': ('checks',), 'ignored': ()}
+FIXTURES = ('verif-elab/comppoly-env', 'verif-elab/aeneas-env', 'parse/stock/comppoly/export.jsonl',
+            'parse/stock/aeneas/export.jsonl', 'deps/comppoly', 'deps/aeneas', 'deps/by-core', 'projects/CompPoly',
+            'aeneas-lib/backends/lean')
+PART_EXTRA = {'projects': ('deps/by-core',), 'ignored': ('snap/comppoly', 'verif-elab/comppoly-env', 'projects/CompPoly'),
+              'checks': FIXTURES, 'checkpoints': FIXTURES, 'lsp': FIXTURES}
+
+
+def shared_paths(part):
+    """The shared data PART reads, as a remote-run job declares it (REMOTE_SHARED): its profiles' inputs.txt paths,
+    each cut before its first placeholder (a mathlib part's workspace, {root}, is a project's checkout, Aeneas's or
+    Mathlib's), and its extra paths."""
+    mathlib = part.startswith('mathlib')
+    # A shard's own part (a failure of a whole shard) reads the shard's profile, the memory milestone's its milestone one.
+    profiles = ('mathlib', 'mathlib-ref', 'mathlib-shared') if mathlib else \
+        ('milestone',) if part.startswith('memory-milestone') else PART_PROFILES.get(part, (part,))
+    paths = set(PART_EXTRA.get('mathlib' if mathlib else part, ()))
+    for line in (REPO / 'bench/gate/inputs.txt').read_text().splitlines():
+        fields = line.split()
+        if line.startswith('#') or len(fields) != 2 or fields[0] not in profiles:
+            continue
+        keep = list(itertools.takewhile(lambda c: '{' not in c, fields[1].split('/')))
+        paths |= {'/'.join(keep)} if keep else {'projects', 'aeneas-lib', 'ml-check'}
+    return sorted(p for p in paths if not any(p.startswith(q + '/') for q in paths))
+
+
+def rerun_parts():
+    """The parts rerun.sh runs (its case patterns)."""
+    return re.findall(r'^  ([a-z*-]+)\)', (REPO / 'bench/gate/rerun.sh').read_text(), re.M)
+
+
 def reruns(failures):
     """The commands that run the failures' items again (rerun.sh PART [ITEM...]), a part's items, or the whole
-    part when a failure of it names no item (a shard that did not complete); none for the gate's own failures."""
+    part when a failure of it names no item (a shard that did not complete), each with the shared data it reads
+    (REMOTE_SHARED, for a remote-run job); none for the gate's own failures."""
     parts = {}
     for part, item, _ in failures:
         if part == 'gate':
@@ -527,7 +572,11 @@ def reruns(failures):
         whole = item in WHOLE or item.startswith('shard ') or ' ' in item or not (part in ITEMIZED or part.startswith('mathlib'))
         parts.setdefault(part, set())
         parts[part] = None if whole or parts[part] is None else parts[part] | {item}
-    return [' '.join(['bench/gate/rerun.sh', part] + [shlex.quote(i) for i in sorted(items or [])])
+    runnable = [p for p in rerun_parts() if p != '*']
+    return [' '.join([f'REMOTE_SHARED={shlex.quote(" ".join(shared_paths(part)))}', 'REMOTE_TYPE=xlarge', 'remote-run',
+                      'bench/gate/rerun.sh', part] + [shlex.quote(i) for i in sorted(items or [])])
+            if any(fnmatch.fnmatchcase(part, p) for p in runnable) else
+            f'{part}: no rerun.sh part; the next nightly runs it again (see {part}.log)'
             for part, items in parts.items()]
 
 
@@ -635,7 +684,7 @@ def main():
     lines += [f'measurement {name} exited {status} (see {name}.log); not part of the verdict' for name, status in measured]
     commands = reruns(failures)
     if commands:
-        lines += ['To run the failing items again in a built checkout (on your VM or with REMOTE_TYPE=xlarge remote-run COMMAND):']
+        lines += ['To run the failing items again on a gate VM, each line (remote-run syncs the shared data REMOTE_SHARED names); on your VM, in a built checkout, its bench/gate/rerun.sh command:']
         lines += [f'  {c}' for c in commands]
     (out / 'verdict.txt').write_text('\n'.join(lines) + '\n')
     print('\n'.join(lines[:60]))

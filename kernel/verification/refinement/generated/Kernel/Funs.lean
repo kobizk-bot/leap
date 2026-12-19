@@ -896,7 +896,7 @@ def storage.Map.Insts.CoreDefaultDefault.default
     }
 
 /-- [leap_kernel::verified_interner::{impl core::default::Default for leap_kernel::verified_interner::Interner<K, V>}::default]:
-    Source: 'src/verified_interner.rs', lines 84:4-86:5
+    Source: 'src/verified_interner.rs', lines 93:4-95:5
     Visibility: public -/
 def verified_interner.Interner.Insts.CoreDefaultDefault.default
   (K : Type _) (V : Type _) : Result (verified_interner.Interner K V) := do
@@ -1850,7 +1850,7 @@ def storage.Map.insert
   | Sum.inr m => _root_.Aeneas.Std.Result.ok m
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::insert]:
-    Source: 'src/verified_interner.rs', lines 117:4-130:5
+    Source: 'src/verified_interner.rs', lines 126:4-139:5
     Visibility: public -/
 def verified_interner.Interner.insert
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -1900,7 +1900,7 @@ def verified_interner.Interner.insert
         ({ self with tail := hm } : verified_interner.Interner K V)
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::get]:
-    Source: 'src/verified_interner.rs', lines 91:4-100:5
+    Source: 'src/verified_interner.rs', lines 100:4-109:5
     Visibility: public -/
 def verified_interner.Interner.get
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -5327,7 +5327,7 @@ def scope_backend.Storage.try_push_inline
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::get_local]:
-    Source: 'src/verified_interner.rs', lines 103:4-105:5
+    Source: 'src/verified_interner.rs', lines 112:4-114:5
     Visibility: public -/
 def verified_interner.Interner.get_local
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -23959,7 +23959,7 @@ def nbe.Native.Insts.CoreCmpPartialEqNative.eq
   _root_.Aeneas.Std.Result.ok (Decidable.decide (self1 = other1))
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entry_counts]:
-    Source: 'src/verified_interner.rs', lines 56:4-58:5
+    Source: 'src/verified_interner.rs', lines 44:4-46:5
     Visibility: public -/
 def verified_interner.Interner.entry_counts
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -53205,7 +53205,7 @@ def storage.Map.remove
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::remove]:
-    Source: 'src/verified_interner.rs', lines 132:4-144:5
+    Source: 'src/verified_interner.rs', lines 141:4-153:5
     Visibility: public -/
 def verified_interner.Interner.remove
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -53361,7 +53361,7 @@ def term.Universes.rewind
   _root_.Aeneas.Std.Result.ok { levels := a, map := i }
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::clear_local]:
-    Source: 'src/verified_interner.rs', lines 107:4-113:5
+    Source: 'src/verified_interner.rs', lines 116:4-122:5
     Visibility: public -/
 def verified_interner.Interner.clear_local
   {K : Type _} {V : Type _} (_ : core.hash.Hash K) (_ : core.cmp.Eq K) (_ :
@@ -53588,7 +53588,7 @@ def scope_backend.Storage.free_bounds_prefix_below
   scope_backend.Storage.free_bounds_prefix_below_loop self limit 0#usize hi
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::remove_exact]:
-    Source: 'src/verified_interner.rs', lines 149:4-163:5
+    Source: 'src/verified_interner.rs', lines 158:4-172:5
     Visibility: public -/
 def verified_interner.Interner.remove_exact
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -98231,7 +98231,7 @@ def parse.Input.ensure_publishes
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::freeze]: loop 0:
-    Source: 'src/verified_interner.rs', lines 206:12-213:13
+    Source: 'src/verified_interner.rs', lines 215:12-222:13
     Visibility: public -/
 @[rust_loop]
 def verified_interner.Interner.freeze_loop
@@ -98274,7 +98274,7 @@ def verified_interner.Interner.freeze_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::freeze]:
-    Source: 'src/verified_interner.rs', lines 193:4-217:5
+    Source: 'src/verified_interner.rs', lines 202:4-226:5
     Visibility: public -/
 def verified_interner.Interner.freeze
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -101446,7 +101446,7 @@ def parse.Input.release_batch
   _root_.Aeneas.Std.Result.ok { self with env := e }
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::retire]:
-    Source: 'src/verified_interner.rs', lines 182:4-186:5 -/
+    Source: 'src/verified_interner.rs', lines 191:4-195:5 -/
 def verified_interner.Interner.retire
   {K : Type _} {V : Type _} (_ : core.hash.Hash K) (_ : core.cmp.Eq K) (_ :
   storage.StableHash K) (_ : core.clone.Clone K)
@@ -101527,7 +101527,7 @@ def term.Terms.retire
   _root_.Aeneas.Std.Result.ok { self with scope := s, u }
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::fork_leased]:
-    Source: 'src/verified_interner.rs', lines 172:4-179:5 -/
+    Source: 'src/verified_interner.rs', lines 181:4-188:5 -/
 def verified_interner.Interner.fork_leased
   {K : Type _} {V : Type _} (_ : core.hash.Hash K) (_ : core.cmp.Eq K) (_ :
   storage.StableHash K) (_ : core.clone.Clone K)
@@ -102384,7 +102384,7 @@ def storage.Map.capacity
   _root_.Aeneas.Std.Result.ok (Std.Usize.wrapping_add i i1)
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::allocation_counts]:
-    Source: 'src/verified_interner.rs', lines 59:4-66:5
+    Source: 'src/verified_interner.rs', lines 47:4-54:5
     Visibility: public -/
 def verified_interner.Interner.allocation_counts
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -125424,7 +125424,7 @@ def scope_backend.TermHints.from_packed
   _root_.Aeneas.Std.Result.ok { th with packed := (some a) }
 
 /-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::fork]:
-    Source: 'src/verified_interner.rs', lines 166:4-169:5
+    Source: 'src/verified_interner.rs', lines 175:4-178:5
     Visibility: public -/
 def verified_interner.Interner.fork
   {K : Type _} {V : Type _} (_ : core.hash.Hash K) (_ : core.cmp.Eq K) (_ :
@@ -127033,13 +127033,13 @@ def snapshot.encode.stream_hint_table
     { start := 0#u32, «end» := total_keys } out bucket_len buf 0#u32
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(u32,), u32> for leap_kernel::snapshot::encode::write_hints_extending::{closure#1}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, W>}::call_mut]: loop 0:
-    Source: 'src/snapshot/encode.rs', lines 594:14-594:40 -/
+    Source: 'src/snapshot/encode.rs', lines 656:14-656:40 -/
 @[rust_loop]
 def
   snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
-  (v : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)) (i : Std.U32)
-  (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U32) (start : Std.Usize)
-  (nk : Std.U32) (old_count : Std.U32) (start1 : Std.Usize) :
+  (v : alloc.vec.Vec (Std.U32 × Std.U32)) (i : Std.U32) (i1 : Std.U32)
+  (i2 : Std.U32) (i3 : Std.U32) (start : Std.Usize) (nk : Std.U32)
+  (old_count : Std.U32) (start1 : Std.Usize) :
   Result Std.Usize
   := do
   let i4 := alloc.vec.Vec.len v
@@ -127047,9 +127047,9 @@ def
     if start < i4
     then
       do
-      let (i5, _, _) ←
+      let (i5, _) ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-          Std.U64 × Std.U32)) v start
+          Std.U32)) v start
       if i5 = nk
       then
         let i6 ← lift (Std.Usize.wrapping_add start 1#usize)
@@ -127066,7 +127066,7 @@ def
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(u32,), u32> for leap_kernel::snapshot::encode::write_hints_extending::{closure#1}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, W>}::call_mut]:
-    Source: 'src/snapshot/encode.rs', lines 588:55-598:5 -/
+    Source: 'src/snapshot/encode.rs', lines 650:55-660:5 -/
 def
   snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut
   {W : Type _} (_ : core.io.write.Write W) (_ : core.io.seek.Seek W)
@@ -127198,7 +127198,7 @@ def snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1
   _root_.Aeneas.Std.Result.ok (r, out1, (i, i1, i2, i3, s, back, v))
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(u32,), u32> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}<'_0, '_1, W>}::call_mut]: loop 0:
-    Source: 'src/snapshot/encode.rs', lines 701:14-701:32 -/
+    Source: 'src/snapshot/encode.rs', lines 764:14-764:32 -/
 @[rust_loop]
 def
   snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
@@ -127229,7 +127229,7 @@ def
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(u32,), u32> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}<'_0, '_1, W>}::call_mut]:
-    Source: 'src/snapshot/encode.rs', lines 699:55-705:5 -/
+    Source: 'src/snapshot/encode.rs', lines 762:55-768:5 -/
 def
   snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut
   {W : Type _} (_ : core.io.write.Write W) (_ : core.io.seek.Seek W)
@@ -127415,190 +127415,85 @@ def storage.table
       (core.iter.traits.iterator.IteratorSliceIter Std.U32) i2
   storage.table_loop0 iter cap slots
 
-/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::entries_cloned]: loop 0:
-    Source: 'src/storage/producer.rs', lines 107:12-113:13 -/
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::LocalEntries<'_0, K, V>}::next]: loop 0:
+    Source: 'src/verified_interner.rs', lines 66:18-75:5 -/
 @[rust_loop]
-def storage.producer.Map.entries_cloned_loop0
+def verified_interner.LocalEntries.next_loop
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (corecloneCloneInst : core.clone.Clone K)
-  (corecloneCloneInst1 : core.clone.Clone V) (PageRecordPairInst :
-  storage.PageRecord (K × V)) (m : storage.Map K V)
-  (entries : alloc.vec.Vec (K × V))
-  (flat1 : alloc.sync.Arc (storage.FlatMap K V)) (i : Std.Usize) :
-  Result (alloc.vec.Vec (K × V))
+  (corecmpEqInst : core.cmp.Eq K) (self : verified_interner.LocalEntries K V)
+  (i : std.collections.hash.map.Iter K V) :
+  Result (_root_.Sum (std.collections.hash.map.Iter K V) (K × V ×
+    (std.collections.hash.map.Iter K V)))
   := do
-  let fm ← lift (alloc.sync.Arc.deref flat1)
-  let i1 ← storage.Base.impl.len fm.entries
-  if i < i1
-  then
-    let fm1 ← lift (alloc.sync.Arc.deref flat1)
-    let (k, v) ←
-      storage.Base.Insts.CoreOpsIndexIndexUsizeT.index PageRecordPairInst
-        fm1.entries i
-    let b ←
-      std.collections.hash.map.HashMap.contains_key corecmpEqInst
-        corehashHashInst
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst 
-        m.local k
-    let entries1 ←
-      if b
-      then _root_.Aeneas.Std.Result.ok entries
-      else
-        do
-        let b1 ←
-          std.collections.hash.set.HashSet.contains corecmpEqInst
-            corehashHashInst
-            rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-            (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst
-            m.removed k
-        if b1
-        then _root_.Aeneas.Std.Result.ok entries
-        else
-          let t ← corecloneCloneInst.clone k
-          let t1 ← corecloneCloneInst1.clone v
-          alloc.vec.Vec.push entries (t, t1)
-    let i2 ← lift (Std.Usize.wrapping_add i 1#usize)
-    storage.producer.Map.entries_cloned_loop0 corehashHashInst corecmpEqInst
-      corecloneCloneInst corecloneCloneInst1 PageRecordPairInst m entries1
-      flat1 i2
-  else _root_.Aeneas.Std.Result.ok entries
-partial_fixpoint monotonicity by kernel_monotonicity
-
-/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::entries_cloned]: loop 1:
-    Source: 'src/storage/producer.rs', lines 115:8-117:9 -/
-@[rust_loop]
-def storage.producer.Map.entries_cloned_loop1
-  {K : Type _} {V : Type _} (corecloneCloneInst : core.clone.Clone K)
-  (corecloneCloneInst1 : core.clone.Clone V)
-  (iter : std.collections.hash.map.Iter K V) (entries : alloc.vec.Vec (K × V))
-  :
-  Result (alloc.vec.Vec (K × V))
-  := do
-  let (o, iter1) ←
+  let (o, i1) ←
     std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
-      iter
+      i
   match o with
-  | none => _root_.Aeneas.Std.Result.ok entries
-  | some p =>
-    let (k, v) := p
-    let t ← corecloneCloneInst.clone k
-    let t1 ← corecloneCloneInst1.clone v
-    let entries1 ← alloc.vec.Vec.push entries (t, t1)
-    storage.producer.Map.entries_cloned_loop1 corecloneCloneInst
-      corecloneCloneInst1 iter1 entries1
-partial_fixpoint monotonicity by kernel_monotonicity
-
-/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::entries_cloned]:
-    Source: 'src/storage/producer.rs', lines 98:4-119:5 -/
-def storage.producer.Map.entries_cloned
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
-  (corecloneCloneInst : core.clone.Clone K) (corecloneCloneInst1 :
-  core.clone.Clone V) (PageRecordPairInst : storage.PageRecord (K × V))
-  (self : storage.Map K V) :
-  Result (alloc.vec.Vec (K × V))
-  := do
-  let i ←
-    storage.Map.impl.len corehashHashInst corecmpEqInst StableHashInst self
-  let entries := alloc.vec.Vec.with_capacity (K × V) i
-  let entries1 ←
-    match self.flat with
-    | none => _root_.Aeneas.Std.Result.ok entries
-    | some flat1 =>
-      storage.producer.Map.entries_cloned_loop0 corehashHashInst corecmpEqInst
-        corecloneCloneInst corecloneCloneInst1 PageRecordPairInst self entries
-        flat1 0#usize
-  let iter ←
-    SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter
-      self.local
-  storage.producer.Map.entries_cloned_loop1 corecloneCloneInst
-    corecloneCloneInst1 iter entries1
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries]: loop 0:
-    Source: 'src/verified_interner.rs', lines 46:8-50:9 -/
-@[rust_loop]
-def verified_interner.Interner.entries_loop0
-  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
-  (corecmpEqInst : core.cmp.Eq K) (iter : alloc.vec.into_iter.IntoIter (K × V))
-  (i : verified_interner.Interner K V) (entries : alloc.vec.Vec (K × V)) :
-  Result (alloc.vec.Vec (K × V))
-  := do
-  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
-  match o with
-  | none => _root_.Aeneas.Std.Result.ok entries
-  | some p =>
-    let (key, _) := p
-    let b ←
-      std.collections.hash.map.HashMap.contains_key corecmpEqInst
-        corehashHashInst
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst 
-        i.tail key
-    let entries1 ←
-      if b
-      then _root_.Aeneas.Std.Result.ok entries
-      else alloc.vec.Vec.push entries p
-    verified_interner.Interner.entries_loop0 corehashHashInst corecmpEqInst
-      iter1 i entries1
-partial_fixpoint monotonicity by kernel_monotonicity
-
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries]: loop 1:
-    Source: 'src/verified_interner.rs', lines 51:8-53:9 -/
-@[rust_loop]
-def verified_interner.Interner.entries_loop1
-  {K : Type _} {V : Type _} (corecloneCloneInst : core.clone.Clone K)
-  (corecloneCloneInst1 : core.clone.Clone V)
-  (iter : std.collections.hash.map.Iter K V) (entries : alloc.vec.Vec (K × V))
-  :
-  Result (alloc.vec.Vec (K × V))
-  := do
-  let (o, iter1) ←
-    std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
-      iter
-  match o with
-  | none => _root_.Aeneas.Std.Result.ok entries
+  | none => _root_.Aeneas.Std.Result.ok (Sum.inl i1)
   | some p =>
     let (key, value) := p
-    let t ← corecloneCloneInst.clone key
-    let t1 ← corecloneCloneInst1.clone value
-    let entries1 ← alloc.vec.Vec.push entries (t, t1)
-    verified_interner.Interner.entries_loop1 corecloneCloneInst
-      corecloneCloneInst1 iter1 entries1
+    let b ←
+      std.collections.hash.map.HashMap.contains_key corecmpEqInst
+        corehashHashInst
+        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+        (core.borrow.Borrow.Blanket K) corehashHashInst corecmpEqInst 
+        self.tail key
+    if b
+    then
+      verified_interner.LocalEntries.next_loop corehashHashInst corecmpEqInst
+        self i1
+    else _root_.Aeneas.Std.Result.ok (Sum.inr (key, value, i1))
 partial_fixpoint monotonicity by kernel_monotonicity
 
-/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::entries]:
-    Source: 'src/verified_interner.rs', lines 39:4-55:5 -/
-def verified_interner.Interner.entries
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::LocalEntries<'_0, K, V>}::next]:
+    Source: 'src/verified_interner.rs', lines 65:4-75:5 -/
+def verified_interner.LocalEntries.next
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (_ : core.marker.Copy K) (_ :
+  core.marker.Copy V) (self : verified_interner.LocalEntries K V) :
+  Result ((Option (K × V)) × (verified_interner.LocalEntries K V))
+  := do
+  let s : _root_.Sum (std.collections.hash.map.Iter K V) (K × V ×
+    (std.collections.hash.map.Iter K V)) ←
+    verified_interner.LocalEntries.next_loop corehashHashInst corecmpEqInst
+      self self.base
+  match s with
+  | Sum.inl i =>
+    let (o, i1) ←
+      std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
+        self.remaining
+    match o with
+    | none =>
+      _root_.Aeneas.Std.Result.ok (none,
+        { self with base := i, remaining := i1 })
+    | some _ =>
+      _root_.Aeneas.Std.Result.ok (o, { self with base := i, remaining := i1 })
+  | Sum.inr t =>
+    let (t1, t2, i) := t
+    _root_.Aeneas.Std.Result.ok (some (t1, t2), { self with base := i })
+
+/-- [leap_kernel::verified_interner::{leap_kernel::verified_interner::Interner<K, V>}::local_entries]:
+    Source: 'src/verified_interner.rs', lines 41:4-43:5 -/
+def verified_interner.Interner.local_entries
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (storageStableHashInst : storage.StableHash
-  K) (corecloneCloneInst : core.clone.Clone K) (corecloneCloneInst1 :
-  core.clone.Clone V) (storagePageRecordPairInst : storage.PageRecord (K × V))
-  (self : verified_interner.Interner K V) :
-  Result (alloc.vec.Vec (K × V))
+  K) (self : verified_interner.Interner K V) :
+  Result (verified_interner.LocalEntries K V)
   := do
   let m ← lift (alloc.sync.Arc.deref self.base)
-  let v ←
-    storage.producer.Map.entries_cloned corehashHashInst corecmpEqInst
-      storageStableHashInst corecloneCloneInst corecloneCloneInst1
-      storagePageRecordPairInst m
-  let iter ← alloc.vec.IntoIteratorVec.into_iter v
-  let entries ←
-    verified_interner.Interner.entries_loop0 corehashHashInst corecmpEqInst
-      iter self (alloc.vec.Vec.new (K × V))
-  let iter1 ←
-    SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter
-      self.tail
-  verified_interner.Interner.entries_loop1 corecloneCloneInst
-    corecloneCloneInst1 iter1 entries
+  let i ←
+    storage.Map.local_entries corehashHashInst corecmpEqInst
+      storageStableHashInst m
+  let i1 ← std.collections.hash.map.HashMap.iter self.tail
+  _root_.Aeneas.Std.Result.ok { base := i, tail := self.tail, remaining := i1 }
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::HINT_CHUNK]
-    Source: 'src/snapshot/encode.rs', lines 685:4-685:37 -/
+    Source: 'src/snapshot/encode.rs', lines 748:4-748:37 -/
 @[global_simps, irreducible]
 def snapshot.encode.write_hints_fresh.HINT_CHUNK : Std.Usize := 16384#usize
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}<W>}::call_mut]:
-    Source: 'src/snapshot/encode.rs', lines 684:33-684:99 -/
+    Source: 'src/snapshot/encode.rs', lines 747:33-747:99 -/
 def
   snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
   {W : Type _} (_ : core.io.write.Write W) (_ : core.io.seek.Seek W)
@@ -127612,7 +127507,7 @@ def
   _root_.Aeneas.Std.Result.ok ((key, i, hash, id), c)
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}<W>}::call_once]:
-    Source: 'src/snapshot/encode.rs', lines 684:33-684:99 -/
+    Source: 'src/snapshot/encode.rs', lines 747:33-747:99 -/
 def
   snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_once
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
@@ -127627,7 +127522,7 @@ def
   _root_.Aeneas.Std.Result.ok t1
 
 /-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}<W>}]
-    Source: 'src/snapshot/encode.rs', lines 684:33-684:99 -/
+    Source: 'src/snapshot/encode.rs', lines 747:33-747:99 -/
 @[reducible]
 def
   snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
@@ -127641,7 +127536,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}<W>}]
-    Source: 'src/snapshot/encode.rs', lines 684:33-684:99 -/
+    Source: 'src/snapshot/encode.rs', lines 747:33-747:99 -/
 @[reducible]
 def
   snapshot.encode.write_hints_fresh.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
@@ -127658,7 +127553,7 @@ def
 }
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(u32,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}<'_0, '_1, '_2, W>}::call_mut]:
-    Source: 'src/snapshot/encode.rs', lines 679:64-683:5 -/
+    Source: 'src/snapshot/encode.rs', lines 742:64-746:5 -/
 def
   snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32.call_mut
   {W : Type _} (_ : core.io.write.Write W) (_ : core.io.seek.Seek W)
@@ -127675,7 +127570,7 @@ def
   _root_.Aeneas.Std.Result.ok ((key, i3, tupled_args), c)
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(u32,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}<'_0, '_1, '_2, W>}::call_once]:
-    Source: 'src/snapshot/encode.rs', lines 679:64-683:5 -/
+    Source: 'src/snapshot/encode.rs', lines 742:64-746:5 -/
 def
   snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32TupleU32U64U32.call_once
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
@@ -127689,7 +127584,7 @@ def
   _root_.Aeneas.Std.Result.ok t
 
 /-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(u32,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}<'_0, '_1, '_2, W>}]
-    Source: 'src/snapshot/encode.rs', lines 679:64-683:5 -/
+    Source: 'src/snapshot/encode.rs', lines 742:64-746:5 -/
 @[reducible]
 def
   snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32TupleU32U64U32
@@ -127703,7 +127598,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnMut<(u32,), (u32, u64, u32)> for leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}<'_0, '_1, '_2, W>}]
-    Source: 'src/snapshot/encode.rs', lines 679:64-683:5 -/
+    Source: 'src/snapshot/encode.rs', lines 742:64-746:5 -/
 @[reducible]
 def
   snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32
@@ -127720,7 +127615,7 @@ def
 }
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::hint_index::HintIndex>,), alloc::vec::Vec<u32>> for leap_kernel::snapshot::encode::write_hints_fresh::{closure}<'_0, W>}::call_once]:
-    Source: 'src/snapshot/encode.rs', lines 671:80-671:111 -/
+    Source: 'src/snapshot/encode.rs', lines 733:80-733:111 -/
 def
   snapshot.encode.write_hints_fresh.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexVecU32.call_once
   {W : Type _} (_ : core.io.write.Write W) (_ : core.io.seek.Seek W)
@@ -127737,7 +127632,7 @@ def
     (core.iter.traits.collect.FromIteratorVec Std.U32) m
 
 /-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_fresh::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::hint_index::HintIndex>,), alloc::vec::Vec<u32>> for leap_kernel::snapshot::encode::write_hints_fresh::{closure}<'_0, W>}]
-    Source: 'src/snapshot/encode.rs', lines 671:80-671:111 -/
+    Source: 'src/snapshot/encode.rs', lines 733:80-733:111 -/
 @[reducible]
 def
   snapshot.encode.write_hints_fresh.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexVecU32
@@ -127751,7 +127646,7 @@ def
 }
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh]: loop 2:
-    Source: 'src/snapshot/encode.rs', lines 674:8-677:9 -/
+    Source: 'src/snapshot/encode.rs', lines 737:8-740:9 -/
 @[rust_loop]
 def snapshot.encode.write_hints_fresh_loop0_loop0
   (next : Option Std.U32) (i : parse.Input) (ids : alloc.vec.Vec Std.U32) :
@@ -127771,24 +127666,26 @@ def snapshot.encode.write_hints_fresh_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh]: loop 0:
-    Source: 'src/snapshot/encode.rs', lines 672:4-678:5 -/
+    Source: 'src/snapshot/encode.rs', lines 735:4-741:5 -/
 @[rust_loop]
 def snapshot.encode.write_hints_fresh_loop0
-  (iter : alloc.vec.into_iter.IntoIter (Std.U32 × Std.U32)) (i : parse.Input)
+  (le : verified_interner.LocalEntries Std.U32 Std.U32) (i : parse.Input)
   (ids : alloc.vec.Vec Std.U32) :
   Result (alloc.vec.Vec Std.U32)
   := do
-  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
+  let (o, heads) ←
+    verified_interner.LocalEntries.next U32.Insts.CoreHashHash core.cmp.EqU32
+      core.marker.CopyU32 core.marker.CopyU32 le
   match o with
   | none => _root_.Aeneas.Std.Result.ok ids
   | some p =>
     let (_, head) := p
     let ids1 ← snapshot.encode.write_hints_fresh_loop0_loop0 (some head) i ids
-    snapshot.encode.write_hints_fresh_loop0 iter1 i ids1
+    snapshot.encode.write_hints_fresh_loop0 heads i ids1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh]: loop 1:
-    Source: 'src/snapshot/encode.rs', lines 687:4-709:1 -/
+    Source: 'src/snapshot/encode.rs', lines 750:4-772:1 -/
 @[rust_loop]
 def snapshot.encode.write_hints_fresh_loop1
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
@@ -127870,7 +127767,7 @@ def snapshot.encode.write_hints_fresh_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh]:
-    Source: 'src/snapshot/encode.rs', lines 664:0-709:1 -/
+    Source: 'src/snapshot/encode.rs', lines 726:0-772:1 -/
 def snapshot.encode.write_hints_fresh
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
   (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
@@ -127887,13 +127784,10 @@ def snapshot.encode.write_hints_fresh
       (snapshot.encode.write_hints_fresh.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexVecU32
       coreiowriteWriteInst coreioseekSeekInst) o () ()
   let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
-  let v ←
-    verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-      core.clone.CloneU32 PairU32U32.Insts.Leap_kernelStoragePageRecord
-      s1.hints.heads
-  let iter ← alloc.vec.IntoIteratorVec.into_iter v
-  let ids1 ← snapshot.encode.write_hints_fresh_loop0 iter input ids
+  let heads ←
+    verified_interner.Interner.local_entries U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash s1.hints.heads
+  let ids1 ← snapshot.encode.write_hints_fresh_loop0 heads input ids
   let ii ← alloc.vec.IntoIteratorVec.into_iter ids1
   let m ←
     core.iter.traits.iterator.Iterator.map.default
@@ -127920,21 +127814,20 @@ def snapshot.encode.write_hints_fresh
     alloc.vec.Vec.with_capacity Std.U32
       snapshot.encode.write_hints_fresh.HINT_CHUNK
   let entries1 := deref_mut_back s3
-  let iter1 ←
+  let iter ←
     SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
       alloc.alloc.Global entries1
   snapshot.encode.write_hints_fresh_loop1 coreiowriteWriteInst
-    coreioseekSeekInst iter1 out total_keys entries1 hint_buf
+    coreioseekSeekInst iter out total_keys entries1 hint_buf
 
 /-- [leap_kernel::snapshot::encode::write_hint_bucket]: loop 0:
-    Source: 'src/snapshot/encode.rs', lines 621:8-624:88 -/
+    Source: 'src/snapshot/encode.rs', lines 683:8-686:88 -/
 @[rust_loop]
 def snapshot.encode.write_hint_bucket_loop0
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
-  (coreioseekSeekInst : core.io.seek.Seek W)
-  (new : Slice (Std.U32 × Std.U64 × Std.U32)) (out : flat.writer.Writer W)
-  (input : parse.Input) (written : Std.U32)
-  (iter : core.slice.iter.Iter (Std.U32 × Std.U64 × Std.U32)) :
+  (coreioseekSeekInst : core.io.seek.Seek W) (new : Slice (Std.U32 × Std.U32))
+  (out : flat.writer.Writer W) (input : parse.Input) (written : Std.U32)
+  (iter : core.slice.iter.Iter (Std.U32 × Std.U32)) :
   Result ((core.result.Result Std.U32 core.io.error.Error) ×
     (flat.writer.Writer W))
   := do
@@ -127948,11 +127841,10 @@ def snapshot.encode.write_hint_bucket_loop0
       let o1 ← lift (U32.checked_add written i1)
       let i2 ← core.option.Option.expect o1 (toStr "hint index exhausted")
       _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Ok i2, out))
-    | some t =>
+    | some p =>
       do
-      let (_, hash, id) := t
-      let i ← lift (UScalar.cast .U32 hash)
-      let s1 ← lift (Array.to_slice (Array.make 2#usize [ i, id ]))
+      let (low, id) := p
+      let s1 ← lift (Array.to_slice (Array.make 2#usize [ low, id ]))
       let (r, out1) ←
         flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
           flat.HINTS s1
@@ -127970,24 +127862,22 @@ def snapshot.encode.write_hint_bucket_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::snapshot::encode::write_hint_bucket]: loop 2:
-    Source: 'src/snapshot/encode.rs', lines 653:4-658:5 -/
+    Source: 'src/snapshot/encode.rs', lines 715:4-720:5 -/
 @[rust_loop]
 def snapshot.encode.write_hint_bucket_loop1_loop0
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
-  (coreioseekSeekInst : core.io.seek.Seek W)
-  (new : Slice (Std.U32 × Std.U64 × Std.U32)) (out : flat.writer.Writer W)
-  (input : parse.Input) (written : Std.U32) (old_pairs : Std.Usize)
-  (oi : Std.Usize) (nj : Std.Usize) :
+  (coreioseekSeekInst : core.io.seek.Seek W) (new : Slice (Std.U32 × Std.U32))
+  (out : flat.writer.Writer W) (input : parse.Input) (written : Std.U32)
+  (old_pairs : Std.Usize) (oi : Std.Usize) (nj : Std.Usize) :
   Result (_root_.Sum ((core.result.Result Std.U32 core.io.error.Error) ×
     (flat.writer.Writer W)) ((flat.writer.Writer W) × Std.U32))
   := do
   let i := Slice.len new
   if nj < i
   then
-    let (_, new_hash, _) ← Slice.index_usize new nj
-    let (_, _, new_id) ← Slice.index_usize new nj
-    let i1 ← lift (UScalar.cast .U32 new_hash)
-    let s ← lift (Array.to_slice (Array.make 2#usize [ i1, new_id ]))
+    let (new_low, _) ← Slice.index_usize new nj
+    let (_, new_id) ← Slice.index_usize new nj
+    let s ← lift (Array.to_slice (Array.make 2#usize [ new_low, new_id ]))
     let (r, out1) ←
       flat.writer.Writer.u32s coreiowriteWriteInst coreioseekSeekInst out
         flat.HINTS s
@@ -128004,12 +127894,12 @@ def snapshot.encode.write_hint_bucket_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::snapshot::encode::write_hint_bucket]: loop 1:
-    Source: 'src/snapshot/encode.rs', lines 628:10-648:5 -/
+    Source: 'src/snapshot/encode.rs', lines 690:10-710:5 -/
 @[rust_loop]
 def snapshot.encode.write_hint_bucket_loop1
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
   (coreioseekSeekInst : core.io.seek.Seek W) (old_bucket : Slice Std.U32)
-  (new : Slice (Std.U32 × Std.U64 × Std.U32)) (out : flat.writer.Writer W)
+  (new : Slice (Std.U32 × Std.U32)) (out : flat.writer.Writer W)
   (input : parse.Input) (written : Std.U32) (old_pairs : Std.Usize)
   (oi : Std.Usize) (nj : Std.Usize) :
   Result (_root_.Sum ((core.result.Result Std.U32 core.io.error.Error) ×
@@ -128027,9 +127917,8 @@ def snapshot.encode.write_hint_bucket_loop1
         let i2 ← lift (Std.Usize.wrapping_mul oi 2#usize)
         let i3 ← lift (Std.Usize.wrapping_add i2 1#usize)
         let old_id ← Slice.index_usize old_bucket i3
-        let (_, new_hash, _) ← Slice.index_usize new nj
-        let (_, _, new_id) ← Slice.index_usize new nj
-        let new_low ← lift (UScalar.cast .U32 new_hash)
+        let (new_low, _) ← Slice.index_usize new nj
+        let (_, new_id) ← Slice.index_usize new nj
         let o ← lift (core.cmp.impls.OrdU32.cmp old_low new_low)
         let take_old ←
           match o with
@@ -128039,6 +127928,9 @@ def snapshot.encode.write_hint_bucket_loop1
             let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
             let n ← scope_backend.Storage.unpack_uncached s1 old_id
             let old_hash ← verified_node_eq.fingerprint n
+            let s2 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+            let n1 ← scope_backend.Storage.unpack_uncached s2 new_id
+            let new_hash ← verified_node_eq.fingerprint n1
             Pair.Insts.CoreCmpPartialOrdPair.le core.cmp.PartialOrdU64
               (core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse
               core.cmp.PartialOrdU32) (old_hash, old_id) (new_hash, new_id)
@@ -128148,12 +128040,12 @@ def snapshot.encode.write_hint_bucket_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::snapshot::encode::write_hint_bucket]:
-    Source: 'src/snapshot/encode.rs', lines 606:0-660:1 -/
+    Source: 'src/snapshot/encode.rs', lines 668:0-722:1 -/
 def snapshot.encode.write_hint_bucket
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
   (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
   (input : parse.Input) (old_bucket : Slice Std.U32)
-  (new : Slice (Std.U32 × Std.U64 × Std.U32)) (written : Std.U32) :
+  (new : Slice (Std.U32 × Std.U32)) (written : Std.U32) :
   Result ((core.result.Result Std.U32 core.io.error.Error) ×
     (flat.writer.Writer W))
   := do
@@ -128201,170 +128093,469 @@ def snapshot.encode.write_hint_bucket
         let (i1, out1) := p
         _root_.Aeneas.Std.Result.ok (core.result.Result.Ok i1, out1)
 
-/-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<W>}::call_mut]:
-    Source: 'src/snapshot/encode.rs', lines 567:37-567:103 -/
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(&'_0 (u32, u32),), u32> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<W>}::call_mut]:
+    Source: 'src/snapshot/encode.rs', lines 625:37-625:52 -/
 def
-  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
+  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32.call_mut
   {W : Type _} (_ : core.io.write.Write W) (_ : core.io.seek.Seek W)
   (c : snapshot.encode.write_hints_extending.closure W)
-  (tupled_args : (Std.U32 × Std.U64 × Std.U32)) :
-  Result ((Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32)) ×
-    (snapshot.encode.write_hints_extending.closure W))
+  (tupled_args : (Std.U32 × Std.U32)) :
+  Result (Std.U32 × (snapshot.encode.write_hints_extending.closure W))
   := do
-  let (key, hash, id) := tupled_args
-  let i ← lift (UScalar.cast .U32 hash)
-  _root_.Aeneas.Std.Result.ok ((key, i, hash, id), c)
+  let (key, _) := tupled_args
+  _root_.Aeneas.Std.Result.ok (key, c)
 
-/-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnOnce<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<W>}::call_once]:
-    Source: 'src/snapshot/encode.rs', lines 567:37-567:103 -/
+/-- [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<W>}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 625:37-625:52 -/
 def
-  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_once
+  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
   (coreioseekSeekInst : core.io.seek.Seek W)
   (c : snapshot.encode.write_hints_extending.closure W)
-  (t : (Std.U32 × Std.U64 × Std.U32)) :
-  Result (Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32))
+  (p : (Std.U32 × Std.U32)) :
+  Result Std.U32
   := do
-  let (t1, _) ←
-    snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
-      coreiowriteWriteInst coreioseekSeekInst c t
-  _root_.Aeneas.Std.Result.ok t1
+  let (i, _) ←
+    snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32.call_mut
+      coreiowriteWriteInst coreioseekSeekInst c p
+  _root_.Aeneas.Std.Result.ok i
 
-/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnOnce<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<W>}]
-    Source: 'src/snapshot/encode.rs', lines 567:37-567:103 -/
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<W>}]
+    Source: 'src/snapshot/encode.rs', lines 625:37-625:52 -/
 @[reducible]
 def
-  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
   (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnOnce
-  (snapshot.encode.write_hints_extending.closure W) (Std.U32 × Std.U64 ×
-  Std.U32) (Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32)) := {
+  (snapshot.encode.write_hints_extending.closure W) (Std.U32 × Std.U32) Std.U32
+  := {
   call_once :=
-    snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_once
+    snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
     coreiowriteWriteInst coreioseekSeekInst
 }
 
-/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(&'_0 (u32, u64, u32),), (u32, u32, u64, core::cmp::Reverse<u32>)> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<W>}]
-    Source: 'src/snapshot/encode.rs', lines 567:37-567:103 -/
+/-- Trait implementation: [leap_kernel::snapshot::encode::write_hints_extending::{impl core::ops::function::FnMut<(&'_0 (u32, u32),), u32> for leap_kernel::snapshot::encode::write_hints_extending::{closure}<W>}]
+    Source: 'src/snapshot/encode.rs', lines 625:37-625:52 -/
 @[reducible]
 def
-  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+  snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
   (coreioseekSeekInst : core.io.seek.Seek W) : core.ops.function.FnMut
-  (snapshot.encode.write_hints_extending.closure W) (Std.U32 × Std.U64 ×
-  Std.U32) (Std.U32 × Std.U32 × Std.U64 × (core.cmp.Reverse Std.U32)) := {
+  (snapshot.encode.write_hints_extending.closure W) (Std.U32 × Std.U32) Std.U32
+  := {
   FnOnceInst :=
-    snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+    snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
     coreiowriteWriteInst coreioseekSeekInst
   call_mut :=
-    snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut
+    snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32.call_mut
     coreiowriteWriteInst coreioseekSeekInst
 }
 
-/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 3:
-    Source: 'src/snapshot/encode.rs', lines 559:8-565:9 -/
+/-- [leap_kernel::snapshot::encode::fill_hint_word]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 604:4-607:5 -/
 @[rust_loop]
-def snapshot.encode.write_hints_extending_loop0_loop0
+def snapshot.encode.fill_hint_word_loop
+  (entries : Slice (Std.U32 × Std.U32)) (word : Std.U32) (i : Std.Usize) :
+  Result (Slice (Std.U32 × Std.U32))
+  := do
+  let i1 := Slice.len entries
+  if i < i1
+  then
+    let ((_, i2), index_mut_back) ← Slice.index_mut_usize entries i
+    let i3 ← lift (Std.Usize.wrapping_add i 1#usize)
+    let s := index_mut_back (word, i2)
+    snapshot.encode.fill_hint_word_loop s word i3
+  else _root_.Aeneas.Std.Result.ok entries
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::snapshot::encode::fill_hint_word]:
+    Source: 'src/snapshot/encode.rs', lines 602:0-608:1 -/
+@[reducible]
+def snapshot.encode.fill_hint_word
+  (entries : Slice (Std.U32 × Std.U32)) (word : Std.U32) :
+  Result (Slice (Std.U32 × Std.U32))
+  := do
+  snapshot.encode.fill_hint_word_loop entries word 0#usize
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket::{impl core::ops::function::FnMut<(&'_0 (u32, u32),), u64> for leap_kernel::snapshot::encode::order_hint_bucket::{closure#1}}::call_mut]:
+    Source: 'src/snapshot/encode.rs', lines 595:39-595:93 -/
+def
+  snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U64.call_mut
+  (c : snapshot.encode.order_hint_bucket.closure_1)
+  (tupled_args : (Std.U32 × Std.U32)) :
+  Result (Std.U64 × snapshot.encode.order_hint_bucket.closure_1)
+  := do
+  let (high, id) := tupled_args
+  let i ← lift (core.convert.num.FromU64U32.from high)
+  let i1 ← lift (Std.UScalar.wrapping_shl_IScalar i 32#i32)
+  let i2 ← lift (~~~ id)
+  let i3 ← lift (core.convert.num.FromU64U32.from i2)
+  let i4 ← lift (i1 ||| i3)
+  _root_.Aeneas.Std.Result.ok (i4, c)
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u64> for leap_kernel::snapshot::encode::order_hint_bucket::{closure#1}}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 595:39-595:93 -/
+def
+  snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U64.call_once
+  (c : snapshot.encode.order_hint_bucket.closure_1) (p : (Std.U32 × Std.U32)) :
+  Result Std.U64
+  := do
+  let (i, _) ←
+    snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U64.call_mut
+      c p
+  _root_.Aeneas.Std.Result.ok i
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::order_hint_bucket::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u64> for leap_kernel::snapshot::encode::order_hint_bucket::{closure#1}}]
+    Source: 'src/snapshot/encode.rs', lines 595:39-595:93 -/
+@[reducible]
+def
+  snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U64
+  : core.ops.function.FnOnce snapshot.encode.order_hint_bucket.closure_1
+  (Std.U32 × Std.U32) Std.U64 := {
+  call_once :=
+    snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U64.call_once
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::order_hint_bucket::{impl core::ops::function::FnMut<(&'_0 (u32, u32),), u64> for leap_kernel::snapshot::encode::order_hint_bucket::{closure#1}}]
+    Source: 'src/snapshot/encode.rs', lines 595:39-595:93 -/
+@[reducible]
+def
+  snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U64
+  : core.ops.function.FnMut snapshot.encode.order_hint_bucket.closure_1
+  (Std.U32 × Std.U32) Std.U64 := {
+  FnOnceInst :=
+    snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U64
+  call_mut :=
+    snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U64.call_mut
+}
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket::{impl core::ops::function::FnMut<(&'_0 (u32, u32),), u32> for leap_kernel::snapshot::encode::order_hint_bucket::{closure}}::call_mut]:
+    Source: 'src/snapshot/encode.rs', lines 578:33-578:48 -/
+def
+  snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32.call_mut
+  (c : snapshot.encode.order_hint_bucket.closure)
+  (tupled_args : (Std.U32 × Std.U32)) :
+  Result (Std.U32 × snapshot.encode.order_hint_bucket.closure)
+  := do
+  let (low, _) := tupled_args
+  _root_.Aeneas.Std.Result.ok (low, c)
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::snapshot::encode::order_hint_bucket::{closure}}::call_once]:
+    Source: 'src/snapshot/encode.rs', lines 578:33-578:48 -/
+def
+  snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
+  (c : snapshot.encode.order_hint_bucket.closure) (p : (Std.U32 × Std.U32)) :
+  Result Std.U32
+  := do
+  let (i, _) ←
+    snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32.call_mut
+      c p
+  _root_.Aeneas.Std.Result.ok i
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::order_hint_bucket::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::snapshot::encode::order_hint_bucket::{closure}}]
+    Source: 'src/snapshot/encode.rs', lines 578:33-578:48 -/
+@[reducible]
+def
+  snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
+  : core.ops.function.FnOnce snapshot.encode.order_hint_bucket.closure (Std.U32
+  × Std.U32) Std.U32 := {
+  call_once :=
+    snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
+}
+
+/-- Trait implementation: [leap_kernel::snapshot::encode::order_hint_bucket::{impl core::ops::function::FnMut<(&'_0 (u32, u32),), u32> for leap_kernel::snapshot::encode::order_hint_bucket::{closure}}]
+    Source: 'src/snapshot/encode.rs', lines 578:33-578:48 -/
+@[reducible]
+def
+  snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32
+  : core.ops.function.FnMut snapshot.encode.order_hint_bucket.closure (Std.U32
+  × Std.U32) Std.U32 := {
+  FnOnceInst :=
+    snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
+  call_mut :=
+    snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32.call_mut
+}
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 573:4-577:5 -/
+@[rust_loop]
+def snapshot.encode.order_hint_bucket_loop0
+  (input : parse.Input) (entries : Slice (Std.U32 × Std.U32)) (i : Std.Usize) :
+  Result ((Slice (Std.U32 × Std.U32)) × Std.Usize)
+  := do
+  let i1 := Slice.len entries
+  if i < i1
+  then
+    let (_, id) ← Slice.index_usize entries i
+    let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+    let n ← scope_backend.Storage.unpack_uncached s id
+    let i2 ← verified_node_eq.fingerprint n
+    let (p, index_mut_back) ← Slice.index_mut_usize entries i
+    let i3 ← lift (UScalar.cast .U32 i2)
+    let (_, i4) := p
+    let i5 ← lift (Std.Usize.wrapping_add i 1#usize)
+    let s1 := index_mut_back (i3, i4)
+    snapshot.encode.order_hint_bucket_loop0 input s1 i5
+  else _root_.Aeneas.Std.Result.ok (entries, i)
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket]: loop 2:
+    Source: 'src/snapshot/encode.rs', lines 583:14-583:33 -/
+@[rust_loop]
+def snapshot.encode.order_hint_bucket_loop1_loop0
+  (input : parse.Input) (entries : Slice (Std.U32 × Std.U32)) (i : Std.Usize)
+  (start : Std.Usize) (low : Std.U32) («end» : Std.Usize) (low1 : Std.U32)
+  (i1 : Std.U32) :
+  Result Std.Usize
+  := do
+  let i2 := Slice.len entries
+  let s ←
+    if «end» < i2
+    then
+      do
+      let (i3, _) ← Slice.index_usize entries «end»
+      if i3 = low
+      then
+        let end1 ← lift (Std.Usize.wrapping_add «end» 1#usize)
+        _root_.Aeneas.Std.Result.ok (Sum.inr (input, entries, i, start, low,
+          end1, low1, i1))
+      else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+    else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+  match s with
+  | Sum.inl _ => _root_.Aeneas.Std.Result.ok «end»
+  | Sum.inr t =>
+    let (i3, s1, i4, i5, i6, i7, i8, i9) := t
+    snapshot.encode.order_hint_bucket_loop1_loop0 i3 s1 i4 i5 i6 i7 i8 i9
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket]: loop 3:
+    Source: 'src/snapshot/encode.rs', lines 589:12-594:13 -/
+@[rust_loop]
+def snapshot.encode.order_hint_bucket_loop1_loop1
+  (input : parse.Input) (group : Slice (Std.U32 × Std.U32)) (j : Std.Usize) :
+  Result (Slice (Std.U32 × Std.U32))
+  := do
+  let i := Slice.len group
+  if j < i
+  then
+    let (_, id) ← Slice.index_usize group j
+    let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+    let n ← scope_backend.Storage.unpack_uncached s id
+    let hash ← verified_node_eq.fingerprint n
+    let i1 ← lift (Std.UScalar.wrapping_shr_IScalar hash 32#i32)
+    let (p, index_mut_back) ← Slice.index_mut_usize group j
+    let i2 ← lift (UScalar.cast .U32 i1)
+    let (_, i3) := p
+    let j1 ← lift (Std.Usize.wrapping_add j 1#usize)
+    let s1 := index_mut_back (i2, i3)
+    snapshot.encode.order_hint_bucket_loop1_loop1 input s1 j1
+  else _root_.Aeneas.Std.Result.ok group
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket]: loop 1:
+    Source: 'src/snapshot/encode.rs', lines 580:4-599:5 -/
+@[rust_loop]
+def snapshot.encode.order_hint_bucket_loop1
+  (input : parse.Input) (entries : Slice (Std.U32 × Std.U32)) (i : Std.Usize)
+  (start : Std.Usize) :
+  Result (Slice (Std.U32 × Std.U32))
+  := do
+  let i1 := Slice.len entries
+  if start < i1
+  then
+    let (low, i2) ← Slice.index_usize entries start
+    let «end» ← lift (Std.Usize.wrapping_add start 1#usize)
+    let end1 ←
+      snapshot.encode.order_hint_bucket_loop1_loop0 input entries i start low
+        «end» low i2
+    let i3 ← lift (Std.Usize.wrapping_add start 1#usize)
+    if end1 > i3
+    then
+      let (group, index_mut_back) ←
+        core.slice.index.Slice.index_mut
+          (core.slice.index.SliceIndexRangeUsizeSlice (Std.U32 × Std.U32))
+          entries { start, «end» := end1 }
+      let group1 ←
+        snapshot.encode.order_hint_bucket_loop1_loop1 input group 0#usize
+      let group2 ←
+        core.slice.Slice.sort_unstable_by_key
+          snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U64
+          core.cmp.OrdU64 group1 ()
+      let group3 ← snapshot.encode.fill_hint_word group2 low
+      let entries1 := index_mut_back group3
+      snapshot.encode.order_hint_bucket_loop1 input entries1 i end1
+    else snapshot.encode.order_hint_bucket_loop1 input entries i end1
+  else _root_.Aeneas.Std.Result.ok entries
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket]:
+    Source: 'src/snapshot/encode.rs', lines 571:0-600:1 -/
+def snapshot.encode.order_hint_bucket
+  (input : parse.Input) (entries : Slice (Std.U32 × Std.U32)) :
+  Result (Slice (Std.U32 × Std.U32))
+  := do
+  let (entries1, i) ←
+    snapshot.encode.order_hint_bucket_loop0 input entries 0#usize
+  let entries2 ←
+    core.slice.Slice.sort_unstable_by_key
+      snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32
+      core.cmp.OrdU32 entries1 ()
+  snapshot.encode.order_hint_bucket_loop1 input entries2 i 0#usize
+
+/-- [leap_kernel::snapshot::encode::packed_hint_key]:
+    Source: 'src/snapshot/encode.rs', lines 559:0-567:1 -/
+def snapshot.encode.packed_hint_key
+  (p : scope_backend.PackedNode) (nodes : Std.U32) (names : Std.U32) :
+  Result (Option Std.U32)
+  := do
+  let pk ← scope_backend.PackedNode.impl.kind p
+  match pk with
+  | scope_backend.PackedKind.Const =>
+    let i ← scope_backend.PackedNode.unary p
+    if i < names
+    then
+      let i1 ← scope_backend.PackedNode.unary p
+      _root_.Aeneas.Std.Result.ok (U32.checked_add nodes i1)
+    else _root_.Aeneas.Std.Result.ok none
+  | scope_backend.PackedKind.App =>
+    let i ← scope_backend.PackedNode.unary p
+    let i1 ← scope_backend.PackedNode.unary p
+    core.bool.Bool.then_some (Decidable.decide (i < nodes)) i1
+  | scope_backend.PackedKind.Lam =>
+    let i ← scope_backend.PackedNode.unary p
+    let i1 ← scope_backend.PackedNode.unary p
+    core.bool.Bool.then_some (Decidable.decide (i < nodes)) i1
+  | scope_backend.PackedKind.Pi =>
+    let i ← scope_backend.PackedNode.unary p
+    let i1 ← scope_backend.PackedNode.unary p
+    core.bool.Bool.then_some (Decidable.decide (i < nodes)) i1
+  | scope_backend.PackedKind.Let =>
+    let i ← scope_backend.PackedNode.unary p
+    let i1 ← scope_backend.PackedNode.unary p
+    core.bool.Bool.then_some (Decidable.decide (i < nodes)) i1
+  | scope_backend.PackedKind.Proj =>
+    let i ← scope_backend.PackedNode.unary p
+    let i1 ← scope_backend.PackedNode.unary p
+    core.bool.Bool.then_some (Decidable.decide (i < nodes)) i1
+  | _ => _root_.Aeneas.Std.Result.ok (U32.checked_add nodes names)
+
+/-- [leap_kernel::snapshot::encode::new_hint_entries]: loop 1:
+    Source: 'src/snapshot/encode.rs', lines 548:8-553:9 -/
+@[rust_loop]
+def snapshot.encode.new_hint_entries_loop0_loop0
   (next : Option Std.U32) (i : parse.Input) (node_count : Std.U32)
-  (name_count : Std.U32)
-  (new_entries : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)) :
-  Result (alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32))
+  (name_count : Std.U32) (new_entries : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
   := do
   match next with
   | none => _root_.Aeneas.Std.Result.ok new_entries
   | some id =>
     let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.t
-    let node ← scope_backend.Storage.unpack_uncached s id
-    let o ← hint_index.key node node_count name_count
+    let i1 ← lift (UScalar.cast .Usize id)
+    let p ← scope_backend.Storage.packed_uncached s i1
+    let o ← snapshot.encode.packed_hint_key p node_count name_count
     let key ← core.option.Option.expect o (toStr "a hinted node of the image")
-    let fp ← verified_node_eq.fingerprint node
-    let new_entries1 ← alloc.vec.Vec.push new_entries (key, fp, id)
+    let new_entries1 ← alloc.vec.Vec.push new_entries (key, id)
     let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref i.t
     let o1 ←
       verified_interner.Interner.get U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
         PairU32U32.Insts.Leap_kernelStoragePageRecord s1.hints.previous id
     let next1 ← core.option.OptionShared0T.copied core.marker.CopyU32 o1
-    snapshot.encode.write_hints_extending_loop0_loop0 next1 i node_count
-      name_count new_entries1
+    snapshot.encode.new_hint_entries_loop0_loop0 next1 i node_count name_count
+      new_entries1
 partial_fixpoint monotonicity by kernel_monotonicity
 
-/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 0:
-    Source: 'src/snapshot/encode.rs', lines 557:4-566:5 -/
+/-- [leap_kernel::snapshot::encode::new_hint_entries]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 546:4-554:5 -/
 @[rust_loop]
-def snapshot.encode.write_hints_extending_loop0
-  (iter : alloc.vec.into_iter.IntoIter (Std.U32 × Std.U32)) (i : parse.Input)
+def snapshot.encode.new_hint_entries_loop0
+  (le : verified_interner.LocalEntries Std.U32 Std.U32) (i : parse.Input)
   (node_count : Std.U32) (name_count : Std.U32)
-  (new_entries : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)) :
-  Result (alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32))
+  (new_entries : alloc.vec.Vec (Std.U32 × Std.U32)) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
   := do
-  let (o, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
+  let (o, heads) ←
+    verified_interner.LocalEntries.next U32.Insts.CoreHashHash core.cmp.EqU32
+      core.marker.CopyU32 core.marker.CopyU32 le
   match o with
   | none => _root_.Aeneas.Std.Result.ok new_entries
   | some p =>
     let (_, head) := p
     let new_entries1 ←
-      snapshot.encode.write_hints_extending_loop0_loop0 (some head) i
-        node_count name_count new_entries
-    snapshot.encode.write_hints_extending_loop0 iter1 i node_count name_count
+      snapshot.encode.new_hint_entries_loop0_loop0 (some head) i node_count
+        name_count new_entries
+    snapshot.encode.new_hint_entries_loop0 heads i node_count name_count
       new_entries1
 partial_fixpoint monotonicity by kernel_monotonicity
 
-/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 2:
-    Source: 'src/snapshot/encode.rs', lines 580:14-580:40 -/
+/-- [leap_kernel::snapshot::encode::new_hint_entries]:
+    Source: 'src/snapshot/encode.rs', lines 543:0-556:1 -/
+def snapshot.encode.new_hint_entries
+  (input : parse.Input) (node_count : Std.U32) (name_count : Std.U32) :
+  Result (alloc.vec.Vec (Std.U32 × Std.U32))
+  := do
+  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
+  let heads ←
+    verified_interner.Interner.local_entries U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash s.hints.heads
+  snapshot.encode.new_hint_entries_loop0 heads input node_count name_count
+    (alloc.vec.Vec.new (Std.U32 × Std.U32))
+
+/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 1:
+    Source: 'src/snapshot/encode.rs', lines 638:14-638:40 -/
 @[rust_loop]
-def snapshot.encode.write_hints_extending_loop1_loop0
-  {W : Type _} (out : flat.writer.Writer W) (i : parse.Input)
+def snapshot.encode.write_hints_extending_loop0_loop0
+  {W : Type _} (out : flat.writer.Writer W) (input : parse.Input)
   (img : flat.Image) (node_count : Std.U32) (name_count : Std.U32)
   (total_keys : Std.U32) (old_nodes : Std.U32) (old_names : Std.U32)
   (old_dir : Slice Std.U32) (old_hints : Slice Std.U32)
-  (new_entries : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32))
-  (written_hints : Std.U32) (ni : Std.Usize) (nk : Std.U32)
-  (iter : core.ops.range.Range Std.U32) (nk1 : Std.U32)
-  (old_bucket : Slice Std.U32) (ni1 : Std.Usize) (i1 : Std.Usize)
-  (i2 : Std.Usize) (i3 : Std.Usize) (i4 : Std.Usize) :
-  Result (parse.Input × Std.Usize)
+  (new_entries : alloc.vec.Vec (Std.U32 × Std.U32)) (written_hints : Std.U32)
+  (ni : Std.Usize) (nk : Std.U32) (iter : core.ops.range.Range Std.U32)
+  (nk1 : Std.U32) (old_bucket : Slice Std.U32) (ni_end : Std.Usize)
+  (i : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize) (i3 : Std.Usize) :
+  Result Std.Usize
   := do
-  let i5 := alloc.vec.Vec.len new_entries
+  let i4 := alloc.vec.Vec.len new_entries
   let s ←
-    if ni1 < i5
+    if ni_end < i4
     then
       do
-      let (i6, _, _) ←
+      let (i5, _) ←
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-          Std.U64 × Std.U32)) new_entries ni1
-      if i6 = nk1
+          Std.U32)) new_entries ni_end
+      if i5 = nk1
       then
-        let ni_end ← lift (Std.Usize.wrapping_add ni1 1#usize)
-        _root_.Aeneas.Std.Result.ok (Sum.inr (out, i, img, node_count,
+        let ni_end1 ← lift (Std.Usize.wrapping_add ni_end 1#usize)
+        _root_.Aeneas.Std.Result.ok (Sum.inr (out, input, img, node_count,
           name_count, total_keys, old_nodes, old_names, old_dir, old_hints,
-          new_entries, written_hints, ni, nk, iter, nk1, old_bucket, ni_end,
-          i1, i2, i3, i4))
+          new_entries, written_hints, ni, nk, iter, nk1, old_bucket, ni_end1,
+          i, i1, i2, i3))
       else _root_.Aeneas.Std.Result.ok (Sum.inl ())
     else _root_.Aeneas.Std.Result.ok (Sum.inl ())
   match s with
-  | Sum.inl _ => _root_.Aeneas.Std.Result.ok (i, ni1)
+  | Sum.inl _ => _root_.Aeneas.Std.Result.ok ni_end
   | Sum.inr t =>
-    let (w, i6, i7, i8, i9, i10, i11, i12, s1, s2, v, i13, i14, i15, r, i16,
-      s3, i17, i18, i19, i20, i21) :=
+    let (w, i5, i6, i7, i8, i9, i10, i11, s1, s2, v, i12, i13, i14, r, i15, s3,
+      i16, i17, i18, i19, i20) :=
       t
-    snapshot.encode.write_hints_extending_loop1_loop0 w i6 i7 i8 i9 i10 i11 i12
-      s1 s2 v i13 i14 i15 r i16 s3 i17 i18 i19 i20 i21
+    snapshot.encode.write_hints_extending_loop0_loop0 w i5 i6 i7 i8 i9 i10 i11
+      s1 s2 v i12 i13 i14 r i15 s3 i16 i17 i18 i19 i20
 partial_fixpoint monotonicity by kernel_monotonicity
 
-/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 1:
-    Source: 'src/snapshot/encode.rs', lines 570:4-602:1 -/
+/-- [leap_kernel::snapshot::encode::write_hints_extending]: loop 0:
+    Source: 'src/snapshot/encode.rs', lines 628:4-664:1 -/
 @[rust_loop]
-def snapshot.encode.write_hints_extending_loop1
+def snapshot.encode.write_hints_extending_loop0
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
   (coreioseekSeekInst : core.io.seek.Seek W)
   (iter : core.ops.range.Range Std.U32) (out : flat.writer.Writer W)
-  (i : parse.Input) (img : flat.Image) (node_count : Std.U32)
+  (input : parse.Input) (img : flat.Image) (node_count : Std.U32)
   (name_count : Std.U32) (total_keys : Std.U32) (old_nodes : Std.U32)
   (old_names : Std.U32) (old_dir : Slice Std.U32) (old_hints : Slice Std.U32)
-  (new_entries : alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32))
-  (written_hints : Std.U32) (ni : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize)
-  (i3 : Std.Usize) (i4 : Std.Usize) :
+  (new_entries : alloc.vec.Vec (Std.U32 × Std.U32)) (written_hints : Std.U32)
+  (ni : Std.Usize) (i : Std.Usize) (i1 : Std.Usize) (i2 : Std.Usize)
+  (i3 : Std.Usize) :
   Result ((core.result.Result Unit core.io.error.Error) × (flat.writer.Writer
     W))
   := do
@@ -128414,40 +128605,43 @@ def snapshot.encode.write_hints_extending_loop1
         _root_.Aeneas.Std.Result.ok (Array.to_slice (Std.Array.empty Std.U32))
       | some ok1 =>
         do
-        let i5 ← lift (UScalar.cast .Usize ok1)
-        let i6 ← Slice.index_usize old_dir i5
-        let lo ← lift (UScalar.cast .Usize i6)
-        let i7 ← lift (UScalar.cast .Usize ok1)
-        let i8 ← lift (Std.Usize.wrapping_add i7 1#usize)
-        let i9 ← Slice.index_usize old_dir i8
-        let hi ← lift (UScalar.cast .Usize i9)
-        let i10 ← lift (Std.Usize.wrapping_mul lo 2#usize)
-        let i11 ← lift (Std.Usize.wrapping_mul hi 2#usize)
+        let i4 ← lift (UScalar.cast .Usize ok1)
+        let i5 ← Slice.index_usize old_dir i4
+        let lo ← lift (UScalar.cast .Usize i5)
+        let i6 ← lift (UScalar.cast .Usize ok1)
+        let i7 ← lift (Std.Usize.wrapping_add i6 1#usize)
+        let i8 ← Slice.index_usize old_dir i7
+        let hi ← lift (UScalar.cast .Usize i8)
+        let i9 ← lift (Std.Usize.wrapping_mul lo 2#usize)
+        let i10 ← lift (Std.Usize.wrapping_mul hi 2#usize)
         core.slice.index.Slice.index
           (core.slice.index.SliceIndexRangeUsizeSlice Std.U32) old_hints
-          { start := i10, «end» := i11 }
-    let (i5, ni_end) ←
-      snapshot.encode.write_hints_extending_loop1_loop0 out i img node_count
-        name_count total_keys old_nodes old_names old_dir old_hints new_entries
-        written_hints ni nk iter1 nk old_bucket ni i1 i2 i3 i4
-    let s ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice (Std.U32
-        × Std.U64 × Std.U32)) new_entries { start := ni, «end» := ni_end }
+          { start := i9, «end» := i10 }
+    let ni_end ←
+      snapshot.encode.write_hints_extending_loop0_loop0 out input img
+        node_count name_count total_keys old_nodes old_names old_dir old_hints
+        new_entries written_hints ni nk iter1 nk old_bucket ni i i1 i2 i3
+    let (bucket, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexRangeUsizeSlice
+        (Std.U32 × Std.U32)) new_entries { start := ni, «end» := ni_end }
+    let bucket1 ← snapshot.encode.order_hint_bucket input bucket
     let (r, out1) ←
       snapshot.encode.write_hint_bucket coreiowriteWriteInst coreioseekSeekInst
-        out i5 old_bucket s written_hints
+        out input old_bucket bucket1 written_hints
     match r with
     | core.result.Result.Ok val =>
-      snapshot.encode.write_hints_extending_loop1 coreiowriteWriteInst
-        coreioseekSeekInst iter1 out1 i5 img node_count name_count total_keys
-        old_nodes old_names old_dir old_hints new_entries val ni_end i1 i2 i3
-        i4
+      let bucket2 ← snapshot.encode.fill_hint_word bucket1 nk
+      let new_entries1 := index_mut_back bucket2
+      snapshot.encode.write_hints_extending_loop0 coreiowriteWriteInst
+        coreioseekSeekInst iter1 out1 input img node_count name_count
+        total_keys old_nodes old_names old_dir old_hints new_entries1 val
+        ni_end i i1 i2 i3
     | core.result.Result.Err e =>
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, out1)
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending]:
-    Source: 'src/snapshot/encode.rs', lines 544:0-602:1 -/
+    Source: 'src/snapshot/encode.rs', lines 612:0-664:1 -/
 def snapshot.encode.write_hints_extending
   {W : Type _} (coreiowriteWriteInst : core.io.write.Write W)
   (coreioseekSeekInst : core.io.seek.Seek W) (out : flat.writer.Writer W)
@@ -128462,32 +128656,22 @@ def snapshot.encode.write_hints_extending
   let old_names ← snapshot.encode.narrow i1
   let old_dir ← flat.Image.u32s img flat.HINT_TABLE
   let old_hints ← flat.Image.u32s img flat.HINTS
-  let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref input.t
-  let v ←
-    verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-      core.clone.CloneU32 PairU32U32.Insts.Leap_kernelStoragePageRecord
-      s.hints.heads
-  let iter ← alloc.vec.IntoIteratorVec.into_iter v
   let new_entries ←
-    snapshot.encode.write_hints_extending_loop0 iter input node_count
-      name_count (alloc.vec.Vec.new (Std.U32 × Std.U64 × Std.U32))
-  let (s1, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut new_entries)
-  let s2 ←
+    snapshot.encode.new_hint_entries input node_count name_count
+  let (s, deref_mut_back) ← lift (alloc.vec.Vec.deref_mut new_entries)
+  let s1 ←
     core.slice.Slice.sort_unstable_by_key
-      (snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
-      coreiowriteWriteInst coreioseekSeekInst) (TupleWVUT.Insts.CoreCmpOrd
-      core.cmp.OrdU32 core.cmp.OrdU32 core.cmp.OrdU64
-      (core.cmp.Reverse.Insts.CoreCmpOrd core.cmp.OrdU32)) s1 ()
-  let new_entries1 := deref_mut_back s2
-  snapshot.encode.write_hints_extending_loop1 coreiowriteWriteInst
+      (snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32
+      coreiowriteWriteInst coreioseekSeekInst) core.cmp.OrdU32 s ()
+  let new_entries1 := deref_mut_back s1
+  snapshot.encode.write_hints_extending_loop0 coreiowriteWriteInst
     coreioseekSeekInst { start := 0#u32, «end» := total_keys } out input img
     node_count name_count total_keys old_nodes old_names old_dir old_hints
     new_entries1 0#u32 0#usize flat.PACKED_NODES flat.NAMES flat.HINT_TABLE
     flat.HINTS
 
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::get_sorted_value_uncached]:
-    Source: 'src/storage/producer.rs', lines 147:4-161:5 -/
+    Source: 'src/storage/producer.rs', lines 123:4-137:5 -/
 def storage.producer.Map.get_sorted_value_uncached
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (_ : storage.StableHash K)
@@ -128518,7 +128702,7 @@ def storage.producer.Map.get_sorted_value_uncached
     _root_.Aeneas.Std.Result.ok (storage.producer.EntryRef.Borrowed t)
 
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{impl core::ops::function::FnMut<(&'_0 (K, leap_kernel::storage::producer::SortedSource), &'_1 (K, leap_kernel::storage::producer::SortedSource)), core::cmp::Ordering> for leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{closure}<K, V>}::call_mut]:
-    Source: 'src/storage/producer.rs', lines 142:22-142:42 -/
+    Source: 'src/storage/producer.rs', lines 118:22-118:42 -/
 def
   storage.producer.Map.sorted_sources_uncached.closure.Insts.CoreOpsFunctionFnMutPairShared0PairKSortedSourceShared1PairKSortedSourceOrdering.call_mut
   {K : Type _} {V : Type _} (_ : core.hash.Hash K) (_ : core.cmp.Eq K) (_ :
@@ -128535,7 +128719,7 @@ def
   _root_.Aeneas.Std.Result.ok (o, c)
 
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{impl core::ops::function::FnOnce<(&'_0 (K, leap_kernel::storage::producer::SortedSource), &'_1 (K, leap_kernel::storage::producer::SortedSource)), core::cmp::Ordering> for leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{closure}<K, V>}::call_once]:
-    Source: 'src/storage/producer.rs', lines 142:22-142:42 -/
+    Source: 'src/storage/producer.rs', lines 118:22-118:42 -/
 def
   storage.producer.Map.sorted_sources_uncached.closure.Insts.CoreOpsFunctionFnOncePairShared0PairKSortedSourceShared1PairKSortedSourceOrdering.call_once
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -128554,7 +128738,7 @@ def
   _root_.Aeneas.Std.Result.ok o
 
 /-- Trait implementation: [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{impl core::ops::function::FnOnce<(&'_0 (K, leap_kernel::storage::producer::SortedSource), &'_1 (K, leap_kernel::storage::producer::SortedSource)), core::cmp::Ordering> for leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{closure}<K, V>}]
-    Source: 'src/storage/producer.rs', lines 142:22-142:42 -/
+    Source: 'src/storage/producer.rs', lines 118:22-118:42 -/
 @[reducible]
 def
   storage.producer.Map.sorted_sources_uncached.closure.Insts.CoreOpsFunctionFnOncePairShared0PairKSortedSourceShared1PairKSortedSourceOrdering
@@ -128572,7 +128756,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{impl core::ops::function::FnMut<(&'_0 (K, leap_kernel::storage::producer::SortedSource), &'_1 (K, leap_kernel::storage::producer::SortedSource)), core::cmp::Ordering> for leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached::{closure}<K, V>}]
-    Source: 'src/storage/producer.rs', lines 142:22-142:42 -/
+    Source: 'src/storage/producer.rs', lines 118:22-118:42 -/
 @[reducible]
 def
   storage.producer.Map.sorted_sources_uncached.closure.Insts.CoreOpsFunctionFnMutPairShared0PairKSortedSourceShared1PairKSortedSourceOrdering
@@ -128594,7 +128778,7 @@ def
 }
 
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached]: loop 0:
-    Source: 'src/storage/producer.rs', lines 130:12-137:13 -/
+    Source: 'src/storage/producer.rs', lines 106:12-113:13 -/
 @[rust_loop]
 def storage.producer.Map.sorted_sources_uncached_loop0
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
@@ -128641,7 +128825,7 @@ def storage.producer.Map.sorted_sources_uncached_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached]: loop 1:
-    Source: 'src/storage/producer.rs', lines 139:8-141:9 -/
+    Source: 'src/storage/producer.rs', lines 115:8-117:9 -/
 @[rust_loop]
 def storage.producer.Map.sorted_sources_uncached_loop1
   {K : Type _} {V : Type _} (corecloneCloneInst : core.clone.Clone K)
@@ -128663,7 +128847,7 @@ def storage.producer.Map.sorted_sources_uncached_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::sorted_sources_uncached]:
-    Source: 'src/storage/producer.rs', lines 122:4-144:5 -/
+    Source: 'src/storage/producer.rs', lines 98:4-120:5 -/
 def storage.producer.Map.sorted_sources_uncached
   {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
   (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K)
@@ -131682,7 +131866,7 @@ def verified_driver.status
   | some error2 => error_ast.Error.exit_code error2
 
 /-- Trait implementation: [leap_kernel::verified_interner::{impl core::default::Default for leap_kernel::verified_interner::Interner<K, V>}]
-    Source: 'src/verified_interner.rs', lines 83:0-87:1 -/
+    Source: 'src/verified_interner.rs', lines 92:0-96:1 -/
 @[reducible]
 def verified_interner.Interner.Insts.CoreDefaultDefault (K : Type _) (V :
   Type _) : core.default.Default (verified_interner.Interner K V) := {

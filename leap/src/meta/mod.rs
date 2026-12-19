@@ -868,6 +868,9 @@ pub struct Opts {
     pub trace_definition_body: bool,
     pub trace_structure: bool,
     pub trace_elab_command: bool,
+    pub trace_elab_do: bool,
+    pub trace_elab_do_step: bool,
+    pub trace_elab_do_match: bool,
     pub pp_macro_stack: bool,
     pub trace_struct_inst: bool,
     pub trace_modify_op: bool,
@@ -961,6 +964,9 @@ impl Default for Opts {
             trace_definition_body: false,
             trace_structure: false,
             trace_elab_command: false,
+            trace_elab_do: false,
+            trace_elab_do_step: false,
+            trace_elab_do_match: false,
             pp_macro_stack: false,
             trace_struct_inst: false,
             trace_modify_op: false,
@@ -1080,6 +1086,9 @@ impl Opts {
             "trace.Elab.definition.body" => self.trace_definition_body = on,
             "trace.Elab.structure" => self.trace_structure = on,
             "trace.Elab.command" => self.trace_elab_command = on,
+            "trace.Elab.do" => self.trace_elab_do = on,
+            "trace.Elab.do.step" => self.trace_elab_do_step = on,
+            "trace.Elab.do.match" => self.trace_elab_do_match = on,
             "pp.macroStack" => self.pp_macro_stack = on,
             "trace.Elab.structure.resolutionOrder" => self.trace_resolution_order = on,
             "genCtorIdx" => self.gen_ctor_idx = on,
@@ -4536,7 +4545,7 @@ impl Meta {
         self.config_stash = [const { None }; 8];
     }
     #[inline]
-    pub(super) fn config_stashable(&self) -> bool {
+    pub(crate) fn config_stashable(&self) -> bool {
         self.zeta_delta_set.is_empty() && self.can_unfold_custom.is_none() && self.zeta_tracked.is_none()
     }
     #[inline]

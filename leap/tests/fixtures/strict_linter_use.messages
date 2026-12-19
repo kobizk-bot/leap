@@ -1,0 +1,109 @@
+6:0-6:26: error: type of theorem `badType` is not a proposition
+  Nat
+6:0-6:26: info: ERR_ONLY_LINTER_SAW_ERROR
+14:4-14:14: error: (kernel) unknown constant 'badType'
+14:0-14:41: info: ERR_ONLY_LINTER_SAW_ERROR
+20:0-20:7: info: COUNTS ok=4 err=2 idx=21
+27:30-29:7: error: unexpected token 'run_cmd'; expected term
+29:0-29:7: info: PARTIAL_COUNTS ok=5 err=2 idx=26
+40:0-40:24: info: HIST=[false, true, false, false, true, false, false, false, false, false, false, false]
+45:0-45:77: error: AddConstAsyncResult.commitConst: constant has level params [u] but expected []
+45:0-45:77: info: ERR_ONLY_LINTER_SAW_ERROR
+55:0-55:10: error: (kernel) unknown constant 'levelsBad'
+55:0-55:10: warning: declaration uses `sorry`
+55:0-55:10: error: (kernel) unknown constant 'levelsBad'
+55:0-55:10: info: ERR_ONLY_LINTER_SAW_ERROR
+71:0-71:21: error: (kernel) unknown constant 'badType'
+71:0-71:21: info: Nat : Type
+71:0-71:21: error: (kernel) unknown constant 'levelsBad'
+71:0-71:21: warning: declaration uses `sorry`
+71:0-71:21: error: (kernel) unknown constant 'levelsBad'
+71:0-71:21: info: ERR_ONLY_LINTER_SAW_ERROR
+71:0-71:21: info: LOGGED_KIND_PRESERVED
+79:0-79:21: info: CHILD_SNAP_TASK
+79:0-79:21: error: (kernel) unknown constant 'badType'
+79:0-79:21: info: ERR_ONLY_LINTER_SAW_ERROR
+82:0-82:14: info: CHILD_BEFORE_AX
+82:0-82:14: error: (kernel) unknown constant 'badType'
+82:0-82:14: info: ERR_ONLY_LINTER_SAW_ERROR
+90:0-90:16: info: LOGGED_KIND_PRESERVED
+93:0-93:13: info: ORDER_A
+93:0-93:13: warning: ORDER_B
+93:0-93:13: info: ORDER_C
+93:0-93:13: info: REPORTED_ORDER=[info:ORDER_A, warn:ORDER_B, info:ORDER_A, info:ORDER_C]
+96:0-96:13: info: CORE_A
+96:0-96:13: error: (kernel) unknown constant 'badType'
+96:0-96:13: info: ERR_ONLY_LINTER_SAW_ERROR
+96:0-96:13: info: REPORTED_ORDER=[info:CORE_A, info:CORE_A, err:(kernel) unknown constant 'badType']
+106:0-106:15: warning: declaration uses `sorry`
+111:2-111:8: error: (kernel) unknown constant 'levelsBad'
+109:8-109:18: warning: declaration uses `sorry`
+109:0-111:28: info: ERR_ONLY_LINTER_SAW_ERROR
+114:0-114:19: info: CHILD_BEFORE_MOVED_AX
+114:0-114:19: error: (kernel) unknown constant 'badType'
+114:0-114:19: info: ERR_ONLY_LINTER_SAW_ERROR
+117:0-117:16: error: (kernel) unknown constant 'badType'
+117:0-117:16: info: ERR_ONLY_LINTER_SAW_ERROR
+124:0-124:13: warning: declaration uses `sorry`
+124:0-124:13: error: (kernel) unknown constant 'levelsBad'
+124:0-124:13: info: ERR_ONLY_LINTER_SAW_ERROR
+130:0-130:13: warning: declaration uses `sorry`
+130:0-130:13: error: (kernel) unknown constant 'levelsBad'
+130:0-130:13: info: ERR_ONLY_LINTER_SAW_ERROR
+134:2-134:30: info: INNER
+133:8-133:18: error: (kernel) unknown constant 'levelsBad'
+133:0-135:17: info: ERR_ONLY_LINTER_SAW_ERROR
+133:0-135:17: info: REPORTED_ORDER=[info:INNER, info:INNER, err:(kernel) unknown constant 'levelsBad']
+139:2-139:33: info: INNERDEF
+138:4-138:17: error: (kernel) unknown constant 'levelsBad'
+138:0-140:17: info: ERR_ONLY_LINTER_SAW_ERROR
+138:0-140:17: info: REPORTED_ORDER=[info:INNERDEF, info:INNERDEF, err:(kernel) unknown constant 'levelsBad']
+148:0-148:15: info: Nat : Type
+148:0-148:15: error: (kernel) unknown constant 'badType'
+148:0-148:15: info: ERR_ONLY_LINTER_SAW_ERROR
+148:0-148:15: info: REPORTED_ORDER=[info:Nat : Type, err:(kernel) unknown constant 'badType']
+158:0-158:17: info: Nat : Type
+158:0-158:17: info: INNER2
+158:0-158:17: error: (kernel) unknown constant 'levelsBad'
+158:0-158:17: info: ERR_ONLY_LINTER_SAW_ERROR
+158:0-158:17: info: REPORTED_ORDER=[info:Nat : Type, info:INNER2, info:INNER2, err:(kernel) unknown constant 'levelsBad']
+169:0-169:19: info: Nat : Type
+169:0-169:19: info: LOGGED_KIND_PRESERVED
+172:0-172:10: info: NEXT
+172:0-172:10: warning: declaration uses `sorry`
+172:0-172:10: error: (kernel) unknown constant 'levelsBad'
+172:0-172:10: info: ERR_ONLY_LINTER_SAW_ERROR
+173:0-173:21: error: OUTER_ERROR
+173:0-173:21: warning: declaration uses `sorry`
+173:0-173:21: info: ERR_ONLY_LINTER_SAW_ERROR
+181:0-181:19: error(lean.unknownIdentifier): Unknown identifier `noSuchThing✝`
+181:0-181:19: error: (kernel) unknown constant 'levelsBad'
+181:0-181:19: info: ERR_ONLY_LINTER_SAW_ERROR
+186:0-186:10: warning: Definition `syncChecked✝` is a proposition; use `theorem` instead of `def`
+
+Note: This linter can be disabled with `set_option linter.defProp false`
+186:0-186:10: error: (kernel) unknown constant 'levelsBad'
+186:0-186:10: warning: declaration uses `sorry`
+186:0-186:10: error: (kernel) unknown constant 'levelsBad'
+196:0-196:19: error: (kernel) unknown constant 'levelsBad'
+196:0-196:19: warning: declaration uses `sorry`
+196:0-196:19: error: (kernel) unknown constant 'levelsBad'
+205:0-205:21: warning: Definition `failingBeforeChild✝` is a proposition; use `theorem` instead of `def`
+
+Note: This linter can be disabled with `set_option linter.defProp false`
+205:0-205:21: error: (kernel) unknown constant 'badType'
+205:0-205:21: info: CHILD_SNAP_TASK
+214:0-214:18: info: INPLACE_SNAP child=true sorry=false kerr=false
+214:0-214:18: info: CHILD_SNAP_TASK
+224:0-224:19: warning: Definition `asyncBadInPlace✝` is a proposition; use `theorem` instead of `def`
+
+Note: This linter can be disabled with `set_option linter.defProp false`
+224:0-224:19: info: INPLACE_SNAP child=true sorry=true kerr=true
+224:0-224:19: info: CHILD_SNAP_TASK
+224:0-224:19: warning: declaration uses `sorry`
+224:0-224:19: error: (kernel) unknown constant 'badType'
+228:0-228:19: info: CHILD_BEFORE_ASYNC_AX
+228:0-228:19: error: (kernel) unknown constant 'badType'
+230:4-230:15: error: (kernel) unknown constant 'badType'
+230:0-230:42: info: ERR_ONLY_LINTER_SAW_ERROR
+233:0-233:7: info: FINAL_COUNTS ok=36 err=21
