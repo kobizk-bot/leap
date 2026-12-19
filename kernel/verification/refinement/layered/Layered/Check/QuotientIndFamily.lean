@@ -502,11 +502,11 @@ private theorem quotient_ind_family_of_inference {W : World} {Δ : Ctx} {nodes :
 /-- A successful `Quot.ind` check selects a constructor of the selected quotient family.
 The sort check types the induction motive applied to `Quot.mk`, so its domain and the
 constructor's result must have the same quotient head. -/
-theorem quotient_ind_checked_family {input output : parse.Input} {d : env.Decl} {family ctor other : U32}
+theorem quotient_ind_checked_family {cfg : limits.Config} {input output : parse.Input} {d : env.Decl} {family ctor other : U32}
     {eq : Option U32} {rows : U32 → Option env.Decl}
     {familyRow ctorRow otherRow : env.Decl}
     {A B C A₁ B₁ A₂ B₂ familyArg1 familyArg2 : RawTerm} {l₁ l₂ : U32} {ctorLevels : List U32}
-    (call : quotient.check_primitive input d (toStr "ind") family ctor eq = .ok (.Ok (), output))
+    (call : quotient.check_primitive cfg input d (toStr "ind") family ctor eq = .ok (.Ok (), output))
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t) (live : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (closed : TermClosed input.t d.ty)

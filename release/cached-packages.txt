@@ -1,0 +1,5 @@
+# The packages whose builds the release server's binary cache holds, for each current release (release/README.md):
+# NAME GIT-URL MODULE NOTE. NAME is the package's name in its lakefile, GIT-URL where Lake clones it from, MODULE the
+# module that imports what the cache should hold (usually the package's root), NOTE a few words on what it is. The
+# package is built at its tag of the release's Lean version, vX.Y.Z.
+mathlib https://github.com/leanprover-community/mathlib4 Mathlib Lean's library of formalized mathematics

@@ -665,7 +665,7 @@ static ZYGOTE_CONST_ARENA: OnceLock<std::sync::Mutex<Result<lean_rt::region::Reg
 fn zygote_const_append(file: &std::fs::File, offset: usize, len: usize) -> Option<&'static [u8]> {
     if crate::build::recovery::in_lane()
         || !crate::elab::lean_meta::is_multi_module_build()
-        || std::env::var_os("LEAP_NO_REGION_PACK").is_some()
+        || crate::elab::lean_meta::region_packs_off()
     {
         return None;
     }
@@ -1315,6 +1315,9 @@ pub struct Env {
     repeated: rustc_hash::FxHashMap<Name, Vec<u32>>,
     /// Local installations kept by the kernel but absent from the declaring module's elaboration environment.
     kernel_only: rustc_hash::FxHashSet<usize>,
+    /// Local installations of asynchronous theorems whose signature was committed and whose `commitConst` was never
+    /// reached: the elaborator has their signature, Lean's `find?` its fallback constant, the kernel nothing.
+    commit_abandoned: rustc_hash::FxHashSet<usize>,
 }
 
 impl Env {
@@ -1357,7 +1360,7 @@ impl Env {
             wf: Default::default(), structural: Default::default(), wf_lazy: Default::default(),
             structural_lazy: Default::default(), lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None,
             revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
-            kernel_only: Default::default() }
+            kernel_only: Default::default(), commit_abandoned: Default::default() }
     }
 
     /// Enable per-lane side caches for lazy decoding after `fork()` so lanes do not CoW inherited zygote slot arrays.
@@ -1504,6 +1507,14 @@ impl Env {
     pub(crate) fn has_kernel_only(&self) -> bool {
         !self.kernel_only.is_empty()
     }
+    pub(crate) fn mark_commit_abandoned(&mut self, i: usize) {
+        self.commit_abandoned.insert(i);
+    }
+
+    pub(crate) fn is_commit_abandoned(&self, i: usize) -> bool {
+        !self.commit_abandoned.is_empty() && self.commit_abandoned.contains(&i)
+    }
+
     #[inline(always)]
     pub(crate) fn kernel_only_len(&self) -> usize {
         self.kernel_only.len()
@@ -2383,6 +2394,215 @@ fn relative(path: &Path, from: &Path) -> std::path::PathBuf {
     from[common..].iter().map(|_| std::path::Component::ParentDir).chain(path[common..].iter().copied()).collect()
 }
 
+/// Raw decoded tables from a lazy dependency snapshot directory, used to extend a base snapshot
+/// with additional workspace modules without re-reading base `.oleap` artifacts.
+pub struct RawLazyDeps {
+    pub env_names: u32,
+    pub stamp: u64,
+    pub modules: Vec<(crate::artifact::Hash, u64, u64)>,
+    pub consts: Vec<(Name, u32, u32, u32)>,
+    pub wf_map: rustc_hash::FxHashMap<Name, (u32, u32, u32)>,
+    pub structural_map: rustc_hash::FxHashMap<Name, (u32, u32, u32)>,
+    pub repeated: Vec<[u32; 2]>,
+    pub const_index: Vec<u32>,
+    pub module_recs: Vec<ModuleRec>,
+}
+
+/// Fallibly read and cross-verify the raw lazy-deps tables of a published snapshot directory `dir`
+/// against `expected_modules` (`(artifact_hash, const_section_offset, const_section_len)` in build order).
+/// Returns `None` if `dir` is not a lazy snapshot or any file is missing, truncated, or inconsistent.
+pub fn try_read_lazy_deps_raw(dir: &Path, expected_modules: &[(crate::artifact::Hash, u64, u64)]) -> Option<RawLazyDeps> {
+    let env_bytes = std::fs::read(dir.join("env.bin")).ok()?;
+    if env_bytes.len() != 24 {
+        return None;
+    }
+    let env_names = u32::from_le_bytes(env_bytes[0..4].try_into().ok()?);
+    // Lazy snapshots write zero levels, level lists, bignats, strs, and kvs.
+    if env_names == 0 || env_bytes[4..24].iter().any(|&b| b != 0) {
+        return None;
+    }
+    let stamp_bytes = std::fs::read(dir.join("stamp.bin")).ok()?;
+    let stamp = u64::from_le_bytes(stamp_bytes.try_into().ok()?);
+    let const_index_bytes = std::fs::read(dir.join("const_index.bin")).ok()?;
+    if const_index_bytes.len() % 4 != 0 || const_index_bytes.len() / 4 > env_names as usize {
+        return None;
+    }
+    let mut const_index = vec![0u32; const_index_bytes.len() / 4];
+    bytemuck::cast_slice_mut::<u32, u8>(&mut const_index).copy_from_slice(&const_index_bytes);
+
+    let mod_recs_bytes = std::fs::read(dir.join("modules.bin")).ok()?;
+    let rec_sz = std::mem::size_of::<ModuleRec>();
+    if mod_recs_bytes.len() % rec_sz != 0 || mod_recs_bytes.len() / rec_sz != expected_modules.len() {
+        return None;
+    }
+    let mut module_recs = vec![ModuleRec { hash: 0, bounds: [0; 8] }; mod_recs_bytes.len() / rec_sz];
+    bytemuck::cast_slice_mut::<ModuleRec, u8>(&mut module_recs).copy_from_slice(&mod_recs_bytes);
+
+    let data = std::fs::read(dir.join(LAZY_DEPS_FILE)).ok()?;
+    if data.len() < 8 || &data[..8] != LAZY_DEPS_MAGIC {
+        return None;
+    }
+    let mut pos = 8usize;
+    let take = |pos: &mut usize, n: usize| -> Option<&[u8]> {
+        let end = pos.checked_add(n)?;
+        let slice = data.get(*pos..end)?;
+        *pos = end;
+        Some(slice)
+    };
+    let take_u32 = |pos: &mut usize| -> Option<u32> {
+        Some(u32::from_le_bytes(take(pos, 4)?.try_into().ok()?))
+    };
+    let take_u64 = |pos: &mut usize| -> Option<u64> {
+        Some(u64::from_le_bytes(take(pos, 8)?.try_into().ok()?))
+    };
+    let check_fit = |pos: usize, count: usize, elem_bytes: usize| -> Option<()> {
+        let need = count.checked_mul(elem_bytes)?;
+        (need <= data.len().saturating_sub(pos)).then_some(())
+    };
+    let fb_len = take_u32(&mut pos)? as usize;
+    let _ = std::str::from_utf8(take(&mut pos, fb_len)?).ok()?;
+    let n_mods = take_u32(&mut pos)? as usize;
+    if n_mods != expected_modules.len() {
+        return None;
+    }
+    check_fit(pos, n_mods, 48)?;
+    let mut modules = Vec::with_capacity(n_mods);
+    for &(expected_hash, expected_off, expected_len) in expected_modules {
+        let hash: crate::artifact::Hash = take(&mut pos, 32)?.try_into().ok()?;
+        let offset = take_u64(&mut pos)?;
+        let len = take_u64(&mut pos)?;
+        if hash != expected_hash
+            || offset != expected_off
+            || len != expected_len
+            || offset.checked_add(len).is_none()
+            || usize::try_from(offset).is_err()
+            || usize::try_from(len).is_err()
+        {
+            return None;
+        }
+        modules.push((hash, offset, len));
+    }
+    let n_consts = take_u32(&mut pos)? as usize;
+    check_fit(pos, n_consts, 16)?;
+    let mut consts = Vec::with_capacity(n_consts);
+    for _ in 0..n_consts {
+        let name = Name(take_u32(&mut pos)?);
+        let mod_idx = take_u32(&mut pos)?;
+        let const_idx = take_u32(&mut pos)?;
+        let lparams = take_u32(&mut pos)?;
+        if name.0 >= env_names || (mod_idx as usize) >= n_mods {
+            return None;
+        }
+        consts.push((name, mod_idx, const_idx, lparams));
+    }
+    let n_wf = take_u32(&mut pos)? as usize;
+    check_fit(pos, n_wf, 16)?;
+    let mut wf_map = rustc_hash::FxHashMap::with_capacity_and_hasher(n_wf, Default::default());
+    let mut wf_seen = rustc_hash::FxHashSet::with_capacity_and_hasher(n_wf, Default::default());
+    for _ in 0..n_wf {
+        let name = Name(take_u32(&mut pos)?);
+        let mod_idx = take_u32(&mut pos)?;
+        let wf_idx = take_u32(&mut pos)?;
+        let owner = take_u32(&mut pos)?;
+        if name.0 >= env_names
+            || (mod_idx as usize) >= n_mods
+            || owner != mod_idx
+            || !wf_seen.insert((mod_idx, wf_idx))
+            || wf_map.insert(name, (mod_idx, wf_idx, owner)).is_some()
+        {
+            return None;
+        }
+    }
+    let n_struct = take_u32(&mut pos)? as usize;
+    check_fit(pos, n_struct, 16)?;
+    let mut structural_map = rustc_hash::FxHashMap::with_capacity_and_hasher(n_struct, Default::default());
+    let mut struct_seen = rustc_hash::FxHashSet::with_capacity_and_hasher(n_struct, Default::default());
+    for _ in 0..n_struct {
+        let name = Name(take_u32(&mut pos)?);
+        let mod_idx = take_u32(&mut pos)?;
+        let struct_idx = take_u32(&mut pos)?;
+        let owner = take_u32(&mut pos)?;
+        if name.0 >= env_names
+            || (mod_idx as usize) >= n_mods
+            || owner != mod_idx
+            || !struct_seen.insert((mod_idx, struct_idx))
+            || structural_map.insert(name, (mod_idx, struct_idx, owner)).is_some()
+        {
+            return None;
+        }
+    }
+    let n_rep = take_u32(&mut pos)? as usize;
+    check_fit(pos, n_rep, 8)?;
+    let mut repeated = Vec::with_capacity(n_rep);
+    for _ in 0..n_rep {
+        let prev = take_u32(&mut pos)?;
+        let next = take_u32(&mut pos)?;
+        if prev >= next || (next as usize) >= n_consts {
+            return None;
+        }
+        repeated.push([prev, next]);
+    }
+    if pos != data.len() {
+        return None;
+    }
+
+    // Validate module boundaries (`module_recs`) and per-module constant ownership/ordering.
+    let mut mod_start = 0usize;
+    for (k, rec) in module_recs.iter().enumerate() {
+        if rec.bounds[..7].iter().any(|&b| b != 0) {
+            return None;
+        }
+        let mod_end = rec.bounds[7] as usize;
+        if mod_end < mod_start || mod_end > n_consts {
+            return None;
+        }
+        for (local_i, &(_, mod_idx, const_idx, _)) in consts[mod_start..mod_end].iter().enumerate() {
+            if mod_idx as usize != k || const_idx as usize != local_i {
+                return None;
+            }
+        }
+        mod_start = mod_end;
+    }
+    if mod_start != n_consts {
+        return None;
+    }
+
+    // Cross-verify `const_index` and `repeated` exactly against `consts` in one linear pass so
+    // corrupt or swapped constant-index rows cannot survive into a newly sealed snapshot.
+    let expected_ci_len = consts.iter().map(|&(n, ..)| n.0 as usize + 1).max().unwrap_or(0);
+    if const_index.len() != expected_ci_len {
+        return None;
+    }
+    let mut expected_ci = vec![u32::MAX; expected_ci_len];
+    let mut rep_cursor = 0usize;
+    for (idx, &(name, ..)) in consts.iter().enumerate() {
+        let slot = &mut expected_ci[name.0 as usize];
+        let prev = *slot;
+        if prev != u32::MAX {
+            if repeated.get(rep_cursor) != Some(&[prev, idx as u32]) {
+                return None;
+            }
+            rep_cursor += 1;
+        }
+        *slot = idx as u32;
+    }
+    if rep_cursor != repeated.len() || expected_ci != const_index {
+        return None;
+    }
+
+    Some(RawLazyDeps {
+        env_names,
+        stamp,
+        modules,
+        consts,
+        wf_map,
+        structural_map,
+        repeated,
+        const_index,
+        module_recs,
+    })
+}
+
 fn read_lazy_deps(
     path: &Path,
     artifacts_dir: Option<&Path>,
@@ -2493,7 +2713,7 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
         mapped, index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
         structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
         structural_lazy, lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
-        revision: 0, last_walk: None, repeated, kernel_only: Default::default() };
+        revision: 0, last_walk: None, repeated, kernel_only: Default::default(), commit_abandoned: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0, aliased_root_events: Vec::new() }, env, stamp)
 }
 
@@ -2985,5 +3205,82 @@ mod structural_source_tests {
         assert_eq!(lc.name_at(eager_idx), Name(999_999));
         assert_eq!(lc.lparam_count(eager_idx), 300);
         assert_eq!(lc.meta_at(eager_idx).source(), (u32::MAX, 0));
+    }
+}
+
+#[cfg(test)]
+mod lazy_deps_raw_tests {
+    use super::*;
+
+    #[test]
+    fn try_read_lazy_deps_raw_rejects_swapped_const_index_bad_bounds_and_huge_counts() {
+        let dir = std::env::temp_dir().join(format!("leap-lazy-raw-val-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let snap = dir.join("snap");
+        let arts = dir.join("arts");
+        std::fs::create_dir_all(&snap).unwrap();
+        std::fs::create_dir_all(&arts).unwrap();
+
+        let mut names = Names::new();
+        let na = names.of("A");
+        let nb = names.of("B");
+        let env_names = names.len() as u32;
+        let h0 = [0x11u8; 32];
+        let h1 = [0x22u8; 32];
+        let modules = [(h0, 16u64, 64u64), (h1, 16u64, 64u64)];
+        let consts = [(na, 0u32, 0u32, 0u32), (nb, 1, 0, 0), (na, 1, 1, 0)];
+        let mut const_index = vec![u32::MAX; env_names as usize];
+        const_index[na.0 as usize] = 2;
+        const_index[nb.0 as usize] = 1;
+        let max_ci = consts.iter().map(|&(n, ..)| n.0 as usize + 1).max().unwrap();
+        const_index.truncate(max_ci);
+        let module_recs = [
+            ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, 1] },
+            ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, 3] },
+        ];
+        let repeated = [[0u32, 2u32]];
+        let spec = LazyDepsSpec {
+            fallback_artifacts_dir: &arts,
+            modules: &modules,
+            consts: &consts,
+            wf_lazy: &[(na, 0, 0, 0)],
+            structural_lazy: &[(nb, 1, 0, 1)],
+            const_index: &const_index,
+            module_recs: &module_recs,
+            repeated: &repeated,
+            modules_txt: "M0\nM1\n",
+            imports_txt: "\n0\n",
+            visibility_jsonl: "{\"module\":false}\n{\"module\":false}\n",
+            export_format: "test\n",
+        };
+        save_lazy_deps(&snap, &names, env_names, &spec).unwrap();
+
+        // Valid snapshot succeeds.
+        assert!(try_read_lazy_deps_raw(&snap, &modules).is_some());
+        // Wrong module hashes or shifted artifact offset/len fail.
+        assert!(try_read_lazy_deps_raw(&snap, &[(h1, 16, 64), (h0, 16, 64)]).is_none());
+        assert!(try_read_lazy_deps_raw(&snap, &[(h0, 24, 64), (h1, 16, 64)]).is_none());
+        assert!(try_read_lazy_deps_raw(&snap, &[(h0, 16, 128), (h1, 16, 64)]).is_none());
+
+        // Same-size swapped const_index pointing A at B must fail.
+        let mut swapped = const_index.clone();
+        swapped[na.0 as usize] = 1;
+        swapped[nb.0 as usize] = 2;
+        std::fs::write(snap.join("const_index.bin"), bytemuck::cast_slice(&swapped)).unwrap();
+        assert!(try_read_lazy_deps_raw(&snap, &modules).is_none());
+        std::fs::write(snap.join("const_index.bin"), bytemuck::cast_slice(&const_index)).unwrap();
+        assert!(try_read_lazy_deps_raw(&snap, &modules).is_some());
+
+        // Huge n_consts count exceeding remaining bytes must fail cleanly without OOM/panic.
+        let orig_ld = std::fs::read(snap.join(LAZY_DEPS_FILE)).unwrap();
+        let mut bad_ld = orig_ld.clone();
+        let fb_len = u32::from_le_bytes(bad_ld[8..12].try_into().unwrap()) as usize;
+        let nc_off = 12 + fb_len + 4 + 2 * 48;
+        bad_ld[nc_off..nc_off + 4].copy_from_slice(&0x7fff_ffffu32.to_le_bytes());
+        std::fs::write(snap.join(LAZY_DEPS_FILE), &bad_ld).unwrap();
+        assert!(try_read_lazy_deps_raw(&snap, &modules).is_none());
+        std::fs::write(snap.join(LAZY_DEPS_FILE), &orig_ld).unwrap();
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

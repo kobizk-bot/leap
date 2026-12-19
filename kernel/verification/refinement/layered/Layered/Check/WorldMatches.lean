@@ -98,10 +98,10 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
 /-- Engine construction reads its packed and extra overlays from the frozen store it is given and its
 declaration metadata from the environment's checking cache, and keeps native entries exactly on a
 matching verdict key. -/
-theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+theorem engine_new_overlay_fields {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {frozen : Option term.Frozen} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
-    (h : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
+    (h : nbe.Engine.new cfg t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok en.known ∧
       en.packed.val = frozen.elim ([] : List _) (fun f => (alloc.sync.Arc.deref f.packed).values.val) ∧
       en.extra.val = frozen.elim ([] : List _) (fun f => (alloc.sync.Arc.deref f.extra).values.val) ∧
@@ -155,7 +155,7 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
   obtain ⟨o1, ho1, hk⟩ := bind_eq_ok hk
   obtain ⟨s8, hs8, hk⟩ := bind_eq_ok hk
   obtain ⟨s9, hs9, hk⟩ := bind_eq_ok hk
-  iterate 4 obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  iterate 7 obtain ⟨_, _, hk⟩ := bind_eq_ok hk
   cases Result.ok_injective hk
   subst hf1 he2 hc2
   simp only [lift] at hs4 hs6 hs8 hs9
@@ -226,11 +226,11 @@ theorem engine_new_overlay_fields {t : term.Terms} {ev : env.Environment} {ctx :
         simp [hdm, alloc.sync.Arc.deref, core.option.Option.unwrap_or, alloc.vec.Vec.deref]
 
 /-- The declaration metadata read by `Engine::new` agrees with the environment's declaration map. -/
-theorem engine_new_declMetaAgrees {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
+theorem engine_new_declMetaAgrees {cfg : limits.Config} {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
     {ctx : synthetic.Context} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine} {rows : U32 → Option env.Decl} (hrows : EnvRows ev rows)
     (hquot : ∀ n d q, rows n = some d → d.kind = .Quot q → ∃ x, StdModel.strOfString q = Result.ok x)
-    (hnew : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
+    (hnew : nbe.Engine.new cfg t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
     DeclMetaAgrees en.decl_meta en.env := by
   have fields := engine_new_overlay_fields hnew
   have envEq := fields.2.1

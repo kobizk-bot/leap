@@ -6,7 +6,7 @@ import Lean
 # Automated `t`/`env`/`context`/`s.u` Frame & `EvalTransferWF` Preservation (`EvalPollSimWF`)
 
 Proves `TEUCFrame t₀ env₀ ctx₀` (exact preservation of `t = t₀`, `env = env₀`, `context = ctx₀`,
-and `ArenaWF s.u.levels ∧ LevelMapFlatOK s.u`) across all 105 pure/external helpers of `L014_0`.
+and `ArenaWF s.u.levels ∧ LevelMapFlatOK s.u`) across the pure/external helpers of `L014_0`.
 Paired with `StaticTransferWF t₀ env₀`, this immediately yields `EvalTransferWF en' ∧ EngineStepFrame en en'`.
 -/
 
@@ -668,9 +668,29 @@ elab "derive_teuc_wf " fnIdent:ident : command => liftTermElabM do
     value := thmVal
   })
 
-/-! ### 4. All 105 transitive `Engine` / `Store` / `Budget` helpers in topological order -/
+/-! ### 4. The transitive `Engine` / `Store` / `Budget` helpers in topological order -/
 
--- Deriving `t`/`env`/`context`/`s.u` frame & WF preservation across all 105 pure/external helpers.
+-- Deriving `t`/`env`/`context`/`s.u` frame & WF preservation across the pure/external helpers.
+derive_teuc_wf Kernel.nbe.region.Engine.insert_nat_id
+derive_teuc_wf Kernel.nbe.region.Engine.insert_head
+derive_teuc_wf Kernel.nbe.region.Engine.set_whnf
+derive_teuc_wf Kernel.nbe.region.Engine.set_red
+derive_teuc_wf Kernel.nbe.region.Engine.insert_literal
+derive_teuc_wf Kernel.nbe.region.Engine.insert_subst_id
+derive_teuc_wf Kernel.nbe.region.Engine.insert_var
+derive_teuc_wf Kernel.nbe.region.Engine.insert_sort
+derive_teuc_wf Kernel.nbe.region.Engine.insert_eval_region
+derive_teuc_wf Kernel.nbe.region.Engine.insert_closure
+derive_teuc_wf Kernel.nbe.region.Engine.insert_unfolded
+derive_teuc_wf Kernel.nbe.Store.record_congruence
+derive_teuc_wf Kernel.nbe.region.Engine.record_congruence_region
+derive_teuc_wf Kernel.nbe.region.Engine.insert_conv_verdict
+derive_teuc_wf Kernel.nbe.region.Engine.insert_prop
+derive_teuc_wf Kernel.nbe.region.Engine.insert_checked
+derive_teuc_wf Kernel.nbe.region.Engine.insert_type
+derive_teuc_wf Kernel.nbe.region.Engine.insert_infer
+derive_teuc_wf Kernel.nbe.region.Engine.record_expensive_whnf
+
 derive_teuc_wf Kernel.nbe.Engine.absent_arguments_loop0
 derive_teuc_wf Kernel.nbe.Engine.absent_arguments_loop1
 derive_teuc_wf Kernel.nbe.Engine.absent_arguments
@@ -696,7 +716,11 @@ derive_teuc_wf Kernel.nbe.Engine.collect_values_slice_loop0_loop1
 derive_teuc_wf Kernel.nbe.Engine.collect_values_slice_loop0
 derive_teuc_wf Kernel.nbe.Engine.collect_values_slice
 derive_teuc_wf Kernel.nbe.Engine.fail_lookup
+derive_teuc_wf Kernel.nbe.Engine.intern_frame_one_inner
+derive_teuc_wf Kernel.nbe.Engine.intern_frame_one_scratch
 derive_teuc_wf Kernel.nbe.Engine.intern_frame_one
+derive_teuc_wf Kernel.nbe.Engine.intern_frame_inner
+derive_teuc_wf Kernel.nbe.Engine.intern_frame_scratch
 derive_teuc_wf Kernel.nbe.Engine.intern_frame
 derive_teuc_wf Kernel.nbe.Engine.lookup
 derive_teuc_wf Kernel.nbe.Engine.prune
@@ -726,7 +750,11 @@ derive_teuc_wf Kernel.nbe.Engine.levels_eq_loop
 derive_teuc_wf Kernel.nbe.Engine.levels_eq
 derive_teuc_wf Kernel.nbe.Engine.nat
 derive_teuc_wf Kernel.nbe.Engine.literal
+derive_teuc_wf Kernel.nbe.Engine.neutral_apply_head_inner
+derive_teuc_wf Kernel.nbe.Engine.neutral_apply_head_scratch
 derive_teuc_wf Kernel.nbe.Engine.neutral_apply_head
+derive_teuc_wf Kernel.nbe.Engine.neutral_apply_slice_inner
+derive_teuc_wf Kernel.nbe.Engine.neutral_apply_slice_scratch
 derive_teuc_wf Kernel.nbe.Engine.neutral_apply_slice
 derive_teuc_wf Kernel.nbe.diagnostic.Engine.diagnostic_state
 derive_teuc_wf Kernel.nbe.diagnostic.Engine.diagnostic'
@@ -746,8 +774,10 @@ derive_teuc_wf Kernel.nbe.Engine.can_reclaim
 derive_teuc_wf Kernel.nbe.Engine.closed_loop_loop
 derive_teuc_wf Kernel.nbe.Engine.closed_loop
 derive_teuc_wf Kernel.nbe.Engine.closed
-derive_teuc_wf Kernel.nbe.Engine.conv_loop1
-derive_teuc_wf Kernel.nbe.Engine.extend_loop
+derive_teuc_wf Kernel.nbe.Engine.conv_loop
+derive_teuc_wf Kernel.nbe.Engine.extend_inner_loop
+derive_teuc_wf Kernel.nbe.Engine.extend_inner
+derive_teuc_wf Kernel.nbe.Engine.extend_scratch
 derive_teuc_wf Kernel.nbe.Engine.extend
 derive_teuc_wf Kernel.nbe.Engine.eval_lam_args_loop0_loop0
 derive_teuc_wf Kernel.nbe.Engine.eval_under_args_mut_loop
@@ -769,6 +799,7 @@ derive_teuc_wf Kernel.nbe.Engine.prune_pushed
 derive_teuc_wf Kernel.nbe.Engine.sort
 derive_teuc_wf Kernel.nbe.Engine.take_error_if_msg
 derive_teuc_wf Kernel.nbe.Engine.value_type_expected
+derive_teuc_wf Kernel.nbe.Engine.whnf_walk_loop0
 derive_teuc_wf Kernel.nbe.Engine.whnf_walk_loop1
 derive_teuc_wf Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_teuc_wf Kernel.nbe.diagnostic.Engine.binder_failure
@@ -776,5 +807,28 @@ derive_teuc_wf Kernel.nbe.diagnostic.Engine.replace_invalid_proj
 derive_teuc_wf Kernel.nbe.diagnostic.Engine.source_binder
 derive_teuc_wf Kernel.nbe.reduction.ReductionCheckpoint.new
 derive_teuc_wf Kernel.nbe.reduction.ReductionCheckpoint.restore
+
+derive_teuc_wf Kernel.nbe.region.Engine.truncate_to_frame
+derive_teuc_wf Kernel.nbe.region.Engine.exit_conv_region_loop
+derive_teuc_wf Kernel.nbe.region.Engine.exit_conv_region
+derive_teuc_wf Kernel.nbe.region.Engine.stamp_region_whnf_on_exit
+derive_teuc_wf Kernel.nbe.region.Engine.set_domain
+derive_teuc_wf Kernel.nbe.region.Engine.reinstall_plan_loop0_loop0
+derive_teuc_wf Kernel.nbe.region.Engine.reinstall_plan_loop0
+derive_teuc_wf Kernel.nbe.region.Engine.reinstall_plan_loop1
+derive_teuc_wf Kernel.nbe.region.Engine.reinstall_plan
+derive_teuc_wf Kernel.nbe.region.Engine.transfer_region_loop2
+derive_teuc_wf Kernel.nbe.region.Engine.transfer_region_loop3
+derive_teuc_wf Kernel.nbe.region.Engine.transfer_region_loop4
+derive_teuc_wf Kernel.nbe.region.Engine.transfer_region
+derive_teuc_wf Kernel.nbe.region.Engine.exit_whnf_region_loop0
+derive_teuc_wf Kernel.nbe.region.Engine.exit_whnf_region_loop1
+derive_teuc_wf Kernel.nbe.region.Engine.exit_whnf_region
+derive_teuc_wf Kernel.nbe.region.Engine.checkpoint_region
+derive_teuc_wf Kernel.nbe.region.Engine.open_region
+derive_teuc_wf Kernel.nbe.region.Engine.maybe_open_region
+derive_teuc_wf Kernel.nbe.Engine.whnf_walk_inner_loop0_loop0
+derive_teuc_wf Kernel.nbe.Engine.conv_inner_loop0_loop0
+
 
 end Layered.Stateful.EvalPollSim.WF

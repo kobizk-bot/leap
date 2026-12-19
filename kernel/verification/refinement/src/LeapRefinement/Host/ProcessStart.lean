@@ -21,12 +21,14 @@ namespace Leap.Host.Occurrence
 /-- A lane's thread-local state when the lane starts: default limits, no scope guard. -/
 def ThreadLocal.initial (p : Nat) : ThreadLocal p := ⟨ScopedLimits.initial p, []⟩
 
-/-- A lane's initial limits are the kernel's `Limits::none()` (`limits.rs`): unbounded heartbeats and no
-recursion-depth limit (its cancel token is the flag that never fires, `.never`). -/
+/-- A lane's initial scoped limits are those of the kernel's `Limits::none()` (`limits.rs`): unbounded heartbeats and
+no recursion-depth limit (its cancel token is the flag that never fires, `.never`). The `config` field is not scoped:
+`DECLARING`'s initializer takes it from the process. -/
 theorem ScopedLimits.initial_none {p : Nat} {l : Kernel.limits.Limits}
     (h : Kernel.limits.Limits.none = Aeneas.Std.Result.ok l) :
     (ScopedLimits.initial p).heartbeats = l.heartbeats ∧ (ScopedLimits.initial p).depth = l.max_rec_depth := by
   unfold Kernel.limits.Limits.none at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   cases Aeneas.Std.Result.ok_injective h
   exact ⟨rfl, rfl⟩

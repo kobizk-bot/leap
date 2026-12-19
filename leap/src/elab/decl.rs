@@ -490,6 +490,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn install_queued_aux(&mut self, d: &AuxDecl) {
+        self.note_decl_kernel(d.name);
         self.note_added(d.name);
         if self.async_proof {
             self.branch_decls.insert(d.name);
@@ -617,13 +618,18 @@ impl<C: Core> Elab<C> {
         let saved_transparency = self.m.transparency();
         self.m.set_transparency(crate::meta::Transparency::Default);
         let hb = self.m.enter_realization_heartbeats();
-        let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
+        let mut r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
         self.m.leave_realization_heartbeats(hb);
         self.m.set_transparency(saved_transparency);
         self.info.enabled = info_enabled;
         self.in_imported_realization = prev_imp;
         if imported_owner {
             self.realization_local_consts = prev_local;
+        }
+        if fresh && r.is_ok()
+            && let Err(x) = self.commit_realization_aux(&start)
+        {
+            r = Err(x);
         }
         self.branch_realized = saved_branch;
         self.realization_matcher_skip = prev_mskip;
@@ -888,8 +894,12 @@ impl<C: Core> Elab<C> {
         let name = axiom.name;
         if decls.len() == 1 {
             let (c, export) = decls.into_iter().next().expect("one declaration");
-            self.publish_lean_const(c, export, limits.check_limit())?;
-            self.keep_refused_kernel_form(axiom);
+            let mut axiom = axiom;
+            axiom.ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
+            self.publish_lean_const_held(c, export, limits.check_limit(), axiom.clone())?;
+            let published = self.effects.consts.iter_mut().rfind(|c| c.name == name).expect("the published declaration's entry");
+            *published = axiom;
+            self.refused_consts.push(name);
         } else {
             self.publish_lean_const(axiom, crate::modules::Exported::AsIs, limits.check_limit())?;
         }
@@ -1033,10 +1043,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `evalPrio`: the priority `stx` with its macros expanded (`expandMacros`, which records them), a numeral.
-    pub(super) fn priority(&mut self, stx: &Syntax) -> R<u32> {
+    pub(super) fn priority<T: num_traits::Num>(&mut self, stx: &Syntax) -> R<T> {
         let e = self.expand_term_macros(stx)?;
-        let value = (e.kind() == self.k.num).then(|| e.arg(0).atom_val().and_then(super::syntax_cmds::decode_nat_lit)).flatten();
-        match value.and_then(|v| u32::try_from(v).ok()) {
+        let value = (e.kind() == self.k.num).then(|| e.arg(0).atom_val().and_then(super::syntax_cmds::decode_numeral)).flatten();
+        match value {
             Some(v) => Ok(v),
             None => self.with_ref(&e, |_| err("unexpected priority")),
         }
@@ -1139,7 +1149,10 @@ impl<C: Core> Elab<C> {
             let global = additions.iter().find(|a| !a.arg(0).has_atom("local"));
             for ident in &idents {
                 let decl = self.attribute_target(ident)?;
+                let before = self.aux_decls.len();
                 self.realize_reserved(decl)?;
+                self.commit_aux_since(before)?;
+                self.publish_pending_entries();
                 // `elabAttr`: the declaration is a dependency, exported unless it is private or every attribute local.
                 let exporting = !self.m.st_ref().names.is_private(decl) && global.is_some();
                 self.with_exporting(exporting, |me| me.record_extra_mod_use_from_decl(decl, false))?;
@@ -1175,9 +1188,9 @@ impl<C: Core> Elab<C> {
             let red = match name.as_str() {
                 "instance" => {
                     if local {
-                        let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
+                        let prio = self.instance_priority(&attr)?;
                         for &n in targets.iter().flatten() {
-                            self.scope_instance_event(crate::info::InstanceScopeAction::Local(n, prio));
+                            self.scope_instance_event(crate::info::InstanceScopeAction::Local(n, prio.clone()));
                         }
                     }
                     continue;
@@ -1205,47 +1218,41 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx`.
-    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) {
+    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx` in the empty local context.
+    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) -> R<()> {
         if !self.info.enabled {
-            return;
+            return Ok(());
         }
-        let Some(k) = self.m.find(c) else { return };
+        let Some(k) = self.m.find(c) else {
+            return self.with_ref(stx, |me| Err(Ex::error(me.unknown_constant(c))));
+        };
         let lparams = k.lparams.clone();
         let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let e = self.m.st().cnst(c, &us);
-        self.add_term_info(stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+        self.add_term_info(stx, e, None, Some(crate::meta::Ctx::default()), super::info_tree::Elaborator::Anonymous, false);
+        Ok(())
     }
 
-    /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos` (its preresolved
-    /// constants, else the global constants it resolves to without field projections), else a builtin simproc of
+    /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos`, else a builtin simproc of
     /// that name (so that `attribute [-simp]` can disable one), else `throwUnknownConstantAt`; then
     /// `ensureNonAmbiguous`.
     fn attribute_target(&mut self, ident: &Syntax) -> R<Name> {
-        let n = ident.ident_name().expect("an identifier");
-        let pre: Vec<Name> = ident.pre().iter().filter_map(|p| match p {
-            crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
-            _ => None,
-        }).collect();
-        let decls = if pre.is_empty() {
-            self.resolve_global(n).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(d, _)| d).collect()
-        } else {
-            pre
-        };
-        let decls = if !decls.is_empty() {
-            // `realizeGlobalConstWithInfos`' `addConstInfo` for each.
+        let decls = match self.realize_global_const(ident).and_then(|decls| {
             for &d in &decls {
-                self.add_const_info(ident, d);
+                self.add_const_info(ident, d)?;
             }
-            decls
-        } else {
-            let name = self.m.st().names.erase_macro_scopes(n);
-            if !self.is_simproc_decl(name)? {
-                let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() };
-                return self.with_ref(ident, |me| Err(Ex::error(me.structured_message(text, msg))));
+            Ok(decls)
+        }) {
+            Ok(decls) => decls,
+            Err(ex) if !ex.is_error() => return Err(ex),
+            Err(_) => {
+                let n = ident.ident_name().unwrap_or(Name::ANON);
+                let name = self.m.st().names.erase_macro_scopes(n);
+                if !self.is_builtin_simproc_decl(name) {
+                    return self.with_ref(ident, |me| Err(Ex::error(me.unknown_constant(name))));
+                }
+                vec![name]
             }
-            vec![name]
         };
         match decls[..] {
             [d] => Ok(d),
@@ -1955,19 +1962,33 @@ impl<C: Core> Elab<C> {
         let fork = self.m.opts().elab_async && self.restrict_theorem_section_vars(kind)
             && !self.m.st_ref().ex.has_any_mvar(header_now);
         let signature = if fork {
-            let included = used_for_thm.as_ref().expect("an async theorem has header section variables");
-            let vars: Vec<u32> = var_ids.iter().copied().filter(|x| included.contains(x)).collect();
-            let ty = self.m.mk_binding(false, &vars, header, false)?;
-            let ty = self.level_mvar_to_param(ty, false);
-            let scope_univs = self.scope_level_names.clone();
-            let lparams = self.sort_level_params(&scope_univs, &user_univs, &[ty])?;
-            // Lean commits the closed, cleaned signature on the command before starting the proof snapshot.
-            let ty = if self.m.opts().cleanup_let_to_have {
-                self.with_ref(decl_id, |me| me.m.let_to_have(ty))?
-            } else {
-                ty
-            };
-            Some((lparams, ty))
+            let export = self.async_theorem_export(decl_name);
+            let committed = (|| {
+                let included = used_for_thm.as_ref().expect("an async theorem has header section variables");
+                let vars: Vec<u32> = var_ids.iter().copied().filter(|x| included.contains(x)).collect();
+                let ty = self.m.mk_binding(false, &vars, header, false)?;
+                let ty = self.level_mvar_to_param(ty, false);
+                let scope_univs = self.scope_level_names.clone();
+                let lparams = self.sort_level_params(&scope_univs, &user_univs, &[ty])?;
+                // Lean commits the closed, cleaned signature on the command before starting the proof snapshot.
+                let ty = if self.m.opts().cleanup_let_to_have {
+                    self.with_ref(decl_id, |me| me.m.let_to_have(ty))?
+                } else {
+                    ty
+                };
+                Ok((lparams, ty))
+            })();
+            match committed {
+                Ok((lparams, ty)) => Some((lparams, ty, export)),
+                Err(x) => {
+                    // `addConstAsync` ran before the signature failed: the constant stays with the fallback's
+                    // signature (`sigPromise.resultD`), its proof never committed.
+                    let ty = self.fallback_theorem_type();
+                    let sig = crate::env::Const { name: decl_name, lparams: Vec::new(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+                    self.install_abandoned_theorem(sig, export)?;
+                    return Err(x);
+                }
+            }
         } else {
             None
         };
@@ -2014,18 +2035,23 @@ impl<C: Core> Elab<C> {
         // Under `Elab.async` the theorem's body is elaborated and added in a task (`elabAsync`), whose messages the
         // command reports after its own (attributes are applied on the main branch). The task's exception is among
         // them (`wrapAsyncAsSnapshot` logs it), and the declaration ends with it.
+        let attrs = modifiers.attrs.clone();
         let inputs = DeclBodyInputs {
             kind, decl: decl.clone(), val: val.clone(), decl_id: decl_id.clone(), decl_name, unsafe_,
             header, ty, ty_stx, saved, header_ids, bfvars, body_lctx, used_for_thm, var_ids,
             fun_local, termination, user_univs, modifiers, fork,
         };
-        let result = if let Some((lparams, ty)) = signature {
+        let result = if let Some((lparams, ty, export)) = signature {
+            let abandoned = crate::env::Const { name: decl_name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
             let commit = AsyncProofCommit { lparams, ty, decl_name, decl: decl.clone(), decl_id: decl_id.clone(),
                 fun_local, fun_lctx, info_enabled: proof_info.is_some() };
-            self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
+            self.in_decl_task_log(decl_name, |me| me.elaborate_decl_body(inputs).and_then(|proof| {
                 me.commit_async_decl_body(proof, commit)
             }).or_else(|ex| {
-                me.log_exception(ex)?;
+                // `commitSignature` ran before the proof: the signature stays whatever the proof's exception.
+                me.install_abandoned_theorem(abandoned, export)?;
+                me.abandoned_theorem = Some((decl_name, attrs));
+                me.log_async_exception(ex)?;
                 Err(Ex::abort())
             }))
         } else {
@@ -2044,6 +2070,56 @@ impl<C: Core> Elab<C> {
             self.info.trees.push(Tree::Context(context, Box::new(body)));
         }
         result
+    }
+
+    /// `addConstAsync`'s exported view of an asynchronous theorem (`exportedKind?`): an axiom at its signature, unless
+    /// it is private outside `backward.privateInPublic`.
+    fn async_theorem_export(&self, name: Name) -> crate::modules::Exported {
+        use crate::modules::Exported;
+        if !self.module_file {
+            return Exported::AsIs;
+        }
+        match self.private_decl_export(name) {
+            Some(Exported::Absent) => Exported::Absent,
+            _ => Exported::Axiom,
+        }
+    }
+
+    /// `mkFallbackConstInfo`'s type: `sorryAx Prop true`.
+    fn fallback_theorem_type(&mut self) -> Expr {
+        let st = self.m.st();
+        let sorry = st.names.of("sorryAx");
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let f = st.cnst(sorry, &[one]);
+        let prop = st.prop();
+        let tt = st.names.of("Bool.true");
+        let tt = st.cnst(tt, &[]);
+        st.apps(f, &[prop, tt])
+    }
+
+    /// The main branch's constant of an asynchronous theorem whose proof never reached `commitConst`, at the signature
+    /// `sig` (an axiom's) that `commitSignature` committed: the elaborator keeps its signature, Lean code's `find?`
+    /// sees `mkFallbackConstInfo`, and the kernel never receives it.
+    fn install_abandoned_theorem(&mut self, sig: crate::env::Const, export: crate::modules::Exported) -> R<()> {
+        let name = sig.name;
+        // A proof the kernel refused left its own constant.
+        if self.m.sees_name_in_view(name) {
+            return Ok(());
+        }
+        // The value nothing reads: the elaborator unfolds no theorem, and Lean code sees the fallback's.
+        let value = {
+            let st = self.m.st();
+            let sorry = st.names.of("sorryAx");
+            let f = st.cnst(sorry, &[crate::level::LevelStore::ZERO]);
+            let tt = st.names.of("Bool.true");
+            let tt = st.cnst(tt, &[]);
+            st.apps(f, &[sig.ty, tt])
+        };
+        let c = crate::env::Const { kind: crate::env::Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, ..sig };
+        self.install_const_with_limit(c, export, crate::kernel::worker::CheckLimit::default())?;
+        self.m.kernel_omit(name);
+        self.m.abandon_commit(name);
+        self.register_name_prefixes(name)
     }
 
     /// Check a proof against its committed signature and add the branch's binder info.

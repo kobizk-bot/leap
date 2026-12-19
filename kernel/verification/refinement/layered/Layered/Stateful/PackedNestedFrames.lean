@@ -616,15 +616,21 @@ private theorem bind_loop0_abstractEdit {self : check.Checker} {e : env.Environm
     {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
     {v1 : alloc.vec.Vec (U32 × Option U32)} {v2 : alloc.vec.Vec (U32 × U32)}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
-    {k : nbe.Known} {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32}
+    {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32}
     {i2 i3 i4 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i5 : U32}
-    {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o2 : Option U32} {b4 : Bool}
+    {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {o2 : Option U32} {b4 : Bool}
     {o3 : Option nbe.Failure} {o4 : Option inductive.Gadgets} {lambda : Bool}
     {first last first1 last1 lo : U32} :
     ∀ {iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)} {t : term.Terms} {body : U32}
       {out : term.Terms × U32},
-      (check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
-        i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = Result.ok out) →
+      (check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 threshold region fps keys closures o2 b4 o3 o4 body lambda first last first1 last1 lo = Result.ok out) →
       AbstractEdit t out.1 := by
   partial_induct check.Checker.bind_loop0
   intro loop ih iter t body out h
@@ -655,14 +661,20 @@ private theorem bind_loop1_abstractEdit {self : check.Checker} {e : env.Environm
     {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
     {v1 : alloc.vec.Vec (U32 × Option U32)} {v2 : alloc.vec.Vec (U32 × U32)}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
-    {k : nbe.Known} {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32}
+    {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32}
     {i2 i3 i4 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i5 : U32}
-    {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o2 : Option U32} {b4 : Bool}
+    {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {o2 : Option U32} {b4 : Bool}
     {o3 : Option nbe.Failure} {lambda : Bool} :
     ∀ {iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)} {t : term.Terms} {body : U32}
       {out : term.Terms × U32},
-      (check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
-        i5 v4 o2 b4 o3 body lambda = Result.ok out) →
+      (check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 threshold region fps keys closures o2 b4 o3 body lambda = Result.ok out) →
       AbstractEdit t out.1 := by
   partial_induct check.Checker.bind_loop1
   intro loop ih iter t body out h

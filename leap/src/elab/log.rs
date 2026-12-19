@@ -160,6 +160,20 @@ pub(super) struct ModuleMessagesDiff {
     open: bool,
 }
 
+impl ModuleMessagesDiff {
+    /// Feed the diff to `h`, each part length-prefixed.
+    pub(super) fn digest(&self, h: &mut blake3::Hasher) {
+        h.update(&(self.appended_prefix.len() as u64).to_le_bytes());
+        h.update(self.appended_prefix.as_bytes());
+        h.update(&(self.extra_lines.len() as u64).to_le_bytes());
+        for line in &self.extra_lines {
+            h.update(&(line.len() as u64).to_le_bytes());
+            h.update(line.as_bytes());
+        }
+        h.update(&[u8::from(self.open)]);
+    }
+}
+
 /// Saving a branch shares the log. A later restore can revisit either branch. The command's snapshot tasks go with
 /// its messages, as both are in Lean's `Core.State` and `SavedState.restore` restores both.
 #[derive(Default, Clone)]
@@ -203,6 +217,11 @@ impl MessageLog {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Rc<Message>> { self.entries.iter().flat_map(|log| &log.items) }
+
+    /// Whether this log begins with `before`'s messages, the same ones.
+    pub(super) fn extends(&self, before: &MessageLog) -> bool {
+        self.len() >= before.len() && self.iter().zip(before.iter()).all(|(a, b)| Rc::ptr_eq(a, b))
+    }
 
     /// Keep the first `n` messages.
     pub(super) fn truncate(&mut self, n: usize) {
@@ -343,6 +362,23 @@ impl<C: Core> Elab<C> {
             Ok(caught) => self.log_caught(caught),
             Err(runtime) if runtime.kind() == crate::meta::RuntimeLimit::Interrupt => Err(runtime.raise()),
             Err(runtime) => self.log_caught(runtime.report()),
+        }
+    }
+
+    /// `Core.wrapAsyncAsSnapshot`'s `logError e.toMessageData` for the exception an asynchronous task ends with, a
+    /// runtime limit's included: at the task's reference, not the exception's. An interrupt goes on.
+    pub(crate) fn log_async_exception(&mut self, ex: Ex) -> R<()> {
+        let caught = match ex.into_caught() {
+            Ok(caught) => caught,
+            Err(runtime) if runtime.kind() == crate::meta::RuntimeLimit::Interrupt => return Err(runtime.raise()),
+            Err(runtime) => runtime.report(),
+        };
+        match caught {
+            Caught::Error(msg) => {
+                let reference = self.get_ref().clone();
+                self.log_at(&reference, Severity::Error, msg)
+            }
+            caught => self.log_caught(caught),
         }
     }
 
@@ -510,6 +546,30 @@ impl<C: Core> Elab<C> {
     /// each one's message after the messages of the command that added it, and in the module's constants the
     /// replacement `addAsAxiom` gave it (a safe axiom at its type, `axiom n : sorryAx.{1} Prop true`, or none).
     /// Elaboration keeps the declaration, as Lean's main environment keeps its preliminary constant.
+    /// [`Self::report_kernel_refusals`] for refusals the command's own linters wait for (`runLintersAsync` after the
+    /// command's kernel checking tasks): their messages go to the command's log, which the linters read, after its
+    /// messages so far.
+    pub(crate) fn report_kernel_refusals_in_command(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
+        for r in refusals {
+            let name = r.name(self.m.st());
+            if self.suppressed_decls.contains(&name) {
+                let reason = format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message);
+                self.messages.suppressed_kernel_refusals.push_back(reason);
+            } else {
+                let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+                match &r.report {
+                    Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep)?,
+                    None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
+                }
+            }
+            if let Some(i) = consts.iter().position(|c| c.name == name) {
+                self.refusal_fallback(&r, name, consts, i);
+            }
+        }
+        self.render_message_texts();
+        Ok(())
+    }
+
     pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<Vec<String>> {
         let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
@@ -614,10 +674,20 @@ impl<C: Core> Elab<C> {
         self.module_messages.kernel_mark = self.module_messages.lines.len();
     }
 
+    /// Record `n`'s kernel-check position (`Elab.async`, task logs so far, and sequence order) when staged or finished.
+    pub(super) fn note_decl_kernel(&mut self, n: crate::name::Name) {
+        let seq = self.decl_kernel_seq;
+        self.decl_kernel_seq += 1;
+        self.decl_kernel.insert(n, (self.m.opts().elab_async, self.task_logs.len(), seq));
+    }
+
     /// Where `addDecl` added the declaration `n`: the current reference.
     pub(super) fn note_added(&mut self, n: crate::name::Name) {
         let reference = self.get_ref().clone();
         self.decl_refs.insert(n, reference);
+        if !self.decl_kernel.contains_key(&n) {
+            self.note_decl_kernel(n);
+        }
         if self.suppress_elab_errors {
             self.suppressed_decls.insert(n);
         }

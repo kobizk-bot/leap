@@ -534,7 +534,8 @@ impl LspBase {
         lsp_phase("open: dependency snapshot");
         let base_key = base.key();
         let partial_axioms = bincode::deserialize(
-            &std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
+            // The snapshot's own data from the snapshot itself; `snap` may be a run's mirror of it.
+            &std::fs::read(deps_lease.path.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
         )
         .map_err(|e| (0, e.to_string()))?;
 
@@ -547,7 +548,7 @@ impl LspBase {
             partial_axioms,
         );
         let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(
-            &std::fs::read(snap.join(SET_DATA)).map_err(|e| (0, e.to_string()))?,
+            &std::fs::read(deps_lease.path.join(SET_DATA)).map_err(|e| (0, e.to_string()))?,
         )
         .map_err(|e| (0, e.to_string()))?;
 
@@ -647,7 +648,7 @@ impl LspBase {
         // per-file module names, keyed identically to `driver.rs` (`plan-base-v1`) with no per-file
         // runtime fingerprint so `leap build` and every open file over `base_key` share it.
         let first_base_parser_name = m.st.names.len();
-        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
+        let base_parser_key = super::cache::base_parsers(&export_key, &pexport);
         let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
         let ps = crate::parse::cache::load(&base_parser_cache, &mut m.st).unwrap_or_else(|| {
             let mut tables = crate::parse::parsers::PlainStore {
@@ -674,6 +675,7 @@ impl LspBase {
             parser_boot: None,
             export: pexport,
             unloaded: None,
+            supervised: false,
             reference: None,
             set_renamed,
             set_renamed_stock,
@@ -1390,13 +1392,20 @@ impl LspSession {
             let own_refs: Vec<&crate::env::Const> =
                 self.consts.iter().filter(|c| self.cx.e.m.is_own_const(c.name)).collect();
             let kernel = self.cx.e.m.kernel.as_mut().expect("checked kernel");
+            // Cancellation can discard this function's result. A lost kernel
+            // must restart the file worker even when there is no diagnostic.
             let fast_ok = match &snap.kernel {
-                Some(cp) => kernel.rollback_to_command(cp)?,
+                Some(cp) => kernel.rollback_to_command(cp).inspect_err(|reason| {
+                    if !kernel.alive() { panic!("{reason}"); }
+                })?,
                 None => false,
             };
             if !fast_ok {
-                kernel.rollback_module()?;
-                kernel.begin_module(self.native_module.clone())?;
+                kernel.rollback_module().unwrap_or_else(|reason| panic!("{reason}"));
+                kernel.begin_module(self.native_module.clone()).map_err(|error| match error {
+                    crate::kernel::worker::RequestError::Refused(reason) => reason,
+                    crate::kernel::worker::RequestError::Irreversible(reason) => panic!("{reason}"),
+                })?;
                 if !own_refs.is_empty() {
                     kernel.submit(&self.cx.e.m.st, &self.cx.e.m.env, &own_refs)?;
                     kernel.finish()?;
@@ -1708,6 +1717,8 @@ impl LspSession {
 
             let t_cmd_elab0 = log_startup.then(std::time::Instant::now);
             let mut cmd_info_trees: Vec<crate::elab::info_tree::LeanTree> = Vec::new();
+            // Whether the command's linters had the kernel check its declarations: the kernel moved on.
+            let mut lint_checked = false;
             let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
             let mut todo = std::collections::VecDeque::from([(
                 cmd,
@@ -1729,7 +1740,9 @@ impl LspSession {
                     text_rc.clone(),
                 )));
                 self.cx.e.info_readers += 1;
+                self.cx.e.defer_task_logs = true;
                 let r = self.cx.e.run_handler_command(cmd, hscope);
+                self.cx.e.defer_task_logs = false;
                 self.cx.e.info_readers -= 1;
                 let (fe_back, ps_back, entries_back) = self.cx.e.parser_frontend.take()
                     .expect("command parser")
@@ -1772,13 +1785,35 @@ impl LspSession {
                     }
                 }
                 let last_handler = todo.is_empty() && self.cx.e.effects.commands.is_empty();
+                // The command's task logs around its linters, as the file frontend reports them.
+                let lint_in_place = last_handler && self.cx.e.lints_in_place();
+                if !lint_in_place && let Err(x) = self.cx.e.report_task_logs(0) {
+                    let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                }
                 if last_handler {
                     self.cx.e.complete_command_info(0, &top_ref);
-                    match self.cx.e.lean_meta_frontend_linters_with_trees(&top_ref) {
-                        Ok(trees) => cmd_info_trees = trees,
-                        Err(x) => {
-                            let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                    let kernel_ready = !self.cx.e.m.kernel.as_ref().is_some_and(|k| k.has_pending_imports());
+                    let mut later = Vec::new();
+                    match super::driver::lint_command(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, lint_in_place, kernel_ready) {
+                        Ok(l) => {
+                            lint_checked = l.waited;
+                            later = l.later;
+                            match l.linted {
+                                Ok(trees) => cmd_info_trees = trees,
+                                Err(x) => {
+                                    let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
+                                }
+                            }
                         }
+                        Err(reason) => extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason)),
+                    }
+                    let mut consts = std::mem::take(&mut self.cx.e.effects.consts);
+                    let reported = if lint_in_place { self.cx.e.report_task_logs_with(0, later, &mut consts) }
+                        else if later.is_empty() { Ok(()) }
+                        else { self.cx.e.report_kernel_refusals_in_command(later, &mut consts) };
+                    self.cx.e.effects.consts = consts;
+                    if let Err(x) = reported {
+                        let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
                     }
                     let (elab_msgs, _) = self.cx.e.take_command_messages();
                     cmd_msgs.extend(elab_msgs);
@@ -1915,7 +1950,7 @@ impl LspSession {
             let env_len = self.cx.e.m.env.len();
             let kernel_cp = if imports_in_flight || submitted_async.is_some() || pending_kernel.is_some() {
                 None
-            } else if depth_grew_sync {
+            } else if depth_grew_sync || lint_checked {
                 self.cx.e.m.kernel.as_mut().and_then(|k| k.command_checkpoint(env_len).ok())
             } else {
                 self.snapshots.last().and_then(|s| s.kernel.clone())

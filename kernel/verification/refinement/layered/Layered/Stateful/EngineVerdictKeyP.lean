@@ -422,15 +422,40 @@ elab "derive_source_key " fn:ident : command => do
         unfold $fn at run
         keep_key_source run))
 
+derive_source_key Kernel.nbe.region.Engine.insert_nat_id
+derive_source_key Kernel.nbe.region.Engine.insert_head
+derive_source_key Kernel.nbe.region.Engine.set_whnf
+derive_source_key Kernel.nbe.region.Engine.set_red
+derive_source_key Kernel.nbe.region.Engine.insert_literal
+derive_source_key Kernel.nbe.region.Engine.insert_subst_id
+derive_source_key Kernel.nbe.region.Engine.insert_var
+derive_source_key Kernel.nbe.region.Engine.insert_sort
+derive_source_key Kernel.nbe.region.Engine.insert_eval_region
+derive_source_key Kernel.nbe.region.Engine.insert_closure
+derive_source_key Kernel.nbe.region.Engine.insert_unfolded
+derive_source_key Kernel.nbe.region.Engine.record_congruence_region
+derive_source_key Kernel.nbe.region.Engine.insert_conv_verdict
+derive_source_key Kernel.nbe.region.Engine.insert_prop
+derive_source_key Kernel.nbe.region.Engine.insert_checked
+derive_source_key Kernel.nbe.region.Engine.insert_type
+derive_source_key Kernel.nbe.region.Engine.insert_infer
+derive_source_key Kernel.nbe.region.Engine.record_expensive_whnf
+
 derive_source_key Kernel.nbe.Engine.push
 derive_source_key Kernel.nbe.Engine.nat
 derive_source_key Kernel.nbe.Engine.sort
 derive_source_key Kernel.nbe.Engine.fresh
+derive_source_key Kernel.nbe.Engine.neutral_apply_head_inner
+derive_source_key Kernel.nbe.Engine.neutral_apply_head_scratch
 derive_source_key Kernel.nbe.Engine.neutral_apply_head
+derive_source_key Kernel.nbe.Engine.neutral_apply_slice_inner
+derive_source_key Kernel.nbe.Engine.neutral_apply_slice_scratch
 derive_source_key Kernel.nbe.Engine.neutral_apply_slice
 derive_source_key Kernel.nbe.Engine.fail_depth_limit
 derive_source_key Kernel.nbe.Engine.take_failure
-derive_source_key Kernel.nbe.Engine.extend_loop
+derive_source_key Kernel.nbe.Engine.extend_inner_loop
+derive_source_key Kernel.nbe.Engine.extend_inner
+derive_source_key Kernel.nbe.Engine.extend_scratch
 derive_source_key Kernel.nbe.Engine.extend
 derive_source_key Kernel.nbe.Engine.eval_under_args_mut_loop
 derive_source_key Kernel.nbe.Engine.eval_lam_args_loop0_loop0
@@ -443,6 +468,7 @@ derive_source_key Kernel.nbe.Engine.sparse_key_loop1_loop0
 derive_source_key Kernel.nbe.Engine.sparse_key_loop1
 derive_source_key Kernel.nbe.Engine.closed_loop_loop
 derive_source_key Kernel.nbe.Engine.finish_increment_pending_loop
+derive_source_key Kernel.nbe.Engine.whnf_walk_loop0
 derive_source_key Kernel.nbe.Engine.whnf_walk_loop1
 derive_source_key Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_source_key Kernel.nbe.reduction.Engine.scoped_whnf_loop
@@ -450,13 +476,17 @@ derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop1_loop1
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
 derive_source_key Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
-derive_source_key Kernel.nbe.Engine.conv_loop1
+derive_source_key Kernel.nbe.Engine.conv_loop
 
 derive_source_key Kernel.nbe.Engine.fail
 derive_source_key Kernel.nbe.Engine.fail_str
 derive_source_key Kernel.nbe.Engine.fail_lookup
 derive_source_key Kernel.nbe.Engine.list
+derive_source_key Kernel.nbe.Engine.intern_frame_one_inner
+derive_source_key Kernel.nbe.Engine.intern_frame_one_scratch
 derive_source_key Kernel.nbe.Engine.intern_frame_one
+derive_source_key Kernel.nbe.Engine.intern_frame_inner
+derive_source_key Kernel.nbe.Engine.intern_frame_scratch
 derive_source_key Kernel.nbe.Engine.intern_frame
 derive_source_key Kernel.nbe.Engine.closed_loop
 derive_source_key Kernel.nbe.Engine.closed
@@ -465,6 +495,29 @@ derive_source_key Kernel.nbe.Engine.complete_env
 derive_source_key Kernel.nbe.Engine.prune_sparse
 derive_source_key Kernel.nbe.Engine.masked_key
 derive_source_key Kernel.nbe.Engine.prune
+
+derive_source_key Kernel.nbe.region.Engine.truncate_to_frame
+derive_source_key Kernel.nbe.region.Engine.exit_conv_region_loop
+derive_source_key Kernel.nbe.region.Engine.exit_conv_region
+derive_source_key Kernel.nbe.region.Engine.stamp_region_whnf_on_exit
+derive_source_key Kernel.nbe.region.Engine.set_domain
+derive_source_key Kernel.nbe.region.Engine.reinstall_plan_loop0_loop0
+derive_source_key Kernel.nbe.region.Engine.reinstall_plan_loop0
+derive_source_key Kernel.nbe.region.Engine.reinstall_plan_loop1
+derive_source_key Kernel.nbe.region.Engine.reinstall_plan
+derive_source_key Kernel.nbe.region.Engine.transfer_region_loop2
+derive_source_key Kernel.nbe.region.Engine.transfer_region_loop3
+derive_source_key Kernel.nbe.region.Engine.transfer_region_loop4
+derive_source_key Kernel.nbe.region.Engine.transfer_region
+derive_source_key Kernel.nbe.region.Engine.exit_whnf_region_loop0
+derive_source_key Kernel.nbe.region.Engine.exit_whnf_region_loop1
+derive_source_key Kernel.nbe.region.Engine.exit_whnf_region
+derive_source_key Kernel.nbe.region.Engine.checkpoint_region
+derive_source_key Kernel.nbe.region.Engine.open_region
+derive_source_key Kernel.nbe.region.Engine.maybe_open_region
+derive_source_key Kernel.nbe.Engine.whnf_walk_inner_loop0_loop0
+derive_source_key Kernel.nbe.Engine.conv_inner_loop0_loop0
+
 
 elab "split_key_mbody" run:ident : tactic => withMainContext do
   let lhs ← getRunLhs run
@@ -785,11 +838,11 @@ elab_rules : tactic
 
 
 
-@[instance_reducible] def memberInput (i : Fin 147) : Fits (EIn i) := (key_carrier% Fits EIn) i
-@[instance_reducible] def memberOutput (i : Fin 147) : Fits (EOut i) := (key_carrier% Fits EOut) i
+@[instance_reducible] def memberInput (i : Fin 150) : Fits (EIn i) := (key_carrier% Fits EIn) i
+@[instance_reducible] def memberOutput (i : Fin 150) : Fits (EOut i) := (key_carrier% Fits EOut) i
 
 
-def MemberSpec (i : Fin 147) (x : EIn i) (_ : Cursor pureSignature)
+def MemberSpec (i : Fin 150) (x : EIn i) (_ : Cursor pureSignature)
     (out : EOut i) (_ : Cursor pureSignature) : Prop :=
   ∀ k, @Fits.fits _ (memberInput i) k x → @Fits.fits _ (memberOutput i) k out
 
@@ -862,7 +915,7 @@ elab "derive_key_members " membersName:ident specName:ident inputName:ident coun
         keep_key_member run ih k))
 
 
-derive_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 147
+derive_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 150
 
 elab "close_scoped_key_members " group:ident : tactic => withMainContext do
   let groupName ← realizeGlobalConstNoOverloadWithInfo group

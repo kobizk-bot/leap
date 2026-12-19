@@ -441,10 +441,17 @@ impl<C: Core> Elab<C> {
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         self.restore_hint_scopes(s);
         self.restore_command_aux_commits(s.command_aux_commits);
-        for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
-            self.branch_decls.remove(&d.name);
+        let dropped_aux: Vec<Name> = self.aux_decls[s.aux_decls.min(self.aux_decls.len())..]
+            .iter()
+            .map(|d| d.name)
+            .collect();
+        for &name in &dropped_aux {
+            self.branch_decls.remove(&name);
         }
         self.truncate_module_lists(s.aux_decls, s.aux_lemmas, s.matchers);
+        if !dropped_aux.is_empty() {
+            self.m.retract_pending_decide(&dropped_aux);
+        }
         while self.aux_restore.len() > s.aux_restore {
             let entry = self.aux_restore.pop().expect("an entry past the saved length");
             if entry.suspended.is_none() { self.undo_aux(entry.restore); }
@@ -540,6 +547,8 @@ impl<C: Core> Elab<C> {
         self.file_namespaces = s.file_namespaces.clone();
         self.new_namespaces = s.new_namespaces.clone();
         self.decl_refs = s.decl_refs.clone();
+        self.decl_kernel.clear();
+        self.decl_kernel_seq = 0;
         self.suppressed_decls = s.suppressed_decls.clone();
         self.refused_consts = s.refused_consts.clone();
         self.declaration_options = s.declaration_options.clone();
@@ -590,6 +599,9 @@ impl<C: Core> Elab<C> {
         self.simp_local_blocks.clear();
         self.omega_heads.clear();
         self.messages = Default::default();
+        // The task logs and proof trees a rolled-back command left for its end are gone with it.
+        self.task_logs.clear();
+        self.info.lazy.clear();
         self.suppress_elab_errors = false;
     }
 

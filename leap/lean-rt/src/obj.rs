@@ -4060,6 +4060,66 @@ impl<'a> Ref<'a> {
         }
         go(self, other, 256)
     }
+
+    /// Feed the value's structure to `h`, the same in any process for equal plain data: constructors, scalars, strings,
+    /// numbers, arrays, and the values of evaluated thunks and completed tasks. Returns `false` (the digest is not the
+    /// value's) on closures, whose code is numbered per process, mutable cells, external objects, unevaluated thunks,
+    /// incomplete tasks, or graphs deeper than the depth bound or larger than the node bound.
+    pub fn plain_digest(self, h: &mut blake3::Hasher) -> bool {
+        fn go(a: Ref<'_>, h: &mut blake3::Hasher, depth: usize, budget: &mut usize) -> bool {
+            if *budget == 0 || depth == 0 {
+                return false;
+            }
+            *budget -= 1;
+            if a.is_scalar() {
+                h.update(&[0]);
+                h.update(&(a.unbox() as u64).to_le_bytes());
+                return true;
+            }
+            let Some(ha) = a.header() else { return false };
+            h.update(&[1, ha.tag]);
+            let next = depth - 1;
+            if ha.tag <= MAX_CTOR_TAG {
+                let Some((_, objs, scalars)) = a.ctor_parts() else { return false };
+                h.update(&(objs.len() as u64).to_le_bytes());
+                h.update(&(scalars.len() as u64).to_le_bytes());
+                h.update(scalars);
+                return objs.iter().all(|&x| go(x, h, next, budget));
+            }
+            match ha.tag {
+                ARRAY => {
+                    let Some((_, elems)) = a.array_parts() else { return false };
+                    h.update(&(elems.len() as u64).to_le_bytes());
+                    elems.iter().all(|&x| go(x, h, next, budget))
+                }
+                SCALAR_ARRAY => {
+                    let Some((_, elem, bytes)) = a.sarray_parts() else { return false };
+                    h.update(&(elem as u64).to_le_bytes());
+                    h.update(&(bytes.len() as u64).to_le_bytes());
+                    h.update(bytes);
+                    true
+                }
+                STRING => {
+                    let Some((_, text)) = a.string_parts() else { return false };
+                    h.update(&(text.len() as u64).to_le_bytes());
+                    h.update(text.as_bytes());
+                    true
+                }
+                MPZ => {
+                    let Some(v) = a.big_number() else { return false };
+                    let bytes = v.to_signed_bytes_le();
+                    h.update(&(bytes.len() as u64).to_le_bytes());
+                    h.update(&bytes);
+                    true
+                }
+                THUNK => a.thunk_value_ref().is_some_and(|v| go(v, h, next, budget)),
+                TASK => a.task_result().is_some_and(|v| go(v, h, next, budget)),
+                _ => false,
+            }
+        }
+        let mut budget = 1 << 20;
+        go(self, h, 256, &mut budget)
+    }
     /// Read the whole value of a nonnegative, one-word big number without allocating.
     #[cold]
     pub(crate) fn mpz_to_u64(self) -> Option<u64> {

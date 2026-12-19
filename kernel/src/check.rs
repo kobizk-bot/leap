@@ -29,6 +29,7 @@ pub(crate) fn check_declaration(
     let r = loop {
         let frozen = t.frozen();
         let mut en = Engine::new(
+            limits.config,
             t,
             Some(&frozen),
             env,
@@ -40,7 +41,7 @@ pub(crate) fn check_declaration(
         );
         en.native_on_demand();
         en.limit_recursion(limits.max_rec_depth());
-        en.budget = crate::limits::Budget::from(limits);
+        en.start_attempt(crate::limits::Budget::from(limits));
         let r = check_typed(&mut en, d, value, theorem);
         let r = en.budget.finish(r);
         let wanted = en.wanted();
@@ -166,11 +167,12 @@ impl<'a> Checker<'a> {
     /// values in `store`, which may hold values of earlier checkers over the
     /// same terms.
     /// A checker resolving spellings in `context` (in `env` without one).
-    pub(crate) fn new(t: Terms, env: &'a Environment, context: &'a crate::synthetic::Context, store: Store, params: Vec<Name>) -> Self {
-        Self::with_safety(t, env, context, store, params, false)
+    pub(crate) fn new(config: crate::limits::Config, t: Terms, env: &'a Environment, context: &'a crate::synthetic::Context, store: Store, params: Vec<Name>) -> Self {
+        Self::with_safety(config, t, env, context, store, params, false)
     }
 
     pub(crate) fn with_safety(
+        config: crate::limits::Config,
         t: Terms,
         env: &'a Environment,
         context: &'a crate::synthetic::Context,
@@ -180,7 +182,7 @@ impl<'a> Checker<'a> {
     ) -> Self {
         store.new_local_context();
         Self {
-            en: Engine::new(t, None, env, context, store, params, unsafe_, false),
+            en: Engine::new(config, t, None, env, context, store, params, unsafe_, false),
             gadgets: None,
             #[cfg(test)]
             probes: Probes::default(),
@@ -191,6 +193,7 @@ impl<'a> Checker<'a> {
     /// spanning both would, it gives each local the value it had there. No
     /// checker may have been made over the store in between.
     pub(crate) fn continuing(
+        config: crate::limits::Config,
         t: Terms,
         env: &'a Environment,
         context: &'a crate::synthetic::Context,
@@ -201,7 +204,7 @@ impl<'a> Checker<'a> {
         local_binders: Vec<(u32, Expr)>,
     ) -> Self {
         let mut ck = Self {
-            en: Engine::new(t, None, env, context, store, params, unsafe_, false),
+            en: Engine::new(config, t, None, env, context, store, params, unsafe_, false),
             gadgets: None,
             #[cfg(test)]
             probes: Probes::default(),

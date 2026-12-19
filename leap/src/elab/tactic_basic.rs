@@ -539,8 +539,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_delta(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let mut cs = Vec::new();
         for id in stx.arg(1).args() {
-            let Some(n) = id.ident_name() else { continue };
-            cs.push(self.resolve_global_const(n)?);
+            cs.push(self.realize_global_const_no_overload_with_info(id)?);
         }
         let names: Vec<String> = cs.iter().map(|&c| self.m.st_ref().names.display(c).to_string()).collect();
         // `{declNames}`: an array's message is its list's.
@@ -1022,11 +1021,46 @@ impl<C: Core> Elab<C> {
             let saved = self.save_env();
             let made = self.module_aux_lemmas.len();
             let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
-            // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's, though our
-            // build checks the command's declarations after it (the lemma is checked here, then left to that check).
-            if self.module_aux_lemmas.len() > made && let Some(c) = self.m.find(n).cloned() {
-                let verdict = self.m.check_declarations(&[&c]);
-                self.m.retract_declarations(&[n])?;
+            // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's.
+            // Check the actual queued `AuxDecl` (never `m.find`, which may return an exported axiom or provisional
+            // overlay). For a closed, safe, standalone theorem, keep the checked lemma in an owned pending tentative
+            // layer so identical publication consumes it without re-checking.
+            if self.module_aux_lemmas.len() > made {
+                let a = self.aux_decls.last().filter(|a| a.name == n)
+                    .expect("new aux lemma must be queued at the end of aux_decls")
+                    .clone();
+                let (ty, value) = (
+                    crate::env::strip_unexported_mdata(self.m.st(), a.ty),
+                    crate::env::strip_unexported_mdata(self.m.st(), a.value),
+                );
+                let c = crate::env::Const {
+                    name: a.name,
+                    lparams: a.lparams.clone(),
+                    ty,
+                    kind: a.const_kind(value),
+                    unsafe_: a.unsafe_,
+                };
+                match self.native_decl_open_refusal(&c) {
+                    Ok(Some(ex)) => {
+                        self.restore_env(&saved);
+                        return self.decide_kernel_failure(g, d, ex, None);
+                    }
+                    Err(e) => {
+                        self.restore_env(&saved);
+                        return Err(e);
+                    }
+                    Ok(None) => {}
+                }
+                let verdict = if !a.unsafe_
+                    && a.kind == super::decl::AuxKind::Thm
+                    && a.kernel_replacement.is_none()
+                {
+                    self.m.check_pending_decide(&c)
+                } else {
+                    let verdict = self.m.check_declarations(&[&c]);
+                    self.m.retract_declarations(&[n])?;
+                    verdict
+                };
                 if let Err(e) = verdict {
                     let report = self.m.take_kernel_report();
                     self.restore_env(&saved);
@@ -1138,7 +1172,7 @@ impl<C: Core> Elab<C> {
         let saved = self.scope.instance_scope.clone();
         let instance = self.m.n("Classical.propDecidable");
         // The tactic's own, gone when it ends.
-        self.scope.instance_event(self.m.info(), crate::info::InstanceScopeAction::Local(instance, 10), crate::record::MODULE_LAYER);
+        self.scope.instance_event(self.m.info(), crate::info::InstanceScopeAction::Local(instance, 10.into()), crate::record::MODULE_LAYER);
         self.scope.sync(&mut self.m);
         let r = self.eval_tactic(&stx.arg(1), goals);
         self.scope.instance_scope = saved;

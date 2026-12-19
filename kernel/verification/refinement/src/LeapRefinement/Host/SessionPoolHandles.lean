@@ -796,7 +796,7 @@ theorem query_loop0_balanced
             (fun _ =>
               MBalanced.bind ?_ fun _ =>
               MBalanced.bind (MBalanced.lift _) fun _ =>
-              MBalanced.bind ?_ fun _ => ?_)
+              MBalanced.bind ?_ fun _ => MBalanced.bind ?_ fun _ => ?_)
             (fun _ => MBalanced.lift _)
         all_goals (refine MBalanced.ofBody (HandlesBalanced.of_readsWithin ?_); reads_within)
   · refine MBalanced.bind (MBalanced.ofBody (HandlesBalanced.of_readsWithin (by reads_within))) fun _ =>

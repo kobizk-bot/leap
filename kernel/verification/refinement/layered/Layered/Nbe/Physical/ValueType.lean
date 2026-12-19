@@ -134,8 +134,6 @@ theorem const_type_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             exact ⟨G2, hp12, (by receipt)⟩
           | Ok val2 =>
-            obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             obtain ⟨T, hT, hscT, huT, hevT⟩ := hevOut
             have hnfTy : ¬ HasFree W val.ty := hdiTy ▸ (hinv.world.declNoFree n di hdi).1
             have hevOrig : evalOrigin W Δ G2.handles val1 val.ty = .independent := by
@@ -145,7 +143,13 @@ theorem const_type_step {W : World} {fs : Proof.Core.Functions}
             have hGval2 : G2.handles.val val2 = .independent := usableBy_indep_eq huT
             have hevCT : Evidence W G2.locals .independent (.constType n us T) :=
               fun Δ' hcur _ => .constType hdi hlen hroot1 (hdiTy ▸ hevT Δ' hcur trivial)
-            have hp3 := Inv.setConstTypes hp2.inv (hashmap_insert_mem_u32_list hins)
+            obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
+            split at h
+            · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨G2, hp12, T, hT, hclT, hGval2, hevCT⟩
+            obtain ⟨_, hins, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hp3 := Inv.setConstTypes hp2.inv (Region.idle frameMode (by assumption)) (hashmap_insert_mem_u32_list hins)
               (hp12.ext.lvls hl) hT hclT hGval2 hevCT
             exact ⟨G2, hp12.trans hp3, T, hT.mono hp3.ext, hclT, hGval2, hevCT⟩
 
@@ -275,8 +279,6 @@ theorem const_type_stepP {W : World} {c : PureClosures} {o : Option InputId}
             exact ⟨G2, hp12, (by receipt)⟩
           | Ok val2 =>
             obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
-            obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             obtain ⟨T, hT, hscT, huT, hevT⟩ := hevOut
             have hnfTy : ¬ HasFree W val.ty := hdiTy ▸ (hinv.world.declNoFree n di hdi).1
             have hevOrig : evalOrigin W Δ G2.handles val1 val.ty = .independent := by
@@ -286,7 +288,13 @@ theorem const_type_stepP {W : World} {c : PureClosures} {o : Option InputId}
             have hGval2 : G2.handles.val val2 = .independent := usableBy_indep_eq huT
             have hevCT : Evidence W G2.locals .independent (.constType n us T) :=
               fun Δ' hcur _ => .constType hdi hlen hroot1 (hdiTy ▸ hevT Δ' hcur trivial)
-            have hp3 := Inv.setConstTypes hp2.inv (hashmap_insert_mem_u32_list hins)
+            obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
+            split at h
+            · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨G2, hp12, T, hT, hclT, hGval2, hevCT⟩
+            obtain ⟨_, hins, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hp3 := Inv.setConstTypes hp2.inv (Region.idle frameMode (by assumption)) (hashmap_insert_mem_u32_list hins)
               (hp12.ext.lvls hl) hT hclT hGval2 hevCT
             exact ⟨G2, hp12.trans hp3, T, hT.mono hp3.ext, hclT, hGval2, hevCT⟩
 
@@ -401,10 +409,7 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
     (hbel : (CVal.neutral ch args).Below en.d.val)
     (hallow : (G.handles.val v).Allows Δ)
     (h : (do
-      let o ← std.collections.hash.map.HashMap.get nbe.V.Insts.CoreCmpEq nbe.V.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket nbe.V) nbe.V.Insts.CoreHashHash nbe.V.Insts.CoreCmpEq
-        en.s.types v
+      let o ← nbe.region.Engine.lookup_type en v
       match o with
       | none =>
         let (r0, self1) ← nbe.Engine.guarded
@@ -414,10 +419,8 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
           en (hd, sp)
         match r0 with
         | core.result.Result.Ok val =>
-          let (_, hm) ← std.collections.hash.map.HashMap.insert nbe.V.Insts.CoreCmpEq
-            nbe.V.Insts.CoreHashHash rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-            self1.s.types v val
-          ok (r0, { self1 with s := { self1.s with types := hm } })
+          let self2 ← nbe.region.Engine.insert_type self1 v val
+          ok (r0, self2)
         | core.result.Result.Err _ => ok (r0, self1)
       | some t => ok (core.result.Result.Ok t, en)) = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
@@ -432,7 +435,7 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
   cases o with
   | some t =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨a0, τ, ha0, htR, hsc, hu, hev⟩ := hinv.cache.types v t (hashmap_get_mem_v ho)
+    obtain ⟨a0, τ, ha0, htR, hsc, hu, hev⟩ := hinv.lookupType ho
     have haEq : a0 = .neutral ch args := Reads.functional ha0 hread
     subst haEq
     exact ⟨G, EnginePost.refl hinv, τ, htR, hsc, hu, hev⟩
@@ -467,12 +470,12 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
-      obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
+      obtain ⟨_, hins, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       obtain ⟨τ, hvalR, hsc, hu, hev⟩ := hok1
       have hvOrig1 : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hread
-      have hp2 := Inv.setTypes hp1.inv (hashmap_insert_mem_v hins)
-        (hread.mono hp1.ext) hvalR hsc (hvOrig1.symm ▸ hu) (hvOrig1.symm ▸ hev)
+      have hp2 := hp1.inv.insertType hins ⟨_, _, hread.mono hp1.ext, hvalR, hsc,
+        hvOrig1.symm ▸ hu, hvOrig1.symm ▸ hev⟩
       exact ⟨G1, hp1.trans hp2, τ, hvalR.mono hp2.ext, hsc, hu, hev⟩
 
 private theorem value_type_head_finish {W G G1 Δ} {en en' : nbe.Engine} {v : nbe.V}
@@ -638,7 +641,7 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
       fun _ _ _ => .vSortIO⟩
   | nat hsv' _ =>
     rw [hsv] at hsv'; cases hsv'
-    iterate 5 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    iterate 4 obtain ⟨_, -, h⟩ := bind_eq_ok h
     split at h
     · obtain ⟨⟨f, self1⟩, hov, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -712,15 +715,12 @@ updates, which are definitionally the twin's field-by-field literals (`rfl`), an
 member's `Sum.casesOn` arm by `rfl` at the use site. -/
 private noncomputable abbrev valueTypeCacheBody (en : nbe.Engine) (v : nbe.V) (sp : U32)
     (hd : nbe.Head) :
-    MBody Twin.signature (Fin 147)
+    MBody Twin.signature (Fin 150)
       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
       (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   (MBody.lift
-      (std.collections.hash.map.HashMap.get nbe.V.Insts.CoreCmpEq nbe.V.Insts.CoreHashHash
-        rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
-        (core.borrow.Borrow.Blanket nbe.V) nbe.V.Insts.CoreHashHash nbe.V.Insts.CoreCmpEq
-        en.s.types v)).bind fun o =>
+      (nbe.region.Engine.lookup_type en v)).bind fun o =>
     Option.casesOn o
       (((MBody.lift (Aeneas.Std.lift (en.depth.wrapping_add 1#u32))).bind fun d =>
           if h : d > en.depth_limit then
@@ -745,11 +745,8 @@ private noncomputable abbrev valueTypeCacheBody (en : nbe.Engine) (v : nbe.V) (s
           match r with
           | Aeneas.Std.core.result.Result.Ok val =>
             do
-            let (_, hm) ←
-              std.collections.hash.map.HashMap.insert nbe.V.Insts.CoreCmpEq nbe.V.Insts.CoreHashHash
-                rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher self1.s.types v val
-            Aeneas.Std.Result.ok
-              (r, { self1 with s := { self1.s with types := hm } })
+            let self2 ← nbe.region.Engine.insert_type self1 v val
+            Aeneas.Std.Result.ok (r, self2)
           | Aeneas.Std.core.result.Result.Err _ =>
             Aeneas.Std.Result.ok (r, self1)))
       fun val => MBody.lift (Aeneas.Std.Result.ok (Aeneas.Std.core.result.Result.Ok val, en))
@@ -787,7 +784,7 @@ private theorem value_type_neutral_cachedP {W G Δ} {en en' : nbe.Engine}
   | some t =>
     obtain ⟨out, _⟩ := MBody.evalWith_lift_ok run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective out)
-    obtain ⟨a0, τ, ha0, htR, hsc, hu, hev⟩ := hinv.cache.types v t (hashmap_get_mem_v ho)
+    obtain ⟨a0, τ, ha0, htR, hsc, hu, hev⟩ := hinv.lookupType ho
     have haEq : a0 = .neutral ch args := Reads.functional ha0 hread
     subst haEq
     exact ⟨G, EnginePost.refl hinv, τ, htR, hsc, hu, hev⟩
@@ -839,12 +836,12 @@ private theorem value_type_neutral_cachedP {W G Δ} {en en' : nbe.Engine}
       exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
       obtain ⟨h, _⟩ := MBody.evalWith_lift_ok afterGuard
-      obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
+      obtain ⟨_, hins, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       obtain ⟨τ, hvalR, hsc, hu, hev⟩ := hok1
       have hvOrig1 : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hread
-      have hp2 := Inv.setTypes hp1.inv (hashmap_insert_mem_v hins)
-        (hread.mono hp1.ext) hvalR hsc (hvOrig1.symm ▸ hu) (hvOrig1.symm ▸ hev)
+      have hp2 := hp1.inv.insertType hins ⟨_, _, hread.mono hp1.ext, hvalR, hsc,
+        hvOrig1.symm ▸ hu, hvOrig1.symm ▸ hev⟩
       exact ⟨G1, hp1.trans hp2, τ, hvalR.mono hp2.ext, hsc, hu, hev⟩
 
 
@@ -985,8 +982,7 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     rw [hsv] at hsv'; cases hsv'
     iterate 3 obtain ⟨_, -, h⟩ := bind_lift_ok h
     obtain ⟨i2, -, h⟩ := bind_lift_ok h
-    obtain ⟨i3, -, h⟩ := bind_lift_ok h
-    by_cases hbig : i2 > i3
+    by_cases hbig : i2 > (en, v).1.config.nat_max_size
     · rw [evalWith_dite_pos hbig] at h
       obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
       obtain ⟨⟨f, self1⟩, hov, h⟩ := bind_eq_ok h

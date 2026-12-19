@@ -414,6 +414,49 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
+    /// Lean's `realizeGlobalConst` (`preprocessSyntaxAndResolve stx realizeGlobalConstCore`):
+    /// preresolved constants without trailing fields if the syntax carries them, otherwise
+    /// `realize_global_name` filtered to candidates without trailing fields.
+    pub(super) fn realize_global_const(&mut self, stx: &crate::syntax::Syntax) -> R<Vec<Name>> {
+        let Some(n) = stx.ident_name() else {
+            return self.with_ref(stx, |_| err("expected identifier"));
+        };
+        let pre: Vec<Name> = stx.pre().iter().filter_map(|p| match p {
+            Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
+            _ => None,
+        }).collect();
+        if !pre.is_empty() {
+            return Ok(pre);
+        }
+        let cs: Vec<Name> = self.with_ref(stx, |me| me.realize_global_name(n))?
+            .into_iter().filter(|(_, fs)| fs.is_empty()).map(|(c, _)| c).collect();
+        if cs.is_empty() {
+            return self.with_ref(stx, |me| Err(crate::meta::Ex::error(me.unknown_constant(n))));
+        }
+        Ok(cs)
+    }
+
+    /// Lean's `realizeGlobalConstNoOverload` (`ensureNonAmbiguous id (← realizeGlobalConst id)`).
+    pub(super) fn realize_global_const_no_overload(&mut self, stx: &crate::syntax::Syntax) -> R<Name> {
+        let cs = self.realize_global_const(stx)?;
+        match cs.as_slice() {
+            [c] => Ok(*c),
+            _ => {
+                let text = self.text(stx);
+                let names = &self.m.st_ref().names;
+                let choices: Vec<_> = cs.iter().map(|&c| names.display(c)).collect();
+                self.with_ref(stx, |_| err(format!("ambiguous identifier `{text}`, possible interpretations: [{}]", choices.join(", "))))
+            }
+        }
+    }
+
+    /// Lean's `realizeGlobalConstNoOverloadWithInfo`.
+    pub(super) fn realize_global_const_no_overload_with_info(&mut self, stx: &crate::syntax::Syntax) -> R<Name> {
+        let c = self.realize_global_const_no_overload(stx)?;
+        self.add_const_info(stx, c)?;
+        Ok(c)
+    }
+
     /// Lean's `resolveNamespace` of an identifier: the namespaces its quotation preresolved, else those its name
     /// refers to.
     pub fn resolve_namespace_id(&mut self, id: &crate::syntax::Syntax) -> R<Vec<Name>> {

@@ -451,6 +451,9 @@ pub struct Elab<C: Core> {
     task_logs: Vec<log::MessageLog>,
     /// The `elab_command`s running, which report the task logs started inside them.
     commands_running: usize,
+    /// Whether the file command leaves its task logs for the frontend to report after its linters, which may run
+    /// before its snapshot tasks are done (`runLintersAsync` without `Elab.async`).
+    pub(crate) defer_task_logs: bool,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
     /// The traces before the innermost open trace node's: those of its body come after (Lean's `withTraceNode`
@@ -459,6 +462,11 @@ pub struct Elab<C: Core> {
     module_messages: log::ModuleMessages,
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
+    /// Where `addDecl` added each declaration in the current command, for its kernel check (Lean's `addDecl` task
+    /// under `Elab.async`): whether `Elab.async` was set, the command's task-log count then, and a monotonic sequence
+    /// number ordering kernel tasks at the same task-log boundary.
+    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, u64)>,
+    decl_kernel_seq: u64,
     /// The declarations added while elaboration errors were suppressed (after a parse error), whose kernel refusal
     /// Lean's `addDecl` logs into the suppressed log.
     suppressed_decls: rustc_hash::FxHashSet<Name>,
@@ -469,6 +477,10 @@ pub struct Elab<C: Core> {
     /// The position where the top-level command being elaborated begins (`Command.Context.cmdPos`, `doElab`'s
     /// `beginPos`): its first token's, the whitespace before it being the previous command's trailing whitespace.
     pub command_pos: u32,
+    /// The number of top-level commands of the file entered so far (the end of input counts as one).
+    pub top_level_commands: usize,
+    /// Whether the top-level command is the end of input.
+    pub end_of_input: bool,
     /// The namespaces this file's `namespace` and `section` commands registered.
     pub file_namespaces: rustc_hash::FxHashSet<Name>,
     /// The namespaces the current command registered that importers do not know yet.
@@ -732,6 +744,9 @@ pub struct Elab<C: Core> {
     /// The command's constants Lean code declared again after going back from the environment of their earlier
     /// constant (`supersede_hidden`).
     pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
+    /// The asynchronous theorem the current declaration installed at its signature when its proof never reached
+    /// `commitConst`, with its elaborated attributes, which the main branch still applies.
+    pub(super) abandoned_theorem: Option<(Name, Vec<Syntax>)>,
     /// The module's declarations the kernel refused that Lean's environment keeps as their preliminary constants
     /// (`publish_refused`): the module's constant of each is `addAsAxiom`'s axiom.
     pub(crate) refused_consts: Vec<Name>,
@@ -824,6 +839,16 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
+    /// Whether the declaration `n` was added under `Elab.async`, its kernel check then a task of its own.
+    pub(crate) fn declared_async(&self, n: Name) -> bool {
+        self.decl_kernel.get(&n).map_or(self.m.opts().elab_async, |&(asynchronous, _, _)| asynchronous)
+    }
+
+    /// The command's task-log count and sequence number when `n`'s kernel check task was placed.
+    pub(crate) fn declared_after_tasks(&self, n: Name) -> Option<(usize, u64)> {
+        self.decl_kernel.get(&n).map(|&(_, tasks, seq)| (tasks, seq))
+    }
+
     /// Roll the auxiliary declarations, auxiliary lemmas and module matchers back to these lengths.
     pub(crate) fn truncate_module_lists(&mut self, aux_decls: usize, aux_lemmas: usize, matchers: usize) {
         self.aux_decls.truncate(aux_decls);
@@ -948,6 +973,7 @@ impl<C: Core> Elab<C> {
             m,
             reference: Syntax::missing(),
             messages: Default::default(),
+            defer_task_logs: false,
             task_logs: Vec::new(),
             commands_running: 0,
             pending_diagnostics: Default::default(),
@@ -955,11 +981,15 @@ impl<C: Core> Elab<C> {
             trace_floor: 0,
             module_messages: Default::default(),
             decl_refs: Default::default(),
+            decl_kernel: Default::default(),
+            decl_kernel_seq: 0,
             suppressed_decls: Default::default(),
             k,
             scope: Scope::default(),
             project_options: Vec::new(),
             command_pos: 0,
+            top_level_commands: 0,
+            end_of_input: false,
             scopes: Vec::new(),
             next_scope_id: 1,
             scope_generation: 0,
@@ -1074,6 +1104,7 @@ impl<C: Core> Elab<C> {
             realization_aux_lemma_skip: (0, 0),
             realization_snap: rustc_hash::FxHashMap::default(),
             superseded: Default::default(),
+            abandoned_theorem: None,
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
@@ -1207,10 +1238,15 @@ impl<C: Core> Elab<C> {
     }
 
     fn take_aux_registrations(&mut self) -> Vec<AuxRegistration> {
-        if self.aux_restore.iter().all(|r| r.suspended.is_none()) {
+        self.take_aux_registrations_since(0)
+    }
+
+    fn take_aux_registrations_since(&mut self, from: usize) -> Vec<AuxRegistration> {
+        let from = from.min(self.aux_restore.len());
+        if from == 0 && self.aux_restore.iter().all(|r| r.suspended.is_none()) {
             return std::mem::take(&mut self.aux_restore);
         }
-        self.aux_restore.extract_if(.., |r| r.suspended.is_none()).collect()
+        self.aux_restore.extract_if(from.., |r| r.suspended.is_none()).collect()
     }
 
     /// Swap an auxiliary declaration's cached registration with its saved value, without updating `xcache`.
@@ -3184,6 +3220,9 @@ impl<C: Core> Elab<C> {
             aux_lemmas: self.module_aux_lemmas.extract_from(0, |l| l.name == n).collect(),
             matchers: self.module_matchers.extract_from(0, |m| m.name == n).collect(),
         };
+        if !held.aux_decls.is_empty() {
+            self.m.retract_pending_decide(&[n]);
+        }
         self.unregister_name_prefixes(n);
         if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()) {
             self.held_realizations.insert(n, held);

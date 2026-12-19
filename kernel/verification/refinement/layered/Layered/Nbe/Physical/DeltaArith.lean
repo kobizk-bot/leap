@@ -1,3 +1,4 @@
+import Layered.Nbe.Physical.RegionLookup
 import Layered.Nbe.Physical.Contracts
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.Twin.Bodies.L014_0
@@ -215,9 +216,8 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
   cases o with
   | some v =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    have hmem := hashmap_get_mem_u32_list ho
     obtain ⟨us0, d, val, hints, a, σ₀, hl0, hd, hkind, hsafe, hlen, ha, hcl, hGv, hroot, hev⟩ :=
-      hinv.cache.unfolded n lvls v hmem
+      hinv.lookupUnfolded ho
     have husEq : us0 = us := lvlsReads_functional hl0 hlvls
     subst husEq
     exact ⟨G, EnginePost.refl hinv, d, val, hints, σ₀, a, hd, hkind, hsafe, hlen, hroot, ha, hcl, hGv, hev⟩
@@ -305,10 +305,10 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
                   rw [hevOrig] at haU haEv
                   have haCl : Closed a := fun k => haSc k (hσBelAll k)
                   have haO : G2.handles.val val2 = .independent := usableBy_indep_eq haU
-                  obtain ⟨⟨_, hm⟩, hhm, hcall⟩ := bind_eq_ok hcall
+                  obtain ⟨_, hhm, hcall⟩ := bind_eq_ok hcall
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                  have hp3 := Inv.setUnfolded hp2.inv (hashmap_insert_mem_u32_list hhm)
-                    (hp02.ext.lvls hlvls) hdi hkind hsafe hlen haR haCl haO hroot1 haEv
+                  have hp3 := hp2.inv.insertUnfolded hhm ⟨us, di, value, hints, a, σ,
+                    hp02.ext.lvls hlvls, hdi, hkind, hsafe, hlen, haR, haCl, haO, hroot1, haEv⟩
                   exact ⟨G2, hp02.trans hp3, di, value, hints, σ, a, hdi, hkind, hsafe, hlen,
                     hroot1, haR.mono hp3.ext, haCl, haO, haEv⟩
       | _ =>
@@ -414,9 +414,9 @@ theorem unfold_body_step {W : World} {fs : Proof.Core.Functions}
 /-! ### 4. `increment_operand_loop` and `increment_operand` -/
 
 #decompose Proof.Core.increment_operand_loop.body IncLoop.split
-  letAt 2 (branch 0 (letAt 2 (branch 1 (letAt 0 (branch 0 (letAt 1 (branch 0 (letAt 2 (branch 0 (letAt 5 (full))))))))))) => IncLoop.push
-  letAt 2 (branch 0 (letAt 2 (branch 1 (letAt 0 (branch 0 (letAt 1 (branch 0 (letAt 2 (full))))))))) => IncLoop.spine
-  letAt 2 (branch 0 (letAt 2 (branch 1 (letAt 0 (full))))) => IncLoop.descend
+  letAt 2 (branch 0 (letAt 1 (branch 0 (letAt 2 (branch 0 (letAt 1 (branch 0 (letAt 2 (branch 0 (letAt 5 (full))))))))))) => IncLoop.push
+  letAt 2 (branch 0 (letAt 1 (branch 0 (letAt 2 (branch 0 (letAt 1 (branch 0 (letAt 2 (full))))))))) => IncLoop.spine
+  letAt 2 (branch 0 (letAt 1 (branch 0 (letAt 2 (full))))) => IncLoop.descend
   letAt 2 (branch 0 (full)) => IncLoop.neutral
   letAt 3 (branch 0 (full)) => IncLoop.found
 
@@ -453,21 +453,21 @@ private def IncOut (W : World) (G G' : Ghost) (Δ : Ctx) (en' : nbe.Engine) (ori
 
 /-- Outcome of the pending-push probe: nothing pushed, or loop arguments in the unchanged engine. -/
 private def IncPushed (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (add : U32) (one : nbe.V)
-    (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (i : U32) (e : env.Environment)
+    (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (e : env.Environment)
     (c : synthetic.Context)
     (s : Unit ⊕ (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
-      U32 × env.Environment × synthetic.Context)) : Prop :=
+      env.Environment × synthetic.Context)) : Prop :=
   s = .inl () ∨
-  ∃ root1 cur1 pending1 sr1, s = .inr (en, root1, add, one, cur1, pending1, sr1, i, e, c) ∧
+  ∃ root1 cur1 pending1 sr1, s = .inr (en, root1, add, one, cur1, pending1, sr1, e, c) ∧
     IncNext W G Δ en add one vOne origRoot aOrig en root1 cur1 pending1
 
 /-- Outcome of one scan step from `cur`: a weak head normal form `cur1` of the root, loop
 arguments, or a failure. -/
 private def IncScan (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (root : nbe.V) (aRoot : CVal)
-    (add : U32) (one : nbe.V) (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (i : U32)
+    (add : U32) (one : nbe.V) (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal)
     (e : env.Environment) (c : synthetic.Context)
     (s : nbe.Engine × nbe.V ⊕
-      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
         env.Environment × synthetic.Context) ⊕
       (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine))) : Prop :=
   (∃ self1 cur1 G1 aCur1, s = .inl (self1, cur1) ∧
@@ -477,29 +477,29 @@ private def IncScan (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (root :
     UsableBy (G.handles.val root) (G1.handles.val cur1) ∧
     Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1)) ∨
   (∃ en1 root1 cur1 pending1 sr1,
-    s = .inr (.inl (en1, root1, add, one, cur1, pending1, sr1, i, e, c)) ∧
+    s = .inr (.inl (en1, root1, add, one, cur1, pending1, sr1, e, c)) ∧
     IncNext W G Δ en add one vOne origRoot aOrig en1 root1 cur1 pending1) ∨
   (∃ err self1 G1, s = .inr (.inr (.Err err, self1)) ∧
     EnginePost W G Δ en self1 G1 ∧ FailureIn W G1 Δ self1 err)
 
 /-- Outcome of one loop body: a final result, or loop arguments. -/
 private def IncDone (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (add : U32) (one : nbe.V)
-    (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (i : U32) (e : env.Environment)
+    (vOne : CVal) (origRoot : nbe.V) (aOrig : CVal) (e : env.Environment)
     (c : synthetic.Context)
     (s : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
-      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
         env.Environment × synthetic.Context)) : Prop :=
   (∃ r en', s = .inl (r, en') ∧
     ∃ G', EnginePost W G Δ en en' G' ∧ IncOut W G G' Δ en' origRoot one aOrig r) ∨
-  (∃ en1 root1 cur1 pending1 sr1, s = .inr (en1, root1, add, one, cur1, pending1, sr1, i, e, c) ∧
+  (∃ en1 root1 cur1 pending1 sr1, s = .inr (en1, root1, add, one, cur1, pending1, sr1, e, c) ∧
     IncNext W G Δ en add one vOne origRoot aOrig en1 root1 cur1 pending1)
 
 private theorem inc_push {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V}
-    {add : U32} {one cur a0 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {i : U32}
+    {add : U32} {one cur a0 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)}
     {e : env.Environment} {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal}
     {slot : nbe.Slot} {ls : nbe.List} {sp : U32} {vw2 : nbe.View} {argsSl : Slice nbe.V}
     {s : Unit ⊕ (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
-      U32 × env.Environment × synthetic.Context)}
+      env.Environment × synthetic.Context)}
     (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne)
     (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
     (hRootR : ReadsVal (EngineRd en) root aRoot)
@@ -514,10 +514,10 @@ private theorem inc_push {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {r
     (hvw2 : en.view = ok vw2) (hi2 : vw2.spine_len sp = ok 2#u32)
     (hargsSl : vw2.args sp = ok argsSl)
     (ha0 : Slice.index_usize argsSl 0#usize = ok a0) (ha1 : Slice.index_usize argsSl 1#usize = ok one)
-    (hs : IncLoop.push en root add one cur pending i e c a0 true = ok s) :
-    IncPushed W G Δ en add one vOne origRoot aOrig i e c s := by
+    (hs : IncLoop.push en root add one cur pending e c a0 true = ok s) :
+    IncPushed W G Δ en add one vOne origRoot aOrig e c s := by
   unfold IncLoop.push at hs
-  simp only [↓reduceIte, lift, bind_ok] at hs
+  simp only [↓reduceIte] at hs
   obtain ⟨vw4, hvw4, hs⟩ := bind_eq_ok hs
   obtain ⟨v3, hv3, hs⟩ := bind_eq_ok hs
   obtain ⟨b2, hb2, hs⟩ := bind_eq_ok hs
@@ -587,11 +587,11 @@ private theorem inc_push {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {r
     | unused hv => rw [hsvCur] at hv; cases hv
 
 private theorem inc_spine {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V}
-    {add : U32} {one cur : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {i : U32}
+    {add : U32} {one cur : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)}
     {e : env.Environment} {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal}
     {slot : nbe.Slot} {ls : nbe.List} {sp i2 : U32} {vw2 : nbe.View}
     {s : Unit ⊕ (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
-      U32 × env.Environment × synthetic.Context)}
+      env.Environment × synthetic.Context)}
     (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne)
     (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
     (hRootR : ReadsVal (EngineRd en) root aRoot)
@@ -604,8 +604,8 @@ private theorem inc_spine {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {
     (hslCurVal : slot.val = .Neutral (.Const add ls .Definition) sp)
     (hsvCur : (EngineRd en).slotVal cur = some (.Neutral (.Const add ls .Definition) sp))
     (hvw2 : en.view = ok vw2) (hi2 : vw2.spine_len sp = ok i2)
-    (hs : IncLoop.spine en root add one cur pending i e c sp i2 = ok s) :
-    IncPushed W G Δ en add one vOne origRoot aOrig i e c s := by
+    (hs : IncLoop.spine en root add one cur pending e c sp i2 = ok s) :
+    IncPushed W G Δ en add one vOne origRoot aOrig e c s := by
   unfold IncLoop.spine at hs
   by_cases hlen2 : i2 = 2#u32
   · simp only [hlen2, hvw2, bind_ok, ↓reduceIte] at hs
@@ -614,7 +614,7 @@ private theorem inc_spine {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {
     obtain ⟨a1, ha1, hs⟩ := bind_eq_ok hs
     obtain ⟨b1, hb1, hs⟩ := bind_eq_ok hs
     obtain ⟨s5, hs5, hs⟩ := bind_eq_ok hs
-    have h5 : IncPushed W G Δ en add one vOne origRoot aOrig i e c s5 := by
+    have h5 : IncPushed W G Δ en add one vOne origRoot aOrig e c s5 := by
       cases b1 with
       | false =>
         unfold IncLoop.push at hs5
@@ -636,11 +636,11 @@ private theorem inc_spine {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {
     exact Or.inl rfl
 
 private theorem inc_descend {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V}
-    {add : U32} {one cur : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {i : U32}
+    {add : U32} {one cur : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)}
     {e : env.Environment} {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal}
     {slot : nbe.Slot} {head : nbe.Head} {sp : U32}
     {s : Unit ⊕ (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
-      U32 × env.Environment × synthetic.Context)}
+      env.Environment × synthetic.Context)}
     (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne)
     (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
     (hRootR : ReadsVal (EngineRd en) root aRoot)
@@ -652,14 +652,14 @@ private theorem inc_descend {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
     (hgetCur : en.s.vals.val[cur.val]? = some slot)
     (hslCurVal : slot.val = .Neutral head sp)
     (hsvCur : (EngineRd en).slotVal cur = some (.Neutral head sp))
-    (hs : IncLoop.descend en root add one cur pending i e c head sp slot = ok s) :
-    IncPushed W G Δ en add one vOne origRoot aOrig i e c s := by
+    (hs : IncLoop.descend en root add one cur pending e c head sp slot = ok s) :
+    IncPushed W G Δ en add one vOne origRoot aOrig e c s := by
   unfold IncLoop.descend at hs
   by_cases hred : slot.red = nbe.NONE
   · simp only [hred, ↓reduceIte] at hs
     obtain ⟨b, hb, hs⟩ := bind_eq_ok hs
     obtain ⟨s3, hs3, hs⟩ := bind_eq_ok hs
-    have h3 : IncPushed W G Δ en add one vOne origRoot aOrig i e c s3 := by
+    have h3 : IncPushed W G Δ en add one vOne origRoot aOrig e c s3 := by
       cases b with
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at hs3
@@ -699,11 +699,11 @@ private theorem inc_descend {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
 
 private theorem inc_neutral {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V} {add : U32} {one cur : nbe.V}
-    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32} {e : env.Environment}
+    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {e : env.Environment}
     {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal} {slCur : nbe.Slot}
     {head : nbe.Head} {sp : U32}
     {s : nbe.Engine × nbe.V ⊕
-      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
         env.Environment × synthetic.Context) ⊕
       (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine))}
     (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne)
@@ -718,34 +718,26 @@ private theorem inc_neutral {W : World} {fs : Proof.Core.Functions} (hc : CoreCo
     (hgetCur : en.s.vals.val[cur.val]? = some slCur)
     (hslCurVal : slCur.val = .Neutral head sp)
     (hsvCur : (EngineRd en).slotVal cur = some (.Neutral head sp))
-    (hs : IncLoop.neutral fs en root add one cur pending stamp_root i e c head sp = ok s) :
-    IncScan W G Δ en root aRoot add one vOne origRoot aOrig i e c s := by
+    (hs : IncLoop.neutral fs en root add one cur pending stamp_root e c head sp = ok s) :
+    IncScan W G Δ en root aRoot add one vOne origRoot aOrig e c s := by
   unfold IncLoop.neutral at hs
-  simp only [lift, bind_ok] at hs
-  obtain ⟨slot, hslot, hs⟩ := bind_eq_ok hs
-  have hslotEq : slot = slCur := by
-    have hg := vec_index_usize_eq hslot
-    rw [cast_u32_usize_val, hgetCur] at hg
-    exact (Option.some.inj hg).symm
-  subst hslotEq
+  obtain ⟨cached, hit, hs⟩ := bind_eq_ok hs
   obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
-  by_cases hwh : (slot.whnf_or_domain != nbe.NONE) = true
-  · simp only [hwh, ↓reduceIte] at hs1
+  cases cached with
+  | some w =>
     cases Result.ok_injective hs1
     cases Result.ok_injective hs
-    have hne : slot.whnf_or_domain ≠ nbe.NONE := by simpa [bne_iff_ne] using hwh
-    have hmemoEq : slot.whnfMemo = slot.whnf_or_domain := by
-      simp [nbe.Slot.whnfMemo, hslCurVal]
-    obtain ⟨a0, b0, ha0, hb0, hsc0, hu0, hev0⟩ :=
-      hinv.cache.whnf cur slot hgetCur (hmemoEq.symm ▸ hne)
-    rw [hmemoEq] at hb0 hu0
-    have haEq : a0 = aCur := Reads.functional ha0 hCurR
-    subst haEq
+    obtain ⟨b0, hb0, hsc0, hu0, hev0⟩ := hinv.lookupWhnf hgetCur hslCurVal hCurR hit
     have hevCom : Evidence W G.locals (G.handles.val root) (.whnf aRoot b0) :=
       hWhnfRC.whnf_trans (fun Δ' hL hO => hev0 Δ' hL (hURC Δ' hO))
-    exact Or.inl ⟨en, slot.whnf_or_domain, G, b0, rfl, EnginePost.refl hinv, hb0,
+    exact Or.inl ⟨en, w, G, b0, rfl, EnginePost.refl hinv, hb0,
       fun k hk => hsc0 k (hScRC k hk), hu0.trans hURC, hevCom⟩
-  · simp only [hwh, Bool.false_eq_true, ↓reduceIte] at hs1
+  | none =>
+    simp only [lift, bind_ok] at hs1
+    obtain ⟨slot, hslot, hs1⟩ := bind_eq_ok hs1
+    have hg := vec_index_usize_eq hslot
+    rw [cast_u32_usize_val, hgetCur] at hg
+    cases hg
     obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
     rcases inc_descend hinv hOneR hRootNeu hRootR hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain
         hgetCur hslCurVal hsvCur hs2 with rfl | ⟨root1, cur1, pending1, sr1, rfl, hn⟩
@@ -790,12 +782,12 @@ private theorem inc_neutral {W : World} {fs : Proof.Core.Functions} (hc : CoreCo
       exact Or.inr (Or.inl ⟨en, root1, cur1, pending1, sr1, rfl, hn⟩)
 
 private theorem inc_loop_next {W : World}
-    {f : nbe.Engine → nbe.V → U32 → nbe.V → nbe.V → alloc.vec.Vec (nbe.V × nbe.V) → Bool → U32 →
+    {f : nbe.Engine → nbe.V → U32 → nbe.V → nbe.V → alloc.vec.Vec (nbe.V × nbe.V) → Bool →
       env.Environment → synthetic.Context →
       Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine)}
     (hf : IncrementOperandLoopSpec W f)
     {G : Ghost} {Δ : Ctx} {en en' en1 : nbe.Engine} {root1 : nbe.V} {add : U32} {one cur1 : nbe.V}
-    {pending1 : alloc.vec.Vec (nbe.V × nbe.V)} {sr1 : Bool} {i : U32} {e : env.Environment}
+    {pending1 : alloc.vec.Vec (nbe.V × nbe.V)} {sr1 : Bool} {e : env.Environment}
     {c : synthetic.Context} {origRoot : nbe.V} {aOrig vOne : CVal}
     {r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail}
     (hClsAdd : W.ClassIs add .Definition) (hOpAdd : W.natOp add = some .Add)
@@ -805,7 +797,7 @@ private theorem inc_loop_next {W : World}
     (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hOrigBel : aOrig.Below en.d.val)
     (hOrigAllow : (G.handles.val origRoot).Allows Δ)
     (hn : IncNext W G Δ en add one vOne origRoot aOrig en1 root1 cur1 pending1)
-    (hcall : f en1 root1 add one cur1 pending1 sr1 i e c = ok (r, en')) :
+    (hcall : f en1 root1 add one cur1 pending1 sr1 e c = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧ IncOut W G G' Δ en' origRoot one aOrig r := by
   obtain ⟨G1, aRoot1, aCur1, hp01, hRootNeu1, hRoot1R, hRoot1Bel, hRoot1Allow,
     hCur1R, hCur1Bel, hCur1Allow, hSc1, hU1, hWhnf1, hChain1⟩ := hn
@@ -824,7 +816,7 @@ private theorem inc_loop_next {W : World}
     | some bu => rw [hOrigO1, hOneO1] at hRec; exact hRec
 
 private theorem inc_stamp {W : World} {G G1 : Ghost} {Δ : Ctx} {en self1 : nbe.Engine}
-    {root cur1 : nbe.V} {stamp_root : Bool} {aRoot aCur1 : CVal} {s2 : nbe.Store}
+    {root cur1 : nbe.V} {stamp_root : Bool} {aRoot aCur1 : CVal} {s2 : nbe.Engine}
     (hRootNeu : ∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp)
     (hRootR : ReadsVal (EngineRd en) root aRoot)
     (hp01 : EnginePost W G Δ en self1 G1) (hCur1R : ReadsVal (EngineRd self1) cur1 aCur1)
@@ -832,7 +824,7 @@ private theorem inc_stamp {W : World} {G G1 : Ghost} {Δ : Ctx} {en self1 : nbe.
     (hURC1 : UsableBy (G.handles.val root) (G1.handles.val cur1))
     (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
     (hs2 : IncLoop.stamp root stamp_root cur1 self1 = ok s2) :
-    EnginePost W G1 Δ self1 { self1 with s := s2 } G1 := by
+    EnginePost W G1 Δ self1 s2 G1 := by
   unfold IncLoop.stamp at hs2
   cases stamp_root with
   | false =>
@@ -841,18 +833,12 @@ private theorem inc_stamp {W : World} {G G1 : Ghost} {Δ : Ctx} {en self1 : nbe.
     exact EnginePost.refl hp01.inv
   | true =>
     simp only [↓reduceIte] at hs2
-    simp only [lift, bind_ok] at hs2
-    obtain ⟨⟨s3, back⟩, hidx, hs2⟩ := bind_eq_ok hs2
-    cases Result.ok_injective hs2
-    obtain ⟨hgetR1, rfl⟩ := vec_index_mut_u32_ok hidx
     obtain ⟨sl0, hd0, sp0, hg0, hv0⟩ := hRootNeu
     have hsvR1 := hp01.ext.vals root (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0])
-    have hsl3Val : s3.val = .Neutral hd0 sp0 := by
-      simp only [Rd.slotVal, hgetR1, Option.map_some, Option.some.injEq] at hsvR1
-      exact hsvR1
+    obtain ⟨_, hgetR1, hsl3Val⟩ := neutral_slot_of_val hsvR1
     have hRootO1 : G1.handles.val root = G.handles.val root := hp01.ghost.valOrigin hRootR
-    exact Inv.setWhnf hp01.inv hgetR1 hsl3Val (hRootR.mono hp01.ext) hCur1R hScRC1
-      (hRootO1 ▸ hURC1) (hRootO1 ▸ hWhnfRC1)
+    exact Inv.stamp hp01.inv hgetR1 hsl3Val (hRootR.mono hp01.ext) hCur1R hScRC1
+      (hRootO1 ▸ hURC1) (hRootO1 ▸ hWhnfRC1) hs2
 
 private theorem inc_finish {W : World} {G G1 G2 : Ghost} {Δ : Ctx} {en self1 self2 self3 : nbe.Engine}
     {root : nbe.V} {add : U32} {one cur1 : nbe.V} {pending pending' : alloc.vec.Vec (nbe.V × nbe.V)}
@@ -891,7 +877,7 @@ private theorem inc_after_unfold {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
     {en self2 self3 : nbe.Engine} {root : nbe.V} {add : U32} {one operand application : nbe.V}
     {pending1 : alloc.vec.Vec (nbe.V × nbe.V)} {rest : List (nbe.V × nbe.V)}
     {origRoot : nbe.V} {aOrig aRoot aOp vOne : CVal} {ls : nbe.List} {sp : U32} {us : List Lvl}
-    {slApp s4 : nbe.Slot} {val1 : Option nbe.V} {i1 : nbe.V}
+    {slApp : nbe.Slot} {enNext : nbe.Engine} {val1 : Option nbe.V} {i1 : nbe.V}
     (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hOrigBel : aOrig.Below en.d.val)
     (hOrigAllow : (G.handles.val origRoot).Allows Δ)
     (hp03 : EnginePost W G Δ en self2 G2)
@@ -916,10 +902,8 @@ private theorem inc_after_unfold {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
       Evidence W G3.locals (LocalOrigin.joinList ([root, one].map G2.handles.val))
         (.step (.neutral (.const add us .Definition) [aRoot, vOne]) b))
     (hi1 : val1 = none → i1 = STUCK_VAL) (hi1' : ∀ v4, val1 = some v4 → i1 = v4)
-    (hgetApp4 : self3.s.vals.val[application.val]? = some s4) :
-    IncNext W G Δ en add one vOne origRoot aOrig
-      { self3 with s := { self3.s with
-        vals := self3.s.vals.set (UScalar.cast .Usize application) { s4 with red := i1 } } }
+    (write : nbe.region.Engine.set_red self3 application i1 = ok enNext) :
+    IncNext W G Δ en add one vOne origRoot aOrig enNext
       operand (core.option.Option.unwrap_or val1 application) pending1 := by
   have hOrigUsOp : UsableBy (G2.handles.val origRoot) (G2.handles.val operand) :=
     pendingChain_origRoot_usable hp03.inv hRest
@@ -938,9 +922,6 @@ private theorem inc_after_unfold {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
     obtain ⟨sl1, hg1, hv1'⟩ := neutral_slot_of_val
       (hp34.ext.vals operand (.Neutral hd0 sp0) (by simp [Rd.slotVal, hg0, hv0]))
     exact ⟨sl1, hd0, sp0, hg1, hv1'⟩
-  -- Set `vals[application].red := i1` via `Inv.setRed`
-  let enNext : nbe.Engine := { self3 with s := { self3.s with
-    vals := self3.s.vals.set (UScalar.cast .Usize application) { s4 with red := i1 } } }
   have hStepCase : EnginePost W G3 Δ self3 enNext G3 ∧
       ∃ aCur3, ReadsVal (EngineRd enNext) (core.option.Option.unwrap_or val1 application) aCur3 ∧
         aCur3.Below enNext.d.val ∧
@@ -954,9 +935,9 @@ private theorem inc_after_unfold {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
       have hi1Eq : i1 = STUCK_VAL := hi1 rfl
       subst i1
       have hp45 : EnginePost W G3 Δ self3 enNext G3 :=
-        Inv.setRed hp34.inv hgetApp4 (fun _ hneSt => absurd rfl hneSt)
+        Inv.recordStep hp34.inv write (fun _ hneSt => absurd rfl hneSt)
       exact ⟨hp45, .neutral (.const add us .Definition) [aRoot, vOne],
-        (hAppR.mono hp34.ext).mono hp45.ext, hscOpApp _ hOpBel,
+        (hAppR.mono hp34.ext).mono hp45.ext, hscOpApp _ (hp45.sameD.symm ▸ hOpBel),
         hAppO4 ▸ hAppAllow, hscOpApp, hOpO4 ▸ hAppO4 ▸ huOpApp,
         hOpO4 ▸ Evidence.mono_locals hp34.ghost.locals hevOpApp⟩
     | some v4 =>
@@ -982,7 +963,7 @@ private theorem inc_after_unfold {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
         rw [hAppO4]
         exact fun Δ' hL hO => hb4Ev Δ' hL (hJoinRefApp Δ' hO)
       have hp45 : EnginePost W G3 Δ self3 enNext G3 :=
-        Inv.setRed hp34.inv hgetApp4 (fun _ _ =>
+        Inv.recordStep hp34.inv write (fun _ _ =>
           ⟨.neutral (.const add us .Definition) [aRoot, vOne], b4,
             hAppR.mono hp34.ext, hb4R, hb4Sc, hb4UApp, hb4EvApp⟩)
       have hb4UOp : UsableBy (G3.handles.val operand) (G3.handles.val v4) :=
@@ -993,7 +974,7 @@ private theorem inc_after_unfold {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
           hOpO4 ▸ Evidence.mono_locals hp34.ghost.locals hevOpApp
         exact h1.whnf_trans (fun Δ' hL hO =>
           .whnfStep (hb4EvApp Δ' hL ((hOpO4 ▸ hAppO4 ▸ huOpApp) Δ' hO)) .whnfRefl)
-      exact ⟨hp45, b4, hb4R.mono hp45.ext, hb4Sc _ (hscOpApp _ hOpBel),
+      exact ⟨hp45, b4, hb4R.mono hp45.ext, hb4Sc _ (hscOpApp _ (hp45.sameD.symm ▸ hOpBel)),
         hb4UOp Δ (hOpO4 ▸ hOpAllow), fun k hk => hb4Sc k (hscOpApp k hk),
         hb4UOp, hWhnfOpB4⟩
   obtain ⟨hp45, aCur3, hCur3R, hCur3Bel, hCur3Allow, hScOp3, hUOp3, hWhnfOp3⟩ := hStepCase
@@ -1006,7 +987,7 @@ private theorem inc_after_unfold {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
   have hRest5 : PendingChain W G3 enNext add one vOne origRoot aOrig operand aOp
       pending1.val.reverse :=
     hp1Rev ▸ hRest.mono (hp34.trans hp45).ext (hp34.trans hp45).ghost
-  exact ⟨G3, aOp, aCur3, hp04.trans hp45, hOpNeu5, (hOpR.mono hp34.ext).mono hp45.ext, hOpBel,
+  exact ⟨G3, aOp, aCur3, hp04.trans hp45, hOpNeu5, (hOpR.mono hp34.ext).mono hp45.ext, hp45.sameD.symm ▸ hOpBel,
     hOpO4 ▸ hOpAllow, hCur3R, hCur3Bel, hCur3Allow, hScOp3, hUOp3, hWhnfOp3, hRest5⟩
 
 /-- The facts the pending chain records for the pending application popped next. -/
@@ -1063,15 +1044,14 @@ private theorem inc_pop_prep {W : World} {G G2 : Ghost} {Δ : Ctx} {en self2 : n
       hscOpApp, hevOpApp, hRest, hsvApp, hSpR, hSpAllow, hSpBel⟩
 
 private theorem inc_popped {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
-    {G G2 : Ghost} {Δ : Ctx} {en self2 self0 : nbe.Engine} {s0 : nbe.Store} {root : nbe.V} {add : U32}
+    {G G2 : Ghost} {Δ : Ctx} {en self2 : nbe.Engine} {root : nbe.V} {add : U32}
     {one operand application : nbe.V} {pending1 : alloc.vec.Vec (nbe.V × nbe.V)}
-    {rest : List (nbe.V × nbe.V)} {i : U32} {e : env.Environment} {c : synthetic.Context}
+    {rest : List (nbe.V × nbe.V)} {e : env.Environment} {c : synthetic.Context}
     {origRoot : nbe.V} {aOrig aRoot aOp vOne : CVal} {ls : nbe.List} {sp : U32} {us : List Lvl}
     {slApp : nbe.Slot}
     {s3 : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
-      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
         env.Environment × synthetic.Context)}
-    (hself2 : self2 = { self0 with s := s0 })
     (hOrigR : ReadsVal (EngineRd en) origRoot aOrig) (hOrigBel : aOrig.Below en.d.val)
     (hOrigAllow : (G.handles.val origRoot).Allows Δ)
     (hp03 : EnginePost W G Δ en self2 G2)
@@ -1094,9 +1074,8 @@ private theorem inc_popped {W : World} {fs : Proof.Core.Functions} (hc : CoreCon
     (hSpAllow : ∀ u ∈ [root, one], (G2.handles.val u).Allows Δ)
     (hSpBel : ∀ a ∈ [aRoot, vOne], a.Below self2.d.val)
     (hp1Rev : pending1.val.reverse = rest)
-    (hs3 : IncLoop.popped fs add one i e c self0 s0 pending1 (operand, application) = ok s3) :
-    IncDone W G Δ en add one vOne origRoot aOrig i e c s3 := by
-  subst hself2
+    (hs3 : IncLoop.popped fs add one e c self2 pending1 (operand, application) = ok s3) :
+    IncDone W G Δ en add one vOne origRoot aOrig e c s3 := by
   unfold IncLoop.popped at hs3
   obtain ⟨vw2, hvw2, hs3⟩ := bind_eq_ok hs3
   obtain ⟨v3, hv3, hs3⟩ := bind_eq_ok hs3
@@ -1113,14 +1092,13 @@ private theorem inc_popped {W : World} {fs : Proof.Core.Functions} (hc : CoreCon
   | Ok val1 =>
     obtain ⟨i1, hi1, hs3⟩ := bind_eq_ok hs3
     simp only [lift, bind_ok] at hs3
-    obtain ⟨⟨s4, back4⟩, hidx4, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨_, write, hs3⟩ := bind_eq_ok hs3
     cases Result.ok_injective hs3
-    obtain ⟨hgetApp4, rfl⟩ := vec_index_mut_u32_ok hidx4
     exact Or.inr ⟨_, operand, _, pending1, true, rfl,
       inc_after_unfold hOrigR hOrigBel hOrigAllow hp03 hOpNeu hOpR hgetApp hslApp hsp hAppR
         huOpApp hscOpApp hevOpApp hRest hp1Rev hp34 (fun _ h => by subst h; exact hunfPost)
         (fun h => by subst h; rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm)
-        (fun _ h => by subst h; exact (Result.ok_injective hi1).symm) hgetApp4⟩
+        (fun _ h => by subst h; exact (Result.ok_injective hi1).symm) write⟩
 
 /-- Outcome of the numeral tail before publishing: the numeral `val` itself with the right
 operand's numeral when one is needed, or a failure. -/
@@ -1171,7 +1149,7 @@ private theorem inc_number {W : World} {fs : Proof.Core.Functions} (hc : CoreCon
           cases Result.ok_injective hs
           exact Or.inl ⟨self3, G3, none, rfl, hp3, fun _ h => by cases h⟩
         | some b1 =>
-          iterate 7 obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
+          iterate 6 obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
           split at hs5
           · obtain ⟨⟨f, self4⟩, hov, hs5⟩ := bind_eq_ok hs5
             cases Result.ok_injective hs5
@@ -1188,11 +1166,11 @@ private theorem inc_number {W : World} {fs : Proof.Core.Functions} (hc : CoreCon
 or the next pending application. -/
 private theorem inc_publish {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
     {G G1 G3 : Ghost} {Δ : Ctx} {en self1 self3 : nbe.Engine} {root : nbe.V} {add : U32}
-    {one cur1 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32}
+    {one cur1 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool}
     {e : env.Environment} {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur1 vOne : CVal}
     {number increment : Option num_bigint.biguint.BigUint}
     {s : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
-      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
         env.Environment × synthetic.Context)}
     (hClsAdd : W.ClassIs add .Definition) (hOpAdd : W.natOp add = some .Add)
     (hAuthAdd : W.authorized add)
@@ -1210,12 +1188,12 @@ private theorem inc_publish {W : World} {fs : Proof.Core.Functions} (hc : CoreCo
     (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
     (hnum : ∀ bu, number = some bu → Evidence W G3.locals (G1.handles.val cur1) (.asNat aCur1 bu.val))
     (hinc : ∀ b, increment = some b → Evidence W G3.locals (G.handles.val one) (.asNat vOne b.val))
-    (hs : IncLoop.publish fs root add one pending stamp_root i e c cur1 (self3, number, increment) = ok s) :
-    IncDone W G Δ en add one vOne origRoot aOrig i e c s := by
+    (hs : IncLoop.publish fs root add one pending stamp_root e c cur1 (self3, number, increment) = ok s) :
+    IncDone W G Δ en add one vOne origRoot aOrig e c s := by
   unfold IncLoop.publish at hs
   obtain ⟨s5, hs5, hs⟩ := bind_eq_ok hs
   have hp03 := hp01.trans hp13
-  have hp35 : EnginePost W G3 Δ self3 { self3 with s := s5 } G3 :=
+  have hp35 : EnginePost W G3 Δ self3 s5 G3 :=
     inc_stamp hRootNeu hRootR hp03 (hCur1R.mono hp13.ext) hScRC1
       (by rw [hp13.ghost.valOrigin hCur1R]; exact hURC1)
       (Evidence.mono_locals hp13.ghost.locals hWhnfRC1) hs5
@@ -1229,7 +1207,7 @@ private theorem inc_publish {W : World} {fs : Proof.Core.Functions} (hc : CoreCo
       Evidence W G3.locals (G.handles.val root) (.asNat aRoot bu.val) := fun bu hbu =>
     (Evidence.mono_locals hp13.ghost.locals hWhnfRC1).asNat_of_whnf
       (fun Δ' hL hO => hnum bu hbu Δ' hL (hURC1 Δ' hO))
-  have h6 : IncDone W G Δ en add one vOne origRoot aOrig i e c s6 := by
+  have h6 : IncDone W G Δ en add one vOne origRoot aOrig e c s6 := by
     split at hs6
     · rename_i hemp
       cases Result.ok_injective hs6
@@ -1244,7 +1222,7 @@ private theorem inc_publish {W : World} {fs : Proof.Core.Functions} (hc : CoreCo
       unfold IncLoop.finish at hs7
       have hfinCase : s7 = .inl () ∨ ∃ number1 byN bu self4 p', number = some number1 ∧
           increment = some byN ∧
-          ({ self3 with s := s5 } : nbe.Engine).finish_increment_pending number1 byN pending =
+          s5.finish_increment_pending number1 byN pending =
             ok (bu, self4, p') ∧ s7 = .inr (.Ok (some bu), self4) := by
         cases number with
         | none => exact Or.inl (Result.ok_injective hs7).symm
@@ -1277,7 +1255,7 @@ private theorem inc_publish {W : World} {fs : Proof.Core.Functions} (hc : CoreCo
           obtain ⟨aOp, ls, sp, us, slApp, hOpNeu, hOpR, hgetApp, hslApp, hls, hsp, hAppR, huOpApp,
             hscOpApp, hevOpApp, hRest, hsvApp, hSpR, hSpAllow, hSpBel⟩ :=
             inc_pop_prep hOneR hOneBel hOneAllow hRootR hRootBel hRootAllow hChain hp05 hrev
-          exact inc_popped hc rfl hOrigR hOrigBel hOrigAllow hp05 hOpNeu hOpR hgetApp hslApp hls hsp
+          exact inc_popped hc hOrigR hOrigBel hOrigAllow hp05 hOpNeu hOpR hgetApp hslApp hls hsp
             hAppR huOpApp hscOpApp hevOpApp hRest hsvApp hSpR hSpAllow hSpBel hp1Rev hs6
       · cases Result.ok_injective hs6
         have hOneO : G3.handles.val one = G.handles.val one := hp05.ghost.valOrigin hOneR
@@ -1288,10 +1266,10 @@ private theorem inc_publish {W : World} {fs : Proof.Core.Functions} (hc : CoreCo
 
 private theorem inc_found {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
     {G G1 : Ghost} {Δ : Ctx} {en self1 : nbe.Engine} {root : nbe.V} {add : U32} {one cur1 : nbe.V}
-    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32} {e : env.Environment}
+    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {e : env.Environment}
     {c : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur1 vOne : CVal}
     {s1 : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
-      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
         env.Environment × synthetic.Context)}
     (hinv : Inv W G Δ en)
     (hClsAdd : W.ClassIs add .Definition) (hOpAdd : W.natOp add = some .Add)
@@ -1308,8 +1286,8 @@ private theorem inc_found {W : World} {fs : Proof.Core.Functions} (hc : CoreCont
     (hScRC1 : ScopedBy aRoot.Below aCur1)
     (hURC1 : UsableBy (G.handles.val root) (G1.handles.val cur1))
     (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
-    (hs1 : IncLoop.found fs root add one pending stamp_root i e c (self1, cur1) = ok s1) :
-    IncDone W G Δ en add one vOne origRoot aOrig i e c s1 := by
+    (hs1 : IncLoop.found fs root add one pending stamp_root e c (self1, cur1) = ok s1) :
+    IncDone W G Δ en add one vOne origRoot aOrig e c s1 := by
   rw [IncFound.split] at hs1
   have hNatRes : NatReservedOK W := hinv.world.authorizedNatReserved add hAuthAdd
   obtain ⟨⟨r0, self2⟩, hnat, hs1⟩ := bind_eq_ok hs1
@@ -1317,7 +1295,7 @@ private theorem inc_found {W : World} {fs : Proof.Core.Functions} (hc : CoreCont
     (hScRC1 _ (hp01.sameD.symm ▸ hRootBel)) (hURC1 Δ hRootAllow) hnat
   have hp02 := hp01.trans hp12
   obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-  have h2 : IncDone W G Δ en add one vOne origRoot aOrig i e c s2 := by
+  have h2 : IncDone W G Δ en add one vOne origRoot aOrig e c s2 := by
     cases r0 with
     | Err err =>
       cases Result.ok_injective hs2
@@ -1326,7 +1304,7 @@ private theorem inc_found {W : World} {fs : Proof.Core.Functions} (hc : CoreCont
       obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
       obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
       have hOneO2 : G2.handles.val one = G.handles.val one := hp02.ghost.valOrigin hOneR
-      have h4 : IncDone W G Δ en add one vOne origRoot aOrig i e c s4 := by
+      have h4 : IncDone W G Δ en add one vOne origRoot aOrig e c s4 := by
         rcases inc_number hc hp02.inv (hOneR.mono hp02.ext) (hp02.sameD.symm ▸ hOneBel)
             (hOneO2 ▸ hOneAllow) hNatRes hs3 with
           ⟨self3, G3, inc, rfl, hp23, hinc⟩ | ⟨f, self3, G3, rfl, hp23, hf⟩
@@ -1344,7 +1322,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     IncrementOperandLoopSpec W (Proof.Core.increment_operand_loop (Proof.Core.body fs)) := by
   rw [Proof.Core.increment_operand_loop.eq_body]
-  intro G Δ en en' root add one cur pending stamp_root i e1 c1 origRoot aOrig aRoot aCur vOne r
+  intro G Δ en en' root add one cur pending stamp_root e1 c1 origRoot aOrig aRoot aCur vOne r
     hinv hClsAdd hOpAdd hAuthAdd hOneR hOneBel hOneAllow
     hOrigR hOrigBel hOrigAllow hRootNeu hRootR hRootBel hRootAllow
     hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain hcall
@@ -1353,7 +1331,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
   obtain ⟨v1, hv1, hcall⟩ := bind_eq_ok hcall
   obtain ⟨slCur, hgetCur, hslCurVal, hsvCur⟩ := view_val_spec hvw hv1
   obtain ⟨s, hs, hcall⟩ := bind_eq_ok hcall
-  have hsCase : IncScan W G Δ en root aRoot add one vOne origRoot aOrig i e1 c1 s := by
+  have hsCase : IncScan W G Δ en root aRoot add one vOne origRoot aOrig e1 c1 s := by
     cases v1 with
     | Neutral head sp =>
       exact inc_neutral hc hinv hOneR hRootNeu hRootR hRootBel hRootAllow hCurR hCurBel hCurAllow
@@ -1362,7 +1340,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
       cases Result.ok_injective hs
       exact Or.inl ⟨en, cur, G, aCur, rfl, EnginePost.refl hinv, hCurR, hScRC, hURC, hWhnfRC⟩
   obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
-  have hs1Case : IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s1 := by
+  have hs1Case : IncDone W G Δ en add one vOne origRoot aOrig e1 c1 s1 := by
     rcases hsCase with ⟨self1, cur1, G1, aCur1, rfl, hp01, hCur1R, hScRC1, hURC1, hWhnfRC1⟩ |
         ⟨en1, root1, cur1, pending1, sr1, rfl, hn⟩ | ⟨err, self1, G1, rfl, hp01, hf01⟩
     · exact inc_found hc hinv hClsAdd hOpAdd hAuthAdd hOneR hOneBel hOneAllow hOrigR
@@ -1375,7 +1353,7 @@ theorem increment_operand_loop_step {W : World} {fs : Proof.Core.Functions}
   rcases hs1Case with ⟨r', en'', rfl, hpost⟩ | ⟨en1, root1, cur1, pending1, sr1, rfl, hn⟩
   · cases Result.ok_injective hcall
     exact hpost
-  · exact inc_loop_next hc.increment_operand_loop (sr1 := sr1) (i := i) (e := e1) (c := c1) hClsAdd
+  · exact inc_loop_next hc.increment_operand_loop (sr1 := sr1) (e := e1) (c := c1) hClsAdd
       hOpAdd hAuthAdd hOneR hOneBel hOneAllow hOrigR hOrigBel hOrigAllow hn hcall
 
 theorem increment_operand_step {W : World} {fs : Proof.Core.Functions}
@@ -1385,7 +1363,6 @@ theorem increment_operand_step {W : World} {fs : Proof.Core.Functions}
   intro G Δ en en' root add one aRoot vOne r hinv hClsAdd hOpAdd hAuthAdd
     hOneR hOneBel hOneAllow hRootNeu hRootR hRootBel hRootAllow hcall
   core_opaque dsimp only [Proof.Core.increment_operand.body] at hcall
-  simp only [lift, bind_ok] at hcall
   obtain ⟨s, hs, hcall⟩ := bind_eq_ok hcall
   have hPendNil : (alloc.vec.Vec.new (nbe.V × nbe.V)).val.reverse = [] := rfl
   exact hc.increment_operand_loop hinv hClsAdd hOpAdd hAuthAdd
@@ -1688,7 +1665,6 @@ private theorem native_finish_res {W G0 G2 Δ} {en en2 en' : nbe.Engine}
   obtain ⟨b3, -, hcall⟩ := bind_eq_ok hcall
   split at hcall
   · obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
     split at hcall
     · obtain ⟨⟨f, self3⟩, hov, hcall⟩ := bind_eq_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
@@ -1785,7 +1761,6 @@ private theorem native_compute2 {W : World} {G G2 : Ghost} {Δ : Ctx} {en self2 
         · obtain ⟨i1, _, hs3⟩ := bind_eq_ok hs3
           simp only [lift, bind_ok] at hs3
           obtain ⟨i3, _, hs3⟩ := bind_eq_ok hs3
-          obtain ⟨i4, _, hs3⟩ := bind_eq_ok hs3
           split at hs3
           · obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
             obtain ⟨⟨_, en4⟩, hf4, hs3⟩ := bind_eq_ok hs3
@@ -1914,7 +1889,7 @@ private theorem native_compute2 {W : World} {G G2 : Ghost} {Δ : Ctx} {en self2 
         obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrShl
         subst en3
         dsimp only [uncurry] at hs3
-        iterate 6 obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+        iterate 5 obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
         split at hs3
         · obtain ⟨⟨f, en4⟩, hov, hs3⟩ := bind_eq_ok hs3
           cases Result.ok_injective hs3
@@ -2155,7 +2130,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 147, In i → Core pureSignature (Out i)
+  ∀ i : Fin 150, In i → Core pureSignature (Out i)
 
 private noncomputable abbrev definitionMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.definition.member
@@ -2186,9 +2161,8 @@ theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
   | some v =>
     obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-    have hmem := hashmap_get_mem_u32_list ho
     obtain ⟨us0, d, val, hints, a, σ₀, hl0, hd, hkind, hsafe, hlen, ha, hcl, hGv, hroot, hev⟩ :=
-      hinv.cache.unfolded n lvls v hmem
+      hinv.lookupUnfolded ho
     have husEq : us0 = us := lvlsReads_functional hl0 hlvls
     subst husEq
     exact ⟨G, EnginePost.refl hinv, d, val, hints, σ₀, a, hd, hkind, hsafe, hlen, hroot, ha, hcl, hGv, hev⟩
@@ -2296,10 +2270,10 @@ theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
                   have haCl : Closed a := fun k => haSc k (hσBelAll k)
                   have haO : G2.handles.val val2 = .independent := usableBy_indep_eq haU
                   obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-                  obtain ⟨⟨_, hm⟩, hhm, hcall'⟩ := bind_eq_ok hcall'
+                  obtain ⟨_, hhm, hcall'⟩ := bind_eq_ok hcall'
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-                  have hp3 := Inv.setUnfolded hp2.inv (hashmap_insert_mem_u32_list hhm)
-                    (hp02.ext.lvls hlvls) hdi hkind hsafe hlen haR haCl haO hroot1 haEv
+                  have hp3 := hp2.inv.insertUnfolded hhm ⟨us, di, value, hints, a, σ,
+                    hp02.ext.lvls hlvls, hdi, hkind, hsafe, hlen, haR, haCl, haO, hroot1, haEv⟩
                   exact ⟨G2, hp02.trans hp3, di, value, hints, σ, a, hdi, hkind, hsafe, hlen,
                     hroot1, haR.mono hp3.ext, haCl, haO, haEv⟩
       | _ =>
@@ -2401,11 +2375,11 @@ private theorem inc_scanP {W : World} {cl : PureClosures} {own : Option InputId}
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.step.index) q (en, v, wf)))
     {q qs : Cursor pureSignature}
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {root : nbe.V} {add : U32} {one cur : nbe.V}
-    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32} {e1 : env.Environment}
+    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {e1 : env.Environment}
     {c1 : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal} {slCur : nbe.Slot}
     {v1 : nbe.Val}
     {s : nbe.Engine × nbe.V ⊕
-      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+      ((nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
         env.Environment × synthetic.Context) ⊕
       (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine))}
     (hleg : AllReplies (LegalReply cl own) q)
@@ -2420,45 +2394,38 @@ private theorem inc_scanP {W : World} {cl : PureClosures} {own : Option InputId}
     (hChain : PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse)
     (hgetCur : en.s.vals.val[cur.val]? = some slCur) (hslCurVal : slCur.val = v1)
     (hsvCur : (EngineRd en).slotVal cur = some v1)
-    (hs : (IncLoopT.scan (en, root, add, one, cur, pending, stamp_root, i, e1, c1) v1).evalWith cc
-      (IncLoopT.scan (en, root, add, one, cur, pending, stamp_root, i, e1, c1) v1).entry q =
+    (hs : (IncLoopT.scan (en, root, add, one, cur, pending, stamp_root, e1, c1) v1).evalWith cc
+      (IncLoopT.scan (en, root, add, one, cur, pending, stamp_root, e1, c1) v1).entry q =
         ok (s, qs)) :
     AllReplies (LegalReply cl own) qs ∧
-      IncScan W G Δ en root aRoot add one vOne origRoot aOrig i e1 c1 s := by
+      IncScan W G Δ en root aRoot add one vOne origRoot aOrig e1 c1 s := by
   unfold IncLoopT.scan at hs
   dsimp only at hs
   cases v1 with
   | Neutral head sp =>
-    obtain ⟨idxCur, hidxCur, hs⟩ := bind_lift_ok hs
-    have hidxCurEq : idxCur = UScalar.cast .Usize cur := (Result.ok_injective hidxCur).symm
-    subst hidxCurEq
-    obtain ⟨slot, hslot, hs⟩ := bind_lift_ok hs
-    have hslotEq : slot = slCur := by
-      have hg := vec_index_usize_eq hslot
-      rw [cast_u32_usize_val, hgetCur] at hg
-      exact (Option.some.inj hg).symm
-    subst hslotEq
+    obtain ⟨cached, hit, hs⟩ := bind_lift_ok hs
     obtain ⟨s1, qs1, hs1, hs_s1⟩ := MBody.evalWith_bind_ok hs
-    by_cases hwh : (slot.whnf_or_domain != nbe.NONE) = true
-    · rw [evalWith_dite_pos (p := ((slot.whnf_or_domain != nbe.NONE) = true)) hwh] at hs1
+    cases cached with
+    | some w =>
       obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1
       cases Result.ok_injective hs1'
       obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs_s1
       cases Result.ok_injective hs'
-      have hne : slot.whnf_or_domain ≠ nbe.NONE := by simpa [bne_iff_ne] using hwh
-      have hmemoEq : slot.whnfMemo = slot.whnf_or_domain := by
-        simp [nbe.Slot.whnfMemo, hslCurVal]
-      obtain ⟨a0, b0, ha0, hb0, hsc0, hu0, hev0⟩ :=
-        hinv.cache.whnf cur slot hgetCur (hmemoEq.symm ▸ hne)
-      rw [hmemoEq] at hb0 hu0
-      have haEq : a0 = aCur := Reads.functional ha0 hCurR
-      subst haEq
+      obtain ⟨b0, hb0, hsc0, hu0, hev0⟩ := hinv.lookupWhnf hgetCur hslCurVal hCurR hit
       have hevCom : Evidence W G.locals (G.handles.val root) (.whnf aRoot b0) :=
         hWhnfRC.whnf_trans (fun Δ' hL hO => hev0 Δ' hL (hURC Δ' hO))
       exact ⟨by rw [hqsEq, hqs1Eq]; exact hleg,
-        Or.inl ⟨en, slot.whnf_or_domain, G, b0, rfl, EnginePost.refl hinv, hb0,
+        Or.inl ⟨en, w, G, b0, rfl, EnginePost.refl hinv, hb0,
           fun k hk => hsc0 k (hScRC k hk), hu0.trans hURC, hevCom⟩⟩
-    · rw [evalWith_dite_neg (p := ((slot.whnf_or_domain != nbe.NONE) = true)) hwh] at hs1
+    | none =>
+      dsimp only at hs1
+      obtain ⟨idxCur, hidxCur, hs1⟩ := bind_lift_ok hs1
+      have hidxCurEq : idxCur = UScalar.cast .Usize cur := (Result.ok_injective hidxCur).symm
+      subst hidxCurEq
+      obtain ⟨slot, hslot, hs1⟩ := bind_lift_ok hs1
+      have hg := vec_index_usize_eq hslot
+      rw [cast_u32_usize_val, hgetCur] at hg
+      cases hg
       obtain ⟨s2, qs2, hs2, hs1_s2⟩ := MBody.evalWith_bind_ok hs1
       obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
       have hs2Case := inc_descend hinv hOneR hRootNeu hRootR hCurR hCurBel hCurAllow hScRC hURC
@@ -2528,7 +2495,7 @@ private theorem inc_numberP {W : World} {cl : PureClosures} {own : Option InputI
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.as_nat.index) q (en, v)))
     {q qn : Cursor pureSignature} {G : Ghost} {Δ : Ctx} {en en0 : nbe.Engine} {root : nbe.V}
     {add : U32} {one cur : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool}
-    {i : U32} {e1 : env.Environment} {c1 : synthetic.Context} {vOne : CVal}
+    {e1 : env.Environment} {c1 : synthetic.Context} {vOne : CVal}
     {r0 : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail}
     {val : Option num_bigint.biguint.BigUint}
     {s : (nbe.Engine × Option num_bigint.biguint.BigUint × Option num_bigint.biguint.BigUint) ⊕
@@ -2536,8 +2503,8 @@ private theorem inc_numberP {W : World} {cl : PureClosures} {own : Option InputI
     (hleg : AllReplies (LegalReply cl own) q)
     (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
     (hOneAllow : (G.handles.val one).Allows Δ) (hNatRes : NatReservedOK W)
-    (hs : (IncLoopT.number (en0, root, add, one, cur, pending, stamp_root, i, e1, c1) (r0, en) val).evalWith cc
-      (IncLoopT.number (en0, root, add, one, cur, pending, stamp_root, i, e1, c1) (r0, en) val).entry q =
+    (hs : (IncLoopT.number (en0, root, add, one, cur, pending, stamp_root, e1, c1) (r0, en) val).evalWith cc
+      (IncLoopT.number (en0, root, add, one, cur, pending, stamp_root, e1, c1) (r0, en) val).entry q =
         ok (s, qn)) :
     AllReplies (LegalReply cl own) qn ∧ IncNumber W G Δ en one vOne val s := by
   unfold IncLoopT.number at hs
@@ -2578,7 +2545,7 @@ private theorem inc_numberP {W : World} {cl : PureClosures} {own : Option InputI
           cases Result.ok_injective hs
           exact Or.inl ⟨self3, G3, none, rfl, hp3, fun _ h => by cases h⟩
         | some b1 =>
-          iterate 7 obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
+          iterate 6 obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
           split at hs5
           · obtain ⟨⟨f, self4⟩, hov, hs5⟩ := bind_eq_ok hs5
             cases Result.ok_injective hs5
@@ -2599,11 +2566,11 @@ private theorem inc_publishP {W : World} {cl : PureClosures} {own : Option Input
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.unfold_body.index) q (en, n, lvls, sp)))
     {q qs : Cursor pureSignature}
     {G G1 G3 : Ghost} {Δ : Ctx} {en en0 self1 self3 : nbe.Engine} {root : nbe.V} {add : U32}
-    {one cur cur1 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32}
+    {one cur cur1 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool}
     {e1 : env.Environment} {c1 : synthetic.Context} {origRoot : nbe.V} {aOrig aRoot aCur1 vOne : CVal}
     {number increment : Option num_bigint.biguint.BigUint}
     {s : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
-      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
         env.Environment × synthetic.Context)}
     (hleg : AllReplies (LegalReply cl own) q)
     (hClsAdd : W.ClassIs add .Definition) (hOpAdd : W.natOp add = some .Add)
@@ -2622,16 +2589,16 @@ private theorem inc_publishP {W : World} {cl : PureClosures} {own : Option Input
     (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
     (hnum : ∀ bu, number = some bu → Evidence W G3.locals (G1.handles.val cur1) (.asNat aCur1 bu.val))
     (hinc : ∀ b, increment = some b → Evidence W G3.locals (G.handles.val one) (.asNat vOne b.val))
-    (hs : (IncLoopT.publish (en0, root, add, one, cur, pending, stamp_root, i, e1, c1) (self1, cur1)
+    (hs : (IncLoopT.publish (en0, root, add, one, cur, pending, stamp_root, e1, c1) (self1, cur1)
       (self3, number, increment)).evalWith cc
-      (IncLoopT.publish (en0, root, add, one, cur, pending, stamp_root, i, e1, c1) (self1, cur1)
+      (IncLoopT.publish (en0, root, add, one, cur, pending, stamp_root, e1, c1) (self1, cur1)
         (self3, number, increment)).entry q = ok (s, qs)) :
-    AllReplies (LegalReply cl own) qs ∧ IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s := by
+    AllReplies (LegalReply cl own) qs ∧ IncDone W G Δ en add one vOne origRoot aOrig e1 c1 s := by
   unfold IncLoopT.publish at hs
   dsimp only at hs
   obtain ⟨s5, hs5, hs⟩ := bind_lift_ok hs
   have hp03 := hp01.trans hp13
-  have hp35 : EnginePost W G3 Δ self3 { self3 with s := s5 } G3 :=
+  have hp35 : EnginePost W G3 Δ self3 s5 G3 :=
     inc_stamp (stamp_root := stamp_root) hRootNeu hRootR hp03 (hCur1R.mono hp13.ext) hScRC1
       (by rw [hp13.ghost.valOrigin hCur1R]; exact hURC1)
       (Evidence.mono_locals hp13.ghost.locals hWhnfRC1) hs5
@@ -2646,7 +2613,7 @@ private theorem inc_publishP {W : World} {cl : PureClosures} {own : Option Input
       Evidence W G3.locals (G.handles.val root) (.asNat aRoot bu.val) := fun bu hbu =>
     (Evidence.mono_locals hp13.ghost.locals hWhnfRC1).asNat_of_whnf
       (fun Δ' hL hO => hnum bu hbu Δ' hL (hURC1 Δ' hO))
-  have h6 : AllReplies (LegalReply cl own) q6 ∧ IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s6 := by
+  have h6 : AllReplies (LegalReply cl own) q6 ∧ IncDone W G Δ en add one vOne origRoot aOrig e1 c1 s6 := by
     by_cases hemp : pending.val.isEmpty = true
     · rw [evalWith_dite_pos (p := (pending.val.isEmpty = true)) hemp] at hs6
       obtain ⟨hs6v, hq6⟩ := MBody.evalWith_lift_ok hs6
@@ -2661,11 +2628,11 @@ private theorem inc_publishP {W : World} {cl : PureClosures} {own : Option Input
       | some bu => exact fun Δ' hL hO => hRootNat bu rfl Δ' hL (origin_join_refines_left _ _ Δ' hO)
     · rw [evalWith_dite_neg (p := (pending.val.isEmpty = true)) hemp] at hs6
       obtain ⟨s7, hs7, hs6⟩ := bind_lift_ok hs6
-      have hs7' : IncLoop.finish pending self3 number increment s5 = ok s7 := hs7
+      have hs7' : IncLoop.finish pending number increment s5 = ok s7 := hs7
       unfold IncLoop.finish at hs7'
       have hfinCase : s7 = .inl () ∨ ∃ number1 byN bu self4 p', number = some number1 ∧
           increment = some byN ∧
-          ({ self3 with s := s5 } : nbe.Engine).finish_increment_pending number1 byN pending =
+          s5.finish_increment_pending number1 byN pending =
             ok (bu, self4, p') ∧ s7 = .inr (.Ok (some bu), self4) := by
         cases number with
         | none => exact Or.inl (Result.ok_injective hs7').symm
@@ -2722,14 +2689,13 @@ private theorem inc_publishP {W : World} {cl : PureClosures} {own : Option Input
           | Ok val1 =>
             obtain ⟨i1, hi1, hs6v⟩ := bind_eq_ok hs6v
             simp only [lift, bind_ok] at hs6v
-            obtain ⟨⟨s4, back4⟩, hidx4, hs6v⟩ := bind_eq_ok hs6v
+            obtain ⟨_, write, hs6v⟩ := bind_eq_ok hs6v
             cases Result.ok_injective hs6v
-            obtain ⟨hgetApp4, rfl⟩ := vec_index_mut_u32_ok hidx4
             exact Or.inr ⟨_, operand, _, _, true, rfl,
               inc_after_unfold hOrigR hOrigBel hOrigAllow hp05 hOpNeu hOpR hgetApp hslApp hsp hAppR
                 huOpApp hscOpApp hevOpApp hRest hp1Rev hp34 (fun _ h => by subst h; exact hunfPost)
                 (fun h => by subst h; rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm)
-                (fun _ h => by subst h; exact (Result.ok_injective hi1).symm) hgetApp4⟩
+                (fun _ h => by subst h; exact (Result.ok_injective hi1).symm) write⟩
       · obtain ⟨hs6v, hq6⟩ := MBody.evalWith_lift_ok hs6
         cases Result.ok_injective hs6v
         have hOneO : G3.handles.val one = G.handles.val one := hp05.ghost.valOrigin hOneR
@@ -2754,11 +2720,11 @@ private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.unfold_body.index) q (en, n, lvls, sp)))
     {qs qs1 : Cursor pureSignature}
     {G G1 : Ghost} {Δ : Ctx} {en self1 : nbe.Engine} {root : nbe.V} {add : U32}
-    {one cur cur1 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32}
+    {one cur cur1 : nbe.V} {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool}
     {e1 : env.Environment} {c1 : synthetic.Context} {origRoot : nbe.V}
     {aOrig aRoot aCur1 vOne : CVal}
     {s1 : (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine) ⊕
-      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool × U32 ×
+      (nbe.Engine × nbe.V × U32 × nbe.V × nbe.V × alloc.vec.Vec (nbe.V × nbe.V) × Bool ×
         env.Environment × synthetic.Context)}
     (hqsLeg : AllReplies (LegalReply cl own) qs)
     (hinv : Inv W G Δ en)
@@ -2776,12 +2742,12 @@ private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId
     (hScRC1 : ScopedBy aRoot.Below aCur1)
     (hURC1 : UsableBy (G.handles.val root) (G1.handles.val cur1))
     (hWhnfRC1 : Evidence W G1.locals (G.handles.val root) (.whnf aRoot aCur1))
-    (hs1 : (IncLoopT.found (en, root, add, one, cur, pending, stamp_root, i, e1, c1)
+    (hs1 : (IncLoopT.found (en, root, add, one, cur, pending, stamp_root, e1, c1)
       (self1, cur1)).evalWith cc
-      (IncLoopT.found (en, root, add, one, cur, pending, stamp_root, i, e1, c1) (self1, cur1)).entry
+      (IncLoopT.found (en, root, add, one, cur, pending, stamp_root, e1, c1) (self1, cur1)).entry
         qs = ok (s1, qs1)) :
     AllReplies (LegalReply cl own) qs1 ∧
-      IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s1 := by
+      IncDone W G Δ en add one vOne origRoot aOrig e1 c1 s1 := by
   rw [IncFoundT.split] at hs1
   dsimp only at hs1
   have hNatRes : NatReservedOK W := hinv.world.authorizedNatReserved add hAuthAdd
@@ -2793,7 +2759,7 @@ private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId
   have hp02 := hp01.trans hp12
   obtain ⟨s2, q2, hs2, hs1⟩ := MBody.evalWith_bind_ok hs1
   obtain ⟨hs1v, hq1⟩ := MBody.evalWith_lift_ok hs1
-  have h2 : AllReplies (LegalReply cl own) q2 ∧ IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s2 := by
+  have h2 : AllReplies (LegalReply cl own) q2 ∧ IncDone W G Δ en add one vOne origRoot aOrig e1 c1 s2 := by
     cases r0 with
     | Err err =>
       obtain ⟨hs2v, hq2⟩ := MBody.evalWith_lift_ok hs2
@@ -2807,7 +2773,7 @@ private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId
       obtain ⟨s4, q4, hs4, hs2⟩ := MBody.evalWith_bind_ok hs2
       obtain ⟨hs2v, hq2⟩ := MBody.evalWith_lift_ok hs2
       have h4 : AllReplies (LegalReply cl own) q4 ∧
-          IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s4 := by
+          IncDone W G Δ en add one vOne origRoot aOrig e1 c1 s4 := by
         rcases hnum3 with ⟨self3, G3, inc, rfl, hp23, hinc⟩ | ⟨f, self3, G3, rfl, hp23, hf⟩
         · exact inc_publishP hpre hUnfoldBody hq3 hClsAdd hOpAdd hAuthAdd hOneR hOneBel hOneAllow
             hOrigR hOrigBel hOrigAllow hRootNeu hRootR hRootBel hRootAllow hChain hp01 (hp12.trans hp23)
@@ -2840,14 +2806,14 @@ theorem increment_operand_loop_stepP {W : World} {cl : PureClosures} {own : Opti
       UnfoldBodySpec W (fun en n lvls sp =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.unfold_body.index) q (en, n, lvls, sp)))
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      IncrementOperandLoopSpec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 =>
+      IncrementOperandLoopSpec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.increment_operand_loop.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10))) :
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      IncrementOperandLoopSpec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 =>
+      IncrementOperandLoopSpec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 =>
         atCursor (fun arg => (incrementOperandLoopMember arg).evalWith cc (incrementOperandLoopMember arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10)) := by
-  intro q hleg G Δ en en' root add one cur pending stamp_root i e1 c1 origRoot aOrig aRoot aCur vOne r
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9)) := by
+  intro q hleg G Δ en en' root add one cur pending stamp_root e1 c1 origRoot aOrig aRoot aCur vOne r
     hinv hClsAdd hOpAdd hAuthAdd hOneR hOneBel hOneAllow
     hOrigR hOrigBel hOrigAllow hRootNeu hRootR hRootBel hRootAllow
     hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain h0
@@ -2863,7 +2829,7 @@ theorem increment_operand_loop_stepP {W : World} {cl : PureClosures} {own : Opti
     hRootAllow hCurR hCurBel hCurAllow hScRC hURC hWhnfRC hChain hgetCur hslCurVal hsvCur hs
   obtain ⟨s1, qs1, hs1, hcall_s1⟩ := MBody.evalWith_bind_ok hcall_s
   have hs1Case : AllReplies (LegalReply cl own) qs1 ∧
-      IncDone W G Δ en add one vOne origRoot aOrig i e1 c1 s1 := by
+      IncDone W G Δ en add one vOne origRoot aOrig e1 c1 s1 := by
     rcases hsCase with ⟨self1, cur1, G1, aCur1, rfl, hp01, hCur1R, hScRC1, hURC1, hWhnfRC1⟩ |
         ⟨en1, root1, cur1, pending1, sr1, rfl, hn⟩ | ⟨err, self1, G1, rfl, hp01, hf01⟩
     · exact inc_foundP hpre hNatFromWhnf hAsNat hUnfoldBody hqsLeg hinv hClsAdd hOpAdd hAuthAdd hOneR
@@ -2880,7 +2846,7 @@ theorem increment_operand_loop_stepP {W : World} {cl : PureClosures} {own : Opti
   · obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall_s1
     cases Result.ok_injective hcall'
     exact hpost
-  · exact inc_loop_next (hLoop qs1 hqs1Leg) (sr1 := sr1) (i := i) (e := e1) (c := c1) hClsAdd
+  · exact inc_loop_next (hLoop qs1 hqs1Leg) (sr1 := sr1) (e := e1) (c := c1) hClsAdd
       hOpAdd hAuthAdd hOneR hOneBel hOneAllow hOrigR hOrigBel hOrigAllow hn
       (atCursor_of (MBody.evalWith_call_ok hcall_s1))
 
@@ -2890,9 +2856,9 @@ private noncomputable abbrev incrementOperandMember :=
 /-- `increment_operand_step` over the twin's pure member. -/
 theorem increment_operand_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      IncrementOperandLoopSpec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 =>
+      IncrementOperandLoopSpec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.increment_operand_loop.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10))) :
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9))) :
     ∀ q, AllReplies (LegalReply cl own) q →
       IncrementOperandSpec W (fun en root add one =>
         atCursor (fun arg => (incrementOperandMember arg).evalWith cc (incrementOperandMember arg).entry) q (en, root, add, one)) := by
@@ -2902,7 +2868,6 @@ theorem increment_operand_stepP {W : World} {cl : PureClosures} {own : Option In
   dsimp only [incrementOperandMember] at hcall
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.increment_operand.member.eq_body] at hcall
   dsimp only at hcall
-  obtain ⟨_, _, hcall⟩ := bind_lift_ok hcall
   obtain ⟨s, hs, hcall⟩ := bind_lift_ok hcall
   have hPendNil : (alloc.vec.Vec.new (nbe.V × nbe.V)).val.reverse = [] := rfl
   exact hLoop q hleg hinv hClsAdd hOpAdd hAuthAdd
@@ -3109,7 +3074,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
     (hFalse : yes = false → ∀ b c, W.ReservedSafe W.known.bool_false b → W.Named b [] c →
       NativeResult W op x y c)
     (hcall : (if _ : yes = true then
-        (MBody.ofBody (I := Fin 147) (In := In) (Out := Out)
+        (MBody.ofBody (I := Fin 150) (In := In) (Out := Out)
           (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en2 en2.known.bool_true (toStr "Bool.true"))).bind
         fun p => core.result.Result.rec
           (fun val1 => (MBody.lift (lift (Array.to_slice (Std.Array.empty Std.U32)))).bind
@@ -3121,7 +3086,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
                 (nbe.Engine × native.Op × num_bigint.biguint.BigUint ⊕
                 core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine)))) p.1
       else
-        (MBody.ofBody (I := Fin 147) (In := In) (Out := Out)
+        (MBody.ofBody (I := Fin 150) (In := In) (Out := Out)
           (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en2 en2.known.bool_false (toStr "Bool.false"))).bind
         fun p => core.result.Result.rec
           (fun val1 => (MBody.lift (lift (Array.to_slice (Std.Array.empty Std.U32)))).bind
@@ -3133,7 +3098,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
                 (nbe.Engine × native.Op × num_bigint.biguint.BigUint ⊕
                 core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine)))) p.1).evalWith cc
       (if _ : yes = true then
-        (MBody.ofBody (I := Fin 147) (In := In) (Out := Out)
+        (MBody.ofBody (I := Fin 150) (In := In) (Out := Out)
           (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en2 en2.known.bool_true (toStr "Bool.true"))).bind
         fun p => core.result.Result.rec
           (fun val1 => (MBody.lift (lift (Array.to_slice (Std.Array.empty Std.U32)))).bind
@@ -3145,7 +3110,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
                 (nbe.Engine × native.Op × num_bigint.biguint.BigUint ⊕
                 core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine)))) p.1
       else
-        (MBody.ofBody (I := Fin 147) (In := In) (Out := Out)
+        (MBody.ofBody (I := Fin 150) (In := In) (Out := Out)
           (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en2 en2.known.bool_false (toStr "Bool.false"))).bind
         fun p => core.result.Result.rec
           (fun val1 => (MBody.lift (lift (Array.to_slice (Std.Array.empty Std.U32)))).bind

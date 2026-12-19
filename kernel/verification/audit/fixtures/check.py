@@ -81,10 +81,13 @@ theorem sound : True := assembled
 end StatementFixture
 """
 
-STATEMENT_CHECK = """import ReleaseAudit.StatementCheck
+STATEMENT_CHECK = """import ReleaseAudit.Check
+import ReleaseAudit.StatementCheck
 import StatementFixture.Defs
 
-#audit_statement_files "decls.tsv" StatementFixture.sound := StatementFixture.assembled StatementFixture.Defs
+#audit_export StatementFixture.sound : True
+
+#audit_reached_declarations "decls.tsv" StatementFixture.sound := StatementFixture.assembled StatementFixture.Defs
 """
 
 statement_error = "statement declarations changed"
@@ -127,6 +130,9 @@ for row in ["StatementFixture.Defs\tdef\tStatementFixture.size\tpublic",
         raise SystemExit(f"statement-table: missing row {row!r} in {base!r}")
 statement_arm("positive", STATEMENT_DEFS, STATEMENT_CHECK, base)
 statement_arm("second-forwarding", STATEMENT_DEFS, STATEMENT_CHECK.replace(
+    "#audit_export StatementFixture.sound : True",
+    "#audit_export StatementFixture.sound : True\n#audit_export StatementFixture.other : True",
+).replace(
     "StatementFixture.sound := StatementFixture.assembled",
     "StatementFixture.sound := StatementFixture.assembled, StatementFixture.other := StatementFixture.assembled"),
     base, ["not the forwarding proof"])
@@ -147,24 +153,50 @@ for name, old, new, diagnostic in statement_mutations:
     statement_arm(name, STATEMENT_DEFS.replace(old, new), STATEMENT_CHECK, base, [diagnostic])
 
 # Exercise `#audit_reached_declarations`: declarations in listed `mods` plus every reached
-# project-root declaration outside `mods` (such as a theorem and predicate in a proof module).
+# project-root declaration outside `mods` across all registered `#audit_export` roots.
 REACHED_HELPER = """import StatementFixture.Defs
 
 namespace Layered.ReachedFixture
 
-def predicate (p : StatementFixture.Pair) : Prop := p.left = p.right
+def helper (p : StatementFixture.Pair) : Prop := p.left = p.right
+
+def predicate (p : StatementFixture.Pair) : Prop := helper p
+
+def predicate2 (p : StatementFixture.Pair) : Prop := p.left ≤ p.right
+
+private def proofOnly : Nat := 0
+
+theorem exportThm_assembled (p : StatementFixture.Pair) : predicate p ∨ ¬ predicate p :=
+  let _ := proofOnly
+  Classical.em _
 
 theorem exportThm (p : StatementFixture.Pair) : predicate p ∨ ¬ predicate p :=
+  exportThm_assembled p
+
+theorem exportThm2_assembled (p : StatementFixture.Pair) : predicate2 p ∨ ¬ predicate2 p :=
   Classical.em _
+
+theorem exportThm2 (p : StatementFixture.Pair) : predicate2 p ∨ ¬ predicate2 p :=
+  exportThm2_assembled p
 
 end Layered.ReachedFixture
 """
 
-REACHED_CHECK = """import ReleaseAudit.StatementCheck
+REACHED_CHECK = """import ReleaseAudit.Check
+import ReleaseAudit.StatementCheck
 import StatementFixture.Defs
 import Layered.ReachedFixture
 
-#audit_reached_declarations "reached.tsv" Layered.ReachedFixture.exportThm StatementFixture.Defs
+#audit_export Layered.ReachedFixture.exportThm :
+  ∀ (p : StatementFixture.Pair), Layered.ReachedFixture.predicate p ∨ ¬ Layered.ReachedFixture.predicate p
+
+#audit_export Layered.ReachedFixture.exportThm2 :
+  ∀ (p : StatementFixture.Pair), Layered.ReachedFixture.predicate2 p ∨ ¬ Layered.ReachedFixture.predicate2 p
+
+#audit_reached_declarations "reached.tsv"
+  Layered.ReachedFixture.exportThm := Layered.ReachedFixture.exportThm_assembled,
+  Layered.ReachedFixture.exportThm2 := Layered.ReachedFixture.exportThm2_assembled
+  StatementFixture.Defs
 """
 
 
@@ -201,20 +233,29 @@ def reached_arm(name, defs, helper, check_text, table, expected=()):
 reached_base = reached_arm("table", STATEMENT_DEFS, REACHED_HELPER, REACHED_CHECK, "", [statement_error])
 for row in ["StatementFixture.Defs\tfield\tStatementFixture.Pair.left\tpublic",
             "Layered.ReachedFixture\tdef\tLayered.ReachedFixture.predicate\tpublic",
-            "Layered.ReachedFixture\ttheorem\tLayered.ReachedFixture.exportThm\tpublic"]:
+            "Layered.ReachedFixture\tdef\tLayered.ReachedFixture.predicate2\tpublic",
+            "Layered.ReachedFixture\ttheorem\tLayered.ReachedFixture.exportThm\tpublic",
+            "Layered.ReachedFixture\ttheorem\tLayered.ReachedFixture.exportThm2\tpublic"]:
     if row not in reached_base.splitlines():
         raise SystemExit(f"reached-table: missing row {row!r} in {reached_base!r}")
+for absent in ["exportThm_assembled", "exportThm2_assembled", "proofOnly"]:
+    if any(absent in line for line in reached_base.splitlines()):
+        raise SystemExit(f"reached-table: proof-only declaration {absent!r} leaked into {reached_base!r}")
 reached_arm("positive", STATEMENT_DEFS, REACHED_HELPER, REACHED_CHECK, reached_base)
-# Negative control 1: declaration removed from the reviewed table must fail.
+# Negative control 1: declaration removed from the reviewed table must fail (both first and second root).
 removed_table = "\n".join(
-    line for line in reached_base.splitlines() if "Layered.ReachedFixture.predicate" not in line
+    line for line in reached_base.splitlines() if "Layered.ReachedFixture.predicate\t" not in line
 ) + "\n"
 reached_arm("removed-row", STATEMENT_DEFS, REACHED_HELPER, REACHED_CHECK, removed_table, [statement_error])
+removed_second = "\n".join(
+    line for line in reached_base.splitlines() if "Layered.ReachedFixture.predicate2\t" not in line
+) + "\n"
+reached_arm("removed-second-row", STATEMENT_DEFS, REACHED_HELPER, REACHED_CHECK, removed_second, [statement_error])
 # Negative control 2: reached declaration changed (kind/visibility/name) must fail.
 reached_arm(
     "changed-kind",
     STATEMENT_DEFS,
-    REACHED_HELPER.replace("def predicate", "@[reducible] def predicate"),
+    REACHED_HELPER.replace("def predicate ", "@[reducible] def predicate "),
     REACHED_CHECK,
     reached_base,
     [statement_error],
@@ -222,7 +263,7 @@ reached_arm(
 reached_arm(
     "changed-visibility",
     STATEMENT_DEFS,
-    REACHED_HELPER.replace("def predicate", "private def predicate"),
+    REACHED_HELPER.replace("def helper ", "private def helper "),
     REACHED_CHECK,
     reached_base,
     [statement_error],
@@ -232,9 +273,106 @@ reached_arm(
     "non-theorem-root",
     STATEMENT_DEFS,
     REACHED_HELPER,
-    REACHED_CHECK.replace("Layered.ReachedFixture.exportThm", "Layered.ReachedFixture.predicate"),
+    REACHED_CHECK.replace(
+        "Layered.ReachedFixture.exportThm := Layered.ReachedFixture.exportThm_assembled",
+        "Layered.ReachedFixture.predicate := Layered.ReachedFixture.exportThm_assembled",
+    ),
     reached_base,
     ["expected a theorem"],
+)
+# Negative control 3b: wrong forwarder on the second root must fail.
+reached_arm(
+    "second-wrong-forwarder",
+    STATEMENT_DEFS,
+    REACHED_HELPER,
+    REACHED_CHECK.replace(
+        "Layered.ReachedFixture.exportThm2 := Layered.ReachedFixture.exportThm2_assembled",
+        "Layered.ReachedFixture.exportThm2 := Layered.ReachedFixture.exportThm_assembled",
+    ),
+    reached_base,
+    ["not the forwarding proof"],
+)
+# Negative control 3c: missing registered export root must fail.
+reached_arm(
+    "missing-export-root",
+    STATEMENT_DEFS,
+    REACHED_HELPER,
+    REACHED_CHECK.replace(
+        "  Layered.ReachedFixture.exportThm := Layered.ReachedFixture.exportThm_assembled,\n"
+        "  Layered.ReachedFixture.exportThm2 := Layered.ReachedFixture.exportThm2_assembled",
+        "  Layered.ReachedFixture.exportThm := Layered.ReachedFixture.exportThm_assembled",
+    ),
+    reached_base,
+    ["registered exports missing from reached-declarations roots"],
+)
+# Negative control 3d: extra root not registered by #audit_export must fail.
+reached_arm(
+    "extra-root",
+    STATEMENT_DEFS,
+    REACHED_HELPER,
+    REACHED_CHECK.replace(
+        "#audit_export Layered.ReachedFixture.exportThm2 :\n"
+        "  ∀ (p : StatementFixture.Pair), Layered.ReachedFixture.predicate2 p ∨ ¬ Layered.ReachedFixture.predicate2 p\n",
+        "",
+    ),
+    reached_base,
+    ["not registered by #audit_export"],
+)
+# Negative control 3e: duplicate root in #audit_reached_declarations must fail.
+reached_arm(
+    "duplicate-root",
+    STATEMENT_DEFS,
+    REACHED_HELPER,
+    REACHED_CHECK.replace(
+        "Layered.ReachedFixture.exportThm2 := Layered.ReachedFixture.exportThm2_assembled",
+        "Layered.ReachedFixture.exportThm := Layered.ReachedFixture.exportThm_assembled",
+    ),
+    reached_base,
+    ["duplicate audited root"],
+)
+# Negative control 3f: an #audit_export placed after #audit_reached_declarations and before #audit_contracts must fail.
+reached_one_table = reached_arm(
+    "one-root-table",
+    STATEMENT_DEFS,
+    REACHED_HELPER,
+    """import ReleaseAudit.Check
+import ReleaseAudit.StatementCheck
+import StatementFixture.Defs
+import Layered.ReachedFixture
+
+#audit_export Layered.ReachedFixture.exportThm :
+  ∀ (p : StatementFixture.Pair), Layered.ReachedFixture.predicate p ∨ ¬ Layered.ReachedFixture.predicate p
+
+#audit_reached_declarations "reached.tsv"
+  Layered.ReachedFixture.exportThm := Layered.ReachedFixture.exportThm_assembled
+  StatementFixture.Defs
+""",
+    "",
+    [statement_error],
+)
+reached_arm(
+    "late-export-after-reached",
+    STATEMENT_DEFS,
+    REACHED_HELPER,
+    """import ReleaseAudit.Check
+import ReleaseAudit.StatementCheck
+import StatementFixture.Defs
+import Layered.ReachedFixture
+
+#audit_export Layered.ReachedFixture.exportThm :
+  ∀ (p : StatementFixture.Pair), Layered.ReachedFixture.predicate p ∨ ¬ Layered.ReachedFixture.predicate p
+
+#audit_reached_declarations "reached.tsv"
+  Layered.ReachedFixture.exportThm := Layered.ReachedFixture.exportThm_assembled
+  StatementFixture.Defs
+
+#audit_export Layered.ReachedFixture.exportThm2 :
+  ∀ (p : StatementFixture.Pair), Layered.ReachedFixture.predicate2 p ∨ ¬ Layered.ReachedFixture.predicate2 p
+
+#audit_contracts "contracts.tsv"
+""",
+    reached_one_table,
+    ["exports registered after #audit_reached_declarations"],
 )
 # Negative control 4: reached declaration in an unclassified library root must fail closed.
 with tempfile.TemporaryDirectory() as work:
@@ -247,7 +385,8 @@ with tempfile.TemporaryDirectory() as work:
     (root / "Layered/ReachedUnknown.lean").write_text(
         "import StatementFixture.Defs\nimport UnknownRoot.Extra\n"
         "namespace Layered.ReachedUnknown\n"
-        "theorem exportThm : UnknownRoot.hidden = 1 := rfl\n"
+        "theorem assembled : UnknownRoot.hidden = 1 := rfl\n"
+        "theorem exportThm : UnknownRoot.hidden = 1 := assembled\n"
         "end Layered.ReachedUnknown\n"
     )
     env = dict(os.environ, LEAN_PATH=work + os.pathsep + os.environ.get("LEAN_PATH", ""))
@@ -259,8 +398,10 @@ with tempfile.TemporaryDirectory() as work:
             raise SystemExit(f"reached-unknown-root: fixture {mod_path} does not build: {built.stdout}")
     (root / "reached.tsv").write_text(reached_base)
     (root / "Check.lean").write_text(
-        "import ReleaseAudit.StatementCheck\nimport StatementFixture.Defs\nimport Layered.ReachedUnknown\n"
-        '#audit_reached_declarations "reached.tsv" Layered.ReachedUnknown.exportThm StatementFixture.Defs\n'
+        "import ReleaseAudit.Check\nimport ReleaseAudit.StatementCheck\n"
+        "import StatementFixture.Defs\nimport Layered.ReachedUnknown\n"
+        "#audit_export Layered.ReachedUnknown.exportThm : UnknownRoot.hidden = 1\n"
+        '#audit_reached_declarations "reached.tsv" Layered.ReachedUnknown.exportThm := Layered.ReachedUnknown.assembled StatementFixture.Defs\n'
     )
     res = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -282,9 +423,11 @@ with tempfile.TemporaryDirectory() as work:
         raise SystemExit(f"reached-local-mod: fixture does not build: {built.stdout}")
     (root / "reached.tsv").write_text(reached_base)
     (root / "Check.lean").write_text(
-        "import ReleaseAudit.StatementCheck\nimport StatementFixture.Defs\n"
-        "theorem localThm : True := trivial\n"
-        '#audit_reached_declarations "reached.tsv" localThm StatementFixture.Defs\n'
+        "import ReleaseAudit.Check\nimport ReleaseAudit.StatementCheck\nimport StatementFixture.Defs\n"
+        "theorem localAssembled : True := trivial\n"
+        "theorem localThm : True := localAssembled\n"
+        "#audit_export localThm : True\n"
+        '#audit_reached_declarations "reached.tsv" localThm := localAssembled StatementFixture.Defs\n'
     )
     res = subprocess.run(["lean", "-DmaxHeartbeats=20000", f"--root={root}", root / "Check.lean"], cwd=root, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -311,20 +454,32 @@ run_cmd do
   liftCoreM (addDecl decl)
 
 namespace Layered.ReachedFixture
-theorem exportThm : synthNoRange = 7 := rfl
+theorem assembled : synthNoRange = 7 := rfl
+theorem exportThm : synthNoRange = 7 := assembled
 end Layered.ReachedFixture
 """
-rangeless_table = reached_arm("rangeless-table", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK, "", [statement_error])
+REACHED_RANGELESS_CHECK = """import ReleaseAudit.Check
+import ReleaseAudit.StatementCheck
+import StatementFixture.Defs
+import Layered.ReachedFixture
+
+#audit_export Layered.ReachedFixture.exportThm : Layered.ReachedFixture.synthNoRange = 7
+
+#audit_reached_declarations "reached.tsv"
+  Layered.ReachedFixture.exportThm := Layered.ReachedFixture.assembled
+  StatementFixture.Defs
+"""
+rangeless_table = reached_arm("rangeless-table", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_RANGELESS_CHECK, "", [statement_error])
 if "Layered.ReachedFixture\tdef\tLayered.ReachedFixture.synthNoRange\tpublic" not in rangeless_table.splitlines():
     raise SystemExit(f"reached-rangeless: synthNoRange was silently omitted from {rangeless_table!r}")
-reached_arm("rangeless-positive", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK, rangeless_table)
+reached_arm("rangeless-positive", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_RANGELESS_CHECK, rangeless_table)
 rangeless_omitted = "\n".join(
     line for line in rangeless_table.splitlines() if "synthNoRange" not in line
 ) + "\n"
-reached_arm("rangeless-omitted", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK, rangeless_omitted, [statement_error])
+reached_arm("rangeless-omitted", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_RANGELESS_CHECK, rangeless_omitted, [statement_error])
 # Negative control 6b: rangeless declaration inside an explicitly listed module must also be emitted.
-REACHED_CHECK_LISTED = REACHED_CHECK.replace(
-    "exportThm StatementFixture.Defs\n", "exportThm StatementFixture.Defs Layered.ReachedFixture\n"
+REACHED_CHECK_LISTED = REACHED_RANGELESS_CHECK.replace(
+    "  StatementFixture.Defs\n", "  StatementFixture.Defs Layered.ReachedFixture\n"
 )
 rangeless_listed_table = reached_arm(
     "rangeless-listed-table", STATEMENT_DEFS, REACHED_RANGELESS, REACHED_CHECK_LISTED, "", [statement_error]

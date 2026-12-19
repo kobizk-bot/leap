@@ -2282,6 +2282,13 @@ unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a
 info trees it recorded (holes filled in), or `none` when it rejects the syntax (`unsupportedSyntax`, whose state `elabCommandUsing` discards). A command that
 throws leaves the state it threw in, its exception logged, as Lean's command loop runs it (`withLogging`); its
 message log is returned to the caller. -/
+private initialize forwardedLazyInfo : IO.Ref (Array (MVarId × InfoTree)) ← IO.mkRef #[]
+
+/-- The proof trees of asynchronous theorems behind holes of the trees `runCommand` returned last (its state's
+`lazyAssignment`), which its caller keeps. -/
+def takeForwardedLazyInfo : IO (Array (MVarId × InfoTree)) :=
+  forwardedLazyInfo.modifyGet ((·, #[]))
+
 def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) := do
   let (ctx, st) ← s.command
@@ -2313,6 +2320,7 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     frontendLinterStates.set st.prevLinterStates
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
+    forwardedLazyInfo.set <| st.infoState.lazyAssignment.toList.toArray.map fun (m, t) => (m, t.get)
     return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
   | .error _ => unreachable!
 
@@ -2481,12 +2489,15 @@ def simpSets : IO (Array (Name × SimpExtension)) := do
     -- `grind`'s normalizer (`@[grind norm]`, `@[grind unfold]`), which is not a simp attribute either.
     (`Lean.Meta.Grind.normExt, Grind.normExt)]
 
-/-- Whether `n` is an attribute `env`'s imports register: 0 when not, 1 for a simp attribute (a simp set, as
-`getSimpExtension?` finds it), 2 for another. -/
-def attributeKind (env : Environment) (n : Name) : IO Nat := do
-  unless isAttribute env n do return 0
-  if (← simpExtensionMapRef.get).contains n then return 1
-  return 2
+abbrev AttributeAdd := Name → Syntax → AttributeKind → AttrM Unit
+
+/-- The outer option says whether the attribute is registered. When the attribute also names a simp set,
+return that set, its handler, and the handler of `simp` for identifying `mkSimpAttr`'s implementation. -/
+def attributeHandlers (env : Environment) (n : Name) : IO (Option (Option (SimpExtension × AttributeAdd × AttributeAdd))) := do
+  let .ok attr := getAttributeImpl env n | return none
+  let some ext := (← simpExtensionMapRef.get)[n]? | return some none
+  let .ok simpAttr := getAttributeImpl env `simp | return some none
+  return some (some (ext, attr.add, simpAttr.add))
 
 /-- The declaration that registers attribute `n` (its `ref`), when `env`'s imports register it. -/
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
@@ -3952,6 +3963,7 @@ inductive StructureTracePart where
   | exception (ex : Exception)
   | stxs (ss : Array Syntax)
   | goal (e : Expr)
+  | exprs (es : Array Expr)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
   | .text s => return m!"{s}"
@@ -3982,6 +3994,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
     return inlineExpr e ++ (if deps.isEmpty then m!"" else m!"(depends on fields {deps.toArray})")
   | .exception ex => return ex.toMessageData
   | .goal e => return .ofGoal e.mvarId!
+  | .exprs es => return m!"{es}"
 
 /-- Result, time counters and children of a native execution of a traced action. -/
 structure NativeTraceNode where
@@ -4647,17 +4660,22 @@ def elabSyntaxCommand : Command.CommandElab := fun stx =>
 
 private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
 
+/-- `is` with the holes `lazy` names filled once read (`elabAsync`'s `lazyAssignment` of its proof's trees). -/
+def addLazyInfo (is : InfoState) (lazy : Array (MVarId × InfoTree)) : InfoState :=
+  { is with lazyAssignment := lazy.foldl (fun a (m, t) => a.insert m (.pure t)) is.lazyAssignment }
+
 /-- Run the file frontend's linters with the completed command's messages and info trees, as `elabCommandTopLevel`
 runs them (`runLintersAsync`, `runStatefulLintersAsync`): under `Elab.async` in snapshot tasks of the command's, which
 run once its other snapshot tasks are done and put the info trees the linters made in a `LinterInfoGroup` node of the
-command's tree; otherwise in place. -/
-def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) :
+command's tree; otherwise in place, the proof trees of the command's asynchronous theorems still the holes `lazy`
+fills (`elabAsync`'s `lazyAssignment`). -/
+def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) (lazy : Array (MVarId × InfoTree)) :
     IO (Option (Environment × Nat × Array InfoTree × Option (List Command.Scope))) := do
   let result ← runCommand s (fun stx => do
     if !Parser.isTerminalCommand stx then
       frontendLintCommands.modify (·.push stx)
     let old ← getInfoState
-    modifyInfoState fun i => { i with trees := trees.toPArray' }
+    modifyInfoState fun i => addLazyInfo { i with trees := trees.toPArray' } lazy
     let linted ← getInfoState
     -- The guard elaborator runs its own top-level command and collects its linter messages.
     let linted ← if (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome then pure linted else do

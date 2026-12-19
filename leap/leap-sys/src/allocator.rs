@@ -22,7 +22,7 @@ pub fn profile_flush() {
     leap_profile_flush();
 }
 
-/// Tune mimalloc's purge delay for build, kernel, and LSP processes.
+/// Tune page reclamation for the build CLI, build workers, kernel and language server.
 pub fn configure_build_allocator() {
     leap_configure_build_allocator();
 }

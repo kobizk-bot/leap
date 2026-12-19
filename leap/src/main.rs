@@ -49,6 +49,12 @@ fn command() {
     if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "lake") {
         std::process::exit(cli::lake_main(&args[1..]));
     }
+    // Run as `lean4export`, the exporter comparator starts (`COMPARATOR_LEAN4EXPORT`) with its arguments: Landlock
+    // lets it execute this one binary, so it cannot be a script running `leap export`.
+    if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "lean4export") {
+        let export: Vec<String> = std::iter::once("export".to_string()).chain(args[1..].iter().cloned()).collect();
+        std::process::exit(cli::main(&export));
+    }
     // Run as `lean`, for `--server`, `--version`, `--run`, and Lake target helpers (`cli::lean_main`).
     if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "lean") {
         std::process::exit(cli::lean_main(&args[1..]));
@@ -109,6 +115,17 @@ fn command() {
         Some("meta-export") => std::process::exit(cli::meta_export(&args[2..])),
         Some("lake-options") => std::process::exit(cli::lake_options_command(&args[2..])),
         Some("bundle-programs") => std::process::exit(cli::bundle_programs_command(&args[2..])),
+        Some("export-stock") => {
+            // export-stock DIR [-- NAME…]: `leap export` over stock's environment, the per-module binary export of a
+            // closure in DIR (build/export.rs), to check the exporter against stock lean4export's on equal input.
+            let targets = args.iter().position(|a| a == "--").map(|k| args[k + 1..].to_vec());
+            let stdout = std::io::stdout();
+            if let Err(e) = build::export::run_stock(std::path::Path::new(&args[2]), targets.as_deref(), Default::default(), &mut stdout.lock()) {
+                eprintln!("uncaught exception: {e}");
+                std::process::exit(1);
+            }
+        }
+        Some("cache-identity") => std::process::exit(cli::cache_identity_command()),
         Some("compare-artifacts") => {
             assert_eq!(args.len(), 8, "compare-artifacts SET STATUS STOCK_EXPORT STOCK_META STOCK_PARSE OUT");
             let p = |i: usize| std::path::Path::new(&args[i]);

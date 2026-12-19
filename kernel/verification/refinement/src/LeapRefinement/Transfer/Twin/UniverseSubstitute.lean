@@ -319,28 +319,40 @@ private theorem nbe.Engine.subst_level_src_with_wf
       obtain ⟨levels, levelsEq, paramsLookup⟩ := body_bind_lift_ok levelsLookup
       obtain ⟨params, paramsEq, levelsRun⟩ := body_bind_lift_ok paramsLookup
       simp only [substIndexEq, substEq, levelsIndexEq, levelsEq, paramsEq, bind_ok]
-      by_cases sameArity : params.len = levels.len
-      · rw [dite_eq_left sameArity] at levelsRun
-        simp only [sameArity, ↓reduceIte]
-        obtain ⟨args, argsEq, substRun⟩ := body_bind_lift_ok levelsRun
-        obtain ⟨result, _, universesRun, finish⟩ := body_bind_ok substRun
-        have argsSame : args = params := Result.ok_injective (argsEq.symm.trans paramsEq)
-        obtain ⟨resultEq, wf⟩ := term.Universes.subst_level_src_with_wf hw hfm hq universesRun
-        rw [argsSame] at resultEq
-        rw [resultEq, bind_ok]
-        have eq := (body_lift_ok finish).1
-        refine ⟨eq, ?_⟩
-        obtain ⟨_, _, eq⟩ := bind_eq_ok eq
+      obtain ⟨⟨u, value⟩, _, choose, tail⟩ := body_bind_ok levelsRun
+      have chosen : (if params.len = levels.len then do
+          let (r, updated) ← term.Universes.subst_level self.s.u l params levels
+          ok (updated, r)
+        else ok (self.s.u, l)) = ok (u, value) ∧ SubstitutionWF u.levels u.map := by
+        by_cases sameArity : params.len = levels.len
+        · rw [dite_eq_left sameArity] at choose
+          rw [ite_eq_left sameArity]
+          obtain ⟨args, argsEq, substRun⟩ := body_bind_lift_ok choose
+          obtain ⟨result, _, universesRun, finish⟩ := body_bind_ok substRun
+          obtain ⟨resultEq, wf⟩ := term.Universes.subst_level_src_with_wf hw hfm hq universesRun
+          have argsSame : args = params := Result.ok_injective (argsEq.symm.trans paramsEq)
+          rw [argsSame] at resultEq
+          rw [resultEq, bind_ok]
+          have eq := (body_lift_ok finish).1
+          refine ⟨eq, ?_⟩
+          rcases result with ⟨_, _⟩
+          cases Result.ok_injective eq
+          exact wf
+        · rw [dite_eq_right sameArity] at choose
+          rw [ite_eq_right sameArity]
+          have eq := (body_lift_ok choose).1
+          cases Result.ok_injective eq
+          exact ⟨rfl, hw, hfm⟩
+      rw [chosen.1, bind_ok]
+      have eq := (body_lift_ok tail).1
+      refine ⟨eq, ?_⟩
+      obtain ⟨active, _, eq⟩ := bind_eq_ok eq
+      cases active
+      · obtain ⟨_, _, eq⟩ := bind_eq_ok eq
         cases Result.ok_injective eq
-        exact wf
-      · rw [dite_eq_right sameArity] at levelsRun
-        simp only [sameArity, ↓reduceIte]
-        have eq := (body_lift_ok levelsRun).1
-        refine ⟨eq, ?_⟩
-        obtain ⟨_, _, eq⟩ := bind_eq_ok eq
-        cases Result.ok_injective eq
-        exact ⟨hw, hfm⟩
-
+        exact chosen.2
+      · cases Result.ok_injective eq
+        exact chosen.2
 
 /-- Engine level substitution replays reads and preserves the full cache and universe writeback. -/
 theorem nbe.Engine.subst_level_src

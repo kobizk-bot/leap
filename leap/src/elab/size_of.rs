@@ -373,7 +373,7 @@ impl<C: Core> Elab<C> {
         let red = crate::record::Record::Reducibility { name, status: "instanceReducible".into(), scope: None };
         self.m.add_entry(&red);
         self.effects.entries.push(red);
-        let rec = self.instance_record(name, 1000)?;
+        let rec = self.instance_record(name, 1000.into())?;
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
         // `mkSizeOfInstances`' `enableRealizationsForConst`, after `registerInstance`.

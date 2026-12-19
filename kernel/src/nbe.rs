@@ -58,6 +58,7 @@ impl LookupErr {
 mod diagnostic;
 mod env_index;
 mod reduction;
+mod region;
 use diagnostic::{DiagnosticExpr, DiagnosticKind};
 use env_index::{EnvIndex, NeuIndex};
 
@@ -143,6 +144,11 @@ const DEPTH_LIMIT: u32 = 500_000;
 /// Conversion steps an argument-by-argument comparison may take before the
 /// heads are unfolded instead.
 const PROBE_BUDGET: u32 = 2048;
+/// Cap on the memoization trail recorded by `conv`.
+/// The initial pair is always recorded; long lazy-delta sequences still cache
+/// their prefix without growing an unbounded `visited` vector or polluting
+/// `equal`/`unequal` with millions of transient pairs.
+const CONV_VISITED_LIMIT: usize = 4096;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub(crate) struct V(u32);
@@ -1286,9 +1292,7 @@ pub(crate) fn named_reduction(name: &str) -> bool {
     name == EAGER_REDUCE_NAME || Op::of(name).is_some()
 }
 
-/// Lean's default numeral size limit in bytes.
-const NUMERAL_MAX_BYTES: u64 = 128 * 1024 * 1024;
-
+/// Stock charges one machine word for a scalar and whole 64-bit limbs otherwise.
 fn numeral_bytes(n: &BigUint) -> u64 {
     let limbs = n.bits().div_ceil(64);
     if limbs == 0 { 8 } else { limbs * 8 }
@@ -1329,6 +1333,7 @@ pub(crate) struct Engine<'a> {
     scope: u32,
     unsafe_: bool,
     known: Known,
+    config: crate::limits::Config,
     /// The schema verdict for this engine's environment and terms.
     string_expansion_supported: Option<bool>,
     /// Conversion may compute Nat arithmetic on terms with variables
@@ -1348,6 +1353,14 @@ pub(crate) struct Engine<'a> {
     in_whnf: bool,
     first_trial_env: u32,
     trial_evals: Vec<reduction::Evaluation>,
+    /// Earliest value count at which an unlimited attempt may reclaim a suffix.
+    region_at: usize,
+    region: Option<Box<region::RegionFrame>>,
+    dropped_whnf_fps: FxHashMap<u64, ()>,
+    /// Reverse index for substitutions born in a scratch region. An ID
+    /// reused after rollback receives its new key before any evacuation.
+    region_subst_keys: FxHashMap<u32, u64>,
+    closures: FxHashMap<(bool, Expr, EnvId, Expr), V>,
     /// Remaining conversion and reduction steps of the current argument
     /// probe.
     probe: Option<u32>,
@@ -1861,6 +1874,7 @@ impl<'a> Engine<'a> {
     /// in `context` (in `env` without one). `packed` is the frozen
     /// prefix of `t`, read directly.
     pub(crate) fn new(
+        config: crate::limits::Config,
         t: Terms,
         frozen: Option<&'a Frozen>,
         env: &'a Environment,
@@ -1905,6 +1919,7 @@ impl<'a> Engine<'a> {
             env,
             context,
             admission: reduction::Admission::new(s.vals.len()),
+            region_at: usize::MAX,
             s,
             params,
             locals: Vec::new(),
@@ -1915,6 +1930,7 @@ impl<'a> Engine<'a> {
             scope,
             unsafe_,
             known,
+            config,
             string_expansion_supported: None,
             eager: false,
             native: Native::Recorded,
@@ -1926,6 +1942,10 @@ impl<'a> Engine<'a> {
             in_whnf: false,
             first_trial_env: NONE,
             trial_evals: Vec::new(),
+            region: None,
+            dropped_whnf_fps: FxHashMap::default(),
+            region_subst_keys: FxHashMap::default(),
+            closures: FxHashMap::default(),
             probe: None,
             aborted: false,
             failure: None,
@@ -1942,11 +1962,22 @@ impl<'a> Engine<'a> {
         heartbeats: u64,
         depth: u32,
     ) -> Self {
-        let mut en = Self::new(t, None, env, context, Store::default(), Vec::new(), false, false);
+        let mut en = Self::new(crate::limits::Config::DEFAULT, t, None, env, context, Store::default(), Vec::new(), false, false);
         en.native = Native::Off;
-        en.budget = crate::limits::Budget::fixed(heartbeats);
+        en.start_attempt(crate::limits::Budget::fixed(heartbeats));
         en.depth_limit = depth;
         en
+    }
+
+    /// Reclaiming a memo can change the number of reductions in a check.
+    /// Keep every memo for a finite budget, including across native retries.
+    pub(crate) fn start_attempt(&mut self, budget: crate::limits::Budget) {
+        self.budget = budget;
+        self.region_at = if self.budget.is_limited() {
+            usize::MAX
+        } else {
+            self.s.vals.len().saturating_add(region::REGION_TRIGGER)
+        };
     }
 
     /// Make a missing native verdict stop the check ([`Native::OnDemand`]).
@@ -2098,7 +2129,7 @@ impl<'a> Engine<'a> {
     #[cold]
     fn oversized_nat(&mut self) -> Fail {
         self.fail(Error::Unsupported(
-            "the kernel refused a `Nat` numeral because its size exceeds the maximum".into(),
+            "the kernel refused a `Nat` numeral because its size exceeds the maximum; increase the LEAN_NAT_MAX_SIZE environment variable to allow it".into(),
         ))
     }
 
@@ -2185,15 +2216,26 @@ impl<'a> Engine<'a> {
 
     fn sort(&mut self, l: Level) -> V {
         let key = u64::from(l);
-        if let Some(v) = self.s.sorts.get(key) {
+        if let Some(v) = self.lookup_sort(key) {
             return v;
         }
         let v = self.push(Val::Sort(l));
-        self.s.sorts.insert(key, v);
+        self.insert_sort(key, v);
         v
     }
 
     fn nat(&mut self, n: BigUint) -> V {
+        if self.in_region() {
+            let n = Arc::new(n);
+            if let Some(v) = self.lookup_nat_id(&n) {
+                return v;
+            }
+            let i = id(self.s.nats.len());
+            self.s.nats.push(Arc::clone(&n));
+            let v = self.push(Val::Nat(i));
+            self.insert_nat_id(n, v);
+            return v;
+        }
         if let Some(&v) = self.s.nat_ids.get(&n) {
             return v;
         }
@@ -2208,6 +2250,14 @@ impl<'a> Engine<'a> {
     fn fresh(&mut self, level: u32, ty: V) -> V {
         assert!(level < u32::MAX, "binder depth overflow");
         let key = pack(level, ty.0);
+        if self.in_region() {
+            if let Some(v) = self.lookup_var(key) {
+                return v;
+            }
+            let v = self.push(Val::Neutral(Head::Var(level, ty), 0));
+            self.insert_var(key, v);
+            return v;
+        }
         match self.s.vars.probe(key) {
             Probe::Found(v) => v,
             Probe::Vacant(slot) => {
@@ -2222,7 +2272,7 @@ impl<'a> Engine<'a> {
     /// (yet) declared is an opaque atom; inferring its type fails.
     fn constant(&mut self, n: Name, levels: List) -> V {
         let key = pack(n, levels.0);
-        if let Some(v) = self.s.heads.get(key) {
+        if let Some(v) = self.lookup_head(key) {
             return v;
         }
         let declared = self.env.contains_decl(n);
@@ -2231,7 +2281,7 @@ impl<'a> Engine<'a> {
             0,
         ));
         if declared {
-            self.s.heads.insert(key, v);
+            self.insert_head(key, v);
         }
         v
     }
@@ -2241,29 +2291,55 @@ impl<'a> Engine<'a> {
         self.constant(n, l)
     }
 
+    // Each interning operation chooses its index once. Passing a literal
+    // bool to an inlined body keeps the scratch probe out of the hot path.
+    // Nothing between reservation and insertion can open or close a frame.
     fn neutral_apply_head(&mut self, head: Head, args: &[V]) -> V {
+        if self.region.is_some() {
+            return self.neutral_apply_head_scratch(head, args);
+        }
+        self.neutral_apply_head_inner(false, head, args)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn neutral_apply_head_scratch(&mut self, head: Head, args: &[V]) -> V {
+        self.neutral_apply_head_inner(true, head, args)
+    }
+
+    #[inline(always)]
+    fn neutral_apply_head_inner(&mut self, scratch: bool, head: Head, args: &[V]) -> V {
         let total = args.len();
         let hash = neu_hash_args(head, args);
         let vals = &self.s.vals;
         let spines = &self.s.spines;
         let spine_args = &self.s.spine_args;
-        let slot = match self.s.neus.probe(
-            hash,
-            |id| {
-                let Val::Neutral(h, sp) = vals[id.0 as usize].val else {
-                    return false;
-                };
-                if h != head {
-                    return false;
+        let matches = |id: V| {
+            let Val::Neutral(h, sp) = vals[id.0 as usize].val else {
+                return false;
+            };
+            if h != head {
+                return false;
+            }
+            if total == 0 {
+                return sp == 0;
+            }
+            let s = spines[sp as usize];
+            s.len as usize == total && &spine_args[s.start as usize..s.end()] == args
+        };
+        let hash_of = |id: V| neu_hash_of(vals, spines, spine_args, id);
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
+            if args.last().is_none_or(|v| (v.0 as usize) < active.vals_mark) {
+                if let Some(hit) = self.s.neus.get(hash, matches) {
+                    return hit;
                 }
-                if total == 0 {
-                    return sp == 0;
-                }
-                let s = spines[sp as usize];
-                s.len as usize == total && &spine_args[s.start as usize..s.end()] == args
-            },
-            |id| neu_hash_of(vals, spines, spine_args, id),
-        ) {
+            }
+            active.scratch.neus.probe(hash, matches, hash_of)
+        } else {
+            self.s.neus.probe(hash, matches, hash_of)
+        };
+        let slot = match probe {
             Probe::Found(v) => return v,
             Probe::Vacant(slot) => slot,
         };
@@ -2279,11 +2355,30 @@ impl<'a> Engine<'a> {
             sp
         };
         let v = self.push(Val::Neutral(head, sp));
-        self.s.neus.insert_at(slot, hash, v);
+        if scratch {
+            let active = self.region.as_mut().expect("active region");
+            active.scratch.neus.insert_at(slot, hash, v);
+        } else {
+            self.s.neus.insert_at(slot, hash, v);
+        }
         v
     }
 
     fn neutral_apply_slice(&mut self, head: Head, prefix_sp: u32, extra: &[V]) -> V {
+        if self.region.is_some() {
+            return self.neutral_apply_slice_scratch(head, prefix_sp, extra);
+        }
+        self.neutral_apply_slice_inner(false, head, prefix_sp, extra)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn neutral_apply_slice_scratch(&mut self, head: Head, prefix_sp: u32, extra: &[V]) -> V {
+        self.neutral_apply_slice_inner(true, head, prefix_sp, extra)
+    }
+
+    #[inline(always)]
+    fn neutral_apply_slice_inner(&mut self, scratch: bool, head: Head, prefix_sp: u32, extra: &[V]) -> V {
         if prefix_sp == 0 {
             return self.neutral_apply_head(head, extra);
         }
@@ -2295,25 +2390,34 @@ impl<'a> Engine<'a> {
         let vals = &self.s.vals;
         let spines = &self.s.spines;
         let spine_args = &self.s.spine_args;
-        let slot = match self.s.neus.probe(
-            hash,
-            |id| {
-                let Val::Neutral(h, sp) = vals[id.0 as usize].val else {
-                    return false;
-                };
-                if h != head {
-                    return false;
+        let matches = |id: V| {
+            let Val::Neutral(h, sp) = vals[id.0 as usize].val else {
+                return false;
+            };
+            if h != head {
+                return false;
+            }
+            let s = spines[sp as usize];
+            if s.len as usize != total {
+                return false;
+            }
+            let stored = &spine_args[s.start as usize..s.end()];
+            let prefix = &spine_args[pstart..pstart + plen];
+            stored[..plen] == *prefix && stored[plen..] == *extra
+        };
+        let hash_of = |id: V| neu_hash_of(vals, spines, spine_args, id);
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
+            if extra.last().is_none_or(|v| (v.0 as usize) < active.vals_mark) {
+                if let Some(hit) = self.s.neus.get(hash, matches) {
+                    return hit;
                 }
-                let s = spines[sp as usize];
-                if s.len as usize != total {
-                    return false;
-                }
-                let stored = &spine_args[s.start as usize..s.end()];
-                let prefix = &spine_args[pstart..pstart + plen];
-                stored[..plen] == *prefix && stored[plen..] == *extra
-            },
-            |id| neu_hash_of(vals, spines, spine_args, id),
-        ) {
+            }
+            active.scratch.neus.probe(hash, matches, hash_of)
+        } else {
+            self.s.neus.probe(hash, matches, hash_of)
+        };
+        let slot = match probe {
             Probe::Found(v) => return v,
             Probe::Vacant(slot) => slot,
         };
@@ -2332,7 +2436,12 @@ impl<'a> Engine<'a> {
             sp
         };
         let v = self.push(Val::Neutral(head, sp));
-        self.s.neus.insert_at(slot, hash, v);
+        if scratch {
+            let active = self.region.as_mut().expect("active region");
+            active.scratch.neus.insert_at(slot, hash, v);
+        } else {
+            self.s.neus.insert_at(slot, hash, v);
+        }
         v
     }
 
@@ -2361,19 +2470,42 @@ impl<'a> Engine<'a> {
     // ------------------------------------------------------------ environments
 
     fn extend(&mut self, parent: EnvId, value: V) -> EnvId {
+        if self.region.is_some() {
+            return self.extend_scratch(parent, value);
+        }
+        self.extend_inner(false, parent, value)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn extend_scratch(&mut self, parent: EnvId, value: V) -> EnvId {
+        self.extend_inner(true, parent, value)
+    }
+
+    #[inline(always)]
+    fn extend_inner(&mut self, scratch: bool, parent: EnvId, value: V) -> EnvId {
         let hash = binding_hash(parent, value);
         let envs = &self.s.envs;
-        let slot = match self.s.extended.probe(
-            hash,
-            |id| {
-                let n = &envs[id.0 as usize];
-                n.parent == parent && n.value == value
-            },
-            |id| {
-                let n = &envs[id.0 as usize];
-                binding_hash(n.parent, n.value)
-            },
-        ) {
+        let matches = |id: EnvId| {
+            let n = &envs[id.0 as usize];
+            n.parent == parent && n.value == value
+        };
+        let hash_of = |id: EnvId| {
+            let n = &envs[id.0 as usize];
+            binding_hash(n.parent, n.value)
+        };
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
+            if (value.0 as usize) < active.vals_mark && (parent.0 as usize) < active.envs_mark {
+                if let Some(hit) = self.s.extended.get(hash, matches) {
+                    return hit;
+                }
+            }
+            active.scratch.extended.probe(hash, matches, hash_of)
+        } else {
+            self.s.extended.probe(hash, matches, hash_of)
+        };
+        let slot = match probe {
             Probe::Found(e) => return e,
             Probe::Vacant(slot) => slot,
         };
@@ -2431,7 +2563,12 @@ impl<'a> Engine<'a> {
                 presence: (p.presence << 1) | 1,
             });
         }
-        self.s.extended.insert_at(slot, hash, e);
+        if scratch {
+            let active = self.region.as_mut().expect("active region");
+            active.scratch.extended.insert_at(slot, hash, e);
+        } else {
+            self.s.extended.insert_at(slot, hash, e);
+        }
         e
     }
 
@@ -2542,7 +2679,9 @@ impl<'a> Engine<'a> {
                 i += 1;
             }
             let canonical = self.masked_key(env, mask)?;
-            self.s.sparse_keys.insert(cache_key, canonical);
+            if !self.in_region() {
+                self.s.sparse_keys.insert(cache_key, canonical);
+            }
             return Ok(canonical);
         }
         if !vars.is_empty() && vars[vars.len() - 1] >= self.s.envs[env.0 as usize].len {
@@ -2550,7 +2689,9 @@ impl<'a> Engine<'a> {
         }
         if vars.len() == self.s.envs[env.0 as usize].len as usize {
             self.complete_env(env)?;
-            self.s.sparse_keys.insert(cache_key, env);
+            if !self.in_region() {
+                self.s.sparse_keys.insert(cache_key, env);
+            }
             return Ok(env);
         }
         let mut values = Vec::with_capacity(vars.len());
@@ -2619,16 +2760,39 @@ impl<'a> Engine<'a> {
         }
         let subst = self.s.envs[env.0 as usize].subst;
         let key = (subst, values);
-        let canonical = match self.s.sparse_envs.get(&key) {
-            Some(&canonical) => canonical,
-            None => {
-                self.s.sparse_bytes += key.1.len() * std::mem::size_of::<(u32, V)>();
-                let canonical = self.prune_sparse(env, &key.1);
-                self.s.sparse_envs.insert(key, canonical);
-                canonical
+        let canonical = if self.in_region() {
+            let mut found = self.s.sparse_envs.get(&key).copied();
+            if found.is_none() {
+                if let Some(f) = &self.region {
+                    if let Some(&c) = f.scratch.sparse_envs.get(&key) {
+                        found = Some(c);
+                    }
+                }
+            }
+            match found {
+                Some(c) => c,
+                None => {
+                    let canonical = self.prune_sparse(env, &key.1);
+                    if let Some(frame) = &mut self.region {
+                        frame.scratch.sparse_envs.insert(key, canonical);
+                    }
+                    canonical
+                }
+            }
+        } else {
+            match self.s.sparse_envs.get(&key) {
+                Some(&canonical) => canonical,
+                None => {
+                    self.s.sparse_bytes += key.1.len() * std::mem::size_of::<(u32, V)>();
+                    let canonical = self.prune_sparse(env, &key.1);
+                    self.s.sparse_envs.insert(key, canonical);
+                    canonical
+                }
             }
         };
-        self.s.sparse_keys.insert(cache_key, canonical);
+        if !self.in_region() {
+            self.s.sparse_keys.insert(cache_key, canonical);
+        }
         Ok(canonical)
     }
 
@@ -2719,26 +2883,51 @@ impl<'a> Engine<'a> {
             }
             env = node.parent;
         }
-        while let Some(env) = todo.pop() {
-            self.s.complete_envs.insert(u64::from(env.0), ());
+        if !self.in_region() {
+            while let Some(env) = todo.pop() {
+                self.s.complete_envs.insert(u64::from(env.0), ());
+            }
         }
         Ok(())
     }
 
     /// Intern a 1-variable pruned frame inline in `EnvNode::value` (no `frame_values` entry).
     fn intern_frame_one(&mut self, subst: u32, m: u64, v: V) -> EnvId {
+        if self.region.is_some() {
+            return self.intern_frame_one_scratch(subst, m, v);
+        }
+        self.intern_frame_one_inner(false, subst, m, v)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn intern_frame_one_scratch(&mut self, subst: u32, m: u64, v: V) -> EnvId {
+        self.intern_frame_one_inner(true, subst, m, v)
+    }
+
+    #[inline(always)]
+    fn intern_frame_one_inner(&mut self, scratch: bool, subst: u32, m: u64, v: V) -> EnvId {
         debug_assert!(m.is_power_of_two());
         let hash = frame_hash_one(subst, m, v);
         let envs = &self.s.envs;
         let values = &self.s.frame_values;
-        match self.s.frame_ids.probe(
-            hash,
-            |id| {
-                let f = &envs[id.0 as usize];
-                f.subst == subst && f.presence == m && f.value == v
-            },
-            |id| env_frame_hash(envs, values, id),
-        ) {
+        let matches = |id: EnvId| {
+            let f = &envs[id.0 as usize];
+            f.subst == subst && f.presence == m && f.value == v
+        };
+        let hash_of = |id: EnvId| env_frame_hash(envs, values, id);
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
+            if (v.0 as usize) < active.vals_mark {
+                if let Some(hit) = self.s.frame_ids.get(hash, matches) {
+                    return hit;
+                }
+            }
+            active.scratch.frame_ids.probe(hash, matches, hash_of)
+        } else {
+            self.s.frame_ids.probe(hash, matches, hash_of)
+        };
+        match probe {
             Probe::Found(f) => f,
             Probe::Vacant(slot) => {
                 let f = env_id(self.s.envs.len());
@@ -2751,7 +2940,12 @@ impl<'a> Engine<'a> {
                     pruned: ROOT,
                     presence: m,
                 });
-                self.s.frame_ids.insert_at(slot, hash, f);
+                if scratch {
+                    let active = self.region.as_mut().expect("active region");
+                    active.scratch.frame_ids.insert_at(slot, hash, f);
+                } else {
+                    self.s.frame_ids.insert_at(slot, hash, f);
+                }
                 f
             }
         }
@@ -2759,6 +2953,20 @@ impl<'a> Engine<'a> {
 
     /// Intern a pruned frame holding `captured` values for `(subst, m)`.
     fn intern_frame(&mut self, subst: u32, m: u64, captured: &[V]) -> EnvId {
+        if self.region.is_some() {
+            return self.intern_frame_scratch(subst, m, captured);
+        }
+        self.intern_frame_inner(false, subst, m, captured)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn intern_frame_scratch(&mut self, subst: u32, m: u64, captured: &[V]) -> EnvId {
+        self.intern_frame_inner(true, subst, m, captured)
+    }
+
+    #[inline(always)]
+    fn intern_frame_inner(&mut self, scratch: bool, subst: u32, m: u64, captured: &[V]) -> EnvId {
         debug_assert_eq!(captured.len(), m.count_ones() as usize);
         if captured.len() == 1 {
             return self.intern_frame_one(subst, m, captured[0]);
@@ -2766,17 +2974,26 @@ impl<'a> Engine<'a> {
         let hash = frame_hash(subst, m, captured);
         let envs = &self.s.envs;
         let values = &self.s.frame_values;
-        match self.s.frame_ids.probe(
-            hash,
-            |id| {
-                let f = &envs[id.0 as usize];
-                let old = f.frame_start() as usize;
-                f.subst == subst
-                    && f.presence == m
-                    && values[old..old + captured.len()] == *captured
-            },
-            |id| env_frame_hash(envs, values, id),
-        ) {
+        let matches = |id: EnvId| {
+            let f = &envs[id.0 as usize];
+            let old = f.frame_start() as usize;
+            f.subst == subst
+                && f.presence == m
+                && values[old..old + captured.len()] == *captured
+        };
+        let hash_of = |id: EnvId| env_frame_hash(envs, values, id);
+        let probe = if scratch {
+            let active = self.region.as_mut().expect("active region");
+            if captured.last().is_none_or(|v| (v.0 as usize) < active.vals_mark) {
+                if let Some(hit) = self.s.frame_ids.get(hash, matches) {
+                    return hit;
+                }
+            }
+            active.scratch.frame_ids.probe(hash, matches, hash_of)
+        } else {
+            self.s.frame_ids.probe(hash, matches, hash_of)
+        };
+        match probe {
             Probe::Found(f) => f,
             Probe::Vacant(slot) => {
                 let start = frame_id(self.s.frame_values.len());
@@ -2791,7 +3008,12 @@ impl<'a> Engine<'a> {
                     pruned: ROOT,
                     presence: m,
                 });
-                self.s.frame_ids.insert_at(slot, hash, f);
+                if scratch {
+                    let active = self.region.as_mut().expect("active region");
+                    active.scratch.frame_ids.insert_at(slot, hash, f);
+                } else {
+                    self.s.frame_ids.insert_at(slot, hash, f);
+                }
                 f
             }
         }
@@ -2826,11 +3048,15 @@ impl<'a> Engine<'a> {
             self.intern_frame(node.subst, m, &stack[..n])
         };
         let old = self.s.envs[env.0 as usize].pruned;
-        if old != ROOT {
-            let old_mask = self.s.envs[old.0 as usize].presence;
-            self.s.pruned_cache.insert(env, old_mask, old);
+        if !self.in_region() {
+            if old != ROOT {
+                let old_mask = self.s.envs[old.0 as usize].presence;
+                self.s.pruned_cache.insert(env, old_mask, old);
+            }
+            self.s.envs[env.0 as usize].pruned = f;
+        } else if env.0 >= self.active_envs_mark() {
+            self.s.envs[env.0 as usize].pruned = f;
         }
-        self.s.envs[env.0 as usize].pruned = f;
         Ok(f)
     }
 
@@ -2984,7 +3210,7 @@ impl<'a> Engine<'a> {
             return Ok(ROOT);
         }
         let key = pack(n, levels.0);
-        if let Some(s) = self.s.subst_ids.get(key) {
+        if let Some(s) = self.lookup_subst_id(key) {
             return Ok(self.s.substs[s as usize].root);
         }
         let s = id(self.s.substs.len());
@@ -3003,7 +3229,7 @@ impl<'a> Engine<'a> {
             levels,
             root,
         });
-        self.s.subst_ids.insert(key, s);
+        self.insert_subst_id(key, s);
         Ok(root)
     }
 
@@ -3023,7 +3249,9 @@ impl<'a> Engine<'a> {
         } else {
             l
         };
-        self.s.subst_levels.insert(key, r);
+        if !self.in_region() {
+            self.s.subst_levels.insert(key, r);
+        }
         r
     }
 
@@ -3043,7 +3271,9 @@ impl<'a> Engine<'a> {
             substituted.push(self.subst_level(env, l));
         }
         let r = self.list(&substituted);
-        self.s.subst_lists.insert(key, r);
+        if !self.in_region() {
+            self.s.subst_lists.insert(key, r);
+        }
         r
     }
 
@@ -3130,7 +3360,9 @@ impl<'a> Engine<'a> {
                         return Ok(self.s.prop_val);
                     }
                     let v = self.sort(0);
-                    self.s.prop_val = v;
+                    if !self.in_region() {
+                        self.s.prop_val = v;
+                    }
                     return Ok(v);
                 }
                 let key = pack(self.s.envs[env.0 as usize].subst, e);
@@ -3141,7 +3373,9 @@ impl<'a> Engine<'a> {
                 let l = self.subst_level(env, l);
                 let v = self.sort(l);
                 if (e as usize) < self.t.base_node_len() {
-                    self.s.consts.insert(key, v);
+                    if !self.in_region() {
+                        self.s.consts.insert(key, v);
+                    }
                 }
                 Ok(v)
             }
@@ -3160,7 +3394,9 @@ impl<'a> Engine<'a> {
                 // Like `constant`, only declared constants of frozen terms
                 // keep their value.
                 if (e as usize) < self.t.base_node_len() && self.env.contains_decl(n) {
-                    self.s.consts.insert(key, v);
+                    if !self.in_region() {
+                        self.s.consts.insert(key, v);
+                    }
                 }
                 Ok(v)
             }
@@ -3215,6 +3451,34 @@ impl<'a> Engine<'a> {
             return self.scoped_eval(key, e, p);
         }
         let eval_key = pack(key.0, e);
+        if self.in_region() {
+            if let Some(v) = self.lookup_eval_region(eval_key) {
+                return Ok(v);
+            }
+            let v = if matches!(p.kind(), PackedKind::Lam | PackedKind::Pi) {
+                if self.depth >= self.depth_limit {
+                    return Err(self.fail_depth_limit());
+                }
+                let (d, b) = p.binary();
+                let is_pi = p.kind() == PackedKind::Pi;
+                if let Some(found) = self.lookup_closure(is_pi, d, key, b) {
+                    found
+                } else {
+                    let val = if is_pi {
+                        Val::Pi(d, key, b)
+                    } else {
+                        Val::Lam(d, key, b)
+                    };
+                    let v = self.push(val);
+                    self.insert_closure(is_pi, d, key, b, v);
+                    v
+                }
+            } else {
+                self.guarded(|en| en.eval_compound(key, p))?
+            };
+            self.insert_eval_region(eval_key, v);
+            return Ok(v);
+        }
         if matches!(p.kind(), PackedKind::Lam | PackedKind::Pi) {
             return match self.s.eval.probe(eval_key) {
                 Probe::Found(v) => Ok(v),
@@ -3223,12 +3487,19 @@ impl<'a> Engine<'a> {
                         return Err(self.fail_depth_limit());
                     }
                     let (d, b) = p.binary();
-                    let val = if p.kind() == PackedKind::Lam {
-                        Val::Lam(d, key, b)
+                    let is_pi = p.kind() == PackedKind::Pi;
+                    let v = if !self.closures.is_empty()
+                        && let Some(&found) = self.closures.get(&(is_pi, d, key, b))
+                    {
+                        found
                     } else {
-                        Val::Pi(d, key, b)
+                        let val = if is_pi {
+                            Val::Pi(d, key, b)
+                        } else {
+                            Val::Lam(d, key, b)
+                        };
+                        self.push(val)
                     };
-                    let v = self.push(val);
                     self.s.eval.insert_at(slot, eval_key, v);
                     Ok(v)
                 }
@@ -3259,7 +3530,9 @@ impl<'a> Engine<'a> {
                 return Ok(v);
             }
             let v = self.guarded(|en| en.eval_compound(root, p))?;
-            self.local_eval.insert(key, v);
+            if !self.in_region() {
+                self.local_eval.insert(key, v);
+            }
             return Ok(v);
         }
         let key = self.fast_key_env_inline(env, e, meta)?;
@@ -3331,7 +3604,7 @@ impl<'a> Engine<'a> {
     fn literal(&mut self, e: Expr) -> V {
         #[cfg(debug_assertions)]
         debug_assert!((e as usize) < self.frozen_len);
-        if let Some(&v) = self.s.literals.get(&e) {
+        if let Some(v) = self.lookup_literal(e) {
             return v;
         }
         let p = self.view().packed(e);
@@ -3342,7 +3615,7 @@ impl<'a> Engine<'a> {
             }
             _ => self.push(Val::Str(e)),
         };
-        self.s.literals.insert(e, v);
+        self.insert_literal(e, v);
         v
     }
 
@@ -3352,10 +3625,12 @@ impl<'a> Engine<'a> {
             return Ok(*v);
         }
         let v = self.make_local(i)?;
-        if self.local_values.len() <= index {
-            self.local_values.resize(index + 1, None);
+        if !self.in_region() {
+            if self.local_values.len() <= index {
+                self.local_values.resize(index + 1, None);
+            }
+            self.local_values[index] = Some(v);
         }
-        self.local_values[index] = Some(v);
         Ok(v)
     }
 
@@ -3416,7 +3691,7 @@ impl<'a> Engine<'a> {
                 if Some(n) == self.known.nat_succ && self.view().nat_value(a).is_some() =>
             {
                 let n = self.view().nat_value(a).unwrap() + BigUint::one();
-                if numeral_bytes(&n) <= NUMERAL_MAX_BYTES {
+                if numeral_bytes(&n) <= self.config.nat_max_size {
                     return Ok(self.nat(n));
                 }
                 Ok(self.neutral_apply(f, a))
@@ -3446,7 +3721,9 @@ impl<'a> Engine<'a> {
                     let base = self.const_levels(head);
                     let l = self.subst_list(env, base);
                     if (head as usize) < self.t.base_node_len() {
-                        self.s.const_subst_lists.insert(key, l);
+                        if !self.in_region() {
+                            self.s.const_subst_lists.insert(key, l);
+                        }
                     }
                     l
                 }
@@ -3467,7 +3744,7 @@ impl<'a> Engine<'a> {
                     && let Some(num) = self.view().nat_value(a)
                 {
                     let next = num + BigUint::one();
-                    if numeral_bytes(&next) <= NUMERAL_MAX_BYTES {
+                    if numeral_bytes(&next) <= self.config.nat_max_size {
                         return Ok(self.nat(next));
                     }
                 }
@@ -3492,7 +3769,7 @@ impl<'a> Engine<'a> {
                 i -= 1;
                 let a = self.eval(env, args[i])?;
                 let next_num = self.view().nat_value(a).map(|num| num + BigUint::one());
-                if let Some(next_num) = next_num && numeral_bytes(&next_num) <= NUMERAL_MAX_BYTES {
+                if let Some(next_num) = next_num && numeral_bytes(&next_num) <= self.config.nat_max_size {
                     let mut f = self.nat(next_num);
                     while i > 0 {
                         i -= 1;
@@ -3561,7 +3838,7 @@ impl<'a> Engine<'a> {
                         let a = self.eval(env, args[i])?;
                         if let Some(num) = self.view().nat_value(a) {
                             let n = num + BigUint::one();
-                            if numeral_bytes(&n) <= NUMERAL_MAX_BYTES {
+                            if numeral_bytes(&n) <= self.config.nat_max_size {
                                 f = self.nat(n);
                                 continue;
                             }
@@ -3687,7 +3964,7 @@ impl<'a> Engine<'a> {
                         && self.view().nat_value(args[i]).is_some()
                     {
                         let n = self.view().nat_value(args[i]).unwrap() + BigUint::one();
-                        if numeral_bytes(&n) <= NUMERAL_MAX_BYTES {
+                        if numeral_bytes(&n) <= self.config.nat_max_size {
                             f = self.nat(n);
                             i += 1;
                             continue;
@@ -3763,7 +4040,7 @@ impl<'a> Engine<'a> {
             return Ok(V(slot.whnf_or_domain));
         }
         let d = self.eval(env, d)?;
-        self.s.vals[v.0 as usize].whnf_or_domain = d.0;
+        self.set_domain(v, d);
         Ok(d)
     }
 
@@ -3838,7 +4115,9 @@ impl<'a> Engine<'a> {
                     return Ok(V(v));
                 }
                 let v = self.eval_under_args(env, &[a], body)?;
-                self.s.insts.insert(key, v.0);
+                if !self.in_region() {
+                    self.s.insts.insert(key, v.0);
+                }
                 Ok(v)
             }
             Val::LamType(_, env, body) => {
@@ -3949,7 +4228,7 @@ impl<'a> Engine<'a> {
         let number = loop {
             if let Some(n) = self.view().nat_value(v) {
                 let result = n + succs;
-                if succs != 0 && numeral_bytes(&result) > NUMERAL_MAX_BYTES {
+                if succs != 0 && numeral_bytes(&result) > self.config.nat_max_size {
                     return Err(self.oversized_nat());
                 }
                 break Some(result);
@@ -3958,6 +4237,9 @@ impl<'a> Engine<'a> {
                 break None;
             };
             if Some(c) == self.known.nat_zero && sp == 0 {
+                if succs != 0 && self.config.nat_max_size < 8 {
+                    return Err(self.oversized_nat());
+                }
                 break Some(BigUint::from(succs));
             }
             if Some(c) == self.known.nat_succ && self.view().spine_len(sp) == 1 {
@@ -3983,7 +4265,7 @@ impl<'a> Engine<'a> {
         // so an error or probe abort cannot skip a later size check.
         while let Some(node) = pending.pop() {
             if self.s.vals[node.0 as usize].red == NONE {
-                self.s.vals[node.0 as usize].red = STUCK;
+                self.set_red(node, STUCK);
             }
         }
         Ok(number)
@@ -3995,15 +4277,17 @@ impl<'a> Engine<'a> {
         if !matches!(self.view().val(v), Val::Neutral(..)) {
             return Ok(v);
         }
-        if self.s.vals[v.0 as usize].whnf_or_domain != NONE {
-            return Ok(V(self.s.vals[v.0 as usize].whnf_or_domain));
+        if let Some(w) = self.get_whnf(v) {
+            return Ok(w);
         }
         if self.in_whnf {
             return self.whnf_walk(v, false);
         }
         self.in_whnf = true;
         let start = self.s.vals.len();
-        let result = if start >= self.admission.observe_at && self.probe.is_none()
+        let result = if !self.in_region()
+            && start >= self.admission.observe_at
+            && self.probe.is_none()
             && let Val::Neutral(Head::Const(name, _, Class::Definition), _) = self.view().val(v)
         {
             self.observe_whnf(v, name, start)
@@ -4037,11 +4321,43 @@ impl<'a> Engine<'a> {
     }
 
     fn whnf_walk(&mut self, v: V, scanning_nat: bool) -> Result<V> {
-        let mut cur = v;
+        let track_redo = !scanning_nat && self.in_region();
+        let mut owned = false;
         let mut trail = SmallVec::<[V; 8]>::new();
+        let res = self.whnf_walk_inner(v, scanning_nat, &mut owned, &mut trail);
+        if owned {
+            return self.exit_whnf_region(res, &trail);
+        }
+        let cur = res?;
+        if !scanning_nat {
+            for &node in &trail {
+                self.set_whnf(node, cur);
+            }
+            if track_redo && trail.len() >= 64 {
+                for &node in &trail[..16] {
+                    self.record_expensive_whnf(node);
+                }
+            }
+        }
+        Ok(cur)
+    }
+
+    fn whnf_walk_inner(
+        &mut self,
+        v: V,
+        scanning_nat: bool,
+        owned: &mut bool,
+        trail: &mut SmallVec<[V; 8]>,
+    ) -> Result<V> {
+        let loop_entry_vals = self.s.vals.len();
+        let mut cur = v;
+        let mut tortoise = v;
+        let mut power = 1usize;
+        let mut steps = 0usize;
+
         loop {
-            if self.s.vals[cur.0 as usize].whnf_or_domain != NONE {
-                cur = V(self.s.vals[cur.0 as usize].whnf_or_domain);
+            if let Some(w) = self.get_whnf(cur) {
+                cur = w;
                 break;
             }
             // The caller accumulates successors, including ones exposed by
@@ -4055,25 +4371,67 @@ impl<'a> Engine<'a> {
                 }
                 break;
             }
+            if *owned && self.region_should_checkpoint() {
+                let mark = self.active_vals_mark();
+                let mut prefix = SmallVec::new();
+                for &node in &*trail {
+                    if node.0 < mark {
+                        prefix.push(node);
+                    }
+                }
+                *trail = prefix;
+                let remapped = self.checkpoint_region(&[cur, tortoise]);
+                cur = remapped[0];
+                tortoise = remapped[1];
+            }
             match self.step(cur, true)? {
                 Some(r) if matches!(self.view().val(r), Val::Neutral(..)) => {
-                    trail.push(cur);
+                    if r == tortoise {
+                        if self.probe.is_some() {
+                            self.aborted = true;
+                            return Err(self.fail(Error::Unsupported(
+                                "non-terminating weak-head reduction".into(),
+                            )));
+                        }
+                        if self.budget.is_limited() {
+                            self.budget.stop();
+                            self.heartbeat()?;
+                        }
+                        return Err(self.fail(Error::Unsupported(
+                            "non-terminating weak-head reduction".into(),
+                        )));
+                    }
+                    if !scanning_nat {
+                        trail.push(cur);
+                    }
+                    steps = steps.saturating_add(1);
+                    if steps == power {
+                        tortoise = r;
+                        power = power.saturating_mul(2);
+                        steps = 0;
+                    }
                     cur = r;
+                    if !scanning_nat
+                        && self.s.vals.len() >= self.region_at
+                        && self.region.is_none()
+                        && self.maybe_open_region(loop_entry_vals)
+                    {
+                        *owned = true;
+                    }
                 }
                 Some(r) => {
-                    trail.push(cur);
+                    if !scanning_nat {
+                        trail.push(cur);
+                    }
                     cur = r;
                     break;
                 }
                 None => {
-                    trail.push(cur);
+                    if !scanning_nat {
+                        trail.push(cur);
+                    }
                     break;
                 }
-            }
-        }
-        if !scanning_nat {
-            for node in trail {
-                self.s.vals[node.0 as usize].whnf_or_domain = cur.0;
             }
         }
         Ok(cur)
@@ -4123,7 +4481,7 @@ impl<'a> Engine<'a> {
             Head::Const(n, levels, Class::QuotLift | Class::QuotInd) => en.quot(n, levels, sp),
             _ => Ok(None),
         })?;
-        self.s.vals[v.0 as usize].red = r.map_or(STUCK, |r| r.0);
+        self.set_red(v, r.map_or(STUCK, |r| r.0));
         Ok(r)
     }
 
@@ -4154,7 +4512,7 @@ impl<'a> Engine<'a> {
 
     /// The value of definition `n` at `levels`, evaluated once per store.
     fn definition(&mut self, n: Name, levels: List) -> Result<Option<V>> {
-        if let Some(&v) = self.s.unfolded.get(&(n, levels)) {
+        if let Some(v) = self.lookup_unfolded(&(n, levels)) {
             return Ok(Some(v));
         }
         let d = self.decl(n)?;
@@ -4166,7 +4524,7 @@ impl<'a> Engine<'a> {
         }
         let root = self.subst_root(n, levels)?;
         let v = self.eval(root, value)?;
-        self.s.unfolded.insert((n, levels), v);
+        self.insert_unfolded((n, levels), v);
         Ok(Some(v))
     }
 
@@ -4333,9 +4691,9 @@ impl<'a> Engine<'a> {
             Op::Pow => {
                 let e = self.native_count(&b, "Nat.pow")?;
                 // `a^e` has at most `bytes(a) * e` bytes; `a <= 1` gives 0 or 1.
-                if a > BigUint::one() && e != 0 && numeral_bytes(&a) > NUMERAL_MAX_BYTES / u64::from(e) {
+                if a > BigUint::one() && e != 0 && numeral_bytes(&a) > self.config.nat_max_size / u64::from(e) {
                     return Err(self.fail(Error::Unsupported(
-                        "the kernel refused to evaluate `Nat.pow` because the result would exceed the maximum numeral size".into(),
+                        "the kernel refused to evaluate `Nat.pow` because the result would exceed the maximum numeral size; increase the LEAN_NAT_MAX_SIZE environment variable to allow it".into(),
                     )));
                 }
                 a.pow(e)
@@ -4345,7 +4703,7 @@ impl<'a> Engine<'a> {
                     a
                 } else {
                     let e = self.native_count(&b, "Nat.shiftLeft")?;
-                    if numeral_bytes(&a) + u64::from(e) / 8 + 1 > NUMERAL_MAX_BYTES {
+                    if numeral_bytes(&a) + u64::from(e) / 8 + 1 > self.config.nat_max_size {
                         return Err(self.oversized_nat());
                     }
                     a << e
@@ -4353,7 +4711,7 @@ impl<'a> Engine<'a> {
             }
             Op::ShiftRight => crate::native::shift_right(a, &b),
         };
-        if matches!(op, Op::Add | Op::Sub | Op::Mul) && numeral_bytes(&result) > NUMERAL_MAX_BYTES {
+        if matches!(op, Op::Add | Op::Sub | Op::Mul) && numeral_bytes(&result) > self.config.nat_max_size {
             return Err(self.oversized_nat());
         }
         Ok(Some(self.nat(result)))
@@ -4365,14 +4723,14 @@ impl<'a> Engine<'a> {
     fn increment_operand(&mut self, mut root: V, add: Name, rhs: V) -> Result<Option<BigUint>> {
         let mut cur = root;
         let mut pending = Vec::new();
-        let mut stamp_root = self.s.vals[root.0 as usize].whnf_or_domain == NONE;
+        let mut stamp_root = self.get_whnf(root).is_none();
         loop {
             while let Val::Neutral(head, sp) = self.view().val(cur) {
-                let slot = &self.s.vals[cur.0 as usize];
-                if slot.whnf_or_domain != NONE {
-                    cur = V(slot.whnf_or_domain);
+                if let Some(w) = self.get_whnf(cur) {
+                    cur = w;
                     break;
                 }
+                let slot = &self.s.vals[cur.0 as usize];
                 if slot.red == NONE
                     && matches!(head, Head::Const(n, _, Class::Definition) if n == add)
                     && self.view().spine_len(sp) == 2
@@ -4385,7 +4743,7 @@ impl<'a> Engine<'a> {
                         pending.push((root, cur));
                         root = a0;
                         cur = root;
-                        stamp_root = self.s.vals[root.0 as usize].whnf_or_domain == NONE;
+                        stamp_root = self.get_whnf(root).is_none();
                         continue;
                     }
                 }
@@ -4400,7 +4758,7 @@ impl<'a> Engine<'a> {
                 // All partial sums are bounded by the last. Check it before
                 // publishing any pending result, including the root stamp.
                 if let Some(ref b) = by
-                    && numeral_bytes(&(n + b.clone() * BigUint::from(pending.len() as u64))) > NUMERAL_MAX_BYTES
+                    && numeral_bytes(&(n + b.clone() * BigUint::from(pending.len() as u64))) > self.config.nat_max_size
                 {
                     return Err(self.oversized_nat());
                 }
@@ -4409,7 +4767,7 @@ impl<'a> Engine<'a> {
                 None
             };
             if stamp_root {
-                self.s.vals[root.0 as usize].whnf_or_domain = cur.0;
+                self.set_whnf(root, cur);
             }
             if pending.is_empty() {
                 return Ok(number);
@@ -4422,10 +4780,13 @@ impl<'a> Engine<'a> {
                 unreachable!("pending addition")
             };
             let result = self.unfold_body(add, levels, sp)?;
-            self.s.vals[application.0 as usize].red = match result {
-                Some(v) => v.0,
-                None => STUCK,
-            };
+            self.set_red(
+                application,
+                match result {
+                    Some(v) => v.0,
+                    None => STUCK,
+                },
+            );
             root = operand;
             stamp_root = true;
             cur = result.unwrap_or(application);
@@ -4442,8 +4803,8 @@ impl<'a> Engine<'a> {
                 number = number + by.clone();
             }
             let result = self.nat(number.clone());
-            self.s.vals[application.0 as usize].red = result.0;
-            self.s.vals[operand.0 as usize].whnf_or_domain = result.0;
+            self.set_red(application, result.0);
+            self.set_whnf(operand, result);
         }
         number
     }
@@ -4557,7 +4918,9 @@ impl<'a> Engine<'a> {
             None => {
                 let root = self.subst_root(n, levels)?;
                 let v = self.eval(root, rule.rhs)?;
-                self.s.rules.insert((n, rule.rhs, levels.0), v);
+                if !self.in_region() {
+                    self.s.rules.insert((n, rule.rhs, levels.0), v);
+                }
                 v
             }
         };
@@ -4921,7 +5284,9 @@ impl<'a> Engine<'a> {
         }
         let root = self.subst_root(n, levels)?;
         let v = self.eval(root, d.ty)?;
-        self.s.const_types.insert((n, levels), v);
+        if !self.in_region() {
+            self.s.const_types.insert((n, levels), v);
+        }
         Ok(v)
     }
 
@@ -4946,7 +5311,7 @@ impl<'a> Engine<'a> {
                 Ok(self.sort(l))
             }
             Val::Nat(i) => {
-                if numeral_bytes(&self.s.nats[i as usize]) > NUMERAL_MAX_BYTES {
+                if numeral_bytes(&self.s.nats[i as usize]) > self.config.nat_max_size {
                     return Err(self.oversized_nat());
                 }
                 let nat = self.known(self.known.nat, "Nat")?;
@@ -4963,11 +5328,11 @@ impl<'a> Engine<'a> {
             }
             Val::Neutral(h, 0) if !matches!(h, Head::Proj(..)) => self.head_type(h),
             Val::Neutral(h, sp) => {
-                if let Some(&t) = self.s.types.get(&v) {
+                if let Some(t) = self.lookup_type(v) {
                     return Ok(t);
                 }
                 let t = self.guarded(|en| en.spine_type(h, sp, false))?;
-                self.s.types.insert(v, t);
+                self.insert_type(v, t);
                 Ok(t)
             }
         }
@@ -5070,7 +5435,7 @@ impl<'a> Engine<'a> {
     /// The type of a value by full inference: what inferring its read-back
     /// term in checking mode would give.
     fn checked_type(&mut self, v: V) -> Result<V> {
-        if let Some(t) = self.s.checked.get(pack(v.0, self.scope)) {
+        if let Some(t) = self.lookup_checked(pack(v.0, self.scope)) {
             return Ok(t);
         }
         let t = self.guarded(|en| match en.view().val(v) {
@@ -5124,7 +5489,7 @@ impl<'a> Engine<'a> {
             }
             Val::Neutral(h, sp) => en.spine_type(h, sp, true),
         })?;
-        self.s.checked.insert(pack(v.0, self.scope), t);
+        self.insert_checked(pack(v.0, self.scope), t);
         Ok(t)
     }
 
@@ -5198,7 +5563,7 @@ impl<'a> Engine<'a> {
     /// Whether type `ty` is a proposition.
     fn is_prop_type(&mut self, ty: V) -> Result<bool> {
         let ty = self.whnf(ty)?;
-        if let Some(&r) = self.s.props.get(&ty) {
+        if let Some(r) = self.lookup_prop(ty) {
             return Ok(r);
         }
         let r = self.guarded(|en| match en.view().val(ty) {
@@ -5217,7 +5582,7 @@ impl<'a> Engine<'a> {
             }
             _ => Err(en.value_type_expected(ty)),
         })?;
-        self.s.props.insert(ty, r);
+        self.insert_prop(ty, r);
         Ok(r)
     }
 
@@ -5371,7 +5736,9 @@ impl<'a> Engine<'a> {
                 if let Some((t, levels, checked)) = self.s.const_infer.get(key) {
                     if check && checked != self.scope {
                         self.check_constant(n, levels)?;
-                        self.s.const_infer.insert(key, (t, levels, self.scope));
+                        if !self.in_region() {
+                            self.s.const_infer.insert(key, (t, levels, self.scope));
+                        }
                     }
                     return Ok(t);
                 }
@@ -5387,12 +5754,14 @@ impl<'a> Engine<'a> {
                 let t = self.const_type(n, levels)?;
                 if (e as usize) < self.t.base_node_len() {
                     let checked = if check { self.scope } else { 0 };
-                    self.s.const_infer.insert(key, (t, levels, checked));
+                    if !self.in_region() {
+                        self.s.const_infer.insert(key, (t, levels, checked));
+                    }
                 }
                 Ok(t)
             }
             PackedKind::Nat => {
-                if numeral_bytes(self.t.nat_literal_at(p.unary())) > NUMERAL_MAX_BYTES {
+                if numeral_bytes(self.t.nat_literal_at(p.unary())) > self.config.nat_max_size {
                     return Err(self.oversized_nat());
                 }
                 let nat = self.known(self.known.nat, "Nat")?;
@@ -5412,7 +5781,9 @@ impl<'a> Engine<'a> {
                         return Ok(t);
                     }
                     let t = self.guarded(|en| en.infer_compound(true, root, e, p))?;
-                    self.local_infer.insert(key, t);
+                    if !self.in_region() {
+                        self.local_infer.insert(key, t);
+                    }
                     return Ok(t);
                 }
                 // Safe checks of closed, monomorphic terms can share a scope.
@@ -5428,13 +5799,13 @@ impl<'a> Engine<'a> {
                     return self.guarded(|en| en.infer_compound(check, env, e, p));
                 }
                 let key = self.fast_key_env_inline(env, e, meta)?;
-                if let Some((t, s)) = self.s.infer.get(pack(key.0, e))
+                if let Some((t, s)) = self.lookup_infer(pack(key.0, e))
                     && (!check || s == scope)
                 {
                     return Ok(t);
                 }
                 let t = self.guarded(|en| en.infer_compound(check, key, e, p))?;
-                self.s.infer.insert(pack(key.0, e), (t, scope));
+                self.insert_infer(pack(key.0, e), (t, scope));
                 Ok(t)
             }
         }
@@ -5795,39 +6166,74 @@ impl<'a> Engine<'a> {
     /// native stack does not grow with the length of a reduction sequence.
     /// Every pair visited this way has the same verdict and is cached with it.
     fn conv(&mut self, x: V, y: V) -> Result<bool> {
-        let (mut x, mut y) = (x, y);
+        let mut owned = false;
         let mut visited = SmallVec::<[u64; 4]>::new();
         let eager = usize::from(self.eager);
-        let verdict = loop {
+        let res = self.conv_inner(x, y, eager, &mut owned, &mut visited);
+        if owned {
+            return self.exit_conv_region(res, &visited, eager);
+        }
+        let verdict = res?;
+        for key in visited {
+            self.insert_conv_verdict(eager, key, verdict);
+        }
+        Ok(verdict)
+    }
+
+    fn conv_inner(
+        &mut self,
+        mut x: V,
+        mut y: V,
+        eager: usize,
+        owned: &mut bool,
+        visited: &mut SmallVec<[u64; 4]>,
+    ) -> Result<bool> {
+        let loop_entry_vals = self.s.vals.len();
+        loop {
             if x == y || self.same_closure(x, y)? {
-                break true;
+                return Ok(true);
             }
             self.charge_probe()?;
+            if *owned && self.region_should_checkpoint() {
+                let mark = self.active_vals_mark();
+                let mut prefix = SmallVec::new();
+                for &k in &*visited {
+                    if ((k >> 32) as u32) < mark && (k as u32) < mark {
+                        prefix.push(k);
+                    }
+                }
+                *visited = prefix;
+                let remapped = self.checkpoint_region(&[x, y]);
+                x = remapped[0];
+                y = remapped[1];
+            }
             let key = if x < y {
                 pack(x.0, y.0)
             } else {
                 pack(y.0, x.0)
             };
-            if self.s.equal[eager].get(key).is_some() {
-                break true;
+            if self.is_equal(eager, key) {
+                return Ok(true);
             }
-            if self.s.unequal[eager].get(key).is_some() {
-                break false;
+            if self.is_unequal(eager, key) {
+                return Ok(false);
             }
-            visited.push(key);
+            if visited.len() < CONV_VISITED_LIMIT {
+                visited.push(key);
+            }
             match self.guarded(|en| en.conv_step(x, y))? {
-                Step::Done(r) => break r,
-                Step::Next(a, b) => (x, y) = (a, b),
-            }
-        };
-        for key in visited {
-            if verdict {
-                self.s.equal[eager].insert(key, ());
-            } else {
-                self.s.unequal[eager].insert(key, ());
+                Step::Done(r) => return Ok(r),
+                Step::Next(a, b) => {
+                    (x, y) = (a, b);
+                    if self.s.vals.len() >= self.region_at
+                        && self.region.is_none()
+                        && self.maybe_open_region(loop_entry_vals)
+                    {
+                        *owned = true;
+                    }
+                }
             }
         }
-        Ok(verdict)
     }
 
     /// Two closures of the same terms whose environments give the variables
@@ -5983,14 +6389,14 @@ impl<'a> Engine<'a> {
             pack(y.0, x.0)
         };
         let eager = usize::from(self.eager);
-        if self.s.equal[eager].get(key).is_some() || self.same_closure(x, y)? {
+        if self.is_equal(eager, key) || self.same_closure(x, y)? {
             return Ok(true);
         }
-        if self.s.incongruent[eager].get(key).is_some() {
+        if self.is_incongruent(eager, key) {
             return Ok(false);
         }
         let r = self.congruent_step(x, y, budget)?;
-        self.s.record_congruence(eager, key, r, *budget > 0);
+        self.record_congruence_region(eager, key, r, *budget > 0);
         Ok(r)
     }
 
@@ -6731,7 +7137,7 @@ impl<'a> Engine<'a> {
         } else {
             self.scope
         };
-        if let Some((t, s)) = self.s.infer.get(pack(ROOT.0, ty))
+        if let Some((t, s)) = self.lookup_infer(pack(ROOT.0, ty))
             && s == scope
         {
             return self.sort_level(t);
@@ -6742,7 +7148,7 @@ impl<'a> Engine<'a> {
         match res {
             Ok(l) => {
                 let sort = self.sort(l);
-                self.s.infer.insert(pack(ROOT.0, ty), (sort, scope));
+                self.insert_infer(pack(ROOT.0, ty), (sort, scope));
                 Ok(l)
             }
             Err(Fail) => {

@@ -47,6 +47,18 @@ pub fn save_export(path: &Path, names: &Names, first_name: usize, export: super:
     export.save_flat(path, names, first_name)
 }
 
+/// Materialize a base snapshot's parser export with remapped names, extend it with `extra` modules,
+/// and return the combined [`super::state::Export`] ready for [`save_export`].
+pub(crate) fn extend_export_from_base(
+    base_path: &Path,
+    base_env_names: usize,
+    expected_base_fp: [u8; 32],
+    names: &mut Names,
+    extra: impl FnOnce(&mut Names) -> Vec<(String, super::state::Module)>,
+) -> Option<super::state::Export> {
+    super::state::Export::extend_from_flat_base(base_path, base_env_names, expected_base_fp, names, extra)
+}
+
 struct Encoder<'a> {
     st: &'a Store,
     ids: FxHashMap<usize, u32>,

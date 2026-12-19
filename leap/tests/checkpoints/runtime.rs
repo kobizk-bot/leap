@@ -266,6 +266,7 @@ def main : List String → IO UInt32
             .arg("--run-main")
             .arg(arg)
             .env("LEAP_LEAN_PATH", &lean_path)
+            .env("LEAP_TOOLCHAIN", toolchain_set())
             .env("LEAP_BUILD_CACHE", run_cache())
             .env("LEAP_BUILD_LANES", "1");
         let output = run_fixture_command(&mut command);

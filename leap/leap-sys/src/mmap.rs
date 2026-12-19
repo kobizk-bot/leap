@@ -205,6 +205,19 @@ impl<T: Copy, const CAP: usize> MapVec<T, CAP> {
         Self::from_file(&file)
     }
 
+    /// Fallibly map `path`, returning `None` if the file cannot be opened or its byte length is invalid.
+    pub fn try_of_file(path: &Path) -> Option<Self>
+    where
+        T: bytemuck::Pod,
+    {
+        let file = File::open(path).ok()?;
+        let bytes = usize::try_from(file.metadata().ok()?.len()).ok()?;
+        if size_of::<T>() == 0 || bytes % size_of::<T>() != 0 || bytes / size_of::<T>() > CAP {
+            return None;
+        }
+        Some(Self::from_file(&file))
+    }
+
     pub fn from_file(file: &File) -> Self
     where
         T: bytemuck::Pod,
@@ -431,6 +444,21 @@ pub struct PublishedStrTable {
     ends: MapPrefix<u32>,
 }
 
+fn try_validate_str_table(bytes: &[u8], ends: &[u32]) -> bool {
+    let mut prev = 0usize;
+    for &end in ends {
+        let end = end as usize;
+        if end < prev || end > bytes.len() {
+            return false;
+        }
+        if std::str::from_utf8(&bytes[prev..end]).is_err() {
+            return false;
+        }
+        prev = end;
+    }
+    prev == bytes.len()
+}
+
 fn validate_str_table(bytes: &[u8], ends: &[u32]) {
     let mut prev = 0usize;
     for &end in ends {
@@ -457,6 +485,16 @@ impl StrTable {
         let ends = MapVec::of_file(ends_path);
         validate_str_table(bytes.as_slice(), ends.as_slice());
         Self { bytes, ends }
+    }
+
+    /// Fallibly load and validate a string table, returning `None` on missing, misaligned, out-of-bounds, or non-UTF-8 data.
+    pub fn try_of_files(bytes_path: &Path, ends_path: &Path) -> Option<Self> {
+        let bytes = MapVec::try_of_file(bytes_path)?;
+        let ends = MapVec::try_of_file(ends_path)?;
+        if !try_validate_str_table(bytes.as_slice(), ends.as_slice()) {
+            return None;
+        }
+        Some(Self { bytes, ends })
     }
 
     #[inline]

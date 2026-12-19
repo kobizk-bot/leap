@@ -9,6 +9,18 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 
 namespace Layered.Check
 
+/-- Installing an attempt budget changes only the budget and the admission threshold. -/
+theorem attempt_fields {e out : nbe.Engine} {budget : limits.Budget}
+    (call : nbe.Engine.start_attempt e budget = ok out) :
+    ∃ threshold, out = { e with budget, region_at := threshold } := by
+  unfold nbe.Engine.start_attempt at call
+  obtain ⟨limited, _, call⟩ := bind_eq_ok call
+  cases limited
+  · obtain ⟨threshold, _, call⟩ := bind_eq_ok call
+    exact ⟨threshold, (Result.ok_injective call).symm⟩
+  · exact ⟨_, (Result.ok_injective call).symm⟩
+
+
 abbrev WorkerVerdict := core.result.Result Unit (error_ast.Error error.Diagnostic)
 
 /-- A chain of field tests that stops at the first unequal field, negated, decides inequality. -/
@@ -70,15 +82,16 @@ theorem worker_job_calls {t ev store job out}
   exact ⟨selected, hs, run⟩
 
 /-- One complete pass of the checker, including its budget verdict and requested operation. -/
-def WorkerAttempt (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl)
+def WorkerAttempt {cfg : limits.Config} (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl)
     (value : Option U32) (thm : Bool) (lim : limits.Limits) (t : term.Terms) (s : nbe.Store)
     (nextTerms : term.Terms) (saved : nbe.Store) (r : WorkerVerdict) (wanted : Option U32) : Prop :=
-  ∃ frozen ps en demand depth limited budget inner checked,
+  ∃ frozen ps en demand depth limited budget started inner checked,
     term.Terms.frozen t = Result.ok frozen ∧ alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = Result.ok ps ∧
-    nbe.Engine.new t (some frozen) ev ctx s ps d.unsafe_ d.partial = Result.ok en ∧
+    nbe.Engine.new cfg t (some frozen) ev ctx s ps d.unsafe_ d.partial = Result.ok en ∧
     nbe.Engine.native_on_demand en = Result.ok demand ∧ limits.Limits.impl.max_rec_depth lim = Result.ok depth ∧
     nbe.Engine.limit_recursion demand depth = Result.ok limited ∧ limits.Budget.from lim = Result.ok budget ∧
-    check.check_typed {limited with budget} d value thm = Result.ok (inner, checked) ∧
+    nbe.Engine.start_attempt limited budget = Result.ok started ∧
+    check.check_typed started d value thm = Result.ok (inner, checked) ∧
     limits.Budget.finish checked.budget inner = Result.ok r ∧ nbe.Engine.impl.wanted checked = Result.ok wanted ∧
     nbe.Engine.into_parts checked = Result.ok (nextTerms, saved)
 
@@ -108,13 +121,14 @@ theorem worker_attempts_of_loop (ev ctx d value thm lim) :
   obtain ⟨depth, hl, run⟩ := bind_eq_ok run
   obtain ⟨limited, hlim, run⟩ := bind_eq_ok run
   obtain ⟨budget, hb, run⟩ := bind_eq_ok run
+  obtain ⟨started, start, run⟩ := bind_eq_ok run
   obtain ⟨⟨inner, checked⟩, hc, run⟩ := bind_eq_ok run
   obtain ⟨r, hr, run⟩ := bind_eq_ok run
   obtain ⟨wanted, hw, run⟩ := bind_eq_ok run
   obtain ⟨⟨nextTerms, saved⟩, hs, run⟩ := bind_eq_ok run
   have attempt : WorkerAttempt ev ctx d value thm lim t s nextTerms saved r wanted :=
-    ⟨frozen, ps, en, demand, depth, limited, budget, inner, checked,
-     hf, hp, he, hd, hl, hlim, hb, hc, hr, hw, hs⟩
+    ⟨frozen, ps, en, demand, depth, limited, budget, started, inner, checked,
+     hf, hp, he, hd, hl, hlim, hb, start, hc, hr, hw, hs⟩
   cases wanted with
   | none => cases Result.ok_injective run; exact .done attempt
   | some op =>

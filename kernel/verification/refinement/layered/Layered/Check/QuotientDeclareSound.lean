@@ -33,9 +33,9 @@ private theorem quotient_name_of {x : Str}
   rcases hx with rfl | rfl | rfl | rfl <;> simp
 
 /-- `Checker::new` over a term store and environment, without overlays. -/
-private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
+private theorem checker_new_fields {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {ck : check.Checker}
-    (h : check.Checker.new t ev synthetic.Context.LIVE s params = Result.ok ck) :
+    (h : check.Checker.new cfg t ev synthetic.Context.LIVE s params = Result.ok ck) :
     ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = synthetic.Context.LIVE ∧
       KnownOK ev synthetic.Context.LIVE ck.en.known ∧
       nbe.Known.new ev synthetic.Context.LIVE = Result.ok ck.en.known ∧
@@ -54,10 +54,10 @@ private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : 
   exact ⟨ht, hev, hctx, knownOK_live hkn, hkn, hn, hm, hl, hKey, hKeep, hClear⟩
 
 /-- The private checker of a quotient primitive starts with no native verdicts. -/
-private theorem checker_new_default_native {t : term.Terms} {ev : env.Environment}
+private theorem checker_new_default_native {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
     (hs : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s)
-    (h : check.Checker.new t ev synthetic.Context.LIVE s params = Result.ok ck) :
+    (h : check.Checker.new cfg t ev synthetic.Context.LIVE s params = Result.ok ck) :
     ck.en.s.native.contents.entries = [] := by
   obtain ⟨_, _, _, _, _, _, _, _, _, keep, clear⟩ := checker_new_fields h
   by_cases same : s.verdict_known = ck.en.known
@@ -292,10 +292,10 @@ private theorem checked_type_no_free {ck : check.Checker} {W : Layered.Nbe.World
   afterLets (branch 1 (afterLets (branch 0 (afterLets (branch 0 (full)))))) => QDecl.rest
 
 /-- A successful primitive check sees safe prerequisite rows in the input table. -/
-theorem quotient_primitive_prerequisites {inp out : parse.Input} {d : env.Decl} {kind : Str}
+theorem quotient_primitive_prerequisites {cfg : limits.Config} {inp out : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk : U32} {eq : Option U32} {rows : U32 → Option env.Decl}
     (table : EnvRows inp.env rows)
-    (run : quotient.check_primitive inp d kind quot mk eq = .ok (.Ok (), out)) :
+    (run : quotient.check_primitive cfg inp d kind quot mk eq = .ok (.Ok (), out)) :
     (kind ≠ toStr "type" → ∃ q, rows quot = some q ∧ q.kind = .Quot "type" ∧
       q.unsafe_ = false ∧ q.«partial» = false) ∧
     ((kind = toStr "lift" ∨ kind = toStr "ind") → ∃ q, rows mk = some q ∧ q.kind = .Quot "ctor" ∧
@@ -360,7 +360,7 @@ theorem quotient_primitive_prerequisites {inp out : parse.Input} {d : env.Decl} 
       exact primitive_prior_row (inp := inp) (msg := toStr "quotient eliminators require the primitive Quot.mk constructor") table (lit_fits "ctor" (by decide)) mkRun yes
   exact ⟨requiredQ, requiredMk⟩
 
-private theorem quotient_declare_eq_finish
+private theorem quotient_declare_eq_finish {cfg : limits.Config}
     {inp : parse.Input}
     {inp' : parse.Input}
     {d : env.Decl}
@@ -410,7 +410,7 @@ private theorem quotient_declare_eq_finish
     (levelU : arenaCell t₁.u.levels (u.val) = Option.map level_ast.Univ.Param d.params.val[0]?)
     (levelV : kind = toStr "lift" → arenaCell t₁.u.levels v.val = Option.map level_ast.Univ.Param d.params.val[1]?)
     {eqGate : term.Terms × Option U32 ⊕ core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input}
-    (cont : QDecl.final
+    (cont : QDecl.final cfg
         { inp with env := e3 }
         d kind quot mk u v eqGate =
       .ok (core.result.Result.Ok (), checked))
@@ -442,7 +442,7 @@ private theorem quotient_declare_eq_finish
         let (t3, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t2
         let s4 ← nbe.Store.Insts.CoreDefaultDefault.default
         let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 info.params
-        let eqcheck ← check.Checker.new t3 e3 synthetic.Context.LIVE s4 v1
+        let eqcheck ← check.Checker.new cfg t3 e3 synthetic.Context.LIVE s4 v1
         let (r2, eqcheck1) ← quotient.check_eq eqcheck eq eu info constructor
         let (t4, _) ← eqcheck1.into_parts
         match r2 with
@@ -518,7 +518,7 @@ private theorem quotient_declare_eq_finish
     let (t5, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t₄
     let st ← nbe.Store.Insts.CoreDefaultDefault.default
     let ps ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-    let ck ← check.Checker.new t5 e3 synthetic.Context.LIVE st ps
+    let ck ← check.Checker.new cfg t5 e3 synthetic.Context.LIVE st ps
     let eqKey ← lift (core.option.Option.unwrap_or (some eq) 0#u32)
     let (verdict, checked) ← quotient.check_quotient_type ck d kind quot mk eqKey u v
     let (t6, _) ← check.Checker.into_parts checked
@@ -614,7 +614,7 @@ private theorem quotient_declare_eq_finish
   intro W agrees
   have initialInv := (store_default_inv (W := W) (env := e3) defaulted).1
   obtain ⟨_, Δ, inv, _, _, depth, psEq, unsafety, partial_, _, _⟩ :=
-    checker_with_safety_grown_inv initialInv opened
+    checker_with_safety_grown_inv (cfg := cfg) initialInv opened
   have closed6 : TermClosed ck6.en.t d.ty := ⟨rawTy, read6, closedTy⟩
   have noFree := checked_type_no_free store6 pack6 agrees closed6
   have grownMatch : WorldMatches W { ck.en with t := t6Start, locals := locals6, local_binders := binders6 } := by
@@ -639,7 +639,7 @@ private theorem quotient_declare_eq_finish
     τ, u', Δ0, locals0, depth0.trans depth, params0.trans (psEq.trans cloned), unsafe0.trans unsafety,
     partial0.trans partial_, dInfer, dWhnf⟩
 
-private theorem quotient_declare_eq_tail
+private theorem quotient_declare_eq_tail {cfg : limits.Config}
     {inp : parse.Input}
     {inp' : parse.Input}
     {d : env.Decl}
@@ -688,7 +688,7 @@ private theorem quotient_declare_eq_tail
     (levels₁ : ArenaExtends inp.t.u.levels t₁.u.levels)
     (levelU : arenaCell t₁.u.levels (u.val) = Option.map level_ast.Univ.Param d.params.val[0]?)
     (levelV : kind = toStr "lift" → arenaCell t₁.u.levels v.val = Option.map level_ast.Univ.Param d.params.val[1]?)
-    (prim : QDecl.rest
+    (prim : QDecl.rest cfg
         { inp with env := e3 }
         d kind quot mk (some eq) u t₁ v =
       .ok (core.result.Result.Ok (), checked)) :
@@ -825,7 +825,7 @@ private theorem quotient_declare_eq_tail
     wf₁ inst₁ levels₁ levelU levelV cont rejects eqGet infoKind nParams nIndices badParams badCtors
     ctorIndex ctorGet next
 
-private theorem quotient_declare_primitive_tail
+private theorem quotient_declare_primitive_tail {cfg : limits.Config}
     {inp : parse.Input}
     {inp' : parse.Input}
     {d : env.Decl}
@@ -844,7 +844,7 @@ private theorem quotient_declare_primitive_tail
     (family : kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env ∨ kind ≠ toStr "type" ∧ inp.env.name (toStr "Quot") = .ok (quot, eA))
     (nameMk : eA.name (toStr "Quot.mk") = .ok (mk, eB))
     (nameEq : eB.name (toStr "Eq") = .ok (eq, e3))
-    (primitive : quotient.check_primitive
+    (primitive : quotient.check_primitive cfg
         { inp with env := e3 }
         d kind quot mk (some eq) =
       .ok (core.result.Result.Ok (), checked))
@@ -960,13 +960,13 @@ private theorem quotient_declare_primitive_tail
     keeps safe absent namesOut mapOut keysOut package termsOut closed hEOut len readP scope₁
     store₁ wf₁ inst₁ levels₁ levelU levelV prim
 
-theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}
+theorem quotient_declare_sound {cfg : limits.Config} {inp inp' : parse.Input} {d : env.Decl} {kind : Str} {k : String}
     {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels) (hinst : InstOK inp.t)
     (hE : EnvOK inp.t inp.env synthetic.Context.LIVE rows) (hk : d.kind = .Quot k)
     (hks : ∃ x, StdModel.strOfString k = Result.ok x)
     (hroot : inp.root = false)
-    (h : quotient.declare inp d kind = Result.ok (.Ok (), inp')) :
+    (h : quotientDeclareAt cfg inp d kind = Result.ok (.Ok (), inp')) :
     ∃ (quot mk eq u v : U32) (eA eB e3 : env.Environment) (ck6 : check.Checker),
       inp'.package_verdicts = inp.package_verdicts ∧ ck6.en.s.native.contents.entries = [] ∧
       ((kind = toStr "type" ∧ quot = d.name ∧ eA = inp.env) ∨

@@ -58,33 +58,6 @@ def statementRows (mod : Name) : MetaM (Array String) := do
 /-- A statement theorem and the proof it forwards to. -/
 syntax auditForwarding := ident " := " ident
 
-/-- Compare the declarations and imports of the statement modules, read from the built environment, with the
-reviewed table at `path`, and require that each listed theorem is its forwarding proof applied to its binders. A
-mismatch leaves the current table beside the build artifacts. -/
-elab "#audit_statement_files " path:str fwds:auditForwarding,+ mods:ident* : command => do
-  let rows ← liftTermElabM do
-    for fwd in fwds.getElems do
-      let `(auditForwarding| $thmId:ident := $prfId:ident) := fwd | throwUnsupportedSyntax
-      let thm ← realizeGlobalConstNoOverloadWithInfo thmId
-      let prf ← realizeGlobalConstNoOverloadWithInfo prfId
-      let ci ← getConstInfo thm
-      unless ci.isTheorem do throwErrorAt thmId "expected a theorem: {thm}"
-      let some value := ci.value? (allowOpaque := true) | throwErrorAt thmId "no value for {thm}"
-      unless value.eta.isConstOf prf do
-        throwErrorAt prfId "{thm} is not the forwarding proof {prf}: {value}"
-    let mut rows := #[]
-    for m in mods do
-      rows := rows ++ (← statementRows m.getId)
-    return rows
-  let text := String.intercalate "\n" (rows.qsort (· < ·)).toList ++ "\n"
-  let expected : System.FilePath := path.getString
-  let output := System.FilePath.mk ".lake/build/release-audit" / expected.fileName.get!
-  IO.FS.createDirAll output.parent.get!
-  IO.FS.writeFile output text
-  unless (← IO.FS.readFile expected) == text do
-    throwError "statement declarations changed; compare {expected} and {output}"
-  logInfo m!"Checked {rows.size} imports and declarations of {mods.size} statement modules."
-
 /-- Project library roots whose reached declarations are emitted by `#audit_reached_declarations`. -/
 private def projectRoots : Array Name :=
   #[`KernelModel, `Kernel, `SessionTheory, `Model,
@@ -97,23 +70,50 @@ private def externalRoots : Array Name :=
     `ProofWidgets, `ImportGraph, `LeanSearchClient, `Plausible, `Aeneas]
 
 /-- Compare the declarations and imports of the listed statement modules together with every
-project-root declaration reached by `thmId`'s statement (sharing `contractReachable` with
-`ReleaseAudit.Semantics`) against the reviewed table at `path`. Fails closed on missing constants,
-missing module indices (except built-in `Quot` primitives), and unrecognized library roots; never
-omits a non-internal, non-derived project declaration for lacking source ranges. A mismatch leaves
+project-root declaration reached by the registered `#audit_export` statements (sharing
+`contractReachable` with `ReleaseAudit.Semantics`) against the reviewed table at `path`.
+Requires each listed forwarding pair `thm := prf` to be a theorem whose eta-reduced proof is
+`prf`, and requires the set of listed theorem roots to equal the file's registered `#audit_export`
+roots with no duplicates, omissions, or extras. Fails closed on missing constants, missing
+module indices (except built-in `Quot` primitives), and unrecognized library roots; never omits
+a non-internal, non-derived project declaration for lacking source ranges. A mismatch leaves
 the current table beside the build artifacts. -/
-elab "#audit_reached_declarations " path:str thmId:ident mods:ident* : command => do
-  let rows ← liftTermElabM do
+elab "#audit_reached_declarations " path:str fwds:auditForwarding,+ mods:ident* : command => do
+  let (rows, thms) ← liftTermElabM do
     let env ← getEnv
-    let thm ← realizeGlobalConstNoOverloadWithInfo thmId
-    let ci ← getConstInfo thm
-    unless ci.isTheorem do throwErrorAt thmId "expected a theorem: {thm}"
+    let mut thms : Array Name := #[]
+    let mut seenThms : NameSet := {}
+    for fwd in fwds.getElems do
+      let `(auditForwarding| $thmId:ident := $prfId:ident) := fwd | throwUnsupportedSyntax
+      let thm ← realizeGlobalConstNoOverloadWithInfo thmId
+      let prf ← realizeGlobalConstNoOverloadWithInfo prfId
+      let ci ← getConstInfo thm
+      unless ci.isTheorem do throwErrorAt thmId "expected a theorem: {thm}"
+      if seenThms.contains thm then
+        throwErrorAt thmId "duplicate audited root: {thm}"
+      let some value := ci.value? (allowOpaque := true) | throwErrorAt thmId "no value for {thm}"
+      unless value.eta.isConstOf prf do
+        throwErrorAt prfId "{thm} is not the forwarding proof {prf}: {value}"
+      seenThms := seenThms.insert thm
+      thms := thms.push thm
+    let exported := claimRoots.getState env
+    let mut exportSet : NameSet := {}
+    for name in exported do
+      if exportSet.contains name then
+        throwError "duplicate #audit_export registration: {name}"
+      exportSet := exportSet.insert name
+    let missingRoots := exported.filter (!seenThms.contains ·)
+    unless missingRoots.isEmpty do
+      throwError "registered exports missing from reached-declarations roots: {missingRoots.qsort Name.lt}"
+    let extraRoots := thms.filter (!exportSet.contains ·)
+    unless extraRoots.isEmpty do
+      throwError "reached-declarations roots not registered by #audit_export: {extraRoots.qsort Name.lt}"
     let mut modSet : NameSet := {}
     let mut rows := #[]
     for m in mods do
       modSet := modSet.insert m.getId
       rows := rows ++ (← statementRows m.getId)
-    let (reached, missing) := contractReachable env #[thm]
+    let (reached, missing) := contractReachable env thms
     unless missing.isEmpty do
       throwError "reached statement constants missing from environment: {missing.qsort Name.lt}"
     for name in reached.qsort Name.lt do
@@ -138,7 +138,7 @@ elab "#audit_reached_declarations " path:str thmId:ident mods:ident* : command =
       let visibility := if isPrivateName name then "private" else "public"
       let row := s!"{mod}\t{← kindOf name dci}\t{user}\t{visibility}"
       unless rows.contains row do rows := rows.push row
-    return rows
+    return (rows, thms)
   let text := String.intercalate "\n" (rows.qsort (· < ·)).toList ++ "\n"
   let expected : System.FilePath := path.getString
   let output := System.FilePath.mk ".lake/build/release-audit" / expected.fileName.get!
@@ -146,6 +146,7 @@ elab "#audit_reached_declarations " path:str thmId:ident mods:ident* : command =
   IO.FS.writeFile output text
   unless (← IO.FS.readFile expected) == text do
     throwError "statement declarations changed; compare {expected} and {output}"
-  logInfo m!"Checked {rows.size} imports and reached declarations for {thmId.getId}."
+  modifyEnv (reachedRoots.setState · (some thms))
+  logInfo m!"Checked {rows.size} imports and reached declarations for {thms.size} registered exports across {mods.size} statement modules."
 
 end ReleaseAudit

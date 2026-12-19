@@ -783,8 +783,8 @@ fn commands_and_proof_tasks_capture_their_own_output() {
 #[test]
 fn custom_eqns_extension_and_reused_eqns_attribute_name_are_generic() {
     check_project(&[
-        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/custom_eqns_ext_def.lean")),
-        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/custom_eqns_ext_producer.lean")),
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/custom_eqns_ext_def.lean")),
+        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/custom_eqns_ext_producer.lean")),
         ("CompPoly", include_str!("../fixtures/custom_eqns_ext_consumer.lean")),
     ]);
 }
@@ -808,4 +808,20 @@ fn forwarded_syntax_and_verso_section_var_docs() {
 #[test]
 fn decide_rec_depth_and_meta_boundary_fixes() {
     check_project(&[("Aeneas", include_str!("../fixtures/decide_rec_depth_and_meta_fixes.lean"))]);
+}
+
+/// Without `Elab.async`, the linters of a command whose theorem is elaborated under `set_option Elab.async true in`
+/// run in place (`runLintersAsync`), also `#guard_msgs`'s and in trees frozen early: they see the proof's info trees
+/// as the hole `elabAsync` leaves, and their messages come before the proof's, as stock's.
+#[test]
+fn in_place_linters_see_async_proofs_as_holes() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/async_option_linters.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages, include_str!("../fixtures/async_option_linters.messages"));
+}
+
+/// `set_option trace.Elab.do true` (and `trace.Elab.do.step`, `trace.Elab.do.match`) emits the same traces as stock.
+#[test]
+fn do_elaborator_traces_match_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/do_trace.lean"))]);
 }

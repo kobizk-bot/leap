@@ -1,0 +1,44 @@
+14:0-14:37: error: type of theorem `asyncAbandonedType` is not a proposition
+  Nat
+16:0-16:6: info: asyncAbandonedType : Nat
+18:0-18:8: info: signature [] Nat
+18:0-18:8: info: theorem [] sorry sorry
+18:0-18:8: info: axioms []
+18:0-18:8: info: task Nat Lean.ConstantKind.thm sorry
+18:0-18:8: info: kernel false
+31:0-31:88: error: AddConstAsyncResult.commitConst: constant has level params [u] but expected []
+33:0-33:6: info: asyncAbandonedLevels : True
+38:0-38:54: error: maximum recursion depth has been reached
+use `set_option maxRecDepth <num>` to increase limit
+use `set_option diagnostics true` to get diagnostic information
+40:0-40:6: info: asyncAbandonedRuntime : True
+42:0-42:87: error: type of theorem `asyncAbandonedDeprecated` is not a proposition
+  Nat
+44:8-44:32: warning: `asyncAbandonedDeprecated` has been deprecated: bad
+44:0-44:6: info: asyncAbandonedDeprecated : Nat
+46:2-46:14: error: unexpected eliminator resulting type
+  Nat
+46:0-46:53: error: type of theorem `asyncAbandonedElim` is not a proposition
+  Nat
+48:2-48:17: error: Scoped attributes must be used inside namespaces
+48:0-48:58: error: type of theorem `asyncAbandonedScoped` is not a proposition
+  Nat
+50:0-52:9: error: unused universe parameter 'v'
+54:0-54:8: info: signature [] sorry
+54:0-54:8: info: theorem [] sorry sorry
+61:8-61:25: error: (kernel) unknown constant 'asyncAbandonedType'
+64:4-64:28: error: (kernel) unknown constant 'asyncAbandonedType'
+66:0-66:51: warning: Definition `asyncAbandonedDefChecked` is a proposition; use `theorem` instead of `def`
+
+Note: This linter can be disabled with `set_option linter.defProp false`
+69:2-69:41: warning: proof warning
+68:8-68:28: error: (kernel) unknown constant 'asyncAbandonedLevels'
+72:0-72:6: info: Nat : Type
+78:37-78:38: warning: Variable name `h` is not explicitly referenced.
+
+Hint: The binding can be removed (if unused) or named `_` (if used implicitly). Alternatively, prefix the name with `_` to silence this warning:
+  [apply] _h
+
+Note: This linter can be disabled with `set_option linter.unusedVariables false`
+78:8-78:35: error: (kernel) unknown constant 'asyncAbandonedLevels'
+80:4-80:28: error: (kernel) unknown constant 'asyncAbandonedType'

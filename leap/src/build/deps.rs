@@ -425,6 +425,16 @@ impl DependencySet {
         *h.finalize().as_bytes()
     }
 
+    /// Each module's direct imports as `(index, public, all, meta)` tuples in build order.
+    pub fn import_edges(&self) -> Vec<Vec<(u32, bool, bool, bool)>> {
+        let index: rustc_hash::FxHashMap<&str, u32> = self.names().enumerate().map(|(k, n)| (n, k as u32)).collect();
+        self.modules.iter().enumerate().map(|(k, a)| a.header.direct.iter().map(|d| {
+            let j = *index.get(d.module.as_str()).unwrap_or_else(|| panic!("{} imports {}, which its dependency set lacks", a.header.module, d.module));
+            assert!((j as usize) < k, "{} imports {}, which comes later in its dependency set", a.header.module, d.module);
+            (j, d.public, d.all, d.meta)
+        }).collect()).collect()
+    }
+
     /// Each module's imports, as build-order indices with `imports.txt`'s flags: its header's direct imports.
     pub fn imports(&self) -> Vec<Vec<(usize, String)>> {
         let index: rustc_hash::FxHashMap<&str, usize> = self.names().enumerate().map(|(k, n)| (n, k)).collect();
@@ -484,6 +494,11 @@ impl DependencySet {
     /// Read `Section::Module` once in parallel for [`super::driver::deps_snapshot`]: skips `parser` while returning
     /// `SetModuleData`, the raw `visibility` JSON line, and `partial_axioms` for each module in build order.
     pub(crate) fn snapshot_module_data(&self) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>) {
+        self.snapshot_module_data_range(0)
+    }
+
+    /// Like [`Self::snapshot_module_data`], reading only modules `start..`.
+    pub(crate) fn snapshot_module_data_range(&self, start: usize) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>) {
         #[derive(serde::Deserialize)]
         struct Raw {
             renames: Vec<(serde_json::Value, serde_json::Value)>,
@@ -492,7 +507,7 @@ impl DependencySet {
             #[serde(default)]
             partial_axioms: Vec<serde_json::Value>,
         }
-        let rows = super::par::map(&self.modules, |module| {
+        let rows = super::par::map(&self.modules[start..], |module| {
             let a = module.open();
             let raw: Raw = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)))
                 .expect("module data");
@@ -520,13 +535,19 @@ impl DependencySet {
 
     /// The parser entries of the set's modules, as the parser export has a module's.
     pub fn parser_modules(&self, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
+        self.parser_modules_from(0, names)
+    }
+
+    /// Like [`Self::parser_modules`], reading only modules `start..`.
+    pub fn parser_modules_from(&self, start: usize, names: &mut crate::name::Names) -> Vec<(String, crate::parse::state::Module)> {
         #[derive(serde::Deserialize)]
         struct ParserOnly {
             imports: Vec<crate::parse::state::Import>,
             parser: serde_json::Value,
         }
-        let mut out = Vec::with_capacity(self.modules.len());
-        for chunk in self.modules.chunks(256) {
+        let slice = &self.modules[start..];
+        let mut out = Vec::with_capacity(slice.len());
+        for chunk in slice.chunks(256) {
             let parsed = super::par::map(chunk, |module| {
                 let a = module.open();
                 let data: ParserOnly = crate::json::from_slice_deep(
@@ -749,12 +770,13 @@ fn resolve_artifact_path(stores: &[&Path], hash: &Hash) -> PathBuf {
 }
 
 /// The artifact `from` at `to` in a set's store: a hard link on the same filesystem, a copy across filesystems (a set
-/// built in a job's scratch over one in the shared data).
+/// built in a job's scratch over one in the shared data) or where the link is refused (`fs.protected_hardlinks`, when
+/// another user owns `from`: a toolchain a verifier's image installs as root).
 fn link_artifact(from: &Path, to: &Path) {
     match std::fs::hard_link(from, to) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && to.is_file() => {}
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {
             std::fs::copy(from, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
         }
         Err(e) => panic!("{}: {e}", to.display()),

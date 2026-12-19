@@ -232,6 +232,19 @@ impl TermFront {
     }
 }
 
+/// Non-owning locator for a Lean `Expr` already kept alive by one of `Handles`'s conversion or alpha-sharing tables
+/// (or a persistent Lean `Expr`, whose refcount is never modified). Using a bucket index avoids taking a second
+/// reference on converted objects, so the conversion memo holds at most one reference per converted term.
+enum ConvRev {
+    Held(usize),
+    Volatile(usize),
+    Fvar(usize),
+    FvarAlt(usize),
+    Mixed(usize),
+    AlphaShared(usize),
+    Persistent(Obj<lean_rt::views::Expr>),
+}
+
 #[derive(Default)]
 pub struct Handles {
     /// Which handle table this is: the one of the thread's meta layer, recorded in each handle it makes.
@@ -270,7 +283,7 @@ pub struct Handles {
     /// by dependency class so metavariable restores and `map_fvar` switches drop only the affected entries while
     /// keeping pure and unaffected conversions intact.
     conv: FxHashMap<usize, (Expr, u8)>,
-    conv_rev: FxHashMap<Expr, Obj<lean_rt::views::Expr>>,
+    conv_rev: FxHashMap<Expr, ConvRev>,
     conv_held: Vec<Obj>,
     conv_volatile: Vec<Obj>,
     conv_fvar: Vec<Obj>,
@@ -390,7 +403,7 @@ impl Handles {
         self.applications.clear();
         other.applications.clear();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
-        fields!(conv, conv_held, conv_volatile, conv_fvar, conv_fvar_alt, conv_mixed, conv_collected, mvar_name, lmvar_name, metavariable_names, named_levels,
+        fields!(conv, conv_rev, conv_held, conv_volatile, conv_fvar, conv_fvar_alt, conv_mixed, conv_collected, alpha_shared, mvar_name, lmvar_name, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
     }
     pub(super) fn advance_named_levels(&mut self) -> usize {
@@ -524,6 +537,7 @@ impl Handles {
         // Drop host tables that may hold references to local handles before retiring them.
         self.release_conversions();
         crate::shared::clear_map(&mut self.conv);
+        crate::shared::clear_map(&mut self.conv_rev);
         crate::shared::clear_vec(&mut self.conv_held);
         crate::shared::clear_vec(&mut self.conv_volatile);
         crate::shared::clear_vec(&mut self.conv_fvar);
@@ -702,7 +716,15 @@ impl Handles {
         if !self.fvar_alts.is_empty() {
             return None;
         }
-        self.conv_rev.get(&e).cloned()
+        match self.conv_rev.get(&e)? {
+            ConvRev::Held(i) => self.conv_held.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::Volatile(i) => self.conv_volatile.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::Fvar(i) => self.conv_fvar.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::FvarAlt(i) => self.conv_fvar_alt.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::Mixed(i) => self.conv_mixed.get(*i)?.0.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::AlphaShared(addr) => self.alpha_shared.get(addr).map(|(_, form)| form.clone()),
+            ConvRev::Persistent(form) => Some(form.clone()),
+        }
     }
 
     /// Forget conversions that depend on a free variable in `fvar_alts`, keeping pure, non-alt fvar, and mvar-only entries.
@@ -745,10 +767,11 @@ impl Handles {
     }
     /// Record `form` as the alpha-shared form of term handle `handle`.
     pub(super) fn set_alpha_shared(&mut self, handle: Obj, form: Obj<lean_rt::views::Expr>) {
+        let addr = handle.borrow().addr();
         if let Some((k, _)) = handle.borrow().external_word() && k & 0xff == K_EXPR && self.fvar_alts.is_empty() {
-            self.conv_rev.insert(Expr((k >> 32) as u32), form.clone());
+            self.conv_rev.insert(Expr((k >> 32) as u32), ConvRev::AlphaShared(addr));
         }
-        self.alpha_shared.insert(handle.borrow().addr(), (handle, form));
+        self.alpha_shared.insert(addr, (handle, form));
     }
     /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also
     /// exposes children owned only by the memo, without traversing or rebuilding a live expression graph.
@@ -2038,40 +2061,39 @@ fn expr_data_native_rec<C: Core>(h: &mut MetaHost<C>, e: Expr, depth: u32) -> R<
 
 #[cold]
 #[inline(never)]
+/// [`expr_data_native_rec`] past its recursion depth: a walk that carries the data of each node's children on a stack
+/// of its own, since the memo it fills may forget every entry before the node's turn (`IdMemo`'s entry limit).
 fn expr_data_native_iter<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> {
     use lean_rt::name::mix_hash;
-    let mut stack: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];
-    while let Some((e, ready)) = stack.pop() {
-        if h.hs.expr_data_cache.get(e.0 as u64).is_some() {
-            continue;
-        }
+    let mut todo: smallvec::SmallVec<[(Expr, bool); 32]> = smallvec::smallvec![(root, false)];
+    let mut data: smallvec::SmallVec<[u64; 32]> = smallvec::SmallVec::new();
+    while let Some((e, ready)) = todo.pop() {
         let node = h.elab_held().m.st_ref().get(e);
         if !ready {
-            match node {
+            if let Some(v) = h.hs.expr_data_cache.get(e.0 as u64) {
+                data.push(v);
+                continue;
+            }
+            let v = match node {
                 E::BVar(idx) => {
                     if idx >= (1 << 20) - 1 { return Ok(None); }
-                    let hash = mix_hash(7, idx as u64) as u32 as u64;
-                    h.hs.expr_data_cache.put(e.0 as u64, hash | (((idx as u64) + 1) << 44));
-                    continue;
+                    (mix_hash(7, idx as u64) as u32 as u64) | (((idx as u64) + 1) << 44)
                 }
                 E::FVar(i) => {
                     let nh = fvar_name_hash(h, i);
-                    h.hs.expr_data_cache.put(e.0 as u64, (mix_hash(13, mix_hash(0, nh)) as u32 as u64) | (1 << 40));
-                    continue;
+                    (mix_hash(13, mix_hash(0, nh)) as u32 as u64) | (1 << 40)
                 }
                 E::MVar(i) => {
                     let nh = mvar_name_hash(h, i);
-                    h.hs.expr_data_cache.put(e.0 as u64, (mix_hash(17, mix_hash(0, nh)) as u32 as u64) | (1 << 41));
-                    continue;
+                    (mix_hash(17, mix_hash(0, nh)) as u32 as u64) | (1 << 41)
                 }
                 E::Sort(u) => {
                     let ud = level_data_native(h, u)?;
-                    h.hs.expr_data_cache.put(e.0 as u64, (mix_hash(11, ud as u32 as u64) as u32 as u64) | ((ud & (3 << 32)) << 10));
-                    continue;
+                    (mix_hash(11, ud as u32 as u64) as u32 as u64) | ((ud & (3 << 32)) << 10)
                 }
                 E::Const(n, ls) => {
                     let nh = native_name_hash(h, n);
-                    let v = if ls == Levels(0) {
+                    if ls == Levels(0) {
                         mix_hash(5, mix_hash(nh, 7)) as u32 as u64
                     } else {
                         let lvs: smallvec::SmallVec<[Level; 4]> = h.elab_held().m.st_ref().lv.list_get(ls).iter().copied().collect();
@@ -2083,69 +2105,62 @@ fn expr_data_native_iter<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u
                             flags |= ud;
                         }
                         (mix_hash(5, mix_hash(nh, hash)) as u32 as u64) | ((flags & (3 << 32)) << 10)
-                    };
-                    h.hs.expr_data_cache.put(e.0 as u64, v);
-                    continue;
+                    }
                 }
-                E::Nat(k) => { h.hs.expr_data_cache.put(e.0 as u64, mix_hash(3, k) as u32 as u64); continue; }
+                E::Nat(k) => mix_hash(3, k) as u32 as u64,
                 E::Str(i) => {
                     let sh = lean_rt::name::string_hash(h.elab_held().m.st_ref().ex.strs[i as usize].as_bytes());
-                    h.hs.expr_data_cache.put(e.0 as u64, mix_hash(3, sh) as u32 as u64);
-                    continue;
+                    mix_hash(3, sh) as u32 as u64
                 }
                 E::BigNat(i) => {
                     let k = h.elab_held().m.st_ref().ex.bignats[i as usize].iter_u64_digits().next().unwrap_or(0);
-                    h.hs.expr_data_cache.put(e.0 as u64, mix_hash(3, k) as u32 as u64);
-                    continue;
+                    mix_hash(3, k) as u32 as u64
                 }
+                // The children's data, first child first, then the node's.
                 E::App(f, a) => {
-                    match (h.hs.expr_data_cache.get(f.0 as u64), h.hs.expr_data_cache.get(a.0 as u64)) {
-                        (Some(fd), Some(ad)) => h.hs.expr_data_cache.put(e.0 as u64, lean_rt::prog::expr_app_data(fd, ad)),
-                        (fd, ad) => {
-                            stack.push((e, true));
-                            if ad.is_none() { stack.push((a, false)); }
-                            if fd.is_none() { stack.push((f, false)); }
-                        }
-                    }
+                    todo.extend([(e, true), (a, false), (f, false)]);
                     continue;
                 }
                 E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                    match (h.hs.expr_data_cache.get(t.0 as u64), h.hs.expr_data_cache.get(b.0 as u64)) {
-                        (Some(td), Some(bd)) => h.hs.expr_data_cache.put(e.0 as u64, binding_data_words(td, None, bd)),
-                        (td, bd) => {
-                            stack.push((e, true));
-                            if bd.is_none() { stack.push((b, false)); }
-                            if td.is_none() { stack.push((t, false)); }
-                        }
-                    }
+                    todo.extend([(e, true), (b, false), (t, false)]);
                     continue;
                 }
                 E::Let(_, t, v, b, _) => {
-                    stack.push((e, true));
-                    if h.hs.expr_data_cache.get(b.0 as u64).is_none() { stack.push((b, false)); }
-                    if h.hs.expr_data_cache.get(v.0 as u64).is_none() { stack.push((v, false)); }
-                    if h.hs.expr_data_cache.get(t.0 as u64).is_none() { stack.push((t, false)); }
+                    todo.extend([(e, true), (b, false), (v, false), (t, false)]);
                     continue;
                 }
                 E::MData(_, y) | E::Proj(_, _, y) => {
-                    stack.push((e, true));
-                    if h.hs.expr_data_cache.get(y.0 as u64).is_none() { stack.push((y, false)); }
+                    todo.extend([(e, true), (y, false)]);
                     continue;
                 }
-            }
+            };
+            h.hs.expr_data_cache.put(e.0 as u64, v);
+            data.push(v);
+            continue;
         }
+        let mut pop = || data.pop().expect("a child's data");
         let v = match node {
-            E::App(f, a) => lean_rt::prog::expr_app_data(h.hs.expr_data_cache.get(f.0 as u64).unwrap(), h.hs.expr_data_cache.get(a.0 as u64).unwrap()),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => binding_data_words(h.hs.expr_data_cache.get(t.0 as u64).unwrap(), None, h.hs.expr_data_cache.get(b.0 as u64).unwrap()),
-            E::Let(_, t, v, b, _) => binding_data_words(h.hs.expr_data_cache.get(t.0 as u64).unwrap(), Some(h.hs.expr_data_cache.get(v.0 as u64).unwrap()), h.hs.expr_data_cache.get(b.0 as u64).unwrap()),
-            E::MData(_, y) => {
-                let ed = h.hs.expr_data_cache.get(y.0 as u64).unwrap();
+            E::App(..) => {
+                let ad = pop();
+                lean_rt::prog::expr_app_data(pop(), ad)
+            }
+            E::Lam(..) | E::Pi(..) => {
+                let bd = pop();
+                binding_data_words(pop(), None, bd)
+            }
+            E::Let(..) => {
+                let bd = pop();
+                let vd = pop();
+                binding_data_words(pop(), Some(vd), bd)
+            }
+            E::MData(..) => {
+                let ed = pop();
                 let d = ((ed >> 32) & 255) + 1;
                 let hash = mix_hash(d, ed as u32 as u64) as u32 as u64;
                 hash | (d.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
             }
-            E::Proj(s, j, y) => {
-                let ed = h.hs.expr_data_cache.get(y.0 as u64).unwrap();
+            E::Proj(s, j, _) => {
+                let ed = pop();
                 let d = ((ed >> 32) & 255) + 1;
                 let sh = native_name_hash(h, s);
                 let idx = match j {
@@ -2155,11 +2170,12 @@ fn expr_data_native_iter<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u
                 let hash = mix_hash(d, mix_hash(sh, mix_hash(idx, ed as u32 as u64))) as u32 as u64;
                 hash | (d.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
             }
-            _ => unreachable!("expr leaf already resolved"),
+            _ => unreachable!("a leaf's data is pushed when it is visited"),
         };
         h.hs.expr_data_cache.put(e.0 as u64, v);
+        data.push(v);
     }
-    Ok(h.hs.expr_data_cache.get(root.0 as u64))
+    Ok(data.pop())
 }
 
 #[inline(never)]
@@ -2673,22 +2689,34 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     let deps = h.hs.conv_deps;
     h.hs.conv_deps = outer | deps;
     if shared {
-        if deps == 0 {
+        let rev = if deps == 0 {
             if !o.is_persistent() {
+                let idx = h.hs.conv_held.len();
                 h.hs.conv_held.push(o.to_owned());
+                Some(ConvRev::Held(idx))
+            } else {
+                o.downcast::<lean_rt::views::Expr>().ok().map(|typed| ConvRev::Persistent(typed.to_owned()))
             }
         } else if deps == CONV_MVAR {
+            let idx = h.hs.conv_volatile.len();
             h.hs.conv_volatile.push(o.to_owned());
+            Some(ConvRev::Volatile(idx))
         } else if deps == CONV_FVAR {
+            let idx = h.hs.conv_fvar.len();
             h.hs.conv_fvar.push(o.to_owned());
+            Some(ConvRev::Fvar(idx))
         } else if deps & CONV_MVAR == 0 {
+            let idx = h.hs.conv_fvar_alt.len();
             h.hs.conv_fvar_alt.push(o.to_owned());
+            Some(ConvRev::FvarAlt(idx))
         } else {
+            let idx = h.hs.conv_mixed.len();
             h.hs.conv_mixed.push((o.to_owned(), deps));
-        }
+            Some(ConvRev::Mixed(idx))
+        };
         h.hs.conv.insert(o.addr(), (e, deps));
-        if h.hs.fvar_alts.is_empty() && let Ok(typed) = o.downcast::<lean_rt::views::Expr>() {
-            h.hs.conv_rev.insert(e, typed.to_owned());
+        if h.hs.fvar_alts.is_empty() && let Some(rev) = rev && o.downcast::<lean_rt::views::Expr>().is_ok() {
+            h.hs.conv_rev.insert(e, rev);
         }
     }
     Ok(e)
@@ -3264,6 +3292,36 @@ mod tests {
         assert!(!h.conv.contains_key(&at(&mixed_plain)));
     }
 
+    #[test]
+    fn swap_metavariable_context_isolates_conv_rev_and_alpha_shared() {
+        let mut outer = Handles::default();
+        let mut inner = Handles::default();
+        let a = Obj::ctor(tags::BVAR as u8, [Obj::scalar(1)], 8);
+        let b = Obj::ctor(tags::BVAR as u8, [Obj::scalar(2)], 8);
+        let a_expr = Expr(10);
+        let b_expr = Expr(20);
+
+        outer.conv.insert(a.borrow().addr(), (a_expr, 0));
+        outer.conv_held.push(a.clone());
+        outer.conv_rev.insert(a_expr, ConvRev::Held(0));
+        assert_eq!(a.borrow().ref_count(), 2);
+        assert!(outer.conv_rev_expr(a_expr).is_some_and(|o| o.borrow().addr() == a.borrow().addr()));
+
+        // Swap into an isolated metavariable context and populate the same Held(0) slot with `b`.
+        outer.swap_metavariable_context(&mut inner);
+        assert!(outer.conv_rev_expr(a_expr).is_none());
+        outer.conv.insert(b.borrow().addr(), (b_expr, 0));
+        outer.conv_held.push(b.clone());
+        outer.conv_rev.insert(b_expr, ConvRev::Held(0));
+        assert!(outer.conv_rev_expr(a_expr).is_none());
+        assert!(outer.conv_rev_expr(b_expr).is_some_and(|o| o.borrow().addr() == b.borrow().addr()));
+
+        // Swap back: `a_expr` must still resolve to `a` and `b_expr` must not leak back.
+        outer.swap_metavariable_context(&mut inner);
+        assert!(outer.conv_rev_expr(a_expr).is_some_and(|o| o.borrow().addr() == a.borrow().addr()));
+        assert!(outer.conv_rev_expr(b_expr).is_none());
+    }
+
     /// A conversion that reaches a metavariable, a universe metavariable or an external handle, itself, through a
     /// node the memo does not keep or through a memo hit, is volatile: a restore of the bindings drops it and keeps the
     /// others, and the held term converts to what its names are bound to then.
@@ -3472,6 +3530,40 @@ mod tests {
         } else { o.to_owned() };
         memo.insert(o.addr(), value.clone());
         Ok(value)
+    }
+
+    /// The iterative walk with the data memo one entry below its limit: putting one child's data forgets the other's,
+    /// whether that one was memoized before the walk or put by it.
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn iterative_expr_data_survives_memo_rollover() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let st = elab.m.st();
+            let name = st.names.of("Nat.succ");
+            let f = st.cnst(name, &[]);
+            let a = st.nat_lit(42);
+            let root = st.app(f, a);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let h = &mut rt.host;
+                let expected = expr_data_native(h, root).unwrap().unwrap();
+                let ad = h.hs.expr_data_cache.get(a.0 as u64).unwrap();
+                for cached_arg in [true, false] {
+                    // Keys outside the term ids, one below the memo's limit.
+                    let cache = &mut h.hs.expr_data_cache;
+                    cache.clear();
+                    for i in 0..((1u64 << 19) - 1) {
+                        cache.put((1u64 << 32) + i, 0);
+                    }
+                    if cached_arg { cache.put(a.0 as u64, ad); }
+                    assert_eq!(expr_data_native_iter(h, root).unwrap(), Some(expected));
+                    assert!(h.hs.expr_data_cache.len() <= 3, "the memo forgot its entries");
+                }
+            });
+        }).unwrap().join().unwrap();
     }
 
     #[test]

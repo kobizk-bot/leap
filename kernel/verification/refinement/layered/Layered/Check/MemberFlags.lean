@@ -333,12 +333,12 @@ theorem clearRules_unsafe (d : env.Decl) : (clearRules d).unsafe_ = d.unsafe_ :=
 
 /-- `inductive::generate_inner` (`inductive.rs:1001-1080`) on acceptance, when the members share flag `U`, writes only
 rows with flag `U`, and keeps the name arena's cells. -/
-theorem generate_inner_flags {inp out : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+theorem generate_inner_flags {cfg : limits.Config} {inp out : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {decls : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {result : U32}
     {indexLevels : alloc.vec.Vec U32} {U : Bool} {R : U32 → Option env.Decl}
     (hU : ∀ i ∈ inds.val, i.d.unsafe_ = U) (hUc : ∀ c ∈ ctors.val, c.d.unsafe_ = U) (hR : EnvRows inp.env R)
     {checks checks' : nbe.Store}
-    (run : inductive.generate_inner inp checks inds ctors recnames =
+    (run : inductive.generate_inner inp cfg checks inds ctors recnames =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checks')) :
     WritesU U inp.env out.env ∧ NamesKeep inp.env out.env := by
   obtain ⟨t, i, ps, levels, formerParams, local1, binders1, local2, binders2, formCtorNames, shapes, onlyProp, k,

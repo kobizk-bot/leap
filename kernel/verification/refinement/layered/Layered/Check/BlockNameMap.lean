@@ -465,15 +465,15 @@ private theorem metadata_name_map {inp out : parse.Input} {inds : Slice inductiv
   unwind h
   exact loopKeeps _ _ _ h
 
-private theorem check_computation_rules_name_map {inp out : parse.Input} {checks checks' : nbe.Store}
+private theorem check_computation_rules_name_map {cfg : limits.Config} {inp out : parse.Input} {checks checks' : nbe.Store}
     {ds : Slice env.Decl} {r}
-    (h : inductive.check_computation_rules inp checks ds = Result.ok (r, out, checks')) :
+    (h : inductive.check_computation_rules inp cfg checks ds = Result.ok (r, out, checks')) :
     out.env.name_map = inp.env.name_map := by
   rw [check_computation_rules_frame h]
 
-private theorem nested_new_name_map {inp out : parse.Input} {checks checks' : nbe.Store}
+private theorem nested_new_name_map {cfg : limits.Config} {inp out : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {r}
-    (h : inductive.Nested.new inp checks inds ctors = Result.ok (r, out, checks')) :
+    (h : inductive.Nested.new inp cfg checks inds ctors = Result.ok (r, out, checks')) :
     out.env.name_map = inp.env.name_map := by
   unfold inductive.Nested.new inductive.Nested.new_inner at h
   unwind h
@@ -533,9 +533,9 @@ private theorem declare_checked_inductives_name_map {inp out : parse.Input} {ind
     out.env.name_map = inp.env.name_map :=
   declare_checked_inductives_input_field (fun s => s.env.name_map) (fun h => insert_decl_name_map h) h
 
-private theorem generate_inner_total {inp out : parse.Input} {checks checksOut : nbe.Store}
+private theorem generate_inner_total {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds ctors names decls recursive reflexive result indexLevels}
-    (h : inductive.generate_inner inp checks inds ctors names =
+    (h : inductive.generate_inner inp cfg checks inds ctors names =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut))
     (total : NameMapTotal inp.env) : NameMapTotal out.env := by
   obtain ⟨t, i, ps, levels, formerParams, local1, binders1, local2, binders2, formCtorNames,
@@ -561,9 +561,9 @@ private theorem generate_inner_total {inp out : parse.Input} {checks checksOut :
   exact total_of_map_eq (install_rules_name_map install)
     (total_of_map_eq (check_computation_rules_name_map computation) (total_of_map_eq (declare_name_map declare) stage4))
 
-private theorem generate_total {inp out : parse.Input} {checks checksOut : nbe.Store}
+private theorem generate_total {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds ctors names decls recursive reflexive result indexLevels}
-    (h : inductive.generate inp checks inds ctors names =
+    (h : inductive.generate inp cfg checks inds ctors names =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut))
     (total : NameMapTotal inp.env) : NameMapTotal out.env :=
   generate_inner_total (generate_ok h) total
@@ -1008,17 +1008,17 @@ private theorem validate_env {a b : parse.Input}
   exact validate_loop_env _ _ _ h
 
 
-private theorem nested_new_template_name_map {inp out : parse.Input} {checks checks' : nbe.Store}
+private theorem nested_new_template_name_map {cfg : limits.Config} {inp out : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32} {r}
-    (h : inductive.Nested.new_template inp checks inds ctors skip = Result.ok (r, out, checks')) :
+    (h : inductive.Nested.new_template inp cfg checks inds ctors skip = Result.ok (r, out, checks')) :
     out.env.name_map = inp.env.name_map := by
   unfold inductive.Nested.new_template inductive.Nested.new_inner at h
   unwind h
   all_goals (cases Result.ok_injective h; rfl)
 
-private theorem template_name_map_keeps {inp out : parse.Input} {checks checks' : nbe.Store}
+private theorem template_name_map_keeps {cfg : limits.Config} {inp out : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32} {r}
-    (h : inductive.Nested.new_template inp checks inds ctors skip = Result.ok (r, out, checks')) :
+    (h : inductive.Nested.new_template inp cfg checks inds ctors skip = Result.ok (r, out, checks')) :
     NameMapKeeps inp.env out.env := .of_eq (nested_new_template_name_map h)
 
 private theorem replace_ctors_name_map_keeps {ns ns' : inductive.Nested} {inp out : parse.Input} {r}
@@ -1490,11 +1490,11 @@ private theorem restore_recursors_name_map {ns : inductive.Nested} {inp out : pa
   unwind h
   exact loopKeeps _ _ _ _ h
 
-private theorem generate_auxiliary_total {inp out : parse.Input} {checks checksOut : nbe.Store}
+private theorem generate_auxiliary_total {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {nst : inductive.Nested} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {auxrecnames : Slice U32} {recmap : Slice (U32 × U32)} {recursive reflexive : Bool} {res : U32}
     {ils : alloc.vec.Vec U32} {restored : alloc.vec.Vec env.Decl}
-    (h : inductive.generate_auxiliary inp checks nst inds ctors auxrecnames recmap =
+    (h : inductive.generate_auxiliary inp cfg checks nst inds ctors auxrecnames recmap =
       Result.ok (.Ok (recursive, reflexive, res, ils, restored), out, checksOut))
     (total : NameMapTotal inp.env) : NameMapTotal out.env := by
   obtain ⟨mid, levelsChecked, _, _, hgenerate, hlevels, _, _, hrestore⟩ := generate_auxiliary_split h
@@ -1520,7 +1520,7 @@ private theorem saved_auxiliary_total {inp out : parse.Input} {f f' : inductive.
     (h : parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 inp f =
       Result.ok (.Ok x, out, f'))
     (total : NameMapTotal inp.env) : NameMapTotal out.env := by
-  obtain ⟨checks, ns, inds, ctors, names, recmap⟩ := f
+  obtain ⟨config, checks, ns, inds, ctors, names, recmap⟩ := f
   erw [parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def] at h
   obtain ⟨⟨saved, begun⟩, hsave, h⟩ := bind_eq_ok h
   obtain ⟨⟨r, checked, fDone⟩, hguard, h⟩ := bind_eq_ok h
@@ -1537,7 +1537,7 @@ private theorem saved_auxiliary_total {inp out : parse.Input} {f f' : inductive.
   erw [parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_def] at hguard
   simp only [core.mem.replace] at hguard
   obtain ⟨⟨r, auxState, inner⟩, hclosure, hguard⟩ := bind_eq_ok hguard
-  erw [inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_def] at hclosure
+  erw [inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_def] at hclosure
   dsimp only at hclosure
   obtain ⟨⟨rAux, generated, checksDone⟩, hgen, hclosure⟩ := bind_eq_ok hclosure
   cases Result.ok_injective hclosure
@@ -1560,19 +1560,19 @@ private theorem original_ctors_name_map {ns : inductive.Nested} {inp out : parse
   unwind h
   all_goals (cases Result.ok_injective h; rfl)
 
-private theorem check_restored_name_map {inp out : parse.Input} {checks checks' : nbe.Store}
-    {d : env.Decl} {r} (h : inductive.check_restored inp checks d = Result.ok (r, out, checks')) :
+private theorem check_restored_name_map {cfg : limits.Config} {inp out : parse.Input} {checks checks' : nbe.Store}
+    {d : env.Decl} {r} (h : inductive.check_restored inp cfg checks d = Result.ok (r, out, checks')) :
     out.env.name_map = inp.env.name_map := by
   unfold inductive.check_restored at h
   unwind h
   cases Result.ok_injective h
   rfl
 
-private theorem check_all_restored_name_map {inp out : parse.Input} {checks checks' : nbe.Store}
-    {ds : Slice env.Decl} {r} (h : inductive.check_all_restored inp checks ds = Result.ok (r, out, checks')) :
+private theorem check_all_restored_name_map {cfg : limits.Config} {inp out : parse.Input} {checks checks' : nbe.Store}
+    {ds : Slice env.Decl} {r} (h : inductive.check_all_restored inp cfg checks ds = Result.ok (r, out, checks')) :
     out.env.name_map = inp.env.name_map := by
   have loopKeeps : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (checks : nbe.Store) out,
-      inductive.check_all_restored_loop iter inp checks = Result.ok out →
+      inductive.check_all_restored_loop iter inp cfg checks = Result.ok out →
       out.2.1.env.name_map = inp.env.name_map := by
     partial_induct inductive.check_all_restored_loop
     intro loop ih iter inp checks out run
@@ -1602,10 +1602,10 @@ private theorem check_occurrences_name_map {ns : inductive.Nested} {inp out : pa
   cases Result.ok_injective h
   exact loopKeeps _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (by assumption)
 
-private theorem generate_nested_total {inp out : parse.Input} {checks checksOut : nbe.Store}
+private theorem generate_nested_total {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {decls : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {nested : Usize} {res : U32} {ils : alloc.vec.Vec U32}
-    (h : inductive.generate_nested inp checks inds ctors recnames .Generated =
+    (h : inductive.generate_nested inp cfg checks inds ctors recnames .Generated =
       Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out, checksOut))
     (total : NameMapTotal inp.env) : NameMapTotal out.env := by
   by_cases flat : nested = 0#usize
@@ -1648,9 +1648,9 @@ private theorem validate_name_map_keeps {inp out : parse.Input}
     (h : inductive.validate_all inp used = Result.ok (r, out)) : NameMapKeeps inp.env out.env :=
   .of_eq (congrArg env.Environment.name_map (validate_env h))
 
-theorem check_block_store_generated_total {inp out : parse.Input} {checks checksOut : nbe.Store}
+theorem check_block_store_generated_total {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
-    (h : inductive.check_block_with_store inp checks inds ctors header .Generated =
+    (h : inductive.check_block_with_store inp cfg checks inds ctors header .Generated =
       Result.ok (.Ok (), out, checksOut))
     (total : NameMapTotal inp.env) : NameMapTotal out.env := by
   unfold inductive.check_block_with_store at h

@@ -775,13 +775,6 @@ theorem shl_one_31_val : ((1#usize).wrapping_shl_IScalar 31#i32).val = 2 ^ 31 :=
   change ((1#usize : Usize).bv <<< 31).toNat = 2 ^ 31
   rw [BitVec.toNat_shiftLeft, h1, Nat.shiftLeft_eq, Nat.one_mul, Nat.mod_eq_of_lt (by omega)]
 
-theorem shl_one_31_sub1_val :
-    (Usize.wrapping_sub ((1#usize).wrapping_shl_IScalar 31#i32) 1#usize).val = 2 ^ 31 - 1 := by
-  have := usize_size_ge
-  have h1 : (1#usize : Usize).val = 1 := by scalar_tac
-  simp only [Usize.wrapping_sub_val_eq, shl_one_31_val, h1]
-  rw [sub1_mod _ _ (by omega) (by omega)]
-
 theorem u32max_val : core.num.U32.MAX.val = 2 ^ 32 - 1 := by simp [core.num.U32.MAX, U32.rMax]
 
 theorem u32max_usize_val : (UScalar.cast .Usize core.num.U32.MAX).val = 2 ^ 32 - 1 := by
@@ -836,7 +829,7 @@ private theorem countsOK_iff (count : Nat) (cs offs : List Nat) :
     countsOK (Directory.countOf ⟨count, cs, offs⟩) (2 ^ 32 - 1) = true ↔
       cs[1]?.getD 0 ≤ 2 ^ 32 - 1 ∧
       cs[2]?.getD 0 < 2 ^ 31 ∧
-      cs[3]?.getD 0 < 2 ^ 31 - 1 ∧
+      cs[3]?.getD 0 < 2 ^ 31 ∧
       cs[4]?.getD 0 ≤ 2 ^ 32 - 1 ∧
       cs[5]?.getD 0 ≤ 2 ^ 32 - 1 ∧
       cs[18]?.getD 0 ≤ cs[0]?.getD 0 ∧
@@ -1213,9 +1206,9 @@ private theorem loop_spec_zero_fail (all : Slice U8)
   by_cases c3 : counts.val[2]! ≥ (1#usize).wrapping_shl_IScalar 31#i32
   · simp only [c3, ↓reduceIte, Std.bind_ok, WP.spec_ok, SumAgrees, Agrees]; rfl
   simp only [c3, ↓reduceIte]; rw [ge_iff_le, UScalar.le_equiv, shl_one_31_val, v2, Nat.not_le] at c3
-  by_cases c4 : counts.val[3]! ≥ Usize.wrapping_sub ((1#usize).wrapping_shl_IScalar 31#i32) 1#usize
+  by_cases c4 : counts.val[3]! ≥ (1#usize).wrapping_shl_IScalar 31#i32
   · simp only [c4, ↓reduceIte, Std.bind_ok, WP.spec_ok, SumAgrees, Agrees]; rfl
-  simp only [c4, ↓reduceIte]; rw [ge_iff_le, UScalar.le_equiv, shl_one_31_sub1_val, v3, Nat.not_le] at c4
+  simp only [c4, ↓reduceIte]; rw [ge_iff_le, UScalar.le_equiv, shl_one_31_val, v3, Nat.not_le] at c4
   by_cases c5 : counts.val[4]! > UScalar.cast .Usize core.num.U32.MAX
   · simp only [c5, ↓reduceIte, Std.bind_ok, WP.spec_ok, SumAgrees, Agrees]; rfl
   simp only [c5, ↓reduceIte]; rw [gt_iff_lt, UScalar.lt_equiv, u32max_usize_val, v4, Nat.not_lt] at c5
@@ -1292,8 +1285,8 @@ private theorem loop_spec_zero_ok (all : Slice U8)
     rw [gt_iff_lt, UScalar.lt_equiv, u32max_usize_val, v1, Nat.not_lt]; exact h1c
   have c3 : ¬ counts.val[2]! ≥ (1#usize).wrapping_shl_IScalar 31#i32 := by
     rw [ge_iff_le, UScalar.le_equiv, shl_one_31_val, v2, Nat.not_le]; exact h2c
-  have c4 : ¬ counts.val[3]! ≥ Usize.wrapping_sub ((1#usize).wrapping_shl_IScalar 31#i32) 1#usize := by
-    rw [ge_iff_le, UScalar.le_equiv, shl_one_31_sub1_val, v3, Nat.not_le]; exact h3c
+  have c4 : ¬ counts.val[3]! ≥ (1#usize).wrapping_shl_IScalar 31#i32 := by
+    rw [ge_iff_le, UScalar.le_equiv, shl_one_31_val, v3, Nat.not_le]; exact h3c
   have c5 : ¬ counts.val[4]! > UScalar.cast .Usize core.num.U32.MAX := by
     rw [gt_iff_lt, UScalar.lt_equiv, u32max_usize_val, v4, Nat.not_lt]; exact h4c
   have c6 : ¬ counts.val[5]! > UScalar.cast .Usize core.num.U32.MAX := by

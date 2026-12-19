@@ -100,8 +100,11 @@ theorem verifier_state_new {t : term.Terms} {ev : env.Environment} {ctx : synthe
     verifier_engine_inv store levels inst envOK known resolutions call
   unfold nbe.Engine.without_native at call
   obtain ⟨s, -, call⟩ := bind_eq_ok call
+  obtain ⟨_, -, call⟩ := bind_eq_ok call
   obtain ⟨en1, hnew, call⟩ := bind_eq_ok call
   obtain ⟨b, -, call⟩ := bind_eq_ok call
+  obtain ⟨_, started, call⟩ := bind_eq_ok call
+  obtain ⟨threshold, rfl⟩ := attempt_fields started
   cases Result.ok_injective call
   obtain ⟨het, heenv, hectx, hkn, hpk, hex, hloc, -⟩ := engine_new_fields hnew
   have hkn' : en1.known = kn := Result.ok_injective (hkn.symm.trans known)

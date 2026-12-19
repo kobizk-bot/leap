@@ -32,6 +32,13 @@ pub struct KeyRec {
     c: u32,
 }
 
+impl KeyRec {
+    #[inline]
+    pub(crate) fn is_valid(self) -> bool {
+        self.tag <= 8
+    }
+}
+
 impl Key {
     pub fn rec(self) -> KeyRec {
         let r = |tag, a, b, c| KeyRec { tag, a, b, c };
@@ -916,6 +923,142 @@ impl Trie {
 
 const INST_TRIE_MAGIC: &[u8; 8] = b"LEAPINST";
 
+pub(crate) fn validate_flat_trie(nodes: &[FlatNode], vals: &[u32], kids: &[Kid], table: &[u32]) -> Result<(), String> {
+    if nodes.is_empty() {
+        return Err("flat trie has no root node".into());
+    }
+    // Track incoming edges across `star` and `kids` so every non-root node has at most one parent
+    // and root node 0 has no parent (prevents shared DAG nodes causing exponential merge expansion).
+    let mut has_parent = vec![false; nodes.len()];
+    for (i, n) in nodes.iter().enumerate() {
+        let v_end = (n.vals_start as usize).checked_add(n.vals_len as usize)
+            .ok_or_else(|| format!("node {i} vals overflow"))?;
+        if v_end > vals.len() {
+            return Err(format!("node {i} vals out of bounds"));
+        }
+        if n.star != u32::MAX {
+            let c = n.star as usize;
+            if c >= nodes.len() {
+                return Err(format!("node {i} star out of bounds"));
+            }
+            if c == 0 || has_parent[c] {
+                return Err(format!("node {i} star shares or re-enters node {c}"));
+            }
+            has_parent[c] = true;
+        }
+        let k_start = n.kids_start as usize;
+        let k_end = k_start.checked_add(n.kids_len as usize)
+            .ok_or_else(|| format!("node {i} kids overflow"))?;
+        if k_end > kids.len() {
+            return Err(format!("node {i} kids out of bounds"));
+        }
+        for k in &kids[k_start..k_end] {
+            let c = k.node as usize;
+            if k.key.tag > 8 || c >= nodes.len() {
+                return Err(format!("node {i} invalid kid"));
+            }
+            if c == 0 || has_parent[c] {
+                return Err(format!("node {i} kid shares or re-enters node {c}"));
+            }
+            has_parent[c] = true;
+        }
+        if n.table_len > 0 {
+            let t_len = n.table_len as usize;
+            if !t_len.is_power_of_two() {
+                return Err(format!("node {i} table_len not power of two"));
+            }
+            let t_start = n.table_start as usize;
+            let t_end = t_start.checked_add(t_len)
+                .ok_or_else(|| format!("node {i} table overflow"))?;
+            if t_end > table.len() {
+                return Err(format!("node {i} table out of bounds"));
+            }
+            let t = &table[t_start..t_end];
+            let mut has_empty = false;
+            let mut occupied = 0usize;
+            for &entry in t {
+                if entry == 0 {
+                    has_empty = true;
+                } else {
+                    occupied += 1;
+                    let kid_idx = (entry - 1) as usize;
+                    if kid_idx < k_start || kid_idx >= k_end {
+                        return Err(format!("node {i} table entry out of bounds"));
+                    }
+                }
+            }
+            if !has_empty {
+                return Err(format!("node {i} table has no empty slot"));
+            }
+            if occupied != n.kids_len as usize {
+                return Err(format!("node {i} table occupancy {occupied} != {}", n.kids_len));
+            }
+            let mask = t_len - 1;
+            for kid_idx in k_start..k_end {
+                let r = kids[kid_idx].key;
+                let mut slot = r.slot(n.table_len);
+                loop {
+                    let entry = t[slot];
+                    if entry == 0 {
+                        return Err(format!("node {i} table missing kid {kid_idx}"));
+                    }
+                    let s_idx = (entry - 1) as usize;
+                    if kids[s_idx].key == r {
+                        if s_idx != kid_idx {
+                            return Err(format!("node {i} duplicate key in table for kid {kid_idx}"));
+                        }
+                        break;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+        }
+    }
+    // Check acyclicity (rejects self-loops and cycles across `star` and `kids` edges).
+    // 0 = unvisited, 1 = on active stack, 2 = finished.
+    let mut state = vec![0u8; nodes.len()];
+    let mut stack: Vec<(usize, bool)> = Vec::new();
+    for start in 0..nodes.len() {
+        if state[start] != 0 {
+            continue;
+        }
+        stack.push((start, false));
+        while let Some((u, exiting)) = stack.pop() {
+            if exiting {
+                state[u] = 2;
+                continue;
+            }
+            if state[u] == 2 {
+                continue;
+            }
+            state[u] = 1;
+            stack.push((u, true));
+            let n = &nodes[u];
+            if n.star != u32::MAX {
+                let c = n.star as usize;
+                if state[c] == 1 {
+                    return Err(format!("node {u} star creates a cycle to {c}"));
+                }
+                if state[c] == 0 {
+                    stack.push((c, false));
+                }
+            }
+            let k_start = n.kids_start as usize;
+            let k_end = k_start + n.kids_len as usize;
+            for k in &kids[k_start..k_end] {
+                let c = k.node as usize;
+                if state[c] == 1 {
+                    return Err(format!("node {u} kid creates a cycle to {c}"));
+                }
+                if state[c] == 0 {
+                    stack.push((c, false));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A file-backed flat discrimination tree mapped read-only from disk.
 #[derive(Clone)]
 struct MappedFlatTrie {
@@ -966,31 +1109,54 @@ impl MappedFlatTrie {
         })
     }
 
-    fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
-        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let mmap = crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        mmap.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    fn try_map(path: &std::path::Path, stamp: u64, schema: u64, validate_contents: bool) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mmap = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
+        mmap.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
         let mmap = std::sync::Arc::new(mmap);
         let data: &[u8] = &mmap;
-        assert!(data.len() >= 56 && &data[..8] == INST_TRIE_MAGIC, "{}: invalid inst trie file", path.display());
+        if data.len() < 56 || &data[..8] != INST_TRIE_MAGIC {
+            return Err(format!("{}: invalid inst trie file", path.display()));
+        }
         let saved_stamp = u64::from_le_bytes(data[8..16].try_into().unwrap());
         let saved_schema = u64::from_le_bytes(data[16..24].try_into().unwrap());
-        assert_eq!(saved_stamp, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
-        assert_eq!(saved_schema, schema, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
-        let array = |i: usize| -> std::ops::Range<usize> {
+        if saved_stamp != stamp {
+            return Err(format!("{} was built against another name table; rebuild the snapshot with build-env", path.display()));
+        }
+        if saved_schema != schema {
+            return Err(format!("{} was written by an elaborator with other data types; rebuild it with build-meta", path.display()));
+        }
+        let array = |i: usize| -> Result<std::ops::Range<usize>, String> {
             let off = u32::from_le_bytes(data[24 + 8 * i..28 + 8 * i].try_into().unwrap()) as usize;
             let len = u32::from_le_bytes(data[28 + 8 * i..32 + 8 * i].try_into().unwrap()) as usize;
-            off..off + len
+            let end = off.checked_add(len).ok_or_else(|| format!("{}: section {i} overflow", path.display()))?;
+            if end > data.len() {
+                return Err(format!("{}: section {i} out of bounds", path.display()));
+            }
+            Ok(off..end)
         };
-        let nodes = array(0);
-        let vals = array(1);
-        let kids = array(2);
-        let table = array(3);
-        let node_count = bytemuck::cast_slice::<u8, FlatNode>(&data[nodes.clone()]).len();
-        let _: &[u32] = bytemuck::cast_slice(&data[vals.clone()]);
-        let _: &[Kid] = bytemuck::cast_slice(&data[kids.clone()]);
-        let _: &[u32] = bytemuck::cast_slice(&data[table.clone()]);
-        Self { nodes, vals, kids, table, node_count, backing: mmap }
+        let nodes = array(0)?;
+        let vals = array(1)?;
+        let kids = array(2)?;
+        let table = array(3)?;
+        let nodes_s = bytemuck::try_cast_slice::<u8, FlatNode>(&data[nodes.clone()])
+            .map_err(|e| format!("{}: bad nodes alignment/size: {e}", path.display()))?;
+        let vals_s = bytemuck::try_cast_slice::<u8, u32>(&data[vals.clone()])
+            .map_err(|e| format!("{}: bad vals alignment/size: {e}", path.display()))?;
+        let kids_s = bytemuck::try_cast_slice::<u8, Kid>(&data[kids.clone()])
+            .map_err(|e| format!("{}: bad kids alignment/size: {e}", path.display()))?;
+        let table_s = bytemuck::try_cast_slice::<u8, u32>(&data[table.clone()])
+            .map_err(|e| format!("{}: bad table alignment/size: {e}", path.display()))?;
+        if validate_contents {
+            validate_flat_trie(nodes_s, vals_s, kids_s, table_s)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        let node_count = nodes_s.len();
+        Ok(Self { nodes, vals, kids, table, node_count, backing: mmap })
+    }
+
+    fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
+        Self::try_map(path, stamp, schema, false).unwrap_or_else(|e| panic!("{e}"))
     }
 }
 
@@ -1076,13 +1242,38 @@ impl InstTrie {
         MappedFlatTrie::save(self.base.as_ref().map(MappedFlatTrie::flat), &self.added, path, stamp, schema)
     }
 
-    /// Map a flat instance trie previously written by [`InstTrie::save`].
-    pub fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
-        Self {
-            base: Some(MappedFlatTrie::map(path, stamp, schema)),
+    /// Validate that every node, child, key tag, value range, and open-addressing table in a [`FlatTrie`]
+    /// is within bounds and terminates probing.
+    pub(crate) fn validate_flat(nodes: &[FlatNode], vals: &[u32], kids: &[Kid], table: &[u32]) -> Result<(), String> {
+        validate_flat_trie(nodes, vals, kids, table)
+    }
+
+    /// Validate that every leaf value in the mapped base trie is strictly less than `limit`.
+    pub(crate) fn validate_vals_lt(&self, limit: usize) -> Result<(), String> {
+        let Some(base) = self.base.as_ref() else { return Ok(()) };
+        let ft = base.flat();
+        for ni in 0..ft.nodes.len() {
+            for &v in ft.vals(ni as u32) {
+                if (v as usize) >= limit {
+                    return Err(format!("instance trie leaf value {v} out of bounds ({limit})"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Fallibly map a flat instance trie previously written by [`InstTrie::save`].
+    pub fn try_map(path: &std::path::Path, stamp: u64, schema: u64, validate_contents: bool) -> Result<Self, String> {
+        Ok(Self {
+            base: Some(MappedFlatTrie::try_map(path, stamp, schema, validate_contents)?),
             added: Trie::new(),
             overridden: Default::default(),
-        }
+        })
+    }
+
+    /// Map a flat instance trie previously written by [`InstTrie::save`].
+    pub fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
+        Self::try_map(path, stamp, schema, false).unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// Flush `base` merged with `added` into a flat file at `path`, map it as `base`, and clear `added`.
@@ -2146,10 +2337,9 @@ impl Meta {
         }
         Ok(out)
     }
-    /// Lean's `mkPath` for a pattern (metavariables are wildcards; instance arguments, proofs and
-    /// implicit arguments that are not types too).
-    /// The path of a pattern (Lean's `mkPath`): arguments `ignoreArg` drops become stars.
-    pub fn dt_path(&mut self, e: Expr) -> R<Vec<Key>> {
+    /// Lean's `DiscrTree.mkPath`. Local simp proofs use `noIndexAtArgs`: applications have one
+    /// wildcard per argument, and projections and arrows still index their receiver or domain.
+    pub fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<Key>> {
         self.with_transparency(T::Reducible, |m| {
             let mut keys = Vec::new();
             let mut todo = vec![(e, false)];
@@ -2195,7 +2385,13 @@ impl Meta {
                     continue;
                 }
                 let r = m.dt_reduce(e, was_root)?;
+                // Lean's `pushArgs` infers the function type even when it will mask the arguments.
                 let infos = m.fun_info(m.st.app_fn(r), nargs as usize)?;
+                if no_index_at_args {
+                    // `pushArgs` puts these stars ahead of the projection receiver on the work list.
+                    keys.extend(std::iter::repeat_n(Key::Star, nargs as usize));
+                    continue;
+                }
                 for (i, a) in (0..nargs as usize).rev().zip(args) {
                     let ign = m.dt_ignore_arg(a, infos.get(i).map(|p| p.bi))?;
                     todo.push((a, ign));
@@ -2538,8 +2734,8 @@ mod tests {
         let alias_app = m.st.app(f_e, alias_e);
 
         let mut trie = Trie::new();
-        let root_keys = m.dt_path(root_app).unwrap();
-        let alias_keys = m.dt_path(alias_app).unwrap();
+        let root_keys = m.dt_path(root_app, false).unwrap();
+        let alias_keys = m.dt_path(alias_app, false).unwrap();
         assert_eq!(root_keys, alias_keys);
         assert!(root_keys.contains(&Key::FVar(root_id, 0)));
 

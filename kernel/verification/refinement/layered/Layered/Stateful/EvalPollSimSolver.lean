@@ -43,7 +43,6 @@ theorem term.Terms.Insts.CoreOpsDerefDerefStorage.deref.teuc_wf
   terms_deref_teuc h ht
 
 derive_teuc_wf Kernel.nbe.reduction.Engine.scoped_whnf_loop
-derive_teuc_wf Kernel.nbe.Store.record_congruence
 
 end Layered.Stateful.EvalPollSim.WF
 
@@ -314,7 +313,7 @@ private meta partial def solvePureTokenStep (parts : ProofParts) (fuel : Nat) (t
   if fuel == 0 then throwError "pure token proof reached its structural recursion limit"
   unless ← parts.takeStep do
     return ← parts.defer #[(tok₀.fvarId!, `simToken), (h, `simPureRun)] goal
-  solveTokOkStep (solvePureTokenStep parts (fuel - 1) tok₀) tok₀ none h goal
+  solveTokOkStep (solvePureTokenStep parts (fuel - 1) tok₀) tok₀ #[] h goal
 
 /-- Wrapper around `solveTokOk` that strips `MData`, splits `casesOn`/`.rec` eliminators
 (e.g. `let (x, y) := a`), and unfolds mismatched `rhs` matchers before delegating to `solveTokOk`. -/
@@ -938,7 +937,7 @@ private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : 
       let h1 := mkApp2 himp (mkFVar hleg) (mkFVar hfalse)
       let h1Ty ← whnf (← inferType h1)
       -- Keep the frame instance visible so trivial tuple components can be skipped.
-      let inTeuc ← reduceFin147Table h1Ty.bindingDomain!
+      let inTeuc ← reduceFin150Table h1Ty.bindingDomain!
       let some hTeucPrf ← proveTEUC inTeuc
         | throwError "solveMBodySim: MBody.call {j}: cannot prove L014InTEUC:\n  {inTeuc}"
       let prf := mkApp h1 hTeucPrf
@@ -1006,11 +1005,11 @@ private meta partial def solveMBodySim (parts : ProofParts) (fuel : Nat) (ctx : 
 private meta def startSimProof (splitLifts : Bool) (parts : ProofParts) (owner : Name) : TermElabM (Expr × Expr) := do
   let memName := owner ++ `member
   let srcName := owner.replacePrefix `Leap.Host.Twin.Body .anonymous
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let kFin := mkConst (owner ++ `index)
   let outK := mkApp (mkConst ``Out) kFin
   let memK := mkApp (mkConst ``members) kFin
-  let ccTy ← withLocalDeclD `i fin147 fun i => do
+  let ccTy ← withLocalDeclD `i fin150 fun i => do
     mkForallFVars #[i] (← mkArrow (mkApp (mkConst ``In) i)
       (mkApp2 (mkConst ``Core) (mkConst ``pureSignature) (mkApp (mkConst ``Out) i)))
   let thmTy ←
@@ -1023,7 +1022,7 @@ private meta def startSimProof (splitLifts : Bool) (parts : ProofParts) (owner :
     withLocalDeclD `x (mkApp (mkConst ``In) kFin) fun x =>
     withLocalDeclD `cc ccTy fun cc => do
       let hccTy ←
-        withLocalDeclD `j fin147 fun j =>
+        withLocalDeclD `j fin150 fun j =>
         withLocalDeclD `y (mkApp (mkConst ``In) j) fun y =>
         withLocalDeclD `q (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun q =>
         withLocalDeclD `w (mkApp (mkConst ``Out) j) fun w =>
@@ -1080,12 +1079,12 @@ private meta def startSimProof (splitLifts : Bool) (parts : ProofParts) (owner :
     let m2 ← match ← unfoldDefinition? m1 with | some v => pure v | none => pure m1
     let (hrun1, gMain) ← replaceMBodyInRun gMain hrunFV m2
     -- Unfold `L014InTEUC` in `hteucFV`
-    let teucTy ← whnf (← reduceFin147Table (← instantiateMVars (← hteucFV.getType)))
+    let teucTy ← whnf (← reduceFin150Table (← instantiateMVars (← hteucFV.getType)))
     let (_, gMain) ← retypeReducedHyp gMain hteucFV teucTy
     -- Unfold `L014OutPost` in `gMain`, then unfold `srcName` one step via `.eq_def`!
     -- Build `srcArgs` directly per component (only wrapping token-bearing components with `setTok`)
     -- so 50+ tuple members like `projection_type_loop0` never create giant nested `setTok` projections!
-    let gTy0 ← whnf (← reduceFin147Table (← instantiateMVars (← gMain.getType)))
+    let gTy0 ← whnf (← reduceFin150Table (← instantiateMVars (← gMain.getType)))
     let gMain ← gMain.withContext do gMain.change gTy0 (checkDefEq := false)
     let xSrcArgs ← unpackTuple (mkFVar xFV) arity
     let srcArgs ← xSrcArgs.mapM fun xi => do

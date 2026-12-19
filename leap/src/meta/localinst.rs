@@ -114,7 +114,7 @@ impl Meta {
     pub(crate) fn set_scope(&mut self, active: &[Name], local: &[(Name, u32)], erased: &[Name]) {
         let after = self.info.instance_record_count();
         let effects = active.iter().copied().map(InstanceScopeAction::Open)
-            .chain(local.iter().map(|&(name, prio)| InstanceScopeAction::Local(name, prio)))
+            .chain(local.iter().map(|&(name, prio)| InstanceScopeAction::Local(name, prio.into())))
             .chain(erased.iter().copied().map(InstanceScopeAction::Erase));
         let scope = Rc::new(effects.map(|action| InstanceScopeEvent { after, action }).collect());
         self.set_instance_scope(&scope);
@@ -271,8 +271,8 @@ impl Meta {
                 InstanceScopeAction::Open(_) => {}
                 InstanceScopeAction::Local(name, priority) => {
                     self.invalidate_instance_scope_inner(!keep_xcache);
-                    self.local_insts.push((*name, *priority));
-                    self.push_local_instance_entry(*name, *priority);
+                    self.local_insts.push((*name, priority.clone()));
+                    self.push_local_instance_entry(*name, priority.clone());
                 }
                 InstanceScopeAction::Erase(name) => {
                     self.erased_insts.push(*name);
@@ -305,7 +305,7 @@ impl Meta {
             }).collect();
             let class = match keys.first() { Some(Key::Const(class, _)) => *class, _ => Name::ANON };
             let values = leaf.values.iter().map(|(name, prio, order)| {
-                let index = self.allocate_instance(*name, class, *prio, order.clone());
+                let index = self.allocate_instance(*name, class, prio.clone(), order.clone());
                 let order = self.next_instance_order();
                 self.local.order.insert(index, order);
                 index
@@ -360,7 +360,7 @@ impl Meta {
         self.local.order.get(&index).copied().unwrap_or_else(|| import_order(&self.info, &self.import_rank, index))
     }
 
-    fn push_local_instance_entry(&mut self, name: Name, prio: u32) {
+    fn push_local_instance_entry(&mut self, name: Name, prio: crate::record::InstancePriority) {
         let Some((keys, class)) = self.local_instance_keys(name) else { return };
         if self.env.index_of(name).is_none() { return; }
         let order = self.new_depth(|m| m.scoped(|m| m.compute_synth_order(name, false, false)));
@@ -369,7 +369,7 @@ impl Meta {
         self.insert_active_instance(index, &keys);
     }
 
-    fn allocate_instance(&mut self, name: Name, class: Name, prio: u32, order: Vec<u32>) -> u32 {
+    fn allocate_instance(&mut self, name: Name, class: Name, prio: crate::record::InstancePriority, order: Vec<u32>) -> u32 {
         let index = self.info.instances.len() as u32;
         self.info.instances.push(crate::info::InstEntry {
             name, class, prio, synth_order: Rc::new(order), scope: None, module: crate::info::ALWAYS,
@@ -401,7 +401,7 @@ impl Meta {
                 t = m.st.instantiate1(b, x);
             }
             let class = crate::or_none!(m.is_class(t)?);
-            Ok(Some((m.dt_path(t)?, class)))
+            Ok(Some((m.dt_path(t, false)?, class)))
         });
         // An instance whose keys fail is one Lean's `addInstance` refused when the attribute ran: it is in no scope.
         let r = r.ok().flatten();
@@ -497,7 +497,7 @@ mod tests {
         m.clear_local_instance_suffix();
         let index = m.info.instances.len();
         let record = crate::record::Record::Instance {
-            name, class: Some(class), priority: prio, scope, synth_order: vec![], keys: vec!["const:Class:0".into()],
+            name, class: Some(class), priority: prio.into(), scope, synth_order: vec![], keys: vec!["const:Class:0".into()],
         };
         assert!(m.info.add_record(&mut m.st.names, &record, ALWAYS));
         m.index_instance_registration(index as u32);
@@ -530,6 +530,44 @@ mod tests {
         assert_eq!(chosen(&mut m, ty), Some(plain));
         m.set_scope(&[elsewhere, scope_a], &[], &[]);
         assert_ne!(m.entries_version, records);
+        assert_eq!(chosen(&mut m, ty), Some(scoped));
+        m.set_scope(&[], &[], &[]);
+        assert_eq!(chosen(&mut m, ty), Some(plain));
+    }
+
+    #[test]
+    fn restored_instances_activate_when_entering_the_importing_module() {
+        use crate::modules::{Exported, Modules};
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let provider = m.n("Provider");
+        let consumer = m.n("Consumer");
+        let mut modules = Modules::empty();
+        let base = modules.add_module(provider, &[], true);
+        modules.add_module(consumer, &[(base, true, false, false)], true);
+        m.modules = Some(modules);
+        m.enter_module_for_restore(provider, true);
+        let class = m.n("Class");
+        let prop = m.st.prop();
+        m.add_const(Const { name: class, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        m.info.classes.insert(class, ClassInfo::default());
+        let ty = m.st.cnst(class, &[]);
+        let plain = m.n("plain");
+        let scoped = m.n("scoped");
+        let ns = m.n("Scope");
+        let before = m.inst_trie.node_count();
+        for (name, priority, scope) in [(plain, 1000u32, None), (scoped, 1100, Some(ns))] {
+            m.add_const(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+            m.install_entry(&crate::record::Record::Instance {
+                name, class: Some(class), priority: priority.into(), scope, synth_order: vec![], keys: vec!["const:Class:0".into()],
+            });
+        }
+        assert_eq!(m.inst_trie.node_count(), before);
+        assert!(m.info.inst_trie.node_count() > before);
+        m.info.prepare_for_fork(&m.st.names);
+        m.info.layer_for_lane();
+        m.enter_module(consumer);
+        assert_eq!(chosen(&mut m, ty), Some(plain));
+        m.set_scope(&[ns], &[], &[]);
         assert_eq!(chosen(&mut m, ty), Some(scoped));
         m.set_scope(&[], &[], &[]);
         assert_eq!(chosen(&mut m, ty), Some(plain));
@@ -596,7 +634,7 @@ mod tests {
 
         let leaf = crate::info::InstanceLeafChange {
             keys: vec!["const:Class:0".into()],
-            values: vec![(second, 1000, vec![]), (first, 1000, vec![])],
+            values: vec![(second, 1000.into(), vec![]), (first, 1000.into(), vec![])],
         };
         m.enter_instance_view_change(Rc::new(InstanceViewChange {
             leaves: vec![leaf], opened: vec![], closed: vec![], erased: vec![], restored: vec![],
@@ -628,7 +666,7 @@ mod tests {
         m.env.push(Const { name: local, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
         m.set_instance_scope(&Rc::new(vec![InstanceScopeEvent {
             after: m.info.instance_record_count(),
-            action: InstanceScopeAction::Local(local, 1000),
+            action: InstanceScopeAction::Local(local, 1000.into()),
         }]));
         assert!(m.local.base < m.info.instances.len());
         let last = (m.info.instances.len() - 1) as u32;
@@ -656,7 +694,7 @@ mod tests {
         let before = m.local.scope.clone();
         let with_local = Rc::new(vec![InstanceScopeEvent {
             after: m.info.instance_record_count(),
-            action: InstanceScopeAction::Local(local, 10),
+            action: InstanceScopeAction::Local(local, 10.into()),
         }]);
         m.set_instance_scope(&with_local);
         let k_local = m.xkey(ty, &[], true).unwrap();
@@ -670,10 +708,10 @@ mod tests {
         let after = m.info.instance_record_count();
         let open_then_local = Rc::new(vec![
             InstanceScopeEvent { after, action: InstanceScopeAction::Open(ns) },
-            InstanceScopeEvent { after, action: InstanceScopeAction::Local(local, 1000) },
+            InstanceScopeEvent { after, action: InstanceScopeAction::Local(local, 1000.into()) },
         ]);
         let local_then_open = Rc::new(vec![
-            InstanceScopeEvent { after, action: InstanceScopeAction::Local(local, 1000) },
+            InstanceScopeEvent { after, action: InstanceScopeAction::Local(local, 1000.into()) },
             InstanceScopeEvent { after, action: InstanceScopeAction::Open(ns) },
         ]);
         m.set_instance_scope(&open_then_local);
@@ -708,7 +746,7 @@ pub struct EntriesSnapshot {
     inst_trie: super::discr::InstTrie,
     local: LocalInsts,
     active: Vec<Name>,
-    local_insts: Vec<(Name, u32)>,
+    local_insts: Vec<(Name, crate::record::InstancePriority)>,
     erased: Vec<Name>,
     view: u64,
     generation: u64,

@@ -9,6 +9,7 @@ private local instance : Repr QuotKind := ⟨fun k _ => match k with
 
 initialize claimRoots : EnvExtension (Array Name) ← registerEnvExtension (pure #[])
 initialize conditionalRoots : EnvExtension NameSet ← registerEnvExtension (pure {})
+initialize reachedRoots : EnvExtension (Option (Array Name)) ← registerEnvExtension (pure none)
 
 /-- Postorder node numbers preserve sharing without depending on Lean's in-memory sharing.
 A fresh numbering per declaration lets reviewers identify exactly which declarations changed. -/
@@ -155,6 +156,11 @@ the build artifacts so a reviewer can see the exact changes before updating the 
 elab "#audit_contracts " path:str : command => do
   let env ← getEnv
   let roots := claimRoots.getState env
+  if let some audited := reachedRoots.getState env then
+    let auditedSet := NameSet.ofList audited.toList
+    let missed := roots.filter (!auditedSet.contains ·)
+    unless missed.isEmpty do
+      throwError "exports registered after #audit_reached_declarations: {missed.qsort Name.lt}"
   let expected : System.FilePath := path.getString
   let output := System.FilePath.mk ".lake/build/release-audit" / expected.fileName.get!
   IO.FS.createDirAll output.parent.get!

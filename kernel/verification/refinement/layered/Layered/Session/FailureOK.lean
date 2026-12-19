@@ -44,6 +44,9 @@ theorem Inv.atState {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (st : n
     levels := hinv.levels
     clearable := hinv.clearable
     localEvalClearable := hinv.localEvalClearable
+    binders := hinv.binders
+    intern := hinv.intern
+    reverseKeys := hinv.reverseKeys
     cache := hinv.cache
     valsRead := hinv.valsRead
     envsRead := hinv.envsRead

@@ -37,7 +37,7 @@ Toolchain, update, and cache commands:
 
 - `leap update` (alias `leap self-update`): installs the newest release for each installed Lean version and for the latest release's Lean version, reporting each change. Flags: `--check` (check without installing), `--prune` (remove older releases from `~/.leap/toolchains`), or `leap update <TAG>` (install a specific release).
 - `leap toolchain list|install <VERSION>|remove <VERSION>`: lists installed and published toolchains, installs a toolchain for a Lean version (for example `leap toolchain install 4.36.0`), or removes one.
-- `leap cache get`: fetches Leap's prebuilt dependency cache for the workspace (in Mathlib projects, use `leap cache get` for Leap's cache; `leap exe cache get` and `lake exe cache get` run Mathlib's own cache executable for stock `.olean` files).
+- `leap cache get`: fetches Leap's prebuilt dependency cache for the workspace (in Mathlib projects, use `leap cache get` for Leap's cache, while `leap exe cache get` and `lake exe cache get` run Mathlib's own cache executable for stock `.olean` files). Leap imports cached modules and loads cached kernel images without checking their declarations again locally, so using the cache trusts the cache host (see [kernel assumptions](https://github.com/zksecurity/leap/blob/main/kernel/verification/ASSUMPTIONS.md#multi-process-builds)).
 - `leap cache status` / `leap cache clean`: inspects or clears cached build data under `~/.cache/leap` while keeping installed toolchains.
 - Each release records its artifact format in `metadata.json` beside its tarball; artifacts built under a different format rebuild automatically on first use.
 - **Uninstall:** remove `~/.leap`, `~/.cache/leap`, and the `PATH` line added to your shell profile.
@@ -46,7 +46,8 @@ Toolchain, update, and cache commands:
 
 Run `leap` in place of `lake` from any directory containing `lakefile.lean` or `lakefile.toml`:
 
-- `leap build [TARGET…]`: builds default targets or named libraries, executables, modules, facets, custom Lake targets, or `.lean` files. Downloads prebuilt dependency caches when available, converts up-to-date stock `.olean` files, and elaborates remaining modules from source. Exits with status 1 if any module fails.
+- `leap build [TARGET…]`: builds default targets or named libraries, executables, modules, facets, custom Lake targets, or `.lean` files. Reuses cached downloads under `~/.cache/leap`, automatically fetches Leap's prebuilt dependency cache when the dependency set is not complete locally (unless `--no-cache` or `--offline` is passed), converts up-to-date stock `.olean` files, and elaborates remaining modules from source. Exits with status 1 if any module fails.
+  - `--no-cache` / `--offline`: skip remote dependency cache downloads.
   - `--no-olean`: ignore stock `.olean` files and cached results that depend on them.
   - `--wfail`: fail on warnings, including cached warnings replayed from imported dependencies.
   - `-j N`: cap concurrent workers (for example `leap -j 2 build` on memory-constrained machines).
@@ -90,7 +91,7 @@ To switch a project back to stock Lean, run `elan override unset` and restart th
 ## Compatibility and Known Differences
 
 - **Supported projects and features:** Lake projects (`lakefile.lean` and `lakefile.toml`), Lean core with compiled IR, Mathlib, verification libraries (CompPoly, CompStark, Aeneas, Clean, Veil), precompiled modules, `extern_lib`, `moreLinkObjs`, and native executables.
-- **Kernel checking and stock `.olean` interoperability:** Every module elaborated from source or converted from a stock `.olean` file (such as those fetched by `lake exe cache get`) is checked by `leap-kernel` before caching; if conversion declines a module, Leap builds it from source. Leap stores its compiled Lake config under `.lake/leap/config`, leaving `.lake/config` intact for stock Lake. Leap writes `.oleap` artifacts rather than `.olean` files, so stock Lean and Lake do not consume Leap's build outputs.
+- **Kernel checking and stock `.olean` interoperability:** Local `leap-kernel` checks run on the new declarations of modules elaborated from source, converted from stock `.olean` files (such as those fetched by `lake exe cache get`), or repacked from a cached module for a different set of imports on this machine (a declaration already present in an import can be adopted from that import). If conversion declines a module, Leap builds it from source. Direct imports of cached kernel sections and loads of cached or release-bundled kernel images (whether fetched by `leap cache get`, fetched automatically by `leap build`, reused from `~/.cache/leap`, or shipped with the release) skip local re-checking. Leap stores its compiled Lake config under `.lake/leap/config`, leaving `.lake/config` intact for stock Lake. Leap writes `.oleap` artifacts rather than `.olean` files, so stock Lean and Lake do not consume Leap's build outputs.
 - **Prebuilt dependency caches:** Published for Mathlib v4.36.0 (`fc4f59e577`) and v4.35.0 (`56a005855e`) and their dependencies. Projects on other Mathlib revisions convert stock `.olean` files when present or build from source on first use.
 - **Known differences from stock Lean:**
   - A proof can time out in `leap-kernel` at the same heartbeat limit as stock Lean when comparing applications of the same function with repeated arguments. Check the unchanged file with stock Lean before raising the limit.

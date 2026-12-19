@@ -3886,6 +3886,7 @@ private theorem reserved_axiom_pass {t t' : term.Terms} {ev : env.Environment}
     obtain ⟨rfl, _⟩ := Prod.mk.inj (Result.ok_injective take)
     obtain ⟨store, _, run⟩ := bind_eq_ok run
     obtain ⟨ps, _, run⟩ := bind_eq_ok run
+    obtain ⟨_, _, run⟩ := bind_eq_ok run
     obtain ⟨ck, make, run⟩ := bind_eq_ok run
     obtain ⟨⟨r, out⟩, signature, run⟩ := bind_eq_ok run
     obtain ⟨_, _, run⟩ := bind_eq_ok run
@@ -6740,13 +6741,13 @@ theorem quotientFailCore {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr
   obtain ⟨notFailed, _, phys, rows, marks, caches, _⟩ := rep
   exact ⟨notFailed, ext, g.rows, phys.core, rows.complete, marks, caches.baseHolder, caches.constant⟩
 
-theorem quotientCheckerNew {ev : env.Environment} {rows : U32 → Option env.Decl}
+theorem quotientCheckerNew {cfg : limits.Config} {ev : env.Environment} {rows : U32 → Option env.Decl}
     {t : term.Terms} {st : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (hrows : EnvRows ev rows)
     (he : EnvNamesIn rows (arenaLen ev.names)) (keys : NameKeysOK ev)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (ps : ∀ p ∈ params.val, p.val < arenaLen ev.names)
-    (run : check.Checker.new t ev synthetic.Context.LIVE st params = .ok ck) :
+    (run : check.Checker.new cfg t ev synthetic.Context.LIVE st params = .ok ck) :
     EnginePhysOK rows ck.en ∧ ck.en.t = t ∧ ck.en.env = ev := by
   have hs : StorePhysOK st t.scope ev.names := storePhysOK_default defaulted
   have context : ContextNamesIn synthetic.Context.LIVE ev.names := by
@@ -6929,7 +6930,7 @@ private theorem quotientEqRows {s : parse.Input} {k : Model.K} {rows : U32 → O
   exact ⟨rEq, rCtor, nmP, dEq, dCtor, pName, quotientLogicalRow infoSafe dEq eqMem,
     quotientLogicalRow ctorSafe dCtor ctorMem, named, one, equalParams.trans one, rawEq.trans param, qEq, qCtor⟩
 
-private theorem quotientEqChecked {s : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
+private theorem quotientEqChecked {cfg : limits.Config} {s : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
     {t checkT tArg : term.Terms} {eq ctor p eu : U32} {info constructor : env.Decl} {nm : Model.Name}
     {np ni : Usize} {ctors all : alloc.vec.Vec U32} {refl rec : Bool} {nst : Usize} {res idx : U32}
     {pn fields : Usize} {st : nbe.Store} {ps : alloc.vec.Vec U32} {ck ck' : check.Checker} {r : DeclareVerdict}
@@ -6945,7 +6946,7 @@ private theorem quotientEqChecked {s : parse.Input} {k : Model.K} {rows : U32 �
     (levelAdd : term.Terms.level t (.Param p) = .ok (eu, checkT)) (arg : tArg = checkT)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 info.params = .ok ps)
-    (opened : check.Checker.new tArg s.env synthetic.Context.LIVE st ps = .ok ck)
+    (opened : check.Checker.new cfg tArg s.env synthetic.Context.LIVE st ps = .ok ck)
     (run : quotient.check_eq ck eq eu info constructor = .ok (r, ck')) :
     QuotTerms s ck'.en.t ∧ TermsPrefix t ck'.en.t ∧ (r = .Ok () → Model.HasCanonicalEqAt nm (Model.logical k.entries)) := by
   subst tArg
@@ -6988,7 +6989,7 @@ private theorem quotientEqChecked {s : parse.Input} {k : Model.K} {rows : U32 �
     by simp only [ctorParams, List.length_cons, List.length_nil], ctorKind, by rw [eqParams]; exact infoType,
     by rw [ctorParams]; exact ctorType p rawCtorParams euCell⟩
 
-private theorem quotientCheckSignature {s : parse.Input} {rows : U32 → Option env.Decl}
+private theorem quotientCheckSignature {cfg : limits.Config} {s : parse.Input} {rows : U32 → Option env.Decl}
     {t tArg : term.Terms} {d : env.Decl} {kind : Str} {qk : Model.QuotKind} {sig : Model.Signature}
     {quot mk u v : U32} {eq : Option U32} {quotNm mkNm uNm vNm : Model.Name}
     {st : nbe.Store} {ps : alloc.vec.Vec U32} {ck ck' : check.Checker} {r : DeclareVerdict}
@@ -7005,7 +7006,7 @@ private theorem quotientCheckSignature {s : parse.Input} {rows : U32 → Option 
       | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
     (arg : tArg = t) (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = .ok ps)
-    (opened : check.Checker.new tArg s.env synthetic.Context.LIVE st ps = .ok ck)
+    (opened : check.Checker.new cfg tArg s.env synthetic.Context.LIVE st ps = .ok ck)
     (run : quotient.check_quotient_type ck d kind quot mk (eq.getD 0#u32) u v = .ok (r, ck')) :
     QuotTerms s ck'.en.t ∧
       (r = .Ok () → ∀ e eqNm, eq = some e → DenotesName s e eqNm →
@@ -7036,13 +7037,13 @@ private theorem quotientCheckSignature {s : parse.Input} {rows : U32 → Option 
     (fun _ => by simpa only [eqAt, Option.getD_some] using denName)
     (terms.symm ▸ typeU) (fun h => terms.symm ▸ typeV h) checkPhys.terms.terms.levels.zeroAt0 (by cases qk <;> exact tag) run
 
-private theorem primitive_eq_gate {s : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
+private theorem primitive_eq_gate {cfg : limits.Config} {s : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
     {eq : Option U32} {t1 : term.Terms} {eqGate}
     (termsOK : TermsPhysOK s.t) (keys : NameKeysOK s.env) (envRows : EnvRows s.env rows)
     (envNames : EnvNamesIn rows (arenaLen s.env.names)) (envHandles : EnvHandlesIn s.t rows)
     (sound : SafeQuotientRows s rows k.entries) (hinv : Model.Inv k)
     (heq : ∀ e, eq = some e → e.val < arenaLen s.env.names)
-    (universeStage : QuotTerms s t1) (eqRun : QPrim.eqGate s eq t1 = .ok eqGate) :
+    (universeStage : QuotTerms s t1) (eqRun : QPrim.eqGate cfg s eq t1 = .ok eqGate) :
     match eqGate with
     | .inl (terms, eq') => QuotTerms s terms ∧ TermsPrefix t1 terms ∧ eq' = eq ∧
         (∀ key nm, eq = some key → DenotesName s key nm → Model.HasCanonicalEqAt nm (Model.logical k.entries))
@@ -7242,7 +7243,7 @@ private theorem primitive_arity {kind : Str} {qk : Model.QuotKind} {liftFlag : B
     exact (Result.ok_injective countCall).symm
 
 /-- The quotient checker grows the term arenas and validates a canonical primitive signature. -/
-theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
+theorem quotient_check_primitive_facts {cfg : limits.Config} {s s' : parse.Input} {k : Model.K} {rows : U32 → Option env.Decl}
     {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
     {sig : Model.Signature} {qk : Model.QuotKind} {quotNm mkNm : Model.Name}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -7256,7 +7257,7 @@ theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows 
     (heq : ∀ e, eq = some e → e.val < arenaLen s.env.names)
     (hkind : strToUTF8? kind = some (match qk with
       | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
-    (hcall : quotient.check_primitive s d kind quot mk eq = .ok (r, s')) :
+    (hcall : quotient.check_primitive cfg s d kind quot mk eq = .ok (r, s')) :
     s' = { s with t := s'.t } ∧ QuotTerms s s'.t ∧
     (r = .Ok () →
       sig.params.length = Model.quotArity qk ∧
@@ -7323,7 +7324,7 @@ theorem quotient_check_primitive_facts {s s' : parse.Input} {k : Model.K} {rows 
       let (arg, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault tEq
       let store ← nbe.Store.Insts.CoreDefaultDefault.default
       let ps ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-      let ck ← check.Checker.new arg s.env synthetic.Context.LIVE store ps
+      let ck ← check.Checker.new cfg arg s.env synthetic.Context.LIVE store ps
       let eqKey ← lift (core.option.Option.unwrap_or chosen 0#u32)
       let (verdict, checked) ← quotient.check_quotient_type ck d kind quot mk eqKey u v
       let (tOut, _) ← check.Checker.into_parts checked
@@ -7356,7 +7357,7 @@ to align the safe inductive former/constructor universe parameters so `instantia
 identity fast path), and `d.ty` (via `quotient_check_quotient_type_sim`) on a local default store at
 `Context::LIVE`, preserving `Rep` on `Ok` and `IndFailCore` on `Err` with `s'.env = s.env` and
 `ArenasExtend s s'`. -/
-theorem quotient_check_primitive_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
+theorem quotient_check_primitive_sim {cfg : limits.Config} {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
     {sig : Model.Signature} {qk : Model.QuotKind} {quotNm mkNm : Model.Name}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -7367,7 +7368,7 @@ theorem quotient_check_primitive_sim {s s' : parse.Input} {k : Model.K} {g : Rep
     (heq : ∀ e, eq = some e → e.val < arenaLen s.env.names)
     (hkind : strToUTF8? kind = some (match qk with
       | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
-    (hcall : quotient.check_primitive s d kind quot mk eq = .ok (r, s')) :
+    (hcall : quotient.check_primitive cfg s d kind quot mk eq = .ok (r, s')) :
     ArenasExtend s s' ∧ s'.env = s.env ∧
     (r = .Ok () →
       Rep s' k g ctr ∧

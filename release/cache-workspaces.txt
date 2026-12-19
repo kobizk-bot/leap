@@ -1,5 +1,0 @@
-# NAME SOURCE: the workspaces whose dependencies each release's binary cache holds (release/cache.sh). SOURCE is a
-# directory under release/cache-workspaces/ or a git URL@REV.
-# mathlib: `lake new foo math` under leanprover/lean4:v4.36.0 (Mathlib's v4.36.0, fc4f59e577), its root importing all of
-# Mathlib.
-mathlib cache-workspaces/mathlib

@@ -1,3 +1,4 @@
+import Layered.Stateful.RegionBounds
 import LeapRefinement.Fixpoint
 import Layered.Stateful.Phys
 import Layered.Nbe.Physical.EngineTermsFrame
@@ -1450,6 +1451,27 @@ theorem Kernel.nbe.Engine.fail.phys_kept (t : term.Terms) {T1 : Type}
   obtain ⟨het, hst, hloc, hp, hx, _⟩ := hself
   exact ⟨trivial, het, hst, hloc, hp, hx, fun f' hf' => by cases Option.some.inj hf'; exact hconv f hf⟩
 
+derive_phys_frame Kernel.nbe.region.Engine.insert_nat_id
+derive_phys_frame Kernel.nbe.region.Engine.insert_head
+derive_phys_frame Kernel.nbe.region.Engine.set_whnf
+derive_phys_frame Kernel.nbe.region.Engine.set_red
+derive_phys_frame Kernel.nbe.region.Engine.insert_literal
+derive_phys_frame Kernel.nbe.region.Engine.insert_subst_id
+derive_phys_frame Kernel.nbe.region.Engine.insert_var
+derive_phys_frame Kernel.nbe.region.Engine.insert_sort
+derive_phys_frame Kernel.nbe.region.Engine.insert_eval_region
+derive_phys_frame Kernel.nbe.region.Engine.insert_closure
+derive_phys_frame Kernel.nbe.region.Engine.insert_unfolded
+derive_phys_frame Kernel.nbe.Store.record_congruence
+derive_phys_frame Kernel.nbe.region.Engine.record_congruence_region
+derive_phys_frame Kernel.nbe.region.Engine.insert_conv_verdict
+derive_phys_frame Kernel.nbe.region.Engine.insert_prop
+derive_phys_frame Kernel.nbe.region.Engine.insert_checked
+derive_phys_frame Kernel.nbe.region.Engine.insert_type
+derive_phys_frame Kernel.nbe.region.Engine.insert_infer
+derive_phys_frame Kernel.nbe.region.Engine.record_expensive_whnf
+derive_phys_frame Kernel.nbe.region.Engine.set_domain
+
 derive_phys_frame Kernel.nbe.Engine.view
 derive_phys_frame Kernel.nbe.Engine.fresh
 derive_phys_frame Kernel.error.Diagnostic.new
@@ -1477,10 +1499,18 @@ derive_phys_frame Kernel.nbe.Engine.fail_depth_limit
 derive_phys_frame Kernel.nbe.Engine.charge_probe
 derive_phys_frame Kernel.nbe.Engine.level_eq
 derive_phys_frame Kernel.nbe.Engine.nat
+derive_phys_frame Kernel.nbe.Engine.neutral_apply_head_inner
+derive_phys_frame Kernel.nbe.Engine.neutral_apply_head_scratch
 derive_phys_frame Kernel.nbe.Engine.neutral_apply_head
+derive_phys_frame Kernel.nbe.Engine.neutral_apply_slice_inner
+derive_phys_frame Kernel.nbe.Engine.neutral_apply_slice_scratch
 derive_phys_frame Kernel.nbe.Engine.neutral_apply_slice
 derive_phys_frame Kernel.nbe.Engine.apply_many_loop0_loop0
+derive_phys_frame Kernel.nbe.Engine.intern_frame_one_inner
+derive_phys_frame Kernel.nbe.Engine.intern_frame_one_scratch
 derive_phys_frame Kernel.nbe.Engine.intern_frame_one
+derive_phys_frame Kernel.nbe.Engine.intern_frame_inner
+derive_phys_frame Kernel.nbe.Engine.intern_frame_scratch
 derive_phys_frame Kernel.nbe.Engine.intern_frame
 derive_phys_frame Kernel.nbe.Engine.sparse_key_loop1_loop0
 derive_phys_frame Kernel.nbe.Engine.prune_sparse_loop0_loop0
@@ -1502,7 +1532,7 @@ derive_phys_frame Kernel.nbe.Engine.named
 derive_phys_frame Kernel.nbe.Engine.impl.string_expansion_supported
 derive_phys_frame Kernel.nbe.Engine.infer_compound_loop1_loop0
 derive_phys_frame Kernel.nbe.Engine.binds_unused
-derive_phys_frame Kernel.nbe.Engine.conv_loop1
+derive_phys_frame Kernel.nbe.Engine.conv_loop
 derive_phys_frame Kernel.nbe.Engine.nat_predecessor
 derive_phys_frame Kernel.nbe.Engine.levels_eq_loop
 derive_phys_frame Kernel.nbe.Engine.levels_eq
@@ -1515,7 +1545,7 @@ derive_phys_frame Kernel.nbe.Engine.native_count
 derive_phys_frame Kernel.nbe.Engine.oversized_nat
 derive_phys_frame Kernel.error.ErrorDiagnostic.with_presentation
 derive_phys_frame Kernel.error.ErrorDiagnostic.structured
-derive_phys_frame Kernel.nbe.Engine.extend_loop
+derive_phys_frame Kernel.nbe.Engine.extend_inner_loop
 derive_phys_frame Kernel.nbe.Engine.exact_vars_loop0
 derive_phys_frame Kernel.nbe.Engine.closed_loop_loop
 derive_phys_frame Kernel.nbe.LookupErr.into_failure
@@ -1531,6 +1561,8 @@ theorem Kernel.nbe.diagnostic.Engine.diagnostic'.phys_kept :
       cases hb⟩)
 derive_phys_frame Kernel.nbe.Engine.fail_lookup
 derive_phys_frame Kernel.nbe.Engine.lookup
+derive_phys_frame Kernel.nbe.Engine.extend_inner
+derive_phys_frame Kernel.nbe.Engine.extend_scratch
 derive_phys_frame Kernel.nbe.Engine.extend
 derive_phys_frame Kernel.nbe.Engine.eval_under_args_mut_loop
 derive_phys_frame Kernel.nbe.Engine.exact_vars
@@ -1751,68 +1783,30 @@ derive_phys_frame Kernel.nbe.Engine.string_type
 derive_phys_frame Kernel.nbe.Engine.nat_constructor
 derive_phys_frame Kernel.nbe.Engine.string_parts
 
-helper_phys_type Kernel.nbe.Engine.whnf_walk_loop1
-theorem Kernel.nbe.Engine.whnf_walk_loop1.phys_kept : Kernel.nbe.Engine.whnf_walk_loop1.PhysFrame := by
-  unfold Kernel.nbe.Engine.whnf_walk_loop1.PhysFrame
-  intro t
-  intro_fixed_phys Kernel.nbe.Engine.whnf_walk_loop1
-  partial_induct Kernel.nbe.Engine.whnf_walk_loop1
-  intro loop ih iter e out h ht he
-  dsimp only at h
-  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h; exact ⟨he, trivial⟩
-  | some node =>
-    simp only [lift, bind_ok] at h
-    obtain ⟨⟨s, back⟩, hidx, h⟩ := bind_eq_ok h
-    refine ih _ _ _ h ht ?_
-    obtain ⟨het, hst, hloc, hp, hx, hf⟩ := he
-    exact ⟨het, ⟨VecTermsIn.update hst.1 hidx rfl, hst.2⟩, hloc, hp, hx, hf⟩
-
-helper_phys_type Kernel.nbe.Engine.nat_from_whnf_loop1
-theorem Kernel.nbe.Engine.nat_from_whnf_loop1.phys_kept : Kernel.nbe.Engine.nat_from_whnf_loop1.PhysFrame := by
-  unfold Kernel.nbe.Engine.nat_from_whnf_loop1.PhysFrame
-  intro t
-  partial_induct Kernel.nbe.Engine.nat_from_whnf_loop1
-  intro loop ih pending e out h ht he
-  dsimp only at h
-  obtain ⟨⟨o, pending1⟩, -, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h; exact he
-  | some node =>
-    simp only [lift, bind_ok] at h
-    obtain ⟨s, -, h⟩ := bind_eq_ok h
-    split at h
-    · obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      refine ih _ _ _ h ht ?_
-      obtain ⟨het, hst, hloc, hp, hx, hf⟩ := he
-      exact ⟨het, ⟨VecTermsIn.update hst.1 hidx rfl, hst.2⟩, hloc, hp, hx, hf⟩
-    · exact ih _ _ _ h ht he
-
-helper_phys_type Kernel.nbe.Engine.finish_increment_pending_loop
-theorem Kernel.nbe.Engine.finish_increment_pending_loop.phys_kept :
-    Kernel.nbe.Engine.finish_increment_pending_loop.PhysFrame := by
-  unfold Kernel.nbe.Engine.finish_increment_pending_loop.PhysFrame
-  intro t byN isOne
-  partial_induct Kernel.nbe.Engine.finish_increment_pending_loop
-  intro loop ih pending e number out h ht he
-  dsimp only at h
-  obtain ⟨⟨o, pending1⟩, -, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h; exact ⟨trivial, he, trivial⟩
-  | some p =>
-    obtain ⟨operand, application⟩ := p
-    obtain ⟨number1, -, h⟩ := bind_eq_ok h
-    obtain ⟨bu, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨result, self⟩, hnat, h⟩ := bind_eq_ok h
-    have hself := Kernel.nbe.Engine.nat.phys_kept t e bu _ hnat ht he
-    simp only [lift, bind_ok] at h
-    obtain ⟨⟨s, back⟩, hidx, h⟩ := bind_eq_ok h
-    obtain ⟨⟨s1, back1⟩, hidx1, h⟩ := bind_eq_ok h
-    refine ih _ _ _ _ h ht ?_
-    obtain ⟨-, het, hst, hloc, hp, hx, hf⟩ := hself
-    exact ⟨het, ⟨VecTermsIn.update (VecTermsIn.update hst.1 hidx (y := { s with red := result }) rfl) hidx1 rfl, hst.2⟩, hloc, hp, hx, hf⟩
+derive_phys_frame Kernel.nbe.Engine.whnf_walk_loop0
+derive_phys_frame Kernel.nbe.Engine.whnf_walk_loop1
+derive_phys_frame Kernel.nbe.Engine.nat_from_whnf_loop1
+derive_phys_frame Kernel.nbe.Engine.finish_increment_pending_loop
+derive_phys_frame Kernel.nbe.region.Engine.exit_conv_region_loop
+derive_phys_frame Kernel.nbe.region.Engine.stamp_region_whnf_on_exit
+derive_phys_frame Kernel.nbe.region.Engine.reinstall_plan_loop0_loop0
+helper_phys_type Kernel.nbe.region.Engine.reinstall_plan_loop1
+theorem Kernel.nbe.region.Engine.reinstall_plan_loop1.phys_kept :
+    Kernel.nbe.region.Engine.reinstall_plan_loop1.PhysFrame := by
+  intro t vs iter e out call ht kept
+  exact RegionBounds.stamps (P := fun en => KeepsPhys.keeps t (en : nbe.Engine))
+    (fun e v w out h => nbe.region.Engine.set_whnf.phys_kept t e v w out h ht)
+    (fun e v w out h => nbe.region.Engine.set_domain.phys_kept t e v w out h ht)
+    vs iter e out call kept
+derive_phys_frame Kernel.nbe.region.Engine.transfer_region_loop3
+derive_phys_frame Kernel.nbe.region.Engine.transfer_region_loop4
+derive_phys_frame Kernel.nbe.region.Engine.exit_whnf_region_loop0
+derive_phys_frame Kernel.nbe.region.Engine.exit_whnf_region_loop1
+derive_phys_frame Kernel.nbe.region.Engine.open_region
+derive_phys_frame Kernel.nbe.region.Engine.maybe_open_region
+derive_phys_frame Kernel.nbe.Engine.whnf_walk_inner_loop0_loop0
+derive_phys_frame Kernel.nbe.Engine.conv_inner_loop0_loop0
+derive_phys_frame Kernel.nbe.region.Engine.transfer_region_loop2
 
 helper_phys_type Kernel.nbe.reduction.ReductionCheckpoint.new
 theorem Kernel.nbe.reduction.ReductionCheckpoint.new.phys_kept :
@@ -1867,7 +1861,6 @@ derive_phys_frame Kernel.nbe.Engine.can_reclaim
 derive_phys_frame Kernel.nbe.Engine.positive_instance
 derive_phys_frame Kernel.nbe.reduction.Engine.scoped_whnf_loop
 derive_phys_frame Kernel.nbe.Store.live_size
-derive_phys_frame Kernel.nbe.Store.record_congruence
 derive_phys_frame Kernel.nbe.View.args
 derive_phys_frame Kernel.nbe.View.class
 derive_phys_frame Kernel.nbe.View.delta_rank

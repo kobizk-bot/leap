@@ -12,11 +12,12 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 
 namespace Layered.Check
 
-/-- The checker of a query pass at terms `t` and store `s`: a checker over the live context with native operations on demand. -/
+/-- The checker of a query pass at terms `t` and store `s`: a checker over the live context with native operations on
+demand, at the configuration the query read. -/
 def QueryChecker (ev : env.Environment) (params : alloc.vec.Vec U32) (t : term.Terms) (s : nbe.Store)
     (ck : check.Checker) : Prop :=
-  ∃ v ck0, alloc.vec.CloneVec.clone core.clone.CloneU32 params = Result.ok v ∧
-    check.Checker.new t ev synthetic.Context.LIVE s v = Result.ok ck0 ∧
+  ∃ cfg v ck0, alloc.vec.CloneVec.clone core.clone.CloneU32 params = Result.ok v ∧
+    check.Checker.new cfg t ev synthetic.Context.LIVE s v = Result.ok ck0 ∧
     ck = { ck0 with en := { ck0.en with native := .OnDemand } }
 
 /-- A query pass answers `r` with checker `ck'`, which requests `wanted`. -/

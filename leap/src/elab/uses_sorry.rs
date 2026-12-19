@@ -47,6 +47,16 @@ impl<C: Core> Elab<C> {
     /// records are the task's too: they become messages at its end, after its others (`wrapAsyncAsSnapshot`'s
     /// `addTraceAsMessages`).
     pub(crate) fn in_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.in_task_log_of(None, f)
+    }
+
+    /// [`Self::in_task_log`] for the proof task of the asynchronous theorem `decl`, whose kernel check its log keeps
+    /// after its messages.
+    pub(crate) fn in_decl_task_log<T>(&mut self, decl: crate::name::Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.in_task_log_of(Some(decl), f)
+    }
+
+    fn in_task_log_of<T>(&mut self, decl: Option<crate::name::Name>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         if self.commands_running == 0 {
             return f(self);
         }
@@ -59,7 +69,11 @@ impl<C: Core> Elab<C> {
             self.task_logs.push(log);
         }
         let outer_traces = std::mem::take(&mut self.traces);
-        let nested = self.task_logs.len();
+        let slot = (!lean_caller).then(|| {
+            let slot = self.task_logs.len();
+            self.task_logs.push(super::log::MessageLog::default());
+            slot
+        });
         let output = self.start_output(self.get_ref().head_pos().unwrap_or(0));
         let r = f(self);
         let flushed = self.retain_meta_traces().and_then(|()| {
@@ -74,23 +88,58 @@ impl<C: Core> Elab<C> {
         if lean_caller {
             self.append_native_snapshot_task(task)?;
         } else {
-            let children = self.task_logs.split_off(nested);
-            self.task_logs.push(task);
-            self.task_logs.extend(children);
+            self.task_logs[slot.expect("reserved task log slot")] = task;
+            if let Some(decl) = decl {
+                self.note_decl_kernel(decl);
+            }
         }
         r
+    }
+
+    /// Whether the file command's linters run in place (`runLintersAsync` without `Elab.async` in the command's scope,
+    /// whatever a `set_option … in` it ran left in the options), before its snapshot tasks are done: its task logs
+    /// are reported after them.
+    pub(crate) fn lints_in_place(&self) -> bool {
+        self.scope_option("Elab.async").as_deref() == Some("false")
     }
 
     /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
     /// messages (`#guard_msgs`'s and the frontend's reporting order): each one's messages, then the snapshot tasks Lean
     /// code started in it.
     pub(crate) fn report_task_logs(&mut self, start: usize) -> R<()> {
-        for mut log in self.task_logs.split_off(start) {
+        self.report_task_logs_with(start, Vec::new(), &mut Vec::new())
+    }
+
+    /// [`Self::report_task_logs`] with the kernel's refusals of the command's asynchronous declarations, each placed
+    /// at its `addDecl` task's position in snapshot preorder (`decl_kernel`), and any unplaced refusals after them all.
+    pub(crate) fn report_task_logs_with(&mut self, start: usize, mut refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<()> {
+        let mut placed: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
+        for r in std::mem::take(&mut refusals) {
+            let name = r.name(self.m.st());
+            match self.declared_after_tasks(name) {
+                Some((at, seq)) if at >= start => placed.push((at - start, seq, r)),
+                _ => refusals.push(r),
+            }
+        }
+        placed.sort_by_key(|&(at, seq, _)| (at, seq));
+        let mut placed = placed.into_iter().peekable();
+        for (i, mut log) in self.task_logs.split_off(start).into_iter().enumerate() {
+            let mut due = Vec::new();
+            while placed.peek().is_some_and(|&(at, _, _)| at <= i) {
+                due.push(placed.next().unwrap().2);
+            }
+            if !due.is_empty() {
+                self.report_kernel_refusals_in_command(due, consts)?;
+            }
             let tasks = log.snapshot_tasks.take();
             self.append_task_messages(log)?;
             if let Some(tasks) = tasks {
                 self.report_snapshot_tasks(tasks).map_err(crate::meta::Ex::error)?;
             }
+        }
+        refusals.splice(0..0, placed.map(|(_, _, r)| r));
+        if !refusals.is_empty() {
+            self.report_kernel_refusals_in_command(refusals, consts)?;
         }
         Ok(())
     }

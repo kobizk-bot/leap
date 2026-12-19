@@ -19,6 +19,8 @@ struct Quick {
 
 impl Quick {
     fn intern(&mut self, a: Obj) -> Obj {
+        // Hashing and comparing a string reads its bytes, as Lean code inspecting it would.
+        crate::interp::observe_str_capi(a.borrow().addr());
         let bucket = self.set.entry(a.borrow().share_hash()).or_default();
         if let Some(found) = bucket.iter().find(|o| o.borrow().share_eq(a.borrow())) {
             return found.clone();

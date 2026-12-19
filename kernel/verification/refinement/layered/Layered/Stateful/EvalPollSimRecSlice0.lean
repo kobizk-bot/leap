@@ -6,7 +6,8 @@ namespace Layered.Stateful.EvalPollSim.RecL014
 
 derive_l014_rec reduction.Engine.scoped_whnf
 derive_l014_rec Engine.whnf_walk
-derive_l014_rec Engine.whnf_walk_loop0
+derive_l014_rec Engine.whnf_walk_inner
+derive_l014_rec Engine.whnf_walk_inner_loop0
 derive_l014_rec Engine.step
 derive_l014_rec Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
 split_l014_rec Engine.quot 72
@@ -24,6 +25,7 @@ derive_l014_rec Engine.eval_memo
 split_l014_rec Engine.eval_memo_keyed 16
 derive_l014_rec Engine.eval_memo_keyed
 derive_l014_rec Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
+derive_l014_rec Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
 derive_l014_rec Engine.eval_compound
 split_l014_rec Engine.project 120
 split_l014_rec Engine.project 80

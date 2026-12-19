@@ -368,7 +368,7 @@ theorem checked_add_expect {a b z : U32} {o : Option U32} {m : Str}
 /-- The loader's count relations from the section counts the fresh branch writes. -/
 theorem countsOK_of {c : Nat → Nat} (nP nE nA nW nNat nStr nFB tn decls nL : Nat)
     (h1 : c 1 = nP) (h2 : c 2 = nE) (hE : nE ≤ 2 ^ 32 - 1) (h3 : c 3 = nA) (hA : nA < 2 ^ 31)
-    (h4 : c 4 = nW) (hW : nW < 2 ^ 31 - 1) (h5 : c 5 = nNat) (hNat : nNat ≤ 2 ^ 32 - 1) (h6 : c 6 = nStr)
+    (h4 : c 4 = nW) (hW : nW < 2 ^ 31) (h5 : c 5 = nNat) (hNat : nNat ≤ 2 ^ 32 - 1) (h6 : c 6 = nStr)
     (hStr : nStr ≤ 2 ^ 32 - 1) (h19 : c 19 = nFB) (hFB : nFB ≤ nP) (h17 : c 17 = tn) (h8 : c 8 = tn)
     (h7 : c 7 = nL) (hL : 0 < nL) (hLb : nL ≤ 2 ^ 32 - 1) (hS : 0 < tn) (h9 : c 9 = decls) (hD : decls ≤ tn)
     (hk : nP + tn + 1 ≤ 2 ^ 32 - 1) :
@@ -528,7 +528,7 @@ private theorem dir_checks_of_fresh_writes
     (h19 : flat.writer.Writer.put wi si x18 flat.BOOTSTRAP (Slice.from [] (by simp)) = .ok (.Ok (), x19))
     (hfin : flat.writer.Writer.finish wi si x19 input.count source = .ok (.Ok w))
     (hbP : Leap.EndStatement.arenaLen input.t.scope.packed ≤ Usize.max) (hbE : Leap.EndStatement.arenaLen input.t.scope.extra ≤ U32.max)
-    (hbA : Leap.EndStatement.arenaLen input.t.scope.level_args < 2 ^ 31) (hbW : Leap.EndStatement.arenaLen input.t.scope.wide_masks < 2 ^ 31 - 1)
+    (hbA : Leap.EndStatement.arenaLen input.t.scope.level_args < 2 ^ 31) (hbW : Leap.EndStatement.arenaLen input.t.scope.wide_masks < 2 ^ 31)
     (hbNat : Leap.EndStatement.arenaLen input.t.scope.nats ≤ U32.max) (hbStr : Leap.EndStatement.arenaLen input.t.scope.strs ≤ U32.max)
     (hbL : Leap.EndStatement.arenaLen input.t.u.levels ≤ Usize.max) (hbS : Leap.EndStatement.arenaLen input.env.names ≤ Usize.max)
     (hL0 : 0 < Leap.EndStatement.arenaLen input.t.u.levels) (hS0 : 0 < Leap.EndStatement.arenaLen input.env.names)

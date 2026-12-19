@@ -824,8 +824,7 @@ theorem checked_type_step {W : World} {fs : Proof.Core.Functions}
   cases o with
   | some t =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    have hhas := table_get_has' ho
-    obtain ⟨sc, v', a', τ, hkVal, hv'R, htR, hsc, hu, hev⟩ := hinv.cache.checked key t hhas
+    obtain ⟨sc, v', a', τ, hkVal, hv'R, htR, hsc, hu, hev⟩ := hinv.lookupChecked ho
     have hpackVal := pack_val hpack
     rw [hpackVal] at hkVal
     have hvEq : v' = v := UScalar.eq_of_val_eq (by
@@ -874,9 +873,9 @@ theorem checked_type_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hok1
       have hvOrig1 : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hread
-      have hp2 := Inv.setChecked hp1.inv ht' (pack_val hpack1)
-        (hread.mono hp1.ext) hvalR hscτ (hvOrig1.symm ▸ huτ)
-        (by rw [hp1.inv.frame.scope, hvOrig1]; exact hevτ)
+      have hp2 := hp1.inv.insertChecked ht' ⟨_, v, a, τ, pack_val hpack1,
+        hread.mono hp1.ext, hvalR, hscτ, hvOrig1.symm ▸ huτ,
+        by rw [hp1.inv.frame.scope, hvOrig1]; exact hevτ⟩
       exact ⟨G1, hp1.trans hp2, τ, hvalR.mono hp2.ext, hscτ, huτ, hevτ⟩
 
 
@@ -1365,7 +1364,7 @@ private theorem checked_type_closure_stepP_lam {W : World} {cl : PureClosures} {
           obtain ⟨G4, en3', x, d1, r3', en4', qMid, hp4, hxR, hGx, hd1Val, hinvD1, hcc, hfin⟩ :=
             under_evalWith_spec (cc := cc)
               (call := fun e d xv => MBody.call
-                (I := Fin 147)
+                (I := Fin 150)
                 (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
                 (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
                 Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
@@ -1539,7 +1538,7 @@ private theorem checked_type_closure_stepP_pi {W : World} {cl : PureClosures} {o
           obtain ⟨G4, en3', x, d1, r3', en4', qMid, hp4, hxR, hGx, hd1Val, hinvD1, hcc, hfin⟩ :=
             under_evalWith_spec (cc := cc)
               (call := fun e d xv => MBody.call
-                (I := Fin 147)
+                (I := Fin 150)
                 (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
                 (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
                 Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once.index
@@ -1689,7 +1688,7 @@ private theorem checked_type_closure_stepP_lamtype {W : World} {cl : PureClosure
         obtain ⟨G3, en2', x, d1, r2', en3', qMid, hp3, hxR, hGx, hd1Val, hinvD1, hcc, hfin⟩ :=
           under_evalWith_spec (cc := cc)
             (call := fun e d xv => MBody.call
-              (I := Fin 147)
+              (I := Fin 150)
               (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
               (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
               Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once.index
@@ -2042,8 +2041,7 @@ theorem checked_type_stepP {W : World} {cl : PureClosures} {own : Option InputId
   | some t =>
     obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
-    have hhas := table_get_has' ho
-    obtain ⟨sc, v', a', τ, hkVal, hv'R, htR, hsc, hu, hev⟩ := hinv.cache.checked key t hhas
+    obtain ⟨sc, v', a', τ, hkVal, hv'R, htR, hsc, hu, hev⟩ := hinv.lookupChecked ho
     have hpackVal := pack_val hpack
     rw [hpackVal] at hkVal
     have hvEq : v' = v := UScalar.eq_of_val_eq (by
@@ -2072,7 +2070,7 @@ theorem checked_type_stepP {W : World} {cl : PureClosures} {own : Option InputId
             ScopedEvidence W G1 (G.handles.val v) Δ.scope (.vtype .full a τ) := by
       rcases guarded_evalWith_spec (cc := cc)
           (call := fun d => MBody.call
-            (I := Fin 147)
+            (I := Fin 150)
             (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
             (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
             Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.index
@@ -2101,9 +2099,9 @@ theorem checked_type_stepP {W : World} {cl : PureClosures} {own : Option InputId
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
       obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hok1
       have hvOrig1 : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hread
-      have hp2 := Inv.setChecked hp1.inv ht' (pack_val hpack1)
-        (hread.mono hp1.ext) hvalR hscτ (hvOrig1.symm ▸ huτ)
-        (by rw [hp1.inv.frame.scope, hvOrig1]; exact hevτ)
+      have hp2 := hp1.inv.insertChecked ht' ⟨_, v, a, τ, pack_val hpack1,
+        hread.mono hp1.ext, hvalR, hscτ, hvOrig1.symm ▸ huτ,
+        by rw [hp1.inv.frame.scope, hvOrig1]; exact hevτ⟩
       exact ⟨G1, hp1.trans hp2, τ, hvalR.mono hp2.ext, hscτ, huτ, hevτ⟩
 
 end Layered.Nbe.Physical

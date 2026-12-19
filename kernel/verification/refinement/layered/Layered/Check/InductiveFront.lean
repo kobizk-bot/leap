@@ -120,7 +120,7 @@ private theorem rec_decl_certs {rows : U32 → Option env.Decl} {ds : List env.D
     hxL78.trans hxL8O, hzero, hlv⟩
 
 /-- The certificates `inductive_generate_inner_of_front` gives past the calls of the run of `generate_inner`. -/
-private theorem generate_inner_front_certs
+private theorem generate_inner_front_certs {cfg : limits.Config}
     {rows : U32 → Option env.Decl} {input recorded input3 inp2 out4 : parse.Input}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
     {recnames : alloc.vec.Vec U32} {decls : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
@@ -141,7 +141,7 @@ private theorem generate_inner_front_certs
     (hlw3 : LevelArenaWF input3.t.u.levels)
     (hxN3 : TermArenasExtend input.t.scope input3.t.scope)
     (hxL3 : ArenaExtends input.t.u.levels input3.t.u.levels)
-    (hgen : inductive.generate_inner inp2 checks2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+    (hgen : inductive.generate_inner inp2 cfg checks2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4, checksOut))
     (hinp2 : inp2 = { input3 with t := inp2.t })
     (hxN2 : TermArenasExtend input3.t.scope inp2.t.scope)
@@ -185,17 +185,17 @@ private theorem generate_inner_front_certs
     {depCtx : synthetic.Context} {declared checked : parse.Input} {rulesChecks : nbe.Store}
     {without : alloc.vec.Vec env.Decl}
     (hpl : term.Terms.param_levels inp2.t (alloc.vec.Vec.deref i0.d.params) = Result.ok (levels, t))
-    (hws : check.Checker.with_safety t inp2.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0)
+    (hws : check.Checker.with_safety cfg t inp2.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0)
     (hfd : inductive.check_formers_and_domains ck0 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) i0.params (alloc.vec.Vec.new U32) =
         Result.ok (.Ok (res, ils), ck1, params))
     (hrec : inductive.has_recursive_ctor ck1.en.t inp2.env (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref names) = Result.ok recursive)
     (hdci : inductive.declare_checked_inductives { inp2 with t := ck1.en.t } (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), before2))
-    (hc2 : check.Checker.continuing before2.t before2.env p2.ctx p2.selected i0.d.params i0.d.unsafe_
+    (hc2 : check.Checker.continuing cfg before2.t before2.env p2.ctx p2.selected i0.d.params i0.d.unsafe_
         ck1.en.locals ck1.en.local_binders = Result.ok ck2)
     (hcc : inductive.check_ctors ck2 (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) res
         (alloc.vec.Vec.deref names) .Positive = Result.ok (.Ok (reflexive, shapes), ck3))
-    (hc4 : check.Checker.continuing ck3.en.t before2.env p3.ctx p3.selected i0.d.params i0.d.unsafe_
+    (hc4 : check.Checker.continuing cfg ck3.en.t before2.env p3.ctx p3.selected i0.d.params i0.d.unsafe_
         ck3.en.locals ck3.en.local_binders = Result.ok ck4)
     (heo : inductive.eliminates_only_into_prop ck4 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref params) res = Result.ok (.Ok b, ck5))
     (hk : (if Slice.len (alloc.vec.Vec.deref inds) = 1#usize then do
@@ -214,14 +214,14 @@ private theorem generate_inner_front_certs
             let recParams ← alloc.vec.Vec.insert i0.d.params 0#usize freshName
             let (elimLevel, nextTerms) ← term.Terms.level before3.t (.Param freshName)
             Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t7, e7, recps, elim))
-    (hws7 : check.Checker.with_safety t7 e7 p4.ctx p4.selected recps i0.d.unsafe_ = Result.ok ck7)
+    (hws7 : check.Checker.with_safety cfg t7 e7 p4.ctx p4.selected recps i0.d.unsafe_ = Result.ok ck7)
     (hrd : inductive.recursor_declarations ck7 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref shapes) (alloc.vec.Vec.deref recnames)
         (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) k elim = Result.ok (.Ok decls, ck8))
     (hdep : parse.views.Input.context { before3 with t := ck8.en.t, env := e7 } = Result.ok depCtx)
     (hwr : inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without)
     (hdcl : inductive.declare { before3 with t := ck8.en.t, env := e7 } (alloc.vec.Vec.deref without) =
         Result.ok (.Ok (), declared))
-    (hcr : inductive.check_computation_rules declared ck8.en.s (alloc.vec.Vec.deref decls) =
+    (hcr : inductive.check_computation_rules declared cfg ck8.en.s (alloc.vec.Vec.deref decls) =
         Result.ok (.Ok (), checked, rulesChecks))
     (hir : inductive.install_rules checked rulesChecks (alloc.vec.Vec.deref decls) = Result.ok (out4, checksOut)) :
   ∃ (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (pqs : List (U32 × RawTerm)) (ds : List env.Decl)
@@ -494,7 +494,7 @@ on the flat route of the generated block check, the generation `generate_inner` 
 store `stage_store` selects (`generate_inner_calls`), with every certificate `generate_inner_ok` and
 `recursor_declarations_ok` give, and the caller's tail `Tail` of the run's output, which the caller derives
 from the generation output's physical invariants and its frame (`GenFrame`). -/
-theorem inductive_generate_inner_of_front
+theorem inductive_generate_inner_of_front {cfg : limits.Config}
     {rows : U32 → Option env.Decl} {input recorded input3 inp2 out4 : parse.Input}
     {inds : alloc.vec.Vec inductive.Ind} {ctors : alloc.vec.Vec inductive.Ctor} {header : inductive.BlockHeader}
     {recnames : alloc.vec.Vec U32} {decls : alloc.vec.Vec env.Decl} {recursive reflexive : Bool}
@@ -515,7 +515,7 @@ theorem inductive_generate_inner_of_front
     (hlw3 : LevelArenaWF input3.t.u.levels)
     (hxN3 : TermArenasExtend input.t.scope input3.t.scope)
     (hxL3 : ArenaExtends input.t.u.levels input3.t.u.levels)
-    (hgen : inductive.generate_inner inp2 checks2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
+    (hgen : inductive.generate_inner inp2 cfg checks2 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
       (alloc.vec.Vec.deref recnames) = Result.ok (.Ok (decls, recursive, reflexive, res, ils), out4, checksOut))
     (hinp2 : inp2 = { input3 with t := inp2.t })
     (hxN2 : TermArenasExtend input3.t.scope inp2.t.scope)
@@ -561,17 +561,17 @@ theorem inductive_generate_inner_of_front
       (known : nbe.Known),
       names.val = inds.val.map (·.d.name) ∧
       term.Terms.param_levels inp2.t (alloc.vec.Vec.deref i0.d.params) = Result.ok (levels, t) ∧
-      check.Checker.with_safety t inp2.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0 ∧
+      check.Checker.with_safety cfg t inp2.env p1.ctx p1.selected i0.d.params i0.d.unsafe_ = Result.ok ck0 ∧
       inductive.check_formers_and_domains ck0 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) i0.params (alloc.vec.Vec.new U32) =
         Result.ok (.Ok (res, ils), ck1, params) ∧
       inductive.has_recursive_ctor ck1.en.t inp2.env (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref names) = Result.ok recursive ∧
       inductive.declare_checked_inductives { inp2 with t := ck1.en.t } (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors)
         (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), before2) ∧
-      check.Checker.continuing before2.t before2.env p2.ctx p2.selected i0.d.params i0.d.unsafe_
+      check.Checker.continuing cfg before2.t before2.env p2.ctx p2.selected i0.d.params i0.d.unsafe_
         ck1.en.locals ck1.en.local_binders = Result.ok ck2 ∧
       inductive.check_ctors ck2 (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) res
         (alloc.vec.Vec.deref names) .Positive = Result.ok (.Ok (reflexive, shapes), ck3) ∧
-      check.Checker.continuing ck3.en.t before2.env p3.ctx p3.selected i0.d.params i0.d.unsafe_
+      check.Checker.continuing cfg ck3.en.t before2.env p3.ctx p3.selected i0.d.params i0.d.unsafe_
         ck3.en.locals ck3.en.local_binders = Result.ok ck4 ∧
       inductive.eliminates_only_into_prop ck4 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref params) res = Result.ok (.Ok b, ck5) ∧
       (if Slice.len (alloc.vec.Vec.deref inds) = 1#usize then do
@@ -590,7 +590,7 @@ theorem inductive_generate_inner_of_front
             let recParams ← alloc.vec.Vec.insert i0.d.params 0#usize freshName
             let (elimLevel, nextTerms) ← term.Terms.level before3.t (.Param freshName)
             Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t7, e7, recps, elim) ∧
-      check.Checker.with_safety t7 e7 p4.ctx p4.selected recps i0.d.unsafe_ = Result.ok ck7 ∧
+      check.Checker.with_safety cfg t7 e7 p4.ctx p4.selected recps i0.d.unsafe_ = Result.ok ck7 ∧
       inductive.recursor_declarations ck7 (alloc.vec.Vec.deref inds) (alloc.vec.Vec.deref ctors) (alloc.vec.Vec.deref shapes) (alloc.vec.Vec.deref recnames)
         (alloc.vec.Vec.deref recps) (alloc.vec.Vec.deref levels) k elim = Result.ok (.Ok decls, ck8) ∧
       parse.views.Input.context { before3 with t := ck8.en.t, env := e7 } = Result.ok depCtx ∧
@@ -600,7 +600,7 @@ theorem inductive_generate_inner_of_front
       inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without ∧
       inductive.declare { before3 with t := ck8.en.t, env := e7 } (alloc.vec.Vec.deref without) =
         Result.ok (.Ok (), declared) ∧
-      inductive.check_computation_rules declared ck8.en.s (alloc.vec.Vec.deref decls) =
+      inductive.check_computation_rules declared cfg ck8.en.s (alloc.vec.Vec.deref decls) =
         Result.ok (.Ok (), checked, rulesChecks) ∧
       inductive.install_rules checked rulesChecks (alloc.vec.Vec.deref decls) = Result.ok (out4, checksOut) ∧
   ∃ (G1 : Ghost) (Δ1 : Ctx) (ul : Lvl) (pqs : List (U32 × RawTerm)) (ds : List env.Decl)

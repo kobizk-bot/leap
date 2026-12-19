@@ -255,6 +255,7 @@ crate::prim! {
     /// `panicCore [@& Inhabited α] (msg)`: `msg` on the standard error stream, the default value; with
     /// `setExitOnPanic`, `msg` on the process's standard error and the process ends.
     pub(crate) fn panic_fn(rt, _t: Erased, default: Ref, msg: Obj) -> Obj {
+        rt.observe_str(msg.borrow().addr());
         if rt.io.exit_on_panic {
             eprintln!("{}", msg.borrow().str());
             std::process::exit(1);
@@ -266,6 +267,7 @@ crate::prim! {
 crate::prim! {
     /// `dbgTrace (msg) (f)`: `msg` on the standard error stream, then `f ()`.
     pub(crate) fn dbg_trace(rt, _t: Erased, msg: Obj, f: Obj) -> Obj {
+        rt.observe_str(msg.borrow().addr());
         super::io::eprintln(rt, msg.borrow().str())?;
         rt.apply_obj(f, [Obj::scalar(0)])
     }
@@ -274,6 +276,7 @@ crate::prim! {
     /// `dbgTraceIfShared (s : @&) (a)`: `a`, after a message when it is shared.
     pub(crate) fn dbg_trace_if_shared(rt, _t: Erased, s: Ref, a: Obj) -> Obj {
         if !a.borrow().is_scalar() && a.borrow().is_shared() {
+            rt.observe_str(s.addr());
             super::io::eprintln(rt, &format!("shared RC {}", s.str()))?;
         }
         Ok(a)
@@ -303,11 +306,14 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn share_common_eq(rt, a: Ref, b: Ref) -> bool {
+        rt.observe_str(a.addr());
+        rt.observe_str(b.addr());
         Ok(a.share_eq(b))
     }
 }
 crate::prim! {
     pub(crate) fn share_common_hash(rt, a: Ref) -> u64 {
+        rt.observe_str(a.addr());
         Ok(a.share_hash())
     }
 }

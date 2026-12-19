@@ -28,6 +28,11 @@ pub struct Plan {
     /// Custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
     #[serde(default, rename = "customTargets")]
     pub custom_targets: Vec<CustomTarget>,
+    /// The modules the requested targets build without their IR: module targets requested as `M:olean` or
+    /// `M:elabArts`, library targets' `elabArts`, and `lake lean`'s file, whose setup alone Lake builds. Lake runs
+    /// no `irArts` job for them unless a module it builds imports them.
+    #[serde(default)]
+    pub elab_only_targets: Vec<String>,
     /// Resolved native library mappings for this build invocation, embedded directly into a per-invocation plan file
     /// so child builds never race on a shared `natives.json` and `--olean-only` builds never panic when natives are
     /// absent or stale.
@@ -222,6 +227,8 @@ pub(crate) struct PlanBin {
     leap_only: bool,
     olean_only: bool,
     custom_targets: Vec<CustomTarget>,
+    #[serde(default)]
+    elab_only_targets: Vec<String>,
     native_files: Option<Vec<NativeFileBin>>,
     root_lean_options: Option<String>,
     root_lean_args: Vec<String>,
@@ -281,6 +288,7 @@ impl PlanBin {
             leap_only: plan.leap_only,
             olean_only: plan.olean_only,
             custom_targets: plan.custom_targets.clone(),
+            elab_only_targets: plan.elab_only_targets.clone(),
             native_files: plan.native_files.as_ref().map(|rows| {
                 rows.iter()
                     .map(|r| NativeFileBin {
@@ -333,6 +341,7 @@ impl PlanBin {
             leap_only: self.leap_only,
             olean_only: self.olean_only,
             custom_targets: self.custom_targets,
+            elab_only_targets: self.elab_only_targets,
             native_files: self.native_files.map(|rows| {
                 rows.into_iter()
                     .map(|r| NativeFile {
@@ -1198,6 +1207,8 @@ pub struct WorkspaceMeta {
     #[serde(default)]
     pub custom_targets: Vec<CustomTarget>,
     #[serde(default)]
+    pub elab_only_targets: Vec<String>,
+    #[serde(default)]
     pub root_lean_options: Option<Box<RawValue>>,
     #[serde(default)]
     pub root_lean_args: Vec<String>,
@@ -1207,6 +1218,10 @@ pub struct WorkspaceMeta {
     pub root_server_options: Option<Box<RawValue>>,
     #[serde(default)]
     pub pkg_configs: Vec<super::toml_workspace::ExtractedPkgConfig>,
+    #[serde(default)]
+    pub kept_checked: bool,
+    #[serde(default)]
+    pub kept_text: Option<String>,
 }
 
 /// Target-independent workspace metadata persisted in `.lake/leap/workspace-meta` so switching to a sibling
@@ -1322,6 +1337,8 @@ pub struct LibMeta {
     pub allow_non_modules: bool,
     pub requires_module_system: bool,
     pub has_natives: bool,
+    /// The library's default facets build its modules' elaboration artifacts alone (`elabArts`), without their IR.
+    pub elab_only_default: bool,
 }
 
 /// A Lake library module glob (`Lake.Glob`).
@@ -1522,7 +1539,47 @@ enum Scanned {
 /// Resolve a full [`Plan`] from `LakeOptions meta` output by scanning all reachable `.lean` headers in parallel,
 /// matching `LakeOptions`'s DFS import order, cycle detection, `requiresModuleSystem` warnings, `kept` root-import
 /// retention, and `natives` library grouping. Returns the plan and every source file path read (for `plan_cache`).
-pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> Result<(Plan, Vec<PathBuf>), String> {
+/// Source files and exact observations captured while resolving a [`Plan`] from workspace metadata.
+pub struct ScannedHeaders {
+    pub(crate) taken: i64,
+    pub(crate) files: Vec<PathBuf>,
+    pub(crate) captured: super::plan_cache::CapturedObs,
+}
+
+/// Read `kept_path` (`.lake/leap/dependencies.txt`) once and capture its exact read + stat observation.
+fn read_kept_captured(kept_path: &Path) -> (Vec<String>, PathBuf, super::plan_cache::CapturedRead, super::plan_cache::Kind) {
+    let kept_abs = std::path::absolute(kept_path).unwrap_or_else(|_| kept_path.to_path_buf());
+    let s1 = super::plan_cache::stamp(kept_path);
+    let bytes_res = std::fs::read(kept_path);
+    let s2 = super::plan_cache::stamp(kept_path);
+    let cap_stamp = if s1 == s2 { s1 } else { None };
+    let (names, content, stat_kind) = match bytes_res {
+        Ok(bytes) => {
+            let hash = blake3::hash(&bytes).to_hex().to_string();
+            let names = std::str::from_utf8(&bytes)
+                .map(|text| text.lines().map(str::to_owned).collect())
+                .unwrap_or_default();
+            (names, super::plan_cache::Content::Hash(hash), super::plan_cache::Kind::File)
+        }
+        Err(_) => {
+            let k = super::plan_cache::path_kind(kept_path);
+            (Vec::new(), super::plan_cache::Content::Kind(k), k)
+        }
+    };
+    (names, kept_abs, super::plan_cache::CapturedRead { stamp: cap_stamp, content }, stat_kind)
+}
+
+pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> Result<(Plan, ScannedHeaders), String> {
+    resolve_from_meta_with_kept(meta, kept_path, cwd, None, super::plan_cache::CapturedObs::default())
+}
+
+fn resolve_from_meta_with_kept(
+    meta: WorkspaceMeta,
+    kept_path: &Path,
+    cwd: &Path,
+    pre_kept: Option<(i64, Vec<String>, PathBuf, super::plan_cache::CapturedRead, super::plan_cache::Kind)>,
+    mut captured: super::plan_cache::CapturedObs,
+) -> Result<(Plan, ScannedHeaders), String> {
     use rustc_hash::{FxHashMap, FxHashSet};
 
     let seed_idx: FxHashMap<&str, usize> = meta.seed_modules.iter().enumerate()
@@ -1550,13 +1607,35 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         }
     };
 
-    let kept_names: Vec<String> = if kept_path.is_file() {
-        std::fs::read_to_string(kept_path)
-            .map(|text| text.lines().map(str::to_owned).collect())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
+    let (scan_started, kept_names, kept_abs, kept_cap, kept_stat) = match pre_kept {
+        Some(k) => k,
+        None if meta.kept_checked => {
+            let t = super::plan_cache::now();
+            let abs = std::path::absolute(kept_path).unwrap_or_else(|_| kept_path.to_path_buf());
+            let (names, content, st) = match &meta.kept_text {
+                Some(text) => {
+                    let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+                    let names = text.lines().map(str::to_owned).collect();
+                    (names, super::plan_cache::Content::Hash(hash), super::plan_cache::Kind::File)
+                }
+                None => (
+                    Vec::new(),
+                    super::plan_cache::Content::Kind(super::plan_cache::Kind::Missing),
+                    super::plan_cache::Kind::Missing,
+                ),
+            };
+            (t, names, abs, super::plan_cache::CapturedRead { stamp: None, content }, st)
+        }
+        None => {
+            let t = super::plan_cache::now();
+            let (names, abs, cap, st) = read_kept_captured(kept_path);
+            (t, names, abs, cap, st)
+        }
     };
+    captured.read.insert(kept_abs.clone(), kept_cap.clone());
+    captured.read.insert(kept_path.to_path_buf(), kept_cap);
+    captured.stat.insert(kept_abs, kept_stat);
+    captured.stat.insert(kept_path.to_path_buf(), kept_stat);
 
     // Wave-parallel BFS over target modules (and root modules when `kept` is non-empty) to read and parse
     // every reachable `.lean` header across cores, preserving Lake's lexical `mod.leanFile` paths (workspace
@@ -1597,21 +1676,38 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         for (_, file) in &batch {
             read_files.push(clean_lexical_path(cwd, file));
         }
-        let results: Vec<(String, Scanned)> = super::par::map(&batch, |(name, file)| {
+        let results: Vec<(String, PathBuf, super::plan_cache::CapturedRead, Option<PathBuf>, Scanned)> = super::par::map(&batch, |(name, file)| {
             let abs = clean_lexical_path(cwd, file);
-            let res = match std::fs::read_to_string(&abs) {
-                Err(e) => Scanned::Err(format!("{}: {e}", file.display())),
-                Ok(text) => match parse_imports(&text) {
-                    Err((pos, msg)) => {
-                        let (line, col) = line_col(&text, pos);
-                        Scanned::Err(format!("{}:{line}:{col}: {msg}", file.display()))
-                    }
-                    Ok((is_module, imports)) => Scanned::Ok { file: abs, is_module, imports },
-                },
+            let s1 = super::plan_cache::stamp(&abs);
+            let bytes_res = std::fs::read(&abs);
+            let s2 = super::plan_cache::stamp(&abs);
+            let cap_stamp = if s1 == s2 { s1 } else { None };
+            let (content, res) = match bytes_res {
+                Err(e) => (
+                    super::plan_cache::Content::Kind(super::plan_cache::path_kind(&abs)),
+                    Scanned::Err(format!("{}: {e}", file.display())),
+                ),
+                Ok(bytes) => {
+                    let parsed = std::str::from_utf8(&bytes).map(parse_imports);
+                    let content = super::plan_cache::Content::Header(format!("{parsed:?}"));
+                    let scanned = match parsed {
+                        Err(e) => Scanned::Err(format!("{}: {e}", file.display())),
+                        Ok(Err((pos, msg))) => {
+                            let text = std::str::from_utf8(&bytes).expect("valid utf8");
+                            let (line, col) = line_col(text, pos);
+                            Scanned::Err(format!("{}:{line}:{col}: {msg}", file.display()))
+                        }
+                        Ok(Ok((is_module, imports))) => Scanned::Ok { file: abs.clone(), is_module, imports },
+                    };
+                    (content, scanned)
+                }
             };
-            (name.clone(), res)
+            let real = std::fs::canonicalize(&abs).ok();
+            (name.clone(), abs, super::plan_cache::CapturedRead { stamp: cap_stamp, content }, real, res)
         });
-        for (name, res) in results {
+        for (name, abs, cap, real, res) in results {
+            captured.real.entry(abs.clone()).or_insert(real);
+            captured.read.insert(abs, cap);
             if let Scanned::Ok { ref imports, .. } = res {
                 for imp in imports {
                     if !discovered.contains(&imp.module)
@@ -1863,13 +1959,14 @@ pub fn resolve_from_meta(meta: WorkspaceMeta, kept_path: &Path, cwd: &Path) -> R
         leap_only: false,
         olean_only: false,
         custom_targets: meta.custom_targets,
+        elab_only_targets: meta.elab_only_targets,
         native_files: None,
         root_lean_options: meta.root_lean_options.filter(|o| o.get() != "[]"),
         root_lean_args: meta.root_lean_args,
         more_global_server_args: meta.more_global_server_args,
         root_server_options: meta.root_server_options.filter(|so| so.get() != "[]"),
     };
-    Ok((plan, read_files))
+    Ok((plan, ScannedHeaders { taken: scan_started, files: read_files, captured }))
 }
 
 /// Outcome of resolving CLI targets directly from a cached [`WorkspaceCatalog`].
@@ -1877,7 +1974,7 @@ pub enum CatalogResolve {
     Resolved {
         plan: Plan,
         plan_bytes: Vec<u8>,
-        scanned_files: Vec<PathBuf>,
+        scanned: ScannedHeaders,
         listed_dirs: Vec<PathBuf>,
         checked_paths: Vec<PathBuf>,
         real_paths: Vec<PathBuf>,
@@ -1935,31 +2032,54 @@ fn join_clean_path(base: &Path, path: &Path) -> Option<PathBuf> {
 /// and recording every directory listed in `listed_dirs` and every child stat in `checked_paths`.
 /// Returns `Ok(true)` on success, `Ok(false)` if any filename component needs full Lean name escaping (caller should
 /// fall back to `LakeOptions`), or `Err(())` if `dir` could not be read.
+fn kind_of_metadata(m: &std::io::Result<std::fs::Metadata>) -> super::plan_cache::Kind {
+    match m {
+        Ok(m) if m.file_type().is_symlink() => super::plan_cache::Kind::Symlink,
+        Ok(m) if m.is_file() => super::plan_cache::Kind::File,
+        Ok(m) if m.is_dir() => super::plan_cache::Kind::Dir,
+        Ok(_) => super::plan_cache::Kind::Other,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => super::plan_cache::Kind::Missing,
+        Err(_) => super::plan_cache::Kind::Other,
+    }
+}
+
 fn walk_modules_in_dir(
     dir: &Path,
     prefix: &str,
     out: &mut Vec<String>,
     listed_dirs: &mut Vec<PathBuf>,
+    captured: &mut super::plan_cache::CapturedObs,
     checked_paths: &mut Vec<PathBuf>,
 ) -> Result<bool, ()> {
     let rd = std::fs::read_dir(dir).map_err(|_| ())?;
     listed_dirs.push(dir.to_path_buf());
+    let mut raw_names: Vec<std::ffi::OsString> = Vec::new();
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
     for entry in rd {
         let entry = entry.map_err(|_| ())?;
-        let Some(name) = entry.file_name().to_str().map(str::to_owned) else { return Ok(false) };
+        let raw = entry.file_name();
+        let Some(name) = raw.to_str().map(str::to_owned) else { return Ok(false) };
+        raw_names.push(raw);
         entries.push((name, entry.path()));
     }
+    captured
+        .listed
+        .entry(dir.to_path_buf())
+        .or_insert_with(|| Some(super::plan_cache::hash_dir_entries(&mut raw_names)));
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, path) in entries {
         checked_paths.push(path.clone());
-        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        let meta_res = std::fs::metadata(&path);
+        let lmeta_res = std::fs::symlink_metadata(&path);
+        captured.stat.entry(path.clone()).or_insert_with(|| kind_of_metadata(&meta_res));
+        captured.lstat.entry(path.clone()).or_insert_with(|| kind_of_metadata(&lmeta_res));
+        let Ok(meta) = meta_res else { continue };
         if meta.is_dir() {
             if !is_plain_ident(&name) {
                 return Ok(false);
             }
             let next_prefix = if prefix.is_empty() { name } else { format!("{prefix}.{name}") };
-            if !walk_modules_in_dir(&path, &next_prefix, out, listed_dirs, checked_paths)? {
+            if !walk_modules_in_dir(&path, &next_prefix, out, listed_dirs, captured, checked_paths)? {
                 return Ok(false);
             }
         } else if let Some(stem) = name.strip_suffix(".lean") {
@@ -1981,6 +2101,7 @@ fn collect_lib_modules(
     cwd: &Path,
     ignore_missing_dir: bool,
     listed_dirs: &mut Vec<PathBuf>,
+    captured: &mut super::plan_cache::CapturedObs,
     checked_paths: &mut Vec<PathBuf>,
 ) -> Option<Vec<String>> {
     let src_dir = join_clean_path(cwd, &lib.src_dir)?;
@@ -1998,10 +2119,15 @@ fn collect_lib_modules(
                     dir.push(part);
                 }
                 checked_paths.push(dir.clone());
-                match walk_modules_in_dir(&dir, &g.name, &mut mods, listed_dirs, checked_paths) {
+                captured.stat.entry(dir.clone()).or_insert_with(|| kind_of_metadata(&std::fs::metadata(&dir)));
+                captured.lstat.entry(dir.clone()).or_insert_with(|| kind_of_metadata(&std::fs::symlink_metadata(&dir)));
+                match walk_modules_in_dir(&dir, &g.name, &mut mods, listed_dirs, captured, checked_paths) {
                     Ok(true) => {}
                     Ok(false) => return None,
-                    Err(()) if ignore_missing_dir => {}
+                    Err(()) if ignore_missing_dir => {
+                        listed_dirs.push(dir.clone());
+                        captured.listed.entry(dir).or_insert(None);
+                    }
                     Err(()) => return None,
                 }
             }
@@ -2012,6 +2138,17 @@ fn collect_lib_modules(
 }
 
 /// Synthesize the exact `SeedModuleMeta` for `mod_name` belonging to library `lib`, matching `LakeOptions.seedModJ`.
+/// The modules of the targets at `elab_only` (which build no IR) that no other target builds IR for.
+fn elab_only_modules(targets: &[Target], elab_only: &[usize]) -> Vec<String> {
+    let ir: rustc_hash::FxHashSet<&str> = targets
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !elab_only.contains(i))
+        .flat_map(|(_, t)| t.modules.iter().map(String::as_str))
+        .collect();
+    elab_only.iter().flat_map(|&i| &targets[i].modules).filter(|m| !ir.contains(m.as_str())).cloned().collect()
+}
+
 fn seed_from_lib(lib: &LibMeta, mod_name: &str) -> SeedModuleMeta {
     let parts = split_lean_name(mod_name);
     let file = mod_to_file_path(&lib.src_dir, &parts);
@@ -2148,9 +2285,14 @@ pub fn resolve_targets_from_catalog(
     }
     let parsed_libs: Vec<ParsedLib<'_>> = catalog.libs.iter().map(ParsedLib::new).collect();
     let mut resolved_targets: Vec<Target> = Vec::new();
+    // The library targets whose default facets build no IR (`elabArts` alone).
+    let mut elab_only_libs: Vec<usize> = Vec::new();
     let mut seed_modules: Vec<SeedModuleMeta> = Vec::new();
     let mut seen_seeds: rustc_hash::FxHashSet<String> = rustc_hash::FxHashSet::default();
+    let resolve_started = super::plan_cache::now();
+    let (kept_names, kept_abs, kept_cap, kept_stat) = read_kept_captured(kept_path);
     let mut listed_dirs: Vec<PathBuf> = Vec::new();
+    let mut captured = super::plan_cache::CapturedObs::default();
     let mut checked_paths: Vec<PathBuf> = Vec::new();
     let mut real_paths: Vec<PathBuf> = Vec::new();
     let push_seed = |seed: &SeedModuleMeta, seed_modules: &mut Vec<SeedModuleMeta>, seen_seeds: &mut rustc_hash::FxHashSet<String>| {
@@ -2175,11 +2317,14 @@ pub fn resolve_targets_from_catalog(
                     exe: Some(Exe { root: exe.root.name.clone(), file: exe.file.clone() }),
                 });
             } else if let Some(lib) = catalog.libs.iter().find(|l| l.pkg_base_name == root_pkg.base_name && l.name == *name) {
-                let Some(mods) = collect_lib_modules(lib, cwd, false, &mut listed_dirs, &mut checked_paths) else {
+                let Some(mods) = collect_lib_modules(lib, cwd, false, &mut listed_dirs, &mut captured, &mut checked_paths) else {
                     return CatalogResolve::Fallback;
                 };
                 for m in &mods {
                     push_seed(&seed_from_lib(lib, m), &mut seed_modules, &mut seen_seeds);
+                }
+                if lib.elab_only_default {
+                    elab_only_libs.push(resolved_targets.len());
                 }
                 resolved_targets.push(Target { target: lib.name.clone(), modules: mods, exe: None });
             } else if root_pkg.custom_targets.iter().any(|c| c == name) {
@@ -2222,7 +2367,11 @@ pub fn resolve_targets_from_catalog(
                 return CatalogResolve::Fallback;
             };
             checked_paths.push(lex_path.clone());
-            if let Ok(meta) = std::fs::metadata(&lex_path) && !meta.is_dir() {
+            let lex_meta = std::fs::metadata(&lex_path);
+            let lex_lmeta = std::fs::symlink_metadata(&lex_path);
+            captured.stat.entry(lex_path.clone()).or_insert_with(|| kind_of_metadata(&lex_meta));
+            captured.lstat.entry(lex_path.clone()).or_insert_with(|| kind_of_metadata(&lex_lmeta));
+            if let Ok(meta) = lex_meta && !meta.is_dir() {
                 match find_module_by_src(catalog, &parsed_libs, &lex_path, cwd) {
                     None => return CatalogResolve::Fallback,
                     Some(Some((mod_name, seed))) => {
@@ -2236,7 +2385,10 @@ pub fn resolve_targets_from_catalog(
                             && !canon.is_dir()
                         {
                             real_paths.push(lex_path.clone());
+                            captured.real.entry(lex_path.clone()).or_insert_with(|| Some(canon.clone()));
                             checked_paths.push(canon.clone());
+                            captured.stat.entry(canon.clone()).or_insert_with(|| kind_of_metadata(&std::fs::metadata(&canon)));
+                            captured.lstat.entry(canon.clone()).or_insert_with(|| kind_of_metadata(&std::fs::symlink_metadata(&canon)));
                             match find_module_by_src(catalog, &parsed_libs, &canon, cwd) {
                                 None => return CatalogResolve::Fallback,
                                 Some(Some((mod_name, seed))) => {
@@ -2272,11 +2424,14 @@ pub fn resolve_targets_from_catalog(
                 continue;
             }
             if let Some(lib) = catalog.libs.iter().find(|l| l.name == *spec) {
-                let Some(mods) = collect_lib_modules(lib, cwd, false, &mut listed_dirs, &mut checked_paths) else {
+                let Some(mods) = collect_lib_modules(lib, cwd, false, &mut listed_dirs, &mut captured, &mut checked_paths) else {
                     return CatalogResolve::Fallback;
                 };
                 for m in &mods {
                     push_seed(&seed_from_lib(lib, m), &mut seed_modules, &mut seen_seeds);
+                }
+                if lib.elab_only_default {
+                    elab_only_libs.push(resolved_targets.len());
                 }
                 resolved_targets.push(Target { target: lib.name.clone(), modules: mods, exe: None });
                 continue;
@@ -2300,16 +2455,14 @@ pub fn resolve_targets_from_catalog(
     // Both `catalog.exes` and `catalog.libs` store per-package entries reversed (`findModule?` order); iterate
     // `.rev()` to match `LakeOptions.rootModules` (`ws.root.leanExes` forward, then `ws.root.leanLibs` forward).
     let mut root_modules: Vec<String> = Vec::new();
-    let has_kept = !is_no_targets
-        && kept_path.is_file()
-        && std::fs::read_to_string(kept_path).is_ok_and(|t| t.lines().any(|l| !l.is_empty()));
+    let has_kept = !is_no_targets && kept_names.iter().any(|l| !l.is_empty());
     if has_kept {
         for exe in catalog.exes.iter().filter(|e| e.pkg_base_name == catalog.root_base_name).rev() {
             push_seed(&exe.root, &mut seed_modules, &mut seen_seeds);
             root_modules.push(exe.root.name.clone());
         }
         for lib in catalog.libs.iter().filter(|l| l.pkg_base_name == catalog.root_base_name).rev() {
-            let Some(mods) = collect_lib_modules(lib, cwd, true, &mut listed_dirs, &mut checked_paths) else {
+            let Some(mods) = collect_lib_modules(lib, cwd, true, &mut listed_dirs, &mut captured, &mut checked_paths) else {
                 return CatalogResolve::Fallback;
             };
             for m in &mods {
@@ -2320,6 +2473,7 @@ pub fn resolve_targets_from_catalog(
     }
 
     let meta = WorkspaceMeta {
+        elab_only_targets: elab_only_modules(&resolved_targets, &elab_only_libs),
         root: catalog.root.clone(),
         root_base_name: catalog.root_base_name.clone(),
         targets: resolved_targets,
@@ -2335,11 +2489,13 @@ pub fn resolve_targets_from_catalog(
         more_global_server_args: catalog.more_global_server_args.clone(),
         root_server_options: catalog.root_server_options.clone(),
         pkg_configs: Vec::new(),
+        kept_checked: false,
+        kept_text: None,
     };
-    match resolve_from_meta(meta, kept_path, cwd) {
-        Ok((plan, scanned_files)) => {
+    match resolve_from_meta_with_kept(meta, kept_path, cwd, Some((resolve_started, kept_names, kept_abs, kept_cap, kept_stat)), captured) {
+        Ok((plan, scanned)) => {
             let plan_bytes = serde_json::to_vec(&plan).expect("serialize build plan");
-            CatalogResolve::Resolved { plan, plan_bytes, scanned_files, listed_dirs, checked_paths, real_paths }
+            CatalogResolve::Resolved { plan, plan_bytes, scanned, listed_dirs, checked_paths, real_paths }
         }
         Err(msg) => CatalogResolve::Failed(msg),
     }
@@ -2433,7 +2589,7 @@ mod tests {
                 "precompile": false,
                 "allowNonModules": false,
                 "requiresModuleSystem": false,
-                "hasNatives": false
+                "hasNatives": false, "elabOnlyDefault": false
             }],
             "rootModules": [],
             "libs": [
@@ -2451,7 +2607,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": false,
                     "requiresModuleSystem": false,
-                    "hasNatives": false
+                    "hasNatives": false, "elabOnlyDefault": false
                 },
                 {
                     "pkgId": "dep",
@@ -2467,14 +2623,15 @@ mod tests {
                     "precompile": true,
                     "allowNonModules": false,
                     "requiresModuleSystem": true,
-                    "hasNatives": true
+                    "hasNatives": true, "elabOnlyDefault": false
                 }
             ],
             "env": [],
             "customTargets": []
         });
         let meta: WorkspaceMeta = serde_json::from_value(meta_json).unwrap();
-        let (plan, read_files) = resolve_from_meta(meta, &root.join("missing.txt"), &root).unwrap();
+        let (plan, scanned) = resolve_from_meta(meta, &root.join("missing.txt"), &root).unwrap();
+        let read_files = scanned.files;
         let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, vec!["Dep.Base", "App.Main"]);
         assert!(plan.modules[0].precompile);
@@ -2500,13 +2657,13 @@ mod tests {
                     "pkgId": "app", "pkgBaseName": "app", "pkgKeyName": "app", "pkgPrettyName": "app",
                     "pkgDir": root.join("app"), "name": "App", "srcDir": root.join("app"),
                     "roots": ["App"], "globs": [{"kind": "andSubmodules", "name": "App"}],
-                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false
+                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false, "elabOnlyDefault": false
                 },
                 {
                     "pkgId": "dep", "pkgBaseName": "dep", "pkgKeyName": "dep", "pkgPrettyName": "dep",
                     "pkgDir": root.join("dep"), "name": "Dep", "srcDir": root.join("dep"),
                     "roots": ["Dep"], "globs": [{"kind": "andSubmodules", "name": "Dep"}],
-                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false
+                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false, "elabOnlyDefault": false
                 }
             ],
             "env": [],
@@ -2554,7 +2711,7 @@ mod tests {
                 "precompile": false,
                 "allowNonModules": false,
                 "requiresModuleSystem": false,
-                "hasNatives": false
+                "hasNatives": false, "elabOnlyDefault": false
             }],
             "rootModules": [],
             "libs": [
@@ -2562,20 +2719,21 @@ mod tests {
                     "pkgId": "ws", "pkgBaseName": "ws", "pkgKeyName": "ws", "pkgPrettyName": "ws",
                     "pkgDir": &ws, "name": "Pkg", "srcDir": &ws,
                     "roots": ["Pkg"], "globs": [{"kind": "andSubmodules", "name": "Pkg"}],
-                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false
+                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false, "elabOnlyDefault": false
                 },
                 {
                     "pkgId": "ws", "pkgBaseName": "ws", "pkgKeyName": "ws", "pkgPrettyName": "ws",
                     "pkgDir": &ws, "name": "Sub", "srcDir": &ws,
                     "roots": ["Sub"], "globs": [{"kind": "andSubmodules", "name": "Sub"}],
-                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false
+                    "settings": [], "precompile": false, "allowNonModules": false, "requiresModuleSystem": false, "hasNatives": false, "elabOnlyDefault": false
                 }
             ],
             "env": [],
             "customTargets": []
         })).unwrap();
 
-        let (plan, read_files) = resolve_from_meta(meta, &ws.join("missing.txt"), &ws).unwrap();
+        let (plan, scanned) = resolve_from_meta(meta, &ws.join("missing.txt"), &ws).unwrap();
+        let read_files = scanned.files;
         let by_name: std::collections::HashMap<&str, &std::path::Path> =
             plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
         assert_eq!(by_name["Pkg.Main"], ws.join("Pkg/Main.lean"));
@@ -2651,6 +2809,7 @@ mod tests {
             leap_only: false,
             olean_only: true,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             native_files: None,
             root_lean_options: None,
             root_lean_args: Vec::new(),
@@ -2800,6 +2959,7 @@ mod tests {
                 Natives { package: "r".into(), library: "Left".into(), modules: vec!["Left".into()] },
             ],
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             leap_only: false,
             olean_only: false,
             native_files: None,
@@ -2857,6 +3017,7 @@ mod tests {
             env: Vec::new(),
             natives: vec![Natives { package: "r".into(), library: "N0".into(), modules: vec!["N0".into()] }],
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             leap_only: false,
             olean_only: false,
             native_files: None,
@@ -2992,6 +3153,7 @@ mod tests {
             leap_only: false,
             olean_only: false,
             custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
             native_files: None,
             root_lean_options: Some(RawValue::from_string(
                 r#"[{"name":"pp.proofs","value":true,"frontend":true}]"#.into(),
@@ -3107,7 +3269,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": true,
                     "requiresModuleSystem": false,
-                    "hasNatives": false
+                    "hasNatives": false, "elabOnlyDefault": false
                 },
                 {
                     "name": "Shared",
@@ -3124,7 +3286,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": true,
                     "requiresModuleSystem": false,
-                    "hasNatives": false
+                    "hasNatives": false, "elabOnlyDefault": false
                 },
                 {
                     "name": "ExeOnly",
@@ -3141,7 +3303,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": true,
                     "requiresModuleSystem": false,
-                    "hasNatives": false
+                    "hasNatives": false, "elabOnlyDefault": false
                 }
             ],
             "rootModules": [],
@@ -3162,7 +3324,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": true,
                     "requiresModuleSystem": false,
-                    "hasNatives": false
+                    "hasNatives": false, "elabOnlyDefault": false
                 }
             ],
             "env": [],
@@ -3210,7 +3372,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": true,
                     "requiresModuleSystem": false,
-                    "hasNatives": true
+                    "hasNatives": true, "elabOnlyDefault": false
                 },
                 {
                     "pkgId": "dep",
@@ -3226,7 +3388,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": true,
                     "requiresModuleSystem": false,
-                    "hasNatives": false
+                    "hasNatives": false, "elabOnlyDefault": false
                 }
             ],
             "exes": [
@@ -3249,7 +3411,7 @@ mod tests {
                         "precompile": false,
                         "allowNonModules": true,
                         "requiresModuleSystem": false,
-                        "hasNatives": false
+                        "hasNatives": false, "elabOnlyDefault": false
                     }
                 }
             ],
@@ -3355,7 +3517,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": true,
                     "requiresModuleSystem": false,
-                    "hasNatives": false
+                    "hasNatives": false, "elabOnlyDefault": false
                 },
                 {
                     "pkgId": "ws",
@@ -3372,7 +3534,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": true,
                     "requiresModuleSystem": false,
-                    "hasNatives": true
+                    "hasNatives": true, "elabOnlyDefault": false
                 },
                 {
                     "pkgId": "dep",
@@ -3388,7 +3550,7 @@ mod tests {
                     "precompile": false,
                     "allowNonModules": true,
                     "requiresModuleSystem": false,
-                    "hasNatives": false
+                    "hasNatives": false, "elabOnlyDefault": false
                 }
             ],
             "exes": [
@@ -3412,7 +3574,7 @@ mod tests {
                         "precompile": false,
                         "allowNonModules": true,
                         "requiresModuleSystem": false,
-                        "hasNatives": false
+                        "hasNatives": false, "elabOnlyDefault": false
                     }
                 },
                 {
@@ -3435,7 +3597,7 @@ mod tests {
                         "precompile": false,
                         "allowNonModules": true,
                         "requiresModuleSystem": false,
-                        "hasNatives": false
+                        "hasNatives": false, "elabOnlyDefault": false
                     }
                 }
             ],
@@ -3575,7 +3737,7 @@ mod tests {
                 "precompile": false,
                 "allowNonModules": true,
                 "requiresModuleSystem": false,
-                "hasNatives": false
+                "hasNatives": false, "elabOnlyDefault": false
             }],
             "exes": [],
             "packages": [{ "baseName": "pkg", "keyName": "pkg", "defaultTargets": ["Lib"], "customTargets": [] }],
@@ -3706,6 +3868,19 @@ mod tests {
             hash: String::new(),
             inputs: Vec::new(),
         }]);
+        // The CLI reloads the run plan to pack dependencies after a streamed build.
+        let module = &mut p1_with_natives.modules[2];
+        module.module = true;
+        module.precompile = true;
+        module.olean = Some("Dep/M.olean".into());
+        module.warnings = vec!["module warning".into()];
+        module.lean_args = vec!["-Dpp.universes=true".into()];
+        module.weak_lean_args = vec!["-Dpp.all=true".into()];
+        module.server_options = Some(serde_json::from_str(r#"[["pp.all", true]]"#).unwrap());
+        module.skip_stock_olean = true;
+        module.cli_defines = vec![("pp.proofs".into(), "false".into())];
+        module.raw_lean = true;
+        module.by_src_owner = true;
         let bin = p1_with_natives.to_bin();
         let rt = Plan::from_bin(&bin).expect("decode binary plan with empty native file fields");
         assert_eq!(
@@ -3713,5 +3888,229 @@ mod tests {
             serde_json::to_vec(&rt).unwrap(),
             "binary plan round-trip must preserve all fields"
         );
+    }
+
+    #[test]
+    fn resolve_targets_from_catalog_captures_headers_dirs_and_kept_for_snapshot_invalidation() {
+        use super::{CatalogResolve, WorkspaceCatalog, resolve_targets_from_catalog};
+        use crate::build::plan_cache;
+        use lean_rt::prims::io::Observed;
+        use std::collections::HashSet;
+
+        let root = std::env::temp_dir().join(format!(
+            "leap-plan-capture-test-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("App")).unwrap();
+        std::fs::create_dir_all(root.join("dep/Dep")).unwrap();
+        std::fs::write(root.join("App/Main.lean"), "import Dep.A\n").unwrap();
+        std::fs::write(root.join("dep/Dep/A.lean"), "def a := 1\n").unwrap();
+        std::fs::write(root.join("dep/Dep/B.lean"), "def b := 2\n").unwrap();
+        std::fs::write(root.join("lakefile.toml"), "name = \"app\"\n").unwrap();
+
+        let catalog: WorkspaceCatalog = serde_json::from_value(serde_json::json!({
+            "root": "app",
+            "rootBaseName": "app",
+            "libs": [
+                {
+                    "name": "App", "pkgBaseName": "app", "pkgKeyName": "app", "pkgPrettyName": "app", "pkgId": "app",
+                    "pkgDir": root.to_str().unwrap(), "srcDir": root.to_str().unwrap(),
+                    "roots": ["App"],
+                    "globs": [{"kind": "submodules", "name": "App"}],
+                    "settings": [], "precompile": false, "allowNonModules": true,
+                    "requiresModuleSystem": false, "hasNatives": false, "elabOnlyDefault": false
+                },
+                {
+                    "name": "Dep", "pkgBaseName": "dep", "pkgKeyName": "dep", "pkgPrettyName": "dep", "pkgId": "dep",
+                    "pkgDir": root.join("dep").to_str().unwrap(), "srcDir": root.join("dep").to_str().unwrap(),
+                    "roots": ["Dep"],
+                    "globs": [{"kind": "submodules", "name": "Dep"}],
+                    "settings": [], "precompile": false, "allowNonModules": true,
+                    "requiresModuleSystem": false, "hasNatives": false, "elabOnlyDefault": false
+                }
+            ],
+            "exes": [],
+            "packages": [
+                {"keyName": "app", "baseName": "app", "defaultTargets": ["App"], "customTargets": []},
+                {"keyName": "dep", "baseName": "dep", "defaultTargets": ["Dep"], "customTargets": []}
+            ],
+            "env": []
+        }))
+        .unwrap();
+
+        let mut base_obs = Observed::default();
+        base_obs.read.insert(root.join("lakefile.toml"));
+        let base_snap = plan_cache::snapshot_value(&base_obs, &[]).unwrap();
+
+        let kept = root.join(".lake/leap/dependencies.txt");
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        let CatalogResolve::Resolved {
+            plan,
+            plan_bytes,
+            mut scanned,
+            listed_dirs,
+            checked_paths,
+            real_paths,
+        } = resolve_targets_from_catalog(&catalog, &[], &kept, &root)
+        else {
+            panic!("expected CatalogResolve::Resolved");
+        };
+
+        // Simulate concurrent edits after resolution and before snapshot persistence:
+        // 1) App/Main.lean adds import Dep.B
+        // 2) App/New.lean is added to the globbed App/ directory
+        // 3) lakefile.toml changes
+        std::fs::write(root.join("App/Main.lean"), "import Dep.A\nimport Dep.B\n").unwrap();
+        std::fs::write(root.join("App/New.lean"), "def n := 3\n").unwrap();
+        std::fs::write(root.join("lakefile.toml"), "name = \"app2\"\n").unwrap();
+
+        let mut obs = base_obs.clone();
+        obs.read.insert(kept.clone());
+        obs.stat.insert(kept.clone());
+        for f in &scanned.files {
+            obs.read.insert(f.clone());
+            obs.real.insert(f.clone());
+        }
+        for d in listed_dirs {
+            obs.listed.insert(d);
+        }
+        for p in checked_paths {
+            obs.stat.insert(p.clone());
+            obs.lstat.insert(p);
+        }
+        for p in real_paths {
+            obs.real.insert(p);
+        }
+        let source_set: HashSet<&std::path::Path> = plan
+            .modules
+            .iter()
+            .map(|m| m.file.as_path())
+            .chain(scanned.files.iter().map(std::path::PathBuf::as_path))
+            .collect();
+        let snap = plan_cache::snapshot_captured(
+            &obs,
+            &source_set,
+            Some(scanned.taken),
+            &mut scanned.captured,
+            Some((&base_obs, &base_snap)),
+            &[],
+        )
+        .unwrap();
+        let entry = root.join(".lake/leap/plans/test-entry");
+        let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
+        assert!(plan_cache::store_snapshot_in_context(&entry, None, &plan_bytes, &obs, &snap));
+
+        // Writing dependencies.txt and refreshing must NOT absorb any of the 3 concurrent edits.
+        std::fs::write(&kept, b"Dep.A\n").unwrap();
+        plan_cache::refresh_file(&entry, &kept, b"Dep.A\n", Some(&plan_hash));
+        assert!(plan_cache::lookup(&entry, &[]).is_none(), "concurrent edits must invalidate");
+
+        // Revert all 3 edits one by one: lookup stays None until all 3 match.
+        std::fs::write(root.join("App/Main.lean"), "import Dep.A\n").unwrap();
+        assert!(plan_cache::lookup(&entry, &[]).is_none(), "App/New.lean and lakefile.toml still differ");
+        std::fs::remove_file(root.join("App/New.lean")).unwrap();
+        assert!(plan_cache::lookup(&entry, &[]).is_none(), "lakefile.toml still differs");
+        std::fs::write(root.join("lakefile.toml"), "name = \"app\"\n").unwrap();
+        assert!(plan_cache::lookup(&entry, &[]).is_some(), "clean state with refreshed dependencies.txt must hit");
+
+        // Changing dependencies.txt content afterwards must invalidate.
+        std::fs::write(&kept, b"Dep.A\nDep.B\n").unwrap();
+        assert!(plan_cache::lookup(&entry, &[]).is_none(), "dependencies.txt content change must invalidate");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_from_meta_uses_kept_text_without_absorbing_concurrent_dependencies_file() {
+        use super::{WorkspaceMeta, resolve_from_meta};
+        use crate::build::plan_cache;
+        use lean_rt::prims::io::Observed;
+        use std::collections::HashSet;
+
+        let root = std::env::temp_dir().join(format!(
+            "leap-meta-kept-race-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("App")).unwrap();
+        std::fs::create_dir_all(root.join(".lake/leap")).unwrap();
+        std::fs::write(root.join("App/Main.lean"), "def mainVal := 1\n").unwrap();
+        let kept = root.join(".lake/leap/dependencies.txt");
+
+        // LakeOptions saw dependencies.txt as missing (keptChecked = true, keptText = null) and emitted no rootModules.
+        // Before Rust runs resolve_from_meta, a concurrent build creates dependencies.txt on disk!
+        std::fs::write(&kept, b"SomeDep\n").unwrap();
+
+        let meta: WorkspaceMeta = serde_json::from_value(serde_json::json!({
+            "root": "app",
+            "rootBaseName": "app",
+            "targets": [],
+            "seedModules": [{
+                "name": "App.Main",
+                "file": root.join("App/Main.lean").to_str().unwrap(),
+                "relFile": "App/Main.lean",
+                "pkgId": "app",
+                "pkgBaseName": "app",
+                "pkgKeyName": "app",
+                "pkgPrettyName": "app",
+                "libName": "App",
+                "settings": [],
+                "precompile": false,
+                "allowNonModules": true,
+                "requiresModuleSystem": false,
+                "hasNatives": false,
+                "elabOnlyDefault": false
+            }],
+            "rootModules": [],
+            "libs": [{
+                "name": "App", "pkgBaseName": "app", "pkgKeyName": "app", "pkgPrettyName": "app", "pkgId": "app",
+                "pkgDir": root.to_str().unwrap(), "srcDir": root.to_str().unwrap(),
+                "roots": ["App"],
+                "globs": [{"kind": "submodules", "name": "App"}],
+                "settings": [], "precompile": false, "allowNonModules": true,
+                "requiresModuleSystem": false, "hasNatives": false, "elabOnlyDefault": false
+            }],
+            "exes": [],
+            "packages": [{"keyName": "app", "baseName": "app", "defaultTargets": ["App"], "customTargets": []}],
+            "env": [],
+            "keptChecked": true,
+            "keptText": null
+        }))
+        .unwrap();
+
+        let (plan, mut scanned) = resolve_from_meta(meta, &kept, &root).unwrap();
+        let plan_bytes = serde_json::to_vec(&plan).unwrap();
+        let mut obs = Observed::default();
+        obs.read.insert(kept.clone());
+        obs.stat.insert(kept.clone());
+        for f in &scanned.files {
+            obs.read.insert(f.clone());
+            obs.real.insert(f.clone());
+        }
+        let sources: HashSet<&std::path::Path> = plan
+            .modules
+            .iter()
+            .map(|m| m.file.as_path())
+            .chain(scanned.files.iter().map(std::path::PathBuf::as_path))
+            .collect();
+        let snap = plan_cache::snapshot_captured(
+            &obs,
+            &sources,
+            Some(scanned.taken),
+            &mut scanned.captured,
+            None,
+            &[],
+        )
+        .unwrap();
+        let entry = root.join(".lake/leap/plans/test-kept-race");
+        assert!(plan_cache::store_snapshot_in_context(&entry, None, &plan_bytes, &obs, &snap));
+
+        // Snapshot recorded Missing for dependencies.txt (matching LakeOptions), so lookup against the concurrent file must miss!
+        assert!(
+            plan_cache::lookup(&entry, &[]).is_none(),
+            "concurrent dependencies.txt creation between LakeOptions and resolve_from_meta must invalidate"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

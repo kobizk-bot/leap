@@ -5,6 +5,7 @@ use super::module_data::ModuleData;
 use super::driver::Cx;
 use super::layout::Layout;
 use crate::artifact::{Artifact, Section};
+use crate::kernel::worker::RequestError;
 use crate::modules::Exported;
 use crate::name::Name;
 use crate::parse::state::Module;
@@ -484,8 +485,10 @@ fn install_prefetched_artifact_timed(
         if is_zygote && !meta.kernel_deferred.is_empty() {
             flush_deferred_kernel_in(meta, &cx.artifacts);
         }
-        if !super::recovery::in_lane() {
-            let _ = meta.with_live_kernel(|_| Ok(()));
+        if is_zygote {
+            // Recover a lost import before starting the repack. A refusal stays
+            // recorded on the worker and is returned by begin_module.
+            let _ = meta.with_live_kernel(|kernel| kernel.flush_imports());
         }
         let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(&meta.st, first_env).partition(|c| !c.unsafe_);
         added.extend(unsafe_defs);
@@ -500,19 +503,32 @@ fn install_prefetched_artifact_timed(
             let res = kernel.begin_module(mapped)
                 .and_then(|()| {
                     kernel.check_stand_in(&meta.st, &meta.env, &added, &crate::kernel::worker::Limits::NONE)
-                        .map_err(|e| e.message)
+                        .map_err(|e| RequestError::Refused(e.message))
                 })
                 .and_then(|()| kernel.commit_module(provenance));
-            if res.is_err() {
-                let _ = kernel.rollback_module();
+            match res {
+                Err(RequestError::Refused(reason)) => match kernel.rollback_module() {
+                    Ok(()) => Err(RequestError::Refused(reason)),
+                    Err(err) => Err(RequestError::Irreversible(format!("{reason} (kernel rollback failed: {err})"))),
+                },
+                other => other,
             }
-            res
         });
         let (new_kernel_hash, new_kernel_bytes) = match checked {
             Some(Ok(repacked)) => repacked,
             other => {
                 if let Some(Err(err)) = other {
-                    eprintln!("{module}: kernel repack failed, rebuilding from source: {err}");
+                    let reason = match err {
+                        RequestError::Refused(reason) => reason,
+                        RequestError::Irreversible(reason) => {
+                            // A lane must be replaced by its supervisor. The zygote can restore
+                            // the accepted imports on a fresh kernel before retrying from source.
+                            if !is_zygote { panic!("{module}: irreversible kernel repack failure: {reason}"); }
+                            let _ = meta.with_live_kernel(|_| Ok(()));
+                            reason
+                        }
+                    };
+                    eprintln!("{module}: kernel repack failed, rebuilding from source: {reason}");
                 }
                 cx.artifacts.truncate_partial_axioms(prev_partial_axioms);
                 super::driver::forget_since(&mut cx.e.m, first_env);

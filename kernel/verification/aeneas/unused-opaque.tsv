@@ -8,4 +8,6 @@ fun	leap_kernel::ingest::blocks::{impl}	ingest.blocksT0read_innerclosure
 fun	leap_kernel::parse::{impl}::fast_lines_block	parse.Input.fast_lines_block
 fun	leap_kernel::parse::{impl}::fast_line_other	parse.Input.fast_line_other
 fun	leap_kernel::snapshot::path	snapshot.path
+fun	leap_kernel::limits::CONFIG	limits.CONFIG
+fun	leap_kernel::limits::configure	limits.configure
 fun	leap_kernel::limits::with_limits	limits.with_limits

@@ -1172,16 +1172,40 @@ theorem binder_failure_fields {en out : nbe.Engine} {dom : nbe.V} {f : nbe.Fail}
 
 theorem fresh_store_fields {en out : nbe.Engine} {depth : U32} {dom v : nbe.V}
     (h : nbe.Engine.fresh en depth dom = .ok (v, out)) :
-    ∃ s', out = { en with s := s' } ∧
+    ∃ s' frame, out = { en with s := s', region := frame } ∧
       (StoreNamesOK en.s en.env.names → StoreNamesOK s' en.env.names) := by
   unfold nbe.Engine.fresh at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨b, -, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨o, -, h⟩ := bind_eq_ok h
+    cases o with
+    | some _ =>
+      cases Result.ok_injective h
+      exact ⟨_, _, rfl, id⟩
+    | none =>
+      obtain ⟨⟨_, pushed⟩, hpush, h⟩ := bind_eq_ok h
+      unfold nbe.Engine.push at hpush
+      obtain ⟨_, -, hpush⟩ := bind_eq_ok hpush
+      obtain ⟨slot, hslot, hpush⟩ := bind_eq_ok hpush
+      obtain ⟨_, hvals, hpush⟩ := bind_eq_ok hpush
+      cases Result.ok_injective hpush
+      unfold nbe.Slot.new at hslot
+      cases Result.ok_injective hslot
+      obtain ⟨_, ins, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      unfold nbe.region.Engine.insert_var at ins
+      obtain ⟨⟨o, back⟩, -, ins⟩ := bind_eq_ok ins
+      cases o <;> obtain ⟨_, -, ins⟩ := bind_eq_ok ins <;> cases Result.ok_injective ins <;>
+        exact ⟨_, _, rfl, fun hs => by
+          have hs' := hs.pushVal (by trivial) hvals
+          exact ⟨hs'.lvlNames, hs'.valNames⟩⟩
   obtain ⟨⟨probe, table⟩, -, h⟩ := bind_eq_ok h
   cases probe with
   | Found _ =>
     cases Result.ok_injective h
-    exact ⟨_, rfl, fun hs => ⟨hs.lvlNames, hs.valNames⟩⟩
+    exact ⟨_, _, rfl, fun hs => ⟨hs.lvlNames, hs.valNames⟩⟩
   | Vacant _ =>
     obtain ⟨⟨_, pushed⟩, hpush, h⟩ := bind_eq_ok h
     unfold nbe.Engine.push at hpush
@@ -1193,7 +1217,7 @@ theorem fresh_store_fields {en out : nbe.Engine} {depth : U32} {dom v : nbe.V}
     cases Result.ok_injective hslot
     obtain ⟨_, -, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨_, rfl, fun hs => by
+    exact ⟨_, _, rfl, fun hs => by
       have hs' := hs.pushVal (by trivial) hvals
       exact ⟨hs'.lvlNames, hs'.valNames⟩⟩
 
@@ -1218,8 +1242,9 @@ private theorem binderFailureNames {rows : U32 → Option env.Decl} {en out : nb
 private theorem freshNames {rows : U32 → Option env.Decl} {en out : nbe.Engine}
     {depth : U32} {dom v : nbe.V} (hp : EngineNamesOK rows en)
     (h : nbe.Engine.fresh en depth dom = .ok (v, out)) : EngineNamesOK rows out := by
-  obtain ⟨s', rfl, hs⟩ := fresh_store_fields h
-  exact hp.withStore (hs hp.storeNames)
+  obtain ⟨s', frame, rfl, hs⟩ := fresh_store_fields h
+  exact ⟨hp.tNames, hs hp.storeNames, hp.envRows, hp.envNames, hp.keys, hp.known, hp.ctxNames,
+    hp.params, hp.failureNames⟩
 
 theorem viewValNames {en : nbe.Engine} {view : nbe.View} {v : nbe.V} {val : nbe.Val}
     (hs : StoreNamesOK en.s en.env.names)
@@ -1262,10 +1287,20 @@ private theorem lamDomainNames {rows : U32 → Option env.Decl} {en out : nbe.En
         cases Result.ok_injective h
         exact hp1
       | Ok _ =>
-        obtain ⟨_, _, h⟩ := bind_eq_ok h
-        obtain ⟨⟨_, _⟩, hmut, h⟩ := bind_eq_ok h
+        obtain ⟨_, hd, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        exact hp1.withStore (hp1.storeNames.updateVal hmut rfl)
+        unfold nbe.region.Engine.set_domain at hd
+        split at hd <;> obtain ⟨_, -, hd⟩ := bind_eq_ok hd
+        · obtain ⟨⟨_, _⟩, hmut, hd⟩ := bind_eq_ok hd
+          cases Result.ok_injective hd
+          exact hp1.withStore (hp1.storeNames.updateVal hmut rfl)
+        · split at hd
+          · cases Result.ok_injective hd
+            exact hp1
+          · obtain ⟨_, -, hd⟩ := bind_eq_ok hd
+            obtain ⟨⟨_, _⟩, hmut, hd⟩ := bind_eq_ok hd
+            cases Result.ok_injective hd
+            exact hp1.withStore (hp1.storeNames.updateVal hmut rfl)
   · cases Result.ok_injective h
     change out = en at handoff
     rw [handoff]
@@ -1708,12 +1743,18 @@ private theorem exactVarsLoopNames (self : nbe.Engine) (t : term.Terms) (ev : en
     (c : synthetic.Context) (v : alloc.vec.Vec U32)
     (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
     (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
+    (k : nbe.Known) (cf : limits.Config) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
     (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i4 : U32)
-    (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
+    (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+    (threshold : Usize)
+    (region : Option nbe.region.RegionFrame)
+    (fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (o2 : Option U32) (b4 : Bool)
     (o3 : Option nbe.Failure) (e : U32) :
-    ∀ todo store out, nbe.Engine.exact_vars_loop0 self todo t ev c store v v1 v2 t1 t2 v3 i b k o b1
-      n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 e = .ok out →
+    ∀ todo store out, nbe.Engine.exact_vars_loop0 self todo t ev c store v v1 v2 t1 t2 v3 i b k cf o b1
+      n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 e = .ok out →
       out.vals = store.vals ∧ out.u = store.u := by
   partial_induct nbe.Engine.exact_vars_loop0
   intro loop ih todo store out h
@@ -1757,7 +1798,7 @@ private theorem exactVarsDiagPhys {rows : U32 → Option env.Decl} {en out : nbe
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨next, call, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    obtain ⟨vals, levels⟩ := exactVarsLoopNames _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+    obtain ⟨vals, levels⟩ := exactVarsLoopNames _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
       _ _ _ _ call
     exact ⟨⟨ht, hp.names.withStore ⟨levels.symm ▸ hp.names.storeNames.lvlNames,
       vals.symm ▸ hp.names.storeNames.valNames⟩⟩, hpre, rfl⟩
@@ -3496,15 +3537,21 @@ private theorem bind_loop0_terms_frame_aux (self : check.Checker) (e : env.Envir
     (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
     (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
     (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
+    (k : nbe.Known) (cf : limits.Config) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
     (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
-    (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
+    (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+    (threshold : Usize)
+    (region : Option nbe.region.RegionFrame)
+    (fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (o2 : Option U32) (b4 : Bool)
     (o3 : Option nbe.Failure) (o4 : Option inductive.Gadgets) (lambda : Bool)
     (first last first1 last1 lo : U32) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
-      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
-        i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = Result.ok out →
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 threshold region fps keys closures o2 b4 o3 o4 body lambda first last first1 last1 lo = Result.ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope ∧
       (∀ {names}, TermNamesIn t names → TermNamesIn out.1 names) := by
@@ -3556,16 +3603,16 @@ check.Checker.bind_loop0`, step by step as `Check.bind_loop0_ok` (`Check/Bind.le
 `v1`), in range by `hloc` carried along the prefix (`termLen_le_of_prefix`);
 `terms_abstract_range_terms_frame` and `terms_node_terms_frame`. -/
 theorem checker_bind_loop0_terms_frame (self : check.Checker) :
-    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4 body lambda
+    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 threshold region fps keys closures o2 b4 o3 o4 body lambda
       first last first1 last1 lo (out : term.Terms × U32),
-      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
-        i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = .ok out →
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 threshold region fps keys closures o2 b4 o3 o4 body lambda first last first1 last1 lo = .ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
-  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4
+  intro iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 threshold region fps keys closures o2 b4 o3 o4
     body lambda first last first1 last1 lo out h ht hloc hbody
-  obtain ⟨post, hpre, bound, _⟩ := bind_loop0_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
-    i5 v4 o2 b4 o3 o4 lambda first last first1 last1 lo iter t body out h ht hloc hbody
+  obtain ⟨post, hpre, bound, _⟩ := bind_loop0_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
+    i5 v4 threshold region fps keys closures o2 b4 o3 o4 lambda first last first1 last1 lo iter t body out h ht hloc hbody
   exact ⟨post, hpre, bound⟩
 
 /-- The `Checker::bind` variable loop keeps `TermsPhysOK`, the prefix and the body's bound, in the
@@ -3574,14 +3621,20 @@ private theorem bind_loop1_terms_frame_aux (self : check.Checker) (e : env.Envir
     (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
     (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
     (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
+    (k : nbe.Known) (cf : limits.Config) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
     (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
-    (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
+    (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+    (threshold : Usize)
+    (region : Option nbe.region.RegionFrame)
+    (fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (o2 : Option U32) (b4 : Bool)
     (o3 : Option nbe.Failure) (lambda : Bool) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
-      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
-        i5 v4 o2 b4 o3 body lambda = Result.ok out →
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 threshold region fps keys closures o2 b4 o3 body lambda = Result.ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       (∀ x ∈ iter.iter.slice.val, x.val < termLen t.scope) →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope ∧
@@ -3659,17 +3712,17 @@ check.Checker.bind_loop1`, step by step as `Check.bind_loop1_ok` (`Check/Bind.le
 `view_node` reads a cell; `terms_abstract_free_terms_frame` and `terms_node_terms_frame`, local types
 from `hloc` as in `checker_bind_loop0_terms_frame`. -/
 theorem checker_bind_loop1_terms_frame (self : check.Checker) :
-    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body lambda
+    ∀ iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 threshold region fps keys closures o2 b4 o3 body lambda
       (out : term.Terms × U32),
-      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
-        i5 v4 o2 b4 o3 body lambda = .ok out →
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
+        i5 v4 threshold region fps keys closures o2 b4 o3 body lambda = .ok out →
       TermsPhysOK t → LocalsIn v1 t.scope → body.val < termLen t.scope →
       (∀ x ∈ iter.iter.slice.val, x.val < termLen t.scope) →
       TermsPhysOK out.1 ∧ TermsPrefix t out.1 ∧ out.2.val < termLen out.1.scope := by
-  intro iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 body lambda
+  intro iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 threshold region fps keys closures o2 b4 o3 body lambda
     out h ht hloc hbody hvars
-  obtain ⟨post, hpre, bound, _⟩ := bind_loop1_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
-    i5 v4 o2 b4 o3 lambda iter t body out h ht hloc hbody hvars
+  obtain ⟨post, hpre, bound, _⟩ := bind_loop1_terms_frame_aux self e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
+    i5 v4 threshold region fps keys closures o2 b4 o3 lambda iter t body out h ht hloc hbody hvars
   exact ⟨post, hpre, bound⟩
 
 open Lean Elab Tactic Meta in
@@ -3702,7 +3755,7 @@ theorem checker_bind_frame {ck ck' : check.Checker}
        name_bind_call hr for check.Checker.bind_loop0
        obtain ⟨ht, hpre, hbound⟩ := terms_abstract_range_terms_frame hp.terms hbody ha
        have hloc := (hp.withTerms ht hpre).locals
-       obtain ⟨ht', hpre', hbound', keep⟩ := bind_loop0_terms_frame_aux ck
+       obtain ⟨ht', hpre', hbound', keep⟩ := bind_loop0_terms_frame_aux ck _ _ _ _ _ _
          _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
          hr ht hloc hbound
        cases Result.ok_injective h
@@ -3715,7 +3768,7 @@ theorem checker_bind_frame {ck ck' : check.Checker}
        simp only [core.slice.Slice.iter] at hi
        cases Result.ok_injective hi
        cases Result.ok_injective hrev
-       obtain ⟨ht, hpre, hbound, keep⟩ := bind_loop1_terms_frame_aux ck
+       obtain ⟨ht, hpre, hbound, keep⟩ := bind_loop1_terms_frame_aux ck _ _ _ _ _ _
          _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
          hr hp.terms hp.locals hbody hvars
        exact ⟨hp.withTerms ht hpre, hpre, rfl, hbound, keep⟩)
@@ -4247,10 +4300,10 @@ theorem storePhysOK_for_context {st st' : nbe.Store} {ctx : synthetic.Context}
   exact storePhysOK_congr (st := base) rfl rfl rfl hbase
 
 /-- The fields of a fresh engine that the physical invariants read. -/
-private theorem engine_new_fields {t : term.Terms} {frozen : Option term.Frozen}
+private theorem engine_new_fields {cfg : limits.Config} {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {params : alloc.vec.Vec U32} {u p : Bool} {en : nbe.Engine}
-    (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
+    (hcall : nbe.Engine.new cfg t frozen ev ctx st params u p = .ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ en.params = params ∧ en.s.vals = st.vals ∧
       en.s.u = st.u ∧ en.s.locals = st.locals ∧ en.locals.val = [] ∧ en.failure = none ∧
       nbe.Known.new ev ctx = .ok en.known ∧
@@ -4298,7 +4351,7 @@ private theorem engine_new_fields {t : term.Terms} {frozen : Option term.Frozen}
   obtain ⟨s5, hs5, hk⟩ := bind_eq_ok hk
   obtain ⟨s6, hs6, hk⟩ := bind_eq_ok hk
   obtain ⟨s7, hs7, hk⟩ := bind_eq_ok hk
-  iterate 8 obtain ⟨_, _, hk⟩ := bind_eq_ok hk
+  iterate 11 obtain ⟨_, _, hk⟩ := bind_eq_ok hk
   cases Result.ok_injective hk
   subst hf1 he2 hc2
   have hs3' : s3.vals = s2.vals ∧ s3.u = s2.u ∧ s3.locals = s2.locals := by
@@ -4355,14 +4408,14 @@ private theorem frozen_prefix {t₀ t : term.Terms} {fz : term.Frozen} (hw₀ : 
 
 /-- Name-blind `Engine::new`: establishes `EngineTermsPhysOK` from `TermsPhysOK` and `StoreTermsIn`
 alone (zero `TermNamesIn` premise). -/
-theorem engine_new_terms_phys_ok {t : term.Terms}
+theorem engine_new_terms_phys_ok {cfg : limits.Config} {t : term.Terms}
     {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {params : alloc.vec.Vec U32} {u p : Bool} {en : nbe.Engine}
     (ht : TermsPhysOK t) (hst : StoreTermsIn st t.scope)
     (hfz : ∀ fz, frozen = some fz →
       ∃ t₀, TermStoreWF t₀.scope ∧ TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
-    (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
+    (hcall : nbe.Engine.new cfg t frozen ev ctx st params u p = .ok en) :
     EngineTermsPhysOK en := by
   obtain ⟨ht', -, -, -, hv, -, hlo, hl, hf, -, hnone, hsome⟩ := engine_new_fields hcall
   refine ⟨by rw [ht']; exact ht, ⟨fun i slot hi => ?_, fun i li hi => ?_⟩, fun q hq => ?_, ?_,
@@ -4387,11 +4440,11 @@ theorem engine_new_terms_phys_ok {t : term.Terms}
 Route: move below `engine_new_terms_phys_ok`. `Store::new_local_context` changes only `insts` and
 `context`, so `StoreTermsIn` is kept (unfold `StoreTermsIn`); `engine_new_terms_phys_ok` with
 `frozen = none`; `Engine::new` stores `t` and `ev` (unfold). -/
-theorem checker_with_safety_terms_phys_ok {t : term.Terms} {ev : env.Environment}
+theorem checker_with_safety_terms_phys_ok {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
     {u : Bool} {ck : check.Checker}
     (ht : TermsPhysOK t) (hst : StoreTermsIn st t.scope)
-    (hcall : check.Checker.with_safety t ev ctx st params u = .ok ck) :
+    (hcall : check.Checker.with_safety cfg t ev ctx st params u = .ok ck) :
     EngineTermsPhysOK ck.en ∧ ck.en.t = t ∧ ck.en.env = ev := by
   unfold check.Checker.with_safety at hcall
   obtain ⟨store1, hnl, hcall⟩ := bind_eq_ok hcall
@@ -4462,7 +4515,7 @@ private theorem live_known_names {ev : env.Environment} {k : nbe.Known} (hk : Na
 /-- `Engine::new` establishes `EnginePhysOK` on both main-thread inputs (`base_len = 0`) and
 worker forks (`base_len > 0`) whenever the input terms, environment, context, store, and
 parameter names satisfy the physical bounds. -/
-theorem engine_new_phys_ok {rows : U32 → Option env.Decl}
+theorem engine_new_phys_ok {cfg : limits.Config} {rows : U32 → Option env.Decl}
     {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {params : alloc.vec.Vec U32} {u p : Bool} {en : nbe.Engine}
@@ -4473,7 +4526,7 @@ theorem engine_new_phys_ok {rows : U32 → Option env.Decl}
     (hparams : ∀ x ∈ params.val, x.val < arenaLen ev.names)
     (hfz : ∀ fz, frozen = some fz →
       ∃ t₀, TermStoreWF t₀.scope ∧ TermsPrefix t₀ t ∧ term.Terms.frozen t₀ = .ok fz)
-    (hcall : nbe.Engine.new t frozen ev ctx st params u p = .ok en) :
+    (hcall : nbe.Engine.new cfg t frozen ev ctx st params u p = .ok en) :
     EnginePhysOK rows en := by
   obtain ⟨ht', he', hc', hpar, hv, hu, hlo, -, hf, hkn, -, -⟩ := engine_new_fields hcall
   refine ⟨engine_new_terms_phys_ok ht hst.termsIn hfz hcall, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩

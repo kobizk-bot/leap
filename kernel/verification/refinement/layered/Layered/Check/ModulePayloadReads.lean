@@ -26,18 +26,18 @@ inductive DeclarationReads
 
 -- Use the same extracted function at the decode boundary to retain all of its
 -- group-specific checks, including successful mutual reconsideration.
-private theorem block_payload_loop {block : parse.artifact.decls.BlockReader} {input : parse.Input}
+private theorem block_payload_loop {cfg : limits.Config} {block : parse.artifact.decls.BlockReader} {input : parse.Input}
     {group : parse.artifact.decls.Group} {size start : Usize} {out : parse.Input}
     {tail : parse.artifact.wire.Reader} :
     ∀ index reader declarations,
       index.val ≤ size.val →
-      parse.artifact.decls.BlockReader.read_block_loop0 block block.block input reader group size start
+      readBlockLoop0At cfg block block.block input reader group size start
         declarations index = Result.ok (.Ok (), out, tail) →
       ∃ (decoded : List env.Decl) (after : parse.artifact.wire.Reader) (complete : alloc.vec.Vec env.Decl),
         decoded.length = size.val - index.val ∧
         DeclarationReads block input group start index reader decoded after ∧
         complete.val = declarations.val ++ decoded ∧
-        parse.artifact.decls.BlockReader.read_block_loop0 block block.block input after group size start
+        readBlockLoop0At cfg block block.block input after group size start
           complete size = Result.ok (.Ok (), out, tail) := by
   intro index reader declarations within
   generalize measured : size.val - index.val = remaining
@@ -46,7 +46,7 @@ private theorem block_payload_loop {block : parse.artifact.decls.BlockReader} {i
     intro call
     by_cases more : index.val < size.val
     · have hstep := call
-      rw [parse.artifact.decls.BlockReader.read_block_loop0.eq_def] at hstep
+      rw [readBlockLoop0At.eq_def] at hstep
       have test : index < size := more
       simp only [test, ↓reduceIte, lift, bind_ok] at hstep
       obtain ⟨⟨status, middle⟩, read, hstep⟩ := bind_eq_ok hstep
@@ -68,14 +68,14 @@ private theorem block_payload_loop {block : parse.artifact.decls.BlockReader} {i
 
 /-- Successful replay reads a complete block before publishing any member from
 that block. The following phase receives the ordered list returned by those reads. -/
-theorem read_block_payloads {block : parse.artifact.decls.BlockReader}
+theorem read_block_payloads {cfg : limits.Config} {block : parse.artifact.decls.BlockReader}
     {input output : parse.Input} {group : parse.artifact.decls.Group} {size start : Usize}
     {reader tail : parse.artifact.wire.Reader}
-    (call : block.read_block input reader group size start = Result.ok (.Ok (), output, tail)) :
+    (call : readBlockAt cfg block input reader group size start = Result.ok (.Ok (), output, tail)) :
     ∃ (decoded : List env.Decl) (after : parse.artifact.wire.Reader) (complete : alloc.vec.Vec env.Decl),
       decoded.length = size.val ∧ DeclarationReads block input group start 0#usize reader decoded after ∧
       complete.val = decoded ∧
-      parse.artifact.decls.BlockReader.read_block_loop0 block block.block input after group size start
+      readBlockLoop0At cfg block block.block input after group size start
         complete size = Result.ok (.Ok (), output, tail) := by
   obtain ⟨decoded, after, complete, len, trace, members, finished⟩ :=
     block_payload_loop 0#usize reader (alloc.vec.Vec.new env.Decl) (by scalar_tac) call
@@ -85,13 +85,13 @@ theorem read_block_payloads {block : parse.artifact.decls.BlockReader}
 
 /-- Per-block declaration traces at the exact input and output of each
 successful publication in the receiver. -/
-inductive PayloadBlocksRead (imports : Slice parse.artifact.InstalledRows)
+inductive PayloadBlocksRead (cfgAt : Std.Usize → limits.Config) (imports : Slice parse.artifact.InstalledRows)
     (needs : Slice parse.artifact.arena.Needs) (rows : parse.artifact.arena.Rows)
     (directory : parse.artifact.decls.Directory) :
     Usize → Usize → parse.Input → parse.artifact.wire.Reader → List (List env.Decl) →
     parse.Input → parse.artifact.wire.Reader → Prop
   | nil {index block input reader} :
-    PayloadBlocksRead imports needs rows directory index block input reader ([] : List _) input reader
+    PayloadBlocksRead cfgAt imports needs rows directory index block input reader ([] : List _) input reader
   | cons {index block input reader group size ordinal decoded after complete
       next middle rest out tail}
       (groupAt : alloc.vec.Vec.index
@@ -103,30 +103,30 @@ inductive PayloadBlocksRead (imports : Slice parse.artifact.InstalledRows)
       (read : DeclarationReads ⟨imports, rows, needs, directory, ordinal⟩
         input group index 0#usize reader decoded after)
       (decodedAt : complete.val = decoded)
-      (publication : parse.artifact.decls.BlockReader.read_block_loop0
+      (publication : readBlockLoop0At (cfgAt block)
         ⟨imports, rows, needs, directory, ordinal⟩ ordinal input after group size index complete size =
         Result.ok (.Ok (), next, middle))
-      (call : parse.artifact.decls.BlockReader.read_block ⟨imports, rows, needs, directory, ordinal⟩
+      (call : readBlockAt (cfgAt block) ⟨imports, rows, needs, directory, ordinal⟩
         input reader group size index = Result.ok (.Ok (), next, middle))
-      (following : PayloadBlocksRead imports needs rows directory (index.wrapping_add size)
+      (following : PayloadBlocksRead cfgAt imports needs rows directory (index.wrapping_add size)
         (block.wrapping_add 1#usize) next middle rest out tail) :
-    PayloadBlocksRead imports needs rows directory index block input reader (decoded :: rest) out tail
+    PayloadBlocksRead cfgAt imports needs rows directory index block input reader (decoded :: rest) out tail
 
-private theorem read_payload_blocks_loop
+private theorem read_payload_blocks_loop {cfgAt : Std.Usize → limits.Config}
     (imports : Slice parse.artifact.InstalledRows) (needs : Slice parse.artifact.arena.Needs)
     (rows : parse.artifact.arena.Rows) (directory : parse.artifact.decls.Directory)
     (out : parse.Input) (tail : parse.artifact.wire.Reader) :
     ∀ index block input reader,
-      parse.artifact.decls.read_blocks_loop imports needs input reader rows directory index block =
+      readBlocksLoopAt cfgAt imports needs input reader rows directory index block =
         Result.ok (.Ok (), out, tail) →
       ∃ declarations, declarations.length = directory.groups.val.length - block.val ∧
-        PayloadBlocksRead imports needs rows directory index block input reader declarations out tail := by
+        PayloadBlocksRead cfgAt imports needs rows directory index block input reader declarations out tail := by
   intro index block input reader
   generalize measured : directory.groups.val.length - block.val = remaining
   induction remaining using Nat.strong_induction_on generalizing index block input reader with
   | ind remaining ih =>
     intro call
-    rw [parse.artifact.decls.read_blocks_loop] at call
+    rw [readBlocksLoopAt] at call
     split at call
     · rename_i more
       simp only [lift, bind_ok] at call
@@ -155,13 +155,13 @@ private theorem read_payload_blocks_loop
 
 /-- An accepted section supplies the ordered payload reads and the exact
 publication call for every directory block. -/
-theorem read_blocks_payloads {imports : Slice parse.artifact.InstalledRows} {needs : Slice parse.artifact.arena.Needs}
+theorem read_blocks_payloads {cfgAt : Std.Usize → limits.Config} {imports : Slice parse.artifact.InstalledRows} {needs : Slice parse.artifact.arena.Needs}
     {rows : parse.artifact.arena.Rows} {directory : parse.artifact.decls.Directory}
     {input output : parse.Input} {reader tail : parse.artifact.wire.Reader}
-    (call : parse.artifact.decls.read_blocks input reader imports rows directory needs =
+    (call : readBlocksAt cfgAt input reader imports rows directory needs =
       Result.ok (.Ok (), output, tail)) :
     ∃ declarations, declarations.length = directory.groups.val.length ∧
-      PayloadBlocksRead imports needs rows directory 0#usize 0#usize input reader declarations output tail := by
+      PayloadBlocksRead cfgAt imports needs rows directory 0#usize 0#usize input reader declarations output tail := by
   obtain ⟨declarations, len, trace⟩ :=
     read_payload_blocks_loop imports needs rows directory output tail 0#usize 0#usize input reader call
   exact ⟨declarations, by simpa only [show (0#usize : Usize).val = 0 from rfl, Nat.sub_zero] using len, trace⟩
@@ -214,8 +214,8 @@ private theorem DeclarationReads.partial_definitions {block input group start in
       exact shape partialFlag
     · exact ih row earlier partialFlag
 
-theorem PayloadBlocksRead.partial_definitions {imports needs rows directory index block input reader decoded output tail}
-    (trace : PayloadBlocksRead imports needs rows directory index block input reader decoded output tail) :
+theorem PayloadBlocksRead.partial_definitions {cfgAt : Std.Usize → limits.Config} {imports needs rows directory index block input reader decoded output tail}
+    (trace : PayloadBlocksRead cfgAt imports needs rows directory index block input reader decoded output tail) :
     ∀ row ∈ decoded.flatten, row.«partial» = true → ∃ value hints, row.kind = .Definition value hints := by
   induction trace with
   | nil => simp
@@ -225,8 +225,8 @@ theorem PayloadBlocksRead.partial_definitions {imports needs rows directory inde
     · exact read.partial_definitions row head partialFlag
     · exact ih row rest partialFlag
 
-theorem PayloadBlocksRead.key_at {imports needs rows directory index block input reader decoded output tail}
-    (trace : PayloadBlocksRead imports needs rows directory index block input reader decoded output tail)
+theorem PayloadBlocksRead.key_at {cfgAt : Std.Usize → limits.Config} {imports needs rows directory index block input reader decoded output tail}
+    (trace : PayloadBlocksRead cfgAt imports needs rows directory index block input reader decoded output tail)
     {i : Nat} {row : env.Decl} (atRow : decoded.flatten[i]? = some row)
     (bound : index.val + i < Usize.max) :
     rows.declarations.val[index.val + i]? = some row.name := by
@@ -246,8 +246,8 @@ theorem PayloadBlocksRead.key_at {imports needs rows directory index block input
       have flat : (index.wrapping_add size).val + (i - decoded.length) = index.val + i := by omega
       rwa [flat] at nextKey
 
-private theorem PayloadBlocksRead.sizes {imports needs rows directory index block input reader decoded output tail}
-    (trace : PayloadBlocksRead imports needs rows directory index block input reader decoded output tail)
+private theorem PayloadBlocksRead.sizes {cfgAt : Std.Usize → limits.Config} {imports needs rows directory index block input reader decoded output tail}
+    (trace : PayloadBlocksRead cfgAt imports needs rows directory index block input reader decoded output tail)
     (len : decoded.length = directory.groups.val.length - block.val)
     (sizes : directory.sizes.val.length = directory.groups.val.length) :
     decoded.map List.length = (directory.sizes.val.drop block.val).map UScalar.val := by
@@ -306,7 +306,7 @@ private theorem ReplayBinds.payload_order_of_columns
     (aligned : DirectoryMembersAligned blocks)
     (columns : DirectoryColumns emptyDirectory call.directory call.tables call.dirRows blocks) :
     ∃ declarations : List (List env.Decl),
-      PayloadBlocksRead call.imported.deref call.needs.deref rows call.directory
+      PayloadBlocksRead call.cfgAt call.imported.deref call.needs.deref rows call.directory
         0#usize 0#usize call.afterTerms call.termsTail declarations after call.finalTail ∧
       declarations.flatten.map (·.name) = rows.declarations.val ∧
       declarations.map List.length = blocks.map (fun b => b.size.val) ∧
@@ -342,7 +342,7 @@ theorem ReplayBinds.payload_order
     {rows : parse.artifact.arena.Rows} {addresses : alloc.vec.Vec (Array U8 32#usize × U32)}
     (call : ReplayBinds before after reader arg tag rows addresses) :
     ∃ declarations : List (List env.Decl),
-      PayloadBlocksRead call.imported.deref call.needs.deref rows call.directory
+      PayloadBlocksRead call.cfgAt call.imported.deref call.needs.deref rows call.directory
         0#usize 0#usize call.afterTerms call.termsTail declarations after call.finalTail ∧
       declarations.flatten.map (·.name) = rows.declarations.val := by
   obtain ⟨_, _, _, aligned, columns, _, _, _⟩ := directory_placement call.readDirectory
@@ -373,8 +373,8 @@ private theorem forall₂_append_of {α β : Type} {R : α → β → Prop} {a�
   | nil => exact h₂
   | cons h _ ih => exact .cons h ih
 
-theorem PayloadBlocksRead.decoded {imports needs rows directory index block input reader declarations output tail}
-    (trace : PayloadBlocksRead imports needs rows directory index block input reader declarations output tail) :
+theorem PayloadBlocksRead.decoded {cfgAt : Std.Usize → limits.Config} {imports needs rows directory index block input reader declarations output tail}
+    (trace : PayloadBlocksRead cfgAt imports needs rows directory index block input reader declarations output tail) :
     ∃ (records : List (PayloadRec × env.Decl)),
       records.map Prod.snd = declarations.flatten ∧
       reads (readMany declarations.flatten.length readPayload) (remainingBytes reader)

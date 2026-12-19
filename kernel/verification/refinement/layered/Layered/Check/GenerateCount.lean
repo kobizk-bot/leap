@@ -208,11 +208,11 @@ theorem install_rules_loop_count :
 
 /-- An accepted `generate_inner` grows the declaration count by its formers (one per `(former, index level)` pair),
 its constructors and its generated recursors. -/
-theorem generate_inner_decl_count {inp out : parse.Input} {checks checksOut : nbe.Store}
+theorem generate_inner_decl_count {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {names : Slice U32}
     {decls : alloc.vec.Vec env.Decl} {recursive reflexive : Bool} {result : U32} {indexLevels : alloc.vec.Vec U32}
     {rows : U32 → Option env.Decl}
-    (run : inductive.generate_inner inp checks inds ctors names =
+    (run : inductive.generate_inner inp cfg checks inds ctors names =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut))
     (table : EnvRows inp.env rows) :
     DeclCountGrowth inp.env out.env

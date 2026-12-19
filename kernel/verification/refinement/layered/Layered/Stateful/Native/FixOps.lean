@@ -9318,6 +9318,15 @@ private theorem v_bits_step_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layer
     hpropIf _ 0 (.inl (schemaConstArity_mono (fun j z hz => hx12_13.cells j.val z hz) hscDec11)),
     hpropIf _ 0 (.inr (.inr (schemaConstArity_mono (fun j z hz => hx13'.cells j.val z hz) hscPrf12)))⟩
 
+private theorem bits_arr_idx {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
+    (h : Array.index_usize a i = Result.ok x) : a.val[i.val]? = some x := by
+  unfold Array.index_usize at h
+  split at h <;> simp_all
+
+private theorem boolArgumentBounds {x y : U32} {n : Nat} (hx : x.val < n) (hy : y.val < n) :
+    ∀ z ∈ [x, y], z.val < n := by
+  simp [hx, hy]
+
 private theorem v_bits_right_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
@@ -9342,10 +9351,10 @@ private theorem v_bits_right_rawP {v w : native.Verifier} {G : Ghost} {Δ : Laye
   obtain ⟨m', hmI, hcall2⟩ := body_bind_lift_ok hcall1
   obtain ⟨r', hrI, hcall3⟩ := body_bind_lift_ok hcall2
   obtain ⟨h', hhI, hcall4⟩ := body_bind_lift_ok hcall3
-  have hnEq : n' = n := (by simpa [Array.index_usize, Array.make] using hnI : n = n').symm
-  have hmEq : m' = m := (by simpa [Array.index_usize, Array.make] using hmI : m = m').symm
-  have hrEq : r' = r := (by simpa [Array.index_usize, Array.make] using hrI : r = r').symm
-  have hhEq : h' = h := (by simpa [Array.index_usize, Array.make] using hhI : h = h').symm
+  have hnEq : n' = n := (Option.some.inj (show some n = some n' from bits_arr_idx hnI)).symm
+  have hmEq : m' = m := (Option.some.inj (show some m = some m' from bits_arr_idx hmI)).symm
+  have hrEq : r' = r := (Option.some.inj (show some r = some r' from bits_arr_idx hrI)).symm
+  have hhEq : h' = h := (Option.some.inj (show some h = some h' from bits_arr_idx hhI)).symm
   subst n'; subst m'; subst r'; subst h'
   obtain ⟨⟨z0, v1⟩, _, hzero, l1, hcall⟩ := body_bind_legal legal hcall4
   obtain ⟨⟨o0, v2⟩, _, hb1, l2, hcall⟩ := body_bind_legal l1 hcall
@@ -9373,11 +9382,9 @@ private theorem v_bits_right_rawP {v w : native.Verifier} {G : Ghost} {Δ : Laye
   obtain ⟨hst5, hx5, hn5, hdB, -, -⟩ := v_app2_rawP hst4 (termLen_mono_of_vext hst hst4 hx14 hm)
     (termLen_mono_of_vext hst3 hst4 hx4 hZ3) l4 hd
   have hx15 := hx14.trans hx5
-  obtain ⟨hst6, hx6, hn6, htB, -⟩ := v_app_rawP hst5 (termLen_mono_of_vext hst hst5 hx15 hg) (fun z hz => by
-    have h1 : z = tr ∨ z = fl := by simpa [Array.to_slice, Array.make] using hz
-    rcases h1 with rfl | rfl
-    · exact termLen_mono_of_vext hst2 hst5 ((hx3.trans hx4).trans hx5) htrB
-    · exact termLen_mono_of_vext hst3 hst5 (hx4.trans hx5) hflB) l5 ht
+  obtain ⟨hst6, hx6, hn6, htB, -⟩ := v_app_rawP hst5 (termLen_mono_of_vext hst hst5 hx15 hg) (by
+    exact boolArgumentBounds (termLen_mono_of_vext hst2 hst5 ((hx3.trans hx4).trans hx5) htrB)
+      (termLen_mono_of_vext hst3 hst5 (hx4.trans hx5) hflB)) l5 ht
   have hx16 := hx15.trans hx6
   obtain ⟨hst7, hx7, hn7, hv2B, -, -, -⟩ := v_if_true_rawP hst6 htB
     (termLen_mono_of_vext hst hst6 hx16 hn) (termLen_mono_of_vext hst3 hst6 ((hx4.trans hx5).trans hx6) hZ3) l6 hift
@@ -9391,7 +9398,7 @@ private theorem v_bits_right_rawP {v w : native.Verifier} {G : Ghost} {Δ : Laye
     (termLen_mono_of_vext hst5 hst8 ((hx6.trans hx7).trans hx8) hdB)
     (termLen_mono_of_vext hst7 hst8 hx8 hv2B) hv3B l8 hcd
   exact ⟨hst9, (hx17.trans hx8).trans hx9,
-    by rw [hn9, hn8, hn7, hn6, hn5, hn4, hn3, hn2, hn1], hjB,
+    hn9.trans (hn8.trans (hn7.trans (hn6.trans (hn5.trans (hn4.trans (hn3.trans (hn2.trans hn1))))))), hjB,
     hscCd _ 0 (.inr (.inr (.inr hscMod))), hscCd _ 0 (.inr (.inr (.inr hscDiv))),
     hscCd _ 0 (.inr (.inr (.inr hscAdd))), hscCd _ 0 (.inr (.inr (.inr hscDec))),
     hscCd _ 0 (.inr (.inr (.inr hscPrf)))⟩
@@ -10183,11 +10190,6 @@ theorem verifier_bits_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
   verifier_bits_schemas_soundP_parts hst hW hL hF hX hB hnext legal hcall
 
 private theorem four_le_usize_max : 4 ≤ Usize.max := by scalar_tac
-
-private theorem bits_arr_idx {α : Type} {n : Usize} {a : Array α n} {i : Usize} {x : α}
-    (h : Array.index_usize a i = Result.ok x) : a.val[i.val]? = some x := by
-  unfold Array.index_usize at h
-  split at h <;> simp_all
 
 start_proof verifier_bits_function_schemas_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}

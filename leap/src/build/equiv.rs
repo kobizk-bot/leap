@@ -1017,6 +1017,23 @@ pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ou
     canonical(&to.apply(stock.clone())) == canonical(ours)
 }
 
+/// Convert parsed JSON to `serde_json::Value` without losing precision on integers beyond `u64::MAX`
+/// (which `serde_json::Number` rounds through `f64`, while `Record::to_json` writes as decimal strings).
+pub(super) fn record_json_value(j: &crate::json::J<'_>) -> serde_json::Value {
+    use crate::json::J;
+    use serde_json::Value;
+    match j {
+        J::Null => Value::Null,
+        J::Bool(b) => Value::Bool(*b),
+        J::Nat(k) => Value::from(*k),
+        J::Num(t) if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) => Value::String((*t).to_string()),
+        J::Num(t) => Value::Number(t.parse().unwrap_or_else(|e| panic!("JSON: the number {t}: {e}"))),
+        J::Str(s) => Value::String(s.to_string()),
+        J::Arr(xs) => Value::Array(xs.iter().map(record_json_value).collect()),
+        J::Obj(kvs) => Value::Object(kvs.iter().map(|(k, v)| ((*k).to_string(), record_json_value(v))).collect()),
+    }
+}
+
 /// The check of the elaboration-data records, JSON lines compared as values, stock's names renamed as the constants'
 /// check renamed them; a record that mentions an auxiliary constant of its side the renaming pairs with none of the
 /// other's does not count, nor the namespace record of a namespace only auxiliary constants are in.
@@ -1029,7 +1046,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
         let namespaces: FxHashSet<&String> = r.aux_namespaces[side].iter().collect();
         let mut m = FxHashMap::default();
         for l in s.lines().filter(|l| !l.is_empty()) {
-            let v: serde_json::Value = crate::json::J::parse(l).to_value();
+            let v: serde_json::Value = record_json_value(&crate::json::J::parse(l));
             if mentions(&v, &one_sided) || v.get("namespace").is_some_and(|n| namespaces.contains(&canonical(n))) {
                 continue;
             }
@@ -1065,7 +1082,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
     let mut back: FxHashMap<String, String> = FxHashMap::default();
     let mut used = vec![false; extra.len()];
     for m in missing {
-        let mv: serde_json::Value = crate::json::J::parse(&m).to_value();
+        let mv: serde_json::Value = record_json_value(&crate::json::J::parse(&m));
         let (ms, mn) = scoped_skeleton(&mv);
         let mut found = None;
         if !mn.is_empty() {
@@ -1073,7 +1090,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
                 if used[j] {
                     continue;
                 }
-                let ev: serde_json::Value = crate::json::J::parse(e).to_value();
+                let ev: serde_json::Value = record_json_value(&crate::json::J::parse(e));
                 let (es, en) = scoped_skeleton(&ev);
                 if es != ms || en.len() != mn.len() {
                     continue;
@@ -1709,6 +1726,42 @@ mod diagnostic_tests {
         assert!(report.first_difference(&st.names).is_none());
     }
 
+    #[test]
+    fn wide_instance_priority_records_compare_exact() {
+        let mut names = crate::name::Names::new();
+        let inst = names.of("largestRank");
+        let cls = names.of("Ranked");
+        let rec = |n: u128| crate::record::Record::Instance {
+            name: inst,
+            class: Some(cls),
+            priority: num_bigint::BigUint::from(n).into(),
+            synth_order: vec![],
+            scope: None,
+            keys: vec!["const:Ranked:0".into()],
+        }.to_json(&names).to_string();
+        let stock = r#"{"instance":["largestRank"],"class":["Ranked"],"priority":18446744073709551616,"synthOrder":[],"scope":null,"keys":["const:Ranked:0"]}"#;
+        let mut report = Report::default();
+        records(&names, stock, &rec(1u128 << 64), &mut report);
+        assert!(report.first_difference(&names).is_none(), "{:?}", report.first_difference(&names));
+        let mut diff_report = Report::default();
+        records(&names, stock, &rec((1u128 << 64) + 1), &mut diff_report);
+        assert!(diff_report.first_difference(&names).is_some());
+
+        // Renamed stock stand-ins also pass through `record_json_value` before `Record::from_json`.
+        let renamed_inst = names.of("renamedRank");
+        let renaming = RecordRenaming::new(&names, &[(inst, renamed_inst)]);
+        let renamed_line = renaming.apply(record_json_value(&crate::json::J::parse(stock))).to_string();
+        let parsed = crate::record::Record::from_json(&mut names, &crate::json::J::parse(&renamed_line)).unwrap();
+        assert_eq!(parsed, crate::record::Record::Instance {
+            name: renamed_inst,
+            class: Some(cls),
+            priority: num_bigint::BigUint::from(1u128 << 64).into(),
+            synth_order: vec![],
+            scope: None,
+            keys: vec!["const:Ranked:0".into()],
+        });
+    }
+
     /// `pullbackMap_comp`'s shape: two theorems whose statements apply a predicate to an auxiliary proof. Stock's two
     /// statements use two copies alike up to their binder names, ours one shared proof: the theorems compare equal.
     #[test]
@@ -1855,9 +1908,8 @@ mod diagnostic_tests {
         let [p, s, q, r, other] = [p, s, q, r, other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
         let [shared, distinct, split, collapsed, foreign] = [(p, p), (p, s), (q, r), (q, q), (q, other)].map(|(f, a)| st.app(f, a));
         let t = st.names.of("t");
-        let c1 = st.names.of("x._@.Mod.111._hygCtx._hyg.19");
-        let c2 = st.names.of("x._@.Mod.222._hygCtx._hyg.19");
-        let c1_other = st.names.of("x._@.Mod.111._hygCtx._hyg.20");
+        let [c1, c2, c1_other] = [("x._@.Mod.111._hygCtx._hyg", 19), ("x._@.Mod.222._hygCtx._hyg", 19), ("x._@.Mod.111._hygCtx._hyg", 20)]
+            .map(|(scopes, i)| { let n = st.names.of(scopes); st.names.num(n, i) });
         let [l1, l2, l1_other] = [c1, c2, c1_other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
         let [ctx_same, ctx_diff, ctx_one] = [(l1, l2), (l1, l1_other), (l1, l1)].map(|(f, a)| st.app(f, a));
         let axiom = |ty| Const { name: t, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };

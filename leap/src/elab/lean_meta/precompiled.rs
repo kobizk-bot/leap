@@ -122,9 +122,13 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref
             indirect.insert(name);
         }
     }
-    let dir = cache_dir().join("native");
+    // A run that caches in its workspace loads the home cache's libraries alone and builds none: one in its own cache
+    // the project could have put there. A module without one runs from its IR.
+    let base = super::cache_base_dir();
+    let dir = base.clone().unwrap_or_else(cache_dir).join("native");
     let lib = dir.join("precompiled").join(format!("{}.so", lean_rt::native::hex(&key.finalize().as_bytes()[..16])));
-    build_once(&lib, || {
+    if base.is_some() && !lean_native::used(&lib) { return; }
+    if base.is_none() { build_once(&lib, || {
         // The compile's own instructions are this thread's; its tools' (opt, llc, the linker) are charged with them.
         let own = crate::instr::raw();
         let ((), tools) = crate::instr::charged_tools(|| {
@@ -135,14 +139,15 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref
             eprintln!("[native] {module} (precompiled): compiled in {:.3} G instructions here and {:.3} G in its tools",
                 (crate::instr::raw() - own) as f64 / 1e9, tools as f64 / 1e9);
         }
-    });
+    }); }
     if !exports.is_empty() {
         let code = lean_native::export_code(&decls, exports).unwrap_or_else(|e| panic!("{module}'s @[export] declarations: {e}"));
         let lib = dir.join("precompiled").join(format!("{}.exports.so", code.key));
-        build_once(&lib, || {
+        if base.is_some() && !lean_native::used(&lib) { return; }
+        if base.is_none() { build_once(&lib, || {
             crate::instr::charged_tools(|| lean_native::build_exports(&code, &dir, &lib))
                 .0.unwrap_or_else(|e| panic!("{module}'s @[export] declarations: {e}"));
-        });
+        }); }
         lean_rt::capi::load_exports(&lib).unwrap_or_else(|e| panic!("{module}'s @[export] declarations: {e}"));
     }
     load_natives(module);

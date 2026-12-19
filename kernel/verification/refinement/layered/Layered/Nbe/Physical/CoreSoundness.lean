@@ -23,6 +23,7 @@ import Layered.Nbe.Physical.Congruence
 import Layered.Nbe.Physical.Signatures
 import Layered.Nbe.Physical.BindersEtaUnit
 import Layered.Nbe.Physical.Conv
+import Layered.Nbe.Physical.RegionBodies
 
 /-!
 # Route L Physical-Half Closure: All `Proof.Core` Components via `Proof.Core.induct`
@@ -52,6 +53,7 @@ theorem core_body_step (W : World)
   eval_memo_c1 := eval_memo_closure1_step hc
   eval_memo_keyed := eval_memo_keyed_step hc
   eval_memo_keyed_c := eval_memo_keyed_closure_step hc
+  eval_memo_keyed_c1 := eval_memo_keyed_closure1_step hc
   eval_under_args_mut := eval_under_args_mut_step hc
   eval_under_args := eval_under_args_step hc
   eval_compound := eval_compound_step hc
@@ -89,6 +91,7 @@ theorem core_body_step (W : World)
   whnf := whnf_step hc
   observe_whnf := observe_whnf_step hc
   whnf_walk := whnf_walk_step hc
+  whnf_walk_inner := whnf_walk_inner_step hc
   whnf_walk_loop0 := whnf_walk_loop0_step hc
   scoped_whnf := scoped_whnf_step hc
   lam_domain := lam_domain_step hc
@@ -190,6 +193,7 @@ theorem core_body_step (W : World)
   conv_delta := conv_delta_step hc
   conv_step := conv_step_step hc
   conv_c := conv_closure_step hc
+  conv_inner := conv_inner_step hc
   conv_loop0 := conv_loop0_step hc
   conv := conv_fn_step hc
 

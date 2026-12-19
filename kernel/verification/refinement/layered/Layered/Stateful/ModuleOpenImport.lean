@@ -1169,12 +1169,12 @@ private theorem ArtifactRegistrationTrace.fixed_frame
         exact keepTail key key nm named fixedName (by simpa only [← equal] using added)
       · exact addTail j h disp nm inTail named fixedName
 
-private theorem PayloadBlocksRead.registration_directory_indices
+private theorem PayloadBlocksRead.registration_directory_indices {cfgAt : Std.Usize → limits.Config}
     {imports : Slice parse.artifact.InstalledRows} {needs : Slice parse.artifact.arena.Needs}
     {rows : parse.artifact.arena.Rows} {dir : parse.artifact.decls.Directory}
     {index block : Usize} {input out : parse.Input}
     {reader tail : parse.artifact.wire.Reader} {declarations : List (List env.Decl)}
-    (payload : PayloadBlocksRead imports needs rows dir index block input reader declarations out tail)
+    (payload : PayloadBlocksRead cfgAt imports needs rows dir index block input reader declarations out tail)
     (bound : index.val + declarations.flatten.length ≤ Usize.max)
     {prior : U32 → Option env.Decl} (beforeRows : EnvRows input.env prior)
     (distinct : (declarations.flatten.map (·.name)).Nodup) :
@@ -2728,7 +2728,7 @@ theorem import_realizes
   obtain ⟨wirePrefix, bytesEq, provEq, manifest⟩ :=
     replay_manifest_input openedInv henc parsed matchingName matchingToolchain tag direct
   have encoded : Model.Encodes σ (wirePrefix ++ MultiProcess.bytesOfU8List run.payload.remaining.val) := bytesEq ▸ henc
-  obtain ⟨replaySource, _⟩ :=
+  obtain ⟨⟨_, replaySource⟩, _⟩ :=
     import_replay_success_src openedRep _ _ _ _ run.replayLegal run.replay.truncate
   obtain ⟨growReplay, ν, new, replayRows, packed, kept, origins, references, realized, noncopy,
     _, rowCount, addresses, addressCount, handles, identities, nameBounds, declBounds,
@@ -3248,7 +3248,7 @@ theorem import_module_artifact_sim
         have rollbackInput : failed.transaction = opened.transaction ∧ failed.views.«local».flat = none ∧
             ∃ rows, RepPacked failed rows ∧ RepMarksM failed kOpen { gOpen with rows } ctrOpen ∧
               RepCachesFailed failed := by
-          rcases import_replay_failed_block_frame_run openInv openRep
+          rcases import_replay_failed_block_frame_run (cfgAt := fun _ => (⟨0#u64, ()⟩ : limits.Config)) openInv openRep
               (SimpleReplies.allLegal replayLegal) replayRun.truncate with ⟨source, localFlat⟩ | frame
           · obtain ⟨_, transaction, _, _, rows, packed, marks, caches⟩ :=
               import_replay_err_frame openRep openInv source
@@ -3274,7 +3274,7 @@ theorem import_module_artifact_sim
         obtain ⟨hrep, kOpen, gOpen, ctrOpen, openInv,
           ⟨inner, outer, shape, innerToken, outerToken, savedGrow, savedRows⟩, openRep⟩ :=
           import_late_open hrep hinv hmod hctr prep openRun openLegal
-        obtain ⟨replaySource, -⟩ :=
+        obtain ⟨⟨_, replaySource⟩, -⟩ :=
           import_replay_success_src openRep _ _ _ _ (SimpleReplies.allLegal replayLegal) replayRun.truncate
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
         obtain ⟨_, _, _, _, _, packed, marks, caches, _, _, _, _⟩ :=
@@ -3296,7 +3296,7 @@ theorem import_module_artifact_sim
         obtain ⟨hrep, kOpen, gOpen, ctrOpen, openInv,
           ⟨inner, outer, shape, innerToken, outerToken, _, _⟩, openRep⟩ :=
           import_late_open hrep hinv hmod hctr prep openRun openLegal
-        have replaySource := (import_replay_success_src openRep _ _ _ _
+        obtain ⟨_, replaySource⟩ := (import_replay_success_src openRep _ _ _ _
           (SimpleReplies.allLegal replayLegal) replayRun.truncate).1
         obtain ⟨call⟩ := Layered.Check.ModuleCodec.replay_binds replaySource
         obtain ⟨_, _, _, _, _, _, marks, _, _, _, _, _⟩ :=

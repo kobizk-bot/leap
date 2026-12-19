@@ -1,5 +1,5 @@
 import LeapRefinement.Fixpoint
-import Layered.Stateful.EnginePhysFrame
+import Layered.Stateful.EngineRegionPhys
 import Model.ProofParts
 
 /-!
@@ -21,6 +21,7 @@ instance : KeepsPhys nbe.Engine.conv_pis.closure := ⟨fun t c => KeepsPhys.keep
 instance : KeepsPhys nbe.Engine.eval_memo.closure := ⟨fun t c => KeepsPhys.keeps t c.2⟩
 instance : KeepsPhys nbe.Engine.eval_memo.closure_1 := ⟨fun t c => KeepsPhys.keeps t c.2⟩
 instance : KeepsPhys nbe.Engine.eval_memo_keyed.closure := ⟨fun t c => KeepsPhys.keeps t c.2⟩
+instance : KeepsPhys nbe.Engine.eval_memo_keyed.closure_1 := ⟨fun t c => KeepsPhys.keeps t c.2⟩
 instance : KeepsPhys nbe.reduction.Engine.scoped_eval.closure := ⟨fun t c => KeepsPhys.keeps t c.2⟩
 instance : KeepsPhys nbe.Engine.infer.closure :=
   ⟨fun t c => c.2.1.val < termLen t.scope ∧ KeepsPhys.keeps t c.2.2⟩

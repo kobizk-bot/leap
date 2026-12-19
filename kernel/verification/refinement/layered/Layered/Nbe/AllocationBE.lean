@@ -679,12 +679,86 @@ theorem ListTablesOK.mono {R R' : Rd} (h : ListTablesOK R) (hext : StoreExtends 
     let ⟨sl, hsl, hval⟩ := h.list_ids k l (hm k l hmem)
     ⟨sl, hext.lists _ _ hsl, hval⟩
 
+/-- A successful lookup has a witness in the persistent index or in the
+current frame. A miss in both cannot produce an entry. -/
+theorem lookup_sort_has {e : nbe.Engine} {key : U64} {v : nbe.V}
+    (call : nbe.region.Engine.lookup_sort e key = ok (some v)) :
+    TableHas e.s.sorts key v ∨ ∃ f, e.region = some f ∧ TableHas f.scratch.sorts key v := by
+  unfold nbe.region.Engine.lookup_sort at call
+  obtain ⟨hit, get, call⟩ := bind_eq_ok call
+  cases hit with
+  | some x =>
+    cases Result.ok_injective call
+    exact .inl (table_get_has' get)
+  | none =>
+    cases active : e.region with
+    | none => rw [active] at call; cases Result.ok_injective call
+    | some f =>
+      rw [active] at call
+      obtain ⟨other, read, call⟩ := bind_eq_ok call
+      cases other with
+      | none => cases Result.ok_injective call
+      | some x =>
+        cases Result.ok_injective call
+        exact .inr ⟨f, rfl, table_get_has' read⟩
+
+theorem lookup_var_has {e : nbe.Engine} {key : U64} {v : nbe.V}
+    (call : nbe.region.Engine.lookup_var e key = ok (some v)) :
+    TableHas e.s.vars key v ∨ ∃ f, e.region = some f ∧ TableHas f.scratch.vars key v := by
+  unfold nbe.region.Engine.lookup_var at call
+  obtain ⟨hit, get, call⟩ := bind_eq_ok call
+  cases hit with
+  | some x =>
+    cases Result.ok_injective call
+    exact .inl (table_get_has' get)
+  | none =>
+    cases active : e.region with
+    | none => rw [active] at call; cases Result.ok_injective call
+    | some f =>
+      rw [active] at call
+      obtain ⟨other, read, call⟩ := bind_eq_ok call
+      cases other with
+      | none => cases Result.ok_injective call
+      | some x =>
+        cases Result.ok_injective call
+        exact .inr ⟨f, rfl, table_get_has' read⟩
+
+theorem lookup_head_has {e : nbe.Engine} {key : U64} {v : nbe.V}
+    (call : nbe.region.Engine.lookup_head e key = ok (some v)) :
+    TableHas e.s.heads key v ∨ ∃ f, e.region = some f ∧ TableHas f.scratch.heads key v := by
+  unfold nbe.region.Engine.lookup_head at call
+  obtain ⟨hit, get, call⟩ := bind_eq_ok call
+  cases hit with
+  | some x =>
+    cases Result.ok_injective call
+    exact .inl (table_get_has' get)
+  | none =>
+    cases active : e.region with
+    | none => rw [active] at call; cases Result.ok_injective call
+    | some f =>
+      rw [active] at call
+      obtain ⟨other, read, call⟩ := bind_eq_ok call
+      cases other with
+      | none => cases Result.ok_injective call
+      | some x =>
+        cases Result.ok_injective call
+        exact .inr ⟨f, rfl, table_get_has' read⟩
+
+/-- Prove the same structural invariant for the overlay as for the base
+table. Both indices refer to slots of the same arena. -/
+def ScratchOK (e : nbe.Engine) (valid : Rd → Prop) : Prop :=
+  ∀ f, e.region = some f →
+    valid ⟨{ e.s with
+      sorts := f.scratch.sorts, vars := f.scratch.vars, heads := f.scratch.heads,
+      nat_ids := f.scratch.nat_ids }, e.env⟩
+
 /-! ### 6. Hash-Consed Primitive Specifications -/
 
 /-- `nbe.Engine.sort` returns a handle whose slot stores `Val.Sort l`, preserving
 `StoreClearable`, `StoreExtends`, and `SortTableOK`. -/
 theorem sort_spec {e e' : nbe.Engine} {l : Std.U32} {v : nbe.V}
     (hcl : StoreClearable e.s) (hok : SortTableOK (EngineRd e))
+    (scratch : ScratchOK e SortTableOK)
     (h : nbe.Engine.sort e l = ok (v, e')) :
     (EngineRd e').slotVal v = some (.«Sort» l) ∧
     StoreExtends (EngineRd e) (EngineRd e') ∧
@@ -698,7 +772,13 @@ theorem sort_spec {e e' : nbe.Engine} {l : Std.U32} {v : nbe.V}
   cases o with
   | some v0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨l', hl', hslot⟩ := hok _ _ (table_get_has' ho)
+    have found := lookup_sort_has ho
+    have result : ∃ u : U32, (core.convert.num.FromU64U32.from l).val = u.val ∧
+        (EngineRd e).slotVal v0 = some (.Sort u) := by
+      rcases found with base | ⟨f, active, mem⟩
+      · exact hok _ _ base
+      · exact scratch f active _ _ mem
+    obtain ⟨l', hl', hslot⟩ := result
     have heq : l' = l := UScalar.eq_of_val_eq (hl'.symm.trans hkeyVal)
     subst heq
     exact ⟨hslot, .refl _, hcl, hok, rfl, rfl, rfl, rfl⟩
@@ -707,30 +787,49 @@ theorem sort_spec {e e' : nbe.Engine} {l : Std.U32} {v : nbe.V}
     obtain ⟨t', ht', h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     obtain ⟨_, _, hslot, he1, hext1, hcl1⟩ := push_spec hpush
-    have hext2 : StoreExtends (EngineRd e1) (EngineRd { e1 with s := { e1.s with sorts := t' } }) :=
-      StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-    have hext : StoreExtends (EngineRd e) (EngineRd { e1 with s := { e1.s with sorts := t' } }) :=
-      hext1.trans hext2
-    have hcl1' := hcl1 hcl
-    have hcl' : StoreClearable { e1.s with sorts := t' } := by
-      have hsorts : TableClearable t' := hcl1'.sorts.insert (table_key_u32_live l) ht'
-      exact { hcl1' with sorts := hsorts }
-    have hok' : SortTableOK (EngineRd { e1 with s := { e1.s with sorts := t' } }) := by
-      intro k w hhas
-      rcases table_insert_has ht' hhas with ⟨rfl, rfl⟩ | hold
-      · exact ⟨l, hkeyVal, hslot⟩
-      · have hold' : TableHas e.s.sorts k w := by rw [he1] at hold; exact hold
-        obtain ⟨l', hl', hsw⟩ := hok k w hold'
-        exact ⟨l', hl', hext.vals w _ hsw⟩
-    have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
-      rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
-    exact ⟨hslot, hext, hcl', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
+    unfold nbe.region.Engine.insert_sort at ht'
+    obtain ⟨⟨_, _⟩, opt, ht'⟩ := bind_eq_ok ht'
+    unfold core.option.Option.as_mut at opt
+    cases active : e1.region with
+    | some f =>
+      rw [active] at opt
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective opt)
+      obtain ⟨_, _, ht'⟩ := bind_eq_ok ht'
+      cases Result.ok_injective ht'
+      have stable : SortTableOK (EngineRd e1) :=
+        hok.mono hext1 (fun _ _ hk => by rw [he1] at hk; exact hk)
+      refine ⟨hslot, hext1, hcl1 hcl, stable, ?_, ?_, ?_, ?_⟩ <;> rw [he1]
+    | none =>
+      rw [active] at opt
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective opt)
+      dsimp only at ht'
+      obtain ⟨t', ins, eq⟩ := bind_eq_ok ht'
+      cases Result.ok_injective eq
+      have hext2 : StoreExtends (EngineRd e1) (EngineRd { e1 with s := { e1.s with sorts := t' } }) :=
+        StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      have hext : StoreExtends (EngineRd e) (EngineRd { e1 with s := { e1.s with sorts := t' } }) :=
+        hext1.trans hext2
+      have hcl1' := hcl1 hcl
+      have hcl' : StoreClearable { e1.s with sorts := t' } := by
+        have hsorts : TableClearable t' := hcl1'.sorts.insert (table_key_u32_live l) ins
+        exact { hcl1' with sorts := hsorts }
+      have hok' : SortTableOK (EngineRd { e1 with s := { e1.s with sorts := t' } }) := by
+        intro k w hhas
+        rcases table_insert_has ins hhas with ⟨rfl, rfl⟩ | hold
+        · exact ⟨l, hkeyVal, hslot⟩
+        · have hold' : TableHas e.s.sorts k w := by rw [he1] at hold; exact hold
+          obtain ⟨l', hl', hsw⟩ := hok k w hold'
+          exact ⟨l', hl', hext.vals w _ hsw⟩
+      have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
+        rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
+      exact ⟨hslot, hext, hcl', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
 
 theorem sort_reads {e e' : nbe.Engine} {l : Std.U32} {v : nbe.V} {u : Lvl}
     (hcl : StoreClearable e.s) (hok : SortTableOK (EngineRd e))
+    (scratch : ScratchOK e SortTableOK)
     (hl : (EngineRd e).LvlReads l u) (h : nbe.Engine.sort e l = ok (v, e')) :
     ReadsVal (EngineRd e') v (.sort u) := by
-  obtain ⟨hslot, hext, _, _, _⟩ := sort_spec hcl hok h
+  obtain ⟨hslot, hext, _, _, _⟩ := sort_spec hcl hok scratch h
   exact Reads.sort hslot (hext.lvl hl)
 
 theorem fresh_level_succ_fits {e e' : nbe.Engine} {lv : U32} {ty v : nbe.V}
@@ -749,6 +848,7 @@ theorem fresh_level_succ_fits {e e' : nbe.Engine} {lv : U32} {ty v : nbe.V}
 preserving `StoreClearable`, `StoreExtends`, and `VarsTableOK`. -/
 theorem fresh_spec {e e' : nbe.Engine} {lv : Std.U32} {ty v : nbe.V}
     (hcl : StoreClearable e.s) (hok : VarsTableOK (EngineRd e))
+    (scratch : ScratchOK e VarsTableOK)
     (hty : ty.val < U32.max)
     (h : nbe.Engine.fresh e lv ty = ok (v, e')) :
     (EngineRd e').slotVal v = some (.Neutral (.Var lv ty) 0#u32) ∧
@@ -759,6 +859,33 @@ theorem fresh_spec {e e' : nbe.Engine} {lv : Std.U32} {ty v : nbe.V}
   unfold nbe.Engine.fresh at h
   obtain ⟨⟨⟩, _, h⟩ := bind_eq_ok h
   obtain ⟨key, hkey, h⟩ := bind_eq_ok h
+  simp only [nbe.region.Engine.in_region, bind_ok] at h
+  split at h
+  · rename_i active
+    obtain ⟨f, frame⟩ : ∃ f, e.region = some f := by
+      cases eq : e.region with
+      | none => rw [eq] at active; cases active
+      | some f => exact ⟨f, rfl⟩
+    obtain ⟨o, lookup, h⟩ := bind_eq_ok h
+    cases o with
+    | some w =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      refine ⟨?_, .refl _, hcl, hok, rfl, rfl, rfl, rfl⟩
+      rcases lookup_var_has lookup with hit | ⟨g, present, hit⟩
+      · exact hok key w lv ty hkey hit
+      · exact scratch g present key w lv ty hkey hit
+    | none =>
+      obtain ⟨⟨_, e1⟩, pushed, h⟩ := bind_eq_ok h
+      obtain ⟨_, inserted, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨_, _, slot, eq, ext, clear⟩ := push_spec pushed
+      have present : e1.region = some f := by rw [eq]; exact frame
+      simp only [nbe.region.Engine.insert_var, core.option.Option.as_mut, present, bind_ok] at inserted
+      obtain ⟨_, _, inserted⟩ := bind_eq_ok inserted
+      cases Result.ok_injective inserted
+      have stable : VarsTableOK (EngineRd e1) :=
+        hok.mono ext (fun _ _ hk => by rw [eq] at hk; exact hk)
+      refine ⟨slot, ext, clear hcl, stable, ?_, ?_, ?_, ?_⟩ <;> rw [eq]
   obtain ⟨⟨p, t⟩, hprobe, h⟩ := bind_eq_ok h
   have htCl : TableClearable t := hcl.vars.probe hprobe
   have htSub : ∀ k w, TableHas t k w → TableHas e.s.vars k w := (probe_has hprobe).1
@@ -805,18 +932,115 @@ theorem fresh_spec {e e' : nbe.Engine} {lv : Std.U32} {ty v : nbe.V}
       rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
     exact ⟨hslot, hext, hcl', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
 
+private theorem borrow_arc :
+    KernelModel.BorrowSpec (core.borrow.Borrow.Blanket (alloc.sync.Arc num_bigint.biguint.BigUint))
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global num_bigint.biguint.BigUint.Insts.CoreCmpEq) id :=
+  ⟨fun _ => rfl, eq_spec_arc_biguint⟩
+
+theorem lookup_nat_id_mem {e : nbe.Engine} {key : alloc.sync.Arc num_bigint.biguint.BigUint} {v : nbe.V}
+    (call : nbe.region.Engine.lookup_nat_id e key = ok (some v)) :
+    (key, v) ∈ e.s.nat_ids.contents.entries ∨
+    ∃ f, e.region = some f ∧ (key, v) ∈ f.scratch.nat_ids.contents.entries := by
+  unfold nbe.region.Engine.lookup_nat_id at call
+  obtain ⟨hit, get, call⟩ := bind_eq_ok call
+  cases hit with
+  | some x =>
+    cases Result.ok_injective call
+    obtain ⟨k, eq, mem⟩ := hashmap_get_some_mem borrow_arc get
+    subst eq
+    exact .inl mem
+  | none =>
+    cases active : e.region with
+    | none => rw [active] at call; cases Result.ok_injective call
+    | some f =>
+      rw [active] at call
+      obtain ⟨other, read, call⟩ := bind_eq_ok call
+      cases other with
+      | none => cases Result.ok_injective call
+      | some x =>
+        cases Result.ok_injective call
+        obtain ⟨k, eq, mem⟩ := hashmap_get_some_mem borrow_arc read
+        subst eq
+        exact .inr ⟨f, rfl, mem⟩
+
+theorem lookup_literal_mem {e : nbe.Engine} {key : U32} {v : nbe.V}
+    (call : nbe.region.Engine.lookup_literal e key = ok (some v)) :
+    (key, v) ∈ e.s.literals.contents.entries ∨
+    ∃ f, e.region = some f ∧ (key, v) ∈ f.scratch.literals.contents.entries := by
+  unfold nbe.region.Engine.lookup_literal at call
+  obtain ⟨hit, get, call⟩ := bind_eq_ok call
+  cases hit with
+  | some x =>
+    cases Result.ok_injective call
+    obtain ⟨k, eq, mem⟩ := hashmap_get_some_mem borrow_spec_u32 get
+    subst eq
+    exact .inl mem
+  | none =>
+    cases active : e.region with
+    | none => rw [active] at call; cases Result.ok_injective call
+    | some f =>
+      rw [active] at call
+      obtain ⟨other, read, call⟩ := bind_eq_ok call
+      cases other with
+      | none => cases Result.ok_injective call
+      | some x =>
+        cases Result.ok_injective call
+        obtain ⟨k, eq, mem⟩ := hashmap_get_some_mem borrow_spec_u32 read
+        subst eq
+        exact .inr ⟨f, rfl, mem⟩
+
 /-- `nbe.Engine.nat` returns a handle whose slot stores `Val.Nat i` with `NatAt i n.val`,
 preserving `StoreClearable`, `StoreExtends`, and `NatIdsOK`. -/
 theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V}
     (hcl : StoreClearable e.s) (hok : NatIdsOK (EngineRd e))
+    (scratch : ScratchOK e NatIdsOK)
     (h : nbe.Engine.nat e n = ok (v, e')) :
     (∃ i, (EngineRd e').slotVal v = some (.Nat i) ∧ (EngineRd e').NatAt i n.val) ∧
     ReadsVal (EngineRd e') v (.nat n.val) ∧
     StoreExtends (EngineRd e) (EngineRd e') ∧
     StoreClearable e'.s ∧
     NatIdsOK (EngineRd e') ∧
-    e'.env = e.env ∧ e'.t = e.t ∧ e'.packed = e.packed ∧ e'.locals = e.locals := by
-  unfold nbe.Engine.nat at h
+    e'.s.literals = e.s.literals ∧ e'.env = e.env ∧ e'.t = e.t ∧ e'.packed = e.packed ∧ e'.locals = e.locals := by
+  simp only [nbe.Engine.nat, nbe.region.Engine.in_region, bind_ok] at h
+  split at h
+  · rename_i active
+    obtain ⟨f, frame⟩ : ∃ f, e.region = some f := by
+      cases eq : e.region with
+      | none => rw [eq] at active; cases active
+      | some f => exact ⟨f, rfl⟩
+    simp only [lift, bind_ok] at h
+    obtain ⟨o, lookup, h⟩ := bind_eq_ok h
+    cases o with
+    | some w =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have found : ∃ i, (EngineRd e).slotVal w = some (.Nat i) ∧ (EngineRd e).NatAt i n.val := by
+        rcases lookup_nat_id_mem lookup with hit | ⟨g, present, hit⟩
+        · exact hok _ _ hit
+        · exact scratch g present _ _ hit
+      obtain ⟨i, slot, natAt⟩ := found
+      exact ⟨⟨i, slot, natAt⟩, .nat slot natAt, .refl _, hcl, hok, rfl, rfl, rfl, rfl, rfl⟩
+    | none =>
+      obtain ⟨i, index, h⟩ := bind_eq_ok h
+      obtain ⟨ns, appended, h⟩ := bind_eq_ok h
+      obtain ⟨⟨_, e1⟩, pushed, h⟩ := bind_eq_ok h
+      obtain ⟨_, inserted, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨_, _, slot, eq, ext, clear⟩ := push_spec pushed
+      have present : e1.region = some f := by rw [eq]; exact frame
+      simp only [nbe.region.Engine.insert_nat_id, core.option.Option.as_mut, present, bind_ok] at inserted
+      obtain ⟨⟨_, _⟩, _, inserted⟩ := bind_eq_ok inserted
+      cases Result.ok_injective inserted
+      have grow : StoreExtends (EngineRd e) (EngineRd { e with s := { e.s with nats := ns } }) :=
+        StoreExtends.of_nats_append (vec_push_eq appended) rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      have stable : NatIdsOK (EngineRd e1) :=
+        hok.mono (grow.trans ext) (fun _ _ hk => by rw [eq] at hk; exact hk)
+      have natAt : (EngineRd e1).NatAt i n.val := by
+        refine ⟨alloc.sync.Arc.clone (alloc.sync.Arc.new n), ?_, rfl⟩
+        have hn : e1.s.nats = ns := by rw [eq]
+        have len : i.val = e.s.nats.val.length := (nbe_id_spec index).1
+        simp [hn, vec_push_eq appended, len]
+      refine ⟨⟨i, slot, natAt⟩, .nat slot natAt, grow.trans ext, clear { hcl with }, stable,
+        ?_, ?_, ?_, ?_, ?_⟩ <;> rw [eq]
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   cases o with
   | some v0 =>
@@ -824,7 +1048,7 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
     obtain ⟨b, hb, hmem⟩ := hashmap_get_some_mem borrow_spec_arc_biguint ho
     subst hb
     obtain ⟨i, hslot, hnat⟩ := hok b v0 hmem
-    exact ⟨⟨i, hslot, hnat⟩, Reads.nat hslot hnat, .refl _, hcl, hok, rfl, rfl, rfl, rfl⟩
+    exact ⟨⟨i, hslot, hnat⟩, Reads.nat hslot hnat, .refl _, hcl, hok, rfl, rfl, rfl, rfl, rfl⟩
   | none =>
     obtain ⟨id, hid, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
@@ -860,13 +1084,14 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
         exact ⟨j, hext.vals w _ hsw, bn, hext.nats _ _ hbn, hbv⟩
     have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
       rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
-    exact ⟨⟨id, hslot, hnat⟩, Reads.nat hslot hnat, hext, hcl', hok',
+    exact ⟨⟨id, hslot, hnat⟩, Reads.nat hslot hnat, hext, hcl', hok', by rw [he1],
       hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
 
 /-- `nbe.Engine.nat_predecessor` on a neutral returns its first spine argument unchanged, and on a
 `Val.Nat` literal `n` returns a handle reading as `.nat (n - 1)` with `1 ≤ n`. -/
 theorem nat_predecessor_spec {e e' : nbe.Engine} {v res : nbe.V}
     (hcl : StoreClearable e.s) (hok : NatIdsOK (EngineRd e))
+    (scratch : ScratchOK e NatIdsOK)
     (h : nbe.Engine.nat_predecessor e v = ok (res, e')) :
     StoreExtends (EngineRd e) (EngineRd e') ∧
     StoreClearable e'.s ∧
@@ -921,7 +1146,7 @@ theorem nat_predecessor_spec {e e' : nbe.Engine} {v res : nbe.V}
         have hle' : 1 ≤ a.val := by simpa [honeVal, alloc.sync.Arc.deref] using hle
         exact ⟨hle', by simp [honeVal, alloc.sync.Arc.deref]⟩
       · exact absurd hsubn (by simp)
-    obtain ⟨_, hreads, hext, hcl', hok', _⟩ := nat_spec hcl hok h
+    obtain ⟨_, hreads, hext, hcl', hok', _⟩ := nat_spec hcl hok scratch h
     rw [hsubSpec.2] at hreads
     exact ⟨hext, hcl', hok', Or.inr ⟨i, a.val, hslot, ⟨a, haIdx, rfl⟩, hsubSpec.1, hreads⟩⟩
   | _ => exact absurd h (by simp)
@@ -1157,6 +1382,7 @@ theorem view_class_env_only {vw1 vw2 : nbe.View} {n : Std.U32}
 with `c` matching `nbe.View.class`, preserving `StoreClearable`, `StoreExtends`, and `HeadsTableOK`. -/
 theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe.V}
     (hcl : StoreClearable e.s) (hok : HeadsTableOK (EngineRd e))
+    (scratch : ScratchOK e HeadsTableOK)
     (hdm : DeclMetaClassAgrees e.decl_meta e.env)
     (hls : ls.val < U32.max)
     (h : nbe.Engine.constant e n ls = ok (v, e')) :
@@ -1172,7 +1398,13 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
   cases o with
   | some v0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨c, hslot, hc, -⟩ := hok key v0 n ls hkey (table_get_has' ho)
+    have found : ∃ c, (EngineRd e).slotVal v0 = some (.Neutral (.Const n ls c) 0#u32) ∧
+        (∀ vw, vw.env = e.env → vw.decl_meta.val = [] → nbe.View.class vw n = ok c) ∧
+        env.Environment.contains_decl e.env n = ok true := by
+      rcases lookup_head_has ho with hit | ⟨f, active, hit⟩
+      · exact hok key v0 n ls hkey hit
+      · exact scratch f active key v0 n ls hkey hit
+    obtain ⟨c, hslot, hc, -⟩ := found
     exact ⟨⟨c, hslot, hc⟩, .refl _, hcl, hok, rfl, rfl, rfl, rfl⟩
   | none =>
     obtain ⟨declared, hdeclared, h⟩ := bind_eq_ok h
@@ -1194,23 +1426,36 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
       simp only [↓reduceIte] at h
       obtain ⟨t', ht', h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      have hext2 : StoreExtends (EngineRd e1) (EngineRd { e1 with s := { e1.s with heads := t' } }) :=
-        StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-      have hext := hext1.trans hext2
-      have hcl' : StoreClearable { e1.s with heads := t' } := by
-        have hheads : TableClearable t' := hcl1'.heads.insert (pack_ne_empty_right hkey hls) ht'
-        exact { hcl1' with heads := hheads }
-      have hok' : HeadsTableOK (EngineRd { e1 with s := { e1.s with heads := t' } }) := by
-        intro k w n' ls' hpk hhas
-        rcases table_insert_has ht' hhas with ⟨rfl, rfl⟩ | hold
-        · have hval : n'.val * 2 ^ 32 + ls'.val = n.val * 2 ^ 32 + ls.val :=
-            (pack_val hpk).symm.trans (pack_val hkey)
-          obtain ⟨rfl, rfl⟩ := pack_inj hval
-          exact ⟨c, hslot, fun vw' h' hdm' => hcAll vw' (h'.trans hmeta.1) hdm', hmeta.1 ▸ hdeclared⟩
-        · have hold' : TableHas e.s.heads k w := by rw [he1] at hold; exact hold
-          obtain ⟨c', hsw, hc', hd'⟩ := hok k w n' ls' hpk hold'
-          exact ⟨c', hext.vals w _ hsw, fun vw' h' hdm' => hc' vw' (h'.trans hmeta.1) hdm', hmeta.1 ▸ hd'⟩
-      exact ⟨⟨c, hslot, hcAll⟩, hext, hcl', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
+      unfold nbe.region.Engine.insert_head at ht'
+      cases active : e1.region with
+      | some f =>
+        simp only [core.option.Option.as_mut, active, bind_ok] at ht'
+        obtain ⟨_, _, eq⟩ := bind_eq_ok ht'
+        cases Result.ok_injective eq
+        have stable : HeadsTableOK (EngineRd e1) :=
+          hok.mono hext1 hmeta.1 (fun _ _ hk => by rw [he1] at hk; exact hk)
+        exact ⟨⟨c, hslot, hcAll⟩, hext1, hcl1', stable, hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
+      | none =>
+        simp only [core.option.Option.as_mut, active, bind_ok] at ht'
+        obtain ⟨t', ins, eq⟩ := bind_eq_ok ht'
+        cases Result.ok_injective eq
+        have hext2 : StoreExtends (EngineRd e1) (EngineRd { e1 with s := { e1.s with heads := t' } }) :=
+          StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+        have hext := hext1.trans hext2
+        have hcl' : StoreClearable { e1.s with heads := t' } := by
+          have hheads : TableClearable t' := hcl1'.heads.insert (pack_ne_empty_right hkey hls) ins
+          exact { hcl1' with heads := hheads }
+        have hok' : HeadsTableOK (EngineRd { e1 with s := { e1.s with heads := t' } }) := by
+          intro k w n' ls' hpk hhas
+          rcases table_insert_has ins hhas with ⟨rfl, rfl⟩ | hold
+          · have hval : n'.val * 2 ^ 32 + ls'.val = n.val * 2 ^ 32 + ls.val :=
+              (pack_val hpk).symm.trans (pack_val hkey)
+            obtain ⟨rfl, rfl⟩ := pack_inj hval
+            exact ⟨c, hslot, fun vw' h' hdm' => hcAll vw' (h'.trans hmeta.1) hdm', hmeta.1 ▸ hdeclared⟩
+          · have hold' : TableHas e.s.heads k w := by rw [he1] at hold; exact hold
+            obtain ⟨c', hsw, hc', hd'⟩ := hok k w n' ls' hpk hold'
+            exact ⟨c', hext.vals w _ hsw, fun vw' h' hdm' => hc' vw' (h'.trans hmeta.1) hdm', hmeta.1 ▸ hd'⟩
+        exact ⟨⟨c, hslot, hcAll⟩, hext, hcl', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1222,6 +1467,7 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
 theorem named_spec {e e' : nbe.Engine} {n : Std.U32} {levels : Slice Std.U32} {v : nbe.V}
     (hcl : StoreClearable e.s) (hlist : ListTablesOK (EngineRd e))
     (hheads : HeadsTableOK (EngineRd e))
+    (scratch : ScratchOK e HeadsTableOK)
     (hdm : DeclMetaClassAgrees e.decl_meta e.env)
     (h : nbe.Engine.named e n levels = ok (v, e')) :
     (∃ l sl c, e'.s.lists.val[l.val]? = some sl ∧ sl.val = levels.val ∧
@@ -1242,8 +1488,13 @@ theorem named_spec {e e' : nbe.Engine} {n : Std.U32} {levels : Slice Std.U32} {v
     exact hheads.mono hext1 henv1 (fun k w hhas => hheadsEq ▸ hhas)
   have hdm1 : DeclMetaClassAgrees e1.decl_meta e1.env := by
     rw [list_engine_eq hl]; exact hdm
+  have scratch1 : ScratchOK e1 HeadsTableOK := by
+    intro f active k w x y key hit
+    have old : e.region = some f := by rw [list_engine_eq hl] at active; exact active
+    obtain ⟨c, slot, kind, decl⟩ := scratch f old k w x y key hit
+    exact ⟨c, hext1.vals w _ slot, fun vw h' hdm' => kind vw (h'.trans henv1) hdm', henv1 ▸ decl⟩
   obtain ⟨⟨c, hslot, hc⟩, hext2, hcl2, hheads2, henv2, ht2, hnodes2, hloc2⟩ :=
-    constant_spec hcl1 hheads1 hdm1 ((List.getElem?_eq_some_iff.mp hsl).1.trans_le hcl1.listsBound) h
+    constant_spec hcl1 hheads1 scratch1 hdm1 ((List.getElem?_eq_some_iff.mp hsl).1.trans_le hcl1.listsBound) h
   have hlist2 : ListTablesOK (EngineRd e') := by
     have hlistsUnch : e'.s.list1 = e1.s.list1 ∧ e'.s.list2 = e1.s.list2 ∧
         e'.s.list_ids = e1.s.list_ids := by
@@ -1256,8 +1507,13 @@ theorem named_spec {e e' : nbe.Engine} {n : Std.U32} {levels : Slice Std.U32} {v
         obtain ⟨_, _, h⟩ := bind_eq_ok h; obtain ⟨⟨_, e2⟩, hpush, h⟩ := bind_eq_ok h
         obtain ⟨_, _, _, he2, _, _⟩ := push_spec hpush
         split at h
-        · obtain ⟨_, _, h⟩ := bind_eq_ok h
-          obtain ⟨_, heq⟩ := Prod.mk.inj (Result.ok_injective h); rw [← heq, he2]; exact ⟨rfl, rfl, rfl⟩
+        · obtain ⟨_, inserted, h⟩ := bind_eq_ok h
+          obtain ⟨_, heq⟩ := Prod.mk.inj (Result.ok_injective h)
+          rw [heq] at inserted
+          cases active : e2.region <;>
+            simp only [nbe.region.Engine.insert_head, core.option.Option.as_mut, active, bind_ok] at inserted <;>
+            obtain ⟨_, _, eq⟩ := bind_eq_ok inserted <;> cases Result.ok_injective eq <;>
+            rw [he2] <;> exact ⟨rfl, rfl, rfl⟩
         · obtain ⟨_, heq⟩ := Prod.mk.inj (Result.ok_injective h); rw [← heq, he2]; exact ⟨rfl, rfl, rfl⟩
     exact hlist1.mono hext2 (fun k w hhas => hlistsUnch.1 ▸ hhas)
       (fun k w hhas => hlistsUnch.2.1 ▸ hhas) (fun k w hmem => hlistsUnch.2.2 ▸ hmem)
@@ -1282,10 +1538,23 @@ theorem EngineNatLit.of_fields {e1 e2 : nbe.Engine} {id : Std.U32} {n : num_bigi
   rw [view_packed_eq_of_fields (hpacked.trans hpv.symm) (ht.trans htv.symm)]
   exact hp
 
+theorem insert_literal_effect {e out : nbe.Engine} {id : U32} {v : nbe.V}
+    (call : nbe.region.Engine.insert_literal e id v = ok out) :
+    out = { e with region := out.region, s := { e.s with literals := out.s.literals } } ∧
+    ∀ x w, (x, w) ∈ out.s.literals.contents.entries →
+      (x = id ∧ w = v) ∨ (x, w) ∈ e.s.literals.contents.entries := by
+  cases active : e.region <;>
+    simp only [nbe.region.Engine.insert_literal, core.option.Option.as_mut, active, bind_ok] at call <;>
+    obtain ⟨⟨_, _⟩, inserted, call⟩ := bind_eq_ok call <;> cases Result.ok_injective call
+  · exact ⟨rfl, hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 inserted⟩
+  · exact ⟨rfl, fun _ _ h => .inr h⟩
+
 /-- `nbe.Engine.literal` interns a `PackedKind.Nat` literal via `nat` or pushes `Val.Str id`,
 preserving `StoreClearable`, `StoreExtends`, `NatIdsOK`, and `LiteralsMapOK`. -/
 theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
     (hcl : StoreClearable e.s) (hnat : NatIdsOK (EngineRd e)) (hlit : LiteralsMapOK e)
+    (scratch : ScratchOK e NatIdsOK)
+    (literals : ∀ f, e.region = some f → LiteralsMapOK { e with s := { e.s with literals := f.scratch.literals } })
     (h : nbe.Engine.literal e id = ok (v, e')) :
     ((∃ n i, EngineNatLit e id n ∧
         (EngineRd e').slotVal v = some (.Nat i) ∧ (EngineRd e').NatAt i n.val) ∨
@@ -1300,9 +1569,12 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
   cases o with
   | some v0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨k, hk, hmem⟩ := hashmap_get_some_mem borrow_spec_u32 ho
-    subst hk
-    exact ⟨hlit k v0 hmem, .refl _, hcl, hnat, hlit, rfl, rfl, rfl, rfl⟩
+    refine ⟨?_, .refl _, hcl, hnat, hlit, rfl, rfl, rfl, rfl⟩
+    rcases lookup_literal_mem ho with hit | ⟨f, active, hit⟩
+    · exact hlit _ _ hit
+    · rcases literals f active _ _ hit with ⟨n, i, lit, slot, natAt⟩ | str
+      · exact .inl ⟨n, i, EngineNatLit.of_fields (e1 := { e with s := { e.s with literals := f.scratch.literals } }) (e2 := e) rfl rfl lit, slot, natAt⟩
+      · exact .inr str
   | none =>
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
     obtain ⟨p, hp, h⟩ := bind_eq_ok h
@@ -1327,61 +1599,51 @@ theorem literal_spec {e e' : nbe.Engine} {id : Std.U32} {v : nbe.V}
       rw [num_bigint.biguint.BigUint.Insts.CoreCloneClone.clone_spec] at hn2
       cases Result.ok_injective hn2
       obtain ⟨⟨v1, e1⟩, hnatCall, h⟩ := bind_eq_ok h
-      obtain ⟨⟨_, hm⟩, hhm, h⟩ := bind_eq_ok h
+      obtain ⟨e2, put, h⟩ := bind_eq_ok h
+      obtain ⟨shape, entries⟩ := insert_literal_effect put
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨⟨i, hslot, hnatAt⟩, _, hext1, hcl1, hnat1, henv1, ht1, hpacked1, hloc1⟩ :=
-        nat_spec hcl hnat hnatCall
+      obtain ⟨⟨i, hslot, hnatAt⟩, _, hext1, hcl1, hnat1, hlitsEq, henv1, ht1, hpacked1, hloc1⟩ :=
+        nat_spec hcl hnat scratch hnatCall
       have hext2 : StoreExtends (EngineRd e1)
-          (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
+          (EngineRd { e1 with s := { e1.s with literals := e2.s.literals } }) :=
         StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
       have hext := hext1.trans hext2
-      have hcl' : StoreClearable { e1.s with literals := hm } := by
+      have hcl' : StoreClearable { e1.s with literals := e2.s.literals } := by
         exact { hcl1 with }
-      have hnat' : NatIdsOK (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
+      have hnat' : NatIdsOK (EngineRd { e1 with s := { e1.s with literals := e2.s.literals } }) :=
         hnat1.mono hext2 (fun _ _ hm' => hm')
-      have hlitsEq : e1.s.literals = e.s.literals := by
-        unfold nbe.Engine.nat at hnatCall
-        obtain ⟨o', _, hnatCall⟩ := bind_eq_ok hnatCall
-        cases o' with
-        | some _ => obtain ⟨_, heq⟩ := Prod.mk.inj (Result.ok_injective hnatCall); rw [← heq]
-        | none =>
-          obtain ⟨_, _, hnatCall⟩ := bind_eq_ok hnatCall
-          simp only [lift, bind_ok] at hnatCall
-          obtain ⟨_, _, hnatCall⟩ := bind_eq_ok hnatCall
-          obtain ⟨⟨_, e2⟩, hpush, hnatCall⟩ := bind_eq_ok hnatCall
-          obtain ⟨_, _, _, he2, _, _⟩ := push_spec hpush
-          obtain ⟨_, _, hnatCall⟩ := bind_eq_ok hnatCall
-          obtain ⟨_, heq⟩ := Prod.mk.inj (Result.ok_injective hnatCall)
-          rw [← heq, he2]
       have hnl : EngineNatLit e id bu := ⟨vw, p, st, idx, hvw, hp, hpk, hst, hidx, hbu⟩
-      have hlit' : LiteralsMapOK { e1 with s := { e1.s with literals := hm } } := by
+      have hlit' : LiteralsMapOK { e1 with s := { e1.s with literals := e2.s.literals } } := by
         intro k w hmem
-        rcases hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
+        rcases entries k w hmem with ⟨rfl, rfl⟩ | hold
         · exact Or.inl ⟨bu, i, hnl.of_fields ht1 hpacked1, hslot, hnatAt⟩
         · exact hlitMono _ hext ht1 hpacked1 k w (hlitsEq ▸ hold)
+      rw [shape]
       exact ⟨Or.inl ⟨bu, i, hnl, hslot, hnatAt⟩,
         hext, hcl', hnat', hlit', henv1, ht1, hpacked1, hloc1⟩
     | _ =>
       obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
-      obtain ⟨⟨_, hm⟩, hhm, h⟩ := bind_eq_ok h
+      obtain ⟨e2, put, h⟩ := bind_eq_ok h
+      obtain ⟨shape, entries⟩ := insert_literal_effect put
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       obtain ⟨_, _, hslot, he1, hext1, hcl1⟩ := push_spec hpush
       have hext2 : StoreExtends (EngineRd e1)
-          (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
+          (EngineRd { e1 with s := { e1.s with literals := e2.s.literals } }) :=
         StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
       have hext := hext1.trans hext2
       have hcl1' := hcl1 hcl
-      have hcl' : StoreClearable { e1.s with literals := hm } := by
+      have hcl' : StoreClearable { e1.s with literals := e2.s.literals } := by
         exact { hcl1' with }
       have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.packed = e.packed ∧ e1.locals = e.locals := by
         rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
-      have hnat' : NatIdsOK (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
+      have hnat' : NatIdsOK (EngineRd { e1 with s := { e1.s with literals := e2.s.literals } }) :=
         hnat.mono hext (fun _ _ hm' => by rw [he1] at hm'; exact hm')
-      have hlit' : LiteralsMapOK { e1 with s := { e1.s with literals := hm } } := by
+      have hlit' : LiteralsMapOK { e1 with s := { e1.s with literals := e2.s.literals } } := by
         intro k w hmem
-        rcases hashmap_insert_entries_mem Leap.Refinement.Models.eqSpec_u32 hhm k w hmem with ⟨rfl, rfl⟩ | hold
+        rcases entries k w hmem with ⟨rfl, rfl⟩ | hold
         · exact Or.inr hslot
         · exact hlitMono _ hext hmeta.2.1 hmeta.2.2.1 k w (by rw [he1] at hold; exact hold)
+      rw [shape]
       exact ⟨Or.inr hslot, hext, hcl', hnat', hlit',
         hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
 
