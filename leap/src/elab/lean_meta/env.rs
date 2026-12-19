@@ -3239,8 +3239,8 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state: CoreRe
 pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state: CoreRef<'_>) -> R<()> {
     if names.is_empty() { return Ok(()); }
     let replays: Vec<_> = names.iter().copied().filter(|&n| {
-        rt.elab().realized_by.get(&n).is_some_and(|r| !r.records.is_empty())
-            && (rt.elab().held_realizations.contains_key(&n) || state.with_value(rt, |st| hidden(rt, Env::lean(st.env()), n)))
+        rt.elab().command.realized_by.get(&n).is_some_and(|r| !r.records.is_empty())
+            && (rt.elab().command.held_realizations.contains_key(&n) || state.with_value(rt, |st| hidden(rt, Env::lean(st.env()), n)))
     }).collect();
     bind_constants(rt, names.iter().copied().map(|name| (name, false)), state)?;
     for &n in names {
@@ -3438,13 +3438,13 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, seen: usize) -> crate
     // constant they are for.
     let realized = {
         let e = rt.elab();
-        (e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len(), e.realization_owners_generation, e.m.env().revision())
+        (e.command.realized_consts.len(), e.branch_realized.len(), e.command.async_realized.len(), e.command.realization_owners_generation, e.m.env().revision())
     };
     if let Some((of, count, view)) = &rt.host.exts.realized_view && std::sync::Arc::ptr_eq(of, &hidden) && *count == realized {
         return view.clone();
     }
     let e = rt.elab();
-    let realization = |n: &Name| e.realized_consts.contains(n) || e.branch_realized.contains(n) || e.async_realized.contains(n);
+    let realization = |n: &Name| e.command.realized_consts.contains(n) || e.branch_realized.contains(n) || e.command.async_realized.contains(n);
     let installation = |n: Name| hidden.get(&n).copied().flatten().map(|i| i as usize).or_else(|| e.m.env().index_of(n));
     let owner_hidden = |n: &Name| e.realization_owner(*n, installation(*n)).is_some_and(|o| {
         let selected = hidden.get(&o.name).copied().unwrap_or_else(|| e.m.env().index_of(o.name).map(|i| i as u32));
@@ -3454,7 +3454,7 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, seen: usize) -> crate
         }
     });
     let of_hidden = hidden.keys()
-        .flat_map(|o| e.realizations_of.get(o).map(|v| v.as_slice()).unwrap_or_default().iter().copied())
+        .flat_map(|o| e.command.realizations_of.get(o).map(|v| v.as_slice()).unwrap_or_default().iter().copied())
         .filter(|r| owner_hidden(r));
     let mut hidden_realizations = of_hidden.peekable();
     let view = if hidden.iter().any(|(n, v)| v.is_none() && realization(n) && !owner_hidden(n)) || hidden_realizations.peek().is_some() {
@@ -3557,10 +3557,10 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: Env<'_>
         return Ok(Dropped::default());
     }
     let restored = constants_ref(env.constants());
-    let realized = std::mem::take(&mut rt.elab().realized_consts);
+    let realized = std::mem::take(&mut rt.elab().command.realized_consts);
     let module = rt.elab().module;
     let (retracted, held) = rt.host.exts.retract_unseen(epoch0, seen, restored, module, &|n| realized.contains(&Name(n)));
-    rt.elab().realized_consts = realized;
+    rt.elab().command.realized_consts = realized;
     let mut dropped = Vec::new();
     let mut superseded = Vec::new();
     for (n, retracted) in retracted {
@@ -5545,7 +5545,7 @@ lean_rt::prim! {
             {
                 if !checked.exporting {
                     if rt.host.exts.found_imported.contains(name_ref)
-                        || ((!skip || rt.host.elab_ref().async_realized.is_empty())
+                        || ((!skip || rt.host.elab_ref().command.async_realized.is_empty())
                             && rt.host.exts.found.contains(name_ref))
                     {
                         return Ok(1);
@@ -5598,7 +5598,7 @@ fn environment_contains<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>,
         if let Some(checked) = &rt.host.exts.checked_env
             && checked.object.ref_handle().same(env.get()) && !checked.exporting
             && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
-            && (!skip_realize || rt.elab().async_realized.is_empty())
+            && (!skip_realize || rt.elab().command.async_realized.is_empty())
             && !name.is_scalar()
             && rt.host.exts.found.contains(name)
         {
@@ -5617,7 +5617,7 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u64
 #[inline]
 fn contains_in_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n: Name) -> R<u64> {
     let e = rt.elab();
-    if !e.async_realized.is_empty() && e.async_realized.contains(&n) && !e.branch_realized.contains(&n) {
+    if !e.command.async_realized.is_empty() && e.command.async_realized.contains(&n) && !e.branch_realized.contains(&n) {
         return Ok(0);
     }
     contains_any_named(rt, env, name, n)
@@ -5653,7 +5653,7 @@ fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n
         if found
             && !name.is_scalar()
             && !rt.host.exts.added_at.contains_key(&n.0)
-            && !rt.elab().async_realized.contains(&n)
+            && !rt.elab().command.async_realized.contains(&n)
             && rt.elab().is_imported_const(n)
         {
             rt.host.exts.found_imported_public.insert(name);
@@ -5673,7 +5673,7 @@ fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n
     let found = rt.elab().m.contains(n);
     if found && !name.is_scalar() {
         rt.host.exts.found.insert(name);
-        if !rt.elab().async_realized.contains(&n) && rt.elab().is_imported_const(n) {
+        if !rt.elab().command.async_realized.contains(&n) && rt.elab().is_imported_const(n) {
             rt.host.exts.found_imported.insert(name);
         }
     }
@@ -6815,7 +6815,7 @@ lean_rt::prim! {
         // among them are the result's (a map declaration extension's entries for those names, `congrKindsExt`'s
         // among them), at its epoch, which sees none of the layers holding them (`dest` does not see `new_env`).
         let realized: Vec<Name> = names.into_iter()
-            .filter(|n| rt.elab().realized_by.get(n).is_some_and(|r| !r.records.is_empty())).collect();
+            .filter(|n| rt.elab().command.realized_by.get(n).is_some_and(|r| !r.records.is_empty())).collect();
         if !realized.is_empty() {
             let entered = super::layers::enter(rt);
             for n in realized {
@@ -13585,7 +13585,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     if realized {
         rt.elab().memoize_realization(n, start);
         let e = rt.elab();
-        let made = e.realized_by[&n].consts.clone();
+        let made = e.command.realized_by[&n].consts.clone();
         for &m in made.iter() {
             e.note_realization_owner(m, for_const);
             e.note_realized(m);
@@ -14104,12 +14104,12 @@ mod import_tests {
                 let query = query.borrow().erase();
                 assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
                 assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
-                rt.elab().async_realized.insert(name);
+                rt.elab().command.async_realized.insert(name);
                 assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, true).unwrap(), 0);
                 assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, false).unwrap(), 1);
                 rt.elab().branch_realized.insert(name);
                 assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, true).unwrap(), 1);
-                rt.elab().async_realized.clear();
+                rt.elab().command.async_realized.clear();
                 rt.elab().branch_realized.clear();
                 rt.elab().m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original }, crate::modules::Exported::AsIs);
                 let axiom = constant_info(&mut rt.host, name).unwrap();

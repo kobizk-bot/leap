@@ -27,12 +27,12 @@ impl<C: Core> Elab<C> {
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
         let short = self.short_decl_name(&decl_id, id, mods.arg(3).has_atom("protected"))?;
         self.check_not_section_var(c, short)?;
-        let mut user_univs = self.scope.univs.clone();
+        let mut user_univs = self.command.scope.univs.clone();
         if decl_id.arg(1).nargs() > 0 {
             user_univs.extend(decl_id.arg(1).arg(1).args().iter().filter_map(|u| u.ident_name()));
         }
         let saved_univs = std::mem::replace(&mut self.level_names, user_univs.clone());
-        self.scope.sync(&mut self.m);
+        self.command.scope.sync(&mut self.m);
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
         let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
@@ -55,7 +55,7 @@ impl<C: Core> Elab<C> {
         let previous = std::mem::replace(&mut self.decl_attrs, true);
         let result = (|| {
             self.apply_decl_attrs_at(name, &attrs, false)?;
-            if self.extern_decls.contains(&name) {
+            if self.command.extern_decls.contains(&name) {
                 self.compile_published(&[name])?;
             }
             let binders = self.decl_binders(c);
@@ -71,7 +71,7 @@ impl<C: Core> Elab<C> {
     /// The axiom's type and universe parameters from its signature `sig` (`declSig`).
     /// The axiom's type, its own name `short` not bound implicitly in it (`withAutoBoundImplicitForbiddenPred`).
     fn axiom_type(&mut self, sig: &Syntax, short: Name, user_univs: &[Name], attrs: &[Syntax]) -> R<(Vec<Name>, Expr)> {
-        let vars = self.scope.vars.clone();
+        let vars = self.command.scope.vars.clone();
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();
             for v in &vars {
@@ -87,7 +87,7 @@ impl<C: Core> Elab<C> {
         let var_fvars = self.add_auto_bound_inferring_names(var_autos, var_fvars, &mut [])?;
         self.decl_doc_lctx = Some((self.m.lctx(), self.reset_generation));
         // `scopeLevelNames`: those of the scope and the section variables, not the axiom's own.
-        let explicit = &user_univs[self.scope.univs.len()..];
+        let explicit = &user_univs[self.command.scope.univs.len()..];
         let scope_univs: Vec<Name> = self.level_names.iter().copied().filter(|u| !explicit.contains(u)).collect();
         let binders: Vec<Syntax> = sig.arg(0).args().to_vec();
         let ty_stx = sig.arg(1).arg(1);
@@ -121,15 +121,15 @@ impl<C: Core> Elab<C> {
         // `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`: what they record is kept. An error is the
         // declaration's, reported where it elaborates them again.
         self.reset();
-        let vars = self.scope.vars.clone();
+        let vars = self.command.scope.vars.clone();
         let lctx = self.m.lctx();
         let messages = self.messages.clone();
         // `runTermElabM`'s universe names: the scope's.
-        let level_names = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
+        let level_names = std::mem::replace(&mut self.level_names, self.command.scope.univs.clone());
         let saved = self.save_elab();
         let before = self.aux_decls.len();
         let var_res = self.with_command_aux_names(|me| {
-            me.with_exporting(me.scope.public, |me| me.elab_section_vars(&vars, vars.len()))
+            me.with_exporting(me.command.scope.public, |me| me.elab_section_vars(&vars, vars.len()))
         });
         if var_res.is_ok() {
             self.publish_aux_decls_from(before)?;
@@ -145,7 +145,7 @@ impl<C: Core> Elab<C> {
         let public = self.module_file && c.arg(0).arg(2).has_atom("public");
         self.with_example_env(|me| {
             me.set_exporting(public);
-            let vars = me.scope.vars.clone();
+            let vars = me.command.scope.vars.clone();
             let r = me.elab_declaration(&c, &vars);
             me.file_declaration_add(std::slice::from_ref(&c), &[name], &[true], r)
                 .map(|()| me.log_goals_accomplished_fork(std::slice::from_ref(&c), &[name], &[true]))
@@ -199,19 +199,19 @@ impl<C: Core> Elab<C> {
     pub(super) fn with_discarded_environment<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let entries = self.new_entries.len();
         let effects = std::mem::take(&mut self.effects);
-        let realized = self.async_realized.clone();
+        let realized = self.command.async_realized.clone();
         let branch_realized = self.branch_realized.clone();
         let simp_const_thms = self.simp_const_thms.clone();
-        let rec_eqn_infos = self.rec_eqn_infos.clone();
+        let rec_eqn_infos = self.command.rec_eqn_infos.clone();
         let realized_undo = self.realized_undo.len();
         let lean_environment = super::lean_meta::environment_checkpoint::<C>();
         let branch = self.enter_discarded_branch();
         let matchers = self.module_matchers.len();
         let aux_lemmas = self.module_aux_lemmas.len();
         let aux_restore = self.aux_restore.len();
-        let marked_meta = self.marked_meta.len();
+        let marked_meta = self.command.marked_meta.len();
         let namespaces = self.new_namespaces.len();
-        let scope = self.scope.clone();
+        let scope = self.command.scope.clone();
         scope.sync(&mut self.m);
         // An example's constants, metadata and native caches live in a discarded environment branch.
         let env = self.m.realization_environment(false);
@@ -242,21 +242,21 @@ impl<C: Core> Elab<C> {
             self.freeze_diagnostics();
         }
         super::lean_meta::forget_terms::<C>();
-        self.scope = scope;
+        self.command.scope = scope;
         self.new_entries.truncate(entries);
         self.effects = effects;
-        self.async_realized = realized;
+        self.command.async_realized = realized;
         self.branch_realized = branch_realized;
         self.simp_const_thms = simp_const_thms;
-        self.rec_eqn_infos = rec_eqn_infos;
+        self.command.rec_eqn_infos = rec_eqn_infos;
         self.realized_undo.truncate(realized_undo);
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.aux_restore.truncate(aux_restore);
-        self.marked_meta.truncate(marked_meta);
+        self.command.marked_meta.truncate(marked_meta);
         // The namespaces its auxiliary declarations registered go with it (those already exported stay visible).
         for ns in self.new_namespaces.drain(namespaces..) {
-            self.file_namespaces.remove(&ns);
+            self.command.file_namespaces.remove(&ns);
         }
         self.aux_decls.clear();
         r.and_then(|value| retracted.and(retired).map(|()| value))

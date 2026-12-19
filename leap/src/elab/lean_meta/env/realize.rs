@@ -658,7 +658,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: super::Env<'_>, imported: boo
         }
     }
     let epoch = env.epoch();
-    let realizations_enabled = if imported { crate::elab::PersistentMap::default() } else { rt.elab().realizations_enabled.clone() };
+    let realizations_enabled = if imported { crate::elab::PersistentMap::default() } else { rt.elab().command.realizations_enabled.clone() };
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     let body = std::cell::RefCell::new(Some(ContextBody { native, records, realizations_enabled, realization_barriers, view, epoch }));
     Ok(register_context(rt, |_slot| Context { module, module_file, body,
@@ -865,7 +865,7 @@ fn suspend_live_scope<C: Core>(rt: &mut Rt<H<C>>) -> Option<Rc<Context>> {
     view.record_layers = Default::default();
     view.layered_bases = Default::default();
     let records = super::super::RECORDS.with(|r| r.borrow().clone());
-    let realizations_enabled = rt.elab().realizations_enabled.clone();
+    let realizations_enabled = rt.elab().command.realizations_enabled.clone();
     let realization_barriers = rt.elab().realization_barriers.clone();
     let epoch = rt.host.exts.current_epoch;
     *ctx.body.borrow_mut() = Some(ContextBody {
@@ -890,7 +890,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     let mut elab = crate::elab::Elab::with_kinds(core, kinds);
     elab.module = ctx.module;
     elab.module_file = ctx.module_file;
-    elab.realizations_enabled = enabled;
+    elab.command.realizations_enabled = enabled;
     elab.realization_barriers = barriers;
     // The realization's work is a command of its own: the records logged from now on are its.
     elab.begin_command_records();
@@ -978,16 +978,15 @@ pub(in crate::elab::lean_meta) fn with_lint_scope<C: Core, T>(
     let id = super::Env::of(frozen_env)?.scope();
     let suspended = suspend_live_scope(rt);
     let ctx = rt.host.exts.realizations.context(id);
-    let (core, enabled, barriers, initial_view, initial_records) = {
+    let (core, barriers, initial_view, initial_records) = {
         let body = ctx.body();
         let core = rt.elab().m.fork_realization(&body.native);
-        (core, body.realizations_enabled.clone(), body.realization_barriers.clone(), body.view.clone(), body.records.clone())
+        (core, body.realization_barriers.clone(), body.view.clone(), body.records.clone())
     };
     let kinds = rt.elab().k.clone();
     let mut elab = crate::elab::Elab::with_kinds(core, kinds);
     elab.module = ctx.module;
     elab.module_file = ctx.module_file;
-    elab.realizations_enabled = enabled;
     elab.realization_barriers = barriers;
     elab.begin_command_records();
     setup(&mut elab, rt.elab());
@@ -1167,7 +1166,7 @@ pub(super) fn run_in_command_scope<C: Core>(
     let mut elab = crate::elab::Elab::with_kinds(core, kinds);
     elab.module = src_ctx.module;
     elab.module_file = src_ctx.module_file;
-    elab.realizations_enabled = enabled;
+    elab.command.realizations_enabled = enabled;
     elab.realization_barriers = barriers;
     elab.begin_command_records();
     let result = rt.with_replaced_elab(&mut elab, |rt| {
@@ -1214,7 +1213,7 @@ pub(super) fn run_in_command_scope<C: Core>(
         final_view.record_layers = Default::default();
         final_view.layered_bases = Default::default();
         let final_records = super::super::RECORDS.with(|r| r.borrow().clone());
-        let final_enabled = rt.elab().realizations_enabled.clone();
+        let final_enabled = rt.elab().command.realizations_enabled.clone();
         let final_barriers = rt.elab().realization_barriers.clone();
         let final_epoch = rt.host.exts.current_epoch;
         *run_ctx.body.borrow_mut() = Some(ContextBody {
@@ -1640,9 +1639,9 @@ mod tests {
                 assert_eq!(native_options(rt, opts.borrow()).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
                 assert_eq!(rt.profile.as_ref().unwrap().calls, calls);
                 rt.profile = profile;
-                rt.elab().scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
+                rt.elab().command.scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
                 let changed = super::super::super::options::caller(rt).unwrap().erase();
-                rt.elab().scope.options.pop();
+                rt.elab().command.scope.options.pop();
                 assert_eq!(native_options(rt, changed.borrow()).unwrap().max_synth_pending_depth, 9);
                 assert_eq!(native_options(rt, opts.borrow()).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
                 drop((changed, opts));

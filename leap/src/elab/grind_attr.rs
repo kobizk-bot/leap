@@ -25,7 +25,7 @@ impl<C: Core> Elab<C> {
             return self.lean_meta_grind_attribute(decl, inst, name);
         }
         let set = self.m.st().names.str(Name::ANON, ext);
-        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+        let scope = (kind == AttrKind::Scoped).then_some(self.command.scope.ns);
         let decl_kind = self.m.find(decl).map(|c| c.kind.clone()).ok_or_else(|| Ex::error("unknown constant"))?;
         let only_grind = |what: &str| if ext == "grind" { Ok(()) } else { err(format!("{what} must be set using the default `[grind]` attribute")) };
         let rec = match toks.as_slice() {

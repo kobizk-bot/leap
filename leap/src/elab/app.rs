@@ -55,43 +55,13 @@ enum LRes {
 /// Full cross-command elaborator state checkpoint used by the LSP incremental file worker
 /// to roll back cleanly to any prior command boundary.
 pub(crate) struct CommandElabSnapshot {
+    command: super::CommandState,
     env: EnvSaved,
-    scope: super::Scope,
-    scopes: Vec<super::command::OuterScope>,
-    scope_generation: u64,
     parser_scopes: usize,
     command_aux_name_idx: usize,
     module_records_len: usize,
-    file_namespaces: super::PersistentSet<Name>,
     new_namespaces: Vec<Name>,
-    decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
-    suppressed_decls: rustc_hash::FxHashSet<Name>,
     refused_consts: Vec<Name>,
-    declaration_options: super::PersistentMap<Name, (crate::meta::Opts, super::lean_meta::ScopeOptions)>,
-    extern_decls: super::PersistentSet<Name>,
-    marked_meta: super::MarkedMeta,
-    module_macros: super::local_entries::LocalEntries<(u64, Option<Name>, std::rc::Rc<super::syntax_cmds::native_macro::NativeMacro>)>,
-    macro_seq: u64,
-    rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<super::predef::fun_ind::RecEqnInfo>>,
-    pf_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<super::predef::partial_fixpoint::EqnInfo>>,
-    fun_ind_infos: rustc_hash::FxHashMap<Name, super::predef::fun_ind::FunIndInfo>,
-    height_overrides: rustc_hash::FxHashMap<Name, u32>,
-    equation_views: super::predef::EquationViews,
-    realized_by: super::PersistentMap<Name, super::Realization>,
-    realized_consts: super::PersistentSet<Name>,
-    realizations_enabled: super::PersistentMap<Name, usize>,
-    realization_env_len: super::PersistentMap<Name, usize>,
-    held_realizations: rustc_hash::FxHashMap<Name, super::HeldRealization>,
-    realized_for: rustc_hash::FxHashMap<Name, Vec<(Option<usize>, super::RealizationOwner)>>,
-    realization_owners_generation: u64,
-    realizations_of: rustc_hash::FxHashMap<Name, Vec<Name>>,
-    async_realized: super::PersistentSet<Name>,
-    branch_only_realized: super::PersistentSet<Name>,
-    private_realizations: super::PersistentSet<Name>,
-    unsafe_cliques: rustc_hash::FxHashSet<Name>,
-    proof_branches: super::PersistentMap<Name, std::rc::Rc<[Name]>>,
-    dropped_realized: super::PersistentSet<Name>,
-    method_specs: rustc_hash::FxHashMap<Name, super::method_specs::MethodSpecsAttr>,
 }
 
 /// The elaboration state saved for overloaded alternatives.
@@ -256,7 +226,7 @@ impl<C: Core> Elab<C> {
         self.m.restore(s.meta.clone());
         self.restore_term_state(s);
         self.restore_env(&s.env);
-        super::lean_meta::retain_declared_realizations::<C>(&self.realizations_enabled);
+        super::lean_meta::retain_declared_realizations::<C>(&self.command.realizations_enabled);
     }
 
     fn restore_term_state(&mut self, s: &ElabSaved<C>) {
@@ -296,8 +266,8 @@ impl<C: Core> Elab<C> {
         EnvSaved {
             environment: self.m.environment_checkpoint(),
             lean_environment: super::lean_meta::environment_checkpoint::<C>(),
-            hint_scope: self.scope.unification_hint_scope.clone(),
-            outer_hint_scopes: self.scopes.iter().map(|s| s.saved.unification_hint_scope.clone()).collect(),
+            hint_scope: self.command.scope.unification_hint_scope.clone(),
+            outer_hint_scopes: self.command.scopes.iter().map(|s| s.saved.unification_hint_scope.clone()).collect(),
             aux_decls: self.aux_decls.len(),
             command_aux_commits: self.command_aux_commits.len(),
             aux_lemmas: self.module_aux_lemmas.len(),
@@ -308,16 +278,16 @@ impl<C: Core> Elab<C> {
             compiled_groups: self.compile_queue.len(),
             inline_marks: self.inline_marks.len(),
             implemented_by: self.implemented_by.len(),
-            marked_meta: self.marked_meta.len(),
+            marked_meta: self.command.marked_meta.len(),
             effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
             realized: self.realized_undo.len(),
-            eqn_thm_owner: self.eqn_thm_owner.clone(),
+            eqn_thm_owner: self.command.eqn_thm_owner.clone(),
         }
     }
     /// What was added to the environment since `base`, to replay with [`Self::replay_env`].
     pub(super) fn env_forward(&self, base: &EnvSaved) -> EnvForward {
         let realized: Vec<super::RealizationUndo> = self.realized_undo[base.realized.min(self.realized_undo.len())..].to_vec();
-        let realized_now = realized.iter().map(|&super::RealizationUndo { name: n, .. }| (n, self.branch_realized.contains(&n), self.async_realized.contains(&n))).collect();
+        let realized_now = realized.iter().map(|&super::RealizationUndo { name: n, .. }| (n, self.branch_realized.contains(&n), self.command.async_realized.contains(&n))).collect();
         let command_aux_commits: Vec<super::CommandAuxCommit> =
             self.command_aux_commits[base.command_aux_commits.min(self.command_aux_commits.len())..].to_vec();
         let (aux_decls, compile_queue, inline_marks, implemented_by) = if command_aux_commits.is_empty() {
@@ -348,7 +318,7 @@ impl<C: Core> Elab<C> {
             compile_queue,
             inline_marks,
             implemented_by,
-            marked_meta: self.marked_meta.since(base.marked_meta),
+            marked_meta: self.command.marked_meta.since(base.marked_meta),
             effects: (
                 self.effects.consts[base.effects.0..].to_vec(),
                 self.effects.entries.since(base.effects.1),
@@ -380,7 +350,7 @@ impl<C: Core> Elab<C> {
         self.aux_restore.extend(f.aux_restore.iter().cloned());
         self.module_matchers.extend(f.matchers.iter().copied());
         self.new_entries.extend_tagged(&f.entries);
-        self.marked_meta.extend(&f.marked_meta);
+        self.command.marked_meta.extend(&f.marked_meta);
         self.effects.consts.extend(f.effects.0.iter().cloned());
         self.effects.entries.extend_tagged(&f.effects.1);
         self.effects.parser.extend(f.effects.2.iter().cloned());
@@ -388,11 +358,11 @@ impl<C: Core> Elab<C> {
         self.realized_undo.extend(f.realized.iter().copied());
         for &(n, branch, asynchronous) in &f.realized_now {
             if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
-            if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
-            self.dropped_realized.remove(&n);
+            if asynchronous { self.command.async_realized.insert(n); } else { self.command.async_realized.remove(&n); }
+            self.command.dropped_realized.remove(&n);
         }
         self.branch_decls.extend(f.branch_decls.iter().copied());
-        self.eqn_thm_owner = f.after.eqn_thm_owner.clone();
+        self.command.eqn_thm_owner = f.after.eqn_thm_owner.clone();
         self.restore_hint_scopes(&f.after);
         self.new_entries.restore_visibility(&f.after.layers.0);
         self.effects.entries.restore_visibility(&f.after.layers.1);
@@ -409,9 +379,13 @@ impl<C: Core> Elab<C> {
     }
 
     fn restore_hint_scopes(&mut self, saved: &EnvSaved) {
-        self.scope.unification_hint_scope.clone_from(&saved.hint_scope);
-        for (scope, hints) in self.scopes.iter_mut().zip(&saved.outer_hint_scopes) {
-            scope.saved.unification_hint_scope.clone_from(hints);
+        if !self.command.scope.unification_hint_scope.same(&saved.hint_scope) {
+            self.command.scope.unification_hint_scope.clone_from(&saved.hint_scope);
+        }
+        for (i, hints) in saved.outer_hint_scopes.iter().take(self.command.scopes.len()).enumerate() {
+            if !self.command.scopes[i].saved.unification_hint_scope.same(hints) {
+                self.command.scopes[i].saved.unification_hint_scope.clone_from(hints);
+            }
         }
     }
 
@@ -456,14 +430,14 @@ impl<C: Core> Elab<C> {
             let entry = self.aux_restore.pop().expect("an entry past the saved length");
             if entry.suspended.is_none() { self.undo_aux(entry.restore); }
         }
-        self.eqn_thm_owner = s.eqn_thm_owner.clone();
+        self.command.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.new_entries.truncate(s.entries);
         self.new_entries.restore_visibility(&s.layers.0);
         self.effects.entries.restore_visibility(&s.layers.1);
         self.compile_queue.truncate(s.compiled_groups);
         self.inline_marks.truncate(s.inline_marks);
         self.implemented_by.truncate(s.implemented_by);
-        self.marked_meta.truncate(s.marked_meta);
+        self.command.marked_meta.truncate(s.marked_meta);
         self.effects.consts.truncate(s.effects.0);
         self.effects.entries.truncate(s.effects.1);
         self.effects.parser.truncate(s.effects.2);
@@ -472,7 +446,7 @@ impl<C: Core> Elab<C> {
         while self.realized_undo.len() > s.realized {
             let super::RealizationUndo { name: n, branch, asynchronous, .. } = self.realized_undo.pop().expect("a realization mark past the checkpoint");
             if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
-            if asynchronous { self.async_realized.insert(n); } else { self.async_realized.remove(&n); }
+            if asynchronous { self.command.async_realized.insert(n); } else { self.command.async_realized.remove(&n); }
             undone.push(n);
         }
         let aux = self.m.aux_len();
@@ -482,7 +456,7 @@ impl<C: Core> Elab<C> {
         // Lean's realization context outlives the environment's restore: the next request replays it.
         for n in undone {
             if self.m.find(n).is_none() {
-                self.dropped_realized.insert(n);
+                self.command.dropped_realized.insert(n);
             }
         }
         if native_restored {
@@ -497,94 +471,36 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn save_command_snapshot(&self) -> CommandElabSnapshot {
         CommandElabSnapshot {
+            command: self.command.clone(),
             env: self.save_env(),
-            scope: self.scope.clone(),
-            scopes: self.scopes.clone(),
-            scope_generation: self.scope_generation,
             parser_scopes: self.parser_scopes,
             command_aux_name_idx: self.command_aux_name_idx,
             module_records_len: self.module_records.len(),
-            file_namespaces: self.file_namespaces.clone(),
             new_namespaces: self.new_namespaces.clone(),
-            decl_refs: self.decl_refs.clone(),
-            suppressed_decls: self.suppressed_decls.clone(),
             refused_consts: self.refused_consts.clone(),
-            declaration_options: self.declaration_options.clone(),
-            extern_decls: self.extern_decls.clone(),
-            marked_meta: self.marked_meta.clone(),
-            module_macros: self.module_macros.clone(),
-            macro_seq: self.macro_seq,
-            rec_eqn_infos: self.rec_eqn_infos.clone(),
-            pf_eqn_infos: self.pf_eqn_infos.clone(),
-            fun_ind_infos: self.fun_ind_infos.clone(),
-            height_overrides: self.height_overrides.clone(),
-            equation_views: self.equation_views.clone(),
-            realized_by: self.realized_by.clone(),
-            realized_consts: self.realized_consts.clone(),
-            realizations_enabled: self.realizations_enabled.clone(),
-            realization_env_len: self.realization_env_len.clone(),
-            held_realizations: self.held_realizations.clone(),
-            realized_for: self.realized_for.clone(),
-            realization_owners_generation: self.realization_owners_generation,
-            realizations_of: self.realizations_of.clone(),
-            async_realized: self.async_realized.clone(),
-            branch_only_realized: self.branch_only_realized.clone(),
-            private_realizations: self.private_realizations.clone(),
-            unsafe_cliques: self.unsafe_cliques.clone(),
-            proof_branches: self.proof_branches.clone(),
-            dropped_realized: self.dropped_realized.clone(),
-            method_specs: self.method_specs.clone(),
         }
     }
 
     pub(crate) fn restore_command_snapshot(&mut self, s: &CommandElabSnapshot) {
-        self.scope = s.scope.clone();
-        self.scopes = s.scopes.clone();
-        self.scope_generation = s.scope_generation.max(self.scope_generation + 1);
         self.parser_scopes = s.parser_scopes;
         self.command_aux_name_idx = s.command_aux_name_idx;
         self.module_records.truncate(s.module_records_len);
-        self.file_namespaces = s.file_namespaces.clone();
         self.new_namespaces = s.new_namespaces.clone();
-        self.decl_refs = s.decl_refs.clone();
         self.decl_kernel.clear();
         self.decl_kernel_seq = 0;
         self.sorry_marker_decls.clear();
         self.task_had_err_or_sorry = false;
-        self.suppressed_decls = s.suppressed_decls.clone();
         self.refused_consts = s.refused_consts.clone();
-        self.declaration_options = s.declaration_options.clone();
-        self.extern_decls = s.extern_decls.clone();
-        self.marked_meta = s.marked_meta.clone();
-        self.module_macros = s.module_macros.clone();
-        self.macro_seq = s.macro_seq;
-        self.rec_eqn_infos = s.rec_eqn_infos.clone();
-        self.pf_eqn_infos = s.pf_eqn_infos.clone();
-        self.fun_ind_infos = s.fun_ind_infos.clone();
-        self.height_overrides = s.height_overrides.clone();
-        self.equation_views = s.equation_views.clone();
-        self.realized_by = s.realized_by.clone();
-        self.realized_consts = s.realized_consts.clone();
-        self.realizations_enabled = s.realizations_enabled.clone();
-        self.realization_env_len = s.realization_env_len.clone();
-        self.held_realizations = s.held_realizations.clone();
-        self.realized_for = s.realized_for.clone();
-        self.realization_owners_generation = s.realization_owners_generation.max(self.realization_owners_generation + 1);
-        self.realizations_of = s.realizations_of.clone();
-        self.async_realized = s.async_realized.clone();
-        self.branch_only_realized = s.branch_only_realized.clone();
-        self.private_realizations = s.private_realizations.clone();
-        self.unsafe_cliques = s.unsafe_cliques.clone();
-        self.proof_branches = s.proof_branches.clone();
-        self.dropped_realized = s.dropped_realized.clone();
-        self.method_specs = s.method_specs.clone();
 
+        // Unwind the discarded suffix against its own roots. In particular, a realization
+        // undone here must not leave a dropped name in the editor's saved command.
         self.restore_env(&s.env);
-        self.scope.sync(&mut self.m);
+        self.command.resume(&s.command);
+        self.command.scope.sync(&mut self.m);
 
         // Re-apply active scope options over project options.
         let mut opts = self.m.project_opts();
-        for (k, v) in self.scope.options.iter() {
+        for (k, v) in self.command.scope.options.iter() {
             opts.set(k, v);
         }
         *self.m.opts_mut() = opts;
@@ -2525,7 +2441,7 @@ mod replay_tests {
 
         let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let mark = |el: &mut Elab<Meta>, n: Name| {
-            if el.marked_meta.insert(n) {
+            if el.command.marked_meta.insert(n) {
                 el.effects.entries.push(Record::Tag(Tag::Meta, n));
             }
         };
@@ -2537,23 +2453,23 @@ mod replay_tests {
 
         // Rollback removes `rolled` from both `effects.entries` and `marked_meta` so re-marking emits its record.
         mark(&mut el, rolled);
-        assert!(el.marked_meta.contains(&rolled));
+        assert!(el.command.marked_meta.contains(&rolled));
         el.restore_elab(&saved);
-        assert!(el.marked_meta.contains(&before));
-        assert!(!el.marked_meta.contains(&rolled));
+        assert!(el.command.marked_meta.contains(&before));
+        assert!(!el.command.marked_meta.contains(&rolled));
         let entries_before = el.effects.entries.len();
         mark(&mut el, rolled);
         assert_eq!(el.effects.entries.len(), entries_before + 1);
-        assert!(el.marked_meta.contains(&rolled));
+        assert!(el.command.marked_meta.contains(&rolled));
 
         // Forward/replay across `with_saved_tactic_state` preserves `rolled` and discards `replayed`.
         el.with_saved_tactic_state(&saved, |el| {
-            assert!(!el.marked_meta.contains(&rolled));
+            assert!(!el.command.marked_meta.contains(&rolled));
             mark(el, replayed);
-            assert!(el.marked_meta.contains(&replayed));
+            assert!(el.command.marked_meta.contains(&replayed));
         });
-        assert!(el.marked_meta.contains(&rolled));
-        assert!(!el.marked_meta.contains(&replayed));
+        assert!(el.command.marked_meta.contains(&rolled));
+        assert!(!el.command.marked_meta.contains(&replayed));
     }
 
     #[test]

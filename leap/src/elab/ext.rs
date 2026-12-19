@@ -107,7 +107,7 @@ impl<C: Core> Elab<C> {
         // `getExtTheorems`: the matches of the type among the theorems in force (global ones, scoped ones of the
         // active namespaces, then the scope's local ones, as `extExtension`'s state adds them), stably sorted by
         // priority, reversed, without the erased ones.
-        let scope = &self.scope;
+        let scope = &self.command.scope;
         let info = self.m.info();
         let mut global: Vec<&(crate::info::ExtEntry, u32)> = info.ext_theorems.iter()
             .filter(|(e, _)| e.scope.is_none_or(|ns| scope.active.contains(&ns))).collect();

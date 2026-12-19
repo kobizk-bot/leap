@@ -1016,7 +1016,7 @@ impl Conv {
         let out = match c {
             Context::Command => {
                 let opts = super::options::caller(rt)?;
-                let ns = rt.elab().scope.ns;
+                let ns = rt.elab().command.scope.ns;
                 let ns = syntax::lean_name_owned(&mut rt.host, ns);
                 let opens = super::open_decls(&mut rt.host);
                 let file_map = file_map_obj(rt)?;
@@ -1834,7 +1834,7 @@ pub(super) fn snapshot_command_context<C: Core>(rt: &mut Rt<H<C>>) -> R<LeanCont
     let module = rt.elab().module;
     let environment = env::environment(rt, module)?;
     let options = super::options::caller(rt)?;
-    let namespace = rt.elab().scope.ns;
+    let namespace = rt.elab().command.scope.ns;
     let namespace = syntax::lean_name_owned(&mut rt.host, namespace);
     let opens = super::open_decls(&mut rt.host);
     Ok(LeanContext { env: environment.into_obj(), options, namespace, opens })
