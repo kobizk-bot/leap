@@ -3391,14 +3391,29 @@ mod tests {
         })
         .unwrap();
 
-        // Reducible receiver whose WHNF is neutral `A`.
-        let red_nm = env.name("redA");
+        // Neutral value `bVal : Box`, and reducible `redBox : Box := bVal` so
+        // `proj Box 0 redBox` is well-typed (non-Prop type `A`) and passes
+        // `proof_irrelevant` to reach `conv_delta`'s `Proj == Proj` branch.
+        let bval_nm = env.name("bVal");
+        env.insert(Decl {
+            name: bval_nm,
+            params: vec![],
+            ty: box_e,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let bval_e = t.constant(bval_nm, &[]);
+
+        let red_nm = env.name("redBox");
         env.insert(Decl {
             name: red_nm,
             params: vec![],
-            ty: type0,
+            ty: box_e,
             kind: Kind::Definition {
-                value: a_e,
+                value: bval_e,
                 hints: Hints::Regular(1),
             },
             unsafe_: false,
@@ -3407,8 +3422,8 @@ mod tests {
         })
         .unwrap();
         let red_e = t.constant(red_nm, &[]);
-        let lam_e = t.node(Node::Lam(a_e, b0));
-        let pi_e = t.node(Node::Pi(a_e, a_e));
+        let lam_e = t.node(Node::Lam(bval_e, b0));
+        let pi_e = t.node(Node::Pi(bval_e, bval_e));
         t.freeze();
 
         let make_en = || {
@@ -3426,23 +3441,92 @@ mod tests {
         };
 
         for (label, binder_e) in [("lam", lam_e), ("pi", pi_e)] {
-            for swap in [false, true] {
-                let mut en = make_en();
-                let a_v = en.eval(ROOT, a_e).ok().unwrap();
-                let red_v = en.eval(ROOT, red_e).ok().unwrap();
-                let binder_v = en.eval(ROOT, binder_e).ok().unwrap();
-                // Warm `whnf_or_domain`: on `red_v` it caches WHNF = `A`; on `lam`/`pi` it caches domain = `A`.
-                assert_eq!(en.whnf(red_v).ok().unwrap(), a_v);
-                assert_eq!(en.lam_domain(binder_v).ok().unwrap(), a_v);
-                assert_eq!(en.get_whnf(binder_v), Some(a_v));
-                let p_red = en.project(red_v, box_nm, 0).ok().unwrap();
-                let p_binder = en.project(binder_v, box_nm, 0).ok().unwrap();
-                let (lhs, rhs) = if swap { (p_binder, p_red) } else { (p_red, p_binder) };
-                assert!(
-                    !matches!(en.conv(lhs, rhs), Ok(true)),
-                    "conv_delta must not treat cached {label} domain as WHNF (swap={swap})"
-                );
-            }
+            let mut en = make_en();
+            let bval_v = en.eval(ROOT, bval_e).ok().unwrap();
+            let red_v = en.eval(ROOT, red_e).ok().unwrap();
+            let binder_v = en.eval(ROOT, binder_e).ok().unwrap();
+            // Warm `whnf_or_domain`: `red_v` caches WHNF = `bVal`; `lam`/`pi` caches domain = `bVal`.
+            assert_eq!(en.whnf(red_v).ok().unwrap(), bval_v);
+            assert_eq!(en.lam_domain(binder_v).ok().unwrap(), bval_v);
+            assert_eq!(en.get_whnf(binder_v), Some(bval_v));
+            // Direct helper checks cover both receiver sides.
+            assert_eq!(en.cached_proj_receiver(red_v), bval_v);
+            assert_eq!(en.cached_proj_receiver(binder_v), binder_v, "{label} domain must not be read as WHNF");
+            let p_red = en.project(red_v, box_nm, 0).ok().unwrap();
+            let p_binder = en.project(binder_v, box_nm, 0).ok().unwrap();
+            // Valid projection on the left reaches `conv_delta`'s `Proj == Proj` branch and must return `Ok(false)`.
+            assert_eq!(
+                en.conv(p_red, p_binder),
+                Ok(false),
+                "conv_delta must return Ok(false) for (red, {label}) with warm domain"
+            );
+            // Swapped order rejects invalid projection on the left (never `Ok(true)`).
+            let mut en2 = make_en();
+            let bval_v2 = en2.eval(ROOT, bval_e).ok().unwrap();
+            let red_v2 = en2.eval(ROOT, red_e).ok().unwrap();
+            let binder_v2 = en2.eval(ROOT, binder_e).ok().unwrap();
+            assert_eq!(en2.whnf(red_v2).ok().unwrap(), bval_v2);
+            assert_eq!(en2.lam_domain(binder_v2).ok().unwrap(), bval_v2);
+            let p_red2 = en2.project(red_v2, box_nm, 0).ok().unwrap();
+            let p_binder2 = en2.project(binder_v2, box_nm, 0).ok().unwrap();
+            assert!(
+                en2.conv(p_binder2, p_red2).is_err(),
+                "swapped ({label}, red) must fail left projection typing"
+            );
+        }
+    }
+
+    #[test]
+    fn step_succ_requires_active_nat_owner() {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
+        let env = input.env;
+        let t = std::mem::take(&mut input.t);
+        let succ_n = env.name_map()["Nat.succ"];
+        let zero_n = env.name_map()["Nat.zero"];
+
+        // With `known.nat == Some(Nat)`: `Nat.succ Nat.zero` steps to `Val::Nat(1)`.
+        let mut en_ok = Engine::new(
+            crate::limits::Config::DEFAULT,
+            t.clone(),
+            None,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        let succ_v = en_ok.named(succ_n, &[]);
+        let zero_v = en_ok.named(zero_n, &[]);
+        let app_v = en_ok.apply(succ_v, zero_v).ok().unwrap();
+        let stepped = en_ok.step(app_v, true).ok().unwrap().expect("active Nat folds Nat.succ Nat.zero");
+        assert_eq!(en_ok.view().nat_value(stepped), Some(&BigUint::one()));
+
+        // With `known.nat == None` (hidden) or routed to a different name: `step` does not fold.
+        let mut env_other = env.clone();
+        let other_n = env_other.name("OtherNat");
+        for (label, nat_slot) in [("absent", None), ("different-owner", Some(other_n))] {
+            let mut en_bad = Engine::new(
+                crate::limits::Config::DEFAULT,
+                t.clone(),
+                None,
+                &env_other,
+                &crate::synthetic::Context::LIVE,
+                Store::default(),
+                vec![],
+                false,
+                false,
+            );
+            en_bad.known.nat = nat_slot;
+            let succ_v = en_bad.named(succ_n, &[]);
+            let zero_v = en_bad.named(zero_n, &[]);
+            let app_v = en_bad.apply(succ_v, zero_v).ok().unwrap();
+            assert_eq!(
+                en_bad.step(app_v, true).ok().unwrap(),
+                None,
+                "step must not fold Nat.succ when known.nat is {label}"
+            );
         }
     }
 

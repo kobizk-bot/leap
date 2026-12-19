@@ -4436,11 +4436,19 @@ impl<'a> Engine<'a> {
             },
             Head::Proj(n, i, s) => en.step_proj(n, i, s, sp),
             // Fold a unary `Nat.succ` over any closed numeral (literal, `Nat.zero`,
-            // or definition/let reducing to one), checking `nat_max_size`.
+            // or definition/let reducing to one), checking `nat_max_size`, only when
+            // `Nat.succ` is a constructor of the active `Nat` spelling.
             Head::Const(n, _, Class::Constructor)
                 if Some(n) == en.known.nat_succ && en.view().spine_len(sp) == 1 =>
             {
-                Ok(en.nat_from_whnf(v)?.map(|num| en.nat(num)))
+                if matches!(
+                    en.decl(n)?.kind,
+                    Kind::Constructor { induct, .. } if Some(induct) == en.known.nat
+                ) {
+                    Ok(en.nat_from_whnf(v)?.map(|num| en.nat(num)))
+                } else {
+                    Ok(None)
+                }
             }
             Head::Const(n, levels, Class::Definition) => en.unfold(n, levels, sp, whnf),
             Head::Const(n, levels, Class::Recursor) => en.iota(n, levels, sp),
@@ -6649,6 +6657,28 @@ impl<'a> Engine<'a> {
         Ok(decided)
     }
 
+    /// Cached WHNF of a neutral projection receiver when it is a non-stuck neutral;
+    /// non-neutral values are returned unchanged so `Lam`/`Pi` `whnf_or_domain`
+    /// domain caches are never read as weak-head normal forms.
+    #[inline(always)]
+    fn cached_proj_receiver(&self, s: V) -> V {
+        if matches!(self.view().val(s), Val::Neutral(..)) {
+            match self.get_whnf(s) {
+                Some(w)
+                    if matches!(
+                        self.view().val(w),
+                        Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
+                    ) =>
+                {
+                    w
+                }
+                _ => s,
+            }
+        } else {
+            s
+        }
+    }
+
     fn conv_delta(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
@@ -6734,36 +6764,8 @@ impl<'a> Engine<'a> {
             && sx != sy
             && self.view().spine_len(spx) == self.view().spine_len(spy)
         {
-            let sx_w = if matches!(self.view().val(sx), Val::Neutral(..)) {
-                match self.get_whnf(sx) {
-                    Some(w)
-                        if matches!(
-                            self.view().val(w),
-                            Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
-                        ) =>
-                    {
-                        w
-                    }
-                    _ => sx,
-                }
-            } else {
-                sx
-            };
-            let sy_w = if matches!(self.view().val(sy), Val::Neutral(..)) {
-                match self.get_whnf(sy) {
-                    Some(w)
-                        if matches!(
-                            self.view().val(w),
-                            Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
-                        ) =>
-                    {
-                        w
-                    }
-                    _ => sy,
-                }
-            } else {
-                sy
-            };
+            let sx_w = self.cached_proj_receiver(sx);
+            let sy_w = self.cached_proj_receiver(sy);
             let recv_eq = if sx_w == sy_w {
                 true
             } else if self.same_head(sx, sy) {
