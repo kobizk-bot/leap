@@ -1108,6 +1108,25 @@ impl Minor {
     }
 }
 
+/// Process-wide kernel rules for this build's compile-time `LEAN_VERSION`.
+/// An unsupported version fails compilation here; when the kernel rules switch train adds per-version fields,
+/// each arm selects its version's rule set.
+pub const fn kernel_rules() -> leap_kernel::limits::Rules {
+    match env!("LEAN_VERSION").as_bytes() {
+        [b'4', b'.', b'3', b'6', b'.', ..] => leap_kernel::limits::Rules {},
+        [b'4', b'.', b'3', b'7', b'.', ..] => leap_kernel::limits::Rules {},
+        _ => panic!("unsupported LEAN_VERSION for kernel rules"),
+    }
+}
+
+const _: leap_kernel::limits::Rules = kernel_rules();
+
+/// Configure the verified kernel's process-wide rules once at startup, before any kernel TLS access.
+/// Repeating the call with identical rules succeeds; any conflicting configuration is fatal.
+pub fn configure_rules() {
+    leap_kernel::limits::configure(kernel_rules()).expect("configure kernel rules");
+}
+
 /// A leap-kernel input and every declaration it accepted, with the conversions between its handles and ours.
 pub struct Kernel {
     input: Input,
@@ -1117,6 +1136,7 @@ pub struct Kernel {
 impl Kernel {
     /// A kernel without declarations.
     pub fn empty(threads: std::num::NonZeroUsize) -> Kernel {
+        configure_rules();
         Kernel { input: Input::new(threads), to: ToKernel::new() }
     }
     /// Declare the constants `cs` and check them, as one transaction (see [`ToKernel::constants`]).
@@ -1884,7 +1904,7 @@ mod recursor_tests {
         let ctor_ty = st.pi(alpha, Default, sort, ctor_ty);
         let t_mk = st.names.str(tree, "mk");
         for unsafe_ in [false, true] {
-            let mut kernel = Kernel { input: Input::new(NonZeroUsize::MIN), to: ToKernel::new() };
+            let mut kernel = Kernel::empty(NonZeroUsize::MIN);
             kernel.check(&st, &container_block.iter().collect::<Vec<_>>()).unwrap();
             let block = [inductive(tree, t_mk, unsafe_), constructor(t_mk, ctor_ty, tree, 3, unsafe_)];
             let out = named_inductive(&mut kernel, &mut st, &block, &container_block);
@@ -1944,7 +1964,7 @@ mod recursor_tests {
             Const { name: ctor, lparams: vec![], ty: ctor_ty, unsafe_: false,
                 kind: Kind::Ctor { induct: name, cidx: 0, nparams: 1, nfields: 0 } },
         ];
-        let mut kernel = Kernel { input: Input::new(NonZeroUsize::MIN), to: ToKernel::new() };
+        let mut kernel = Kernel::empty(NonZeroUsize::MIN);
         let out = named_inductive(&mut kernel, &mut st, &block, &[]);
         let generated = out.iter().find(|c| c.name == rec).unwrap();
         assert_eq!(domains(&st, generated.ty, 1), [param]);
@@ -1995,7 +2015,7 @@ mod recursor_tests {
             Const { name: ctor, lparams: vec![], ty: ctor_ty, unsafe_: false,
                 kind: Kind::Ctor { induct: name, cidx: 0, nparams: 0, nfields: 1 } },
         ];
-        let mut kernel = Kernel { input: Input::new(NonZeroUsize::MIN), to: ToKernel::new() };
+        let mut kernel = Kernel::empty(NonZeroUsize::MIN);
         let out = named_inductive(&mut kernel, &mut st, &block, &[]);
         let generated = out.iter().find(|c| c.name == rec).unwrap();
         let minor = domains(&st, generated.ty, 2)[1];
@@ -2025,8 +2045,9 @@ mod kernel_query_tests {
     use std::num::NonZeroUsize;
 
     fn meta() -> Meta {
+        configure_rules();
         let mut m = Meta::new(Store::empty(), crate::env::Env::new(Vec::new()), Default::default());
-        m.kernel = Some(worker::BuildKernel::Local(Kernel { input: Input::new(NonZeroUsize::new(1).unwrap()), to: ToKernel::new() }));
+        m.kernel = Some(worker::BuildKernel::Local(Kernel::empty(NonZeroUsize::new(1).unwrap())));
         m
     }
 
@@ -2186,5 +2207,57 @@ mod kernel_query_tests {
         let term = m.st.cnst(name, &[level]);
         let result = m.check_with_kernel(term).unwrap();
         assert_eq!(result, ty);
+    }
+
+    #[test]
+    fn configure_rules_repeat_with_same_rules_is_ok() {
+        configure_rules();
+        assert!(leap_kernel::limits::configure(kernel_rules()).is_ok());
+        assert!(leap_kernel::limits::configure(kernel_rules()).is_ok());
+    }
+
+    #[test]
+    fn configure_rules_allows_query_before_any_declaration() {
+        configure_rules();
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let mut k = Kernel::empty(NonZeroUsize::MIN);
+        let ans = k.query(&mut st, &[], &[], &[prop], 0, Op::Check).unwrap();
+        assert!(matches!(ans, Answer::Checked));
+    }
+
+    #[test]
+    fn configure_rules_visible_to_fresh_worker_thread() {
+        configure_rules();
+        std::thread::spawn(|| {
+            // Do not call `configure_rules()` on this worker thread: it must see the parent's configuration.
+            let mut st = Store::empty();
+            let prop = st.prop();
+            let mut k = Kernel { input: Input::new(NonZeroUsize::MIN), to: ToKernel::new() };
+            let ans = k.query(&mut st, &[], &[], &[prop], 0, Op::Check).unwrap();
+            assert!(matches!(ans, Answer::Checked));
+            let mut m = Meta::new(Store::empty(), crate::env::Env::new(Vec::new()), Default::default());
+            m.kernel = Some(worker::BuildKernel::Local(k));
+            let c = identity(&mut m, "worker_thread_id");
+            m.kernel.as_mut().unwrap().check(&m.st, &m.env, &[&c]).unwrap();
+        }).join().unwrap();
+    }
+
+    #[test]
+    fn configure_rules_preserved_across_nested_with_limits() {
+        use std::sync::atomic::AtomicBool;
+        static NEVER: AtomicBool = AtomicBool::new(false);
+        configure_rules();
+        let mut m = meta();
+        let prop = m.st.prop();
+        let c = identity(&mut m, "nested_limits_id");
+        leap_kernel::limits::with_limits(0, 0, &NEVER, || {
+            assert!(m.check_with_kernel(prop).is_ok());
+            leap_kernel::limits::with_limits(0, 0, &NEVER, || {
+                m.kernel.as_mut().unwrap().check(&m.st, &m.env, &[&c]).unwrap();
+                assert!(leap_kernel::limits::configure(kernel_rules()).is_ok());
+            });
+            assert!(m.check_with_kernel(prop).is_ok());
+        });
     }
 }

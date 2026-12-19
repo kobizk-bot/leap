@@ -5327,6 +5327,7 @@ fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
 }
 
 pub fn serve() {
+    super::configure_rules();
     let parent = std::env::var("LEAP_KERNEL_PARENT_PID").ok().and_then(|v| v.parse::<i32>().ok());
     if !leap_sys::process::harden_kernel_worker(parent) {
         leap_sys::process::exit_now(1);
@@ -5375,6 +5376,7 @@ mod tests {
 
     /// A kernel for a test's checks, on the calling thread as an endpoint of its own (its cancellation flag).
     fn test_kernel() -> Kernel {
+        super::super::configure_rules();
         Endpoint::local();
         Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() }
     }
