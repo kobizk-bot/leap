@@ -234,6 +234,7 @@ theorem LitHead.mono (hF : ∀ i, F i → F' i) : ∀ {h : CHead}, LitHead W g F
   | .loc _ _ ty _, ⟨hi, hty, hv⟩ => ⟨hF _ hi, LitVal.mono hF (v := ty) hty, fun e he => (hv e he).mono hF⟩
   | .const .., _ => trivial
   | .proj _ _ recv, h => LitVal.mono hF (v := recv) h
+  | .stuck fn, h => LitVal.mono hF (v := fn) h
 
 theorem LitVal.mono (hF : ∀ i, F i → F' i) : ∀ {v : CVal}, LitVal W g F v → LitVal W g F' v
   | .neutral hd args, ⟨h1, h2⟩ => ⟨LitHead.mono hF (h := hd) h1, LitSpine.mono hF (xs := args) h2⟩
@@ -313,6 +314,7 @@ theorem LitHead.off : ∀ (h : CHead), LitHead W ⟨false, false⟩ (fun _ => Tr
   | .loc _ _ ty _ => ⟨trivial, LitVal.off ty, fun e _ => LitTerm.off e⟩
   | .const .. => trivial
   | .proj _ _ recv => LitVal.off recv
+  | .stuck fn => LitVal.off fn
 
 theorem LitVal.off : ∀ (v : CVal), LitVal W ⟨false, false⟩ (fun _ => True) v
   | .neutral hd args => ⟨LitHead.off hd, LitSpine.off args⟩
@@ -362,6 +364,7 @@ theorem LitHead.of_node (hn : W₂.node = W₁.node) : ∀ {h : CHead}, LitHead 
   | .loc _ _ ty _, ⟨hi, hty, hv⟩ => ⟨hi, LitVal.of_node hn (v := ty) hty, fun e he => (hv e he).of_node hn⟩
   | .const .., _ => trivial
   | .proj _ _ recv, h => LitVal.of_node hn (v := recv) h
+  | .stuck fn, h => LitVal.of_node hn (v := fn) h
 
 theorem LitVal.of_node (hn : W₂.node = W₁.node) : ∀ {v : CVal}, LitVal W₁ g F v → LitVal W₂ g F v
   | .neutral hd args, ⟨h1, h2⟩ => ⟨LitHead.of_node hn (h := hd) h1, LitSpine.of_node hn (xs := args) h2⟩

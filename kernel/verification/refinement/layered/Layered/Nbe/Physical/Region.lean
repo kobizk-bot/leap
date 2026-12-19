@@ -419,6 +419,13 @@ theorem proj (n i : U32) (copy : CopiedVal R S G H v w) :
   cases read with
   | proj recv => exact .proj (copy.read recv)
 
+theorem stuck (copy : CopiedVal R S G H v w) :
+    CopiedHead R S G H (.Stuck v) (.Stuck w) := by
+  refine ⟨copy.1, ?_⟩
+  intro a read
+  cases read with
+  | stuck fn hst => exact .stuck (copy.read fn) hst
+
 theorem const (n : U32) (ls : nbe.List) (c : nbe.Class)
     (levels : ∀ us, R.LvlsReads ls us → S.LvlsReads ls us) :
     CopiedHead R S G H (.Const n ls c) (.Const n ls c) := by

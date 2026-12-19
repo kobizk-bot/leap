@@ -1358,6 +1358,7 @@ def AllCleanHead (W : World) (S_new : U32 → Bool) (F_ok : Nat → Prop) : CHea
   | .loc _ idx ty val => F_ok idx ∧ AllCleanVal W S_new F_ok ty ∧ (∀ e, val = some e → CleanTerm W S_new F_ok e)
   | .const n _ _ => S_new n = false
   | .proj owner _ recv => S_new owner = false ∧ AllCleanVal W S_new F_ok recv
+  | .stuck fn => AllCleanVal W S_new F_ok fn
 
 def AllCleanVal (W : World) (S_new : U32 → Bool) (F_ok : Nat → Prop) : CVal → Prop
   | .neutral h args => AllCleanHead W S_new F_ok h ∧ AllCleanSpine W S_new F_ok args
@@ -1389,6 +1390,7 @@ theorem allCleanHead_toCleanHead {W : World} {S_new : U32 → Bool} {F_ok : Nat 
   | .loc _ _ _ _, ⟨h1, h2, h3⟩ => ⟨h1, allCleanVal_toCleanVal h2, h3⟩
   | .const _ _ _, h => h
   | .proj _ _ _, ⟨h1, h2⟩ => ⟨h1, allCleanVal_toCleanVal h2⟩
+  | .stuck _, h => allCleanVal_toCleanVal h
 
 theorem allCleanVal_toCleanVal {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} :
     ∀ {v : CVal}, AllCleanVal W S_new F_ok v → CleanVal W S_new F_ok v
@@ -1425,6 +1427,7 @@ theorem allCleanHead_mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : N
       ⟨hsub _ h1, allCleanVal_mono_free hsub h2, fun e he => (h3 e he).mono_free hsub⟩
   | .const _ _ _, h => h
   | .proj _ _ _, ⟨h1, h2⟩ => ⟨h1, allCleanVal_mono_free hsub h2⟩
+  | .stuck _, h => allCleanVal_mono_free hsub h
 
 theorem allCleanVal_mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
     (hsub : ∀ i, F₁ i → F₂ i) : ∀ {v : CVal}, AllCleanVal W S_new F₁ v → AllCleanVal W S_new F₂ v
@@ -1462,6 +1465,7 @@ theorem maskHead_eq_of_allClean {W : World} {S_new : U32 → Bool} {F_ok : Nat �
   | .loc _ _ _ _, ⟨_, h2, _⟩ => congrArg (fun t => CHead.loc _ _ t _) (maskVal_eq_of_allClean h2)
   | .const _ _ _, _ => rfl
   | .proj _ _ _, ⟨_, h2⟩ => congrArg (CHead.proj _ _) (maskVal_eq_of_allClean h2)
+  | .stuck _, h => congrArg CHead.stuck (maskVal_eq_of_allClean h)
 
 theorem maskVal_eq_of_allClean {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} :
     ∀ {v : CVal}, AllCleanVal W S_new F_ok v → maskVal W S_new F_ok v = v
@@ -1624,6 +1628,7 @@ theorem cleanHead_mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat 
       ⟨hsub _ h1, cleanVal_mono_free hsub h2, fun e he => (h3 e he).mono_free hsub⟩
   | .const _ _ _, h => h
   | .proj _ _ _, ⟨h1, h2⟩ => ⟨h1, cleanVal_mono_free hsub h2⟩
+  | .stuck _, h => cleanVal_mono_free hsub h
 termination_by h => sizeOf h
 
 theorem cleanVal_mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
@@ -1667,6 +1672,7 @@ theorem maskHead_below {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} 
   | .loc _ _ _ _, .loc hty => .loc (maskVal_below hty)
   | .const _ _ _, .const => .const
   | .proj _ _ _, .proj hr => .proj (maskVal_below hr)
+  | .stuck _, .stuck hf => .stuck (maskVal_below hf)
 
 theorem maskVal_below {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} {k : Nat} :
     ∀ {v : CVal}, v.Below k → (maskVal W S_new F_ok v).Below k
@@ -1724,6 +1730,9 @@ theorem cHeadNames_of_maskHead {W : World} {S_new : U32 → Bool} {F_ok : Nat �
       cases hnm with
       | projOwner => exact .projOwner
       | projRecv h1 => exact .projRecv (cValNames_of_maskVal h1)
+  | .stuck _, hnm => by
+      cases hnm with
+      | stuck h1 => exact .stuck (cValNames_of_maskVal h1)
 
 theorem cValNames_of_maskVal {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop}
     {node : U32 → Option expr_ast.Node} {c : U32} :
@@ -1964,6 +1973,9 @@ theorem cHeadNames_maskHead_clean {W : World} {S : U32 → Bool} {F : Nat → Pr
       cases hnm with
       | projOwner => exact hc.1
       | projRecv h1 => exact cValNames_maskVal_clean hc.2 h1
+  | .stuck _, hc, hnm => by
+      cases hnm with
+      | stuck h1 => exact cValNames_maskVal_clean hc h1
 
 /-- The names of a masked clean value avoid `S`: masking drops every captured cell that is not clean. -/
 theorem cValNames_maskVal_clean {W : World} {S : U32 → Bool} {F : Nat → Prop} {c : U32} :
@@ -2443,6 +2455,7 @@ theorem cHeadRep_maskHead_of_cHeadRep {W : World} {S_new : U32 → Bool} {F_ok :
   | _, _, .const hres hco hls hden, _ => .const hres hco hls hden
   | _, _, .proj hres hco hdec huniq hlt hfld hrec hty hst hgp hpp, hc =>
       .proj hres hco hdec huniq hlt hfld (repC_maskVal_of_repC hrec hc.2) hty hst hgp hpp
+  | _, _, .stuck hfn, hc => .stuck (repC_maskVal_of_repC hfn hc)
 
 theorem repC_maskVal_of_repC {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop}
     {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n} :
@@ -2653,6 +2666,9 @@ theorem cHeadRep_of_maskHead {W : World} {S_new : U32 → Bool} {F_ok : Nat → 
     cases hr with
     | proj hres hco hdec huniq hlt hfld hrec hty hst hgp hpp =>
       exact .proj hres hco hdec huniq hlt hfld (repC_of_maskVal hnd recv hc.2 hrec) hty hst hgp hpp
+  | .stuck fn, _, hc, hr => by
+    cases hr with
+    | stuck hfn => exact .stuck (repC_of_maskVal hnd fn hc hfn)
 termination_by h => sizeOf h
 
 /-- Unmasking a `RepC` witness: when `v` satisfies `CleanVal`, any reading of `maskVal v` is also a
@@ -2779,6 +2795,7 @@ theorem cHeadRep_node_congr {W₁ W₂ : World} (hn : W₁.node = W₂.node)
   | _, _, .const hres hco hls hden => .const hres hco hls hden
   | _, _, .proj hres hco hdec huniq hlt hfld hrec hty hst hgp hpp =>
       .proj hres hco hdec huniq hlt hfld (repC_node_congr hn hrec) hty hst hgp hpp
+  | _, _, .stuck hfn => .stuck (repC_node_congr hn hfn)
 
 theorem repC_node_congr {W₁ W₂ : World} (hn : W₁.node = W₂.node)
     {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n} :

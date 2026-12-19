@@ -1,19 +1,19 @@
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.Twin.Bodies.L014_0
 import Layered.Nbe.Physical.Contracts
+import Layered.Nbe.Physical.RegionRoute
 
 /-!
-# Physical-Gate Proof 5: `apply` (`Proof.Core.apply`)
+# Physical-Gate Proof 5: `apply` (`Proof.Core.apply`) and `apply_stuck`
 
-Proves `apply_step` on the `Proof.Core` block:
-- `Neutral (.Const n _ .Constructor) 0#u32` with `some n = en.known.nat_succ` and `nat_value a = some bu`:
-  allocates `nat (bu + 1)` via `Inv.of_nat` (`Derives.succLit`) when `bu + 1` fits the numeral bound
-  (`numeral_bytes (bu + 1) ≤ NUMERAL_MAX_BYTES`), and otherwise a neutral application as below.
-- All other `Neutral head sp`: allocates via `Inv.of_neutral_apply_slice`, using `Inv.valsClass` to
+Proves `apply_stuck_spec`, `apply_step`, and `apply_stepP`:
+- `Neutral head sp`: allocates via `Inv.of_neutral_apply_slice`, using `Inv.valsClass` to
   establish `NeutralApplication` (`Derives.neutralApp`).
-- `Lam d env1 body`: extends via `Inv.of_extend`, combines `ClosureOriginOK` (`HasFree W body →
-  ∃ c, G.handles.val f = .dependent c`) with `hc.eval` (`Derives.beta`).
-- Non-function values: returns `Err` via `diagnostic`, preserving `EnginePost.refl`.
+- `Lam d env1 body`: extends via `eval_under_args`, combining `ClosureOriginOK` with
+  `Derives.beta`.
+- `Sort | Pi | Nat | Str`: allocates a stuck neutral application via `apply_stuck`
+  (`Derives.stuckApp` + `Derives.neutralApp`).
+- Internal values (`LamType | Unused`): returns `Err` via `fail_str`, preserving `EnginePost`.
 -/
 
 set_option autoImplicit false
@@ -33,56 +33,18 @@ private def ApplyResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
         UsableBy ((G.handles.val f).join (G.handles.val a)) (G'.handles.val out) ∧
         Evidence W G'.locals ((G.handles.val f).join (G.handles.val a)) (.apply vf va vr)
 
-private theorem view_nat_value_none {en : nbe.Engine} {vw : nbe.View} {v : nbe.V} {a : CVal}
-    (hvw : nbe.Engine.view en = ok vw) (hread : ReadsVal (EngineRd en) v a)
-    (hnat : nbe.View.nat_value vw v = ok none) :
-    ∀ k, a ≠ .nat k := by
-  unfold nbe.View.nat_value at hnat
-  obtain ⟨v1, hv1, hnat⟩ := bind_eq_ok hnat
-  obtain ⟨sl, _, _, hsv⟩ := view_val_spec hvw hv1
-  cases v1 with
-  | Nat idx =>
-    simp only [lift, bind_ok] at hnat
-    obtain ⟨_, _, hnat⟩ := bind_eq_ok hnat
-    cases Result.ok_injective hnat
-  | «Sort» _ | Str _ | Neutral _ _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
-    intro k hEq; subst hEq
-    cases hread with
-    | nat hv _ => rw [hsv] at hv; cases hv
-
-private theorem option_u32_eq_iff {x y : Option U32} {b : Bool}
-    (h : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32 x y = ok b) :
-    b = true ↔ x = y := by
-  unfold core.option.Option.Insts.CoreCmpPartialEqOption.eq at h
-  cases x <;> cases y <;> simp at h
-  · subst h; simp
-  · subst h; simp
-  · subst h; simp
-  · cases h; simp
-
-private theorem evalOrigin_refines_join {W : World} {Δ : Ctx} {H : Handles}
-    {f a : nbe.V} {env1 env2 : nbe.EnvId} {body : U32}
-    (hallowF : (H.val f).Allows Δ) (hallowA : (H.val a).Allows Δ)
-    (hlamUs : UsableBy (H.val f) (H.env env1))
-    (hlamFree : HasFree W body → ∃ c, H.val f = .dependent c)
-    (henv2 : UsableBy ((H.env env1).join (H.val a)) (H.env env2)) :
-    (evalOrigin W Δ H env2 body).Refines ((H.val f).join (H.val a)) := by
-  intro Δ' hΔ'
-  have hfa := LocalOrigin.join_allows_refines hallowF hallowA
-  have hF' : (H.val f).Allows Δ' := hfa.2.1 Δ' hΔ'
-  have hA' : (H.val a).Allows Δ' := hfa.2.2 Δ' hΔ'
-  unfold evalOrigin
-  by_cases hfree : HasFree W body
-  · simp only [hfree, ↓reduceIte]
-    obtain ⟨c, hfc⟩ := hlamFree hfree
-    have hcΔ : Δ.context = c := by rw [hfc] at hallowF; exact hallowF
-    have hcΔ' : Δ'.context = c := by rw [hfc] at hF'; exact hF'
-    change Δ'.context = Δ.context
-    omega
-  · simp only [hfree, ↓reduceIte]
-    have he1A' : ((H.env env1).join (H.val a)).Allows Δ' :=
-      (LocalOrigin.join_allows_refines (hlamUs Δ' hF') hA').1
-    exact henv2 Δ' he1A'
+theorem neutralApp_of_slot {W G Δ} {en : nbe.Engine} {f : nbe.V} {hd : nbe.Head} {sp : U32}
+    {ch : CHead} {args : List CVal} {va : CVal}
+    (hinv : Inv W G Δ en) (hsv : (EngineRd en).slotVal f = some (.Neutral hd sp))
+    (hh : Reads (EngineRd en) .head hd ch) :
+    NeutralApplication W ch args va := by
+  intro n _ _ hhd _ _
+  subst hhd
+  cases hh with
+  | const _ =>
+    rcases hinv.valsClass f _ sp n _ .Constructor hsv rfl with heq | hne
+    · exact ⟨heq.symm, fun h => by cases h⟩
+    · cases hne
 
 private theorem apply_neutral_ok {W G Δ} {en en' : nbe.Engine}
     {f a : nbe.V} {hd : nbe.Head} {sp : U32} {ch : CHead} {args : List CVal}
@@ -140,33 +102,165 @@ private theorem apply_neutral_ok {W G Δ} {en en' : nbe.Engine}
       · simp at hx; subst hx; exact haB
   · rw [hGv2]; exact LocalOrigin.Refines.refl _
 
-/-- `apply_neutral_ok` for an application built by `neutral_apply`, which reads the head and
-spine of `f` again. -/
-private theorem apply_neutral_app_ok {W G Δ} {en en' : nbe.Engine} {vw : nbe.View}
-    {f a : nbe.V} {hd : nbe.Head} {sp : U32} {ch : CHead} {args : List CVal}
-    {bvs : List nbe.V} {va : CVal} {r : core.result.Result nbe.V nbe.Fail}
-    (hinv : Inv W G Δ en)
-    (hvw : nbe.Engine.view en = ok vw) (hv1 : nbe.View.val vw f = ok (.Neutral hd sp))
-    (hsv : (EngineRd en).slotVal f = some (.Neutral hd sp))
-    (hh : Reads (EngineRd en) .head hd ch)
-    (hspR : Reads (EngineRd en) .spine sp args)
-    (hbvs : SpineHandles (EngineRd en) sp bvs)
-    (hreadA : ReadsVal (EngineRd en) a va)
+private theorem applySpine_stuck_rest {W : World} {Δ : Ctx} {vf : CVal} :
+    ∀ {base rest : List CVal}, base ≠ [] →
+      Derives W Δ (.applySpine (.neutral (.stuck vf) base) rest (.neutral (.stuck vf) (base ++ rest)))
+  | _, [], _ => by simpa using (Derives.applySpineNil (W := W) (Δ := Δ))
+  | base, x :: xs, hne => by
+    have h1 : Derives W Δ (.apply (.neutral (.stuck vf) base) x (.neutral (.stuck vf) (base ++ [x]))) :=
+      .neutralApp (fun _ _ _ hhd _ _ => by cases hhd)
+    have h2 := applySpine_stuck_rest (W := W) (Δ := Δ) (vf := vf) (base := base ++ [x]) (rest := xs) (by simp)
+    rw [List.append_assoc, List.singleton_append] at h2
+    exact .applySpineCons h1 h2
+
+private theorem neutral_apply_head_to_slice {en en' : nbe.Engine} {hd : nbe.Head} {s : Slice nbe.V}
+    {v : nbe.V} (h : nbe.Engine.neutral_apply_head en hd s = ok (v, en')) :
+    nbe.Engine.neutral_apply_slice en hd 0#u32 s = ok (v, en') := by
+  rw [Region.neutral_apply_slice_route]
+  simpa [nbe.Engine.neutral_apply_slice_inner] using h
+
+private theorem origin_joinList_allows_usable {Δ : Ctx} {H : Handles} :
+    ∀ {vs : List nbe.V}, (∀ u ∈ vs, (H.val u).Allows Δ) →
+      (LocalOrigin.joinList (vs.map H.val)).Allows Δ ∧
+      ∀ u ∈ vs, UsableBy (LocalOrigin.joinList (vs.map H.val)) (H.val u)
+  | [], _ => ⟨trivial, fun _ hu => nomatch hu⟩
+  | u :: us, hall => by
+    have hu := hall u (List.mem_cons_self ..)
+    obtain ⟨hrestA, hrestU⟩ := origin_joinList_allows_usable (fun x hx => hall x (List.mem_cons_of_mem _ hx))
+    have hpair := LocalOrigin.join_allows_refines hu hrestA
+    refine ⟨hpair.1, fun x hx => ?_⟩
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact hpair.2.1
+    · exact (hrestU x hx).trans hpair.2.2
+
+/-- Physical-gate specification for `nbe.Engine.apply_stuck` on a non-empty argument slice. -/
+theorem apply_stuck_spec {W G Δ} {en en' : nbe.Engine}
+    {f : nbe.V} {args : Slice nbe.V} {vf : CVal} {argCodes : List CVal}
+    {r : core.result.Result nbe.V nbe.Fail}
+    (hinv : Inv W G Δ en) (hreadF : ReadsVal (EngineRd en) f vf)
+    (hargs : List.Forall₂ (ReadsVal (EngineRd en)) args.val argCodes)
+    (hne : args.val ≠ [])
     (hallowF : (G.handles.val f).Allows Δ)
-    (hallowA : (G.handles.val a).Allows Δ)
-    (hna : NeutralApplication W ch args va)
+    (hallowA : ∀ u ∈ args.val, (G.handles.val u).Allows Δ)
+    (h : nbe.Engine.apply_stuck en f args = ok (r, en')) :
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err e => FailureIn W G' Δ en' e
+      | .Ok out =>
+        ∃ vr, ReadsVal (EngineRd en') out vr ∧
+          ScopedBy (fun k => vf.Below k ∧ ∀ a ∈ argCodes, a.Below k) vr ∧
+          UsableBy ((G.handles.val f).join (LocalOrigin.joinList (args.val.map G.handles.val)))
+            (G'.handles.val out) ∧
+          Evidence W G'.locals
+            ((G.handles.val f).join (LocalOrigin.joinList (args.val.map G.handles.val)))
+            (.applySpine vf argCodes vr) := by
+  unfold nbe.Engine.apply_stuck at h
+  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv1
+  have finish_stuck : ∀ (r' : core.result.Result nbe.V nbe.Fail), StuckHead vf →
+      (do
+        let (v2, self1) ← nbe.Engine.neutral_apply_head en (.Stuck f) args
+        ok (core.result.Result.Ok v2, self1)) = ok (r', en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧
+        match r' with
+        | .Err e => FailureIn W G' Δ en' e
+        | .Ok out =>
+          ∃ vr, ReadsVal (EngineRd en') out vr ∧
+            ScopedBy (fun k => vf.Below k ∧ ∀ a ∈ argCodes, a.Below k) vr ∧
+            UsableBy ((G.handles.val f).join (LocalOrigin.joinList (args.val.map G.handles.val)))
+              (G'.handles.val out) ∧
+            Evidence W G'.locals
+              ((G.handles.val f).join (LocalOrigin.joinList (args.val.map G.handles.val)))
+              (.applySpine vf argCodes vr) := by
+    intro r' hst hcall
+    obtain ⟨⟨v2, self1⟩, hnah, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    have hsp0 : Reads (EngineRd en) .spine 0#u32 [] := Reads.spine_zero hinv.cache.spines0
+    have hbvs0 : SpineHandles (EngineRd en) 0#u32 [] := SpineHandles.zero hinv.cache.spines0
+    have hheadR : Reads (EngineRd en) .head (.Stuck f) (.stuck vf) := Reads.stuck hreadF hst
+    obtain ⟨hlistA, hlistU⟩ := origin_joinList_allows_usable hallowA
+    have hfa := LocalOrigin.join_allows_refines hallowF hlistA
+    have hjoinEq :
+        ((headOrigin G (EngineRd en) (.Stuck f)).join (LocalOrigin.joinList ([].map G.handles.val))).join
+          (LocalOrigin.joinList (args.val.map G.handles.val)) =
+        (G.handles.val f).join (LocalOrigin.joinList (args.val.map G.handles.val)) := by
+      simp [headOrigin, LocalOrigin.joinList, LocalOrigin.join_independent_right]
+    have hcompat : ∀ u ∈ [] ++ args.val,
+        UsableBy (((headOrigin G (EngineRd en) (.Stuck f)).join (LocalOrigin.joinList ([].map G.handles.val))).join
+          (LocalOrigin.joinList (args.val.map G.handles.val))) (G.handles.val u) := by
+      rw [hjoinEq]
+      intro u hu
+      exact (hlistU u hu).trans hfa.2.2
+    obtain ⟨G', hp, hreadV2, hGv2⟩ := Inv.of_neutral_apply_slice hinv hheadR hsp0 hbvs0 hargs
+      (fun _ _ _ hh' => by cases hh') hcompat (neutral_apply_head_to_slice hnah)
+    rw [hjoinEq] at hGv2
+    simp only [List.nil_append] at hreadV2
+    refine ⟨G', hp, .neutral (.stuck vf) argCodes, hreadV2, ?_, ?_, ?_⟩
+    · intro k ⟨hfB, hargsB⟩
+      exact .neutral (.stuck hfB) hargsB
+    · rw [hGv2]; exact LocalOrigin.Refines.refl _
+    · intro Δ' _ _
+      cases argCodes with
+      | nil => exact absurd (List.Forall₂.length_eq hargs |>.trans rfl |> List.eq_nil_of_length_eq_zero) hne
+      | cons a0 rest =>
+        exact .applySpineCons (.stuckApp hst)
+          (by simpa using applySpine_stuck_rest (W := W) (Δ := Δ') (vf := vf) (base := [a0]) (rest := rest) (by simp))
+  cases v1 with
+  | Pi _ _ _ =>
+    cases hreadF with
+    | pi hv _ => rw [hsv] at hv; cases hv; obtain ⟨G', hp, hr⟩ := finish_stuck r trivial h; exact ⟨G', hp, by cases r <;> exact hr⟩
+    | sort hv | nat hv | str hv | neutral hv _ _ | lam hv _ | lamType hv _ _ | unused hv =>
+      rw [hsv] at hv; cases hv
+  | «Sort» _ =>
+    cases hreadF with
+    | sort hv _ => rw [hsv] at hv; cases hv; obtain ⟨G', hp, hr⟩ := finish_stuck r trivial h; exact ⟨G', hp, by cases r <;> exact hr⟩
+    | pi hv _ | nat hv | str hv | neutral hv _ _ | lam hv _ | lamType hv _ _ | unused hv =>
+      rw [hsv] at hv; cases hv
+  | Nat _ =>
+    cases hreadF with
+    | nat hv _ => rw [hsv] at hv; cases hv; obtain ⟨G', hp, hr⟩ := finish_stuck r trivial h; exact ⟨G', hp, by cases r <;> exact hr⟩
+    | sort hv | pi hv _ | str hv | neutral hv _ _ | lam hv _ | lamType hv _ _ | unused hv =>
+      rw [hsv] at hv; cases hv
+  | Str _ =>
+    cases hreadF with
+    | str hv => rw [hsv] at hv; cases hv; obtain ⟨G', hp, hr⟩ := finish_stuck r trivial h; exact ⟨G', hp, by cases r <;> exact hr⟩
+    | sort hv | pi hv _ | nat hv | neutral hv _ _ | lam hv _ | lamType hv _ _ | unused hv =>
+      rw [hsv] at hv; cases hv
+  | Neutral _ _ | Lam _ _ _ | LamType _ _ _ | Unused =>
+    obtain ⟨⟨f1, self1⟩, hfs, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G, EnginePost.of_fail_str hinv hfs, FailureIn.of_plain (fail_str_plain hfs)⟩
+
+private theorem apply_stuck_single_ok {W G Δ} {en en' : nbe.Engine}
+    {f a : nbe.V} {vf va : CVal} {r : core.result.Result nbe.V nbe.Fail}
+    (hinv : Inv W G Δ en) (hreadF : ReadsVal (EngineRd en) f vf)
+    (hreadA : ReadsVal (EngineRd en) a va)
+    (hallowF : (G.handles.val f).Allows Δ) (hallowA : (G.handles.val a).Allows Δ)
     (h : (do
-      let (v4, self1) ← nbe.Engine.neutral_apply en f a
-      ok (core.result.Result.Ok v4, self1)) = ok (r, en')) :
-    ApplyResult W G Δ en en' f a (.neutral ch args) va r := by
-  obtain ⟨⟨v4, self1⟩, hnapp, h⟩ := bind_eq_ok h
-  unfold nbe.Engine.neutral_apply at hnapp
-  simp only [hvw, bind_ok, nbe.View.spine, hv1, lift] at hnapp
-  refine apply_neutral_ok hinv hsv hh hspR hbvs hreadA hallowF hallowA hna ?_
-  simp only [lift, bind_ok]
-  change nbe.Engine.neutral_apply_slice en hd sp _ = ok (v4, self1) at hnapp
-  rw [hnapp, bind_ok]
-  exact h
+      let s ← lift (Array.to_slice (Array.make 1#usize [a]))
+      nbe.Engine.apply_stuck en f s) = ok (r, en')) :
+    ApplyResult W G Δ en en' f a vf va r := by
+  simp only [lift, bind_ok] at h
+  have hsliceVal : (Array.to_slice (Array.make 1#usize [a])).val = [a] := rfl
+  obtain ⟨G', hp, hpost⟩ := apply_stuck_spec hinv hreadF (argCodes := [va])
+    (by rw [hsliceVal]; exact .cons hreadA .nil) (by rw [hsliceVal]; simp)
+    hallowF (by intro u hu; rw [hsliceVal] at hu; simp at hu; subst hu; exact hallowA) h
+  cases r with
+  | Err e => exact ⟨G', hp, hpost⟩
+  | Ok out =>
+    obtain ⟨vr, hvr, hsc, hu, hev⟩ := hpost
+    have hjoinEq : (G.handles.val f).join (LocalOrigin.joinList ((Array.to_slice (Array.make 1#usize [a])).val.map G.handles.val)) =
+        (G.handles.val f).join (G.handles.val a) := by
+      rw [hsliceVal]; simp [LocalOrigin.joinList, LocalOrigin.join_independent_right]
+    rw [hjoinEq] at hu hev
+    refine ⟨G', hp, vr, hvr, fun k ⟨hfB, haB⟩ => hsc k ⟨hfB, fun x hx => by simp at hx; subst hx; exact haB⟩,
+      hu, fun Δ' hcur hΔ' => ?_⟩
+    have hsp := hev Δ' hcur hΔ'
+    cases hsp with
+    | applySpineCons happ hnil =>
+      cases hnil
+      exact happ
 
 /-- Physical-gate step theorem for `nbe.Engine.apply` on `Proof.Core`. -/
 theorem apply_step {W : World} {fs : Proof.Core.Functions}
@@ -177,111 +271,15 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
   core_opaque dsimp only [Proof.Core.apply.body] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
-  obtain ⟨slot, _, _, hsv⟩ := view_val_spec hvw hv1
+  obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv1
   cases v1 with
   | Neutral hd sp =>
     cases hreadF with
     | @neutral _ _ _ ch args hv hh hspR =>
       rw [hsv] at hv; cases hv
       obtain ⟨bvs, hbvs, _⟩ := SpineHandles.of_reads hspR
-      cases hd with
-      | Const n lvls c =>
-        cases hh with
-        | @const _ _ _ us hlvls =>
-          dsimp only at h
-          split at h
-          · have hargsNil : args = [] := by
-              cases hspR with
-              | @spine _ nd vs _ hnd hvs hlen _ _ =>
-                change (EngineRd en).s.spines.val[0]? = some nd at hnd
-                rw [hinv.cache.spines0] at hnd; cases hnd
-                exact List.eq_nil_of_length_eq_zero (by rw [← hlen, hvs]; rfl)
-            subst hargsNil
-            cases c with
-            | Constructor =>
-              obtain ⟨b, hb, h⟩ := bind_eq_ok h
-              have hbIff := option_u32_eq_iff hb
-              cases b with
-              | true =>
-                have hns : W.known.nat_succ = some n := by
-                  rw [← hinv.world.known]; exact (hbIff.mp rfl).symm
-                obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
-                simp only [hv2, bind_ok] at h
-                obtain ⟨o, ho, h⟩ := bind_eq_ok h
-                cases o with
-                | some bu0 =>
-                  have hvaEq : va = .nat bu0.val := view_nat_value_spec hv2 hreadA ho
-                  subst hvaEq
-                  obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
-                  obtain ⟨bu, hbu, h⟩ := bind_eq_ok h
-                  obtain ⟨bu1, hbu1, h⟩ := bind_eq_ok h
-                  obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
-                  obtain ⟨_, -, h⟩ := bind_eq_ok h
-                  split at h
-                  rotate_left
-                  · have hcis : W.ClassIs n .Constructor := by
-                      rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
-                        heq | hne
-                      · exact ⟨heq.symm, fun h' => by cases h'⟩
-                      · cases hne
-                    exact apply_neutral_app_ok hinv hvw hv1 hsv (.const hlvls) hspR hbvs hreadA
-                      hallowF hallowA (fun _ _ _ hhd _ _ => by cases hhd; exact hcis) h
-                  obtain ⟨⟨v3, self1⟩, hnat, h⟩ := bind_eq_ok h
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                  cases o1 with
-                  | none => exact absurd rfl (view_nat_value_none hv2 hreadA ho1 bu0.val)
-                  | some bu' =>
-                    have hbu'Val : bu0.val = bu'.val :=
-                      CVal.nat.inj (view_nat_value_spec hv2 hreadA ho1)
-                    have hbuEq : bu = bu' := by
-                      unfold core.option.Option.unwrap at hbu
-                      exact (Result.ok_injective hbu).symm
-                    subst hbuEq
-                    have hbu1Eq : bu1 = ⟨1⟩ := by
-                      rw [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one_spec] at hbu1
-                      exact (Result.ok_injective hbu1).symm
-                    subst hbu1Eq
-                    have hn1Eq : n1 = ⟨bu.val + 1⟩ := by
-                      rw [Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec] at hn1
-                      exact (Result.ok_injective hn1).symm
-                    subst hn1Eq
-                    obtain ⟨G', hp, hreadV3, hGv3⟩ := Inv.of_nat hinv hnat
-                    rw [← hbu'Val] at hreadV3
-                    refine ⟨G', hp, .nat (bu0.val + 1), hreadV3, fun _ _ => CVal.Below.nat, ?_, ?_⟩
-                    · rw [hGv3]; exact LocalOrigin.Refines.independent _
-                    · exact fun _ _ _ => .succLit hns
-                | none =>
-                  have hnotNat : ∀ k, va ≠ .nat k := view_nat_value_none hv2 hreadA ho
-                  have hna : NeutralApplication W (.const n us .Constructor) [] va :=
-                    fun _ _ k _ _ hnatEq => absurd hnatEq (hnotNat k)
-                  exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
-                    hallowF hallowA hna h
-              | false =>
-                have hcis : W.ClassIs n .Constructor := by
-                  rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
-                    heq | hne
-                  · exact ⟨heq.symm, fun h' => by cases h'⟩
-                  · cases hne
-                have hna : NeutralApplication W (.const n us .Constructor) [] va :=
-                  fun _ _ _ hhd _ _ => by
-                    cases hhd; exact hcis
-                exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
-                  hallowF hallowA hna h
-            | Opaque | Definition | Inductive | Recursor | QuotMk | QuotLift | QuotInd =>
-              exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
-                hallowF hallowA
-                (fun _ _ _ hhd _ _ => by cases hhd) h
-          · rename_i hspNe
-            have hargsNe : args ≠ [] := hinv.spine_nonempty_of_ne_zero hspR hspNe
-            have hna : NeutralApplication W (.const n us c) args va :=
-              fun _ _ _ _ hnil _ => absurd hnil hargsNe
-            exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
-              hallowF hallowA hna h
-      | Var _ _ | Local _ | Proj _ _ _ =>
-        dsimp only at h
-        have hna : NeutralApplication W ch args va :=
-          fun _ _ _ hhd _ _ => by cases hh; cases hhd
-        exact apply_neutral_ok hinv hsv hh hspR hbvs hreadA hallowF hallowA hna h
+      exact apply_neutral_ok hinv hsv hh hspR hbvs hreadA hallowF hallowA
+        (neutralApp_of_slot hinv hsv hh) h
     | sort hv | nat hv | str hv | lam hv _ | pi hv _ | lamType hv _ _ | unused hv =>
       rw [hsv] at hv; cases hv
   | Lam d env1 body =>
@@ -313,12 +311,7 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
     | sort hv | nat hv | str hv | neutral hv _ _ | pi hv _ | lamType hv _ _ | unused hv =>
       rw [hsv] at hv; cases hv
   | «Sort» _ | Nat _ | Str _ | Pi _ _ _ | LamType _ _ _ | Unused =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨f1, self1⟩, hdiag, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, EnginePost.of_diagnostic hinv hdiag, diagnostic_failureOK (by
-      simp only [KindAt, ExprAt]
-      exact ⟨⟨vf, hreadF, hbelF, hallowF⟩, ⟨va, hreadA, hbelA, hallowA⟩⟩) hdiag⟩
+    exact apply_stuck_single_ok hinv hreadF hreadA hallowF hallowA h
 
 
 /-! ### Twin replay of `apply_step` over the pure member -/
@@ -344,7 +337,7 @@ theorem apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.member.eq_body] at h
   obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
   obtain ⟨v1, hv1, h⟩ := bind_lift_ok h
-  obtain ⟨slot, _, _, hsv⟩ := view_val_spec hvw hv1
+  obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv1
   cases v1 with
   | Neutral hd sp =>
     dsimp only at h
@@ -353,105 +346,8 @@ theorem apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     | @neutral _ _ _ ch args hv hh hspR =>
       rw [hsv] at hv; cases hv
       obtain ⟨bvs, hbvs, _⟩ := SpineHandles.of_reads hspR
-      cases hd with
-      | Const n lvls c =>
-        cases hh with
-        | @const _ _ _ us hlvls =>
-          dsimp only at h
-          split at h
-          · have hargsNil : args = [] := by
-              cases hspR with
-              | @spine _ nd vs _ hnd hvs hlen _ _ =>
-                change (EngineRd en).s.spines.val[0]? = some nd at hnd
-                rw [hinv.cache.spines0] at hnd; cases hnd
-                exact List.eq_nil_of_length_eq_zero (by rw [← hlen, hvs]; rfl)
-            subst hargsNil
-            cases c with
-            | Constructor =>
-              obtain ⟨b, hb, h⟩ := bind_eq_ok h
-              have hbIff := option_u32_eq_iff hb
-              cases b with
-              | true =>
-                have hns : W.known.nat_succ = some n := by
-                  rw [← hinv.world.known]; exact (hbIff.mp rfl).symm
-                obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
-                simp only [hv2, bind_ok] at h
-                obtain ⟨o, ho, h⟩ := bind_eq_ok h
-                cases o with
-                | some bu0 =>
-                  have hvaEq : va = .nat bu0.val := view_nat_value_spec hv2 hreadA ho
-                  subst hvaEq
-                  obtain ⟨o1, ho1, h⟩ := bind_eq_ok h
-                  obtain ⟨bu, hbu, h⟩ := bind_eq_ok h
-                  obtain ⟨bu1, hbu1, h⟩ := bind_eq_ok h
-                  obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
-                  obtain ⟨_, -, h⟩ := bind_eq_ok h
-                  split at h
-                  rotate_left
-                  · have hcis : W.ClassIs n .Constructor := by
-                      rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
-                        heq | hne
-                      · exact ⟨heq.symm, fun h' => by cases h'⟩
-                      · cases hne
-                    exact apply_neutral_app_ok hinv hvw hv1 hsv (.const hlvls) hspR hbvs hreadA
-                      hallowF hallowA (fun _ _ _ hhd _ _ => by cases hhd; exact hcis) h
-                  obtain ⟨⟨v3, self1⟩, hnat, h⟩ := bind_eq_ok h
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                  cases o1 with
-                  | none => exact absurd rfl (view_nat_value_none hv2 hreadA ho1 bu0.val)
-                  | some bu' =>
-                    have hbu'Val : bu0.val = bu'.val :=
-                      CVal.nat.inj (view_nat_value_spec hv2 hreadA ho1)
-                    have hbuEq : bu = bu' := by
-                      unfold core.option.Option.unwrap at hbu
-                      exact (Result.ok_injective hbu).symm
-                    subst hbuEq
-                    have hbu1Eq : bu1 = ⟨1⟩ := by
-                      rw [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one_spec] at hbu1
-                      exact (Result.ok_injective hbu1).symm
-                    subst hbu1Eq
-                    have hn1Eq : n1 = ⟨bu.val + 1⟩ := by
-                      rw [Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec] at hn1
-                      exact (Result.ok_injective hn1).symm
-                    subst hn1Eq
-                    obtain ⟨G', hp, hreadV3, hGv3⟩ := Inv.of_nat hinv hnat
-                    rw [← hbu'Val] at hreadV3
-                    refine ⟨G', hp, .nat (bu0.val + 1), hreadV3, fun _ _ => CVal.Below.nat, ?_, ?_⟩
-                    · rw [hGv3]; exact LocalOrigin.Refines.independent _
-                    · intro Δ' _ _
-                      exact .succLit hns
-                | none =>
-                  have hnotNat : ∀ k, va ≠ .nat k := view_nat_value_none hv2 hreadA ho
-                  have hna : NeutralApplication W (.const n us .Constructor) [] va :=
-                    fun _ _ k _ _ hnatEq => absurd hnatEq (hnotNat k)
-                  exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
-                    hallowF hallowA hna h
-              | false =>
-                have hcis : W.ClassIs n .Constructor := by
-                  rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
-                    heq | hne
-                  · exact ⟨heq.symm, fun h' => by cases h'⟩
-                  · cases hne
-                have hna : NeutralApplication W (.const n us .Constructor) [] va :=
-                  fun _ _ _ hhd _ _ => by
-                    cases hhd; exact hcis
-                exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
-                  hallowF hallowA hna h
-            | Opaque | Definition | Inductive | Recursor | QuotMk | QuotLift | QuotInd =>
-              exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
-                hallowF hallowA
-                (fun _ _ _ hhd _ _ => by cases hhd) h
-          · rename_i hspNe
-            have hargsNe : args ≠ [] := hinv.spine_nonempty_of_ne_zero hspR hspNe
-            have hna : NeutralApplication W (.const n us c) args va :=
-              fun _ _ _ _ hnil _ => absurd hnil hargsNe
-            exact apply_neutral_ok hinv hsv (.const hlvls) hspR hbvs hreadA
-              hallowF hallowA hna h
-      | Var _ _ | Local _ | Proj _ _ _ =>
-        dsimp only at h
-        have hna : NeutralApplication W ch args va :=
-          fun _ _ _ hhd _ _ => by cases hh; cases hhd
-        exact apply_neutral_ok hinv hsv hh hspR hbvs hreadA hallowF hallowA hna h
+      exact apply_neutral_ok hinv hsv hh hspR hbvs hreadA hallowF hallowA
+        (neutralApp_of_slot hinv hsv hh) h
     | sort hv | nat hv | str hv | lam hv _ | pi hv _ | lamType hv _ _ | unused hv =>
       rw [hsv] at hv; cases hv
   | Lam d env1 body =>
@@ -487,11 +383,6 @@ theorem apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
   | «Sort» _ | Nat _ | Str _ | Pi _ _ _ | LamType _ _ _ | Unused =>
     dsimp only at h
     obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨⟨f1, self1⟩, hdiag, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨G, EnginePost.of_diagnostic hinv hdiag, diagnostic_failureOK (by
-      simp only [KindAt, ExprAt]
-      exact ⟨⟨vf, hreadF, hbelF, hallowF⟩, ⟨va, hreadA, hbelA, hallowA⟩⟩) hdiag⟩
+    exact apply_stuck_single_ok hinv hreadF hreadA hallowF hallowA h
 
 end Layered.Nbe.Physical

@@ -733,6 +733,11 @@ theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
         rw [hlsEq, hvEq]
       rw [hrhs] at hcongr
       exact Defeq.retype L.hE hΓ hcongr h1
+  have c_stuck : ∀ {fn e} (hr : RepC W L Γ ρ fn e), P_v fn e hr →
+      P_h (.stuck fn) e (.stuck hr) := by
+    intro fn e _ ih h₂' T₁ T₂ hr2 h1 h2
+    cases hr2 with
+    | stuck hr2' => exact ih hr2' h1 h2
   have c_sort : ∀ {u lv} (hlv : LvlDenotes L.ps u lv), P_v (.sort u) (.sort lv) (.sort hlv) := by
     intro u lv hlv e₂ T₁ T₂ hr2 h1 _
     cases hr2 with
@@ -936,8 +941,8 @@ theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
       exact Defeq.retype L.hE hΓ hpiEq h1
   have c_lamType := @uniqueLamType W g K L hL n Γ ρ hΓ
   refine ⟨fun hr1 hr2 h1 h2 => ?_, fun hr1 hr2 h1 h2 => ?_⟩
-  · exact (@CHeadRep.rec W L n Γ ρ P_h P_v c_rigid c_loc c_const c_proj c_sort c_nat c_str c_neutral c_lam c_pi c_lamType _ _ hr1) hr2 h1 h2
-  · exact (@RepC.rec W L n Γ ρ P_h P_v c_rigid c_loc c_const c_proj c_sort c_nat c_str c_neutral c_lam c_pi c_lamType _ _ hr1) hr2 h1 h2
+  · exact (@CHeadRep.rec W L n Γ ρ P_h P_v c_rigid c_loc c_const c_proj c_stuck c_sort c_nat c_str c_neutral c_lam c_pi c_lamType _ _ hr1) hr2 h1 h2
+  · exact (@RepC.rec W L n Γ ρ P_h P_v c_rigid c_loc c_const c_proj c_stuck c_sort c_nat c_str c_neutral c_lam c_pi c_lamType _ _ hr1) hr2 h1 h2
 
 theorem cHeadRep_unique_defeq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)

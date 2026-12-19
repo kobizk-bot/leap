@@ -638,6 +638,10 @@ derive_key_frame Kernel.nbe.Engine.nat_predecessor
 derive_key_frame Kernel.nbe.Engine.levels_eq_loop
 derive_key_frame Kernel.nbe.Engine.levels_eq
 derive_key_frame Kernel.nbe.Engine.same_head
+derive_key_frame Kernel.nbe.Engine.apply_stuck
+derive_key_frame Kernel.nbe.Engine.check_proj_opaque
+derive_key_frame Kernel.nbe.Engine.same_opaque_atom_loop
+derive_key_frame Kernel.nbe.Engine.same_opaque_atom
 derive_key_frame Kernel.nbe.Engine.neutral_apply
 derive_key_frame Kernel.nbe.Engine.nat_constructor
 derive_key_frame Kernel.nbe.Engine.value_type_expected
@@ -799,6 +803,12 @@ derive_core_key_frame Kernel.nbe.Engine.eval
 derive_core_key_frame Kernel.nbe.Engine.infer
 derive_core_key_frame Kernel.nbe.Engine.whnf
 derive_core_key_frame Kernel.nbe.Engine.conv_types
+derive_core_key_frame Kernel.nbe.Engine.conv
+derive_core_key_frame Kernel.nbe.Engine.step
+derive_core_key_frame Kernel.nbe.Engine.static_proof
+derive_core_key_frame Kernel.nbe.Engine.infer_for_conv
+derive_key_frame Kernel.nbe.Engine.conv_entry_loop
+derive_key_frame Kernel.nbe.Engine.conv_entry
 derive_core_key_frame Kernel.nbe.Engine.sort_level
 derive_core_key_frame Kernel.nbe.Engine.apply
 derive_core_key_frame Kernel.nbe.Engine.instantiate

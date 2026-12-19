@@ -992,6 +992,28 @@ theorem sound_neutralApp {W : World} {g : GenContextC} {Δ : Ctx}
         simpa [applyArgs_append, applyArgs] using h1
       exact ⟨hB, .app (applyArgs h' args') a', hrep, fun _ hT => hT⟩
 
+theorem sound_stuckApp {W : World} {g : GenContextC} {Δ : Ctx}
+    {f a : CVal} :
+    SoundnessMotive W g Δ (.apply f a (.neutral (.stuck f) (a :: []))) := by
+  have hfoot : ∀ c, CValNames W.node (.neutral (.stuck f) (a :: [])) c →
+      CFootprint W g (Form.inputNames W Δ (.apply f a (.neutral (.stuck f) (a :: [])))) c := by
+    intro c hc
+    cases hc with
+    | neuHead hh => cases hh with | stuck hf => exact .ofKey (.inr (.inl hf))
+    | neuSpine hm hv =>
+      simp only [List.mem_singleton] at hm; subst hm
+      exact .ofKey (.inr (.inr hv))
+  refine ⟨hfoot, fun L _ dep n Γ ρ f' a' _ _ _ hfB haB hfRep haRep _ => ?_⟩
+  have hB : (CVal.neutral (.stuck f) (a :: [])).Below dep :=
+    .neutral (.stuck hfB) (fun x hx => by
+      simp only [List.mem_singleton] at hx; subst hx; exact haB)
+  have hrep : RepC W L Γ ρ (.neutral (.stuck f) (a :: [])) (.app f' a') :=
+    RepC.neutral (args := a :: []) (args' := a' :: []) (.stuck hfRep) rfl
+      (fun i hi => by
+        match i with
+        | 0 => exact haRep)
+  exact ⟨hB, .app f' a', hrep, fun _ hT => hT⟩
+
 /-! ### 4. `spinesProof` (`Derives.spinesProof` → `MotiveSpines`) -/
 
 theorem sound_spinesProof {W : World} {g : GenContextC} {Δ : Ctx}
