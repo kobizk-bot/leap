@@ -210,6 +210,7 @@ no_cache_failure "$work/image.log"
 
 # 1b. A top package a get took without what its build derived from the dependency set (as for another workspace, of
 # which it was not the top package): with every module in the cache, a get downloads the derived pack alone.
+settle
 serve
 rm -rf "$HOME/.cache/leap/snapshots" "$HOME/.cache/leap/startup" "$HOME"/.cache/leap/downloads/*.derived
 leap cache get > "$work/image-again-get.log" 2>&1 || { cat "$work/image-again-get.log" >&2; fail "image: leap cache get again failed"; }

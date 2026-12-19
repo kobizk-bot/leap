@@ -6012,7 +6012,7 @@ impl Workspace {
                     // The package's default targets' plan, with its native libraries built, when the workspace's plan
                     // lacks modules the archive holds.
                     let mut whole = None;
-                    let admitted = (|| {
+                    let admitted = (|| -> Result<Got, String> {
                         let own_modules = |plan: &Plan| -> std::collections::HashSet<String> {
                             plan.dependencies().iter().filter(|m| m.package.as_deref() == Some(package.as_str())).map(|m| m.name.clone()).collect()
                         };
@@ -6022,7 +6022,10 @@ impl Workspace {
                             own.extend(own_modules(all));
                         }
                         staged.admit_artifacts(&cache, |m| own.contains(m))?;
-                        let keys = self.package_index_keys(plan, native_keys, &package, &staged, &mut whole, cfg);
+                        // A staging of the derived pack alone holds no entries to compute keys for.
+                        let keys = if staged.index_keys().is_empty() { Default::default() } else {
+                            self.package_index_keys(plan, native_keys, &package, &staged, &mut whole, cfg)
+                        };
                         let got = staged.admit(&cache, &keys)?;
                         // What the build derived from the dependency set, of the top package, once the package is admitted:
                         // one that does not come leaves the package's admission as it is.

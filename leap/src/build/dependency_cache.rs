@@ -164,11 +164,11 @@ pub(crate) struct Staged {
     marker: PathBuf,
     /// Whether the user's cache had the manifest's packages already.
     had: bool,
-    derived: Derived,
+    derived: DerivedDownload,
 }
 
 /// The derived pack of a staged manifest.
-enum Derived {
+enum DerivedDownload {
     /// Not asked for: the manifest is not of the workspace's top package, or the user's cache has it.
     NotAsked,
     /// Asked for, and the manifest names none: its marker (`downloads/KEY.derived`) says so.
@@ -230,11 +230,11 @@ impl Staged {
     /// or why it did not, which leaves the package's admission as it is; none when it was not asked for or the manifest
     /// names none.
     pub(crate) fn admit_derived(&mut self, cache: &Path) -> Option<Result<u64, String>> {
-        match std::mem::replace(&mut self.derived, Derived::NotAsked) {
-            Derived::NotAsked => None,
-            Derived::Absent(marker) => write_marker(&self.staging, &marker, "").err().map(Err),
-            Derived::Failed(e) => Some(Err(e)),
-            Derived::Staged(files, bytes, marker) => Some(admit_entries(&files, &self.url, &self.staging.join("derived"), cache, true)
+        match std::mem::replace(&mut self.derived, DerivedDownload::NotAsked) {
+            DerivedDownload::NotAsked => None,
+            DerivedDownload::Absent(marker) => write_marker(&self.staging, &marker, "").err().map(Err),
+            DerivedDownload::Failed(e) => Some(Err(e)),
+            DerivedDownload::Staged(files, bytes, marker) => Some(admit_entries(&files, &self.url, &self.staging.join("derived"), cache, true)
                 .and_then(|()| write_marker(&self.staging, &marker, ""))
                 .map(|()| bytes)),
         }
@@ -329,12 +329,12 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, progress
         // Of the package whose closure the workspace's set is, the pack of what the build derived from the set: one that
         // cannot be had leaves the package as it is.
         let derived = match (derived_marker, &manifest.derived) {
-            (None, _) => Derived::NotAsked,
-            (Some(marker), None) => Derived::Absent(marker),
-            (Some(_), Some(id)) if !is_sha256(id) => Derived::Failed(format!("{url}: a pack not named by a SHA-256: {id}")),
+            (None, _) => DerivedDownload::NotAsked,
+            (Some(marker), None) => DerivedDownload::Absent(marker),
+            (Some(_), Some(id)) if !is_sha256(id) => DerivedDownload::Failed(format!("{url}: a pack not named by a SHA-256: {id}")),
             (Some(marker), Some(id)) => match stream_pack(&format!("{server}/{}", pack_path(id)), id, &staging, &staging.join("derived"), Role::Derived, progress) {
-                Ok((files, bytes)) => Derived::Staged(files, bytes, marker),
-                Err(e) => Derived::Failed(e),
+                Ok((files, bytes)) => DerivedDownload::Staged(files, bytes, marker),
+                Err(e) => DerivedDownload::Failed(e),
             },
         };
         Ok(Some((entries, artifacts, bytes, derived)))
