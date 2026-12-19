@@ -728,14 +728,12 @@ fn map_const_slice(file: &std::fs::File, offset: usize, len: usize) -> std::io::
     Ok(MappedSlice::Mmap { mmap, prefix, len })
 }
 
-enum MappedBacking {
-    Eager(MappedSlice),
-    Deferred {
-        path: std::path::PathBuf,
-        offset: usize,
-        len: usize,
-        slice: OnceLock<MappedSlice>,
-    },
+/// A module's `Section::Constants` as mapped: whole, or a partial artifact's prefix up to its first theorem-proof node
+/// (`build::partial`), with the layout its bytes were checked against.
+struct MappedConstants {
+    slice: MappedSlice,
+    layout: crate::build::const_section::ConstSectionLayout,
+    partial: bool,
 }
 
 /// Process-wide table interning artifact hashes to compact `u32` ids for [`MappedModule`] and lazy expression roots.
@@ -768,52 +766,72 @@ pub(crate) fn artifact_hash(id: u32) -> crate::artifact::Hash {
 type LaneMemos = std::cell::RefCell<rustc_hash::FxHashMap<u32, Box<crate::build::const_section::DecodeMemo>>>;
 
 pub struct MappedModule {
-    backing: MappedBacking,
+    /// The artifact's file, and where its `Section::Constants` lies in it.
+    path: std::path::PathBuf,
+    offset: usize,
+    len: usize,
+    /// The section, mapped on first access.
+    mapped: OnceLock<MappedConstants>,
+    /// The section of the artifact completed, mapped when a partial artifact's theorem proof is first read: kept for
+    /// the module's life, as the mapping of the prefix is.
+    completed: OnceLock<MappedConstants>,
     /// The hash naming the artifact the section is part of.
     artifact: crate::artifact::Hash,
     /// Compact process-wide id for `artifact` (shared with lazy expression roots).
     artifact_id: u32,
-    /// Validated `ConstSection` header offsets, parsed once on first access.
-    layout: OnceLock<crate::build::const_section::ConstSectionLayout>,
     /// Per-module decode memo in this process (lane), allocated on first constant decode.
     memo: std::cell::RefCell<Option<Box<crate::build::const_section::DecodeMemo>>>,
 }
 
-impl MappedModule {
-    /// Map `Section::Constants` (`offset..offset+len`) from `file` with `MADV_RANDOM` so sparse lookups do not
-    /// trigger sequential readahead of unused constants or theorem proofs.
-    pub fn open(file: &std::fs::File, offset: usize, len: usize, artifact: crate::artifact::Hash) -> std::io::Result<Self> {
-        Ok(Self {
-            backing: MappedBacking::Eager(map_const_slice(file, offset, len)?),
-            artifact,
-            artifact_id: intern_artifact(artifact),
-            layout: OnceLock::new(),
-            memo: std::cell::RefCell::new(None),
-        })
+/// Map `Section::Constants` (`offset..offset+len`) of the artifact `artifact` at `path` with `MADV_RANDOM`, so that
+/// sparse lookups do not read ahead into unused constants or theorem proofs: the bytes the file has of it, which a
+/// partial artifact's record admits ending at its first theorem-proof node, and its layout checked against them.
+/// A file that is neither, shorter with no record of its cut (one removed meanwhile), is refused: a mapping past a file's
+/// end reads zeros or faults.
+fn map_constants(path: &Path, offset: usize, len: usize, artifact: &crate::artifact::Hash) -> Result<MappedConstants, String> {
+    let fail = |e: String| format!("{}: the constants section of the dependency artifact: {e}", path.display());
+    let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
+    let file_len = file.metadata().map_err(|e| fail(e.to_string()))?.len() as usize;
+    let end = offset.checked_add(len).ok_or_else(|| fail("past memory".into()))?;
+    let partial = end > file_len;
+    if partial && !(file_len > offset && crate::artifact::recorded_cut(artifact).map_err(fail)? == Some(file_len)) {
+        return Err(fail(format!("{file_len} bytes, which end before the section's {end} and are no partial artifact's prefix")));
     }
+    let readable = if partial { file_len - offset } else { len };
+    let slice = map_const_slice(&file, offset, readable).map_err(|e| fail(e.to_string()))?;
+    let parsed = if partial {
+        crate::build::const_section::ConstSectionLayout::parse_prefix(slice.data(), len)
+    } else {
+        crate::build::const_section::ConstSectionLayout::parse(slice.data())
+    };
+    let layout = parsed.map_err(fail)?;
+    Ok(MappedConstants { slice, layout, partial })
+}
 
+/// End the process on `cause`, a cache failure of the artifact `artifact` (`build::partial::fatal`).
+fn constants_failure(artifact: &crate::artifact::Hash, theorem: Option<String>, cause: String) -> ! {
+    crate::build::partial::fatal(&crate::build::partial::CacheError { artifact: *artifact, module: None, theorem, cause })
+}
+
+impl MappedModule {
     /// Defer opening and mapping `Section::Constants` at `path[offset..offset+len]` until the first constant, proof,
     /// `wf`, or `structural` lookup in this module (holds zero file descriptors and zero mappings when unused).
     pub fn deferred(path: std::path::PathBuf, offset: usize, len: usize, artifact: crate::artifact::Hash) -> Self {
         Self {
-            backing: MappedBacking::Deferred { path, offset, len, slice: OnceLock::new() },
+            path,
+            offset,
+            len,
+            mapped: OnceLock::new(),
+            completed: OnceLock::new(),
             artifact,
             artifact_id: intern_artifact(artifact),
-            layout: OnceLock::new(),
             memo: std::cell::RefCell::new(None),
         }
     }
 
-    fn data(&self) -> &[u8] {
-        match &self.backing {
-            MappedBacking::Eager(s) => s.data(),
-            MappedBacking::Deferred { path, offset, len, slice } => {
-                slice.get_or_init(|| {
-                    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("open lazy dependency artifact {}: {e}", path.display()));
-                    map_const_slice(&file, *offset, *len).unwrap_or_else(|e| panic!("map lazy dependency artifact {}: {e}", path.display()))
-                }).data()
-            }
-        }
+    fn mapped(&self) -> &MappedConstants {
+        self.mapped.get_or_init(|| map_constants(&self.path, self.offset, self.len, &self.artifact)
+            .unwrap_or_else(|cause| constants_failure(&self.artifact, None, cause)))
     }
 
     /// Release clean mapped `Section::Constants` pages from this process's page tables (`MADV_DONTNEED`).
@@ -822,24 +840,50 @@ impl MappedModule {
     }
 
     fn release_pages_filtered(&self, skip_arena: bool) {
-        let slice = match &self.backing {
-            MappedBacking::Eager(s) => Some(s),
-            MappedBacking::Deferred { slice, .. } => slice.get(),
-        };
-        if let Some(s) = slice {
-            if skip_arena && matches!(s, MappedSlice::Arena(_)) {
-                return;
+        for m in [self.mapped.get(), self.completed.get()].into_iter().flatten() {
+            if skip_arena && matches!(m.slice, MappedSlice::Arena(_)) {
+                continue;
             }
-            s.release_pages();
+            m.slice.release_pages();
         }
     }
 
+    /// The section as mapped: a partial artifact's has its types, definitions and every table, but no theorem proofs
+    /// ([`MappedModule::section_with`]).
     pub(crate) fn section(&self) -> crate::build::const_section::ConstSection<'_> {
-        let data = self.data();
-        let layout = *self.layout.get_or_init(|| {
-            crate::build::const_section::ConstSectionLayout::parse(data).expect("mapped constants section")
+        let m = self.mapped();
+        crate::build::const_section::ConstSection::from_layout(m.slice.data(), m.layout)
+    }
+
+    /// The section with node `node`: a partial artifact's prefix has the nodes before its theorems' proofs, the
+    /// artifact completed the rest ([`crate::build::partial::complete`]), which a failure to complete ends the process
+    /// on, naming the theorem whose proof `node` is in (`st` decodes its name).
+    fn section_with(&self, node: u32, st: &Store) -> crate::build::const_section::ConstSection<'_> {
+        let m = self.mapped();
+        if !m.partial || (node as usize) < m.layout.non_proof_nodes() {
+            return self.section();
+        }
+        let c = self.completed.get_or_init(|| {
+            let theorem = || {
+                let sec = self.section();
+                sec.theorem_with_proof(node).map(|i| {
+                    let mut memo = crate::build::const_section::DecodeMemo::default();
+                    let name = sec.decode_decl_name(sec.const_name_and_lparams(i).0, &mut crate::build::const_section::SharedStoreSink { st }, &mut memo);
+                    st.names.display(name)
+                })
+            };
+            let path = crate::build::partial::whole(&self.path, &self.artifact).unwrap_or_else(|mut e| {
+                e.theorem = theorem();
+                crate::build::partial::fatal(&e)
+            });
+            // The file whole, or, its record removed meanwhile, a prefix no record admits: a cache failure.
+            match map_constants(&path, self.offset, self.len, &self.artifact) {
+                Ok(c) if !c.partial => c,
+                Ok(_) => constants_failure(&self.artifact, theorem(), format!("{}: still partial after its completion", path.display())),
+                Err(cause) => constants_failure(&self.artifact, theorem(), cause),
+            }
         });
-        crate::build::const_section::ConstSection::from_layout(data, layout)
+        crate::build::const_section::ConstSection::from_layout(c.slice.data(), c.layout)
     }
 
     fn kind_tag(&self, const_idx: u32) -> u8 {
@@ -902,7 +946,7 @@ impl MappedModule {
     }
 
     fn decode_expr(&self, mod_idx: u32, node_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> Expr {
-        let sec = self.section();
+        let sec = self.section_with(node_idx, st);
         self.with_memo(mod_idx, lane_memos, |memo| {
             let mut sink = crate::build::const_section::SharedStoreSink { st };
             sec.decode_expr(node_idx, &mut sink, memo)
@@ -1473,7 +1517,7 @@ impl Env {
 
     pub(crate) fn lazy_constants(&self, st: &Store, module: u32, root: u32) -> Vec<Name> {
         let m = &self.mapped[module as usize];
-        let section = m.section();
+        let section = m.section_with(root, st);
         m.with_memo(module, self.lane_memos.as_ref(), |memo| {
             section.used_constants(root, &mut crate::build::const_section::SharedStoreSink { st }, memo)
         })

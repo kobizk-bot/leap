@@ -31,7 +31,7 @@ Every motive satisfies five invariants:
          assuming NO typing or `ExprDenotes` on `e`, and NOT assuming `e`'s constants are safe
          in `L`), and
      (b) the conditional `.io` clause on already-typed inputs in ANY agreeing `L` (so rescoped
-         premises in `ioOfFull`, `structEta`, `bodiesTyped`, `convEta`, `ctorProjChecked`,
+         premises in `ioOfFull`, `structEta`, `convEta`, `ctorProjChecked`,
          `checkFamily`, `quotFamily` never need `ps = Δ.params`).
    - `MotiveEval`, `MotiveApply`, `MotiveWhnf`, `MotiveStep`, `MotiveConv`, `MotiveVTypeIO`
      explicitly state which inputs are assumed typed in `L`.
@@ -185,10 +185,6 @@ def Form.inputNames (W : World) (Δ : Ctx) (f : Form) (c : Std.U32) : Prop :=
   | .sameFamily actual expected => CValNames W.node actual c ∨ CValNames W.node expected c
   | .convArgs xs ys => CValListNames W.node xs c ∨ CValListNames W.node ys c
   | .conv x y => CValNames W.node x c ∨ CValNames W.node y c
-  | .bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ _ dx =>
-      CTermNames W.node d₁ c ∨ CEnvNames W.node σ₁ c ∨ CTermNames W.node b₁ c ∨
-      CTermNames W.node d₂ c ∨ CEnvNames W.node σ₂ c ∨ CTermNames W.node b₂ c ∨
-      CValNames W.node dx c
   | .cong x y => CValNames W.node x c ∨ CValNames W.node y c
   | .congBody x y => CValNames W.node x c ∨ CValNames W.node y c
   | .congArgs xs ys => CValListNames W.node xs c ∨ CValListNames W.node ys c
@@ -245,7 +241,7 @@ def Form.outputNames (W : World) (f : Form) (c : Std.U32) : Prop :=
   | .projType _ _ _ _ _ τ => CValNames W.node τ c
   | .projFields _ _ _ _ _ _ R => CValNames W.node R c
   | .asNat .. | .iotaCheck .. | .quotCheck .. | .etaProp .. | .proofOnly .. | .fieldsProofs ..
-  | .sameFamily .. | .convArgs .. | .conv .. | .bodiesTyped .. | .cong .. | .congBody ..
+  | .sameFamily .. | .convArgs .. | .conv .. | .cong .. | .congBody ..
   | .congArgs .. | .spines .. | .sigArg .. | .teleArg .. | .etaConv .. | .etaConvFields ..
   | .level .. | .isProp .. | .propGuard .. | .projProp .. | .checkValue .. => False
 
@@ -1082,7 +1078,7 @@ def MotiveInferIO (W : World) (g : GenContextC) (Δ : Ctx) (σ : CEnv) (e : Std.
 
 /-- **Core Motive 6 (`infer .full`):** conjunction of:
 1. the conditional `.io` clause on already-typed inputs in ANY agreeing `L` (ignoring `Δ.params`
-   and `Δ.unsafe_`, so rescoped `infer .full` premises in `ioOfFull`, `bodiesTyped`, `convEta`
+   and `Δ.unsafe_`, so rescoped `infer .full` premises in `ioOfFull`, `convEta`
    close on typed inputs without assuming `ps = L.ps`); and
 2. the unconditional `.full` clause (`Δ.unsafe_ = false → L.ps = Δ.params → L.unsafe_ = false`,
    with `σ.subst = id`, `Ξ : LocalTele L.ζ L.ps.length k n` coupled to `(Γ, sub)` via `CtxEquiv`
@@ -1428,32 +1424,6 @@ def MotiveStructEta (W : World) (g : GenContextC) (Δ : Ctx)
        ∃ r' : Expr L.ζ L.ps.length n,
          RepC W L Γ ρ r r' ∧
          ∀ T, L.E[Γ] ⊢ m' : T → L.E[Γ] ⊢ m' ≡ r' : T)
-
-/-- Auxiliary motive for `bodiesTyped` (rescoped lambda body type-equality check in `convLam`). -/
-def MotiveBodiesTyped (W : World) (g : GenContextC) (Δ : Ctx)
-    (d₁ : Std.U32) (σ₁ : CEnv) (b₁ d₂ : Std.U32) (σ₂ : CEnv) (b₂ : Std.U32)
-    (k : Nat) (dx : CVal) : Prop :=
-  ∀ (L : LogicalWorld),
-    WorldAgreesC W g (Form.inputNames W Δ (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx)) L →
-    ∀ {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
-      (D₁ D₂ D' : Expr L.ζ L.ps.length n)
-      (B₁ B₂ : Expr L.ζ L.ps.length (n + 1)) (T₁ T₂ : Expr L.ζ L.ps.length n)
-      (uD : Level L.ps.length),
-      (L.E[Γ] ⊢ ok) →
-      RigidDomBelow ρ.rigid k →
-      LocalsPartialOK W L Γ ρ Δ.locals →
-      σ₁.Below k → σ₂.Below k → dx.Below k →
-      RepC W L Γ ρ (.lam d₁ σ₁ b₁) (.lam D₁ B₁) →
-      RepC W L Γ ρ (.lam d₂ σ₂ b₂) (.lam D₂ B₂) →
-      RepC W L Γ ρ dx D' →
-      (L.E[Γ] ⊢ .lam D₁ B₁ : T₁) →
-      (L.E[Γ] ⊢ .lam D₂ B₂ : T₂) →
-      (L.E[Γ] ⊢ D₁ ≡ D₂ : .sort uD) →
-      (L.E[Γ] ⊢ D₁ ≡ D' : .sort uD) →
-      ∃ (uT : Level L.ps.length) (TB₁ TB₂ : Expr L.ζ L.ps.length (n + 1)),
-        (L.E[Γ.snoc D'] ⊢ B₁ : TB₁) ∧
-        (L.E[Γ.snoc D'] ⊢ B₂ : TB₂) ∧
-        (L.E[Γ.snoc D'] ⊢ TB₁ ≡ TB₂ : .sort uT)
 
 /-- Auxiliary motive for `stringType` (`.io` conditional; `.full` conditional + unconditional).
 Both grades use the string schema. -/
@@ -1897,7 +1867,6 @@ def SoundnessMotive (W : World) (g : GenContextC) (Δ : Ctx) (f : Form) : Prop :
   | .projType gr s st n i τ => MotiveProjType W g Δ gr s st n i τ
   | .spines h xs ys => MotiveSpines W g Δ h xs ys
   | .structEta induct m r => MotiveStructEta W g Δ induct m r
-  | .bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx => MotiveBodiesTyped W g Δ d₁ σ₁ b₁ d₂ σ₂ b₂ k dx
   | .stringType gr s τ => MotiveStringType W g Δ gr s τ
   | .checkValue allSame σ v t => MotiveCheckValue W g Δ allSame σ v t
   | .sigArg n k => MotiveSigArg W g Δ n k

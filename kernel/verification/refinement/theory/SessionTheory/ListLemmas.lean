@@ -58,3 +58,9 @@ theorem List.Forall₂.mem_left {α : Type u} {β : Type v} {R : α → β → P
     ∀ {xs : List α} {ys : List β}, List.Forall₂ R xs ys → ∀ {a : α}, a ∈ xs → ∃ b ∈ ys, R a b := by
   intro xs ys h a ha
   exact List.Forall₂.mem_right h.flip a ha
+
+/-- Strengthen a pointwise relation using membership in both lists. -/
+theorem List.Forall₂.imp_of_mem {α : Type u} {β : Type v} {R S : α → β → Prop} {xs : List α} {ys : List β}
+    (h : List.Forall₂ R xs ys) (f : ∀ a ∈ xs, ∀ b ∈ ys, R a b → S a b) : List.Forall₂ S xs ys :=
+  List.forall₂_of_length_eq_of_get h.length_eq fun _ ha hb =>
+    f _ (List.getElem_mem ha) _ (List.getElem_mem hb) (h.get ha hb)

@@ -4,6 +4,7 @@
 
 - Builds no longer elaborate a second time the commands that read the file name, such as Mathlib's header linter: a module whose elaboration reads its path is reused in another checkout once its commands up to the last that read it give the same result there, and its cache entry serves every checkout once two checkouts of path lengths of opposite parity agree.
 - Builds work where `~/.cache/leap` is read-only, as in a verifier's sandbox: a command that opens a workspace removes its `.lake/leap` first and caches in `.lake/leap/run-cache`, and takes cached modules, snapshots and precompiled module libraries from `~/.cache/leap` alone. `lake env` sets `LEAN_SYSROOT`, and an artifact another user owns is copied where the system refuses a hard link to it.
+- `leap cache get` downloads about half as much for Mathlib, and a first build from it is faster: artifacts arrive without their theorem proofs, kernel declarations and cold entries, which a build fetches by range from the release server when it needs them. `leap cache get --full` downloads every artifact whole.
 
 ## 4.36-0.10
 

@@ -18,7 +18,7 @@ use super::tokens::{FlatTrie, FlatTrieEdge, FlatTrieNode, TokenStr, TokenTable};
 use crate::name::{Name, NameDelta, NameSet, Names};
 
 const MAGIC: [u8; 8] = *b"LEAPPRS1";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const NUM_SECTIONS: usize = 28;
 
 const SEC_NAMES: usize = 0;
@@ -276,6 +276,15 @@ struct FlatBuiltinRow {
     cand_len: u32,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct BuiltinRegOrder {
+    pub(super) cat: Name,
+    pub(super) next_reg: u32,
+    pub(super) leading_unindexed_seqs: Vec<u32>,
+    pub(super) trailing_unindexed_seqs: Vec<u32>,
+    pub(super) indexed_reg: Vec<((bool, Pid, u32), Vec<u32>)>,
+}
+
 /// Small metadata bundled in `SEC_META`.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct FlatMeta {
@@ -286,6 +295,7 @@ pub(super) struct FlatMeta {
     pub(super) lean_apps: Vec<((LeanParser, Vec<Pid>), Pid)>,
     pub(super) builtin_scoped: Vec<(Name, Vec<Scoped>)>,
     pub(super) builtin_active: Vec<Name>,
+    pub(super) builtin_reg_order: Vec<BuiltinRegOrder>,
 }
 
 /// Borrowed slice of strings from either a dynamic `P` node or a flat `FlatParsers` archive.
@@ -1287,6 +1297,11 @@ impl FlatParsers {
         let rows: &[FlatBuiltinRow] = bytemuck::cast_slice(self.bytes(SEC_BUILTIN_TBL_ROWS));
         let cands: &[FlatU32Kv] = bytemuck::cast_slice(self.bytes(SEC_BUILTIN_CANDS));
         let decls: &[FlatU32Kv] = bytemuck::cast_slice(self.bytes(SEC_BUILTIN_DECLS));
+        let reg_orders: FxHashMap<Name, &BuiltinRegOrder> = meta
+            .builtin_reg_order
+            .iter()
+            .map(|r| (r.cat, r))
+            .collect();
         let mut cats = im::HashMap::default();
         for fc in flat_cats {
             let mut leading_table = im::HashMap::default();
@@ -1319,12 +1334,31 @@ impl FlatParsers {
             for kv in &decls[fc.decls_start as usize..fc.decls_start as usize + fc.decls_len as usize] {
                 cat_decls.insert(Name(kv.key), kv.val);
             }
+            let (next_reg, leading_unindexed_seqs, trailing_unindexed_seqs, indexed_reg) =
+                if let Some(ro) = reg_orders.get(&Name(fc.cat)) {
+                    let mut map = im::HashMap::default();
+                    for (k, v) in &ro.indexed_reg {
+                        map.insert(*k, smallvec::SmallVec::from_slice(v));
+                    }
+                    (ro.next_reg, ro.leading_unindexed_seqs.clone(), ro.trailing_unindexed_seqs.clone(), map)
+                } else {
+                    (0, Vec::new(), Vec::new(), im::HashMap::default())
+                };
             cats.insert(
                 Name(fc.cat),
                 Category {
                     decl: Name(fc.decl),
                     behavior: behavior_from_u8(fc.behavior).expect("valid behavior"),
-                    tables: Tables { leading_table, leading_parsers, trailing_table, trailing_parsers },
+                    tables: Tables {
+                        leading_table,
+                        leading_parsers,
+                        trailing_table,
+                        trailing_parsers,
+                        next_reg,
+                        leading_unindexed_seqs,
+                        trailing_unindexed_seqs,
+                        indexed_reg,
+                    },
                     antiquot: fc.antiquot,
                     decls: cat_decls,
                 }
@@ -2036,6 +2070,28 @@ pub(super) fn write_parsers_with(
     // 10. Small metadata blob.
     let builtin_scoped: Vec<(Name, Vec<Scoped>)> = ps.builtin.scoped.iter().map(|(&n, v)| (n, v.iter().cloned().collect())).collect();
     let builtin_active: Vec<Name> = ps.builtin.active.iter().copied().collect();
+    let mut builtin_reg_order = Vec::new();
+    let mut reg_cats: Vec<Name> = ps.builtin.cats.keys().copied().collect();
+    reg_cats.sort_unstable();
+    for cat in reg_cats {
+        let t = &ps.builtin.cats[&cat].tables;
+        if t.next_reg == 0 {
+            continue;
+        }
+        let mut indexed_reg: Vec<((bool, Pid, u32), Vec<u32>)> = t
+            .indexed_reg
+            .iter()
+            .map(|(&k, v)| (k, v.to_vec()))
+            .collect();
+        indexed_reg.sort_by_key(|(k, _)| *k);
+        builtin_reg_order.push(BuiltinRegOrder {
+            cat,
+            next_reg: t.next_reg,
+            leading_unindexed_seqs: t.leading_unindexed_seqs.clone(),
+            trailing_unindexed_seqs: t.trailing_unindexed_seqs.clone(),
+            indexed_reg,
+        });
+    }
     let mut lean_apps: Vec<((LeanParser, Vec<Pid>), Pid)> = ps.g.collect_all_lean_apps();
     lean_apps.sort_by_key(|(_, p)| *p);
     let meta = FlatMeta {
@@ -2046,6 +2102,7 @@ pub(super) fn write_parsers_with(
         lean_apps,
         builtin_scoped,
         builtin_active,
+        builtin_reg_order,
     };
     let delta_bytes = bincode::serialize(&NameDelta::capture(names, first_name)).expect("serialize parsers NameDelta");
     let meta_bytes = bincode::serialize(&meta).expect("serialize parsers meta");

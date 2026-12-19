@@ -161,7 +161,7 @@ impl<C: Core> Elab<C> {
             for f in fields {
                 let f = self.m.st_ref().names.display(f).to_string();
                 let spec = format!("{f}_spec");
-                let like = s == spec || s.strip_prefix(&format!("{spec}_")).is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
+                let like = s == spec || s.strip_prefix(&format!("{spec}_")).is_some_and(|k| super::lean_meta::reserved::is_lean_nat(k.as_bytes()));
                 if like && self.spec_theorem_name(p, data.private_specs, &s) == n {
                     return Some(p);
                 }
@@ -301,5 +301,37 @@ impl<C: Core> Elab<C> {
         let Some((_, perm)) = self.thm_keys(c, ctx.cfg, ctx.index_zeta_set.clone(), false)? else { return Ok(None) };
         let label = super::simp::ThmLabel { origin: super::simp_stats::Origin::decl(thm), prio: 1000 };
         self.try_theorem_pub(ctx, e, LocalProof::Const(thm), perm, &label)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spec_theorem_instance_accepts_underscore_digits() {
+        let mut elab = Elab::new(crate::meta::Meta::new(
+            crate::env::Store::empty(),
+            crate::env::Env::new(Vec::new()),
+            crate::info::Info::default(),
+        ));
+        let cls = elab.m.st().names.of("MyCls");
+        let add_field = elab.m.st().names.of("add");
+        let inst = elab.m.st().names.of("instMyCls");
+        elab.m.info_mut().structures.insert(cls, crate::info::StructInfo {
+            field_names: vec![add_field],
+            fields: Vec::new(),
+            parents: Vec::new(),
+            resolution_order: Vec::new(),
+        });
+        elab.method_specs.insert(inst, MethodSpecsAttr { class: cls, private_specs: false });
+        for suffix in ["add_spec", "add_spec_1", "add_spec_1_2"] {
+            let nm = elab.m.st().names.str(inst, suffix);
+            assert_eq!(elab.spec_theorem_instance(nm), Some(inst), "expected Some for {suffix}");
+        }
+        for suffix in ["add_spec_", "add_spec__1", "add_spec_1_", "add_spec_1__2"] {
+            let nm = elab.m.st().names.str(inst, suffix);
+            assert_eq!(elab.spec_theorem_instance(nm), None, "expected None for {suffix}");
+        }
     }
 }

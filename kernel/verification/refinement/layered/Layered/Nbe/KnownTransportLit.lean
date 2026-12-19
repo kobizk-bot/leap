@@ -479,29 +479,14 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     intro hΔ hin
     obtain ⟨o1, d1⟩ := ih1 hΔ hin.2
     exact ⟨trivial, .convWhnfR d1 (fun hd => (ih2 hd hΔ ⟨hin.1, o1⟩).2) (fun hd => (ih3 hd hΔ ⟨o1, hin.1⟩).2)⟩
-  case convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih9 ih10 ih11 ih12 ih13 =>
+  case convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih9 ih10 ih12 ih13 =>
     intro hΔ hin
     obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
     obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
     obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1, o1.rigidVar _⟩
     obtain ⟨o10, d10⟩ := ih10 hΔ ⟨hin.2, o1.rigidVar _⟩
-    obtain ⟨-, d11⟩ := ih11 hΔ ⟨hin.1.1, hin.1.2.1, hin.1.2.2.2, hin.2.1, hin.2.2.1, hin.2.2.2.2, o1⟩
     exact ⟨trivial, .convLam d1 d2 (fun hd => (ih3 hd hΔ ⟨o1, o2⟩).2) (fun hd => (ih4 hd hΔ ⟨o2, o1⟩).2)
-      h5 h6 h7 h8 d9 d10 d11 (fun hd => (ih12 hd hΔ ⟨o9, o10⟩).2) (fun hd => (ih13 hd hΔ ⟨o10, o9⟩).2)⟩
-  case convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih9 ih10 ih13 ih14 =>
-    intro hΔ hin
-    obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
-    obtain ⟨o2, d2⟩ := ih2 hΔ hin.2
-    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨hin.1, o1.rigidVar _⟩
-    obtain ⟨o10, d10⟩ := ih10 hΔ ⟨hin.2, o1.rigidVar _⟩
-    exact ⟨trivial, .convLamNested d1 d2 (fun hd => (ih3 hd hΔ ⟨o1, o2⟩).2) (fun hd => (ih4 hd hΔ ⟨o2, o1⟩).2)
-      h5 h6 h7 h8 d9 d10 h11 h12 (fun hd => (ih13 hd hΔ ⟨o9, o10⟩).2) (fun hd => (ih14 hd hΔ ⟨o10, o9⟩).2)⟩
-  case bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    intro hΔ hin
-    obtain ⟨ld1, lb1, ls1, ld2, lb2, ls2, ldx⟩ := hin
-    obtain ⟨o1, d1⟩ := ih1 hΔ ⟨litEnvFor_push ls1 (ldx.rigidVar _), lb1⟩
-    obtain ⟨o2, d2⟩ := ih2 hΔ ⟨litEnvFor_push ls2 (ldx.rigidVar _), lb2⟩
-    exact ⟨trivial, .bodiesTyped d1 d2 (fun hd => (ih3 hd hΔ ⟨o1, o2⟩).2) (fun hd => (ih4 hd hΔ ⟨o2, o1⟩).2)⟩
+      h5 h6 h7 h8 d9 d10 (fun hd => (ih12 hd hΔ ⟨o9, o10⟩).2) (fun hd => (ih13 hd hΔ ⟨o10, o9⟩).2)⟩
   case convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih3 ih4 ih5 ih6 ih11 ih12 ih13 ih14 =>
     intro hΔ hin
     obtain ⟨o3, d3⟩ := ih3 hΔ hin.1

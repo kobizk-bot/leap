@@ -9552,13 +9552,7 @@ private theorem l014_cancel_lambda_loop_step (own : Option InputId)
   by_cases lambdas : both = true
   · exact (ih _ _ _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_pos lambdas).symm.trans run))).2 legal ready
   replace run := (evalWith_dite_neg lambdas).symm.trans run
-  iterate 3 checked_child
-  rename_i equal _
-  by_cases yes : equal = true
-  case neg =>
-    replace run := (evalWith_dite_neg yes).symm.trans run
-    family_stop
-  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok ((evalWith_dite_pos yes).symm.trans run)
+  obtain ⟨⟨r, first⟩, _, call, run⟩ := bind_call_ok run
   have post := (ih _ _ _ _ _ call).2 legal ready
   obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok run
   cases Result.ok_injective ret
