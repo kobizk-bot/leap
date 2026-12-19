@@ -762,6 +762,8 @@ pub trait Core: 'static {
     fn namespace_exported(&mut self, n: Name) -> bool;
     /// The constants of module `module` in its private part, or in its exported one, in the environment's order.
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
+    /// The installed module directory backing imported `ModuleData`, independent of the current realization.
+    fn installed_modules(&self) -> Option<&crate::modules::Modules>;
     /// The names of module `module`'s constants as its `.olean` part of level `private` holds them, without decoding
     /// any constant ([`crate::modules::Modules::part_form`]).
     fn module_part_constant_names(&self, module: Name, private: bool) -> Vec<Name>;
@@ -2277,19 +2279,20 @@ impl Core for Meta {
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)
     }
+    fn installed_modules(&self) -> Option<&crate::modules::Modules> { Meta::installed_modules(self) }
     fn module_part_constant_names(&self, module: Name, private: bool) -> Vec<Name> {
-        let Some(modules) = self.modules.as_ref() else { return Vec::new() };
+        let Some(modules) = self.installed_modules() else { return Vec::new() };
         let Some(m) = modules.index(module) else { return Vec::new() };
-        let limit = self.env.len().min(self.environment_limit);
+        let limit = self.env.len();
         modules.held_constants(m)
             .filter(|&i| i < limit && modules.part_form(m, i, private).is_some())
             .map(|i| self.env.name_at(i))
             .collect()
     }
     fn module_part_forms(&self, module: Name, private: bool) -> Vec<(usize, bool)> {
-        let Some(modules) = self.modules.as_ref() else { return Vec::new() };
+        let Some(modules) = self.installed_modules() else { return Vec::new() };
         let Some(m) = modules.index(module) else { return Vec::new() };
-        let limit = self.env.len().min(self.environment_limit);
+        let limit = self.env.len();
         modules.held_constants(m)
             .filter(|&i| i < limit)
             .filter_map(|i| Some((i, modules.part_form(m, i, private)?)))

@@ -8,6 +8,9 @@ pub(super) struct Parent {
     /// The import roots (`RootKernels::key`) of the caller's environment and of this one, when their kernels differ:
     /// the caller's kernel waits while this one's is `Meta::kernel`.
     kernels: Option<(Option<u32>, Option<u32>)>,
+    /// The installed modules behind shared, lazy ModuleData projections. A realization's
+    /// own module view can predate the installation of the module being inspected.
+    installed: Option<crate::modules::Modules>,
     walk: crate::env::Walk,
     wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
     structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
@@ -429,6 +432,22 @@ impl Meta {
         Meta::with_known_memos(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone(), None, true)
     }
 
+    /// Like the immutable declaration store, the build's module directory travels with
+    /// the running engine through nested realizations. A fork only borrows it.
+    pub(crate) fn installed_modules(&self) -> Option<&crate::modules::Modules> {
+        match &self.realization_parent {
+            Some(parent) => parent.installed.as_ref(),
+            None => self.modules.as_ref(),
+        }
+    }
+
+    fn installed_slot(&mut self) -> &mut Option<crate::modules::Modules> {
+        match &mut self.realization_parent {
+            Some(parent) => &mut parent.installed,
+            None => &mut self.modules,
+        }
+    }
+
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
         let empty_env = self.realization_envs.pop().unwrap_or_else(|| Env::new(Vec::new()));
@@ -477,7 +496,8 @@ impl Meta {
         let walk = inner.env.enter(env.revision);
         let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
-        inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
+        let installed = self.installed_slot().take();
+        inner.realization_parent = Some(Parent { installed, kernels, walk, wf, structural });
         inner.hb.units = self.hb.units;
         inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
@@ -491,7 +511,8 @@ impl Meta {
     pub fn restore_realization(&mut self, mut inner: Meta) {
         let origin = inner.origin();
         inner.go_to_trail(origin);
-        let Parent { kernels, walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        let Parent { installed, kernels, walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        *self.installed_slot() = installed;
         if let Some((from, to)) = kernels {
             let own = inner.kernel.take().expect("the realization's kernel");
             inner.root_kernels.waiting.insert(to, own);

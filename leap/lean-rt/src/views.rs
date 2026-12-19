@@ -41137,6 +41137,212 @@ impl Obj<ModuleHeader> {
     pub fn into_mut(self) -> ModuleHeaderMut { ModuleHeaderMut(self.unshared_obj()) }
 }
 
+/// `Lean.Meta.SimpModuleSummary`
+pub enum SimpModuleSummary {}
+
+impl Shape for SimpModuleSummary {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 6, size } if size >= 56 => { todo.push::<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>(o, 0); todo.push::<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>(o, 1); todo.push::<Array<SimpOrigin>>(o, 2); todo.push::<Array<SimpOrigin>>(o, 3); todo.push::<Array<Name>>(o, 4); todo.push::<Array<MetaSimpEntry>>(o, 5); Ok(()) }
+            c => Err(crate::verified::bad_shape("a Lean.Meta.SimpModuleSummary", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, SimpModuleSummary> {
+    /// `pre : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.SimpTheorem))`
+    #[inline(always)]
+    pub fn pre(self) -> Ref<'a, Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>> { unsafe { self.obj_field(0, 6, 0) } }
+    /// `post : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.SimpTheorem))`
+    #[inline(always)]
+    pub fn post(self) -> Ref<'a, Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>> { unsafe { self.obj_field(0, 6, 1) } }
+    /// `owned : Array Lean.Meta.Origin`
+    #[inline(always)]
+    pub fn owned(self) -> Ref<'a, Array<SimpOrigin>> { unsafe { self.obj_field(0, 6, 2) } }
+    /// `foreign : Array Lean.Meta.Origin`
+    #[inline(always)]
+    pub fn foreign(self) -> Ref<'a, Array<SimpOrigin>> { unsafe { self.obj_field(0, 6, 3) } }
+    /// `backward : Array Lean.Name`
+    #[inline(always)]
+    pub fn backward(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 6, 4) } }
+    /// `rest : Array Lean.Meta.SimpEntry`
+    #[inline(always)]
+    pub fn rest(self) -> Ref<'a, Array<MetaSimpEntry>> { unsafe { self.obj_field(0, 6, 5) } }
+}
+
+impl Obj<SimpModuleSummary> {
+    /// `Lean.Meta.SimpModuleSummary.mk`
+    pub fn new(pre: Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>, post: Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>, owned: Obj<Array<SimpOrigin>>, foreign: Obj<Array<SimpOrigin>>, backward: Obj<Array<Name>>, rest: Obj<Array<MetaSimpEntry>>) -> Self {
+        let mut o = Obj::ctor::<6>(0, [pre.erase(), post.erase(), owned.erase(), foreign.erase(), backward.erase(), rest.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.SimpModuleSummary.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct SimpModuleSummaryMut(Obj<SimpModuleSummary>);
+
+impl SimpModuleSummaryMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, SimpModuleSummary> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<SimpModuleSummary> { self.0 }
+    /// `pre : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.SimpTheorem))`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_pre(&mut self, v: Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) -> Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `pre : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.SimpTheorem))`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_pre(&mut self, f: impl FnOnce(Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) -> Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `pre : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.SimpTheorem))`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_pre<E>(mut self, f: impl FnOnce(Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) -> Result<Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_pre(&mut self, v: Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) { self.0.set_field(0, v.erase()) }
+    /// `post : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.SimpTheorem))`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_post(&mut self, v: Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) -> Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `post : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.SimpTheorem))`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_post(&mut self, f: impl FnOnce(Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) -> Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `post : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.SimpTheorem))`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_post<E>(mut self, f: impl FnOnce(Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) -> Result<Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_post(&mut self, v: Obj<Array<Prod<DiscrKey, DiscrTrie<MetaSimpTheorem>>>>) { self.0.set_field(1, v.erase()) }
+    /// `owned : Array Lean.Meta.Origin`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_owned(&mut self, v: Obj<Array<SimpOrigin>>) -> Obj<Array<SimpOrigin>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `owned : Array Lean.Meta.Origin`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_owned(&mut self, f: impl FnOnce(Obj<Array<SimpOrigin>>) -> Obj<Array<SimpOrigin>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `owned : Array Lean.Meta.Origin`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_owned<E>(mut self, f: impl FnOnce(Obj<Array<SimpOrigin>>) -> Result<Obj<Array<SimpOrigin>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_owned(&mut self, v: Obj<Array<SimpOrigin>>) { self.0.set_field(2, v.erase()) }
+    /// `foreign : Array Lean.Meta.Origin`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_foreign(&mut self, v: Obj<Array<SimpOrigin>>) -> Obj<Array<SimpOrigin>> { unsafe { self.0.replace_field(3, v.erase()).cast() } }
+    /// `foreign : Array Lean.Meta.Origin`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_foreign(&mut self, f: impl FnOnce(Obj<Array<SimpOrigin>>) -> Obj<Array<SimpOrigin>>) { unsafe { self.0.update_field(3, |old| f(old.cast()).erase()) } }
+    /// `foreign : Array Lean.Meta.Origin`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_foreign<E>(mut self, f: impl FnOnce(Obj<Array<SimpOrigin>>) -> Result<Obj<Array<SimpOrigin>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(3, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_foreign(&mut self, v: Obj<Array<SimpOrigin>>) { self.0.set_field(3, v.erase()) }
+    /// `backward : Array Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_backward(&mut self, v: Obj<Array<Name>>) -> Obj<Array<Name>> { unsafe { self.0.replace_field(4, v.erase()).cast() } }
+    /// `backward : Array Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_backward(&mut self, f: impl FnOnce(Obj<Array<Name>>) -> Obj<Array<Name>>) { unsafe { self.0.update_field(4, |old| f(old.cast()).erase()) } }
+    /// `backward : Array Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_backward<E>(mut self, f: impl FnOnce(Obj<Array<Name>>) -> Result<Obj<Array<Name>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(4, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_backward(&mut self, v: Obj<Array<Name>>) { self.0.set_field(4, v.erase()) }
+    /// `rest : Array Lean.Meta.SimpEntry`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_rest(&mut self, v: Obj<Array<MetaSimpEntry>>) -> Obj<Array<MetaSimpEntry>> { unsafe { self.0.replace_field(5, v.erase()).cast() } }
+    /// `rest : Array Lean.Meta.SimpEntry`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_rest(&mut self, f: impl FnOnce(Obj<Array<MetaSimpEntry>>) -> Obj<Array<MetaSimpEntry>>) { unsafe { self.0.update_field(5, |old| f(old.cast()).erase()) } }
+    /// `rest : Array Lean.Meta.SimpEntry`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_rest<E>(mut self, f: impl FnOnce(Obj<Array<MetaSimpEntry>>) -> Result<Obj<Array<MetaSimpEntry>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(5, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_rest(&mut self, v: Obj<Array<MetaSimpEntry>>) { self.0.set_field(5, v.erase()) }
+}
+
+impl Obj<SimpModuleSummary> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> SimpModuleSummaryMut { SimpModuleSummaryMut(self.unshared_obj()) }
+}
+
+/// `Lean.Meta.InstanceModuleSummary`
+pub enum InstanceModuleSummary {}
+
+impl Shape for InstanceModuleSummary {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>>(o, 0); todo.push::<Prod<Array<Name>, Array<MetaInstanceEntry>>>(o, 1); todo.push::<Prod<Array<Name>, Array<MetaInstanceEntry>>>(o, 2); Ok(()) }
+            c => Err(crate::verified::bad_shape("a Lean.Meta.InstanceModuleSummary", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, InstanceModuleSummary> {
+    /// `roots : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.InstanceEntry))`
+    #[inline(always)]
+    pub fn roots(self) -> Ref<'a, Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `owned : Prod (Array Lean.Name) (Array Lean.Meta.InstanceEntry)`
+    #[inline(always)]
+    pub fn owned(self) -> Ref<'a, Prod<Array<Name>, Array<MetaInstanceEntry>>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `foreign : Prod (Array Lean.Name) (Array Lean.Meta.InstanceEntry)`
+    #[inline(always)]
+    pub fn foreign(self) -> Ref<'a, Prod<Array<Name>, Array<MetaInstanceEntry>>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<InstanceModuleSummary> {
+    /// `Lean.Meta.InstanceModuleSummary.mk`
+    pub fn new(roots: Obj<Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>>, owned: Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>, foreign: Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [roots.erase(), owned.erase(), foreign.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Meta.InstanceModuleSummary.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct InstanceModuleSummaryMut(Obj<InstanceModuleSummary>);
+
+impl InstanceModuleSummaryMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, InstanceModuleSummary> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<InstanceModuleSummary> { self.0 }
+    /// `roots : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.InstanceEntry))`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_roots(&mut self, v: Obj<Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>>) -> Obj<Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `roots : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.InstanceEntry))`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_roots(&mut self, f: impl FnOnce(Obj<Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>>) -> Obj<Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `roots : Array (Prod Lean.Meta.DiscrTree.Key (Lean.Meta.DiscrTree.Trie Lean.Meta.InstanceEntry))`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_roots<E>(mut self, f: impl FnOnce(Obj<Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>>) -> Result<Obj<Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_roots(&mut self, v: Obj<Array<Prod<DiscrKey, DiscrTrie<MetaInstanceEntry>>>>) { self.0.set_field(0, v.erase()) }
+    /// `owned : Prod (Array Lean.Name) (Array Lean.Meta.InstanceEntry)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_owned(&mut self, v: Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) -> Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `owned : Prod (Array Lean.Name) (Array Lean.Meta.InstanceEntry)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_owned(&mut self, f: impl FnOnce(Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) -> Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `owned : Prod (Array Lean.Name) (Array Lean.Meta.InstanceEntry)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_owned<E>(mut self, f: impl FnOnce(Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) -> Result<Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_owned(&mut self, v: Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) { self.0.set_field(1, v.erase()) }
+    /// `foreign : Prod (Array Lean.Name) (Array Lean.Meta.InstanceEntry)`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_foreign(&mut self, v: Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) -> Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `foreign : Prod (Array Lean.Name) (Array Lean.Meta.InstanceEntry)`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_foreign(&mut self, f: impl FnOnce(Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) -> Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `foreign : Prod (Array Lean.Name) (Array Lean.Meta.InstanceEntry)`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_foreign<E>(mut self, f: impl FnOnce(Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) -> Result<Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_foreign(&mut self, v: Obj<Prod<Array<Name>, Array<MetaInstanceEntry>>>) { self.0.set_field(2, v.erase()) }
+}
+
+impl Obj<InstanceModuleSummary> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> InstanceModuleSummaryMut { InstanceModuleSummaryMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -41717,4 +41923,6 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Linter.DeprecationHint.ident", cidx: 1, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.Linter.DeprecationHint.custom", cidx: 2, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.ModuleHeader.mk", cidx: 0, size: 1, usize: 0, ssize: 1 },
+    Layout { name: "Lean.Meta.SimpModuleSummary.mk", cidx: 0, size: 6, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Meta.InstanceModuleSummary.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
 ];
