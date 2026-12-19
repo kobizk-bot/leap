@@ -4545,7 +4545,7 @@ impl Meta {
         self.config_stash = [const { None }; 8];
     }
     #[inline]
-    pub(super) fn config_stashable(&self) -> bool {
+    pub(crate) fn config_stashable(&self) -> bool {
         self.zeta_delta_set.is_empty() && self.can_unfold_custom.is_none() && self.zeta_tracked.is_none()
     }
     #[inline]

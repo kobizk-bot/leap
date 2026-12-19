@@ -20,6 +20,7 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Stor
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.extra_at
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.packed_ref
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.Staged.rename
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.encode.new_hint_entries_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.encode.write_hints_fresh_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.renew_pages
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.shared_page_bytes
@@ -27,5 +28,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.known.cl
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level_allowed
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.positive
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_7

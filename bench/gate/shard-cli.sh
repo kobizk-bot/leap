@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# stateless-run builds the merge in /home/agent/land. Build its first parent on the same VM.
+# stateless-run builds the merge in /home/agent/land. Build its first parent on the same VM. Exits 2 when the two need
+# different toolchain data: nothing to compare (bench/ci/job.sh reports it so).
 set -euo pipefail
 out=$1
 tmp=$(mktemp -d)
@@ -8,7 +9,7 @@ git worktree add --quiet --detach "$tmp/base" "$base"
 toolchain=$(bench/leap-toolchain.sh .)
 [[ $toolchain == "$(bench/leap-toolchain.sh "$tmp/base")" ]] || {
   echo "The two revisions require different toolchain data" >&2
-  exit 1
+  exit 2
 }
 export LEAP_TOOLCHAIN="$toolchain"
 RUSTUP_TOOLCHAIN=$(cd leap && rustup show active-toolchain | cut -d' ' -f1)

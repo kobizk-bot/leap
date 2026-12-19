@@ -437,6 +437,41 @@ fn compute_base_blooms<const IMPURE: bool>(lctx: Ref<'_, LcnfLCtx>) -> (u64, u64
 }
 
 impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
+    #[cfg(test)]
+    pub(super) fn empty_for_test() -> Self {
+        fn empty_map<V>() -> Obj<HashMapRaw<FVarId, V>> {
+            Obj::<HashMapRaw<FVarId, V>>::new(Obj::small(0), Obj::array_of(std::iter::empty()))
+        }
+        let base_lctx = Obj::<LcnfLCtx>::new(
+            empty_map(),
+            empty_map(),
+            empty_map(),
+            empty_map(),
+            empty_map(),
+            empty_map(),
+        );
+        Self {
+            base_lctx: Some(base_lctx),
+            ngen_prefix: Obj::<Name>::of_str("_test_fv"),
+            ngen_idx: 1,
+            ngen_dirty: false,
+            next_idx: 1,
+            next_idx_dirty: false,
+            params: FVarMap::new(),
+            lets: FVarMap::new(),
+            funs: FVarMap::new(),
+            fun_bloom: 0,
+            let_alias_bloom: 0,
+            name_x: Obj::<Name>::of_str("_x"),
+            name_f: Obj::<Name>::of_str("_f"),
+            name_y: Obj::<Name>::of_str("_y"),
+            name_jp: Obj::<Name>::of_str("_jp"),
+            erased_expr: None,
+            any_expr: None,
+            nat_expr: None,
+        }
+    }
+
     pub(super) fn from_state<C: Core>(
         rt: &Rt<MetaHost<C>>,
         c_st: Ref<'_, StRef<CompilerMState>>,
