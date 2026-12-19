@@ -23,7 +23,7 @@ use std::{cell::RefCell, rc::Rc};
 use lean_rt::interp::{R, Rt, Trap, trap};
 use lean_rt::name::{NameKey, NameRef, NameSet};
 use lean_rt::obj::*;
-use lean_rt::view::{Array, Nat, Opt};
+use lean_rt::view::{Array, Nat, Opt, StRef};
 use lean_rt::views::{LocalDeclView, PersistentArray, PersistentArrayNode, PersistentArrayNodeMut, PersistentArrayNodeView, PhmNode};
 use lean_rt::views as lean;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -768,11 +768,10 @@ impl<C: Core> Sync<C> {
 
     /// A callback's cache and its Lean state cell may each be the last reader of
     /// a retired projection. Release its save point as soon as both let go.
-    pub(super) fn release_held(&mut self, addr: usize) {
-        if let std::collections::hash_map::Entry::Occupied(v) = self.held.entry(addr)
-            && !held(v.get().context().erase())
-        {
-            self.level_extensions.remove(&v.remove().seq);
+    fn release_held(&mut self, addr: usize) {
+        if let Some(v) = self.held.get(&addr) && !held(v.context().erase()) {
+            self.level_extensions.remove(&v.seq);
+            self.held.remove(&addr);
         }
     }
 
@@ -2859,6 +2858,20 @@ pub(super) fn with_counters(m: Obj<lean::MetavarContext>, exprs: usize, levels: 
     m.set_mvar_counter(Obj::<lean_rt::view::Nat>::of_u64(exprs as u64));
     m.set_lmvar_counter(Obj::<lean_rt::view::Nat>::of_u64(levels as u64));
     m.into_obj()
+}
+
+/// Install the context for a callback or its caller. The cell may be the last
+/// reader of a callback context the run has already left.
+pub(super) fn publish_context<C: Core>(rt: &mut Rt<MetaHost<C>>, state: Ref<'_, StRef<lean::MetaState>>, m: Obj<lean::MetavarContext>) -> R<()> {
+    let previous = state.with_value(rt, |st| st.mctx().addr());
+    if previous == m.borrow().addr() { return Ok(()); }
+    state.modify(rt, |st| {
+        let mut st = st.into_mut();
+        st.set_mctx(m);
+        (st.into_obj(), ())
+    })?;
+    rt.host.sync.release_held(previous);
+    Ok(())
 }
 
 /// After an engine call, add what the caller reaches while retaining each declaration's index.

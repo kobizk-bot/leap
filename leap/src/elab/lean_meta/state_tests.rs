@@ -1029,7 +1029,8 @@ fn simp_callbacks_project_local_types_and_values() {
         let (open, h) = hole();
         elab.m.assign(i, prop);
         layer.rt.with_test_elab(&mut elab, |rt| {
-            let entry = initial(rt, &[open]).unwrap();
+            let state = super::super::metam::testing::meta_state(rt, &[open]);
+            let entry = state.borrow().with_value(rt, |st| st.mctx().to_owned());
             let outer = rt.elab().m.lctx();
             run_entered(rt, 1);
             let x = rt.elab().m.n("x");
@@ -1091,10 +1092,14 @@ fn simp_callbacks_project_local_types_and_values() {
             assert_eq!(rt.host.sync.depth, 1);
             run_callback_left(rt, 1, checkpoint, true);
             let addr = inner.borrow().addr();
-            drop((inner, again));
+            publish_context(rt, state.borrow(), again).unwrap();
+            drop(inner);
             rt.elab().m.exit_depth_scope(scope);
-            assert!(run_left(rt, 1).borrow().same(entry.borrow()));
-            assert!(!rt.host.sync.held.contains_key(&addr), "finishing a run releases its projection");
+            let resumed = run_left(rt, 1);
+            assert!(resumed.borrow().same(entry.borrow()));
+            assert!(rt.host.sync.held.contains_key(&addr), "the state cell still holds the last callback context");
+            publish_context(rt, state.borrow(), resumed).unwrap();
+            assert!(!rt.host.sync.held.contains_key(&addr), "publishing the caller's context releases the projection");
             run_entered(rt, 1);
             rt.elab().m.set_lctx(outer);
             let (context, checkpoint) = run_callback_context(rt, 1, &[prop]).unwrap();

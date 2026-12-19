@@ -671,14 +671,7 @@ pub(super) fn leave_from<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, roots
     super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     exit_config(rt, old)?;
     let m2 = state::write_back(rt, m, &roots)?;
-    if sref.with_value(rt, |st| st.mctx().same(m2.borrow())) {
-        return Ok(());
-    }
-    sref.modify(rt, |st| {
-        let mut st = st.into_mut();
-        st.set_mctx(m2);
-        (st.into_obj(), ())
-    })
+    state::publish_context(rt, sref, m2)
 }
 
 /// Advance the name generator of the Core state `cs_ref` (borrowed) by `drawn` names (`Leap.advanceNGen`).
