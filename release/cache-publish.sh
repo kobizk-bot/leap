@@ -3,7 +3,8 @@
 # release of Lean version LEAN and artifact format FORMAT (its metadata.json's artifactFormat), of the key KEY that the
 # caller computed apart (release/cache-key.py), onto the server's directory CACHE/LEAN/FORMAT/, which it serves as
 # https://leap.mitscha-baude.at/cache/. OUT holds that one archive and nothing else of the server's:
-# OUT/LEAN/FORMAT/KEY.tar.zst, its .sha256 and the files the pack writes beside them as KEY.*. The
+# OUT/LEAN/FORMAT/KEY.tar.zst, its .sha256 and the files the pack writes beside them as KEY.* (and logs, and
+# cache-package.sh's dependencies.tsv, which stay here). The
 # archive is checked, its files written beside their place and renamed into it, its .sha256 last: a client reads an
 # archive only with it. A key published already stays as it is. CACHE/LEAN/FORMAT/index.txt lists the keys.
 set -euo pipefail
@@ -17,7 +18,7 @@ sums=$(cd "$dir" && ls -- *.tar.zst.sha256)
 [ "$(wc -l <<< "$sums")" = 1 ] || { echo "release/cache-publish.sh: $dir holds not one archive: $(echo $sums)" >&2; exit 1; }
 key=${sums%.tar.zst.sha256}
 [ "$key" = "$want" ] || { echo "release/cache-publish.sh: the archive's key is $key, not $want" >&2; exit 1; }
-others=$(cd "$out" && find . -mindepth 1 ! -path "./$lean" ! -path "./$lean/$format" ! -path "./$lean/$format/$key.*" ! -name '*.log')
+others=$(cd "$out" && find . -mindepth 1 ! -path "./$lean" ! -path "./$lean/$format" ! -path "./$lean/$format/$key.*" ! -name '*.log' ! -path ./dependencies.tsv)
 [ -z "$others" ] || { echo "release/cache-publish.sh: $out holds more than the archive: $(echo $others)" >&2; exit 1; }
 [ -f "$dir/$key.tar.zst" ] && [ "$(awk '{print $2}' "$dir/$key.tar.zst.sha256")" = "$key.tar.zst" ] ||
   { echo "release/cache-publish.sh: $key.tar.zst.sha256 is not the checksum of $key.tar.zst alone" >&2; exit 1; }
