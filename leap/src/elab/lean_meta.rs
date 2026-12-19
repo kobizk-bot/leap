@@ -1863,6 +1863,22 @@ thread_local! {
     static STARTUP_PACK: std::cell::RefCell<Option<StartupPack>> = const { std::cell::RefCell::new(None) };
 }
 
+fn startup_pack_span() -> Option<(usize, usize)> {
+    STARTUP_PACK.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|p| (p.range.begin(), p.range.begin().saturating_add(p.range.size())))
+    })
+}
+
+fn release_startup_pack_pages() {
+    STARTUP_PACK.with(|cell| {
+        if let Some(pack) = cell.borrow().as_ref() {
+            pack.range.release_pages();
+        }
+    });
+}
+
 fn lookup_startup_pack(hash: &[u8; 32]) -> Option<(lean_rt::region::Region, [usize; 4])> {
     STARTUP_PACK.with(|cell| {
         let guard = cell.borrow();
@@ -2061,20 +2077,65 @@ fn write_startup_pack_if_missing(mut raw: Vec<([u8; 32], std::path::PathBuf, usi
     Some((key, pack_path, idx_path))
 }
 
-/// Whether the bytes of `section` of the artifact at `path` with directory `directory` are in its file: a partial
-/// artifact lacks its cold entries until it is completed (`build::partial`).
-fn section_in_file(path: &std::path::Path, directory: &crate::artifact::Directory, section: crate::artifact::Section) -> bool {
-    section != crate::artifact::Section::ColdEntries
-        || std::fs::metadata(path).is_ok_and(|m| directory.within(section, m.len() as usize))
+/// Artifacts that have a partial-artifact record (`<cache>/partial/<hash>.json`).
+/// Leap only admits truncated partial artifacts when a matching record exists (`artifact::recorded_cut`),
+/// so any artifact absent from `Known` is whole and needs no `stat(2)` in `section_in_file_with`.
+enum PartialRecords {
+    Known(rustc_hash::FxHashSet<[u8; 32]>),
+    Unknown,
+}
+
+fn partial_record_hashes_in(cache: &std::path::Path) -> PartialRecords {
+    let dir = cache.join("partial");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PartialRecords::Known(Default::default()),
+        Err(_) => return PartialRecords::Unknown,
+    };
+    let mut out = rustc_hash::FxHashSet::default();
+    for entry in entries {
+        let Ok(entry) = entry else { return PartialRecords::Unknown };
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(|s| s.strip_suffix(".json")) else { continue };
+        if let Ok(hash) = crate::artifact::of_hex(stem) {
+            out.insert(hash);
+        }
+    }
+    PartialRecords::Known(out)
+}
+
+fn partial_record_hashes() -> PartialRecords {
+    partial_record_hashes_in(&crate::artifact::user_cache())
+}
+
+/// Whether the bytes of `section` of the artifact at `path` with hash `artifact_hash` and directory `directory`
+/// are in its file: a partial artifact lacks its cold entries until it is completed (`build::partial`).
+fn section_in_file_with(
+    artifact_hash: &[u8; 32],
+    path: &std::path::Path,
+    directory: &crate::artifact::Directory,
+    section: crate::artifact::Section,
+    partials: &PartialRecords,
+) -> bool {
+    if section != crate::artifact::Section::ColdEntries {
+        return true;
+    }
+    if let PartialRecords::Known(hashes) = partials
+        && !hashes.contains(artifact_hash)
+    {
+        return true;
+    }
+    std::fs::metadata(path).is_ok_and(|m| directory.within(section, m.len() as usize))
 }
 
 /// The sections packed together for the entire toolchain.
 fn toolchain_sections(set: &crate::build::deps::DependencySet) -> Vec<([u8; 32], std::path::PathBuf, usize, usize)> {
+    let partials = partial_record_hashes();
     let mut raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)> = Vec::new();
     let mut seen_hashes = rustc_hash::FxHashSet::default();
     for m in &set.modules {
         for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
-            if !m.directory.has_section(sec) || !section_in_file(&m.path, &m.directory, sec) { continue; }
+            if !m.directory.has_section(sec) || !section_in_file_with(&m.hash, &m.path, &m.directory, sec, &partials) { continue; }
             if let Ok((off, len, hash)) = m.directory.place(sec)
                 && len >= 96
                 && seen_hashes.insert(hash)
@@ -2092,11 +2153,12 @@ pub(crate) fn has_startup_pack(set: &crate::build::deps::DependencySet) -> bool 
     if region_packs_off() || !cache_dir().join("region-packs").is_dir() {
         return false;
     }
+    let partials = partial_record_hashes();
     let mut keys: Vec<([u8; 32], usize)> = Vec::new();
     let mut seen_hashes = rustc_hash::FxHashSet::default();
     for m in &set.modules {
         for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
-            if !m.directory.has_section(sec) || !section_in_file(&m.path, &m.directory, sec) { continue; }
+            if !m.directory.has_section(sec) || !section_in_file_with(&m.hash, &m.path, &m.directory, sec, &partials) { continue; }
             if let Ok((_, len, hash)) = m.directory.place(sec)
                 && len >= 96
                 && seen_hashes.insert(hash)
@@ -2139,6 +2201,7 @@ enum StartupPackMatch {
 /// and returning the module count. Used both for the allocation-free key pass and the cold pack writer.
 fn visit_startup_pack_sections(
     roots: &[String],
+    partials: &PartialRecords,
     mut visit: impl FnMut([u8; 32], &std::path::Path, usize, usize),
 ) -> usize {
     let toolchain = toolchain_set();
@@ -2147,7 +2210,11 @@ fn visit_startup_pack_sections(
     let mut mod_count = 0usize;
     let mut push_sections = |name: &str, d: &DependencyImage| {
         for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
-            if sec == crate::artifact::Section::ColdEntries && !(d.directory.has_section(sec) && section_in_file(&d.path, &d.directory, sec)) { continue; }
+            if sec == crate::artifact::Section::ColdEntries
+                && !(d.directory.has_section(sec) && section_in_file_with(&d.hash, &d.path, &d.directory, sec, partials))
+            {
+                continue;
+            }
             if sec == crate::artifact::Section::Ir {
                 let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(name)) || !toolchain_module(name);
                 if !want_ir || !d.directory.has_section(sec) { continue; }
@@ -2219,9 +2286,10 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
     // Only write a new pack when building enough modules that lane forking amortizes pack creation,
     // or when building over a cached workspace-prefix set shared across incremental edits.
     let allow_create = is_multi_module_build() || ALLOW_STARTUP_PACK_CREATE.with(std::cell::Cell::get);
+    let partials = partial_record_hashes();
     let mut keys: Vec<([u8; 32], usize)> = Vec::new();
     let mut total_bytes = 0usize;
-    let mod_count = visit_startup_pack_sections(roots, |hash, _path, _off, len| {
+    let mod_count = visit_startup_pack_sections(roots, &partials, |hash, _path, _off, len| {
         keys.push((hash, len));
         total_bytes = total_bytes.saturating_add(len);
     });
@@ -2249,7 +2317,7 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
             paths
         } else if allow_create {
             let mut raw = Vec::with_capacity(keys.len());
-            visit_startup_pack_sections(roots, |hash, path, off, len| {
+            visit_startup_pack_sections(roots, &partials, |hash, path, off, len| {
                 raw.push((hash, path.to_path_buf(), off, len));
             });
             let Some(paths) = write_startup_pack_if_missing(raw, 16) else { return StartupPackMatch::None; };
@@ -2605,7 +2673,11 @@ impl<C: Core> Meta<C> {
         }
         release_dependency_images();
         crate::build::startup_files::snapshot_before_release();
-        image_index::release_ir_pages(&im);
+        let pack_span = startup_pack_span();
+        image_index::release_ir_pages_outside(&im, pack_span);
+        if rt.ir_pages_scanned && pack_span.is_some() {
+            release_startup_pack_pages();
+        }
         alias_stock_names(&mut rt, path);
         crate::elab::return_freed_memory();
         log_meta("release_ir_pages");
@@ -3691,8 +3763,12 @@ pub fn warm_native_tables<C: Core>(e: &mut Elab<C>) -> usize {
 pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
     meta.rt.release_directory_pages();
-    image_index::release_ir_pages(&meta.rt.host.im);
+    let pack_span = startup_pack_span();
+    image_index::release_ir_pages_outside(&meta.rt.host.im, pack_span);
     image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
+    if pack_span.is_some() {
+        release_startup_pack_pages();
+    }
 }
 
 /// Drop code and directory pages touched by initializers before forking the build's workers.
@@ -3707,17 +3783,14 @@ pub(crate) fn release_startup_pages<C: Core>(e: &mut Elab<C>) {
 /// zygote's page tables (`MADV_DONTNEED`) so unused pages are not kept resident or inherited by lanes.
 pub fn release_image_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
-    image_index::release_ir_pages(&meta.rt.host.im);
-    image_index::release_entries_pages(&meta.rt.host.im);
+    let pack_span = startup_pack_span();
+    image_index::release_ir_pages_outside(&meta.rt.host.im, pack_span);
+    image_index::release_entries_pages_outside(&meta.rt.host.im, pack_span);
     image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
     if let Some(range) = env::zygote_pack_used_range() {
         range.release_pages();
     }
-    STARTUP_PACK.with(|cell| {
-        if let Some(pack) = cell.borrow().as_ref() {
-            pack.range.release_pages();
-        }
-    });
+    release_startup_pack_pages();
 }
 
 /// A process forked from the build's zygote: record what it learns about the runtime's functions (`lean_rt::learned`).
@@ -10144,5 +10217,41 @@ mod region_header_cache_tests {
         let group = intern_name(&mut cache, "Mathlib.Algebra.Group");
         assert_eq!(defs.erase().field(0).addr(), group.erase().addr());
         assert_eq!(basic.erase().field(0).addr(), group.erase().addr());
+    }
+
+    #[test]
+    fn partial_record_hashes_skip_absent_dir_and_track_recorded_hashes() {
+        let dir = std::env::temp_dir().join(format!("leap-partial-rec-hashes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Missing `partial/` directory yields Known(empty), avoiding per-artifact stat calls.
+        let PartialRecords::Known(empty) = partial_record_hashes_in(&dir) else {
+            panic!("expected Known(empty) when partial/ is absent");
+        };
+        assert!(empty.is_empty());
+
+        let h1 = *blake3::hash(b"partial-art-1").as_bytes();
+        let h2 = *blake3::hash(b"whole-art-2").as_bytes();
+        let partial_dir = dir.join("partial");
+        std::fs::create_dir_all(&partial_dir).unwrap();
+        std::fs::write(partial_dir.join(format!("{}.json", crate::artifact::hex(&h1))), b"{}").unwrap();
+        std::fs::write(partial_dir.join("not-a-hash.txt"), b"ignored").unwrap();
+
+        let partials = partial_record_hashes_in(&dir);
+        let PartialRecords::Known(ref set) = partials else {
+            panic!("expected Known set when partial/ is readable");
+        };
+        assert!(set.contains(&h1));
+        assert!(!set.contains(&h2));
+
+        // Non-recorded hash skips stat (returns true even for a nonexistent path), while recorded hash
+        // falls back to metadata length check (returns false for a missing/truncated file).
+        let missing = dir.join("missing.oleap");
+        let empty_dir = crate::artifact::Directory::default();
+        assert!(section_in_file_with(&h2, &missing, &empty_dir, crate::artifact::Section::ColdEntries, &partials));
+        assert!(!section_in_file_with(&h1, &missing, &empty_dir, crate::artifact::Section::ColdEntries, &partials));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

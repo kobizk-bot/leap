@@ -471,14 +471,23 @@ fn prefetch_regions(ranges: &[RegionRange]) {
     }
 }
 
+#[inline]
+fn in_span(r: &Region, skip: Option<(usize, usize)>) -> bool {
+    skip.is_some_and(|(base, end)| r.begin >= base && r.begin.checked_add(r.size).is_some_and(|e| e <= end))
+}
+
 /// The three module-system parts must be fresh mappings seen only by the read-only index scan.
 /// A displaced part can force pointer fixups even in later parts at their preferred addresses.
 fn release_scan_pages(parts: &[Region; 3]) {
+    release_scan_pages_outside(parts, None);
+}
+
+fn release_scan_pages_outside(parts: &[Region; 3], skip: Option<(usize, usize)>) {
     if parts.iter().all(|r| r.begin == r.base) {
         let mut seen = [0usize; 3];
         let mut n = 0;
         for r in parts {
-            if seen[..n].contains(&r.begin) { continue; }
+            if in_span(r, skip) || seen[..n].contains(&r.begin) { continue; }
             seen[n] = r.begin;
             n += 1;
             release_region(r);
@@ -486,12 +495,17 @@ fn release_scan_pages(parts: &[Region; 3]) {
     }
 }
 
-/// Release clean scanned `Section::Ir` / `.ir` pages after `lean_rt::load` builds or restores its function directory.
-pub(super) fn release_ir_pages(images: &Images) {
+/// Release clean scanned `Section::Ir` / `.ir` pages outside `skip` (e.g. a single `STARTUP_PACK` mapping
+/// that either was never faulted or is released in one syscall via `pack.range.release_pages()`).
+pub(super) fn release_ir_pages_outside(images: &Images, skip: Option<(usize, usize)>) {
     for module in images.modules() {
         if module.ir_sig.is_none_or(|s| s.begin == s.base) {
-            release_region(&module.ir);
-            if let Some(sig) = module.ir_sig {
+            if !in_span(&module.ir, skip) {
+                release_region(&module.ir);
+            }
+            if let Some(sig) = module.ir_sig
+                && !in_span(&sig, skip)
+            {
                 release_region(&sig);
             }
         }
@@ -505,15 +519,14 @@ pub(super) fn release_regions(regions: &[Region]) {
     }
 }
 
-/// Release clean mapped dependency `.olean` / `Section::Entries` pages from the zygote's page tables so
-/// pages faulted during startup or `build_image_caches` are not retained or inherited by forked lanes.
-pub(super) fn release_entries_pages(images: &Images) {
+/// Release clean mapped dependency `.olean` / `Section::Entries` pages outside `skip` from the zygote's page tables.
+pub(super) fn release_entries_pages_outside(images: &Images, skip: Option<(usize, usize)>) {
     for module in images.modules() {
         if let Some(parts) = module.mapped_olean() {
-            release_scan_pages(&parts);
+            release_scan_pages_outside(&parts, skip);
         }
         if let Some(cold) = module.mapped_cold_olean() {
-            release_scan_pages(&cold);
+            release_scan_pages_outside(&cold, skip);
         }
     }
 }

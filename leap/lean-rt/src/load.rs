@@ -59,6 +59,7 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     }
     let start_mod = prefix.as_ref().map_or(0, |p| p.modules);
     let start_fn = prefix.as_ref().map_or(0, |p| p.fns);
+    rt.ir_pages_scanned = start_mod < im.modules().len();
     // Individual `.oleap` regions are mapped with `MADV_RANDOM`, which disables kernel readahead
     // and turns a cold uncached IR scan into serial single-page faults. Prefetch concurrently first.
     if im.modules().len().saturating_sub(start_mod) >= 32 {
