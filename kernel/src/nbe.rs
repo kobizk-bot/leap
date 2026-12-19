@@ -4826,19 +4826,21 @@ impl<'a> Engine<'a> {
         }
         // Skip folding a fitting `Nat.succ (Val::Nat(n))` to `Val::Nat(n + 1)` only to
         // unfold it right back to `Nat.succ (Val::Nat(n))` in `nat_constructor` below.
-        let already_succ_lit = matches!(
-            self.view().val(major),
-            Val::Neutral(Head::Const(c, _, Class::Constructor), msp)
-                if Some(c) == self.known.nat_succ
-                    && self.view().spine_len(msp) == 1
-                    && match self.view().nat_value(self.view().args(msp)[0]) {
-                        Some(num) => {
-                            let limbs = num.iter_u64_digits().len() as u64;
-                            limbs.saturating_add(1).saturating_mul(8) <= self.config.nat_max_size
-                        }
-                        None => false,
-                    }
-        );
+        let already_succ_lit = if let Val::Neutral(Head::Const(c, _, Class::Constructor), msp) =
+            self.view().val(major)
+        {
+            if Some(c) == self.known.nat_succ && self.view().spine_len(msp) == 1 {
+                let pred = self.view().args(msp)[0];
+                match self.view().nat_value(pred) {
+                    Some(num) => numeral_bytes(num).saturating_add(8) <= self.config.nat_max_size,
+                    None => false,
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
         if !already_succ_lit {
             major = self.whnf(major)?;
         }
