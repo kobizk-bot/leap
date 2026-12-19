@@ -4650,6 +4650,16 @@ impl<T> Obj<crate::view::Array<T>> {
         }
         self
     }
+    /// Set element `i` in place on an exclusive array, preserving task-visited mark when `v` is task-safe.
+    #[inline]
+    pub(crate) fn array_set_elem(&mut self, i: usize, v: Obj<T>) {
+        let (ah, init, _) = self.array_parts_mut_raw(false);
+        if ah.header.is_visited() && !try_mark_task_safe(v.borrow().erase()) {
+            ah.header.forget_children();
+        }
+        let old = std::mem::replace(&mut init[i], v.into_raw());
+        drop(Obj::<Any>(old, std::marker::PhantomData));
+    }
     /// Rotate elements in `range` right by 1 in place when exclusive (preserves task-visited mark).
     #[inline]
     pub(crate) fn array_rotate_right(mut self, start: usize, end_inclusive: usize) -> Self {

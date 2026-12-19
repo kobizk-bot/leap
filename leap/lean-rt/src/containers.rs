@@ -100,7 +100,7 @@ impl<T> Obj<Array<T>> {
     pub fn set(self, i: usize, v: Obj<T>) -> Self {
         if i < self.borrow().len() {
             let mut a = self.reserve(0);
-            a.array_set(i, v);
+            a.array_set_elem(i, v);
             return a;
         }
         self
