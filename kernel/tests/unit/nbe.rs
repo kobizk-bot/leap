@@ -2321,6 +2321,7 @@ mod tests {
         let f_prop = t.node(Node::App(ignore_f_e, prop));
         t.freeze();
         let mut en = Engine::new(
+            crate::limits::Config::DEFAULT,
             t,
             None,
             &env,
@@ -2416,6 +2417,7 @@ mod tests {
         t.freeze();
         // 1. `conv` walks > CONV_VISITED_LIMIT lazy-delta steps without unbounded `visited` / `equal`.
         let mut en = Engine::new(
+            crate::limits::Config::DEFAULT,
             t,
             None,
             &env,

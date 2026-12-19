@@ -120,8 +120,8 @@ def checkpoints(out, failures):
 
 
 def unit(out, failures):
-    """The unit tests (unit-tests.sh's OUT/unit/result.jsonl): each crate's cargo ran test binaries and failed only
-    through failing tests, every test binary reached libtest's summary, and every test in it passed."""
+    """The unit tests (unit-tests.sh's OUT/unit/result.jsonl): each crate's tests compiled, its cargo ran test binaries
+    and failed only through failing tests, every test binary reached libtest's summary, and every test in it passed."""
     path = out / 'unit/result.jsonl'
     rows = [json.loads(l) for l in path.read_text().splitlines()] if path.is_file() else []
     crates = [r for r in rows if 'exit' in r]
@@ -130,7 +130,9 @@ def unit(out, failures):
     for c in crates:
         name = c['crate'].rsplit('/', 1)[-1]
         failing = any(r['failedTests'] or not r['completed'] for r in rows if r.get('crate') == c['crate'] and 'binary' in r)
-        if c['binaries'] == 0:
+        if c.get('compileErrors'):
+            failures.append(('unit', c['crate'], f"{c['compileErrors']} target(s) did not compile (see unit/unit-{name}.log)"))
+        elif c['binaries'] == 0:
             failures.append(('unit', c['crate'], f"ran no test binary, cargo exited {c['exit']} (see unit/unit-{name}.log)"))
         elif c['exit'] != 0 and not failing:
             failures.append(('unit', c['crate'], f"cargo exited {c['exit']} with no failing test (see unit/unit-{name}.log)"))

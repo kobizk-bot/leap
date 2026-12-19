@@ -5433,11 +5433,13 @@ fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         None => bx(0) as u64,
     })
 }
-// `SMap.contains (m) (k)`, each specialization, on the engine's constant map.
+// `SMap.contains (m) (k)`, each specialization, on the engine's constant map: a `._boxed` variant's `Bool` boxed.
 fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    Ok(constants_find(rt, consts, key)?.is_some() as u64)
+    let found = constants_find(rt, consts, key)?.is_some();
+    let boxed = rt.fns[rt.current() as usize].head.as_ref().is_some_and(|h| h.ret_is_obj());
+    Ok(if boxed { Obj::scalar(found as usize).into_raw() as u64 } else { found as u64 })
 }
 // `SMap.insert (m) (k) (v)` and `SMap.insert' (m) (k) (v)`, each specialization, on the engine's constant map:
 // inserts into the handle's `extra` overlay without materializing `SMap.map₁` (`imported_constant_map`). It takes
