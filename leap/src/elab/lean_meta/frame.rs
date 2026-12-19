@@ -52,17 +52,8 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         let pos = rt.elab().command_pos;
         drop(calls::set_command_pos(rt, Obj::<Nat>::small(pos as usize), Erased)?);
     }
-    // Lean code can inspect a local's type or let value even when the expression it
-    // received contains only the free variable. Project assignments reachable there too.
-    let el = rt.elab();
-    let locals = el.m.ctx_fvars(input.lctx);
     let mut roots = std::borrow::Cow::Borrowed(input.roots);
-    for &local in &locals {
-        let decl = el.m.fdecl(local);
-        for term in std::iter::once(decl.ty).chain(decl.val) {
-            if el.m.st_ref().ex.has_any_mvar(term) { roots.to_mut().push(term); }
-        }
-    }
+    state::local_roots(&rt.elab().m, input.lctx, |term| roots.to_mut().push(term));
     if !input.command {
         super::postponed::extend_roots(&mut rt.elab().m, &mut roots);
     }
@@ -101,10 +92,10 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     };
     // `Term.Context.sectionFVars`: the section variables among the frame's locals. A local `instantiateLCtxMVars`
     // redeclared is an alias of the section variable's free variable, the same `FVarId`.
-    let section: Vec<(crate::name::Name, Expr)> = {
+    let section: Vec<(crate::name::Name, Expr)> = if rt.elab().section_fvars.is_empty() { Vec::new() } else {
         let e = rt.elab();
         let st = e.m.st_ref();
-        let locals: rustc_hash::FxHashSet<u32> = locals.into_iter().map(|x| st.fvar_root(x)).collect();
+        let locals: rustc_hash::FxHashSet<u32> = e.m.ctx_fvars(input.lctx).into_iter().map(|x| st.fvar_root(x)).collect();
         e.section_fvars.iter().copied()
             .filter(|&(_, x)| matches!(st.get(x), crate::expr::E::FVar(id) if locals.contains(&st.fvar_root(id))))
             .collect()

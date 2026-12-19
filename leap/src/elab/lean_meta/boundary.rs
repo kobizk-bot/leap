@@ -3288,11 +3288,7 @@ fn elab_term_of<C: Core>(rt: &mut Rt<H<C>>, stx: Ref<'_, lean::Syntax>, expected
     for l in let_recs.iter().flatten() {
         let mvar = rt.elab().m.st().mvar(l.mvar);
         roots.extend([l.ty, l.val, mvar]);
-        let m = &rt.elab().m;
-        for x in m.ctx_fvars(l.lctx) {
-            let d = m.fdecl(x);
-            roots.extend(std::iter::once(d.ty).chain(d.val).filter(|&e| m.st_ref().ex.has_any_mvar(e)));
-        }
+        state::local_roots(&rt.elab().m, l.lctx, |term| roots.push(term));
     }
     leave(rt, old, &roots)?;
     hand_info_trees(rt, trees0, t.m)?;
