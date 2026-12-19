@@ -10,7 +10,7 @@ import Layered.Check.TermStep
 import Layered.Check.DeclDerivesCert
 import Layered.Check.NdjsonDeps
 import Layered.Check.Transaction
-import LeapRefinement.Session.Invariant
+import LeapRefinement.EndStatement.Statement
 
 /-!
 # Saved frames and dependency-undo invariant of a session input

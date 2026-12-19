@@ -1189,6 +1189,15 @@ impl<'a> ConstSection<'a> {
         (self.record_head(idx).flags & 0xff) as u8
     }
 
+    /// Recursor `idx`'s `all`, without decoding its type or rules.
+    pub(crate) fn recursor_all(&self, idx: usize, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Vec<Name> {
+        let RecordHead { flags, rest: mut c, .. } = self.record_head(idx);
+        assert_eq!(flags & 0xff, 7, "constant {idx} is not a recursor");
+        // nparams, nindices, nmotives, nminors
+        for _ in 0..4 { c.u32(); }
+        c.u32s().into_iter().map(|id| self.decode_decl_name(id, sink, memo)).collect()
+    }
+
     /// Constant `idx`'s undecoded type node id and flags word, without decoding its names or terms.
     pub(crate) fn const_type_and_flags(&self, idx: usize) -> (u32, u32) {
         let head = self.record_head(idx);

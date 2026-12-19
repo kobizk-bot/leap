@@ -1035,6 +1035,59 @@ private theorem nat_from_whnf_loop_rec {W : World}
     intro Δ' hcur hAl
     exact .asNatSucc .whnfRefl (hNR.2 c hcS) (hEvPred Δ' hcur hAl)
 
+/-- The literal-zero arm of `nat_from_whnf`: it stops at the folded count or refuses an oversized one. -/
+private theorem nat_zero_arm {en : nbe.Engine} {v : nbe.V} {succs : U64} {pending : alloc.vec.Vec nbe.V}
+    {b : Bool} {sp : U32}
+    {t : _root_.Sum (nbe.Engine × nbe.V × U64 × alloc.vec.Vec nbe.V × Option num_bigint.biguint.BigUint)
+      ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine)}
+    (h : (if b then
+        if sp = 0#u32 then do
+          let s3 : _root_.Sum limits.Config ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) ×
+              nbe.Engine) ←
+            if succs != 0#u64 then
+              if en.config.nat_max_size < 8#u64 then do
+                let (f, self1) ← nbe.Engine.oversized_nat en
+                Result.ok (Sum.inr (core.result.Result.Err f, self1))
+              else Result.ok (Sum.inl en.config)
+            else Result.ok (Sum.inl en.config)
+          match s3 with
+          | Sum.inl c3 => do
+            let bu ← num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from succs
+            Result.ok (Sum.inr (Sum.inl ({ en with config := c3 }, v, succs, pending, some bu)))
+          | Sum.inr p => Result.ok (Sum.inr (Sum.inr p))
+        else Result.ok (Sum.inl ())
+      else Result.ok (Sum.inl ())) = Result.ok (Sum.inr t)) :
+    b = true ∧ sp = 0#u32 ∧
+      ((∃ f self1, en.oversized_nat = Result.ok (f, self1) ∧ t = .inr (.Err f, self1)) ∨
+        t = .inl (en, v, succs, pending, some ⟨succs.val⟩)) := by
+  cases b with
+  | false => simp at h
+  | true =>
+    simp only [↓reduceIte] at h
+    split at h
+    · rename_i hsp0
+      refine ⟨rfl, hsp0, ?_⟩
+      obtain ⟨gate, hgate, h⟩ := bind_eq_ok h
+      split at hgate
+      · split at hgate
+        · obtain ⟨⟨f, self1⟩, hov, hgate⟩ := bind_eq_ok hgate
+          cases Result.ok_injective hgate
+          cases Result.ok_injective h
+          exact .inl ⟨f, self1, hov, rfl⟩
+        · cases Result.ok_injective hgate
+          obtain ⟨bu, hbu, h⟩ := bind_eq_ok h
+          simp only [num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from_spec, Result.ok.injEq] at hbu
+          subst hbu
+          cases Result.ok_injective h
+          exact .inr rfl
+      · cases Result.ok_injective hgate
+        obtain ⟨bu, hbu, h⟩ := bind_eq_ok h
+        simp only [num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from_spec, Result.ok.injEq] at hbu
+        subst hbu
+        cases Result.ok_injective h
+        exact .inr rfl
+    · simp at h
+
 theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     NatFromWhnfLoopSpec W (Proof.Core.nat_from_whnf_loop0 (Proof.Core.body fs)) := by
@@ -1062,7 +1115,6 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
         cases hbu; exact ⟨n.val, rfl, fun _ _ _ => .asNatLit .whnfRefl⟩⟩
     split at hs
     · obtain ⟨_, -, hs⟩ := bind_eq_ok hs
-      obtain ⟨_, -, hs⟩ := bind_eq_ok hs
       split at hs
       · obtain ⟨⟨f, self1⟩, hov, hs⟩ := bind_eq_ok hs
         cases Result.ok_injective hs
@@ -1099,32 +1151,25 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
           cases s2 with
           | inr t =>
-            cases hbVal : b with
-            | false => rw [hbVal] at hs2; simp at hs2
-            | true =>
-              rw [hbVal] at hs2
-              simp only [↓reduceIte] at hs2
-              split at hs2
-              · rename_i hsp0
-                obtain ⟨bu, hbu, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                simp only [num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from_spec,
-                  Result.ok.injEq] at hbu
-                subst hbu
-                cases Result.ok_injective hs3
-                cases Result.ok_injective hs1
-                cases Result.ok_injective hs
-                cases Result.ok_injective hcall
-                have hcZero : W.known.nat_zero = some c :=
-                  hinv.world.known ▸ known_slot_of_eq (hbVal ▸ hb)
-                have haShape := nat_zero_shape hinv hRead hsv hsp0
-                obtain ⟨us, rfl⟩ := haShape
-                refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
-                cases h
-                exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
-                  cases hbu
-                  exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
-              · simp at hs2
+            obtain ⟨rfl, hsp0, hcase⟩ := nat_zero_arm hs2
+            have hcZero : W.known.nat_zero = some c := hinv.world.known ▸ known_slot_of_eq hb
+            rcases hcase with ⟨f, self1, hov, rfl⟩ | rfl
+            · obtain ⟨hpov, hfov⟩ := oversized_nat_post hinv hov
+              cases Result.ok_injective hs3
+              cases Result.ok_injective hs1
+              cases Result.ok_injective hs
+              cases Result.ok_injective hcall
+              exact ⟨fun _ _ h => (by cases h; exact ⟨G, f, rfl, hpov, hfov⟩), fun _ _ _ _ _ h => (by cases h)⟩
+            · cases Result.ok_injective hs3
+              cases Result.ok_injective hs1
+              cases Result.ok_injective hs
+              cases Result.ok_injective hcall
+              obtain ⟨us, rfl⟩ := nat_zero_shape hinv hRead hsv hsp0
+              refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
+              cases h
+              exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
+                cases hbu
+                exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
           | inl u =>
             obtain ⟨b1, hb1, hs3⟩ := bind_eq_ok hs3
             obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
@@ -1506,7 +1551,6 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
         cases hbu; exact ⟨n.val, rfl, fun _ _ _ => .asNatLit .whnfRefl⟩⟩
     split at hs
     · obtain ⟨_, -, hs⟩ := bind_eq_ok hs
-      obtain ⟨_, -, hs⟩ := bind_eq_ok hs
       split at hs
       · obtain ⟨⟨f, self1⟩, hov, hs⟩ := bind_eq_ok hs
         rw [finErr _ (Result.ok_injective hs).symm]
@@ -1538,31 +1582,23 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
           cases s2 with
           | inr t =>
             obtain ⟨hs3, -⟩ := MBody.evalWith_lift_ok h3a
-            cases hbVal : b with
-            | false => rw [hbVal] at hs2; simp at hs2
-            | true =>
-              rw [hbVal] at hs2
-              simp only [↓reduceIte] at hs2
-              split at hs2
-              · rename_i hsp0
-                obtain ⟨bu, hbu, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                simp only [num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from_spec,
-                  Result.ok.injEq] at hbu
-                subst hbu
-                cases Result.ok_injective hs3
-                cases Result.ok_injective hs3map
-                rw [finBreak _ (Result.ok_injective hs1map).symm]
-                have hcZero : W.known.nat_zero = some c :=
-                  hinv.world.known ▸ known_slot_of_eq (hbVal ▸ hb)
-                have haShape := nat_zero_shape hinv hRead hsv hsp0
-                obtain ⟨us, rfl⟩ := haShape
-                refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
-                cases h
-                exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
-                  cases hbu
-                  exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
-              · simp at hs2
+            obtain ⟨rfl, hsp0, hcase⟩ := nat_zero_arm hs2
+            have hcZero : W.known.nat_zero = some c := hinv.world.known ▸ known_slot_of_eq hb
+            rcases hcase with ⟨f, self1, hov, rfl⟩ | rfl
+            · obtain ⟨hpov, hfov⟩ := oversized_nat_post hinv hov
+              cases Result.ok_injective hs3
+              cases Result.ok_injective hs3map
+              rw [finErr _ (Result.ok_injective hs1map).symm]
+              exact ⟨fun _ _ h => (by cases h; exact ⟨G, f, rfl, hpov, hfov⟩), fun _ _ _ _ _ h => (by cases h)⟩
+            · cases Result.ok_injective hs3
+              cases Result.ok_injective hs3map
+              rw [finBreak _ (Result.ok_injective hs1map).symm]
+              obtain ⟨us, rfl⟩ := nat_zero_shape hinv hRead hsv hsp0
+              refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
+              cases h
+              exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
+                cases hbu
+                exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
           | inl u =>
             obtain ⟨b1, hb1, h3a⟩ := bind_lift_ok h3a
             obtain ⟨s4, mid4, h4a, h4b⟩ := MBody.evalWith_bind_ok h3a
@@ -1659,9 +1695,9 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
                       (finRec _ (Result.ok_injective hs1map).symm)
               · rw [evalWith_dite_neg (p := (len1 = 1#u32)) hlenEq1] at h4a
                 exact hstop4 (Result.ok_injective (MBody.evalWith_lift_ok h4a).1).symm
-        | _ => exact hstop1 (hlift1 h1a)
-      | _ => exact hstop1 (hlift1 h1a)
-    | _ => exact hstop1 (hlift1 h1a)
+        | _ => exact hstop1 (hlift1 (x := .inl ()) h1a)
+      | _ => exact hstop1 (hlift1 (x := .inl ()) h1a)
+    | _ => exact hstop1 (hlift1 (x := .inl ()) h1a)
 
 private noncomputable abbrev natFromWhnfMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.member

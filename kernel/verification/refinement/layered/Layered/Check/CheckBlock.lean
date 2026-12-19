@@ -295,6 +295,7 @@ theorem check_block_generated_name_map_total {input out : parse.Input}
     (h : inductive.check_block input inds ctors header .Generated = Result.ok (.Ok (), out)) :
     NameMapTotal out.env := by
   unfold inductive.check_block at h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨store, recorded⟩, htake, h⟩ := bind_eq_ok h
   obtain ⟨⟨r, checkedInput, checkedStore⟩, hcheck, h⟩ := bind_eq_ok h
   obtain ⟨after, hreturn, h⟩ := bind_eq_ok h

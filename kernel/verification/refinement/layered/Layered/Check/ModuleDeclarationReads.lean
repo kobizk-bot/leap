@@ -1988,20 +1988,20 @@ private theorem singleton_insert {dir : parse.artifact.decls.Directory}
 -- The single-member specialization eliminates the other generated group branches.
 /-- Replay reads the member once, validates a quotient with the directory display slot
 and inserts and registers that same row. -/
-theorem single_block_calls {block : parse.artifact.decls.BlockReader} {before after : parse.Input}
+theorem single_block_calls {cfg : limits.Config} {block : parse.artifact.decls.BlockReader} {before after : parse.Input}
     {reader tail : parse.artifact.wire.Reader} {start : Usize}
-    (call : block.read_block before reader .Single 1#usize start = Result.ok (.Ok (), after, tail)) :
+    (call : readBlockAt cfg block before reader .Single 1#usize start = Result.ok (.Ok (), after, tail)) :
     ∃ row checked count inserted display,
       block.declaration before reader .Single start = Result.ok (.Ok row, tail) ∧
       alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.directory.display start = Result.ok display ∧
       (∀ tag, row.kind = .Quot tag →
         row.unsafe_ = false ∧ row.«partial» = false ∧ row.identity = none ∧
-        quotient.check_replayed before row display = Result.ok (.Ok (), checked)) ∧
+        quotientReplayedAt cfg before row display = Result.ok (.Ok (), checked)) ∧
       parse.Input.insert_decl { checked with count } row = Result.ok (core.result.Result.Ok (), inserted) ∧
       parse.views.Input.register_artifact_declaration inserted
         row.name display = Result.ok after := by
-  unfold parse.artifact.decls.BlockReader.read_block at call
-  rw [parse.artifact.decls.BlockReader.read_block_loop0] at call <;>
+  unfold readBlockAt at call
+  rw [readBlockLoop0At] at call <;>
       try (intro impossible; cases impossible)
   have one : (0#usize : Usize) < 1#usize := by decide
   simp only [one, ↓reduceIte] at call
@@ -2021,7 +2021,7 @@ theorem single_block_calls {block : parse.artifact.decls.BlockReader} {before af
       have added := (Result.ok_injective nextAt).symm
       exact added.trans wrapping_zero_add_one
     subst next
-    rw [parse.artifact.decls.BlockReader.read_block_loop0] at call <;>
+    rw [readBlockLoop0At] at call <;>
       try (intro impossible; cases impossible)
     simp only [lt_irrefl, ↓reduceIte] at call
     simp [parse.artifact.decls.Group.Insts.CoreCmpPartialEqGroup.eq,
@@ -2042,7 +2042,7 @@ theorem single_block_calls {block : parse.artifact.decls.BlockReader} {before af
     have ready : ∃ checked, stage = .inl (block.directory, checked) ∧
         ∀ tag, row.kind = .Quot tag → ∃ display,
           alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) block.directory.display start = Result.ok display ∧
-          quotient.check_replayed before row display = Result.ok (.Ok (), checked) := by
+          quotientReplayedAt cfg before row display = Result.ok (.Ok (), checked) := by
       cases round : row.kind <;> rw [round] at tested <;> cases Result.ok_injective tested
       all_goals try (solve | exact ⟨before, (Result.ok_injective checkedAt).symm, by simp⟩)
       simp only [↓reduceIte, firstAt, bind_ok] at checkedAt

@@ -3,6 +3,7 @@ module
 public import LeapRefinement.Host.BodyPrefix
 public import LeapRefinement.Host.FileRows
 public import LeapRefinement.Host.Transfer.Exclusive
+import LeapRefinement.Fixpoint
 
 /-! Replay of the checkpoint, channel, lane, scope, flag, thread-start, `OnceLock`, `Mutex` and file components of a
 common log. Every `Generated.Site` return carries an explicit contract (no wildcard arm). The synchronization edges
@@ -137,14 +138,16 @@ def DeclaringReply {p : Nat} (tls : ThreadLocal p)
     Flag.ofCell l.cancel.flag.cell = some tls.limits.cancel
 
 open Aeneas.Std Kernel in
-/-- `DECLARING`'s initializer `Limits::none()` is a lane's initial scoped limits (`ThreadEvents.createLane_declaring`).
-`ScopedLimits.withLimits` follows `limits::with_limits` (`kernel/src/limits.rs:24-32`), which maps 0 heartbeats to
-`u64::MAX`. -/
+/-- The scoped fields of `DECLARING`'s initializer, `Limits { config, ..Limits::none() }`, are a lane's initial scoped
+limits (`ThreadEvents.createLane_declaring`): heartbeats, depth and cancellation start as in `Limits::none()`, and the
+process `Config` overlays the default `config`, which `DeclaringReply` leaves free. `ScopedLimits.withLimits` follows
+`limits::with_limits`, which maps 0 heartbeats to `u64::MAX` and keeps `config`. -/
 theorem limitsNone_declaringReply {p : Nat} {tls : ThreadLocal p} {l : limits.Limits}
     (hinit : tls.limits = ScopedLimits.initial p) (h : limits.Limits.none = .ok l) :
     DeclaringReply tls ⟨0⟩ l := by
   unfold limits.Limits.none limits.CancelToken.never limits.NEVER at h
   simp only [bind_ok] at h
+  obtain ⟨_, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain rfl := Result.ok_injective h
   unfold DeclaringReply
   rw [hinit]

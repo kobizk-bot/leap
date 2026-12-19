@@ -33,7 +33,7 @@ PINNED = [
     ('fun', 'leap_kernel::limits::NEVER', False,
      'static NEVER : AtomicBool = AtomicBool :: new ( false );'),
     ('fun', 'leap_kernel::limits::DECLARING', True,
-     'thread_local ! { static DECLARING : Cell < Limits > = const { Cell :: new ( Limits :: none ()) }; }'),
+     'thread_local ! { static DECLARING : Cell < Limits > = { let _ = configure ( Rules {}); let config = * CONFIG . get (). expect ( "kernel rules are not configured" ); Cell :: new ( Limits { config , .. Limits :: none () }) }; }'),
     ('fun', 'leap_kernel::limits::{impl}::clone', False,
      'Clone'),
     ('fun', 'leap_kernel::limits::{impl}::never', False,

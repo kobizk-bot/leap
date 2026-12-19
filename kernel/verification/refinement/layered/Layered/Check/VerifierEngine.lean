@@ -41,6 +41,7 @@ theorem verifier_engine_inv {t : term.Terms} {ev : env.Environment} {ctx : synth
       Δ.depth = 0 ∧ Δ.context = 0 ∧ Δ.scope = en₀.scope.val ∧ en₀.d = 0#u32 := by
   unfold nbe.Engine.without_native at call
   obtain ⟨s, hdef, call⟩ := bind_eq_ok call
+  obtain ⟨_, -, call⟩ := bind_eq_ok call
   obtain ⟨en1, hnew, call⟩ := bind_eq_ok call
   obtain ⟨b, -, call⟩ := bind_eq_ok call
   cases Result.ok_injective call

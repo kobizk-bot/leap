@@ -3776,14 +3776,14 @@ private theorem bind_loop0_backing {self : check.Checker} {e : env.Environment}
     {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
     {v1 : alloc.vec.Vec (U32 × Option U32)} {v2 : alloc.vec.Vec (U32 × U32)}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
-    {k : nbe.Known} {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32}
+    {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32}
     {i2 i3 i4 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i5 : U32}
     {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o2 : Option U32} {b4 : Bool}
     {o3 : Option nbe.Failure} {o4 : Option inductive.Gadgets} {lambda : Bool}
     {first last first1 last1 lo : U32} :
     ∀ {iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)} {t : term.Terms} {body : U32}
       {out : term.Terms × U32},
-      (check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
+      (check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
         i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = Result.ok out) →
       TermsBackingKept t out.1 := by
   partial_induct check.Checker.bind_loop0
@@ -3815,13 +3815,13 @@ private theorem bind_loop1_backing {self : check.Checker} {e : env.Environment}
     {c : synthetic.Context} {s : nbe.Store} {v : alloc.vec.Vec U32}
     {v1 : alloc.vec.Vec (U32 × Option U32)} {v2 : alloc.vec.Vec (U32 × U32)}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
-    {k : nbe.Known} {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32}
+    {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {n : nbe.Native} {o1 : Option U32}
     {i2 i3 i4 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i5 : U32}
     {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o2 : Option U32} {b4 : Bool}
     {o3 : Option nbe.Failure} {lambda : Bool} :
     ∀ {iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)} {t : term.Terms} {body : U32}
       {out : term.Terms × U32},
-      (check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
+      (check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
         i5 v4 o2 b4 o3 body lambda = Result.ok out) →
       TermsBackingKept t out.1 := by
   partial_induct check.Checker.bind_loop1
@@ -5638,9 +5638,9 @@ private theorem validationCheckSignatureFrame {keeps : term.Terms → term.Terms
   all_goals rec_terms_return h keeps laws
 
 private theorem validateCheckerFrame {keeps : term.Terms → term.Terms → Prop}
-    (laws : CheckerTermFrame keeps) {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    (laws : CheckerTermFrame keeps) {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {ps : alloc.vec.Vec U32} {ck : check.Checker}
-    (h : check.Checker.new t ev ctx s ps = .ok ck) : keeps t ck.en.t :=
+    (h : check.Checker.new cfg t ev ctx s ps = .ok ck) : keeps t ck.en.t :=
   laws.of_eq (checker_new_terms h)
 
 private theorem validateIntoPartsFrame {keeps : term.Terms → term.Terms → Prop}

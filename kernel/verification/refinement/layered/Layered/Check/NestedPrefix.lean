@@ -2261,14 +2261,14 @@ private theorem sliceCloneValues {α : Type} {inst : core.clone.Clone α} {s : S
 
 /-- The first former, checker calls, saved locals and initial registry of a successful
 nested block setup. -/
-theorem nestedNewCall {inp out : parse.Input} {checks checksOut : nbe.Store}
+theorem nestedNewCall {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst : inductive.Nested}
     {skip : alloc.vec.Vec U32} {localNames : Option U32}
-    (h : inductive.Nested.new_inner inp checks inds ctors skip localNames = Result.ok (.Ok nst, out, checksOut)) :
+    (h : inductive.Nested.new_inner inp cfg checks inds ctors skip localNames = Result.ok (.Ok nst, out, checksOut)) :
     ∃ (i : inductive.Ind) (t : term.Terms) (selected rest : nbe.Store) (first last : check.Checker),
       inds.val[0]? = some i ∧ term.Terms.param_levels inp.t (alloc.vec.Vec.deref i.d.params) = .ok (nst.levels, t) ∧
       parse.Input.stage_store { inp with t } checks inp.context = .ok (selected, rest) ∧
-      check.Checker.with_safety t inp.env inp.context selected i.d.params i.d.unsafe_ = .ok first ∧
+      check.Checker.with_safety cfg t inp.env inp.context selected i.d.params i.d.unsafe_ = .ok first ∧
       inductive.param_locals first i.d.ty i.params = .ok (.Ok nst.params, last) ∧
       nst.locals.val = last.en.locals.val ∧ nst.local_binders = last.en.local_binders ∧
       out = { inp with t := last.en.t } ∧ checksOut = last.en.s ∧
@@ -2370,7 +2370,7 @@ private theorem openRunBound {nodes : scope_backend.Storage} {locals : alloc.vec
     simpa [U32.max, U32.numBits] using wf.packedBound
   omega
 
-private theorem nestedNewInv {W0 : Nbe.World} {inp out : parse.Input} {checks checksOut : nbe.Store}
+private theorem nestedNewInv {cfg : limits.Config} {W0 : Nbe.World} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst : inductive.Nested}
     {rows : U32 → Option env.Decl} {G : Ghost} {vs : NativeVerdicts} {skip : alloc.vec.Vec U32} {localNames : Option U32}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
@@ -2382,7 +2382,7 @@ private theorem nestedNewInv {W0 : Nbe.World} {inp out : parse.Input} {checks ch
     (hW0 : WorldExtends W0 (staticWorld inp.t inp.env inp.context inp.context.known))
     (store : StoreInv W0 G { checks with native := vs } inp.env)
     (closed : ∀ i ∈ inds.val, TermClosed inp.t i.d.ty)
-    (h : inductive.Nested.new_inner inp checks inds ctors skip localNames = Result.ok (.Ok nst, out, checksOut)) :
+    (h : inductive.Nested.new_inner inp cfg checks inds ctors skip localNames = Result.ok (.Ok nst, out, checksOut)) :
     out = { inp with t := out.t } ∧ TermsGrow inp.t out.t ∧
     (∃ pqs, NestedRestoreAt out.t.scope nst pqs ∧
       ∀ gL (Allow : U32 → Prop),
@@ -2466,7 +2466,7 @@ private theorem nestedNewInv {W0 : Nbe.World} {inp out : parse.Input} {checks ch
     · exact (holder.grow xN xL (.refl _) (.refl _) (rowsKept_refl _)) ctx (same ▸ heads) n hit
     · exact (base.grow xN xL (.refl _) (.refl _) (rowsKept_refl _)) ctx (same ▸ heads) n hit
 
-private theorem nestedNewTemplateGrowth {inp out : parse.Input} {checks checksOut : nbe.Store}
+private theorem nestedNewTemplateGrowth {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst : inductive.Nested}
     {skip : alloc.vec.Vec U32} {rows : U32 → Option env.Decl}
     (hok : StoreOK inp.t.u.levels inp.t.scope) (hlw : LevelArenaWF inp.t.u.levels)
@@ -2476,7 +2476,7 @@ private theorem nestedNewTemplateGrowth {inp out : parse.Input} {checks checksOu
     (base : HolderOK inp.t inp.env inp.base_verdicts.1 inp.base_verdicts.2)
     (closed : ∀ i ∈ inds.val, TermClosed inp.t i.d.ty)
     (defaultStore : nbe.Store.Insts.CoreDefaultDefault.default = .ok checks)
-    (call : inductive.Nested.new_template inp checks inds ctors skip = .ok (.Ok nst, out, checksOut)) :
+    (call : inductive.Nested.new_template inp cfg checks inds ctors skip = .ok (.Ok nst, out, checksOut)) :
     out = { inp with t := out.t } ∧ TermsGrow inp.t out.t ∧ NestedRestoreOK out.t nst ∧
       out.t.scope.base_len = inp.t.scope.base_len ∧ nst.local_names.isSome ∧
       alloc.slice.Slice.to_vec inductive.Ctor.Insts.CoreCloneClone ctors = .ok nst.ctors ∧
@@ -2487,7 +2487,7 @@ private theorem nestedNewTemplateGrowth {inp out : parse.Input} {checks checksOu
     intro _ _ n h
     rw [noVerdicts] at h
     cases h
-  change inductive.Nested.new_inner inp checks inds ctors skip (some core.num.U32.MAX) =
+  change inductive.Nested.new_inner inp cfg checks inds ctors skip (some core.num.U32.MAX) =
     .ok (.Ok nst, out, checksOut) at call
   obtain ⟨shape, grow, ⟨pqs, restore, _⟩, baseLen, _, _, _⟩ :=
     nestedNewInv (vs := checks.native) hok hlw hi env names route cached tables holder base (.refl _) store closed call
@@ -5000,7 +5000,7 @@ theorem nested_replace_ctors_scoped {u : Bool} {rows : U32 → Option env.Decl} 
   · intro c hc
     exact (walk.sources c hc).imp_right fun ⟨ps, part, ident, named⟩ => ⟨ps, part, ident, named.display⟩
 
-private theorem prepareNested {u : Bool} {gL : LitGate} {Allow : U32 → Prop} {W0 : Nbe.World}
+private theorem prepareNested {cfg : limits.Config} {u : Bool} {gL : LitGate} {Allow : U32 → Prop} {W0 : Nbe.World}
     {rows : U32 → Option env.Decl} {inp inp1 : parse.Input}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {nst : inductive.Nested}
     {G : Ghost} {vs : NativeVerdicts} {checks checks1 : nbe.Store}
@@ -5025,7 +5025,7 @@ private theorem prepareNested {u : Bool} {gL : LitGate} {Allow : U32 → Prop} {
     (hFreshAl : ∀ n, rows n = none → Allow n)
     (hIndsNL : ∀ i ∈ inds.val, ∀ r, RawTermDenotes (termCell inp.t.scope) i.d.ty r → ¬ RawBad gL Allow r)
     (hCtorsNL : ∀ c ∈ ctors.val, ∀ r, RawTermDenotes (termCell inp.t.scope) c.d.ty r → ¬ RawBad gL Allow r)
-    (hnew : inductive.Nested.new inp checks inds ctors = .ok (.Ok nst, inp1, checks1)) :
+    (hnew : inductive.Nested.new inp cfg checks inds ctors = .ok (.Ok nst, inp1, checks1)) :
     ∃ pqs G', inp1 = { inp with t := inp1.t } ∧ TermsGrow inp.t inp1.t ∧
       NestedPrepared u gL Allow (∀ c ∈ ctors.val, c.d.«partial» = false) rows nst inp1 pqs ∧ HolderOK inp1.t inp1.env checks1.verdict_known checks1.native ∧
       checks1.verdict_known = inp.context.known ∧
@@ -5076,7 +5076,7 @@ change. The auxiliary block is one `generate_inner` admits over the result, its 
 names it renames them to are unreserved interned names, and its parameters and container applications are
 scoped as `NestedRestoreOK` states. -/
 def NestedPrefixFrameAt (u : Bool) : Prop :=
-  ∀ (rows : U32 → Option env.Decl) (inp inp1 inp2 inpR : parse.Input) (inds : Slice inductive.Ind)
+  ∀ {cfg : limits.Config} (rows : U32 → Option env.Decl) (inp inp1 inp2 inpR : parse.Input) (inds : Slice inductive.Ind)
     (ctors : Slice inductive.Ctor) (recnames : Slice U32) (nst nst1 nst2 : inductive.Nested) (nested : Usize)
     (auxrecnames : alloc.vec.Vec U32) (recmap : alloc.vec.Vec (U32 × U32)) (G : Ghost) (vs : NativeVerdicts)
     (checks checks1 : nbe.Store),
@@ -5092,7 +5092,7 @@ def NestedPrefixFrameAt (u : Bool) : Prop :=
     (∀ c ∈ ctors.val, DeclFacts inp.t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
     (∀ i ∈ inds.val, i.d.unsafe_ = u) → (∀ c ∈ ctors.val, c.d.unsafe_ = u) →
     inds.val.length ≤ recnames.val.length → (∀ rn ∈ recnames.val, RecGood inp.env rn) →
-    inductive.Nested.new inp checks inds ctors = Result.ok (.Ok nst, inp1, checks1) →
+    inductive.Nested.new inp cfg checks inds ctors = Result.ok (.Ok nst, inp1, checks1) →
     inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) → nst1.mapping.val ≠ [] →
     inductive.Nested.set_nested_count nst1 nested = Result.ok nst2 →
     inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), inpR) →
@@ -5120,7 +5120,7 @@ def NestedPrefixFrameAt (u : Bool) : Prop :=
 /-- A nested prefix (`Nested::new`, `replace_ctors`, `set_nested_count`, `recursor_names`) preserves
 all framing invariants and propagates literal freedom under `gL` and head closure under `Allow` to the
 expanded formers, constructors and `NestedRestoreOKLit` state. -/
-theorem nested_prefix_lit {u : Bool} {gL : LitGate} {Allow : U32 → Prop} {W0 : Nbe.World} {rows : U32 → Option env.Decl}
+theorem nested_prefix_lit {cfg : limits.Config} {u : Bool} {gL : LitGate} {Allow : U32 → Prop} {W0 : Nbe.World} {rows : U32 → Option env.Decl}
     {inp inp1 inp2 inpR : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {nst nst1 nst2 : inductive.Nested} {nested : Usize}
     {auxrecnames : alloc.vec.Vec U32} {recmap : alloc.vec.Vec (U32 × U32)} {G : Ghost} {vs : NativeVerdicts}
@@ -5149,7 +5149,7 @@ theorem nested_prefix_lit {u : Bool} {gL : LitGate} {Allow : U32 → Prop} {W0 :
       ¬ RawHasLit gL r ∧ ∀ c, RawConstHeadIn c r → Allow c)
     (hCtorsNL : ∀ c ∈ ctors.val, ∀ r, RawTermDenotes (termCell inp.t.scope) c.d.ty r →
       ¬ RawHasLit gL r ∧ ∀ c', RawConstHeadIn c' r → Allow c')
-    (hnew : inductive.Nested.new inp checks inds ctors = Result.ok (.Ok nst, inp1, checks1))
+    (hnew : inductive.Nested.new inp cfg checks inds ctors = Result.ok (.Ok nst, inp1, checks1))
     (hreplace : inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2))
     (hcount : inductive.Nested.set_nested_count nst1 nested = Result.ok nst2)
     (hrec : inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), inpR)) :
@@ -5247,7 +5247,7 @@ theorem nested_prefix_lit {u : Bool} {gL : LitGate} {Allow : U32 → Prop} {W0 :
       (fun r hr => (not_rawBad_iff.mp (hnl r hr)).1), hpart⟩
 
 theorem nestedPrefixFrameAt (u : Bool) : NestedPrefixFrameAt u := by
-  intro rows inp inp1 inp2 inpR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap G vs checks checks1
+  intro cfg rows inp inp1 inp2 inpR inds ctors recnames nst nst1 nst2 nested auxrecnames recmap G vs checks checks1
     hok hw hi env names route cache holder base store tables compact indsOK ctorsOK safeI safeC len good
     hnew hreplace hmapping hcount hrec
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, hi', hc',
@@ -5604,14 +5604,14 @@ private theorem bindLoop0Base (self : check.Checker) (e : env.Environment)
     (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
     (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
     (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
+    (k : nbe.Known) (cf : limits.Config) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
     (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
     (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
     (o3 : Option nbe.Failure) (o4 : Option inductive.Gadgets) (lambda : Bool)
     (first last first1 last1 lo : U32) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
-      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
+      check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
         i5 v4 o2 b4 o3 o4 body lambda first last first1 last1 lo = Result.ok out →
       out.1.scope.base_len = t.scope.base_len := by
   partial_induct check.Checker.bind_loop0
@@ -5621,24 +5621,24 @@ private theorem bindLoop0Base (self : check.Checker) (e : env.Environment)
     | (have next := ih _ _ _ _ h; base_len_chain)
     | base_len_close h
 
-private theorem bindLoop0BaseCall {self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
+private theorem bindLoop0BaseCall {self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
     i5 v4 o2 b4 o3 o4 body lam first last first1 last1 lo out}
-    (h : check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
+    (h : check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
       i5 v4 o2 b4 o3 o4 body lam first last first1 last1 lo = .ok out) :
     out.1.scope.base_len = t.scope.base_len :=
-  bindLoop0Base self e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4 lam first last first1 last1 lo iter t body out h
+  bindLoop0Base self e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 o4 lam first last first1 last1 lo iter t body out h
 
 private theorem bindLoop1Base (self : check.Checker) (e : env.Environment)
     (c : synthetic.Context) (s : nbe.Store) (v : alloc.vec.Vec U32)
     (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
     (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
+    (k : nbe.Known) (cf : limits.Config) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
     (i2 i3 i4 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i5 : U32)
     (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
     (o3 : Option nbe.Failure) (lambda : Bool) :
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) (t : term.Terms) (body : U32)
       (out : term.Terms × U32),
-      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
+      check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
         i5 v4 o2 b4 o3 body lambda = Result.ok out →
       out.1.scope.base_len = t.scope.base_len := by
   partial_induct check.Checker.bind_loop1
@@ -5649,12 +5649,12 @@ private theorem bindLoop1Base (self : check.Checker) (e : env.Environment)
     | base_len_close h
     | simp [fail] at h
 
-private theorem bindLoop1BaseCall {self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
+private theorem bindLoop1BaseCall {self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
     i5 v4 o2 b4 o3 body lam out}
-    (h : check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3
+    (h : check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3
       i5 v4 o2 b4 o3 body lam = .ok out) :
     out.1.scope.base_len = t.scope.base_len :=
-  bindLoop1Base self e c s v v1 v2 t1 t2 v3 i b k o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 lam iter t body out h
+  bindLoop1Base self e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i2 i3 i4 b2 a b3 i5 v4 o2 b4 o3 lam iter t body out h
 
 private theorem checkerBindBase {ck ck' : check.Checker} {vars : Slice U32} {body res : U32}
     {lam : Bool} (h : check.Checker.bind ck vars body lam = .ok (res, ck')) :

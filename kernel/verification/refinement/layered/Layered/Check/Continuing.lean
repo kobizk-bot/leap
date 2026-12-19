@@ -18,14 +18,14 @@ namespace Layered.Check
 
 /-- `Checker::continuing` (`check.rs`): over a store with its invariant, an engine whose restored locals
 back the ghost's locals at the store's context satisfies the engine invariant in a world it matches. -/
-theorem checker_continuing_inv {W : World} {G : Ghost} {t : term.Terms} {ev : env.Environment}
+theorem checker_continuing_inv {cfg : limits.Config} {W : World} {G : Ghost} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {lbs : alloc.vec.Vec (U32 × U32)} {ck : check.Checker}
     (hinv : StoreInv W G s ev)
     (hopen : ∀ (lid : Nat) (l : LocalCode), G.locals s.context.val lid = some l →
       ∃ tyExpr, locals.val[l.index]? = some (tyExpr, l.value) ∧
         Evidence W G.locals (.dependent s.context.val) (.eval CEnv.empty tyExpr l.ty))
-    (h : check.Checker.continuing t ev ctx s params unsafe_ locals lbs = Result.ok ck)
+    (h : check.Checker.continuing cfg t ev ctx s params unsafe_ locals lbs = Result.ok ck)
     (hw : WorldMatches W ck.en) :
     ∃ (G' : Ghost) (Δ : Ctx), Inv W G' Δ ck.en ∧ StoreInv W G' ck.en.s ev ∧ G'.locals = G.locals ∧
       ck.en.s.context = s.context ∧ Δ.context = s.context.val ∧ Δ.locals = G.locals s.context.val ∧

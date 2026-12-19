@@ -1021,13 +1021,13 @@ private theorem storeInv_scope_entry {W G} {s : nbe.Store} {env : env.Environmen
 `Inv W G' Δ` for the engine and for every engine that replaces its terms and its local context,
 given the static `WorldMatches` of that engine and that the store's context has no materialized
 locals (and preserves `StoreInv W G' en.s env`). -/
-theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
+theorem engine_new_of_store_inv_grown {cfg : limits.Config} {W : World} {G : Ghost}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
     (hinv : StoreInv W G s env)
-    (hnew : nbe.Engine.new t frozen env context s params unsafe_ partial_ = ok en) :
+    (hnew : nbe.Engine.new cfg t frozen env context s params unsafe_ partial_ = ok en) :
     ∃ G',
       let Δ : Ctx :=
         { depth := 0
@@ -1271,12 +1271,12 @@ theorem Inv.toStoreInv {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (h :
 
 
 /-- `nbe.Engine.new` preserves the underlying store's `generation` tag verbatim. -/
-theorem engine_new_same_generation
+theorem engine_new_same_generation {cfg : limits.Config}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
-    (hnew : nbe.Engine.new t frozen env context s params unsafe_ partial_ = ok en) :
+    (hnew : nbe.Engine.new cfg t frozen env context s params unsafe_ partial_ = ok en) :
     en.s.generation = s.generation := by
   unfold nbe.Engine.new at hnew
   rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
@@ -1319,13 +1319,13 @@ theorem engine_new_same_generation
     rfl
 
 /-- `engine_new_of_store_inv_grown` for the constructed engine itself. -/
-theorem engine_new_of_store_inv {W : World} {G : Ghost}
+theorem engine_new_of_store_inv {cfg : limits.Config} {W : World} {G : Ghost}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
     (hinv : StoreInv W G s env) (hfresh : ∀ lid, G.locals s.context.val lid = none)
-    (hnew : nbe.Engine.new t frozen env context s params unsafe_ partial_ = ok en)
+    (hnew : nbe.Engine.new cfg t frozen env context s params unsafe_ partial_ = ok en)
     (hw : WorldMatches W en) :
     ∃ G',
       let Δ : Ctx :=
@@ -1350,13 +1350,13 @@ theorem engine_new_of_store_inv {W : World} {G : Ghost}
 
 /-- Fresh `Engine::new` over `Store::default` inhabits `Inv W G Δ en` with `Δ.context = 0`,
 empty `Δ.locals`, `FrameCurrent Δ G.locals`, and `en.d = 0`. -/
-theorem engine_new_default_inv {W : World}
+theorem engine_new_default_inv {cfg : limits.Config} {W : World}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
     (hdef : nbe.Store.Insts.CoreDefaultDefault.default = ok s)
-    (hnew : nbe.Engine.new t frozen env context s params unsafe_ partial_ = ok en)
+    (hnew : nbe.Engine.new cfg t frozen env context s params unsafe_ partial_ = ok en)
     (hw : WorldMatches W en) :
     ∃ G Δ,
       Inv W G Δ en ∧
@@ -1379,7 +1379,7 @@ theorem engine_new_default_inv {W : World}
 (matching `parse.rs` + `Checker::with_safety`) inhabits `Inv W G' Δ en` with
 `FrameCurrent Δ G'.locals`, preserving `StoreInv W G' en.s env` on retention and resetting
 cleanly on generation mismatch without requiring `StoreInv W G s0 env`. -/
-theorem engine_new_for_context_inv {W : World} {G : Ghost}
+theorem engine_new_for_context_inv {cfg : limits.Config} {W : World} {G : Ghost}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s0 s1 s2 : nbe.Store}
@@ -1390,7 +1390,7 @@ theorem engine_new_for_context_inv {W : World} {G : Ghost}
     (hnat : synthetic.Context.impl.known context = ok s0.verdict_known → NativeOK W ⟨s0, env⟩)
     (hfc : nbe.Store.for_context s0 context = ok s1)
     (hnlc : nbe.Store.new_local_context s1 = ok s2)
-    (hnew : nbe.Engine.new t frozen env context s2 params unsafe_ partial_ = ok en)
+    (hnew : nbe.Engine.new cfg t frozen env context s2 params unsafe_ partial_ = ok en)
     (hw : WorldMatches W en) :
     ∃ G' Δ,
       Inv W G' Δ en ∧

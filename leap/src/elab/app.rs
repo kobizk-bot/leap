@@ -446,10 +446,17 @@ impl<C: Core> Elab<C> {
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         self.restore_hint_scopes(s);
         self.restore_command_aux_commits(s.command_aux_commits);
-        for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
-            self.branch_decls.remove(&d.name);
+        let dropped_aux: Vec<Name> = self.aux_decls[s.aux_decls.min(self.aux_decls.len())..]
+            .iter()
+            .map(|d| d.name)
+            .collect();
+        for &name in &dropped_aux {
+            self.branch_decls.remove(&name);
         }
         self.truncate_module_lists(s.aux_decls, s.aux_lemmas, s.matchers);
+        if !dropped_aux.is_empty() {
+            self.m.retract_pending_decide(&dropped_aux);
+        }
         while self.aux_restore.len() > s.aux_restore {
             let entry = self.aux_restore.pop().expect("an entry past the saved length");
             if entry.suspended.is_none() { self.undo_aux(entry.restore); }
@@ -595,6 +602,9 @@ impl<C: Core> Elab<C> {
         self.simp_local_blocks.clear();
         self.omega_heads.clear();
         self.messages = Default::default();
+        // The task logs and proof trees a rolled-back command left for its end are gone with it.
+        self.task_logs.clear();
+        self.info.lazy.clear();
         self.suppress_elab_errors = false;
     }
 

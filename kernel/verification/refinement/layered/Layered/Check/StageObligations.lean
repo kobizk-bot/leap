@@ -161,10 +161,10 @@ theorem PackageCapture.nativeOld {entry : parse.Input} {checks : nbe.Store} (p :
   exact valid.nativeOK_for
 
 /-- A continuing checker over a store whose key is the context's known constants keeps its verdict map. -/
-theorem checker_continuing_store {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+theorem checker_continuing_store {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     {locals : alloc.vec.Vec (U32 × Option U32)} {lbs : alloc.vec.Vec (U32 × U32)}
-    (h : check.Checker.continuing t ev ctx s params unsafe_ locals lbs = Result.ok ck)
+    (h : check.Checker.continuing cfg t ev ctx s params unsafe_ locals lbs = Result.ok ck)
     (hk : nbe.Known.new ev ctx = Result.ok s.verdict_known) :
     ck.en.s.native = s.native ∧ ck.en.s.verdict_known = s.verdict_known := by
   unfold check.Checker.continuing at h

@@ -81,6 +81,13 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Whether the file command's linters run in place (`runLintersAsync` without `Elab.async` in the command's scope,
+    /// whatever a `set_option … in` it ran left in the options), before its snapshot tasks are done: its task logs
+    /// are reported after them.
+    pub(crate) fn lints_in_place(&self) -> bool {
+        self.scope_option("Elab.async").as_deref() == Some("false")
+    }
+
     /// The logs of the snapshot tasks the command started since `start` of `task_logs`, after the command's own
     /// messages (`#guard_msgs`'s and the frontend's reporting order): each one's messages, then the snapshot tasks Lean
     /// code started in it.

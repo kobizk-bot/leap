@@ -188,7 +188,7 @@ fn unsafe_and_partial_plain_entries_skip_typing_but_reject_safe_uses() {
             i.declare(declaration).unwrap();
             assert_eq!(i.count, 1, "identical uninterpreted entries are no-ops");
             let constant = expr(&i, 8);
-            let mut ck = Checker::new(std::mem::take(&mut i.t), &i.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+            let mut ck = Checker::new(crate::limits::Config::DEFAULT, std::mem::take(&mut i.t), &i.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
             assert_eq!(
                 ck.whnf(constant).unwrap(),
                 constant,
@@ -294,7 +294,7 @@ fn recursive_unsafe_and_partial_bodies_are_installed_without_unfolding() {
         i.declare(declaration).unwrap();
         i.flush().unwrap();
         let recursive = expr(&i, 8);
-        let mut ck = Checker::new(std::mem::take(&mut i.t), &i.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let mut ck = Checker::new(crate::limits::Config::DEFAULT, std::mem::take(&mut i.t), &i.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         assert_eq!(ck.whnf(recursive).unwrap(), recursive);
         assert!(ck.infer(recursive, true).is_err());
     }
@@ -640,6 +640,7 @@ fn generated_recursors_and_their_terms_survive_and_reduce() {
     let major = input.t.app(s, z);
     let rec = input.t.apps(rec, &[motive, z, step, major]);
     let mut ck = Checker::new(
+        crate::limits::Config::DEFAULT,
         std::mem::take(&mut input.t),
         &input.env,
         &crate::synthetic::Context::LIVE,

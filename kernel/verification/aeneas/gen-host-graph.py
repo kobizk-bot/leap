@@ -91,7 +91,7 @@ def core_gates():
 
 def check_inputs():
     stamp = (ROOT / "inventory/m1-closure.stamp").read_text()
-    image = stamp.split("[generated_stamp]\n", 1)[1].split("\n\n", 1)[0]
+    image = stamp.split("[generated_stamp]\n", 1)[1].split("\n[", 1)[0].rstrip("\n")
     if image.splitlines() != (GEN / "Generated.stamp").read_text().splitlines():
         raise ValueError("call-site inventory belongs to a different kernel image")
     for line in stamp.split("[sha256]\n", 1)[1].splitlines():
@@ -1345,7 +1345,7 @@ def emit_unreached(header, bodies):
         "import Layered.Stateful.DagHost", "import LeapRefinement.Host.Refused", "",
         "/-! The opaque in-house items the multi-module dispatch `m6EntryCode` does not use, as `Host/Unreached` checks",
         "them for the session, worker and arm dispatches. -/", "",
-        f"unreached [{unused}] from [Layered.Stateful.m6EntryCode]"]) + "\n")
+        f"unreached [{unused}] from [Leap.Statement.MultiProcess.entryCode]"]) + "\n")
 
 
 # The closures a body-executing site runs: the two worker loops' `catch_worker` closures, at the ranges instance each
@@ -1522,7 +1522,7 @@ def emit_boundary():
             fields, ty = ["inp", "inp'"], pair_ty
         if arm == "checkpoint":
             fields.append("rawRet")
-            ty += f" × (core.result.Result {cp_ty} KernelError)"
+            ty += f" × (core.result.Result {cp_ty} Leap.Statement.KernelError)"
         if arm in ("commitCheckpoint", "rollbackCheckpoint"):
             fields.append("cp")
             ty += f" × {cp_ty}"
@@ -1590,9 +1590,9 @@ meta import LeapRefinement.Host.Refused
 noncomputable section
 namespace Leap.EndStatement
 
-open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence Leap.Statement
+open Aeneas Aeneas.Std Leap.Host Leap.Host.Generated Leap.Host.Occurrence
 
-def ArmWitness : Call → Type""")
+def ArmWitness : Leap.Statement.Call → Type""")
     print("\n".join(witnesses))
     print("\ndef RetainedFrame : (ev : CallEvent) → ArmWitness ev.call → Prop")
     print("\n".join(frames))
@@ -1614,7 +1614,7 @@ def BodyEq (ev : CallEvent) (w : ArmWitness ev.call) (received : Cursor signatur
   let arm := armEquation ev w
   arm.body.core received = Result.ok (arm.value, [])
 
-theorem stepGraph_iff_retained (st : HostState) (ev : CallEvent) :
+theorem stepGraph_iff_retained (st : Leap.Statement.HostState) (ev : CallEvent) :
     StepGraph st ev ↔ HostFrameBetween st ev.hostObs ev.pre ∧
       ∃ w : ArmWitness ev.call, RetainedFrame ev w ∧ SourceEq ev w := by
   obtain ⟨call, pre, ret, post, obs⟩ := ev
@@ -2181,7 +2181,7 @@ end Leap.Statement
     (ROOT / "src/LeapRefinement/Host/Twin/Program.lean").write_text(text)
     emit_fine_programs(text, "src/LeapRefinement/Host/Twin/FineProgram.lean", ["LeapRefinement.Host.Twin.Program"],
                        ["pureWorkRun", "pureCatchRun", "pureDecodeUncached", "pureSessionImpl"])
-    m6 = source_arms(PURE_M6.read_text(), "noncomputable def m6SourceCall : (c : Leap.Statement.MultiProcess.Call) → SimpleArgsM6 c → Result (SimpleOutputM6 c)\n")
+    m6 = source_arms(PURE_M6.read_text(), "noncomputable def m6SourceCall : (c : MultiProcess.Call) → SimpleArgsM6 c → Result (SimpleOutputM6 c)\n")
     lines = []
     for p, call in m6:
         if call.startswith("sessionSourceCall "):

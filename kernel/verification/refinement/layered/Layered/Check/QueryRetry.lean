@@ -242,10 +242,10 @@ private theorem keep_native {s s' : nbe.Store} {k : nbe.Known}
   · cases Result.ok_injective h
     exact .inl rfl
 
-private theorem engine_new_store {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
+private theorem engine_new_store {cfg : limits.Config} {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
     {ctx : synthetic.Context} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
-    (h : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
+    (h : nbe.Engine.new cfg t frozen ev ctx s params unsafe_ partial_ = Result.ok en) :
     en.wanted = none ∧ (en.s.native = s.native ∨ en.s.native.contents.entries = []) := by
   unfold nbe.Engine.new at h
   unwind h using [keep_native]
@@ -254,14 +254,14 @@ private theorem engine_new_store {t : term.Terms} {frozen : Option term.Frozen} 
     exact ⟨rfl, by assumption⟩
 
 /-- A fresh engine requests no native operation. -/
-theorem engine_new_wanted {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
+theorem engine_new_wanted {cfg : limits.Config} {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
     {ctx : synthetic.Context} {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
-    (h : nbe.Engine.new t frozen ev ctx s params unsafe_ partial_ = Result.ok en) : en.wanted = none := by
+    (h : nbe.Engine.new cfg t frozen ev ctx s params unsafe_ partial_ = Result.ok en) : en.wanted = none := by
   exact (engine_new_store h).1
 
 theorem QueryChecker.wanted {ev : env.Environment} {params : alloc.vec.Vec U32} {t : term.Terms} {s : nbe.Store}
     {ck : check.Checker} (hq : QueryChecker ev params t s ck) : ck.en.wanted = none := by
-  obtain ⟨v, ck0, -, hck, rfl⟩ := hq
+  obtain ⟨_, v, ck0, -, hck, rfl⟩ := hq
   unfold check.Checker.new check.Checker.with_safety at hck
   obtain ⟨s1, -, hck⟩ := bind_eq_ok hck
   obtain ⟨e, he, hck⟩ := bind_eq_ok hck
@@ -273,7 +273,7 @@ theorem QueryChecker.receipts {ev : env.Environment} {params : alloc.vec.Vec U32
     {s : nbe.Store} {ck : check.Checker} (hq : QueryChecker ev params t s ck)
     (hv : VerdictsOK t ev synthetic.Context.LIVE s.native) :
     VerdictsOK t ev synthetic.Context.LIVE ck.en.s.native := by
-  obtain ⟨v, ck0, -, hck, rfl⟩ := hq
+  obtain ⟨_, v, ck0, -, hck, rfl⟩ := hq
   unfold check.Checker.new check.Checker.with_safety at hck
   obtain ⟨s1, hs1, hck⟩ := bind_eq_ok hck
   obtain ⟨e, he, hck⟩ := bind_eq_ok hck

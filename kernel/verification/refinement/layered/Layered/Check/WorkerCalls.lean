@@ -70,12 +70,12 @@ theorem worker_job_calls {t ev store job out}
   exact ⟨selected, hs, run⟩
 
 /-- One complete pass of the checker, including its budget verdict and requested operation. -/
-def WorkerAttempt (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl)
+def WorkerAttempt {cfg : limits.Config} (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl)
     (value : Option U32) (thm : Bool) (lim : limits.Limits) (t : term.Terms) (s : nbe.Store)
     (nextTerms : term.Terms) (saved : nbe.Store) (r : WorkerVerdict) (wanted : Option U32) : Prop :=
   ∃ frozen ps en demand depth limited budget inner checked,
     term.Terms.frozen t = Result.ok frozen ∧ alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = Result.ok ps ∧
-    nbe.Engine.new t (some frozen) ev ctx s ps d.unsafe_ d.partial = Result.ok en ∧
+    nbe.Engine.new cfg t (some frozen) ev ctx s ps d.unsafe_ d.partial = Result.ok en ∧
     nbe.Engine.native_on_demand en = Result.ok demand ∧ limits.Limits.impl.max_rec_depth lim = Result.ok depth ∧
     nbe.Engine.limit_recursion demand depth = Result.ok limited ∧ limits.Budget.from lim = Result.ok budget ∧
     check.check_typed {limited with budget} d value thm = Result.ok (inner, checked) ∧

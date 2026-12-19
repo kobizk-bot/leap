@@ -3485,6 +3485,7 @@ fn supersede_staged<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> R<()> {
     let pending = &mut rt.elab().aux_decls;
     let Some(index) = pending.iter().rposition(|d| d.name == n) else { return Ok(()) };
     let d = pending.extract_from(index, |d| d.name == n).next().unwrap();
+    rt.elab().m.retract_pending_decide(&[n]);
     rt.host.exts.envs.clear();
     retire_binding(rt, n, &binding, Some(Box::new((index, d))))
 }
@@ -3557,6 +3558,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: Env<'_>
                 retire_binding(rt, Name(n), &binding, None)?;
                 let (index, d) = *pending;
                 let elab = rt.elab();
+                elab.m.retract_pending_decide(&[d.name]);
                 elab.aux_decls.extract_from(0, |a| a.name == d.name).for_each(drop);
                 elab.install_queued_aux(&d);
                 elab.aux_decls.splice_at(index, [d]);
@@ -5487,11 +5489,13 @@ fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         None => bx(0) as u64,
     })
 }
-// `SMap.contains (m) (k)`, each specialization, on the engine's constant map.
+// `SMap.contains (m) (k)`, each specialization, on the engine's constant map: a `._boxed` variant's `Bool` boxed.
 fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    Ok(constants_find(rt, consts, key)?.is_some() as u64)
+    let found = constants_find(rt, consts, key)?.is_some();
+    let boxed = rt.fns[rt.current() as usize].head.as_ref().is_some_and(|h| h.ret_is_obj());
+    Ok(if boxed { Obj::scalar(found as usize).into_raw() as u64 } else { found as u64 })
 }
 // `SMap.insert (m) (k) (v)` and `SMap.insert' (m) (k) (v)`, each specialization, on the engine's constant map:
 // inserts into the handle's `extra` overlay without materializing `SMap.map₁` (`imported_constant_map`). It takes
@@ -10603,7 +10607,7 @@ thread_local! {
 }
 
 pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
-    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || super::region_packs_off() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();
         let arena = slot.get_or_insert_with(|| {

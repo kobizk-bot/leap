@@ -47,9 +47,9 @@ elab "close_quotient_guard " h:ident input:ident : tactic => withMainContext do
   replaceMainGoal []
 
 /-- On either primitive-check verdict, only the terms can change. -/
-theorem quotient_primitive_frame {inp out : parse.Input} {d : env.Decl} {kind : Str}
+theorem quotient_primitive_frame {cfg : limits.Config} {inp out : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk : U32} {eq : Option U32} {result}
-    (call : quotient.check_primitive inp d kind quot mk eq = Result.ok (result, out)) :
+    (call : quotient.check_primitive cfg inp d kind quot mk eq = Result.ok (result, out)) :
     out = { inp with t := out.t } := by
   unfold quotient.check_primitive at call
   obtain ⟨isLift, -, call⟩ := bind_eq_ok call
