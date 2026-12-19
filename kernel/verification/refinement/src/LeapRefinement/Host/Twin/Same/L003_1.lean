@@ -21,8 +21,8 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.nbe.Engine.absent_
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.nbe.Engine.apply_many_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.nbe.Engine.check_proj_opaque
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.nbe.Engine.const_levels_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.nbe.Engine.export_level
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.nbe.Engine.impl.known
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_1 Kernel.nbe.Engine.infer_compound_loop1_loop0
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_1

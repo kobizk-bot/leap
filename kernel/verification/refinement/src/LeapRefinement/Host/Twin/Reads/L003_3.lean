@@ -14,6 +14,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.nbe.mask_slow
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.parse.Input.get_decl
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.parse.Input.in_root_view
@@ -25,5 +26,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.parse.Input.
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.parse.Input.visible_operations_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.parse.artifact.Module.resolve_imports
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_3 Kernel.parse.artifact.arena.Encoder.declaration
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_3

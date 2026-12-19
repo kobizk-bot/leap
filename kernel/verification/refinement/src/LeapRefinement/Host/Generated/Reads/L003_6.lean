@@ -13,6 +13,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.push_binary_inline
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.rewind_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.same_node
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.seal_shared
@@ -24,5 +25,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.sn
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.snapshot.encode.order_hint_bucket_loop1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.synthetic.known
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.term.Terms.Insts.CoreDefaultDefault.default
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.term.Terms.max
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_6

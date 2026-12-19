@@ -12,6 +12,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.arena.Encoder.declaration
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.arena.Encoder.level_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.io.bootstrap.read_module_loop0
@@ -23,5 +24,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.views.
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.views.Input.refresh_context_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.views.Input.screen_copy_name
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.views.ModuleViews.canonical_ranks_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.views.ModuleViews.release_dependents_loop
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_4

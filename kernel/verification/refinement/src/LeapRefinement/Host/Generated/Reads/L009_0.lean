@@ -11,7 +11,6 @@ public import LeapRefinement.Host.Generated.Reads.L004_1
 public import LeapRefinement.Host.Generated.Reads.L005_2
 public import LeapRefinement.Host.Generated.Reads.L005_3
 public import LeapRefinement.Host.Generated.Reads.L006_1
-public import LeapRefinement.Host.Generated.Reads.L006_3
 public import LeapRefinement.Host.Generated.Reads.L006_5
 public import LeapRefinement.Host.Generated.Reads.L007_1
 public import LeapRefinement.Host.Generated.Reads.L007_3
@@ -31,7 +30,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.in
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.inductive.may_have_nested_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.inductive.zero_rank_scan_ctor
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.nbe.Engine.fast_key_env_inline
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.nbe.Engine.same_opaque_atom_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.parse.Input.params_within_fast_loop0
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_0 Kernel.parse.artifact.arena.Encoder.term_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L009_0

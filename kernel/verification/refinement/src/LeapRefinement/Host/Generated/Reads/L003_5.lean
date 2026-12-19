@@ -13,6 +13,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.views.Input.screen_copy_name
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.views.ModuleViews.canonical_ranks_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.views.ModuleViews.release_dependents_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches
@@ -24,5 +25,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.scope_backend.Storage.freeze
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.scope_backend.Storage.matches_hint
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.scope_backend.Storage.meta_slow
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.scope_backend.Storage.push_binary_inline
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_5

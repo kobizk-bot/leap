@@ -898,7 +898,7 @@ axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x64d6aa3da793387b#u64
+def flat.fingerprint : Result Std.U64 := ok 0x2e6660078462c6e3#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 

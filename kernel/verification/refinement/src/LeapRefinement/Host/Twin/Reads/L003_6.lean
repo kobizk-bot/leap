@@ -9,12 +9,12 @@ public import LeapRefinement.Host.Twin.Reads.L001_8
 public import LeapRefinement.Host.Twin.Reads.L002_4
 public import LeapRefinement.Host.Twin.Reads.L002_5
 public import LeapRefinement.Host.Twin.Reads.L002_6
-public import LeapRefinement.Host.Twin.Reads.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.same_node
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.seal_shared
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.view_node
@@ -26,5 +26,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.synthetic.kn
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.max
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.succ
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Universes.imax
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_6

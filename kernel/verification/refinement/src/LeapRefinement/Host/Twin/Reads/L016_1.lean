@@ -6,6 +6,8 @@ public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Twin.Reads.L002_2
 public import LeapRefinement.Host.Twin.Reads.L003_1
 public import LeapRefinement.Host.Twin.Reads.L004_2
+public import LeapRefinement.Host.Twin.Reads.L005_2
+public import LeapRefinement.Host.Twin.Reads.L010_0
 public import LeapRefinement.Host.Twin.Reads.L011_0
 public import LeapRefinement.Host.Twin.Reads.L012_1
 public import LeapRefinement.Host.Twin.Reads.L013_0
@@ -26,6 +28,7 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verif
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.step_abstraction
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.check_telescope_inner_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.check_value_binders_loop0_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.conv_entry_loop
 derive_reads_mutual_sites Twin Kernel.nbe.Engine.quote
 derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 0
 derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 1
@@ -34,5 +37,4 @@ derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 3
 derive_reads_mutual_finish Twin Kernel.nbe.Engine.quote
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.quote Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once Kernel.nbe.Engine.quote_body
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.parse.Input.check_dependencies_loop
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L016_1

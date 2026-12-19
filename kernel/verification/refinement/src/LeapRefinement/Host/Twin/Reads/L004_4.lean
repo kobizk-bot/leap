@@ -8,7 +8,6 @@ public import LeapRefinement.Host.Twin.Reads.L001_2
 public import LeapRefinement.Host.Twin.Reads.L002_2
 public import LeapRefinement.Host.Twin.Reads.L002_4
 public import LeapRefinement.Host.Twin.Reads.L003_0
-public import LeapRefinement.Host.Twin.Reads.L003_2
 public import LeapRefinement.Host.Twin.Reads.L003_3
 public import LeapRefinement.Host.Twin.Reads.L003_4
 public import LeapRefinement.Host.Twin.Reads.L003_6

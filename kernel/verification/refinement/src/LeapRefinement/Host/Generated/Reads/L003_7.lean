@@ -12,6 +12,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.term.Terms.max
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.term.Terms.succ
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.term.Universes.imax
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.term.Universes.level_le

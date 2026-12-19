@@ -13,6 +13,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.term.Universes.imax
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.term.Universes.level_le
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.term.Universes.param_levels
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.verified_level_subst.substitute

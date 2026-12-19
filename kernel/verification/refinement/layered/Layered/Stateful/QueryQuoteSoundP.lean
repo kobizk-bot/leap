@@ -741,6 +741,37 @@ private theorem workerQuoteSound_neutral {o : Option InputId} {rows : U32 → Op
             · exact .inl (.neuHead (.projRecv hc))
             · exact .inr hc)
           hps hu (hlev.proj_inv hcW) Γ ρ Ξ φ sub hfr recv' hrr hrt
+    | Stuck f =>
+      dsimp only at hs
+      obtain ⟨⟨r1, en1⟩, after, hq, hs⟩ := bind_call_ok hs
+      obtain ⟨f0, rfl, hrf⟩ : ∃ f0, ch = .stuck f0 ∧ ReadsVal (EngineRd en) f f0 := by
+        cases hhr with
+        | stuck hrf => exact ⟨_, rfl, hrf⟩
+      have hbf : f0.Below en.d.val := by
+        cases hbh with
+        | stuck h0 => exact h0
+      have haf : (G.handles.val f).Allows Δ := by
+        obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+        obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Stuck f) sp vs hsv hsph
+        rw [hGv] at ha
+        exact LocalOrigin.join_allows_left ha
+      obtain ⟨G1, hp1, hout1, hm1⟩ := (ih 0 _ q (r1, en1) after hq).2 legal flat hinv ho hrf hbf haf (Knot.point_self _ _)
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+      cases r1 with
+      | Err _ =>
+        cases Result.ok_injective finish
+        exact .inr ⟨G1, _, rfl, hp1, hout1, fun _ he => by cases he⟩
+      | Ok val =>
+        cases Result.ok_injective finish
+        refine .inl ⟨G1, _, _, _, rfl, hp1, hout1 val rfl,
+          fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr h' hh ht => ?_⟩
+        cases hh with
+        | stuck hrep =>
+          exact hm1 g val rfl W T Δ' L hX hT hO (hL.of_sub fun c hc => by
+              rcases hc with hc | hc
+              · exact .inl (.neuHead (.stuck hc))
+              · exact .inr hc)
+            hps hu hlev Γ ρ Ξ φ sub hfr h' hrep ht
     | Const n l c1 =>
       dsimp only at hs
       obtain ⟨vw1, hvw1, hs⟩ := bind_lift_ok hs
@@ -1019,7 +1050,7 @@ theorem types_agree_trueP (W : Layered.Nbe.World) {o : Option InputId} {G : Ghos
     ∃ G', EnginePost W G Δ en en' G' ∧ ConvReplays W G'.locals Δ ax ay := by
   rw [Twin.Body.Kernel.nbe.Engine.types_agree.eq_body] at h
   obtain ⟨⟨r0, en1⟩, after, hcv, h⟩ := body_bind_ok h
-  obtain ⟨G1, hp1, hout⟩ := Knot.engine_conv_types_soundP W o q legal hinv hx hy hbx hby hax hay (bodyAt_of hcv)
+  obtain ⟨G1, hp1, hout⟩ := Knot.engine_conv_entry_soundP W o q legal hinv hx hy hbx hby hax hay (bodyAt_of hcv)
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L022_1.eq_body] at h
   obtain ⟨rfl, rfl⟩ := workerVerdict_ok_eqP h
   exact ⟨G1, hp1, ConversionEvidence.replays (hout rfl) (LocalOrigin.join_allows hax hay)⟩

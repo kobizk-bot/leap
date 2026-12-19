@@ -3,6 +3,7 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L026_0
 public import LeapRefinement.Host.Generated.Recovers.L003_6
+public import LeapRefinement.Host.Generated.Recovers.L003_7
 public import LeapRefinement.Host.Generated.Recovers.L004_7
 public import LeapRefinement.Host.Generated.Recovers.L005_0
 public import LeapRefinement.Host.Generated.Recovers.L005_5

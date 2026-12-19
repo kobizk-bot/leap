@@ -12,6 +12,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.artifact.Module.resolve_imports
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.artifact.arena.Encoder.declaration
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.artifact.arena.Encoder.level_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
@@ -23,5 +24,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.views.Input.artifact_has_copy_component
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.views.Input.get_dependency
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.views.Input.refresh_context_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.views.Input.screen_copy_name
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_4

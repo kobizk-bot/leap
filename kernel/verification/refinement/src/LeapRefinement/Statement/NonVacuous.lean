@@ -3713,7 +3713,7 @@ private theorem quietEval_screen_copy_names_D {p : Nat} {tls : ThreadLocal p}
       apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by
         simp only [lift]; exact congrArg Result.ok (cast_u32_to_usize_eq rfl)))
       apply QuietEval.bind (a := some nameKeyD)
-      · unfold Body.Kernel.verified_arena.Arena.try_get.i1724899455.LeapRefinement.Host.Generated.Bodies.L003_4
+      · unfold Body.Kernel.verified_arena.Arena.try_get.i1724899455.LeapRefinement.Host.Generated.Bodies.L003_5
           Body.Kernel.storage.Base.get_with_tail.i997096790.LeapRefinement.Host.Generated.Bodies.L000_3
         apply QuietEval.bind (QuietEval.lift (v := emptyBase env.NameKey) (by simp [env1, initEnv, alloc.sync.Arc.deref, lift]))
         apply QuietEval.bind (QuietEval.lift (v := none) (by

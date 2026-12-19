@@ -1680,56 +1680,55 @@ private theorem workerQuote_binder {o : Option InputId} {rows : U32 → Option e
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact workerQuote_member1_binder_err hp1 hp2 hp3 hseg hDr hDb hDa hi1v hd2 hfa4 hbf
 
-private theorem workerQuote_member1_spine_finish {rows : U32 → Option env.Decl}
-    {G G1 : Ghost} {Δ : Ctx} {en E en' : nbe.Engine} {sp e1 : U32}
-    {ch : CHead} {es : List CVal} {r : core.result.Result U32 nbe.Fail}
-    {s1 : nbe.Spine} {i1 : Usize}
-    {s2 : Sum (nbe.Engine × U32) (core.result.Result U32 nbe.Fail × nbe.Engine)}
-    (hspr : Reads (EngineRd en) .spine sp es)
-    (hp1 : ReadbackPostIn true rows G Δ en E G1)
-    (hs1' : E.s.spines.val[sp.val]? = some s1)
-    (hi1v : i1.val = s1.len.val)
-    (hcl1 : QuoteCleanIn true E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1))
-    (hli1 : QuoteLitIn true E G1 Δ (fun W F => LitHead W strGate F ch) (.Ok e1))
-    (hrec : match s2 with
-      | .inl (en', e') => ∃ G', ReadbackPostIn true rows G1 Δ E en' G' ∧ e'.val < termLen en'.t.scope ∧
-          QuoteCleanIn true en' G' Δ (fun W S F => CleanTerm W S F e1 ∧ ArgsClean E { start := 0#usize, «end» := i1 } s1.start W S F) (.Ok e') ∧
-          QuoteLitIn true en' G' Δ (fun W F => LitTerm W strGate F e1 ∧ ArgsLit E { start := 0#usize, «end» := i1 } s1.start W F) (.Ok e')
-      | .inr (r0, en') => ∃ G', ReadbackPostIn true rows G1 Δ E en' G' ∧ QuoteOut r0 en' ∧
-          QuoteCleanIn true en' G' Δ (fun W S F => CleanTerm W S F e1 ∧ ArgsClean E { start := 0#usize, «end» := i1 } s1.start W S F) r0 ∧
-          QuoteLitIn true en' G' Δ (fun W F => LitTerm W strGate F e1 ∧ ArgsLit E { start := 0#usize, «end» := i1 } s1.start W F) r0 ∧
-          ∀ f, r0 = .Err f → FailureAt G' Δ en' f)
-    (h : (match s2 with
-      | .inl p =>
-        let (e2, e3) := p
-        Result.ok (core.result.Result.Ok e3, e2)
-      | .inr q => Result.ok q) = .ok (r, en')) :
-    ∃ G', ReadbackPostIn true rows G Δ en en' G' ∧ QuoteOut r en' ∧
-      QuoteCleanIn true en' G' Δ (fun W S F => CleanVal W S F (.neutral ch es)) r ∧
-      QuoteLitIn true en' G' Δ (fun W F => LitVal W strGate F (.neutral ch es)) r ∧
-      ∀ f, r = .Err f → FailureAt G' Δ en' f := by
-  cases s2 with
-  | inl q =>
-    obtain ⟨E2, e3⟩ := q
-    simp only at h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨G2, hp2, hlt, hcl2, hli2⟩ := hrec
-    exact ⟨G2, hp1.trans hp2, (fun e he => by cases he; exact hlt),
-      fun W T S F hX hT hW hP =>
-        hcl2 W T S F hX hT hW (workerQuote_member1_spine_clean hspr hp1 hs1' hi1v hcl1 hp2 hX hT hW hP),
-      fun W T F hX hT hW hL hP =>
-        hli2 W T F hX hT hW hL (workerQuote_member1_spine_lit hspr hp1 hs1' hi1v hli1 hp2 hX hT hW hL hP),
-      (fun _ he => by cases he)⟩
-  | inr q =>
-    simp only at h
-    cases Result.ok_injective h
-    obtain ⟨G2, hp2, hout, hcl2, hli2, hfa2⟩ := hrec
-    exact ⟨G2, hp1.trans hp2, hout,
-      fun W T S F hX hT hW hP =>
-        hcl2 W T S F hX hT hW (workerQuote_member1_spine_clean hspr hp1 hs1' hi1v hcl1 hp2 hX hT hW hP),
-      fun W T F hX hT hW hL hP =>
-        hli2 W T F hX hT hW hL (workerQuote_member1_spine_lit hspr hp1 hs1' hi1v hli1 hp2 hX hT hW hL hP),
-      hfa2⟩
+private theorem workerQuote_member1_head_stuck {o : Option InputId} {rows : U32 → Option env.Decl}
+    {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {sp : U32} {v f : nbe.V} {es : List CVal}
+    {ch : CHead} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ (core.result.Result U32 nbe.Fail × nbe.Engine)}
+    {q mid : Cursor pureSignature}
+    (ih : ∀ i x q out rest, calls i x q = .ok (out, rest) → quoteMemberSpec o rows i x q out rest)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (flat : LevelMapBaseOK (quoteInputTerms 1 (v, en)))
+    (hinv : Inv (worldIn true en) G Δ en) (ho : OuterOKIn true rows en)
+    (hsv : (EngineRd en).slotVal v = some (.Neutral (.Stuck f) sp))
+    (hhr : Reads (EngineRd en) .head (.Stuck f) ch) (hspr : Reads (EngineRd en) .spine sp es)
+    (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
+    (hs :
+      let m : MBody pureSignature (Fin 4) QuoteIn QuoteResult
+          ((nbe.Engine × nbe.Head × U32 × U32) ⊕ (core.result.Result U32 nbe.Fail × nbe.Engine)) :=
+        (MBody.call (In := QuoteIn) (Out := QuoteResult) 0 (en, f)).bind fun a_1 =>
+          MBody.lift
+            (let (r, tupled_args1) := a_1
+            match r with
+            | core.result.Result.Ok val => Result.ok (Sum.inl (tupled_args1, nbe.Head.Stuck f, sp, val))
+            | core.result.Result.Err _ => Result.ok (Sum.inr (r, tupled_args1)))
+      m.evalWith calls m.entry q = .ok (s, mid)) :
+    (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ ReadbackPostIn true rows G Δ en E G1 ∧
+      e1.val < termLen E.t.scope ∧ QuoteCleanIn true E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1) ∧
+      QuoteLitIn true E G1 Δ (fun W F => LitHead W strGate F ch) (.Ok e1)) ∨
+    (∃ G1 p, s = .inr p ∧ ReadbackPostIn true rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧
+      QuoteCleanIn true p.2 G1 Δ (fun W S F => CleanHead W S F ch) p.1 ∧
+      QuoteLitIn true p.2 G1 Δ (fun W F => LitHead W strGate F ch) p.1 ∧ (∀ f, p.1 = .Err f → FailureAt G1 Δ p.2 f)) := by
+  obtain ⟨⟨r1, en1⟩, after, hq, hs⟩ := bind_call_ok hs
+  obtain ⟨f0, rfl, hrf⟩ : ∃ f0, ch = .stuck f0 ∧ ReadsVal (EngineRd en) f f0 := by
+    cases hhr with
+    | stuck hrf => exact ⟨_, rfl, hrf⟩
+  have hbf : f0.Below en.d.val := by
+    cases hbh with
+    | stuck h0 => exact h0
+  have haf : (G.handles.val f).Allows Δ := by
+    obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+    obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Stuck f) sp vs hsv hsph
+    rw [hGv] at ha
+    exact LocalOrigin.join_allows_left ha
+  obtain ⟨G1, hp1, hout1, hcl1, hli1, hfa1⟩ := (ih 0 _ q (r1, en1) after hq).2 legal flat hinv ho hrf hbf haf (Knot.point_self _ _)
+  obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+  cases r1 with
+  | Err _ =>
+    cases Result.ok_injective finish
+    exact .inr ⟨G1, _, rfl, hp1, hout1, QuoteCleanIn.err, QuoteLitIn.err, hfa1⟩
+  | Ok val =>
+    cases Result.ok_injective finish
+    exact .inl ⟨G1, _, _, _, rfl, hp1, hout1 val rfl, hcl1, hli1⟩
 
 private theorem workerQuote_member1_neutral {o : Option InputId} {rows : U32 → Option env.Decl}
     {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
@@ -1829,6 +1828,8 @@ private theorem workerQuote_member1_neutral {o : Option InputId} {rows : U32 →
         cases Result.ok_injective finish
         obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_proj_ok hp1 hout1 hcl1 hli1 afterLegal nodeRun
         exact .inl ⟨G1, _, _, _, rfl, hp, hlt, hcl, hli⟩
+    | Stuck f =>
+      exact workerQuote_member1_head_stuck ih legal flat hinv ho hsv hhr hspr hbh ha hs
     | Const n l c1 =>
       dsimp only at hs
       obtain ⟨_, _, hs⟩ := bind_lift_ok hs
@@ -1860,7 +1861,28 @@ private theorem workerQuote_member1_neutral {o : Option InputId} {rows : U32 →
     have hpre := spine_args_preIn hinv hsv hspr hbel ha hp1 hs1'
     have hrec := (ih 3 _ mid s2 after hloop).2 midLegal (flat.of_mapKeep (hp1.map arcGetMutLaw)) hp1.inv hp1.outer he1 (G := G1) (iter := { start := 0#usize, «end» := i1 })
       (start := s1.start) (fun j _ hj => hpre j (by rw [← hi1v]; exact hj)) (Knot.point_self _ _)
-    exact workerQuote_member1_spine_finish hspr hp1 hs1' hi1v hcl1 hli1 hrec h
+    cases s2 with
+    | inl q =>
+      obtain ⟨E2, e3⟩ := q
+      simp only at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨G2, hp2, hlt, hcl2, hli2⟩ := hrec
+      exact ⟨G2, hp1.trans hp2, (fun e he => by cases he; exact hlt),
+        fun W T S F hX hT hW hP =>
+          hcl2 W T S F hX hT hW (workerQuote_member1_spine_clean hspr hp1 hs1' hi1v hcl1 hp2 hX hT hW hP),
+        fun W T F hX hT hW hL hP =>
+          hli2 W T F hX hT hW hL (workerQuote_member1_spine_lit hspr hp1 hs1' hi1v hli1 hp2 hX hT hW hL hP),
+        (fun _ he => by cases he)⟩
+    | inr q =>
+      simp only at h
+      cases Result.ok_injective h
+      obtain ⟨G2, hp2, hout, hcl2, hli2, hfa2⟩ := hrec
+      exact ⟨G2, hp1.trans hp2, hout,
+        fun W T S F hX hT hW hP =>
+          hcl2 W T S F hX hT hW (workerQuote_member1_spine_clean hspr hp1 hs1' hi1v hcl1 hp2 hX hT hW hP),
+        fun W T F hX hT hW hL hP =>
+          hli2 W T F hX hT hW hL (workerQuote_member1_spine_lit hspr hp1 hs1' hi1v hli1 hp2 hX hT hW hL hP),
+        hfa2⟩
   · obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
     cases Result.ok_injective h
     exact ⟨G1, hp1, hout1, fun W T S F hX hT hW hP => hcl1 W T S F hX hT hW hP.1,
@@ -2041,7 +2063,7 @@ theorem workerTypesAgree_readbackP {o : Option InputId} {rows : U32 → Option e
   obtain ⟨⟨result, mid⟩, after, convRun, run⟩ := body_bind_ok run
   obtain ⟨a, rx, bx, ax⟩ := vx
   obtain ⟨b, ry, by', ay⟩ := vy
-  obtain ⟨G₁, corePost, converted⟩ := Knot.engine_conv_types_soundP (engineWorld en) o q legal
+  obtain ⟨G₁, corePost, converted⟩ := Knot.engine_conv_entry_soundP (engineWorld en) o q legal
     inv rx ry bx by' ax ay (bodyAt_of convRun)
   have frame := ReadbackPostIn.of_engine (outer.toIn true) corePost
   obtain ⟨_, cut⟩ := body_prefix _ _ convRun

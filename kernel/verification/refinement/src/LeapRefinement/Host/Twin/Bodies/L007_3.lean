@@ -4,7 +4,7 @@ module
 public import LeapRefinement.Host.Twin.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Twin.Bodies.L001_4
-public import LeapRefinement.Host.Twin.Bodies.L003_3
+public import LeapRefinement.Host.Twin.Bodies.L003_4
 public import LeapRefinement.Host.Twin.Bodies.L003_6
 public import LeapRefinement.Host.Twin.Bodies.L004_5
 public import LeapRefinement.Host.Twin.Bodies.L005_5

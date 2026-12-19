@@ -10,12 +10,12 @@ public import LeapRefinement.Host.Twin.Same.L001_8
 public import LeapRefinement.Host.Twin.Same.L002_4
 public import LeapRefinement.Host.Twin.Same.L002_5
 public import LeapRefinement.Host.Twin.Same.L002_6
-public import LeapRefinement.Host.Twin.Same.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.same_node
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.seal_shared
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.view_node
@@ -27,5 +27,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.synthetic.known
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.max
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.succ
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Universes.imax
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_6

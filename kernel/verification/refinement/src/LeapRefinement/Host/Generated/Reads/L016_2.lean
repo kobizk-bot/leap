@@ -6,12 +6,14 @@ public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Generated.Reads.L003_6
 public import LeapRefinement.Host.Generated.Reads.L005_6
 public import LeapRefinement.Host.Generated.Reads.L012_0
+public import LeapRefinement.Host.Generated.Reads.L015_0
 public import LeapRefinement.Host.Generated.Reads.L015_1
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016_2 Kernel.parse.Input.check_dependencies_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016_2 Kernel.parse.Input.check_dependencies_monotonic_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016_2 Kernel.parse.Input.check_string_literals
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016_2 Kernel.parse.Input.check_uninterpreted_expr

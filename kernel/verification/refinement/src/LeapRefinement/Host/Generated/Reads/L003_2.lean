@@ -13,6 +13,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.nbe.Engine.infer_compound_loop1_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.nbe.Engine.literal
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.nbe.Engine.never_zero
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.nbe.Engine.positive_under
@@ -24,5 +25,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.nb
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.nbe.View.quot_family_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.nbe.View.quot_family_loop1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.nbe.View.str_literal
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_2 Kernel.nbe.View.view_node.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_2

@@ -7,12 +7,14 @@ public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L003_6
 public import LeapRefinement.Host.Twin.Same.L005_6
 public import LeapRefinement.Host.Twin.Same.L012_0
+public import LeapRefinement.Host.Twin.Same.L015_0
 public import LeapRefinement.Host.Twin.Same.L015_1
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.parse.Input.check_dependencies_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.parse.Input.check_dependencies_monotonic_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.parse.Input.check_string_literals
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_2 Kernel.parse.Input.check_uninterpreted_expr
