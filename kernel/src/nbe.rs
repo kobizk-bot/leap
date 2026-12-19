@@ -227,8 +227,10 @@ enum Head {
     /// A local of the term-level interface; an index into `Store::locals`.
     Local(u32),
     /// A stuck projection `s.i` out of structure `n` (whose receiver `s` may be
-    /// a neutral or a string literal).
+    /// a neutral or a non-neutral value).
     Proj(Name, u32, V),
+    /// A non-function value (`Sort`, `Pi`, `Nat`, `Str`) applied to a non-empty spine.
+    Stuck(V),
     Const(Name, List, Class),
 }
 
@@ -294,6 +296,7 @@ fn head_hash(head: Head) -> u64 {
         Head::Local(id) => (pack(2, id), 0),
         Head::Proj(n, i, s) => (pack(3, n), pack(i, s.0)),
         Head::Const(n, l, _) => (pack(4, n), u64::from(l.0)),
+        Head::Stuck(f) => (pack(5, f.0), 0),
     };
     (a.wrapping_mul(K) ^ b).wrapping_mul(K)
 }
@@ -2360,6 +2363,7 @@ impl<'a> Engine<'a> {
             Head::Var(level, ty) => self.fresh(level, ty),
             Head::Local(id) => self.s.locals[id as usize].head,
             Head::Proj(n, i, s) => self.neutral_proj(s, n, i),
+            Head::Stuck(f) => f,
             Head::Const(n, l, _) => self.constant(n, l),
         }
     }
@@ -3418,20 +3422,11 @@ impl<'a> Engine<'a> {
     fn apply(&mut self, f: V, a: V) -> Result<V> {
         match self.view().val(f) {
             Val::Lam(_, env, body) => self.eval_under_args(env, &[a], body),
-            Val::Neutral(Head::Const(n, _, Class::Constructor), 0)
-                if Some(n) == self.known.nat_succ && self.view().nat_value(a).is_some() =>
-            {
-                let n = self.view().nat_value(a).unwrap() + BigUint::one();
-                if numeral_bytes(&n) <= self.config.nat_max_size {
-                    return Ok(self.nat(n));
-                }
-                Ok(self.neutral_apply(f, a))
-            }
             Val::Neutral(head, sp) => Ok(self.neutral_apply_slice(head, sp, &[a])),
-            _ => Err(self.diagnostic(DiagnosticKind::FunExpected {
-                expr: DiagnosticExpr::Application(f, a),
-                error: "application of a non-function".into(),
-            })),
+            Val::Sort(_) | Val::Pi(..) | Val::Nat(_) | Val::Str(_) => {
+                Ok(self.neutral_apply_head(Head::Stuck(f), &[a]))
+            }
+            Val::Unused | Val::LamType(..) => Err(self.fail_str("application of an internal value")),
         }
     }
 
@@ -3468,15 +3463,6 @@ impl<'a> Engine<'a> {
             if fp.kind() == PackedKind::Const {
                 let h = self.eval_const_head(env, first_f, fp);
                 let a = self.eval(env, first_a)?;
-                if let Head::Const(n, _, Class::Constructor) = h
-                    && Some(n) == self.known.nat_succ
-                    && let Some(num) = self.view().nat_value(a)
-                {
-                    let next = num + BigUint::one();
-                    if numeral_bytes(&next) <= self.config.nat_max_size {
-                        return Ok(self.nat(next));
-                    }
-                }
                 return Ok(self.neutral_apply_head(h, &[a]));
             }
             let f = self.eval(env, first_f)?;
@@ -3490,31 +3476,7 @@ impl<'a> Engine<'a> {
         let (head, hp, args) = self.view().peel_apps_from(f2, 2, &mut buf, &mut spill);
         if hp.kind() == PackedKind::Const {
             let h = self.eval_const_head(env, head, hp);
-            let Head::Const(n, _, class) = h else {
-                unreachable!()
-            };
             let mut i = args.len();
-            if class == Class::Constructor && Some(n) == self.known.nat_succ && i > 0 {
-                i -= 1;
-                let a = self.eval(env, args[i])?;
-                let next_num = self.view().nat_value(a).map(|num| num + BigUint::one());
-                if let Some(next_num) = next_num && numeral_bytes(&next_num) <= self.config.nat_max_size {
-                    let mut f = self.nat(next_num);
-                    while i > 0 {
-                        i -= 1;
-                        let a = self.eval(env, args[i])?;
-                        f = self.apply(f, a)?;
-                    }
-                    return Ok(f);
-                }
-                let mut vals = SmallVec::<[V; SPINE]>::with_capacity(i + 1);
-                vals.push(a);
-                while i > 0 {
-                    i -= 1;
-                    vals.push(self.eval(env, args[i])?);
-                }
-                return Ok(self.neutral_apply_head(h, &vals));
-            }
             if i <= 4 {
                 let mut vals = [UNUSED; 4];
                 let mut k = 0;
@@ -3559,27 +3521,6 @@ impl<'a> Engine<'a> {
                     }
                 }
                 Val::Neutral(h, sp) => {
-                    if sp == 0
-                        && let Head::Const(n, _, Class::Constructor) = h
-                        && Some(n) == self.known.nat_succ
-                    {
-                        i -= 1;
-                        let a = self.eval(env, args[i])?;
-                        if let Some(num) = self.view().nat_value(a) {
-                            let n = num + BigUint::one();
-                            if numeral_bytes(&n) <= self.config.nat_max_size {
-                                f = self.nat(n);
-                                continue;
-                            }
-                        }
-                        let mut vals = SmallVec::<[V; SPINE]>::with_capacity(i + 1);
-                        vals.push(a);
-                        while i > 0 {
-                            i -= 1;
-                            vals.push(self.eval(env, args[i])?);
-                        }
-                        return Ok(self.neutral_apply_head(h, &vals));
-                    }
                     if i <= 4 {
                         let mut vals = [UNUSED; 4];
                         let mut k = 0;
@@ -3687,19 +3628,10 @@ impl<'a> Engine<'a> {
                     f = self.eval_under_args(env, &args[start..i], cur_body)?;
                 }
                 Val::Neutral(head, sp) => {
-                    if sp == 0
-                        && let Head::Const(n, _, Class::Constructor) = head
-                        && Some(n) == self.known.nat_succ
-                        && self.view().nat_value(args[i]).is_some()
-                    {
-                        let n = self.view().nat_value(args[i]).unwrap() + BigUint::one();
-                        if numeral_bytes(&n) <= self.config.nat_max_size {
-                            f = self.nat(n);
-                            i += 1;
-                            continue;
-                        }
-                    }
                     return Ok(self.neutral_apply_slice(head, sp, &args[i..]));
+                }
+                Val::Sort(_) | Val::Pi(..) | Val::Nat(_) | Val::Str(_) => {
+                    return Ok(self.neutral_apply_head(Head::Stuck(f), &args[i..]));
                 }
                 _ => {
                     f = self.apply(f, args[i])?;
@@ -3718,19 +3650,27 @@ impl<'a> Engine<'a> {
         self.apply_many(f, &args)
     }
 
-    fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
+    /// Extract field `i` of structure `n` from `s` when `s` is a saturated constructor
+    /// application (or an expandable string literal). Returns `Ok(None)` when no field
+    /// is selected; when `check_opaque` is set (demanded reduction), looks up opaque
+    /// constant heads so undeclared receivers raise `UnknownConstant`.
+    fn try_project(&mut self, s: V, n: Name, i: u32, check_opaque: bool) -> Result<Option<V>> {
         let s = match self.view().val(s) {
             Val::Str(_) => {
                 let Some(c) = self.string_constructor(s)? else {
-                    return Ok(self.neutral_proj(s, n, i));
+                    return Ok(None);
                 };
                 self.whnf(c)?
             }
             _ => s,
         };
         let Val::Neutral(head, sp) = self.view().val(s) else {
-            return Err(self.projection_error(s, n, i, "projection of a non-structure value"));
+            return Ok(None);
         };
+        if check_opaque && let Head::Const(c, _, Class::Opaque) = head {
+            self.decl(c)?;
+            return Ok(None);
+        }
         if let Head::Const(c, _, Class::Constructor) = head
             && let Kind::Constructor { induct, params, fields } = self.decl(c)?.kind
             && induct == n
@@ -3744,9 +3684,16 @@ impl<'a> Engine<'a> {
                 let ty = self.checked_type(s)?;
                 self.projection_type(s, ty, n, i, true)?;
             }
-            return Ok(self.view().args(sp)[params + i as usize]);
+            return Ok(Some(self.view().args(sp)[params + i as usize]));
         }
-        Ok(self.neutral_proj(s, n, i))
+        Ok(None)
+    }
+
+    fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
+        match self.try_project(s, n, i, false)? {
+            Some(field) => Ok(field),
+            None => Ok(self.neutral_proj(s, n, i)),
+        }
     }
 
     /// Whether inductive `n`'s declared result level is positive at every
@@ -3987,12 +3934,14 @@ impl<'a> Engine<'a> {
             }
             break None;
         };
-        // A fitting numeral has fitting suffixes. A stuck tail also leaves
-        // every enclosing successor neutral. Only publish after the scan,
-        // so an error or probe abort cannot skip a later size check.
-        while let Some(node) = pending.pop() {
-            if self.s.vals[node.0 as usize].red == NONE {
-                self.s.vals[node.0 as usize].red = STUCK;
+        // A stuck tail leaves every enclosing successor neutral. Only publish
+        // after the scan, so an error or probe abort cannot skip a later size
+        // check, and a fitting numeral can still reduce to its literal in `step`.
+        if number.is_none() {
+            while let Some(node) = pending.pop() {
+                if self.s.vals[node.0 as usize].red == NONE {
+                    self.s.vals[node.0 as usize].red = STUCK;
+                }
             }
         }
         Ok(number)
@@ -4133,23 +4082,17 @@ impl<'a> Engine<'a> {
             },
             Head::Proj(n, i, s) => {
                 let s_red = en.whnf(s)?;
-                if s_red == s && !matches!(en.view().val(s_red), Val::Str(_)) {
-                    return Ok(None);
+                match en.try_project(s_red, n, i, true)? {
+                    Some(field) => en.apply_spine(field, sp).map(Some),
+                    None => Ok(None),
                 }
-                let p = en.project(s_red, n, i)?;
-                if sp == 0 && p == v {
-                    return Ok(None);
-                }
-                let r = en.apply_spine(p, sp)?;
-                Ok((r != v).then_some(r))
             }
-            // Eager evaluation leaves an oversized successor neutral. Its
-            // size matters only when reduction actually demands the term.
+            // Fold a unary `Nat.succ` over any closed numeral (literal, `Nat.zero`,
+            // or definition/let reducing to one), checking `nat_max_size`.
             Head::Const(n, _, Class::Constructor)
                 if Some(n) == en.known.nat_succ && en.view().spine_len(sp) == 1 =>
             {
-                en.nat_from_whnf(v)?;
-                Ok(None)
+                Ok(en.nat_from_whnf(v)?.map(|num| en.nat(num)))
             }
             Head::Const(n, levels, Class::Definition) => en.unfold(n, levels, sp, whnf),
             Head::Const(n, levels, Class::Recursor) => en.iota(n, levels, sp),
@@ -4249,7 +4192,7 @@ impl<'a> Engine<'a> {
                 }
                 Val::Neutral(head, sp) => {
                     todo.push((v, true));
-                    if let Head::Proj(_, _, s) = head {
+                    if let Head::Proj(_, _, s) | Head::Stuck(s) = head {
                         todo.push((s, false));
                     }
                     self.view().push_spine_args(sp, &mut todo);
@@ -4966,6 +4909,7 @@ impl<'a> Engine<'a> {
                 let st = self.value_type(s)?;
                 self.projection_type(s, st, n, i, false)
             }
+            Head::Stuck(f) => self.value_type(f),
             Head::Const(n, levels, _) => self.const_type(n, levels),
         }
     }
@@ -5055,6 +4999,7 @@ impl<'a> Engine<'a> {
                 let st = self.checked_type(s)?;
                 return self.projection_type(s, st, n, i, true);
             }
+            Head::Stuck(f) => return self.checked_type(f),
             _ => {}
         }
         self.head_type(h)
@@ -5893,7 +5838,24 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Match stock `whnf_core(..., cheap_proj = true)`'s lookup of opaque
+    /// constant heads under a demanded projection.
+    fn check_proj_opaque(&mut self, v: V) -> Result<()> {
+        let Val::Neutral(Head::Proj(_, _, mut s), _) = self.view().val(v) else {
+            return Ok(());
+        };
+        while let Val::Neutral(Head::Proj(_, _, next), _) = self.view().val(s) {
+            s = next;
+        }
+        if let Val::Neutral(Head::Const(c, _, Class::Opaque), _) = self.view().val(s) {
+            self.decl(c)?;
+        }
+        Ok(())
+    }
+
     fn conv_step(&mut self, x: V, y: V) -> Result<Step> {
+        self.check_proj_opaque(x)?;
+        self.check_proj_opaque(y)?;
         match (self.view().val(x), self.view().val(y)) {
             (Val::Sort(a), Val::Sort(b)) => return Ok(Step::Done(self.level_eq(a, b))),
             (Val::Nat(a), Val::Nat(b)) => {
@@ -5923,23 +5885,13 @@ impl<'a> Engine<'a> {
         }
         let neutrals =
             matches!(self.view().val(x), Val::Neutral(..)) && matches!(self.view().val(y), Val::Neutral(..));
-        if neutrals && !self.view().reducible(x) {
-            if self.same_head(x, y) && self.conv_spines(x, y)? {
-                return Ok(Step::Done(true));
-            }
-            if let (
-                Val::Neutral(Head::Proj(nx, ix, sx), spx),
-                Val::Neutral(Head::Proj(ny, iy, sy), spy),
-            ) = (self.view().val(x), self.view().val(y))
-                && nx == ny
-                && ix == iy
-                && sx != sy
-                && self.view().spine_len(spx) == self.view().spine_len(spy)
-                && self.conv(sx, sy)?
-                && self.conv_spines(x, y)?
-            {
-                return Ok(Step::Done(true));
-            }
+        if neutrals
+            && !self.view().reducible(x)
+            && !matches!(self.view().val(x), Val::Neutral(Head::Stuck(_) | Head::Proj(..), _))
+            && self.same_head(x, y)
+            && self.conv_spines(x, y)?
+        {
+            return Ok(Step::Done(true));
         }
         if self.view().reducible(x) || self.view().reducible(y) {
             return self.conv_delta(x, y);
@@ -6054,6 +6006,11 @@ impl<'a> Engine<'a> {
                 match (hx, hy) {
                     (Head::Proj(nx, ix, rx), Head::Proj(ny, iy, ry)) => {
                         if nx != ny || ix != iy || !self.congruent(rx, ry, budget)? {
+                            return Ok(false);
+                        }
+                    }
+                    (Head::Stuck(fx), Head::Stuck(fy)) => {
+                        if !self.congruent(fx, fy, budget)? {
                             return Ok(false);
                         }
                     }
@@ -6207,6 +6164,9 @@ impl<'a> Engine<'a> {
         {
             return Ok(Step::Next(x, r));
         }
+        if let Some(r) = self.proof_irrelevant(x, y)? {
+            return Ok(Step::Done(r));
+        }
         // Equally headed definitions: compare the arguments first, as equal
         // arguments make equal applications. Arguments of the same structure
         // are found without reducing them; regular definitions, which may be
@@ -6220,9 +6180,6 @@ impl<'a> Engine<'a> {
             && (self.congruent(x, y, &mut budget)? || self.probe_spines(x, y)?)
         {
             return Ok(Step::Done(true));
-        }
-        if let Some(r) = self.proof_irrelevant(x, y)? {
-            return Ok(Step::Done(r));
         }
         if self.view().is_eliminator(x)
             && let Some(r) = self.step(x, false)?
@@ -6290,6 +6247,34 @@ impl<'a> Engine<'a> {
         if let Some(r) = self.proof_irrelevant(x, y)? {
             return Ok(Step::Done(r));
         }
+        if matches!(self.view().val(x), Val::Neutral(Head::Proj(..), _))
+            && matches!(self.view().val(y), Val::Neutral(Head::Proj(..), _))
+        {
+            if self.same_head(x, y) && self.conv_spines(x, y)? {
+                return Ok(Step::Done(true));
+            }
+            if let (
+                Val::Neutral(Head::Proj(nx, ix, sx), spx),
+                Val::Neutral(Head::Proj(ny, iy, sy), spy),
+            ) = (self.view().val(x), self.view().val(y))
+                && nx == ny
+                && ix == iy
+                && sx != sy
+                && self.view().spine_len(spx) == self.view().spine_len(spy)
+                && self.conv(sx, sy)?
+                && self.conv_spines(x, y)?
+            {
+                return Ok(Step::Done(true));
+            }
+        }
+        if let (Val::Neutral(Head::Stuck(fx), spx), Val::Neutral(Head::Stuck(fy), spy)) =
+            (self.view().val(x), self.view().val(y))
+            && self.view().spine_len(spx) == self.view().spine_len(spy)
+            && self.conv(fx, fy)?
+            && self.conv_spines(x, y)?
+        {
+            return Ok(Step::Done(true));
+        }
         match (self.view().val(x), self.view().val(y)) {
             (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
             (Val::Lam(..), Val::Neutral(..)) => return self.conv_eta(x, y).map(Step::Done),
@@ -6324,15 +6309,14 @@ impl<'a> Engine<'a> {
 
     /// `Some(verdict)` when `x` is a proof: proofs of the same proposition are equal.
     fn proof_irrelevant(&mut self, x: V, y: V) -> Result<Option<bool>> {
-        if self.view().is_type_or_literal(x)
-            || self.view().is_type_or_literal(y)
-            || self.static_proof(x)? == Some(false)
-            || self.static_proof(y)? == Some(false)
-        {
+        if self.view().is_type_or_literal(x) || self.static_proof(x)? == Some(false) {
             return Ok(None);
         }
         let tx = self.value_type(x)?;
         if !self.is_prop_type(tx)? {
+            return Ok(None);
+        }
+        if self.view().is_type_or_literal(y) || self.static_proof(y)? == Some(false) {
             return Ok(None);
         }
         let ty = self.value_type(y)?;
@@ -6578,9 +6562,16 @@ impl<'a> Engine<'a> {
     /// Eta for structures: a constructor application `y` against any `x` of
     /// the same structure type.
     fn conv_structure_eta(&mut self, x: V, y: V) -> Result<bool> {
-        let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(y) else {
+        let Val::Neutral(Head::Const(c, _, class), sp) = self.view().val(y) else {
             return Ok(false);
         };
+        if class == Class::Opaque {
+            self.decl(c)?;
+            return Ok(false);
+        }
+        if class != Class::Constructor {
+            return Ok(false);
+        }
         if self.view().is_type(x) {
             return Ok(false);
         }
@@ -6686,6 +6677,7 @@ impl<'a> Engine<'a> {
                         let se = en.quote(s)?;
                         en.t.node(Node::Proj(n, i, se))
                     }
+                    Head::Stuck(f) => en.quote(f)?,
                     Head::Const(n, l, _) => {
                         let mut levels = en.view().levels(l).to_vec();
                         for i in 0..levels.len() {

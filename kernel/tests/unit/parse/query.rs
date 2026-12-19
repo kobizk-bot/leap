@@ -102,4 +102,259 @@ mod tests {
         assert!(input.whnf_under(vec![u, u], type0, 0).is_err());
         assert!(input.is_def_eq_under(vec![u, u], type0, type0, 0).is_err());
     }
+
+    #[test]
+    fn whnf_and_def_eq_match_stock_on_nat_succ_stuck_apps_projs_and_unbound() {
+        use crate::declaration::{Constructor, Inductive, InductiveBlock};
+        use crate::error::KernelException;
+        use crate::term::universe_args;
+
+        let mut k = Input::new(NonZeroUsize::MIN);
+        let z = k.level(crate::level_ast::Univ::Zero);
+        let u = k.level(crate::level_ast::Univ::Succ(z));
+        let tp = k.node(Node::Sort(u));
+        let prop = k.node(Node::Sort(z));
+        let nm = k.str_name(0, "Nat");
+        let zero_nm = k.str_name(nm, "zero");
+        let succ_nm = k.str_name(nm, "succ");
+        let box_nm = k.str_name(0, "Box");
+        let box_mk_nm = k.str_name(box_nm, "mk");
+        let def_nm = k.str_name(0, "sampleBound");
+        let p_nm = k.str_name(0, "P");
+        let p1_nm = k.str_name(0, "p1");
+        let p2_nm = k.str_name(0, "p2");
+        let f_nm = k.str_name(0, "opaqueF");
+        let pair_nm = k.str_name(0, "Pair");
+        let pair_mk_nm = k.str_name(pair_nm, "mk");
+        let missing_nm = k.str_name(0, "unbound");
+        let sig = |name, ty| Signature { name, params: vec![], ty };
+        let c = |name| Node::Const(name, universe_args(&[]));
+        let nat = k.node(c(nm));
+        let nat_to_nat = k.node(Node::Pi(nat, nat));
+        let ct = |name, ty, fields| Constructor { signature: sig(name, ty), fields, unsafe_: false };
+        k.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: sig(nm, tp),
+                indices: 0,
+                constructors: vec![ct(zero_nm, nat, 0), ct(succ_nm, nat_to_nat, 1)],
+                unsafe_: false,
+            }],
+        }))
+        .unwrap();
+        let box_ty = k.node(c(box_nm));
+        let box_mk_ty = k.node(Node::Pi(nat, box_ty));
+        k.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: sig(box_nm, tp),
+                indices: 0,
+                constructors: vec![ct(box_mk_nm, box_mk_ty, 1)],
+                unsafe_: false,
+            }],
+        }))
+        .unwrap();
+        let lit0 = k.node(Node::Nat(std::sync::Arc::new(0u32.into())));
+        let lit1 = k.node(Node::Nat(std::sync::Arc::new(1u32.into())));
+        let lit3 = k.node(Node::Nat(std::sync::Arc::new(3u32.into())));
+        let lit4 = k.node(Node::Nat(std::sync::Arc::new(4u32.into())));
+        k.declare(Declaration::Definition {
+            signature: sig(def_nm, nat),
+            value: lit3,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        })
+        .unwrap();
+        k.declare(Declaration::Axiom { signature: sig(p_nm, prop), unsafe_: false }).unwrap();
+        let p_ty = k.node(c(p_nm));
+        k.declare(Declaration::Axiom { signature: sig(p1_nm, p_ty), unsafe_: false }).unwrap();
+        k.declare(Declaration::Axiom { signature: sig(p2_nm, p_ty), unsafe_: false }).unwrap();
+        k.declare(Declaration::Axiom { signature: sig(f_nm, nat_to_nat), unsafe_: false }).unwrap();
+        let pair_ty = k.node(c(pair_nm));
+        let pair_mk_inner = k.node(Node::Pi(nat, pair_ty));
+        let pair_mk_ty = k.node(Node::Pi(nat, pair_mk_inner));
+        k.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: sig(pair_nm, tp),
+                indices: 0,
+                constructors: vec![ct(pair_mk_nm, pair_mk_ty, 2)],
+                unsafe_: false,
+            }],
+        }))
+        .unwrap();
+
+        let def_e = k.node(c(def_nm));
+        let unb = k.node(c(missing_nm));
+        let zero = k.node(c(zero_nm));
+        let succ = k.node(c(succ_nm));
+        let box_mk = k.node(c(box_mk_nm));
+        let pair_mk = k.node(c(pair_mk_nm));
+        let opaque_f = k.node(c(f_nm));
+        let p1 = k.node(c(p1_nm));
+        let p2 = k.node(c(p2_nm));
+        let b0 = k.node(Node::Bound(0));
+
+        // 1. Nat.succ reduction in whnf_under (def, Nat.zero, literal, let local, non-let local, multi-arg)
+        let succ_def = k.node(Node::App(succ, def_e));
+        assert_eq!(k.whnf_under(vec![], succ_def, 0).unwrap(), lit4);
+        let succ_zero = k.node(Node::App(succ, zero));
+        assert_eq!(k.whnf_under(vec![], succ_zero, 0).unwrap(), lit1);
+        let succ_lit3 = k.node(Node::App(succ, lit3));
+        assert_eq!(k.whnf_under(vec![], succ_lit3, 0).unwrap(), lit4);
+        let succ_b0 = k.node(Node::App(succ, b0));
+        let succ_let = k.node(Node::Let(nat, lit3, succ_b0));
+        let lam_lit4 = k.node(Node::Lam(nat, lit4));
+        assert_eq!(k.whnf_under(vec![], succ_let, 1).unwrap(), lam_lit4);
+        let succ_param = k.node(Node::Lam(nat, succ_b0));
+        assert_eq!(k.whnf_under(vec![], succ_param, 1).unwrap(), succ_param);
+        let lam_const3 = k.node(Node::Lam(nat, lit3));
+        let beta_const3 = k.node(Node::App(lam_const3, b0));
+        let succ_beta_const3 = k.node(Node::App(succ, beta_const3));
+        let succ_beta_param = k.node(Node::Lam(nat, succ_beta_const3));
+        assert_eq!(k.whnf_under(vec![], succ_beta_param, 1).unwrap(), lam_lit4);
+        // Multi-arg `Nat.succ 3 Nat.zero` behind an outer `let` (bypasses `is_whnf`),
+        // beta-applied `Nat.succ 3`, and well-typed `(fun x => f x) (Nat.succ 3)` / `let x := Nat.succ 3; f x`
+        // all preserve `Nat.succ 3` until demanded by `whnf`, matching stock Lean.
+        let succ3_0 = k.node(Node::App(succ_lit3, zero));
+        let let_succ3_0 = k.node(Node::Let(nat, succ3_0, b0));
+        assert_eq!(k.whnf_under(vec![], let_succ3_0, 0).unwrap(), succ3_0);
+        let b0_zero = k.node(Node::App(b0, zero));
+        let lam_b0_zero = k.node(Node::Lam(nat, b0_zero));
+        let beta_succ3_0 = k.node(Node::App(lam_b0_zero, succ_lit3));
+        assert_eq!(k.whnf_under(vec![], beta_succ3_0, 0).unwrap(), succ3_0);
+        let f_succ3 = k.node(Node::App(opaque_f, succ_lit3));
+        let f_b0 = k.node(Node::App(opaque_f, b0));
+        let lam_f_b0 = k.node(Node::Lam(nat, f_b0));
+        let beta_f_succ3 = k.node(Node::App(lam_f_b0, succ_lit3));
+        assert_eq!(k.whnf_under(vec![], beta_f_succ3, 0).unwrap(), f_succ3);
+        let let_f_succ3 = k.node(Node::Let(nat, succ_lit3, f_b0));
+        assert_eq!(k.whnf_under(vec![], let_f_succ3, 0).unwrap(), f_succ3);
+        assert_eq!(k.whnf_under(vec![], f_succ3, 0).unwrap(), f_succ3);
+
+        // 2. Stuck non-function applications and lazy/demanded projections in whnf_under
+        let def_0 = k.node(Node::App(def_e, zero));
+        let lit3_0 = k.node(Node::App(lit3, zero));
+        assert_eq!(k.whnf_under(vec![], def_0, 0).unwrap(), lit3_0);
+        let prop_0 = k.node(Node::App(prop, zero));
+        assert_eq!(k.whnf_under(vec![], prop_0, 0).unwrap(), prop_0);
+
+        let proj_unb = k.node(Node::Proj(box_nm, 0, unb));
+        let proj_def = k.node(Node::Proj(box_nm, 0, def_e));
+        let proj_lit3 = k.node(Node::Proj(box_nm, 0, lit3));
+        let box_mk_def = k.node(Node::App(box_mk, def_e));
+        let proj_box_def = k.node(Node::Proj(box_nm, 0, box_mk_def));
+        let let_unused_proj = k.node(Node::Let(nat, proj_unb, lit3));
+        assert_eq!(k.whnf_under(vec![], let_unused_proj, 0).unwrap(), lit3);
+        let beta_unused_proj = k.node(Node::App(lam_const3, proj_unb));
+        assert_eq!(k.whnf_under(vec![], beta_unused_proj, 0).unwrap(), lit3);
+        let err = k.whnf_under(vec![], proj_unb, 0).unwrap_err();
+        assert!(matches!(err.exception(), KernelException::UnknownConstant { name } if *name == missing_nm), "{err:?}");
+        // No field selected -> retains original receiver `sampleBound`, not `3`.
+        assert_eq!(k.whnf_under(vec![], proj_def, 0).unwrap(), proj_def);
+        assert_eq!(k.whnf_under(vec![], proj_lit3, 0).unwrap(), proj_lit3);
+        assert_eq!(k.whnf_under(vec![], proj_box_def, 0).unwrap(), lit3);
+
+        // 3. is_def_eq_under with undeclared constant
+        for t in [zero, lit3, def_e, prop] {
+            let e1 = k.is_def_eq_under(vec![], t, unb, 0).unwrap_err();
+            assert!(matches!(e1.exception(), KernelException::UnknownConstant { name } if *name == missing_nm), "{e1:?}");
+            let e2 = k.is_def_eq_under(vec![], unb, t, 0).unwrap_err();
+            assert!(matches!(e2.exception(), KernelException::UnknownConstant { name } if *name == missing_nm), "{e2:?}");
+        }
+        assert!(k.is_def_eq_under(vec![], unb, unb, 0).unwrap());
+        let unb_0 = k.node(Node::App(unb, zero));
+        assert!(matches!(
+            k.is_def_eq_under(vec![], zero, unb_0, 0).unwrap_err().exception(),
+            KernelException::UnknownConstant { name } if *name == missing_nm
+        ));
+        let succ_unb = k.node(Node::App(succ, unb));
+        assert!(!k.is_def_eq_under(vec![], zero, succ_unb, 0).unwrap());
+        assert!(!k.is_def_eq_under(vec![], succ_unb, zero, 0).unwrap());
+        assert!(k.is_def_eq_under(vec![], proj_unb, proj_unb, 0).unwrap());
+        for (a, b) in [(proj_unb, proj_lit3), (proj_lit3, proj_unb), (proj_unb, prop), (prop, proj_unb)] {
+            let e = k.is_def_eq_under(vec![], a, b, 0).unwrap_err();
+            assert!(matches!(e.exception(), KernelException::UnknownConstant { name } if *name == missing_nm), "{e:?}");
+        }
+
+        // 4. is_def_eq_under left-inference order & asymmetry on malformed apps and projections
+        assert!(k.is_def_eq_under(vec![], lit3_0, lit3_0, 0).unwrap());
+        assert!(k.is_def_eq_under(vec![], def_0, def_0, 0).unwrap());
+        assert!(k.is_def_eq_under(vec![], proj_def, proj_def, 0).unwrap());
+        let let_lit3_0 = k.node(Node::Let(nat, lit3, b0_zero));
+        let lit3_0_under = k.node(Node::Let(nat, lit3, lit3_0));
+        assert!(k.is_def_eq_under(vec![], let_lit3_0, lit3_0_under, 1).unwrap());
+        assert!(k.is_def_eq_under(vec![], lit3_0_under, let_lit3_0, 1).unwrap());
+
+        let lit3_def = k.node(Node::App(lit3, def_e));
+        let lit3_lit3 = k.node(Node::App(lit3, lit3));
+        let def_lit0 = k.node(Node::App(def_e, lit0));
+        let lit4_0 = k.node(Node::App(lit4, zero));
+        for (a, b, expected_expr) in [
+            (def_0, lit3_0, def_0),
+            (lit3_0, def_0, lit3_0),
+            (def_0, prop, def_0),
+            (lit3_0, prop, lit3_0),
+            (lit3_def, lit3_lit3, lit3_def),
+            (lit3_lit3, lit3_def, lit3_lit3),
+            (def_0, def_lit0, def_0),
+            (def_lit0, def_0, def_lit0),
+            (succ3_0, lit4_0, succ3_0),
+            (lit4_0, succ3_0, lit4_0),
+        ] {
+            let e = k.is_def_eq_under(vec![], a, b, 0).unwrap_err();
+            assert!(
+                matches!(e.exception(), KernelException::FunExpected { expr, .. } if *expr == expected_expr),
+                "expected FunExpected({expected_expr}), got {e:?}"
+            );
+        }
+        assert!(!k.is_def_eq_under(vec![], prop, def_0, 0).unwrap());
+        assert!(!k.is_def_eq_under(vec![], prop, lit3_0, 0).unwrap());
+        assert!(!k.is_def_eq_under(vec![], zero, def_0, 0).unwrap());
+
+        let proj_zero = k.node(Node::Proj(box_nm, 0, zero));
+        let proj_lit0 = k.node(Node::Proj(box_nm, 0, lit0));
+        let proj_zero_app0 = k.node(Node::App(proj_zero, zero));
+        let proj_zero_applit0 = k.node(Node::App(proj_zero, lit0));
+        for (a, b, expected_proj) in [
+            (proj_def, proj_lit3, proj_def),
+            (proj_lit3, proj_def, proj_lit3),
+            (proj_def, prop, proj_def),
+            (proj_lit3, prop, proj_lit3),
+            (proj_zero, proj_lit0, proj_zero),
+            (proj_lit0, proj_zero, proj_lit0),
+            (proj_zero_app0, proj_zero_applit0, proj_zero),
+        ] {
+            let e = k.is_def_eq_under(vec![], a, b, 0).unwrap_err();
+            assert!(
+                matches!(e.exception(), KernelException::InvalidProj { proj, .. } if *proj == expected_proj),
+                "expected InvalidProj({expected_proj}), got {e:?}"
+            );
+        }
+        assert!(!k.is_def_eq_under(vec![], prop, proj_def, 0).unwrap());
+        assert!(!k.is_def_eq_under(vec![], prop, proj_lit3, 0).unwrap());
+
+        // 5. Actual proof on the left still works cleanly under reordered proof_irrelevant
+        assert!(k.is_def_eq_under(vec![], p1, p2, 0).unwrap());
+        assert!(!k.is_def_eq_under(vec![], p1, prop, 0).unwrap());
+        assert!(!k.is_def_eq_under(vec![], p1, zero, 0).unwrap());
+
+        // 6. Documented ill-typed projection deviations (pinned to Leap's current saturated-constructor rule):
+        // under-applied / over-applied constructor projections remain stuck instead of projecting out-of-arity spines.
+        let under_pair = k.node(Node::App(pair_mk, lit3));
+        let proj_under_pair = k.node(Node::Proj(pair_nm, 0, under_pair));
+        assert_eq!(k.whnf_under(vec![], proj_under_pair, 0).unwrap(), proj_under_pair);
+        assert!(!k.is_def_eq_under(vec![], lit3, proj_under_pair, 0).unwrap());
+        let e_under = k.is_def_eq_under(vec![], proj_under_pair, lit3, 0).unwrap_err();
+        assert!(
+            matches!(e_under.exception(), KernelException::InvalidProj { proj, .. } if *proj == proj_under_pair),
+            "expected InvalidProj({proj_under_pair}), got {e_under:?}"
+        );
+        let box_mk_lit3 = k.node(Node::App(box_mk, lit3));
+        let over_box = k.node(Node::App(box_mk_lit3, zero));
+        let proj_over_box_0 = k.node(Node::Proj(box_nm, 0, over_box));
+        let proj_over_box_1 = k.node(Node::Proj(box_nm, 1, over_box));
+        assert_eq!(k.whnf_under(vec![], proj_over_box_0, 0).unwrap(), proj_over_box_0);
+        assert_eq!(k.whnf_under(vec![], proj_over_box_1, 0).unwrap(), proj_over_box_1);
+    }
 }
