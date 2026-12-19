@@ -2613,10 +2613,10 @@ pub fn add_cached_aux_lemma<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Obj<Na
     rt.call_stub(433, (env, name, level_params, type_, is_private, defeq, ))
 }
 
-/// `Leap.addDeclWarnIfUsesSorry : Lean.Declaration → Lean.Core.CoreM Unit`
+/// `Leap.addDeclWarnIfUsesSorry : Nat → Lean.Declaration → Lean.Core.CoreM Bool`
 #[inline(always)]
-pub fn add_decl_warn_if_uses_sorry<H: Host>(rt: &mut Rt<H>, decl: Obj<Any>, a: Ref<'_, CoreContext>, a2: Ref<'_, StRef<CoreState>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(434, (decl, a, a2, field3, ))
+pub fn add_decl_warn_if_uses_sorry<H: Host>(rt: &mut Rt<H>, marker_id: Obj<Nat>, decl: Obj<Any>, a: Ref<'_, CoreContext>, a3: Ref<'_, StRef<CoreState>>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(434, (marker_id, decl, a, a3, field4, ))
 }
 
 /// `Leap.addDiagnosticMatcher : Lean.Environment → Lean.Name → Lean.Meta.Match.MatcherInfo → Lean.Environment`
@@ -3297,6 +3297,54 @@ pub fn string_to_name<H: Host>(rt: &mut Rt<H>, s: Obj<Str>) -> R<Obj<Name>> {
     rt.call_stub(547, (s, ))
 }
 
+/// `Leap.makeNativeSnapshotTask : Lean.MessageLog → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn make_native_snapshot_task<H: Host>(rt: &mut Rt<H>, messages: Obj<MessageLog>, children: Obj<Array<Any>>, field2: Erased) -> R<Obj<Any>> {
+    rt.call_stub(548, (messages, children, field2, ))
+}
+
+/// `Leap.newKernelCheckMarker : Nat → Lean.Language.SnapshotTask Lean.Language.SnapshotTree`
+#[inline(always)]
+pub fn new_kernel_check_marker<H: Host>(rt: &mut Rt<H>, id_: Obj<Nat>) -> R<Obj<Any>> {
+    rt.call_stub(549, (id_, ))
+}
+
+/// `Leap.pushCoreKernelCheckMarker : Nat → Lean.Core.State → Lean.Core.State`
+#[inline(always)]
+pub fn push_core_kernel_check_marker<H: Host>(rt: &mut Rt<H>, id_: Obj<Nat>, s: Obj<CoreState>) -> R<Obj<CoreState>> {
+    rt.call_stub(550, (id_, s, ))
+}
+
+/// `Leap.pushSnapshotTask : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Lean.Language.SnapshotTask Lean.Language.SnapshotTree → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn push_snapshot_task<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, task: Obj<Any>) -> R<Obj<Array<Any>>> {
+    rt.call_stub(551, (tasks, task, ))
+}
+
+/// `Leap.appendSnapshotTasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn append_snapshot_tasks<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, children: Ref<'_, Array<Any>>) -> R<Obj<Array<Any>>> {
+    rt.call_stub(552, (tasks, children, ))
+}
+
+/// `Leap.appendMarkedSnapshotTask : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → String → Lean.MessageLog → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree))`
+#[inline(always)]
+pub fn append_marked_snapshot_task<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, desc: Obj<Str>, messages: Obj<MessageLog>, children: Obj<Array<Any>>, field4: Erased) -> R<Obj<Array<Any>>> {
+    rt.call_stub(553, (tasks, desc, messages, children, field4, ))
+}
+
+/// `Leap.replaceSnapshotTasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array Nat → Array Lean.MessageLog → BaseIO (Prod (Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)) (IO.Ref (Std.HashSet Nat)))`
+#[inline(always)]
+pub fn replace_snapshot_tasks<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, ids: Ref<'_, Array<Nat>>, replacements: Ref<'_, Array<MessageLog>>, field3: Erased) -> R<Obj<Prod<Array<Any>, Any>>> {
+    rt.call_stub(554, (tasks, ids, replacements, field3, ))
+}
+
+/// `Leap.unmatchedMarkerIds : IO.Ref (Std.HashSet Nat) → Array Nat → BaseIO (Array Nat)`
+#[inline(always)]
+pub fn unmatched_marker_ids<H: Host>(rt: &mut Rt<H>, matched_ref: Ref<'_, StRef<HashMapRaw<Nat, Any>>>, ids: Ref<'_, Array<Nat>>, field2: Erased) -> R<Obj<Array<Nat>>> {
+    rt.call_stub(555, (matched_ref, ids, field2, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3733,7 +3781,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.ScopedEnvExtension.mkInitial", Sig { params: &[<Erased as Param>::PASS, <Erased as Param>::PASS, <Erased as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, ScopedStateStack<Any, Any, Any>>> as Param>::PASS }),
     ("Lean.ScopedEnvExtension.ScopedEntries.insert", Sig { params: &[<Erased as Param>::PASS, <Obj<SMap<Name, PersistentArray<Any>>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<SMap<Name, PersistentArray<Any>>> as Param>::PASS }),
     ("Leap.addCachedAuxLemma", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.addDeclWarnIfUsesSorry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.addDeclWarnIfUsesSorry", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.addDiagnosticMatcher", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<MatcherInfo> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.canonIRClosures", Sig { params: &[<Obj<Array<IrDecl>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<Array<IrDecl>> as Param>::PASS }),
     ("Leap.canonIRDecl", Sig { params: &[<Obj<IrDecl> as Param>::PASS], result: <Obj<IrDecl> as Param>::PASS }),
@@ -3847,4 +3895,12 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Compiler.LCNF.checkWithPtrEqType", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.Language.Lean.setOption", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Options>> as Param>::PASS }),
     ("String.toName", Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Name> as Param>::PASS }),
+    ("Leap.makeNativeSnapshotTask", Sig { params: &[<Obj<MessageLog> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.newKernelCheckMarker", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.pushCoreKernelCheckMarker", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<CoreState> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.pushSnapshotTask", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.appendSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.appendMarkedSnapshotTask", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<MessageLog> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.replaceSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<MessageLog>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Array<Any>, Any>> as Param>::PASS }),
+    ("Leap.unmatchedMarkerIds", Sig { params: &[<Ref<'static, StRef<HashMapRaw<Nat, Any>>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Nat>> as Param>::PASS }),
 ];

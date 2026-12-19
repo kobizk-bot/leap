@@ -711,13 +711,8 @@ theorem snapshot.encode.write_hints_fresh_iterToList_src
 
 private theorem new_hint_entries_loop0_loop0_agree {own : Option InputId}
     {next : Option U32} {i : parse.Input} {node_count name_count : U32}
-    {new_entries : alloc.vec.Vec (U32 × U64 × U32)}
-    (hp : FlatBaseOK PageRecordKind.PackedNode.record i.t.scope.packed.base)
-    (he : FlatBaseOK PageRecordKind.ArrayU322.record i.t.scope.extra.base)
-    (hla : FlatBaseOK PageRecordKind.U32.record i.t.scope.level_args.base)
-    (hwm : FlatBaseOK PageRecordKind.U64.record i.t.scope.wide_masks.base)
-    (hn : FlatBaseOK PageRecordKind.ArcBigUint.record i.t.scope.nats.base)
-    (hs : FlatBaseOK PageRecordKind.ArcString.record i.t.scope.strs.base) :
+    {new_entries : alloc.vec.Vec (U32 × U32)}
+    (hp : FlatBaseOK PageRecordKind.PackedNode.record i.t.scope.packed.base) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.snapshot.encode.new_hint_entries_loop0_loop0
         next i node_count name_count new_entries).eval
@@ -735,9 +730,9 @@ private theorem new_hint_entries_loop0_loop0_agree {own : Option InputId}
         rw [← Result.ok_injective hs', hpI])
       fun s hsEq => ?_
     subst hsEq
-    refine AgreePost.mbind (P := fun _ => True)
-      (AgreePost.membed (AgreePost.of_agree (unpack_uncached_agree hp he hla hwm hn hs))) fun _ _ => ?_
     refine AgreePost.mbind (P := fun _ => True) (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
+    refine AgreePost.mbind (P := fun _ => True)
+      (AgreePost.membed (AgreePost.of_agree (scope_backend.Storage.packed_uncached_src.agreement hp))) fun _ _ => ?_
     refine AgreePost.mbind (P := fun _ => True) (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
     refine AgreePost.mbind (P := fun _ => True) (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
     refine AgreePost.mbind (P := fun _ => True) (AgreePost.mlift fun _ _ => trivial) fun _ _ => ?_
@@ -750,14 +745,9 @@ private theorem new_hint_entries_loop0_loop0_agree {own : Option InputId}
 theorem snapshot.encode.new_hint_entries_loop0_loop0_src
     {own : Option InputId}
     {next : Option U32} {i : parse.Input} {node_count name_count : U32}
-    {new_entries res : alloc.vec.Vec (U32 × U64 × U32)}
+    {new_entries res : alloc.vec.Vec (U32 × U32)}
     {q rest : Cursor pureSignature}
     (hp : FlatBaseOK PageRecordKind.PackedNode.record i.t.scope.packed.base)
-    (he : FlatBaseOK PageRecordKind.ArrayU322.record i.t.scope.extra.base)
-    (hla : FlatBaseOK PageRecordKind.U32.record i.t.scope.level_args.base)
-    (hwm : FlatBaseOK PageRecordKind.U64.record i.t.scope.wide_masks.base)
-    (hn : FlatBaseOK PageRecordKind.ArcBigUint.record i.t.scope.nats.base)
-    (hs : FlatBaseOK PageRecordKind.ArcString.record i.t.scope.strs.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.snapshot.encode.new_hint_entries_loop0_loop0
       next i node_count name_count new_entries).eval
@@ -767,20 +757,15 @@ theorem snapshot.encode.new_hint_entries_loop0_loop0_src
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.snapshot.encode.new_hint_entries_loop0_loop0.recovers
       next i node_count name_count new_entries)
-    (new_hint_entries_loop0_loop0_agree hp he hla hwm hn hs) hrun hq
+    (new_hint_entries_loop0_loop0_agree hp) hrun hq
 
 theorem snapshot.encode.new_hint_entries_loop0_src
     {own : Option InputId}
     {iter : verified_interner.LocalEntries U32 U32} {i : parse.Input}
     {node_count name_count : U32}
-    {new_entries res : alloc.vec.Vec (U32 × U64 × U32)}
+    {new_entries res : alloc.vec.Vec (U32 × U32)}
     {q rest : Cursor pureSignature}
     (hp : FlatBaseOK PageRecordKind.PackedNode.record i.t.scope.packed.base)
-    (he : FlatBaseOK PageRecordKind.ArrayU322.record i.t.scope.extra.base)
-    (hla : FlatBaseOK PageRecordKind.U32.record i.t.scope.level_args.base)
-    (hwm : FlatBaseOK PageRecordKind.U64.record i.t.scope.wide_masks.base)
-    (hn : FlatBaseOK PageRecordKind.ArcBigUint.record i.t.scope.nats.base)
-    (hs : FlatBaseOK PageRecordKind.ArcString.record i.t.scope.strs.base)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.snapshot.encode.new_hint_entries_loop0
       iter i node_count name_count new_entries).eval
@@ -801,11 +786,30 @@ theorem snapshot.encode.new_hint_entries_loop0_src
     | some _ =>
       refine AgreePost.mbind (P := fun _ => True)
         (AgreePost.membed (AgreePost.of_agree
-          (new_hint_entries_loop0_loop0_agree (hpI ▸ hp) (hpI ▸ he) (hpI ▸ hla) (hpI ▸ hwm) (hpI ▸ hn) (hpI ▸ hs))))
+          (new_hint_entries_loop0_loop0_agree (hpI ▸ hp))))
         fun _ _ => AgreePost.mcall (oracle _) hpI
   exact PrefixAgreement.source_eq
     (Twin.Body.Kernel.snapshot.encode.new_hint_entries_loop0.recovers
       iter i node_count name_count new_entries)
     hagree hrun hq
+
+register_transfer_agreement unpack_uncached_agree for
+  Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_uncached
+
+derive_transfer_source Leap.Host.Transfer.snapshot.encode.order_hint_bucket_loop0_src
+  from Leap.Host.Twin.Body.Kernel.snapshot.encode.order_hint_bucket_loop0
+  with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.2.0" "0.0.0.3.0" "0.0.0.4.0" "0.0.0.5.0"
+
+derive_transfer_source Leap.Host.Transfer.snapshot.encode.order_hint_bucket_loop1_loop1_src
+  from Leap.Host.Twin.Body.Kernel.snapshot.encode.order_hint_bucket_loop1_loop1
+  with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.2.0" "0.0.0.3.0" "0.0.0.4.0" "0.0.0.5.0"
+
+derive_transfer_source Leap.Host.Transfer.snapshot.encode.order_hint_bucket_loop1_src
+  from Leap.Host.Twin.Body.Kernel.snapshot.encode.order_hint_bucket_loop1
+  with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.2.0" "0.0.0.3.0" "0.0.0.4.0" "0.0.0.5.0"
+
+derive_transfer_source Leap.Host.Transfer.snapshot.encode.order_hint_bucket_src
+  from Leap.Host.Twin.Body.Kernel.snapshot.encode.order_hint_bucket
+  with "0.0.0.0.0" "0.0.0.1.0" "0.0.0.2.0" "0.0.0.3.0" "0.0.0.4.0" "0.0.0.5.0"
 
 end Leap.Host.Transfer

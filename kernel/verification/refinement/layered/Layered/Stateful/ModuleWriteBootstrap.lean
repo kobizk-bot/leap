@@ -3964,10 +3964,10 @@ private theorem stream_hint_table_extending_sim {own : Option InputId}
     (hloopBuf hcap)).trans (by simp only [Std.bind_ok]; rfl)
 
 private theorem write_hint_bucket_loop0_sim {own : Option InputId}
-    {new : Slice (U32 × U64 × U32)}
+    {new : Slice (U32 × U32)}
     {w : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     {inp : parse.Input} {written : U32}
-    {iter : core.slice.iter.Iter (U32 × U64 × U32)}
+    {iter : core.slice.iter.Iter (U32 × U32)}
     {σ σ_end : ReplyState} {s : Sink}
     {q rest : Cursor pureSignature}
     {res : core.result.Result U32 core.io.error.Error ×
@@ -3988,9 +3988,9 @@ private theorem write_hint_bucket_loop0_sim {own : Option InputId}
               .ok (.Ok v, writerOfSink w' s') := by
   rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop0.i18365474.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hrun
   let P : Unit →
-      (Slice (U32 × U64 × U32) ×
+      (Slice (U32 × U32) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
-        parse.Input × U32 × core.slice.iter.Iter (U32 × U64 × U32)) →
+        parse.Input × U32 × core.slice.iter.Iter (U32 × U32)) →
       Cursor pureSignature →
       core.result.Result U32 core.io.error.Error ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) →
@@ -4028,8 +4028,7 @@ private theorem write_hint_bucket_loop0_sim {own : Option InputId}
         rw [snapshot.encode.write_hint_bucket_loop0]
         simp only [hnext, hi1, ho1, hi2, Std.bind_ok, Std.uncurry]
       | some t =>
-        rcases t with ⟨_, hash, id⟩
-        obtain ⟨i1, hi1, hs1Run⟩ := bind_lift_ok hs1Run
+        rcases t with ⟨low, id⟩
         obtain ⟨sl, hsl, hs1Run⟩ := bind_lift_ok hs1Run
         obtain ⟨⟨r, w1⟩, q1a, hu32, hs1Run⟩ := bind_body_ok hs1Run
         obtain ⟨σ1, hrel1, hu32Sim⟩ := writer_u32s_sim hrel0 hs0 hu32
@@ -4050,12 +4049,12 @@ private theorem write_hint_bucket_loop0_sim {own : Option InputId}
           obtain ⟨s', hs', hmono2, hrecBuf⟩ := hrec v w' heq
           refine ⟨s', hs', Nat.le_trans hmono1 hmono2, fun hcap => ?_⟩
           rw [snapshot.encode.write_hint_bucket_loop0]
-          simp only [hnext, hi1, hsl, hu32Buf (Nat.le_trans hmono2 hcap), Std.bind_ok, Std.uncurry]
+          simp only [hnext, hsl, hu32Buf (Nat.le_trans hmono2 hcap), Std.bind_ok, Std.uncurry]
           exact hrecBuf hcap)
     () (new, w, inp, written, iter) q res rest hrun σ σ_end s hrel hs
 
 private theorem write_hint_bucket_loop1_loop0_sim {own : Option InputId}
-    {new : Slice (U32 × U64 × U32)}
+    {new : Slice (U32 × U32)}
     {w : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     {inp : parse.Input} {written : U32} {oldPairs oi nj : Usize}
     {σ σ_end : ReplyState} {s : Sink}
@@ -4081,7 +4080,7 @@ private theorem write_hint_bucket_loop1_loop0_sim {own : Option InputId}
               .ok (.inr (writerOfSink w' s', wr')) := by
   rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1_loop0.i2864770329.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hrun
   let P : Unit →
-      (Slice (U32 × U64 × U32) ×
+      (Slice (U32 × U32) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
         parse.Input × U32 × Usize × Usize × Usize) →
       Cursor pureSignature →
@@ -4107,9 +4106,8 @@ private theorem write_hint_bucket_loop1_loop0_sim {own : Option InputId}
       rcases p with ⟨new, w0, inp0, wr0, op0, oi0, nj0⟩
       by_cases hlt : nj0 < new.len
       · rw [evalWith_dite_pos hlt] at hrun0
-        obtain ⟨⟨a0, nh, a2⟩, hnh, hrun1⟩ := bind_lift_ok hrun0
-        obtain ⟨⟨_, _, nid⟩, hnid, hrun1⟩ := bind_lift_ok hrun1
-        obtain ⟨i1, hi1, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨⟨nh, a2⟩, hnh, hrun1⟩ := bind_lift_ok hrun0
+        obtain ⟨⟨_, nid⟩, hnid, hrun1⟩ := bind_lift_ok hrun1
         obtain ⟨sl, hsl, hrun1⟩ := bind_lift_ok hrun1
         obtain ⟨⟨r, w1⟩, q1, hu32, hrun1⟩ := bind_body_ok hrun1
         obtain ⟨σ1, hrel1, hu32Sim⟩ := writer_u32s_sim hrel0 hs0 hu32
@@ -4130,13 +4128,13 @@ private theorem write_hint_bucket_loop1_loop0_sim {own : Option InputId}
           refine ⟨s', hs', Nat.le_trans hmono1 hmono2, fun hcap => ?_⟩
           have hnidEq : a2 = nid := by
             have := Result.ok_injective (hnid.symm.trans hnh)
-            exact (Prod.mk.inj (Prod.mk.inj this).2).2.symm
+            exact (Prod.mk.inj this).2.symm
           rw [snapshot.encode.write_hint_bucket_loop1_loop0.eq_1]
           dsimp only
           simp only [hlt, ↓reduceIte]
           rw [hnh, Std.bind_ok]; dsimp only [Std.uncurry]
           rw [hnidEq]
-          simp only [hi1, hsl, hu32Buf (Nat.le_trans hmono2 hcap), hnj1, ho1, hwr1, Std.bind_ok, Std.uncurry]
+          simp only [hsl, hu32Buf (Nat.le_trans hmono2 hcap), hnj1, ho1, hwr1, Std.bind_ok, Std.uncurry]
           exact hrecBuf hcap
       · rw [evalWith_dite_neg hlt] at hrun0
         obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hrun0
@@ -4148,7 +4146,7 @@ private theorem write_hint_bucket_loop1_loop0_sim {own : Option InputId}
     () (new, w, inp, written, oldPairs, oi, nj) q res rest hrun σ σ_end s hrel hs
 
 private theorem write_hint_bucket_loop1_sim {own : Option InputId}
-    {oldBucket : Slice U32} {new : Slice (U32 × U64 × U32)}
+    {oldBucket : Slice U32} {new : Slice (U32 × U32)}
     {w : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     {inp : parse.Input} {written : U32} {oldPairs oi nj : Usize}
     {σ σ_end : ReplyState} {s : Sink}
@@ -4180,7 +4178,7 @@ private theorem write_hint_bucket_loop1_sim {own : Option InputId}
               .ok (.inr (wr', writerOfSink w' s')) := by
   rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1.i2020814951.LeapRefinement.Host.Twin.Bodies.L006_4.eq_body] at hrun
   let P : Unit →
-      (Slice U32 × Slice (U32 × U64 × U32) ×
+      (Slice U32 × Slice (U32 × U32) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
         parse.Input × U32 × Usize × Usize × Usize) →
       Cursor pureSignature →
@@ -4345,10 +4343,9 @@ private theorem write_hint_bucket_loop1_sim {own : Option InputId}
           subst i2
           obtain ⟨i3, hi3, hsARun⟩ := bind_lift_ok hsARun
           obtain ⟨oldId, holdId, hsARun⟩ := bind_lift_ok hsARun
-          obtain ⟨⟨u1, nh, u2⟩, hnh, hsARun⟩ := bind_lift_ok hsARun
-          obtain ⟨⟨u3, u4, nid⟩, hnid, hsARun⟩ := bind_lift_ok hsARun
-          have hu2Eq : u2 = nid := congrArg (·.2.2) (Result.ok_injective (hnh.symm.trans hnid))
-          obtain ⟨newLow, hnewLow, hsARun⟩ := bind_lift_ok hsARun
+          obtain ⟨⟨newLow, u2⟩, hnh, hsARun⟩ := bind_lift_ok hsARun
+          obtain ⟨⟨_, nid⟩, hnid, hsARun⟩ := bind_lift_ok hsARun
+          have hu2Eq : u2 = nid := congrArg Prod.snd (Result.ok_injective (hnh.symm.trans hnid))
           obtain ⟨ord, hord, hsARun⟩ := bind_lift_ok hsARun
           obtain ⟨takeOld, q1a, htoRun, hsARun⟩ := MBody.evalWith_bind_ok hsARun
           have htoStep : SimpleReplies pureClosures own σ0 q1a σ_e ∧
@@ -4358,6 +4355,9 @@ private theorem write_hint_bucket_loop1_sim {own : Option InputId}
                 let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp0.t
                 let n ← scope_backend.Storage.unpack_uncached s1 oldId
                 let oldHash ← verified_node_eq.fingerprint n
+                let s2 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref inp0.t
+                let n2 ← scope_backend.Storage.unpack_uncached s2 nid
+                let nh ← verified_node_eq.fingerprint n2
                 Pair.Insts.CoreCmpPartialOrdPair.le core.cmp.PartialOrdU64
                   (core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse core.cmp.PartialOrdU32)
                   (oldHash, oldId) (nh, nid)
@@ -4379,10 +4379,22 @@ private theorem write_hint_bucket_loop1_sim {own : Option InputId}
                 (hst1Eq ▸ hp0) (hst1Eq ▸ he0) (hst1Eq ▸ hla0) (hst1Eq ▸ hwm0) (hst1Eq ▸ hn0) (hst1Eq ▸ hst0)
                 (SimpleReplies.allLegal hrel0) hunp
               have hrel1 := simpleReplies_after_stateless (by reads_within) hrel0 hunp
+              obtain ⟨oh, hoh, htoRun⟩ := bind_lift_ok htoRun
+              obtain ⟨st2, hst2, htoRun⟩ := bind_lift_ok htoRun
+              have hst2Eq : st2 = inp0.t.scope := by
+                simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hst2
+                exact (Result.ok_injective hst2).symm
+              obtain ⟨nd2, q1c, hunp2, htoRun⟩ := bind_body_ok htoRun
+              have hunp2Src := scope_backend.Storage.unpack_uncached_src
+                (hst2Eq ▸ hp0) (hst2Eq ▸ he0) (hst2Eq ▸ hla0) (hst2Eq ▸ hwm0) (hst2Eq ▸ hn0) (hst2Eq ▸ hst0)
+                (SimpleReplies.allLegal hrel1) hunp2
+              have hrel2 := simpleReplies_after_stateless (by reads_within) hrel1 hunp2
               obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok htoRun
-              rw [← hq] at hrel1
-              obtain ⟨oh, hoh, hltp⟩ := bind_eq_ok hfin
-              exact ⟨hrel1, by simp only [hst1, hunpSrc, hoh, hltp, Std.bind_ok]⟩
+              rw [← hq] at hrel2
+              obtain ⟨nh, hnh', hltp⟩ := bind_eq_ok hfin
+              have hstEq := Result.ok_injective (hst2.symm.trans hst1)
+              rw [hstEq] at hunp2Src
+              exact ⟨hrel2, by simp only [hst1, hunpSrc, hoh, hunp2Src, hnh', hltp, Std.bind_ok]⟩
           obtain ⟨hrel1, htoSrc⟩ := htoStep
           obtain ⟨s1, q1b, hs1Run, hsARun⟩ := MBody.evalWith_bind_ok hsARun
           have hs1Step : ∃ σ1, SimpleReplies pureClosures own σ1 q1b σ_e ∧
@@ -4487,7 +4499,7 @@ private theorem write_hint_bucket_loop1_sim {own : Option InputId}
             rw [Std.bind_ok]
             dsimp only [Std.uncurry]
             rw [hu2Eq]
-            rw [hnewLow, Std.bind_ok, hord, Std.bind_ok]
+            rw [hord, Std.bind_ok]
             refine Eq.trans (congrArg (fun m => Std.bind (Std.bind m _) _)
               (by cases ord <;> exact htoSrc : _ = Result.ok takeOld)) ?_
             rw [Std.bind_ok]
@@ -4513,7 +4525,7 @@ private theorem write_hint_bucket_loop1_sim {own : Option InputId}
 
 private theorem write_hint_bucket_sim {own : Option InputId}
     {w : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
-    {inp : parse.Input} {oldBucket : Slice U32} {new : Slice (U32 × U64 × U32)} {written : U32}
+    {inp : parse.Input} {oldBucket : Slice U32} {new : Slice (U32 × U32)} {written : U32}
     {σ σ_end : ReplyState} {s : Sink}
     {q rest : Cursor pureSignature}
     {res : core.result.Result U32 core.io.error.Error ×
@@ -4615,7 +4627,7 @@ private theorem write_hint_bucket_sim {own : Option InputId}
 private theorem write_hints_extending_loop0_loop0_writer_indep
     {W1 W2 : Type} (w1 : flat.writer.Writer W1) (w2 : flat.writer.Writer W2)
     (inp : parse.Input) (img : flat.Image) (nc nmc tk onc onmc : U32)
-    (odir ohints : Slice U32) (nent : alloc.vec.Vec (U32 × U64 × U32))
+    (odir ohints : Slice U32) (nent : alloc.vec.Vec (U32 × U32))
     (wh : U32) (ni : Usize) (nk : U32) (it : core.ops.range.Range U32)
     (nk1 : U32) (ob : Slice U32) (ni1 i1 i2 i3 i4 : Usize)
     (res : Usize)
@@ -4633,7 +4645,7 @@ private theorem write_hints_extending_loop0_loop0_writer_indep
   obtain ⟨s0, hs0, h⟩ := bind_eq_ok h
   by_cases hlt : ni1 < nent.len
   · simp only [hlt, ↓reduceIte] at hs0
-    obtain ⟨⟨i6, _, _⟩, hidx, hs0⟩ := bind_eq_ok hs0
+    obtain ⟨⟨i6, _⟩, hidx, hs0⟩ := bind_eq_ok hs0
     change (if i6 = nk1 then _ else _) = _ at hs0
     by_cases heq : i6 = nk1
     · simp only [heq, ↓reduceIte] at hs0
@@ -4661,7 +4673,7 @@ private theorem write_hints_extending_loop0_sim {own : Option InputId}
     {iter : core.ops.range.Range U32}
     {w : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     {inp : parse.Input} {img : flat.Image} {nc nmc tk onc onmc : U32}
-    {odir ohints : Slice U32} {nent : alloc.vec.Vec (U32 × U64 × U32)}
+    {odir ohints : Slice U32} {nent : alloc.vec.Vec (U32 × U32)}
     {wh : U32} {ni i1 i2 i3 i4 : Usize}
     {σ σ_end : ReplyState} {s : Sink}
     {q rest : Cursor pureSignature}
@@ -4692,7 +4704,7 @@ private theorem write_hints_extending_loop0_sim {own : Option InputId}
       (core.ops.range.Range U32 ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
         parse.Input × flat.Image × U32 × U32 × U32 × U32 × U32 ×
-        Slice U32 × Slice U32 × alloc.vec.Vec (U32 × U64 × U32) ×
+        Slice U32 × Slice U32 × alloc.vec.Vec (U32 × U32) ×
         U32 × Usize × Usize × Usize × Usize × Usize) →
       Cursor pureSignature →
       core.result.Result Unit core.io.error.Error ×
@@ -4777,24 +4789,29 @@ private theorem write_hints_extending_loop0_sim {own : Option InputId}
         obtain ⟨niEnd, hskip, hrun1⟩ := bind_lift_ok hrun1
         have hskipBuf := write_hints_extending_loop0_loop0_writer_indep w0 (writerOfSink w0 s0)
           _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hskip
-        obtain ⟨sl, hsl, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨⟨sl, back⟩, hsl, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨sorted, qsort, hsort, hrun1⟩ := bind_body_ok hrun1
+        have hsorted := snapshot.encode.order_hint_bucket_src hp0 he0 hla0 hwm0 hn0 hst0
+          (SimpleReplies.allLegal hrel0) hsort
+        have hrelSort := simpleReplies_after_stateless (by reads_within) hrel0 hsort
         obtain ⟨⟨r, w1⟩, q1, hbk, hrun1⟩ := bind_body_ok hrun1
-        obtain ⟨σ1, hrel1, hbkSim⟩ := write_hint_bucket_sim hp0 he0 hla0 hwm0 hn0 hst0 hrel0 hs0 hbk
+        obtain ⟨σ1, hrel1, hbkSim⟩ := write_hint_bucket_sim hp0 he0 hla0 hwm0 hn0 hst0 hrelSort hs0 hbk
         cases r with
         | Err e =>
           obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hrun1
           rw [← hq] at hrel1; cases Result.ok_injective hfin
           exact ⟨σ1, hrel1, fun _ heq => by cases (Prod.mk.inj heq).1⟩
         | Ok val =>
+          obtain ⟨restored, hfill, hrun1⟩ := bind_lift_ok hrun1
           obtain ⟨s1, hs1, hmono1, hbkBuf⟩ := hbkSim val w1 rfl
           obtain ⟨σ', hrel', hrec⟩ := oracle ()
-            (it1, w1, inp0, img0, nc0, nmc0, tk0, onc0, onmc0, odir0, oh0, nent0, val, niEnd, j1, j2, j3, j4)
+            (it1, w1, inp0, img0, nc0, nmc0, tk0, onc0, onmc0, odir0, oh0, back restored, val, niEnd, j1, j2, j3, j4)
             q1 res0 rest0 (MBody.evalWith_call_ok hrun1) hp0 he0 hla0 hwm0 hn0 hst0 σ1 σ_e s1 hrel1 hs1
           refine ⟨σ', hrel', fun w' heq => ?_⟩
           obtain ⟨s', hs', hmono2, hrecBuf⟩ := hrec w' heq
           refine ⟨s', hs', Nat.le_trans hmono1 hmono2, fun hcap => ?_⟩
           rw [snapshot.encode.write_hints_extending_loop0]
-          simp only [hnext, ho1, hob, hskipBuf, hsl, hbkBuf (Nat.le_trans hmono2 hcap),
+          simp only [hnext, ho1, hob, hskipBuf, hsl, hsorted, hbkBuf (Nat.le_trans hmono2 hcap), hfill,
             Std.bind_ok, Std.uncurry]
           exact hrecBuf hcap)
     () (iter, w, inp, img, nc, nmc, tk, onc, onmc, odir, ohints, nent, wh, ni, i1, i2, i3, i4)
@@ -4839,7 +4856,7 @@ private theorem write_hints_extending_sim {own : Option InputId}
   rw [Twin.Body.Kernel.snapshot.encode.new_hint_entries.eq_body] at hentries
   obtain ⟨st0, hst0, hentries⟩ := body_bind_lift_ok hentries
   obtain ⟨it0, hit0, hl0⟩ := body_bind_lift_ok hentries
-  have hl0Src := snapshot.encode.new_hint_entries_loop0_src hp he hla hwm hn hst
+  have hl0Src := snapshot.encode.new_hint_entries_loop0_src hp
     (SimpleReplies.allLegal hrel) hl0
   obtain ⟨⟨s1, back⟩, hdm, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨s2, hsort, hrun⟩ := body_bind_lift_ok hrun
@@ -4849,10 +4866,9 @@ private theorem write_hints_extending_sim {own : Option InputId}
   refine ⟨s', hs', hmono, fun hcap => ?_⟩
   unfold snapshot.encode.write_hints_extending
   have hsortSrc : core.slice.Slice.sort_unstable_by_key
-      (snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32
+      (snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32
         (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr))
-      (TupleWVUT.Insts.CoreCmpOrd core.cmp.OrdU32 core.cmp.OrdU32 core.cmp.OrdU64
-        (core.cmp.Reverse.Insts.CoreCmpOrd core.cmp.OrdU32)) s1 () = .ok s2 := hsort
+      core.cmp.OrdU32 s1 () = .ok s2 := hsort
   simp only [hi0, hon0, hi1, honm0, hodir, hohints, snapshot.encode.new_hint_entries, hst0, hit0, hl0Src, hdm, hsortSrc,
     Std.bind_ok, Std.uncurry]
   exact hl1Buf hcap

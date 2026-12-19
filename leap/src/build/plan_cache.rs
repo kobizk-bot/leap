@@ -150,7 +150,7 @@ pub(crate) fn now() -> i64 {
 
 /// What each observation of a resolver's run gives, in the order of its [`Observed`], with the read files' stamps
 /// when it was taken (`taken`), which the comparison of two snapshots ([`Snapshot::same`]) leaves out.
-const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0003";
+const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0004";
 const CACHE_BIN_FILE: &str = "cache.bin";
 const CACHE_BIN_MIN_MODULES: usize = 32;
 
@@ -647,6 +647,7 @@ struct SpawnKey {
     cwd: PathBuf,
     env: Vec<(String, Option<String>)>,
     inherit_env: bool,
+    capture_stdout: bool,
 }
 
 impl SpawnKey {
@@ -657,6 +658,7 @@ impl SpawnKey {
             cwd: s.cwd.clone(),
             env: s.env.clone(),
             inherit_env: s.inherit_env,
+            capture_stdout: s.capture_stdout,
         }
     }
 }
@@ -748,9 +750,17 @@ fn run_query(s: &Spawn, cache: Option<&Mutex<QueryCacheState>>) -> (Option<i32>,
             None => c.env_remove(name),
         };
     }
-    let res = match c.output() {
-        Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
-        Err(_) => (None, String::new()),
+    let res = if s.capture_stdout {
+        match c.output() {
+            Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
+            Err(_) => (None, String::new()),
+        }
+    } else {
+        c.stdout(std::process::Stdio::null());
+        match c.status() {
+            Ok(st) => (st.code(), String::new()),
+            Err(_) => (None, String::new()),
+        }
     };
     if let (Some(cache), Some((key, epoch))) = (cache, cached_key) {
         let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
@@ -1865,7 +1875,7 @@ mod tests {
         o.lstat.insert(d.join("link"));
         o.real.insert(d.join("C.lean"));
         o.spawned.push(Spawn { cmd: "git".into(), args: vec!["rev-parse".into(), "--is-inside-work-tree".into()], cwd: d.to_owned(),
-            env: Vec::new(), inherit_env: true });
+            env: Vec::new(), inherit_env: true, capture_stdout: true });
         let p = plan(d);
         let base = snapshot(&o, &p, None, &[]).unwrap();
         let same = |what: &str| assert!(snapshot(&o, &p, Some(&base), &[]).unwrap().same(&base), "{what}");
@@ -1896,7 +1906,7 @@ mod tests {
             undo();
             same(what);
         }
-        o.spawned.push(Spawn { cmd: "git".into(), args: vec!["fetch".into()], cwd: d.to_owned(), env: Vec::new(), inherit_env: true });
+        o.spawned.push(Spawn { cmd: "git".into(), args: vec!["fetch".into()], cwd: d.to_owned(), env: Vec::new(), inherit_env: true, capture_stdout: true });
         assert!(snapshot(&o, &p, None, &[]).is_none(), "a run that starts a process other than a query");
     }
 
@@ -1904,7 +1914,7 @@ mod tests {
     #[test]
     fn lakes_git_queries() {
         let git = |args: &[&str]| Spawn { cmd: "git".into(), args: args.iter().map(|a| a.to_string()).collect(), cwd: "/".into(),
-            env: Vec::new(), inherit_env: true };
+            env: Vec::new(), inherit_env: true, capture_stdout: true };
         for args in [&["rev-parse", "--verify", "--end-of-options", "HEAD"][..], &["remote", "get-url", "origin"], &["diff", "--exit-code", "HEAD"]] {
             assert!(is_query(&git(args)), "{args:?}");
         }
@@ -2560,6 +2570,7 @@ mod tests {
             cwd: d.to_path_buf(),
             env: Vec::new(),
             inherit_env: true,
+            capture_stdout: true,
         };
         obs.spawned.push(sp);
         obs.captured.spawned.push(None);
@@ -2572,6 +2583,80 @@ mod tests {
         let entry_sp = d.join("meta").join("e2");
         assert!(store_value_snapshot(&entry_sp, b"ok", &stored_sp, &snap_sp));
         assert!(lookup_value(&entry_sp, &[]).is_none(), "stale captured git query must invalidate against live state");
+
+        // Exit-code-only (`capture_stdout: false`, e.g. Lake's `git diff --exit-code HEAD` with stdout=.null)
+        // must hit when clean and invalidate when dirty (even with non-empty diff output).
+        assert!(std::process::Command::new("git").args(["init", "-q"]).arg(d).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["config", "user.email", "t@e"]).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["config", "user.name", "t"]).status().unwrap().success());
+        std::fs::write(d.join("tracked.txt"), "v1\n").unwrap();
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["add", "tracked.txt"]).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["commit", "-q", "-m", "init"]).status().unwrap().success());
+
+        let mut obs_null = Observed::default();
+        obs_null.captured.taken = now();
+        obs_null.spawned.push(Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("diff"), String::from("--exit-code"), String::from("HEAD")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: false,
+        });
+        obs_null.captured.spawned.push(Some((Some(0), String::new())));
+        let snap_null = snapshot_from_observed(&obs_null, &[]).expect("null-stdout git diff must build snapshot");
+        let mut stored_null = obs_null.clone();
+        stored_null.clear_captured();
+        let entry_null = d.join("meta").join("e3");
+        assert!(store_value_snapshot(&entry_null, b"ok", &stored_null, &snap_null));
+        assert!(lookup_value(&entry_null, &[]).is_some(), "clean repo must hit null-stdout git diff");
+        std::fs::write(d.join("tracked.txt"), "v2\n").unwrap();
+        assert!(lookup_value(&entry_null, &[]).is_none(), "dirty repo must invalidate null-stdout git diff");
+        std::fs::write(d.join("tracked.txt"), "v1\n").unwrap();
+        assert!(lookup_value(&entry_null, &[]).is_some(), "restored repo must hit null-stdout git diff again");
+
+        // Mixed piped (`capture_stdout: true`) and all-null (`capture_stdout: false`) spawns must round-trip
+        // through `CacheBin` (`bincode`) as well as JSON.
+        let mut obs_mix = Observed::default();
+        obs_mix.spawned.push(Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("rev-parse"), String::from("--is-inside-work-tree")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: true,
+        });
+        obs_mix.spawned.push(Spawn {
+            cmd: String::from("git"),
+            args: vec![String::from("diff"), String::from("--exit-code"), String::from("HEAD")],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: false,
+        });
+        std::fs::write(d.join("A.lean"), "def a := 1\n").unwrap();
+        let mut p = plan(d);
+        let template = p.modules[0].clone();
+        while p.modules.len() < CACHE_BIN_MIN_MODULES {
+            let mut m = template.clone();
+            m.name = format!("M{}", p.modules.len());
+            p.modules.push(m);
+        }
+        let p_bytes = serde_json::to_vec(&p).unwrap();
+        let p_hash = *blake3::hash(&p_bytes).as_bytes();
+        let snap_mix = snapshot(&obs_mix, &p, None, &[]).expect("mixed spawn snapshot");
+        let entry_bin = d.join("plans").join("mixed-bin");
+        assert!(store_snapshot_in_context(&entry_bin, None, &p_bytes, &obs_mix, &snap_mix));
+        write_cache_bin(&entry_bin, &obs_mix, &snap_mix, &p, p_hash);
+        let (rt_obs, rt_snap, _, rt_hash, _) = read_cache_bin(&entry_bin).expect("CacheBin must round-trip mixed spawns");
+        assert_eq!(rt_hash, p_hash);
+        assert_eq!(rt_obs.spawned.len(), 2);
+        assert!(rt_obs.spawned[0].capture_stdout);
+        assert!(!rt_obs.spawned[1].capture_stdout);
+        assert!(rt_snap.same(&snap_mix));
+        assert!(lookup(&entry_bin, &[]).is_some(), "CacheBin lookup must hit for clean repo");
+        std::fs::write(d.join("tracked.txt"), "v2\n").unwrap();
+        assert!(lookup(&entry_bin, &[]).is_none(), "CacheBin lookup must miss when null-stdout git diff turns dirty");
     }
 
     #[test]
@@ -2586,6 +2671,7 @@ mod tests {
             cwd: d.to_owned(),
             env: Vec::new(),
             inherit_env: true,
+            capture_stdout: true,
         });
         let p = plan(d);
 

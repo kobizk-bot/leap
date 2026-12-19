@@ -1268,13 +1268,13 @@ def parse.Input.params_within_fast.closure_1 :=
   node_memo.NodeMemo (Option Std.U128) × Std.U128
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{closure#1}]
-    Source: 'src/snapshot/encode.rs', lines 595:55-605:5 -/
+    Source: 'src/snapshot/encode.rs', lines 650:55-660:5 -/
 def snapshot.encode.write_hints_extending.closure_1 (_ : Type _) :=
   Std.U32 × Std.U32 × Std.U32 × Std.U32 × Slice Std.U32 × Std.Usize ×
-  alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
+  alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}]
-    Source: 'src/snapshot/encode.rs', lines 707:55-713:5 -/
+    Source: 'src/snapshot/encode.rs', lines 762:55-768:5 -/
 def snapshot.encode.write_hints_fresh.closure_3 (_ : Type _) :=
   Std.Usize × alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
 
@@ -4673,24 +4673,34 @@ structure verified_interner.LocalEntries (K : Type _) (V : Type _) where
   remaining : std.collections.hash.map.Iter K V
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}]
-    Source: 'src/snapshot/encode.rs', lines 692:33-692:99 -/
+    Source: 'src/snapshot/encode.rs', lines 747:33-747:99 -/
 @[reducible]
 def snapshot.encode.write_hints_fresh.closure_2 (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}]
-    Source: 'src/snapshot/encode.rs', lines 687:64-691:5 -/
+    Source: 'src/snapshot/encode.rs', lines 742:64-746:5 -/
 def snapshot.encode.write_hints_fresh.closure_1 (_ : Type _) :=
   parse.Input × Std.U32 × Std.U32
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure}]
-    Source: 'src/snapshot/encode.rs', lines 678:80-678:111 -/
+    Source: 'src/snapshot/encode.rs', lines 733:80-733:111 -/
 @[reducible]
 def snapshot.encode.write_hints_fresh.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{closure}]
-    Source: 'src/snapshot/encode.rs', lines 574:37-574:103 -/
+    Source: 'src/snapshot/encode.rs', lines 625:37-625:52 -/
 @[reducible]
 def snapshot.encode.write_hints_extending.closure (_ : Type _) := Unit
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket::{closure#1}]
+    Source: 'src/snapshot/encode.rs', lines 595:39-595:93 -/
+@[reducible]
+def snapshot.encode.order_hint_bucket.closure_1 := Unit
+
+/-- [leap_kernel::snapshot::encode::order_hint_bucket::{closure}]
+    Source: 'src/snapshot/encode.rs', lines 578:33-578:48 -/
+@[reducible]
+def snapshot.encode.order_hint_bucket.closure := Unit
 
 /-- [leap_kernel::storage::producer::SortedSource]
     Source: 'src/storage/producer.rs', lines 24:0-27:1 -/

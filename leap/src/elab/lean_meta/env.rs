@@ -67,6 +67,7 @@ impl ImageEntryTable {
 
 #[path = "env/realize.rs"]
 mod realize;
+pub(super) use realize::{freeze_current, with_lint_scope};
 
 #[derive(Clone)]
 pub(super) struct Checkpoint(realize::View);
@@ -12739,9 +12740,12 @@ struct AddDecl<'a> {
 /// Lean's `warnIfUsesSorry (decl)` of `addDecl (decl) (forceExpose)` in the caller's Core context and state (`a`,
 /// borrowed), in a snapshot task where `addDecl` checks in a task (`Leap.addDeclWarnIfUsesSorry`): the exception's
 /// result when it throws.
-fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Option<Obj>> {
-    let r = lean_rt::calls::add_decl_warn_if_uses_sorry(rt, call.decl.to_owned(), call.ctx, call.state, Erased)?;
-    Ok((r.borrow().obj_tag() != 0).then(|| r.erase()))
+fn warn_if_uses_sorry<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, marker_id: u64) -> R<Result<bool, Obj>> {
+    let r = lean_rt::calls::add_decl_warn_if_uses_sorry(rt, Obj::<lean_rt::view::Nat>::of_u64(marker_id), call.decl.to_owned(), call.ctx, call.state, Erased)?;
+    if r.borrow().obj_tag() != 0 {
+        return Ok(Err(r.erase()));
+    }
+    Ok(Ok(r.borrow().erase().field(0).unbox() != 0))
 }
 
 /// `addDecl`, its arguments `a` borrowed. With `Elab.async`, Lean checks a definition, theorem, opaque or axiom in a
@@ -12981,7 +12985,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
     match if d.is_scalar() { 4 } else { d.obj_tag() } {
         0..=3 | 5 => {}
         6 => {
-            if let Some(error) = warn_if_uses_sorry(rt, call)? {
+            if let Err(error) = warn_if_uses_sorry(rt, call, 0)? {
                 return Ok(error);
             }
             return add_inductive_decl(rt, call, nested_frontend);
@@ -13009,11 +13013,18 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
     let added: Vec<Name> = aux.iter().map(|x| x.name).collect();
     super::supersede_hidden(rt, &added).map_err(lean_rt::interp::Trap)?;
     // `warnIfUsesSorry` before the kernel checks the declaration; it logs nothing unless the declaration mentions
-    // `sorryAx`.
+    // `sorryAx`. Allocate the async marker ID up front so if `warnIfUsesSorry` emits an async task, it tags that
+    // exact same `SnapshotTask` with `marker_id` (`AddDecl.lean:181-198`), keeping warning and refusal together.
+    let pre_marker_id = if async_check && !nested_frontend { Some(rt.elab().alloc_decl_kernel_seq()) } else { None };
     let elab = rt.elab();
-    if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) && let Some(error) = warn_if_uses_sorry(rt, call)? {
-        return Ok(error);
-    }
+    let had_sorry_task = if aux.iter().any(|x| elab.has_sorry(x.ty) || elab.has_sorry(x.value)) {
+        match warn_if_uses_sorry(rt, call, pre_marker_id.unwrap_or(0))? {
+            Ok(pushed) => pushed,
+            Err(error) => return Ok(error),
+        }
+    } else {
+        false
+    };
     // An attribute's realizations for a declaration the current command hides (its equations) are the native
     // elaborator's. Realizations for an already visible declaration run in the attribute's context and keep their
     // original proofs and export metadata, and the handler's own declarations (`mkAuxLemma`) are added as any
@@ -13085,16 +13096,50 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         } {
             let d = aux.into_iter().next().expect("one declaration checked after its command");
             let name = d.name;
+            let (marker_id, inherited_log) = if async_check {
+                let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
+                let inherited = if !had_sorry_task {
+                    let log = state.take_with(rt, |rt, st| {
+                        let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
+                    })?;
+                    Some(log)
+                } else {
+                    None
+                };
+                (Some(id), inherited)
+            } else {
+                (None, None)
+            };
             let elab = rt.elab();
+            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
             let (c, export, fallback, replacement) = elab.provisional_lean_const(d, export, mutual);
-            if let Err(e) = elab.publish_lean_const(c, export, limits.check_limit()) {
+            let pub_res = elab.publish_lean_const(c, export, limits.check_limit());
+            elab.live_add_decl = prev_add_decl;
+            if let Err(e) = pub_res {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
             rt.elab().m.kernel_refuse(name, text, fallback, replacement);
             added_constants(rt, &[name], state)?;
             return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
         }
+        let (marker_id, inherited_log) = if async_check {
+            let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
+            let inherited = if !had_sorry_task {
+                let log = state.take_with(rt, |rt, st| {
+                    let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
+                })?;
+                Some(log)
+            } else {
+                None
+            };
+            (Some(id), inherited)
+        } else {
+            (None, None)
+        };
         let elab = rt.elab();
+        let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
         // The kernel's refusal, which Lean code receives as `throwKernelException`'s error.
         let mut refused = None;
         let result = (|| {
@@ -13120,6 +13165,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
             Ok(())
         })();
+        elab.live_add_decl = prev_add_decl;
         if let Err(e) = result {
             let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
@@ -13168,8 +13214,26 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             }
         } else {
             let kind = x.kind;
+            let (marker_id, inherited_log) = if async_check {
+                let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
+                let inherited = if !had_sorry_task {
+                    let log = call.state.take_with(rt, |rt, st| {
+                        let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
+                    })?;
+                    Some(log)
+                } else {
+                    None
+                };
+                (Some(id), inherited)
+            } else {
+                (None, None)
+            };
             supersede_staged(rt, name)?;
-            rt.elab().queue_aux_decl(x);
+            let elab = rt.elab();
+            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
+            elab.queue_aux_decl(x);
+            elab.live_add_decl = prev_add_decl;
             if !staged_sync {
                 rt.elab().fork_on_add(kind, true);
             }

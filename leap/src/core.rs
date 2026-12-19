@@ -198,6 +198,10 @@ pub trait Core: 'static {
     fn repoint_const(&mut self, n: Name, kept: Option<u32>) -> Result<bool, String>;
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
+    /// Update the current module's export view for an already-loaded constant `n` without re-checking its type.
+    fn set_const_export(&mut self, n: Name, export: crate::modules::Exported) -> bool;
+    /// Exact lossless type recorded when the current lossless module adopted a lossy owner's constant `n`.
+    fn current_adopted_exact_ty(&self, n: Name) -> Option<Expr>;
     /// The declarations of `n`'s well-founded recursion clique, when an import defined `n` by it (Lean's
     /// `WF.eqnInfoExt`).
     fn wf_decl_names(&self, n: Name) -> Option<&[Name]>;
@@ -1126,6 +1130,12 @@ impl Core for Meta {
     }
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_const(self, c, export)
+    }
+    fn set_const_export(&mut self, n: Name, export: crate::modules::Exported) -> bool {
+        Meta::set_const_export(self, n, export)
+    }
+    fn current_adopted_exact_ty(&self, n: Name) -> Option<Expr> {
+        Meta::current_adopted_exact_ty(self, n)
     }
     fn wf_decl_names(&self, n: Name) -> Option<&[Name]> {
         self.wf_eqn_info(n).map(|i| i.decl_names.as_slice())

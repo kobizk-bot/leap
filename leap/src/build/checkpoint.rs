@@ -361,7 +361,8 @@ fn install_prefetched_artifact_timed(
         return None;
     }
     let is_stand_in = artifact.header.origin == crate::artifact::Origin::StandIn;
-    if is_stand_in && (from_user_cache || verified_manifest) && !validate_stand_in_artifact(&cx.e.m, module, &artifact, &output) {
+    let lossy_stand_in = is_stand_in && cx.reference.is_some();
+    if is_stand_in && (from_user_cache || verified_manifest) && !validate_stand_in_artifact(&cx.e.m, module, &artifact, &output, lossy_stand_in) {
         return None;
     }
     let t0 = crate::instr::count_with_workers();
@@ -387,6 +388,12 @@ fn install_prefetched_artifact_timed(
     }
     let t_step1 = timings.is_some().then(std::time::Instant::now);
     let meta = &mut cx.e.m;
+    if lossy_stand_in
+        && let Some(modules) = meta.modules.as_mut()
+        && let Some(cur) = modules.current
+    {
+        modules.mark_lossy(cur);
+    }
     let first_env = meta.env.len();
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
     let (const_off, const_len, _) = artifact.place(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}"));
@@ -941,6 +948,7 @@ struct PendingRepack {
 
 pub(super) struct DepKernelCache {
     pub(super) base_hashes: Vec<crate::artifact::Hash>,
+    pub(super) toolchain_len: usize,
     pub(super) cache_source: std::path::PathBuf,
     pub(super) dep_end: usize,
 }
@@ -1203,6 +1211,7 @@ impl<'a> Zygote<'a> {
                 module_digests[j] = Some(d);
             }
         }
+        let last_frozen_replayed = cx.e.m.kernel_replayed.len();
         Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
             simp_restages: 0, last_simp_file: None, inst_restages: 0, last_inst_file: None, installed_count: 0,
             learned: Default::default(), persisted_learned: Default::default(), learned_since_ir_release: 0, cache,
@@ -1216,7 +1225,7 @@ impl<'a> Zygote<'a> {
             module_digests, iface_hit: vec![false; n], iface_keys: vec![None; n],
             exact_set: std::env::var_os("LEAP_EXACT_SET").is_some_and(|v| v == "1"),
             baseline_overrides, baseline_consistent,
-            in_flight_repacks: Default::default(), active_lanes: 0, last_frozen_replayed: 0, repack_stats: (0, 0, 0, 0) }
+            in_flight_repacks: Default::default(), active_lanes: 0, last_frozen_replayed, repack_stats: (0, 0, 0, 0) }
     }
 
     /// Close this zygote's file descriptors in a forked lane and leak its inherited heap collections so dropping
@@ -1251,6 +1260,15 @@ impl<'a> Zygote<'a> {
         (self.layout.deps..self.layout.names.len())
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
             .count()
+    }
+
+    /// Whether the remaining unpublished selected modules form a non-empty dependency chain
+    /// (so at most one module can ever be ready at a time).
+    pub(super) fn is_remaining_chain(&self) -> bool {
+        let chain: Vec<usize> = (self.layout.deps..self.layout.names.len())
+            .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
+            .collect();
+        is_dependency_chain(&chain, &self.lane.imports)
     }
 
     /// Prepare to execute the sole remaining unpublished module directly in-process without forking a lane or kernel.
@@ -1627,10 +1645,9 @@ impl<'a> Zygote<'a> {
         self.restage_inst_sync();
     }
 
-    /// Build shared image entry tables before forking multiple lanes, then release clean dependency
-    /// `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages lanes actually touch stay mapped.
-    pub(super) fn build_image_caches(&mut self) {
-        crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
+    /// Verify fork invariants, freeze import layers, and release clean startup/image pages
+    /// before forking lanes.
+    pub(super) fn finish_before_fork(&mut self) {
         crate::elab::lean_meta::assert_initializers_pending(&mut self.cx.e);
         // Resolving primitives reads their names from the IR images. Do it before the
         // snapshot and release so those pages need not be inherited by every lane.
@@ -1639,6 +1656,13 @@ impl<'a> Zygote<'a> {
         crate::elab::lean_meta::release_startup_pages(&mut self.cx.e);
         crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
         self.cx.e.m.env.release_mapped_pages();
+    }
+
+    /// Build shared image entry tables before forking multiple lanes, then release clean dependency
+    /// `Section::Ir`, `Section::Entries`, and `Section::Constants` pages so only pages lanes actually touch stay mapped.
+    pub(super) fn build_image_caches(&mut self) {
+        crate::elab::lean_meta::build_image_caches(&mut self.cx.e);
+        self.finish_before_fork();
     }
 
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
@@ -1985,7 +2009,7 @@ impl<'a> Zygote<'a> {
                     return None;
                 }
                 let is_stand_in = prefetched.artifact.header.origin == crate::artifact::Origin::StandIn;
-                if is_stand_in && !validate_stand_in_artifact(&self.cx.e.m, m, &prefetched.artifact, &prefetched.output) {
+                if is_stand_in && !validate_stand_in_artifact(&self.cx.e.m, m, &prefetched.artifact, &prefetched.output, self.cx.reference.is_some()) {
                     return None;
                 }
                 return Some(true);
@@ -2312,7 +2336,7 @@ impl<'a> Zygote<'a> {
         let remaining_source = (self.layout.deps..n)
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k) && self.layout.oleans[k].is_none())
             .count();
-        let warm_zygote = remaining_source > 1;
+        let warm_zygote = remaining_source > 1 && !self.is_remaining_chain();
         let installed_before = self.installed_count;
         let mut installed = false;
         let mut paused = false;
@@ -3260,16 +3284,17 @@ impl<'a> Zygote<'a> {
         let snapshot_replayed_len = self.cx.e.m.kernel_replayed.len();
         let manifest = {
             let installed = self.cx.e.m.kernel.as_ref().unwrap().installed_sections();
-            (installed.len() >= self.layout.deps && dep_end > self.layout.deps).then(|| {
-                build_dep_kernel_manifest(
-                    self.layout.deps,
-                    &installed[..self.layout.deps],
-                    (self.layout.deps..dep_end).filter_map(|k| {
-                        let k_hash = self.cx.artifacts.kernel_hash(k)?;
-                        Some((k as u32, self.layout.names[k].clone(), dep_hashes[k - self.layout.deps], k_hash))
-                    }),
-                )
-            }).filter(|m| m.modules.len() == dep_end - self.layout.deps)
+            let cfg = self.dep_kernel_cache.as_ref().unwrap();
+            build_dep_kernel_manifest_for_range(
+                installed,
+                cfg.toolchain_len,
+                self.layout.deps,
+                dep_end,
+                &self.layout.names,
+                &cfg.base_hashes,
+                &dep_hashes,
+                &self.cx.artifacts,
+            )
         };
         match self.cx.e.m.kernel.as_mut().unwrap().start_restage(&image) {
             Ok(snapshot_sections) => {
@@ -3509,7 +3534,13 @@ impl<'a> Zygote<'a> {
     /// When this build completed a contiguous canonical-order dependency set (`layout.deps..dep_end`),
     /// finish any in-flight boundary capture or synchronously publish its `kernel.image` + `sections.bin`
     /// under the resulting dependency set's cache key so subsequent builds map it directly.
-    pub(super) fn save_dependency_kernel_image(&mut self, set_hashes: &[crate::artifact::Hash], cache_source: &Path, dep_end: usize) {
+    pub(super) fn save_dependency_kernel_image(
+        &mut self,
+        set_hashes: &[crate::artifact::Hash],
+        toolchain_len: usize,
+        cache_source: &Path,
+        dep_end: usize,
+    ) {
         if self.finish_pending_dep_kernel_restage() || self.dep_kernel_boundary_done {
             return;
         }
@@ -3540,16 +3571,16 @@ impl<'a> Zygote<'a> {
         }
         let dep_manifest = {
             let installed = self.cx.e.m.kernel.as_ref().unwrap().installed_sections();
-            (installed.len() >= self.layout.deps && dep_end > self.layout.deps).then(|| {
-                build_dep_kernel_manifest(
-                    self.layout.deps,
-                    &installed[..self.layout.deps],
-                    (self.layout.deps..dep_end).filter_map(|k| {
-                        let k_hash = self.cx.artifacts.kernel_hash(k)?;
-                        Some((k as u32, self.layout.names[k].clone(), dep_hashes[k - self.layout.deps], k_hash))
-                    }),
-                )
-            }).filter(|m| m.modules.len() == dep_end - self.layout.deps)
+            build_dep_kernel_manifest_for_range(
+                installed,
+                toolchain_len,
+                self.layout.deps,
+                dep_end,
+                &self.layout.names,
+                set_hashes,
+                &dep_hashes,
+                &self.cx.artifacts,
+            )
         };
         let manifest_bytes = dep_manifest.as_ref().and_then(|m| bincode::serialize(m).ok());
         let mut lease = super::cache::Lease::acquire(cache_source, &key);
@@ -3961,7 +3992,7 @@ fn find_adopted_const_indices(
                 let mut sink = super::const_section::MutStoreSink { st: &mut meta.st, persist: false, renamed: &empty };
                 sec.decode_const(const_idx as usize, None, &mut sink, &mut decode_memo)
             };
-            if meta.can_adopt_const_at(existing, &c) {
+            if meta.can_adopt_const_at_in(Some(index), Some(&loaded), existing, &c) {
                 skip.insert(const_idx);
             }
         }
@@ -5072,6 +5103,68 @@ pub(super) fn build_dep_kernel_manifest(
     }
 }
 
+/// Build and validate a dependency-set kernel manifest covering all non-toolchain modules (`toolchain_len..dep_end`),
+/// including both pre-existing dependencies from a layered base set (`toolchain_len..layout_deps`) and newly built
+/// dependencies (`layout_deps..dep_end`).
+fn build_dep_kernel_manifest_for_range(
+    installed: &[(u32, crate::artifact::Hash)],
+    toolchain_len: usize,
+    layout_deps: usize,
+    dep_end: usize,
+    names: &[String],
+    base_hashes: &[crate::artifact::Hash],
+    dep_hashes: &[crate::artifact::Hash],
+    artifacts: &super::artifacts::Artifacts,
+) -> Option<WsKernelManifest> {
+    build_dep_kernel_manifest_with(
+        installed,
+        toolchain_len,
+        layout_deps,
+        dep_end,
+        names,
+        base_hashes,
+        dep_hashes,
+        |k| artifacts.kernel_hash(k),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_dep_kernel_manifest_with(
+    installed: &[(u32, crate::artifact::Hash)],
+    toolchain_len: usize,
+    layout_deps: usize,
+    dep_end: usize,
+    names: &[String],
+    base_hashes: &[crate::artifact::Hash],
+    dep_hashes: &[crate::artifact::Hash],
+    kernel_hash: impl Fn(usize) -> Option<crate::artifact::Hash>,
+) -> Option<WsKernelManifest> {
+    if installed.len() != dep_end
+        || toolchain_len == 0
+        || toolchain_len > layout_deps
+        || dep_end <= layout_deps
+        || names.len() < dep_end
+        || base_hashes.len() < layout_deps
+        || dep_hashes.len() < dep_end - layout_deps
+    {
+        return None;
+    }
+    let manifest = build_dep_kernel_manifest(
+        toolchain_len,
+        &installed[..toolchain_len],
+        (toolchain_len..dep_end).filter_map(|k| {
+            let art_hash = if k < layout_deps { base_hashes[k] } else { dep_hashes[k - layout_deps] };
+            let k_hash = kernel_hash(k)?;
+            Some((k as u32, names[k].clone(), art_hash, k_hash))
+        }),
+    );
+    if manifest.modules.len() != dep_end - toolchain_len {
+        return None;
+    }
+    validate_ws_manifest_against_sections(&manifest, installed, &installed[..toolchain_len])
+        .then_some(manifest)
+}
+
 pub(super) fn find_ws_kernel(
     cache_source: &Path,
     dep_sections: &[(u32, crate::artifact::Hash)],
@@ -5241,7 +5334,7 @@ mod tests {
             stock: vec![0; 4], files: vec![PathBuf::new(); 4], module: vec![true; 4],
             unbuildable: Default::default(), sourceless: vec![false; 4], oleans: vec![None; 4],
         };
-        let set = super::super::deps::DependencySet { dir: PathBuf::new(), modules: vec![], layers: None, reader_lease: None };
+        let set = super::super::deps::DependencySet { dir: PathBuf::new(), modules: vec![], layers: None, lossy_modules: vec![], reader_lease: None };
         let mut modules = crate::modules::Modules::empty();
         let mut names = crate::name::Names::new();
         for (k, name) in layout.names.iter().enumerate() {
@@ -5402,6 +5495,69 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn build_dep_kernel_manifest_for_range_handles_layered_dep_sets() {
+        // Toolchain: 0..2, pre-existing partial dep set: 2..4, newly built deps: 4..6.
+        let names: Vec<String> = ["Init", "Lean", "Batteries.A", "Aesop.B", "Mathlib.C", "Mathlib.D"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let base_hashes = vec![[0x10; 32], [0x11; 32], [0x22; 32], [0x33; 32]];
+        let dep_hashes = vec![[0x44; 32], [0x55; 32]];
+        let k_hashes = vec![[0xa0; 32], [0xa1; 32], [0xa2; 32], [0xa3; 32], [0xa4; 32], [0xa5; 32]];
+        // Newly built deps can be installed in parallel lane order (5 before 4).
+        let installed = vec![
+            (0, k_hashes[0]),
+            (1, k_hashes[1]),
+            (2, k_hashes[2]),
+            (3, k_hashes[3]),
+            (5, k_hashes[5]),
+            (4, k_hashes[4]),
+        ];
+        let manifest = build_dep_kernel_manifest_with(
+            &installed,
+            2,
+            4,
+            6,
+            &names,
+            &base_hashes,
+            &dep_hashes,
+            |k| k_hashes.get(k).copied(),
+        )
+        .expect("layered dependency manifest should validate");
+        assert_eq!(manifest.dep_count, 2);
+        assert_eq!(manifest.modules.len(), 4);
+        assert_eq!(manifest.modules[0].name, "Batteries.A");
+        assert_eq!(manifest.modules[0].artifact, base_hashes[2]);
+        assert_eq!(manifest.modules[2].name, "Mathlib.C");
+        assert_eq!(manifest.modules[2].artifact, dep_hashes[0]);
+        assert_eq!(manifest.modules[3].name, "Mathlib.D");
+        assert_eq!(manifest.modules[3].artifact, dep_hashes[1]);
+
+        // Reject if a non-toolchain section appears inside the toolchain prefix.
+        let bad_prefix = vec![
+            (0, k_hashes[0]),
+            (2, k_hashes[2]),
+            (1, k_hashes[1]),
+            (3, k_hashes[3]),
+            (4, k_hashes[4]),
+            (5, k_hashes[5]),
+        ];
+        assert!(
+            build_dep_kernel_manifest_with(
+                &bad_prefix,
+                2,
+                4,
+                6,
+                &names,
+                &base_hashes,
+                &dep_hashes,
+                |k| k_hashes.get(k).copied(),
+            )
+            .is_none()
+        );
+    }
+
 
     /// Two publishers of one module at once: both return, and one checkpoint stays, with no staging left.
     #[test]
@@ -5516,7 +5672,7 @@ mod tests {
             sourceless: vec![false; n],
             oleans: vec![None; n],
         };
-        let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None, reader_lease: None };
+        let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None, lossy_modules: Vec::new(), reader_lease: None };
         let artifacts = super::super::artifacts::Artifacts::new(store_dir.clone(), &empty_set, &layout, Vec::new());
         let base = empty_set.toolchain_key();
 
@@ -6079,6 +6235,7 @@ pub(crate) fn validate_stand_in_artifact(
     module: &str,
     artifact: &Artifact,
     output: &ModuleData,
+    lossy_incoming: bool,
 ) -> bool {
     let Some(modules) = meta.modules.as_ref() else { return false };
     let Some(mod_name) = find_module_name(&meta.st.names, module) else { return false };
@@ -6118,7 +6275,7 @@ pub(crate) fn validate_stand_in_artifact(
             });
             let form = forms_map.get(&name).copied().unwrap_or(Exported::AsIs);
             let c = sec.decode_const(ci, None, &mut sink, &mut memo);
-            match meta.check_stand_in_adoption(m, &loaded, &visible, &c, form, true) {
+            match meta.check_stand_in_adoption(m, &loaded, &visible, &c, form, true, lossy_incoming) {
                 Ok(Some(_)) => {}
                 Ok(None) | Err(_) => return false,
             }
@@ -6279,7 +6436,7 @@ mod stand_in_validation_tests {
             &[&c_fresh, &c_def_zero, &c_thm_pf1],
             serde_json::json!({"module": true, "absent": [], "axioms": [["Origin", "dup_thm"]]}),
         );
-        assert!(validate_stand_in_artifact(&meta, "Target", &art_ok, &data_ok));
+        assert!(validate_stand_in_artifact(&meta, "Target", &art_ok, &data_ok, false));
 
         // 2. Stale/mismatched stand-in artifacts MUST ALL return `false` before any mutation:
         // (a) Unchecked different theorem proof `pf2` serialized instead of installed `pf1`.
@@ -6287,14 +6444,14 @@ mod stand_in_validation_tests {
             &[&c_thm_pf2],
             serde_json::json!({"module": true, "absent": [], "axioms": [["Origin", "dup_thm"]]}),
         );
-        assert!(!validate_stand_in_artifact(&meta, "Target", &art_bad_pf, &data_bad_pf));
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_bad_pf, &data_bad_pf, false));
 
         // (b) Mismatched definition body `one != zero`.
         let (art_bad_def, data_bad_def) = build_artifact(
             &[&c_def_one],
             serde_json::json!({"module": true, "absent": [], "axioms": []}),
         );
-        assert!(!validate_stand_in_artifact(&meta, "Target", &art_bad_def, &data_bad_def));
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_bad_def, &data_bad_def, false));
 
         // (c) Reverse directional `(Thm, Axiom)` over `prop_ax`.
         let c_thm_over_ax = Const {
@@ -6308,14 +6465,14 @@ mod stand_in_validation_tests {
             &[&c_thm_over_ax],
             serde_json::json!({"module": true, "absent": [], "axioms": [["Origin", "prop_ax"]]}),
         );
-        assert!(!validate_stand_in_artifact(&meta, "Target", &art_rev_dir, &data_rev_dir));
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_rev_dir, &data_rev_dir, false));
 
         // (d) General non-Prop `(Axiom, Axiom)` over `nat_ax`.
         let (art_non_prop, data_non_prop) = build_artifact(
             &[&c_nat_ax],
             serde_json::json!({"module": true, "absent": [], "axioms": []}),
         );
-        assert!(!validate_stand_in_artifact(&meta, "Target", &art_non_prop, &data_non_prop));
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_non_prop, &data_non_prop, false));
 
         // (e) Stale weaker-export `(Axiom, Thm)` missing `axioms` visibility (would expose `dup_thm` body as `AsIs`).
         let c_ax_for_thm = Const { name: dup_thm_n, lparams: vec![], ty: my_prop, kind: Kind::Axiom, unsafe_: false };
@@ -6323,14 +6480,14 @@ mod stand_in_validation_tests {
             &[&c_ax_for_thm],
             serde_json::json!({"module": true, "absent": [], "axioms": []}),
         );
-        assert!(!validate_stand_in_artifact(&meta, "Target", &art_expose, &data_expose));
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_expose, &data_expose, false));
 
         // (f) Duplicate constant name within `Section::Constants`.
         let (art_dup, data_dup) = build_artifact(
             &[&c_fresh, &c_fresh],
             serde_json::json!({"module": true, "absent": [], "axioms": []}),
         );
-        assert!(!validate_stand_in_artifact(&meta, "Target", &art_dup, &data_dup));
+        assert!(!validate_stand_in_artifact(&meta, "Target", &art_dup, &data_dup, false));
 
         // Confirm zero mutation to `meta` across all checks.
         assert_eq!(meta.env.len(), env_len_before);
@@ -6339,4 +6496,35 @@ mod stand_in_validation_tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn is_dependency_chain_recognizes_linear_chains_only() {
+        // Empty set is not a chain.
+        let imports: Vec<Vec<usize>> = vec![vec![], vec![0], vec![1]];
+        assert!(!is_dependency_chain(&[], &imports));
+        // Singleton module is always a chain.
+        assert!(is_dependency_chain(&[1], &imports));
+        // Two- and three-module strict chains (including with extra transitive edges).
+        assert!(is_dependency_chain(&[0, 1], &imports));
+        assert!(is_dependency_chain(&[0, 1, 2], &imports));
+        let with_shortcut = vec![vec![], vec![0], vec![0, 1]];
+        assert!(is_dependency_chain(&[0, 1, 2], &with_shortcut));
+        // Two independent modules (width 2): not a chain.
+        let indep = vec![vec![], vec![]];
+        assert!(!is_dependency_chain(&[0, 1], &indep));
+        // Diamond A -> {B, C} -> D: B and C can build concurrently.
+        let diamond = vec![vec![], vec![0], vec![0], vec![1, 2]];
+        assert!(!is_dependency_chain(&[0, 1, 2, 3], &diamond));
+        // Fork A -> {B, C} where A is already published, leaving {B, C}: not a chain.
+        assert!(!is_dependency_chain(&[1, 2], &diamond));
+        // If only {A, B, D} remain (C already published), A -> B -> D IS a chain.
+        assert!(is_dependency_chain(&[0, 1, 3], &diamond));
+    }
+}
+
+/// Whether `chain` (in topological order of `imports`) forms a non-empty strict dependency chain
+/// (`chain[i]` directly imports `chain[i - 1]` for every `i > 0`), so at most one module in `chain`
+/// can ever be ready at a time.
+fn is_dependency_chain(chain: &[usize], imports: &[Vec<usize>]) -> bool {
+    !chain.is_empty() && chain.windows(2).all(|w| imports[w[1]].contains(&w[0]))
 }

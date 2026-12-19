@@ -4,16 +4,12 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L001_8
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L000_1
-public import LeapRefinement.Host.Twin.Same.L000_10
+public import LeapRefinement.Host.Twin.Same.L000_12
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.level
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.level_allowed
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.positive
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.verified_leaf_scope.parameters_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.verified_level_store.make_max

@@ -26,7 +26,7 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backend.Stor
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backend.Storage.try_push_inline
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backend.Storage.unpack
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backend.StorageView.view_node
-derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.snapshot.encode.new_hint_entries
+derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.snapshot.encode.order_hint_bucket
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.term.Terms.new
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.term.Terms.param_levels
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L004_7
