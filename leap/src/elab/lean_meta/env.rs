@@ -1326,8 +1326,8 @@ pub struct Exts {
     /// Why the current module's view is incomplete (a module outside the meta layer's imports, in a run that is no
     /// file build): Lean code does not run in it.
     pub module_error: Option<String>,
-    /// The modules of the current view outside the images (a file build's own), each with whether the view sees
-    /// its private part, in import order, the current one last: their simp and `grind` entries come from records.
+    /// The view's imported build modules in import order, each with whether the view sees its private part.
+    /// Unlike `order`, this excludes the current module, so its imported realization context can share the index.
     project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
     /// The extensions without records whose states commands of the current module changed: the state in `base` is
     /// the module's, whose entries the module exports at its end.
@@ -2192,7 +2192,6 @@ fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
 /// Per-view inverted index of non-empty non-cold build-module entries, keyed by interned extension id.
 struct ProjectExtIndex {
     project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
-    main_module: Option<ModuleId>,
     entries_revision: usize,
     by_ext: Vec<Vec<(ModuleId, Ref<'static>)>>,
 }
@@ -6801,7 +6800,7 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.layers_ready = true;
     // The build's modules the current one imports, by the entries each exported when it ended.
     let mut layer = rt.host.exts.dependency_layer;
-    for (module, private) in imported_project(rt) {
+    for &(module, private) in rt.host.exts.project.iter() {
         layer = rt.host.exts.imports.extend(layer, ImportSource::Entries(module, private));
     }
     rt.host.exts.entries_layer = layer;
@@ -6866,14 +6865,12 @@ fn non_empty_array(o: Ref<'_>) -> bool {
 fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
     let valid = rt.host.exts.project_ext_index.as_ref().is_some_and(|idx| {
         crate::shared::Shared::ptr_eq(&idx.project, &rt.host.exts.project)
-            && idx.main_module == rt.host.exts.main_module
             && idx.entries_revision == rt.host.exts.entries_revision
     });
     if valid {
         return;
     }
     let project = rt.host.exts.project.clone();
-    let main_module = rt.host.exts.main_module;
     let entries_revision = rt.host.exts.entries_revision;
     let mut by_ext: Vec<Vec<(ModuleId, Ref<'static>)>> = rt.host.exts.project_ext_index.take()
         .map(|mut old| {
@@ -6888,9 +6885,6 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
         by_ext.resize_with(ext_len, Vec::new);
     }
     for &(m, private) in project.iter() {
-        if Some(m) == main_module {
-            continue;
-        }
         let level = OLeanLevel::declaration(private) as usize;
         let parts = if let Some(parts) = rt.host.exts.module_entries.get(&m) {
             Some(parts)
@@ -6909,7 +6903,7 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
             }
         }
     }
-    rt.host.exts.project_ext_index = Some(ProjectExtIndex { project, main_module, entries_revision, by_ext });
+    rt.host.exts.project_ext_index = Some(ProjectExtIndex { project, entries_revision, by_ext });
 }
 
 /// Whether any imported build module in the current view exports non-empty entries for extension `name`.
@@ -6925,12 +6919,8 @@ fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
             .is_some_and(|v| !v.is_empty());
     }
     let project = rt.host.exts.project.clone();
-    let main_module = rt.host.exts.main_module;
     let mut ext_id = rt.host.exts.ext_names.get(name);
     for &(m, private) in project.iter() {
-        if Some(m) == main_module {
-            continue;
-        }
         if non_empty_array(module_entries_fast(rt, m, private, name, is_cold, &mut ext_id)) {
             return true;
         }
@@ -6953,13 +6943,9 @@ fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(Modul
             .unwrap_or_default();
     }
     let project = rt.host.exts.project.clone();
-    let main_module = rt.host.exts.main_module;
     let mut ext_id = rt.host.exts.ext_names.get(name);
     let mut out = Vec::new();
     for &(m, private) in project.iter() {
-        if Some(m) == main_module {
-            continue;
-        }
         let es = module_entries_fast(rt, m, private, name, is_cold, &mut ext_id);
         if non_empty_array(es) {
             out.push((m, es));
@@ -6976,12 +6962,6 @@ fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: ModuleId, private: bool, n
     module_entries_fast(rt, module, private, name, is_cold, &mut ext_id)
 }
 
-/// The build modules of the view the current module imports, in the view's order, with whether it sees their
-/// private parts.
-fn imported_project<C: Core>(rt: &Rt<H<C>>) -> Vec<(ModuleId, bool)> {
-    let current = rt.host.exts.main_module;
-    rt.host.exts.project.iter().filter(|(m, _)| Some(m) != current.as_ref()).cloned().collect()
-}
 lean_rt::prim! {
     /// `false`: kernel diagnostics are off.
     fn kernel_diag[C: Core](rt: H<C>, _env: Ref) -> u8 {
@@ -10451,9 +10431,12 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     enter_module_resolved(rt, visible, project, missing, compact_order, loads);
 }
 
-/// Order a build-module list by deterministic import order (`compact_order`, breaking any ties by module name)
-/// rather than `Modules::view`'s parallel build-completion order.
-pub(super) fn sort_project_by_order(project: &mut [(ModuleId, bool)], compact_order: &[(ModuleId, bool)], names: &[std::rc::Rc<str>]) {
+/// Select the build modules imported by this view. The last module in `compact_order` is the current one.
+/// Sort in import order (ties by module name), independently of the parallel build's completion order.
+fn project_imports(mut project: Vec<(ModuleId, bool)>, compact_order: &[(ModuleId, bool)], names: &[std::rc::Rc<str>]) -> Vec<(ModuleId, bool)> {
+    if let Some(&(current, _)) = compact_order.last() {
+        project.retain(|&(m, _)| m != current);
+    }
     if project.len() > 1 {
         let pos: FxHashMap<ModuleId, usize> = compact_order.iter().enumerate().map(|(k, &(id, _))| (id, k)).collect();
         project.sort_by(|&(a, _), &(b, _)| {
@@ -10462,17 +10445,18 @@ pub(super) fn sort_project_by_order(project: &mut [(ModuleId, bool)], compact_or
                 .then_with(|| names[a.0 as usize].cmp(&names[b.0 as usize]))
         });
     }
+    project
 }
 
 fn enter_module_resolved<C: Core>(
     rt: &mut Rt<H<C>>,
     visible: FxHashMap<usize, bool>,
-    mut project: Vec<(ModuleId, bool)>,
+    project: Vec<(ModuleId, bool)>,
     missing: Option<String>,
     compact_order: Vec<(ModuleId, bool)>,
     loads: impl Fn(Name) -> bool,
 ) {
-    sort_project_by_order(&mut project, &compact_order, &rt.host.exts.module_names.names);
+    let project = project_imports(project, &compact_order, &rt.host.exts.module_names.names);
     // Conversions start empty in each module: Lean terms an earlier module of the process converted would otherwise
     // reach the module's commands without the store work their first conversion counts (ideas/heartbeats.md, rule 6).
     rt.host.hs.release_conversions();
@@ -12337,7 +12321,7 @@ fn single_module_imported_entries<C: Core>(
                 module_ir_entries_by_id(rt, m, &name)
             } else {
                 let private = rt.host.exts.project.iter()
-                    .find(|&&(pm, _)| pm == m && Some(pm) != rt.host.exts.main_module)
+                    .find(|&&(pm, _)| pm == m)
                     .map(|&(_, priv_)| priv_);
                 private.map(|priv_| module_entries(rt, m, priv_, &name))
             };
@@ -16674,6 +16658,19 @@ mod import_tests {
                 }
             }
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn project_imports_keep_import_order_and_visibility_without_the_current_module() {
+        let mut exts = Exts::default();
+        let [a, b, current] = ["A", "B", "Current"].map(|name| exts.intern_module(name));
+        let order = [(b, false), (a, true), (current, true)];
+        let view = vec![(a, true), (current, false), (b, false)];
+        let names = &exts.module_names.names;
+        assert_eq!(project_imports(view.clone(), &order, names), [(b, false), (a, true)]);
+        assert_eq!(project_imports(vec![(a, true), (b, false)], &order, names), [(b, false), (a, true)]);
+        assert_eq!(project_imports(view, &[], names), [(a, true), (b, false), (current, false)]);
+        assert!(project_imports(vec![(current, true)], &order, names).is_empty());
     }
 
     #[test]
