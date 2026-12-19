@@ -14986,6 +14986,12 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    fn simproc_sets[C: Core](rt: H<C>, _w: Erased) -> Obj {
+        registry_array(rt, "Lean.Meta.Simp.simprocExtensionMapRef")
+    }
+}
+
+lean_rt::prim! {
     fn grind_extensions[C: Core](rt: H<C>, _w: Erased) -> Obj {
         registry_array(rt, "Lean.Meta.Grind.extensionMapRef")
     }
@@ -15169,6 +15175,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     compiler::register(rt);
     let ps: &[(&str, Typed<H<C>>)] = &[
         ("Leap.simpSets", simp_sets::<C>()),
+        ("Leap.simprocSets", simproc_sets::<C>()),
         ("Leap.grindExtensions", grind_extensions::<C>()),
         ("Lean.Environment.find?", find::<C>()),
         ("Lean.Kernel.Environment.find?", kernel_find::<C>()),

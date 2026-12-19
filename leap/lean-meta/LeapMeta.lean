@@ -2666,6 +2666,10 @@ def simpSets : IO (Array (Name × SimpExtension)) := do
     -- `grind`'s normalizer (`@[grind norm]`, `@[grind unfold]`), which is not a simp attribute either.
     (`Lean.Meta.Grind.normExt, Grind.normExt)]
 
+/-- The simproc sets in attribute name order. -/
+def simprocSets : IO (Array (Name × Simp.SimprocExtension)) :=
+  return (← Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+
 abbrev AttributeAdd := Name → Syntax → AttributeKind → AttrM Unit
 
 /-- The outer option says whether the attribute is registered. When the attribute also names a simp set,
@@ -3618,7 +3622,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     out := out ++ (← scopedRecords ext fun es => return es.toArray.map fun entry =>
       let (scope, e) := scopeOf entry
       (simpRecord attr scope e, #[recordEntry ext.ext.name entry]))
-  for (attr, ext) in (← Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1) do
+  for (attr, ext) in ← simprocSets do
     unless changed.contains ext.ext.name do continue
     out := out ++ (← scopedRecords ext fun es => es.toArray.mapM fun entry => do
       let (scope, e) := scopeOf entry
@@ -5824,7 +5828,7 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
       | .toUnfoldThms n thms =>
         emit [("simp", nameToJson attr), ("unfoldThms", nameToJson n),
           ("thms", Json.arr (thms.map nameToJson)), ("scope", scope)]
-  let procs := (← Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  let procs ← simprocSets
   for (attr, ext) in procs do
     for e in scopedIn Simp.SimprocOLeanEntry ext.ext.name do
       let (scope, e) := scopeOf e
