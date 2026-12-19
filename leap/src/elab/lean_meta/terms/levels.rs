@@ -438,10 +438,10 @@ mod tests {
                     rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                     rt.fns[f as usize].host = false;
                 }
-                let fl: Fun<(Ref<lean::Expr>, Obj<List<lean::Name>>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParams"); rt.typed_fn(f) };
+                let fl: Fun<(Ref<lean::Expr>, Ref<List<lean::Name>>, Ref<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParams"); rt.typed_fn(f) };
                 let fa: Fun<(Ref<lean::Expr>, Obj<Array<lean::Name>>, Obj<Array<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParamsArray"); rt.typed_fn(f) };
                 let fnc: Fun<(Obj<lean::Expr>, Obj<List<lean::Name>>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParamsNoCache"); rt.typed_fn(f) };
-                let fc: Fun<(Ref<lean::ConstantInfo>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.ConstantInfo.instantiateTypeLevelParams"); rt.typed_fn(f) };
+                let fc: Fun<(Ref<lean::ConstantInfo>, Ref<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.ConstantInfo.instantiateTypeLevelParams"); rt.typed_fn(f) };
                 let names = ["u", "v", "w"].map(Obj::<lean::Name>::of_str);
                 let mut levels = vec![Obj::<lean::Level>::zero_impl()];
                 for n in &names { levels.push(constructors::mk_level_param(n.clone())); }
@@ -479,12 +479,12 @@ mod tests {
                                 Obj::<lean::ConstantInfo>::opaque_info(Obj::<lean::OpaqueVal>::new(cv(), e.clone(), false, Obj::list_of(std::iter::empty()))),
                                 Obj::<lean::ConstantInfo>::quot_info(Obj::<lean::QuotVal>::new(cv(), 0)),
                             ] {
-                                let expected = rt.call_fn(fc, (info.borrow(), ul.clone())).unwrap();
+                                let expected = rt.call_fn(fc, (info.borrow(), ul.borrow())).unwrap();
                                 let value = constant_val(info.borrow());
                                 let actual = instantiate_list::<Native, true>(rt, value.type_(), value.level_params(), ul.borrow()).unwrap();
                                 assert!(eq(rt, actual.borrow(), expected.borrow(), true).unwrap());
                             }
-                            let expected = rt.call_fn(fl, (e.borrow(), pl.clone(), ul.clone())).unwrap();
+                            let expected = rt.call_fn(fl, (e.borrow(), pl.borrow(), ul.borrow())).unwrap();
                             let actual = instantiate_list::<Native, true>(rt, e.borrow(), pl.borrow(), ul.borrow()).unwrap();
                             let expected_nc = rt.call_fn(fnc, (e.clone(), pl.clone(), ul.clone())).unwrap();
                             let actual_nc = instantiate_list::<Native, false>(rt, e.borrow(), pl.borrow(), ul.borrow()).unwrap();

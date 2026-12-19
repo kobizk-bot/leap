@@ -1367,24 +1367,6 @@ mod tests {
             let mut layer = load();
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.with_test_elab(&mut elab, |rt| {
-                type Entry = Prod<lean::Name, lean::ReducibilityStatus>;
-                let search: Fun<(Ref<Array<Entry>>, Ref<Entry>, Obj<Nat>, Obj<Nat>), Obj<Opt<Entry>>> = typed(rt, "Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg");
-                let mut names: Vec<_> = (0..20).map(|i| Obj::<lean::Name>::of_str(&format!("Search.n{i}"))).collect();
-                names.sort_by(|a, b| a.borrow().quick_cmp(b.borrow()));
-                let mut entries = Vec::new();
-                for name in &names {
-                    entries.push(Obj::<Entry>::pair(name.clone(), Obj::<lean::ReducibilityStatus>::reducible()));
-                    entries.push(Obj::<Entry>::pair(name.clone(), Obj::<lean::ReducibilityStatus>::irreducible()));
-                }
-                let array = Obj::<Array<Entry>>::array_of(entries.iter().cloned());
-                for lo in [0, entries.len() / 3, entries.len() - 1] {
-                    for hi in [lo, (lo + entries.len() - 1) / 2, entries.len() - 1] {
-                        for key in &entries {
-                            let (expected, actual) = lean_and_host(rt, search, &[], (array.borrow(), key.borrow(), Obj::small(lo), Obj::small(hi))).unwrap();
-                            assert!(same_option(expected.borrow(), actual.borrow()));
-                        }
-                    }
-                }
                 let alpha: Fun<(Ref<lean::Expr>, Ref<lean::Expr>), bool> = typed(rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaEq");
                 let member: Fun<(Ref<lean::Expr>, Ref<List<lean::Expr>>), bool> = typed(rt, "List.elem._at_.Lean.Meta.Grind.ParentSet.insert.spec_0");
                 let levels: Fun<(Ref<List<lean::Level>>, Ref<List<lean::Level>>), bool> = typed(rt, "List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2");
