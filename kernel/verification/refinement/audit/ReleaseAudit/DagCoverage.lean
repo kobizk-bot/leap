@@ -61,7 +61,7 @@ theorem inventoryModeledM6_iff (b : BuildIdentity) :
       cases e <;> simp at hmem
       · exact ⟨.newRoot (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
       · exact ⟨.nameNativeModule 0 0#u32 "", rfl⟩
-      · exact ⟨.enterRootView 0 0#u32 "" [] [] true [], rfl⟩
+      · exact ⟨.enterRootView 0 0#u32 "" List.nil List.nil true List.nil, rfl⟩
       · exact ⟨.beginModuleArtifact 0
           { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [], exposeAll := true, exposePrivateOf := [] }, rfl⟩
       · exact ⟨.commitModuleArtifact 0 0
@@ -78,7 +78,7 @@ theorem inventoryModeledM6_iff (b : BuildIdentity) :
       · exact ⟨.checkerPool "", rfl⟩
       · exact ⟨.cloneCheckers 0, rfl⟩
       · exact ⟨.bindCheckers 0 0, rfl⟩
-      · exact ⟨.registerUnexposedDefs 0 0#u32 [], rfl⟩
+      · exact ⟨.registerUnexposedDefs 0 0#u32 List.nil, rfl⟩
 
 /-- Negative check: `Input::count` (`.count`) is explicitly rejected by `MultiProcess.ConsumerCallsCovered`. -/
 theorem modeledEntriesM6_rejects_count : modeledEntriesM6.contains .count = false := by
