@@ -452,16 +452,21 @@ fn ordered_entries_share_only_closed_empty_fields_and_preserve_reader_updates() 
     assert_eq!(local.borrow().ref_count(), 1);
 }
 
+fn local_constants(exts: &Exts, epoch: usize) -> Obj {
+    let imported = imported_consts_handle(exts, Persistent::empty_array().get());
+    constants_object_with_extra(exts, epoch, &exts.added_at, imported, None)
+}
+
 #[test]
 fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_binding() {
     let mut exts = Exts::default();
     let name = Name(42);
-    let root = State::from(constants_object(&exts, 0, &exts.added_at));
+    let root = State::from(local_constants(&exts, 0));
     let inner_epoch = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
-    let inner = State::from(constants_object(&exts, inner_epoch, &exts.added_at));
+    let inner = State::from(local_constants(&exts, inner_epoch));
     let inner_binding = exts.added_at[&name.0].clone();
     let outer_epoch = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
-    let outer = State::from(constants_object(&exts, outer_epoch, &exts.added_at));
+    let outer = State::from(local_constants(&exts, outer_epoch));
     let outer_binding = exts.added_at.remove(name.0).unwrap();
     assert!(std::rc::Rc::ptr_eq(&inner_binding.retired, &outer_binding.retired));
     let reused = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
@@ -481,13 +486,13 @@ fn an_earlier_modules_branch_binding_is_not_hidden_from_the_next_module() {
     let main = exts.enter_constants_epoch(earlier, 0, &[]);
     let branch = exts.enter_constants_epoch(earlier, 0, &[(name, Some(7))]);
     let end = exts.enter_constants_epoch(earlier, main, &[]);
-    assert!(exts.hidden_at(constants_object(&exts, end, &exts.added_at).borrow(), name));
+    assert!(exts.hidden_at(local_constants(&exts, end).borrow(), name));
     assert!(exts.hidden_from(end).get(&name).is_some());
     exts.epochs.begin_module();
     let start = exts.enter_constants_epoch(next, end, &[]);
     let fork = exts.enter_constants_epoch(next, end, &[]);
     for epoch in [start, fork] {
-        assert!(!exts.hidden_at(constants_object(&exts, epoch, &exts.added_at).borrow(), name));
+        assert!(!exts.hidden_at(local_constants(&exts, epoch).borrow(), name));
         assert!(exts.hidden_from(epoch).get(&name).is_none());
     }
     assert!(!exts.sees_epoch(fork, start) && exts.sees_epoch(fork, branch));
@@ -498,13 +503,13 @@ fn discarding_realization_aliases_preserves_live_installations() {
     let mut exts = Exts::default();
     let module = Name(2);
     let (native, earlier, speculative) = (Name(10), Name(11), Name(12));
-    let root = State::from(constants_object(&exts, 0, &exts.added_at));
+    let root = State::from(local_constants(&exts, 0));
     let restored = root.ref_handle().external::<Constants>().unwrap().get();
     let prior = exts.enter_constants_epoch(module, 0, &[(earlier, None)]);
     let fork = exts.enter_constants_epoch_with_ownership(
         module, 0, [(native, false, None), (earlier, false, None), (speculative, true, None)],
     );
-    let branch = State::from(constants_object(&exts, fork, &exts.added_at));
+    let branch = State::from(local_constants(&exts, fork));
     assert!(!exts.hidden_at(branch.ref_handle(), native));
     assert!(exts.hidden_at(root.ref_handle(), native));
     assert!(exts.retract_binding(native.0, prior, restored).is_none());
@@ -532,7 +537,7 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
     let module = Name(2);
     let mut exts = Exts::default();
     // The constants of the environment at each epoch, by epoch.
-    let mut envs = vec![State::from(constants_object(&exts, 0, &exts.added_at))];
+    let mut envs = vec![State::from(local_constants(&exts, 0))];
     for _ in 0..4000 {
         let last = exts.newest_epoch();
         let recent = |below: &mut dyn FnMut(usize) -> usize| match below(4) {
@@ -559,7 +564,7 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
             let names: Vec<Name> = (0..1 + below(3)).map(|_| Name(10 + below(300) as u32)).collect();
             let names: Vec<(Name, Option<u32>)> = names.into_iter().map(|n| (n, None)).collect();
             let epoch = exts.enter_constants_epoch(module, parent, &names);
-            envs.push(State::from(constants_object(&exts, epoch, &exts.added_at)));
+            envs.push(State::from(local_constants(&exts, epoch)));
         }
     }
 }
@@ -753,16 +758,16 @@ fn stage_two_order_is_the_trie_fold() {
 #[test]
 fn constants_extra_overlay_is_persistent_and_retires_on_drop() {
     let exts = Exts::default();
-    let base = State::from(constants_object(&exts, 0, &exts.added_at));
+    let base = State::from(local_constants(&exts, 0));
     let v1 = Obj::ctor(0, [], 0);
     let v2 = Obj::ctor(1, [], 0);
     let (a1, a2) = (v1.borrow().addr(), v2.borrow().addr());
     let mut map1 = ExtraConsts::default();
     map1.insert(10, std::rc::Rc::new(ExtraConst(Some(v1), exts.retired_objects.clone())));
-    let c1 = State::from(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map1.clone())));
+    let c1 = State::from(constants_object_with_extra(&exts, 0, &exts.added_at, constants_ref(base.ref_handle()).imported.clone(), Some(map1.clone())));
     let mut map2 = map1;
     map2.insert(20, std::rc::Rc::new(ExtraConst(Some(v2), exts.retired_objects.clone())));
-    let c2 = State::from(constants_object_with_extra(&exts, 0, &exts.added_at, Some(map2)));
+    let c2 = State::from(constants_object_with_extra(&exts, 0, &exts.added_at, constants_ref(base.ref_handle()).imported.clone(), Some(map2)));
     assert_eq!(extra_constant(base.ref_handle(), Name(10)).map(|s| s.ref_handle().addr()), None);
     assert_eq!(extra_constant(c1.ref_handle(), Name(10)).map(|s| s.ref_handle().addr()), Some(a1));
     assert_eq!(extra_constant(c1.ref_handle(), Name(20)).map(|s| s.ref_handle().addr()), None);
