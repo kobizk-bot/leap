@@ -2536,7 +2536,7 @@ mod tests {
         owned.push(dir_a.join("Missing.lean"));
         owned.push(root.join("no_such_dir/Missing.lean"));
 
-        let refs: Vec<&Path> = owned.iter().map(PathBuf::as_path).collect();
+        let refs: Vec<&std::path::Path> = owned.iter().map(std::path::PathBuf::as_path).collect();
         let batch = super::canonicalize_sources(&refs);
         assert_eq!(batch.len(), refs.len());
         for (p, got) in refs.iter().zip(batch) {
