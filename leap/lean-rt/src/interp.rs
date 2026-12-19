@@ -690,7 +690,7 @@ impl<H: Host> ImportedFunctions<H> {
     fn quick_decl_addr(&self, id: usize) -> Option<usize> {
         match &self.storage {
             ImportedStorage::Eager(fns) => fns[id].head.as_ref().map(Head::source_addr),
-            ImportedStorage::Mapped { src, .. } => Some(src.decl_addr_at(id)),
+            ImportedStorage::Mapped { src, .. } => src.decl_addr_at(id),
         }
     }
 
@@ -1283,6 +1283,10 @@ pub struct Rt<H: Host> {
     pub(crate) export_symbols: std::sync::Arc<FxHashMap<String, u32>>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
+    /// Unconditional cross-module duplicate IR declaration or `@[export]` symbol pairs `(a, b)`.
+    pub ir_dup_collisions: Vec<(u32, u32)>,
+    /// Unconditional cross-module `(provider_mod, consumer_mod)` pairs from `@[extern]`->`@[export]` and `[init]` links.
+    pub extern_links: Vec<(u32, u32)>,
     /// The regular `[init]` initializers of declarations whose module's initialization waits for an import
     /// ([`Rt::run_pending_init`]): until then, reading the declaration fails, as stock's interpreter refuses an
     /// uninitialized `[init]` declaration.
@@ -1391,7 +1395,55 @@ pub(crate) fn observe_str_capi(addr: usize) {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
+        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
+    }
+
+    /// Hide imported IR declarations and `@[export]` symbols belonging to images outside `in_scope`
+    /// so later workspace declarations cannot inherit heads or exports from unrelated shared-cache images.
+    /// Must be called right after `load::load`, before any imported functions are materialized or shared.
+    pub fn restrict_imported_modules(&mut self, im: &crate::images::Images, in_scope: &[bool]) {
+        {
+            let imported = std::sync::Arc::get_mut(&mut self.fns.imported)
+                .expect("unshared imported functions before startup restriction");
+            match &mut imported.storage {
+                ImportedStorage::Mapped { src, chunks, .. } => {
+                    debug_assert!(chunks.iter().all(|c| c.get().is_none()), "mapped chunks materialized before restriction");
+                    src.set_allowed_modules(in_scope.to_vec().into_boxed_slice());
+                }
+                ImportedStorage::Eager(fns) => {
+                    let regions = crate::load::Regions::new(im);
+                    for fun in fns.iter_mut() {
+                        if let Some(addr) = fun.head.as_ref().map(Head::source_addr)
+                            && let Some(loc) = regions.locate(addr)
+                            && loc.region != u32::MAX
+                            && !in_scope.get((loc.region / 2) as usize).copied().unwrap_or(false)
+                        {
+                            fun.head = None;
+                            if !fun.host && !fun.kind.is_prim() {
+                                fun.kind = Kind::Missing;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !self.export_symbols.is_empty() {
+            let filtered: FxHashMap<String, u32> = self
+                .export_symbols
+                .iter()
+                .filter(|&(_, &id)| self.fns.quick_decl_addr(id as usize).is_some())
+                .map(|(sym, &id)| (sym.clone(), id))
+                .collect();
+            self.export_symbols = std::sync::Arc::new(filtered);
+        }
+        self.reduced_original.retain(|&k, &mut v| {
+            self.fns.quick_decl_addr(k as usize).is_some()
+                && self.fns.quick_decl_addr(v as usize).is_some()
+        });
+        self.exported_original.retain(|&k, &mut v| {
+            self.fns.quick_decl_addr(k as usize).is_some()
+                && self.fns.quick_decl_addr(v as usize).is_some()
+        });
     }
 
     /// Track observations of the current module's `fileName` string object at `addr`.
@@ -1923,13 +1975,19 @@ impl<H: Host> Rt<H> {
 
     /// Add an IR declaration (a `Lean.IR.Decl` object).
     pub fn add_ir_decl(&mut self, d: Ref<'_, crate::views::IrDecl>) {
+        let _ = self.add_ir_decl_checked(d);
+    }
+
+    /// Add an IR declaration, returning `Some(existing_id)` when a declaration of the same name was already
+    /// registered (so the first declaration stays active).
+    pub(crate) fn add_ir_decl_checked(&mut self, d: Ref<'_, crate::views::IrDecl>) -> Option<u32> {
         let name = match d.view() {
             crate::views::IrDeclView::Fdecl(x) => x.f(),
             crate::views::IrDeclView::Extern(x) => x.f(),
         };
         let id = self.fun_id_of(name);
         if self.fns[id as usize].head.is_some() {
-            return;
+            return Some(id);
         }
         let f = &mut self.fns[id as usize];
         // `fun_id_of` resolves the registered implementation even before a declaration is available.
@@ -1951,6 +2009,7 @@ impl<H: Host> Rt<H> {
         }
         self.native_for_added(id, d.addr());
         self.learn_decl(id, d.addr());
+        None
     }
 
     /// Install `d` (a `Lean.IR.Decl`) in place of the declaration of the same name, its decoded code and constant
