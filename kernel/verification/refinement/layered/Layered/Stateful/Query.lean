@@ -2979,7 +2979,9 @@ private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     (pred : P.rows = Model.logical k.entries) (inv : Model.Inv k) :
     ConeNativeVerified P .id (engineWorld en) (queryGen s keys) (queryDecodeName s)
       (Model.logical k.entries) coupled := by
-  have known : nbe.Known.new en.env en.context = .ok en.known := by simpa only [envEq, ctx, knownEq] using hkn
+  have known : nbe.Known.new en.env en.context = .ok en.known := by
+    rw [envEq, ctx, knownEq]
+    exact hkn
   have nameKeys : NameKeysOK en.env := envEq.symm ▸ keys
   exact queryConeNative keys rows envEq ctx known store levels inst envOK coupled pred inv
     (fun _ _ read _ => engineWorld_natOp_to_opOfSpelling nameKeys read)
