@@ -2129,7 +2129,7 @@ fn deferred_linters_observe_kernel_refusals_and_frozen_env() {
 #[test]
 fn import_refuses_copies_whose_types_differ_in_non_dep() {
     let importer = "CompPoly";
-    let project = fixture_failing_importer(&[
+    let project = fixture_header_references(&[
         ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/import_conflict_have.lean")),
         ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/import_conflict_let.lean")),
         (importer, include_str!("../fixtures/import_conflict_importer.lean")),
@@ -2154,7 +2154,7 @@ fn import_refuses_copies_whose_types_differ_in_non_dep() {
 #[test]
 fn import_refuses_private_import_adopted_copies_differing_in_non_dep() {
     let importer = "CompPoly";
-    let project = fixture_failing_importer(&[
+    let project = fixture_header_references(&[
         ("CompPoly.Bivariate.Bytes", "module\npublic theorem importConflictT : (have x := 1; x = x) := rfl\n"),
         ("CompPoly.Bivariate.CMvEquiv", "module\nimport CompPoly.Bivariate.Bytes\n"),
         ("CompPoly.Bivariate.Kronecker", "module\nimport CompPoly.Bivariate.CMvEquiv\nset_option cleanup.letToHave false in\npublic theorem importConflictT : (let x := 1; x = x) := rfl\n"),
@@ -2187,9 +2187,26 @@ fn kernel_observes_imported_definition_visibility() {
 /// Both exports are unsafe axioms of the same proposition, so the two import paths agree.
 #[test]
 fn kernel_merges_unexposed_unsafe_proof_with_unsafe_axiom() {
-    check_project(&[
+    let files = [
         ("CompPoly.Bivariate.Bytes", "module\npublic unsafe def sameUnsafe : True := True.intro\n"),
         ("CompPoly.Bivariate.CMvEquiv", "module\npublic unsafe axiom sameUnsafe : True\n"),
         ("CompPoly", "module\nimport CompPoly.Bivariate.Bytes\nimport CompPoly.Bivariate.CMvEquiv\n"),
+    ];
+    let project = fixture_header_references(&files);
+    let out = project.0.join("out");
+    let stderr = run_build_header_references(&project, &out, "CompPoly", &[]);
+    let all = rows(&out);
+    for (name, _) in files {
+        let row = all.iter().find(|r| r["module"] == name).unwrap_or_else(|| panic!("{name}: {stderr}"));
+        assert_eq!((&row["status"], &row["onStandIns"]), (&"built".into(), &false.into()), "{row}\n{stderr}");
+    }
+}
+
+/// Lean exports both members of an unsafe mutual declaration with their bodies.
+#[test]
+fn kernel_preserves_unexposed_mutual_definitions() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/import_body_mutual.lean")),
+        ("CompPoly", include_str!("../fixtures/import_body_mutual_use.lean")),
     ]);
 }
