@@ -39,22 +39,48 @@ example : True := by
       throwError "erasure escaped its scope"
   trivial
 
--- Per-table `Simprocs.erased` in `SimprocsArray` (`Simproc.lean:279-313`): erasing a simproc
--- from one table must not suppress an unerased entry in a later table of the same `SimprocsArray`.
+-- Per-table `Simprocs.erased` in `SimprocsArray` (`Simproc.lean:266-313`, `Elab/Tactic/Simp.lean:444-471`):
+-- erasing a simproc from earlier tables must not suppress an unerased entry in a later table.
 def perTableTag (_n : Nat) : Nat := 0
 
 simproc_decl perTableLeanProc (perTableTag _) := fun e => do
-  let some n := e.appArg?.bind (·.rawNatLit?) | return .continue
+  let .app _ arg := e | return .continue
+  let some n := arg.nat? | return .continue
   if n == 1 then
     let rhs := mkApp (mkConst ``perTableTag) (mkNatLit 2)
     return .done { expr := rhs, proof? := none }
   return .continue
 
-dsimproc_decl perTableDProc (perTableTag _) := fun e => do
-  let some n := e.appArg?.bind (·.rawNatLit?) | return .continue
+dsimproc perTableDProc (perTableTag _) := fun e => do
+  let .app _ arg := e | return .continue
+  let some n := arg.nat? | return .continue
   if n == 3 then
     return .done (mkApp (mkConst ``perTableTag) (mkNatLit 4))
   return .continue
+
+-- Tactic argument order: `-reduceIte` before `simprocAttr` erases only table 0, so the later
+-- `simprocAttr` table stays active; reversed order erases `simprocAttr` too; re-adding restores table 0.
+example (a b : Nat) : (if True then a else b) = a := by
+  simp only [-reduceIte, simprocAttr]
+
+example (a b : Nat) : (if True then a else b) = a := by
+  fail_if_success simp only [simprocAttr, -reduceIte]
+  simp only [simprocAttr, -reduceIte, reduceIte]
+
+example (a b : Nat) : (if True then a else b) = a := by
+  simp [-reduceIte, reduceIte]
+
+example (a b : Nat) : (if True then a else b) = a := by
+  fail_if_success simp [reduceIte, -reduceIte]
+  simp
+
+-- Native `dsimp` tactic argument order exercising `run_dsimproc_tables` per-table erasure directly.
+example : perTableTag 3 = perTableTag 4 := by
+  dsimp only [-perTableDProc, simprocAttr]
+
+example : perTableTag 3 = perTableTag 4 := by
+  fail_if_success dsimp only [simprocAttr, -perTableDProc]
+  dsimp only [simprocAttr, -perTableDProc, perTableDProc]
 
 example : True := by
   run_tac do
@@ -74,9 +100,9 @@ example : True := by
       throwError "expected erased table 0 Lean simproc not to fire, got {r1Off.expr}"
     -- 2. Native `reduceIte` erased in table 0 (default), unerased in table 1: must still fire.
     let mut d0 ← Simp.getSimprocs
-    d0 := d0.erase ``reduceIte
+    d0 := d0.erase `reduceIte
     let mut d1 : Simp.Simprocs := {}
-    d1 ← d1.add ``reduceIte (post := false)
+    d1 ← d1.add `reduceIte (post := false)
     let iteExpr ← Elab.Term.elabTerm (← `(if True then (7 : Nat) else 8)) none
     let (rIte, _) ← Simp.main iteExpr ctx (methods := Simp.mkDefaultMethodsCore #[d0, d1])
     unless rIte.expr == mkNatLit 7 do
