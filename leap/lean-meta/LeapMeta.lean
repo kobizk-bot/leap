@@ -246,6 +246,96 @@ def snapshotMessages (tasks : Array (SnapshotTask SnapshotTree)) : BaseIO (Array
     (fun msgs snap => msgs ++ snap.diagnostics.msgLog.unreported.toArray) #[]
 
 open Language in
+/-- Wrap a message log and child snapshot tasks as a finished snapshot task, preserving `reported`,
+`unreported`, and `loggedKinds`. -/
+def makeNativeSnapshotTask (messages : MessageLog)
+    (children : Array (SnapshotTask SnapshotTree)) : BaseIO (SnapshotTask SnapshotTree) := do
+  let diagnostics ← Snapshot.Diagnostics.ofMessageLog messages
+  return .finished none (.mk { diagnostics } children)
+
+open Language in
+/-- A distinct finished empty `SnapshotTask` marker for an async `addDecl` check; its `id` tracks
+the check's position across nested tasks and `Core.getAndEmptySnapshotTasks` without ever blocking
+if Lean code forces `task.get` mid-command. -/
+def newKernelCheckMarker (id : Nat) : SnapshotTask SnapshotTree :=
+  { stx? := none, reportingRange := .skip,
+    task := Task.pure (.mk { desc := s!"\x00leap.kernel.{id}", diagnostics := .empty } #[]),
+    cancelTk? := none }
+
+open Language in
+/-- Push a fresh kernel-check marker onto `Core.State.snapshotTasks`. -/
+def pushCoreKernelCheckMarker (id : Nat) (s : Core.State) : Core.State :=
+  { s with snapshotTasks := s.snapshotTasks.push (newKernelCheckMarker id) }
+
+open Language in
+/-- Push a single snapshot task onto an owned array (unique reference gives O(1) amortized push). -/
+def pushSnapshotTask (tasks : Array (SnapshotTask SnapshotTree)) (task : SnapshotTask SnapshotTree) :
+    Array (SnapshotTask SnapshotTree) :=
+  tasks.push task
+
+open Language in
+/-- Append `children` onto an owned snapshot-task array. -/
+def appendSnapshotTasks (tasks children : Array (SnapshotTask SnapshotTree)) :
+    Array (SnapshotTask SnapshotTree) :=
+  tasks ++ children
+
+open Language in
+/-- Append a completed native task with custom `desc` (e.g. a kernel-check marker ID so a
+`warnIfUsesSorry` task and its later kernel refusal stay on the same single `SnapshotTask`). -/
+def appendMarkedSnapshotTask (tasks : Array (SnapshotTask SnapshotTree)) (desc : String)
+    (messages : MessageLog) (children : Array (SnapshotTask SnapshotTree)) :
+    BaseIO (Array (SnapshotTask SnapshotTree)) := do
+  if !messages.hasUnreported && children.isEmpty then
+    return tasks
+  let diagnostics ← Snapshot.Diagnostics.ofMessageLog messages
+  return tasks.push (.finished none (.mk { desc, diagnostics } children))
+
+open Language in
+/-- Transform `tasks` (recursing through both finished and pending `SnapshotTree` tasks via
+`BaseIO.mapTask` without blocking in-place callers), replacing each kernel-check marker whose
+`desc` matches `"\x00leap.kernel." ++ toString id` by appending `replacements[i]` to its
+diagnostics (keeping any `warnIfUsesSorry` warning before the refusal on the same task), and
+recording every matched `id` in the returned `IO.Ref`. -/
+partial def replaceSnapshotTasks (tasks : Array (SnapshotTask SnapshotTree))
+    (ids : Array Nat) (replacements : Array MessageLog) :
+    BaseIO (Array (SnapshotTask SnapshotTree) × IO.Ref (Std.HashSet Nat)) := do
+  let mut map : Std.HashMap Nat MessageLog := {}
+  for i in [0:ids.size] do
+    if let some id := ids[i]? then
+      if let some log := replacements[i]? then
+        map := map.insert id log
+  let matchedRef ← IO.mkRef ({} : Std.HashSet Nat)
+  let rec goTree (tree : SnapshotTree) : BaseIO SnapshotTree := do
+    let mut tree := tree
+    if let some rest := tree.element.desc.dropPrefix? "\x00leap.kernel." then
+      if let some id := rest.copy.toNat? then
+        if let some refusalLog := map[id]? then
+          matchedRef.modify (·.insert id)
+          let combined := tree.element.diagnostics.msgLog ++ refusalLog
+          let diagnostics ← Snapshot.Diagnostics.ofMessageLog combined
+          tree := { tree with element := { tree.element with desc := "addDecl", diagnostics } }
+    if tree.children.isEmpty then
+      return tree
+    let newChildren ← tree.children.mapM fun t => do
+      if ← IO.hasFinished t.task then
+        return { t with task := Task.pure (← goTree t.task.get) }
+      else
+        return { t with task := ← BaseIO.mapTask (sync := true) goTree t.task }
+    return { tree with children := newChildren }
+  let out ← tasks.mapM fun t => do
+    if ← IO.hasFinished t.task then
+      return { t with task := Task.pure (← goTree t.task.get) }
+    else
+      return { t with task := ← BaseIO.mapTask (sync := true) goTree t.task }
+  return (out, matchedRef)
+
+/-- Return the IDs from `ids` that were NOT matched into `matchedRef` (e.g. markers discarded
+by `Core.getAndEmptySnapshotTasks`), checked after `snapshotMessages` awaits all tasks. -/
+def unmatchedMarkerIds (matchedRef : IO.Ref (Std.HashSet Nat)) (ids : Array Nat) : BaseIO (Array Nat) := do
+  let matched ← matchedRef.get
+  return ids.filter fun id => !matched.contains id
+
+open Language in
 /-- Append the completed native task to the caller's snapshot tasks, keeping its own child tasks. -/
 def appendNativeSnapshotTask (tasks : Array (SnapshotTask SnapshotTree)) (messages : MessageLog)
     (children : Array (SnapshotTask SnapshotTree)) : BaseIO (Array (SnapshotTask SnapshotTree)) := do
@@ -1431,21 +1521,25 @@ def inductiveUniverseWarning (s : FrameSpec) (levels : Array Level) : IO (Out Un
 /-- `addDecl`'s `warnIfUsesSorry (decl)`: under `Elab.async`, a single definition, theorem, opaque or axiom is checked
 in a task (`addDeclCore`'s `addConstAsync` cases) whose snapshot has the warning, logged on top of the messages so
 far (`wrapAsyncAsSnapshot`'s `markAllReported`); other declarations are checked in place. -/
-def addDeclWarnIfUsesSorry (decl : Declaration) : CoreM Unit := do
+def addDeclWarnIfUsesSorry (markerId : Nat) (decl : Declaration) : CoreM Bool := do
   let inTask := Elab.async.get (← getOptions) && match decl with
     | .thmDecl _ | .defnDecl _ | .mutualDefnDecl [_] | .opaqueDecl _ | .axiomDecl _ => true
     | _ => false
   unless inTask do
-    return (← warnIfUsesSorry decl)
+    warnIfUsesSorry decl
+    return false
   let messages := (← get).messages
   modify fun s => { s with messages := messages.markAllReported }
-  try warnIfUsesSorry decl
-  finally
+  try
+    warnIfUsesSorry decl
     let logged := (← get).messages
-    modify fun s => { s with messages }
     if logged.hasUnreported then
       let diagnostics ← Language.Snapshot.Diagnostics.ofMessageLog logged
-      Core.logSnapshotTask (.finished none (.mk { desc := "addDecl", diagnostics } #[]))
+      Core.logSnapshotTask (.finished none (.mk { desc := s!"\x00leap.kernel.{markerId}", diagnostics } #[]))
+      return true
+    return false
+  finally
+    modify fun s => { s with messages }
 
 /-- The kernel's refusal of a declaration it checked after the command that added it (`addDeclCore`'s checking task):
 `Kernel.Exception.toMessageData` of `kernelException`, logged as an error at the reference. -/
@@ -2572,12 +2666,15 @@ def simpSets : IO (Array (Name × SimpExtension)) := do
     -- `grind`'s normalizer (`@[grind norm]`, `@[grind unfold]`), which is not a simp attribute either.
     (`Lean.Meta.Grind.normExt, Grind.normExt)]
 
-/-- Whether `n` is an attribute `env`'s imports register: 0 when not, 1 for a simp attribute (a simp set, as
-`getSimpExtension?` finds it), 2 for another. -/
-def attributeKind (env : Environment) (n : Name) : IO Nat := do
-  unless isAttribute env n do return 0
-  if (← simpExtensionMapRef.get).contains n then return 1
-  return 2
+abbrev AttributeAdd := Name → Syntax → AttributeKind → AttrM Unit
+
+/-- The outer option says whether the attribute is registered. When the attribute also names a simp set,
+return that set, its handler, and the handler of `simp` for identifying `mkSimpAttr`'s implementation. -/
+def attributeHandlers (env : Environment) (n : Name) : IO (Option (Option (SimpExtension × AttributeAdd × AttributeAdd))) := do
+  let .ok attr := getAttributeImpl env n | return none
+  let some ext := (← simpExtensionMapRef.get)[n]? | return some none
+  let .ok simpAttr := getAttributeImpl env `simp | return some none
+  return some (some (ext, attr.add, simpAttr.add))
 
 /-- The declaration that registers attribute `n` (its `ref`), when `env`'s imports register it. -/
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
@@ -4039,6 +4136,7 @@ inductive StructureTracePart where
   | exception (ex : Exception)
   | stxs (ss : Array Syntax)
   | goal (e : Expr)
+  | exprs (es : Array Expr)
 
 private def StructureTracePart.message : StructureTracePart → TermElabM MessageData
   | .text s => return m!"{s}"
@@ -4069,6 +4167,7 @@ private def StructureTracePart.message : StructureTracePart → TermElabM Messag
     return inlineExpr e ++ (if deps.isEmpty then m!"" else m!"(depends on fields {deps.toArray})")
   | .exception ex => return ex.toMessageData
   | .goal e => return .ofGoal e.mvarId!
+  | .exprs es => return m!"{es}"
 
 /-- Result, time counters and children of a native execution of a traced action. -/
 structure NativeTraceNode where
@@ -4761,7 +4860,8 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) (
     -- The guard elaborator runs its own top-level command and collects its linter messages.
     let linted ← if (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome then pure linted else do
       try
-        Command.runLintersAsync stx
+        unless (← read).suppressElabErrors do
+          Command.runLintersAsync stx
         Command.runStatefulLintersAsync stx
         if Parser.isTerminalCommand stx then
           Command.runModuleLintersAsync (← frontendLintCommands.get)

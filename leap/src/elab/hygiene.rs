@@ -107,6 +107,41 @@ pub(crate) fn set_next_scope(n: u64) {
     });
 }
 
+/// The command-local quotation context fields (`idx`, `next`, `realizing`), leaving the monotonic
+/// `used` set shared across the module untouched.
+#[derive(Clone, Copy)]
+pub(crate) struct SavedQuotScope {
+    idx: Option<u32>,
+    next: u64,
+    realizing: bool,
+}
+
+pub(crate) fn save_quot_scope() -> SavedQuotScope {
+    QUOT.with(|q| {
+        let q = q.borrow();
+        SavedQuotScope { idx: q.idx, next: q.next, realizing: q.realizing }
+    })
+}
+
+pub(crate) fn with_quot_scope<T>(saved: SavedQuotScope, f: impl FnOnce() -> T) -> T {
+    let prev = QUOT.with(|q| {
+        let mut q = q.borrow_mut();
+        SavedQuotScope {
+            idx: std::mem::replace(&mut q.idx, saved.idx),
+            next: std::mem::replace(&mut q.next, saved.next),
+            realizing: std::mem::replace(&mut q.realizing, saved.realizing),
+        }
+    });
+    let r = f();
+    QUOT.with(|q| {
+        let mut q = q.borrow_mut();
+        q.idx = prev.idx;
+        q.next = prev.next;
+        q.realizing = prev.realizing;
+    });
+    r
+}
+
 /// Lean's `Name.hash`.
 pub fn name_hash(names: &Names, n: Name) -> u64 {
     names.lean_hash(n)
@@ -355,17 +390,20 @@ impl<C: Core> Elab<C> {
 
 /// Lean's `Name.append`: `a ++ b` in the name before the macro scopes of the one that has some.
 pub fn name_append(names: &mut Names, a: Name, b: Name) -> Name {
-    if names.has_macro_scopes(a) {
-        let v = extract_macro_scopes(names, a);
-        let n = names.append(v.name, b);
-        return review(names, n, v.imported, v.ctx, &v.scopes);
+    match (names.has_macro_scopes(a), names.has_macro_scopes(b)) {
+        (true, true) => Name::ANON,
+        (true, false) => {
+            let v = extract_macro_scopes(names, a);
+            let n = names.append(v.name, b);
+            review(names, n, v.imported, v.ctx, &v.scopes)
+        }
+        (false, true) => {
+            let v = extract_macro_scopes(names, b);
+            let n = names.append(a, v.name);
+            review(names, n, v.imported, v.ctx, &v.scopes)
+        }
+        (false, false) => names.append(a, b),
     }
-    if names.has_macro_scopes(b) {
-        let v = extract_macro_scopes(names, b);
-        let n = names.append(a, v.name);
-        return review(names, n, v.imported, v.ctx, &v.scopes);
-    }
-    names.append(a, b)
 }
 
 /// Lean's `appendTag`: `suffix` without its macro scopes appended to `tag`'s base name (`Name.modifyBase`).
@@ -382,8 +420,11 @@ struct MacroScopes {
     scopes: Vec<u64>,
 }
 
-/// Lean's `MacroScopesView.review`: `name._@.imported.ctx._hyg.scopes`.
+/// Lean's `MacroScopesView.review`: `name._@.imported.ctx._hyg.scopes`, `name` without scopes.
 fn review(names: &mut Names, name: Name, imported: Name, ctx: Name, scopes: &[u64]) -> Name {
+    if scopes.is_empty() {
+        return name;
+    }
     let mut m = names.str(name, "_@");
     m = names.append(m, imported);
     m = names.append(m, ctx);
@@ -417,6 +458,10 @@ fn extract_macro_scopes(names: &mut Names, n: Name) -> MacroScopes {
         while imported_start > 0 && !is_at(&parts[imported_start - 1], names) {
             imported_start -= 1;
         }
+    }
+    // A `_hyg` name without `_@`: `extractMainModule`'s or `extractImported`'s `panic`, the default view.
+    if imported_start == 0 {
+        return MacroScopes { name: Name::ANON, imported: Name::ANON, ctx: Name::ANON, scopes: Vec::new() };
     }
     let assemble = |names: &mut Names, ps: &[Part]| ps.iter().fold(Name::ANON, |a, p| names.mk(a, *p));
     let at = imported_start - 1;
@@ -453,5 +498,15 @@ mod tests {
         imported = names.num(imported, 41);
         let r = review(&mut names, v.name, imported, ctx, &[53]);
         assert_eq!(names.display(r), "x._@.M.123._hygCtx.41.M.123._hygCtx._hyg.53");
+    }
+
+    #[test]
+    fn a_hyg_name_without_its_marker_is_the_default_view() {
+        let mut names = Names::new();
+        let n = name(&mut names, &["x", "_hyg", "3"]);
+        let v = extract_macro_scopes(&mut names, n);
+        assert!(v.name.is_anon() && v.imported.is_anon() && v.ctx.is_anon() && v.scopes.is_empty());
+        let b = name(&mut names, &["b"]);
+        assert_eq!(name_append(&mut names, n, b), b);
     }
 }

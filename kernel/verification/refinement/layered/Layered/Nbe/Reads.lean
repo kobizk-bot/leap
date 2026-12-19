@@ -407,7 +407,8 @@ theorem EnvRep.node {R : Rd} {env : nbe.EnvId} {σ : CEnv} (h : EnvRep R env σ)
 theorem EnvRep.denseBound {R : Rd} {env : nbe.EnvId} {σ : CEnv} {node : Rd.EnvCore}
     (h : EnvRep R env σ) (read : R.envAt env = some node)
     (dense : isDenseFrameWord node.frame_start = true) :
-    node.frame_start.val - DENSE_FRAME_MASK.val + node.len.val < DENSE_FRAME_MASK.val := by
+    node.frame_start.val - DENSE_FRAME_MASK.val + node.len.val < DENSE_FRAME_MASK.val ∧
+    node.len.val < 2 ^ 30 := by
   cases h with
   | root at0 frame _ _ => rw [read] at at0; cases at0; simp [frame, isDenseFrameWord] at dense
   | cons at0 frame _ _ _ _ => rw [read] at at0; cases at0; simp [frame, isDenseFrameWord] at dense

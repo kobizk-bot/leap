@@ -20,7 +20,7 @@ namespace Layered.Nbe
 /-- Two-word key encoding matching `table.words`. -/
 def memoKeyWords (key : U64) : Array U32 2#usize :=
   Array.make 2#usize
-    [UScalar.cast .U32 (⟨key.bv >>> (32 : Nat)⟩ : U64), UScalar.cast .U32 key]
+    [UScalar.cast .U32 key, UScalar.cast .U32 (⟨key.bv >>> (32 : Nat)⟩ : U64)]
 
 /-- A stored pair of an open-addressing `table.Table`. -/
 def TableHas {α : Type} (t : table.Table α) (k : Std.U64) (x : α) : Prop :=
@@ -120,19 +120,38 @@ theorem memo_key_words_read (key : U64) : table.words key = ok (memoKeyWords key
   have shifted : UScalar.wrapping_shr_IScalar key 32#i32 = (⟨key.bv >>> (32 : Nat)⟩ : U64) := rfl
   simp only [table.words, shifted, lift, bind_ok, memoKeyWords]
 
+private theorem high_word_val (key : U64) :
+    (UScalar.cast .U32 (⟨key.bv >>> (32 : Nat)⟩ : U64)).val = key.bv.toNat / 2 ^ 32 := by
+  change ((key.bv >>> (32 : Nat)).setWidth 32).toNat = _
+  rw [BitVec.toNat_setWidth, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
+  have bound : key.bv.toNat < 2 ^ 64 := key.bv.isLt
+  exact Nat.mod_eq_of_lt (by omega)
+
+/-- Growth and enumeration read the high word from slot one and the low word from slot zero. -/
+theorem memo_key_words_pack {key : U64} {hi lo : U32}
+    (packed : table.pack hi lo = ok key) : (memoKeyWords key).val = [lo, hi] := by
+  have eq := pack_val packed
+  have bound := lo.hBounds
+  change key.bv.toNat = hi.bv.toNat * 2 ^ 32 + lo.bv.toNat at eq
+  change lo.bv.toNat < 2 ^ 32 at bound
+  simp only [memoKeyWords, Std.Array.make_val, List.cons.injEq, and_true]
+  constructor
+  · apply UScalar.eq_of_val_eq
+    change (key.bv.setWidth 32).toNat = lo.bv.toNat
+    rw [BitVec.toNat_setWidth]
+    omega
+  · apply UScalar.eq_of_val_eq
+    rw [high_word_val]
+    change key.bv.toNat / 2 ^ 32 = hi.bv.toNat
+    omega
+
 theorem memo_key_words_inj {left right : U64}
     (same : memoKeyWords left = memoKeyWords right) : left = right := by
   have words := congrArg Std.Array.val same
   simp only [memoKeyWords, Std.Array.make_val, List.cons.injEq, and_true] at words
-  have high (key : U64) :
-      (UScalar.cast .U32 (⟨key.bv >>> (32 : Nat)⟩ : U64)).val = key.bv.toNat / 2 ^ 32 := by
-    change ((key.bv >>> (32 : Nat)).setWidth 32).toNat = _
-    rw [BitVec.toNat_setWidth, BitVec.toNat_ushiftRight, Nat.shiftRight_eq_div_pow]
-    have bound : key.bv.toNat < 2 ^ 64 := key.bv.isLt
-    exact Nat.mod_eq_of_lt (by omega)
-  have hi := congrArg UScalar.val words.1
-  rw [high, high] at hi
-  have lo := congrArg UScalar.val words.2
+  have hi := congrArg UScalar.val words.2
+  rw [high_word_val, high_word_val] at hi
+  have lo := congrArg UScalar.val words.1
   change (left.bv.setWidth 32).toNat = (right.bv.setWidth 32).toNat at lo
   simp only [BitVec.toNat_setWidth] at lo
   exact UScalar.eq_of_val_eq (by change left.bv.toNat = right.bv.toNat; omega)
@@ -141,6 +160,32 @@ theorem memo_key_words_empty : memoKeyWords core.num.U64.MAX = table.EMPTY := by
   apply Std.Array.ext
   unfold memoKeyWords core.num.U64.MAX table.EMPTY
   decide
+
+/-- A nonempty slot enumerated by the checkpoint carries the key used to insert it. -/
+theorem table_slot_has {T : Type} {t : table.Table T} {slot : table.Slot T}
+    {hi lo : U32} {key : U64} (mem : slot ∈ t.slots.val) (used : slot.key ≠ table.EMPTY)
+    (readHi : Array.index_usize slot.key 1#usize = ok hi)
+    (readLo : Array.index_usize slot.key 0#usize = ok lo)
+    (packed : table.pack hi lo = ok key) : TableHas t key slot.value := by
+  have high := Array.index_usize_spec slot.key 1#usize (by rw [show slot.key.length = 2 from slot.key.property]; decide)
+  have low := Array.index_usize_spec slot.key 0#usize (by rw [show slot.key.length = 2 from slot.key.property]; decide)
+  rw [readHi, WP.spec_ok] at high
+  rw [readLo, WP.spec_ok] at low
+  have words : slot.key = memoKeyWords key := by
+    apply Std.Array.ext
+    rw [memo_key_words_pack packed]
+    have len : slot.key.val.length = 2 := by rw [slot.key.property]; rfl
+    apply List.ext_getElem len
+    intro i hi₁ hi₂
+    match i with
+    | 0 => exact low.symm
+    | 1 => exact high.symm
+    | i + 2 => omega
+  constructor
+  · rw [← words]
+    exact mem
+  · intro empty
+    exact used (words.trans (empty ▸ memo_key_words_empty))
 
 set_option backward.isDefEq.respectTransparency false in
 theorem table_key_eq (a b : Array U32 2#usize) :
@@ -167,6 +212,56 @@ theorem table_key_ne (a b : Array U32 2#usize) :
   unfold core.array.equality.PartialEqArray.ne
   rw [table_key_eq]
   by_cases same : a = b <;> simp [same]
+
+section
+variable {T : Type} {C : core.marker.Copy T} {D : core.default.Default T}
+
+/-- Iterating the scratch slots yields only entries justified by the same table. -/
+private theorem entries_loop_has (t : table.Table T) :
+    ∀ iter pairs out,
+      table.Table.entries_loop iter pairs = ok out →
+      iter.slice.val = t.slots.val →
+      (∀ p ∈ pairs.val, TableHas t p.1 p.2) →
+      ∀ p ∈ out.val, TableHas t p.1 p.2 := by
+  partial_induct table.Table.entries_loop
+  intro loop ih iter pairs out call slots valid
+  dsimp only at call
+  obtain ⟨⟨item, rest⟩, next, call⟩ := bind_eq_ok call
+  unfold core.slice.iter.IteratorSliceIter.next at next
+  split at next
+  · rename_i bound
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective next)
+    simp only [table_key_ne, bind_ok, decide_eq_true_eq] at call
+    change (if (iter.slice[iter.i]'bound).key ≠ table.EMPTY then _ else _) = _ at call
+    split at call
+    · rename_i occupied
+      obtain ⟨hi, high, call⟩ := bind_eq_ok call
+      obtain ⟨lo, low, call⟩ := bind_eq_ok call
+      obtain ⟨key, packed, call⟩ := bind_eq_ok call
+      obtain ⟨more, pushed, call⟩ := bind_eq_ok call
+      refine ih _ _ _ call slots ?_
+      intro p hp
+      rw [vec_push pushed] at hp
+      rcases List.mem_append.mp hp with old | new
+      · exact valid p old
+      · cases List.mem_singleton.mp new
+        exact table_slot_has (by rw [← slots]; exact List.getElem_mem _) occupied high low packed
+    · exact ih _ _ _ call slots valid
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective next)
+    cases Result.ok_injective call
+    exact valid
+
+theorem entries_has {t : table.Table T} {pairs}
+    (call : table.Table.entries C D t = ok pairs) :
+    ∀ p ∈ pairs.val, TableHas t p.1 p.2 := by
+  unfold table.Table.entries at call
+  split at call
+  · obtain ⟨_, next, call⟩ := bind_eq_ok call
+    cases Result.ok_injective next
+    exact entries_loop_has t _ _ _ call rfl (by simp)
+  · cases Result.ok_injective call
+    simp
+end
 
 theorem table_slot_clone_key {T : Type} (copy : core.marker.Copy T) {slot cloned : table.Slot T}
     (called : (table.Slot.Insts.CoreCloneClone copy.cloneInst).clone slot = ok cloned) :

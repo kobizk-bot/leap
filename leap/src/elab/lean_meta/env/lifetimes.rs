@@ -274,7 +274,8 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
             let mut chain = Vec::new();
             let mut cur = layer;
             while cur != 0 {
-                let &(parent, src) = rt.host.exts.imports.node(cur);
+                let node = rt.host.exts.imports.node(cur);
+                let (parent, src) = (node.parent(), node.source());
                 if let ImportSource::Image(m, private) = src {
                     chain.push((m, private));
                 }
@@ -366,12 +367,12 @@ fn warm_parser_prefix<C: Core>(
         let mut layer = target;
         while layer != 0 && rt.host.exts.cached_entry_key(i, layer).is_none() {
             chain.push(layer);
-            layer = rt.host.exts.imports.node(layer).0;
+            layer = rt.host.exts.imports.node(layer).parent();
         }
         let mut key = if layer == 0 { 0 } else { rt.host.exts.cached_entry_key(i, layer).expect("cached parser prefix key") };
         let empty = empty_array();
         for layer in chain.into_iter().rev() {
-            let source = rt.host.exts.imports.node(layer).1;
+            let source = rt.host.exts.imports.node(layer).source();
             let entries = match source {
                 ImportSource::Image(m, private) => table.get(m, private).map_or(empty, Persistent::get),
                 ImportSource::Entries(..) => unreachable!("zygote warming folds dependency images"),
@@ -1012,10 +1013,10 @@ mod tests {
         plan.scoped_chain(&mut imports, [ImportSource::Image(0, false), ImportSource::Image(1, false)], 1);
         plan.scoped_chain(&mut imports, [ImportSource::Image(0, false), ImportSource::Image(2, false)], 2);
         plan.scoped_chain(&mut imports, [ImportSource::Image(0, true)], 3);
-        let shared = imports.edges[&(0, ImportSource::Image(0, false))];
-        let first = imports.edges[&(shared, ImportSource::Image(1, false))];
-        let second = imports.edges[&(shared, ImportSource::Image(2, false))];
-        let private = imports.edges[&(0, ImportSource::Image(0, true))];
+        let shared = imports.extend(0, ImportSource::Image(0, false));
+        let first = imports.extend(shared, ImportSource::Image(1, false));
+        let second = imports.extend(shared, ImportSource::Image(2, false));
+        let private = imports.extend(0, ImportSource::Image(0, true));
         assert_eq!((plan.last[&shared], plan.last[&first], plan.last[&second], plan.last[&private]), (2, 1, 2, 3));
         assert_eq!(plan.occurrences[&(0, false)], [(1, 0), (2, 0)]);
         assert_eq!(plan.occurrences[&(1, false)], [(1, 1)]);

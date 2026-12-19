@@ -264,7 +264,7 @@ impl<C: Core> Elab<C> {
                 };
                 match cs[..] {
                     [c] => {
-                        me.add_const_info(&id, c);
+                        me.add_const_info(&id, c)?;
                         let e = me.m.st().cnst(c, &[]);
                         me.check_term_deprecation(&id, e, None, super::lean_meta::DeprecationHint::Ident)?;
                         me.record_extra_mod_use_from_decl(c, false)?;

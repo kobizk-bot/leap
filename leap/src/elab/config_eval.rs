@@ -522,8 +522,7 @@ impl<C: Core> Elab<C> {
         let (doc, vis, kind, fn_id, struct_id, entries) = (c.arg(0), c.arg(1), c.arg(2), c.arg(4), c.arg(7), c.arg(8));
         let extra: Vec<Syntax> = c.arg(5).args().to_vec();
         let view = self.eval_config_item_view(&entries)?;
-        let sid = struct_id.ident_name().ok_or_else(|| Ex::error("structure name"))?;
-        let s = self.resolve_global_const(sid)?;
+        let s = self.realize_global_const_no_overload_with_info(&struct_id)?;
         // Pass one: the instances to derive.
         let k1 = self.fresh_macro_scope();
         let mut st = Collect { to_derive: Vec::new(), to_omit: view.omit.clone() };

@@ -258,7 +258,6 @@ theorem binder_locals_loop_ok :
   intro loop ih iter c ty locals out h vs ck' hout G Δ hinv ho hty hgI qs hopen
   subst hout
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-  simp only [Aeneas.Std.uncurry_apply_pair] at h
   have hrange := range_next_cases hnext
   cases o with
   | none =>
@@ -269,7 +268,7 @@ theorem binder_locals_loop_ok :
     · exact ⟨G, [], QuotePost.refl hinv ho, hgI, .inl rfl, by simpa using hopen,
         fun _ hq => (by cases hq),
         ⟨ty, .nil, fun F _ hL hR => ⟨trivial, by rw [addQs_nil]; exact hR, by rw [addQs_nil]; exact hL⟩⟩,
-        (by simp; omega), (fun r _ => by cases r <;> trivial), .of_same_locals rfl⟩
+        (by simp [Nat.sub_eq_zero_of_le hge]), (fun r _ => by cases r <;> trivial), .of_same_locals rfl⟩
     · cases hso
   | some _ =>
     obtain ⟨hlt, hs1, he1⟩ : iter.start.val < iter.«end».val ∧ iter1.start.val = iter.start.val + 1 ∧
@@ -278,7 +277,6 @@ theorem binder_locals_loop_ok :
       · cases hso
       · exact ⟨hlt, hs1, he1⟩
     obtain ⟨⟨r, ck⟩, hpi, h⟩ := bind_eq_ok h
-    simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases r with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
     | Ok val =>
@@ -290,14 +288,12 @@ theorem binder_locals_loop_ok :
       obtain ⟨rbd, hrbd⟩ := hq1.outer.decodes (termCell_some_lt hq1.outer.store.terms.store.packed hcell)
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
       obtain ⟨⟨a1, ckU⟩, hun, h⟩ := bind_eq_ok h
-      simp only [Aeneas.Std.uncurry_apply_pair] at h
       have hgI1 : GadgetsInv ck.en.t rows ck.gadgets := hgI.of_eq (by rw [hck]) hq1.xN hq1.xL
       obtain ⟨g, rfl, hsome, hnone, hunr⟩ := unannotated_ok hq1.outer.store.terms.store hun
       have hgg : GadgetsInv ck.en.t rows (some g) :=
         gadgets_after hq1.outer.env.table hgI1 hsome hnone
       obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
       obtain ⟨⟨r1, ck2⟩, hcl, h⟩ := bind_eq_ok h
-      simp only [Aeneas.Std.uncurry_apply_pair] at h
       cases r1 with
       | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
       | Ok val1 =>
@@ -309,7 +305,6 @@ theorem binder_locals_loop_ok :
         have hg2' : ck2.gadgets = some g := hg2
         obtain ⟨locals1, hpush, h⟩ := bind_eq_ok h
         obtain ⟨⟨ty1, t⟩, hsub, h⟩ := bind_eq_ok h
-        simp only [Aeneas.Std.uncurry_apply_pair] at h
         obtain ⟨hq3, hr3⟩ := subst_post hq2'.inv hq2'.outer (by rw [hloc2']; simp)
           (hrb.mono hx2.cells) (.free hcellx) hsub
         have hq13 := (hq1.trans hq2').trans hq3
@@ -374,7 +369,8 @@ theorem binder_locals_loop_ok :
           cases hr with
           | pi node hA hB =>
             obtain ⟨he, heq⟩ := checker_pi_literal node hpi
-            subst binder ck
+            subst binder
+            subst ck
             cases Option.some.inj (hcell.symm.trans node)
             cases hrb.functional hB
             refine ⟨hxlen', ?_⟩

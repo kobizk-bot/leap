@@ -27,4 +27,18 @@ use `set_option diagnostics true` to get diagnostic information
 54:0-54:8: info: signature [] sorry
 54:0-54:8: info: theorem [] sorry sorry
 61:8-61:25: error: (kernel) unknown constant 'asyncAbandonedType'
-63:0-63:6: info: Nat : Type
+64:4-64:28: error: (kernel) unknown constant 'asyncAbandonedType'
+66:0-66:51: warning: Definition `asyncAbandonedDefChecked` is a proposition; use `theorem` instead of `def`
+
+Note: This linter can be disabled with `set_option linter.defProp false`
+69:2-69:41: warning: proof warning
+68:8-68:28: error: (kernel) unknown constant 'asyncAbandonedLevels'
+72:0-72:6: info: Nat : Type
+78:37-78:38: warning: Variable name `h` is not explicitly referenced.
+
+Hint: The binding can be removed (if unused) or named `_` (if used implicitly). Alternatively, prefix the name with `_` to silence this warning:
+  [apply] _h
+
+Note: This linter can be disabled with `set_option linter.unusedVariables false`
+78:8-78:35: error: (kernel) unknown constant 'asyncAbandonedLevels'
+80:4-80:28: error: (kernel) unknown constant 'asyncAbandonedType'

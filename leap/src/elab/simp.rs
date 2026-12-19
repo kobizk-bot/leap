@@ -414,12 +414,13 @@ pub struct SimpCtx {
     pub stats: super::simp_stats::SimpStats,
 }
 
-/// One `Simprocs` table of a `SimprocsArray` with its pre/post discrimination trees.
+/// One `Simprocs` table of a `SimprocsArray` with its pre/post discrimination trees and per-table erased set.
 #[derive(Clone)]
 pub struct SimprocTable {
     pub procs: std::rc::Rc<Vec<super::lean_meta::LeanSimproc>>,
     pub pre: Trie,
     pub post: Trie,
+    pub erased: std::rc::Rc<FxHashSet<Name>>,
 }
 
 /// What a run's `Simp.State` caches: its `cache` (with the keys of its terms), `dsimpCache` and `congrCache`.
@@ -476,9 +477,13 @@ impl SimpCtx {
                 procs: Default::default(),
                 pre: Trie::new(),
                 post: Trie::new(),
+                erased: Default::default(),
             });
         }
         let table = &mut self.lean_simproc_tables[0];
+        if table.erased.contains(&sp.name) {
+            std::rc::Rc::make_mut(&mut table.erased).remove(&sp.name);
+        }
         let i = table.procs.len() as u32;
         let trie = if sp.post { &mut table.post } else { &mut table.pre };
         trie.insert(&sp.keys, i);
@@ -1271,7 +1276,7 @@ impl<C: Core> Elab<C> {
         ctx.ground_trace = outer.ground_trace;
         ctx.simprocs = false;
         self.add_set_state(&mut ctx, set);
-        self.lean_meta_simprocs(&mut ctx, true, &[set], &[])?;
+        self.lean_meta_simprocs(&mut ctx, true, &[super::simp_args::SimprocArg::Ext(set)])?;
         ctx.steps = outer.steps;
         ctx.stats.diag = std::mem::take(&mut outer.stats.diag);
         let result = self.simp(&mut ctx, e);
@@ -1565,13 +1570,18 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// `OfNat.ofNat Nat n (instOfNatNat n)`.
-    pub(super) fn mk_nat_lit_expr(&mut self, n: u64) -> Expr {
-        let lit = self.m.st().nat_lit(n);
-        let nat = self.m.n("Nat");
+    /// `OfNat.ofNat Nat lit (instOfNatNat lit)` for a raw `Nat` literal (`E::Nat` or `E::BigNat`).
+    pub(super) fn mk_nat_of_raw_lit(&mut self, lit: Expr) -> Expr {
+        let nat = self.m.k().nat;
         let nat = self.m.st().cnst(nat, &[]);
         let inst = self.mk_const_app("instOfNatNat", &[], &[lit]);
         self.mk_const_app("OfNat.ofNat", &[crate::level::LevelStore::ZERO], &[nat, lit, inst])
+    }
+
+    /// `OfNat.ofNat Nat n (instOfNatNat n)`.
+    pub(super) fn mk_nat_lit_expr(&mut self, n: u64) -> Expr {
+        let lit = self.m.st().nat_lit(n);
+        self.mk_nat_of_raw_lit(lit)
     }
 
     /// Whether `c` names a simproc (Lean's `Simp.isSimproc`/`isBuiltinSimproc`).
@@ -4328,7 +4338,7 @@ impl<C: Core> Elab<C> {
     fn run_simproc_table_candidates(&mut self, ctx: &mut SimpCtx, ti: usize, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
             let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
-            if ctx.erased_simprocs.contains(&h.name) {
+            if ctx.lean_simproc_tables[ti].erased.contains(&h.name) || ctx.erased_simprocs.contains(&h.name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
@@ -4414,7 +4424,7 @@ impl<C: Core> Elab<C> {
     fn run_dsimproc_table_candidates(&mut self, ctx: &mut SimpCtx, ti: usize, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
             let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
-            if !h.dsimp || ctx.erased_simprocs.contains(&h.name) {
+            if !h.dsimp || ctx.lean_simproc_tables[ti].erased.contains(&h.name) || ctx.erased_simprocs.contains(&h.name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
@@ -4706,27 +4716,30 @@ impl<C: Core> Elab<C> {
         for set in ctx.sets.clone() {
             self.add_set_state(&mut ctx, set);
         }
+        let mut simproc_args = Vec::new();
         if only {
             for n in ["eq_self", "iff_self"] {
                 let c = self.m.n(n);
                 self.add_local_thm(&mut ctx, c, false, false, DEFAULT_PRIO)?;
             }
         } else if !self.in_file {
-            // Prefix elaboration overlays erasures on the simprocs read from the module environment.
-            ctx.erased_simprocs.extend(self.scope.erased_simprocs());
+            // Prefix elaboration overlays erasures on the base simprocs read from the module environment.
+            for n in self.scope.erased_simprocs() {
+                ctx.erased_simprocs.insert(n);
+                simproc_args.push(super::simp_args::SimprocArg::Erase(n));
+            }
         }
         if ctx.cfg.locals {
             self.add_simp_locals(&mut ctx, kind == SimpKind::DSimp);
         }
-        let (mut lean_sets, mut lean_listed) = (Vec::new(), Vec::new());
         if args.nargs() == 0 {
-            self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
+            self.lean_meta_simprocs(&mut ctx, only, &simproc_args)?;
             return Ok(super::simp_args::MkSimpContextResult { ctx, args: Vec::new() });
         }
         let items: Vec<Syntax> = args.arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
         let simp_all = kind == SimpKind::SimpAll;
-        let parsed = self.elab_simp_args(&mut ctx, &items, simp_all, kind, simp_all, &mut lean_sets, &mut lean_listed)?;
-        self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
+        let parsed = self.elab_simp_args(&mut ctx, &items, simp_all, kind, simp_all, &mut simproc_args)?;
+        self.lean_meta_simprocs(&mut ctx, only, &simproc_args)?;
         Ok(super::simp_args::MkSimpContextResult { ctx, args: parsed })
     }
 
@@ -4962,7 +4975,7 @@ impl<C: Core> Elab<C> {
     fn local_proof_keys_val(&mut self, p: LocalProof) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
         let s = self.m.save();
         let saved_level_depth = self.m.enter_depth();
-        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, SimpCfg::global_index(), FxHashSet::default()));
+        let r = self.local_proof(p).and_then(|v| self.thm_keys(v, SimpCfg::global_index(), FxHashSet::default(), false));
         self.m.exit_depth(saved_level_depth);
         self.m.restore(s);
         r
@@ -5130,9 +5143,7 @@ impl<C: Core> Elab<C> {
         let preprocessed = self.preprocess(h, inv, false);
         self.m.exit_zeta_delta(delta);
         for (p, _) in preprocessed? {
-            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
-            // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
-            let keys = no_index_at_args(&keys);
+            let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone(), true)? else { continue };
             // `mkSimpTheoremCore`'s `isRflProof` and `isBackwardRflProof`.
             let ty = self.m.infer(p)?;
             let rfl = self.is_rfl_proof(ty, p, false);
@@ -5207,8 +5218,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// The discrimination tree path of an equation's left side under its index configuration and unfolded lets.
-    pub(super) fn thm_keys(&mut self, val: Expr, cfg: SimpCfg, zeta_set: FxHashSet<u32>) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
-        let s = self.m.save();
+    pub(super) fn thm_keys(&mut self, val: Expr, cfg: SimpCfg, zeta_set: FxHashSet<u32>, no_index_at_args: bool) -> R<Option<(Vec<crate::meta::discr::Key>, bool)>> {
+        let p = self.m.point();
         let saved_level_depth = self.m.enter_depth();
         let r = (|| {
             let t = self.m.infer(val)?;
@@ -5221,7 +5232,7 @@ impl<C: Core> Elab<C> {
             let rhs = self.m.instantiate_mvars(rhs);
             let perm = self.is_perm(lhs, rhs, &mut FxHashMap::default());
             let keys = self.with_simp_reductions(cfg, true, |me| {
-                me.m.with_zeta_delta(cfg.zeta_delta, zeta_set, |m| m.dt_path(lhs))
+                me.m.with_zeta_delta(cfg.zeta_delta, zeta_set, |m| m.dt_path(lhs, no_index_at_args))
             })?;
             if self.trace_simp {
                 eprintln!("  keys of {}: {:?}", self.show(lhs), keys);
@@ -5231,9 +5242,9 @@ impl<C: Core> Elab<C> {
         self.m.exit_depth(saved_level_depth);
         // `mkSimpTheoremKeys`'s depth scope preserves the zeta-delta reductions observed during indexing.
         if r.is_ok() {
-            self.m.restore_preserving_zeta(s);
+            self.m.restore_point_preserving_zeta(p);
         } else {
-            self.m.restore(s);
+            self.m.restore_point(p);
         }
         r
     }
@@ -6054,41 +6065,6 @@ fn subst_level_mvars(lv: &mut crate::level::LevelStore, l: Level, map: &FxHashMa
         }
         _ => l,
     }
-}
-
-/// Lean's `DiscrTree.mkPath` with `noIndexAtArgs` (how `simp` indexes a proof term), from the full path `keys`: an
-/// application's arguments are wildcards; a projection's structure, which `pushArgs` pushes besides its arguments,
-/// keeps its own key under the same rule.
-fn no_index_at_args(keys: &[crate::meta::discr::Key]) -> Vec<crate::meta::discr::Key> {
-    use crate::meta::discr::Key;
-    // The index after the subtree starting at `i`.
-    fn skip(keys: &[Key], i: usize) -> usize {
-        let mut j = i + 1;
-        for _ in 0..keys[i].arity() {
-            j = skip(keys, j);
-        }
-        j
-    }
-    fn go(keys: &[Key], i: usize, out: &mut Vec<Key>) -> usize {
-        let k = keys[i];
-        out.push(k);
-        match k {
-            Key::Const(_, n) | Key::FVar(_, n) => {
-                out.extend((0..n).map(|_| Key::Star));
-                (0..n).fold(i + 1, |j, _| skip(keys, j))
-            }
-            Key::Proj(_, _, n) => {
-                out.extend((0..n).map(|_| Key::Star));
-                let j = (0..n).fold(i + 1, |j, _| skip(keys, j));
-                go(keys, j, out)
-            }
-            Key::Arrow => go(keys, i + 1, out),
-            _ => i + 1,
-        }
-    }
-    let mut out = Vec::with_capacity(keys.len());
-    go(keys, 0, &mut out);
-    out
 }
 
 #[cfg(test)]

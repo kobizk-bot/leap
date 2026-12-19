@@ -458,6 +458,50 @@ impl Head {
     #[inline]
     pub fn ret_is_obj(&self) -> bool { self.return_type().is_obj() }
 
+    /// Parameter `i`'s `(var, ty, borrow)` without dereferencing or faulting a packed declaration body.
+    #[inline]
+    pub fn param_info(&self, i: usize) -> Option<(u32, Ty, bool)> {
+        match &self.repr {
+            HeadRepr::Packed { table, offset, .. } => {
+                let s = packed_slice(*table, *offset);
+                let n = u16::from_le_bytes([s[2], s[3]]) as usize;
+                if i >= n { return None; }
+                let b = &s[4 + 6 * i..4 + 6 * (i + 1)];
+                let x = u32::from_le_bytes(b[..4].try_into().unwrap());
+                Some((x, ty_of_code(b[4]), b[5] != 0))
+            }
+            HeadRepr::Boxed(_) => self.params.get(i).map(|p| (p.x, p.ty, p.borrow)),
+        }
+    }
+
+    /// Borrow flags `(borrow0, borrow1)` if this declaration takes two object parameters and returns an object,
+    /// read from packed signature bytes without faulting the IR body.
+    #[inline]
+    pub fn obj2_signature(&self) -> Option<(bool, bool)> {
+        if self.params_len() != 2 || !self.ret_is_obj() {
+            return None;
+        }
+        let (_, ty0, borrow0) = self.param_info(0)?;
+        let (_, ty1, borrow1) = self.param_info(1)?;
+        (ty0.is_obj() && ty1.is_obj()).then_some((borrow0, borrow1))
+    }
+
+    /// Borrow the IR body of an `fdecl` without recording it in the learned-declarations cache or leaking a
+    /// decoded [`DeclHead`].
+    pub fn fdecl_body_no_learn(&self) -> Option<Ref<'_, lean::IrFnBody>> {
+        if self.is_extern() {
+            return None;
+        }
+        let decl = match &self.repr {
+            HeadRepr::Packed { decl, .. } => decl.downcast::<lean::IrDecl>().ok()?,
+            HeadRepr::Boxed(b) => b.source()?,
+        };
+        match decl.view() {
+            IrDeclView::Fdecl(x) => Some(x.body()),
+            IrDeclView::Extern(_) => None,
+        }
+    }
+
     /// The declaration object the signature is decoded from, or `None` for one given decoded.
     pub fn source(&self) -> Option<Ref<'_, lean::IrDecl>> {
         match &self.repr {
@@ -901,8 +945,29 @@ mod tests {
             assert_eq!(head.params_is_empty(), params.is_empty());
             assert_eq!(head.return_type(), ret);
             assert_eq!(head.ret_is_obj(), ret.is_obj());
+            for (idx, p) in params.iter().enumerate() {
+                assert_eq!(head.param_info(idx), Some((p.x, p.ty, p.borrow)));
+            }
+            assert_eq!(head.param_info(params.len()), None);
+            assert_eq!(head.obj2_signature(), None);
             assert!(head.cached_decoded().is_none(), "fast packed accessors must not decode");
         }
+        // Two-object-parameter packed signature returns its borrow flags without decoding.
+        let obj2_head = DeclHead::new(
+            Obj::<lean::Name>::anonymous_impl().persist(),
+            vec![
+                Param { x: 1, borrow: false, ty: Ty::Object },
+                Param { x: 2, borrow: true, ty: Ty::TObject },
+            ],
+            Ty::Object,
+            None,
+        );
+        let mut packed2 = Vec::new();
+        obj2_head.pack(&mut packed2);
+        let table2 = register_packed_signatures(Box::leak(packed2.into_boxed_slice()));
+        let head2 = Head::from_image_packed(dummy.erase(), table2, 0);
+        assert_eq!(head2.obj2_signature(), Some((false, true)));
+        assert!(head2.cached_decoded().is_none(), "obj2_signature must not decode");
     }
 
     #[test]

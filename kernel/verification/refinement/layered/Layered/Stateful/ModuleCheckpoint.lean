@@ -1332,7 +1332,7 @@ private theorem checkpoint_repPacked_and_image {s s' : parse.Input} {rows : U32 
       have old := hp.hintsOK hi (hhp ▸ atHint)
       simpa only [hlenP, hlenN] using old
     hintChains := ⟨chains.headsIn, chains.prevDown, chains.prevKeysIn, chains.prevInj,
-      chains.headNotPrev, chains.headsInj, chains.headsListed⟩
+      chains.headNotPrev, chains.headsInj⟩
     hintBasesUnpacked := hTB.hintBasesUnpacked hp.hintBasesUnpacked
     depsTail := hp.depsTail }, hext, hext', transfer⟩
 

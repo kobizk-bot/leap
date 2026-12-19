@@ -116,7 +116,18 @@ impl Images {
             std::iter::once(module.ir).chain(module.ir_sig).chain(module.mapped_olean().into_iter().flatten())
                 .chain(module.cold_olean.into_iter().flatten())
                 .chain(module.ir_olean.get().copied())
-        }).map(|region| (region.begin, region.begin + region.size)));
+        }).filter(|region| region.size > 0).map(|region| {
+            // Page-aligned mappings (`StartupPack`, `RegionArena`, and standalone `mmap`s) own their
+            // trailing partial page exclusively; rounding `end` to the page boundary lets contiguous
+            // packed sections coalesce into one interval in `ImageRanges`.
+            let raw_end = region.begin.saturating_add(region.size);
+            let end = if region.begin != 0 && region.begin & 4095 == 0 {
+                raw_end.checked_next_multiple_of(4096).unwrap_or(raw_end)
+            } else {
+                raw_end
+            };
+            (region.begin, end)
+        }));
         self.generation()
     }
 

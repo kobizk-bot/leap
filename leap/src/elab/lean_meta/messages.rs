@@ -12,6 +12,10 @@ use lean_rt::typed::Erased;
 
 /// A Lean `Message`.
 type LeanMsg = lean::BaseMessage<lean::MessageData>;
+/// A Lean `SnapshotTask SnapshotTree` object.
+pub(in crate::elab) type SnapshotTaskObj = Obj<Any>;
+/// A Lean `IO.Ref (Std.HashSet Nat)` tracking matched kernel-check marker IDs.
+pub(in crate::elab) type MatchedMarkersRef = Obj<lean_rt::view::StRef<lean::HashMapRaw<Nat, Any>>>;
 /// Lean's snapshot tasks (`Array (SnapshotTask SnapshotTree)`).
 type Tasks = Array<Any>;
 /// The file a diagnostic is formatted for: its name and `FileMap`.
@@ -401,11 +405,30 @@ impl LeanMessage {
     pub(crate) fn message(&self) -> Ref<'_, LeanMsg> { self.message.borrow() }
 }
 #[derive(Clone)]
-pub(in crate::elab) struct LeanMessageLog(Obj<lean::MessageLog>);
+pub(in crate::elab) struct LeanMessageLog(pub(super) Obj<lean::MessageLog>);
+impl LeanMessageLog {
+    pub(in crate::elab) fn same(&self, other: &Self) -> bool { self.0.borrow().same(other.0.borrow()) }
+}
 /// The snapshot tasks Lean code logged (`Core.State.snapshotTasks`, `logSnapshotTask`), reported after the messages of
 /// the log they were logged in, in the order logged (`report_task_logs`), as stock's frontend reports them.
 #[derive(Clone)]
 pub(in crate::elab) struct LeanSnapshotTasks(pub(super) Obj<Tasks>);
+
+impl LeanSnapshotTasks {
+    pub(in crate::elab) fn len(&self) -> usize { self.0.borrow().len() }
+    pub(in crate::elab) fn is_empty(&self) -> bool { self.len() == 0 }
+    pub(in crate::elab) fn get_owned(&self, i: usize) -> SnapshotTaskObj {
+        self.0.borrow().get(i).expect("snapshot task index").to_owned()
+    }
+    pub(in crate::elab) fn from_vec(items: Vec<SnapshotTaskObj>) -> Self {
+        Self(Obj::array_of(items.into_iter()))
+    }
+    pub(in crate::elab) fn slice(&self, start: usize, end: usize) -> Self {
+        let b = self.0.borrow();
+        let items: Vec<_> = (start..end).map(|i| b.get(i).expect("snapshot task index").to_owned()).collect();
+        Self(Obj::array_of(items.into_iter()))
+    }
+}
 
 /// The suspended Lean caller owns the state reference for the duration of the native call.
 #[derive(Clone)]
@@ -485,9 +508,22 @@ pub(super) fn leave<C: Core>(rt: &mut Rt<MetaHost<C>>, saved: SavedScope) -> Run
     let caller = std::mem::replace(&mut rt.host.message_scope, saved.caller).expect("suspended Lean caller");
     let messages = std::mem::replace(&mut rt.elab().messages, saved.messages);
     rt.elab().messages.suppressed_kernel_refusals.append(messages.suppressed_kernel_refusals);
+    rt.elab().messages.pending_kernel_markers.extend(messages.pending_kernel_markers);
     if let Some(log) = messages.lean { caller.set(rt, log)?; }
     if let Some(tasks) = messages.snapshot_tasks { caller.set_tasks(rt, tasks)?; }
     Ok(())
+}
+
+/// Take the current `snapshot_tasks` array by value (unique ownership when stored on `elab.messages`),
+/// avoiding shared-array copies on `Array.push` / `Array.append`.
+fn take_owned_snapshot_tasks<C: Core>(rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<Obj<Tasks>> {
+    if let Some(tasks) = rt.elab().messages.snapshot_tasks.take() {
+        return Ok(tasks.0);
+    }
+    if let Some(caller) = rt.host.message_scope.clone() {
+        return caller.get_tasks(rt);
+    }
+    Ok(Obj::array_of(std::iter::empty()))
 }
 
 /// The command's snapshot tasks as Lean code running now sees them: the native elaborator's, else its Lean caller's.
@@ -566,13 +602,16 @@ pub(super) fn run_frame<C: Core, T>(
 }
 
 impl<C: Core> Elab<C> {
-    /// Lean's snapshot tasks `tasks` reported, each run to its end in the order logged: their trees' messages added
-    /// to the log (`SnapshotTree.runAndReport`).
+    /// Lean's snapshot tasks `tasks` reported, each run to its end in the order logged: their trees' unreported
+    /// messages added to the log (`SnapshotTree.runAndReport`).
     pub(in crate::elab) fn report_snapshot_tasks(&mut self, tasks: LeanSnapshotTasks) -> Result<(), String> {
+        if tasks.is_empty() {
+            return Ok(());
+        }
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let reported = (|| {
-            // SnapshotTree.runAndReport returns messages. The Core environments used to produce them
+            // SnapshotTree.runAndReport returns unreported messages. The Core environments used to produce them
             // belong to the tasks, including when a native callback runs while forcing a snapshot.
             let module = rt.elab().module;
             let caller = env::environment(rt, module)?;
@@ -591,6 +630,47 @@ impl<C: Core> Elab<C> {
         reported.map_err(|Trap(t)| t)
     }
 
+    /// Whether the Lean meta runtime is loaded in this process.
+    pub(crate) fn meta_loaded(&self) -> bool {
+        Meta::<C>::loaded()
+    }
+
+    /// Wrap a native task's `MessageLog` (and optional child snapshot tasks) as a Lean `SnapshotTask`,
+    /// preserving `reported`, `unreported`, and `loggedKinds` for async linters and snapshot reporting.
+    /// When `inherited` is provided (`AddDecl.lean:183`, `CoreM.lean:789`), marks it reported and prepends
+    /// it to `task` so async linters observe the same inherited Core message history as stock Lean.
+    pub(in crate::elab) fn make_native_snapshot_task(
+        &mut self,
+        task: MessageLog,
+        inherited: Option<LeanMessageLog>,
+    ) -> R<Option<SnapshotTaskObj>> {
+        if task.lean.is_none()
+            && task.len() == 0
+            && task.snapshot_tasks.as_ref().is_none_or(|t| t.is_empty())
+        {
+            return Ok(None);
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let built = (|| {
+            let mut log = match task.lean {
+                Some(l) => l.0,
+                None => lean_rt::calls::message_log_empty(rt)?,
+            };
+            if let Some(orig) = inherited {
+                let marked = lean_rt::calls::message_log_mark_all_reported(rt, orig.0)?;
+                log = lean_rt::calls::message_log_append(rt, marked, log)?;
+            }
+            let children = match task.snapshot_tasks {
+                Some(t) => t.0,
+                None => Obj::array_of(std::iter::empty()),
+            };
+            lean_rt::calls::make_native_snapshot_task(rt, log, children, Erased)
+        })();
+        drop(meta);
+        built.map(Some).map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
     /// Start the empty log of a speculative computation, including inside a Lean callback.
     pub(in crate::elab) fn isolate_messages(&mut self) -> R<()> {
         let mut log = MessageLog::default();
@@ -606,41 +686,195 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Push a distinct finished empty `SnapshotTask` marker (`id`) onto `self.messages.snapshot_tasks`
+    /// by taking ownership of the array so `Array.push` stays O(1) amortized.
+    pub(in crate::elab) fn push_kernel_check_marker(&mut self, id: u64) -> bool {
+        let Some(mut meta) = Meta::enter(self) else { return false };
+        let rt = &mut meta.rt;
+        let pushed: RuntimeResult<()> = (|| {
+            let marker = lean_rt::calls::new_kernel_check_marker(rt, Obj::<Nat>::of_u64(id))?;
+            let tasks = take_owned_snapshot_tasks(rt)?;
+            let next = lean_rt::calls::push_snapshot_task(rt, tasks, marker)?;
+            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));
+            Ok(())
+        })();
+        drop(meta);
+        pushed.is_ok()
+    }
+
+    /// Build a Lean `MessageLog` for a refusal task, optionally prepending `inherited.markAllReported`.
+    pub(in crate::elab) fn build_refusal_message_log(
+        &mut self,
+        task: MessageLog,
+        inherited: Option<LeanMessageLog>,
+    ) -> R<Option<LeanMessageLog>> {
+        if task.lean.is_none() && task.len() == 0 {
+            return Ok(None);
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let built = (|| {
+            let mut log = match task.lean {
+                Some(l) => l.0,
+                None => lean_rt::calls::message_log_empty(rt)?,
+            };
+            if let Some(orig) = inherited {
+                let marked = lean_rt::calls::message_log_mark_all_reported(rt, orig.0)?;
+                log = lean_rt::calls::message_log_append(rt, marked, log)?;
+            }
+            Ok(LeanMessageLog(log))
+        })();
+        drop(meta);
+        built.map(Some).map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
+    /// Transform `self.messages.snapshot_tasks` (recursing through both finished and pending `BaseIO.asTask`
+    /// wrappers without blocking), appending `replacements[k]` onto marker `ids[k]`, and recording the
+    /// returned `matchedRef` on `self.messages.pending_kernel_markers` so `finish_command_log` verifies
+    /// every refusal after awaiting all tasks.
+    pub(in crate::elab) fn replace_snapshot_tasks(
+        &mut self,
+        ids: &[u64],
+        replacements: Vec<LeanMessageLog>,
+        reasons: Vec<String>,
+    ) -> R<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let replaced = (|| {
+            let tasks = take_owned_snapshot_tasks(rt)?;
+            let id_arr = Obj::array_of(ids.iter().map(|&id| Obj::<Nat>::of_u64(id)));
+            let repl_arr = Obj::array_of(replacements.into_iter().map(|l| l.0));
+            let pair = lean_rt::calls::replace_snapshot_tasks(rt, tasks, id_arr.borrow(), repl_arr.borrow(), Erased)?;
+            let new_tasks = pair.borrow().fst().to_owned();
+            let matched_ref = pair
+                .borrow()
+                .snd()
+                .as_st_ref::<lean::HashMapRaw<Nat, Any>>()
+                .map_err(Trap)?
+                .to_owned();
+            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(new_tasks));
+            let pairs: Vec<(u64, String)> = ids.iter().copied().zip(reasons).collect();
+            rt.elab().messages.pending_kernel_markers.push((matched_ref, pairs));
+            Ok(())
+        })();
+        drop(meta);
+        replaced.map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
+    /// Check all deferred `pending_kernel_markers` after `report_snapshot_tasks` has awaited every
+    /// task in `snapshot_tasks`, pushing any genuinely discarded refusal into `suppressed_kernel_refusals`.
+    pub(in crate::elab) fn check_pending_kernel_markers(&mut self) -> R<()> {
+        let pending = std::mem::take(&mut self.messages.pending_kernel_markers);
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let checked: RuntimeResult<Vec<String>> = (|| {
+            let mut missing = Vec::new();
+            for (matched_ref, pairs) in pending {
+                let id_arr = Obj::array_of(pairs.iter().map(|&(id, _)| Obj::<Nat>::of_u64(id)));
+                let unmatched = lean_rt::calls::unmatched_marker_ids(rt, matched_ref.borrow(), id_arr.borrow(), Erased)?;
+                let mut unmatched_set = rustc_hash::FxHashSet::default();
+                for item in unmatched.borrow().iter() {
+                    if let Some(v) = item.small() {
+                        unmatched_set.insert(v as u64);
+                    }
+                }
+                for (id, reason) in pairs {
+                    if unmatched_set.contains(&id) {
+                        missing.push(reason);
+                    }
+                }
+            }
+            Ok(missing)
+        })();
+        drop(meta);
+        let missing = checked.map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+        for reason in missing {
+            self.messages.push_suppressed_kernel_refusal(reason);
+        }
+        Ok(())
+    }
+
+    /// Append extra `SnapshotTask`s onto `self.messages.snapshot_tasks` (taking ownership for O(extra.len())).
+    pub(in crate::elab) fn append_extra_snapshot_tasks(&mut self, extra: Vec<SnapshotTaskObj>) -> R<()> {
+        if extra.is_empty() {
+            return Ok(());
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let appended = (|| {
+            let tasks = take_owned_snapshot_tasks(rt)?;
+            let extra_arr = Obj::array_of(extra.into_iter());
+            let next = lean_rt::calls::append_snapshot_tasks(rt, tasks, extra_arr.borrow())?;
+            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));
+            Ok(())
+        })();
+        drop(meta);
+        appended.map_err(|Trap(t)| crate::meta::Ex::error(t))
+    }
+
     /// Isolate the log of a snapshot task, as `wrapAsyncAsSnapshot` starts one: from the log so far with its messages
     /// reported, whose errors count for `has_errors` and which the task doesn't report again. Returns whether the
-    /// task has a Lean caller.
+    /// Lean meta runtime is loaded (so the finished task appends directly to `messages.snapshot_tasks`).
     pub(in crate::elab) fn isolate_task_messages(&mut self) -> R<bool> {
         let mut log = MessageLog::default();
         log.reported_errors = has_errors(self)?;
-        if Meta::<C>::loaded() && let Some(mut meta) = Meta::enter(self)
-            && meta.reentered() && meta.rt.host.message_scope.is_some()
-        {
-            let rt = &mut meta.rt;
-            let marked = (|| {
-                let original = current(rt)?;
-                lean_rt::calls::message_log_mark_all_reported(rt, original)
-            })().map_err(|Trap(t)| crate::meta::Ex::error(t))?;
-            log.lean = Some(LeanMessageLog(marked));
-            log.snapshot_tasks = Some(LeanSnapshotTasks(Obj::array_of(std::iter::empty())));
+        let use_snapshot_tasks = Meta::<C>::loaded();
+        if use_snapshot_tasks {
+            let has_outer_lean = self.messages.lean.is_some();
+            if let Some(mut meta) = Meta::enter(self) {
+                let reentered_scope = meta.reentered() && meta.rt.host.message_scope.is_some();
+                if reentered_scope || has_outer_lean {
+                    let rt = &mut meta.rt;
+                    let marked = (|| {
+                        let original = current(rt)?;
+                        lean_rt::calls::message_log_mark_all_reported(rt, original)
+                    })().map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+                    log.lean = Some(LeanMessageLog(marked));
+                    log.snapshot_tasks = Some(LeanSnapshotTasks(Obj::array_of(std::iter::empty())));
+                }
+            }
         }
-        let lean_caller = log.lean.is_some();
         self.messages = log;
-        Ok(lean_caller)
+        Ok(use_snapshot_tasks)
     }
 
-    /// Return a completed native task to its Lean caller as a snapshot task.
-    pub(in crate::elab) fn append_native_snapshot_task(&mut self, mut task: MessageLog) -> R<()> {
+    /// Return a completed native task to its caller's `snapshot_tasks` as a Lean `SnapshotTask`, taking
+    /// ownership of `snapshot_tasks` so each push is O(1) amortized without copying the existing prefix.
+    /// Preserves the proof node wrapper around child tasks (`MutualDef.lean:1324-1338`) so reordering
+    /// top-level tasks does not rearrange a proof's children; when `marker_id` is `Some(id)`, tags the
+    /// task's `desc` with `"\x00leap.kernel." ++ id` so a `sorry` warning and its later kernel refusal
+    /// stay on the same single `SnapshotTask` (`AddDecl.lean:181-198`).
+    pub(in crate::elab) fn append_native_snapshot_task(&mut self, mut task: MessageLog, marker_id: Option<u64>) -> R<()> {
         self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut task.suppressed_kernel_refusals));
-        let mut meta = Meta::enter(self).expect("a Lean snapshot task belongs to a live runtime");
+        let has_children = task.snapshot_tasks.as_ref().is_some_and(|t| !t.is_empty());
+        if task.len() == 0 && !has_children {
+            return Ok(());
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
-        let log = task.lean.expect("a Lean snapshot task has a Lean log");
-        let children = task.snapshot_tasks.expect("a Lean snapshot task has a child task array");
         let appended = (|| {
-            let tasks = current_snapshot_tasks(rt)?;
-            let next = lean_rt::calls::append_native_snapshot_task(rt, tasks.clone(), log.0, children.0, Erased)?;
-            if !next.borrow().same(tasks.borrow()) {
-                rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));
-            }
+            let tasks = take_owned_snapshot_tasks(rt)?;
+            let log = match task.lean {
+                Some(l) => l.0,
+                None => lean_rt::calls::message_log_empty(rt)?,
+            };
+            let children = match task.snapshot_tasks {
+                Some(t) => t.0,
+                None => Obj::array_of(std::iter::empty()),
+            };
+            let next = if let Some(id) = marker_id {
+                let desc = Obj::<Str>::string_of(&format!("\0leap.kernel.{id}"));
+                lean_rt::calls::append_marked_snapshot_task(rt, tasks, desc, log, children, Erased)?
+            } else {
+                lean_rt::calls::append_native_snapshot_task(rt, tasks, log, children, Erased)?
+            };
+            rt.elab().messages.snapshot_tasks = Some(LeanSnapshotTasks(next));
             Ok(())
         })();
         appended.map_err(|Trap(t)| crate::meta::Ex::error(t))
@@ -662,7 +896,7 @@ impl<C: Core> Elab<C> {
         append: fn(&mut Rt<MetaHost<C>>, Obj<lean::MessageLog>, Obj<lean::MessageLog>) -> RuntimeResult<Obj<lean::MessageLog>>,
     ) -> R<()> {
         self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut branch.suppressed_kernel_refusals));
-        if branch.len() == 0 {
+        if branch.len() == 0 && branch.lean.is_none() {
             return Ok(());
         }
         if let Some(log) = &branch.lean {
@@ -670,7 +904,10 @@ impl<C: Core> Elab<C> {
             let rt = &mut meta.rt;
             let appended = (|| {
                 let original = current(rt)?;
-                let merged = append(rt, original, log.0.clone())?;
+                let merged = append(rt, original.clone(), log.0.clone())?;
+                if branch.len() == 0 && merged.borrow().same(original.borrow()) {
+                    return Ok(());
+                }
                 install(rt, merged.borrow())
             })();
             drop(meta);
@@ -681,6 +918,114 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         }
+    }
+
+    /// Whether a forwarded Lean caller's message scope is suspended above `self.messages`
+    /// (`messages::enter`), so `self.messages.lean == None` falls back to `caller.get(rt)`.
+    pub(in crate::elab) fn has_suspended_message_scope(&mut self) -> bool {
+        Meta::<C>::loaded()
+            && Meta::enter(self).is_some_and(|meta| meta.reentered() && meta.rt.host.message_scope.is_some())
+    }
+
+    /// The current message count in the enclosing command log, including a suspended Lean caller's
+    /// log when `self.messages.lean` has not yet been materialized.
+    pub(in crate::elab) fn current_msg_len(&mut self) -> usize {
+        let local_len = self.messages.len();
+        if self.messages.lean.is_some() || !Meta::<C>::loaded() {
+            return local_len;
+        }
+        let Some(mut meta) = Meta::enter(self) else { return local_len };
+        if !meta.reentered() {
+            return local_len;
+        }
+        let Some(caller) = meta.rt.host.message_scope.clone() else {
+            return local_len;
+        };
+        let rt = &mut meta.rt;
+        caller.get(rt).and_then(|log| sequence::len(log.borrow())).unwrap_or(0)
+    }
+
+    /// When a suspended Lean caller's message scope is active, install an explicit empty Lean
+    /// `MessageLog` on `self.messages.lean` so `current(rt)` and `has_errors` see an isolated Core
+    /// log rather than the suspended caller's messages. Returns the installed empty log if created.
+    pub(in crate::elab) fn init_isolated_lean_messages(&mut self) -> R<Option<LeanMessageLog>> {
+        if !self.has_suspended_message_scope() {
+            return Ok(None);
+        }
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let empty = lean_rt::calls::message_log_empty(&mut meta.rt)
+            .map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+        drop(meta);
+        let log = LeanMessageLog(empty);
+        self.messages.lean = Some(log.clone());
+        Ok(Some(log))
+    }
+
+    /// Splice logged message fragments into `self.messages` at their recorded indices (sorted non-decreasing),
+    /// preserving Lean's `reported` prefix, `loggedKinds`, and native reported flags.
+    pub(in crate::elab) fn splice_message_logs(&mut self, splices: Vec<(usize, MessageLog)>) -> R<()> {
+        if splices.iter().all(|(_, l)| l.len() == 0) {
+            return Ok(());
+        }
+        if let Some(orig_lean) = self.messages.lean.clone() {
+            let mut meta = Meta::enter(self).expect("a Lean message log belongs to a live runtime");
+            let rt = &mut meta.rt;
+            let spliced = (|| {
+                let empty = lean_rt::calls::message_log_empty(rt)?;
+                let rep_len = sequence::reported_len(orig_lean.0.borrow())?;
+                let orig_len = sequence::len(orig_lean.0.borrow())?;
+                let mut merged = Obj::<lean::MessageLog>::new(
+                    orig_lean.0.borrow().reported().to_owned(),
+                    empty.borrow().unreported().to_owned(),
+                    orig_lean.0.borrow().logged_kinds().to_owned(),
+                );
+                let mut cursor = rep_len;
+                for (pos, log) in splices {
+                    let target = pos.clamp(rep_len, orig_len);
+                    while cursor < target {
+                        let m = sequence::message_of(orig_lean.0.borrow(), cursor)?.to_owned();
+                        merged = lean_rt::calls::message_log_add(rt, m, merged)?;
+                        cursor += 1;
+                    }
+                    if let Some(splice_lean) = log.lean {
+                        for i in 0..sequence::len(splice_lean.0.borrow())? {
+                            let m = sequence::message_of(splice_lean.0.borrow(), i)?.to_owned();
+                            merged = lean_rt::calls::message_log_add(rt, m, merged)?;
+                        }
+                    }
+                }
+                while cursor < orig_len {
+                    let m = sequence::message_of(orig_lean.0.borrow(), cursor)?.to_owned();
+                    merged = lean_rt::calls::message_log_add(rt, m, merged)?;
+                    cursor += 1;
+                }
+                install(rt, merged.borrow())
+            })();
+            drop(meta);
+            return spliced.map_err(|Trap(t)| crate::meta::Ex::error(t));
+        }
+        let orig = std::mem::take(&mut self.messages);
+        let orig_items: Vec<_> = orig.iter().cloned().collect();
+        let rep_count = orig_items.iter().take_while(|m| m.reported).count();
+        self.messages.snapshot_tasks = orig.snapshot_tasks;
+        self.messages.reported_errors = orig.reported_errors;
+        self.messages.suppressed_kernel_refusals = orig.suppressed_kernel_refusals;
+        let mut cursor = 0usize;
+        for (pos, log) in splices {
+            let target = pos.clamp(rep_count, orig_items.len());
+            while cursor < target {
+                self.messages.push_shared(orig_items[cursor].clone());
+                cursor += 1;
+            }
+            for m in log.iter() {
+                self.messages.push_shared(m.clone());
+            }
+        }
+        while cursor < orig_items.len() {
+            self.messages.push_shared(orig_items[cursor].clone());
+            cursor += 1;
+        }
+        Ok(())
     }
 
     /// Append the unreported warnings from an isolated log to the restored caller's log.
@@ -954,6 +1299,7 @@ pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
     rt.host.formatting_message = true;
     let result = state::isolated_metavariables(rt, |rt| rt.fallback(args));
     rt.host.formatting_message = false;
+    rt.host.reserved_in_format = Default::default();
     result
 }
 
@@ -1063,7 +1409,12 @@ pub(super) fn observe_has_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) -
 fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, log: Ref<'_, lean::MessageLog>) -> RuntimeResult<()> {
     let mut updated = rt.elab().messages.clone();
     let shared = match &updated.lean {
-        Some(previous) => sequence::prefix(previous.0.borrow(), log)?.min(updated.len()),
+        Some(previous) => {
+            let prev_rep = sequence::reported_len(previous.0.borrow())?;
+            let next_rep = sequence::reported_len(log)?;
+            let cap = if prev_rep == next_rep { updated.len() } else { prev_rep.min(next_rep).min(updated.len()) };
+            sequence::prefix(previous.0.borrow(), log)?.min(cap)
+        }
         None => 0,
     };
     updated.truncate(shared);

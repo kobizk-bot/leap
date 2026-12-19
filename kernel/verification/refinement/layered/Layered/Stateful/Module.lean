@@ -492,6 +492,12 @@ structure RepPacked (s : parse.Input) (rows : U32 → Option env.Decl) : Prop wh
     (alloc.sync.Arc.deref s.t.scope.hints.previous.base).flat = none
   depsTail : MemoTailClear s.dependencies
 
+/-- The iterator setup shared by the fresh and extending writers cannot fail its local-map assertion. -/
+theorem RepPacked.hintIterator {s : parse.Input} {rows : U32 → Option env.Decl} (h : RepPacked s rows) :
+    ∃ it, verified_interner.Interner.local_entries U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash s.t.scope.hints.heads = .ok it :=
+  ⟨_, Layered.Terms.interner_local_entries_eq h.hintBasesUnpacked.1⟩
+
 /-- Structural copy placement relation (`views.rs:736-797`): relates a display name `d` to an
 installed/minted copy `a` obtained by zero or more `_leap_copy.k` markers and/or preserving string
 or numeric suffixes after prefix relocation (e.g., `I.mk` placed at `I._leap_copy.1.mk`). -/
@@ -1858,10 +1864,7 @@ theorem hintBasesUnpackedOfDefault {s : scope_backend.Storage}
 
 theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
     (call : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
-    (∀ k, Layered.Check.hintGet m k = .ok none) ∧
-    ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord m = .ok v → v.val = [] := by
+    ∀ k, Layered.Check.hintGet m k = .ok none := by
   unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at call
   obtain ⟨base, hb, call⟩ := bind_eq_ok call
   simp only [lift, alloc.sync.Arc.new, bind_ok] at call
@@ -1881,56 +1884,10 @@ theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
     rfl
   have locEntries := empty hl
   have tailEntries := empty ht
-  refine ⟨fun k => ?_, fun v listed => ?_⟩
-  · simp [Layered.Check.hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
-      locEntries, tailEntries, KernelModel.FiniteMap.search, lift, alloc.sync.Arc.deref,
-      core.option.Option.is_none]
-  · have locOrder : KernelModel.mapOrder loc = [] :=
-      List.perm_nil.mp (locEntries ▸ KernelModel.mapOrder_perm loc)
-    have tailOrder : KernelModel.mapOrder tail = [] :=
-      List.perm_nil.mp (tailEntries ▸ KernelModel.mapOrder_perm tail)
-    have baseLoop (v : alloc.vec.Vec (U32 × U32)) :
-        storage.producer.Map.entries_cloned_loop1 core.clone.CloneU32 core.clone.CloneU32
-          ⟨[]⟩ v = .ok v := by
-      rw [storage.producer.Map.entries_cloned_loop1.eq_1]
-      simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
-        bind_ok]
-      rfl
-    have tailLoop (v : alloc.vec.Vec (U32 × U32)) :
-        verified_interner.Interner.entries_loop1 core.clone.CloneU32 core.clone.CloneU32
-          ⟨[]⟩ v = .ok v := by
-      rw [verified_interner.Interner.entries_loop1.eq_1]
-      simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
-        bind_ok]
-      rfl
-    have loop0 (m : verified_interner.Interner U32 U32) (v : alloc.vec.Vec (U32 × U32)) :
-        verified_interner.Interner.entries_loop0 U32.Insts.CoreHashHash core.cmp.EqU32
-          (alloc.vec.Vec.new _) m v = .ok v := by
-      have next : alloc.vec.into_iter.IteratorIntoIter.next (alloc.vec.Vec.new (U32 × U32)) =
-          .ok (none, alloc.vec.Vec.new (U32 × U32)) := by
-        unfold alloc.vec.into_iter.IteratorIntoIter.next
-        split
-        · rfl
-        · rename_i h
-          change ([] : List (U32 × U32)) = _ at h
-          contradiction
-      erw [verified_interner.Interner.entries_loop0.eq_1, next]
-      simp only [bind_ok]
-      rfl
-    simp only [verified_interner.Interner.entries, storage.producer.Map.entries_cloned,
-      lift, alloc.sync.Arc.deref, bind_ok, storage.Map.impl.len, core.option.Option.is_none,
-      std.collections.hash.map.HashMap.len, locEntries, List.length_nil,
-      SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter,
-      std.collections.hash.map.HashMap.iter, locOrder, tailOrder, Option.isNone_none,
-      ↓reduceIte, baseLoop, tailLoop, alloc.vec.IntoIteratorVec.into_iter,
-      alloc.vec.Vec.with_capacity] at listed
-    obtain ⟨it, hit, listed⟩ := bind_eq_ok listed
-    cases Result.ok_injective hit
-    erw [loop0] at listed
-    simp only [bind_ok] at listed
-    rw [← Result.ok_injective listed]
-    rfl
-
+  intro k
+  simp [Layered.Check.hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
+    locEntries, tailEntries, KernelModel.FiniteMap.search, lift, alloc.sync.Arc.deref,
+    core.option.Option.is_none]
 
 theorem hintChainsOfDefault {s : scope_backend.Storage}
     (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
@@ -1942,18 +1899,15 @@ theorem hintChainsOfDefault {s : scope_backend.Storage}
   have he : head = s.hints.heads := congrArg scope_backend.TermHints.heads eq
   have pe : prev = s.hints.previous := congrArg scope_backend.TermHints.previous eq
   subst head prev
-  obtain ⟨heads, listed⟩ := defaultHintInterner hh
-  have previous := (defaultHintInterner hp).1
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have heads := defaultHintInterner hh
+  have previous := defaultHintInterner hp
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro k n h; rw [heads] at h; cases Result.ok_injective h
   · intro n p h; rw [previous] at h; cases Result.ok_injective h
   · intro n p h; rw [previous] at h; cases Result.ok_injective h
   · intro n n' p h _; rw [previous] at h; cases Result.ok_injective h
   · intro k h n got; rw [heads] at got; cases Result.ok_injective got
   · intro k k' h got _; rw [heads] at got; cases Result.ok_injective got
-  · intro v got
-    rw [listed v got]
-    simp
 
 
 /-- A fresh input's storage has no packed hints, no base, unpacked hint interners and intact hint
@@ -24866,7 +24820,7 @@ private theorem rollbackPackedInvariant {s out : parse.Input} {k : Model.KM} {ct
     ownerMapOK := owners
     hintsOK := ?_
     hintChains := ⟨chains.headsIn, chains.prevDown, chains.prevKeysIn, chains.prevInj, chains.headNotPrev,
-      chains.headsInj, chains.headsListed⟩
+      chains.headsInj⟩
     hintBasesUnpacked := chains.hintBasesUnpacked
     depsTail := rollback_depsTail packed.depsTail call }
   · intro key allowed
@@ -35838,7 +35792,7 @@ private theorem RefusedFreezeFrame.toRep {s out : parse.Input} {k : Model.KM} {g
         frame.nats.reads frame.strs.reads frame.levels.reads frame.names.reads frame.keys.reads cells
         (decls.symm ▸ witness.declsFlat)
     · have h := frame.phys.store.hints
-      exact ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj, h.headsListed⟩
+      exact ⟨h.headsIn, h.prevDown, h.prevKeysIn, h.prevInj, h.headNotPrev, h.headsInj⟩
   have hViews := thawedViewsOfReads rep.views quiet viewsEq
     (by rw [frame.shape])
     (by rw [decls])
@@ -38769,131 +38723,6 @@ private theorem hintDefaultsReadFields {h : scope_backend.TermHints}
     (congrArg (fun x : scope_backend.TermHints => x.previous.leases) eq).symm.trans
       (interner_default_leases hp)⟩
 
-private theorem defaultHintInterner {m : verified_interner.Interner U32 U32}
-    (call : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
-    (∀ k, Layered.Check.hintGet m k = .ok none) ∧
-    ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord m = .ok v → v.val = [] := by
-  unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at call
-  obtain ⟨base, hb, call⟩ := bind_eq_ok call
-  simp only [lift, alloc.sync.Arc.new, bind_ok] at call
-  obtain ⟨tail, ht, call⟩ := bind_eq_ok call
-  cases Result.ok_injective call
-  unfold storage.Map.Insts.CoreDefaultDefault.default at hb
-  obtain ⟨loc, hl, hb⟩ := bind_eq_ok hb
-  obtain ⟨rem, _, hb⟩ := bind_eq_ok hb
-  cases Result.ok_injective hb
-  have empty {hm : std.collections.hash.map.HashMap U32 U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
-      (h : std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default U32 U32
-        rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = .ok hm) :
-      hm.contents.entries = [] := by
-    unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    rfl
-  have locEntries := empty hl
-  have tailEntries := empty ht
-  refine ⟨fun k => ?_, fun v listed => ?_⟩
-  · simp [Layered.Check.hintGet, verified_interner.Interner.get, storage.Map.get, std.collections.hash.map.HashMap.get,
-      locEntries, tailEntries, KernelModel.FiniteMap.search, lift, alloc.sync.Arc.deref,
-      core.option.Option.is_none]
-  · have locOrder : KernelModel.mapOrder loc = [] :=
-      List.perm_nil.mp (locEntries ▸ KernelModel.mapOrder_perm loc)
-    have tailOrder : KernelModel.mapOrder tail = [] :=
-      List.perm_nil.mp (tailEntries ▸ KernelModel.mapOrder_perm tail)
-    have baseLoop (v : alloc.vec.Vec (U32 × U32)) :
-        storage.producer.Map.entries_cloned_loop1 core.clone.CloneU32 core.clone.CloneU32
-          ⟨[]⟩ v = .ok v := by
-      rw [storage.producer.Map.entries_cloned_loop1.eq_1]
-      simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
-        bind_ok]
-      rfl
-    have tailLoop (v : alloc.vec.Vec (U32 × U32)) :
-        verified_interner.Interner.entries_loop1 core.clone.CloneU32 core.clone.CloneU32
-          ⟨[]⟩ v = .ok v := by
-      rw [verified_interner.Interner.entries_loop1.eq_1]
-      simp only [std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next,
-        bind_ok]
-      rfl
-    have loop0 (m : verified_interner.Interner U32 U32) (v : alloc.vec.Vec (U32 × U32)) :
-        verified_interner.Interner.entries_loop0 U32.Insts.CoreHashHash core.cmp.EqU32
-          (alloc.vec.Vec.new _) m v = .ok v := by
-      have next : alloc.vec.into_iter.IteratorIntoIter.next (alloc.vec.Vec.new (U32 × U32)) =
-          .ok (none, alloc.vec.Vec.new (U32 × U32)) := by
-        unfold alloc.vec.into_iter.IteratorIntoIter.next
-        split
-        · rfl
-        · rename_i h
-          change ([] : List (U32 × U32)) = _ at h
-          contradiction
-      erw [verified_interner.Interner.entries_loop0.eq_1, next]
-      simp only [bind_ok]
-      rfl
-    simp only [verified_interner.Interner.entries, storage.producer.Map.entries_cloned,
-      lift, alloc.sync.Arc.deref, bind_ok, storage.Map.impl.len, core.option.Option.is_none,
-      std.collections.hash.map.HashMap.len, locEntries, List.length_nil,
-      SharedAHashMap.Insts.CoreIterTraitsCollectIntoIteratorPairSharedAKSharedAVIter.into_iter,
-      std.collections.hash.map.HashMap.iter, locOrder, tailOrder, Option.isNone_none,
-      ↓reduceIte, baseLoop, tailLoop, alloc.vec.IntoIteratorVec.into_iter,
-      alloc.vec.Vec.with_capacity] at listed
-    obtain ⟨it, hit, listed⟩ := bind_eq_ok listed
-    cases Result.ok_injective hit
-    erw [loop0] at listed
-    simp only [bind_ok] at listed
-    rw [← Result.ok_injective listed]
-    rfl
-
-private theorem hintBasesUnpackedOfDefault {s : scope_backend.Storage}
-    (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
-      .ok { s.hints with packed := none }) :
-    (alloc.sync.Arc.deref s.hints.heads.base).flat = none ∧
-    (alloc.sync.Arc.deref s.hints.previous.base).flat = none := by
-  have flatNone {m : verified_interner.Interner U32 U32}
-      (h : verified_interner.Interner.Insts.CoreDefaultDefault.default U32 U32 = .ok m) :
-      (alloc.sync.Arc.deref m.base).flat = none := by
-    unfold verified_interner.Interner.Insts.CoreDefaultDefault.default at h
-    obtain ⟨base, hb, h⟩ := bind_eq_ok h
-    simp only [lift, alloc.sync.Arc.new, bind_ok] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-    unfold storage.Map.Insts.CoreDefaultDefault.default at hb
-    obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-    obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-    cases Result.ok_injective hb
-    rfl
-  unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at call
-  obtain ⟨head, hh, call⟩ := bind_eq_ok call
-  obtain ⟨prev, hp, call⟩ := bind_eq_ok call
-  have eq := Result.ok_injective call
-  have he : head = s.hints.heads := congrArg scope_backend.TermHints.heads eq
-  have pe : prev = s.hints.previous := congrArg scope_backend.TermHints.previous eq
-  subst head prev
-  exact ⟨flatNone hh, flatNone hp⟩
-
-private theorem hintChainsOfDefault {s : scope_backend.Storage}
-    (call : scope_backend.TermHints.Insts.CoreDefaultDefault.default =
-      .ok { s.hints with packed := none }) : Layered.Check.HintChainsOK s := by
-  unfold scope_backend.TermHints.Insts.CoreDefaultDefault.default at call
-  obtain ⟨head, hh, call⟩ := bind_eq_ok call
-  obtain ⟨prev, hp, call⟩ := bind_eq_ok call
-  have eq := Result.ok_injective call
-  have he : head = s.hints.heads := congrArg scope_backend.TermHints.heads eq
-  have pe : prev = s.hints.previous := congrArg scope_backend.TermHints.previous eq
-  subst head prev
-  obtain ⟨heads, listed⟩ := defaultHintInterner hh
-  have previous := (defaultHintInterner hp).1
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro k n h; rw [heads] at h; cases Result.ok_injective h
-  · intro n p h; rw [previous] at h; cases Result.ok_injective h
-  · intro n p h; rw [previous] at h; cases Result.ok_injective h
-  · intro n n' p h _; rw [previous] at h; cases Result.ok_injective h
-  · intro k h n got; rw [heads] at got; cases Result.ok_injective got
-  · intro k k' h got _; rw [heads] at got; cases Result.ok_injective got
-  · intro v got
-    rw [listed v got]
-    simp
-
 private theorem thawSeedFields {threads : NonZeroUsize} {init : parse.Input}
     (call : parse.Input.new threads = .ok init) :
     ContextBuilt init ∧ init.package_verdicts.2.contents.entries = [] ∧ init.string_package = false ∧
@@ -39089,8 +38918,8 @@ theorem thaw_sim {fr : alloc.sync.Arc snapshot.thaw.Frozen} {k : Model.FrozenK} 
     · intro h eq
       rw [termsLen, nameRead.len]
       exact hfr.hintsMatch.2 _ (by simpa only [tShape, hintsEq, hfr.hintsMatch.1] using eq)
-    · exact hintChainsOfDefault defaults
-    · exact hintBasesUnpackedOfDefault defaults
+    · exact NewRootSimProof.M6DSBatch13.hintChainsOfDefault defaults
+    · exact NewRootSimProof.M6DSBatch13.hintBasesUnpackedOfDefault defaults
   obtain ⟨_, _, failed, noTx, noUndo, _, nameReader, levelReader, exprReader, _, _, _,
     noStores, noJobs, _, _, notRecording⟩ := input_new_rep hi
   obtain ⟨built, emptyPackage, noString, noDeps, noClique, freshFp⟩ := thawSeedFields hi
@@ -45501,8 +45330,8 @@ theorem from_image_sim (w64 : System.Platform.numBits = 64)
       baseCoherence := ⟨some img, shared, fun other eq => Option.some.inj eq ▸ extended⟩
       ownerMapOK := show OwnerMapOK init.views.owners from freshOwnerMapOK hi
       hintsOK := ?_
-      hintChains := hintChainsOfDefault scFacts.hints_default
-      hintBasesUnpacked := hintBasesUnpackedOfDefault scFacts.hints_default
+      hintChains := NewRootSimProof.M6DSBatch13.hintChainsOfDefault scFacts.hints_default
+      hintBasesUnpacked := NewRootSimProof.M6DSBatch13.hintBasesUnpackedOfDefault scFacts.hints_default
       depsTail := NewRootSimProof.M6DSBatch14.inputNewMemoTailClear (init := init) hi
     }
     · intro i u h
