@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# stateless-run builds the merge in /home/agent/land. Build its first parent on the same VM.
+# stateless-run builds the merge in /home/agent/land. Build its first parent on the same VM. Exits 2 when the two need
+# different toolchain data: nothing to compare (bench/ci/job.sh reports it so).
 set -euo pipefail
 out=$1
 tmp=$(mktemp -d)
 base=$(git rev-parse HEAD^1)
 git worktree add --quiet --detach "$tmp/base" "$base"
-toolchain=$(bench/leap-toolchain.sh .)
-[[ $toolchain == "$(bench/leap-toolchain.sh "$tmp/base")" ]] || {
+# Compared by their names (leapmeta-key.py dir): the job's data holds the merge's set, not the base's.
+merge_key=$(python3 -B bench/leapmeta-key.py dir HEAD) || exit 1
+base_key=$(cd "$tmp/base" && python3 -B bench/leapmeta-key.py dir HEAD) || exit 1
+[[ $merge_key =~ ^[0-9a-f]{64}$ && $base_key =~ ^[0-9a-f]{64}$ ]] ||
+  { echo "shard-cli: no toolchain set names ($merge_key, $base_key)" >&2; exit 1; }
+[ "$merge_key" = "$base_key" ] || {
   echo "The two revisions require different toolchain data" >&2
-  exit 1
+  exit 2
 }
+toolchain=$(bench/leap-toolchain.sh .)
 export LEAP_TOOLCHAIN="$toolchain"
 RUSTUP_TOOLCHAIN=$(cd leap && rustup show active-toolchain | cut -d' ' -f1)
 export RUSTUP_TOOLCHAIN
