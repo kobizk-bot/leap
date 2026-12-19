@@ -652,7 +652,9 @@ fn build_with(
             start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, can_project, &mut m.root_kernels.sources)
         };
         let start_early = (lanes.is_none() && prep.is_cached())
-            || (preselected_ws_kernel.is_none() && matches!(prep, KernelImagePrep::Projected(_)));
+            || (preselected_ws_kernel.is_none()
+                && (matches!(prep, KernelImagePrep::Projected(_))
+                    || (!*startup_only && prep.is_cached())));
         if start_early {
             let dep_img = prep.finish();
             let path = dep_img.lease.path.join("kernel.image");
