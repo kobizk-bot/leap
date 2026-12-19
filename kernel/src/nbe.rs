@@ -3689,14 +3689,22 @@ impl<'a> Engine<'a> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn apply_stuck(&mut self, f: V, args: &[V]) -> Result<V> {
+        match self.view().val(f) {
+            Val::Sort(_) | Val::Pi(..) | Val::Nat(_) | Val::Str(_) => {
+                Ok(self.neutral_apply_head(Head::Stuck(f), args))
+            }
+            _ => Err(self.fail_str("application of an internal value")),
+        }
+    }
+
     fn apply(&mut self, f: V, a: V) -> Result<V> {
         match self.view().val(f) {
             Val::Lam(_, env, body) => self.eval_under_args(env, &[a], body),
             Val::Neutral(head, sp) => Ok(self.neutral_apply_slice(head, sp, &[a])),
-            Val::Sort(_) | Val::Pi(..) | Val::Nat(_) | Val::Str(_) => {
-                Ok(self.neutral_apply_head(Head::Stuck(f), &[a]))
-            }
-            Val::Unused | Val::LamType(..) => Err(self.fail_str("application of an internal value")),
+            _ => self.apply_stuck(f, &[a]),
         }
     }
 
@@ -3881,6 +3889,7 @@ impl<'a> Engine<'a> {
             }
         }
     }
+    #[inline]
     fn apply_many(&mut self, mut f: V, args: &[V]) -> Result<V> {
         let mut i = 0;
         while i < args.len() {
@@ -3902,13 +3911,7 @@ impl<'a> Engine<'a> {
                 Val::Neutral(head, sp) => {
                     return Ok(self.neutral_apply_slice(head, sp, &args[i..]));
                 }
-                Val::Sort(_) | Val::Pi(..) | Val::Nat(_) | Val::Str(_) => {
-                    return Ok(self.neutral_apply_head(Head::Stuck(f), &args[i..]));
-                }
-                _ => {
-                    f = self.apply(f, args[i])?;
-                    i += 1;
-                }
+                _ => return self.apply_stuck(f, &args[i..]),
             }
         }
         Ok(f)
@@ -3975,7 +3978,6 @@ impl<'a> Engine<'a> {
         }
     }
 
-    #[inline(never)]
     fn step_proj(&mut self, n: Name, i: u32, s: V, sp: u32) -> Result<Option<V>> {
         let s_red = self.whnf(s)?;
         if s_red == s {
@@ -6289,6 +6291,13 @@ impl<'a> Engine<'a> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn infer_for_conv(&mut self, x: V) -> Result<()> {
+        let _ = self.value_type(x)?;
+        Ok(())
+    }
+
     /// Entry-level checks matching stock `is_def_eq_core_intern` (`quick_is_def_eq`,
     /// opaque projection head lookup, and one left-side type inference before delta
     /// reduction), while keeping recursive conversion fast on checked terms.
@@ -6328,7 +6337,7 @@ impl<'a> Engine<'a> {
             || (self.view().has_nat_predecessor(x) && self.view().has_nat_predecessor(y))
             || (self.view().nat_zero(x) && self.view().nat_zero(y));
         if !cheap && !self.view().is_type_or_literal(x) && self.static_proof(x)? != Some(false) {
-            let _ = self.value_type(x)?;
+            self.infer_for_conv(x)?;
         }
         self.conv(x, y)
     }
@@ -6637,6 +6646,7 @@ impl<'a> Engine<'a> {
         Ok(decided)
     }
 
+    #[cold]
     #[inline(never)]
     fn conv_proj_receiver(&mut self, v: V) -> Result<Option<V>> {
         if let Val::Neutral(Head::Proj(n, i, s), sp) = self.view().val(v)
@@ -6762,7 +6772,7 @@ impl<'a> Engine<'a> {
             return Ok(Step::Done(true));
         }
         if !unfolded && matches!(self.view().val(x), Val::Neutral(Head::Stuck(_), _)) {
-            let _ = self.value_type(x)?;
+            self.infer_for_conv(x)?;
         }
         if let Some(r) = self.proof_irrelevant(x, y)? {
             return Ok(Step::Done(r));
