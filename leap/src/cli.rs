@@ -113,7 +113,9 @@ fn print_cache_help() {
 Usage: leap [OPTIONS] cache <subcommand>
 
 Subcommands:
-  get                 Download the workspace's dependencies from the leap cache
+  get [--full]        Download the workspace's dependencies from the leap cache (with --full, also the parts of
+                      their artifacts a build fetches when it needs them: theorem proofs, kernel sections, cold
+                      entries)
   status              Show ~/.cache/leap disk usage by category
   clean               Clear cached build data under ~/.cache/leap (keeps toolchains)
   key                 Print the dependency cache archive keys for this workspace
@@ -360,6 +362,11 @@ struct BuildCfg {
 impl BuildCfg {
     fn new(stream: LogStream, opts: &CliOptions) -> Self {
         use std::io::IsTerminal;
+        // No download from the leap cache, by this process or those it starts: a deferred part a build needs is then a
+        // cache failure (`build::partial`).
+        if (opts.no_cache || opts.offline) && std::env::var_os(crate::build::partial::NO_FETCH_VAR).is_none() {
+            leap_sys::process::set_env_var(crate::build::partial::NO_FETCH_VAR, "1");
+        }
         let use_ansi = match opts.ansi {
             AnsiMode::Ansi => true,
             AnsiMode::NoAnsi => false,
@@ -1213,15 +1220,22 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     }
                     0
                 }
+                [sub, ..] if sub == "get" && (opts.offline || opts.no_cache) => {
+                    fail_usage("`leap cache get` downloads from the leap cache, which --offline and --no-cache forbid")
+                }
                 [sub] if sub == "get" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
-                    workspace_at(&workspace).cache_get(cfg)
+                    workspace_at(&workspace).cache_get(cfg, false)
+                }
+                [sub, full] if sub == "get" && full == "--full" => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).cache_get(cfg, true)
                 }
                 [sub, out] if sub == "pack" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).pack_dependencies(Path::new(out), cfg)
                 }
-                _ => fail_usage("expected `cache <get|status|clean|key|pack DIR>` (run `leap cache --help` for usage)"),
+                _ => fail_usage("expected `cache <get [--full]|status|clean|key|pack DIR>` (run `leap cache --help` for usage)"),
             }
         }
         "lean" => {
@@ -5924,11 +5938,57 @@ impl Workspace {
 
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
     /// has them: the exit status.
-    fn cache_get(&self, cfg: BuildCfg) -> i32 {
+    fn cache_get(&self, cfg: BuildCfg, full: bool) -> i32 {
+        let status = self.get_dependencies(cfg);
+        if status != 0 || !full { return status; }
+        // The deferred parts of the partial artifacts of the workspace's dependency modules the user's cache has, and of
+        // those the workspace's archives brought (of a dependency the cache does not have whole), each deferred pack
+        // downloaded whole. No set is made of them first: its links would stay the prefixes.
+        let plan = self.plan(&[], cfg);
+        let (rows, verified) = self.available_natives(&plan);
+        let native_keys = plan.native_fingerprints(&rows, &verified);
+        let (mut hashes, _) = self.cached_dependencies(&plan, &native_keys, cfg.no_olean);
+        let cache = crate::elab::lean_meta::cache_dir();
+        for (_, key) in self.package_keys(&plan) {
+            match crate::build::dependency_cache::admitted(&cache, &key) {
+                Ok(admitted) => hashes.extend(admitted),
+                Err(e) => {
+                    log_warn(cfg, &format!("error: {e}"));
+                    return 1;
+                }
+            }
+        }
+        hashes.sort_unstable();
+        hashes.dedup();
+        match crate::build::partial::complete_all(&crate::elab::lean_meta::cache_dir(), &hashes) {
+            Ok(0) => 0,
+            Ok(n) => {
+                log_line(cfg, &format!("completed {n} artifacts from the leap cache's deferred packs"));
+                0
+            }
+            Err(e) => {
+                log_warn(cfg, &format!("error: {e}"));
+                1
+            }
+        }
+    }
+
+    /// The artifacts the user's cache has of the workspace's dependency modules, those whose imports it has too
+    /// (`cached_prefix`), and how many dependency modules the workspace has: without making a dependency set of them.
+    fn cached_dependencies(&self, plan: &Plan, native_keys: &std::collections::HashMap<String, String>, leap_only: bool) -> (Vec<crate::artifact::Hash>, usize) {
+        let dependencies = plan.dependencies();
+        let cache = crate::build::user_cache::UserCache::open();
+        let hits = cached_prefix(&cache, &load_set(&self.base), &dependencies, &plan.settings(), native_keys, &self.dir, leap_only, true, false);
+        (hits.into_iter().map(|(_, _, entry, _)| entry.artifact).collect(), dependencies.len())
+    }
+
+    /// `leap cache get`'s download: the exit status.
+    fn get_dependencies(&self, cfg: BuildCfg) -> i32 {
         let mut plan = self.plan(&[], cfg);
         let (rows, verified) = self.available_natives(&plan);
         let native_keys = plan.native_fingerprints(&rows, &verified);
-        if !plan.dependencies().is_empty() && self.dependency_set(&plan, &native_keys, cfg.no_olean, true).is_some() {
+        let (cached, total) = self.cached_dependencies(&plan, &native_keys, cfg.no_olean);
+        if total > 0 && cached.len() == total {
             log_line(cfg, "the workspace's dependencies are in the local cache");
             return 0;
         }
@@ -6749,6 +6809,7 @@ fn run_build_streaming(
     }
     drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
 
+    exit_on_cache_failure(status, log_path);
     if !status.success() || !status_path.is_file() {
         fail_with_log(&format!("the build ended with {status}"), log_path);
     }
@@ -7561,7 +7622,7 @@ fn select_or_create_ws_prefix_set_in(
 
     let stand_ins: Vec<bool> = crate::build::par::map(exact_hits, |&(_, entry)| {
         let path = crate::artifact::path(store, &entry.artifact);
-        crate::artifact::Artifact::header(&path)
+        crate::artifact::Artifact::header(&path, &entry.artifact)
             .is_ok_and(|(h, _)| h.origin == crate::artifact::Origin::StandIn)
     });
     if no_olean && stand_ins.iter().any(|&s| s) {
@@ -8428,9 +8489,21 @@ fn quiet_build_with_poll(
     if let Some(f) = follow.as_mut() { f.pump(); }
     guard.disarm();
     check_received_signal();
+    exit_on_cache_failure(status, log);
     if !status.success() || !out.join("status.jsonl").is_file() {
         fail_with_log(&format!("the build ended with {status}"), log);
     }
+}
+
+/// End this process as the build of log `log` that ended with `status` did, when it ended on a cache failure
+/// (`build::partial::fatal`): with its message and exit status.
+fn exit_on_cache_failure(status: std::process::ExitStatus, log: &Path) {
+    if status.code() != Some(crate::build::partial::EXIT) { return; }
+    let log = std::fs::read_to_string(log).unwrap_or_default();
+    let message = crate::build::partial::failure_in(&log).unwrap_or("error: the leap cache: an artifact could not be completed");
+    clear_any_transient();
+    eprintln!("{message}");
+    exit_clean(crate::build::partial::EXIT);
 }
 
 /// The modules the build in `out` built, in build order, with their artifacts: those with an artifact, whose imports
@@ -9305,6 +9378,11 @@ fn run_lsp_dep_build(
         if is_verbose() {
             let _ = std::io::Write::write_all(&mut std::io::stderr(), out_buf.as_bytes());
             let _ = std::io::Write::write_all(&mut std::io::stderr(), err_buf.as_bytes());
+        }
+        if status.code() == Some(crate::build::partial::EXIT)
+            && let Some(message) = crate::build::partial::failure_in(&err_buf)
+        {
+            return Err(message.strip_prefix("error: ").unwrap_or(message).to_owned());
         }
         let detail = if !err_buf.trim().is_empty() {
             err_buf.trim().to_owned()

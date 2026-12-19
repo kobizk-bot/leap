@@ -46,7 +46,7 @@ fn open_lock(path: &Path) -> std::io::Result<File> {
 
 /// Open and lock the lock file at `path`, which prune may unlink: a lock taken on a file unlinked meanwhile is dropped
 /// and taken again on the file now at `path`.
-fn lock_path(path: &Path, operation: i32) -> std::io::Result<File> {
+pub(super) fn lock_path(path: &Path, operation: i32) -> std::io::Result<File> {
     use std::os::unix::fs::MetadataExt;
     loop {
         let file = open_lock(path)?;

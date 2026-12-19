@@ -29,12 +29,33 @@ type H<C> = MetaHost<C>;
 struct ImageEntryTable {
     blocks: Vec<(u64, usize)>,
     present: Vec<usize>,
-    rows: Vec<[Option<Persistent>; 2]>,
+    rows: Vec<ImageEntryRow>,
+    /// The images and the extension, which a deferred row reads its module's cold parts of.
+    deferred: Option<(Images, String)>,
+}
+
+/// A module's exported and private entries of an extension: from the images' directory, or of the module's deferred
+/// cold parts, read on first use (`lean_rt::images::Images::cold_entries`).
+enum ImageEntryRow {
+    Ready([Option<Persistent>; 2]),
+    Deferred(std::sync::OnceLock<[Option<Persistent>; 2]>),
 }
 
 impl ImageEntryTable {
     fn new(entries: impl ExactSizeIterator<Item = (usize, [Option<Persistent>; 2])>) -> Self {
-        let (present, rows): (Vec<_>, Vec<_>) = entries.unzip();
+        Self::with_deferred(entries, Vec::new(), None)
+    }
+
+    /// The table of `entries` and of the modules `deferred`, whose cold parts in `images` may hold extension `ext`'s
+    /// entries.
+    fn with_deferred(entries: impl ExactSizeIterator<Item = (usize, [Option<Persistent>; 2])>, deferred: Vec<usize>, source: Option<(Images, String)>) -> Self {
+        let mut rows: Vec<(usize, ImageEntryRow)> = entries.map(|(m, arrays)| (m, ImageEntryRow::Ready(arrays))).collect();
+        if !deferred.is_empty() {
+            rows.extend(deferred.into_iter().map(|m| (m, ImageEntryRow::Deferred(std::sync::OnceLock::new()))));
+            rows.sort_by_key(|&(m, _)| m);
+            assert!(rows.windows(2).all(|w| w[0].0 < w[1].0), "a module's extension entries both hot and cold");
+        }
+        let (present, rows): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
         let mut blocks = vec![(0, 0); present.last().map_or(0, |m| m / 64 + 1)];
         for (i, &module) in present.iter().enumerate() {
             debug_assert!(i == 0 || present[i - 1] < module);
@@ -42,7 +63,7 @@ impl ImageEntryTable {
             if *mask == 0 { *base = i; }
             *mask |= 1u64 << (module % 64);
         }
-        Self { blocks, present, rows }
+        Self { blocks, present, rows, deferred: source }
     }
 
     #[inline]
@@ -51,7 +72,14 @@ impl ImageEntryTable {
         let bit = 1u64 << (module % 64);
         if mask & bit == 0 { return None; }
         let row = base + (mask & (bit - 1)).count_ones() as usize;
-        self.rows[row][usize::from(private)]
+        let arrays = match &self.rows[row] {
+            ImageEntryRow::Ready(arrays) => arrays,
+            ImageEntryRow::Deferred(cell) => cell.get_or_init(|| {
+                let (images, ext) = self.deferred.as_ref().expect("a deferred row's images");
+                images.cold_entries(module, ext)
+            }),
+        };
+        arrays[usize::from(private)]
     }
 
     /// Whether the module's part has a nonempty entry array.
@@ -6274,7 +6302,9 @@ fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<std::rc::Rc<Im
         std::collections::hash_map::Entry::Occupied(e) => Ok(e.get().clone()),
         std::collections::hash_map::Entry::Vacant(e) => {
             let entries = rt.host.im.extension_entries(name).map_err(|e| lean_rt::interp::Trap(e.to_string()))?;
-            Ok(e.insert(std::rc::Rc::new(ImageEntryTable::new(entries))).clone())
+            let deferred = rt.host.im.deferred_cold(name);
+            let source = (!deferred.is_empty()).then(|| (rt.host.im.clone(), name.to_string()));
+            Ok(e.insert(std::rc::Rc::new(ImageEntryTable::with_deferred(entries, deferred, source))).clone())
         }
     }
 }
@@ -9851,7 +9881,8 @@ pub(super) fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
     if rt.host.exts.module_ir_entries.get(&id).is_some() {
         return;
     }
-    let Some(pending) = rt.host.exts.pending_module_ir.get(&id).cloned() else { return };
+    let Some(mut pending) = rt.host.exts.pending_module_ir.get(&id).cloned() else { return };
+    pending.path = crate::build::partial::with_section(&pending.path, pending.offset as u64, pending.len as u64);
     let file = std::fs::File::open(&pending.path)
         .unwrap_or_else(|e| panic!("{}: {}: {e}", rt.host.exts.module_name(id), pending.path.display()));
     let (region, immutable) = if !rt.host.exts.lane_mode
@@ -9983,7 +10014,8 @@ pub(super) fn ensure_module_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: Module
     if rt.host.exts.module_entries.get(&id).is_some() {
         return;
     }
-    let Some(pending) = rt.host.exts.pending_module_entries.get(&id).cloned() else { return };
+    let Some(mut pending) = rt.host.exts.pending_module_entries.get(&id).cloned() else { return };
+    pending.path = crate::build::partial::with_section(&pending.path, pending.offset as u64, pending.len as u64);
     let file = std::fs::File::open(&pending.path)
         .unwrap_or_else(|e| panic!("{}: {}: {e}", rt.host.exts.module_name(id), pending.path.display()));
     let (region, immutable) = if !rt.host.exts.lane_mode
@@ -10012,7 +10044,9 @@ pub(super) fn ensure_module_cold_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: M
     if rt.host.exts.module_cold_entries.get(&id).is_some() {
         return;
     }
-    let Some(pending) = rt.host.exts.pending_module_cold_entries.get(&id).cloned() else { return };
+    let Some(mut pending) = rt.host.exts.pending_module_cold_entries.get(&id).cloned() else { return };
+    // A partial artifact lacks its cold entries until it is completed.
+    pending.path = crate::build::partial::with_section(&pending.path, pending.offset as u64, pending.len as u64);
     let file = std::fs::File::open(&pending.path)
         .unwrap_or_else(|e| panic!("{}: {}: {e}", rt.host.exts.module_name(id), pending.path.display()));
     let (region, immutable) = if !rt.host.exts.lane_mode
@@ -10552,7 +10586,7 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
                 let i = i as usize;
                 if let Some(part) = part {
                     let cold = if is_cold_entry_ext(&name) {
-                        rt.host.im.modules()[i].mapped_cold_olean()
+                        rt.host.im.cold_olean_for(i, &name)
                     } else {
                         None
                     };
@@ -10730,7 +10764,7 @@ fn single_module_server_entries<C: Core>(
             let img = img as usize;
             if let Some(part) = part {
                 let cold = if is_cold_entry_ext(&name) {
-                    rt.host.im.modules()[img].mapped_cold_olean()
+                    rt.host.im.cold_olean_for(img, &name)
                 } else {
                     None
                 };
