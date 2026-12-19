@@ -8530,8 +8530,8 @@ fn fn_returns_ok_param<C: Core>(rt: &Rt<H<C>>, f: u32, ar: usize, alpha_pos: usi
                         }
                         let ys = c.ys();
                         let len = ys.len();
-                        let valid_ok = (len == 1 || (len == 2 && matches!(ys.get(1).view(), IrArgView::Erased)))
-                            && ir_arg_var(ys.get(0)) == Some(alpha_var);
+                        let valid_ok = (len == 1 || (len == 2 && matches!(ys.get(1).map(|a| a.view()), Some(IrArgView::Erased))))
+                            && ys.get(0).and_then(ir_arg_var) == Some(alpha_var);
                         if !valid_ok {
                             return false;
                         }
@@ -8543,8 +8543,8 @@ fn fn_returns_ok_param<C: Core>(rt: &Rt<H<C>>, f: u32, ar: usize, alpha_pos: usi
                         let ys = call.ys();
                         let len = ys.len();
                         let mut alpha_idx = None;
-                        for k in 0..len {
-                            match ys.get(k).view() {
+                        for (k, arg) in ys.iter().enumerate() {
+                            match arg.view() {
                                 IrArgView::Erased => {}
                                 IrArgView::Var(v) => {
                                     let Some(var) = ir_var(v.id_()) else { return false };
@@ -16155,7 +16155,7 @@ mod import_tests {
             .spawn(|| {
                 type Native = crate::meta::Meta;
                 super::super::set_imports(&["Lean".into()]);
-                let mut el = Elab::new(Native::new(
+                let mut el = crate::elab::Elab::new(Native::new(
                     crate::env::Store::empty(),
                     crate::env::Env::new(Vec::new()),
                     Default::default(),
