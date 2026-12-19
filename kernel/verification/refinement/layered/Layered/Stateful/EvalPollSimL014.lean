@@ -99,7 +99,7 @@ meta def buildFin150 (motive : Expr) (mkEntry : Name → MetaM Expr) : MetaM Exp
   go 150 0 motive
 
 /-- Select a concrete entry in an L014 dispatch table without unfolding its payload. -/
-meta def reduceFin147Table (e : Expr) : MetaM Expr := do
+meta def reduceFin150Table (e : Expr) : MetaM Expr := do
   let some unfolded ← unfoldDefinition? e | return e
   let unfolded := unfolded.cleanupAnnotations.headBeta
   let indexPos := if unfolded.isAppOf ``Fin.addCases then 5 else 4

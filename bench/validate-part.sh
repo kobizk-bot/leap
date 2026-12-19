@@ -60,6 +60,8 @@ case $part in
     p=${part#guard-}
     mkdir -p "$out/files"
     file_build "$bin" "$p" "$out/files/$p" "$@"
+    # A build that never ran (its setup failed) fails the part; the modules' own results are the verdict's.
+    ! grep -q '^build failed: ' "$out/files/$p.log"
     ;;
   files-*) files_part "${part#files-}" "$@" ;;
   full-memory-*)

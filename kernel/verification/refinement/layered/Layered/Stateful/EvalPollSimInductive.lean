@@ -4397,6 +4397,14 @@ theorem checker_instantiate_levels_rel {own : Option InputId} {ck : check.Checke
     terms_instantiate_levels_flat_src (TermsFlatWF.of_evalTransferWF hwf) hwf.termLevelMapFlat legal run
   exact ⟨r, src, rfl, evalTransferWF_withTerms_levels hwf ht hlm, ⟨rfl, rfl, hp⟩, fun h => h⟩
 
+/-- A shared lifted computation supplies the same value to both continuations. -/
+private theorem BodySim.bind_lift_same {own : Option InputId} {α β γ : Type} {v : Result α}
+    {g : α → Body pureSignature β} {k : α → Result γ} {R : β → γ → Prop}
+    (h : ∀ a, BodySim own (g a) (k a) R) :
+    BodySim own ((Body.lift v).bind g) (Aeneas.Std.bind v k) R :=
+  BodySim.bind (R := Eq) (BodySim.lift fun a ha => ⟨a, ha, rfl⟩)
+    (fun a _ heq => by cases heq; exact h a)
+
 theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : limits.CancelToken)
     {self : inductive.RecursorApp} {ck : check.Checker} {rule : env.Rule} (hwf : EvalTransferWF ck.en) :
     BodySim own (Twin.Body.Kernel.inductive.RecursorApp.check_rule self ck rule)
@@ -4447,8 +4455,7 @@ theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : lim
                   fun r r' hr => ?_
                 subst hr
                 rcases r with ⟨_, retargs⟩
-                refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun s1 s1' hs1 => ?_
-                subst hs1
+                refine BodySim.bind_lift_same fun s1 => ?_
                 refine BodySim.ite (fun hlt3 => ?_) (fun hlt3 => ?_)
                 · refine BodySim.lift fun x hx => ?_
                   obtain ⟨e3, he3, hx⟩ := bind_eq_ok hx
@@ -4458,8 +4465,7 @@ theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : lim
                     terms_constant_rel post4.1 legal run) fun r r' hr => ?_
                   obtain ⟨rfl, s1⟩ := hr
                   have p1 := CheckerStepPost.trans post4 s1
-                  refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun s2 s2' hs2 => ?_
-                  subst hs2
+                  refine BodySim.bind_lift_same fun s2 => ?_
                   refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
                     (fun q r rest run legal _ => terms_apps_rel p1.1 legal run) fun r r' hr => ?_
                   obtain ⟨rfl, s2⟩ := hr
@@ -4477,10 +4483,8 @@ theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : lim
                     (fun q r rest run legal _ => terms_apps_rel p4.1 legal run) fun r r' hr => ?_
                   obtain ⟨rfl, s5⟩ := hr
                   have p5 := CheckerStepPost.trans p4 s5
-                  refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun s4 s4' hs4 => ?_
-                  subst hs4
-                  refine BodySim.bind (R := Eq) (BodySim.lift fun x hx => ⟨x, hx, rfl⟩) fun s5 s5' hs5 => ?_
-                  subst hs5
+                  refine BodySim.bind_lift_same fun s4 => ?_
+                  refine BodySim.bind_lift_same fun s5 => ?_
                   refine BodySim.bind (R := CheckerTermsRel { c2 with en := { c2.en with t := r.2 } })
                     (fun q r rest run legal _ => terms_apps_rel p5.1 legal run) fun r r' hr => ?_
                   obtain ⟨rfl, s6⟩ := hr
@@ -4525,8 +4529,7 @@ theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : lim
                         · refine BodySim.bind (R := fun a a' => a = a' ∧ a = c5.en.env.names)
                             (BodySim.lift fun a ha => ⟨a, ha, rfl, (Result.ok_injective ha).symm⟩) fun a a' ha => ?_
                           obtain ⟨rfl, rfl⟩ := ha
-                          refine BodySim.bind (R := Eq) (BodySim.lift fun i hi => ⟨i, hi, rfl⟩) fun i i' hi => ?_
-                          subst hi
+                          refine BodySim.bind_lift_same fun i => ?_
                           refine BodySim.bind (R := Eq) (fun q args rest ixRun legal _ =>
                             ⟨args, Leap.Host.Accessors.arena_index_transfer .ArcStr post12.1.namesWF.base legal ixRun,
                               rfl⟩) fun args args' hargs => ?_

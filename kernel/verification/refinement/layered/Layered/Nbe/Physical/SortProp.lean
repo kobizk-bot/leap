@@ -12,7 +12,7 @@ Proves the `Proof.Core` step theorems for the 9 sort/level/is_prop_type componen
 - `sort_level_step`, `value_sort_level_step`, `source_sort_level_step`
 - `type_level_inner_closure_step`, `type_level_closure_step`, `type_level_step`
 - `is_prop_type_inner_closure_step`, `is_prop_type_closure_step`, `is_prop_type_step`
-  (wiring `Inv.setProps` for both `true` and `false` polarities)
+  (wiring `Inv.insertProp` for both `true` and `false` polarities)
 -/
 
 set_option autoImplicit false
@@ -523,7 +523,7 @@ theorem is_prop_type_closure_step {W : World} {fs : Proof.Core.Functions}
     exact ⟨G, value_type_expected_spec hinv hvte, value_type_expected_failureIn W hcV hvte⟩
 
 /-- Batch B step theorem for `nbe.Engine.is_prop_type` on `Proof.Core`:
-caches both `true` and `false` polarities into `s.props` via `Inv.setProps` and lifts
+caches both `true` and `false` polarities in the active table via `Inv.insertProp` and lifts
 `isProp` back across the initial `whnf` via `Derives.isProp_of_whnf`. -/
 theorem is_prop_type_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -544,7 +544,7 @@ theorem is_prop_type_step {W : World} {fs : Proof.Core.Functions}
     cases o with
     | some r1 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨b0, hb0, hevProp⟩ := hp1.inv.cache.props val r1 (hashmap_get_mem_v ho)
+      obtain ⟨b0, hb0, hevProp⟩ := hp1.inv.lookupProp ho
       have hbEq : b0 = b := Reads.functional hb0 hvalR
       subst hbEq
       exact ⟨G1, hp1, fun Δ' hcur hΔ' =>
@@ -571,11 +571,10 @@ theorem is_prop_type_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨G2, hp12, (by receipt)⟩
       | Ok val1 =>
-        obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
+        obtain ⟨_, hins, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         have hvalOrig2 : G2.handles.val val = G1.handles.val val := hp2.ghost.valOrigin hvalR
-        have hp3 := Inv.setProps hp2.inv (hashmap_insert_mem_v hins)
-          (hvalR.mono hp2.ext) (hvalOrig2.symm ▸ hok2)
+        have hp3 := hp2.inv.insertProp hins ⟨_, hvalR.mono hp2.ext, hvalOrig2.symm ▸ hok2⟩
         exact ⟨G2, hp12.trans hp3, fun Δ' hcur hΔ' =>
           Derives.isProp_of_whnf
             (Evidence.mono_locals hp2.ghost.locals hwhEv Δ' hcur hΔ')
@@ -1272,7 +1271,7 @@ theorem is_prop_type_stepP {W : World} {cl : PureClosures} {own : Option InputId
       dsimp only at h
       obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨b0, hb0, hevProp⟩ := hp1.inv.cache.props val r1 (hashmap_get_mem_v ho)
+      obtain ⟨b0, hb0, hevProp⟩ := hp1.inv.lookupProp ho
       have hbEq : b0 = b := Reads.functional hb0 hvalR
       subst hbEq
       exact ⟨G1, hp1, fun Δ' hcur hΔ' =>
@@ -1301,11 +1300,10 @@ theorem is_prop_type_stepP {W : World} {cl : PureClosures} {own : Option InputId
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨G2, hp12, (by receipt)⟩
       | Ok val1 =>
-        obtain ⟨⟨_, hm⟩, hins, h⟩ := bind_eq_ok h
+        obtain ⟨_, hins, h⟩ := bind_eq_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         have hvalOrig2 : G2.handles.val val = G1.handles.val val := hp2.ghost.valOrigin hvalR
-        have hp3 := Inv.setProps hp2.inv (hashmap_insert_mem_v hins)
-          (hvalR.mono hp2.ext) (hvalOrig2.symm ▸ hok2)
+        have hp3 := hp2.inv.insertProp hins ⟨_, hvalR.mono hp2.ext, hvalOrig2.symm ▸ hok2⟩
         exact ⟨G2, hp12.trans hp3, fun Δ' hcur hΔ' =>
           Derives.isProp_of_whnf
             (Evidence.mono_locals hp2.ghost.locals hwhEv Δ' hcur hΔ')

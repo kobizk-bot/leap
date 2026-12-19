@@ -87,18 +87,25 @@ impl<C: Core> Elab<C> {
         Ok(None)
     }
 
-    /// Lean's `isNumeral?`: the type and value of `Nat.zero` or `OfNat.ofNat α n _`.
-    fn nc_numeral(&mut self, e: Expr) -> Option<(Expr, u64)> {
+    /// Lean's `isNumeral?`: the type and raw `Nat` literal of `Nat.zero` or `OfNat.ofNat α n _`.
+    fn nc_numeral(&mut self, mut e: Expr) -> Option<(Expr, Expr)> {
         if self.m.st_ref().is_const_of(e, self.m.k().nat_zero) {
             let nat = self.m.k().nat;
-            return Some((self.m.st().cnst(nat, &[]), 0));
+            let ty = self.m.st().cnst(nat, &[]);
+            let zero = self.m.st().nat_lit(0);
+            return Some((ty, zero));
+        }
+        while let E::MData(_, inner) = self.m.st_ref().get(e) {
+            e = inner;
         }
         let (f, args) = self.m.st_ref().app_args(e);
         if !self.m.st_ref().is_const_of(f, self.m.k().of_nat) || args.len() != 3 {
             return None;
         }
-        let E::Nat(n) = self.m.st_ref().get(args[1]) else { return None };
-        Some((args[0], n))
+        if !matches!(self.m.st_ref().get(args[1]), E::Nat(_) | E::BigNat(_)) {
+            return None;
+        }
+        Some((args[0], args[1]))
     }
 
     /// Lean's `isCoeOf?`: the coerced argument of an application of a coercion function.
@@ -162,19 +169,18 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkNumeral α n`.
-    fn nc_mk_numeral(&mut self, ty: Expr, n: u64) -> R<Option<Expr>> {
-        let lit = self.m.st().nat_lit(n);
-        self.app_opt("OfNat.ofNat", &[Some(ty), Some(lit), None])
+    fn nc_mk_numeral(&mut self, ty: Expr, raw_lit: Expr) -> R<Option<Expr>> {
+        self.app_opt("OfNat.ofNat", &[Some(ty), Some(raw_lit), None])
     }
 
     /// Lean's `numeralToCoe`: `(n : α)` as `((n : ℕ) : α)` for `α` other than `ℕ`.
     fn numeral_to_coe(&mut self, e: Expr) -> R<Option<SRes>> {
-        let Some((ty, n)) = self.nc_numeral(e) else { return Ok(None) };
+        let Some((ty, raw_lit)) = self.nc_numeral(e) else { return Ok(None) };
         let w = self.m.whnf(ty)?;
         if self.m.st_ref().is_const_of(w, self.m.k().nat) {
             return Ok(None);
         }
-        let lit = self.mk_nat_lit_expr(n);
+        let lit = self.mk_nat_of_raw_lit(raw_lit);
         let Some(new) = self.app_opt("Nat.cast", &[Some(ty), None, Some(lit)])? else { return Ok(None) };
         self.prove_eq_using_down(e, new)
     }
@@ -401,5 +407,46 @@ impl<C: Core> Elab<C> {
         ctx.cfg.fail_if_unchanged = false;
         self.simp_location(&mut ctx, &stx.arg(5), goals)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{env::{Env, Store}, expr::KV, level::LevelStore, meta::Meta};
+    use num_bigint::BigUint;
+
+    #[test]
+    fn nc_numeral_accepts_zero_small_big_and_mdata() {
+        let m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let mut el = Elab::new(m);
+
+        let nat_zero_name = el.m.k().nat_zero;
+        let nat_name = el.m.k().nat;
+        let of_nat_name = el.m.k().of_nat;
+
+        let nat_ty = el.m.st().cnst(nat_name, &[]);
+        let zero_const = el.m.st().cnst(nat_zero_name, &[]);
+        let zero_lit = el.m.st().nat_lit(0);
+        assert_eq!(el.nc_numeral(zero_const), Some((nat_ty, zero_lit)));
+
+        let ty_name = el.m.n("FakeReal");
+        let ty = el.m.st().cnst(ty_name, &[]);
+        let inst_name = el.m.n("FakeInst");
+        let inst = el.m.st().cnst(inst_name, &[]);
+        let of_nat = el.m.st().cnst(of_nat_name, &[LevelStore::ZERO]);
+
+        let small_lit = el.m.st().nat_lit(u64::MAX);
+        let small_expr = el.m.st().apps(of_nat, &[ty, small_lit, inst]);
+        assert_eq!(el.nc_numeral(small_expr), Some((ty, small_lit)));
+
+        let big_val = BigUint::from(u64::MAX) + 1u32;
+        let big_lit = el.m.mk_nat_big(big_val);
+        assert!(matches!(el.m.st_ref().get(big_lit), E::BigNat(_)));
+        let big_expr = el.m.st().apps(of_nat, &[ty, big_lit, inst]);
+        assert_eq!(el.nc_numeral(big_expr), Some((ty, big_lit)));
+
+        let wrapped = el.m.st().mdata(KV(0), big_expr);
+        assert_eq!(el.nc_numeral(wrapped), Some((ty, big_lit)));
     }
 }

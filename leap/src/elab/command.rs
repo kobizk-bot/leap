@@ -211,7 +211,7 @@ pub struct NsView<'a> {
     pub scope: &'a Scope,
     pub namespaces: &'a crate::name::NameSet,
     /// The namespaces the file's `namespace` and `section` commands registered.
-    pub file: &'a rustc_hash::FxHashSet<Name>,
+    pub file: &'a super::PersistentSet<Name>,
 }
 
 impl crate::parse::eval::NsScope for NsView<'_> {
@@ -945,6 +945,35 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Whether `stx` can elaborate while the previous command's deferred linters and kernel check are still pending.
+    /// Commands that may inspect linter state (`#guard_msgs`, `#postprocess_traces`, `run_cmd`, `#eval`, `#print`,
+    /// macros, `initialize`, etc.) return `false` so the caller flushes the pending command first.
+    pub(crate) fn is_overlap_safe_command(&self, stx: &crate::parse::stx::Stx) -> bool {
+        let k = &self.k;
+        let Some(kind) = stx.node_kind() else { return false };
+        if kind == k.in_cmd {
+            let args = stx.args();
+            return args.len() >= 3
+                && self.is_overlap_safe_command(&args[0])
+                && self.is_overlap_safe_command(&args[2]);
+        }
+        kind == k.declaration
+            || kind == k.mutual_cmd
+            || kind == k.section
+            || kind == k.noncomputable_section
+            || kind == k.end
+            || kind == k.namespace
+            || kind == k.open
+            || kind == k.export
+            || kind == k.variable
+            || kind == k.universe
+            || kind == k.set_option
+            || kind == k.include
+            || kind == k.omit
+            || kind == k.attribute
+            || kind == k.module_doc
+    }
+
     /// Restore registrations shadowed by local simp attributes in the scopes being left.
     pub(crate) fn leave_local_simp_scope(&mut self, depth: usize) {
         self.m.leave_local_simp_scope(depth);
@@ -1014,11 +1043,13 @@ impl<C: Core> Elab<C> {
         let vars = self.scope.vars.clone();
         let scope = self.scope.clone();
         scope.sync(&mut self.m);
-        // `runTermElabM`'s `withSaveInfoContext`.
+        // `runTermElabM`'s `withSaveInfoContext` and `Command.liftCoreM`'s fresh Core message scope.
         let result = self.with_save_info_context(|me| {
-            let r = me.elab_declaration(c, &vars);
-            me.scope = scope;
-            me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
+            me.with_core_messages(|me| {
+                let r = me.elab_declaration(c, &vars);
+                me.scope = scope;
+                me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
+            })
         });
         if result.is_err() {
             let proof_started = self.proof_branch_starts.remove(&name).is_some();
@@ -1147,19 +1178,21 @@ impl<C: Core> Elab<C> {
             let scope = me.scope.clone();
             scope.sync(&mut me.m);
             me.with_command_aux_names(|me| {
-                let r = me.elab_mutual_defs(&mut views, &vars);
-                me.scope = scope;
-                me.file_declaration_add(&cmds, &names, examples, r)?;
-                for (i, d) in cmds.iter().enumerate() {
-                    me.def_deriving(d, names[i])?;
-                }
-                for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
-                    if !example {
-                        me.after_compile_ranges.push((name, source.clone()));
+                me.with_core_messages(|me| {
+                    let r = me.elab_mutual_defs(&mut views, &vars);
+                    me.scope = scope;
+                    me.file_declaration_add(&cmds, &names, examples, r)?;
+                    for (i, d) in cmds.iter().enumerate() {
+                        me.def_deriving(d, names[i])?;
                     }
-                }
-                me.log_goals_accomplished_fork(&cmds, &names, examples);
-                Ok(())
+                    for ((source, &name), &example) in sources.iter().zip(&names).zip(examples) {
+                        if !example {
+                            me.after_compile_ranges.push((name, source.clone()));
+                        }
+                    }
+                    me.log_goals_accomplished_fork(&cmds, &names, examples);
+                    Ok(())
+                })
             })
         })
     }
@@ -1561,7 +1594,7 @@ impl<C: Core> Elab<C> {
             self.command_aux_name_idx = self.aux_name_idx;
         }
         let generator = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone());
-        let result = self.file_inductive_block(cmds, command_view, in_mutual);
+        let result = self.with_core_messages(|me| me.file_inductive_block(cmds, command_view, in_mutual));
         (self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = generator;
         if from_cmd {
             self.aux_name_idx = self.command_aux_name_idx;
@@ -2645,6 +2678,38 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Commit auxiliary declarations created by a realization when they do not depend on earlier
+    /// uncommitted auxiliaries of an enclosing declaration, as Lean's `realizeConst` publishes them
+    /// immediately into the environment.
+    pub(in crate::elab) fn commit_realization_aux(&mut self, start: &super::RealizationStart) -> R<()> {
+        if !self.in_file || self.aux_decls.len() <= start.aux_decls {
+            return Ok(());
+        }
+        if start.aux_decls > 0 {
+            let outer: Vec<Name> = self.aux_decls.iter().take(start.aux_decls).map(|d| d.name).collect();
+            if self.aux_decls.iter().skip(start.aux_decls).any(|d| {
+                self.mentions_any(d.ty, &outer) || self.mentions_any(d.value, &outer)
+            }) {
+                return Ok(());
+            }
+        }
+        let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain_from(start.aux_decls).collect();
+        self.commit_aux_info_since(start.aux_registrations);
+        for a in made {
+            let (ty, value) = (
+                crate::env::strip_unexported_mdata(self.m.st(), a.ty),
+                crate::env::strip_unexported_mdata(self.m.st(), a.value),
+            );
+            let kind = a.const_kind(value);
+            let name = a.name;
+            self.branch_decls.insert(name);
+            self.note_realized(name);
+            let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
+            self.publish_decl(c, a.exported, a.kernel_replacement.map(|axiom| *axiom), a.check_limit)?;
+        }
+        Ok(())
+    }
+
     /// The auxiliary declarations made since `before` on behalf of Lean code that runs outside a declaration's
     /// elaboration (an attribute after `addDecl`, a Lean command): the module's constants at once, as Lean's
     /// `addDecl` of an auxiliary lemma or matcher puts them in the environment when it makes them.
@@ -3119,10 +3184,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `gen_injective_theorems% T` command (`Lean/Elab/GenInjective.lean`).
     fn elab_gen_injective_theorems(&mut self, c: &Syntax) -> R<()> {
-        let Some(id) = c.arg(1).ident_name() else {
-            return err("gen_injective_theorems%: identifier expected");
-        };
-        let decl = self.resolve_global_const(id)?;
+        let decl = self.realize_global_const_no_overload_with_info(&c.arg(1))?;
         let exported = if self.module_file && self.m.st_ref().names.is_private(decl) {
             crate::modules::Exported::Absent
         } else {
@@ -3217,8 +3279,12 @@ impl<C: Core> Elab<C> {
     /// Retain auxiliary registrations after a successful declaration elaboration: their records, logged when they
     /// were made, are the command's.
     pub(super) fn commit_aux_info(&mut self) {
+        self.commit_aux_info_since(0);
+    }
+
+    pub(super) fn commit_aux_info_since(&mut self, from: usize) {
         // The auxiliary metadata stays in the module and is serialized with its declarations.
-        for entry in self.take_aux_registrations() {
+        for entry in self.take_aux_registrations_since(from) {
             if let Some(rec) = self.aux_record(&entry.restore) {
                 self.new_entries.push_at(entry.layer, rec);
             }
@@ -3470,7 +3536,7 @@ impl<C: Core> Elab<C> {
     /// anonymous one (which a top-level `section` registers, and which the module's records never carry) or an
     /// exported import declares it.
     pub(super) fn register_namespace(&mut self, ns: Name) -> R<()> {
-        if self.file_namespaces.insert(ns) && ns != Name::ANON && !self.m.namespace_exported(ns) {
+        if self.file_namespaces.insert(ns).is_none() && ns != Name::ANON && !self.m.namespace_exported(ns) {
             self.new_namespaces.push(ns);
         }
         Ok(())

@@ -94,30 +94,6 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
         entries
     }
 
-    /// Owned copy of every live entry, for snapshot production without returning a vector of borrows.
-    pub(crate) fn entries_cloned(&self) -> Vec<(K, V)>
-    where
-        K: Clone,
-        V: Clone,
-        (K, V): PageRecord,
-    {
-        let mut entries = Vec::with_capacity(self.len());
-        if let Some(flat) = &self.flat {
-            let mut i = 0;
-            while i < flat.entries.len() {
-                let (k, v) = &flat.entries[i];
-                if !self.local.contains_key(k) && !self.removed.contains(k) {
-                    entries.push((k.clone(), v.clone()));
-                }
-                i += 1;
-            }
-        }
-        for (k, v) in &self.local {
-            entries.push((k.clone(), v.clone()));
-        }
-        entries
-    }
-
     /// Every live key in ascending order with its source, without populating packed page caches.
     pub(crate) fn sorted_sources_uncached(&self) -> Vec<(K, SortedSource)>
     where

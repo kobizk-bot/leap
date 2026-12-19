@@ -3726,6 +3726,41 @@ private theorem infer_sort_branch
           ⟨by simpa [Ctx.Allows, hps] using hAllowU,
            fun hns => by rw [hps]; exact hSrcU l (hsrc2 hns)⟩)⟩
 
+private theorem guardedConstInfer {W G Δ} {en : nbe.Engine}
+    {out : nbe.Engine} {r : core.result.Result nbe.V nbe.Fail} {k : U64}
+    {sub e n : U32} {us : expr_ast.universe_args.UniverseArgs} {ls : List Lvl}
+    {f : Assign → Assign} {d : DeclInfo} {ty : nbe.V} {lvls : nbe.List} {stamp : U32} {τ : CVal}
+    (hinv : Inv W G Δ en)
+    (call : (do
+      let active ← nbe.region.Engine.in_region en
+      if active then ok (core.result.Result.Ok ty, en) else do
+        let t ← table.Table.insert (BuiltinCopy (nbe.V × nbe.List × U32))
+          (TupleVUT.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault
+            nbe.List.Insts.CoreDefaultDefault core.default.DefaultU32)
+          en.s.const_infer k (ty, lvls, stamp)
+        ok (core.result.Result.Ok ty, { en with s := { en.s with const_infer := t } })) = ok (r, out))
+    (hkVal : k.val = sub.val * 2 ^ 32 + e.val)
+    (hnode : W.node e = some (.Const n us)) (hargs : W.args us = some ls)
+    (hsub : (EngineRd en).SubstReads sub f)
+    (hlvls : (EngineRd en).LvlsReads lvls (ls.map (fun u φ => u (f φ))))
+    (hsrc : sub = nbe.NONE → LvlsMatchesSrc W (EngineRd en) lvls (Leap.EndStatement.UniverseArgs.toList us))
+    (hd : W.decl n = some d) (hlen : d.params.length = ls.length)
+    (hτ : ReadsVal (EngineRd en) ty τ) (hcl : Closed τ) (ho : G.handles.val ty = .independent)
+    (hev : Evidence W G.locals .independent (.constType n (ls.map (fun u φ => u (f φ))) τ))
+    (hchk : stamp ≠ 0#u32 →
+      ∃ info, G.scopes stamp.val = some info ∧
+        (info.unsafe_ = false → d.Safe) ∧
+        (∀ u ∈ ls.map (fun u φ => u (f φ)), Lvl.AllowedIn info.params u) ∧
+        (sub = nbe.NONE → ∀ j ∈ Leap.EndStatement.UniverseArgs.toList us, W.LevelUsesOnly j info.params)) :
+    r = .Ok ty ∧ EnginePost W G Δ en out G := by
+  obtain ⟨_, frameMode, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+    exact ⟨rfl, .refl hinv⟩
+  obtain ⟨_, insert, call⟩ := bind_eq_ok call
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
+  exact ⟨rfl, hinv.setConstInfer (Region.idle frameMode (by assumption)) insert hkVal hnode hargs hsub hlvls hsrc hd hlen hτ hcl ho hev hchk⟩
+
 include hc in
 private theorem infer_const_branch
     {G Δ} {en en' : nbe.Engine} {check1 : Bool} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
@@ -3900,11 +3935,9 @@ private theorem infer_const_branch
         split at hcall
         · cases check1 with
           | true =>
-            simp only [↓reduceIte] at hcall
-            obtain ⟨t', ht', hcall⟩ := bind_eq_ok hcall
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            simp only [↓reduceIte, bind_ok] at hcall
             obtain ⟨d, hd, hlen, hsafe, hall, hsrcU⟩ := hchkInfo rfl
-            have hp4 := Inv.setConstInfer hp3.inv ht' (pack_val hkey) hndW hargs
+            obtain ⟨rfl, hp4⟩ := guardedConstInfer hp3.inv hcall (pack_val hkey) hndW hargs
               (hp13.ext.subst hsubKey) (hmapEq.symm ▸ hp3.ext.lvls hlvls1)
               (fun hsubNone => (hsrc1 hsubNone).mono hp3.ext) hd hlen hvalR hclτ hGval
               (hmapEq.symm ▸ hevCT) (fun _ => ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩,
@@ -3912,11 +3945,9 @@ private theorem infer_const_branch
                 fun u' hu' => by rw [hmapEq] at hu'; exact hall u' hu', hsrcU⟩)
             exact hfinResult _ hp4
           | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hcall
-            obtain ⟨t', ht', hcall⟩ := bind_eq_ok hcall
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hcall
             obtain ⟨d, hd, hlen⟩ := hdeclEx
-            have hp4 := Inv.setConstInfer hp3.inv ht' (pack_val hkey) hndW hargs
+            obtain ⟨rfl, hp4⟩ := guardedConstInfer hp3.inv hcall (pack_val hkey) hndW hargs
               (hp13.ext.subst hsubKey) (hmapEq.symm ▸ hp3.ext.lvls hlvls1)
               (fun hsubNone => (hsrc1 hsubNone).mono hp3.ext) hd hlen hvalR hclτ hGval
               (hmapEq.symm ▸ hevCT) (fun hne => absurd rfl hne)
@@ -3960,12 +3991,10 @@ private theorem infer_const_branch
           cases u0
           have := hself1 rfl
           subst self1
-          obtain ⟨t2, ht2, hcall⟩ := bind_eq_ok hcall
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
           obtain ⟨d1, hd1, hlen1, hsafe1, hall1, hsrcU1⟩ := hchkOk rfl
           rw [hd0] at hd1; cases hd1
           rw [List.length_map] at hlen1
-          have hp1 := Inv.setConstInfer hinv ht2 (pack_val hkey) hndW hargs
+          obtain ⟨rfl, hp1⟩ := guardedConstInfer hinv hcall (pack_val hkey) hndW hargs
             hsubKey (hmapEq.symm ▸ hlvls0) hsrc0 hd0 hlen0 hτ0 hcl0 ho0
             (hmapEq.symm ▸ hev0) (fun _ => ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩,
               hinv.frame.scope ▸ hinv.frame.scopeEntry, hsafe1,
@@ -4192,7 +4221,7 @@ private theorem cacheInferEvidence {W : World} {G2 G3 : Ghost} {Δ : Ctx}
 
 private theorem inferCacheStore {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
     {en self1 self2 self3 : nbe.Engine} {env1 keyEnv : nbe.EnvId} {e scopeV : U32}
-    {check1 : Bool} {σ σ' : CEnv} {val1 : nbe.V} {k1 : U64} {t' : table.Table (nbe.V × U32)}
+    {check1 : Bool} {σ σ' : CEnv} {val1 : nbe.V} {k1 : U64} {out : nbe.Engine}
     (hp12 : EnginePost W G Δ en self2 G2) (hp3 : EnginePost W G2 Δ self2 self3 G3)
     (hnf : ¬ HasFree W e) (hkeyRep : EnvRep (EngineRd self2) keyEnv σ')
     (hAgree : Agree W e σ' σ) (hRestr : σ'.Restricts σ) (hBelow : ∀ k, σ.Below k → σ'.Below k)
@@ -4203,21 +4232,19 @@ private theorem inferCacheStore {W : World} {G G2 G3 : Ghost} {Δ : Ctx}
         (scopeV = nbe.ANY_SCOPE ∧ Δ.unsafe_ = false ∧ (¬ HasFree W e → TermMonomorphic W e)) ∨
         (scopeV = self1.scope ∧ scopeV.val = Δ.scope ∧ scopeV.val ≠ 0 ∧ scopeV.val ≠ anyScope)))
     (hk1 : table.pack keyEnv e = ok k1)
-    (ht' : table.Table.insert (BuiltinCopy (nbe.V × U32))
-      (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault core.default.DefaultU32)
-      self3.s.infer k1 (val1, scopeV) = ok t')
+    (ht' : nbe.region.Engine.insert_infer self3 k1 (val1, scopeV) = ok out)
     (hres2 : ∃ τ, ReadsVal (EngineRd self3) val1 τ ∧ ScopedBy σ'.Below τ ∧
       UsableBy (G2.handles.env keyEnv) (G3.handles.val val1) ∧
       (if check1 then ScopedEvidence W G3 (G2.handles.env keyEnv) Δ.scope (.infer .full σ' e τ)
        else Evidence W G3.locals (G2.handles.env keyEnv) (.infer .io σ' e τ))) :
-    inferResult W G Δ en { self3 with s := { self3.s with infer := t' } } check1 env1 e σ (.Ok val1) := by
+    inferResult W G Δ en out check1 env1 e σ (.Ok val1) := by
   unfold inferResult
   have hp13 := hp12.trans hp3
   obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres2
   have hKeyOrig3 : G3.handles.env keyEnv = G2.handles.env keyEnv := hp3.ghost.envOrigin hkeyRep
   have hinfEv := cacheInferEvidence hp3 hnf hkeyRep hscopeSpec hevτ
-  have hp4 := hp3.inv.setInfer ht' (pack_val hk1) (hkeyRep.mono hp3.ext) hvalR hscτ
-    (hKeyOrig3.symm ▸ huτ) hinfEv
+  have hp4 := hp3.inv.insertInfer ht' ⟨keyEnv, e, σ', τ, pack_val hk1, hkeyRep.mono hp3.ext,
+    hvalR, hscτ, hKeyOrig3.symm ▸ huτ, hinfEv⟩
   rw [evalOrigin_no_free hnf]
   refine ⟨G3, hp13.trans hp4, τ, hvalR.mono hp4.ext, fun k hk => hscτ k (hBelow k hk),
     huτ.trans hKeyUsable, ?_⟩
@@ -4244,9 +4271,7 @@ private theorem inferCacheHit {W : World} {G G2 : Ghost} {Δ : Ctx} {self1 self2
         (scopeV = nbe.ANY_SCOPE ∧ Δ.unsafe_ = false ∧ (¬ HasFree W e → TermMonomorphic W e)) ∨
         (scopeV = self1.scope ∧ scopeV.val = Δ.scope ∧ scopeV.val ≠ 0 ∧ scopeV.val ≠ anyScope)))
     (hk1 : table.pack keyEnv e = ok k1)
-    (ho : table.Table.get (BuiltinCopy (nbe.V × U32))
-      (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault core.default.DefaultU32)
-      self2.s.infer k1 = ok o)
+    (ho : nbe.region.Engine.lookup_infer self2 k1 = ok o)
     (hs1 : (match (generalizing := false) o with
       | none => ok (.inl ())
       | some pr =>
@@ -4266,7 +4291,7 @@ private theorem inferCacheHit {W : World} {G G2 : Ghost} {Δ : Ctx} {self1 self2
     rcases pr with ⟨t0, sc0⟩
     simp only [Aeneas.Std.uncurry_apply_pair] at hs1
     obtain ⟨r0, e0, σ0, τ0, hkEq, hr0, ht0R, hsc0, hu0, hinfEv0⟩ :=
-      hp2.inv.cache.infer k1 (t0, sc0) (table_get_has' ho)
+      hp2.inv.lookupInfer ho
     obtain ⟨hrEq, heEq⟩ := pack_inj (hkEq.symm.trans (pack_val hk1))
     subst hrEq; subst heEq
     have hσEq : σ0 = σ' := Reads.functional hr0 hkeyRep
@@ -4328,13 +4353,15 @@ private theorem inferLocalCache
                         self1 (root, e, p)
                   match r1 with
                     | core.result.Result.Ok val => do
-                      let t ←
-                        table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self2.local_infer key
-                            val
-                      ok
-                          (Sum.inr
-                            (r1,
-                              { self2 with local_infer := t }))
+                      let active ← nbe.region.Engine.in_region self2
+                      if active then ok (Sum.inr (r1, self2)) else do
+                        let t ←
+                          table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self2.local_infer key
+                              val
+                        ok
+                            (Sum.inr
+                              (r1,
+                                { self2 with local_infer := t }))
                     | core.result.Result.Err _ => ok (Sum.inr (r1, self2))
                 | some t => ok (Sum.inr (core.result.Result.Ok t, self1))
             else ok (Sum.inl (self1, decide (i = 0#u16)))
@@ -4419,10 +4446,20 @@ private theorem inferLocalCache
             cases Result.ok_injective hs
             exact .inr ⟨G2, .Err e1, self2, rfl, hp2, (by assumption)⟩
           | Ok val =>
+            obtain ⟨_, frameMode, hs⟩ := bind_eq_ok hs
+            split at hs
+            · cases Result.ok_injective hs
+              obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
+              obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
+              rw [evalOrigin_has_free hhf]
+              exact .inr ⟨G2, .Ok val, self2, rfl, hp2,
+                τ, hvalR, fun k _ => hscτ k CEnv.Below.root, huτ,
+                info0, hscInfo0, fun Δ' hcur hp hsc hu hpa hΔ' =>
+                  .inferAgree hAgree hRestr (hder0 Δ' hcur hp hsc hu hpa hΔ')⟩
             obtain ⟨t', ht', hs⟩ := bind_eq_ok hs
             cases Result.ok_injective hs
             obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
-            have hp3 := hp2.inv.setLocalInfer ht' (pack_val hkey) (hrootRep.mono hp2.ext)
+            have hp3 := hp2.inv.setLocalInfer (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hrootRep.mono hp2.ext)
               hvalR hscτ huτ hevτ
             obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
             rw [evalOrigin_has_free hhf]
@@ -10010,11 +10047,9 @@ private theorem infer_constP_branch
         split at hcall'
         · cases check1 with
           | true =>
-            simp only [↓reduceIte] at hcall'
-            obtain ⟨t', ht', hcall'⟩ := bind_eq_ok hcall'
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
+            simp only [↓reduceIte, bind_ok] at hcall'
             obtain ⟨d, hd, hlen, hsafe, hall, hsrcU⟩ := hchkInfo rfl
-            have hp4 := Inv.setConstInfer hp3.inv ht' (pack_val hkey) hndW hargs
+            obtain ⟨rfl, hp4⟩ := guardedConstInfer hp3.inv hcall' (pack_val hkey) hndW hargs
               (hp13.ext.subst hsubKey) (hmapEq.symm ▸ hp3.ext.lvls hlvls1)
               (fun hsubNone => (hsrc1 hsubNone).mono hp3.ext) hd hlen hvalR hclτ hGval
               (hmapEq.symm ▸ hevCT) (fun _ => ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩,
@@ -10022,11 +10057,9 @@ private theorem infer_constP_branch
                 fun u' hu' => by rw [hmapEq] at hu'; exact hall u' hu', hsrcU⟩)
             exact hfinResult _ hp4
           | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte] at hcall'
-            obtain ⟨t', ht', hcall'⟩ := bind_eq_ok hcall'
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
+            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at hcall'
             obtain ⟨d, hd, hlen⟩ := hdeclEx
-            have hp4 := Inv.setConstInfer hp3.inv ht' (pack_val hkey) hndW hargs
+            obtain ⟨rfl, hp4⟩ := guardedConstInfer hp3.inv hcall' (pack_val hkey) hndW hargs
               (hp13.ext.subst hsubKey) (hmapEq.symm ▸ hp3.ext.lvls hlvls1)
               (fun hsubNone => (hsrc1 hsubNone).mono hp3.ext) hd hlen hvalR hclτ hGval
               (hmapEq.symm ▸ hevCT) (fun hne => absurd rfl hne)
@@ -10076,12 +10109,10 @@ private theorem infer_constP_branch
           have := hself1 rfl
           subst self1
           obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
-          obtain ⟨t2, ht2, hcall'⟩ := bind_eq_ok hcall'
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
           obtain ⟨d1, hd1, hlen1, hsafe1, hall1, hsrcU1⟩ := hchkOk rfl
           rw [hd0] at hd1; cases hd1
           rw [List.length_map] at hlen1
-          have hp1 := Inv.setConstInfer hinv ht2 (pack_val hkey) hndW hargs
+          obtain ⟨rfl, hp1⟩ := guardedConstInfer hinv hcall' (pack_val hkey) hndW hargs
             hsubKey (hmapEq.symm ▸ hlvls0) hsrc0 hd0 hlen0 hτ0 hcl0 ho0
             (hmapEq.symm ▸ hev0) (fun _ => ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩,
               hinv.frame.scope ▸ hinv.frame.scopeEntry, hsafe1,
@@ -10280,8 +10311,10 @@ private noncomputable def inferLocalRun (self1 : nbe.Engine) (env1 : nbe.EnvId)
           MBody.lift (let (r, self) := a
             match r with
             | core.result.Result.Ok val => do
-              let t ← table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self.local_infer key val
-              ok (.inr (r, { self with local_infer := t }))
+              let active ← nbe.region.Engine.in_region self
+              if active then ok (Sum.inr (r, self)) else do
+                let t ← table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self.local_infer key val
+                ok (.inr (r, { self with local_infer := t }))
             | core.result.Result.Err _ => ok (.inr (r, self))))
         (fun val => MBody.lift (ok (.inr (.Ok val, self1))))
     else MBody.lift (ok (.inl (self1, decide (i = 0#u16))))
@@ -10405,10 +10438,20 @@ private theorem inferLocalCacheP
             exact ⟨hqSEq ▸ hqG, .inr ⟨G2, .Err e1, self2, rfl, hp2, (by assumption)⟩⟩
           | Ok val =>
             obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
+            obtain ⟨_, frameMode, hs'⟩ := bind_eq_ok hs'
+            split at hs'
+            · cases Result.ok_injective hs'
+              obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
+              obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
+              rw [evalOrigin_has_free hhf]
+              exact ⟨hqSEq ▸ hqG, .inr ⟨G2, .Ok val, self2, rfl, hp2,
+                τ, hvalR, fun k _ => hscτ k CEnv.Below.root, huτ,
+                info0, hscInfo0, fun Δ' hcur hp hsc hu hpa hΔ' =>
+                  .inferAgree hAgree hRestr (hder0 Δ' hcur hp hsc hu hpa hΔ')⟩⟩
             obtain ⟨t', ht', hs'⟩ := bind_eq_ok hs'
             cases Result.ok_injective hs'
             obtain ⟨τ, hvalR, hscτ, huτ, hevτ⟩ := hres1
-            have hp3 := hp2.inv.setLocalInfer ht' (pack_val hkey) (hrootRep.mono hp2.ext)
+            have hp3 := hp2.inv.setLocalInfer (Region.idle frameMode (by assumption)) ht' (pack_val hkey) (hrootRep.mono hp2.ext)
               hvalR hscτ huτ hevτ
             obtain ⟨info0, hscInfo0, hder0⟩ := hevτ
             rw [evalOrigin_has_free hhf]

@@ -1,4 +1,4 @@
-import Layered.Stateful.EngineNamesHelpers
+import Layered.Stateful.EngineRegionNames
 import Model.ProofParts
 
 /-! Name bounds across the evaluator’s mutual fixpoint. -/
@@ -18,6 +18,7 @@ instance : KeepsNames nbe.Engine.value_type.closure := ⟨fun c x => KeepsNames.
 instance : KeepsNames nbe.Engine.eval_memo.closure := ⟨fun c x => KeepsNames.keeps c x.2⟩
 instance : KeepsNames nbe.Engine.eval_memo.closure_1 := ⟨fun c x => KeepsNames.keeps c x.2⟩
 instance : KeepsNames nbe.Engine.eval_memo_keyed.closure := ⟨fun c x => KeepsNames.keeps c x.2⟩
+instance : KeepsNames nbe.Engine.eval_memo_keyed.closure_1 := ⟨fun c x => KeepsNames.keeps c x.2⟩
 instance : KeepsNames nbe.reduction.Engine.scoped_eval.closure := ⟨fun c x => KeepsNames.keeps c x.2⟩
 instance : KeepsNames nbe.Engine.infer.closure := ⟨fun c x => KeepsNames.keeps c x.2.2⟩
 instance : KeepsNames nbe.Engine.infer.closure_1 := ⟨fun c x => KeepsNames.keeps c x.2.2.2⟩
@@ -244,7 +245,12 @@ elab "names_apply_back_frames" : tactic => withMainContext do
     let ty ← instantiateMVars ld.type
     unless ty.isAppOfArity ``KeepsNames.keeps 4 do continue
     let valTy ← whnfR (← inferType ty.appArg!)
-    if valTy.isAppOfArity ``Prod 2 && (valTy.find? fun e => e.isForall).isSome then
+    -- Only closure writebacks carry a name invariant. An iterator's range
+    -- writeback does not require splitting the entire probe result.
+    let writeback := valTy.find? fun e =>
+      e.isForall && (e.bindingDomain!.isConstOf ``nbe.Engine.conv_lambdas.closure ||
+        e.bindingDomain!.isConstOf ``nbe.Engine.conv_pis.closure)
+    if valTy.isAppOfArity ``Prod 2 && writeback.isSome then
       prodHyps := prodHyps.push (← Term.exprToSyntax ld.toExpr)
   unless prodHyps.isEmpty do
     evalTactic (← `(tactic| try simp only [keeps_names_prod_iff] at $[$prodHyps:term]*))

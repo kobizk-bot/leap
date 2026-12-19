@@ -39,6 +39,8 @@ The script takes no commit argument. It copies the working tree's `kernel/src/**
 1. Runs `translate.sh`: Charon on the whole crate with the item selection of `selection.txt`, the boundary checks on the drop-elaborated MIR and the opaque sources, then Aeneas. Aeneas's output is final: no script rewrites it.
 2. Copies `Types.lean`, `Funs.lean` and both external declaration templates into `kernel/verification/refinement/generated/Kernel/` and checks the templates against the reviewed external declarations and models.
 3. Writes `kernel/verification/refinement/generated/Kernel/Generated.stamp` recording `patches none`, `mode whole`, the sources digest (every `.rs` file under `kernel/src` in bytewise name order plus `Cargo.toml`, `Cargo.lock`, `build.rs`, `translate.sh`, and `selection.txt`), the `translate.sh` digest, the generated digest, the Charon version, the Aeneas revision, and the Lean toolchain. `audit/check-image.py <revision>` recomputes all three digests against the committed files.
+4. Refreshes the elaborated closure inventory for the new image: builds `Kernel`, `ReleaseAudit.Dependencies` and `LeapRefinement.Fixpoint`, runs `scripts/dump_m1_deps.lean` at 20,000 heartbeats, and runs `scripts/generate_inventory.py` on its output.
+5. Refreshes the generated host files in dependency order (`pagekinds`, `instructions`, `rules`, `bodies`, `boundary`, `pure`), rebuilds `LeapRefinement.Host.DerivePagesRel`, and reruns `scripts/gen_pages_rel.lean` at 20,000 heartbeats to regenerate `TwinPagesRelCore.lean` and `TwinPagesRel.lean`.
 
 ## 5. Extraction controls and micro-pass audit (`aeneas-pp @ 9197b3f6`)
 

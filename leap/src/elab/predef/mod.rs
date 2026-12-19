@@ -672,6 +672,7 @@ impl<C: Core> Elab<C> {
 
     /// Install the command's main declaration for later cliques and keep its place in the command's output.
     pub(super) fn stage_target_predefinition(&mut self, decl: AuxDecl, kind: DeclKind) -> Elaborated {
+        self.note_decl_kernel(decl.name);
         self.add_preliminary_aux(decl.constant(), decl.exported, crate::meta::aux::Check::Ordinary);
         let hints = match decl.kind {
             AuxKind::Def(hints) => {

@@ -68,6 +68,8 @@ python3 ../audit/premises.py "$log" "$out" "$previous" || fail "Incomplete premi
 if grep -Eq '^warning: (audit|layered|models|src|generated|theory)/' "$log"; then
   fail "Refinement emitted a warning" 1
 fi
+python3 -I ../audit/fixtures/pages-rel.py >"$out/build/pages-rel.log" 2>&1 ||
+  fail "Page-relation generator output differs from the committed files; see build/pages-rel.log" 1
 lake env python3 -B ../audit/fixtures/check.py "$out/build/fixtures" >"$out/build/fixtures.log" 2>&1 ||
   fail "Release-audit fixture failed" 1
 replay_targets_out=$(

@@ -16,7 +16,7 @@ Lean.PersistentEnvExtension.getState._redArg as pext_get_state
 _private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl as find_ir_decl
 Leap.irUses as ir_uses
 _private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries as export_ir_entries
-Leap.attributeKind as attribute_kind
+Leap.attributeHandlers as attribute_handlers
 Leap.attributeRef as attribute_ref
 Leap.runAttribute as run_attribute
 Leap.runEraseAttribute as run_erase_attribute
@@ -553,3 +553,11 @@ Leap.checkDeprecatedOpenedNameAt as check_deprecated_opened_name_at
 Leap.checkDeclAutomationAttr as check_decl_automation_attr
 Leap.checkAttributeTargetDeprecated as check_attribute_target_deprecated
 Leap.checkAttributeCommandAutomationAttr as check_attribute_command_automation_attr
+Leap.makeNativeSnapshotTask as make_native_snapshot_task
+Leap.newKernelCheckMarker as new_kernel_check_marker
+Leap.pushCoreKernelCheckMarker as push_core_kernel_check_marker
+Leap.pushSnapshotTask as push_snapshot_task
+Leap.appendSnapshotTasks as append_snapshot_tasks
+Leap.appendMarkedSnapshotTask as append_marked_snapshot_task
+Leap.replaceSnapshotTasks as replace_snapshot_tasks
+Leap.unmatchedMarkerIds as unmatched_marker_ids

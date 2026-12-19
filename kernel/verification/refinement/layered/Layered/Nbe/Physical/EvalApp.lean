@@ -732,8 +732,8 @@ private theorem evalAppNeutralPost_step {W G G1 Δ} {en self1 en' : nbe.Engine}
 private theorem neutral_apply_head_slice {en en' : nbe.Engine} {hd : nbe.Head} {s : Slice nbe.V}
     {v : nbe.V} (h : nbe.Engine.neutral_apply_head en hd s = ok (v, en')) :
     nbe.Engine.neutral_apply_slice en hd 0#u32 s = ok (v, en') := by
-  unfold nbe.Engine.neutral_apply_slice
-  simpa using h
+  rw [Region.neutral_apply_slice_route]
+  simpa [nbe.Engine.neutral_apply_slice_inner] using h
 
 theorem eval_app_loop1_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -2139,13 +2139,19 @@ private theorem eval_const_head_spec {W G Δ} {en en' : nbe.Engine} {vw : nbe.Vi
         obtain ⟨hp2, hl2⟩ := hp1.inv.of_subst_list (hrep.mono hp1.ext) hl1 hsubL
         have hp12 := hp1.trans hp2
         split at h
-        · obtain ⟨t', ht', h⟩ := bind_eq_ok h
+        · obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
+          split at h
+          · obtain ⟨v, hv, h⟩ := bind_eq_ok h
+            obtain ⟨c, hc, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨hp.a, us, ls, l, c, hndW, hls, rfl, hp12, hl2, hcls hp12 hv hc⟩
+          obtain ⟨t', ht', h⟩ := bind_eq_ok h
           obtain ⟨v, hv, h⟩ := bind_eq_ok h
           obtain ⟨c, hc, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           have hsr2 : (EngineRd self2).SubstReads envNd.subst σ.subst :=
             hp12.ext.subst (envRep_subst_reads hrep hgetE)
-          have hp3 := hp2.inv.setConstSubstLists ht' (pack_val hkey) hnone hsr2 hndW hls hl2
+          have hp3 := hp2.inv.setConstSubstLists (Region.idle frameMode (by assumption)) ht' (pack_val hkey) hnone hsr2 hndW hls hl2
           exact ⟨hp.a, us, ls, l, c, hndW, hls, rfl, hp12.trans hp3, hp3.ext.lvls hl2,
             hcls (hp12.trans hp3) hv hc⟩
         · obtain ⟨v, hv, h⟩ := bind_eq_ok h
@@ -3508,7 +3514,7 @@ private noncomputable def succSpine (en self1 : nbe.Engine) (env1 : nbe.EnvId)
                 res.2.packed, res.2.extra, res.2.decl_meta, res.2.env, res.2.context)).bind fun out =>
             MBody.lift (ok (.inr out))
           else MBody.lift (ok (Sum.inl res.2.config))) next :
-          MBody pureSignature _ In Out (limits.Config ⊕ core.result.Result nbe.V nbe.Fail × nbe.Engine))).bind
+          MBody pureSignature (Fin 150) In Out (limits.Config ⊕ core.result.Result nbe.V nbe.Fail × nbe.Engine))).bind
         fun s2 =>
         Sum.rec
           (fun c =>

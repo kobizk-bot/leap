@@ -7,6 +7,7 @@ use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::meta::{R, err};
 use crate::name::{Name, Part};
+use crate::record::InstancePriority;
 use crate::syntax::Syntax;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -170,9 +171,9 @@ impl<C: Core> Elab<C> {
         let priority = if d.arg(2).nargs() > 0 {
             let prio = d.arg(2).arg(0).arg(3);
             let exporting = !self.decl_private(&c.arg(0));
-            self.with_exporting(exporting, |me| me.priority(&prio))?
+            self.with_exporting(exporting, |me| me.priority::<num_bigint::BigUint>(&prio))?
         } else {
-            1000
+            1000u32.into()
         };
         let numeral = Syntax::node(self.k.num, vec![Syntax::atom(&priority.to_string())]);
         let param = Syntax::node(self.k.null, vec![numeral]);
@@ -538,13 +539,18 @@ impl<C: Core> Elab<C> {
     /// Lean.Meta.registerInstance sets the transparency before validating and registering the instance.
     pub(super) fn register_instance(&mut self, name: Name, kind: AttrKind, priority: u32) -> R<()> {
         self.set_instance_reducible(name);
-        self.add_instance(name, kind, priority)
+        self.add_instance(name, kind, priority.into())
+    }
+
+    pub(super) fn instance_priority(&mut self, attr: &Syntax) -> R<InstancePriority> {
+        if attr.arg(1).nargs() == 0 { return Ok(1000.into()); }
+        Ok(self.priority::<num_bigint::BigUint>(&attr.arg(1).arg(0))?.into())
     }
 
     /// The `instance` attribute `inst` (an `attrInstance`) on the constant `decl` (hook in `apply_attr`).
     pub(super) fn instance_attr(&mut self, decl: Name, inst: &Syntax) -> R<()> {
         let attr = inst.arg(1);
-        let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
+        let prio = self.instance_priority(&attr)?;
         self.add_instance(decl, AttrKind::of(&inst.arg(0)), prio)
     }
 
@@ -575,8 +581,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `addInstance`: a local instance in the scope (and in the local scope of the Lean environment's
     /// `instanceExtension`, where Lean code finds it), or the instance record (`instanceExtension`'s entry), global or
     /// scoped to the current namespace.
-    fn add_instance(&mut self, decl: Name, kind: AttrKind, prio: u32) -> R<()> {
-        let mut rec = self.instance_record(decl, prio)?;
+    fn add_instance(&mut self, decl: Name, kind: AttrKind, prio: InstancePriority) -> R<()> {
+        let mut rec = self.instance_record(decl, prio.clone())?;
         if kind == AttrKind::Local {
             self.scope_instance_event(crate::info::InstanceScopeAction::Local(decl, prio));
             return self.lean_meta_local_entry(&rec, "Leap.addLocalInstanceEntry");
@@ -589,7 +595,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The record of `decl` as a global instance of priority `prio`.
-    pub(super) fn instance_record(&mut self, decl: Name, prio: u32) -> R<crate::record::Record> {
+    pub(super) fn instance_record(&mut self, decl: Name, prio: InstancePriority) -> R<crate::record::Record> {
         let Some(ty) = self.m.find(decl).map(|c| c.ty) else { return Err(crate::meta::Ex::error(self.unknown_constant(decl))); };
         if !self.has_sorry(ty) {
             self.check_instance_type(decl, ty)?;
@@ -690,7 +696,7 @@ impl<C: Core> Elab<C> {
         let saved_level_depth = self.m.enter_depth();
         let r = (|| {
             let (_, _, t) = self.m.meta_telescope_reducing(ty)?;
-            let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t))?;
+            let keys = self.m.with_transparency(crate::meta::Transparency::Reducible, |m| m.dt_path(t, false))?;
             let class = match keys.first() { Some(crate::meta::discr::Key::Const(n, _)) => Some(*n), _ => None };
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             Ok((keys, class))

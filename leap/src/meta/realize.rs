@@ -110,7 +110,7 @@ pub struct Environment {
     hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
     overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
     overlay_red_hash: u64,
-    local_instances: Vec<(Name, u32)>,
+    local_instances: Vec<(Name, crate::record::InstancePriority)>,
     erased: Vec<Name>,
 }
 
@@ -127,7 +127,7 @@ pub struct Checkpoint {
     hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
     overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
     overlay_red_hash: u64,
-    instances: Vec<(Name, u32)>,
+    instances: Vec<(Name, crate::record::InstancePriority)>,
     erased: Vec<Name>,
     pending: crate::shared::Shared<Vec<Name>>,
     branch: super::BranchState,

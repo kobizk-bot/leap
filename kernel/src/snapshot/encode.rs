@@ -539,7 +539,24 @@ fn write_decls<W: Write + Seek>(
     Ok(decl_index)
 }
 
-/// Sections 10 and 11 of an input extending the loaded `img`: each key's hints merge the base's bucket with the
+/// Collect the mutable chains without keeping their cursor across the merge with the packed image.
+fn new_hint_entries(input: &Input, node_count: u32, name_count: u32) -> Vec<(u32, u64, u32)> {
+    let mut new_entries: Vec<(u32, u64, u32)> = Vec::new();
+    let mut heads = input.t.hints.heads.local_entries();
+    while let Some((_, head)) = heads.next() {
+        let mut next = Some(head);
+        while let Some(id) = next {
+            let node = input.t.unpack_uncached(id);
+            let key = crate::hint_index::key(&node, node_count, name_count).expect("a hinted node of the image");
+            let fp = crate::verified_node_eq::fingerprint(&node);
+            new_entries.push((key, fp, id));
+            next = input.t.hints.previous.get(&id).copied();
+        }
+    }
+    new_entries
+}
+
+/// Sections 12 and 13 of an input extending the loaded `img`: each key's hints merge the base's bucket with the
 /// input's own hinted nodes under that key, in hint order.
 fn write_hints_extending<W: Write + Seek>(
     out: &mut flat::Writer<W>,
@@ -553,17 +570,7 @@ fn write_hints_extending<W: Write + Seek>(
     let old_names = narrow(img.records(NAMES));
     let old_dir = img.u32s(HINT_TABLE);
     let old_hints = img.u32s(HINTS);
-    let mut new_entries: Vec<(u32, u64, u32)> = Vec::new();
-    for (_, head) in input.t.hints.heads.entries() {
-        let mut next = Some(head);
-        while let Some(id) = next {
-            let node = input.t.unpack_uncached(id);
-            let key = crate::hint_index::key(&node, node_count, name_count).expect("a hinted node of the image");
-            let fp = crate::verified_node_eq::fingerprint(&node);
-            new_entries.push((key, fp, id));
-            next = input.t.hints.previous.get(&id).copied();
-        }
-    }
+    let mut new_entries = new_hint_entries(input, node_count, name_count);
     new_entries.sort_unstable_by_key(|&(key, hash, id)| (key, hash as u32, hash, std::cmp::Reverse(id)));
     let mut written_hints = 0u32;
     let mut ni = 0usize;
@@ -669,7 +676,8 @@ fn write_hints_fresh<W: Write + Seek>(
     total_keys: u32,
 ) -> io::Result<()> {
     let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
-    for (_, head) in input.t.hints.heads.entries() {
+    let mut heads = input.t.hints.heads.local_entries();
+    while let Some((_, head)) = heads.next() {
         let mut next = Some(head);
         while let Some(id) = next {
             ids.push(id);

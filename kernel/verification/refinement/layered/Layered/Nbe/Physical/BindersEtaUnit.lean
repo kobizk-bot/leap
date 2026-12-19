@@ -74,7 +74,9 @@ private theorem EnginePost.trans_withD {W G Δ G1 G2} {en e1 e2 : nbe.Engine} {d
     sameSynContext := h2.sameSynContext.trans h1.sameSynContext
     sameD := rfl
     sameNative := h2.sameNative.trans h1.sameNative
-    sameVerdictKnown := h2.sameVerdictKnown.trans h1.sameVerdictKnown }
+    sameVerdictKnown := h2.sameVerdictKnown.trans h1.sameVerdictKnown
+    effect := h1.effect.trans
+      ⟨h2.effect.idle, h2.effect.wasIdle, h2.effect.trial, h2.effect.active, h2.effect.fresh⟩ h1.ext h2.ext h2.ghost }
 
 private theorem EnginePost.withD_self {W G Δ G1} {en e1 : nbe.Engine}
     (h1 : EnginePost W G Δ en e1 G1) :
