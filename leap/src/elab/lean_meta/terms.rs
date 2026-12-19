@@ -3757,12 +3757,15 @@ pub(super) mod testing {
         let mut saved = Vec::new();
         for &g in std::iter::once(&f.id()).chain(ir) {
             let kind = std::mem::replace(&mut rt.fns[g as usize].kind, Kind::Ir);
-            saved.push((g, kind, std::mem::replace(&mut rt.fns[g as usize].host, false)));
+            let host = std::mem::replace(&mut rt.fns[g as usize].host, false);
+            rt.reset_entry(g);
+            saved.push((g, kind, host));
         }
         let r = rt.call_fn(f, args);
         for (g, kind, host) in saved {
             rt.fns[g as usize].kind = kind;
             rt.fns[g as usize].host = host;
+            rt.reset_entry(g);
         }
         r
     }

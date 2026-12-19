@@ -229,8 +229,18 @@ pub fn poll_fds(fds: &mut [libc::pollfd], timeout_ms: i32) -> io::Result<usize> 
 
 /// `SIGKILL` to process `pid`, or to the process group it leads with `group`: `errno` when that fails.
 pub fn kill(pid: i32, group: bool) -> Result<(), i32> {
+    signal(pid, group, libc::SIGKILL)
+}
+
+/// `SIGTERM` to process `pid`, which ends it the way it handles that: `errno` when that fails.
+pub fn terminate(pid: i32) -> Result<(), i32> {
+    signal(pid, false, libc::SIGTERM)
+}
+
+/// Signal `sig` to process `pid`, or to the process group it leads with `group`: `errno` when that fails.
+fn signal(pid: i32, group: bool, sig: libc::c_int) -> Result<(), i32> {
     // SAFETY: signals to a process id, no memory involved.
-    let r = unsafe { if group { libc::killpg(pid, libc::SIGKILL) } else { libc::kill(pid, libc::SIGKILL) } };
+    let r = unsafe { if group { libc::killpg(pid, sig) } else { libc::kill(pid, sig) } };
     if r == -1 { Err(errno()) } else { Ok(()) }
 }
 
