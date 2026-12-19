@@ -452,12 +452,14 @@ fn complete_locked<F: AsRef<[u8]>>(cache: &Path, hash: &Hash, prefix_from: &Path
 }
 
 /// Complete the partial artifacts among `hashes` in the user's cache `cache` (`leap cache get --full`, a workspace's
-/// dependency set's): each deferred pack their records name downloaded whole, once, each of its frames decompressed
-/// once, its frames in parallel, and the artifacts completed from it. How many it completed.
+/// dependency set's, the sections a kernel image is written from): the frames of the deferred packs their records name
+/// downloaded once each, a run of frames adjacent in a pack by one range request, one run after another, each frame
+/// decompressed once, the frames of a run in parallel, and the artifacts completed from them. How many it completed.
 pub(crate) fn complete_all(cache: &Path, hashes: &[Hash]) -> Result<usize, CacheError> {
     let fail = |hash: &Hash, cause: String| CacheError { artifact: *hash, module: None, theorem: None, cause };
     // By pack, by frame, the artifacts still partial.
     let mut by_pack: std::collections::BTreeMap<String, std::collections::BTreeMap<(u64, u64), Vec<Hash>>> = Default::default();
+    let hashes: std::collections::BTreeSet<&Hash> = hashes.iter().collect();
     for hash in hashes {
         let Some(record) = record(cache, hash).map_err(|e| fail(hash, e))? else { continue };
         let path = crate::artifact::path(&cache.join("artifacts"), hash);
@@ -469,43 +471,76 @@ pub(crate) fn complete_all(cache: &Path, hashes: &[Hash]) -> Result<usize, Cache
     }
     let mut completed = 0;
     for (url, frames) in by_pack {
-        let first = *frames.values().next().and_then(|h| h.first()).expect("a pack's artifact");
-        fetch_allowed().map_err(|e| fail(&first, e))?;
-        let pack = temp(&records(cache), "pack", &first);
-        let downloaded = (|| {
-            let mut curl = std::process::Command::new("curl");
-            curl.args(["--silent", "--show-error", "--location", "--fail", "--retry", "2", "--output"]).arg(&pack).arg(&url);
-            leap_sys::process::die_with_parent_cmd(&mut curl);
-            let out = curl.output().map_err(|e| format!("curl: {e}"))?;
-            if !out.status.success() {
-                return Err(format!("{url}: {} ({})", String::from_utf8_lossy(&out.stderr).trim(), out.status));
-            }
-            std::fs::File::open(&pack).map_err(|e| format!("{}: {e}", pack.display()))
-        })();
-        let file = match downloaded {
-            Ok(file) => file,
-            Err(e) => {
-                let _ = std::fs::remove_file(&pack);
-                return Err(fail(&first, e));
-            }
-        };
-        let frames: Vec<((u64, u64), Vec<Hash>)> = frames.into_iter().collect();
-        let results = super::par::map(&frames, |&((at, len), ref hashes)| -> Result<usize, CacheError> {
-            use std::os::unix::fs::FileExt;
-            let mut compressed = vec![0; usize::try_from(len).map_err(|_| fail(&hashes[0], format!("{url}: a frame past memory")))?];
-            file.read_exact_at(&mut compressed, at).map_err(|e| fail(&hashes[0], format!("{url}: {e}")))?;
-            let bytes = decode_frame(&url, &compressed).map_err(|e| fail(&hashes[0], e))?;
-            for hash in hashes {
-                let _lock = lock(cache, hash).map_err(|e| fail(hash, e))?;
-                let path = crate::artifact::path(&cache.join("artifacts"), hash);
-                complete_locked(cache, hash, &path, |_| Ok(&bytes[..]))?;
-            }
-            Ok(hashes.len())
-        });
-        let _ = std::fs::remove_file(&pack);
-        for result in results { completed += result?; }
+        for run in frame_runs(frames) {
+            let first = run[0].1[0];
+            fetch_allowed().map_err(|e| fail(&first, e))?;
+            let (start, end) = (run[0].0.0, run.last().map(|&((at, len), _)| at + len).expect("a run's frame"));
+            let range = temp(&records(cache), "frames", &first);
+            let downloaded = (|| {
+                let mut curl = std::process::Command::new("curl");
+                curl.args(["--silent", "--show-error", "--location", "--fail", "--retry", "2", "--range"])
+                    .arg(format!("{start}-{}", end - 1)).arg("--output").arg(&range).arg(&url);
+                leap_sys::process::die_with_parent_cmd(&mut curl);
+                let out = curl.output().map_err(|e| format!("curl: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!("{url}: {} ({})", String::from_utf8_lossy(&out.stderr).trim(), out.status));
+                }
+                let file = std::fs::File::open(&range).map_err(|e| format!("{}: {e}", range.display()))?;
+                let got = file.metadata().map_err(|e| format!("{}: {e}", range.display()))?.len();
+                if got != end - start { return Err(format!("{url}: {got} bytes for the range of {}", end - start)); }
+                Ok(file)
+            })();
+            let file = match downloaded {
+                Ok(file) => file,
+                Err(e) => {
+                    let _ = std::fs::remove_file(&range);
+                    return Err(fail(&first, e));
+                }
+            };
+            let results = super::par::map(&run, |&((at, len), ref hashes)| -> Result<usize, CacheError> {
+                use std::os::unix::fs::FileExt;
+                let mut compressed = vec![0; usize::try_from(len).map_err(|_| fail(&hashes[0], format!("{url}: a frame past memory")))?];
+                file.read_exact_at(&mut compressed, at - start).map_err(|e| fail(&hashes[0], format!("{url}: {e}")))?;
+                let bytes = decode_frame(&url, &compressed).map_err(|e| fail(&hashes[0], e))?;
+                for hash in hashes {
+                    let _lock = lock(cache, hash).map_err(|e| fail(hash, e))?;
+                    let path = crate::artifact::path(&cache.join("artifacts"), hash);
+                    complete_locked(cache, hash, &path, |_| Ok(&bytes[..]))?;
+                }
+                Ok(hashes.len())
+            });
+            let _ = std::fs::remove_file(&range);
+            for result in results { completed += result?; }
+        }
     }
     Ok(completed)
+}
+
+/// The frames `frames` of a deferred pack (by where each lies, `(at, len)`) in runs, each frame of a run beginning where
+/// the one before ends: what one range request fetches.
+fn frame_runs<T>(frames: std::collections::BTreeMap<(u64, u64), T>) -> Vec<Vec<((u64, u64), T)>> {
+    let mut runs: Vec<Vec<((u64, u64), T)>> = Vec::new();
+    for (frame, value) in frames {
+        match runs.last_mut() {
+            Some(run) if run.last().is_some_and(|&((at, len), _)| at + len == frame.0) => run.push((frame, value)),
+            _ => runs.push(vec![(frame, value)]),
+        }
+    }
+    runs
+}
+
+/// Complete together the partial artifacts whose kernel sections among `ats` lie past their files' ends
+/// ([`complete_all`]), when this process may download and the user's cache can be written: so that
+/// [`try_kernel_section`] finds each whole, rather than fetching its frame by a range of its own, a frame of 16 artifacts
+/// up to 16 times. One that this leaves partial, [`try_kernel_section`] completes or reports.
+pub(crate) fn complete_sections(ats: &[crate::kernel::worker::SectionAt]) {
+    if fetch_allowed().is_err() || crate::elab::lean_meta::cache_base_dir().is_some() { return; }
+    let hashes: Vec<Hash> = ats.iter()
+        .filter(|at| !std::fs::metadata(&at.path).is_ok_and(|m| at.offset.checked_add(at.len).is_some_and(|end| end <= m.len())))
+        .filter_map(|at| at.path.file_stem().and_then(|s| s.to_str()).and_then(|s| crate::artifact::of_hex(s).ok()))
+        .collect();
+    if hashes.is_empty() { return; }
+    let _ = complete_all(&crate::artifact::user_cache(), &hashes);
 }
 
 /// The file of the artifact `hash` at `path` complete: as it is when whole, else, a partial artifact's prefix, the
@@ -623,6 +658,13 @@ pub(super) mod tests {
 
     /// A partial artifact's prefix checks against its hash and cut; a prefix with another cut or another byte does not;
     /// completion joins the suffix its record names, served, and refuses a suffix that is not it.
+    #[test]
+    fn adjacent_frames_run_together() {
+        let frames: std::collections::BTreeMap<(u64, u64), char> = [((30, 5), 'c'), ((0, 10), 'a'), ((10, 20), 'b'), ((40, 1), 'd'), ((41, 2), 'e')].into();
+        let runs: Vec<Vec<char>> = frame_runs(frames).into_iter().map(|run| run.into_iter().map(|(_, c)| c).collect()).collect();
+        assert_eq!(runs, [vec!['a', 'b', 'c'], vec!['d', 'e']]);
+    }
+
     #[test]
     fn a_prefix_checks_and_completes() {
         let root = std::env::temp_dir().join(format!("leap-partial-{}", std::process::id()));
