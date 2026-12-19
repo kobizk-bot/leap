@@ -606,9 +606,8 @@ impl MatchTree for SimpMatchTree<'_> {
         count.min(2)
     }
 
-    fn is_forced(&self, (_mapped, added, local): Self::Node) -> bool {
-        self.added_trie().zip(added).is_some_and(|(trie, node)| TrieRead::is_forced(trie, node))
-            || self.local.zip(local).is_some_and(|(trie, node)| TrieRead::is_forced(trie, node))
+    fn is_forced(&self, (_mapped, _added, local): Self::Node) -> bool {
+        self.local.zip(local).is_some_and(|(trie, node)| TrieRead::is_forced(trie, node))
     }
 
     fn unique_child(&self, m: &mut Meta, (mapped, added, local): Self::Node) -> ChildShape<Self::Node> {

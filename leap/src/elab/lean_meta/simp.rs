@@ -2572,10 +2572,14 @@ mod tests {
             zset.insert(s_id);
             let saved_z = el.m.enter_zeta_delta(false, zset);
             let saved_t = el.m.enter_zeta_tracking();
-            let found = el.simproc_candidates(ctx, term, false).unwrap();
+            let mut count = 0usize;
+            for ti in 0..ctx.lean_simproc_tables.len() {
+                let table = &ctx.lean_simproc_tables[ti];
+                count += el.m.dt_get_match_with_extra(&table.pre, term).unwrap().len();
+            }
             let used = el.m.exit_zeta_tracking(saved_t);
             el.m.exit_zeta_delta(saved_z);
-            (found.len(), used.contains(&s_id))
+            (count, used.contains(&s_id))
         };
 
         // 1. Single unforced simproc (e.g. `simp only [↓reduceIte]`): `.suffix` skips reducing `s`.
@@ -2599,6 +2603,79 @@ mod tests {
         let mut ctx_one_table_two = SimpCtx::new(Vec::new(), SimpCfg::default());
         add_simprocs(&mut ctx_one_table_two, &mk_table(vec![mk_proc(1, false), mk_proc(2, false)]));
         assert_eq!(run(&mut el, &mut ctx_one_table_two), (2, true));
+    }
+
+    #[test]
+    fn run_simproc_tables_short_circuits_later_multi_entry_table_on_visit() {
+        let mut st = crate::env::Store::empty();
+        let u0 = crate::level::LevelStore::ZERO;
+        let u1 = st.lv.succ(u0);
+        let prop = st.sort(u0);
+        let type0 = st.sort(u1);
+        let nat_n = st.names.of("Nat");
+        let false_n = st.names.of("False");
+        let ite_n = st.names.of("ite");
+        let dec_n = st.names.of("Decidable");
+        let dec_false_n = st.names.of("instDecidableFalse");
+        let eq_n = st.names.of("Eq");
+        let eq_refl_n = st.names.of("Eq.refl");
+        let ite_false_n = st.names.of("ite_eq_right_of_eq_false");
+        let reduce_ite_n = st.names.of("reduceIte");
+        let dreduce_ite_n = st.names.of("dreduceIte");
+        let h_n = st.names.of("h");
+        let n_n = st.names.of("n");
+        let s_n = st.names.of("s");
+        let nat_ty = st.cnst(nat_n, &[]);
+        let false_e = st.cnst(false_n, &[]);
+        let dec_false_e = st.cnst(dec_false_n, &[]);
+        let h_c = st.cnst(h_n, &[]);
+        let n_c = st.cnst(n_n, &[]);
+        let axiom = |name, ty| crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(vec![
+            axiom(nat_n, type0),
+            axiom(false_n, prop),
+            axiom(dec_n, type0),
+            axiom(dec_false_n, type0),
+            axiom(ite_n, type0),
+            axiom(eq_n, type0),
+            axiom(eq_refl_n, type0),
+            axiom(ite_false_n, type0),
+            axiom(h_n, nat_ty),
+            axiom(n_n, nat_ty),
+        ]);
+        let mut el = crate::elab::Elab::new(crate::meta::Meta::new(st, env, Default::default()));
+        let nat_ty = el.m.st.cnst(nat_n, &[]);
+        let s_e = el.m.push_local(s_n, nat_ty, Some(h_c), crate::expr::BI::Default, false);
+        let s_id = el.m.fvar_id(s_e);
+        let ite_c = el.m.st.cnst(ite_n, &[u1]);
+        let ite_term = el.m.st.apps(ite_c, &[nat_ty, false_e, dec_false_e, s_e, n_c]);
+
+        let ite_keys = vec![Key::Const(ite_n, 5), Key::Star, Key::Star, Key::Star, Key::Star, Key::Star];
+        let mk_ite = |name: Name, native: bool| LeanSimproc {
+            name, post: false, dsimp: false, native, forced: false,
+            keys: ite_keys.clone(), h: Rc::new(LeanFn { f: Obj::scalar(0) }),
+        };
+        let table0 = SimprocsOf {
+            default: false, erased: Vec::new(), natives: vec![(reduce_ite_n, false)],
+            procs: vec![mk_ite(reduce_ite_n, true)], indexes: Default::default(),
+        };
+        let table1 = SimprocsOf {
+            default: true, erased: Vec::new(), natives: vec![(reduce_ite_n, false)],
+            procs: vec![mk_ite(reduce_ite_n, true), mk_ite(dreduce_ite_n, false)], indexes: Default::default(),
+        };
+        let mut ctx = SimpCtx::new(Vec::new(), SimpCfg::default());
+        add_simprocs(&mut ctx, &table0);
+        add_simprocs(&mut ctx, &table1);
+
+        let mut zset = rustc_hash::FxHashSet::default();
+        zset.insert(s_id);
+        let saved_z = el.m.enter_zeta_delta(false, zset);
+        let saved_t = el.m.enter_zeta_tracking();
+        let step = el.run_simproc_tables(&mut ctx, ite_term, false).unwrap();
+        let used = el.m.exit_zeta_tracking(saved_t);
+        el.m.exit_zeta_delta(saved_z);
+        assert!(matches!(step, Some(crate::elab::simp::Step::Visit(r)) if r.expr == n_c));
+        assert!(!used.contains(&s_id), "table 0 `.visit` must short-circuit table 1's multi-entry ite trie");
     }
 
     fn key(name: &str) -> Obj<lean::DiscrKey> {

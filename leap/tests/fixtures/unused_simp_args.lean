@@ -57,3 +57,10 @@ public theorem let_with_duplicate_reduce_ite (n : Nat) (hodd : ¬ n % 2 = 1) : T
   let s : Nat → Nat := fun k => k + 1
   have : (if n % 2 = 1 then s n else n) = n := by simp only [s, hodd, ↓reduceIte, ↓reduceIte]
   trivial
+
+/-- Table 0 (`↓reduceIte`) is a single-entry `.suffix` that returns `.visit` and drops `s n`, so table 1
+(`simprocAttr`, multi-entry `ite`) is never matched and `s` stays unused. -/
+public theorem let_with_reduce_ite_and_default_simprocs (n : Nat) (hodd : ¬ n % 2 = 1) : True := by
+  let s : Nat → Nat := fun k => k + 1
+  have : (if n % 2 = 1 then s n else n) = n := by simp only [s, hodd, ↓reduceIte, simprocAttr]
+  trivial
