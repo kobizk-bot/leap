@@ -2658,7 +2658,7 @@ mod tests {
         let term = el.m.st.apps(f_c, &[s_e, g_c]);
 
         let mk_proc = |id: u32, forced: bool| LeanSimproc {
-            name: Name(id), post: false, dsimp: false, native: false, forced,
+            name: Name(id), post: false, dsimp: false, native: false, forced, grind: None,
             keys: vec![Key::Const(f_n, 2), Key::Star, Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
@@ -2750,7 +2750,7 @@ mod tests {
 
         let ite_keys = vec![Key::Const(ite_n, 5), Key::Star, Key::Star, Key::Star, Key::Star, Key::Star];
         let mk_ite = |name: Name, native: bool| LeanSimproc {
-            name, post: false, dsimp: false, native, forced: false,
+            name, post: false, dsimp: false, native, forced: false, grind: None,
             keys: ite_keys.clone(), h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
         let table0 = SimprocsOf {

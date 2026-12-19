@@ -164,6 +164,7 @@ impl UnfoldReducible<'_> {
             self.cctx.ref_().to_owned(),
             self.cctx.option_flags(),
             self.cctx.suppress_elab_errors(),
+            self.cctx.check_deprecated(),
             self.cctx.is_recording_deps(),
         )
     }

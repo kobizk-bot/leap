@@ -1016,7 +1016,7 @@ fn finish_elaborator_restore(
         }).collect());
     }
     if warm_zygote {
-        let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
+        let warmed = cx.e.lean_meta_warm_module_keyed_decodes(module);
         if warmed {
             cx.e.m.root_kernels.close();
         }

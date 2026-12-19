@@ -627,7 +627,7 @@ impl Handles {
         let old = self.fvar_of.insert(id, x);
         if old != Some(x) {
             self.fvar_map_gen = next_alts_generation();
-        self.context_swap_gen = next_alts_generation();
+            self.context_swap_gen = next_alts_generation();
             if old.is_some() {
                 if is_alt {
                     self.release_fvar_alt_conversions();

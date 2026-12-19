@@ -906,7 +906,8 @@ fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
             // An environment with `extra` erasing `Nat` must bypass `found_imported` / `found_imported_public`.
             let mut extra = ExtraConsts::default();
             extra.insert(nat_id.0, std::rc::Rc::new(ExtraConst(None, rt.host.exts.retired_objects.clone())));
-            let erased_consts = constants_object_with_extra(&rt.host.exts, 0, &rt.host.exts.added_at, Some(extra));
+            let imported = imported_projection(super::Env::of(env_priv.borrow()).unwrap());
+            let erased_consts = constants_object_with_extra(&rt.host.exts, 0, &rt.host.exts.added_at, imported, Some(extra));
             let env_erased_priv = with_env_constants(&mut rt.host.exts, rt.tasks.owner_id(), env_priv.borrow(), erased_consts);
             let mut env_erased_pub = env_erased_priv.borrow().copy_ctor();
             env_erased_pub.set_scalar_field::<u8>(13, 0, 1);
@@ -946,21 +947,29 @@ fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
                 }
             }
 
-            // Erased `extra` overlay on top of the Lean `asyncConstsMap` environment.
+            // `extra` overlay (from `constants_insert` / `Kernel.Environment.add`) on top of the Lean `asyncConstsMap`
+            // environment: `no_extra == false` and `no_lean_async == false`, so repeated lookups exercise both the
+            // overlay and Lean's `asyncConstsMap` fallback (Lean 4.37 `ConstMap.map₁` is an immutable `ImportedConsts`
+            // radix trie and cannot erase imported constants).
+            let extra_only_id = rt.elab().m.n("ContainsTest.extraOnly");
+            let extra_only_name = Obj::<lean::Name>::of_str("ContainsTest.extraOnly").erase();
+            let nat_ci = constant_info_in::<_, true>(&mut rt.host, nat_id).expect("Nat ConstantInfo").into_obj();
             let mut extra_async = ExtraConsts::default();
-            extra_async.insert(nat_id.0, std::rc::Rc::new(ExtraConst(None, rt.host.exts.retired_objects.clone())));
-            let erased_async_consts = constants_object_with_extra(&rt.host.exts, 0, &rt.host.exts.added_at, Some(extra_async));
-            let env_async_erased_priv = with_env_constants(
-                &mut rt.host.exts, rt.tasks.owner_id(), env_async_priv.borrow(), erased_async_consts,
+            extra_async.insert(extra_only_id.0, std::rc::Rc::new(ExtraConst(Some(nat_ci), rt.host.exts.retired_objects.clone())));
+            let imported_async = imported_projection(super::Env::of(env_async_priv.borrow()).unwrap());
+            let extra_async_consts = constants_object_with_extra(&rt.host.exts, 0, &rt.host.exts.added_at, imported_async, Some(extra_async));
+            let env_async_extra_priv = with_env_constants(
+                &mut rt.host.exts, rt.tasks.owner_id(), env_async_priv.borrow(), extra_async_consts,
             );
-            let mut env_async_erased_pub = env_async_erased_priv.borrow().copy_ctor();
-            env_async_erased_pub.set_scalar_field::<u8>(13, 0, 1);
-            assert!(has_lean_async(super::Env::of(env_async_erased_priv.borrow()).unwrap()));
-            for env_erased in [&env_async_erased_priv, &env_async_erased_pub] {
+            let mut env_async_extra_pub = env_async_extra_priv.borrow().copy_ctor();
+            env_async_extra_pub.set_scalar_field::<u8>(13, 0, 1);
+            assert!(has_lean_async(super::Env::of(env_async_extra_priv.borrow()).unwrap()));
+            for env_extra in [&env_async_extra_priv, &env_async_extra_pub] {
                 for _ in 0..2 {
-                    assert_eq!(call_contains(rt, env_erased, &nat_name, 1), 0);
-                    assert_eq!(call_contains(rt, env_erased, &lean_async_name, 1), 1);
-                    assert_eq!(call_contains(rt, env_erased, &missing_name, 1), 0);
+                    assert_eq!(call_contains(rt, env_extra, &nat_name, 1), 1);
+                    assert_eq!(call_contains(rt, env_extra, &extra_only_name, 1), 1);
+                    assert_eq!(call_contains(rt, env_extra, &lean_async_name, 1), 1);
+                    assert_eq!(call_contains(rt, env_extra, &missing_name, 1), 0);
                 }
             }
         });
