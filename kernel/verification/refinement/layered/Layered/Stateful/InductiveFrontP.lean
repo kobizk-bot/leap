@@ -148,7 +148,7 @@ private theorem recorded_core_frame {s : parse.Input} {t : term.Terms}
     displayUtf8 := id
     hintIndex := fun valid hi hit => ?_
     hintChains := fun _ => ⟨hints.headsIn, hints.prevDown, hints.prevKeysIn, hints.prevInj,
-      hints.headNotPrev, hints.headsInj, hints.headsListed⟩
+      hints.headNotPrev, hints.headsInj⟩
     extending := fun img => extendingBase_of_arena_growth phys.terms.store.terms.store post.store.terms.store
       extend.2.2.1 extend.2.2.2.1 extend.2.2.2.2.1 extend.2.2.2.2.2
       (le_of_eq levelLength.symm) le_rfl rfl

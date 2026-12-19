@@ -3,7 +3,7 @@
 use crate::storage::{Map, PageRecord, StableHash};
 use crate::verified_exclusive::arc_exclusive_mut;
 use rustc_hash::FxHashMap;
-use std::{hash::Hash, sync::Arc};
+use std::{collections::hash_map::Iter, hash::Hash, sync::Arc};
 
 impl<K, V> crate::storage::PageCache for Interner<K, V> {
     type Record = (K, V);
@@ -36,22 +36,10 @@ impl<K: Hash + Eq + StableHash, V> Interner<K, V> {
         }
         Some((*self.base).clone())
     }
-    pub(crate) fn entries(&self) -> Vec<(K, V)>
-    where
-        K: Clone,
-        V: Clone,
-        (K, V): PageRecord,
-    {
-        let mut entries = Vec::new();
-        for (key, value) in self.base.entries_cloned() {
-            if !self.tail.contains_key(&key) {
-                entries.push((key, value));
-            }
-        }
-        for (key, value) in &self.tail {
-            entries.push((key.clone(), value.clone()));
-        }
-        entries
+    /// Iterate the visible bindings. Panics if the base map has a flat component.
+    /// Term hints keep the image index separately from the mutable heads interner.
+    pub(crate) fn local_entries(&self) -> LocalEntries<'_, K, V> {
+        LocalEntries { base: self.base.local_entries(), tail: &self.tail, remaining: self.tail.iter() }
     }
     pub fn entry_counts(&self) -> (usize, usize) {
         (self.base.len(), self.tail.len())
@@ -63,6 +51,27 @@ impl<K: Hash + Eq + StableHash, V> Interner<K, V> {
             self.tail.len(),
             self.tail.capacity(),
         )
+    }
+}
+
+/// Live entries of an interner without a flat map. Each key occurs once, with its newest value.
+pub(crate) struct LocalEntries<'a, K, V> {
+    base: Iter<'a, K, V>,
+    tail: &'a FxHashMap<K, V>,
+    remaining: Iter<'a, K, V>,
+}
+
+impl<K: Hash + Eq + Copy, V: Copy> LocalEntries<'_, K, V> {
+    pub(crate) fn next(&mut self) -> Option<(K, V)> {
+        while let Some((key, value)) = self.base.next() {
+            if !self.tail.contains_key(key) {
+                return Some((*key, *value));
+            }
+        }
+        match self.remaining.next() {
+            Some((key, value)) => Some((*key, *value)),
+            None => None,
+        }
     }
 }
 

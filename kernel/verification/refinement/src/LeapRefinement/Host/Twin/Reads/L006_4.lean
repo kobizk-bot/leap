@@ -3,17 +3,20 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L006_4
 public import LeapRefinement.Host.ReadsWithin
+public import LeapRefinement.Host.Twin.Reads.L000_10
 public import LeapRefinement.Host.Twin.Reads.L000_11
 public import LeapRefinement.Host.Twin.Reads.L000_7
 public import LeapRefinement.Host.Twin.Reads.L000_8
+public import LeapRefinement.Host.Twin.Reads.L000_9
 public import LeapRefinement.Host.Twin.Reads.L001_1
 public import LeapRefinement.Host.Twin.Reads.L001_4
 public import LeapRefinement.Host.Twin.Reads.L001_5
 public import LeapRefinement.Host.Twin.Reads.L001_6
 public import LeapRefinement.Host.Twin.Reads.L001_7
 public import LeapRefinement.Host.Twin.Reads.L002_5
+public import LeapRefinement.Host.Twin.Reads.L002_6
+public import LeapRefinement.Host.Twin.Reads.L002_7
 public import LeapRefinement.Host.Twin.Reads.L003_0
-public import LeapRefinement.Host.Twin.Reads.L003_5
 public import LeapRefinement.Host.Twin.Reads.L003_6
 public import LeapRefinement.Host.Twin.Reads.L004_6
 public import LeapRefinement.Host.Twin.Reads.L004_7
@@ -35,5 +38,5 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.scope_backen
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.scope_backend.StorageView.with_const_universe_args0TupleBoolBoolU128params_within_fastclosure_1
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.thaw.from_image
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.thaw.thaw'
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.write_bootstrap
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L006_4 Kernel.snapshot.write_staged
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L006_4

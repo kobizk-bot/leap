@@ -536,6 +536,44 @@ mod tests {
     }
 
     #[test]
+    fn restored_instances_activate_when_entering_the_importing_module() {
+        use crate::modules::{Exported, Modules};
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let provider = m.n("Provider");
+        let consumer = m.n("Consumer");
+        let mut modules = Modules::empty();
+        let base = modules.add_module(provider, &[], true);
+        modules.add_module(consumer, &[(base, true, false, false)], true);
+        m.modules = Some(modules);
+        m.enter_module_for_restore(provider, true);
+        let class = m.n("Class");
+        let prop = m.st.prop();
+        m.add_const(Const { name: class, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        m.info.classes.insert(class, ClassInfo::default());
+        let ty = m.st.cnst(class, &[]);
+        let plain = m.n("plain");
+        let scoped = m.n("scoped");
+        let ns = m.n("Scope");
+        let before = m.inst_trie.node_count();
+        for (name, priority, scope) in [(plain, 1000u32, None), (scoped, 1100, Some(ns))] {
+            m.add_const(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+            m.install_entry(&crate::record::Record::Instance {
+                name, class: Some(class), priority: priority.into(), scope, synth_order: vec![], keys: vec!["const:Class:0".into()],
+            });
+        }
+        assert_eq!(m.inst_trie.node_count(), before);
+        assert!(m.info.inst_trie.node_count() > before);
+        m.info.prepare_for_fork(&m.st.names);
+        m.info.layer_for_lane();
+        m.enter_module(consumer);
+        assert_eq!(chosen(&mut m, ty), Some(plain));
+        m.set_scope(&[ns], &[], &[]);
+        assert_eq!(chosen(&mut m, ty), Some(scoped));
+        m.set_scope(&[], &[], &[]);
+        assert_eq!(chosen(&mut m, ty), Some(plain));
+    }
+
+    #[test]
     fn scoped_registrations_activate_in_scope_order() {
         let (mut m, ty, class) = test_class();
         let first = m.n("first");
