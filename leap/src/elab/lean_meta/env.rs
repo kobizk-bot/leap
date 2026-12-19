@@ -2193,9 +2193,14 @@ fn imported_module_cached<C: Core>(
 /// Whether an imported module's `.ir` part is loaded and selected by Lean's `ImportedModule.irData?`
 /// (so its `extraConstNames` includes all IR declarations via `mkIRData`, `includeDecls := true`).
 /// Matches Lean 4.37 `importModulesCore` (`needsIR := needsIRTrans || importAll || globalLevel > .exported`)
-/// and `ImportedModule.irData?` (which falls back to `mainModule?` when `!isModule`).
-fn ir_part_loaded(e: &crate::modules::EffectiveImport, above_exported: bool, target_is_module: bool) -> bool {
-    target_is_module && (e.import_all || e.needs_ir_trans || above_exported || !e.has_data)
+/// and `ImportedModule.irData?` (which falls back to `mainModule?` when `irParts.isEmpty` or `!isModule`).
+fn ir_part_loaded(
+    e: &crate::modules::EffectiveImport,
+    above_exported: bool,
+    target_is_module: bool,
+    has_ir_part: bool,
+) -> bool {
+    target_is_module && has_ir_part && (e.import_all || e.needs_ir_trans || above_exported || !e.has_data)
 }
 
 fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
@@ -2269,28 +2274,29 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                         Src::Build(_, id) => builds_without_data.push((k, id)),
                     }
                 }
-                let (mod_data, target_is_module) = match src {
+                let (mod_data, target_is_module, has_ir_part) = match src {
                     Src::Image(i) => {
                         let i = i as usize;
                         image_pos.insert(i, k);
+                        let has_ir_part = rt.host.im.modules()[i].has_ir_part;
                         if e.has_data {
                             let parts = rt.host.im.olean(i).map_err(|err| lean_rt::interp::Trap(format!("{err}")))?;
                             let root = parts[if e.import_all { 2 } else { 0 }].root();
                             let target_is_module = root.scalar_field::<u8>(7, 0) != 0;
                             let d = if rt.host.exts.is_artifact_module[i] { artifact_module_data(rt, i, e.import_all, root).to_owned() } else { root.to_owned() };
-                            (d, target_is_module)
+                            (d, target_is_module, has_ir_part)
                         } else {
                             let root = rt.host.im.modules()[i].ir.root();
-                            (root.to_owned(), root.scalar_field::<u8>(7, 0) != 0)
+                            (root.to_owned(), root.scalar_field::<u8>(7, 0) != 0, has_ir_part)
                         }
                     }
                     Src::Build(n, id) => {
                         build_pos.insert(id, k);
                         let target_is_module = rt.elab().m.module_is_module(n).unwrap_or(false);
-                        (build_module_data(rt, n, e.import_all)?.into_obj(), target_is_module)
+                        (build_module_data(rt, n, e.import_all)?.into_obj(), target_is_module, true)
                     }
                 };
-                ir_loaded.push(ir_part_loaded(e, above_exported, target_is_module));
+                ir_loaded.push(ir_part_loaded(e, above_exported, target_is_module, has_ir_part));
                 data.push(mod_data);
             }
             let imports: Vec<Obj> = h.imports.iter().map(|&(m, public, all, meta)| {
@@ -2312,7 +2318,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 image_pos.insert(i, i);
                 let parts = rt.host.im.olean(i).map_err(|err| lean_rt::interp::Trap(format!("{err}")))?;
                 let root = parts[2].root();
-                ir_loaded.push(root.scalar_field::<u8>(7, 0) != 0);
+                ir_loaded.push(rt.host.im.modules()[i].has_ir_part && root.scalar_field::<u8>(7, 0) != 0);
                 data.push(if rt.host.exts.is_artifact_module[i] { artifact_module_data(rt, i, true, root).to_owned() } else { root.to_owned() });
             }
             (true, Vec::new())
@@ -15009,19 +15015,24 @@ mod import_tests {
         // Private non-meta direct import also reached via a transitive meta import:
         // `is_meta` is false, but `needs_ir_trans` is true so Lean loads its `.ir`.
         let trans_meta = eff(false, false, true, true);
-        assert!(ir_part_loaded(&trans_meta, false, true));
-        assert!(!ir_part_loaded(&trans_meta, false, false));
+        assert!(ir_part_loaded(&trans_meta, false, true, true));
+        assert!(!ir_part_loaded(&trans_meta, false, false, true));
+        // A `module` file written with `writeIR := false` has no separate `.ir` part, so Lean falls back to `.olean`.
+        assert!(!ir_part_loaded(&trans_meta, false, true, false));
         // Plain private import with no transitive meta reach: `.ir` is only loaded above exported level.
         let plain_private = eff(false, false, false, true);
-        assert!(!ir_part_loaded(&plain_private, false, true));
-        assert!(ir_part_loaded(&plain_private, true, true));
-        assert!(!ir_part_loaded(&plain_private, true, false));
-        // `import all` and IR-only imports load `.ir` when the target is a `module` file.
+        assert!(!ir_part_loaded(&plain_private, false, true, true));
+        assert!(ir_part_loaded(&plain_private, true, true, true));
+        assert!(!ir_part_loaded(&plain_private, true, false, true));
+        assert!(!ir_part_loaded(&plain_private, true, true, false));
+        // `import all` and IR-only imports load `.ir` when the target is a `module` file with a separate IR part.
         let import_all = eff(true, false, false, true);
-        assert!(ir_part_loaded(&import_all, false, true));
-        assert!(!ir_part_loaded(&import_all, false, false));
+        assert!(ir_part_loaded(&import_all, false, true, true));
+        assert!(!ir_part_loaded(&import_all, false, false, true));
+        assert!(!ir_part_loaded(&import_all, false, true, false));
         let ir_only = eff(false, false, true, false);
-        assert!(ir_part_loaded(&ir_only, false, true));
+        assert!(ir_part_loaded(&ir_only, false, true, true));
+        assert!(!ir_part_loaded(&ir_only, false, true, false));
     }
 }
 
