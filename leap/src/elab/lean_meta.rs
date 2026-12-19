@@ -1755,6 +1755,13 @@ fn lookup_startup_pack(hash: &[u8; 32]) -> Option<(lean_rt::region::Region, [usi
     })
 }
 
+/// The single read-only `MAP_SHARED` range of the active startup pack, if mapped: every byte in it
+/// belongs to validated immutable compacted sections or zero padding, so `ImageRanges` can collapse
+/// all packed module slices into one interval.
+pub(super) fn startup_pack_range() -> Option<(usize, usize)> {
+    STARTUP_PACK.with(|cell| cell.borrow().as_ref().map(|p| (p.range.begin(), p.range.size())))
+}
+
 /// Pack all immutable reachable artifact sections (`Entries`, `ColdEntries`, `Ir`) into a single cached read-only
 /// `MAP_SHARED` file at `STARTUP_PACK_BASE`, collapsing thousands of per-module `rw-p` VMAs into one VMA.
 fn prune_region_packs(dir: &std::path::Path, keep_stem: &str, max_packs: usize) {
