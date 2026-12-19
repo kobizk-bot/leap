@@ -382,12 +382,10 @@ pub struct SimpCtx {
     /// Changes with every change of the overlay of local theorems, erasures and declarations to unfold (`local`,
     /// `erased`, `unfold`, `unfold_fvars`), which `lean_thms` was made at.
     pub overlay_version: u32,
-    /// The simprocs of the run's tables, which `lean_simproc_pre`/`post` index by their keys: those leap-elab does not
-    /// implement run from IR after the native ones, and the native and erased ones only take part in the match. A
-    /// context shares the table of the simprocs it took first.
-    pub lean_simprocs: std::rc::Rc<Vec<super::lean_meta::LeanSimproc>>,
-    pub lean_simproc_pre: Trie,
-    pub lean_simproc_post: Trie,
+    /// The simproc tables of the run's `SimprocsArray`, kept separate so each table's discrimination tree makes its own
+    /// Lean 4.37 `.suffix` vs `.chain` wildcard-reduction decisions. Non-native simprocs run from IR after native ones,
+    /// and native/erased ones participate in matching.
+    pub lean_simproc_tables: Vec<SimprocTable>,
     /// `WF.preprocess`'s dsimprocs `paramMatcher`, `paramProj` and `paramLet` on `wfParam` markers.
     pub wf_param: bool,
     /// Whether the `@[congr]` theorems apply (Lean's `Simp.Context.congrTheorems`, empty in `WF.preprocess`).
@@ -412,6 +410,14 @@ pub struct SimpCtx {
     pub(super) steps: u32,
     /// The run's statistics (Lean's `Simp.State.usedTheorems` and `diag`), handed in and out by the entry points.
     pub stats: super::simp_stats::SimpStats,
+}
+
+/// One `Simprocs` table of a `SimprocsArray` with its pre/post discrimination trees.
+#[derive(Clone)]
+pub struct SimprocTable {
+    pub procs: std::rc::Rc<Vec<super::lean_meta::LeanSimproc>>,
+    pub pre: Trie,
+    pub post: Trie,
 }
 
 /// What a run's `Simp.State` caches: its `cache` (with the keys of its terms), `dsimpCache` and `congrCache`.
@@ -463,9 +469,21 @@ impl SimpCtx {
     }
 
     pub fn add_lean_simproc(&mut self, sp: super::lean_meta::LeanSimproc) {
-        let i = self.lean_simprocs.len() as u32;
-        if sp.post { self.lean_simproc_post.insert(&sp.keys, i) } else { self.lean_simproc_pre.insert(&sp.keys, i) }
-        std::rc::Rc::make_mut(&mut self.lean_simprocs).push(sp);
+        if self.lean_simproc_tables.is_empty() {
+            self.lean_simproc_tables.push(SimprocTable {
+                procs: Default::default(),
+                pre: Trie::new(),
+                post: Trie::new(),
+            });
+        }
+        let table = &mut self.lean_simproc_tables[0];
+        let i = table.procs.len() as u32;
+        let trie = if sp.post { &mut table.post } else { &mut table.pre };
+        trie.insert(&sp.keys, i);
+        if sp.forced {
+            trie.mark_forced(&sp.keys);
+        }
+        std::rc::Rc::make_mut(&mut table.procs).push(sp);
     }
 
     pub(crate) fn add_unfold_fvar(&mut self, id: u32, root: u32) {
@@ -519,9 +537,7 @@ impl SimpCtx {
             lean_env: None,
             lean_thms: None,
             overlay_version: 0,
-            lean_simprocs: Default::default(),
-            lean_simproc_pre: Trie::new(),
-            lean_simproc_post: Trie::new(),
+            lean_simproc_tables: Vec::new(),
             wf_param: false,
             user_congr: true,
             congr_view: None,
@@ -4271,24 +4287,32 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
-    /// The simprocs of `ctx` (post or pre) whose keys match `e` or a prefix of it, in discrimination tree order, with
-    /// the number of arguments beyond the prefix (Lean's `simprocCore`'s `getMatchWithExtra`): matched before any
-    /// simproc runs, native ones included, as Lean matches its table's tree first. Matching reduces `e`'s arguments
-    /// along the keys, which unfolds the let variables of the run's `zetaDeltaSet` it meets: their use.
-    /// `userPreSimprocs`/`userPostSimprocs`: none with `simprocs` off.
-    fn simproc_candidates(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Vec<(u32, u32)>> {
-        if ctx.lean_simprocs.is_empty() || !self.m.opts().simprocs {
+    /// The simprocs of `ctx` (post or pre) whose keys match `e` or a prefix of it, matched independently per
+    /// `Simprocs` table (Lean's `simprocArrayCore` / `simprocCore`'s `getMatchWithExtra`) so each table makes its own
+    /// `.suffix` vs `.chain` wildcard-reduction decisions. Matched before any simproc runs, native ones included, as
+    /// Lean matches each table's tree first. `userPreSimprocs`/`userPostSimprocs`: none with `simprocs` off.
+    pub(crate) fn simproc_candidates(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Vec<(usize, u32, u32)>> {
+        if ctx.lean_simproc_tables.is_empty() || !self.m.opts().simprocs {
             return Ok(Vec::new());
         }
-        self.with_simp_reductions(ctx.cfg, true, |me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))
+        self.with_simp_reductions(ctx.cfg, true, |me| {
+            let mut out = Vec::new();
+            for (ti, table) in ctx.lean_simproc_tables.iter().enumerate() {
+                let trie = if post { &table.post } else { &table.pre };
+                for (pi, extra) in me.m.dt_get_match_with_extra(trie, e)? {
+                    out.push((ti, pi, extra));
+                }
+            }
+            Ok(out)
+        })
     }
 
     /// The Lean simprocs among `found` ([`simproc_candidates`] of `e`), in order, up to the first that applies (Lean's
     /// `simprocCore`); one matching a prefix runs on it, and the result takes the remaining arguments again
     /// (`SimprocEntry.try`, `Step.addExtraArgs`). Simprocs run in the caller's `zetaDelta` (`caller_zeta`).
-    fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
-        for (i, extra) in found {
-            let h = ctx.lean_simprocs[i as usize].clone();
+    fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, found: Vec<(usize, u32, u32)>) -> R<Option<Step>> {
+        for (ti, i, extra) in found {
+            let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
             if h.native || ctx.erased_simprocs.contains(&h.name) {
                 continue;
             }
@@ -4322,9 +4346,9 @@ impl<C: Core> Elab<C> {
 
     /// The Lean `dsimproc`s among `found` ([`simproc_candidates`] of `e`), up to the first that applies (Lean's
     /// `dsimprocCore`), the remaining arguments applied again.
-    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
-        for (i, extra) in found {
-            let h = ctx.lean_simprocs[i as usize].clone();
+    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, found: Vec<(usize, u32, u32)>) -> R<Option<Step>> {
+        for (ti, i, extra) in found {
+            let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
             if !h.dsimp || h.native || ctx.erased_simprocs.contains(&h.name) {
                 continue;
             }

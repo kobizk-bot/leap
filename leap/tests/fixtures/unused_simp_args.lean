@@ -50,3 +50,10 @@ public theorem perm_over_let_value {F : Type u} [BEq F] (g : F → F) (data : Li
       · have hfalse : pred point = false := by cases hp : pred point <;> simp_all
         simp [step, pred, hfalse, Nat.add_comm]
   simpa [pred, step] using hfold data 0
+
+/-- Listing the same simproc twice forces its Lean 4.37 `DiscrTree` path out of `.suffix` into `.chain`/`.node`, so
+`s` is reduced and marked used (unlike the single-listing `let_with_reduce_ite` above). -/
+public theorem let_with_duplicate_reduce_ite (n : Nat) (hodd : ¬ n % 2 = 1) : True := by
+  let s : Nat → Nat := fun k => k + 1
+  have : (if n % 2 = 1 then s n else n) = n := by simp only [s, hodd, ↓reduceIte, ↓reduceIte]
+  trivial
