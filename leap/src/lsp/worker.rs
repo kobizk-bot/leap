@@ -411,6 +411,8 @@ pub(super) struct HandoffDrain {
 /// version it opens, and the events read meanwhile.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Handoff {
+    /// Where this worker leaves the message of a cache failure it ends on, for the watchdog (`build::partial::fatal`).
+    pub(super) cache_failure: std::path::PathBuf,
     pub(super) init: WorkerInitParams,
     pub(super) config: SessionConfig,
     pub(super) module_name: String,
@@ -595,7 +597,9 @@ pub(crate) fn run_forked(base: crate::build::lsp_env::LspBase, stream: UnixStrea
         },
         _ => return 1,
     };
-    let Handoff { init, config, module_name, latest_version, pending, emitted_setup_progress } = handoff;
+    let Handoff { cache_failure, init, config, module_name, latest_version, pending, emitted_setup_progress } = handoff;
+    // This worker's, which the template forked it from does not share.
+    crate::build::partial::report_failures_to(cache_failure);
     let protocol_out: Out = Arc::new(Mutex::new(BufWriter::new(Box::new(stream) as Box<dyn io::Write + Send>)));
     let latest_version = Arc::new(AtomicI64::new(latest_version));
     let exiting = Arc::new(AtomicBool::new(false));

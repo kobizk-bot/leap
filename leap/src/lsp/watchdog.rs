@@ -43,6 +43,7 @@ enum WorkerSink {
 }
 
 struct WorkerHandle {
+    uri: String,
     generation: u64,
     reader_id: u64,
     child: Option<Child>,
@@ -72,6 +73,9 @@ impl WorkerHandle {
     fn terminate(mut self) {
         let _ = self.send(&Message::notification("exit", Value::Null));
         self.sink = WorkerSink::Closed;
+        for reader_id in 0..=self.reader_id {
+            let _ = std::fs::remove_file(cache_failure_file(&self.uri, self.generation, reader_id));
+        }
         if let Some(mut child) = self.child.take() {
             for _ in 0..20 {
                 if let Ok(Some(_)) = child.try_wait() {
@@ -213,6 +217,7 @@ impl Watchdog {
         let mut cmd = Command::new(exe);
         cmd.arg("lsp-worker")
             .env(super::template::WATCHDOG, std::process::id().to_string())
+            .env(crate::build::partial::FAILURE_VAR, cache_failure_file(&uri, generation, 0))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
@@ -249,6 +254,7 @@ impl Watchdog {
             other => other,
         };
         let mut handle = WorkerHandle {
+            uri: uri.clone(),
             generation,
             reader_id,
             child: Some(child),
@@ -921,6 +927,7 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                         let module_name = ready.module_name.clone();
                         let version = ready.init.version;
                         let handoff = super::worker::Handoff {
+                            cache_failure: cache_failure_file(&uri, generation, new_reader_id),
                             init: ready.init,
                             config: ready.config,
                             module_name: ready.module_name,
@@ -941,15 +948,15 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                             };
                             let mut stream = match UnixStream::connect_addr(&super::template::address(&socket)) {
                                 Ok(s) => s,
-                                Err(e) => { fail_ev(format!("connect to the language server's template: {e}")); return; }
+                                Err(e) => { fail_ev(template_ended(&socket, format!("connect to the language server's template: {e}"))); return; }
                             };
                             if stream.write_all(&[super::template::CMD_FORK]).is_err() {
-                                fail_ev("the language server's template ended".into());
+                                fail_ev(template_ended(&socket, "the language server's template ended".into()));
                                 return;
                             }
                             let mut reader = BufReader::new(match stream.try_clone() {
                                 Ok(s) => s,
-                                Err(e) => { fail_ev(e.to_string()); return; }
+                                Err(e) => { fail_ev(template_ended(&socket, e.to_string())); return; }
                             });
                             match jsonrpc::read_message(&mut reader) {
                                 Ok(Some(Message::Notification { method, .. })) if method == "$/leap/forked" => {}
@@ -959,11 +966,11 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                                     fail_ev(err);
                                     return;
                                 }
-                                _ => { fail_ev("the language server's template ended".into()); return; }
+                                _ => { fail_ev(template_ended(&socket, "the language server's template ended".into())); return; }
                             }
                             let msg = Message::notification("$/leap/handoff", serde_json::to_value(handoff).expect("serialize Handoff"));
                             if jsonrpc::write_message(&mut stream, &msg).is_err() {
-                                fail_ev("the language server's template ended".into());
+                                fail_ev(template_ended(&socket, "the language server's template ended".into()));
                                 return;
                             }
                             if tx.send(Event::WorkerStream { uri: reader_uri.clone(), generation, reader_id: new_reader_id, stream }).is_err() {
@@ -1122,12 +1129,38 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                         }],
                     };
                     wd.refs.remove_worker(&uri);
-                    let (code, cause) = if exit == Some(1) {
-                        (ErrorCode::WorkerExited, "see stderr for exception")
+                    // A cache failure is no crash: the file reports it, and the user's remedy, as its error.
+                    let failure_file = cache_failure_file(&uri, generation, reader_id);
+                    let cache_failure = std::fs::read_to_string(&failure_file).ok()
+                        .filter(|_| exit.is_none_or(|code| code == crate::build::partial::EXIT))
+                        .or_else(|| (exit == Some(crate::build::partial::EXIT)).then(|| {
+                            "error: the leap cache: the file's worker ended on a cache failure; `leap cache get --full` downloads every artifact whole".to_string()
+                        }));
+                    let _ = std::fs::remove_file(&failure_file);
+                    if let Some(message) = cache_failure {
+                        let message = message.trim().strip_prefix("error: ").unwrap_or(message.trim()).to_owned();
+                        let diag_params = PublishDiagnosticsParams {
+                            uri: uri.clone(),
+                            version: Some(w.latest_version),
+                            is_incremental: wd.incremental_diagnostic_support.then_some(false),
+                            diagnostics: vec![crate::build::lsp_env::fatal_header_diagnostic(&w.doc, 0, message.clone())],
+                        };
+                        wd.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, &message);
+                        if wd.write_client(&Message::notification(
+                            "textDocument/publishDiagnostics",
+                            serde_json::to_value(diag_params).expect("serialize PublishDiagnosticsParams"),
+                        )).is_err() {
+                            wd.close_all_workers();
+                            return 1;
+                        }
                     } else {
-                        (ErrorCode::WorkerCrashed, "likely due to a stack overflow or a bug")
-                    };
-                    wd.fail_pending_for_uri(&uri, code, &format!("Server process for {uri} crashed, {cause}."));
+                        let (code, cause) = if exit == Some(1) {
+                            (ErrorCode::WorkerExited, "see stderr for exception")
+                        } else {
+                            (ErrorCode::WorkerCrashed, "likely due to a stack overflow or a bug")
+                        };
+                        wd.fail_pending_for_uri(&uri, code, &format!("Server process for {uri} crashed, {cause}."));
+                    }
                     if wd.write_client(&Message::notification(
                         "$/lean/fileProgress",
                         serde_json::to_value(progress).expect("serialize LeanFileProgressParams"),
@@ -1163,6 +1196,18 @@ fn run_post_shutdown(stdin: &mut BufReader<io::Stdin>, stdout: &mut BufWriter<Fi
             Err(_) => return 1,
         }
     }
+}
+
+/// Why the template at socket `socket` failed a worker: its cache failure, when it ended on one, else `other`.
+fn template_ended(socket: &str, other: String) -> String {
+    super::template::cache_failure(socket).unwrap_or(other)
+}
+
+/// Where the worker of document `uri` of this watchdog, of generation `generation`, started (`reader_id` 0) or forked
+/// by its template for it, leaves the message of the cache failure it ended on (`build::partial::fatal`).
+fn cache_failure_file(uri: &str, generation: u64, reader_id: u64) -> std::path::PathBuf {
+    let uri = &blake3::hash(uri.as_bytes()).to_hex()[..16];
+    std::env::temp_dir().join(format!("leap-lsp-{}-{uri}-{generation}-{reader_id}.cache-failure", std::process::id()))
 }
 
 #[cfg(test)]

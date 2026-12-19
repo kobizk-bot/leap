@@ -184,7 +184,7 @@ fn compare_one(
     let stock_records = read(&records_dir.join(format!("{stock}.jsonl")));
     let stock_visibility: Value = serde_json::from_str(stock_visibility[stock]).expect("stock visibility");
 
-    let artifact = module.open();
+    let artifact = module.open_whole();
     let section = |kind| artifact.section(kind).unwrap_or_else(|e| panic!("{name}: {e}"));
     let constants = section(Section::Constants);
     let data: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("artifact module data");

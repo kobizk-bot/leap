@@ -94,8 +94,8 @@ struct CachedIndex {
 }
 
 fn module_fingerprints(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> Vec<([u8; 32], [u8; 32], [u8; 32])> {
-    images.modules().iter().zip(regions).map(|(m, (parts, cold))| {
-        (m.ir.fingerprint, parts[2].fingerprint, cold.map_or([0; 32], |c| c[2].fingerprint))
+    images.modules().iter().zip(regions).map(|(m, (parts, _))| {
+        (m.ir.fingerprint, parts[2].fingerprint, m.cold_fingerprint().unwrap_or([0; 32]))
     }).collect()
 }
 
@@ -103,13 +103,13 @@ fn prefix_keys(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) 
     let mut h = blake3::Hasher::new();
     h.update(env!("LEAP_IMAGE_CACHE_ID").as_bytes());
     let mut pkeys = Vec::with_capacity(images.modules().len());
-    for (i, (m, (parts, cold))) in images.modules().iter().zip(regions).enumerate() {
+    for (i, (m, (parts, _))) in images.modules().iter().zip(regions).enumerate() {
         let name = lean_rt::name::to_string(images.module_name(i));
         h.update(&(name.len() as u64).to_le_bytes());
         h.update(name.as_bytes());
         h.update(&m.ir.fingerprint);
         h.update(&parts[2].fingerprint);
-        h.update(&cold.map_or([0; 32], |c| c[2].fingerprint));
+        h.update(&m.cold_fingerprint().unwrap_or([0; 32]));
         pkeys.push(h.finalize());
     }
     let full = pkeys.last().copied().unwrap_or_else(|| h.finalize());

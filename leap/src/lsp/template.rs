@@ -39,6 +39,19 @@ impl Template {
     }
 }
 
+/// Where the template at socket `name`, or a worker it forked before the worker took its session, leaves the message
+/// of the cache failure it ended on (`build::partial::fatal`): a failure that the watchdog's readers of the template
+/// find by its socket.
+pub(crate) fn failure_file(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("{name}.cache-failure"))
+}
+
+/// The message of the cache failure the template at socket `name` ended on, if it did ([`failure_file`]).
+pub(crate) fn cache_failure(name: &str) -> Option<String> {
+    let message = std::fs::read_to_string(failure_file(name)).ok()?;
+    Some(message.trim().strip_prefix("error: ").unwrap_or(message.trim()).to_owned())
+}
+
 pub(crate) fn address(name: &str) -> SocketAddr {
     SocketAddr::from_abstract_name(name).expect("an abstract socket name")
 }
@@ -74,7 +87,10 @@ pub(crate) fn ensure(
     on_start();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new(exe);
+    // The template's cache failure is its own, not the failure file of the worker that starts it.
+    let _ = std::fs::remove_file(failure_file(&name));
     cmd.arg("lsp-template")
+        .env(crate::build::partial::FAILURE_VAR, failure_file(&name))
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit());
@@ -102,6 +118,9 @@ pub(crate) fn ensure(
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             if probe(&name) {
                 return Ok(name);
+            }
+            if status.code() == Some(crate::build::partial::EXIT) {
+                return Err(cache_failure(&name).unwrap_or_else(|| "the leap cache: the language server's template ended on a cache failure".into()));
             }
             return Err(format!("the language server's template ended ({status}) before it listened"));
         }

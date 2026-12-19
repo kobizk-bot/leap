@@ -680,10 +680,11 @@ impl BuildKernel {
             unreachable!("BuildKernel::connect always returns Background");
         };
         for (imp_mod, imp_at, from_cache) in extra_imports {
+            let imp_at = crate::build::partial::kernel_section(imp_at);
             let req = if *from_cache {
-                Request::ImportCachedSection(imp_mod.clone(), imp_at.clone())
+                Request::ImportCachedSection(imp_mod.clone(), imp_at)
             } else {
-                Request::ImportSection(imp_mod.clone(), imp_at.clone())
+                Request::ImportSection(imp_mod.clone(), imp_at)
             };
             worker.request(&req);
             worker.pending_imports += 1;
@@ -1301,6 +1302,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish_pending()?;
+                let section = crate::build::partial::kernel_section(&section);
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportSection(module, section));
                 w.answer()??;
@@ -1325,6 +1327,7 @@ impl BuildKernel {
                 if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
                     w.drain_one_import()?;
                 }
+                let section = crate::build::partial::kernel_section(&section);
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportSection(module, section));
                 w.pending_imports += 1;
@@ -1343,6 +1346,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish_pending()?;
+                let section = crate::build::partial::kernel_section(&section);
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportCachedSection(module, section));
                 w.answer()??;
@@ -1364,6 +1368,7 @@ impl BuildKernel {
                 if w.pending_imports >= MAX_IN_FLIGHT_IMPORTS {
                     w.drain_one_import()?;
                 }
+                let section = crate::build::partial::kernel_section(&section);
                 let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportCachedSection(module, section));
                 w.pending_imports += 1;
@@ -1432,8 +1437,25 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish_pending()?;
-                w.request(&Request::WriteBootstrapImage(path.to_path_buf(), sections, base));
-                bincode::deserialize(&w.answer()??).map_err(|e| format!("kernel image section order: {e}"))
+                // The kernel process replays the sections past the base image's from their files: those of partial
+                // artifacts are completed first. When it refuses the base and a section the base covers is not in its
+                // file, every section is completed and the image is written again without the base.
+                let complete_from = |sections: BootstrapSections, from: usize| {
+                    let BootstrapSections { partial_axioms, sections } = sections;
+                    let (kept, replayed) = sections.split_at(from.min(sections.len()));
+                    let replayed = crate::build::par::map(replayed, |(m, at)| (m.clone(), crate::build::partial::kernel_section(at)));
+                    BootstrapSections { partial_axioms, sections: kept.iter().cloned().chain(replayed).collect() }
+                };
+                // The base the kernel process considers, as it filters it.
+                let covered = base.as_ref().filter(|(_, order)| !order.is_empty() && order.len() < sections.sections.len()).map_or(0, |(_, order)| order.len());
+                let sections = complete_from(sections, covered);
+                let order = |w: &mut Worker| -> Result<Option<Vec<(u32, crate::artifact::Hash)>>, String> {
+                    bincode::deserialize(&w.answer()??).map_err(|e| format!("kernel image section order: {e}"))
+                };
+                w.request(&Request::WriteBootstrapImage(path.to_path_buf(), sections.clone(), base));
+                if let Some(order) = order(w)? { return Ok(order); }
+                w.request(&Request::WriteBootstrapImage(path.to_path_buf(), complete_from(sections, 0), None));
+                order(w)?.ok_or_else(|| "a kernel image without a base refused its base".into())
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -1717,7 +1739,7 @@ impl BuildKernel {
                 w.done()?;
                 in_flight -= 1;
             }
-            w.request(&Request::ImportSection(sources.image_module(module.clone()), at.clone()));
+            w.request(&Request::ImportSection(sources.image_module(module.clone()), crate::build::partial::kernel_section(at)));
             in_flight += 1;
         }
         while in_flight > 0 {
@@ -4957,12 +4979,20 @@ impl ModuleTransaction {
 const BOOTSTRAP_REPLAY_BYTES: u64 = 224 << 20;
 
 /// Extend a loadable prefix or replay all sections in canonical order, returning the order written.
+/// Write the kernel image of `set` at `path` over the image `base` covers a prefix of: its replay order, or none when the
+/// base is refused and a section it covers is not in its file, a partial artifact's (`build::partial`), which this
+/// process cannot complete.
 fn write_bootstrap_image(
     path: &std::path::Path,
     set: &BootstrapSections,
     base: Option<(&std::path::Path, &[(u32, crate::artifact::Hash)])>,
-) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
+) -> Result<Option<Vec<(u32, crate::artifact::Hash)>>, String> {
     write_bootstrap_image_bounded(path, set, base, BOOTSTRAP_REPLAY_BYTES)
+}
+
+/// Whether the bytes of the section `at` are in its file.
+fn in_file(at: &SectionAt) -> bool {
+    std::fs::metadata(&at.path).is_ok_and(|m| at.offset.checked_add(at.len).is_some_and(|end| end <= m.len()))
 }
 
 fn write_bootstrap_image_bounded(
@@ -4970,7 +5000,7 @@ fn write_bootstrap_image_bounded(
     set: &BootstrapSections,
     base: Option<(&std::path::Path, &[(u32, crate::artifact::Hash)])>,
     replay_bytes: u64,
-) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
+) -> Result<Option<Vec<(u32, crate::artifact::Hash)>>, String> {
     let sections = &set.sections[..];
     let mut order: Vec<_> = sections.iter().map(|(module, at)| (module.index, at.hash)).collect();
     // The encoder streams the mapped prefix into the next image.
@@ -4978,7 +5008,8 @@ fn write_bootstrap_image_bounded(
         load_bootstrap_image_with(path, order, memmap2::Advice::Sequential)
             .map(|(input, _)| Kernel { input, to: super::ToKernel::new() })
     };
-    let (mut kernel, mut start) = base.filter(|&(_, secs)| !secs.is_empty() && secs.len() < sections.len())
+    let base = base.filter(|&(_, secs)| !secs.is_empty() && secs.len() < sections.len());
+    let (mut kernel, mut start) = base
         .and_then(|(path, secs)| {
             let kernel = load(path, secs).inspect_err(|err| {
                 if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
@@ -4989,6 +5020,12 @@ fn write_bootstrap_image_bounded(
             Some((kernel, secs.len()))
         })
         .unwrap_or_else(|| (Kernel::empty(std::num::NonZeroUsize::MIN), 0));
+    if let Some((_, secs)) = base
+        && start == 0
+        && !sections[..secs.len()].iter().all(|(_, at)| in_file(at))
+    {
+        return Ok(None);
+    }
     let save = |kernel: &Kernel, path: &std::path::Path, end| {
         leap_kernel::snapshot::write_bootstrap(&kernel.input, path, &order[..end], crate::artifact::toolchain())
             .map_err(|e| format!("{}: {e}", path.display()))
@@ -5033,7 +5070,7 @@ fn write_bootstrap_image_bounded(
         }
     }
     save(&kernel, path, sections.len())?;
-    Ok(order)
+    Ok(Some(order))
 }
 
 /// Read section bytes in parallel batches with `pread` so cold disk I/O overlaps with replay.
@@ -6606,13 +6643,13 @@ mod tests {
         let order: Vec<(u32, crate::artifact::Hash)> = all_sections.iter().map(|(m, a)| (m.index, a.hash)).collect();
         // Write a prefix image for module 0 alone, then extend it with modules 1..18 (17 modules -> parallel path).
         let img_prefix = dir.join("prefix.image");
-        write_bootstrap_image(&img_prefix, &bootstrap(1), None).unwrap();
+        write_bootstrap_image(&img_prefix, &bootstrap(1), None).unwrap().unwrap();
         let img_full = dir.join("full.image");
-        write_bootstrap_image(&img_full, &bootstrap(all_sections.len()), Some((&img_prefix, &order[..1]))).unwrap();
+        write_bootstrap_image(&img_full, &bootstrap(all_sections.len()), Some((&img_prefix, &order[..1]))).unwrap().unwrap();
 
         // Replay with a checkpoint after every module, including the prefix holding A that b references.
         let img_bounded = dir.join("bounded.image");
-        write_bootstrap_image_bounded(&img_bounded, &bootstrap(all_sections.len()), None, 1).unwrap();
+        write_bootstrap_image_bounded(&img_bounded, &bootstrap(all_sections.len()), None, 1).unwrap().unwrap();
 
         // Both images resolve declarations from the prefix and the later replay.
         for image in [&img_full, &img_bounded] {
@@ -6630,9 +6667,20 @@ mod tests {
 
         // Also verify clean fallback when the base image path is missing.
         let img_fallback = dir.join("fallback.image");
-        write_bootstrap_image(&img_fallback, &bootstrap(2), Some((&dir.join("missing.image"), &order[..1]))).unwrap();
+        write_bootstrap_image(&img_fallback, &bootstrap(2), Some((&dir.join("missing.image"), &order[..1]))).unwrap().unwrap();
         let (_input, map) = load_bootstrap_image(&img_fallback, &order[..2]).unwrap();
         crate::expr::release_mmap_pages(&map).unwrap();
+
+        // A base refused over a section it covers that is not in its file, a partial artifact's: no image, so that the
+        // client completes the section and asks again without the base; a base taken needs none of it.
+        let mut partial = bootstrap(2);
+        let short = dir.join("short.section");
+        let at0 = &mut partial.sections[0].1;
+        std::fs::write(&short, &std::fs::read(&at0.path).unwrap()[..at0.offset as usize]).unwrap();
+        at0.path = short;
+        assert_eq!(write_bootstrap_image(&dir.join("refused.image"), &partial, Some((&dir.join("missing.image"), &order[..1]))).unwrap(), None);
+        assert!(!dir.join("refused.image").exists());
+        assert!(write_bootstrap_image(&dir.join("based.image"), &partial, Some((&img_prefix, &order[..1]))).unwrap().is_some());
 
         // WriteImage + Retire release clean mapped image pages and still answer declarations cleanly.
         let img_restaged = dir.join("restaged.image");
@@ -6683,7 +6731,7 @@ mod tests {
             (img_prefix, "replayed.image", &order[..5]),
         ] {
             let checkpointed = dir.join(format!("checkpointed-{output}"));
-            let recorded = write_bootstrap_image_bounded(&checkpointed, &bootstrap(5), Some((&prefix, &perm_order)), 1).unwrap();
+            let recorded = write_bootstrap_image_bounded(&checkpointed, &bootstrap(5), Some((&prefix, &perm_order)), 1).unwrap().unwrap();
             assert_eq!(recorded, expected);
             load_bootstrap_image(&checkpointed, &recorded).unwrap();
 
@@ -6693,7 +6741,7 @@ mod tests {
             send(&mut stream, &Request::Quit).unwrap();
             let reply = run(stream);
             let bytes = receive::<Response>(&mut reply.as_slice()).unwrap().result.unwrap();
-            let recorded: Vec<(u32, crate::artifact::Hash)> = bincode::deserialize(&bytes).unwrap();
+            let recorded: Vec<(u32, crate::artifact::Hash)> = bincode::deserialize::<Option<_>>(&bytes).unwrap().unwrap();
             assert_eq!(recorded, expected);
             let (_input, map) = load_bootstrap_image(&path, &recorded).unwrap();
             crate::expr::release_mmap_pages(&map).unwrap();
@@ -6974,9 +7022,9 @@ mod tests {
         let (m_pre, at_pre) = make_section(1, "Pre", &d_pre, "pre.sec");
         let (m_non, at_non) = make_section(2, "NonPrefix", &d_non, "non.sec");
         let dep_img = dir.join("dep.image");
-        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone())] }, None).unwrap();
+        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone())] }, None).unwrap().unwrap();
         let ws_img = dir.join("ws.image");
-        write_bootstrap_image(&ws_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone()), (m_pre.clone(), at_pre.clone())] }, None).unwrap();
+        write_bootstrap_image(&ws_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone()), (m_pre.clone(), at_pre.clone())] }, None).unwrap().unwrap();
 
         let trust = Mutex::new(TrustState::new());
         let mut kernel = test_kernel();
@@ -7664,13 +7712,13 @@ mod tests {
         let (m_after, at_after) = make_section(2, "BuiltAfter", &d_after, "after.sec");
 
         let dep_img = dir.join("dep.image");
-        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone())] }, None).unwrap();
+        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone())] }, None).unwrap().unwrap();
         let ws_img = dir.join("ws.image");
         write_bootstrap_image(
             &ws_img,
             &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone()), (m_pre.clone(), at_pre.clone())] },
             None,
-        ).unwrap();
+        ).unwrap().unwrap();
 
         let trust = Arc::new(Mutex::new(TrustState::new()));
         let mut servers = Vec::new();
@@ -7800,7 +7848,7 @@ mod tests {
         let (m_dep, at_dep) = make_section(0, "Dep", &d_dep, "dep.sec");
         let (m_pre, at_pre) = make_section(1, "Pre", &d_pre, "pre.sec");
         let dep_img = dir.join("dep.image");
-        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone())] }, None).unwrap();
+        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep.clone(), at_dep.clone())] }, None).unwrap().unwrap();
 
         let trust = Arc::new(Mutex::new(TrustState::new()));
         let mut servers = Vec::new();
@@ -7902,7 +7950,7 @@ mod tests {
         let (_, at_next) = make_section(1, "Next", &d_next, "next.sec");
         let m_next = NativeModule { index: 1, name: "Next".into(), imports: Vec::new(), partial_axioms: Vec::new() };
         let dep_img = dir.join("dep.image");
-        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep, at_dep.clone())] }, None).unwrap();
+        write_bootstrap_image(&dep_img, &BootstrapSections { partial_axioms: Vec::new(), sections: vec![(m_dep, at_dep.clone())] }, None).unwrap().unwrap();
 
         let trust = Arc::new(Mutex::new(TrustState::new()));
         let mut servers = Vec::new();

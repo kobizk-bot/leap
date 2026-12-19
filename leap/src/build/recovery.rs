@@ -15,7 +15,8 @@ const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 /// The environment variables that make a build process a lane of another build (its stripe, the shared checkpoint
 /// store, its recovery directory and its kernel worker), which a lane sets for itself and its Lean code reads, and a
 /// dependency run sets for its build (the checkpoint store).
-pub(crate) const LANE_VARIABLES: [&str; 5] = ["LEAP_BUILD_STRIPE", "LEAP_BUILD_CHECKPOINTS", RECOVERY, "LEAP_BUILD_KERNEL", "LEAP_BUILD_MODULE"];
+pub(crate) const LANE_VARIABLES: [&str; 6] =
+    ["LEAP_BUILD_STRIPE", "LEAP_BUILD_CHECKPOINTS", RECOVERY, "LEAP_BUILD_KERNEL", "LEAP_BUILD_MODULE", super::partial::FAILURE_VAR];
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +286,7 @@ fn run_worker_loop(worker: &mut Command, out: &Path, work: &Path, striped: bool)
     loop {
         remove_if_present(&active_file)?;
         remove_if_present(&panic_file)?;
+        remove_if_present(&work.join(super::partial::FAILURE_FILE))?;
         fs::write(work.join("skips.json"), serde_json::to_vec(&failures)?)?;
         let status_len = striped.then(|| file_len_if_present(&out.join("status.jsonl")));
         let trace_len = striped.then(|| file_len_if_present(&out.join("trace.jsonl")));
@@ -307,7 +309,7 @@ fn run_worker_loop(worker: &mut Command, out: &Path, work: &Path, striped: bool)
 fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
     let active_file = work.join("active.json");
     let mut worker = Command::new(std::env::current_exe()?);
-    worker.arg("build-worker").args(args).env(RECOVERY, work);
+    worker.arg("build-worker").args(args).env(RECOVERY, work).env(super::partial::FAILURE_VAR, work.join(super::partial::FAILURE_FILE));
     // The worker owns a live kernel process, so it must stop when its supervisor dies.
     leap_sys::process::die_with_parent_cmd(&mut worker);
     let striped = std::env::var_os("LEAP_BUILD_STRIPE").is_some();
@@ -391,6 +393,11 @@ fn finalize_terminal_lane_exit(
 fn replay_after(result: ExitStatus, oom_evidence: bool, panic_file: &Path, active_file: &Path,
     failures: &mut Failures, outside_kernel_losses: &mut u32, out: &Path) -> std::io::Result<Option<WorkerExit>> {
     let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
+    // A cache failure ends the build: no verdict on the module, which neither builds again nor stands in.
+    if result.code() == Some(super::partial::EXIT) {
+        let message = fs::read_to_string(panic_file.with_file_name(super::partial::FAILURE_FILE)).ok();
+        return Ok(Some(WorkerExit { code, detail: Some(message.unwrap_or_else(|| "a cache failure".into())) }));
+    }
     // A cancellation or an external kill still terminates the entire build.
     let cause = if oom_evidence { Cause::OutOfMemory } else { match (result.signal(), result.code()) {
         (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(panic_file)?),
@@ -944,7 +951,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         let mod_name = &lanes.names[module];
         let mod_failure = failures.get(mod_name);
         if *dirty || mod_failure.is_some() || *had_skips || modules.len() > 1 {
-            for f in ["active.json", "panic.txt", "committed.pos"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
+            for f in ["active.json", "panic.txt", "committed.pos", super::partial::FAILURE_FILE] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
             let skips = work.join("skips.json");
             if let Some(f) = mod_failure {
                 let mut one = BTreeMap::new();
@@ -985,6 +992,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 leap_sys::process::set_env_var("LEAP_BUILD_STRIPE", format!("{i}/{}", lanes.count));
                 leap_sys::process::set_env_var("LEAP_BUILD_CHECKPOINTS", &lanes.checkpoints);
                 leap_sys::process::set_env_var(RECOVERY, work);
+                leap_sys::process::set_env_var(super::partial::FAILURE_VAR, work.join(super::partial::FAILURE_FILE));
                 if let Some((name, _)) = &kernel { leap_sys::process::set_env_var("LEAP_BUILD_KERNEL", name); }
                 leap_sys::process::set_env_var("LEAP_BUILD_MODULE", module.to_string());
                 if modules.len() > 1 {
@@ -1427,6 +1435,16 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             ).expect("supervise a lane");
             match replay {
                 Some(WorkerExit { code: NEXT_MODULE, .. }) => { outside_kernel_losses.remove(&k); let _ = zygote.unclaim_all(i); idle.insert(i); }
+                Some(WorkerExit { code: super::partial::EXIT, detail }) => {
+                    let _ = zygote.unclaim_all(i);
+                    let detail = detail.unwrap_or_default();
+                    finalize_terminal_lane_exit(lanes, out, i, k, &works[i].join("active.json"), status_len, trace_len, super::partial::EXIT, Some(&detail))
+                        .expect("finalize terminal lane exit");
+                    eprintln!("{detail}\nthe build stops on the cache failure");
+                    let code = stop_lanes(&format!("stopped by a cache failure in {}: {detail}", lanes.names[k]), super::partial::EXIT, lanes, out, &works, &mut running, &mut leaving, &mut watch);
+                    if let Some(recorder) = &recorder { recorder.save(None); }
+                    return Fork::Parent(code);
+                }
                 Some(WorkerExit { code, detail }) => {
                     outside_kernel_losses.remove(&k);
                     let _ = zygote.unclaim_all(i);
@@ -1498,6 +1516,16 @@ fn end_without_kernel(why: &str, oom_kills_since_start: Option<u64>, lanes: &Lan
     let oom_note = oom.map_or(String::new(), |n| format!("; cgroup OOM counter recorded {n} kills since the lanes started"));
     let detail = format!("kernel process could not open a kernel session ({why}){oom_note}");
     eprintln!("error: the build's {detail}: the build stops");
+    stop_lanes(&detail, KERNEL_SESSION_LOST, lanes, out, works, running, leaving, watch)
+}
+
+/// End the build with `code`, for `detail`: each running lane's process is killed and reaped, its kernel session
+/// cancelled and its work abandoned, the module it was in failing for `detail`; each lane done with its module is
+/// reaped. No lane checks or publishes anything after.
+#[allow(clippy::too_many_arguments)]
+fn stop_lanes(detail: &str, code: i32, lanes: &Lanes, out: &Path, works: &[PathBuf],
+    running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>,
+    watch: &mut [Watch]) -> i32 {
     for (pid, process) in running.drain() {
         std::mem::take(&mut watch[process.lane]).kill_kernel();
         leap_sys::process::kill_and_reap(pid);
@@ -1509,14 +1537,14 @@ fn end_without_kernel(why: &str, oom_kills_since_start: Option<u64>, lanes: &Lan
             &works[process.lane].join("active.json"),
             process.status_len,
             process.trace_len,
-            KERNEL_SESSION_LOST,
-            Some(&detail),
+            code,
+            Some(detail),
         );
     }
     for (pid, _) in leaving.drain() {
         leap_sys::process::kill_and_reap(pid);
     }
-    KERNEL_SESSION_LOST
+    code
 }
 
 pub(super) fn remove_outputs(out: &Path, module: &str) -> std::io::Result<()> {
@@ -2080,6 +2108,27 @@ mod tests {
         assert_eq!(plan_oom_retry(false, 0), OomAction::FailPermanent);
         assert_eq!(plan_oom_retry(false, 1), OomAction::FailPermanent);
         assert_eq!(plan_oom_retry(false, 2), OomAction::FailPermanent);
+    }
+
+    /// A build process that ended on a cache failure ends the build: no replay, no stand-in, the failure's message as
+    /// its cause.
+    #[test]
+    fn replay_after_ends_the_build_on_a_cache_failure() {
+        let dir = std::env::temp_dir().join(format!("leap-replay-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (panic_file, active_file, out) = (dir.join("panic.txt"), dir.join("active.json"), dir.join("out"));
+        fs::write(&active_file, serde_json::to_vec(&Position { module: "M".into(), phase: Phase::Build }).unwrap()).unwrap();
+        let message = "error: the leap cache: module M is not complete here and could not be completed: offline";
+        fs::write(dir.join(super::super::partial::FAILURE_FILE), message).unwrap();
+        let (mut failures, mut outside) = (Failures::new(), 0u32);
+        // The status of a process that ended on a cache failure.
+        let exit = std::process::Command::new("sh").arg("-c").arg(format!("exit {}", super::super::partial::EXIT)).status().unwrap();
+        let ended = replay_after(exit, false, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap().unwrap();
+        assert_eq!(ended.code, super::super::partial::EXIT);
+        assert_eq!(ended.detail.as_deref(), Some(message));
+        assert!(failures.is_empty(), "no fault recorded, so no stand-in");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
