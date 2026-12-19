@@ -1132,23 +1132,15 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, 
     Ok(SimprocsOf { default, erased, natives, procs, indexes: Default::default() })
 }
 
-/// Add the simprocs `s` gives to `ctx` (`SimprocsArray.erase` erases from every set): the native ones run only as the
-/// simprocs array has them, all with the default set, else the ones listed. Each table stays separate in
-/// `ctx.lean_simproc_tables` so its discrimination tree matches independently as Lean's `simprocArrayCore` does
-/// (preserving per-table `.suffix` vs `.chain` wildcard-reduction decisions). Native and erased simprocs stay in the
+/// Add the simprocs `s` gives to `ctx`: each table stays separate in `ctx.lean_simproc_tables` with its own
+/// `erased` set so its discrimination tree matches and filters erased entries independently, as Lean's
+/// `simprocArrayCore` / `dsimprocArrayCore` do (`Simproc.lean:279-313`). Native and erased simprocs stay in the
 /// table's tree, as Lean matches the table before skipping erased entries.
 fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
-    ctx.simprocs |= s.default;
-    ctx.erased_simprocs.extend(s.erased.iter().copied());
-    for &(n, post) in &s.natives {
-        if !ctx.erased_simprocs.contains(&n) {
-            ctx.listed_simprocs.insert(n);
-            ctx.native_phases.insert((n, post));
-        }
-    }
     if s.procs.is_empty() {
         return;
     }
+    ctx.simprocs |= s.default;
     let table = s.indexes.get_or_init(|| {
         let (mut pre, mut post) = (crate::meta::discr::Trie::new(), crate::meta::discr::Trie::new());
         for (i, sp) in s.procs.iter().enumerate() {
@@ -1158,8 +1150,15 @@ fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
                 trie.mark_forced(&sp.keys);
             }
         }
-        crate::elab::simp::SimprocTable { procs: Rc::new(s.procs.clone()), pre, post }
+        let erased = Rc::new(s.erased.iter().copied().collect());
+        crate::elab::simp::SimprocTable { procs: Rc::new(s.procs.clone()), pre, post, erased }
     });
+    for &(n, post) in &s.natives {
+        if !table.erased.contains(&n) {
+            ctx.listed_simprocs.insert(n);
+            ctx.native_phases.insert((n, post));
+        }
+    }
     ctx.lean_simproc_tables.push(table.clone());
 }
 
@@ -2552,15 +2551,23 @@ mod tests {
                 serde_json::to_value(&expected.lean_simproc_tables[0].pre).unwrap());
             assert_eq!(serde_json::to_value(&actual.lean_simproc_tables[0].post).unwrap(),
                 serde_json::to_value(&expected.lean_simproc_tables[0].post).unwrap());
-            assert!(actual.erased_simprocs.contains(&Name(12)));
+            assert!(actual.lean_simproc_tables[0].erased.contains(&Name(12)));
+            assert!(!actual.erased_simprocs.contains(&Name(12)));
             assert!(actual.listed_simprocs.contains(&Name(1)));
             assert!(!actual.listed_simprocs.contains(&Name(2)));
             actual.add_lean_simproc(make_proc(50));
-            // Appending a second Simprocs table keeps it separate from the first table.
-            add_simprocs(&mut actual, &s);
+            // Appending a second Simprocs table keeps its procs and erased set separate from the first table.
+            let s2 = SimprocsOf { default: false, erased: vec![], natives: vec![(Name(2), false)],
+                procs: (0..40).map(make_proc).collect(), indexes: Default::default() };
+            add_simprocs(&mut actual, &s2);
             assert_eq!(actual.lean_simproc_tables.len(), 2);
             assert_eq!(actual.lean_simproc_tables[0].procs.len(), 41);
             assert_eq!(actual.lean_simproc_tables[1].procs.len(), 40);
+            assert!(actual.lean_simproc_tables[0].erased.contains(&Name(2)));
+            assert!(!actual.lean_simproc_tables[1].erased.contains(&Name(2)));
+            assert!(actual.listed_simprocs.contains(&Name(2)));
+            assert!(actual.native_phases.contains(&(Name(2), false)));
+            assert!(!actual.native_phases.contains(&(Name(2), true)));
         }
         assert!(s.indexes.get().is_some());
     }

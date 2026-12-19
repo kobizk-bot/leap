@@ -414,12 +414,13 @@ pub struct SimpCtx {
     pub stats: super::simp_stats::SimpStats,
 }
 
-/// One `Simprocs` table of a `SimprocsArray` with its pre/post discrimination trees.
+/// One `Simprocs` table of a `SimprocsArray` with its pre/post discrimination trees and per-table erased set.
 #[derive(Clone)]
 pub struct SimprocTable {
     pub procs: std::rc::Rc<Vec<super::lean_meta::LeanSimproc>>,
     pub pre: Trie,
     pub post: Trie,
+    pub erased: std::rc::Rc<FxHashSet<Name>>,
 }
 
 /// What a run's `Simp.State` caches: its `cache` (with the keys of its terms), `dsimpCache` and `congrCache`.
@@ -476,9 +477,13 @@ impl SimpCtx {
                 procs: Default::default(),
                 pre: Trie::new(),
                 post: Trie::new(),
+                erased: Default::default(),
             });
         }
         let table = &mut self.lean_simproc_tables[0];
+        if table.erased.contains(&sp.name) {
+            std::rc::Rc::make_mut(&mut table.erased).remove(&sp.name);
+        }
         let i = table.procs.len() as u32;
         let trie = if sp.post { &mut table.post } else { &mut table.pre };
         trie.insert(&sp.keys, i);
@@ -4328,7 +4333,7 @@ impl<C: Core> Elab<C> {
     fn run_simproc_table_candidates(&mut self, ctx: &mut SimpCtx, ti: usize, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
             let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
-            if ctx.erased_simprocs.contains(&h.name) {
+            if ctx.lean_simproc_tables[ti].erased.contains(&h.name) || ctx.erased_simprocs.contains(&h.name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
@@ -4414,7 +4419,7 @@ impl<C: Core> Elab<C> {
     fn run_dsimproc_table_candidates(&mut self, ctx: &mut SimpCtx, ti: usize, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
             let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
-            if !h.dsimp || ctx.erased_simprocs.contains(&h.name) {
+            if !h.dsimp || ctx.lean_simproc_tables[ti].erased.contains(&h.name) || ctx.erased_simprocs.contains(&h.name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
