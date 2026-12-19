@@ -1338,6 +1338,69 @@ mod tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn is_prop_uses_variable_types_in_the_callers_context() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            layer::set_imports(&["Lean".into()]);
+            let mut layer = layer::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.succ(crate::level::Level(0));
+            let ty = elab.m.st.sort(one);
+            let bvar = elab.m.st.bvar(0);
+            let id = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, ty, bvar);
+            let beta = elab.m.st.app(id, prop);
+            let hole = elab.m.new_mvar(beta, crate::meta::MKind::Natural);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = layer::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let cs = core_state(rt, env);
+                let cctx = core_context(rt, 1000);
+                let ms = meta_state(rt, &[hole]);
+                let base = calls::meta_context_default(rt).unwrap();
+                let is_prop: MetaFn<ExprArg, Bool> = f(rt, "Lean.Meta.isProp");
+                let quick: MetaFn<ExprArg, lean::LBool> = f(rt, "Lean.Meta.isPropQuick");
+                let prop = layer::handles::term(&mut rt.host, prop);
+                let ty = layer::handles::term(&mut rt.host, ty);
+                for (i, nondep) in [None, Some(true), Some(false)].into_iter().enumerate() {
+                    let a = Obj::<lean::Name>::of_str(&format!("a{i}"));
+                    let x = Obj::<lean::Name>::of_str(&format!("x{i}"));
+                    let l = base.borrow().lctx().to_owned();
+                    let l = match nondep {
+                        None => layer::state::lctx_mk_local_decl(l, a.clone(), a.clone(), ty.clone(), 0, 0),
+                        Some(nd) => layer::state::lctx_mk_let_decl(l, a.clone(), a.clone(), ty.clone(), prop.clone(), nd, 0),
+                    };
+                    let l = layer::state::lctx_mk_local_decl(l, x.clone(), x.clone(), constructors::mk_fvar(a), 0, 0);
+                    let mut context = base.clone().into_mut();
+                    context.set_lctx(l);
+                    let context = context.into_obj();
+                    let ctx = MetaArgs { ctx: context.borrow(), state: ms.borrow(), core_ctx: cctx.borrow(), core_state: cs.borrow() };
+                    let args = (constructors::mk_fvar(x),).meta(ctx);
+                    let n = rt.host.hs.fvar_of.len();
+                    let result = rt.call_fn(quick, args.clone()).unwrap();
+                    assert!(matches!(result.borrow().ok().unwrap().view(), LBoolView::Undef));
+                    let answer = rt.call_fn(is_prop, args.clone()).unwrap();
+                    assert_eq!(answer.borrow().ok().unwrap().get(), nondep == Some(false));
+                    if nondep != Some(false) {
+                        assert_eq!(rt.host.hs.fvar_of.len(), n, "a neutral type needs no local declarations imported");
+                    }
+                    let expected = super::super::testing::lean(rt, is_prop, &[quick.id()], args.clone()).unwrap();
+                    assert_eq!(answer.borrow().ok().unwrap().get(), expected.borrow().ok().unwrap().get());
+
+                    let at_limit = layer::boundary::core_at_depth(cctx.borrow(), 1000);
+                    let limited = MetaArgs { core_ctx: at_limit.borrow(), ..ctx };
+                    let answer = rt.call_fn(is_prop, (args.0,).meta(limited)).unwrap();
+                    let Err(error) = layer::frame::ok_or_runtime(rt, answer.borrow()).unwrap() else { panic!("expected maxRecDepth") };
+                    assert!(matches!(error.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+                }
+                let ctx = MetaArgs { ctx: base.borrow(), state: ms.borrow(), core_ctx: cctx.borrow(), core_state: cs.borrow() };
+                let hole = layer::handles::term(&mut rt.host, hole);
+                compare_success(rt, is_prop, &[quick.id()], (hole,).meta(ctx), |_, x, y| x.get() && y.get());
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn classifiers_match_lean_on_binder_spines_and_universe_shapes() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;

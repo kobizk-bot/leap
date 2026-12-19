@@ -1513,6 +1513,11 @@ pub(super) fn is_prop_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::E
     if !m.native(rt) {
         return Ok(None);
     }
+    // Variables already have a declared type. Let inferType read it in the caller's
+    // state, so only a type that needs reduction can import the local context.
+    if matches!(e.view(rt)?, ExprView::Fvar(_) | ExprView::Mvar(_)) {
+        return Ok(None);
+    }
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, e));
     let r = rt.elab().m.is_prop(x);
@@ -3974,10 +3979,15 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `inferType (e)` in `MetaM`.
     pub(super) fn infer_type[C: Core](rt: H<C>) for lean_rt::overrides::MetaInferType => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
-        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native(rt) {
+        // inferTypeImp enters one level even for a declaration lookup. Let Lean
+        // report the limit at the caller's reference before reading the type.
+        let m = MetaRefs::of(&ctx, &sref, &cctx, &csref);
+        let depth = m.cctx.curr_rec_depth().small();
+        let limit = m.cctx.to_cold().max_rec_depth().small();
+        if !matches!((depth, limit), (Some(d), Some(max)) if max == 0 || d != max) || !m.native(rt) {
             return rt.fallback_fn((e, ctx, sref, cctx, csref, w));
         }
-        infer_type_of(rt, e.borrow(), MetaRefs::of(&ctx, &sref, &cctx, &csref))
+        infer_type_of(rt, e.borrow(), m)
     }
 }
 
