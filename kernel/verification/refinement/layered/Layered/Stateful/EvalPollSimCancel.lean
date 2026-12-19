@@ -507,6 +507,10 @@ private theorem absent_arguments_abort_frame
       (Twin.Body.Kernel.nbe.Engine.absent_arguments en n).entry q = .ok ((mask, en'), rest)) :
     en' = en := by
   rw [Twin.Body.Kernel.nbe.Engine.absent_arguments.eq_body] at run
+  obtain ⟨hidden, _, run⟩ := body_bind_lift_ok run
+  by_cases hide : hidden = true
+  · exact (Prod.mk.inj (Result.ok_injective (body_lift_ok ((body_dite_pos hide).symm.trans run)).1)).2.symm
+  replace run := (body_dite_neg hide).symm.trans run
   obtain ⟨_, _, run⟩ := body_bind_lift_ok run
   obtain ⟨decl, _, _, run⟩ := body_bind_ok run
   cases decl with
@@ -7971,6 +7975,12 @@ private theorem l014_cancel_definition_step (own : Option InputId)
   rw [show members Engine.definition.index = Engine.definition.member from
     member_eq% Engine.definition.index] at run
   unfold Engine.definition.member at run
+  obtain ⟨hidden, _, run⟩ := bind_lift_ok run
+  by_cases hide : hidden = true
+  · obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos hide).symm.trans run)
+    cases Result.ok_injective ret
+    exact .noReads (fun _ => ready) stop.symm
+  replace run := (evalWith_dite_neg hide).symm.trans run
   obtain ⟨hit, _, run⟩ := bind_lift_ok run
   cases hit
   case some =>

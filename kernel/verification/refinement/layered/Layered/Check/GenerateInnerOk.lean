@@ -879,7 +879,7 @@ resume_proof generate_inner_ok_parts := by
       exact ⟨⟨raw, read.mono hxN1.cells, closed⟩, safe, bound⟩
     have hEnv : EnvOK entered2.t entered2.env synthetic.Context.LIVE rows :=
       hEL.grow hxN1 hlwI.mem ho1.levels.mem hxL1
-    exact (declare_checked_inductives_ok hdci hEnv ho1.levels.mem hi0 hf).2.1
+    exact (declare_checked_inductives_ok hdci hEnv ho1.levels.mem hi0 hf).2.1.1
   have envCtx2 := PackageCapture.envCtx p2 tracked2.cached tracked2.total tracked2.route
   have hK2 := p2.knownNew tracked2.cached
   have hKO2 := p2.knownOK tracked2.cached.1
@@ -986,7 +986,7 @@ resume_proof generate_inner_ok_parts := by
     obtain ⟨⟨⟨raw, read, closed⟩, safe, bound⟩, fields⟩ := hcfs c hc
     exact ⟨⟨⟨raw, read.mono hxN15.cells, closed⟩, by rw [hn2]; exact safe, by rw [hn2]; exact bound⟩, fields⟩
   have hE5Live := hE3Live.grow hxN5 ho3.levels.mem ho5.levels.mem hxL5
-  obtain ⟨hrecord3, progress3, hn3, hmap3, hkeys3, hint3, hsub2, hE5, -⟩ :=
+  obtain ⟨hrecord3, ⟨progress3, _⟩, hn3, hmap3, hkeys3, hint3, hsub2, hE5, -⟩ :=
     declare_constructors_ok hdc hE5Live hcs5
   change EnvOK ck5.en.t before3.env synthetic.Context.LIVE rows3 at hE5
   have hb3t : before3.t = ck5.en.t := congrArg parse.Input.t hrecord3

@@ -10,8 +10,9 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
 namespace Layered.Check
 
 theorem synthetic_resolve_eq_context_new_call_framing {ev : env.Environment}
-    {gen : U64} {names : Array (Option U32) spellingSlotCount} {k0 : nbe.Known} {text : Str} :
-    synthetic.resolve ev { generation := gen, names := names, known := k0, live := false } text =
+    {gen : U64} {names : Array (Option U32) spellingSlotCount} {k0 : nbe.Known} {text : Str}
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} :
+    synthetic.resolve ev { generation := gen, names := names, known := k0, live := false, «opaque» := mask } text =
     synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call names text := by
   unfold synthetic.resolve
     synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
@@ -39,7 +40,8 @@ private theorem call_at {R : Str → Option U32 → Prop} {xs ys} (calls : List.
 
 /-- A captured key records all fourteen resolutions in the constructed context. -/
 theorem knownResolutions_of_context_new {ev : env.Environment} {gen names ctx}
-    (hc : synthetic.Context.new gen names = Result.ok ctx) : KnownResolutions ev ctx ctx.known := by
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hc : synthetic.Context.new gen names mask = Result.ok ctx) : KnownResolutions ev ctx ctx.known := by
   unfold synthetic.Context.new at hc
   obtain ⟨k, hk, hc⟩ := bind_eq_ok hc
   cases Result.ok_injective hc
@@ -77,10 +79,31 @@ private theorem u64_checked_add_expect {a b z : U64} {m : Str}
     exact hadd.2.1
 
 private theorem context_new_generation {gen : U64} {names : Array (Option U32) 25#usize}
-    {c : synthetic.Context} (hc : synthetic.Context.new gen names = Result.ok c) : c.generation = gen := by
+    {c : synthetic.Context} {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hc : synthetic.Context.new gen names mask = Result.ok c) : c.generation = gen := by
   unfold synthetic.Context.new at hc
   obtain ⟨_, _, hc⟩ := bind_eq_ok hc
   cases Result.ok_injective hc
+  rfl
+
+theorem clone_opaque_mask (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) :
+    core.option.Option.Insts.CoreCloneClone.clone (core.clone.CloneArc synthetic.OpaqueMask) mask =
+      Result.ok mask := by
+  cases mask <;> rfl
+
+theorem refreshed_mask_eq (ctx : synthetic.Context) (force : Bool)
+    (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) :
+    synthetic.Context.refreshed_mask ctx force mask = .ok (if force then mask else ctx.«opaque») := by
+  cases force <;> simp only [synthetic.Context.refreshed_mask, clone_opaque_mask, Bool.false_eq_true, ↓reduceIte]
+
+/-- Direct queries and quotient checks use live names and the entered module's visibility. -/
+def liveContext (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) : synthetic.Context :=
+  { synthetic.Context.LIVE with «opaque» := mask }
+
+theorem input_live_context (s : parse.Input) :
+    parse.views.Input.live_context s = .ok (liveContext s.views.current_opaque) := by
+  unfold parse.views.Input.live_context
+  rw [clone_opaque_mask, bind_ok]
   rfl
 
 /-- A context refresh that constructs a context does so at the incremented generation, above the earlier
@@ -89,7 +112,8 @@ private theorem refresh_context_fresh {inp out : parse.Input} {names : Array (Op
     {i1 : U64} {c : synthetic.Context}
     (hi1 : core.option.Option.expect (U64.checked_add inp.generations 1#u64)
       (toStr "spelling context generation overflow") = Result.ok i1)
-    (hc : synthetic.Context.new i1 names = Result.ok c)
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hc : synthetic.Context.new i1 names mask = Result.ok c)
     (hout : out = { inp with context := alloc.sync.Arc.new c, generations := i1 }) :
     out = { inp with context := out.context, generations := out.generations } ∧
     (KnownResolutions inp.env inp.context inp.context.known →
@@ -118,7 +142,7 @@ theorem refresh_context_progress {inp out : parse.Input} {force : Bool}
     inp.generations.val ≤ out.generations.val ∧
     (out.context = inp.context ∨ inp.generations.val < out.context.generation.val) := by
   unfold parse.views.Input.refresh_context at h
-  simp only [lift, bind_ok] at h
+  simp only [lift, bind_ok, refreshed_mask_eq] at h
   obtain ⟨i, -, h⟩ := bind_eq_ok h
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   obtain ⟨names1, -, h⟩ := bind_eq_ok h
@@ -142,7 +166,7 @@ theorem refresh_context_forced {inp out : parse.Input}
     (h : parse.views.Input.refresh_context inp true = Result.ok out) :
     inp.generations.val < out.context.generation.val := by
   unfold parse.views.Input.refresh_context at h
-  simp only [lift, bind_ok] at h
+  simp only [lift, bind_ok, refreshed_mask_eq] at h
   obtain ⟨i, -, h⟩ := bind_eq_ok h
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   obtain ⟨names1, -, h⟩ := bind_eq_ok h

@@ -22333,6 +22333,7 @@ private theorem closure_none_of_resolve_some_nondef {e : env.Environment} {ctx :
 private theorem closure_same_of_resolve_some_row {eA eB : env.Environment}
     {ctxA ctxB : synthetic.Context} {t : term.Terms} {text : Str} {binary : Bool}
     {v : U32} {d : env.Decl}
+    (visibility : ctxB.«opaque» = ctxA.«opaque»)
     (rA : synthetic.resolve eA ctxA text = Result.ok (some v))
     (rB : synthetic.resolve eB ctxB text = Result.ok (some v))
     (rowA : lookupDeclInMap eA.decls v = Result.ok (some d))
@@ -22347,12 +22348,14 @@ private theorem closure_same_of_resolve_some_row {eA eB : env.Environment}
   unfold lookupDeclInMap at rowA rowB
   simp only [rA, rB, bind_ok, env.Environment.impl.decls, lift]
   erw [rowA, rowB]
+  simp only [synthetic.Context.is_opaque_def, visibility]
 
 /-- Installing rows that are not definitions at absent names keeps the gadget lookup: a gadget name that becomes
 declared resolves to a non-definition, which the lookup rejects as it rejected the undeclared name. -/
 private theorem gadgets_find_after_inserts {a b : parse.Input} {rows rows' : U32 → Option env.Decl}
     {gad : inductive.Gadgets}
     (find : inductive.Gadgets.find a.t a.env a.context = .ok gad)
+    (mask : b.context.«opaque» = a.context.«opaque»)
     (terms : b.t = a.t) (views : b.views = a.views) (nameMap : b.env.name_map = a.env.name_map)
     (tableA : EnvRows a.env rows) (tableB : EnvRows b.env rows')
     (kept : ∀ n d, rows n = some d → rows' n = some d)
@@ -22381,7 +22384,7 @@ private theorem gadgets_find_after_inserts {a b : parse.Input} {rows rows' : U32
       have ha := (tableA.map key).trans (congrArg Result.ok row)
       have hb := (tableB.map key).trans (congrArg Result.ok (kept key d row))
       have spB := spelling_transport (h := key) views (getFrame text) (fun _ _ => ⟨d, hb⟩) spA
-      exact closure_same_of_resolve_some_row rA (cachedB.2.2.2 text fixed _ spB) ha hb
+      exact closure_same_of_resolve_some_row mask rA (cachedB.2.2.2 text fixed _ spB) ha hb
     | none =>
       obtain ⟨ob, spB⟩ := spelling_returns tableB totalB routeB fixed
       have rB := cachedB.2.2.2 text fixed ob spB
@@ -22413,6 +22416,7 @@ private theorem gadgets_find_after_inserts {a b : parse.Input} {rows rows' : U32
 private theorem BlockStageGadgets.insert_rows {a b : parse.Input} {rows : U32 → Option env.Decl}
     {ds : List env.Decl} {unary binary : List Model.Name}
     (gad : BlockStageGadgets a unary binary) (grow : ArenasExtend a b)
+    (mask : b.context.«opaque» = a.context.«opaque»)
     (terms : b.t = a.t) (views : b.views = a.views) (nameMap : b.env.name_map = a.env.name_map)
     (tableA : EnvRows a.env rows) (tableB : EnvRows b.env (rowsAfter rows ds))
     (kept : ∀ n d, rows n = some d → rowsAfter rows ds n = some d)
@@ -22421,7 +22425,7 @@ private theorem BlockStageGadgets.insert_rows {a b : parse.Input} {rows : U32 �
     (totalA : NameMapTotal a.env) (routeA : SpellingRouteTotal a) :
     BlockStageGadgets b unary binary := by
   obtain ⟨gs, find, us, bs⟩ := gad
-  refine ⟨gs, gadgets_find_after_inserts find terms views nameMap tableA tableB kept ?_ cachedA cachedB
+  refine ⟨gs, gadgets_find_after_inserts find mask terms views nameMap tableA tableB kept ?_ cachedA cachedB
     totalA routeA, us.imp (fun _ _ h => h.mono grow), bs.imp (fun _ _ h => h.mono grow)⟩
   intro n d absent found
   rcases foldl_update_some env.Decl.name id ds rows found with old | ⟨x, mem, _, rfl⟩
@@ -22596,7 +22600,7 @@ private theorem block_stage_declare_formers {mode : BlockStageMode}
       (by rw [namesEq, terms]; exact wf.1) (block_flat_primary_mono grow hprimary)
       (block_flat_roots_mono grow hroots) hnames hidx (terms ▸ hresBound) (terms ▸ hidxBounds)
   have viewEq := congrArg parse.Input.views runOK.1
-  have after := BlockStageGadgets.insert_rows gadgets grow terms viewEq
+  have after := BlockStageGadgets.insert_rows gadgets grow runOK.2.1.2 terms viewEq
     runOK.2.2.2.1 (rows := g.rows) table₀ table' sub (by
       intro d hd v h
       obtain ⟨i, _, l, _, rfl⟩ := members d hd
@@ -24778,7 +24782,7 @@ private theorem block_ctor_insert {mode : BlockStageMode} {s a b : parse.Input}
     BlockStageGadgets b unary binary := by
   let new := blockCtorRows first ctors
   have before := stage.row_data
-  obtain ⟨frame, -, -, nameMap, -, -, sub, live, -⟩ :=
+  obtain ⟨frame, ⟨_, mask⟩, -, nameMap, -, -, sub, live, -⟩ :=
     declare_constructors_ok run stage.checker.2.2.1 facts
   have sub' : ∀ n d, rowsAfter g.rows ds n = some d → rowsAfter g.rows (ds ++ new) n = some d := by
     rw [rowsAfter_append]
@@ -24809,7 +24813,7 @@ private theorem block_ctor_insert {mode : BlockStageMode} {s a b : parse.Input}
     exact (facts c hc).1
   · rw [rowsAfter_append] at after sub'
     have views := congrArg parse.Input.views frame
-    refine BlockStageGadgets.insert_rows gad grow terms views
+    refine BlockStageGadgets.insert_rows gad grow mask terms views
       nameMap table after sub' ?_ before.1 (cache before.1) total route
     intro d hd v h
     obtain ⟨c, _, rfl⟩ := List.mem_map.mp hd
@@ -31877,7 +31881,7 @@ private theorem block_stage_gadgets_of_input_names {cur out : parse.Input}
       (cur.env, cur.context, cur.t) (text, bin)
     rw [lhs, rhs]
     dsimp! only
-    simp only [hresolve text hsp, pass.env.declarations.1, env.Environment.impl.decls]
+    simp only [hresolve text hsp, pass.env.declarations.1, env.Environment.impl.decls, hc]
   have hfindEnv : inductive.Gadgets.find cur.t out.env out.context = .ok g := by
     rw [inductive.Gadgets.find.eq_def] at hfind ⊢
     rw [hcall _ ⟨23, by rw [spellings_val]; rfl⟩ false,
@@ -67487,7 +67491,7 @@ private theorem block_public_declare_formers {s cur fState : parse.Input}
       rw [hit] at absent
       cases absent
   have viewEq := congrArg parse.Input.views runOK.1
-  have afterGad := BlockStageGadgets.insert_rows hgadgets grow terms viewEq
+  have afterGad := BlockStageGadgets.insert_rows hgadgets grow runOK.2.1.2 terms viewEq
     runOK.2.2.2.1 (rows := g.rows) table₀ table' sub (by
       intro d hd v h
       obtain ⟨i, _, l, _, rfl⟩ := members d hd
@@ -76441,7 +76445,7 @@ private theorem block_nested_entry_gadgets {s cur : parse.Input} {saved : env.Sa
     BlockStageGadgets { cur with env := ev, transaction_failed := true } unary binary := by
   obtain ⟨gd, hg, hu, hb⟩ := hgadgets
   refine ⟨gd, ?_, hu.imp fun _ _ h => denotesName_entry hkeysEq h, hb.imp fun _ _ h => denotesName_entry hkeysEq h⟩
-  exact gadgets_find_after_inserts hg rfl rfl hmapEq hmid.store.envRows hEntryStage.store.1.envRows
+  exact gadgets_find_after_inserts hg rfl rfl rfl hmapEq hmid.store.envRows hEntryStage.store.1.envRows
     (fun _ _ h => h) (fun _ _ h1 h2 => by rw [h1] at h2; cases h2)
     hmid.context hEntryCached hmid.nameMapTotal hmid.spellingRoute
 
@@ -78810,7 +78814,8 @@ private theorem block_stage_auxiliary_restore_phys {cfg : limits.Config} {s cur 
     restoredRaw.val.map (·.name) = recnames.val ++ recmap.val.map Prod.snd ∧
     (∀ d ∈ restoredRaw.val, Layered.Check.RowOK out.t out.env d) ∧
     nst.params.val.length < 2 ^ 32 ∧
-    out.views = generatedAt.views ∧ out.env.name_map = generatedAt.env.name_map := by
+    out.views = generatedAt.views ∧ out.env.name_map = generatedAt.env.name_map ∧
+    out.context.«opaque» = generatedAt.context.«opaque» := by
   obtain ⟨hLvlShape, hExtLvl, hCoreLvl, hPackLvl⟩ :=
     nested_check_container_levels_sim (repStoreCoreDuringSave_iff_in.mpr hS6.store) hcheckLvl
   have hExtCurLvl : ArenasExtend cur midLvl := (hEntryArenas.trans hExtGen).trans hExtLvl
@@ -78938,7 +78943,7 @@ private theorem block_stage_auxiliary_restore_phys {cfg : limits.Config} {s cur 
   exact ⟨hStageOut, hExtOut, hNstOut, hExtLvl, hExtCurLvl, hExtLvl.trans (hExtRest.trans hExtMidOut),
     hCoreLvl.keys, hCoreLvl.terms.store, hCoreRest.saveMode, hIdxEq, hRestNames,
     block_rowOK_after_restore_decls hCoreRest.saveMode hRestRowOK hrestore hrefresh, hnpBound,
-    hOutViews, hOutMap⟩
+    hOutViews, hOutMap, (refresh_context_visibility hrefresh).trans (by rw [hRestShape, hLvlShape])⟩
 
 private theorem block_nested_aux_prep {cur before2 : parse.Input} {b : BlockDecl} {reg : Registry}
     {roots : BlockExpandedRoots b reg} {nst : inductive.Nested} {first : inductive.Ind}
@@ -79349,14 +79354,16 @@ private theorem block_s6_name_map_views {cfg : limits.Config} {mid5 declared che
       .ok (.Ok (), checked, rulesChecks))
     (hInstall : inductive.install_rules checked rulesChecks (alloc.vec.Vec.deref generatedRaw) =
       .ok (generatedAt, scratch)) :
-    generatedAt.views = mid5.views ∧ generatedAt.env.name_map = mid5.env.name_map := by
+    generatedAt.views = mid5.views ∧ generatedAt.env.name_map = mid5.env.name_map ∧
+      generatedAt.context.«opaque» = mid5.context.«opaque» := by
   have hDecLoop : ∀ iter (inp out : parse.Input), inductive.declare_loop iter inp = .ok (.Ok (), out) →
-      out.views = inp.views ∧ out.env.name_map = inp.env.name_map := by
+      out.views = inp.views ∧ out.env.name_map = inp.env.name_map ∧
+      out.context.«opaque» = inp.context.«opaque» := by
     partial_induct inductive.declare_loop
     intro loop ih iter inp out run
     obtain ⟨⟨o, iter'⟩, _, run⟩ := bind_eq_ok run
     cases o with
-    | none => cases Result.ok_injective run; exact ⟨rfl, rfl⟩
+    | none => cases Result.ok_injective run; exact ⟨rfl, rfl, rfl⟩
     | some d =>
       obtain ⟨_, _, run⟩ := bind_eq_ok run
       obtain ⟨⟨v, next⟩, hins, run⟩ := bind_eq_ok run
@@ -79366,19 +79373,21 @@ private theorem block_s6_name_map_views {cfg : limits.Config} {mid5 declared che
         have h1 := ih _ _ _ run
         have hnv := (insert_decl_frame hins).1
         have hnm := (env_insert_name_tables (insert_decl_env hins)).2.1
-        exact ⟨h1.1.trans (by rw [hnv]), h1.2.trans hnm⟩
-  have hDec : declared.views = mid5.views ∧ declared.env.name_map = mid5.env.name_map := by
+        exact ⟨h1.1.trans (by rw [hnv]), h1.2.1.trans hnm, h1.2.2.trans (insert_decl_visibility hins)⟩
+  have hDec : declared.views = mid5.views ∧ declared.env.name_map = mid5.env.name_map ∧
+      declared.context.«opaque» = mid5.context.«opaque» := by
     unfold inductive.declare at hDeclare
     obtain ⟨_, _, hDeclare⟩ := bind_eq_ok hDeclare
     exact hDecLoop _ { mid5 with t := t9 } declared hDeclare
   have hRulLoop : ∀ iter (inp : parse.Input) (st : nbe.Store) (out : parse.Input) (st' : nbe.Store),
       inductive.check_computation_rules_loop iter inp cfg st = .ok (.Ok (), out, st') →
-      out.views = inp.views ∧ out.env.name_map = inp.env.name_map := by
+      out.views = inp.views ∧ out.env.name_map = inp.env.name_map ∧
+      out.context.«opaque» = inp.context.«opaque» := by
     partial_induct inductive.check_computation_rules_loop
     intro loop ih iter inp st out st' run
     obtain ⟨⟨o, iter'⟩, _, run⟩ := bind_eq_ok run
     cases o with
-    | none => cases Result.ok_injective run; exact ⟨rfl, rfl⟩
+    | none => cases Result.ok_injective run; exact ⟨rfl, rfl, rfl⟩
     | some d =>
       obtain ⟨⟨v, next, nextSt⟩, hc, run⟩ := bind_eq_ok run
       cases v with
@@ -79386,18 +79395,20 @@ private theorem block_s6_name_map_views {cfg : limits.Config} {mid5 declared che
       | Ok _ =>
         have h1 := ih _ _ _ _ _ run
         have hf := check_recursor_rules_frame hc
-        exact ⟨h1.1.trans (by rw [hf]), h1.2.trans (by rw [hf])⟩
-  have hRul : checked.views = declared.views ∧ checked.env.name_map = declared.env.name_map := by
+        exact ⟨h1.1.trans (by rw [hf]), h1.2.1.trans (by rw [hf]), h1.2.2.trans (by rw [hf])⟩
+  have hRul : checked.views = declared.views ∧ checked.env.name_map = declared.env.name_map ∧
+      checked.context.«opaque» = declared.context.«opaque» := by
     unfold inductive.check_computation_rules at hRules
     obtain ⟨_, _, hRules⟩ := bind_eq_ok hRules
     exact hRulLoop _ _ _ _ _ hRules
   have hInstLoop : ∀ iter (inp out : parse.Input), inductive.install_rules_loop iter inp = .ok out →
-      out.views = inp.views ∧ out.env.name_map = inp.env.name_map := by
+      out.views = inp.views ∧ out.env.name_map = inp.env.name_map ∧
+      out.context.«opaque» = inp.context.«opaque» := by
     partial_induct inductive.install_rules_loop
     intro loop ih iter inp out run
     obtain ⟨⟨o, iter'⟩, _, run⟩ := bind_eq_ok run
     cases o with
-    | none => cases Result.ok_injective run; exact ⟨rfl, rfl⟩
+    | none => cases Result.ok_injective run; exact ⟨rfl, rfl, rfl⟩
     | some d =>
       obtain ⟨_, _, run⟩ := bind_eq_ok run
       obtain ⟨next, hrep, run⟩ := bind_eq_ok run
@@ -79406,20 +79417,23 @@ private theorem block_s6_name_map_views {cfg : limits.Config} {mid5 declared che
       simp only [lift, bind_ok] at hrep
       obtain ⟨ev', hput, hrep⟩ := bind_eq_ok hrep
       cases Result.ok_injective hrep
-      exact ⟨h1.1, h1.2.trans (env_put_name_tables hput).2.1⟩
-  have hInst : generatedAt.views = checked.views ∧ generatedAt.env.name_map = checked.env.name_map := by
+      exact ⟨h1.1, h1.2.1.trans (env_put_name_tables hput).2.1, h1.2.2⟩
+  have hInst : generatedAt.views = checked.views ∧ generatedAt.env.name_map = checked.env.name_map ∧
+      generatedAt.context.«opaque» = checked.context.«opaque» := by
     unfold inductive.install_rules at hInstall
     obtain ⟨_, _, hInstall⟩ := bind_eq_ok hInstall
     obtain ⟨_, hi, hInstall⟩ := bind_eq_ok hInstall
     obtain ⟨_, _, hInstall⟩ := bind_eq_ok hInstall
     cases Result.ok_injective hInstall
     exact hInstLoop _ _ _ hi
-  exact ⟨hInst.1.trans (hRul.1.trans hDec.1), hInst.2.trans (hRul.2.trans hDec.2)⟩
+  exact ⟨hInst.1.trans (hRul.1.trans hDec.1), hInst.2.1.trans (hRul.2.1.trans hDec.2.1),
+    hInst.2.2.trans (hRul.2.2.trans hDec.2.2)⟩
 
 private theorem block_stage_gadgets_out {mid5 out : parse.Input} {rows : U32 → Option env.Decl}
     {ds : List env.Decl} {unary binary : List Model.Name}
     (hgad5 : BlockStageGadgets mid5 unary binary)
     (hgrow : ArenasExtend mid5 out)
+    (mask : out.context.«opaque» = mid5.context.«opaque»)
     (hviews : out.views = mid5.views)
     (hmap : out.env.name_map = mid5.env.name_map)
     (htableOut : EnvRows out.env rows)
@@ -79449,7 +79463,7 @@ private theorem block_stage_gadgets_out {mid5 out : parse.Input} {rows : U32 →
       have ha := (htableOut.map key).trans (congrArg Result.ok row)
       have hb := (htable5.map key).trans (congrArg Result.ok (hkept key d row))
       have spB := spelling_transport (h := key) hviews.symm (getFrame text) (fun _ _ => ⟨d, hb⟩) spA
-      exact closure_same_of_resolve_some_row rA (hcached5.2.2.2 text fixed _ spB) ha hb
+      exact closure_same_of_resolve_some_row mask.symm rA (hcached5.2.2.2 text fixed _ spB) ha hb
     | none =>
       obtain ⟨ob, spB⟩ := spelling_returns htable5 total5 route5 fixed
       have rB := hcached5.2.2.2 text fixed ob spB
@@ -79879,15 +79893,15 @@ private theorem block_stage_auxiliary_s6_restore {cfg : limits.Config} {s cur en
     block_entry_level_at_of_check hin hS6.store.reads hKeptGen hmid.arenas (hEntryArenas.trans hExtGen)
       hreg (hcat hq) (hdiscovery hq) (hRes2.mono hExtS2Gen) hcheckLvl hosts hps hfe
   obtain ⟨hStageOut, hExtOut, hNstOut, hExtLvl, hExtCurLvl, hExtGenOut, hKeysLvl, hStoreLvl, hSaveMode,
-      hIdxEq, hRestNames, hRestRowOKOut, hnpBound, hOutViewsGen, hOutMapGen⟩ :=
+      hIdxEq, hRestNames, hRestRowOKOut, hnpBound, hOutViewsGen, hOutMapGen, hOutMaskGen⟩ :=
     block_stage_auxiliary_restore_phys hmid hact hEntryShape hEntryWritten hEntryArenas hnst hreg hprimaryRoots
       hbPos h0Closed hparamOpen hsavedParams hsubmitted
       hauxNames hmapLength hmap hS6 hGenRaw6 hExtGen hGenNames hGenNodup hgenInner ⟨checked, rulesChecks, hInstall⟩
       hcheckLvl hIdxSlice hIdxToVec hrestRun hrestore hrefresh
-  obtain ⟨hGenViews5, hGenMap5⟩ := block_s6_name_map_views (mid5 := { before3 with t := t7, env := e7 }) hDeclare4 hRules hInstall
+  obtain ⟨hGenViews5, hGenMap5, hGenMask5⟩ := block_s6_name_map_views (mid5 := { before3 with t := t7, env := e7 }) hDeclare4 hRules hInstall
   have hGadOut : BlockStageGadgets out unary binary :=
     block_stage_gadgets_out hGad5 (hExt6.trans hExtGenOut)
-      (hOutViewsGen.trans hGenViews5) (hOutMapGen.trans hGenMap5)
+      (hOutMaskGen.trans hGenMask5) (hOutViewsGen.trans hGenViews5) (hOutMapGen.trans hGenMap5)
       hStageOut.store.envRows hS5Reads.envRows hKept5
       (fun d hd => by
         rcases List.mem_append.mp hd with hd | hd

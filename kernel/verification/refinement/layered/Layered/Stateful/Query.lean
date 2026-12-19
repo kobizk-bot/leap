@@ -1344,7 +1344,7 @@ private theorem querySafeSpelling {s : parse.Input} {k : Model.K} {g : RepGhost}
   rfl
 
 private theorem queryReservedSound {s : parse.Input} {en : nbe.Engine} {rows : U32 → Option env.Decl}
-    (ctx : en.context = synthetic.Context.LIVE) (envEq : en.env = s.env)
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (ctx : en.context = liveContext mask) (envEq : en.env = s.env)
     (envOK : EnvOK en.t en.env en.context rows) {sp : Model.Name}
     (reserved : toStr (sp.toStringWithSep "." false) ∈ reservedTexts)
     {h : U32} {d : Layered.Nbe.DeclInfo}
@@ -1352,7 +1352,7 @@ private theorem queryReservedSound {s : parse.Input} {en : nbe.Engine} {rows : U
   obtain ⟨_, lookup⟩ := queryResolve_some resolved
   obtain ⟨raw, present, rfl⟩ := engineWorld_decl_some envOK.table declared
   have named := envOK.reservedNamed _ h reserved (by
-    rw [ctx, envEq, resolve_live_get _ _ _ (by simp [synthetic.Context.LIVE]), lookup]
+    rw [ctx, envEq, resolve_live_get _ _ _ (by simp [liveContext, synthetic.Context.LIVE]), lookup]
     simp only [bind_ok])
   exact envOK.reservedSafe h raw _ present named reserved
 
@@ -1585,7 +1585,7 @@ theorem knownReservedSafe {W : Layered.Nbe.World} {gen : Layered.Nbe.GenContextC
 private theorem queryWorldCoupled {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred}
     (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g)
-    (envEq : en.env = s.env) (ctx : en.context = synthetic.Context.LIVE)
+    (envEq : en.env = s.env) {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (ctx : en.context = liveContext mask)
     (envOK : EnvOK en.t en.env en.context g.rows)
     (closed : DeclsClosed en.t s.env)
     (known : KnownResolutions s.env synthetic.Context.LIVE (engineWorld en).known)
@@ -1683,7 +1683,7 @@ private theorem queryPassCoupled_of_rows {s : parse.Input} {k : Model.K} {g : Re
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = Result.ok kn)
     (initial : QueryState g.rows s.env kn t st)
     (toPass : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
-    (envEq : en.env = s.env) (ctx : en.context = synthetic.Context.LIVE) (known : en.known = kn)
+    (envEq : en.env = s.env) {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (ctx : en.context = liveContext mask) (known : en.known = kn)
     (store : StoreOK en.t.u.levels en.t.scope)
     (nodes : TermArenasExtend t.scope en.t.scope) (levels : ArenaExtends t.u.levels en.t.u.levels)
     (pred : P.rows = Model.logical k.entries) :
@@ -1692,7 +1692,8 @@ private theorem queryPassCoupled_of_rows {s : parse.Input} {k : Model.K} {g : Re
       PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries) := by
   have envOK : EnvOK en.t en.env en.context g.rows := by
     rw [envEq, ctx]
-    exact initial.env.grow nodes initial.store.terms.levelsWF store.terms.levelsWF levels
+    have grown := initial.env.grow nodes initial.store.terms.levelsWF store.terms.levelsWF levels
+    exact { grown with reservedNamed := grown.reservedNamed }
   have resolve : KnownResolutions s.env synthetic.Context.LIVE (engineWorld en).known := by
     change KnownResolutions s.env synthetic.Context.LIVE en.known
     rw [known]
@@ -2586,7 +2587,7 @@ private theorem queryBools {s : parse.Input} {k : Model.K} {g : RepGhost}
 private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred}
     (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g) (envEq : en.env = s.env)
-    (ctx : en.context = synthetic.Context.LIVE) (known : nbe.Known.new en.env en.context = .ok en.known)
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (ctx : en.context = liveContext mask) (known : nbe.Known.new en.env en.context = .ok en.known)
     (store : StoreOK en.t.u.levels en.t.scope) (levels : LevelArenaWF en.t.u.levels) (inst : InstOK en.t)
     (envOK : EnvOK en.t en.env en.context g.rows)
     (hc : PhysWorldCoupled (engineWorld en) (queryGen s keys) (queryDecodeName s) (Model.logical k.entries))
@@ -2618,7 +2619,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
             simp [UScalar.val, Nat.mod_eq_of_lt bound]] at read
         · contradiction)
       (fun u => (srcLevelsOfWorld_u32 W u).symm)
-  have liveKnown : nbe.Known.new en.env synthetic.Context.LIVE = .ok en.known := ctx ▸ known
+  have liveKnown : nbe.Known.new en.env synthetic.Context.LIVE = .ok en.known := by rw [ctx] at known; exact known
   have kres : KnownResolutions en.env en.context en.known := by
     rw [ctx]
     exact knownResolutions_of_live_known (inp := { s with env := en.env }) liveKnown
@@ -2628,7 +2629,7 @@ private theorem queryConeNative {s : parse.Input} {k : Model.K} {g : RepGhost}
   obtain ⟨z, resolve⟩ := auth.2.natZero
   have zKnown : en.known.nat_zero = some z :=
     Result.ok_injective ((kres 1 (toStr "Nat.zero") en.known.nat_zero rfl rfl).symm.trans resolve)
-  have natSafe := authorizedNatReserved en g.rows (ctx ▸ envOK) ctx liveKnown witness auth
+  have natSafe := auth.2.natReservedOK envOK kres.knownOK
   obtain ⟨_, d, read, safe⟩ := natSafe.1 z zKnown
   have zeroMem := hc.spellingsInCone `Nat.zero (by decide) (by decide) z d (hc.knownMatch.nat_zero.symm.trans zKnown) read safe
   obtain ⟨r, hr, hname⟩ := zeroMem
@@ -2970,7 +2971,7 @@ theorem _root_.Layered.Check.QueryState.nat {rows : U32 → Option env.Decl} {ev
 private theorem queryPassNative {s : parse.Input} {k : Model.K} {g : RepGhost}
     {en : nbe.Engine} {P : Model.Pred} {kn : nbe.Known}
     (keys : NameKeysOK s.env) (rows : QuerySafeRows s k g)
-    (envEq : en.env = s.env) (ctx : en.context = synthetic.Context.LIVE) (knownEq : en.known = kn)
+    (envEq : en.env = s.env) {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (ctx : en.context = liveContext mask) (knownEq : en.known = kn)
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (store : StoreOK en.t.u.levels en.t.scope) (levels : LevelArenaWF en.t.u.levels) (inst : InstOK en.t)
     (envOK : EnvOK en.t en.env en.context g.rows)
@@ -2995,7 +2996,8 @@ theorem query_answer_whnf_zero_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
     (hn : n.val = 0)
-    (hsem : ck'.en.env = s.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hsem : ck'.en.env = s.env ∧ ck'.en.context = liveContext mask ∧ ck'.en.known = kn ∧
       TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
       ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
@@ -3066,7 +3068,8 @@ theorem query_answer_whnf_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGho
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
-    (hsem : ck'.en.env = s.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hsem : ck'.en.env = s.env ∧ ck'.en.context = liveContext mask ∧ ck'.en.known = kn ∧
       TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
       ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
@@ -3140,7 +3143,8 @@ theorem query_answer_infer_zero_of_sem {s : parse.Input} {k : Model.K} {g : RepG
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
     (hn : n.val = 0)
-    (hsem : ck'.en.env = s.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hsem : ck'.en.env = s.env ∧ ck'.en.context = liveContext mask ∧ ck'.en.known = kn ∧
       TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
       ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
@@ -3210,7 +3214,8 @@ theorem query_answer_infer_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels) (hdenE : DenotesTerm s e eTm)
     (hnoFree : scope_backend.Storage.has_free_at s.t.scope e = .ok false)
-    (hsem : ck'.en.env = s.env ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hsem : ck'.en.env = s.env ∧ ck'.en.context = liveContext mask ∧ ck'.en.known = kn ∧
       TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
       StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
       ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
@@ -3293,7 +3298,8 @@ theorem query_answer_defeq_true_of_sem {s : parse.Input} {k : Model.K} {g : RepG
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
     (hdenA : DenotesTerm s a aTm) (hdenB : DenotesTerm s b bTm)
-    (hsem : opened.en.env = s.env ∧ opened.en.context = synthetic.Context.LIVE ∧ opened.en.known = kn ∧
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hsem : opened.en.env = s.env ∧ opened.en.context = liveContext mask ∧ opened.en.known = kn ∧
       TermArenasExtend t.scope opened.en.t.scope ∧ ArenaExtends t.u.levels opened.en.t.u.levels ∧
       ck'.en.t = opened.en.t ∧ StoreOK opened.en.t.u.levels opened.en.t.scope ∧
       LevelArenaWF opened.en.t.u.levels ∧ InstOK opened.en.t ∧

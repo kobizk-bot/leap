@@ -288,6 +288,8 @@ structure DenotesModuleArg (s : parse.Input) (raw : parse.artifact.Module)
   toolchainEq : MultiProcess.digestOfArray raw.toolchain = M.toolchain
   importsEq : raw.imports.val.map (fun imp => (UInt32.ofNat imp.module.val, MultiProcess.digestOfArray imp.hash)) =
     M.imports
+  exposeAllEq : raw.expose_all = M.exposeAll
+  exposePrivateOfEq : raw.expose_private_of.val.map (fun i => UInt32.ofNat i.val) = M.exposePrivateOf
   axiomsLen : raw.partial_axioms.val.length = M.partialAxioms.length
   axiomsDen : ∀ (i : Nat) (rawPair : U32 × U32) (mPair : Model.ModIdx × Model.Name),
     raw.partial_axioms.val[i]? = some rawPair →
@@ -839,8 +841,12 @@ def fixedSupportNames : List Model.Name :=
   [`Nat, `Nat.zero, `Nat.succ, `Bool, `Bool.false, `Bool.true,
    `String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons]
 
+/-- An equality family is neither an axiom nor a definition that a checking view can hide. -/
+def NotAxiomOrDefinition (kind : env.Kind) : Prop :=
+  kind ≠ .Axiom ∧ ∀ value hints, kind ≠ .Definition value hints
+
 /-- Full view-layer simulation invariant replacing `ViewsIdle`:
-ties `s.root` and all 23 fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
+ties `s.root` and the logical fields of `s.views` (`ModuleViews`, `OwnerMap`, `MappedArtifactRows`,
 module registry, `native_modules`/`native_indices`, `artifacts`, `owners`, active view & closures,
 `installed_blocks` for non-root module views, `partial_definitions`, display routing
 `copies`/`copy_of`/`repeated`/`local`/`minted`, and quotient display-name placement) to
@@ -991,7 +997,7 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
   /-- On a root input, every logical quotient family owned by the current view (or unowned when
   inactive; vacuous on a loaded bootstrap where `CertSnapshot.noUnowned` owns every declaration)
   has a live, visible equality declaration at `visible_constant s disp` whose kind is neither
-  `.Axiom` nor `.Opaque` (so `subsumes` returns false in both directions) and whose reverse route
+  an axiom, a definition, nor opaque (so `subsumes` returns false in both directions) and whose reverse route
   is recorded in `copy_of` whenever `key ≠ disp`. -/
   rootQuotEqTether :
     s.root = true → ∀ fam eqName,
@@ -999,7 +1005,7 @@ structure RepViews (s : parse.Input) (k : Model.KM) (rows : U32 → Option env.D
       k.ownerOf fam = k.view.map (·.module) →
       ∃ disp key dEq, DenotesName s disp `Eq ∧ DenotesName s key eqName ∧
         parse.views.Input.visible_constant s disp = .ok key ∧
-        rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+        rows key = some dEq ∧ NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧
         s.views.visible key = .ok true ∧
         (key ≠ disp → lookupModU32 s.views.copy_of key = .ok (some disp))
   /-- Every installed handle minted for display `` `Eq `` also records its reverse route in
@@ -3161,10 +3167,18 @@ theorem extendingBaseOK_frame {s : parse.Input} {v : parse.views.ModuleViews}
     prefixStrs := w.prefixStrs
     declsFlat := w.declsFlat }⟩
 
-theorem repPacked_native_frame {s : parse.Input} {rows : U32 → Option env.Decl}
+/-- Registration changes only the two native-name maps and the visibility tables. -/
+def registryViews (v : parse.views.ModuleViews) (modules : storage.Map U32 (alloc.sync.Arc Str))
+    (names : storage.Map (alloc.sync.Arc Str) U32) (owner : alloc.sync.Arc (alloc.vec.Vec U32))
+    (native undo : alloc.vec.Vec U32) : parse.views.ModuleViews :=
+  { v with native_modules := modules, native_indices := names, unexposed_owner := owner,
+    unexposed_native := native, unexposed_undo := undo }
+
+theorem repPacked_registry_frame {s : parse.Input} {rows : U32 → Option env.Decl}
     {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    {owner : alloc.sync.Arc (alloc.vec.Vec U32)} {native undo : alloc.vec.Vec U32}
     (prior : RepPacked s rows) :
-    RepPacked { s with views := { s.views with native_modules := modules, native_indices := names } } rows := by
+    RepPacked { s with views := registryViews s.views modules names owner native undo } rows := by
   refine {
     envRows := prior.envRows
     keys := prior.keys
@@ -3203,38 +3217,40 @@ theorem repPacked_native_frame {s : parse.Input} {rows : U32 → Option env.Decl
   }
 
 
-theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
-    {modIdx : U32} {modStr : String} {modName : Str} {stored : alloc.sync.Arc Str}
+theorem repViews_registry_frame {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
     {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    {owner : alloc.sync.Arc (alloc.vec.Vec U32)} {native undo : alloc.vec.Vec U32}
+    {natives : List (Model.ModIdx × String)}
     (prior : RepViews s k rows)
-    (hstr : strToUTF8? modName = some modStr)
-    (copied : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from modName = .ok stored)
-    (wrote1 : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
-      PairU32ArcStr.Insts.Leap_kernelStoragePageRecord s.views.native_modules modIdx stored = .ok modules)
-    (wrote2 : storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
-      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
-      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
-      PairArcStrU32.Insts.Leap_kernelStoragePageRecord s.views.native_indices stored modIdx = .ok names)
-    (hfresh : ∀ v, k.view = some v → v.module ≠ UInt32.ofNat modIdx.val) :
-    RepViews { s with views := { s.views with native_modules := modules, native_indices := names } }
-      { k with natives := (UInt32.ofNat modIdx.val, modStr) :: k.natives } rows := by
+    (byIdx : ∀ idx : U32, ∃ o, parse.views.Input.native_module_name
+        { s with views := registryViews s.views modules names owner native undo } idx = .ok o ∧
+        o.bind strToUTF8? = ({ k with natives := natives } : Model.KM).nativeNameOf (UInt32.ofNat idx.val))
+    (byName : ∀ (raw : Str) (nm : String), strToUTF8? raw = some nm →
+      ∃ o, parse.views.Input.native_module_index { s with views := registryViews s.views modules names owner native undo } raw = .ok o ∧
+        o.map (fun i => UInt32.ofNat i.val) = ({ k with natives := natives } : Model.KM).nativeIdxOf nm)
+    (valid : ∀ idx raw, parse.views.Input.native_module_name
+        { s with views := registryViews s.views modules names owner native undo } idx = .ok (some raw) → (strToUTF8? raw).isSome)
+    (flat : names.flat = none)
+    (active : ∀ v, k.view = some v →
+        ({ k with natives := natives } : Model.KM).nativeNameOf v.module = k.nativeNameOf v.module) :
+    RepViews { s with views := registryViews s.views modules names owner native undo }
+      { k with natives := natives } rows := by
   have hgrow : ArenasExtend s
-      ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) :=
+      ({ s with views := registryViews s.views modules names owner native undo } : parse.Input) :=
     arenas_extend_of_views
   have hgrow' : ArenasExtend
-      ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) s :=
+      ({ s with views := registryViews s.views modules names owner native undo } : parse.Input) s :=
     arenas_extend_of_views_rev
   refine {
     rootEq := prior.rootEq
-    nativesByIdx := nativesByIdx_insert (s := s) (k := k) hstr copied wrote1 prior.nativesByIdx
-    nativesByName := nativesByName_insert (s := s) (k := k) hstr copied wrote2 prior.nativesByName
+    nativesByIdx := byIdx
+    nativesByName := byName
     artifactsMatch := prior.artifactsMatch
     registryMatch := by
       obtain ⟨r1, r2, r3, r4, r5, r6, r7, r8, r9⟩ := prior.registryMatch
       refine ⟨r1, r2, r3, r4, r5, r6, r7, r8, fun v nm idx curOrd hv hnat hidx hmod => ?_⟩
-      have hnatEq : ({ k with natives := (UInt32.ofNat modIdx.val, modStr) :: k.natives } : Model.KM).nativeNameOf v.module =
-          k.nativeNameOf v.module := nativeNameOf_ne (hfresh v hv)
+      have hnatEq : ({ k with natives := natives } : Model.KM).nativeNameOf v.module =
+          k.nativeNameOf v.module := active v hv
       exact r9 v nm idx curOrd hv (hnatEq ▸ hnat) hidx hmod
     closureSupport := prior.closureSupport
     copyOfInstalled := prior.copyOfInstalled
@@ -3245,16 +3261,7 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
     rootViewMatch := prior.rootViewMatch
     maskedNodup := prior.maskedNodup
     maskedDeclOK := prior.maskedDeclOK
-    nativesValid := fun idx raw hraw => by
-      have hread := native_module_name_insert (s := s) (modIdx := modIdx) (modName := modName)
-        (names := names) copied wrote1 idx
-      rw [hread] at hraw
-      by_cases hq : idx = modIdx
-      · rw [ite_eq_left hq] at hraw
-        cases Option.some.inj (Result.ok_injective hraw)
-        simp [hstr]
-      · rw [ite_eq_right hq] at hraw
-        exact prior.nativesValid idx raw hraw
+    nativesValid := valid
     fixedSupportLocal := prior.fixedSupportLocal
     fixedSupportCopyOwner := prior.fixedSupportCopyOwner
     ownersMatch := by
@@ -3269,8 +3276,8 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
       · exact A
       · exact B
       · intro v hv
-        have hnat : ({ k with natives := (UInt32.ofNat modIdx.val, modStr) :: k.natives } : Model.KM).nativeNameOf v.module
-            = k.nativeNameOf v.module := nativeNameOf_ne (hfresh v hv)
+        have hnat : ({ k with natives := natives } : Model.KM).nativeNameOf v.module
+            = k.nativeNameOf v.module := active v hv
         obtain ⟨curOrd, idx, h1, h2, h3, h4, h5, h6, h7⟩ := C v hv
         refine ⟨curOrd, idx, h1, h2, h3, h4, h5, ?_, ?_⟩
         · intro hpos o
@@ -3341,8 +3348,8 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
     fixedUnrelocated := prior.fixedUnrelocated
     writerDisplay := by
       intro v hv hsome
-      have hnat : ({ k with natives := (UInt32.ofNat modIdx.val, modStr) :: k.natives } : Model.KM).nativeNameOf v.module
-          = k.nativeNameOf v.module := nativeNameOf_ne (hfresh v hv)
+      have hnat : ({ k with natives := natives } : Model.KM).nativeNameOf v.module
+          = k.nativeNameOf v.module := active v hv
       rw [hnat] at hsome
       have wd := prior.writerDisplay v hv hsome
       simp only [WriterFixedCopyDisplay] at wd ⊢
@@ -3352,19 +3359,53 @@ theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → O
     viewsBases := prior.viewsBases
     localFlatNone := prior.localFlatNone
     copyMapsUnpacked := prior.copyMapsUnpacked
-    nativeIndicesFlatNone := (map_insert_flat wrote2).trans prior.nativeIndicesFlatNone
+    nativeIndicesFlatNone := flat
     ordinalsByNameFlatNone := prior.ordinalsByNameFlatNone
     identitiesFlatOK := prior.identitiesFlatOK
     copyRoutesDistinct := prior.copyRoutesDistinct
     activeIdentity := by
-      intro v ord hv active
-      rw [nativeNameOf_ne (hfresh v hv)]
-      exact prior.activeIdentity v ord hv active
+      intro v ord hv isActive
+      rw [active v hv]
+      exact prior.activeIdentity v ord hv isActive
     eqMintedLocal := prior.eqMintedLocal
     declarationCounts := prior.declarationCounts
     ownerSupport := prior.ownerSupport
   }
 
+
+theorem repViews_native_frame {s : parse.Input} {k : Model.KM} {rows : U32 → Option env.Decl}
+    {modIdx : U32} {modStr : String} {modName : Str} {stored : alloc.sync.Arc Str}
+    {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    (prior : RepViews s k rows)
+    (hstr : strToUTF8? modName = some modStr)
+    (copied : alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from modName = .ok stored)
+    (wrote1 : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
+      PairU32ArcStr.Insts.Leap_kernelStoragePageRecord s.views.native_modules modIdx stored = .ok modules)
+    (wrote2 : storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
+      (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
+      alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
+      PairArcStrU32.Insts.Leap_kernelStoragePageRecord s.views.native_indices stored modIdx = .ok names)
+    (hfresh : ∀ v, k.view = some v → v.module ≠ UInt32.ofNat modIdx.val) :
+    RepViews { s with views := { s.views with native_modules := modules, native_indices := names } }
+      { k with natives := (UInt32.ofNat modIdx.val, modStr) :: k.natives } rows := by
+  refine repViews_registry_frame (s := s) (k := k) (modules := modules) (names := names)
+    (owner := s.views.unexposed_owner) (native := s.views.unexposed_native) (undo := s.views.unexposed_undo)
+    (natives := (UInt32.ofNat modIdx.val, modStr) :: k.natives) prior
+    (nativesByIdx_insert (s := s) (k := k) hstr copied wrote1 prior.nativesByIdx)
+    (nativesByName_insert (s := s) (k := k) hstr copied wrote2 prior.nativesByName)
+    ?_ ((map_insert_flat wrote2).trans prior.nativeIndicesFlatNone)
+    (fun v hv => nativeNameOf_ne (hfresh v hv))
+  intro idx raw hraw
+  have hread := native_module_name_insert (s := s) (modIdx := modIdx) (modName := modName)
+    (names := names) copied wrote1 idx
+  rw [hread] at hraw
+  by_cases hq : idx = modIdx
+  · rw [ite_eq_left hq] at hraw
+    cases Option.some.inj (Result.ok_injective hraw)
+    simp [hstr]
+  · rw [ite_eq_right hq] at hraw
+    exact prior.nativesValid idx raw hraw
 
 /-! ### Freshness helpers -/
 
@@ -3439,9 +3480,10 @@ theorem jobBodyMatches_frame {s s' : parse.Input} {job : parse.Job} {d : Model.D
 
 theorem poolEligible_frame_rev {s : parse.Input}
     {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    {owner : alloc.sync.Arc (alloc.vec.Vec U32)} {native undo : alloc.vec.Vec U32}
     {reader : env.Environment} {ctx : synthetic.Context}
     (h : Layered.Check.PoolEligible
-      ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input)
+      ({ s with views := registryViews s.views modules names owner native undo } : parse.Input)
       reader ctx) : Layered.Check.PoolEligible s reader ctx := by
   cases h with
   | captured => exact .captured
@@ -3449,10 +3491,11 @@ theorem poolEligible_frame_rev {s : parse.Input}
 
 theorem storePoolEntryOK_frame {s : parse.Input}
     {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    {owner : alloc.sync.Arc (alloc.vec.Vec U32)} {native undo : alloc.vec.Vec U32}
     {rows : U32 → Option env.Decl} {st : nbe.Store}
     (h : Layered.Check.StorePoolEntryOK s rows st) :
     Layered.Check.StorePoolEntryOK
-      ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input)
+      ({ s with views := registryViews s.views modules names owner native undo } : parse.Input)
       rows st := by
   unfold Layered.Check.StorePoolEntryOK at h ⊢
   rcases h with ⟨h1, h2, h3⟩ | ⟨tag, h1, h2, h3, h4, h5, h6⟩
@@ -3463,9 +3506,10 @@ theorem storePoolEntryOK_frame {s : parse.Input}
     exact ⟨htag, jobRows, G, hr, hk, he, hs, hl⟩
 
 theorem fingerprintsAgree_of_views {s : parse.Input}
-    {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32} :
+    {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    {owner : alloc.sync.Arc (alloc.vec.Vec U32)} {native undo : alloc.vec.Vec U32} :
     Layered.Check.FingerprintsAgree s
-      ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) := by
+      ({ s with views := registryViews s.views modules names owner native undo } : parse.Input) := by
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro e nd h; exact h
   · intro l u h; exact h
@@ -3474,15 +3518,17 @@ theorem fingerprintsAgree_of_views {s : parse.Input}
 
 theorem cachedContextOK_frame {s : parse.Input}
     {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    {owner : alloc.sync.Arc (alloc.vec.Vec U32)} {native undo : alloc.vec.Vec U32}
     (h : Layered.Check.CachedContextOK s) :
-    Layered.Check.CachedContextOK ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) := by
+    Layered.Check.CachedContextOK ({ s with views := registryViews s.views modules names owner native undo } : parse.Input) := by
   obtain ⟨A, B, C, D⟩ := h
   exact ⟨A, B, C, fun text hsp o ho => D text hsp o ho⟩
 
-theorem repCaches_native_frame {s : parse.Input}
+theorem repCaches_registry_frame {s : parse.Input}
     {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    {owner : alloc.sync.Arc (alloc.vec.Vec U32)} {native undo : alloc.vec.Vec U32}
     {g : RepGhost} (prior : RepCaches s g) :
-    RepCaches ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) g := by
+    RepCaches ({ s with views := registryViews s.views modules names owner native undo } : parse.Input) g := by
   obtain ⟨A, B, C, D, E, F, G, SP, NV, DC, H, I⟩ := prior
   refine ⟨cachedContextOK_frame A, B, C, ?_, E, F, ?_, ?_, NV, DC, ?_, I⟩
   · intro st hst
@@ -3493,9 +3539,10 @@ theorem repCaches_native_frame {s : parse.Input}
 
 theorem repJobsModel_frame {s : parse.Input}
     {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    {owner : alloc.sync.Arc (alloc.vec.Vec U32)} {native undo : alloc.vec.Vec U32}
     {k : Model.K} {g : RepGhost} (prior : RepJobsModel s k g) :
-    RepJobsModel ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) k g := by
-  have hgrow : ArenasExtend s ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) := arenas_extend_of_views
+    RepJobsModel ({ s with views := registryViews s.views modules names owner native undo } : parse.Input) k g := by
+  have hgrow : ArenasExtend s ({ s with views := registryViews s.views modules names owner native undo } : parse.Input) := arenas_extend_of_views
   refine ⟨prior.lenEq, ?_⟩
   intro j hj
   obtain ⟨e, h1, h2, h3, h4, h5, h6⟩ := prior.entries j hj
@@ -3504,10 +3551,11 @@ theorem repJobsModel_frame {s : parse.Input}
     exact ⟨r, hr, hdecl, DenotesRow.mono hgrow hd⟩
   · exact jobBodyMatches_frame hgrow h4
 
-theorem repJobs_native_frame {s : parse.Input}
+theorem repJobs_registry_frame {s : parse.Input}
     {modules : storage.Map U32 (alloc.sync.Arc Str)} {names : storage.Map (alloc.sync.Arc Str) U32}
+    {owner : alloc.sync.Arc (alloc.vec.Vec U32)} {native undo : alloc.vec.Vec U32}
     {k : Model.K} {g : RepGhost} (prior : RepJobs s k g) :
-    RepJobs ({ s with views := { s.views with native_modules := modules, native_indices := names } } : parse.Input) k g := by
+    RepJobs ({ s with views := registryViews s.views modules names owner native undo } : parse.Input) k g := by
   refine ⟨?_, prior.gens, prior.gensCached, repJobsModel_frame prior.model⟩
   intro job hj
   have p := prior.jobs job hj
@@ -3636,15 +3684,21 @@ theorem name_native_module_sim {blake3 : List UInt8 → Model.Digest}
     · exact Model.KM.Step.nameNative hrep.notFailed.2 hkmarks hfresh
     · exact {
         notFailed := hrep.notFailed
-        packed := repPacked_native_frame (modules := modules) (names := names) hrep.packed
+        packed := repPacked_registry_frame (modules := modules) (names := names)
+          (owner := s.views.unexposed_owner) (native := s.views.unexposed_native) (undo := s.views.unexposed_undo)
+          hrep.packed
         partialShape := hrep.partialShape
         live := hrep.live
         views := repViews_native_frame (s := s) (k := k) hrep.views hstr hfrom hins1 hins2 hviewNe
         marks := repMarksM_native_frame (s := s) (modules := modules) (names := names)
           (k' := { k with natives := (UInt32.ofNat modIdx.val, modStr) :: k.natives })
           hrep.marks hmarks rfl
-        caches := repCaches_native_frame (modules := modules) (names := names) hrep.caches
-        jobs := repJobs_native_frame (modules := modules) (names := names) hrep.jobs
+        caches := repCaches_registry_frame (modules := modules) (names := names)
+          (owner := s.views.unexposed_owner) (native := s.views.unexposed_native) (undo := s.views.unexposed_undo)
+          hrep.caches
+        jobs := repJobs_registry_frame (modules := modules) (names := names)
+          (owner := s.views.unexposed_owner) (native := s.views.unexposed_native) (undo := s.views.unexposed_undo)
+          hrep.jobs
         identityOK := DeclIdentityOK.of_arenasExtend arenas_extend_of_views hrep.identityOK
         prefixSafeRowRefs := hrep.prefixSafeRowRefs }
 end
@@ -4308,8 +4362,8 @@ theorem restore_partial_definitions_sim {mv mv' : parse.views.ModuleViews}
 
 /-- View helper V3a (`parse.views.subsumes`): read-only structural/safety subsumption test
 between two installed copies `a`, `b` (`same_structure` + `prop_cheap`). -/
-theorem subsumes_read_only {t : term.Terms} {ev : env.Environment} {a b : U32} {res : Bool}
-    (hcall : parse.views.subsumes t ev a b = .ok res) :
+theorem subsumes_read_only {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} {t : term.Terms} {ev : env.Environment} {a b : U32} {res : Bool}
+    (hcall : parse.views.subsumes t ev mask a b = .ok res) :
     res = true → ∃ da db, env.Environment.get ev a = .ok (.Ok da) ∧
       env.Environment.get ev b = .ok (.Ok db) ∧ da.params = db.params := by
   intro hres
@@ -10114,10 +10168,11 @@ theorem enter_module_view_ok_repM
 theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {modName : Str} {modStr : String}
     {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
+    {exposeAll : Bool} {exposed : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hstr : strToUTF8? modName = some modStr)
-    (hcall : parse.views.Input.enter_module_view s modIdx modName imports partialAxioms = .ok (r, s')) :
+    (hcall : parse.views.Input.enter_module_view s modIdx modName imports partialAxioms exposeAll exposed = .ok (r, s')) :
     ArenasExtend s s' ∧ ArenasExtend s' s ∧
     (r = .Ok () →
       s.transaction.isSome = true ∧
@@ -10401,10 +10456,11 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
 theorem enter_module_view_sim_impl {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {modName : Str} {modStr : String}
     {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
+    {exposeAll : Bool} {exposed : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hstr : strToUTF8? modName = some modStr)
-    (hcall : parse.views.Input.enter_module_view s modIdx modName imports partialAxioms = .ok (r, s')) :
+    (hcall : parse.views.Input.enter_module_view s modIdx modName imports partialAxioms exposeAll exposed = .ok (r, s')) :
     ArenasExtend s s' ∧ ArenasExtend s' s ∧
     (r = .Ok () → ∃ k' g',
       s'.views.current.isSome = true ∧
@@ -10766,6 +10822,7 @@ theorem enter_root_view_sim_impl {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {modName : Str} {modStr : String}
     {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
+    {exposeAll : Bool} {exposed : Slice U32}
     {axioms : List (Model.ModIdx × Model.Name)}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
@@ -10774,7 +10831,7 @@ theorem enter_root_view_sim_impl {blake3 : List UInt8 → Model.Digest}
       ∀ (i : Nat) (p : U32 × U32) (q : Model.ModIdx × Model.Name),
         partialAxioms.val[i]? = some p → axioms[i]? = some q →
         DenotesPartialAxiom s p q)
-    (hcall : parse.views.Input.enter_root_view s modIdx modName imports partialAxioms = .ok (r, s')) :
+    (hcall : parse.views.Input.enter_root_view s modIdx modName imports partialAxioms exposeAll exposed = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧ ArenasExtend s' s ∧
       Model.KM.Step blake3 k
@@ -10877,10 +10934,11 @@ poisoning `s` (`ArenasExtend s s' ∧ ArenasExtend s' s`). -/
 theorem enter_module_view_sim {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {modName : Str} {modStr : String}
     {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
+    {exposeAll : Bool} {exposed : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hstr : strToUTF8? modName = some modStr)
-    (hcall : parse.views.Input.enter_module_view s modIdx modName imports partialAxioms = .ok (r, s')) :
+    (hcall : parse.views.Input.enter_module_view s modIdx modName imports partialAxioms exposeAll exposed = .ok (r, s')) :
     ArenasExtend s s' ∧ ArenasExtend s' s ∧
     (r = .Ok () → ∃ k' g',
       s'.views.current.isSome = true ∧
@@ -10903,6 +10961,7 @@ theorem enter_root_view_sim {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {modName : Str} {modStr : String}
     {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
+    {exposeAll : Bool} {exposed : Slice U32}
     {axioms : List (Model.ModIdx × Model.Name)}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
@@ -10911,7 +10970,7 @@ theorem enter_root_view_sim {blake3 : List UInt8 → Model.Digest}
       ∀ (i : Nat) (p : U32 × U32) (q : Model.ModIdx × Model.Name),
         partialAxioms.val[i]? = some p → axioms[i]? = some q →
         DenotesPartialAxiom s p q)
-    (hcall : parse.views.Input.enter_root_view s modIdx modName imports partialAxioms = .ok (r, s')) :
+    (hcall : parse.views.Input.enter_root_view s modIdx modName imports partialAxioms exposeAll exposed = .ok (r, s')) :
     ∃ k' g',
       ArenasExtend s s' ∧ ArenasExtend s' s ∧
       Model.KM.Step blake3 k
@@ -19733,7 +19792,7 @@ private theorem append_active_views {s before out : parse.Input} {k : Model.KM}
       ∃ disp key dEq, DenotesName out disp `Eq ∧ DenotesName out key eqName ∧
         parse.views.Input.visible_constant out disp = .ok key ∧
         (Function.update g.rows d.name (some d)) key = some dEq ∧
-        dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧ out.views.visible key = .ok true ∧
+        NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧ out.views.visible key = .ok true ∧
         (key ≠ disp → lookupModU32 out.views.copy_of key = .ok (some disp)))
     (single : entry.rows = [r]) (wire : entry.wireRows = [r])
     (owned : entry.owner = some v.module)
@@ -21133,7 +21192,7 @@ private theorem register_preserves_rep_views {s before out : parse.Input}
     (freshTether : ∀ fam eqName, r.kind = .quotient .type fam eqName → s.root = true →
       ∃ disp key dEq, DenotesName s disp `Eq ∧ DenotesName s key eqName ∧
         parse.views.Input.visible_constant s disp = .ok key ∧
-        g.rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+        g.rows key = some dEq ∧ NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧
         s.views.visible key = .ok true ∧
         (key ≠ disp → lookupModU32 s.views.copy_of key = .ok (some disp)))
     (single : entry.rows = [r]) (wire : entry.wireRows = [r]) (owned : entry.owner = some v.module)
@@ -21910,7 +21969,7 @@ theorem register_checked_single {s checked inserted before out : parse.Input}
     (freshTether : ∀ fam eqName, row.kind = .quotient .type fam eqName → s.root = true →
       ∃ disp key dEq, DenotesName s disp `Eq ∧ DenotesName s key eqName ∧
         parse.views.Input.visible_constant s disp = .ok key ∧
-        g.rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+        g.rows key = some dEq ∧ NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧
         s.views.visible key = .ok true ∧
         (key ≠ disp → lookupModU32 s.views.copy_of key = .ok (some disp)))
     (namesEq : names.val = [d.name]) (noTypes : types.val = [])
@@ -25309,7 +25368,7 @@ private theorem restorePackedViews {s out : parse.Input} {k : Model.KM} {ctr : N
     (localPick : ∀ disp key dKey,
       out.views.current.isSome →
       env.Environment.get out.env key = .ok (.Ok dKey) →
-      dKey.kind ≠ .Axiom → dKey.kind ≠ .Opaque →
+      NotAxiomOrDefinition dKey.kind → dKey.kind ≠ .Opaque →
       out.views.visible key = .ok true →
       (∀ cs, lookupCopiesMap out.views.copies disp = .ok (some cs) → key ∈ cs.val) →
       (key = disp → lookupModU32 out.views.«local» disp = .ok none) ∧
@@ -26088,11 +26147,20 @@ private theorem subsumes_closure_false_of_ne_opaque {d : env.Decl} (hne : d.kind
   | Axiom | Definition _ _ | Inductive _ _ _ _ _ _ _ _ | Constructor _ _ _ | Recursor _ _ _ _ _ _ _ | Quot _ =>
     simp
 
-private theorem subsumes_false_left_of_nonAxiom_nonOpaque {t : term.Terms} {ev : env.Environment}
+private theorem axiom_form_false {d : env.Decl} (h : NotAxiomOrDefinition d.kind)
+    (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) (name : U32) :
+    parse.views.axiom_form mask name d = .ok false := by
+  unfold parse.views.axiom_form
+  cases hk : d.kind with
+  | Axiom => exact (h.1 hk).elim
+  | Definition value hints => exact (h.2 value hints hk).elim
+  | _ => simp
+
+private theorem subsumes_false_left_of_nonAxiom_nonOpaque {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} {t : term.Terms} {ev : env.Environment}
     {a b : U32} {da : env.Decl}
     (hget : env.Environment.get ev a = .ok (.Ok da))
-    (hnoAx : da.kind ≠ .Axiom) (hnoOp : da.kind ≠ .Opaque)
-    (hcall : parse.views.subsumes t ev a b = .ok true) : False := by
+    (hnoAx : NotAxiomOrDefinition da.kind) (hnoOp : da.kind ≠ .Opaque)
+    (hcall : parse.views.subsumes t ev mask a b = .ok true) : False := by
   unfold parse.views.subsumes at hcall
   rw [hget, bind_ok] at hcall
   obtain ⟨r1, -, hcall⟩ := bind_eq_ok hcall
@@ -26108,17 +26176,14 @@ private theorem subsumes_false_left_of_nonAxiom_nonOpaque {t : term.Terms} {ev :
       | false => cases Result.ok_injective hcall
       | true =>
         rw [subsumes_closure_false_of_ne_opaque hnoOp, bind_ok] at hcall
-        cases hk : da.kind with
-        | Axiom => exact (hnoAx hk).elim
-        | Opaque => exact (hnoOp hk).elim
-        | Definition _ _ | Inductive _ _ _ _ _ _ _ _ | Constructor _ _ _ | Recursor _ _ _ _ _ _ _ | Quot _ =>
-          simp [hk] at hcall
+        rw [axiom_form_false hnoAx, bind_ok] at hcall
+        cases Result.ok_injective hcall
 
-private theorem subsumes_false_right_of_nonAxiom_nonOpaque {t : term.Terms} {ev : env.Environment}
+private theorem subsumes_false_right_of_nonAxiom_nonOpaque {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} {t : term.Terms} {ev : env.Environment}
     {a b : U32} {db : env.Decl}
     (hget : env.Environment.get ev b = .ok (.Ok db))
-    (hnoAx : db.kind ≠ .Axiom) (hnoOp : db.kind ≠ .Opaque)
-    (hcall : parse.views.subsumes t ev a b = .ok true) : False := by
+    (hnoAx : NotAxiomOrDefinition db.kind) (hnoOp : db.kind ≠ .Opaque)
+    (hcall : parse.views.subsumes t ev mask a b = .ok true) : False := by
   unfold parse.views.subsumes at hcall
   obtain ⟨r, -, hcall⟩ := bind_eq_ok hcall
   rw [hget, bind_ok] at hcall
@@ -26137,26 +26202,20 @@ private theorem subsumes_false_right_of_nonAxiom_nonOpaque {t : term.Terms} {ev 
         cases b4 with
         | true =>
           rw [subsumes_closure_false_of_ne_opaque hnoOp, bind_ok] at hcall
-          cases hk : db.kind with
-          | Axiom => exact (hnoAx hk).elim
-          | Opaque => exact (hnoOp hk).elim
-          | Definition _ _ | Inductive _ _ _ _ _ _ _ _ | Constructor _ _ _ | Recursor _ _ _ _ _ _ _ | Quot _ =>
-            simp [hk] at hcall
+          rw [axiom_form_false hnoAx, bind_ok] at hcall
+          cases Result.ok_injective hcall
         | false =>
-          cases ha : a1.kind with
-          | Axiom =>
-            cases hb : db.kind with
-            | Axiom => exact (hnoAx hb).elim
-            | Opaque => exact (hnoOp hb).elim
-            | Definition _ _ | Inductive _ _ _ _ _ _ _ _ | Constructor _ _ _ | Recursor _ _ _ _ _ _ _ | Quot _ =>
-              simp [ha, hb] at hcall
-          | Opaque | Definition _ _ | Inductive _ _ _ _ _ _ _ _ | Constructor _ _ _ | Recursor _ _ _ _ _ _ _ | Quot _ =>
-            simp [ha] at hcall
+          obtain ⟨left, _, hcall⟩ := bind_eq_ok hcall
+          cases left with
+          | false => cases Result.ok_injective hcall
+          | true =>
+            rw [axiom_form_false hnoAx, bind_ok] at hcall
+            cases Result.ok_injective hcall
 
 private theorem selectLoopUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews} {t : term.Terms}
     {ev : env.Environment} {display key : U32} {dKey : env.Decl}
     (hget : env.Environment.get ev key = .ok (.Ok dKey))
-    (hnoAx : dKey.kind ≠ .Axiom) (hnoOp : dKey.kind ≠ .Opaque)
+    (hnoAx : NotAxiomOrDefinition dKey.kind) (hnoOp : dKey.kind ≠ .Opaque)
     (hvis : mv.visible key = .ok true) (copies : alloc.vec.Vec U32) :
     ∀ ranks chosen i out ranks',
       parse.views.ModuleViews.select_loop mv t ev display ranks copies chosen i = .ok (.Ok out, ranks') →
@@ -26202,7 +26261,7 @@ private theorem selectLoopUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews}
         · exact absurd (ihFound ⟨j, htail⟩).1 (by simp)
       | some prev =>
         obtain ⟨b1, hb1, hcall⟩ := bind_eq_ok hcall
-        have hnotBothFalse : b1 = true ∨ parse.views.subsumes t ev prev c = .ok true := by
+        have hnotBothFalse : b1 = true ∨ parse.views.subsumes t ev mv.current_opaque prev c = .ok true := by
           cases b1 with
           | true => exact .inl rfl
           | false =>
@@ -26257,7 +26316,7 @@ private theorem selectUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews} {t 
     {ev : env.Environment} {display key : U32} {dKey : env.Decl} {cs : alloc.vec.Vec U32}
     {ranks ranks' : Option (alloc.vec.Vec Usize)} {out : Option U32}
     (hget : env.Environment.get ev key = .ok (.Ok dKey))
-    (hnoAx : dKey.kind ≠ .Axiom) (hnoOp : dKey.kind ≠ .Opaque)
+    (hnoAx : NotAxiomOrDefinition dKey.kind) (hnoOp : dKey.kind ≠ .Opaque)
     (hvis : mv.visible key = .ok true)
     (hcopies : lookupCopiesMap mv.copies display = .ok (some cs)) (hmem : key ∈ cs.val)
     (hcall : mv.select t ev display ranks = .ok (.Ok out, ranks')) :
@@ -26273,7 +26332,7 @@ private theorem selectUniqueNonAxiomNonOpaque {mv : parse.views.ModuleViews} {t 
 private theorem selectAllLoopPicksUnique {views : parse.views.ModuleViews} {terms : term.Terms}
     {ev : env.Environment} {disp key : U32} {dKey : env.Decl}
     (hget : env.Environment.get ev key = .ok (.Ok dKey))
-    (hnoAx : dKey.kind ≠ .Axiom) (hnoOp : dKey.kind ≠ .Opaque)
+    (hnoAx : NotAxiomOrDefinition dKey.kind) (hnoOp : dKey.kind ≠ .Opaque)
     (hvis : views.visible key = .ok true)
     (hcsMem : ∀ cs, lookupCopiesMap views.copies disp = .ok (some cs) → key ∈ cs.val) :
     ∀ loc i ranks out loc',
@@ -26380,7 +26439,7 @@ private theorem selectAllLoopPicksUnique {views : parse.views.ModuleViews} {term
 private theorem selectAllPicksUnique {views out : parse.views.ModuleViews} {terms : term.Terms}
     {ev : env.Environment} {disp key : U32} {dKey : env.Decl}
     (hget : env.Environment.get ev key = .ok (.Ok dKey))
-    (hnoAx : dKey.kind ≠ .Axiom) (hnoOp : dKey.kind ≠ .Opaque)
+    (hnoAx : NotAxiomOrDefinition dKey.kind) (hnoOp : dKey.kind ≠ .Opaque)
     (hvis : views.visible key = .ok true)
     (hcsMem : ∀ cs, lookupCopiesMap views.copies disp = .ok (some cs) → key ∈ cs.val)
     (call : views.select_all terms ev = .ok (.Ok (), out)) :
@@ -26427,7 +26486,7 @@ private theorem restoreViewRoutes {before after : parse.views.ModuleViews} {term
     (∀ disp key dKey,
       after.current.isSome →
       env.Environment.get ev key = .ok (.Ok dKey) →
-      dKey.kind ≠ .Axiom → dKey.kind ≠ .Opaque →
+      NotAxiomOrDefinition dKey.kind → dKey.kind ≠ .Opaque →
       after.visible key = .ok true →
       (∀ cs, lookupCopiesMap after.copies disp = .ok (some cs) → key ∈ cs.val) →
       (key = disp → lookupModU32 after.«local» disp = .ok none) ∧

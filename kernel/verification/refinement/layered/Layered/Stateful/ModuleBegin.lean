@@ -434,6 +434,52 @@ theorem name_native_module_failed_twin {s s' : parse.Input} {modIdx : U32} {modN
   obtain ⟨hr, hs⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok h).1)
   exact ⟨⟨e, hr.symm⟩, hs.symm⟩
 
+section Registration
+open NameNativeModuleProof
+
+/-- Registration preserves all resolution tables, including the active view. -/
+private def registered (s : parse.Input) (v : parse.views.ModuleViews) : parse.Input :=
+  { s with views := registryViews s.views s.views.native_modules s.views.native_indices
+      v.unexposed_owner v.unexposed_native v.unexposed_undo }
+
+private theorem registered_marks {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (prior : RepMarksM s k g ctr) (v : parse.views.ModuleViews) :
+    RepMarksM (registered s v) k g ctr := by
+  refine ⟨prior.mark, prior.readers, prior.transaction, prior.parents, prior.owners, prior.journaled,
+    prior.modules, prior.ordinals, prior.artifacts, prior.copies, prior.copyOf, prior.ownerUndo,
+    prior.repeatedWF, prior.parentsIdentitiesWF, ?_, prior.chain, prior.nameChain, prior.depUndo,
+    prior.outermost, prior.depUndoDesc, prior.outermostUndo, prior.constant, prior.natives,
+    prior.savedBaseLen, prior.savedPackedHints, prior.savedBaseImage, prior.model, prior.markViews,
+    prior.rootView⟩
+  obtain ⟨saved, _, frames⟩ := List.pairwise_append.mp prior.viewChain
+  refine List.pairwise_append.mpr ⟨saved, List.pairwise_singleton _ _, ?_⟩
+  intro a present b equal
+  obtain rfl := List.mem_singleton.mp equal
+  have p := frames a present s.views (List.mem_singleton_self _)
+  exact ⟨p.lengths, p.closures, p.names, p.parents, p.identities, p.repeated, p.blocks, p.active⟩
+
+private theorem registered_rep {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (h : RepM s k g ctr) (v : parse.views.ModuleViews) : RepM (registered s v) k g ctr := by
+  refine {
+    notFailed := h.notFailed
+    packed := repPacked_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
+      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo) h.packed
+    partialShape := h.partialShape
+    live := h.live
+    views := repViews_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
+      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo)
+      (natives := k.natives) h.views h.views.nativesByIdx h.views.nativesByName h.views.nativesValid
+      h.views.nativeIndicesFlatNone (fun _ _ => rfl)
+    marks := registered_marks h.marks v
+    caches := repCaches_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
+      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo) h.caches
+    jobs := repJobs_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
+      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo) h.jobs
+    identityOK := DeclIdentityOK.of_arenasExtend arenas_extend_of_views h.identityOK
+    prefixSafeRowRefs := h.prefixSafeRowRefs }
+
+end Registration
+
 private theorem native_module_name_twin_src {own : Option InputId}
     {s : parse.Input} {modIdx : U32} {q rest : Cursor pureSignature} {o : Option Str}
     (hq : AllReplies (LegalReply pureClosures own) q)
@@ -1874,7 +1920,7 @@ private theorem prop_cheap_packed_src {t : term.Terms} {ev : env.Environment} {t
   | Nat => exact (body_lift_ok h).1
   | Str => exact (body_lift_ok h).1
 
-private theorem subsumes_packed_src {t : term.Terms} {ev : env.Environment} {a b : U32}
+private theorem subsumes_packed_src {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} {t : term.Terms} {ev : env.Environment} {a b : U32}
     {own : Option InputId} {q rest : Cursor pureSignature} {res : Bool}
     (hwP : ArenaWF t.scope.packed) (hwE : ArenaWF t.scope.extra)
     (hwLA : ArenaWF t.scope.level_args) (hwN : ArenaWF t.scope.nats) (hwS : ArenaWF t.scope.strs)
@@ -1882,9 +1928,9 @@ private theorem subsumes_packed_src {t : term.Terms} {ev : env.Environment} {a b
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hnames : ArenaWF ev.names)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.Kernel.parse.views.subsumes t ev a b).eval
-      (Twin.Body.Kernel.parse.views.subsumes t ev a b).entry q = .ok (res, rest)) :
-    parse.views.subsumes t ev a b = .ok res := by
+    (h : (Twin.Body.Kernel.parse.views.subsumes t ev mask a b).eval
+      (Twin.Body.Kernel.parse.views.subsumes t ev mask a b).entry q = .ok (res, rest)) :
+    parse.views.subsumes t ev mask a b = .ok res := by
   rw [Twin.Body.Kernel.parse.views.subsumes.eq_body] at h
   unfold parse.views.subsumes
   obtain ⟨r, mid1, hg1, h⟩ := body_bind_ok h
@@ -1927,12 +1973,19 @@ private theorem subsumes_packed_src {t : term.Terms} {ev : env.Environment} {a b
             by_cases h5 : b5 = true
             · replace h := (body_dite_pos h5).symm.trans h
               rw [ite_eq_left h5]
-              by_cases hu : a1.unsafe_ = b1.unsafe_
-              · replace h := (body_dite_pos hu).symm.trans h
-                rw [ite_eq_left hu]
-                exact prop_cheap_packed_src hwP hwE hfmD hnames hq3 h
-              · replace h := (body_dite_neg hu).symm.trans h
-                rw [ite_eq_right hu]; exact (body_lift_ok h).1
+              obtain ⟨b6, hb6, h⟩ := body_bind_lift_ok h
+              rw [hb6, bind_ok]
+              by_cases h6 : b6 = true
+              · replace h := (body_dite_pos h6).symm.trans h
+                rw [ite_eq_left h6]
+                by_cases hu : a1.unsafe_ = b1.unsafe_
+                · replace h := (body_dite_pos hu).symm.trans h
+                  rw [ite_eq_left hu]
+                  exact prop_cheap_packed_src hwP hwE hfmD hnames hq3 h
+                · replace h := (body_dite_neg hu).symm.trans h
+                  rw [ite_eq_right hu]; exact (body_lift_ok h).1
+              · replace h := (body_dite_neg h6).symm.trans h
+                rw [ite_eq_right h6]; exact (body_lift_ok h).1
             · replace h := (body_dite_neg h5).symm.trans h
               rw [ite_eq_right h5]; exact (body_lift_ok h).1
         · replace h := (body_dite_neg h3).symm.trans h
@@ -5121,6 +5174,7 @@ private theorem transport_entered_view
     {modStr : String}
     {imports : Slice U32}
     {partialAxioms : Slice (U32 × U32)}
+    {exposeAll : Bool} {exposed : Slice U32}
     (hrep : RepM s k g ctr)
     (hinv : k.Inv)
     (hstr : strToUTF8? modName = some modStr)
@@ -5180,7 +5234,7 @@ private theorem transport_entered_view
     (hs'Cl : parse.Input.clear_dependencies s1 = .ok s')
     (hsGCall : parse.views.Input.enter_module_view
       { s with views := { s.views with ordinals_by_name := hideKey s.views.ordinals_by_name modName } }
-      modIdx modName imports partialAxioms =
+      modIdx modName imports partialAxioms exposeAll exposed =
         .ok (.Ok (), { s' with views := { s'.views with ordinals_by_name := mOrdG } })) :
     ArenasExtend s s' ∧ ArenasExtend s' s ∧
       s.transaction.isSome = true ∧
@@ -5643,6 +5697,7 @@ private theorem refresh_and_clear_selected
 private theorem replay_entered_view
     {s s' : parse.Input} {modIdx curOrd : U32} {modName : Str}
     {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
+    {exposeAll : Bool} {exposed : Slice U32}
     {bPartEmpty mismatch bHasPart : Bool} {oNat : Option Str}
     {mMod : storage.Map U32 U32} {mOrd1 mOrdG : storage.Map (alloc.sync.Arc Str) U32}
     {b2 : storage.Base (alloc.vec.Vec U64)} {b3 : storage.Base (Option (alloc.sync.Arc Str))}
@@ -5708,11 +5763,11 @@ private theorem replay_entered_view
     (hs'Cl : parse.Input.clear_dependencies s1 = .ok s') :
     parse.views.Input.enter_module_view
       { s with views := { s.views with ordinals_by_name := hideKey s.views.ordinals_by_name modName } }
-      modIdx modName imports partialAxioms =
+      modIdx modName imports partialAxioms exposeAll exposed =
         .ok (.Ok (), { s' with views := { s'.views with ordinals_by_name := mOrdG } }) := by
   let sG : parse.Input := { s with views := { s.views with
     ordinals_by_name := hideKey s.views.ordinals_by_name modName } }
-  change parse.views.Input.enter_module_view sG _ _ _ _ = _
+  change parse.views.Input.enter_module_view sG _ _ _ _ _ _ = _
   unfold parse.views.Input.enter_module_view
   rw [show core.option.Option.is_none sG.transaction = false by cases h : s.transaction <;> simp [core.option.Option.is_none, h] at htx ⊢]
   simp only [Bool.false_eq_true, ↓reduceIte]
@@ -5790,12 +5845,13 @@ private theorem enter_module_view_twin_sim
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {modName : Str} {modStr : String}
     {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
+    {exposeAll : Bool} {exposed : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
     (hstr : strToUTF8? modName = some modStr)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (hrun : (Twin.Body.Kernel.parse.views.Input.enter_module_view s modIdx modName imports partialAxioms).eval
-      (Twin.Body.Kernel.parse.views.Input.enter_module_view s modIdx modName imports partialAxioms).entry q =
+    (hrun : (Twin.Body.Kernel.parse.views.Input.enter_module_view s modIdx modName imports partialAxioms exposeAll exposed).eval
+      (Twin.Body.Kernel.parse.views.Input.enter_module_view s modIdx modName imports partialAxioms exposeAll exposed).entry q =
         .ok ((r, s'), rest)) :
     ArenasExtend s s' ∧ ArenasExtend s' s ∧
     (r = .Ok () →
@@ -6267,13 +6323,14 @@ theorem enter_root_view_twin_sim {blake3 : List UInt8 → Model.Digest}
     {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {modName : Str} {modStr : String}
     {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
+    {exposeAll : Bool} {exposed : Slice U32}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     (hrep : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
     (hinv : Model.KM.Inv k)
     (hstr : strToUTF8? modName = some modStr)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (hrun : (Twin.Body.Kernel.parse.views.Input.enter_root_view s modIdx modName imports partialAxioms).eval
-      (Twin.Body.Kernel.parse.views.Input.enter_root_view s modIdx modName imports partialAxioms).entry q =
+    (hrun : (Twin.Body.Kernel.parse.views.Input.enter_root_view s modIdx modName imports partialAxioms exposeAll exposed).eval
+      (Twin.Body.Kernel.parse.views.Input.enter_root_view s modIdx modName imports partialAxioms exposeAll exposed).entry q =
         .ok ((r, s'), rest)) :
     ∃ k' g' axioms,
       ArenasExtend s s' ∧ ArenasExtend s' s ∧

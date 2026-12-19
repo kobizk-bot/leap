@@ -129,6 +129,8 @@ public theorem strM_fits : ("M" : String).toUTF8.size ≤ Usize.max := by
   toolchain := witnessToolchainArr
   imports := Slice.from List.nil (by simp)
   partial_axioms := Slice.from List.nil (by simp)
+  expose_all := true
+  expose_private_of := Slice.from List.nil (by simp)
 
 @[expose] public def witnessBytesU8 : List U8 :=
   parse.artifact.wire.MAGIC.val ++

@@ -5963,7 +5963,7 @@ private theorem repViews_publish_open
       k1.ownerOf fam = none →
       ∃ disp key dEq, DenotesName s1 disp `Eq ∧ DenotesName s1 key eqName ∧
         parse.views.Input.visible_constant s1 disp = .ok key ∧
-        g1.rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+        g1.rows key = some dEq ∧ NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧
         s1.views.visible key = .ok true ∧
         (key ≠ disp → lookupModU32 s1.views.copy_of key = .ok (some disp)))
     (hRootEqCand : s1.root = true → ∀ disp key,
@@ -7086,7 +7086,7 @@ theorem commit_outer_publication_sim
       k1.ownerOf fam = none →
       ∃ disp key dEq, DenotesName s1 disp `Eq ∧ DenotesName s1 key eqName ∧
         parse.views.Input.visible_constant s1 disp = .ok key ∧
-        g1.rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+        g1.rows key = some dEq ∧ NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧
         s1.views.visible key = .ok true ∧
         (key ≠ disp → lookupModU32 s1.views.copy_of key = .ok (some disp)))
     (hRootEqCand : s1.root = true → ∀ disp key,

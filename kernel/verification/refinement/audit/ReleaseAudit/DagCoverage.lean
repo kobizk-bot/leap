@@ -9,7 +9,7 @@ entries, and the stateless exempt entry `.snapshotPath`. -/
 def modeledEntriesM6 : List AbiEntry :=
   .snapshotPath ::
     (modeledEntries ++
-      [.inputNewRoot, .nameNativeModule, .enterRootView,
+      [.inputNewRoot, .nameNativeModule, .registerUnexposedDefs, .enterRootView,
        .beginModuleArtifact, .commitModuleArtifact, .rollbackModuleArtifact,
        .importModuleArtifact, .snapshotWriteBootstrap,
        .snapshotLoadBootstrapMapped, .snapshotLoadBootstrapMappedRoot,
@@ -61,14 +61,15 @@ theorem inventoryModeledM6_iff (b : BuildIdentity) :
       cases e <;> simp at hmem
       · exact ⟨.newRoot (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
       · exact ⟨.nameNativeModule 0 0#u32 "", rfl⟩
-      · exact ⟨.enterRootView 0 0#u32 "" ([]) ([]), rfl⟩
+      · exact ⟨.registerUnexposedDefs 0 0#u32 [], rfl⟩
+      · exact ⟨.enterRootView 0 0#u32 "" [] [] true [], rfl⟩
       · exact ⟨.beginModuleArtifact 0
-          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [] }, rfl⟩
+          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [], exposeAll := true, exposePrivateOf := [] }, rfl⟩
       · exact ⟨.commitModuleArtifact 0 0
-          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [] } .source, rfl⟩
+          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [], exposeAll := true, exposePrivateOf := [] } .source, rfl⟩
       · exact ⟨.rollbackModuleArtifact 0 0, rfl⟩
       · exact ⟨.importModuleArtifact 0
-          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [] }
+          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [], exposeAll := true, exposePrivateOf := [] }
           ([]) (Vector.replicate 32 0), rfl⟩
       · exact ⟨.writeBootstrap 0 "" ([]) (Vector.replicate 32 0), rfl⟩
       · exact ⟨.loadBootstrapMapped ([]) ([]) (Vector.replicate 32 0) (.mkUsize ⟨1#usize, by decide⟩), rfl⟩

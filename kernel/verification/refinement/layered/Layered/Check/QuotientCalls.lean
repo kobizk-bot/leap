@@ -1,3 +1,4 @@
+import Layered.Check.KnownResolutions
 import LeapRefinement.Models.Host
 import LeapRefinement.Levels.Universe
 
@@ -346,9 +347,8 @@ noncomputable def quotientDeclareAt
                     else _root_.Aeneas.Std.Result.ok (Sum.inl input6)
                   match s4 with
                   | Sum.inl input7 =>
-                    let (r4, t) ←
-                      builtins.validate input7.t input7.env
-                        synthetic.Context.LIVE d
+                    let live ← parse.views.Input.live_context input7
+                    let (r4, t) ← builtins.validate input7.t input7.env live d
                     match r4 with
                     | core.result.Result.Ok _ =>
                       parse.Input.insert_decl { input7 with t } d
@@ -914,7 +914,7 @@ theorem quotient_declare_calls {cfg : limits.Config} {inp out : parse.Input} {d 
     (∀ c, ctor = some c → parse.views.Input.check_dependency_visibility atEq c = Result.ok (.Ok ())) ∧
     quotient.check_primitive cfg atEq d kind quot mk (some eq) = Result.ok (.Ok (), checked) ∧
     (kind ≠ toStr "type" → parse.views.Input.check_quotient_member checked quot kind display = Result.ok (.Ok ())) ∧
-    builtins.validate checked.t checked.env synthetic.Context.LIVE d = Result.ok (.Ok (), t) ∧
+    builtins.validate checked.t checked.env (liveContext checked.views.current_opaque) d = Result.ok (.Ok (), t) ∧
     parse.Input.insert_decl_arc {checked with t} d = Result.ok (.Ok (), out) := by
   unfold quotientDeclareAt at call
   obtain ⟨r, closed, call⟩ := bind_eq_ok call
@@ -993,6 +993,7 @@ theorem quotient_declare_calls {cfg : limits.Config} {inp out : parse.Input} {d 
       (enabled := decide (¬decide (kind = toStr "type") = true))
       (test := parse.views.Input.check_quotient_member checked quot kind display) gate with ⟨rfl, member⟩ | ⟨_, rfl⟩
     case inr => cases (Prod.mk.inj (Result.ok_injective call)).1
+    rw [input_live_context, bind_ok] at call
     obtain ⟨⟨rv, t⟩, validate, call⟩ := bind_eq_ok call
     cases rv with
     | Err _ => cases (Prod.mk.inj (Result.ok_injective call)).1
@@ -1137,7 +1138,7 @@ theorem quotient_declare_nonroot_calls {cfg : limits.Config} {inp out : parse.In
     quotient.check_primitive cfg {inp with env := eC} d kind quot mk (some eq) = Result.ok (.Ok (), checked) ∧
     (kind ≠ toStr "type" → storage.packed.OwnerMap.owner checked.views.owners quot = Result.ok checked.views.current ∧
       parse.views.Input.quotient_member checked quot kind d.name = Result.ok none) ∧
-    builtins.validate checked.t checked.env synthetic.Context.LIVE d = Result.ok (.Ok (), t) ∧
+    builtins.validate checked.t checked.env (liveContext checked.views.current_opaque) d = Result.ok (.Ok (), t) ∧
     parse.Input.insert_decl_arc {checked with t} d = Result.ok (.Ok (), out) := by
   obtain ⟨spelling, display, first, quot, selected, mk, atMk, eq, atEq, oc, checked, t,
     closed, primName, route, named, family, nameMk, qvis, mvis, nameEq, eqvis, firstCtor,

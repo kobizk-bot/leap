@@ -58,7 +58,8 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
       ∀ rows, EnvOK t inp.env ctx rows → result.val < arenaLen t.u.levels →
       (∀ i ∈ sliceRest iter.fst, DeclFacts t inp.env i.d) →
       inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
-      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧
+      (ContextProgress inp' inp ∧ inp'.context.«opaque» = inp.context.«opaque») ∧
+      inp'.env.names = inp.env.names ∧
       inp'.env.name_map = inp.env.name_map ∧ inp'.env.name_keys = inp.env.name_keys ∧
       inp'.env.name_intern = inp.env.name_intern ∧
       ∃ ds, List.Forall₂ (NestedIndRow i0 recursive names.val result)
@@ -81,7 +82,7 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
     have hz : (sliceRest iter.fst).zip (sliceRest iter.snd) = [] := by
       rcases hemp with he | he <;> rw [he] <;> simp
     rw [hz]
-    exact ⟨rfl, ContextProgress.refl _, rfl, rfl, rfl, rfl, [], .nil, (fun _ _ h => h), hE, fun h _ => h⟩
+    exact ⟨rfl, ⟨ContextProgress.refl _, rfl⟩, rfl, rfl, rfl, rfl, [], .nil, (fun _ _ h => h), hE, fun h _ => h⟩
   · simp only at h1
     obtain ⟨d, hd, h2⟩ := bind_eq_ok h1
     obtain ⟨v, hv, h3⟩ := bind_eq_ok h2
@@ -124,7 +125,7 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
       (fun i hi => by
         obtain ⟨h1', h2', h3'⟩ := hfs i (List.mem_cons_of_mem _ hi)
         exact ⟨h1', fun text hc ht => h2' text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h3'⟩)
-    refine ⟨by rw [hinp, stepRecord], hprogress.trans stepProgress, by rw [hn2]; exact hnames, by rw [hm2]; exact hmap, by rw [hk2]; exact hkeys,
+    refine ⟨by rw [hinp, stepRecord], ⟨hprogress.1.trans stepProgress, hprogress.2.trans (insert_decl_visibility hins)⟩, by rw [hn2]; exact hnames, by rw [hm2]; exact hmap, by rw [hk2]; exact hkeys,
       by rw [hi3]; exact hint, _ :: ds, by rw [hfst, hsnd, List.zip_cons_cons]; exact .cons hrowd hds,
       fun n d hn => ?_, hE2,
       fun hEc hLc => hcontinue (insert_decl_envOK_context hins hrow hEc hLc) (hLc.insert henv hrow)⟩
@@ -143,7 +144,8 @@ theorem declare_inductives_ok {ctx : synthetic.Context} {t : term.Terms} {inp in
     (hE : EnvOK t inp.env ctx rows) (hres : result.val < arenaLen t.u.levels) (hi0 : inds.val[0]? = some i0)
     (hfs : ∀ i ∈ inds.val, DeclFacts t inp.env i.d) :
     inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
-      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧
+      (ContextProgress inp' inp ∧ inp'.context.«opaque» = inp.context.«opaque») ∧
+      inp'.env.names = inp.env.names ∧
       inp'.env.name_map = inp.env.name_map ∧ inp'.env.name_keys = inp.env.name_keys ∧
       inp'.env.name_intern = inp.env.name_intern ∧
       ∃ ds, List.Forall₂ (NestedIndRow i0 recursive (inds.val.map (·.d.name)) result)
@@ -713,7 +715,7 @@ theorem generate_nested_tail_ok {cfg : limits.Config}
         (ctors.val.foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) := by
-  obtain ⟨h5, hp5, hn5, hm5, hk5, hi5, ds, hds, hSub5, hE5, hE5own⟩ :=
+  obtain ⟨h5, ⟨hp5, _⟩, hn5, hm5, hk5, hi5, ds, hds, hSub5, hE5, hE5own⟩ :=
     declare_inductives_ok hdi hE4 hres hi0 hfs
   let rows5 := ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
     Function.update r d.name (some d)) rows
@@ -755,7 +757,7 @@ theorem generate_nested_tail_ok {cfg : limits.Config}
     refine ⟨⟨⟨raw, hr.mono hN7.cells, hz⟩, ?_, ?_⟩, hfields⟩
     · simpa only [hn7] using hsafe
     · simpa only [hn7] using hname
-  obtain ⟨h8, hp8, hn8, hm8, hk8, hi8, hSub8, hE8, hE8own⟩ := declare_constructors_ok hdc hE7 hCtors7
+  obtain ⟨h8, ⟨hp8, _⟩, hn8, hm8, hk8, hi8, hSub8, hE8, hE8own⟩ := declare_constructors_ok hdc hE7 hCtors7
   let rows8 := ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
     Function.update r c.d.name (some (ctorRow i0.params c))) rows5
   have hRows7 : ∀ d ∈ (alloc.vec.Vec.deref restored).val, RowOK input7.t input7.env d := by

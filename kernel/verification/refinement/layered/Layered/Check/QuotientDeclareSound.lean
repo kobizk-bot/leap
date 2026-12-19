@@ -33,10 +33,11 @@ private theorem quotient_name_of {x : Str}
   rcases hx with rfl | rfl | rfl | rfl <;> simp
 
 /-- `Checker::new` over a term store and environment, without overlays. -/
-private theorem checker_new_fields {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
+private theorem checker_new_fields {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {ck : check.Checker}
-    (h : check.Checker.new cfg t ev synthetic.Context.LIVE s params = Result.ok ck) :
-    ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = synthetic.Context.LIVE ∧
+    (h : check.Checker.new cfg t ev (liveContext mask) s params = Result.ok ck) :
+    ck.en.t = t ∧ ck.en.env = ev ∧ ck.en.context = liveContext mask ∧
       KnownOK ev synthetic.Context.LIVE ck.en.known ∧
       nbe.Known.new ev synthetic.Context.LIVE = Result.ok ck.en.known ∧
       ck.en.packed.val = [] ∧ ck.en.extra.val = [] ∧
@@ -54,10 +55,11 @@ private theorem checker_new_fields {cfg : limits.Config} {t : term.Terms} {ev : 
   exact ⟨ht, hev, hctx, knownOK_live hkn, hkn, hn, hm, hl, hKey, hKeep, hClear⟩
 
 /-- The private checker of a quotient primitive starts with no native verdicts. -/
-private theorem checker_new_default_native {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
+private theorem checker_new_default_native {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
     (hs : nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s)
-    (h : check.Checker.new cfg t ev synthetic.Context.LIVE s params = Result.ok ck) :
+    (h : check.Checker.new cfg t ev (liveContext mask) s params = Result.ok ck) :
     ck.en.s.native.contents.entries = [] := by
   obtain ⟨_, _, _, _, _, _, _, _, _, keep, clear⟩ := checker_new_fields h
   by_cases same : s.verdict_known = ck.en.known
@@ -442,7 +444,7 @@ private theorem quotient_declare_eq_finish {cfg : limits.Config}
         let (t3, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t2
         let s4 ← nbe.Store.Insts.CoreDefaultDefault.default
         let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 info.params
-        let eqcheck ← check.Checker.new cfg t3 e3 synthetic.Context.LIVE s4 v1
+        let eqcheck ← check.Checker.new cfg t3 e3 (liveContext inp.views.current_opaque) s4 v1
         let (r2, eqcheck1) ← quotient.check_eq eqcheck eq eu info constructor
         let (t4, _) ← eqcheck1.into_parts
         match r2 with
@@ -488,7 +490,7 @@ private theorem quotient_declare_eq_finish {cfg : limits.Config}
         DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
         EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
         nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
-        ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
+        ck6.en.env = e3 ∧ ck6.en.context = liveContext inp.views.current_opaque ∧
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
         TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
@@ -514,11 +516,13 @@ private theorem quotient_declare_eq_finish {cfg : limits.Config}
   cases good
   have gate : eqGate = .inl (t₄, some eq) := (Result.ok_injective next).symm
   rw [gate] at cont
+  unfold QDecl.final at cont
+  rw [input_live_context, bind_ok] at cont
   change (do
     let (t5, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t₄
     let st ← nbe.Store.Insts.CoreDefaultDefault.default
     let ps ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-    let ck ← check.Checker.new cfg t5 e3 synthetic.Context.LIVE st ps
+    let ck ← check.Checker.new cfg t5 e3 (liveContext inp.views.current_opaque) st ps
     let eqKey ← lift (core.option.Option.unwrap_or (some eq) 0#u32)
     let (verdict, checked) ← quotient.check_quotient_type ck d kind quot mk eqKey u v
     let (t6, _) ← check.Checker.into_parts checked
@@ -594,7 +598,7 @@ private theorem quotient_declare_eq_finish {cfg : limits.Config}
   have defs6 := congrArg check.Checker.en def6
   change ck6.en = { ck.en with t := t6Start, locals := locals6, local_binders := binders6 } at defs6
   have sameEnv : ck6.en.env = e3 := by rw [defs6]; exact evEq
-  have sameCtx : ck6.en.context = synthetic.Context.LIVE := by rw [defs6]; exact ctxEq
+  have sameCtx : ck6.en.context = liveContext inp.views.current_opaque := by rw [defs6]; exact ctxEq
   have sameKnown : ck6.en.known = ck.en.known := by rw [defs6]
   have pack6 : ck6.en.packed.val = [] := by rw [defs6]; exact packEmpty
   have extra6 : ck6.en.extra.val = [] := by rw [defs6]; exact extraEmpty
@@ -727,7 +731,7 @@ private theorem quotient_declare_eq_tail {cfg : limits.Config}
         DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
         EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
         nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
-        ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
+        ck6.en.env = e3 ∧ ck6.en.context = liveContext inp.views.current_opaque ∧
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
         TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
@@ -820,6 +824,7 @@ private theorem quotient_declare_eq_tail {cfg : limits.Config}
     obtain ⟨_, _, fail⟩ := bind_eq_ok next
     exact (rejects (Result.ok_injective fail).symm).elim
   rw [ite_eq_right_of_eq_false _ _ (eq_false partialCtor)] at next
+  simp only [input_live_context, bind_ok] at next
   exact quotient_declare_eq_finish hlw family nameMk nameEq qname startEnv hE3 requiredQ requiredMk
     keeps safe absent namesOut mapOut keysOut package termsOut closed hEOut len readP scope₁ store₁
     wf₁ inst₁ levels₁ levelU levelV cont rejects eqGet infoKind nParams nIndices badParams badCtors
@@ -902,7 +907,7 @@ private theorem quotient_declare_primitive_tail {cfg : limits.Config}
         DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
         EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
         nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
-        ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
+        ck6.en.env = e3 ∧ ck6.en.context = liveContext inp.views.current_opaque ∧
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
         TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
@@ -1002,7 +1007,7 @@ theorem quotient_declare_sound {cfg : limits.Config} {inp inp' : parse.Input} {d
         DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
         EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
         nbe.Known.new e3 synthetic.Context.LIVE = Result.ok ck6.en.known ∧
-        ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
+        ck6.en.env = e3 ∧ ck6.en.context = liveContext inp.views.current_opaque ∧
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
         TermArenasExtend inp.t.scope ck6.en.t.scope ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧

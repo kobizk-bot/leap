@@ -104,7 +104,7 @@ inductive AbiEntry where
   | inputNew | strName | numName | level | node | declare | flush
   | checkpoint | commitCheckpoint | rollback
   | whnfUnder | inferUnder | isDefEqUnder
-  | inputNewRoot | nameNativeModule
+  | inputNewRoot | nameNativeModule | registerUnexposedDefs
   | enterRootView | visibleConstant | declarationName | declared | displayName
   | repeated | viewGeneration
   | beginModuleArtifact | commitModuleArtifact | rollbackModuleArtifact | importModuleArtifact

@@ -25,6 +25,7 @@ level	parse.Input.level	modeled
 nameCount	parse.Input.name_count	modeled
 nameKey	parse.Input.name_key	modeled
 nameNativeModule	parse.views.Input.name_native_module	modeled
+registerUnexposedDefs	parse.views.Input.register_unexposed_defs	modeled
 nameText	parse.Input.name_text	modeled
 node	parse.Input.node	modeled
 numName	parse.Input.num_name	modeled

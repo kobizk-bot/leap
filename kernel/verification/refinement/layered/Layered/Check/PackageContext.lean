@@ -170,10 +170,10 @@ private theorem refresh_context_capture {inp out : parse.Input} {force : Bool}
     (h : parse.views.Input.refresh_context inp force = Result.ok out) :
     ∃ names, SpellingNames inp names ∧
       ((force = false ∧ out = inp ∧ synthetic.Context.resolves_as inp.context names = Result.ok true) ∨
-       ∃ gen ctx, synthetic.Context.new gen names = Result.ok ctx ∧
+       ∃ gen ctx, synthetic.Context.new gen names (if force then inp.views.current_opaque else inp.context.«opaque») = Result.ok ctx ∧
          out = { inp with context := alloc.sync.Arc.new ctx, generations := gen }) := by
   unfold parse.views.Input.refresh_context at h
-  simp only [lift, bind_ok, alloc.sync.Arc.deref] at h
+  simp only [lift, bind_ok, refreshed_mask_eq, alloc.sync.Arc.deref] at h
   peel h as ⟨it, hit⟩
   peel h as ⟨iter, hiter⟩
   peel h as ⟨names, hloop⟩
@@ -200,23 +200,23 @@ private theorem refresh_context_capture {inp out : parse.Input} {force : Bool}
     peel h as ⟨ctx, hctx⟩
     exact .inr ⟨gen, ctx, hctx, (Result.ok_injective h).symm⟩
 
-private theorem fresh_cached {inp : parse.Input} {gen : U64} {ctx : synthetic.Context} {names}
-    (slots : SpellingNames inp names) (hc : synthetic.Context.new gen names = Result.ok ctx) :
+private theorem fresh_cached {inp : parse.Input} {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} {gen : U64} {ctx : synthetic.Context} {names}
+    (slots : SpellingNames inp names) (hc : synthetic.Context.new gen names mask = Result.ok ctx) :
     let out := { inp with context := alloc.sync.Arc.new ctx, generations := gen }
     ContextBuilt out ∧ CachedContextOK out := by
-  have fields : ctx.generation = gen ∧ ctx.names = names := by
+  have fields : ctx.generation = gen ∧ ctx.names = names ∧ ctx.«opaque» = mask := by
     unfold synthetic.Context.new at hc
     obtain ⟨_, _, hc⟩ := bind_eq_ok hc
     cases Result.ok_injective hc
-    exact ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl⟩
   intro out
   have built : ContextBuilt out := by
-    change synthetic.Context.new ctx.generation ctx.names = Result.ok ctx ∧ ctx.generation.val ≤ gen.val
-    rw [fields.1, fields.2]
+    change synthetic.Context.new ctx.generation ctx.names ctx.«opaque» = Result.ok ctx ∧ ctx.generation.val ≤ gen.val
+    rw [fields.1, fields.2.1, fields.2.2]
     exact ⟨hc, le_refl _⟩
   refine ⟨built, cached_of_spelling_slots built ?_⟩
   change SpellingNames out ctx.names
-  rw [fields.2]
+  rw [fields.2.1]
   exact slots
 
 /-- `refresh_context` (`parse/views.rs`) changes only the context and the generation counter, never
@@ -245,7 +245,7 @@ theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
     (hgen : inp.context.generation.val ≤ inp.generations.val)
     (h : parse.views.Input.refresh_context inp force = Result.ok out) : CachedContextOK out := by
   unfold parse.views.Input.refresh_context at h
-  simp only [lift, bind_ok, core.slice.Slice.iter,
+  simp only [lift, bind_ok, refreshed_mask_eq, core.slice.Slice.iter,
     core.iter.traits.iterator.Iterator.enumerate.trait_default,
     core.iter.traits.iterator.Iterator.enumerate.default] at h
   obtain ⟨names, hnames, h⟩ := bind_eq_ok h
@@ -257,7 +257,8 @@ theorem refresh_context_cached_of_wf {inp out : parse.Input} {force : Bool}
     · simp [sliceRest, Array.val_to_slice, synthetic.SPELLINGS.property]
     · intro k text htext
       simpa [sliceRest, Array.val_to_slice] using htext
-  have fresh {gen : U64} {ctx : synthetic.Context} (hc : synthetic.Context.new gen names = Result.ok ctx) :
+  have fresh {gen : U64} {ctx : synthetic.Context} {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+      (hc : synthetic.Context.new gen names mask = Result.ok ctx) :
       CachedContextOK { inp with context := alloc.sync.Arc.new ctx, generations := gen } := by
     have known := knownResolutions_of_context_new (ev := inp.env) hc
     obtain ⟨_, _, hc⟩ := bind_eq_ok hc
@@ -316,6 +317,27 @@ theorem insert_decl_context_frame {inp out : parse.Input} {d : env.Decl}
         rw [environment]
         exact hr
 
+
+/-- A spelling refresh within a checking view carries the same body visibility. -/
+theorem refresh_context_visibility {inp out : parse.Input}
+    (h : parse.views.Input.refresh_context inp false = .ok out) :
+    out.context.«opaque» = inp.context.«opaque» := by
+  obtain ⟨_, _, ⟨_, eq, _⟩ | ⟨gen, ctx, made, eq⟩⟩ := refresh_context_capture h
+  · rw [eq]
+  rw [eq]
+  unfold synthetic.Context.new at made
+  obtain ⟨_, _, made⟩ := bind_eq_ok made
+  cases Result.ok_injective made
+  rfl
+
+/-- Installing a declaration may refresh spellings but preserves visibility. -/
+theorem insert_decl_visibility {inp out : parse.Input} {d : env.Decl}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.insert_decl inp d = Result.ok (r, out)) :
+    out.context.«opaque» = inp.context.«opaque» := by
+  rcases (insert_decl_context_frame h).2.2 with ⟨eq, _⟩ | fresh
+  · rw [eq]
+  exact refresh_context_visibility fresh
 
 theorem insert_decl_frame {inp out : parse.Input} {d : env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}

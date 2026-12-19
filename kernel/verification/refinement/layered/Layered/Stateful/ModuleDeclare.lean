@@ -4318,8 +4318,12 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
         have hEqKey : hEq = eqKey := DenotesName.inj checkedRep.packed.keys.keys
           (checkedRep.packed.envRows.names hEq dEq hdEq ▸ hdenEq.name) (hrEqName ▸ eqDenoted)
         subst hEq
-        have hnoAx : dEq.kind ≠ .Axiom := fun hk => by
-          have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
+        have hnoAx : NotAxiomOrDefinition dEq.kind := by
+          constructor
+          · intro hk
+            have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
+          · intro value hints hk
+            have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
         have hnoOp : dEq.kind ≠ .Opaque := fun hk => by
           have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
         have hcoEq : eqKey ≠ eqDisp → lookupModU32 checked.views.copy_of eqKey = .ok (some eqDisp) := by
@@ -6717,7 +6721,7 @@ private theorem registered_rootQuotEqTether
           k'.ownerOf fam = k'.view.map (·.module) →
           ∃ disp key dEq, DenotesName out disp `Eq ∧ DenotesName out key eqName ∧
             parse.views.Input.visible_constant out disp = .ok key ∧
-            rows' key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+            rows' key = some dEq ∧ NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧
             out.views.visible key = .ok true ∧
             (key ≠ disp → lookupModU32 out.views.copy_of key = .ok (some disp)) := by
   intro entry k' hr fam eqName ⟨model, hmem, hnm, hkind⟩ hown

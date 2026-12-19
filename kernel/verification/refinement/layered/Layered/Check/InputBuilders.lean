@@ -113,8 +113,9 @@ private theorem synthetic_resolve_repeat_none {ev : env.Environment} {ctx : synt
     exact array_repeat_none_index h
 
 private theorem synthetic_resolve_eq_context_new_call {ev : env.Environment}
-    {gen : U64} {names : Array (Option U32) spellingSlotCount} {k0 : nbe.Known} {text : Str} :
-    synthetic.resolve ev { generation := gen, names := names, known := k0, live := false } text =
+    {gen : U64} {names : Array (Option U32) spellingSlotCount} {k0 : nbe.Known} {text : Str}
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} :
+    synthetic.resolve ev { generation := gen, names := names, known := k0, live := false, «opaque» := mask } text =
     synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call names text := by
   unfold synthetic.resolve
     synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
@@ -123,7 +124,8 @@ private theorem synthetic_resolve_eq_context_new_call {ev : env.Environment}
 
 theorem knownOK_of_context_new {ev : env.Environment} {gen : U64}
     {names : Array (Option U32) spellingSlotCount} {c : synthetic.Context}
-    (hc : synthetic.Context.new gen names = Result.ok c) :
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hc : synthetic.Context.new gen names mask = Result.ok c) :
     c.live = false ∧ c.generation = gen ∧ c.names = names ∧ KnownOK ev c c.known ∧
     synthetic.resolve ev c nbe.EAGER_REDUCE_NAME = Result.ok c.known.eager_reduce ∧
     synthetic.resolve ev c (toStr "And") = Result.ok c.known.and := by

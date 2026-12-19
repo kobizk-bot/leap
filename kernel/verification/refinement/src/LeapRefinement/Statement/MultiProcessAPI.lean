@@ -83,6 +83,8 @@ structure AbiModuleArg where
   toolchain : Model.Digest
   imports : List (U32 × Model.Digest)
   partialAxioms : List (U32 × U32)
+  exposeAll : Bool
+  exposePrivateOf : List U32
 
 /-- Public kernel call alphabet for multi-process builds, extending single-session `Call` with
 modules, root views, saved-image snapshots, freeze/thaw, and checker pools. -/
@@ -90,8 +92,9 @@ inductive Call where
   | session (c : Leap.Statement.Call)
   | newRoot (threads : NonZeroUsize)
   | nameNativeModule (iid : InputId) (modIdx : U32) («name» : String)
+  | registerUnexposedDefs (iid : InputId) (modIdx : U32) (names : List U32)
   | enterRootView (iid : InputId) (modIdx : U32) («name» : String)
-      (imports : List U32) (partialAxioms : List (U32 × U32))
+      (imports : List U32) (partialAxioms : List (U32 × U32)) (exposeAll : Bool) (exposePrivateOf : List U32)
   | beginModuleArtifact (iid : InputId) (arg : AbiModuleArg)
   | commitModuleArtifact (iid : InputId) (cp : ModuleTokenId)
       (arg : AbiModuleArg) (prov : Model.Provenance)
@@ -115,6 +118,7 @@ abbrev CallReturn : Call → Type
   | .session c => Leap.Statement.CallReturn c
   | .newRoot _ => InputId
   | .nameNativeModule .. => core.result.Result Unit KernelError
+  | .registerUnexposedDefs .. => core.result.Result Unit KernelError
   | .enterRootView .. => core.result.Result Unit KernelError
   | .beginModuleArtifact .. => core.result.Result ModuleTokenId KernelError
   | .commitModuleArtifact .. => core.result.Result (List UInt8 × Model.Digest) KernelError
@@ -142,6 +146,7 @@ def Call.entry : Call → AbiEntry
   | .session c => c.entry
   | .newRoot _ => .inputNewRoot
   | .nameNativeModule .. => .nameNativeModule
+  | .registerUnexposedDefs .. => .registerUnexposedDefs
   | .enterRootView .. => .enterRootView
   | .beginModuleArtifact .. => .beginModuleArtifact
   | .commitModuleArtifact .. => .commitModuleArtifact
@@ -185,13 +190,15 @@ def abiSections (sections : List (U32 × Model.Digest)) (h : sections.length ≤
 def AbiModuleArg.AtABI (arg : AbiModuleArg) (raw : parse.artifact.Module) : Prop :=
   ∃ (hn : arg.name.toUTF8.size ≤ Usize.max)
     (hi : arg.imports.length ≤ Usize.max)
-    (hm : arg.partialAxioms.length ≤ Usize.max),
+    (hm : arg.partialAxioms.length ≤ Usize.max) (hp : arg.exposePrivateOf.length ≤ Usize.max),
     raw = {
       index := arg.index
       «name» := stringToStr arg.name hn
       toolchain := abiDigest arg.toolchain
       imports := abiSlice (arg.imports.map fun (i, d) => ⟨i, abiDigest d⟩) (by simpa using hi)
       partial_axioms := abiSlice arg.partialAxioms hm
+      expose_all := arg.exposeAll
+      expose_private_of := abiSlice arg.exposePrivateOf hp
     }
 
 /-! ### Per-process host state and handle-table updates -/
@@ -307,7 +314,7 @@ def receiverAccess : Call → ReceiverAccess
   | .newRoot _ | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. | .thaw ..
   | .checkerPool _ | .cloneCheckers _ => .none
   | .writeBootstrap iid .. => .shared iid
-  | .nameNativeModule iid .. | .enterRootView iid .. | .beginModuleArtifact iid _
+  | .nameNativeModule iid .. | .registerUnexposedDefs iid .. | .enterRootView iid .. | .beginModuleArtifact iid _
   | .commitModuleArtifact iid .. | .rollbackModuleArtifact iid _ | .importModuleArtifact iid ..
   | .freeze iid | .bindCheckers iid _ => .exclusive iid
 
@@ -331,7 +338,7 @@ def Call.targetInput : Call → Option InputId
   | .session c => Leap.Statement.Call.targetInput c
   | .newRoot _ | .loadBootstrapMapped .. | .loadBootstrapMappedRoot .. | .thaw ..
   | .checkerPool _ | .cloneCheckers _ => none
-  | .nameNativeModule iid .. | .enterRootView iid .. | .beginModuleArtifact iid _
+  | .nameNativeModule iid .. | .registerUnexposedDefs iid .. | .enterRootView iid .. | .beginModuleArtifact iid _
   | .commitModuleArtifact iid .. | .rollbackModuleArtifact iid _ | .importModuleArtifact iid ..
   | .writeBootstrap iid .. | .freeze iid | .bindCheckers iid _ => some iid
 
