@@ -1298,12 +1298,21 @@ mod tests {
         drop(existing);
         assert!(SnapshotFiles::complete(&root.join("existing"), "existing").unwrap());
 
+        // A process another test spawns or forks holds a copy of each descriptor open in this one, and so the lock on its
+        // file, until its exec or exit closes it, also after this test dropped its own: the locks the test takes wait, and
+        // those it releases it unlocks first.
+        let wait_free = |path: &Path| {
+            let file = open_lock(path).unwrap();
+            lock(&file, libc::LOCK_EX).unwrap();
+            file.unlock().unwrap();
+        };
+
         // Hold every maker slot in `root`.
         let slots = maker_slot_count().unwrap();
         let held_slots: Vec<File> = (0..slots)
             .map(|slot| {
                 let f = open_lock(&root.join(format!(".make-{slot}"))).unwrap();
-                lock(&f, libc::LOCK_EX | libc::LOCK_NB).unwrap();
+                lock(&f, libc::LOCK_EX).unwrap();
                 f
             })
             .collect();
@@ -1320,7 +1329,10 @@ mod tests {
 
         // Releasing slots allows non-blocking acquire + publication to proceed while holding the exclusive
         // lease continuously until preparation finishes (blocking concurrent shared probes in between).
+        for slot in &held_slots { slot.unlock().unwrap(); }
         drop(held_slots);
+        // The locks the skipped acquire took and dropped, which a copy of their descriptors may still hold.
+        for name in [".lock", "optional-new.build", "optional-new.lease"] { wait_free(&root.join(name)); }
         let mut acquired = Lease::try_in_project_nonblocking(root, "optional-new", single_keep)
             .unwrap()
             .expect("free maker slot must allow nonblocking acquire");

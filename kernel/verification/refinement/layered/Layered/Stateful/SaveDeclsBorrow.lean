@@ -5869,7 +5869,7 @@ private theorem recursor_rules_preserve_types_twin_phys {own : Option InputId} {
                 exact h l (by rwa [← hclsSliceEq])
               have hiargs3 : ∀ a ∈ argSlice.val, a.val < termLen c3.en.t.scope := fun a ha => by
                 rw [hargSliceEq] at ha
-                obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left argsRead ha
+                obtain ⟨_, _, den⟩ := List.Forall₂.mem_left argsRead ha
                 exact rawTermDenotes_lt p03.phys.1.terms.store.terms.store den
               have hrules0 : ∀ rule ∈ sliceRest it0, rule.rhs.val < termLen c3.en.t.scope := by
                 unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter

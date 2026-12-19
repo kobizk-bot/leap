@@ -6681,7 +6681,7 @@ fn has_stateful_linters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> bool {
     arr.borrow().as_array().is_some_and(|a| a.len() > 0)
 }
 
-struct PreparedFrontendLinters {
+pub(crate) struct PreparedFrontendLinters {
     stx: Obj<lean_rt::views::Syntax>,
     trees: Obj<lean_rt::view::Array<lean_rt::views::InfoTree>>,
     lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>>,
@@ -6939,7 +6939,7 @@ impl<C: Core> Elab<C> {
 
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
-        let r = self.lean_meta_frontend_linters_with_trees(stx).map(|_| ());
+        let r = self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx, false)).map(|_| ());
         self.clear_linted_trees();
         r
     }
@@ -6961,12 +6961,20 @@ impl<C: Core> Elab<C> {
         &mut self,
         stx: &crate::syntax::Syntax,
     ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
-        self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx))
+        self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx, true))
+    }
+
+    pub(crate) fn lean_meta_frontend_linters_for_driver(
+        &mut self,
+        stx: &crate::syntax::Syntax,
+    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
+        self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx, false))
     }
 
     fn prepare_frontend_linters(
         &mut self,
         stx: &crate::syntax::Syntax,
+        keep_trees: bool,
     ) -> R<Option<PreparedFrontendLinters>> {
         // The frontend's trees stay the elaborator's; the conversion reads them while the elaborator is the runtime's.
         let (trees, holes) = (std::mem::take(&mut self.info.trees), std::mem::take(&mut self.info.assignment));
@@ -6989,7 +6997,7 @@ impl<C: Core> Elab<C> {
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
             let array = info::tree_array(&trees);
-            let kept_trees = info::substitute_lazy(trees, &lazy);
+            let kept_trees = if keep_trees { info::substitute_lazy(trees, &lazy) } else { Vec::new() };
             let lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>> =
                 Obj::array_of(lazy.into_iter().map(|(id, t)| Obj::pair(id, t)));
             let stx = syntax::to_lean_cached(&mut meta.rt.host, stx);
@@ -7000,6 +7008,22 @@ impl<C: Core> Elab<C> {
             Ok(p) => Ok(Some(p)),
             Err(message) => err(message),
         }
+    }
+
+    pub(crate) fn prepare_frontend_linters_for_driver(
+        &mut self,
+        stx: &crate::syntax::Syntax,
+    ) -> R<Option<PreparedFrontendLinters>> {
+        self.prepare_frontend_linters(stx, false)
+    }
+
+    pub(crate) fn run_prepared_frontend_linters_sync(
+        &mut self,
+        prepared: PreparedFrontendLinters,
+    ) -> R<()> {
+        self.with_command_aux_names(|me| {
+            me.run_prepared_frontend_linters(prepared.stx, prepared.trees, prepared.lazy, false, true)
+        })
     }
 
     fn run_prepared_frontend_linters(
@@ -7043,8 +7067,9 @@ impl<C: Core> Elab<C> {
     fn lean_meta_frontend_linters_with_trees_inner(
         &mut self,
         stx: &crate::syntax::Syntax,
+        keep_trees: bool,
     ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
-        let Some(prepared) = self.prepare_frontend_linters(stx)? else {
+        let Some(prepared) = self.prepare_frontend_linters(stx, keep_trees)? else {
             return Ok(Vec::new());
         };
         self.run_prepared_frontend_linters(prepared.stx, prepared.trees, prepared.lazy, false, true)?;
@@ -7058,9 +7083,23 @@ impl<C: Core> Elab<C> {
         top_ref: &crate::syntax::Syntax,
         all: Vec<Name>,
     ) -> R<Option<(PendingCommandLint, Vec<crate::elab::info_tree::LeanTree>)>> {
-        let Some(prepared) = self.prepare_frontend_linters(top_ref)? else {
+        let Some(mut prepared) = self.prepare_frontend_linters(top_ref, true)? else {
             return Ok(None);
         };
+        let kept_trees = std::mem::take(&mut prepared.kept_trees);
+        let Some(pending) = self.capture_pending_lint_from_prepared(top_ref, all, prepared)? else {
+            return Ok(None);
+        };
+        Ok(Some((pending, kept_trees)))
+    }
+
+    /// Freeze and capture a command's pending lint state from already-prepared frontend linter trees.
+    pub(crate) fn capture_pending_lint_from_prepared(
+        &mut self,
+        top_ref: &crate::syntax::Syntax,
+        all: Vec<Name>,
+        prepared: PreparedFrontendLinters,
+    ) -> R<Option<PendingCommandLint>> {
         self.clear_linted_trees();
         self.freeze_diagnostics();
         let guard_kind = self.m.n("Lean.guardMsgsCmd");
@@ -7140,7 +7179,7 @@ impl<C: Core> Elab<C> {
             suppressed_decls,
             parser_view: self.parser_view.clone(),
         };
-        Ok(Some((pending, prepared.kept_trees)))
+        Ok(Some(pending))
     }
 
     /// Run a deferred command's kernel refusal logging and frontend linters inside its frozen context,
@@ -7248,6 +7287,9 @@ impl<C: Core> Elab<C> {
             }
         })();
         drop(frozen_env);
+        if let Some(mut meta) = Meta::enter(self) {
+            meta.rt.host.exts.collect_realizations();
+        }
         self.m.leave_realization_heartbeats(hb);
         res
     }
