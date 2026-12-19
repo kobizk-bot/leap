@@ -863,23 +863,16 @@ mod tests {
                 }
 
                 // Non-empty error-cache parity and seeded retry:
-                // Build a fresh `App(left, right)` where `left` populates multiple `map` entries (including
-                // a shared sub-DAG and a rebuilt node) before `right` triggers `checkProj = true` rejection.
+                // (a) Pointer-identical case: `left` populates multiple `map` entries without rebuilding any node,
+                //     so `same_pointer_maps` verifies exact bucket-for-bucket identity on `.error`.
                 {
                     let ctx_proj = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, true);
                     let ctx_unchecked = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, false);
                     let b0 = mk_bvar(rt, 0).unwrap();
                     let b1 = mk_bvar(rt, 1).unwrap();
-                    let b0_dup = mk_bvar(rt, 0).unwrap();
-                    let b1_dup = mk_bvar(rt, 1).unwrap();
                     let b2 = mk_bvar(rt, 2).unwrap();
-                    // `distinct_leaf_app` has fresh `bvar` children that canonicalize to `b0`/`b1`,
-                    // causing `rebuilt_parent` to allocate a new node (`!same_ptr`) and populate both
-                    // `(e, form)` and `(form, form)` entries in the error cache before `right_proj` throws.
                     let shared_leaf_app = mk_app(rt, b0, b1).unwrap();
-                    let distinct_leaf_app = mk_app(rt, b0_dup, b1_dup).unwrap();
-                    let rebuilt_parent = mk_app(rt, distinct_leaf_app, b2.clone()).unwrap();
-                    let dup_app = mk_app(rt, shared_leaf_app.clone(), rebuilt_parent).unwrap();
+                    let dup_app = mk_app(rt, shared_leaf_app.clone(), shared_leaf_app.clone()).unwrap();
                     let left_lam = mk_binding(rt, LAM, name.clone(), sort.clone(), dup_app, 0).unwrap();
                     let left = mk_app(rt, left_lam, shared_leaf_app).unwrap();
                     let right_proj = mk_proj(rt, name.clone(), Obj::small(0), b2.clone()).unwrap();
@@ -898,7 +891,62 @@ mod tests {
                     );
                     same_pointer_maps(exp_st.borrow().map(), act_st.borrow().map());
 
-                    // Repair right subtree while preserving `left` by pointer, then retry with the error cache.
+                    let repaired_root = mk_app(rt, left, b2).unwrap();
+                    let retry_exp = super::super::testing::lean(rt, share, &[], (repaired_root.clone(), ctx_unchecked.borrow(), exp_st)).unwrap();
+                    let retry_act = rt.call_fn(share, (repaired_root, ctx_unchecked.borrow(), act_st)).unwrap();
+                    assert!(matches!(retry_exp.borrow().view(), StateResultView::Ok(_)));
+                    let _ = same_states(rt, retry_exp, retry_act);
+                }
+
+                // (b) Rebuilt-node error-cache case: `distinct_leaf_app` has fresh `bvar` children that
+                //     canonicalize to `b0`/`b1`, causing `rebuilt_parent` to allocate a new node (`!same_ptr`)
+                //     and populate both `(e, form)` and `(form, form)` in the error cache before `right_proj` throws.
+                {
+                    let ctx_proj = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, true);
+                    let ctx_unchecked = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, false);
+                    let b0 = mk_bvar(rt, 0).unwrap();
+                    let b1 = mk_bvar(rt, 1).unwrap();
+                    let b0_dup = mk_bvar(rt, 0).unwrap();
+                    let b1_dup = mk_bvar(rt, 1).unwrap();
+                    let b2 = mk_bvar(rt, 2).unwrap();
+                    let shared_leaf_app = mk_app(rt, b0, b1).unwrap();
+                    let distinct_leaf_app = mk_app(rt, b0_dup, b1_dup).unwrap();
+                    let rebuilt_parent = mk_app(rt, distinct_leaf_app.clone(), b2.clone()).unwrap();
+                    let dup_app = mk_app(rt, shared_leaf_app.clone(), rebuilt_parent.clone()).unwrap();
+                    let left_lam = mk_binding(rt, LAM, name.clone(), sort.clone(), dup_app.clone(), 0).unwrap();
+                    let left = mk_app(rt, left_lam.clone(), shared_leaf_app.clone()).unwrap();
+                    let right_proj = mk_proj(rt, name.clone(), Obj::small(0), b2.clone()).unwrap();
+                    let failing_root = mk_app(rt, left.clone(), right_proj).unwrap();
+
+                    let base = Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map());
+                    let cand = Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map());
+                    let expected = super::super::testing::lean(rt, share, &[], (failing_root.clone(), ctx_proj.borrow(), base)).unwrap();
+                    let actual = rt.call_fn(share, (failing_root, ctx_proj.borrow(), cand)).unwrap();
+                    assert!(matches!(expected.borrow().view(), StateResultView::Error(_)));
+                    assert!(matches!(actual.borrow().view(), StateResultView::Error(_)));
+                    let [exp_st, act_st] = same_states(rt, expected, actual);
+                    let exp_map = exp_st.borrow().map();
+                    let act_map = act_st.borrow().map();
+                    assert_eq!(exp_map.size().small(), act_map.size().small());
+                    for k in [&shared_leaf_app, &distinct_leaf_app, &rebuilt_parent, &dup_app, &left_lam, &left] {
+                        let v_exp = pointer_find(exp_map, k.borrow()).expect("expected map entry");
+                        let v_act = pointer_find(act_map, k.borrow()).expect("actual map entry");
+                        assert!(eq(rt, v_exp, v_act, true).unwrap());
+                        assert_eq!(v_exp.same(k.borrow()), v_act.same(k.borrow()));
+                        if !v_act.same(k.borrow()) {
+                            let self_exp = pointer_find(exp_map, v_exp);
+                            let self_act = pointer_find(act_map, v_act);
+                            assert_eq!(self_exp.is_some(), self_act.is_some());
+                            if let (Some(se), Some(sa)) = (self_exp, self_act) {
+                                assert!(se.same(v_exp) && sa.same(v_act));
+                            }
+                        }
+                    }
+                    let rp_act = pointer_find(act_map, rebuilt_parent.borrow()).unwrap();
+                    assert!(!rp_act.same(rebuilt_parent.borrow()), "rebuilt_parent must allocate a fresh canonical form");
+                    assert!(pointer_find(act_map, rp_act).is_some_and(|v| v.same(rp_act)),
+                        "fresh rebuilt form must also be cached as (form, form) in the error map");
+
                     let repaired_root = mk_app(rt, left, b2).unwrap();
                     let retry_exp = super::super::testing::lean(rt, share, &[], (repaired_root.clone(), ctx_unchecked.borrow(), exp_st)).unwrap();
                     let retry_act = rt.call_fn(share, (repaired_root, ctx_unchecked.borrow(), act_st)).unwrap();
