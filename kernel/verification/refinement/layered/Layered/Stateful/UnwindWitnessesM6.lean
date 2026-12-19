@@ -249,7 +249,7 @@ private abbrev m0 : std.sync.poison.mutex.Mutex Unit := ⟨0, ()⟩
 private abbrev g0 : std.sync.poison.mutex.MutexGuard Unit := ⟨0, ()⟩
 
 /-- Generic skeleton lemma for `write_bootstrap` parameterized by abstract `bReg` and `bWS` so
-Lean never unfolds `encode_bootstrap_registry` or `write_staged` during `isDefEq`. -/
+Lean never unfolds `encode_bootstrap_registry_head` or `write_staged` during `isDefEq`. -/
 private theorem writeBootstrap_prefix_to_ws
     {b : Body Generated.signature (core.result.Result Unit core.io.error.Error)}
     {rQ : Result (core.result.Result Unit core.io.error.Error)}

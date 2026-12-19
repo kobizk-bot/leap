@@ -4,17 +4,19 @@ import Layered.Check.WriterDecodes
 # Bootstrap Registry Decomposition (`EncodeBootstrapRegistrySpec`)
 
 Decomposes `EncodeBootstrapRegistrySpec` (`Layered.Check.WriterDecodes`) along the layout
-`encode_bootstrap_registry` (`artifact/io/bootstrap.rs:13-71`) writes: the header (magic, toolchain,
-the section identities, zero padding to a 4-byte boundary), the owner table of every declaration
-in name order, and per section its module name, direct dependencies and encoded tables.
+`encode_bootstrap_registry_head` and `stream_bootstrap_modules` (`artifact/io/bootstrap.rs`) write:
+the header (magic, toolchain, the section identities, zero padding to a 4-byte boundary), the owner
+table of every declaration in name order, and per section its module name, direct dependencies and
+encoded tables.
 
-- `bootLayout` is that byte layout as a pure function;
-- `EncodeBootstrapLayoutSpec`: a returning `encode_bootstrap_registry` writes `bootLayout` of the
-  sections' identities, of an owner list that is a permutation of every `(name, ordinal, row)`
-  declaration triple of the sections sorted by name (`SortUnstableByKeyLaw`), and of the sections'
-  modules;
+- `bootLayout` is that byte layout as a pure function (split into `bootHeadLayout ++ bootModulesLayout`);
+- `EncodeBootstrapHeadLayoutSpec`: a returning `encode_bootstrap_registry_head` writes `bootHeadLayout`
+  of the sections' identities and of an owner list that is a permutation of every `(name, ordinal, row)`
+  declaration triple of the sections sorted by name (`SortUnstableByKeyLaw`);
+- `streamBootstrapModules_spec`: a returning `stream_bootstrap_modules` appends `bootModulesLayout`
+  for the sections' modules into `BOOTSTRAP`;
 - `decodeRegistry_bootLayout`: `decodeRegistry` reads `bootLayout` back;
-- `encode_bootstrap_registry_of_parts`: the two give `EncodeBootstrapRegistrySpec`.
+- `encode_bootstrap_registry_of_parts`: combining head and streamed tail gives `EncodeBootstrapRegistrySpec`.
 -/
 
 namespace Layered.Check

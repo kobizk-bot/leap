@@ -8,9 +8,10 @@ import LeapRefinement.Image.DirCounts
 Specifies that the flat-image encoder (`snapshot::encode::encode`) — on both the fresh branch
 (`shared_base_image = none`) and the extending branch (`shared_base_image = some baseImg`), and
 with both an empty bootstrap section (`formatOf`) and a non-empty registry produced by
-`parse::artifact::io::bootstrap::encode_bootstrap_registry` (`snapshot::write_bootstrap`,
+`parse::artifact::io::bootstrap::encode_bootstrap_registry_head` followed by
+`parse::artifact::io::bootstrap::stream_bootstrap_modules` (`snapshot::write_bootstrap`,
 `formatOfWith true snapshot.BOOTSTRAP_SOURCE fp`) — produces a stream that `Leap.Image.decode`
-accepts and decodes to `WriterRowsWith input reg r`.
+accepts and decodes to `WriterRowsWith input (reg ++ tailBytes) r`.
 
 ## `Arc::ptr_eq` reply parameterization (C2)
 
@@ -856,7 +857,7 @@ structure WriterStoreOK (input : parse.Input) : Prop where
 /-! ### 4. Bootstrap registry invariants and specification -/
 
 /-- Exact lookup in `input.views.artifacts` (`storage.Map.get` matching `Map::index` in
-`encode_bootstrap_registry`). -/
+`encode_bootstrap_registry_head` and `stream_bootstrap_modules`). -/
 noncomputable def lookupArtifactInMap (m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)) (k : U32) :
     Result (Option (alloc.sync.Arc parse.artifact.Installed)) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
@@ -922,8 +923,8 @@ structure BootstrapViewsOK (input : parse.Input)
   /-- Every level cell that reads lies below the level arena's length. -/
   levelsBelow : ∀ (i : Nat) (u : level_ast.Univ), arenaCell input.t.u.levels i = some u → i < arenaLen input.t.u.levels
 
-/-- The decoded `RegistryProjection` `R` is the exact registry `encode_bootstrap_registry` encodes
-from `input`, `sections`, and `toolchain`. -/
+/-- The decoded `RegistryProjection` `R` is the exact registry `encode_bootstrap_registry_head`
+and `stream_bootstrap_modules` encode from `input`, `sections`, and `toolchain`. -/
 structure BootstrapRegistryOf (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) (toolchain : Array U8 32#usize)
     (R : RegistryProjection) : Prop where

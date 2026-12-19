@@ -40362,9 +40362,10 @@ theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepG
 
 /-- Snapshot writer (`Layered.Check.encodeReply r` on `ByteBuf`), on the one
 call the kernel makes (`snapshot::write_bootstrap`): universally quantified over every 10-bit `PtrEqReplies`
-record `r`, the registry `encode_bootstrap_registry` returns, encoded at `BOOTSTRAP_SOURCE` from a quiescent
+record `r`, the registry head `encode_bootstrap_registry_head` returns together with the streamed module
+bytes `tailBytes` from `stream_bootstrap_modules`, encoded at `BOOTSTRAP_SOURCE` from a quiescent
 `RepM` input by either the fresh or the extending path, certifies any `Loaded all d img` (as produced by
-`flat_image_load_run`) over `buf.bytes` to satisfy `ImageEncodesInput img s (bytesOfU8List reg.val)`. -/
+`flat_image_load_run`) over `buf.bytes` to satisfy `ImageEncodesInput img s (bytesOfU8List (reg.val ++ tailBytes))`. -/
 theorem snapshot_encode_sim
     (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
     {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}

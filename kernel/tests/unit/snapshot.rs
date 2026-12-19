@@ -1402,31 +1402,96 @@ mod tests {
             }
         }
 
+        #[derive(Debug)]
+        struct RecordingSink {
+            inner: io::Cursor<Vec<u8>>,
+            written: usize,
+            writes: Vec<(usize, usize)>,
+        }
+        impl io::Write for RecordingSink {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let start = self.written;
+                let n = self.inner.write(buf)?;
+                self.written += n;
+                self.writes.push((start, n));
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.inner.flush()
+            }
+        }
+        impl io::Seek for RecordingSink {
+            fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+                self.inner.seek(pos)
+            }
+        }
+
         let tc: Digest = [0x55; 32];
+        let big_name = format!("Big_{}", "b".repeat(8 * 1024));
+        let direct_count = 16_500usize;
+        let chunk_bytes = 60 * 1024;
+        let residual_tail_bytes = (direct_count * 4) % chunk_bytes;
+        assert_eq!(residual_tail_bytes, 4_560);
         let specs = [
             (1, "Base".to_string(), 0),
-            (2, format!("Big_{}", "b".repeat(8 * 1024)), 16_500),
+            (2, big_name.clone(), direct_count),
         ];
         let (replay, sections) = build_bootstrap_replay(&specs, tc);
         let head = encode_bootstrap_registry_head(&replay, &sections, tc).unwrap();
-        let full = encode(&replay, &head, &sections, BOOTSTRAP_SOURCE, io::Cursor::new(Vec::new()))
-            .unwrap()
-            .into_inner();
-        let head_only = encode(&replay, &head, &[], BOOTSTRAP_SOURCE, io::Cursor::new(Vec::new()))
-            .unwrap()
-            .into_inner();
+        let recorded = encode(
+            &replay,
+            &head,
+            &sections,
+            BOOTSTRAP_SOURCE,
+            RecordingSink { inner: io::Cursor::new(Vec::new()), written: 0, writes: Vec::new() },
+        )
+        .unwrap();
+        let head_write_idx = recorded
+            .writes
+            .iter()
+            .position(|&(_, len)| len == head.len())
+            .expect("bootstrap head write");
+        let after_head = &recorded.writes[head_write_idx + 1..];
+        let name_write = after_head
+            .iter()
+            .copied()
+            .find(|&(_, len)| len == big_name.len())
+            .expect("streamed module name write");
+        let chunk_flush = after_head
+            .iter()
+            .copied()
+            .find(|&(_, len)| len == chunk_bytes)
+            .expect("60 KiB direct-ID chunk flush");
+        let residual_tail = after_head
+            .iter()
+            .copied()
+            .find(|&(start, len)| start > chunk_flush.0 && len == residual_tail_bytes)
+            .expect("residual direct-ID tail after 60 KiB flush");
+        let tables_write = after_head
+            .iter()
+            .copied()
+            .find(|&(start, len)| start > residual_tail.0 && len > 0)
+            .expect("encoded tables write after residual direct-ID tail");
 
-        // Fail at points across the streamed module section (name len/bytes, chunk flush, tail, encoded tables).
-        let base_end = head_only.len();
-        assert!(full.len() > base_end + 65 * 1024);
-        for offset in [0, 2, 16, 4096, 61 * 1024, full.len() - base_end - 8] {
+        // Fail inside each streamed put: start of stream, module name, 60 KiB direct-ID flush,
+        // residual direct-ID tail after the flush, and the trailing encoded tables write.
+        let stream_start = after_head[0].0;
+        let fault_limits = [
+            ("stream start", stream_start),
+            ("name bytes", name_write.0 + name_write.1 / 2),
+            ("60 KiB direct-ID flush", chunk_flush.0 + chunk_flush.1 / 2),
+            ("residual direct-ID tail start", residual_tail.0),
+            ("residual direct-ID tail mid", residual_tail.0 + residual_tail.1 / 2),
+            ("encoded tables", tables_write.0),
+        ];
+        for (label, limit) in fault_limits {
             let sink = FailingSink {
                 inner: io::Cursor::new(Vec::new()),
                 written: 0,
-                limit: base_end + offset,
+                limit,
             };
             let err = encode(&replay, &head, &sections, BOOTSTRAP_SOURCE, sink).unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::WriteZero, "offset {offset}");
+            assert_eq!(err.kind(), io::ErrorKind::WriteZero, "{label} (limit {limit})");
         }
     }
 
@@ -1451,7 +1516,8 @@ mod tests {
             ("toolchain mismatch", sections.as_slice(), bad_tc, "section identity mismatch"),
         ] {
             let (entered_tx, _entered_rx) = mpsc::channel();
-            let (_release_tx, release_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            release_tx.send(()).unwrap();
             STAGING_HOOK.with(|slot| {
                 let prev = slot.borrow_mut().replace(StagingHook { entered: entered_tx, release: release_rx });
                 assert!(prev.is_none());

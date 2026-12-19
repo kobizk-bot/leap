@@ -7756,8 +7756,8 @@ private theorem nodup_length_le_of_subset {α : Type} :
     simp only [List.length_cons]
     omega
 
-/-- Complete `WriteBootstrapDecodes` pipeline theorem assembled from `encodeBootstrapLayoutSpec`,
-`encode_bootstrap_registry_of_parts`, `freshWriterDecodes_proved`, and
+/-- Complete `WriteBootstrapDecodes` pipeline theorem assembled from `encodeBootstrapHeadLayoutSpec`,
+`streamBootstrapModules_spec`, `encode_bootstrap_registry_of_parts`, `freshWriterDecodes_proved`, and
 `extendingWriterDecodes_proved`. -/
 theorem writeBootstrapDecodes_proved : WriteBootstrapDecodes := by
   intro hk hb W r wi si abs input sections toolchain reg w0 w fp hs hfp hst hviews
