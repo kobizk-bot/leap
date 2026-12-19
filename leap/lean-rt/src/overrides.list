@@ -200,6 +200,7 @@ _private.Lean.Meta.FunInfo.0.Lean.Meta.collectDeps as FunInfoCollectDeps
 Lean.Expr.containsFVar as ExprContainsFVar
 _private.Lean.Expr.0.Lean.Expr.hasAnyFVar.visit._at_.Lean.Expr.containsFVar.spec_0 as ExprExprHasAnyFVarVisitAtSpec0
 Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0 as GetConstInfoAtSpec0
+Lean.Name.toString as NameToString
 Lean.Name.quickLt as NameQuickLt
 _private.Lean.Data.Name.0.Lean.Name.quickCmpImpl as DataNameNameQuickCmpImpl
 _private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized as SymUtilSymLevelsAlreadyNormalized

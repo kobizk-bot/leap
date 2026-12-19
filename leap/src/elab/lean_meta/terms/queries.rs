@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use super::*;
 use lean_rt::typed::Erased;
-use lean_rt::view::{Array, Bool, IoResult, Prod, StRef};
+use lean_rt::view::{Array, Bool, IoResult, Prod, StRef, Str};
 use lean_rt::views::{AssocListView, TreeImpl, TreeImplMut, TreeImplView};
 
 /// The value of `key` in a `NameMap` or `NameSet` (the same size-balanced tree in `Name.quickCmp` order), borrowed
@@ -1135,6 +1135,40 @@ lean_rt::prim! {
         Ok(fvar_hashmap_find(map, key).unwrap_or(default).to_owned())
     }
 }
+struct NameNumber<'a>(Ref<'a, Nat>);
+
+impl std::fmt::Display for NameNumber<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.small() {
+            Some(n) => n.fmt(f),
+            None => self.0.big().fmt(f),
+        }
+    }
+}
+
+lean_rt::prim! {
+    fn name_to_string[C: Core](_rt: H<C>) for lean_rt::overrides::NameToString => (name, escape) -> Obj<Str> {
+        use crate::pretty::names::{Component, Components, render};
+        use lean::NameView;
+        let mut parts = Components::new();
+        let mut n = name.borrow();
+        loop {
+            match n.view() {
+                NameView::Anonymous => break,
+                NameView::Str(s) => {
+                    parts.push(Component::Str(s.str().as_str()));
+                    n = s.pre();
+                }
+                NameView::Num(k) => {
+                    parts.push(Component::Num(NameNumber(k.i())));
+                    n = k.pre();
+                }
+            }
+        }
+        Ok(Obj::string_of(&render(&parts, escape, |_| false)))
+    }
+}
+
 lean_rt::prim! {
     fn name_quick_lt[C: Core](_rt: H<C>) for lean_rt::overrides::NameQuickLt => (a, b) -> bool { Ok(a.quick_cmp(b).is_lt()) }
 }
@@ -1161,6 +1195,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(contains_fvar::<C>());
     rt.over_sig(contains_fvar_visit::<C>());
     rt.over_sig(grind_const_info::<C>());
+    rt.over_sig(name_to_string::<C>());
     rt.over_sig(name_quick_lt::<C>());
     rt.over_sig(name_quick_cmp::<C>());
     rt.over_sig(levels_normalized_in::<C>());
@@ -1194,6 +1229,37 @@ mod tests {
     fn typed<A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<H<Native>>, name: &str) -> Fun<A, T> {
         let f = super::super::super::fun(rt, name);
         rt.typed_fn(f)
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn name_rendering_matches_lean() {
+        type N = Obj<lean::Name>;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            let mut layer = load();
+            let rt = &mut layer.rt;
+            let ir = rt.ir_fn::<lean_rt::overrides::NameToString>().unwrap();
+            let actual: Fun<(N, bool), Obj<Str>> = typed(rt, "Lean.Name.toString");
+            let mut names = vec![N::anonymous_impl(), N::num(N::anonymous_impl(), Obj::small(42))];
+            for s in ["", "a.b", "_", "#0", "?u", "A_", "a'!?", "𝒜α₁", "λ", "Σ", "Π", "×", "✝", "0", "🙂", "«", "»", "a\0b", "_@", "_hyg", "_inaccessible"] {
+                let root = N::str(N::anonymous_impl(), Obj::string_of(s));
+                let tail = N::str(N::of_str("a b"), Obj::string_of(s));
+                names.push(root.clone());
+                names.push(N::str(root, Obj::string_of("c.d")));
+                names.push(tail.clone());
+                names.push(N::num(tail, Obj::of_big(num_bigint::BigInt::from(1u8) << 100usize)));
+            }
+            names.push(N::of_str("x._@.ctx._hyg"));
+            names.push(N::of_str("p._@.q"));
+            names.push((0..32).fold(N::anonymous_impl(), |p, i| N::str(N::num(p, Obj::small(i)), Obj::string_of("a.b"))));
+            for (i, n) in names.into_iter().enumerate() {
+                for escape in [false, true] {
+                    let want = rt.call_ir_sig(ir, (n.clone(), escape)).unwrap();
+                    let got = rt.call_fn(actual, (n.clone(), escape)).unwrap();
+                    assert_eq!(got.borrow().as_str(), want.borrow().as_str(), "name {i}, escape {escape}");
+                }
+            }
+        }).unwrap().join().unwrap();
     }
 
     /// The same `Option`: both `none`, or `some` of the same object.

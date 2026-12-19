@@ -3156,6 +3156,19 @@ impl Signature for GetConstInfoAtSpec0 {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
 
+/// `Lean.Name.toString : Lean.Name → optParam Bool Bool.true → String`
+pub enum NameToString {}
+
+impl ParamAt<0> for NameToString { type T = Name; }
+impl Signature for NameToString {
+    const NAME: &'static str = "Lean.Name.toString";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<Name>, bool, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
 /// `Lean.Name.quickLt : Lean.Name → Lean.Name → Bool`
 pub enum NameQuickLt {}
 
