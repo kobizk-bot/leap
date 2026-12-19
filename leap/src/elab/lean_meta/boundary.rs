@@ -2128,6 +2128,17 @@ impl<'a> MetaRefs<'a> {
     pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
         elaborates_in(rt, self.csref)
     }
+    /// A one-off reduction in a large, separate context can spend more importing declarations
+    /// than reducing the term. In that case run Lean's reduction directly on the caller's state.
+    /// A shared declaration map only predicts cost. Native entry still synchronizes assignments.
+    fn native_whnf<C: Core>(self, rt: &Rt<H<C>>) -> bool {
+        const IMPORT_LIMIT: usize = 128;
+        self.native(rt) && self.sref.with_value(rt, |st| {
+            let mctx = st.mctx();
+            mctx.mvar_counter().small().is_some_and(|n| n < IMPORT_LIMIT)
+                || rt.host.sync.versions.last().is_some_and(|v| v.context().decls().same(mctx.decls()))
+        })
+    }
     /// Set the engine up for the call (`enter`).
     pub(super) fn enter<C: Core>(self, rt: &mut Rt<H<C>>) -> R<EnteredMeta<'a>> {
         enter(rt, self)
@@ -4013,7 +4024,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `whnf (e)` in `MetaM`.
     pub(super) fn whnf[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnf => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
-        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native(rt) {
+        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native_whnf(rt) {
             return rt.fallback_fn((e, ctx, sref, cctx, csref, w));
         }
         whnf_of(rt, e.borrow(), MetaRefs::of(&ctx, &sref, &cctx, &csref))
@@ -4066,7 +4077,7 @@ lean_rt::prim! {
     /// `whnfD (e)` in `MetaM`.
     fn whnf_d[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfD => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        if !m.native_whnf(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
         whnf_fixed_of::<C, 1>(rt, e.borrow(), m)
     }
 }
@@ -4075,7 +4086,7 @@ lean_rt::prim! {
     /// `whnfR (e)` in `MetaM`.
     fn whnf_r[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfR => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        if !m.native_whnf(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
         whnf_fixed_of::<C, 2>(rt, e.borrow(), m)
     }
 }
@@ -4084,7 +4095,7 @@ lean_rt::prim! {
     /// `whnfI (e)` in `MetaM`.
     fn whnf_i[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfI => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        if !m.native_whnf(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
         whnf_fixed_of::<C, 3>(rt, e.borrow(), m)
     }
 }
@@ -4111,7 +4122,7 @@ lean_rt::prim! {
     /// `whnfCore (e)` in `MetaM`.
     fn whnf_core[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfCore => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        if !m.native_whnf(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
         whnf_core_of(rt, e.borrow(), m)
     }
 }
@@ -4120,7 +4131,7 @@ lean_rt::prim! {
     /// `whnfCore.go (e)` in `MetaM`.
     fn whnf_core_go[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfCoreGo => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if !m.native(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
+        if !m.native_whnf(rt) { return rt.fallback_fn((e, ctx, sref, cctx, csref, w)); }
         whnf_core_of(rt, e.borrow(), m)
     }
 }
@@ -4676,6 +4687,61 @@ mod expression_tests {
                         assert_eq!(out.borrow().get().map(|x| x.addr()), expected.borrow().get().map(|x| x.addr()));
                     }
                 }
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn whnf_reads_assignments_in_a_separate_metavariable_context() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            use super::super::metam::testing;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.succ(crate::level::Level(0));
+            let ty = elab.m.st.sort(one);
+            let holes: Vec<_> = (0..256).map(|_| elab.m.new_mvar(ty, crate::meta::MKind::Natural)).collect();
+            let E::MVar(id) = elab.m.st.get(holes[0]) else { unreachable!() };
+            let bound = elab.m.st.bvar(0);
+            let identity = elab.m.st.lam(crate::name::Name::ANON, crate::expr::BI::Default, ty, bound);
+            let beta = elab.m.st.app(identity, prop);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let ctx = lean_rt::calls::meta_context_default(rt).unwrap();
+                let cctx = testing::core_context(rt, 1000);
+                let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let csref = testing::core_state(rt, env);
+                let outer = testing::meta_state(rt, &[]);
+                let saved = rt.host.sync.suspend();
+                let inner = testing::meta_state(rt, &holes);
+                let m = MetaRefs::of(&ctx, &inner, &cctx, &csref);
+                let name = handles::mvar_name(&mut rt.host, id);
+                let term = lean_rt::calls::expr_mvar(rt, name.clone()).unwrap();
+                let rhs = lean_expr(&mut rt.host, beta);
+                inner.borrow().modify(rt, |st| {
+                    let mut st = st.into_mut();
+                    st.update_mctx(|mc| state::assign_expr(mc, name.borrow(), rhs));
+                    (st.into_obj(), ())
+                }).unwrap();
+                // Assignments changed, but the engine still has all the declarations.
+                assert!(m.native_whnf(rt));
+                rt.host.sync.resume(saved);
+                assert!(m.native(rt) && !m.native_whnf(rt));
+                let expected = lean_expr(&mut rt.host, prop);
+                for reduced in [
+                    lean_rt::calls::whnf(rt, term.clone(), ctx.clone(), inner.clone(), cctx.clone(), csref.clone(), Erased),
+                    lean_rt::calls::whnf_d(rt, term.clone(), m.ctx, m.sref, m.cctx, m.csref, Erased),
+                    lean_rt::calls::whnf_core(rt, term, m.ctx, m.sref, m.cctx, m.csref, Erased),
+                ] {
+                    let value = reduced.unwrap().into_result().ok().expect("whnf");
+                    assert!(terms::eq(rt, value.borrow(), expected.borrow(), false).unwrap());
+                }
+                let state = outer.borrow().get_owned();
+                assert!(rt.host.sync.versions.last().unwrap().context().same(state.borrow().mctx()));
+                assert!(rt.elab().m.assignment(id).is_none());
             });
         }).unwrap().join().unwrap();
     }
