@@ -555,8 +555,20 @@ fn build_with(
     {
         *dep_partial_axioms_len = artifacts.partial_axioms().len();
     }
-    // Resolve the image's exported definitions while the elaborator reads the dependency metadata.
-    if let Ok(kernel) = kernel_worker.as_mut() {
+    // Loading an image resolves its exports against the kernel's paged name and declaration
+    // tables. Avoid that speculative read when all selected modules may be published already.
+    // The zygote makes the final decision after publishing hits and checking for exact repacks.
+    let capture = matches!(started_list, super::startup_files::Started::Capture(_));
+    let expect_kernel_work = lanes.as_ref().is_none_or(|lanes| {
+        if capture || is_ws_set || !program_extra.is_empty() { return true; }
+        if *startup_only { return false; }
+        let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
+        order.iter().any(|&k| {
+            !precomputed_user_cache.as_ref().is_some_and(|pre| matches!(pre.hits[k], Some(Some(_))))
+                && !stripe.published(k)
+        })
+    });
+    if expect_kernel_work && let Ok(kernel) = kernel_worker.as_mut() {
         if let Some(pre) = &preselected_ws_kernel {
             let path = pre.dir.join("kernel.image");
             if path.is_file() {
@@ -652,10 +664,10 @@ fn build_with(
         } else {
             start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, can_project, &mut m.root_kernels.sources)
         };
-        let start_early = (lanes.is_none() && prep.is_cached())
+        let start_early = expect_kernel_work && ((lanes.is_none() && prep.is_cached())
             || (preselected_ws_kernel.is_none()
                 && (matches!(prep, KernelImagePrep::Projected(_))
-                    || (!*startup_only && prep.is_cached())));
+                    || (!*startup_only && prep.is_cached()))));
         if start_early {
             let dep_img = prep.finish();
             let path = dep_img.lease.path.join("kernel.image");
@@ -911,7 +923,6 @@ fn build_with(
     startup_phase("dependencies' kernel image", &mut phase);
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
     // For release packaging include the lazy reads during helper elaboration.
-    let capture = matches!(started_list, super::startup_files::Started::Capture(_));
     if lanes.is_none() && !capture && !*startup_only { super::startup_files::record(inputs, &started_list); }
     cx.unloaded = match kernel_worker {
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
@@ -1004,7 +1015,11 @@ fn build_with(
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache, defer_kernel_init, precomputed_user_cache);
         zygote.set_pending_dep_write(deferred_dep_write.take());
         zygote.publish_cached();
-        if defer_kernel_init {
+        // A startup-only run prepares the dependency image on disk and warms the parser and
+        // runtime. Only a working lane, a pending repack or a working-set capture needs to
+        // install that image in the live checker. Keep dependency image publication intact.
+        let need_image = capture || (!*startup_only && (layout.dep_end > layout.deps || !zygote.done()));
+        if defer_kernel_init && need_image {
             let fallback_dep = preselected_ws_fallback_dep.take().unwrap_or_else(|| {
                 let dep_img = bootstrap_lease.as_ref().expect("the dependencies' kernel image");
                 super::checkpoint::WsFallbackDep::Ready {
