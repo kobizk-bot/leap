@@ -563,13 +563,13 @@ impl Meta {
         self.environment_generation += 1;
         let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
         crate::elab::lean_meta::note_record(&self.st.names, r);
-        let rebuild = matches!(r, crate::record::Record::Instance { .. }) && self.local.local_count != 0;
+        let rebuild = !self.restore_view_only && matches!(r, crate::record::Record::Instance { .. }) && self.local.local_count != 0;
         if rebuild {
             self.clear_local_instance_suffix();
         }
         let red_before = self.info.red.version();
         let first = self.info.instances.len();
-        if self.info.add_record(&mut self.st.names, r, module) {
+        if self.info.add_record(&mut self.st.names, r, module) && !self.restore_view_only {
             for index in first..self.info.instances.len() {
                 self.index_instance_registration(index as u32);
             }
@@ -843,6 +843,7 @@ impl Meta {
         self.import_revision = Some((self.env.revision(), self.env.len()));
         self.loaded = Some(modules.loaded(m));
         self.clear_local_instance_suffix();
+        self.inst_trie = Default::default();
         self.environment_generation += 1;
         self.visible_constants = Some(visible.clone());
         self.visible = Some(visible);
@@ -892,6 +893,7 @@ impl Meta {
         self.lasting.begin_module();
         self.import_revision = Some((self.env.revision(), self.env.len()));
         self.clear_local_instance_suffix();
+        self.inst_trie = Default::default();
         self.environment_generation += 1;
         self.restore_view_only = true;
         if warm_views {
@@ -1269,5 +1271,94 @@ mod tests {
         assert!(meta.find(priv_def_n).is_none(), "PublicUser must not see rejected private def");
         let seen_ax_def = meta.find(ax_def_n).expect("PublicUser sees ax_def as Axiom");
         assert!(matches!(seen_ax_def.kind, Kind::Axiom), "PublicUser must not see private def body, got {:?}", seen_ax_def.kind);
+    }
+
+    #[test]
+    fn stand_in_and_restore_install_entry_after_local_instance_do_not_panic() {
+        use crate::info::Info;
+        use crate::modules::Modules;
+        use crate::record::Record;
+
+        let mut st = crate::env::Store::empty();
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        let mut meta = Meta::new(st, crate::env::Env::new(Vec::new()), Info::default());
+
+        let base_m = meta.st.names.of("Base");
+        let fail_m = meta.st.names.of("FailMod");
+        let restored_m = meta.st.names.of("RestoredMod");
+        let user_m = meta.st.names.of("UserMod");
+
+        let mut modules = Modules::empty();
+        let base_id = modules.add_module(base_m, &[], true);
+        let fail_id = modules.add_module(fail_m, &[(base_id, true, false, false)], true);
+        let restored_id = modules.add_module(restored_m, &[(base_id, true, false, false)], true);
+        modules.add_module(
+            user_m,
+            &[(base_id, true, false, false), (fail_id, true, false, false), (restored_id, true, false, false)],
+            true,
+        );
+        meta.modules = Some(modules);
+
+        let cls_n = meta.st.names.of("Base.C");
+        let cls_ty = meta.st.cnst(cls_n, &[]);
+        let local_n = meta.st.names.of("FailMod.localInst");
+        let stand_in_inst_n = meta.st.names.of("FailMod.standInInst");
+        let restored_inst_n = meta.st.names.of("RestoredMod.inst");
+
+        meta.enter_module(base_m);
+        meta.add_const(Const { name: cls_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.add_held_entry(&Record::Class { name: cls_n, out_params: vec![], out_level_params: vec![] });
+
+        // 1. Elaborate `FailMod` with a local instance (pushed past `local.base` into `inst_trie`).
+        meta.enter_module(fail_m);
+        meta.add_const(Const { name: local_n, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.set_scope(&[], &[(local_n, 1000)], &[]);
+        assert!(meta.local.local_count > 0);
+
+        // 2. Fall back to a stand-in for `FailMod`: `enter_module_for_stand_in` truncates the local
+        // instance suffix and enters `restore_view_only`. Installing a stand-in `Record::Instance`
+        // sharing the same discrimination key must not touch stale `inst_trie` indices.
+        meta.enter_module_for_stand_in(fail_m);
+        let stand_in_mod = meta.modules.as_mut().unwrap().stand_in(fail_id);
+        meta.modules.as_mut().unwrap().current = Some(stand_in_mod);
+        meta.enter_stand_in_view();
+        meta.add_const(Const { name: stand_in_inst_n, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.install_entry(&Record::Instance {
+            name: stand_in_inst_n,
+            class: Some(cls_n),
+            priority: 1000,
+            synth_order: vec![],
+            scope: None,
+            keys: vec!["const:Base.C:0".into()],
+        });
+
+        // 3. Same sequence for `enter_module_for_restore` after a module with a local instance.
+        meta.enter_module(user_m);
+        let user_local_n = meta.st.names.of("UserMod.localInst");
+        meta.add_const(Const { name: user_local_n, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.set_scope(&[], &[(user_local_n, 1000)], &[]);
+        assert!(meta.local.local_count > 0);
+
+        meta.enter_module_for_restore(restored_m, false);
+        meta.add_const(Const { name: restored_inst_n, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.install_entry(&Record::Instance {
+            name: restored_inst_n,
+            class: Some(cls_n),
+            priority: 1000,
+            synth_order: vec![],
+            scope: None,
+            keys: vec!["const:Base.C:0".into()],
+        });
+
+        // 4. Next elaboration rebuilds `inst_trie` cleanly and sees both installed instances.
+        meta.enter_module(user_m);
+        let visible_names: Vec<Name> = (0..meta.info.instances.len())
+            .filter(|&i| meta.info.instance_visible(i as u32))
+            .map(|i| meta.info.instances.at(i).name)
+            .collect();
+        assert!(visible_names.contains(&stand_in_inst_n), "downstream module must see stand-in instance");
+        assert!(visible_names.contains(&restored_inst_n), "downstream module must see restored instance");
+        assert!(!visible_names.contains(&local_n), "truncated local instance must not survive");
     }
 }
