@@ -260,8 +260,6 @@ pub struct MetaHost<C: Core> {
     sync_instr: u64,
     /// The parsing calls in progress and `LeapMeta`'s parser helpers.
     parsing: parser::Parsing<C>,
-    /// The last successful import parse in this command. Its immutable result depends only on the input bytes.
-    parsed_header: Option<(Obj<lean_rt::view::Str>, usize, Obj<lean_rt::views::ModuleHeader>)>,
     /// The parsers written in Lean the native parser runs, by handle (persistent or lazy imported).
     lean_parsers: Vec<parser::LeanParserSlot>,
     /// The `Core.State` reference of the Lean code running the native elaborator, whose macro scopes a Lean
@@ -2265,7 +2263,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         macro_methods: Obj::scalar(0),
         expanded_macro_decls: Vec::new(),
         parsing: parser::Parsing::default(),
-        parsed_header: None,
         lean_parsers: Vec::new(),
     };
     let setup = |rt: &mut Rt<MetaHost<C>>| {
@@ -2945,6 +2942,7 @@ impl<C: Core> Meta<C> {
             _ => Ok(None),
         };
         rt.host.lean_commands -= 1;
+        rt.host.parsing.parsed_header = None;
         let scope_frame = std::mem::replace(&mut rt.host.scope_frame, parent_scope_frame).unwrap();
         rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
@@ -2965,7 +2963,6 @@ impl<C: Core> Meta<C> {
                 mod_obs.extend_from(cmd_obs);
             }
         }
-        if rt.host.lean_commands == 0 { rt.host.parsed_header = None; }
         let r = r.map_err(|Trap(t)| format!("meta layer: {t} (in {})", rt.trap_frames()));
         if rt.elab().reset_generation == generation {
             state::restore_base(rt);
@@ -9357,5 +9354,67 @@ mod region_header_cache_tests {
         let mut rejected_ver = FxHashMap::default();
         RegionHeaderCache::decode_into(&wrong_ver, &mut rejected_ver);
         assert!(rejected_ver.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn parsed_header_cache_is_task_local_and_command_gated() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                type Native = crate::meta::Meta;
+                set_imports(&["Lean".into()]);
+                let mut el = Elab::new(Native::new(
+                    crate::env::Store::empty(),
+                    crate::env::Env::new(Vec::new()),
+                    Default::default(),
+                ));
+                let mut meta = Meta::enter(&mut el).expect("meta layer");
+                let rt = &mut meta.rt;
+                let parse_fn = fun(rt, "Lean.parseImports'");
+                let file = Obj::string("Test.lean");
+
+                // Outside a command (`rt.host.command == false`), `parseImports'` must not cache.
+                rt.host.command = false;
+                rt.host.parsing.parsed_header = None;
+                let _ = rt.call_objs(parse_fn, vec![Obj::string("import A\ndef x := 1"), file.clone(), Obj::scalar(0)]).unwrap();
+                assert!(rt.host.parsing.parsed_header.is_none());
+
+                // Inside a command, parent populates its own cache entry.
+                rt.host.command = true;
+                let parent_src = "import Parent.One\ndef p := 1";
+                let _ = rt.call_objs(parse_fn, vec![Obj::string(parent_src), file.clone(), Obj::scalar(0)]).unwrap();
+                let parent_header_addr = rt.host.parsing.parsed_header.as_ref().expect("parent cached").2.borrow().addr();
+
+                // Switching to a freshly forked child task starts with an empty cache and preserves parent's entry.
+                let parent_ctx = TaskContext::switch(rt, None, false, true);
+                assert!(rt.host.parsing.parsed_header.is_none(), "child task must start with empty parsed_header");
+                assert!(rt.host.command, "forked task inherits command flag");
+
+                let child_src = "import Child.Two\ndef c := 2";
+                let _ = rt.call_objs(parse_fn, vec![Obj::string(child_src), file.clone(), Obj::scalar(0)]).unwrap();
+                let child_header_addr = rt.host.parsing.parsed_header.as_ref().expect("child cached").2.borrow().addr();
+                assert_ne!(child_header_addr, parent_header_addr);
+
+                // Switching back to parent restores parent's cached header untouched.
+                let child_ctx = TaskContext::switch(rt, parent_ctx, false, false);
+                let restored = rt.host.parsing.parsed_header.as_ref().expect("parent cache preserved");
+                assert_eq!(restored.0.borrow().as_str(), parent_src);
+                assert_eq!(restored.2.borrow().addr(), parent_header_addr);
+
+                // Switching back to child restores child's cached header.
+                let parent_ctx2 = TaskContext::switch(rt, child_ctx, false, true);
+                let child_restored = rt.host.parsing.parsed_header.as_ref().expect("child cache preserved");
+                assert_eq!(child_restored.0.borrow().as_str(), child_src);
+                assert_eq!(child_restored.2.borrow().addr(), child_header_addr);
+
+                // Finish child and return to parent.
+                let _ = TaskContext::switch(rt, parent_ctx2, true, false);
+                rt.host.command = false;
+                rt.host.parsing.parsed_header = None;
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
