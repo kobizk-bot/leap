@@ -752,14 +752,13 @@ impl<C: Core> Elab<C> {
                     // `synthesizeSyntheticMVarsNoPostponing`, default instances included, before the auto-bound
                     // implicits are added.
                     me.synthesize(Postpone::No)?;
-                    Ok((me.m.mk_forall(&ys, t)?, ys.len()))
+                    Ok((t, ys))
                 }));
                 me.auto_bound_forbidden.pop();
-                let ((t, nys), autos) = elaborated?;
-                let mut t = t;
-                let autos = me.add_auto_bound(autos, Vec::new(), std::slice::from_mut(&mut t))?;
-                let nbinders = autos.len() + nys;
-                let t = me.m.mk_forall(&autos, t)?;
+                let ((t, ys), autos) = elaborated?;
+                let bound = me.collect_auto_bound(autos, ys)?;
+                let nbinders = bound.len();
+                let t = me.mk_forall_bound(&bound, t, false)?;
                 me.m.set_lctx(flctx);
                 members.state.fields.push(StructureField { name: n, ty: t, reference: id.clone() });
                 let x = me.m.push_local(id.ident_name().expect("a field identifier"), t, None, bi, false);
