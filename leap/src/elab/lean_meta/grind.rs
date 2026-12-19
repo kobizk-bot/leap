@@ -64,11 +64,18 @@ fn parent_insert<C: Core>(
     let list = Obj::<List<lean::Expr>>::cons(parent.to_owned(), parents.to_owned());
     let cache = &mut rt.host.grind_parents;
     if hash.is_some() && all_heap && count >= INDEX_AT {
-        // Drop lists whose goals have gone away. Bound the number retained
-        // even in long-running commands with many saved alternatives.
-        if cache.len() >= MAX_PARENT_LISTS {
+        if let Some(i) = cache.get_mut(&root)
+            && i.list.borrow().same(parents)
+        {
+            // A collision: the hash is already present, the expression is new.
+            i.list = list.clone();
+            return Ok(list);
+        }
+        // Give new roots the space left by discarded goals. Keep live indexes
+        // intact when many roots grow together or a saved goal is restored.
+        if cache.len() >= MAX_PARENT_LISTS && !cache.contains_key(&root) {
             cache.retain(|_, i| !i.list.borrow().erase().is_sole_reference());
-            if cache.len() >= MAX_PARENT_LISTS { cache.clear(); }
+            if cache.len() >= MAX_PARENT_LISTS { return Ok(list); }
         }
         let mut hashes = rustc_hash::FxHashSet::with_capacity_and_hasher(count + 1, Default::default());
         hashes.extend(list.borrow().iter().map(|e| parent_hash(e).unwrap()));

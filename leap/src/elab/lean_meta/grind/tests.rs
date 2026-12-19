@@ -296,6 +296,19 @@ fn parent_registration_preserves_lean_maps_lists_and_shared_goals() {
             assert!(rt.host.grind_parents.contains_key(&root));
             assert!(!rt.host.grind_parents.contains_key(&roots[0].borrow().addr()));
             assert!(rt.host.grind_parents.len() <= MAX_PARENT_LISTS);
+            // More live roots than the cache can hold. A replacement after
+            // rollback must still work without disturbing the other roots.
+            let live: Vec<_> = roots.iter().map(|x| {
+                parent_insert(rt, x.borrow().addr(), prefix.borrow(), extra).unwrap()
+            }).collect();
+            assert_eq!(rt.host.grind_parents.len(), MAX_PARENT_LISTS);
+            assert!(rt.host.grind_parents[&root].list.borrow().same(prefix.borrow()));
+            for _ in 0..2 {
+                let updated = parent_insert(rt, root, prefix.borrow(), extra).unwrap();
+                assert!(rt.host.grind_parents[&root].list.borrow().same(updated.borrow()));
+                assert_eq!(rt.host.grind_parents.len(), MAX_PARENT_LISTS);
+            }
+            drop(live);
             // A native handle can be equal to a heap expression.
             let prop = rt.elab().m.st.prop();
             let handle = super::super::handles::expr(&mut rt.host, prop);
