@@ -128,8 +128,9 @@ consumer() {
   [ ! -d .lake/leap ] || settle
   export HOME=$work/$1
   home "$HOME"
-  cp -r "$work/producer-ws" "$work/$1-ws"
-  rm -rf "$work/$1-ws/.lake/leap" "$work/$1-ws/.lake/build"
+  # The workspace's sources and packages, without the producer's builds (its dependency set holds the toolchain's).
+  mkdir "$work/$1-ws"
+  tar -C "$work/producer-ws" --exclude=./.lake/leap --exclude=./.lake/build -cf - . | tar -C "$work/$1-ws" -xf -
   cd "$work/$1-ws"
   serve
   leap cache get > "$work/$1-get.log" 2>&1 || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get failed"; }
