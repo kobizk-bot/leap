@@ -403,4 +403,5 @@ kinds! {
     tactic_left = "Lean.Parser.Tactic.left",
     tactic_right = "Lean.Parser.Tactic.right",
     tactic_cases = "Lean.Parser.Tactic.cases",
+    list_tree_lit = "listTreeLit",
 }
