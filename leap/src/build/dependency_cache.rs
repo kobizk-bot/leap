@@ -150,8 +150,8 @@ struct StagedArtifact {
 
 /// A downloaded manifest with its packs, each checked against its SHA-256, its artifacts against their hashes and its
 /// index entries for their form, beside the user's cache, not yet in it: its artifacts enter first
-/// ([`Staged::admit_artifacts`]), then its index entries ([`Staged::admit`]); the pack of what the build derived from
-/// the dependency set enters apart ([`Staged::admit_derived`]).
+/// ([`Staged::admit_artifacts`]), then its index entries ([`Staged::admit`]), and after them the pack of what the build
+/// derived from the dependency set ([`Staged::admit_derived`]).
 pub(crate) struct Staged {
     url: String,
     staging: PathBuf,
@@ -164,12 +164,19 @@ pub(crate) struct Staged {
     marker: PathBuf,
     /// Whether the user's cache had the manifest's packages already.
     had: bool,
-    /// The derived pack, when asked for and the manifest names one: its files under `staging/derived` and its size, or why
-    /// it could not be had, which leaves the package as it is.
-    derived: Option<Result<(Vec<PathBuf>, u64), String>>,
-    /// Asked for the derived pack: the marker its admission writes (`downloads/KEY.derived`), which a manifest that names
-    /// none gets at once.
-    derived_marker: Option<PathBuf>,
+    derived: Derived,
+}
+
+/// The derived pack of a staged manifest.
+enum Derived {
+    /// Not asked for: the manifest is not of the workspace's top package, or the user's cache has it.
+    NotAsked,
+    /// Asked for, and the manifest names none: its marker (`downloads/KEY.derived`) says so.
+    Absent(PathBuf),
+    /// Its files under `staging/derived` and its size, with the marker its admission writes.
+    Staged(Vec<PathBuf>, u64, PathBuf),
+    /// Why it could not be had, which leaves the package as it is and its marker unwritten, so that a later get asks again.
+    Failed(String),
 }
 
 impl Staged {
@@ -206,11 +213,8 @@ impl Staged {
     /// Admit the manifest's index entries into the user's cache `cache`, its artifacts there ([`Staged::admit_artifacts`]),
     /// and record it: refused whole when it has an index entry under a key outside `keys`, which its caller computed for
     /// the package's own modules. `Had` when the cache had the manifest's packages already.
-    pub(crate) fn admit(self, cache: &Path, keys: &std::collections::HashSet<Hash>) -> Result<Got, String> {
+    pub(crate) fn admit(&mut self, cache: &Path, keys: &std::collections::HashSet<Hash>) -> Result<Got, String> {
         assert!(self.artifacts_admitted, "a manifest's artifacts admitted before its entries");
-        if let Some(marker) = self.derived_marker.as_ref().filter(|_| self.derived.is_none()) {
-            write_marker(&self.staging, marker, "")?;
-        }
         if self.had { return Ok(Got::Had); }
         if let Some(key) = self.index_keys().iter().find(|k| !keys.contains(*k)) {
             return Err(format!("{}: an index entry under {}, not a key of the package's own modules", self.url, crate::artifact::hex(key)));
@@ -222,17 +226,18 @@ impl Staged {
         Ok(Got::Unpacked { bytes: self.bytes, modules: self.artifacts.len() })
     }
 
-    /// Admit the derived pack into the user's cache `cache`, when it was asked for and the manifest names one: its size,
-    /// or why it is not there, which leaves the package's admission as it is.
+    /// Admit the derived pack into the user's cache `cache`, after the package ([`Staged::admit`]): its size when it came,
+    /// or why it did not, which leaves the package's admission as it is; none when it was not asked for or the manifest
+    /// names none.
     pub(crate) fn admit_derived(&mut self, cache: &Path) -> Option<Result<u64, String>> {
-        let (files, bytes) = match self.derived.take()? {
-            Ok(derived) => derived,
-            Err(e) => return Some(Err(e)),
-        };
-        let marker = self.derived_marker.clone().expect("the derived pack's marker");
-        Some(admit_entries(&files, &self.url, &self.staging.join("derived"), cache, true)
-            .and_then(|()| write_marker(&self.staging, &marker, ""))
-            .map(|()| bytes))
+        match std::mem::replace(&mut self.derived, Derived::NotAsked) {
+            Derived::NotAsked => None,
+            Derived::Absent(marker) => write_marker(&self.staging, &marker, "").err().map(Err),
+            Derived::Failed(e) => Some(Err(e)),
+            Derived::Staged(files, bytes, marker) => Some(admit_entries(&files, &self.url, &self.staging.join("derived"), cache, true)
+                .and_then(|()| write_marker(&self.staging, &marker, ""))
+                .map(|()| bytes)),
+        }
     }
 }
 
@@ -253,6 +258,13 @@ impl Drop for Staged {
 /// Whether `cache` has the manifest of `key` unpacked.
 pub(crate) fn had(key: &Hash, cache: &Path) -> bool {
     cache.join("downloads").join(crate::artifact::hex(key)).exists()
+}
+
+/// Whether `cache` has the manifest of `key` unpacked without the derived pack it may name: one a get took for a workspace
+/// whose top package it was not.
+pub(crate) fn derived_missing(key: &Hash, cache: &Path) -> bool {
+    let marker = cache.join("downloads").join(crate::artifact::hex(key));
+    marker.exists() && !marker.with_extension("derived").exists()
 }
 
 /// [`download`] from the server directory `server`.
@@ -316,15 +328,20 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, progress
         }
         // Of the package whose closure the workspace's set is, the pack of what the build derived from the set: one that
         // cannot be had leaves the package as it is.
-        let derived_pack = manifest.derived.as_ref().filter(|_| derived_marker.is_some()).map(|id| {
-            if !is_sha256(id) { return Err(format!("{url}: a pack not named by a SHA-256: {id}")); }
-            stream_pack(&format!("{server}/{}", pack_path(id)), id, &staging, &staging.join("derived"), Role::Derived, progress)
-        });
-        Ok(Some((entries, artifacts, bytes, derived_pack)))
+        let derived = match (derived_marker, &manifest.derived) {
+            (None, _) => Derived::NotAsked,
+            (Some(marker), None) => Derived::Absent(marker),
+            (Some(_), Some(id)) if !is_sha256(id) => Derived::Failed(format!("{url}: a pack not named by a SHA-256: {id}")),
+            (Some(marker), Some(id)) => match stream_pack(&format!("{server}/{}", pack_path(id)), id, &staging, &staging.join("derived"), Role::Derived, progress) {
+                Ok((files, bytes)) => Derived::Staged(files, bytes, marker),
+                Err(e) => Derived::Failed(e),
+            },
+        };
+        Ok(Some((entries, artifacts, bytes, derived)))
     })();
     match result {
         Ok(Some((entries, artifacts, bytes, derived))) => Ok(Fetched::Staged(Staged {
-            url, staging, entries, artifacts, artifacts_admitted: false, bytes, marker, had, derived, derived_marker,
+            url, staging, entries, artifacts, artifacts_admitted: false, bytes, marker, had, derived,
         })),
         Ok(None) => {
             let _ = std::fs::remove_dir_all(&staging);
@@ -836,7 +853,9 @@ pub(super) mod tests {
             Fetched::Staged(mut staged) => {
                 staged.admit_artifacts(cache, |_| true)?;
                 let keys = staged.index_keys().into_iter().collect();
-                staged.admit(cache, &keys)
+                let got = staged.admit(cache, &keys)?;
+                if let Some(derived) = staged.admit_derived(cache) { derived?; }
+                Ok(got)
             }
             Fetched::Had => Ok(Got::Had),
             Fetched::Missing => Ok(Got::Missing),
@@ -1042,7 +1061,8 @@ pub(super) mod tests {
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-packs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (from, out) = (root.join("from"), root.join("out"));
-        let hashes = [b"records one".as_slice(), b"records two"].map(|r| super::super::partial::tests::artifact(&from.join("artifacts"), r));
+        // Two artifacts whose deferred parts differ, so that their packs name two deferred packs.
+        let hashes = [(b"records one".as_slice(), 4u8), (b"records two", 5)].map(|(r, c)| super::super::partial::tests::artifact_with(&from.join("artifacts"), r, &[c; 5000]));
         let rels = hashes.map(|h| crate::artifact::path(Path::new("artifacts"), &h));
         let ids: Vec<String> = rels.iter().map(|rel| write_pack(&from, std::slice::from_ref(rel), &out, 2).unwrap().0).collect();
         let index = hashes.iter().enumerate().map(|(i, h)| (crate::artifact::hex(&[i as u8 + 1; 32]), entry(h))).collect();
@@ -1079,6 +1099,42 @@ pub(super) mod tests {
         write_manifest(&key, &Manifest { packs: vec![ids[0].clone(), ids[0].clone()], index: Default::default(), derived: None }, &twice).unwrap();
         let e = get_from(&serve(twice), &key, &root.join("into-twice"), false, || {}).map(|_| ()).unwrap_err();
         assert!(e.contains("in two packs"), "{e}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The derived pack is had apart: a manifest taken without it, as a package a top package depends on, brings it
+    /// when asked for as the top package's; one that cannot be had leaves the package admitted and is asked for again, and
+    /// a retry downloads it alone.
+    #[test]
+    fn the_derived_pack_is_had_apart() {
+        let root = std::env::temp_dir().join(format!("leap-dependency-cache-derived-apart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (from, out) = (root.join("from"), root.join("out"));
+        let hash = super::super::partial::tests::artifact(&from.join("artifacts"), b"records");
+        let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
+        std::fs::create_dir_all(from.join("startup/abc")).unwrap();
+        std::fs::write(from.join("startup/abc/olean-entries.bin"), b"entries").unwrap();
+        let (id, pack) = write_pack(&from, std::slice::from_ref(&artifact), &out, 2).unwrap();
+        let (derived_id, derived_pack) = write_pack(&from, &[PathBuf::from("startup/abc/olean-entries.bin")], &out, 2).unwrap();
+        let key = [7; 32];
+        let index = [(crate::artifact::hex(&[1; 32]), entry(&hash))].into();
+        write_manifest(&key, &Manifest { packs: vec![id], index, derived: Some(derived_id) }, &out).unwrap();
+        let server = serve(out.clone());
+        let cache = root.join("cache");
+        // As a package another depends on: no derived pack.
+        assert!(matches!(get_from(&server, &key, &cache, false, || {}), Ok(Got::Unpacked { .. })));
+        assert!(derived_missing(&key, &cache));
+        // As the top package, with the derived pack gone from the server: the package stays, the derived pack fails.
+        let held = root.join("held");
+        std::fs::rename(&derived_pack, &held).unwrap();
+        assert!(get_from(&server, &key, &cache, true, || {}).is_err());
+        assert!(had(&key, &cache) && derived_missing(&key, &cache));
+        // Restored, and the ordinary pack gone: the retry downloads the derived pack alone.
+        std::fs::rename(&held, &derived_pack).unwrap();
+        std::fs::remove_file(&pack).unwrap();
+        assert!(matches!(get_from(&server, &key, &cache, true, || {}), Ok(Got::Had)));
+        assert!(!derived_missing(&key, &cache));
+        assert_eq!(std::fs::read(cache.join("startup/abc/olean-entries.bin")).unwrap(), b"entries");
         let _ = std::fs::remove_dir_all(&root);
     }
 

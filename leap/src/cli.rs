@@ -6022,15 +6022,16 @@ impl Workspace {
                             own.extend(own_modules(all));
                         }
                         staged.admit_artifacts(&cache, |m| own.contains(m))?;
-                        // What the build derived from the dependency set, of the top package: one that does not come leaves
-                        // the package's admission as it is.
+                        let keys = self.package_index_keys(plan, native_keys, &package, &staged, &mut whole, cfg);
+                        let got = staged.admit(&cache, &keys)?;
+                        // What the build derived from the dependency set, of the top package, once the package is admitted:
+                        // one that does not come leaves the package's admission as it is.
                         match staged.admit_derived(&cache) {
                             Some(Ok(bytes)) => log_line(cfg, &format!("downloaded what a build derived from {package}'s dependency set ({} MB) from the leap cache", bytes / 1_000_000)),
                             Some(Err(e)) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
                             None => {}
                         }
-                        let keys = self.package_index_keys(plan, native_keys, &package, &staged, &mut whole, cfg);
-                        staged.admit(&cache, &keys)
+                        Ok(got)
                     })();
                     match admitted {
                         Ok(Got::Unpacked { bytes, modules }) => {
@@ -6371,6 +6372,14 @@ impl Workspace {
         let (cached, total) = self.cached_dependencies(&plan, &native_keys, cfg.no_olean);
         if total > 0 && cached.len() == total {
             log_line(cfg, "the workspace's dependencies are in the local cache");
+            // A top package a get took for another workspace, as one it depends on, brings what its build derived from
+            // the dependency set now; a top package built here downloads nothing.
+            let cache = crate::elab::lean_meta::cache_dir();
+            let top: Vec<_> = self.archive_keys(&plan).into_iter()
+                .filter(|(_, key, top)| *top && crate::build::dependency_cache::derived_missing(key, &cache)).collect();
+            if !top.is_empty() {
+                self.admit_archives(&plan, &native_keys, download_archives(top, cfg), cfg);
+            }
             return 0;
         }
         let keys = self.archive_keys(&plan);

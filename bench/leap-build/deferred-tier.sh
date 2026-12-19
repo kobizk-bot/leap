@@ -208,6 +208,17 @@ leap build Root > "$work/image.log" 2>&1 || { cat "$work/image.log" >&2; fail "i
 [ "$(partial)" = "$before" ] || fail "image: the build completed artifacts ($before partial before, $(partial) after)"
 no_cache_failure "$work/image.log"
 
+# 1b. A top package a get took without what its build derived from the dependency set (as for another workspace, of
+# which it was not the top package): with every module in the cache, a get downloads the derived pack alone.
+serve
+rm -rf "$HOME/.cache/leap/snapshots" "$HOME/.cache/leap/startup" "$HOME"/.cache/leap/downloads/*.derived
+leap cache get > "$work/image-again-get.log" 2>&1 || { cat "$work/image-again-get.log" >&2; fail "image: leap cache get again failed"; }
+grep -q "^downloaded what a build derived from dep's dependency set" "$work/image-again-get.log" \
+  || { cat "$work/image-again-get.log" >&2; fail "image: a get with every module cached did not bring the missing derived pack"; }
+! grep -q "^downloaded dep \|^downloaded base " "$work/image-again-get.log" || { cat "$work/image-again-get.log" >&2; fail "image: a get with every module cached downloaded a package again"; }
+leap cache get > "$work/image-third-get.log" 2>&1 || fail "image: a third leap cache get failed"
+! grep -q "^downloaded" "$work/image-third-get.log" || { cat "$work/image-third-get.log" >&2; fail "image: a get with everything cached downloaded"; }
+
 # 2. No image, the server down: the kernel replays the dependencies' sections, whose modules build from source.
 consumer noimage
 find "$HOME/.cache/leap/snapshots" -maxdepth 1 -name '*image*' -exec rm -rf {} +
