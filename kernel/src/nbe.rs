@@ -6734,27 +6734,35 @@ impl<'a> Engine<'a> {
             && sx != sy
             && self.view().spine_len(spx) == self.view().spine_len(spy)
         {
-            let sx_w = match self.get_whnf(sx) {
-                Some(w)
-                    if matches!(
-                        self.view().val(w),
-                        Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
-                    ) =>
-                {
-                    w
+            let sx_w = if matches!(self.view().val(sx), Val::Neutral(..)) {
+                match self.get_whnf(sx) {
+                    Some(w)
+                        if matches!(
+                            self.view().val(w),
+                            Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
+                        ) =>
+                    {
+                        w
+                    }
+                    _ => sx,
                 }
-                _ => sx,
+            } else {
+                sx
             };
-            let sy_w = match self.get_whnf(sy) {
-                Some(w)
-                    if matches!(
-                        self.view().val(w),
-                        Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
-                    ) =>
-                {
-                    w
+            let sy_w = if matches!(self.view().val(sy), Val::Neutral(..)) {
+                match self.get_whnf(sy) {
+                    Some(w)
+                        if matches!(
+                            self.view().val(w),
+                            Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
+                        ) =>
+                    {
+                        w
+                    }
+                    _ => sy,
                 }
-                _ => sy,
+            } else {
+                sy
             };
             let recv_eq = if sx_w == sy_w {
                 true

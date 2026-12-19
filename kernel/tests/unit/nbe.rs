@@ -3332,6 +3332,121 @@ mod tests {
     }
 
     #[test]
+    fn conv_delta_proj_receiver_ignores_lam_and_pi_domain_cache() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let one = t.succ(0);
+        let type0 = t.node(Node::Sort(one));
+        let b0 = t.node(Node::Bound(0));
+
+        let a_nm = env.name("A");
+        env.insert(Decl {
+            name: a_nm,
+            params: vec![],
+            ty: type0,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let a_e = t.constant(a_nm, &[]);
+
+        let box_nm = env.name("Box");
+        let box_mk = env.name("Box.mk");
+        let box_e = t.constant(box_nm, &[]);
+        let box_mk_ty = t.node(Node::Pi(a_e, box_e));
+        env.insert(Decl {
+            name: box_nm,
+            params: vec![],
+            ty: type0,
+            kind: Kind::Inductive {
+                params: 0,
+                indices: 0,
+                ctors: vec![box_mk],
+                rec: false,
+                refl: false,
+                nested: false,
+                all: vec![box_nm],
+                result: one,
+                index_levels: vec![],
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        env.insert(Decl {
+            name: box_mk,
+            params: vec![],
+            ty: box_mk_ty,
+            kind: Kind::Constructor {
+                induct: box_nm,
+                params: 0,
+                fields: 1,
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+
+        // Reducible receiver whose WHNF is neutral `A`.
+        let red_nm = env.name("redA");
+        env.insert(Decl {
+            name: red_nm,
+            params: vec![],
+            ty: type0,
+            kind: Kind::Definition {
+                value: a_e,
+                hints: Hints::Regular(1),
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let red_e = t.constant(red_nm, &[]);
+        let lam_e = t.node(Node::Lam(a_e, b0));
+        let pi_e = t.node(Node::Pi(a_e, a_e));
+        t.freeze();
+
+        let make_en = || {
+            Engine::new(
+                crate::limits::Config::DEFAULT,
+                t.clone(),
+                None,
+                &env,
+                &crate::synthetic::Context::LIVE,
+                Store::default(),
+                vec![],
+                false,
+                false,
+            )
+        };
+
+        for (label, binder_e) in [("lam", lam_e), ("pi", pi_e)] {
+            for swap in [false, true] {
+                let mut en = make_en();
+                let a_v = en.eval(ROOT, a_e).ok().unwrap();
+                let red_v = en.eval(ROOT, red_e).ok().unwrap();
+                let binder_v = en.eval(ROOT, binder_e).ok().unwrap();
+                // Warm `whnf_or_domain`: on `red_v` it caches WHNF = `A`; on `lam`/`pi` it caches domain = `A`.
+                assert_eq!(en.whnf(red_v).ok().unwrap(), a_v);
+                assert_eq!(en.lam_domain(binder_v).ok().unwrap(), a_v);
+                assert_eq!(en.get_whnf(binder_v), Some(a_v));
+                let p_red = en.project(red_v, box_nm, 0).ok().unwrap();
+                let p_binder = en.project(binder_v, box_nm, 0).ok().unwrap();
+                let (lhs, rhs) = if swap { (p_binder, p_red) } else { (p_red, p_binder) };
+                assert!(
+                    !matches!(en.conv(lhs, rhs), Ok(true)),
+                    "conv_delta must not treat cached {label} domain as WHNF (swap={swap})"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn nbe_result_stays_compact() {
         assert_eq!(std::mem::size_of::<Fail>(), 0);
         assert_eq!(std::mem::size_of::<Result<V>>(), 8);
