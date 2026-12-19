@@ -5765,12 +5765,18 @@ impl Workspace {
             if m.inputs != inputs || !crate::build::deps::DependencySet::is_complete(&m.set) {
                 return None;
             }
-            if !m.missing.iter().all(|f| matches!(std::fs::metadata(f), Err(e) if e.kind() == std::io::ErrorKind::NotFound)) {
+            let missing_ok = if m.missing.len() <= 8 {
+                m.missing.iter().all(|f| matches!(std::fs::metadata(f), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+            } else {
+                crate::build::par::all_indexed(m.missing.len(), |i| {
+                    matches!(std::fs::metadata(&m.missing[i]), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                })
+            };
+            if !missing_ok {
                 return None;
             }
             let has_lstats = m.lstats.len() == m.files.len();
-            let indices: Vec<usize> = (0..m.files.len()).collect();
-            let ok = crate::build::par::map(&indices, |&i| {
+            let ok = crate::build::par::all_indexed(m.files.len(), |i| {
                 let (ref file, s) = m.files[i];
                 if !s.settled(m.taken) {
                     return false;
@@ -5781,9 +5787,7 @@ impl Workspace {
                 } else {
                     crate::build::plan_cache::stamp(file) == Some(s)
                 }
-            })
-            .into_iter()
-            .all(|held| held);
+            });
             if ok && !from_bin {
                 write_memo_bin(path, &m);
             }

@@ -115,31 +115,33 @@ impl Stamp {
     }
 }
 
-pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
+fn stamp_from_meta(m: &std::fs::Metadata) -> Stamp {
     use std::os::unix::fs::MetadataExt;
-    let m = std::fs::metadata(path).ok()?;
-    Some(Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() })
+    Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() }
+}
+
+pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
+    Some(stamp_from_meta(&std::fs::metadata(path).ok()?))
 }
 
 /// Like [`stamp`], but via `lstat` (does not follow a trailing symlink).
 pub(crate) fn lstat_stamp(path: &Path) -> Option<Stamp> {
-    use std::os::unix::fs::MetadataExt;
-    let m = std::fs::symlink_metadata(path).ok()?;
-    Some(Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() })
+    Some(stamp_from_meta(&std::fs::symlink_metadata(path).ok()?))
 }
 
 /// `(lstat, stat)` stamps for a regular file (following symlinks for `stat`, requiring `stat.is_file()`).
 /// Returns `None` if `path` is missing, a directory, or a dangling symlink.
 pub(crate) fn file_stamps(path: &Path) -> Option<(Stamp, Stamp)> {
-    use std::os::unix::fs::MetadataExt;
     let lm = std::fs::symlink_metadata(path).ok()?;
+    let lstat = stamp_from_meta(&lm);
+    if !lm.file_type().is_symlink() {
+        return lm.is_file().then_some((lstat, lstat));
+    }
     let m = std::fs::metadata(path).ok()?;
     if !m.is_file() {
         return None;
     }
-    let lstat = Stamp { len: lm.len(), modified: lm.mtime() * 1_000_000_000 + lm.mtime_nsec(), dev: lm.dev(), ino: lm.ino() };
-    let stat = Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() };
-    Some((lstat, stat))
+    Some((lstat, stamp_from_meta(&m)))
 }
 
 /// The current time in nanoseconds since the epoch.
@@ -150,71 +152,239 @@ pub(crate) fn now() -> i64 {
 
 /// What each observation of a resolver's run gives, in the order of its [`Observed`], with the read files' stamps
 /// when it was taken (`taken`), which the comparison of two snapshots ([`Snapshot::same`]) leaves out.
-const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0004";
+///
+/// Binary layout (`CACHE_BIN_FILE`):
+/// `[8B CACHE_BIN_MAGIC][u32 meta_len][CacheMetaBin][u32 read_len][Vec<Content>][u32 plan_len][PlanBin]`.
+/// Splitting out `Vec<Content>` and `PlanBin` lets settled cache hits avoid deserializing recorded headers/hashes
+/// when stamps match and overlap `PlanBin` deserialization with filesystem and Git validation.
+const CACHE_BIN_MAGIC: &[u8; 8] = b"LPCB0005";
 const CACHE_BIN_FILE: &str = "cache.bin";
 const CACHE_BIN_MIN_MODULES: usize = 32;
 
 #[derive(Serialize, Deserialize)]
 struct ObservedBin {
-    read: std::collections::BTreeSet<PathBuf>,
-    read_details: std::collections::BTreeSet<lean_rt::prims::io::ObservedRead>,
-    listed: std::collections::BTreeSet<PathBuf>,
-    stat: std::collections::BTreeSet<PathBuf>,
-    lstat: std::collections::BTreeSet<PathBuf>,
-    stat_untracked: bool,
-    real: std::collections::BTreeSet<PathBuf>,
-    env: std::collections::BTreeSet<String>,
+    read: Vec<PathBuf>,
+    listed: Vec<PathBuf>,
+    stat: Vec<PathBuf>,
+    lstat: Vec<PathBuf>,
+    real: Vec<PathBuf>,
+    env: Vec<String>,
     spawned: Vec<Spawn>,
-    created_temps: std::collections::BTreeSet<PathBuf>,
-    created_temp_dirs: std::collections::BTreeSet<PathBuf>,
 }
 
 impl ObservedBin {
     fn from_observed(obs: &Observed) -> Self {
         Self {
-            read: obs.read.clone(),
-            read_details: obs.read_details.clone(),
-            listed: obs.listed.clone(),
-            stat: obs.stat.clone(),
-            lstat: obs.lstat.clone(),
-            stat_untracked: obs.stat_untracked,
-            real: obs.real.clone(),
-            env: obs.env.clone(),
+            read: obs.read.iter().cloned().collect(),
+            listed: obs.listed.iter().cloned().collect(),
+            stat: obs.stat.iter().cloned().collect(),
+            lstat: obs.lstat.iter().cloned().collect(),
+            real: obs.real.iter().cloned().collect(),
+            env: obs.env.iter().cloned().collect(),
             spawned: obs.spawned.clone(),
-            created_temps: obs.created_temps.clone(),
-            created_temp_dirs: obs.created_temp_dirs.clone(),
+        }
+    }
+
+    fn from_observed_owned(obs: Observed) -> Self {
+        Self {
+            read: obs.read.into_iter().collect(),
+            listed: obs.listed.into_iter().collect(),
+            stat: obs.stat.into_iter().collect(),
+            lstat: obs.lstat.into_iter().collect(),
+            real: obs.real.into_iter().collect(),
+            env: obs.env.into_iter().collect(),
+            spawned: obs.spawned,
         }
     }
 
     fn into_observed(self) -> Observed {
         Observed {
-            read: self.read,
-            read_details: self.read_details,
+            read: self.read.into_iter().collect(),
+            listed: self.listed.into_iter().collect(),
+            stat: self.stat.into_iter().collect(),
+            lstat: self.lstat.into_iter().collect(),
+            real: self.real.into_iter().collect(),
+            env: self.env.into_iter().collect(),
+            spawned: self.spawned,
+            ..Observed::default()
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+enum ReadStamp {
+    Stamp(Stamp),
+    Missing,
+    Unsettled,
+}
+
+#[derive(Serialize, Deserialize)]
+enum RealRec {
+    SameAsPath,
+    Other(Option<PathBuf>),
+}
+
+impl RealRec {
+    fn from_pair(path: &Path, rec: &Option<PathBuf>) -> Self {
+        if rec.as_deref() == Some(path) {
+            Self::SameAsPath
+        } else {
+            Self::Other(rec.clone())
+        }
+    }
+
+    fn as_path<'a>(&'a self, path: &'a Path) -> Option<&'a Path> {
+        match self {
+            Self::SameAsPath => Some(path),
+            Self::Other(opt) => opt.as_deref(),
+        }
+    }
+
+    fn to_option(&self, path: &Path) -> Option<PathBuf> {
+        self.as_path(path).map(Path::to_path_buf)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct SnapshotMetaBin {
+    taken: i64,
+    settled: bool,
+    read_stamps: Vec<ReadStamp>,
+    listed: Vec<Option<String>>,
+    stat: Vec<Kind>,
+    lstat: Vec<Kind>,
+    real: Vec<RealRec>,
+    env: Vec<Option<String>>,
+    spawned: Vec<(Option<i32>, String)>,
+}
+
+impl SnapshotMetaBin {
+    fn from_snapshot(obs: &ObservedBin, snapshot: &Snapshot) -> Option<Self> {
+        if snapshot.stamps.len() != obs.read.len()
+            || snapshot.read.len() != obs.read.len()
+            || snapshot.listed.len() != obs.listed.len()
+            || snapshot.stat.len() != obs.stat.len()
+            || snapshot.lstat.len() != obs.lstat.len()
+            || snapshot.real.len() != obs.real.len()
+            || snapshot.env.len() != obs.env.len()
+            || snapshot.spawned.len() != obs.spawned.len()
+        {
+            return None;
+        }
+        let read_stamps = snapshot
+            .stamps
+            .iter()
+            .zip(&snapshot.read)
+            .map(|(st, c)| match (st, c) {
+                (Some(s), _) => ReadStamp::Stamp(*s),
+                (None, Content::Kind(Kind::Missing)) => ReadStamp::Missing,
+                (None, _) => ReadStamp::Unsettled,
+            })
+            .collect();
+        let real = obs
+            .real
+            .iter()
+            .zip(&snapshot.real)
+            .map(|(p, r)| RealRec::from_pair(p, r))
+            .collect();
+        Some(Self {
+            taken: snapshot.taken,
+            settled: snapshot.settled(),
+            read_stamps,
+            listed: snapshot.listed.clone(),
+            stat: snapshot.stat.clone(),
+            lstat: snapshot.lstat.clone(),
+            real,
+            env: snapshot.env.clone(),
+            spawned: snapshot.spawned.clone(),
+        })
+    }
+
+    fn matches_obs_lens(&self, obs: &ObservedBin) -> bool {
+        self.read_stamps.len() == obs.read.len()
+            && self.listed.len() == obs.listed.len()
+            && self.stat.len() == obs.stat.len()
+            && self.lstat.len() == obs.lstat.len()
+            && self.real.len() == obs.real.len()
+            && self.env.len() == obs.env.len()
+            && self.spawned.len() == obs.spawned.len()
+    }
+
+    fn into_snapshot(self, real_paths: &[PathBuf], read: Vec<Content>) -> Snapshot {
+        let stamps = self
+            .read_stamps
+            .into_iter()
+            .map(|rs| match rs {
+                ReadStamp::Stamp(s) => Some(s),
+                ReadStamp::Missing | ReadStamp::Unsettled => None,
+            })
+            .collect();
+        let real = real_paths
+            .iter()
+            .zip(&self.real)
+            .map(|(p, r)| r.to_option(p))
+            .collect();
+        Snapshot {
+            taken: self.taken,
+            stamps,
+            read,
             listed: self.listed,
             stat: self.stat,
             lstat: self.lstat,
-            stat_untracked: self.stat_untracked,
-            real: self.real,
+            real,
             env: self.env,
             spawned: self.spawned,
-            created_temps: self.created_temps,
-            created_temp_dirs: self.created_temp_dirs,
-            wrote_non_temp: false,
-            cwd: false,
-            captured: Default::default(),
         }
     }
 }
 
 #[derive(Serialize, Deserialize)]
-struct CacheBin {
+struct CacheMetaBin {
     observed_stamp: Stamp,
     snapshot_stamp: Stamp,
     plan_stamp: Stamp,
     plan_hash: [u8; 32],
     observed: ObservedBin,
-    snapshot: Snapshot,
-    plan: super::plan::PlanBin,
+    snapshot: SnapshotMetaBin,
+}
+
+struct RawCacheBin {
+    bytes: Vec<u8>,
+    meta: CacheMetaBin,
+    read_range: std::ops::Range<usize>,
+    plan_range: std::ops::Range<usize>,
+    stamps: (Stamp, Stamp, Stamp),
+}
+
+impl RawCacheBin {
+    fn deserialize_plan(&self) -> Option<Plan> {
+        let pb: super::plan::PlanBin = bincode::deserialize(&self.bytes[self.plan_range.clone()]).ok()?;
+        pb.into_plan().ok()
+    }
+
+    fn into_full_parts(self) -> Option<(Observed, Snapshot, Plan, [u8; 32], (Stamp, Stamp, Stamp))> {
+        let read: Vec<Content> = bincode::deserialize(&self.bytes[self.read_range.clone()]).ok()?;
+        if read.len() != self.meta.observed.read.len() {
+            return None;
+        }
+        let plan = self.deserialize_plan()?;
+        let snapshot = self.meta.snapshot.into_snapshot(&self.meta.observed.real, read);
+        let observed = self.meta.observed.into_observed();
+        Some((observed, snapshot, plan, self.meta.plan_hash, self.stamps))
+    }
+}
+
+fn read_section(bytes: &[u8], pos: &mut usize) -> Option<std::ops::Range<usize>> {
+    let len_end = pos.checked_add(4)?;
+    let len_bytes: [u8; 4] = bytes.get(*pos..len_end)?.try_into().ok()?;
+    let len = u32::from_le_bytes(len_bytes) as usize;
+    let start = len_end;
+    let end = start.checked_add(len)?;
+    if end > bytes.len() {
+        return None;
+    }
+    *pos = end;
+    Some(start..end)
 }
 
 fn entry_json_stamps(entry: &Path) -> Option<(Stamp, Stamp, Stamp)> {
@@ -225,39 +395,72 @@ fn entry_json_stamps(entry: &Path) -> Option<(Stamp, Stamp, Stamp)> {
     ))
 }
 
-fn read_cache_bin(entry: &Path) -> Option<(Observed, Snapshot, Plan, [u8; 32], (Stamp, Stamp, Stamp))> {
+fn read_cache_bin_raw(entry: &Path) -> Option<RawCacheBin> {
     let bytes = std::fs::read(entry.join(CACHE_BIN_FILE)).ok()?;
     let stamps = entry_json_stamps(entry)?;
     let (obs_s, snap_s, plan_s) = stamps;
-    let body = bytes.strip_prefix(CACHE_BIN_MAGIC)?;
-    let bin: CacheBin = bincode::deserialize(body).ok()?;
-    if bin.observed_stamp != obs_s || bin.snapshot_stamp != snap_s || bin.plan_stamp != plan_s {
+    if !bytes.starts_with(CACHE_BIN_MAGIC) {
         return None;
     }
-    let plan = bin.plan.into_plan().ok()?;
-    Some((bin.observed.into_observed(), bin.snapshot, plan, bin.plan_hash, stamps))
+    let mut pos = CACHE_BIN_MAGIC.len();
+    let meta_range = read_section(&bytes, &mut pos)?;
+    let read_range = read_section(&bytes, &mut pos)?;
+    let plan_range = read_section(&bytes, &mut pos)?;
+    if pos != bytes.len() {
+        return None;
+    }
+    let meta: CacheMetaBin = bincode::deserialize(&bytes[meta_range]).ok()?;
+    if meta.observed_stamp != obs_s || meta.snapshot_stamp != snap_s || meta.plan_stamp != plan_s {
+        return None;
+    }
+    if !meta.snapshot.matches_obs_lens(&meta.observed) {
+        return None;
+    }
+    Some(RawCacheBin { bytes, meta, read_range, plan_range, stamps })
 }
 
-fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan: &Plan, plan_hash: [u8; 32]) {
-    if plan.modules.len() < CACHE_BIN_MIN_MODULES {
+fn write_cache_bin_parts(
+    entry: &Path,
+    observed: ObservedBin,
+    snapshot_meta: SnapshotMetaBin,
+    read_contents: &[Content],
+    plan: &Plan,
+    plan_hash: [u8; 32],
+) {
+    if plan.modules.len() < CACHE_BIN_MIN_MODULES || !snapshot_meta.matches_obs_lens(&observed) {
         return;
     }
     let Some((observed_stamp, snapshot_stamp, plan_stamp)) = entry_json_stamps(entry) else {
         return;
     };
-    let bin = CacheBin {
+    let meta = CacheMetaBin {
         observed_stamp,
         snapshot_stamp,
         plan_stamp,
         plan_hash,
-        observed: ObservedBin::from_observed(observed),
-        snapshot: snapshot.clone(),
-        plan: super::plan::PlanBin::from_plan(plan),
+        observed,
+        snapshot: snapshot_meta,
     };
-    let Ok(body) = bincode::serialize(&bin) else { return };
-    let mut out = Vec::with_capacity(CACHE_BIN_MAGIC.len() + body.len());
+    let Ok(meta_bytes) = bincode::serialize(&meta) else { return };
+    let Ok(read_bytes) = bincode::serialize(read_contents) else { return };
+    let Ok(plan_bytes) = bincode::serialize(&super::plan::PlanBin::from_plan(plan)) else { return };
+    let (Ok(meta_len), Ok(read_len), Ok(plan_len)) = (
+        u32::try_from(meta_bytes.len()),
+        u32::try_from(read_bytes.len()),
+        u32::try_from(plan_bytes.len()),
+    ) else {
+        return;
+    };
+    let mut out = Vec::with_capacity(
+        CACHE_BIN_MAGIC.len() + 12 + meta_bytes.len() + read_bytes.len() + plan_bytes.len(),
+    );
     out.extend_from_slice(CACHE_BIN_MAGIC);
-    out.extend_from_slice(&body);
+    out.extend_from_slice(&meta_len.to_le_bytes());
+    out.extend_from_slice(&meta_bytes);
+    out.extend_from_slice(&read_len.to_le_bytes());
+    out.extend_from_slice(&read_bytes);
+    out.extend_from_slice(&plan_len.to_le_bytes());
+    out.extend_from_slice(&plan_bytes);
     let staging = entry.join(format!("{CACHE_BIN_FILE}.tmp-{}", unique_suffix()));
     if std::fs::write(&staging, &out).is_ok() {
         if std::fs::rename(&staging, entry.join(CACHE_BIN_FILE)).is_err() {
@@ -266,6 +469,15 @@ fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan:
     } else {
         let _ = std::fs::remove_file(&staging);
     }
+}
+
+fn write_cache_bin(entry: &Path, observed: &Observed, snapshot: &Snapshot, plan: &Plan, plan_hash: [u8; 32]) {
+    if plan.modules.len() < CACHE_BIN_MIN_MODULES {
+        return;
+    }
+    let obs_bin = ObservedBin::from_observed(observed);
+    let Some(snap_meta) = SnapshotMetaBin::from_snapshot(&obs_bin, snapshot) else { return };
+    write_cache_bin_parts(entry, obs_bin, snap_meta, &snapshot.read, plan, plan_hash);
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -287,11 +499,12 @@ impl Snapshot {
     /// Whether each read file's stamp, the files there were, is evidence of its contents: modified before [`RACY`] of
     /// the snapshot.
     fn settled(&self) -> bool {
-        self.stamps.iter().zip(&self.read).all(|(s, c)| match (s, c) {
-            (Some(s), _) => s.settled(self.taken),
-            (None, Content::Hash(_) | Content::Header(_)) => false,
-            (None, Content::Kind(_)) => true,
-        })
+        self.stamps.len() == self.read.len()
+            && self.stamps.iter().zip(&self.read).all(|(s, c)| match (s, c) {
+                (Some(s), _) => s.settled(self.taken),
+                (None, Content::Hash(_) | Content::Header(_)) => false,
+                (None, Content::Kind(_)) => true,
+            })
     }
 
     /// Whether the observations give the same in both.
@@ -771,42 +984,60 @@ fn run_query(s: &Spawn, cache: Option<&Mutex<QueryCacheState>>) -> (Option<i32>,
     res
 }
 
+fn split_normal(p: &Path) -> Option<(&Path, &std::ffi::OsStr, bool)> {
+    use std::path::Component;
+    let bytes = p.as_os_str().as_encoded_bytes();
+    let must_be_dir = bytes.ends_with(b"/") || bytes.ends_with(b"/.");
+    let mut comps = p.components();
+    let last = comps.next_back()?;
+    let Component::Normal(name) = last else { return None };
+    let parent = comps.as_path();
+    if parent.as_os_str().is_empty() {
+        return None;
+    }
+    Some((parent, name, must_be_dir))
+}
+
+/// Whether `path` equals `dir.join(name)` byte-for-byte without allocating, assuming `dir` is canonical
+/// (no trailing `/` unless `"/"`) and `name` is a single normal path component.
+fn equals_join(path: &Path, dir: &Path, name: &std::ffi::OsStr) -> bool {
+    let pb = path.as_os_str().as_encoded_bytes();
+    let db = dir.as_os_str().as_encoded_bytes();
+    let nb = name.as_encoded_bytes();
+    if db == b"/" {
+        pb.len() == 1 + nb.len() && pb[0] == b'/' && &pb[1..] == nb
+    } else {
+        pb.len() == db.len() + 1 + nb.len()
+            && pb.starts_with(db)
+            && pb[db.len()] == b'/'
+            && &pb[db.len() + 1..] == nb
+    }
+}
+
 /// Canonicalize `paths` equivalently to `std::fs::canonicalize(p).ok()`, caching canonicalized parent directories
 /// so symlinked package roots are resolved once per directory instead of repeating `readlink` for every file.
 fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
-    use std::path::Component;
     if paths.len() <= 8 {
         return super::par::map(paths, |p| std::fs::canonicalize(p).ok());
     }
-    fn split_normal(p: &Path) -> Option<(&Path, &std::ffi::OsStr, bool)> {
-        let bytes = p.as_os_str().as_encoded_bytes();
-        let trailing_slash = bytes.ends_with(b"/");
-        let mut comps = p.components();
-        let last = comps.next_back()?;
-        let Component::Normal(name) = last else { return None };
-        let parent = comps.as_path();
-        if parent.as_os_str().is_empty() {
-            return None;
-        }
-        Some((parent, name, trailing_slash))
-    }
     let mut unique_parents: Vec<&Path> = Vec::new();
-    let mut seen_parents: HashSet<&Path> = HashSet::new();
+    let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
     for &p in paths {
         if let Some((parent, _, _)) = split_normal(p) && seen_parents.insert(parent) {
             unique_parents.push(parent);
         }
     }
     let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
-    let parent_map: HashMap<&Path, Option<PathBuf>> = unique_parents.into_iter().zip(resolved_parents).collect();
+    let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
+        unique_parents.into_iter().zip(resolved_parents).collect();
     super::par::map(paths, |p| {
-        if let Some((parent, name, trailing_slash)) = split_normal(p)
+        if let Some((parent, name, must_be_dir)) = split_normal(p)
             && let Some(Some(real_parent)) = parent_map.get(parent)
         {
             let candidate = real_parent.join(name);
             if let Ok(meta) = std::fs::symlink_metadata(&candidate)
                 && !meta.file_type().is_symlink()
-                && (!trailing_slash || meta.is_dir())
+                && (!must_be_dir || meta.is_dir())
             {
                 return Some(candidate);
             }
@@ -1051,8 +1282,252 @@ fn snapshot_with_captured(
     Some(Snapshot { taken, stamps, read, listed, stat, lstat, real, env, spawned })
 }
 
+enum ReadContentsSource<'a> {
+    Slice(&'a [Content]),
+    LazyBin(&'a [u8], std::sync::OnceLock<Option<Vec<Content>>>),
+}
+
+impl ReadContentsSource<'_> {
+    fn get(&self) -> Option<&[Content]> {
+        match self {
+            Self::Slice(s) => Some(s),
+            Self::LazyBin(bytes, cell) => cell
+                .get_or_init(|| bincode::deserialize::<Vec<Content>>(bytes).ok())
+                .as_deref(),
+        }
+    }
+}
+
+/// Validate a settled recorded snapshot against disk, environment, and read-only Git queries without cloning
+/// recorded contents or allocating a fresh [`Snapshot`]. Runs Git queries in parallel with filesystem checks and
+/// runs `bg` (e.g. `PlanBin` deserialization) concurrently inside the same thread scope.
+///
+/// Returns `Some((deferred_hash_checks, bg_out))` when every observation matches; `None` on mismatch.
+/// `deferred_hash_checks` lists indices into `obs.read` whose recorded `Content::Hash` matched after a stamp change
+/// and still need to be checked against `plan.modules` (if a `Plan` is present) via [`deferred_hash_checks_ok`].
+fn validate_settled_with_bg<T: Send>(
+    obs: &ObservedBin,
+    rec: &SnapshotMetaBin,
+    read_contents: &ReadContentsSource<'_>,
+    given: &[(&str, String)],
+    bg: impl FnOnce() -> T + Send,
+) -> Option<(Vec<usize>, T)> {
+    if !rec.settled || !rec.matches_obs_lens(obs) || !obs.spawned.iter().all(is_query) {
+        return None;
+    }
+    for (name, expected) in obs.env.iter().zip(&rec.env) {
+        let matches = if let Some((_, gv)) = given.iter().find(|(k, _)| k == name) {
+            expected.as_deref() == Some(gv.as_str())
+        } else {
+            match std::env::var(name) {
+                Ok(v) => expected.as_deref() == Some(v.as_str()),
+                Err(_) => expected.is_none(),
+            }
+        };
+        if !matches {
+            return None;
+        }
+    }
+
+    let query_cache = current_query_cache();
+    let aborted = std::sync::atomic::AtomicBool::new(false);
+    let deferred_hash_checks: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+    let (fs_ok, git_ok, bg_out) = std::thread::scope(|s| {
+        let git_handle = (!obs.spawned.is_empty()).then(|| {
+            let aborted = &aborted;
+            let query_cache = query_cache.as_deref();
+            s.spawn(move || {
+                super::par::all_indexed_abort(obs.spawned.len(), aborted, |i| {
+                    run_query(&obs.spawned[i], query_cache) == rec.spawned[i]
+                })
+            })
+        });
+        let bg_handle = s.spawn(bg);
+
+        let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> = if obs.real.len() > 8 {
+            let mut unique_parents: Vec<&Path> = Vec::new();
+            let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+            for p in &obs.real {
+                if let Some((parent, _, _)) = split_normal(p) && seen_parents.insert(parent) {
+                    unique_parents.push(parent);
+                }
+            }
+            let resolved_parents = super::par::map(&unique_parents, |dir| {
+                if aborted.load(Ordering::Relaxed) {
+                    return None;
+                }
+                std::fs::canonicalize(dir).ok()
+            });
+            unique_parents.into_iter().zip(resolved_parents).collect()
+        } else {
+            rustc_hash::FxHashMap::default()
+        };
+
+        // Pair identical paths present in both `obs.read` and `obs.real` (both sorted from `BTreeSet`)
+        // so non-symlink files verify both `real` and `read` stamp in a single `lstat` syscall.
+        let mut real_for_read: Vec<Option<usize>> = vec![None; obs.read.len()];
+        let mut real_handled: Vec<bool> = vec![false; obs.real.len()];
+        {
+            let (mut ri, mut rj) = (0usize, 0usize);
+            while ri < obs.read.len() && rj < obs.real.len() {
+                match obs.read[ri].cmp(&obs.real[rj]) {
+                    std::cmp::Ordering::Equal => {
+                        real_for_read[ri] = Some(rj);
+                        real_handled[rj] = true;
+                        ri += 1;
+                        rj += 1;
+                    }
+                    std::cmp::Ordering::Less => ri += 1,
+                    std::cmp::Ordering::Greater => rj += 1,
+                }
+            }
+        }
+
+        let check_read_with_stamp = |i: usize, path: &Path, s1: Option<Stamp>| -> bool {
+            match rec.read_stamps[i] {
+                ReadStamp::Stamp(rec_s) if s1 == Some(rec_s) && rec_s.settled(rec.taken) => return true,
+                ReadStamp::Missing if s1.is_none() => return true,
+                _ => {}
+            }
+            let Some(contents) = read_contents.get() else { return false };
+            let Some(expected) = contents.get(i) else { return false };
+            match expected {
+                Content::Header(rec_hdr) => {
+                    let Ok(bytes) = std::fs::read(path) else { return false };
+                    let cur = format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports));
+                    cur == *rec_hdr
+                }
+                Content::Hash(rec_hash) => {
+                    let Ok(bytes) = std::fs::read(path) else { return false };
+                    if blake3::hash(&bytes).to_hex().as_str() != rec_hash.as_str() {
+                        return false;
+                    }
+                    deferred_hash_checks.lock().unwrap_or_else(|e| e.into_inner()).push(i);
+                    true
+                }
+                Content::Kind(rec_kind) => {
+                    if s1.is_none() {
+                        return *rec_kind == Kind::Missing;
+                    }
+                    match std::fs::read(path) {
+                        Ok(_) => false,
+                        Err(_) => kind(std::fs::metadata(path)) == *rec_kind,
+                    }
+                }
+            }
+        };
+
+        let mut fs_ok = super::par::all_indexed_abort(obs.read.len(), &aborted, |i| {
+            let path = &obs.read[i];
+            if let Some(j) = real_for_read[i] {
+                let expected_real = rec.real[j].as_path(&obs.real[j]);
+                if !parent_map.is_empty()
+                    && let Some(rec_path) = expected_real
+                    && let Some((parent, name, must_be_dir)) = split_normal(path)
+                    && let Some(Some(real_parent)) = parent_map.get(parent)
+                    && equals_join(rec_path, real_parent, name)
+                    && let Ok(lm) = std::fs::symlink_metadata(rec_path)
+                    && !lm.file_type().is_symlink()
+                    && (!must_be_dir || lm.is_dir())
+                {
+                    return check_read_with_stamp(i, path, Some(stamp_from_meta(&lm)));
+                }
+                if std::fs::canonicalize(path).ok().as_deref() != expected_real {
+                    return false;
+                }
+            }
+            check_read_with_stamp(i, path, stamp(path))
+        });
+
+        if fs_ok {
+            let unpaired_real: Vec<usize> = (0..obs.real.len()).filter(|&j| !real_handled[j]).collect();
+            fs_ok = super::par::all_indexed_abort(unpaired_real.len(), &aborted, |idx| {
+                let j = unpaired_real[idx];
+                let p = &obs.real[j];
+                let expected = rec.real[j].as_path(p);
+                if !parent_map.is_empty()
+                    && let Some(rec_path) = expected
+                    && let Some((parent, name, must_be_dir)) = split_normal(p)
+                    && let Some(Some(real_parent)) = parent_map.get(parent)
+                    && equals_join(rec_path, real_parent, name)
+                    && let Ok(lm) = std::fs::symlink_metadata(rec_path)
+                    && !lm.file_type().is_symlink()
+                    && (!must_be_dir || lm.is_dir())
+                {
+                    return true;
+                }
+                std::fs::canonicalize(p).ok().as_deref() == expected
+            });
+        }
+
+        if fs_ok {
+            fs_ok = super::par::all_indexed_abort(obs.listed.len(), &aborted, |i| {
+                let digest = std::fs::read_dir(&obs.listed[i])
+                    .ok()
+                    .and_then(|rd| rd.map(|e| e.map(|e| e.file_name())).collect::<Result<Vec<_>, _>>().ok())
+                    .map(|mut names| hash_dir_entries(&mut names));
+                digest == rec.listed[i]
+            });
+        }
+
+        if fs_ok {
+            fs_ok = super::par::all_indexed_abort(obs.stat.len(), &aborted, |i| {
+                kind(std::fs::metadata(&obs.stat[i])) == rec.stat[i]
+            });
+        }
+
+        if fs_ok {
+            fs_ok = super::par::all_indexed_abort(obs.lstat.len(), &aborted, |i| {
+                kind(std::fs::symlink_metadata(&obs.lstat[i])) == rec.lstat[i]
+            });
+        }
+
+        let git_ok = match git_handle {
+            Some(h) => h.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+            None => true,
+        };
+        let bg_out = bg_handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        (fs_ok, git_ok, bg_out)
+    });
+
+    if fs_ok && git_ok {
+        Some((deferred_hash_checks.into_inner().unwrap_or_else(|e| e.into_inner()), bg_out))
+    } else {
+        None
+    }
+}
+
+fn deferred_hash_checks_ok(obs: &ObservedBin, deferred: &[usize], plan: Option<&Plan>) -> bool {
+    if deferred.is_empty() {
+        return true;
+    }
+    let Some(p) = plan else { return true };
+    let sources: rustc_hash::FxHashSet<&Path> = p.modules.iter().map(|m| m.file.as_path()).collect();
+    deferred.iter().all(|&i| {
+        let path = &obs.read[i];
+        !sources.contains(path.as_path())
+            && !std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path()))
+    })
+}
+
+fn matches_recorded_settled_observed(obs: &Observed, recorded: &Snapshot, plan: Option<&Plan>, given: &[(&str, String)]) -> bool {
+    if !recorded.settled() {
+        return false;
+    }
+    let obs_bin = ObservedBin::from_observed(obs);
+    let Some(rec_meta) = SnapshotMetaBin::from_snapshot(&obs_bin, recorded) else {
+        return false;
+    };
+    let read_src = ReadContentsSource::Slice(&recorded.read);
+    let Some((deferred, ())) = validate_settled_with_bg(&obs_bin, &rec_meta, &read_src, given, || ()) else {
+        return false;
+    };
+    deferred_hash_checks_ok(&obs_bin, &deferred, plan)
+}
+
 #[allow(clippy::too_many_arguments)]
-fn validate_and_touch_parsed(
+fn validate_and_touch_unsettled(
     plans: &Path,
     entry: &Path,
     observed: Observed,
@@ -1060,7 +1535,6 @@ fn validate_and_touch_parsed(
     p: Plan,
     plan_hash: [u8; 32],
     given: &[(&str, String)],
-    from_bin: bool,
     loaded_stamps: (Stamp, Stamp, Stamp),
 ) -> Option<Plan> {
     let now = snapshot(&observed, &p, Some(&recorded), given)?;
@@ -1068,28 +1542,51 @@ fn validate_and_touch_parsed(
         return None;
     }
     // A snapshot with files modified close to it is read again until a later one's stamps hold.
-    if !recorded.settled() {
-        if let Ok(snap_bytes) = serde_json::to_vec(&now)
-            && let Ok(_guard) = lock_dir(plans, true)
-            && entry_json_stamps(entry) == Some(loaded_stamps)
-        {
-            let staging = entry.join(format!("snapshot.json.tmp-{}", unique_suffix()));
-            if std::fs::write(&staging, &snap_bytes).is_ok() {
-                if std::fs::rename(&staging, entry.join("snapshot.json")).is_err() {
-                    let _ = std::fs::remove_file(&staging);
-                } else {
-                    write_cache_bin(entry, &observed, &now, &p, plan_hash);
-                }
-            } else {
+    if let Ok(snap_bytes) = serde_json::to_vec(&now)
+        && let Ok(_guard) = lock_dir(plans, true)
+        && entry_json_stamps(entry) == Some(loaded_stamps)
+    {
+        let staging = entry.join(format!("snapshot.json.tmp-{}", unique_suffix()));
+        if std::fs::write(&staging, &snap_bytes).is_ok() {
+            if std::fs::rename(&staging, entry.join("snapshot.json")).is_err() {
                 let _ = std::fs::remove_file(&staging);
+            } else {
+                write_cache_bin(entry, &observed, &now, &p, plan_hash);
             }
-            let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        } else {
+            let _ = std::fs::remove_file(&staging);
         }
-    } else if !from_bin && p.modules.len() >= CACHE_BIN_MIN_MODULES {
+        let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+    }
+    Some(p)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_and_touch_json(
+    plans: &Path,
+    entry: &Path,
+    observed: Observed,
+    recorded: Snapshot,
+    p: Plan,
+    plan_hash: [u8; 32],
+    given: &[(&str, String)],
+    loaded_stamps: (Stamp, Stamp, Stamp),
+) -> Option<Plan> {
+    if !recorded.settled() {
+        return validate_and_touch_unsettled(plans, entry, observed, recorded, p, plan_hash, given, loaded_stamps);
+    }
+    let obs_bin = ObservedBin::from_observed_owned(observed);
+    let rec_meta = SnapshotMetaBin::from_snapshot(&obs_bin, &recorded)?;
+    let read_src = ReadContentsSource::Slice(&recorded.read);
+    let (deferred, ()) = validate_settled_with_bg(&obs_bin, &rec_meta, &read_src, given, || ())?;
+    if !deferred_hash_checks_ok(&obs_bin, &deferred, Some(&p)) {
+        return None;
+    }
+    if p.modules.len() >= CACHE_BIN_MIN_MODULES {
         if let Ok(_guard) = lock_dir(plans, true)
             && entry_json_stamps(entry) == Some(loaded_stamps)
         {
-            write_cache_bin(entry, &observed, &recorded, &p, plan_hash);
+            write_cache_bin_parts(entry, obs_bin, rec_meta, &recorded.read, &p, plan_hash);
             let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         }
     } else if let Ok(_guard) = lock_dir(plans, false) {
@@ -1114,13 +1611,13 @@ pub(crate) fn lookup_with_hash(entry: &Path, given: &[(&str, String)]) -> Option
         return None;
     }
     enum Loaded {
-        Bin(Observed, Snapshot, Plan, [u8; 32], (Stamp, Stamp, Stamp)),
+        Bin(RawCacheBin),
         Json(Vec<u8>, Vec<u8>, Vec<u8>, (Stamp, Stamp, Stamp)),
     }
     let loaded = {
         let _guard = lock_dir(plans, false).ok()?;
-        if let Some((observed, recorded, p, plan_hash, stamps)) = read_cache_bin(entry) {
-            Loaded::Bin(observed, recorded, p, plan_hash, stamps)
+        if let Some(raw) = read_cache_bin_raw(entry) {
+            Loaded::Bin(raw)
         } else {
             let stamps = entry_json_stamps(entry)?;
             let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
@@ -1129,18 +1626,44 @@ pub(crate) fn lookup_with_hash(entry: &Path, given: &[(&str, String)]) -> Option
             Loaded::Json(observed_bytes, snapshot_bytes, plan_bytes, stamps)
         }
     };
-    let (observed, recorded, p, plan_hash, from_bin, stamps) = match loaded {
-        Loaded::Bin(observed, recorded, p, plan_hash, stamps) => (observed, recorded, p, plan_hash, true, stamps),
+    match loaded {
+        Loaded::Bin(raw) => {
+            if raw.meta.snapshot.settled {
+                let read_src = ReadContentsSource::LazyBin(
+                    &raw.bytes[raw.read_range.clone()],
+                    std::sync::OnceLock::new(),
+                );
+                let plan_bytes = &raw.bytes[raw.plan_range.clone()];
+                let (deferred, plan) = validate_settled_with_bg(
+                    &raw.meta.observed,
+                    &raw.meta.snapshot,
+                    &read_src,
+                    given,
+                    || bincode::deserialize::<super::plan::PlanBin>(plan_bytes).ok().and_then(|pb| pb.into_plan().ok()),
+                )?;
+                let plan = plan?;
+                if !deferred_hash_checks_ok(&raw.meta.observed, &deferred, Some(&plan)) {
+                    return None;
+                }
+                if let Ok(_guard) = lock_dir(plans, false) {
+                    let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                }
+                Some((plan, raw.meta.plan_hash))
+            } else {
+                let (observed, recorded, p, plan_hash, stamps) = raw.into_full_parts()?;
+                let plan = validate_and_touch_unsettled(plans, entry, observed, recorded, p, plan_hash, given, stamps)?;
+                Some((plan, plan_hash))
+            }
+        }
         Loaded::Json(observed_bytes, snapshot_bytes, plan_bytes, stamps) => {
             let observed: Observed = serde_json::from_slice(&observed_bytes).ok()?;
             let recorded: Snapshot = serde_json::from_slice(&snapshot_bytes).ok()?;
             let p: Plan = serde_json::from_slice(&plan_bytes).ok()?;
             let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
-            (observed, recorded, p, plan_hash, false, stamps)
+            let plan = validate_and_touch_json(plans, entry, observed, recorded, p, plan_hash, given, stamps)?;
+            Some((plan, plan_hash))
         }
-    };
-    let plan = validate_and_touch_parsed(plans, entry, observed, recorded, p, plan_hash, given, from_bin, stamps)?;
-    Some((plan, plan_hash))
+    }
 }
 
 /// Look up any valid cached plan in `plans` matching `context` ([`context_key`]) that contains a module with exact
@@ -1174,17 +1697,22 @@ pub fn lookup_for_file(
         .collect();
     entries.sort_by(|a, b| b.0.cmp(&a.0));
     for (_, entry) in entries {
+        enum LoadedForFile {
+            Bin(RawCacheBin, Plan),
+            Json(Observed, Snapshot, Plan, [u8; 32], (Stamp, Stamp, Stamp)),
+        }
         let loaded = {
             let Ok(_guard) = lock_dir(plans, false) else { continue };
             let Ok(ctx) = std::fs::read_to_string(entry.join("context.txt")) else { continue };
             if ctx != context {
                 continue;
             }
-            if let Some((observed, recorded, p, plan_hash, stamps)) = read_cache_bin(&entry) {
+            if let Some(raw) = read_cache_bin_raw(&entry) {
+                let Some(p) = raw.deserialize_plan() else { continue };
                 if p.root.is_none() || !p.modules.iter().any(|m| m.file == file && m.by_src_owner) {
                     continue;
                 }
-                (observed, recorded, p, plan_hash, true, stamps)
+                LoadedForFile::Bin(raw, p)
             } else {
                 let Some(stamps) = entry_json_stamps(&entry) else { continue };
                 let Ok(plan_bytes) = std::fs::read(entry.join("plan.json")) else { continue };
@@ -1197,11 +1725,41 @@ pub fn lookup_for_file(
                 let Ok(observed) = serde_json::from_slice::<Observed>(&observed_bytes) else { continue };
                 let Ok(recorded) = serde_json::from_slice::<Snapshot>(&snapshot_bytes) else { continue };
                 let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
-                (observed, recorded, p, plan_hash, false, stamps)
+                LoadedForFile::Json(observed, recorded, p, plan_hash, stamps)
             }
         };
-        let (observed, recorded, p, plan_hash, from_bin, stamps) = loaded;
-        if let Some(valid) = validate_and_touch_parsed(plans, &entry, observed, recorded, p, plan_hash, given, from_bin, stamps) {
+        let valid = match loaded {
+            LoadedForFile::Bin(raw, p) => {
+                if raw.meta.snapshot.settled {
+                    let read_src = ReadContentsSource::LazyBin(
+                        &raw.bytes[raw.read_range.clone()],
+                        std::sync::OnceLock::new(),
+                    );
+                    if let Some((deferred, ())) = validate_settled_with_bg(
+                        &raw.meta.observed,
+                        &raw.meta.snapshot,
+                        &read_src,
+                        given,
+                        || (),
+                    ) && deferred_hash_checks_ok(&raw.meta.observed, &deferred, Some(&p))
+                    {
+                        if let Ok(_guard) = lock_dir(plans, false) {
+                            let _ = File::open(&entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                        }
+                        Some(p)
+                    } else {
+                        None
+                    }
+                } else {
+                    let Some((observed, recorded, _, plan_hash, stamps)) = raw.into_full_parts() else { continue };
+                    validate_and_touch_unsettled(plans, &entry, observed, recorded, p, plan_hash, given, stamps)
+                }
+            }
+            LoadedForFile::Json(observed, recorded, p, plan_hash, stamps) => {
+                validate_and_touch_json(plans, &entry, observed, recorded, p, plan_hash, given, stamps)
+            }
+        };
+        if let Some(valid) = valid {
             return Some(valid);
         }
     }
@@ -1673,21 +2231,40 @@ pub fn lookup_keyed_values(entry: &Path, keys: &[&str], given: &[(&str, String)]
         raw
     };
     let Ok(mut table) = serde_json::from_slice::<KeyedTable>(&raw) else { return Vec::new() };
-    let mut checked: std::collections::HashMap<usize, Option<Snapshot>> = std::collections::HashMap::new();
+    enum CheckedSnap {
+        Miss,
+        SettledHit,
+        Refreshed(Snapshot),
+    }
+    let mut checked: std::collections::HashMap<usize, CheckedSnap> = std::collections::HashMap::new();
     let mut settled_any = false;
     let mut check_snap = |snap_idx: usize| -> bool {
         if let Some(cached) = checked.get(&snap_idx) {
-            return cached.is_some();
+            return !matches!(cached, CheckedSnap::Miss);
         }
-        let res = table.snaps.get(snap_idx).and_then(|ks| {
-            let now = snapshot_with(&ks.observed, &HashSet::new(), Some(&ks.snapshot), given)?;
-            now.same(&ks.snapshot).then_some(now)
-        });
-        if res.is_some() && table.snaps.get(snap_idx).is_some_and(|ks| !ks.snapshot.settled()) {
-            settled_any = true;
-        }
-        let ok = res.is_some();
-        checked.insert(snap_idx, res);
+        let state = match table.snaps.get(snap_idx) {
+            Some(ks) if ks.snapshot.settled() => {
+                if matches_recorded_settled_observed(&ks.observed, &ks.snapshot, None, given) {
+                    CheckedSnap::SettledHit
+                } else {
+                    CheckedSnap::Miss
+                }
+            }
+            Some(ks) => {
+                match snapshot_with(&ks.observed, &HashSet::new(), Some(&ks.snapshot), given)
+                    .filter(|now| now.same(&ks.snapshot))
+                {
+                    Some(now) => {
+                        settled_any = true;
+                        CheckedSnap::Refreshed(now)
+                    }
+                    None => CheckedSnap::Miss,
+                }
+            }
+            None => CheckedSnap::Miss,
+        };
+        let ok = !matches!(state, CheckedSnap::Miss);
+        checked.insert(snap_idx, state);
         ok
     };
     let mut hits = Vec::new();
@@ -1700,7 +2277,7 @@ pub fn lookup_keyed_values(entry: &Path, keys: &[&str], given: &[(&str, String)]
     if !hits.is_empty() {
         if settled_any {
             for (idx, settled) in checked {
-                if let Some(now) = settled
+                if let CheckedSnap::Refreshed(now) = settled
                     && let Some(ks) = table.snaps.get_mut(idx)
                     && !ks.snapshot.settled()
                 {
@@ -2953,11 +3530,12 @@ mod tests {
         let entry_bin = d.join("plans").join("mixed-bin");
         assert!(store_snapshot_in_context(&entry_bin, None, &p_bytes, &obs_mix, &snap_mix));
         write_cache_bin(&entry_bin, &obs_mix, &snap_mix, &p, p_hash);
-        let (rt_obs, rt_snap, _, rt_hash, _) = read_cache_bin(&entry_bin).expect("CacheBin must round-trip mixed spawns");
-        assert_eq!(rt_hash, p_hash);
-        assert_eq!(rt_obs.spawned.len(), 2);
-        assert!(rt_obs.spawned[0].capture_stdout);
-        assert!(!rt_obs.spawned[1].capture_stdout);
+        let raw_rt = read_cache_bin_raw(&entry_bin).expect("CacheBin must round-trip mixed spawns");
+        assert_eq!(raw_rt.meta.plan_hash, p_hash);
+        assert_eq!(raw_rt.meta.observed.spawned.len(), 2);
+        assert!(raw_rt.meta.observed.spawned[0].capture_stdout);
+        assert!(!raw_rt.meta.observed.spawned[1].capture_stdout);
+        let (_, rt_snap, _, _, _) = raw_rt.into_full_parts().expect("CacheBin full parts");
         assert!(rt_snap.same(&snap_mix));
         assert!(lookup(&entry_bin, &[]).is_some(), "CacheBin lookup must hit for clean repo");
         std::fs::write(d.join("tracked.txt"), "v2\n").unwrap();
@@ -3009,5 +3587,243 @@ mod tests {
             let s3 = snapshot(&o, &p, Some(&s1), &[]).unwrap();
             assert!(!s3.same(&s1), "invalidate_query_cache must clear the current thread's scope");
         }
+    }
+
+    #[test]
+    fn file_stamps_covers_regular_symlinks_dirs_and_missing() {
+        let dir = Dir::new("file-stamps");
+        let d = dir.path();
+        let regular = d.join("regular.txt");
+        let subdir = d.join("subdir");
+        std::fs::write(&regular, "hello\n").unwrap();
+        std::fs::create_dir(&subdir).unwrap();
+        let sym_file = d.join("sym-file");
+        let sym_dir = d.join("sym-dir");
+        let sym_dangling = d.join("sym-dangling");
+        std::os::unix::fs::symlink(&regular, &sym_file).unwrap();
+        std::os::unix::fs::symlink(&subdir, &sym_dir).unwrap();
+        std::os::unix::fs::symlink(d.join("missing-target"), &sym_dangling).unwrap();
+
+        let (reg_ls, reg_s) = file_stamps(&regular).expect("regular file stamps");
+        assert_eq!(reg_ls, reg_s);
+        assert_eq!(Some(reg_s), stamp(&regular));
+        assert_eq!(Some(reg_ls), lstat_stamp(&regular));
+
+        let (sym_ls, sym_s) = file_stamps(&sym_file).expect("symlink-to-file stamps");
+        assert_eq!(Some(sym_ls), lstat_stamp(&sym_file));
+        assert_eq!(Some(sym_s), stamp(&regular));
+        assert_ne!(sym_ls, sym_s);
+
+        assert!(file_stamps(&subdir).is_none(), "directory must return None");
+        assert!(file_stamps(&sym_dir).is_none(), "symlink to directory must return None");
+        assert!(file_stamps(&sym_dangling).is_none(), "dangling symlink must return None");
+        assert!(file_stamps(&d.join("absent")).is_none(), "missing file must return None");
+    }
+
+    #[test]
+    fn settled_bin_validation_matches_snapshot_across_edge_cases() {
+        let dir = Dir::new("settled-bin");
+        let d = dir.path();
+        let src_dir = d.join("src");
+        let real_pkg = d.join("real-pkg");
+        let alt_pkg = d.join("alt-pkg");
+        let link_pkg = d.join("link-pkg");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&real_pkg).unwrap();
+        std::fs::create_dir_all(&alt_pkg).unwrap();
+        std::os::unix::fs::symlink(&real_pkg, &link_pkg).unwrap();
+
+        // Initialize a tiny git repo for query overlap + QueryScope coverage.
+        assert!(std::process::Command::new("git").arg("init").arg("-q").arg(d).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["config", "user.email", "t@e"]).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["config", "user.name", "t"]).status().unwrap().success());
+        let tracked = d.join("tracked.txt");
+        std::fs::write(&tracked, "v1\n").unwrap();
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["add", "tracked.txt"]).status().unwrap().success());
+        assert!(std::process::Command::new("git").args(["-C"]).arg(d).args(["commit", "-q", "-m", "init"]).status().unwrap().success());
+
+        let lakefile = d.join("lakefile.toml");
+        std::fs::write(&lakefile, "name = \"r\"\n").unwrap();
+        let missing_opt = d.join("optional-missing.toml");
+        let pkg_file = real_pkg.join("PkgMod.lean");
+        std::fs::write(&pkg_file, "def p := 1\n").unwrap();
+        std::fs::write(alt_pkg.join("PkgMod.lean"), "def p := 1\n").unwrap();
+        let linked_pkg_file = link_pkg.join("PkgMod.lean");
+        let unpaired_real = d.join("unpaired.txt");
+        std::fs::write(&unpaired_real, "u\n").unwrap();
+
+        let mut mod_entries = Vec::new();
+        let mut o = Observed::default();
+        o.read.insert(lakefile.clone());
+        o.real.insert(lakefile.clone());
+        o.read.insert(missing_opt.clone());
+        o.read.insert(linked_pkg_file.clone());
+        o.real.insert(linked_pkg_file.clone());
+        o.real.insert(unpaired_real.clone());
+        o.listed.insert(src_dir.clone());
+        o.stat.insert(lakefile.clone());
+        o.lstat.insert(link_pkg.clone());
+        o.env.insert("LEAP_SETTLED_BIN_TEST".into());
+        o.spawned.push(Spawn {
+            cmd: "git".into(),
+            args: vec!["diff".into(), "--exit-code".into(), "HEAD".into()],
+            cwd: d.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: false,
+        });
+
+        let mut first_src = PathBuf::new();
+        for i in 0..CACHE_BIN_MIN_MODULES {
+            let f = src_dir.join(format!("M{i}.lean"));
+            std::fs::write(&f, format!("import Init\ndef m{i} := {i}\n")).unwrap();
+            let canon = std::fs::canonicalize(&f).unwrap();
+            if i == 0 {
+                first_src = canon.clone();
+            }
+            o.read.insert(canon.clone());
+            o.real.insert(canon.clone());
+            mod_entries.push(serde_json::json!({
+                "name": format!("M{i}"),
+                "file": canon,
+                "package": "r",
+                "module": false,
+                "imports": [],
+                "settings": [],
+                "precompile": false,
+                "by_src_owner": true,
+            }));
+        }
+        let plan_json = serde_json::json!({
+            "root": "r",
+            "targets": [],
+            "env": [],
+            "natives": [],
+            "modules": mod_entries,
+        });
+        let p: Plan = serde_json::from_value(plan_json).unwrap();
+        let p_bytes = serde_json::to_vec(&p).unwrap();
+        let p_hash = *blake3::hash(&p_bytes).as_bytes();
+        let given = [("LEAP_SETTLED_BIN_TEST", String::from("ok"))];
+
+        let mut snap = snapshot(&o, &p, None, &given).unwrap();
+        snap.taken += 2 * RACY;
+        assert!(snap.settled());
+
+        let plans_dir = d.join("plans");
+        let entry_key = key(d, d, d, d, &[]);
+        let ctx = context_key(d, d, d, d);
+        let entry = plans_dir.join(&entry_key);
+        assert!(store_snapshot_in_context(&entry, Some(&ctx), &p_bytes, &o, &snap));
+        write_cache_bin(&entry, &o, &snap, &p, p_hash);
+
+        // 1. Clean settled hit via CacheBin must NOT even deserialize the lazy `Vec<Content>` section.
+        let raw = read_cache_bin_raw(&entry).expect("v5 CacheBin must load");
+        assert!(raw.meta.snapshot.settled);
+        let lazy = ReadContentsSource::LazyBin(&raw.bytes[raw.read_range.clone()], std::sync::OnceLock::new());
+        let (deferred, ()) = validate_settled_with_bg(&raw.meta.observed, &raw.meta.snapshot, &lazy, &given, || ())
+            .expect("clean settled hit");
+        assert!(deferred.is_empty());
+        assert!(
+            matches!(lazy, ReadContentsSource::LazyBin(_, ref cell) if cell.get().is_none()),
+            "clean settled hit must skip deserializing recorded read contents"
+        );
+        assert!(lookup_with_hash(&entry, &given).is_some(), "settled CacheBin lookup hit");
+        assert!(lookup_for_file(&plans_dir, &ctx, &first_src, &given, &[]).is_some(), "lookup_for_file settled hit");
+
+        // 2. Env mismatch fails fast without running `bg`.
+        let bg_ran = std::sync::atomic::AtomicBool::new(false);
+        let wrong_given = [("LEAP_SETTLED_BIN_TEST", String::from("wrong"))];
+        assert!(
+            validate_settled_with_bg(&raw.meta.observed, &raw.meta.snapshot, &lazy, &wrong_given, || {
+                bg_ran.store(true, Ordering::Relaxed);
+            })
+            .is_none()
+        );
+        assert!(!bg_ran.load(Ordering::Relaxed), "env mismatch must fail fast before spawning bg");
+
+        // 3. Body-only .lean edit keeps settled CacheBin hit; header edit invalidates both lookup and lookup_for_file.
+        std::fs::write(&first_src, "import Init\ndef m0 := 999 -- body edit\n").unwrap();
+        assert!(lookup(&entry, &given).is_some(), "body-only edit must hit settled CacheBin");
+        assert!(lookup_for_file(&plans_dir, &ctx, &first_src, &given, &[]).is_some());
+        std::fs::write(&first_src, "import Init\nimport Extra\ndef m0 := 999\n").unwrap();
+        assert!(lookup(&entry, &given).is_none(), "header edit must miss settled CacheBin");
+        assert!(lookup_for_file(&plans_dir, &ctx, &first_src, &given, &[]).is_none());
+        std::fs::write(&first_src, "import Init\ndef m0 := 0\n").unwrap();
+        assert!(lookup(&entry, &given).is_some());
+
+        // 4. Touching a Content::Hash non-source file with identical bytes still hits; changing bytes misses.
+        std::fs::write(&lakefile, "name = \"r\"\n").unwrap();
+        let future = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        File::options().write(true).open(&lakefile).unwrap().set_modified(future).unwrap();
+        assert!(lookup(&entry, &given).is_some(), "same-bytes non-source mtime touch must hit");
+        std::fs::write(&lakefile, "name = \"changed\"\n").unwrap();
+        assert!(lookup(&entry, &given).is_none(), "changed non-source bytes must miss");
+        std::fs::write(&lakefile, "name = \"r\"\n").unwrap();
+        assert!(lookup(&entry, &given).is_some());
+
+        // 5. Creating a previously missing ReadStamp::Missing file invalidates; removing restores hit.
+        std::fs::write(&missing_opt, "created\n").unwrap();
+        assert!(lookup(&entry, &given).is_none(), "creating missing read file must miss");
+        std::fs::remove_file(&missing_opt).unwrap();
+        assert!(lookup(&entry, &given).is_some());
+
+        // 6. Replacing a regular paired (read & real) file with a symlink to identical contents invalidates.
+        let copy_src = d.join("M0_copy.lean");
+        std::fs::write(&copy_src, "import Init\ndef m0 := 0\n").unwrap();
+        std::fs::remove_file(&first_src).unwrap();
+        std::os::unix::fs::symlink(&copy_src, &first_src).unwrap();
+        assert!(lookup(&entry, &given).is_none(), "replacing regular file with symlink must miss");
+        std::fs::remove_file(&first_src).unwrap();
+        std::fs::write(&first_src, "import Init\ndef m0 := 0\n").unwrap();
+        assert!(lookup(&entry, &given).is_some());
+
+        // 7. Retargeting a symlinked parent directory invalidates.
+        std::fs::remove_file(&link_pkg).unwrap();
+        std::os::unix::fs::symlink(&alt_pkg, &link_pkg).unwrap();
+        assert!(lookup(&entry, &given).is_none(), "retargeting symlinked parent dir must miss");
+        std::fs::remove_file(&link_pkg).unwrap();
+        std::os::unix::fs::symlink(&real_pkg, &link_pkg).unwrap();
+        assert!(lookup(&entry, &given).is_some());
+
+        // 8. Dirty git working tree invalidates; QueryScope memoizes across settled lookups on the same thread.
+        {
+            let _scope = QueryScope::enter();
+            assert!(lookup(&entry, &given).is_some());
+            std::fs::write(&tracked, "dirty\n").unwrap();
+            assert!(lookup(&entry, &given).is_some(), "same-thread QueryScope memoizes git query in settled path");
+            invalidate_query_cache();
+            assert!(lookup(&entry, &given).is_none(), "after invalidation, dirty repo must miss settled path");
+        }
+        std::fs::write(&tracked, "v1\n").unwrap();
+        assert!(lookup(&entry, &given).is_some());
+
+        // 9. A Content::Hash recorded for a plan module source path must miss once its stamp changes
+        // (matching `snapshot()`, which hashes plan sources by Header instead of Hash).
+        let first_idx = o.read.iter().position(|p| p == &first_src).unwrap();
+        let mut hash_snap = snap.clone();
+        let bytes = std::fs::read(&first_src).unwrap();
+        hash_snap.read[first_idx] = Content::Hash(blake3::hash(&bytes).to_hex().to_string());
+        hash_snap.stamps[first_idx] = Some(Stamp { len: 0, modified: 0, dev: 0, ino: 0 });
+        assert!(hash_snap.settled());
+        assert!(
+            !matches_recorded_settled_observed(&o, &hash_snap, Some(&p), &given),
+            "deferred source check must reject Content::Hash on a plan module whose stamp changed"
+        );
+        assert!(
+            !snapshot(&o, &p, Some(&hash_snap), &given).unwrap().same(&hash_snap),
+            "matches snapshot() behavior"
+        );
+
+        // 10. Trailing `/.` on a regular file must return None from `canonicalize_paths`, matching `fs::canonicalize`.
+        let mut dot_paths: Vec<PathBuf> = (0..10).map(|i| src_dir.join(format!("M{i}.lean"))).collect();
+        let mut dot_file = first_src.as_os_str().to_os_string();
+        dot_file.push("/.");
+        let dot_path = PathBuf::from(dot_file);
+        dot_paths.push(dot_path.clone());
+        let refs: Vec<&PathBuf> = dot_paths.iter().collect();
+        let resolved = canonicalize_paths(&refs);
+        assert_eq!(resolved.last().unwrap(), &std::fs::canonicalize(&dot_path).ok());
+        assert!(resolved.last().unwrap().is_none(), "regular file with trailing `/.` must not canonicalize");
     }
 }
