@@ -964,104 +964,211 @@ lean_rt::prim! {
 }
 
 /// `Sym.isUnfoldReducibleCandidate env declName`: reducible, not a grind gadget, and not a projection function.
+const REDUCIBLE_CAND_CAP: usize = 16_384;
+const REDUCIBLE_EXPR_CAP: usize = 32_768;
+
+/// Per-environment cache for `isUnfoldReducibleCandidate` and negative `Sym.isUnfoldReducibleTarget` subtrees.
+/// Validated against both the `Environment` object identity and `BuiltStateStamp` so in-place extension updates
+/// (e.g. logged `Record::Reducibility` changes) invalidate it immediately.
+/// Holding owned `Obj` keys prevents address reuse while cached.
+pub(in crate::elab::lean_meta) struct ReducibleTargetCache {
+    env: Obj,
+    stamp: Option<super::super::env::BuiltStateStamp>,
+    const_cand: FxHashMap<usize, (Obj<lean::Name>, bool)>,
+    no_reducible: FxHashMap<usize, Obj<lean::Expr>>,
+}
+
+impl ReducibleTargetCache {
+    fn ensure<'a, C: Core>(rt: &'a mut Rt<H<C>>, env: Ref<'_>) -> &'a mut Self {
+        let valid = rt.host.reducible_target_cache.as_ref().is_some_and(|c| {
+            c.env.borrow().same(env) && super::super::env::same_built_state_opt(rt, env, c.stamp.as_ref())
+        });
+        if !valid {
+            let stamp = super::super::env::try_built_state_stamp(rt, env);
+            rt.host.reducible_target_cache = Some(Self {
+                env: env.to_owned(),
+                stamp,
+                const_cand: FxHashMap::default(),
+                no_reducible: FxHashMap::default(),
+            });
+        }
+        let cache = rt.host.reducible_target_cache.as_mut().expect("reducible target cache");
+        if cache.const_cand.len() >= REDUCIBLE_CAND_CAP {
+            cache.const_cand.clear();
+        }
+        if cache.no_reducible.len() >= REDUCIBLE_EXPR_CAP {
+            cache.no_reducible.clear();
+        }
+        cache
+    }
+}
+
 pub(super) fn is_unfold_reducible_candidate<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_, lean::Name>) -> R<bool> {
-    if super::super::boundary::reducibility_status_cached(rt, env, name)? != 0 {
+    if name.is_scalar() {
         return Ok(false);
     }
-    if is_grind_internal(name) {
-        return Ok(false);
+    let addr = name.addr();
+    if let Some(&(_, cand)) = ReducibleTargetCache::ensure(rt, env).const_cand.get(&addr) {
+        return Ok(cand);
     }
-    Ok(!super::super::boundary::is_projection_fn_cached(rt, env, name)?)
+    let cand = if super::super::boundary::reducibility_status_cached(rt, env, name)? != 0 {
+        false
+    } else if is_grind_internal(name) {
+        false
+    } else {
+        !super::super::boundary::is_projection_fn_cached(rt, env, name)?
+    };
+    let cache = ReducibleTargetCache::ensure(rt, env);
+    cache.const_cand.insert(addr, (name.to_owned(), cand));
+    Ok(cand)
 }
 
 /// `Sym.isUnfoldReducibleTarget`: a constant's status is independent of its universe arguments.
+/// Iterative post-order DFS caching every shared subtree verified to contain no reducible constant under `env`.
 fn unfold_target<C: Core>(rt: &mut Rt<H<C>>, root: E, state: Ref<StRef<lean::CoreState>>) -> R<bool> {
     let env = state.get(rt).env().to_owned();
+    let env_ref = env.borrow();
+    if ReducibleTargetCache::ensure(rt, env_ref).no_reducible.contains_key(&root.addr()) {
+        return Ok(false);
+    }
     let mut seen: Option<FxHashSet<usize>> = None;
-    let mut todo: smallvec::SmallVec<[E; 32]> = smallvec::smallvec![root];
+    let mut todo: smallvec::SmallVec<[(E, bool); 32]> = smallvec::smallvec![(root, false)];
     let mut steps: usize = 0;
-    while let Some(e) = todo.pop() {
+    while let Some((e, post)) = todo.pop() {
+        if post {
+            let cache = ReducibleTargetCache::ensure(rt, env_ref);
+            cache.no_reducible.insert(e.addr(), e.to_owned());
+            continue;
+        }
         let er = e.erase();
+        let is_root = e.same(root);
+        let shared = e.is_shared();
+        if (shared || is_root)
+            && ReducibleTargetCache::ensure(rt, env_ref).no_reducible.contains_key(&e.addr())
+        {
+            continue;
+        }
         if !er.is_external() {
             match e.view(rt)? {
                 ExprView::Bvar(_) | ExprView::Fvar(_) | ExprView::Mvar(_) | ExprView::Sort(_) | ExprView::Lit(_) => continue,
                 ExprView::Const(c) => {
-                    if e.is_shared() {
+                    if shared {
                         steps += 1;
                         if steps > 8 && !seen.get_or_insert_with(FxHashSet::default).insert(e.addr()) { continue; }
                     }
                     let name = c.decl_name(rt)?;
-                    if is_unfold_reducible_candidate(rt, env.borrow(), name)? {
+                    if is_unfold_reducible_candidate(rt, env_ref, name)? {
                         return Ok(true);
+                    }
+                    if shared || is_root {
+                        let cache = ReducibleTargetCache::ensure(rt, env_ref);
+                        cache.no_reducible.insert(e.addr(), e.to_owned());
                     }
                 }
                 ExprView::App(a) => {
-                    if e.is_shared() {
+                    if shared {
                         steps += 1;
                         if steps > 8 && !seen.get_or_insert_with(FxHashSet::default).insert(e.addr()) { continue; }
                     }
-                    todo.push(a.arg(rt)?);
-                    todo.push(a.fn_(rt)?);
+                    if shared || is_root { todo.push((e, true)); }
+                    todo.push((a.arg(rt)?, false));
+                    todo.push((a.fn_(rt)?, false));
                 }
                 ExprView::Lam(b) => {
-                    if e.is_shared() {
+                    if shared {
                         steps += 1;
                         if steps > 8 && !seen.get_or_insert_with(FxHashSet::default).insert(e.addr()) { continue; }
                     }
-                    todo.push(b.body(rt)?);
-                    todo.push(b.binder_type(rt)?);
+                    if shared || is_root { todo.push((e, true)); }
+                    todo.push((b.body(rt)?, false));
+                    todo.push((b.binder_type(rt)?, false));
                 }
                 ExprView::ForallE(b) => {
-                    if e.is_shared() {
+                    if shared {
                         steps += 1;
                         if steps > 8 && !seen.get_or_insert_with(FxHashSet::default).insert(e.addr()) { continue; }
                     }
-                    todo.push(b.body(rt)?);
-                    todo.push(b.binder_type(rt)?);
+                    if shared || is_root { todo.push((e, true)); }
+                    todo.push((b.body(rt)?, false));
+                    todo.push((b.binder_type(rt)?, false));
                 }
                 ExprView::LetE(l) => {
-                    if e.is_shared() {
+                    if shared {
                         steps += 1;
                         if steps > 8 && !seen.get_or_insert_with(FxHashSet::default).insert(e.addr()) { continue; }
                     }
-                    todo.push(l.body(rt)?);
-                    todo.push(l.value(rt)?);
-                    todo.push(l.type_(rt)?);
+                    if shared || is_root { todo.push((e, true)); }
+                    todo.push((l.body(rt)?, false));
+                    todo.push((l.value(rt)?, false));
+                    todo.push((l.type_(rt)?, false));
                 }
                 ExprView::Mdata(m) => {
-                    if e.is_shared() {
+                    if shared {
                         steps += 1;
                         if steps > 8 && !seen.get_or_insert_with(FxHashSet::default).insert(e.addr()) { continue; }
                     }
-                    todo.push(m.expr(rt)?);
+                    if shared || is_root { todo.push((e, true)); }
+                    todo.push((m.expr(rt)?, false));
                 }
                 ExprView::Proj(p) => {
-                    if e.is_shared() {
+                    if shared {
                         steps += 1;
                         if steps > 8 && !seen.get_or_insert_with(FxHashSet::default).insert(e.addr()) { continue; }
                     }
-                    todo.push(p.struct_(rt)?);
+                    if shared || is_root { todo.push((e, true)); }
+                    todo.push((p.struct_(rt)?, false));
                 }
             }
             continue;
         }
-        if e.is_shared() {
+        if shared {
             steps += 1;
             if steps > 8 && !seen.get_or_insert_with(FxHashSet::default).insert(e.addr()) { continue; }
         }
         match e.view(rt)? {
             ExprView::Const(c) => {
                 let name = c.decl_name(rt)?;
-                if is_unfold_reducible_candidate(rt, env.borrow(), name)? {
+                if is_unfold_reducible_candidate(rt, env_ref, name)? {
                     return Ok(true);
                 }
+                if shared || is_root {
+                    let cache = ReducibleTargetCache::ensure(rt, env_ref);
+                    cache.no_reducible.insert(e.addr(), e.to_owned());
+                }
             }
-            ExprView::App(v) => { let f = v.fn_(rt)?; let a = v.arg(rt)?; todo.extend([a, f]); }
-            ExprView::Lam(v) => { let t = v.binder_type(rt)?; let b = v.body(rt)?; todo.extend([b, t]); }
-            ExprView::ForallE(v) => { let t = v.binder_type(rt)?; let b = v.body(rt)?; todo.extend([b, t]); }
-            ExprView::LetE(v) => { let t = v.type_(rt)?; let val = v.value(rt)?; let b = v.body(rt)?; todo.extend([b, val, t]); }
-            ExprView::Mdata(v) => { todo.push(v.expr(rt)?); }
-            ExprView::Proj(v) => { todo.push(v.struct_(rt)?); }
+            ExprView::App(v) => {
+                if shared || is_root { todo.push((e, true)); }
+                let f = v.fn_(rt)?;
+                let a = v.arg(rt)?;
+                todo.extend([(a, false), (f, false)]);
+            }
+            ExprView::Lam(v) => {
+                if shared || is_root { todo.push((e, true)); }
+                let t = v.binder_type(rt)?;
+                let b = v.body(rt)?;
+                todo.extend([(b, false), (t, false)]);
+            }
+            ExprView::ForallE(v) => {
+                if shared || is_root { todo.push((e, true)); }
+                let t = v.binder_type(rt)?;
+                let b = v.body(rt)?;
+                todo.extend([(b, false), (t, false)]);
+            }
+            ExprView::LetE(v) => {
+                if shared || is_root { todo.push((e, true)); }
+                let t = v.type_(rt)?;
+                let val = v.value(rt)?;
+                let b = v.body(rt)?;
+                todo.extend([(b, false), (val, false), (t, false)]);
+            }
+            ExprView::Mdata(v) => {
+                if shared || is_root { todo.push((e, true)); }
+                todo.push((v.expr(rt)?, false));
+            }
+            ExprView::Proj(v) => {
+                if shared || is_root { todo.push((e, true)); }
+                todo.push((v.struct_(rt)?, false));
+            }
             _ => {}
         }
     }

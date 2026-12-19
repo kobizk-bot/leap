@@ -709,8 +709,13 @@ Kernel.Funs	abbrev	Kernel.snapshot.decode.decode_decl_entry.closure.Insts.CoreOp
 Kernel.Funs	abbrev	Kernel.snapshot.decode.decode_decl_entry.closure.Insts.CoreOpsFunctionFnOncePairU128Shared0U32U128	public
 Kernel.Funs	abbrev	Kernel.snapshot.decode.decode_packed_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrPackedNode	public
 Kernel.Funs	abbrev	Kernel.snapshot.decode.decode_packed_node.closure_1.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionUsize	public
-Kernel.Funs	abbrev	Kernel.snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32	public
-Kernel.Funs	abbrev	Kernel.snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32	public
+Kernel.Funs	abbrev	Kernel.snapshot.encode.fill_hint_word	public
+Kernel.Funs	abbrev	Kernel.snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32	public
+Kernel.Funs	abbrev	Kernel.snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32	public
+Kernel.Funs	abbrev	Kernel.snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U64	public
+Kernel.Funs	abbrev	Kernel.snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U64	public
+Kernel.Funs	abbrev	Kernel.snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32	public
+Kernel.Funs	abbrev	Kernel.snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32	public
 Kernel.Funs	abbrev	Kernel.snapshot.encode.write_hints_fresh.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexVecU32	public
 Kernel.Funs	abbrev	Kernel.snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnMutTupleU32TupleU32U64U32	public
 Kernel.Funs	abbrev	Kernel.snapshot.encode.write_hints_fresh.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32TupleU32U64U32	public
@@ -3626,6 +3631,8 @@ Kernel.Funs	def	Kernel.snapshot.encode.encode'	public
 Kernel.Funs	def	Kernel.snapshot.encode.encode_decl_record	public
 Kernel.Funs	def	Kernel.snapshot.encode.encode_decl_record_loop	public
 Kernel.Funs	def	Kernel.snapshot.encode.encode_decl_record_loop.mutual	public
+Kernel.Funs	def	Kernel.snapshot.encode.fill_hint_word_loop	public
+Kernel.Funs	def	Kernel.snapshot.encode.fill_hint_word_loop.mutual	public
 Kernel.Funs	def	Kernel.snapshot.encode.hashes_from_base_table	public
 Kernel.Funs	def	Kernel.snapshot.encode.hashes_from_base_table_loop	public
 Kernel.Funs	def	Kernel.snapshot.encode.hashes_from_base_table_loop.mutual	public
@@ -3636,6 +3643,17 @@ Kernel.Funs	def	Kernel.snapshot.encode.new_hint_entries_loop0.mutual	public
 Kernel.Funs	def	Kernel.snapshot.encode.new_hint_entries_loop0_loop0	public
 Kernel.Funs	def	Kernel.snapshot.encode.new_hint_entries_loop0_loop0.mutual	public
 Kernel.Funs	def	Kernel.snapshot.encode.old_hint_key	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32.call_mut	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U64.call_mut	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U64.call_once	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket_loop0	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket_loop1	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket_loop1.mutual	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket_loop1_loop0	public
+Kernel.Funs	def	Kernel.snapshot.encode.order_hint_bucket_loop1_loop1	public
+Kernel.Funs	def	Kernel.snapshot.encode.packed_hint_key	public
 Kernel.Funs	def	Kernel.snapshot.encode.shared_base_image	public
 Kernel.Funs	def	Kernel.snapshot.encode.stream_hint_table.CHUNK	public
 Kernel.Funs	def	Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1	public
@@ -3657,8 +3675,8 @@ Kernel.Funs	def	Kernel.snapshot.encode.write_hint_bucket_loop1	public
 Kernel.Funs	def	Kernel.snapshot.encode.write_hint_bucket_loop1_loop0	public
 Kernel.Funs	def	Kernel.snapshot.encode.write_hint_bucket_loop1_loop0.mutual	public
 Kernel.Funs	def	Kernel.snapshot.encode.write_hints_extending	public
-Kernel.Funs	def	Kernel.snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut	public
-Kernel.Funs	def	Kernel.snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_once	public
+Kernel.Funs	def	Kernel.snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32.call_mut	public
+Kernel.Funs	def	Kernel.snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once	public
 Kernel.Funs	def	Kernel.snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut	public
 Kernel.Funs	def	Kernel.snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop	public
 Kernel.Funs	def	Kernel.snapshot.encode.write_hints_extending_loop0	public
@@ -4484,6 +4502,8 @@ Kernel.Types	abbrev	Kernel.scope_backend.next_index.closure	public
 Kernel.Types	abbrev	Kernel.snapshot.decode.decode_decl_entry.closure	public
 Kernel.Types	abbrev	Kernel.snapshot.decode.decode_packed_node.closure	public
 Kernel.Types	abbrev	Kernel.snapshot.decode.decode_packed_node.closure_1	public
+Kernel.Types	abbrev	Kernel.snapshot.encode.order_hint_bucket.closure	public
+Kernel.Types	abbrev	Kernel.snapshot.encode.order_hint_bucket.closure_1	public
 Kernel.Types	abbrev	Kernel.snapshot.encode.write_hints_extending.closure	public
 Kernel.Types	abbrev	Kernel.snapshot.encode.write_hints_fresh.closure	public
 Kernel.Types	abbrev	Kernel.snapshot.encode.write_hints_fresh.closure_2	public
@@ -7915,6 +7935,7 @@ LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.scope_backend.StorageView.extra_at	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.scope_backend.StorageView.packed_ref	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.snapshot.Staged.rename	public
+LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.new_hint_entries_loop0_loop0	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.write_hints_fresh_loop0	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.snapshot.thaw.Frozen.renew_pages	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.snapshot.thaw.Frozen.shared_page_bytes	public
@@ -7973,7 +7994,6 @@ LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.storage.page_cache.Pages.renewed.i755861069.LeapRefinement.Host.Generated.Bodies.L001_7	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.term.Universes.level	public
-LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.Kernel.term.Universes.level_allowed	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.StdModel.extendLoop.i1399480359.LeapRefinement.Host.Generated.Bodies.L001_7	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.StdModel.extendLoop.i1973008544.LeapRefinement.Host.Generated.Bodies.L001_7	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.StdModel.extendLoop.i2813086717.LeapRefinement.Host.Generated.Bodies.L001_7	public
@@ -7981,6 +8001,7 @@ LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.StdMode
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.StdModel.extendLoop.i3565027711.LeapRefinement.Host.Generated.Bodies.L001_7	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.StdModel.extendLoop.i3886421540.LeapRefinement.Host.Generated.Bodies.L001_7	public
 LeapRefinement.Host.Generated.Bodies.L001_7	def	Leap.Host.Generated.Body.StdModel.extendLoop.i758810850.LeapRefinement.Host.Generated.Bodies.L001_7	public
+LeapRefinement.Host.Generated.Bodies.L001_8	def	Leap.Host.Generated.Body.Kernel.term.Universes.level_allowed	public
 LeapRefinement.Host.Generated.Bodies.L001_8	def	Leap.Host.Generated.Body.Kernel.term.Universes.positive	public
 LeapRefinement.Host.Generated.Bodies.L001_8	def	Leap.Host.Generated.Body.Kernel.verified_arena.Arena.drain_from.i1000815313.LeapRefinement.Host.Generated.Bodies.L001_8	public
 LeapRefinement.Host.Generated.Bodies.L001_8	def	Leap.Host.Generated.Body.Kernel.verified_exclusive.arc_exclusive_mut.i2157371920.LeapRefinement.Host.Generated.Bodies.L001_8	public
@@ -8099,7 +8120,9 @@ LeapRefinement.Host.Generated.Bodies.L002_6	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L002_6	def	Leap.Host.Generated.Body.Kernel.verified_exclusive.arc_exclusive_mut.i825526193.LeapRefinement.Host.Generated.Bodies.L002_6	public
 LeapRefinement.Host.Generated.Bodies.L002_6	def	Leap.Host.Generated.Body.Kernel.verified_interner.Interner.freeze.i1696678116.LeapRefinement.Host.Generated.Bodies.L002_6	public
 LeapRefinement.Host.Generated.Bodies.L002_6	def	Leap.Host.Generated.Body.Kernel.verified_interner.Interner.freeze_loop.i3348346675.LeapRefinement.Host.Generated.Bodies.L002_6	public
-LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.new_hint_entries_loop0_loop0	public
+LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.new_hint_entries_loop0	public
+LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.order_hint_bucket_loop0	public
+LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.order_hint_bucket_loop1_loop1	public
 LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.shared_base_image	public
 LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.synthetic.require	public
 LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.term.Terms.level	public
@@ -8107,8 +8130,8 @@ LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.term.Universes.Insts.CoreDefaultDefault.default	public
 LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.term.Universes.max	public
 LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.term.Universes.param_levels_loop	public
-LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.term.Universes.rewind	public
-LeapRefinement.Host.Generated.Bodies.L002_7	def	Leap.Host.Generated.Body.Kernel.term.Universes.succ	public
+LeapRefinement.Host.Generated.Bodies.L002_8	def	Leap.Host.Generated.Body.Kernel.term.Universes.rewind	public
+LeapRefinement.Host.Generated.Bodies.L002_8	def	Leap.Host.Generated.Body.Kernel.term.Universes.succ	public
 LeapRefinement.Host.Generated.Bodies.L002_8	def	Leap.Host.Generated.Body.Kernel.verified_leaf_scope.parameters	public
 LeapRefinement.Host.Generated.Bodies.L002_8	def	Leap.Host.Generated.Body.Kernel.verified_level_store.make_imax	public
 LeapRefinement.Host.Generated.Bodies.L002_8	def	Leap.Host.Generated.Body.Kernel.verified_universe.less_or_equal	public
@@ -8220,7 +8243,7 @@ LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.scope_backend.Storage.try_view_node	public
 LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.scope_backend.Storage.unpack_packed	public
 LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.scope_backend.StorageView.decode_view	public
-LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.new_hint_entries_loop0	public
+LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.new_hint_entries	public
 LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Generated.Bodies.L003_7	public
 LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.verified_arena.Arena.truncate.i2608252555.LeapRefinement.Host.Generated.Bodies.L003_7	public
 LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.verified_arena.Arena.truncate.i2891131025.LeapRefinement.Host.Generated.Bodies.L003_7	public
@@ -8229,6 +8252,7 @@ LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.verified_arena.Arena.truncate.i4153866241.LeapRefinement.Host.Generated.Bodies.L003_7	public
 LeapRefinement.Host.Generated.Bodies.L003_7	def	Leap.Host.Generated.Body.Kernel.verified_interner.Interner.clear_local.i3263919803.LeapRefinement.Host.Generated.Bodies.L003_7	public
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Generated.Bodies.L003_8	public
+LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.order_hint_bucket_loop1	public
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.synthetic.known	public
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default	public
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.term.Terms.freeze	public
@@ -8240,7 +8264,7 @@ LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.verified_level_subst.substitute	public
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.verified_structural.head_arity_loop	public
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.verified_structural.same	public
-LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.verified_structural.spine_loop	public
+LeapRefinement.Host.Generated.Bodies.L003_9	def	Leap.Host.Generated.Body.Kernel.verified_structural.spine_loop	public
 LeapRefinement.Host.Generated.Bodies.L003_9	def	Leap.Host.Generated.Body.Kernel.verified_universe.equivalent	public
 LeapRefinement.Host.Generated.Bodies.L004_0	def	Leap.Host.Generated.Body.Kernel.check.Checker.annotation	public
 LeapRefinement.Host.Generated.Bodies.L004_0	def	Leap.Host.Generated.Body.Kernel.check.Checker.consecutive_loop	public
@@ -8342,7 +8366,7 @@ LeapRefinement.Host.Generated.Bodies.L004_7	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L004_7	def	Leap.Host.Generated.Body.Kernel.scope_backend.Storage.try_push_inline	public
 LeapRefinement.Host.Generated.Bodies.L004_7	def	Leap.Host.Generated.Body.Kernel.scope_backend.Storage.unpack	public
 LeapRefinement.Host.Generated.Bodies.L004_7	def	Leap.Host.Generated.Body.Kernel.scope_backend.StorageView.view_node	public
-LeapRefinement.Host.Generated.Bodies.L004_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.new_hint_entries	public
+LeapRefinement.Host.Generated.Bodies.L004_7	def	Leap.Host.Generated.Body.Kernel.snapshot.encode.order_hint_bucket	public
 LeapRefinement.Host.Generated.Bodies.L004_7	def	Leap.Host.Generated.Body.Kernel.term.Terms.new	public
 LeapRefinement.Host.Generated.Bodies.L004_7	def	Leap.Host.Generated.Body.Kernel.term.Terms.param_levels	public
 LeapRefinement.Host.Generated.Bodies.L004_8	def	Leap.Host.Generated.Body.Kernel.term.Terms.rewind_nodes	public

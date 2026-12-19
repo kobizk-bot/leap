@@ -539,6 +539,14 @@ def seedModJ (frontend : OptionDecls) (mod : Lake.Module) : Json :=
     ("hasNatives", toJson (hasNatives mod.lib))
   ]
 
+/-- Switch `ws`'s Lean/Lake install to Leap's prepared sysroot `nativesSysroot` and disable Lake's cloud
+cache so `workspaceMeta`, `natives`, and `natives-check` all execute native builds and freshness checks
+with the same workspace configuration while loading the workspace under the shared toolchain prefix and
+ambient process environment. -/
+unsafe def withNativesSysroot (ws : Workspace) (nativesSysroot : System.FilePath) : IO Workspace := do
+  let install ← LeanInstall.get nativesSysroot (collocated := true)
+  return { ws with lakeEnv := { ws.lakeEnv with lean := install, lake := .ofLean install, noCache := true } }
+
 /-- Build native inputs for the `PACKAGE LIBRARY` specs in `lines`, writing the result JSON to `out`. -/
 unsafe def buildNativesLines (ws : Workspace) (lines : Array String) (out : System.FilePath) : IO Unit := do
   let libs ← lines.mapM fun line => do
@@ -546,6 +554,12 @@ unsafe def buildNativesLines (ws : Workspace) (lines : Array String) (out : Syst
     let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
     let some l := p.leanLibs.find? (·.name.toString == lib) | throw <| IO.userError s!"no library {lib} in package {pkg}"
     return l
+  -- Signal the runtime to activate native-build child env overrides (`PATH`, `LAKE_NO_CACHE`, `LEAP_TOOLCHAIN`)
+  -- strictly for the duration of `ws.runBuild` (deactivated when `out` is atomically renamed below).
+  let envStartTmp := System.FilePath.mk (out.toString ++ ".env-start.tmp")
+  let envStart := System.FilePath.mk (out.toString ++ ".env-start")
+  IO.FS.writeFile envStartTmp ""
+  IO.FS.rename envStartTmp envStart
   let rows ← ws.runBuild do
     let jobs ← libs.mapM fun lib => withCurrPackage lib.pkg do
       let dep ← lib.extraDep.fetch
@@ -604,7 +618,7 @@ def mkNoBuildContext (ws : Workspace) (jobs : JobQueue) : BaseIO BuildContext :=
 "libraries"}]` atomically to `out`. Runs each library directly via `FetchT.run` in a fresh `BuildStore` and drains
 all registered child jobs before emitting the per-library observation separator, avoiding `Monitor.main`'s 100 ms
 poll sleep and preventing cross-library observation bleed. -/
-unsafe def nativesCheckLines (ws : Workspace) (lines : Array String) (out : System.FilePath) : IO Unit := do
+unsafe def nativesCheckLines (ws : Workspace) (nativesSysroot : System.FilePath) (lines : Array String) (out : System.FilePath) : IO Unit := do
   let libs ← lines.mapM fun line => do
     let [pkg, lib] := line.splitOn " " | throw <| IO.userError s!"natives-check: a line is a package and a library: `{line}`"
     let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
@@ -614,8 +628,11 @@ unsafe def nativesCheckLines (ws : Workspace) (lines : Array String) (out : Syst
   let sep := System.FilePath.mk (out.toString ++ ".sep")
   let mut rows : Array Json := Array.mkEmpty libs.size
   for lib in libs do
+    -- Resolve `nativesSysroot` inside each library's observation segment so `LEAN_CC`/`CC`/`LEAN_AR`/`AR`
+    -- and bundled tool probes invalidate per-library `natives-check` rows without polluting workspace plans.
+    let wsNat ← withNativesSysroot ws nativesSysroot
     let jobs ← mkJobQueue
-    let bctx ← mkNoBuildContext ws jobs
+    let bctx ← mkNoBuildContext wsNat jobs
     let fetch : FetchM (Job (Array String × Array String)) := withCurrPackage lib.pkg do
       let dep ← lib.extraDep.fetch
       let objs ← lib.moreLinkObjs.mapM (·.fetchIn lib.pkg)
@@ -947,21 +964,34 @@ unsafe def workspaceMeta (ws : Workspace) (out keep nativesSysroot nativesOut : 
     let input ← stdin.readToEnd
     let rawLines := input.splitOn "\n" |>.map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty) |>.toArray
     let mut nativeLines : Array String := #[]
+    let mut checkOnlyLines : Array String := #[]
     let mut stockReq : Option (String × String × String) := none
     for line in rawLines do
       if line.startsWith "@STOCK\t" then
         let parts := line.splitOn "\t"
         if parts.length == 4 then
           stockReq := some (parts[1]!, parts[2]!, parts[3]!)
+      else if line.startsWith "@NATIVES_CHECK\t" then
+        let parts := line.splitOn "\t"
+        if parts.length == 2 && !parts[1]!.isEmpty then
+          checkOnlyLines := checkOnlyLines.push parts[1]!
       else
         nativeLines := nativeLines.push line
     if !nativeLines.isEmpty && nativesOut.toString != "@stdin" then
-      let install ← LeanInstall.get nativesSysroot (collocated := true)
-      let wsNat := { ws with lakeEnv := { ws.lakeEnv with lean := install, lake := .ofLean install, noCache := true } }
+      let wsNat ← withNativesSysroot ws nativesSysroot
       buildNativesLines wsNat nativeLines nativesOut
-      let checkLines := nativeLines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
+      let checkLines := (nativeLines ++ checkOnlyLines).qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
         if acc.back? == some s then acc else acc.push s
-      nativesCheckLines wsNat checkLines (System.FilePath.mk (nativesOut.toString ++ ".check"))
+      nativesCheckLines ws nativesSysroot checkLines (System.FilePath.mk (nativesOut.toString ++ ".check"))
+    else if !checkOnlyLines.isEmpty && nativesOut.toString != "@stdin" then
+      -- Trigger `LEAP_OBSERVED_AFTER_RENAME` without touching `.env-start` so per-library `noBuild`
+      -- verification runs under the ambient environment and never executes build actions twice on retry.
+      let tmp := System.FilePath.mk (nativesOut.toString ++ ".tmp")
+      IO.FS.writeFile tmp "[]"
+      IO.FS.rename tmp nativesOut
+      let checkLines := checkOnlyLines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
+        if acc.back? == some s then acc else acc.push s
+      nativesCheckLines ws nativesSysroot checkLines (System.FilePath.mk (nativesOut.toString ++ ".check"))
     if let some (stockModules, stockOut, stockGithash) := stockReq then
       let wsStock := { ws with lakeEnv := { ws.lakeEnv with noCache := true } }
       stock wsStock stockModules stockOut stockGithash
@@ -984,27 +1014,28 @@ unsafe def customTargets (ws : Workspace) (targetsFile : System.FilePath) : IO U
 (its `extraDep` facet: `needs`, `extraDepTargets`, its package's), and what its precompiled modules' native code links
 (`moreLinkObjs`, `moreLinkLibs`, its package's `extern_lib`s as static libraries) built, by Lake's build of the
 workspace; written to the file `out`, a row per library: its package and name, `objects` and `libraries`. -/
-unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
+unsafe def natives (ws : Workspace) (nativesSysroot libraries out : System.FilePath) : IO Unit := do
   let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
   let readyTmp := System.FilePath.mk (out.toString ++ ".ready.tmp")
   let ready := System.FilePath.mk (out.toString ++ ".ready")
   IO.FS.writeFile readyTmp ""
   IO.FS.rename readyTmp ready
-  buildNativesLines ws lines out
+  let wsNat ← withNativesSysroot ws nativesSysroot
+  buildNativesLines wsNat lines out
   let checkLines := lines.qsort (· < ·) |>.foldl (init := #[]) fun acc s =>
     if acc.back? == some s then acc else acc.push s
-  nativesCheckLines ws checkLines (System.FilePath.mk (out.toString ++ ".check"))
+  nativesCheckLines ws nativesSysroot checkLines (System.FilePath.mk (out.toString ++ ".check"))
 
 /-- Check whether each library in `libraries` (`PACKAGE LIBRARY` lines) has all native inputs up to date under Lake's
 `noBuild := true` without running any compiler or build action, writing `[{"package", "library", "upToDate", "objects",
 "libraries"}]` atomically to `out`. -/
-unsafe def nativesCheck (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
+unsafe def nativesCheck (ws : Workspace) (nativesSysroot libraries out : System.FilePath) : IO Unit := do
   let lines := (← IO.FS.lines libraries).map (fun s => s.trimAscii.toString) |>.filter (!·.isEmpty)
   let readyTmp := System.FilePath.mk (out.toString ++ ".ready.tmp")
   let ready := System.FilePath.mk (out.toString ++ ".ready")
   IO.FS.writeFile readyTmp ""
   IO.FS.rename readyTmp ready
-  nativesCheckLines ws lines out
+  nativesCheckLines ws nativesSysroot lines out
 
 /-- The root package's test or lint driver (`kind`, `test` or `lint`) as `lake test` and `lake lint` resolve it
 (`Package.resolveDriver`), in the file `out`: `kind` `script`, `exe` or `lib` with the driver's `package`, `name`, its
@@ -1041,8 +1072,9 @@ unsafe def script (ws : Workspace) (pkg name : String) (args : List String) : IO
 /-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
 `leap-lake-options plan OUT PREFIX KEEP TARGET…`: the build plan of the Lake targets in the file OUT, with the other
 packages' modules the file KEEP lists (`plan`);
-`leap-lake-options natives LIBRARIES OUT PREFIX`: the native inputs of the libraries the file LIBRARIES lists, built,
-in the file OUT (`natives`);
+`leap-lake-options natives LIBRARIES OUT PREFIX NATIVES-SYSROOT`: the native inputs of the libraries the file LIBRARIES
+lists, built, in the file OUT (`natives`);
+`leap-lake-options natives-check LIBRARIES OUT PREFIX NATIVES-SYSROOT`: read-only freshness check of LIBRARIES (`nativesCheck`);
 `leap-lake-options custom-targets TARGETS PREFIX`: run custom Lake targets listed in TARGETS (`customTargets`);
 `leap-lake-options stock MODULES OUT PREFIX GITHASH`: the modules the file MODULES lists whose `.olean` files are up to
 date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`);
@@ -1058,8 +1090,10 @@ unsafe def runMain : List String → IO Unit
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "meta" :: out :: installPath :: keep :: nativesSysroot :: nativesOut :: specs => do
       workspaceMeta (← loadWorkspaceForCLI installPath) out keep nativesSysroot nativesOut specs
-  | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
-  | ["natives-check", libraries, out, installPath] => do nativesCheck (← loadWorkspaceHere installPath) libraries out
+  | ["natives", libraries, out, installPath, nativesSysroot] => do
+      natives (← loadWorkspaceHere installPath) nativesSysroot libraries out
+  | ["natives-check", libraries, out, installPath, nativesSysroot] => do
+      nativesCheck (← loadWorkspaceHere installPath) nativesSysroot libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
   | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
   | ["stock-native", modules, out, installPath, githash] => do

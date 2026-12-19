@@ -289,13 +289,19 @@ impl Dependencies {
         if let E::MVar(i) = m.st_ref().get(e) {
             return self.terms.entry(e).or_insert_with(|| smallvec::smallvec![Variable::Expr(i)]);
         }
-        self.terms.entry(e).or_insert_with(|| {
-            let mut todo = SmallVec::<[Expr; 16]>::from_slice(&[e]);
-            let mut seen = FxHashSet::default();
-            let mut vars = Variables::new();
-            while let Some(e) = todo.pop() {
-                if !m.st_ref().ex.has_any_mvar(e) || !seen.insert(e) { continue; }
-                match m.st_ref().get(e) {
+        if self.terms.contains_key(&e) {
+            return &self.terms[&e];
+        }
+        let mut todo = SmallVec::<[Expr; 16]>::from_slice(&[e]);
+        let mut seen = FxHashSet::default();
+        let mut vars = Variables::new();
+        while let Some(sub) = todo.pop() {
+            if !m.st_ref().ex.has_any_mvar(sub) || !seen.insert(sub) { continue; }
+            if let Some(cached) = self.terms.get(&sub) {
+                vars.extend_from_slice(cached);
+                continue;
+            }
+            match m.st_ref().get(sub) {
                     E::MVar(i) => vars.push(Variable::Expr(i)),
                     E::Sort(l) => vars.extend_from_slice(Self::level_in(m, &mut self.levels, l)),
                     E::Const(_, us) => {
@@ -310,10 +316,9 @@ impl Dependencies {
                     _ => {}
                 }
             }
-            vars.sort_unstable();
-            vars.dedup();
-            vars
-        })
+        vars.sort_unstable();
+        vars.dedup();
+        self.terms.entry(e).or_insert(vars)
     }
 
     fn level(&mut self, m: &impl Core, l: Level) -> &[Variable] {
@@ -720,5 +725,22 @@ mod tests {
         let mut history = History::default();
         let proj = tactic_v.project(&mut m, &mut history, vec![mv], &[]);
         assert!(proj.exprs.iter().any(|(mid, decl, _, _)| *mid == id && decl.ty == arg));
+    }
+
+    #[test]
+    fn dependencies_term_reuses_cached_subterms() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let m1 = m.new_mvar(prop, MKind::Natural);
+        let m2 = m.new_mvar(prop, MKind::Natural);
+        let E::MVar(id1) = m.st.get(m1) else { unreachable!() };
+        let E::MVar(id2) = m.st.get(m2) else { unreachable!() };
+        let child = m.st.app(m1, prop);
+        let parent = m.st.app(child, m2);
+        let mut deps = Dependencies::default();
+        assert!(deps.term(&m, child) == [Variable::Expr(id1)]);
+        let mut expected = vec![Variable::Expr(id1), Variable::Expr(id2)];
+        expected.sort_unstable();
+        assert!(deps.term(&m, parent) == expected.as_slice());
     }
 }

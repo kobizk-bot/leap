@@ -4,12 +4,15 @@ module
 public import LeapRefinement.Host.Generated.Bodies.L002_8
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Generated.Reads.L000_12
+public import LeapRefinement.Host.Generated.Reads.L001_7
 public import LeapRefinement.Host.Generated.Reads.L001_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_8 Kernel.term.Universes.rewind
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_8 Kernel.term.Universes.succ
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_8 Kernel.verified_leaf_scope.parameters
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_8 Kernel.verified_level_store.make_imax
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_8 Kernel.verified_universe.less_or_equal

@@ -728,3 +728,9 @@ fn simp_set_with_custom_attribute_syntax() {
 fn simp_local_proof_arguments_are_wildcards() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_local_proof_args.lean"))]);
 }
+
+/// `simp` unfolds local `let` abbreviations of function and equality types when constructing congruence proofs.
+#[test]
+fn simp_congr_fun_unfolds_let_abbreviated_function_type() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_fun_let_type.lean"))]);
+}

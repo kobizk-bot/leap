@@ -9,8 +9,10 @@
 #                 OUT/status.json: {"state": "success|failure|error", "description"}. BASE is the merge's first parent
 #                 (main).
 # The jobs:
-#   checks        the landing guards (bench/gate/landing-guards.sh BASE HEAD), then the compile check: cargo check of
-#                 every target, the tests included, and lean-meta's lake build
+#   checks        the landing guards (bench/gate/landing-guards.sh BASE HEAD) and the lowered unsafe budgets the merge
+#                 carries (unsafe-budget.py lowered), then the compile check: cargo check of every target, the tests
+#                 included, of leap/ and of the kernel crate kernel/ (with leap's Rust toolchain), and lean-meta's lake
+#                 build
 #   core-tests    Lean core, the Lean tests and the unit tests (bench/gate/shard-core-tests.sh), judged by verdict.py
 #   projects      CompPoly's, CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh), judged by verdict.py
 #   cli           the CLI smoke test and the paired performance comparison with BASE (bench/gate/shard-cli.sh,
@@ -80,8 +82,13 @@ run() {
     checks)
       bash bench/gate/landing-guards.sh "$BASE" HEAD ||
         result failure "Landing guards failed (reversions, generated calls, heartbeat accounting or unsafe budget)"
+      # A merge whose code lowers a file's unsafe count carries the lowered budget in its own table (the lines in the log).
+      python3 -B bench/gate/unsafe-budget.py lowered "$BASE" HEAD ||
+        result failure "Lower bench/gate/unsafe-budget.tsv as this job's log lists (unsafe-budget.py lowered origin/main HEAD), commit and push"
       (cd leap && cargo check -q --all-targets && cd lean-meta && lake build -q) ||
         result failure "Compilation failed (cargo check --all-targets or LeapMeta build)"
+      (cd kernel && RUSTUP_TOOLCHAIN=$(cd ../leap && rustup show active-toolchain | cut -d' ' -f1) cargo check -q --all-targets) ||
+        result failure "Kernel compilation failed (cargo check --all-targets in kernel/)"
       result success "Landing guards and compilation passed"
       ;;
     core-tests)

@@ -718,5 +718,152 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn replace_ir_decl_invalidates_warmed_constant_and_pap_arity() {
+        let dir = std::env::temp_dir().join(format!("leap-native-replace-warm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+
+        let mk_nullary_str = |name: &str, text: &str| -> Obj<IrDecl> {
+            let xs: Obj<Array<IrParam>> = Obj::array(std::iter::empty()).downcast().unwrap();
+            let s = Obj::<Str>::string_of(text);
+            let e = Obj::<IrExpr>::lit(Obj::<IrLitVal>::str_(s));
+            let body = Obj::<IrFnBody>::vdecl(
+                Obj::<Nat>::small(1),
+                Obj::<IrType>::object(),
+                e,
+                Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(1))),
+            );
+            let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+            let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), body, info)
+        };
+        let mk_const_caller = |name: &str, callee: &str| -> Obj<IrDecl> {
+            let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), true, Obj::<IrType>::object());
+            let xs: Obj<Array<IrParam>> = Obj::array([p.erase()].into_iter()).downcast().unwrap();
+            let ys: Obj<Array<IrArg>> = Obj::array(std::iter::empty()).downcast().unwrap();
+            let e = Obj::<IrExpr>::fap(Obj::<Name>::of_str(callee), ys);
+            let body = Obj::<IrFnBody>::vdecl(
+                Obj::<Nat>::small(1),
+                Obj::<IrType>::object(),
+                e,
+                Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(1))),
+            );
+            let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+            let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), body, info)
+        };
+        let mk_pap_target = |name: &str, arity: usize| -> Obj<IrDecl> {
+            let params: Vec<_> = (0..arity)
+                .map(|i| Obj::<IrParam>::new(Obj::<Nat>::small(i), true, Obj::<IrType>::object()).erase())
+                .collect();
+            let xs: Obj<Array<IrParam>> = Obj::array(params.into_iter()).downcast().unwrap();
+            let body = Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(0)));
+            let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+            let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), body, info)
+        };
+        let mk_pap_caller = |name: &str, callee: &str| -> Obj<IrDecl> {
+            let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), false, Obj::<IrType>::object());
+            let xs: Obj<Array<IrParam>> = Obj::array([p.erase()].into_iter()).downcast().unwrap();
+            let ys: Obj<Array<IrArg>> = Obj::array([Obj::<IrArg>::var(Obj::<Nat>::small(0)).erase()].into_iter()).downcast().unwrap();
+            let e = Obj::<IrExpr>::pap(Obj::<Name>::of_str(callee), ys);
+            let body = Obj::<IrFnBody>::vdecl(
+                Obj::<Nat>::small(1),
+                Obj::<IrType>::object(),
+                e,
+                Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(1))),
+            );
+            let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+            let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), body, info)
+        };
+
+        let decl_const_caller = mk_const_caller("ModConstCaller.get", "InterpConst.val");
+        let decl_const_v1 = mk_nullary_str("InterpConst.val", "before-replace");
+        let decl_const_v2 = mk_nullary_str("InterpConst.val", "after-replace");
+        let decl_pap_caller = mk_pap_caller("ModPapCaller.make", "InterpPap.fn");
+        let decl_pap_v1 = mk_pap_target("InterpPap.fn", 2);
+        let decl_pap_v2 = mk_pap_target("InterpPap.fn", 3);
+
+        let img_c = (decl_const_caller.borrow().addr(), 64usize, [41u8; 32]);
+        let img_p = (decl_pap_caller.borrow().addr(), 64usize, [42u8; 32]);
+        let layout = emit::Layout { profile: false, indirect: Default::default(), exported: Default::default() };
+        let bin = tools();
+        let mut objects = Vec::new();
+        let mut symbols = Vec::new();
+        let mut all_prims = std::collections::BTreeSet::new();
+        for (mname, sym, (begin, size, hash), decl) in [
+            ("ModConstCaller", "leap_desc_const_caller", img_c, decl_const_caller.borrow()),
+            ("ModPapCaller", "leap_desc_pap_caller", img_p, decl_pap_caller.borrow()),
+        ] {
+            let emitted = emit::emit_module(
+                Obj::<Name>::of_str(mname).borrow(),
+                &hash,
+                emit::Source::Image(begin, size),
+                &[decl],
+                sym,
+                &layout,
+            );
+            all_prims.extend(emitted.prims);
+            let ll_path = dir.join("work").join(format!("{sym}.ll"));
+            let obj_path = dir.join("work").join(format!("{sym}.o"));
+            std::fs::write(&ll_path, emitted.ll).unwrap();
+            compile(&bin, &ll_path, &obj_path, false).unwrap();
+            objects.push(obj_path);
+            symbols.push(sym.to_owned());
+        }
+        let prims: Vec<(String, String)> = all_prims.into_iter().collect();
+        let lib = dir.join("test_replace_warm.so");
+        link(&bin, &dir.join("work"), &symbols, &prims, &objects, &lib, false).unwrap();
+
+        let setup_rt = || {
+            let mut rt = Rt::new(TestHost);
+            rt.add_ir_decl(decl_const_caller.borrow());
+            rt.add_ir_decl(decl_const_v1.borrow());
+            rt.add_ir_decl(decl_pap_caller.borrow());
+            rt.add_ir_decl(decl_pap_v1.borrow());
+            rt.finish_imports();
+            let mut src = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
+                "ModConstCaller" => Some(ModuleSource::Image(Image { hash: img_c.2, begin: img_c.0, size: img_c.1 })),
+                "ModPapCaller" => Some(ModuleSource::Image(Image { hash: img_p.2, begin: img_p.0, size: img_p.1 })),
+                _ => None,
+            };
+            rt.load_native(&lib, &mut src).unwrap();
+            rt
+        };
+
+        // 1. Learn both cross-module slots (targeting interpreted declarations, so `had_native == false`).
+        let mut rt1 = setup_rt();
+        rt1.begin_learning();
+        let f_get1 = rt1.fun_id_of(Obj::<Name>::of_str("ModConstCaller.get").borrow());
+        let f_make1 = rt1.fun_id_of(Obj::<Name>::of_str("ModPapCaller.make").borrow());
+        assert_eq!(rt1.call_values(f_get1, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap().borrow().str(), "before-replace");
+        let cl1 = rt1.call_values(f_make1, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        assert_eq!(cl1.borrow().closure().unwrap().arity(), 2);
+        let learned = rt1.learned_slots();
+        assert_eq!(learned.len(), 2);
+
+        // 2. Fresh runtime: compute `InterpConst.val` directly, warm both caller tables via `absorb_slots`
+        // (prefilling cached constant + PAP arity), then replace both interpreted targets BEFORE first caller invocation.
+        let mut rt2 = setup_rt();
+        let f_const2 = rt2.fun_id_of(Obj::<Name>::of_str("InterpConst.val").borrow());
+        let v_direct = rt2.call_values(f_const2, vec![]).unwrap();
+        assert_eq!(v_direct.borrow().str(), "before-replace");
+        assert_eq!(rt2.absorb_slots(&learned), 2);
+
+        rt2.replace_ir_decl(decl_const_v2.borrow());
+        rt2.replace_ir_decl(decl_pap_v2.borrow());
+
+        let f_get2 = rt2.fun_id_of(Obj::<Name>::of_str("ModConstCaller.get").borrow());
+        let f_make2 = rt2.fun_id_of(Obj::<Name>::of_str("ModPapCaller.make").borrow());
+        let res_const = rt2.call_values(f_get2, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        assert_eq!(res_const.borrow().str(), "after-replace", "warmed constant slot must be invalidated on replace_ir_decl");
+        let cl2 = rt2.call_values(f_make2, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        assert_eq!(cl2.borrow().closure().unwrap().arity(), 3, "warmed PAP arity must be invalidated on replace_ir_decl");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
