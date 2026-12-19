@@ -10,6 +10,7 @@
 - After a build that succeeds, `leap cache complete` downloads the rest of the artifacts `leap cache get` brought, in the background and at the lowest priority, so that a later build needs no server.
 - `leap cache get`, and a build that fetches the deferred parts of artifacts, hold about 120 MB less memory: the leap cache's archives and deferred packs are compressed in a zstd window of 8 MiB, at 2.8% more size for Mathlib's.
 - A first build over dependencies whose cache has no kernel image (`leap cache get` brought none) downloads the deferred parts it needs together, each deferred frame once, rather than one artifact at a time; `leap cache get --full` and `leap cache complete` download only the frames their artifacts need.
+- Incremental builds reusing a cached workspace kernel image no longer abort with `module … is entered already` when the target set changes and a selected module already in the image falls outside the initial workspace prefix.
 
 ## 4.36-0.10
 
