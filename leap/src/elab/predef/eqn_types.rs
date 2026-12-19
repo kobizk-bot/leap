@@ -834,7 +834,8 @@ mod tests {
         let out = e.normalize_eqn(g).unwrap();
         assert_eq!(out, g);
         assert!(!e.m.is_assigned(g));
-        let (_, _, out_rhs) = e.match_eq(e.goal_type(out)).unwrap().unwrap();
+        let out_ty = e.goal_type(out);
+        let (_, _, out_rhs) = e.match_eq(out_ty).unwrap().unwrap();
         let (_, args) = e.m.st.app_args(out_rhs);
         let E::Lam(n1, _, _, _) = e.m.st.get(args[0]) else { panic!("first lambda") };
         let E::Lam(n2, _, _, _) = e.m.st.get(args[1]) else { panic!("second lambda") };
