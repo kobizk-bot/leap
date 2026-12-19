@@ -3174,7 +3174,7 @@ impl Workspace {
         let leap = std::env::current_exe().expect("this executable");
         let resolver = self.resolver_path();
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
-        let cached = plan_cache::lookup(&entry, &resolver_given(&resolver));
+        let cached = plan_cache::lookup(&entry, &resolver_given(&resolver, &self.base));
         self.cached_plan.set(cached.is_some());
         *self.inline_natives.borrow_mut() = None;
         *self.inline_stock.borrow_mut() = None;
@@ -3196,7 +3196,7 @@ impl Workspace {
             .map(|t| plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, t))
             .collect();
         let skip_refs: Vec<&str> = skip_owned.iter().map(String::as_str).collect();
-        let cached = plan_cache::lookup_for_file(&self.state.join("plans"), &ctx, file, &resolver_given(&resolver), &skip_refs);
+        let cached = plan_cache::lookup_for_file(&self.state.join("plans"), &ctx, file, &resolver_given(&resolver, &self.base), &skip_refs);
         self.cached_plan.set(cached.is_some());
         *self.inline_natives.borrow_mut() = None;
         cached
@@ -3338,8 +3338,8 @@ impl Workspace {
     /// Fixed resolver environment shared across `LakeOptions meta` (inline natives), `LakeOptions natives`,
     /// and `LakeOptions natives-check` (all three load the workspace with `self.prefix` under the ambient
     /// process environment and switch `wsNat` to `self.state` + `noCache := true` inside `LakeOptions.lean`).
-    fn native_check_given(res: &Path) -> [(&'static str, String); 1] {
-        resolver_given(res)
+    fn native_check_given(&self, res: &Path) -> [(&'static str, String); 2] {
+        resolver_given(res, &self.base)
     }
 
     fn store_native_check_snapshots(
@@ -3580,7 +3580,7 @@ impl Workspace {
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
         let resolver = self.resolver_path();
-        let given = resolver_given(&resolver);
+        let given = resolver_given(&resolver, &self.base);
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         let cached = if cfg.reconfigure { None } else { plan_cache::lookup_with_hash(&entry, &given) };
         self.cached_plan.set(cached.is_some());
@@ -4026,7 +4026,7 @@ impl Workspace {
             let mut strip_list = ephemeral_strip;
             strip_list.push(kept_path);
             let strip_refs: Vec<&Path> = strip_list.iter().map(PathBuf::as_path).collect();
-            let inner_given = resolver_given(&resolver);
+            let inner_given = resolver_given(&resolver, &self.base);
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
             let source_set: std::collections::HashSet<&Path> = plan
                 .modules
@@ -4995,11 +4995,12 @@ impl Workspace {
         std::fs::write(&list, names).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
         let _ = std::fs::remove_file(&out);
         let leap = std::env::current_exe().expect("this executable");
-        let res = resolver(&self.base, &[]);
-        let githash = resolver_githash(&res);
+        let res = resolver(&self.base);
         let args = [String::from("stock"), list.display().to_string(), out.display().to_string(), self.prefix.display().to_string(),
             String::from(STOCK_GITHASH)];
-        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir, &[("LAKE_NO_CACHE", "1".into()), ("LEAN_GITHASH", githash)]);
+        let mut env = resolver_given(&res, &self.base).to_vec();
+        env.push(("LAKE_NO_CACHE", "1".into()));
+        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir, &env);
         if code != 0 {
             // Stock's builds are taken when Lake can tell they are up to date; otherwise the modules build from source.
             log_warn(cfg, &format!("warning: the check of stock's .olean files failed: {}", String::from_utf8_lossy(&output).trim()));
@@ -5024,13 +5025,11 @@ impl Workspace {
             return None;
         }
         let leap = std::env::current_exe().ok()?;
-        let on = ("LEAP_TOOLCHAIN", self.base.display().to_string());
-        let res = resolver(&self.base, std::slice::from_ref(&on));
+        let res = resolver(&self.base);
         let mut names: Vec<String> = modules.iter().map(|m| m.name.clone()).collect();
         names.sort();
         names.dedup();
-        let mut given = resolver_given(&res).to_vec();
-        given.push(on);
+        let mut given = resolver_given(&res, &self.base).to_vec();
         given.push(("LAKE_NO_CACHE", "1".into()));
         let mut key_parts = Vec::with_capacity(names.len() + 1);
         key_parts.push(String::from(STOCK_GITHASH));
@@ -5098,12 +5097,11 @@ impl Workspace {
             return None;
         }
         let leap = std::env::current_exe().ok()?;
-        let on = ("LEAP_TOOLCHAIN", self.base.display().to_string());
-        let res = resolver(&self.base, std::slice::from_ref(&on));
+        let res = resolver(&self.base);
         let mut specs: Vec<(&str, &str)> = libs.to_vec();
         specs.sort_unstable();
         specs.dedup();
-        let given = Self::native_check_given(&res);
+        let given = self.native_check_given(&res);
         let entry = Self::native_check_entry_in(&self.state, &res, &leap, &self.dir, &self.prefix);
         let spec_keys: Vec<String> = specs.iter().map(|(pkg, lib)| format!("{pkg} {lib}")).collect();
         let key_refs: Vec<&str> = spec_keys.iter().map(String::as_str).collect();
@@ -5364,10 +5362,11 @@ impl Workspace {
         let leap = std::env::current_exe().expect("this executable");
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args = [String::from("driver"), kind.into(), out.display().to_string(), sysroot.display().to_string()];
-        let res = resolver(&self.base, &[]);
-        let githash = resolver_githash(&res);
-        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)]);
+        let res = resolver(&self.base);
+        let mut env = resolver_given(&res, &self.base).to_vec();
+        env.push(("LAKE_NO_CACHE", "1".into()));
+        env.push(("PATH", search));
+        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir, &env);
         if code != 0 {
             std::io::Write::write_all(&mut std::io::stderr(), format_resolver_output(&output).as_bytes()).expect("print the resolver's output");
             exit_clean(1);
@@ -5383,10 +5382,11 @@ impl Workspace {
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args: Vec<String> = ["script", package, name, &sysroot.display().to_string()].into_iter().map(String::from)
             .chain(args.iter().cloned()).collect();
-        let res = resolver(&self.base, &[]);
-        let githash = resolver_githash(&res);
-        run_resolver_live(&res, &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)])
+        let res = resolver(&self.base);
+        let mut env = resolver_given(&res, &self.base).to_vec();
+        env.push(("LAKE_NO_CACHE", "1".into()));
+        env.push(("PATH", search));
+        run_resolver_live(&res, &args, &leap, &self.dir, &env)
     }
 
     /// Run any custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
@@ -5399,10 +5399,11 @@ impl Workspace {
         let leap = std::env::current_exe().expect("this executable");
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args = [String::from("custom-targets"), list.display().to_string(), sysroot.display().to_string()];
-        let res = resolver(&self.base, &[]);
-        let githash = resolver_githash(&res);
-        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)]);
+        let res = resolver(&self.base);
+        let mut env = resolver_given(&res, &self.base).to_vec();
+        env.push(("LAKE_NO_CACHE", "1".into()));
+        env.push(("PATH", search));
+        let (code, _, output) = run_resolver(&res, &args, &leap, &self.dir, &env);
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
             let formatted = format_resolver_output(&output);
             match cfg.stream {
@@ -5448,7 +5449,7 @@ impl Workspace {
         let leap = std::env::current_exe().expect("this executable");
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let _ = std::fs::remove_file(&built);
-        let res = resolver(&self.base, &[]);
+        let res = resolver(&self.base);
         let githash = resolver_githash(&res);
         self.seed_lake_configs(&githash);
         let ready_abs = std::path::absolute(&ready).unwrap_or_else(|_| ready.clone());
@@ -5462,7 +5463,7 @@ impl Workspace {
             self.prefix.display().to_string(),
             sysroot.display().to_string(),
         ];
-        let nc_given = Self::native_check_given(&res);
+        let nc_given = self.native_check_given(&res);
         let mut run_env = nc_given.to_vec();
         run_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
         run_env.push(("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()));
@@ -6229,7 +6230,7 @@ impl Workspace {
         if !program_set_cached(&self.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
             log_progress(cfg, "Preparing workspace resolver (one-time)...");
         }
-        resolver(&self.base, &[])
+        resolver(&self.base)
     }
 
     /// `lake update PACKAGE…` (all of the root's dependencies when `packages` is empty), run by Lake in the resolver
@@ -6240,10 +6241,11 @@ impl Workspace {
         let (sysroot, search) = self.prepare_lake_sysroot(&leap);
         let args: Vec<String> = ["update".to_string(), sysroot.display().to_string()].into_iter().chain(packages.iter().cloned()).collect();
         let resolver = self.prepared_resolver(cfg);
-        let githash = resolver_githash(&resolver);
+        let mut env = resolver_given(&resolver, &self.base).to_vec();
+        env.push(("LAKE_NO_CACHE", "1".into()));
+        env.push(("PATH", search));
         clear_any_transient();
-        run_resolver_live(&resolver, &args, &leap, &self.dir,
-            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search), ("LEAN_GITHASH", githash)])
+        run_resolver_live(&resolver, &args, &leap, &self.dir, &env)
     }
 
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
@@ -8255,10 +8257,11 @@ fn load_frontend_options(resolver: &Path) -> Option<rustc_hash::FxHashSet<String
     None
 }
 
-/// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it ([`program_set`], the build with
-/// the environment variables `env`).
-fn resolver(base: &Path, env: &[(&str, String)]) -> PathBuf {
-    program_set(base, "resolver", "LakeOptions", LAKE_OPTIONS, env)
+/// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it ([`program_set`], with
+/// `LEAP_TOOLCHAIN` set to `base` so callers that have not set it in-process, such as `leap serve`, still succeed).
+fn resolver(base: &Path) -> PathBuf {
+    let on = ("LEAP_TOOLCHAIN", base.display().to_string());
+    program_set(base, "resolver", "LakeOptions", LAKE_OPTIONS, &[on])
 }
 
 /// The githash the resolver of the set `resolver` runs with (`LEAN_GITHASH`): `leap-KEY`, KEY the resolver's key. Lake's
@@ -8269,10 +8272,14 @@ fn resolver_githash(resolver: &Path) -> String {
 }
 
 /// The environment a run of `resolver` is given whatever its caller's, as the plan cache observes its runs
-/// (`plan_cache::snapshot`): its githash ([`resolver_githash`]), which a build sets in its own environment and the
-/// language server in the run's.
-fn resolver_given(resolver: &Path) -> [(&'static str, String); 1] {
-    [("LEAN_GITHASH", resolver_githash(resolver))]
+/// (`plan_cache::snapshot`): its githash ([`resolver_githash`]) and toolchain (`LEAP_TOOLCHAIN`), which every resolver
+/// invocation passes so both CLI builds and `leap serve` validate observations consistently even when `LEAP_TOOLCHAIN`
+/// is unset in the caller's environment.
+fn resolver_given(resolver: &Path, base: &Path) -> [(&'static str, String); 2] {
+    [
+        ("LEAN_GITHASH", resolver_githash(resolver)),
+        ("LEAP_TOOLCHAIN", base.display().to_string()),
+    ]
 }
 
 /// The Lake options (`LakeOptions`' `options`, a JSON object by module) of the modules the file `targets` lists, in the
@@ -8282,13 +8289,12 @@ fn resolver_given(resolver: &Path) -> [(&'static str, String); 1] {
 /// environment).
 pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<String, serde_json::Value> {
     let toolchain = std::env::var_os("LEAP_TOOLCHAIN").map_or_else(toolchain_set, PathBuf::from);
-    let on = ("LEAP_TOOLCHAIN", toolchain.display().to_string());
     let resolver_path = resolver_path_for(&toolchain);
     let leap = std::env::current_exe().expect("this executable");
     let prefix = toolchain_prefix();
     let entry = crate::elab::lean_meta::cache_dir().join("options")
         .join(plan_cache::key(&resolver_path, &leap, dir, &prefix, &[]));
-    let (mut rows, mut prev) = match plan_cache::lookup_rows_with_snapshot(&entry, &resolver_given(&resolver_path)) {
+    let (mut rows, mut prev) = match plan_cache::lookup_rows_with_snapshot(&entry, &resolver_given(&resolver_path, &toolchain)) {
         Some((rows, obs, snap)) => (rows, Some((obs, snap))),
         None => (Default::default(), None),
     };
@@ -8300,7 +8306,7 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
         let githash = resolver_githash(&resolver_path);
         let tc_key = crate::artifact::hex(&load_set(&toolchain).key());
         let frontend = load_frontend_options(&resolver_path);
-        let given = resolver_given(&resolver_path);
+        let given = resolver_given(&resolver_path, &toolchain);
         let native = match crate::build::toml_workspace::resolve_workspace(dir, &prefix, &githash, &tc_key, frontend.as_ref(), &given) {
             crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: obs, snapshot, mutated } => {
                 crate::build::plan::lake_options_from_catalog(&catalog, &missing).map(|res| (res, obs, snapshot, mutated))
@@ -8314,13 +8320,13 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
             let captured = (!mutated).then_some(snapshot).flatten().map(|s| (run, s));
             (resolved, captured)
         } else {
-            let resolver = resolver(&toolchain, std::slice::from_ref(&on));
+            let resolver = resolver(&toolchain);
             let list = entry.with_extension(format!("modules-{}", unique_suffix()));
             std::fs::create_dir_all(entry.parent().expect("the options' directory")).expect("create the options' directory");
             std::fs::write(&list, missing.join("\n")).expect("write the modules to resolve");
             let args = [String::from("options"), list.display().to_string(), prefix.display().to_string()];
             let frontend_cache_out = frontend_options_cache_path(&resolver);
-            let mut env = vec![on.clone(), ("LEAN_GITHASH", githash)];
+            let mut env = resolver_given(&resolver, &toolchain).to_vec();
             if !frontend_options_available(&resolver) {
                 env.push(("LEAP_FRONTEND_OPTIONS_OUT", frontend_cache_out.display().to_string()));
             }
@@ -8334,7 +8340,7 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
                 Workspace::strip_observed_prefix(&mut run, &dir.join(".lake/leap/config"));
                 run.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
                 run.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
-                let given = resolver_given(&resolver);
+                let given = resolver_given(&resolver, &toolchain);
                 let snap = plan_cache::snapshot_from_observed(&run, &given)?;
                 run.clear_captured();
                 Some((run, snap))
@@ -9637,10 +9643,9 @@ fn try_workspace_plan_with_progress(
     on_progress: &mut dyn FnMut(&str),
 ) -> Result<Plan, String> {
     let leap = std::env::current_exe().map_err(|e| e.to_string())?;
-    let on = ("LEAP_TOOLCHAIN", ws.base.display().to_string());
     let resolver_path = ws.resolver_path();
     let githash = resolver_githash(&resolver_path);
-    let given = resolver_given(&resolver_path);
+    let given = resolver_given(&resolver_path, &ws.base);
     let entry = ws
         .state
         .join("plans")
@@ -9721,7 +9726,7 @@ fn try_workspace_plan_with_progress(
     if !program_set_cached(&ws.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
         on_progress("Preparing workspace resolver (one-time)...");
     }
-    let resolver = resolver(&ws.base, std::slice::from_ref(&on));
+    let resolver = resolver(&ws.base);
     crate::build::lsp_env::lsp_phase("plan: resolver program set");
     on_progress("Resolving workspace...");
     let _ = std::fs::create_dir_all(&ws.state);
@@ -9736,12 +9741,13 @@ fn try_workspace_plan_with_progress(
         String::new(),
     ];
     args.extend(targets.iter().cloned());
+    let run_given = resolver_given(&resolver, &ws.base);
     let (code, mut observed, output) = run_resolver(
         &resolver,
         &args,
         &leap,
         &ws.dir,
-        &[on, ("LEAN_GITHASH", githash)],
+        &run_given,
     );
     if !output.is_empty() && is_verbose() {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), &output);
@@ -10162,9 +10168,8 @@ fn try_cached_lsp_plan(ws: &Workspace, file_in_ws: &Path, file_spec: &str) -> (O
     let Ok(leap) = std::env::current_exe() else {
         return (None, None);
     };
-    let on = ("LEAP_TOOLCHAIN", ws.base.display().to_string());
-    let resolver = resolver(&ws.base, std::slice::from_ref(&on));
-    let given = resolver_given(&resolver);
+    let resolver = resolver(&ws.base);
+    let given = resolver_given(&resolver, &ws.base);
     let plans_dir = ws.state.join("plans");
     try_cached_lsp_plan_in(&plans_dir, &resolver, &leap, &ws.dir, &ws.prefix, file_in_ws, file_spec, &given)
 }
@@ -12993,6 +12998,59 @@ package dep
         assert!(
             crate::build::plan_cache::lookup_keyed_values(&env_entry, &["t EnvLib"], &changed_given).is_empty(),
             "changed observed env var must miss unified natives-check entry"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolver_given_includes_toolchain_for_natives_check_cache() {
+        let dir = std::env::temp_dir().join(format!("leap-resolver-given-tc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let res = dir.join("resolver/abc123/set");
+        let base = dir.join("toolchains/test-tc");
+        let state = dir.join("ws/.lake/leap");
+        let entry = state.join("natives-check/00000000000000000000000000000022");
+        let given = super::resolver_given(&res, &base);
+        assert!(
+            given.iter().any(|(k, v)| *k == "LEAN_GITHASH" && v == "leap-abc123"),
+            "resolver_given must include LEAN_GITHASH"
+        );
+        assert!(
+            given.iter().any(|(k, v)| *k == "LEAP_TOOLCHAIN" && v == &base.display().to_string()),
+            "resolver_given must include LEAP_TOOLCHAIN so run_resolver works when LEAP_TOOLCHAIN is unset"
+        );
+
+        let mut ws_obs = lean_rt::prims::io::Observed::default();
+        ws_obs.env.insert("LEAP_TOOLCHAIN".into());
+        ws_obs.captured.env.insert("LEAP_TOOLCHAIN".into(), Some(base.display().to_string()));
+        let base_snap = crate::build::plan_cache::snapshot_from_observed(&ws_obs, &given).expect("base snap");
+        ws_obs.clear_captured();
+
+        let empty_lib = lean_rt::prims::io::Observed::default();
+        let empty_snap = crate::build::plan_cache::snapshot_from_observed(&empty_lib, &given).expect("empty snap");
+        let row = super::CheckedNative {
+            package: "t".into(),
+            library: "TcLib".into(),
+            up_to_date: true,
+            objects: vec!["a.o".into()],
+            libraries: vec![],
+        };
+        super::Workspace::store_native_check_snapshots(
+            &entry,
+            &ws_obs,
+            &base_snap,
+            &[(row, empty_lib, empty_snap)],
+        );
+        assert_eq!(
+            crate::build::plan_cache::lookup_keyed_values(&entry, &["t TcLib"], &given).len(),
+            1,
+            "natives-check lookup must hit under resolver_given even when ambient LEAP_TOOLCHAIN differs or is unset"
+        );
+        let other_given = super::resolver_given(&res, &dir.join("toolchains/other-tc"));
+        assert!(
+            crate::build::plan_cache::lookup_keyed_values(&entry, &["t TcLib"], &other_given).is_empty(),
+            "different LEAP_TOOLCHAIN in given must miss"
         );
 
         let _ = std::fs::remove_dir_all(&dir);
