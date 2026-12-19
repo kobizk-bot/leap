@@ -3794,17 +3794,6 @@ axiom smallvec.SmallVec.len
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Result Std.Usize
 
-/-- [num_bigint::biguint::addition::{impl core::ops::arith::Add<num_bigint::biguint::BigUint, num_bigint::biguint::BigUint> for &'_0 num_bigint::biguint::BigUint}::add]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/macros.rs', lines 87:12-87:49; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint/addition.rs', lines 90:0-90:68
-    Name pattern: [num_bigint::biguint::addition::{core::ops::arith::Add<&'0 num_bigint::biguint::BigUint, num_bigint::biguint::BigUint, num_bigint::biguint::BigUint>}::add]
-    Visibility: public -/
-@[rust_fun
-  "num_bigint::biguint::addition::{core::ops::arith::Add<&'0 num_bigint::biguint::BigUint, num_bigint::biguint::BigUint, num_bigint::biguint::BigUint>}::add"]
-axiom Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add
-  :
-  num_bigint.biguint.BigUint → num_bigint.biguint.BigUint → Result
-    num_bigint.biguint.BigUint
-
 /-- [smallvec::{impl core::iter::traits::collect::IntoIterator<&'a Clause0_Item, core::slice::iter::Iter<'a, Clause0_Item>> for &'a smallvec::SmallVec<A, Clause0_Item>}::into_iter]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2565:4-2565:40
     Name pattern: [smallvec::{core::iter::traits::collect::IntoIterator<&'a smallvec::SmallVec<@A, @Clause0_Item>, &'a @Clause0_Item, core::slice::iter::Iter<'a, @Clause0_Item>>}::into_iter]
@@ -4097,6 +4086,17 @@ axiom num_bigint.biguint.BigUint.Insts.CoreOpsBitBitAndBigUintBigUint.bitand
   "num_bigint::biguint::addition::{core::ops::arith::Add<&'0 num_bigint::biguint::BigUint, u64, num_bigint::biguint::BigUint>}::add"]
 axiom Shared0BigUint.Insts.CoreOpsArithAddU64BigUint.add
   : num_bigint.biguint.BigUint → Std.U64 → Result num_bigint.biguint.BigUint
+
+/-- [num_bigint::biguint::addition::{impl core::ops::arith::Add<num_bigint::biguint::BigUint, num_bigint::biguint::BigUint> for &'_0 num_bigint::biguint::BigUint}::add]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/macros.rs', lines 87:12-87:49; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint/addition.rs', lines 90:0-90:68
+    Name pattern: [num_bigint::biguint::addition::{core::ops::arith::Add<&'0 num_bigint::biguint::BigUint, num_bigint::biguint::BigUint, num_bigint::biguint::BigUint>}::add]
+    Visibility: public -/
+@[rust_fun
+  "num_bigint::biguint::addition::{core::ops::arith::Add<&'0 num_bigint::biguint::BigUint, num_bigint::biguint::BigUint, num_bigint::biguint::BigUint>}::add"]
+axiom Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add
+  :
+  num_bigint.biguint.BigUint → num_bigint.biguint.BigUint → Result
+    num_bigint.biguint.BigUint
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::drain]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3056:4-3058:30

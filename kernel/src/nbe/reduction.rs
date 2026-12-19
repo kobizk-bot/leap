@@ -298,6 +298,7 @@ impl Engine<'_> {
                             Head::Var(_, ty) => value(ty),
                             Head::Local(i) => (i as usize) < s.locals.len(),
                             Head::Proj(_, _, r) => value(r),
+                            Head::Stuck(f) => value(f),
                             Head::Const(_, l, _) => list(l),
                         },
                 Val::Lam(d, e, b) | Val::Pi(d, e, b) => expr(d) && env(e) && expr(b),

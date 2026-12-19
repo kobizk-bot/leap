@@ -5,14 +5,15 @@ public import LeapRefinement.Host.Twin.Bodies.L003_5
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L001_4
-public import LeapRefinement.Host.Twin.Same.L002_0
 public import LeapRefinement.Host.Twin.Same.L002_4
 public import LeapRefinement.Host.Twin.Same.L002_5
+public import LeapRefinement.Host.Twin.Same.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.Input.level
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.Input.visible_operations_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.Module.resolve_imports
@@ -24,5 +25,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.man
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.check_level_masks
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.pages.trim_decoded_pages
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.Input.artifact_has_copy_component
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.Input.get_dependency
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_5

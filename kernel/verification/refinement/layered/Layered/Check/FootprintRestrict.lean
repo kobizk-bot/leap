@@ -908,7 +908,7 @@ theorem stage1_strengthen_infer_term_cond {W₀ W : World} {S_drop : U32 → Boo
   have hNoNatτ : ∀ (hNW : CleanNoNatWorld W S_drop) (hNL : NoNatLocals W S_drop (fun _ => True) Δ)
       (hNI : NoNatInputs W S_drop (fun _ => True) (.infer .full σ e τ)),
       NoNatVal W S_drop (fun _ => True) τ := fun hNW hNL hNI =>
-    (derives_swap_nat_known (W₁ := W) (W₂ := W) rfl rfl rfl rfl (fun _ _ => ⟨id, id⟩)
+    (derives_swap_nat_known (W₁ := W) (W₂ := W) rfl rfl rfl rfl (fun _ _ => ⟨id, id, id⟩)
       hNW hInf hNL hNI).1
   have hTD : L₀.E[Γ] ⊢ T' ≡ D' : .sort uT := by
     rcases hConv with hDτ | hτD
@@ -3262,6 +3262,7 @@ private theorem cleanHead_false (W : World) :
   | .loc _ _ ty _val => ⟨trivial, cleanVal_false W ty, fun e _ => cleanTerm_false W e⟩
   | .const _ _ _ => rfl
   | .proj _ _ recv => ⟨rfl, cleanVal_false W recv⟩
+  | .stuck fn => cleanVal_false W fn
 
 private theorem cleanSpine_false (W : World) :
     ∀ sp : List CVal, CleanSpine W (fun _ => false) (fun _ => True) sp
@@ -3293,6 +3294,7 @@ private theorem maskHead_false_eq (W : World) :
   | .loc _ _ ty _ => by simp [maskHead, maskVal_false_eq W ty]
   | .const _ _ _ => rfl
   | .proj _ _ recv => by simp [maskHead, maskVal_false_eq W recv]
+  | .stuck fn => by simp [maskHead, maskVal_false_eq W fn]
 
 private theorem maskSpine_false_eq (W : World) :
     ∀ sp : List CVal, maskSpine W (fun _ => false) (fun _ => True) sp = sp

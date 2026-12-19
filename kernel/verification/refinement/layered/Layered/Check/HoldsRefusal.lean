@@ -94,7 +94,7 @@ theorem types_agree_frameIn {x y : nbe.V} {r : core.result.Result Bool (error_as
   obtain ⟨⟨inner, mid⟩, run, diag⟩ := bind_eq_ok call
   obtain ⟨_, rx, bx, ax⟩ := vx
   obtain ⟨_, ry, by', ay⟩ := vy
-  obtain ⟨_, pre, result⟩ := engine_conv_types_sound _ inv rx ry bx by' ax ay run
+  obtain ⟨_, pre, result⟩ := engine_conv_entry_sound _ inv rx ry bx by' ax ay run
   obtain ⟨G', post, _⟩ := read_engine_verdictIn outer pre (fun f eq => by cases eq; exact result) diag
   exact ⟨G', post⟩
 

@@ -1602,6 +1602,17 @@ start_proof quote_worker_step1 (own : Option InputId) (rows : U32 → Option env
           have total : WorkerVerdictPost rows en { en₁ with t := tOut } :=
             (WorkerVerdictCorePost.trans (WorkerVerdictPost.core tPost) nCore).toVerdictPost names
           exact ⟨total, nBound⟩
+      | Stuck fn =>
+        obtain ⟨⟨r, en₁⟩, mid, call, step⟩ := bind_call_ok step
+        obtain ⟨_, ihFrame⟩ := ih (0 : Fin 4) (en, fn) q (r, en₁) mid call
+        obtain ⟨tPost, tBound⟩ := ihFrame legal wf hp trivial
+        cases r with
+        | Err _ =>
+          cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+          exact ⟨tPost, fun e he => by cases he⟩
+        | Ok val' =>
+          cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+          exact ⟨tPost, tBound val' rfl⟩
       | Const n ls cls =>
         obtain ⟨view₁, viewEq₁, step⟩ := bind_lift_ok step
         dsimp only at viewEq₁
