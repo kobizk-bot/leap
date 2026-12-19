@@ -1116,7 +1116,7 @@ private theorem inc_number {W : World} {fs : Proof.Core.Functions} (hc : CoreCon
     {s : (nbe.Engine × Option num_bigint.biguint.BigUint × Option num_bigint.biguint.BigUint) ⊕
       (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine)}
     (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
-    (hOneAllow : (G.handles.val one).Allows Δ) (hNatRes : NatReservedOK W)
+    (hOneAllow : (G.handles.val one).Allows Δ) (_hNatRes : NatReservedOK W)
     (hs : IncLoop.number fs one pending en val = ok s) :
     IncNumber W G Δ en one vOne val s := by
   unfold IncLoop.number at hs
@@ -2502,7 +2502,7 @@ private theorem inc_numberP {W : World} {cl : PureClosures} {own : Option InputI
       (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine)}
     (hleg : AllReplies (LegalReply cl own) q)
     (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
-    (hOneAllow : (G.handles.val one).Allows Δ) (hNatRes : NatReservedOK W)
+    (hOneAllow : (G.handles.val one).Allows Δ) (_hNatRes : NatReservedOK W)
     (hs : (IncLoopT.number (en0, root, add, one, cur, pending, stamp_root, e1, c1) (r0, en) val).evalWith cc
       (IncLoopT.number (en0, root, add, one, cur, pending, stamp_root, e1, c1) (r0, en) val).entry q =
         ok (s, qn)) :

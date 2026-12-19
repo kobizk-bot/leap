@@ -6,7 +6,6 @@ public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Twin.Reads.L000_10
 public import LeapRefinement.Host.Twin.Reads.L000_11
 public import LeapRefinement.Host.Twin.Reads.L001_6
-public import LeapRefinement.Host.Twin.Reads.L001_7
 public import LeapRefinement.Host.Twin.Reads.L002_5
 public import LeapRefinement.Host.Twin.Reads.L002_6
 public import LeapRefinement.Host.Twin.Reads.L002_7
@@ -27,5 +26,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backen
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.StorageView.decode_view
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.snapshot.encode.new_hint_entries
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.snapshot.encode.order_hint_bucket_loop1
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.synthetic.known
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_7

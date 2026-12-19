@@ -1312,13 +1312,13 @@ theorem nat_from_whnf_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨G1, hp1, hnum⟩ := hOk e v' succs' pending' number rfl
     cases number with
     | none =>
-      simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+      dsimp only [core.option.Option.is_none] at hcall
       obtain ⟨e2, hloop1, hcall⟩ := bind_eq_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       have hp2 := nat_from_whnf_loop1_spec hp1.inv hloop1
       exact ⟨G1, hp1.trans hp2, trivial⟩
     | some bu =>
-      simp only [core.option.Option.is_none, Bool.false_eq_true, ↓reduceIte] at hcall
+      dsimp only [core.option.Option.is_none] at hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       refine ⟨G1, hp1, ?_⟩
       obtain ⟨k, hk, hkEv, hPred⟩ := hnum bu rfl
@@ -1769,13 +1769,13 @@ theorem nat_from_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputI
     obtain ⟨G1, hp1, hnum⟩ := hOk e v' succs' pending' number rfl
     cases number with
     | none =>
-      simp only [core.option.Option.is_none, ↓reduceIte] at hcall
+      dsimp only [core.option.Option.is_none] at hcall
       obtain ⟨e2, hloop1, hcall⟩ := bind_eq_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       have hp2 := nat_from_whnf_loop1_spec hp1.inv hloop1
       exact ⟨G1, hp1.trans hp2, trivial⟩
     | some bu =>
-      simp only [core.option.Option.is_none, Bool.false_eq_true] at hcall
+      dsimp only [core.option.Option.is_none] at hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       refine ⟨G1, hp1, ?_⟩
       obtain ⟨k, hk, hkEv, hPred⟩ := hnum bu rfl

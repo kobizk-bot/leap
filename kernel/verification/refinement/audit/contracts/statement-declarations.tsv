@@ -7037,7 +7037,7 @@ LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.term.Universes.param_levels	public
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.verified_level_subst.substitute	public
 LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.verified_structural.head_arity_loop	public
-LeapRefinement.Host.Generated.Bodies.L003_8	def	Leap.Host.Generated.Body.Kernel.verified_structural.same	public
+LeapRefinement.Host.Generated.Bodies.L003_9	def	Leap.Host.Generated.Body.Kernel.verified_structural.same	public
 LeapRefinement.Host.Generated.Bodies.L003_9	def	Leap.Host.Generated.Body.Kernel.verified_structural.spine_loop	public
 LeapRefinement.Host.Generated.Bodies.L003_9	def	Leap.Host.Generated.Body.Kernel.verified_universe.equivalent	public
 LeapRefinement.Host.Generated.Bodies.L004_0	def	Leap.Host.Generated.Body.Kernel.check.Checker.annotation	public
