@@ -4192,6 +4192,17 @@ resume_proof quote_terms_frame := by
       obtain ⟨e', t⟩ := built
       cases Result.ok_injective hstep
       exact laws.trans hq (laws.node hnode)
+  case Stuck f =>
+    peel hstep as ⟨quoted, hquote⟩
+    obtain ⟨r, en'⟩ := quoted
+    have hq := ihQuote en f (r, en') hquote
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hstep
+      exact hq
+    | Ok e =>
+      cases Result.ok_injective hstep
+      exact hq
 
 resume_proof quote_terms_frame := by
   peel hstep as ⟨view', _ignored⟩
@@ -4831,7 +4842,7 @@ private theorem recursorTypesAgreeFrame {en : nbe.Engine} {x y : nbe.V}
     (call : nbe.Engine.types_agree en x y = .ok out) : keeps en.t out.2.t := by
   unfold nbe.Engine.types_agree at call
   obtain ⟨step, compared, call⟩ := bind_eq_ok call
-  exact laws.trans (recTermsOfEq laws (engine_conv_types_terms_frame (r := step.1) compared))
+  exact laws.trans (recTermsOfEq laws (engine_conv_entry_terms_frame (r := step.1) compared))
     (checkerVerdictFrame laws call)
 
 include laws in

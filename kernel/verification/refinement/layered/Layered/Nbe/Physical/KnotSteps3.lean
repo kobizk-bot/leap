@@ -133,12 +133,10 @@ private theorem contract_eval_app {W : World} {o : Option InputId}
       hpre
       (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_apply (fun x w mid h => (hcc Engine.apply.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop1 (fun x w mid h => (hcc Engine.eval_app_loop1.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_eval_app_loop0 (fun x w mid h => (hcc Engine.eval_app_loop0.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_eval_app_loop1 (fun x w mid h => (hcc Engine.eval_app_loop1.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_eval_app_loop2 (fun x w mid h => (hcc Engine.eval_app_loop2.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_eval_app_loop3 (fun x w mid h => (hcc Engine.eval_app_loop3.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop4 (fun x w mid h => (hcc Engine.eval_app_loop4.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5 (fun x w mid h => (hcc Engine.eval_app_loop5.index x q w mid h).2 hq))
       (by intros; exact KnotSrc.view_packed_src (by assumption) (by assumption) (by assumption) (by assumption))
       (by intros; exact KnotSrc.eval_const_head_src (by assumption) (by assumption) (by assumption))
       (by intros; exact KnotSrc.view_peel_apps_from_src (by assumption) (by assumption) (by assumption) (by assumption))
@@ -156,31 +154,30 @@ theorem step.Engine_eval_app {W : World} {o : Option InputId} (x : In Engine.eva
   exact post_of.Engine_eval_app (F := fun arg => (Engine.eval_app.member arg).evalWith cc (Engine.eval_app.member arg).entry)
     (contract_eval_app hcc hpre q hleg) run
 
-theorem step.Engine_eval_app_loop5 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop5.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop5.index x) (members Engine.eval_app_loop5.index x) := by
+theorem step.Engine_eval_app_loop3 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop3.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop3.index x) (members Engine.eval_app_loop3.index x) := by
   intro cc hcc q w mid run
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop5Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 => atCursor
-      (fun arg => (Engine.eval_app_loop5.member arg).evalWith cc (Engine.eval_app_loop5.member arg).entry) q
-      (show In Engine.eval_app_loop5.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16))) :=
-    Layered.Nbe.Physical.PureTrial.eval_app_loop5_stepP
+  have hS : EvalAppLoop3Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 => atCursor
+      (fun arg => (Engine.eval_app_loop3.member arg).evalWith cc (Engine.eval_app_loop3.member arg).entry) q
+      (show In Engine.eval_app_loop3.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16))) :=
+    Layered.Nbe.Physical.PureTrial.eval_app_loop3_stepP
       hpre
       (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_apply (fun x w mid h => (hcc Engine.apply.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_eval_under_args (fun x w mid h => (hcc Engine.eval_under_args.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_eval_lam_args (fun x w mid h => (hcc Engine.eval_lam_args.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5_loop0 (fun x w mid h => (hcc Engine.eval_app_loop5_loop0.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5_loop1 (fun x w mid h => (hcc Engine.eval_app_loop5_loop1.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5_loop2 (fun x w mid h => (hcc Engine.eval_app_loop5_loop2.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5_loop3 (fun x w mid h => (hcc Engine.eval_app_loop5_loop3.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5 (fun x w mid h => (hcc Engine.eval_app_loop5.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_eval_app_loop3_loop0 (fun x w mid h => (hcc Engine.eval_app_loop3_loop0.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_eval_app_loop3_loop1 (fun x w mid h => (hcc Engine.eval_app_loop3_loop1.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_eval_app_loop3_loop2 (fun x w mid h => (hcc Engine.eval_app_loop3_loop2.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_eval_app_loop3 (fun x w mid h => (hcc Engine.eval_app_loop3.index x q w mid h).2 hq))
       q
       hleg
-  change Post.Engine_eval_app_loop5 W x w
-  rw [member_eq% Engine.eval_app_loop5.index] at run
-  exact post_of.Engine_eval_app_loop5 (F := fun arg => (Engine.eval_app_loop5.member arg).evalWith cc (Engine.eval_app_loop5.member arg).entry) hS run
+  change Post.Engine_eval_app_loop3 W x w
+  rw [member_eq% Engine.eval_app_loop3.index] at run
+  exact post_of.Engine_eval_app_loop3 (F := fun arg => (Engine.eval_app_loop3.member arg).evalWith cc (Engine.eval_app_loop3.member arg).entry) hS run
 
 theorem step.Engine_eval_lam_args {W : World} {o : Option InputId} (x : In Engine.eval_lam_args.index) :
     MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_lam_args.index x) (members Engine.eval_lam_args.index x) := by
@@ -220,119 +217,62 @@ theorem step.Engine_eval_lam_args_loop0 {W : World} {o : Option InputId} (x : In
   rw [member_eq% Engine.eval_lam_args_loop0.index] at run
   exact post_of.Engine_eval_lam_args_loop0 (F := fun arg => (Engine.eval_lam_args_loop0.member arg).evalWith cc (Engine.eval_lam_args_loop0.member arg).entry) hS run
 
-theorem step.Engine_eval_app_loop5_loop3 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop5_loop3.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop5_loop3.index x) (members Engine.eval_app_loop5_loop3.index x) := by
+theorem step.Engine_eval_app_loop3_loop2 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop3_loop2.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop3_loop2.index x) (members Engine.eval_app_loop3_loop2.index x) := by
   intro cc hcc q w mid run
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop5Inner3Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 => atCursor
-      (fun arg => (Engine.eval_app_loop5_loop3.member arg).evalWith cc (Engine.eval_app_loop5_loop3.member arg).entry) q
-      (show In Engine.eval_app_loop5_loop3.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27))) :=
-    Layered.Nbe.Physical.PureTrial.eval_app_loop5_loop3_stepP
+  have hS : EvalAppLoop3Inner2Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 => atCursor
+      (fun arg => (Engine.eval_app_loop3_loop2.member arg).evalWith cc (Engine.eval_app_loop3_loop2.member arg).entry) q
+      (show In Engine.eval_app_loop3_loop2.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27))) :=
+    Layered.Nbe.Physical.PureTrial.eval_app_loop3_loop2_stepP
       hpre
       (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5_loop3 (fun x w mid h => (hcc Engine.eval_app_loop5_loop3.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_eval_app_loop3_loop2 (fun x w mid h => (hcc Engine.eval_app_loop3_loop2.index x q w mid h).2 hq))
       q
       hleg
-  change Post.Engine_eval_app_loop5_loop3 W x w
-  rw [member_eq% Engine.eval_app_loop5_loop3.index] at run
-  exact post_of.Engine_eval_app_loop5_loop3 (F := fun arg => (Engine.eval_app_loop5_loop3.member arg).evalWith cc (Engine.eval_app_loop5_loop3.member arg).entry) hS run
+  change Post.Engine_eval_app_loop3_loop2 W x w
+  rw [member_eq% Engine.eval_app_loop3_loop2.index] at run
+  exact post_of.Engine_eval_app_loop3_loop2 (F := fun arg => (Engine.eval_app_loop3_loop2.member arg).evalWith cc (Engine.eval_app_loop3_loop2.member arg).entry) hS run
 
-theorem step.Engine_eval_app_loop5_loop2 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop5_loop2.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop5_loop2.index x) (members Engine.eval_app_loop5_loop2.index x) := by
+theorem step.Engine_eval_app_loop3_loop1 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop3_loop1.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop3_loop1.index x) (members Engine.eval_app_loop3_loop1.index x) := by
   intro cc hcc q w mid run
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop5Inner2Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 => atCursor
-      (fun arg => (Engine.eval_app_loop5_loop2.member arg).evalWith cc (Engine.eval_app_loop5_loop2.member arg).entry) q
-      (show In Engine.eval_app_loop5_loop2.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29))) :=
-    Layered.Nbe.Physical.PureTrial.eval_app_loop5_loop2_stepP
+  have hS : EvalAppLoop3Inner1Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 => atCursor
+      (fun arg => (Engine.eval_app_loop3_loop1.member arg).evalWith cc (Engine.eval_app_loop3_loop1.member arg).entry) q
+      (show In Engine.eval_app_loop3_loop1.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29))) :=
+    Layered.Nbe.Physical.PureTrial.eval_app_loop3_loop1_stepP
       hpre
       (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5_loop2 (fun x w mid h => (hcc Engine.eval_app_loop5_loop2.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_eval_app_loop3_loop1 (fun x w mid h => (hcc Engine.eval_app_loop3_loop1.index x q w mid h).2 hq))
       q
       hleg
-  change Post.Engine_eval_app_loop5_loop2 W x w
-  rw [member_eq% Engine.eval_app_loop5_loop2.index] at run
-  exact post_of.Engine_eval_app_loop5_loop2 (F := fun arg => (Engine.eval_app_loop5_loop2.member arg).evalWith cc (Engine.eval_app_loop5_loop2.member arg).entry) hS run
+  change Post.Engine_eval_app_loop3_loop1 W x w
+  rw [member_eq% Engine.eval_app_loop3_loop1.index] at run
+  exact post_of.Engine_eval_app_loop3_loop1 (F := fun arg => (Engine.eval_app_loop3_loop1.member arg).evalWith cc (Engine.eval_app_loop3_loop1.member arg).entry) hS run
 
-theorem step.Engine_eval_app_loop5_loop1 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop5_loop1.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop5_loop1.index x) (members Engine.eval_app_loop5_loop1.index x) := by
+theorem step.Engine_eval_app_loop3_loop0 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop3_loop0.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop3_loop0.index x) (members Engine.eval_app_loop3_loop0.index x) := by
   intro cc hcc q w mid run
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop5Inner1Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 => atCursor
-      (fun arg => (Engine.eval_app_loop5_loop1.member arg).evalWith cc (Engine.eval_app_loop5_loop1.member arg).entry) q
-      (show In Engine.eval_app_loop5_loop1.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28))) :=
-    Layered.Nbe.Physical.PureTrial.eval_app_loop5_loop1_stepP
+  have hS : EvalAppLoop3Inner0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 => atCursor
+      (fun arg => (Engine.eval_app_loop3_loop0.member arg).evalWith cc (Engine.eval_app_loop3_loop0.member arg).entry) q
+      (show In Engine.eval_app_loop3_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28))) :=
+    Layered.Nbe.Physical.PureTrial.eval_app_loop3_loop0_stepP
       hpre
       (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5_loop1 (fun x w mid h => (hcc Engine.eval_app_loop5_loop1.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_eval_app_loop3_loop0 (fun x w mid h => (hcc Engine.eval_app_loop3_loop0.index x q w mid h).2 hq))
       q
       hleg
-  change Post.Engine_eval_app_loop5_loop1 W x w
-  rw [member_eq% Engine.eval_app_loop5_loop1.index] at run
-  exact post_of.Engine_eval_app_loop5_loop1 (F := fun arg => (Engine.eval_app_loop5_loop1.member arg).evalWith cc (Engine.eval_app_loop5_loop1.member arg).entry) hS run
-
-theorem step.Engine_eval_app_loop5_loop0 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop5_loop0.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop5_loop0.index x) (members Engine.eval_app_loop5_loop0.index x) := by
-  intro cc hcc q w mid run
-  have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
-    fun i x q w mid h => (hcc i x q w mid h).1
-  refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop5Inner0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 => atCursor
-      (fun arg => (Engine.eval_app_loop5_loop0.member arg).evalWith cc (Engine.eval_app_loop5_loop0.member arg).entry) q
-      (show In Engine.eval_app_loop5_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34, a35))) :=
-    Layered.Nbe.Physical.PureTrial.eval_app_loop5_loop0_stepP
-      hpre
-      (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop5_loop0 (fun x w mid h => (hcc Engine.eval_app_loop5_loop0.index x q w mid h).2 hq))
-      q
-      hleg
-  change Post.Engine_eval_app_loop5_loop0 W x w
-  rw [member_eq% Engine.eval_app_loop5_loop0.index] at run
-  exact post_of.Engine_eval_app_loop5_loop0 (F := fun arg => (Engine.eval_app_loop5_loop0.member arg).evalWith cc (Engine.eval_app_loop5_loop0.member arg).entry) hS run
-
-theorem step.Engine_eval_app_loop4 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop4.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop4.index x) (members Engine.eval_app_loop4.index x) := by
-  intro cc hcc q w mid run
-  have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
-    fun i x q w mid h => (hcc i x q w mid h).1
-  refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop4Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 => atCursor
-      (fun arg => (Engine.eval_app_loop4.member arg).evalWith cc (Engine.eval_app_loop4.member arg).entry) q
-      (show In Engine.eval_app_loop4.index from (a1, a2, a3, a4, a5, a6, a7, a8))) :=
-    Layered.Nbe.Physical.PureTrial.eval_app_loop4_stepP
-      hpre
-      (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop4 (fun x w mid h => (hcc Engine.eval_app_loop4.index x q w mid h).2 hq))
-      q
-      hleg
-  change Post.Engine_eval_app_loop4 W x w
-  rw [member_eq% Engine.eval_app_loop4.index] at run
-  exact post_of.Engine_eval_app_loop4 (F := fun arg => (Engine.eval_app_loop4.member arg).evalWith cc (Engine.eval_app_loop4.member arg).entry) hS run
-
-theorem step.Engine_eval_app_loop3 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop3.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop3.index x) (members Engine.eval_app_loop3.index x) := by
-  intro cc hcc q w mid run
-  have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
-    fun i x q w mid h => (hcc i x q w mid h).1
-  refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop3Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 => atCursor
-      (fun arg => (Engine.eval_app_loop3.member arg).evalWith cc (Engine.eval_app_loop3.member arg).entry) q
-      (show In Engine.eval_app_loop3.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9))) :=
-    Layered.Nbe.Physical.PureTrial.eval_app_loop3_stepP
-      hpre
-      (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop3 (fun x w mid h => (hcc Engine.eval_app_loop3.index x q w mid h).2 hq))
-      q
-      hleg
-  change Post.Engine_eval_app_loop3 W x w
-  rw [member_eq% Engine.eval_app_loop3.index] at run
-  exact post_of.Engine_eval_app_loop3 (F := fun arg => (Engine.eval_app_loop3.member arg).evalWith cc (Engine.eval_app_loop3.member arg).entry) hS run
+  change Post.Engine_eval_app_loop3_loop0 W x w
+  rw [member_eq% Engine.eval_app_loop3_loop0.index] at run
+  exact post_of.Engine_eval_app_loop3_loop0 (F := fun arg => (Engine.eval_app_loop3_loop0.member arg).evalWith cc (Engine.eval_app_loop3_loop0.member arg).entry) hS run
 
 theorem step.Engine_eval_app_loop2 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop2.index) :
     MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop2.index x) (members Engine.eval_app_loop2.index x) := by
@@ -340,9 +280,9 @@ theorem step.Engine_eval_app_loop2 {W : World} {o : Option InputId} (x : In Engi
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop2Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 => atCursor
+  have hS : EvalAppLoop2Spec W (fun a1 a2 a3 a4 a5 a6 => atCursor
       (fun arg => (Engine.eval_app_loop2.member arg).evalWith cc (Engine.eval_app_loop2.member arg).entry) q
-      (show In Engine.eval_app_loop2.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9))) :=
+      (show In Engine.eval_app_loop2.index from (a1, a2, a3, a4, a5, a6))) :=
     Layered.Nbe.Physical.PureTrial.eval_app_loop2_stepP
       hpre
       (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
@@ -353,35 +293,15 @@ theorem step.Engine_eval_app_loop2 {W : World} {o : Option InputId} (x : In Engi
   rw [member_eq% Engine.eval_app_loop2.index] at run
   exact post_of.Engine_eval_app_loop2 (F := fun arg => (Engine.eval_app_loop2.member arg).evalWith cc (Engine.eval_app_loop2.member arg).entry) hS run
 
-theorem step.Engine_eval_app_loop0 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop0.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop0.index x) (members Engine.eval_app_loop0.index x) := by
-  intro cc hcc q w mid run
-  have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
-    fun i x q w mid h => (hcc i x q w mid h).1
-  refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 => atCursor
-      (fun arg => (Engine.eval_app_loop0.member arg).evalWith cc (Engine.eval_app_loop0.member arg).entry) q
-      (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34))) :=
-    Layered.Nbe.Physical.PureTrial.eval_app_loop0_stepP
-      hpre
-      (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_apply (fun x w mid h => (hcc Engine.apply.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_eval_app_loop0 (fun x w mid h => (hcc Engine.eval_app_loop0.index x q w mid h).2 hq))
-      q
-      hleg
-  change Post.Engine_eval_app_loop0 W x w
-  rw [member_eq% Engine.eval_app_loop0.index] at run
-  exact post_of.Engine_eval_app_loop0 (F := fun arg => (Engine.eval_app_loop0.member arg).evalWith cc (Engine.eval_app_loop0.member arg).entry) hS run
-
 theorem step.Engine_eval_app_loop1 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop1.index) :
     MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop1.index x) (members Engine.eval_app_loop1.index x) := by
   intro cc hcc q w mid run
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop1Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 => atCursor
+  have hS : EvalAppLoop1Spec W (fun a1 a2 a3 a4 a5 a6 a7 => atCursor
       (fun arg => (Engine.eval_app_loop1.member arg).evalWith cc (Engine.eval_app_loop1.member arg).entry) q
-      (show In Engine.eval_app_loop1.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34))) :=
+      (show In Engine.eval_app_loop1.index from (a1, a2, a3, a4, a5, a6, a7))) :=
     Layered.Nbe.Physical.PureTrial.eval_app_loop1_stepP
       hpre
       (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
@@ -391,6 +311,25 @@ theorem step.Engine_eval_app_loop1 {W : World} {o : Option InputId} (x : In Engi
   change Post.Engine_eval_app_loop1 W x w
   rw [member_eq% Engine.eval_app_loop1.index] at run
   exact post_of.Engine_eval_app_loop1 (F := fun arg => (Engine.eval_app_loop1.member arg).evalWith cc (Engine.eval_app_loop1.member arg).entry) hS run
+
+theorem step.Engine_eval_app_loop0 {W : World} {o : Option InputId} (x : In Engine.eval_app_loop0.index) :
+    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.eval_app_loop0.index x) (members Engine.eval_app_loop0.index x) := by
+  intro cc hcc q w mid run
+  have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
+    fun i x q w mid h => (hcc i x q w mid h).1
+  refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
+  have hS : EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 => atCursor
+      (fun arg => (Engine.eval_app_loop0.member arg).evalWith cc (Engine.eval_app_loop0.member arg).entry) q
+      (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7))) :=
+    Layered.Nbe.Physical.PureTrial.eval_app_loop0_stepP
+      hpre
+      (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
+      (fun q hq => of_post.Engine_eval_app_loop0 (fun x w mid h => (hcc Engine.eval_app_loop0.index x q w mid h).2 hq))
+      q
+      hleg
+  change Post.Engine_eval_app_loop0 W x w
+  rw [member_eq% Engine.eval_app_loop0.index] at run
+  exact post_of.Engine_eval_app_loop0 (F := fun arg => (Engine.eval_app_loop0.member arg).evalWith cc (Engine.eval_app_loop0.member arg).entry) hS run
 
 theorem step.reduction_Engine_scoped_eval {W : World} {o : Option InputId} (x : In reduction.Engine.scoped_eval.index) :
     MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o reduction.Engine.scoped_eval.index x) (members reduction.Engine.scoped_eval.index x) := by
@@ -930,7 +869,7 @@ theorem step.Engine_nat_from_whnf {W : World} {o : Option InputId} (x : In Engin
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : AsNatSpec W (fun a1 a2 => atCursor
+  have hS : NatFromWhnfSpec W (fun a1 a2 => atCursor
       (fun arg => (Engine.nat_from_whnf.member arg).evalWith cc (Engine.nat_from_whnf.member arg).entry) q
       (show In Engine.nat_from_whnf.index from (a1, a2))) :=
     Layered.Nbe.Physical.nat_from_whnf_stepP

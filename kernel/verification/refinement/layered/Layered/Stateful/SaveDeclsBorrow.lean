@@ -377,12 +377,8 @@ private theorem engine_types_agree_twin_phys {own : Option InputId} {rows : U32 
   have legU : AllReplies (LegalReply pureClosures own) used :=
     fun x hx => legal x (cut.symm ▸ List.mem_append_left after hx)
   have legA := allReplies_suffix (cut ▸ legal)
-  obtain ⟨hpost1, ht1⟩ := engine_conv_types_worker_phys_runP (rows := rows) wf hp legU (body_truncate _ (cut ▸ stepRun))
-  have stepRun' := stepRun
-  rw [Twin.Body.Kernel.nbe.Engine.conv_types.eq_body] at stepRun'
-  have hmode1 := ((l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
-    Twin.Body.Kernel.nbe.Engine.conv_types.index (en, x, y) q (r0, mid) after stepRun').2 legal
-      ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial⟩ false ⟨mode, trivial, trivial⟩).2.2
+  obtain ⟨hpost1, ht1⟩ := engine_conv_entry_worker_phys_runP (rows := rows) wf hp legU (body_truncate _ (cut ▸ stepRun))
+  have hmode1 := (conv_entry_rec_uncond false wf mode legal stepRun).2.2
   have p1 : CheckerTwinPhysPost rows en mid := .of_terms_eq hpost1.1 hpost1.2.2.1 hmode1 ht1
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
   obtain ⟨p2, legR⟩ := verdict_twin_phys (rows := rows) p1.term.wf p1.phys.1 p1.term.mode (p1.hints hints) legA vRun

@@ -7,6 +7,7 @@ public import LeapRefinement.Host.Generated.Reads.L000_11
 public import LeapRefinement.Host.Generated.Reads.L000_8
 public import LeapRefinement.Host.Generated.Reads.L000_9
 public import LeapRefinement.Host.Generated.Reads.L002_0
+public import LeapRefinement.Host.Generated.Reads.L003_7
 public import LeapRefinement.Host.Generated.Reads.L004_7
 public import LeapRefinement.Host.Generated.Reads.L005_5
 public import LeapRefinement.Host.Generated.Reads.L006_4
@@ -18,6 +19,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_1 Kernel.scope_backend.Storage.intern_binary_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_1 Kernel.scope_backend.Storage.intern_bound_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_1 Kernel.scope_backend.Storage.node
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L009_1 Kernel.snapshot.load_bootstrap_mapped

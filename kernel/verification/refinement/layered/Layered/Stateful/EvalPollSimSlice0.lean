@@ -25,8 +25,6 @@ split_l014_step Engine.quot 8
 derive_l014_step Engine.quot
 derive_l014_step Engine.apply_many
 split_l014_step Engine.apply_many_loop0 16
-split_l014_step Engine.apply_many_loop0 8
-split_l014_step Engine.apply_many_loop0 16
 derive_l014_step Engine.apply_many_loop0
 derive_l014_step Engine.apply
 derive_l014_step Engine.eval_under_args
@@ -36,13 +34,18 @@ derive_l014_step Engine.eval_memo_keyed
 derive_l014_step Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
 derive_l014_step Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
 derive_l014_step Engine.eval_compound
-split_l014_step Engine.project 16
-split_l014_step Engine.project 8
-split_l014_step Engine.project 16
-split_l014_step Engine.project 8
-split_l014_step Engine.project 16
-split_l014_step Engine.project 8
+split_l014_step Engine.try_project 16
+split_l014_step Engine.try_project 8
+split_l014_step Engine.try_project 16
+split_l014_step Engine.try_project 8
+split_l014_step Engine.try_project 16
+split_l014_step Engine.try_project 8
+split_l014_step Engine.try_project 16 including_lifts
+split_l014_step Engine.try_project 16 including_lifts
+split_l014_step Engine.try_project 24 including_lifts
+derive_l014_step Engine.try_project
 derive_l014_step Engine.project
+derive_l014_step Engine.step_proj
 split_l014_step Engine.projection_type 16
 split_l014_step Engine.projection_type 8
 split_l014_step Engine.projection_type 16

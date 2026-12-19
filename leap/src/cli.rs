@@ -3003,9 +3003,48 @@ fn publish_dir_preserving_old(src: &Path, dest: &Path) -> Result<(), String> {
         return Err(msg);
     }
     if let Some(old) = backup {
-        let _ = std::fs::remove_dir_all(&old);
+        remove_dir_all_parallel(&old);
     }
     Ok(())
+}
+
+/// Remove a retired build output directory, deleting large flat subdirectories (`artifacts/`,
+/// `lanes/checkpoints/`) in parallel without following symlinks at the root, intermediate
+/// components, or leaf entries before removing the root.
+fn remove_dir_all_parallel(dir: &Path) {
+    let is_real_dir = |p: &Path| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())
+    };
+    let Ok(meta) = std::fs::symlink_metadata(dir) else { return };
+    if !meta.file_type().is_dir() {
+        let _ = std::fs::remove_file(dir);
+        return;
+    }
+    let clear_entries = |sub: &Path| {
+        if !is_real_dir(sub) {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(sub) else { return };
+        let entries: Vec<(PathBuf, bool)> = rd
+            .flatten()
+            .map(|e| (e.path(), e.file_type().is_ok_and(|t| t.is_dir())))
+            .collect();
+        if entries.len() >= 16 {
+            crate::build::par::map(&entries, |(path, is_dir)| {
+                if *is_dir {
+                    let _ = std::fs::remove_dir_all(path);
+                } else {
+                    let _ = std::fs::remove_file(path);
+                }
+            });
+        }
+    };
+    clear_entries(&dir.join("artifacts"));
+    let lanes = dir.join("lanes");
+    if is_real_dir(&lanes) {
+        clear_entries(&lanes.join("checkpoints"));
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// One library's native build outputs as `LakeOptions natives` / inline `LakeOptions meta` writes them.
@@ -5765,12 +5804,18 @@ impl Workspace {
             if m.inputs != inputs || !crate::build::deps::DependencySet::is_complete(&m.set) {
                 return None;
             }
-            if !m.missing.iter().all(|f| matches!(std::fs::metadata(f), Err(e) if e.kind() == std::io::ErrorKind::NotFound)) {
+            let missing_ok = if m.missing.len() <= 8 {
+                m.missing.iter().all(|f| matches!(std::fs::metadata(f), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
+            } else {
+                crate::build::par::all_indexed(m.missing.len(), |i| {
+                    matches!(std::fs::metadata(&m.missing[i]), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+                })
+            };
+            if !missing_ok {
                 return None;
             }
             let has_lstats = m.lstats.len() == m.files.len();
-            let indices: Vec<usize> = (0..m.files.len()).collect();
-            let ok = crate::build::par::map(&indices, |&i| {
+            let ok = crate::build::par::all_indexed(m.files.len(), |i| {
                 let (ref file, s) = m.files[i];
                 if !s.settled(m.taken) {
                     return false;
@@ -5781,9 +5826,7 @@ impl Workspace {
                 } else {
                     crate::build::plan_cache::stamp(file) == Some(s)
                 }
-            })
-            .into_iter()
-            .all(|held| held);
+            });
             if ok && !from_bin {
                 write_memo_bin(path, &m);
             }
@@ -6388,9 +6431,10 @@ impl Workspace {
         manifest.packs.push(id);
         let mut bytes = std::fs::metadata(&pack).map_or(0, |m| m.len());
         // What the build derived from the workspace's dependency set, named by the manifest of the package whose closure
-        // it is.
+        // it is. A workspace that imports no dependency module (one that only requires the package, to build `@PACKAGE`)
+        // has no set to derive from: its manifest names the package's modules alone.
         let mut with = "";
-        if top {
+        if top && !plan.dependencies().is_empty() {
             let (rows, verified) = self.available_natives(&plan);
             let set = self.dependency_set(&plan, &plan.native_fingerprints(&rows, &verified), cfg.no_olean, true)
                 .unwrap_or_else(|| fail("the user's cache lacks the workspace's dependency set: build the workspace (`leap build`) first"));
@@ -7537,10 +7581,11 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     let key = base.toolchain_key();
 
     let canon_ws = crate::build::user_cache::canonical_path(workspace);
-    cache.preload_stamps(&canon_ws);
 
     // Phase 1: read & hash each `.lean` source and canonicalize its path in parallel (dropping source bytes immediately).
-    let pre: Vec<Option<(crate::artifact::Hash, PathBuf, PathBuf)>> = crate::build::par::map(modules, |m| {
+    let raw_paths: Vec<&Path> = modules.iter().map(|m| m.file.as_path()).collect();
+    let canon_paths = crate::build::user_cache::canonicalize_sources(&raw_paths);
+    let mks: Vec<Option<crate::artifact::Hash>> = crate::build::par::map(modules, |m| {
         let source = std::fs::read(&m.file).ok()?;
         let mk = crate::build::user_cache::UserCache::module_key_with_natives(
             &key,
@@ -7550,10 +7595,13 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             native_keys.get(&m.name).map(String::as_str),
         );
         drop(source);
-        let norm_src = crate::build::user_cache::normalize_source(&m.file);
-        let real_src = crate::build::user_cache::canonical_path(&norm_src);
-        Some((mk, norm_src, real_src))
+        Some(mk)
     });
+    let pre: Vec<Option<(crate::artifact::Hash, PathBuf, PathBuf)>> = mks
+        .into_iter()
+        .zip(canon_paths)
+        .map(|(mk, (norm_src, real_src))| mk.map(|mk| (mk, norm_src, real_src)))
+        .collect();
 
     // Phase 2: topological index walk to collect candidate entries without reading/hashing `stock_files` or `reads`.
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
@@ -7631,6 +7679,11 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             active_indices.push((i, ck, is_iface));
             active_cands.push(cand);
         }
+    }
+    if active_cands.iter().any(crate::build::user_cache::CandidateEntry::needs_file_stamps)
+        && cache.has_index_entries()
+    {
+        cache.preload_stamps(&canon_ws);
     }
     let validated_active: Vec<Option<crate::build::user_cache::Entry>> =
         crate::build::par::map(&active_cands, |cand| {
@@ -10699,6 +10752,72 @@ mod tests {
     }
 
     #[test]
+    fn remove_dir_all_parallel_preserves_symlink_targets() {
+        let root = std::env::temp_dir().join(format!("leap-rm-par-{}", super::unique_suffix()));
+        let _ = std::fs::remove_dir_all(&root);
+        let keep = root.join("keep");
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::write(keep.join("sentinel.txt"), "intact").unwrap();
+
+        let target = root.join("old-build");
+        let arts = target.join("artifacts");
+        let ckpts = target.join("lanes/checkpoints");
+        std::fs::create_dir_all(&arts).unwrap();
+        std::fs::create_dir_all(&ckpts).unwrap();
+        for i in 0..20 {
+            std::fs::write(arts.join(format!("a{i}.oleap")), "x").unwrap();
+            let d = ckpts.join(i.to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("status.json"), "{}\n").unwrap();
+        }
+        std::os::unix::fs::symlink(&keep, ckpts.join("ext-link")).unwrap();
+        std::os::unix::fs::symlink("../../artifacts", ckpts.join("artifacts")).unwrap();
+
+        super::remove_dir_all_parallel(&target);
+        assert!(!target.exists(), "target build directory should be completely removed");
+        assert_eq!(
+            std::fs::read_to_string(keep.join("sentinel.txt")).unwrap(),
+            "intact",
+            "symlink target outside removed directory must remain untouched"
+        );
+
+        // Intermediate ancestor symlink (`lanes -> ext_lanes`) with >= 16 checkpoint dirs.
+        let ext_lanes = root.join("ext-lanes");
+        let ext_ckpts = ext_lanes.join("checkpoints");
+        std::fs::create_dir_all(&ext_ckpts).unwrap();
+        for i in 0..20 {
+            let d = ext_ckpts.join(i.to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("status.json"), "{}\n").unwrap();
+        }
+        let target_lanes_link = root.join("old-build-lanes-link");
+        std::fs::create_dir_all(&target_lanes_link).unwrap();
+        std::os::unix::fs::symlink(&ext_lanes, target_lanes_link.join("lanes")).unwrap();
+        super::remove_dir_all_parallel(&target_lanes_link);
+        assert!(!target_lanes_link.exists());
+        assert_eq!(std::fs::read_dir(&ext_ckpts).unwrap().count(), 20, "external lanes/checkpoints must stay intact");
+
+        // Root symlink (`old-build-root-link -> ext_root`) with >= 16 artifacts and checkpoints.
+        let ext_root = root.join("ext-root");
+        std::fs::create_dir_all(ext_root.join("artifacts")).unwrap();
+        std::fs::create_dir_all(ext_root.join("lanes/checkpoints")).unwrap();
+        for i in 0..20 {
+            std::fs::write(ext_root.join("artifacts").join(format!("b{i}.oleap")), "y").unwrap();
+            let d = ext_root.join("lanes/checkpoints").join(i.to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("status.json"), "{}\n").unwrap();
+        }
+        let target_root_link = root.join("old-build-root-link");
+        std::os::unix::fs::symlink(&ext_root, &target_root_link).unwrap();
+        super::remove_dir_all_parallel(&target_root_link);
+        assert!(std::fs::symlink_metadata(&target_root_link).is_err(), "root symlink itself must be removed");
+        assert_eq!(std::fs::read_dir(ext_root.join("artifacts")).unwrap().count(), 20, "external root artifacts must stay intact");
+        assert_eq!(std::fs::read_dir(ext_root.join("lanes/checkpoints")).unwrap().count(), 20, "external root checkpoints must stay intact");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn extract_log_tail_prefers_panic_line() {
         let mut lines: Vec<String> = (0..10).map(|i| format!("startup line {i}")).collect();
         lines.push("thread 'main' panicked at src/foo.rs:42:10:".into());
@@ -11537,6 +11656,7 @@ package dep
                 stock_files: Vec::new(),
                 path_dependent,
                 has_external_abs: false,
+                stand_in: None,
                 self_digests: None,
             },
         );
@@ -12485,6 +12605,7 @@ package dep
             stock_files: Vec::new(),
             path_dependent: false,
             has_external_abs: false,
+            stand_in: None,
             self_digests: sd,
         };
 
@@ -12664,6 +12785,7 @@ package dep
             stock_files: Vec::new(),
             path_dependent: false,
             has_external_abs: false,
+            stand_in: None,
             self_digests: None,
         };
         let mk_mod = |name: &str, imps: &[&str]| crate::build::plan::Module {

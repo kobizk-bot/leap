@@ -7,7 +7,6 @@ public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_10
 public import LeapRefinement.Host.Twin.Same.L000_11
 public import LeapRefinement.Host.Twin.Same.L001_6
-public import LeapRefinement.Host.Twin.Same.L001_7
 public import LeapRefinement.Host.Twin.Same.L002_5
 public import LeapRefinement.Host.Twin.Same.L002_6
 public import LeapRefinement.Host.Twin.Same.L002_7
@@ -16,6 +15,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.const_universe_args
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.find_hinted_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.free_from_packed
@@ -27,5 +27,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Stor
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.StorageView.decode_view
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.snapshot.encode.new_hint_entries
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.snapshot.encode.order_hint_bucket_loop1
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.synthetic.known
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_7

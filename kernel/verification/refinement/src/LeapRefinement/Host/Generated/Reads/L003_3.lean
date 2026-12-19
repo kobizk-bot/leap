@@ -16,6 +16,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.na
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.native.bitwise_function
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.check_proj_opaque
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.const_levels_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.export_level
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.impl.known
@@ -23,5 +24,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nb
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.positive_under
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.subst_root
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Store.Insts.CoreDefaultDefault.default
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Store.clear
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_3

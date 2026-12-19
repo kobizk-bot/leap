@@ -61,6 +61,17 @@ theorem engineWorld_matches_with_authorization {en : nbe.Engine} {rows : U32 →
       fun v hints hk => closed (hE.valueClosed n row v hints hr hk).toTermClosed,
       fun np ni nm nmin rules k ind r hk hm => closed (hE.rhsClosed n row np ni nm nmin rules k ind r hr hk hm)⟩
   knownReserved := engineWorld_knownReserved hE hK
+  reservedPresentSafe k n d hkind hk hd := by
+    obtain ⟨row, hr, _⟩ := engineWorld_decl_some hE.table hd
+    rcases hkind with rfl | rfl
+    · have hres := hK en.known.nat_zero (toStr "Nat.zero") (by simp [knownSlots])
+      rw [hk] at hres
+      exact ⟨hk, declInfo row, by rw [engineWorld_decl_rows hE.table, hr]; rfl,
+        hE.reservedResolved (by simp [reservedTexts]) hres hr⟩
+    · have hres := hK en.known.nat_succ (toStr "Nat.succ") (by simp [knownSlots])
+      rw [hk] at hres
+      exact ⟨hk, declInfo row, by rw [engineWorld_decl_rows hE.table, hr]; rfl,
+        hE.reservedResolved (by simp [reservedTexts]) hres hr⟩
   knownDecl := engineWorld_knownDecl hE.table hK
   natOpMatch := engineWorld_natOp
   authorizedNatReserved := hNat

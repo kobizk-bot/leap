@@ -5,7 +5,9 @@ public import LeapRefinement.Host.Twin.Bodies.L015_1
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L003_3
+public import LeapRefinement.Host.Twin.Same.L004_2
 public import LeapRefinement.Host.Twin.Same.L005_5
+public import LeapRefinement.Host.Twin.Same.L010_0
 public import LeapRefinement.Host.Twin.Same.L011_0
 public import LeapRefinement.Host.Twin.Same.L012_1
 public import LeapRefinement.Host.Twin.Same.L014_0
@@ -15,6 +17,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.nbe.Engine.conv_entry_loop
 derive_same_mutual_member Kernel.nbe.Engine.quote 0
 derive_same_mutual_member Kernel.nbe.Engine.quote 1
 derive_same_mutual_member Kernel.nbe.Engine.quote 2

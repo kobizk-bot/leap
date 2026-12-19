@@ -189,6 +189,8 @@ pub struct MetaHost<C: Core> {
     frozen_mctxs: info::FrozenContexts,
     /// Cross-call instantiation cache for the active non-frozen `MetavarContext`.
     live_inst_cache: Option<terms::LiveInstCache>,
+    /// Per-declaration negative-result bitmask cache for pure `Expr.findImpl?` predicates on shared `Expr`s.
+    find_neg_cache: FxHashMap<usize, (Obj<lean_rt::views::Expr>, u16)>,
     /// The declaration's last tactic context handed to Lean code's info trees and its projection history, which the
     /// next live conversion continues.
     info_projection: Option<info::Projection>,
@@ -582,6 +584,7 @@ impl<C: Core> TaskContext<C> {
         h.elab_held().m.swap_branch_view(&mut c.branch_view);
         h.reducible_target_cache = None;
         h.live_inst_cache = None;
+        h.find_neg_cache.clear();
         let e = &mut self.elaboration;
         h.hs.exchange_task_bindings(&mut e.bindings);
         swap(&mut h.sync, &mut e.sync);
@@ -2199,6 +2202,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         can_unfold_elabs: Default::default(),
         frozen_mctxs: Default::default(),
         live_inst_cache: None,
+        find_neg_cache: FxHashMap::default(),
         info_projection: None,
         info_history: Default::default(),
         completion_index: None,
@@ -2475,11 +2479,12 @@ impl<C: Core> Meta<C> {
             }
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
+            let mut stock_so_cache = precompiled::StockPrecompiledCache::default();
             for i in 0..im.modules().len() {
                 let mod_name = im.module_name(i);
                 let module = lean_rt::name::to_string(mod_name);
                 if !precompiled::in_startup_scope(&module) { continue; }
-                if !precompiled::is_precompiled(&module) && !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
+                if !precompiled::is_precompiled(&module) && !stock_so_cache.contains(&im.modules()[i].path, &module) { continue; }
                 let ir_root = im.modules()[i].ir.root();
                 if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameRef(mod_name))) {
                     let content = image.hash;
@@ -3515,10 +3520,10 @@ pub fn warm_native_tables<C: Core>(e: &mut Elab<C>) -> usize {
     meta.rt.warm_native_tables()
 }
 
-/// Release clean `Section::Ir` pages of imported images from this process's page tables (`MADV_DONTNEED`)
-/// after preparing functions (e.g. startup or `absorb_learned`).
+/// Release the clean function directory and IR pages touched while resolving reported functions.
 pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
+    meta.rt.release_directory_pages();
     image_index::release_ir_pages(&meta.rt.host.im);
     image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
 }
@@ -3601,6 +3606,20 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
 /// What a forked process learned ([`save_learned`]): its functions, the native slots it resolved,
 /// and the inherited native module descriptors whose tables it initialized.
 pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32, u32)>, Vec<usize>);
+
+/// Filter the lanes' reports against the zygote's function directory before absorption.
+pub fn retain_new_learned(set: &mut lean_rt::learned::LearnedSet, rows: &mut Vec<lean_rt::learned::Learned>) {
+    if !rows.is_empty() && let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() {
+        set.retain_new(&meta.rt, rows);
+    }
+}
+
+/// Persist the union once, while the directory that assigned its function ids is still live.
+pub fn save_learned_set(key: &str, set: &lean_rt::learned::LearnedSet) {
+    if Meta::<crate::meta::Meta>::loaded() && let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() {
+        merge_persisted_learned(key, &set.persisted(&meta.rt));
+    }
+}
 
 /// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations, prepared code,
 /// resolved slots, and initialized native module tables the processes forked next inherit. Returns the declarations
@@ -4390,6 +4409,7 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
     rt.host.live_inst_cache = None;
+    rt.host.find_neg_cache.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
@@ -4450,6 +4470,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
     rt.host.live_inst_cache = None;
+    rt.host.find_neg_cache.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
@@ -4509,6 +4530,7 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
     rt.host.live_inst_cache = None;
+    rt.host.find_neg_cache.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
@@ -6301,6 +6323,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.reducible_target_cache = None;
         m.rt.host.unfold_reducible_caches.clear();
         m.rt.host.live_inst_cache = None;
+        m.rt.host.find_neg_cache.clear();
         m.rt.host.info_projection = None;
         m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
@@ -6952,6 +6975,7 @@ impl<C: Core> Elab<C> {
         if let Some(mut m) = Meta::<C>::enter_alone() {
             m.rt.host.frozen_mctxs.forget_tactics();
             m.rt.host.live_inst_cache = None;
+            m.rt.host.find_neg_cache.clear();
         }
     }
 
