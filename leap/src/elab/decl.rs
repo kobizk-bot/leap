@@ -2301,12 +2301,12 @@ impl<C: Core> Elab<C> {
         let recursive = fun_local.is_some_and(|f| self.depends_on(value, f));
         let mut termination = termination;
         termination.extra_params = {
-            let (mut n, mut e) = (0, value);
+            let (mut n, mut e) = (0usize, value);
             while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
                 n += 1;
                 e = b;
             }
-            n - bfvars.len()
+            n.saturating_sub(bfvars.len())
         };
         // `let rec`s and `where` declarations: `MutualClosure.main` and `addPreDefinitions` on all the definitions.
         if !self.let_recs_to_lift.is_empty() {
@@ -3109,7 +3109,6 @@ mod tests {
     use crate::expr::BI;
     use crate::info::Info;
     use crate::meta::Meta;
-    use crate::modules::Exported;
 
     /// Regression test for `elab/invalidProjection.lean`: when an auto-bound implicit's type
     /// contains an unassigned metavariable `?m_auto`, `collect_auto_bound` + `mk_forall_bound` must
@@ -3121,14 +3120,16 @@ mod tests {
         let mut st = Store::empty();
         let nat_name = st.names.of("Nat");
         let q_name = st.names.of("Q");
+        let a_name = st.names.of("a");
         let prop = st.prop();
         let one = st.lv.succ(crate::level::LevelStore::ZERO);
         let type0 = st.sort(one);
         let nat_c = st.cnst(nat_name, &[]);
-        let q_ty = st.pi(st.names.of("a"), BI::Default, nat_c, prop);
-        let mut env = Env::new(Vec::new());
-        env.add_exported(Const { name: nat_name, lparams: Vec::new(), ty: type0, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
-        env.add_exported(Const { name: q_name, lparams: Vec::new(), ty: q_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        let q_ty = st.pi(a_name, BI::Default, nat_c, prop);
+        let env = Env::new(vec![
+            Const { name: nat_name, lparams: Vec::new(), ty: type0, kind: Kind::Axiom, unsafe_: false },
+            Const { name: q_name, lparams: Vec::new(), ty: q_ty, kind: Kind::Axiom, unsafe_: false },
+        ]);
         let mut el = Elab::new(Meta::new(st, env, Info::default()));
 
         let nat = el.m.st().cnst(nat_name, &[]);
@@ -3162,7 +3163,7 @@ mod tests {
         let h_id = el.m.fvar_id(h);
         let c = el.m.ctx_erase(el.m.lctx(), &[h_id]);
         el.m.set_lctx(c);
-        let a_fresh = el.m.push_local(el.m.st().names.of("a"), nat, None, BI::Implicit, false);
+        let a_fresh = el.m.push_local(a_name, nat, None, BI::Implicit, false);
         let b0 = el.m.st().instantiate1(b0, a_fresh);
         let E::Pi(_, BI::Implicit, h_ty_fresh, body_fresh) = el.m.st_ref().get(b0) else { unreachable!() };
         let h_fresh = el.m.push_local(h_name, h_ty_fresh, None, BI::Implicit, false);

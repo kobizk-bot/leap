@@ -399,12 +399,12 @@ impl<C: Core> Elab<C> {
             for (i, v) in views.iter().enumerate() {
                 let mut termination = v.termination.clone();
                 termination.extra_params = {
-                    let (mut n, mut e) = (0, values[i]);
+                    let (mut n, mut e) = (0usize, values[i]);
                     while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
                         n += 1;
                         e = b;
                     }
-                    n - headers[i].1
+                    n.saturating_sub(headers[i].1)
                 };
                 mains.push(super::let_rec::MainDef {
                     ref_: self.pre_def_ref(&v.decl),
@@ -454,12 +454,12 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(funs_lctx);
             let mut termination = v.termination.clone();
             termination.extra_params = {
-                let (mut n, mut e) = (0, values[i]);
+                let (mut n, mut e) = (0usize, values[i]);
                 while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
                     n += 1;
                     e = b;
                 }
-                n - headers[i].1
+                n.saturating_sub(headers[i].1)
             };
             preds.push(PreDef {
                 ref_: self.pre_def_ref(&v.decl),
