@@ -200,6 +200,7 @@ _private.Lean.Meta.FunInfo.0.Lean.Meta.collectDeps as FunInfoCollectDeps
 Lean.Expr.containsFVar as ExprContainsFVar
 _private.Lean.Expr.0.Lean.Expr.hasAnyFVar.visit._at_.Lean.Expr.containsFVar.spec_0 as ExprExprHasAnyFVarVisitAtSpec0
 Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0 as GetConstInfoAtSpec0
+Lean.Name.toString as NameToString
 Lean.Name.quickLt as NameQuickLt
 _private.Lean.Data.Name.0.Lean.Name.quickCmpImpl as DataNameNameQuickCmpImpl
 _private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized as SymUtilSymLevelsAlreadyNormalized
@@ -292,6 +293,8 @@ Lean.Meta.LibrarySearch.libSearchFindDecls as LibrarySearchFindDecls
 Lean.Meta.LibrarySearch.getStarLemmas as LibrarySearchGetStarLemmas
 Lean.NameMap.insert as NameMapInsert
 Lean.NameSet.insert as NameSetInsert
+Lean.NameSet.append as NameSetAppend
+String.toName as StringToName
 Std.DTreeMap.Internal.Impl.insert._at_.Lean.NameMap.insert.spec_0._redArg as DTreeMapImplInsertAtredArg
 Lean.Parser.SyntaxNodeKindSet.insert as SyntaxNodeKindSetInsert
 Lean.Parser.TokenMap.insert as TokenMapInsert
@@ -389,4 +392,9 @@ _private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Me
 _private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeTries._at_._private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.SimpModuleSummary.addImported.spec_8.spec_13.spec_14 as DiscrTreeMergeTriesSimp
 _private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.InstanceModuleSummary.addImported.spec_2.spec_3._lam_0 as DiscrTreeMergeGroupInstLam
 _private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeTries._at_._private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.InstanceModuleSummary.addImported.spec_2.spec_3.spec_4 as DiscrTreeMergeTriesInst
+Lean.Meta.deltaExpand as MetaDeltaExpand
+Lean.Meta.SimpLemmaNames.contains as SimpLemmaNamesContains
+Lean.Meta.SimpTheorems.isLemma as SimpTheoremsIsLemma
+Lean.Meta.SimpTheorems.isDeclToUnfold as SimpTheoremsIsDeclToUnfold
+Lean.Meta.SimpTheorems.isLetDeclToUnfold as SimpTheoremsIsLetDeclToUnfold
 Std.Format.pretty as FormatPretty

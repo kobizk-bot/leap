@@ -3156,6 +3156,19 @@ impl Signature for GetConstInfoAtSpec0 {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
 
+/// `Lean.Name.toString : Lean.Name → optParam Bool Bool.true → String`
+pub enum NameToString {}
+
+impl ParamAt<0> for NameToString { type T = Name; }
+impl Signature for NameToString {
+    const NAME: &'static str = "Lean.Name.toString";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Name> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<Name>, bool, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
 /// `Lean.Name.quickLt : Lean.Name → Lean.Name → Bool`
 pub enum NameQuickLt {}
 
@@ -4560,6 +4573,33 @@ impl Signature for NameSetInsert {
     type Result = Obj<TreeImpl<Name, Any>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.NameSet.append : Lean.NameSet → Lean.NameSet → Lean.NameSet`
+pub enum NameSetAppend {}
+
+impl ParamAt<0> for NameSetAppend { type T = TreeImpl<Name, Any>; }
+impl ParamAt<1> for NameSetAppend { type T = TreeImpl<Name, Any>; }
+impl Signature for NameSetAppend {
+    const NAME: &'static str = "Lean.NameSet.append";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<TreeImpl<Name, Any>> as Param>::PASS, <Obj<TreeImpl<Name, Any>> as Param>::PASS], result: <Obj<TreeImpl<Name, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<TreeImpl<Name, Any>>, Obj<TreeImpl<Name, Any>>, );
+    type Result = Obj<TreeImpl<Name, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `String.toName : String → Lean.Name`
+pub enum StringToName {}
+
+impl ParamAt<0> for StringToName { type T = Str; }
+impl Signature for StringToName {
+    const NAME: &'static str = "String.toName";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Name> as Give>::PASS };
+    type Params<'a> = (Obj<Str>, );
+    type Result = Obj<Name>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
 }
 
 /// `Std.DTreeMap.Internal.Impl.insert._at_.Lean.NameMap.insert.spec_0._redArg`, of `Std.DTreeMap.Internal.Impl.insert : {α : Type u} → {β : α → Type v} → [Ord α] → (k : α) → β k → (t : Std.DTreeMap.Internal.Impl α β) → t.Balanced → Std.DTreeMap.Internal.Impl.SizedBalancedTree α β t.size (instHAdd.hAdd t.size 1)`
@@ -6117,6 +6157,78 @@ impl Signature for DiscrTreeMergeTriesInst {
     type Result = Obj<DiscrTrie<MetaInstanceEntry>>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Lean.Meta.deltaExpand : Lean.Expr → (Lean.Name → Bool) → optParam Bool Bool.false → Lean.Core.CoreM Lean.Expr`
+pub enum MetaDeltaExpand {}
+
+impl ParamAt<0> for MetaDeltaExpand { type T = Expr; }
+impl ParamAt<1> for MetaDeltaExpand { type T = Any; }
+impl ParamAt<3> for MetaDeltaExpand { type T = CoreContext; }
+impl ParamAt<4> for MetaDeltaExpand { type T = StRef<CoreState>; }
+impl Signature for MetaDeltaExpand {
+    const NAME: &'static str = "Lean.Meta.deltaExpand";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    type Params<'a> = (Obj<Expr>, Obj<Any>, bool, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Expr>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
+}
+
+/// `Lean.Meta.SimpLemmaNames.contains : Lean.Meta.SimpLemmaNames → Lean.Meta.Origin → Bool`
+pub enum SimpLemmaNamesContains {}
+
+impl ParamAt<0> for SimpLemmaNamesContains { type T = DeclKeyedMap<SimpOrigin, Any>; }
+impl ParamAt<1> for SimpLemmaNamesContains { type T = SimpOrigin; }
+impl Signature for SimpLemmaNamesContains {
+    const NAME: &'static str = "Lean.Meta.SimpLemmaNames.contains";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, DeclKeyedMap<SimpOrigin, Any>> as Param>::PASS, <Ref<'static, SimpOrigin> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, DeclKeyedMap<SimpOrigin, Any>>, Ref<'a, SimpOrigin>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Meta.SimpTheorems.isLemma : Lean.Meta.SimpTheorems → Lean.Meta.Origin → Bool`
+pub enum SimpTheoremsIsLemma {}
+
+impl ParamAt<0> for SimpTheoremsIsLemma { type T = MetaSimpTheorems; }
+impl ParamAt<1> for SimpTheoremsIsLemma { type T = SimpOrigin; }
+impl Signature for SimpTheoremsIsLemma {
+    const NAME: &'static str = "Lean.Meta.SimpTheorems.isLemma";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetaSimpTheorems> as Param>::PASS, <Ref<'static, SimpOrigin> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, MetaSimpTheorems>, Ref<'a, SimpOrigin>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Meta.SimpTheorems.isDeclToUnfold : Lean.Meta.SimpTheorems → Lean.Name → Bool`
+pub enum SimpTheoremsIsDeclToUnfold {}
+
+impl ParamAt<0> for SimpTheoremsIsDeclToUnfold { type T = MetaSimpTheorems; }
+impl ParamAt<1> for SimpTheoremsIsDeclToUnfold { type T = Name; }
+impl Signature for SimpTheoremsIsDeclToUnfold {
+    const NAME: &'static str = "Lean.Meta.SimpTheorems.isDeclToUnfold";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetaSimpTheorems> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, MetaSimpTheorems>, Ref<'a, Name>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Meta.SimpTheorems.isLetDeclToUnfold : Lean.Meta.SimpTheorems → Lean.FVarId → Bool`
+pub enum SimpTheoremsIsLetDeclToUnfold {}
+
+impl ParamAt<0> for SimpTheoremsIsLetDeclToUnfold { type T = MetaSimpTheorems; }
+impl ParamAt<1> for SimpTheoremsIsLetDeclToUnfold { type T = Name; }
+impl Signature for SimpTheoremsIsLetDeclToUnfold {
+    const NAME: &'static str = "Lean.Meta.SimpTheorems.isLetDeclToUnfold";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetaSimpTheorems> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, MetaSimpTheorems>, Ref<'a, Name>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
 }
 
 /// `Std.Format.pretty : Std.Format → optParam Nat Std.Format.defWidth → optParam Nat 0 → optParam Nat 0 → String`
