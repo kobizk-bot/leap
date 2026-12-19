@@ -606,6 +606,7 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
     have hrOk : r = .Ok () := by
       split at hfin
       · obtain ⟨_, -, hfin⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hfin
+        simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at hfin
         exact (Prod.mk.inj (Result.ok_injective hfin)).1.symm
       · exact (Prod.mk.inj (Result.ok_injective hfin)).1.symm
     subst hrOk

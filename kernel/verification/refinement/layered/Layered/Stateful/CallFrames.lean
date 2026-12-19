@@ -1779,6 +1779,12 @@ theorem checkpoint_after_flush_steps {s s' : parse.Input} {owner : Option U64}
       exact ⟨o, t, e, n, im, im1, im2, mark, mv, tc, deps, ho, ht, he, him, him1, him2, hmv, htc, hdeps,
         rfl, rfl⟩
 
+/-- The visibility journal is independent of every condition in an idle view. -/
+theorem finishViewCommit_idle {s : parse.Input} {k : Nat} (h : ViewsIdle s k) (parent : Option U64) :
+    ViewsIdle { s with views := finishViewCommit s.views parent } k :=
+  ⟨h.root, h.current, h.localMap, h.minted, h.copies, h.copyOf, h.ownerBase, h.ownerEntries,
+    h.ownerStoredLen, h.ownerLen, h.ownerGet, h.partialDefs, h.ownerUndo, h.closuresUnpacked⟩
+
 /-- `commit_checkpoint` (`parse/transaction.rs`) on an owned checkpoint with no view current: after
 the flush, the environment, the three index maps and the views close their frame, and the input's
 transaction becomes the checkpoint's parent (the dependency undo log is cleared at the outermost
@@ -1800,7 +1806,7 @@ theorem commit_checkpoint_idle_steps {s s' : parse.Input} {cp : parse.transactio
         names := im
         levels := im1
         exprs := im2
-        views := mv
+        views := finishViewCommit mv cp.parent
         transaction := cp.parent
         dependency_undo := undo
         transaction_failed := false } := by
@@ -1832,17 +1838,20 @@ theorem commit_checkpoint_idle_steps {s s' : parse.Input} {cp : parse.transactio
       split at h
       · rename_i hp
         obtain ⟨v, hv, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+        simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at h
         obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         unfold alloc.vec.Vec.clear at hv
         cases Result.ok_injective hv
-        refine ⟨s1, e, im, im1, im2, mv, _, hr, hfl, he, him, him1, him2, hmv, ?_, rfl⟩
         have hp' : cp.parent = none := by simpa using hp
-        simp [hp', alloc.vec.Vec.new]
+        refine ⟨s1, e, im, im1, im2, mv, alloc.vec.Vec.new Usize, hr, hfl, he, him, him1, him2, hmv, ?_, ?_⟩
+        · simp [hp', alloc.vec.Vec.new]
+        · simp [finishViewCommit, hp']
       · rename_i hp
         obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        refine ⟨s1, e, im, im1, im2, mv, s1.dependency_undo, hr, hfl, he, him, him1, him2, hmv, ?_, rfl⟩
         have hp' : cp.parent ≠ none := by simpa using hp
-        simp [hp']
+        refine ⟨s1, e, im, im1, im2, mv, s1.dependency_undo, hr, hfl, he, him, him1, him2, hmv, ?_, ?_⟩
+        · simp [hp']
+        · simp [finishViewCommit, hp']
 
 /-! ### Substitution and abstraction keep the term backing -/
 

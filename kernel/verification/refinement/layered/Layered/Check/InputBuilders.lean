@@ -550,7 +550,7 @@ theorem input_new_entry_sound
     iterate 15 obtain ⟨_, -, hmv⟩ := bind_eq_ok hmv
     obtain ⟨o, ho, hmv⟩ := bind_eq_ok hmv
     obtain ⟨mloc, hmloc, hmv⟩ := bind_eq_ok hmv
-    iterate 3 obtain ⟨_, -, hmv⟩ := bind_eq_ok hmv
+    repeat obtain ⟨_, -, hmv⟩ := bind_eq_ok hmv
     cases Result.ok_injective hmv
     have hoNone : o = none := by
       unfold core.option.Option.Insts.CoreDefaultDefault.default at ho

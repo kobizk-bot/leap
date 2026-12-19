@@ -437,47 +437,6 @@ theorem name_native_module_failed_twin {s s' : parse.Input} {modIdx : U32} {modN
 section Registration
 open NameNativeModuleProof
 
-/-- Registration preserves all resolution tables, including the active view. -/
-private def registered (s : parse.Input) (v : parse.views.ModuleViews) : parse.Input :=
-  { s with views := registryViews s.views s.views.native_modules s.views.native_indices
-      v.unexposed_owner v.unexposed_native v.unexposed_undo }
-
-private theorem registered_marks {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (prior : RepMarksM s k g ctr) (v : parse.views.ModuleViews) :
-    RepMarksM (registered s v) k g ctr := by
-  refine ⟨prior.mark, prior.readers, prior.transaction, prior.parents, prior.owners, prior.journaled,
-    prior.modules, prior.ordinals, prior.artifacts, prior.copies, prior.copyOf, prior.ownerUndo,
-    prior.repeatedWF, prior.parentsIdentitiesWF, ?_, prior.chain, prior.nameChain, prior.depUndo,
-    prior.outermost, prior.depUndoDesc, prior.outermostUndo, prior.constant, prior.natives,
-    prior.savedBaseLen, prior.savedPackedHints, prior.savedBaseImage, prior.model, prior.markViews,
-    prior.rootView⟩
-  obtain ⟨saved, _, frames⟩ := List.pairwise_append.mp prior.viewChain
-  refine List.pairwise_append.mpr ⟨saved, List.pairwise_singleton _ _, ?_⟩
-  intro a present b equal
-  obtain rfl := List.mem_singleton.mp equal
-  have p := frames a present s.views (List.mem_singleton_self _)
-  exact ⟨p.lengths, p.closures, p.names, p.parents, p.identities, p.repeated, p.blocks, p.active⟩
-
-private theorem registered_rep {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    (h : RepM s k g ctr) (v : parse.views.ModuleViews) : RepM (registered s v) k g ctr := by
-  refine {
-    notFailed := h.notFailed
-    packed := repPacked_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
-      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo) h.packed
-    partialShape := h.partialShape
-    live := h.live
-    views := repViews_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
-      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo)
-      (natives := k.natives) h.views h.views.nativesByIdx h.views.nativesByName h.views.nativesValid
-      h.views.nativeIndicesFlatNone (fun _ _ => rfl)
-    marks := registered_marks h.marks v
-    caches := repCaches_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
-      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo) h.caches
-    jobs := repJobs_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
-      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo) h.jobs
-    identityOK := DeclIdentityOK.of_arenasExtend arenas_extend_of_views h.identityOK
-    prefixSafeRowRefs := h.prefixSafeRowRefs }
-
 /-- Visibility registration can only update the three registry fields, even when the
 lookup uses a mapped page. A failed transaction refuses before reading the registry. -/
 theorem register_unexposed_defs_twin_sim
@@ -957,7 +916,9 @@ private theorem rollback_idle_views_src {q rest : Cursor pureSignature}
   iterate 12
     obtain ⟨_, ran, run⟩ := body_bind_lift_ok run
     rw [ran, bind_ok]
-  obtain ⟨⟨imports, partials⟩, lists, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨owners, natives, undo⟩, journal, run⟩ := body_bind_lift_ok run
+  simp only [journal, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨⟨imports, partials, visibility⟩, lists, run⟩ := body_bind_lift_ok run
   simp only [lists, bind_ok, Aeneas.Std.uncurry_apply_pair]
   obtain ⟨cleared, clear, run⟩ := body_bind_lift_ok run
   have current : cleared.current = none := by
@@ -1015,7 +976,7 @@ private theorem views_rollback_idle_closures_local
   have hcEq : c' = saved.closures := base_truncate_restore hext (hlen ▸ hc')
   subst hcEq
   iterate 5 obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨⟨_, _⟩, _, hcall⟩ := bind_eq_ok hcall
+  iterate 2 obtain ⟨⟨_, _, _⟩, _, hcall⟩ := bind_eq_ok hcall
   obtain ⟨cl, hcl, hcall⟩ := bind_eq_ok hcall
   have hclInfo := clear_view_closures_local hcl
   have hno : ¬ core.option.Option.is_some cl.current = true := by
@@ -1363,7 +1324,8 @@ theorem rollback_views_maps_journaled {views out : parse.views.ModuleViews}
   obtain ⟨bPar, hbPar, hcall⟩ := bind_eq_ok hcall
   obtain ⟨bRep, hbRep, hcall⟩ := bind_eq_ok hcall
   obtain ⟨vBlk, hvBlk, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨⟨vDir, vPart⟩, hlists, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨_, _, _⟩, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨⟨vDir, vPart, _⟩, hlists, hcall⟩ := bind_eq_ok hcall
   obtain ⟨cl, hcl, hcall⟩ := bind_eq_ok hcall
   have hclFields0 : cl.modules = mMod ∧ cl.ordinals_by_name = mOrd ∧ cl.artifacts = mArt ∧
       cl.owners = mOwn ∧ cl.copies = mCop ∧ cl.copy_of = mCof ∧
@@ -1478,7 +1440,8 @@ theorem rollback_views_maps_journaled {views out : parse.views.ModuleViews}
         rw [hvm.2.2.2.1]
         cases hc : sm.inpC.views.current <;> simp [hc, core.option.Option.is_none] at hact ⊢
       rw [ite_eq_right hnotNone] at hlists
-      obtain ⟨hdirEq, hpartEq⟩ := Prod.mk.inj (Result.ok_injective hlists)
+      obtain ⟨hdirEq, hp⟩ := Prod.mk.inj (Result.ok_injective hlists)
+      have hpartEq := (Prod.mk.inj hp).1
       rw [hclFields.2.2.2.2.2.2.2.2.2.2.2.2.1.1, hclFields.2.2.2.2.2.2.2.2.2.2.2.2.1.2,
         ← hdirEq, ← hpartEq]
       exact hvp.active hact⟩
@@ -2940,7 +2903,9 @@ private theorem rollback_views_packed_src {own : Option InputId} {q rest : Curso
   obtain ⟨b3, hb3, run⟩ := body_bind_lift_ok run; rw [hb3, bind_ok]
   obtain ⟨b4, hb4, run⟩ := body_bind_lift_ok run; rw [hb4, bind_ok]
   obtain ⟨v, hv, run⟩ := body_bind_lift_ok run; rw [hv, bind_ok]
-  obtain ⟨⟨imports, partials⟩, lists, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨owners, natives, undo⟩, journal, run⟩ := body_bind_lift_ok run
+  simp only [journal, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨⟨imports, partials, visibility⟩, lists, run⟩ := body_bind_lift_ok run
   simp only [lists, bind_ok, Aeneas.Std.uncurry_apply_pair]
   obtain ⟨cleared, clear, run⟩ := body_bind_lift_ok run
   rw [clear, bind_ok]

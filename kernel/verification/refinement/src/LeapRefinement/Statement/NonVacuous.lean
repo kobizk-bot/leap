@@ -2034,7 +2034,8 @@ theorem moduleViews_default_ok :
     parse.views.ModuleViews.Insts.CoreDefaultDefault.default = Result.ok emptyModuleViews := by
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default
     storage.Base.Insts.CoreDefaultDefault.default storage.Base.new
-  simp only [storageMap_default_ok, ownerMap_default_ok,
+  simp only [storageMap_default_ok, ownerMap_default_ok, alloc.sync.Arc.default,
+    alloc.vec.Vec.Insts.CoreDefaultDefault,
     alloc.vec.Vec.Insts.CoreDefaultDefault.default, core.option.Option.Insts.CoreDefaultDefault.default,
     core.default.DefaultUsize.default, core.default.DefaultU32.default,
     core.default.DefaultU64.default, core.default.DefaultBool.default, bind_ok]; rfl

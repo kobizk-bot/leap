@@ -930,7 +930,7 @@ private theorem views_commit_close_fields {v mv : parse.views.ModuleViews}
         modules := m, ordinals_by_name := m1, owners := om, artifacts := m2,
         next_row := 0#u32, direct_imports := alloc.vec.Vec.new _,
         installed_blocks := alloc.vec.Vec.new _, copies := m3, copy_of := m4,
-        current := none, «local» := loc', minted := mint', generation := gen' } := by
+        current := none, current_opaque := none, «local» := loc', minted := mint', generation := gen' } := by
   unfold parse.views.ModuleViews.commit at hcall
   obtain ⟨m, hm, hcall⟩ := bind_eq_ok hcall
   obtain ⟨m1, hm1, hcall⟩ := bind_eq_ok hcall
@@ -3123,7 +3123,8 @@ theorem commit_close_after_flush_core
     (hmv : parse.views.ModuleViews.commit s2_0.views smIn.cp.views = .ok mv)
     (hs4 : parse.Input.clear_dependencies
       { s2_0 with env := e5, names := im, levels := im1, exprs := im2, views := mv } = .ok s4)
-    (hrcRun : BodyRun (Twin.Body.Kernel.parse.views.Input.refresh_context s4 false) uClose rClose s3) :
+    {hadOpaque : Bool}
+    (hrcRun : BodyRun (Twin.Body.Kernel.parse.views.Input.refresh_context s4 hadOpaque) uClose rClose s3) :
     let rows2 := unmaskedRows sFl.views.partial_definitions.val g.rows
     let k' : Model.KM := { kFl with view := none, masked := [], marks := mOut :: ms }
     let g' : RepGhost := ⟨rows2, (smOut :: srest).map EnterViewProof.clearMarkDeps⟩
@@ -3249,7 +3250,7 @@ theorem commit_close_after_flush_core
     exact (packed.declsFlat.flatOK fm (hfl ▸ hfm)).1
   have hclo4 : FlatBaseOK GetKind.VecU64.kind.record s4.views.closures := by
     rw [hs4Eq]; dsimp only; rw [hmvEq]; dsimp only; rw [hs2ViewsBase.2.2.2.2.2.2.2.1]; exact closeViews.viewsBases.2
-  have hrcSrc4 : parse.views.Input.refresh_context s4 false = .ok s3 :=
+  have hrcSrc4 : parse.views.Input.refresh_context s4 hadOpaque = .ok s3 :=
     Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN4 hfmD4 (fun _ _ => hclo4) hqClose (BodyRun.truncate hrcRun)
   obtain ⟨hs3Shape, _, hgenLe3, hctx3⟩ := refresh_context_progress hrcSrc4
   have hcached3 : CachedContextOK s3 := by
@@ -3552,6 +3553,7 @@ theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
     obtain ⟨bPar, hbPar, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     obtain ⟨bRep, hbRep, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     obtain ⟨vBlk, hvBlk, hviewsRb2⟩ := bind_eq_ok hviewsRb2
+    obtain ⟨⟨_, _, _⟩, _, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     obtain ⟨vDirPds, _, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     obtain ⟨cl, hcl, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     have hclF : cl.modules = mMod ∧ cl.ordinals_by_name = mOrd ∧ cl.artifacts = mArt ∧
@@ -6960,7 +6962,7 @@ private theorem commit_outer_publication_peel
       parse.IndexMap.commit sPub.exprs = .ok im2 ∧
       parse.views.ModuleViews.commit sPub.views cp.views = .ok mv ∧
       sFinal = { sPub with
-        env := e5, names := im, levels := im1, exprs := im2, views := mv,
+        env := e5, names := im, levels := im1, exprs := im2, views := finishViewCommit mv cp.parent,
         transaction := cp.parent, dependency_undo := undo, transaction_failed := false } ∧
       (cp.parent = none → undo.val = []) ∧
       (cp.parent ≠ none → undo = sPub.dependency_undo) := by
@@ -7015,7 +7017,7 @@ private theorem commit_outer_publication_peel
   have hundoSpec : ∃ undo : alloc.vec.Vec Usize,
       r1 = .Ok () ∧
       sMid = { sPub with
-        env := e5, names := im, levels := im1, exprs := im2, views := mv,
+        env := e5, names := im, levels := im1, exprs := im2, views := finishViewCommit mv cp.parent,
         transaction := cp.parent, dependency_undo := undo, transaction_failed := false } ∧
       (cp.parent = none → undo.val = []) ∧
       (cp.parent ≠ none → undo = sPub.dependency_undo) := by
@@ -7023,6 +7025,7 @@ private theorem commit_outer_publication_peel
     | none =>
       simp only [hpar, core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at hcpFin
       obtain ⟨v0, hv0, hcpFin⟩ := bind_eq_ok hcpFin
+      simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at hcpFin
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcpFin)
       refine ⟨v0, rfl, rfl, fun _ => ?_, fun h => absurd rfl h⟩
       unfold alloc.vec.Vec.clear at hv0
@@ -7215,11 +7218,11 @@ theorem commit_outer_publication_sim
       simp only [Model.KM.toK, List.mem_map] at he
       obtain ⟨me, hme, rfl⟩ := he
       exact hAllChecked me hme)
-  have hsFinalOut : sFinal = sOut := hsFinalPub
+  have hsFinalOut : sFinal = { sOut with views := finishViewCommit sOut.views cp.parent } := hsFinalPub
   rw [hsFinalOut]
-  exact ⟨rfl, hExt1Out,
-    ⟨⟨rfl, by rw [hkFinalDef]; exact hrep1.notFailed.2⟩,
-      hpackedOut, hps5, hlive5, hviewsOut, hmarksOut, hcachesOut, hjobsOut, hidOut, hprefOut⟩⟩
+  refine ⟨rfl, hExt1Out, NameNativeModuleProof.finishViewCommit_rep (s := sOut) ?_ cp.parent⟩
+  exact ⟨⟨rfl, by rw [hkFinalDef]; exact hrep1.notFailed.2⟩,
+      hpackedOut, hps5, hlive5, hviewsOut, hmarksOut, hcachesOut, hjobsOut, hidOut, hprefOut⟩
 
 /-! #### 8C. Target 3 (`commit_encodes`) -/
 

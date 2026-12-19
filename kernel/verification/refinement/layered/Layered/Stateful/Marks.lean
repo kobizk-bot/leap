@@ -1403,7 +1403,7 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
   have hchain := hm.chain
   have hnchain := hm.nameChain
   simp only [List.reverse_cons, List.map_append, List.map_cons, List.map_nil] at hchain hnchain
-  refine ⟨fun i m' hi => ?_, (hm.views.commit hmark hvc).congr rfl rfl,
+  refine ⟨fun i m' hi => ?_, (finishViewCommit_idle (hm.views.commit hmark hvc) m.cp.parent).congr rfl rfl,
     ⟨indexIdle_commit hm.readers.1 hbn, indexIdle_commit hm.readers.2.1 hbl, indexIdle_commit hm.readers.2.2 hbx⟩,
     hpar, fun i m' hi => hm.parents (i + 1) m' hi,
     ⟨(List.nodup_cons.mp hm.owners.1).2, fun m' hm' => hm.owners.2 m' (List.mem_cons_of_mem _ hm')⟩,
@@ -1417,7 +1417,7 @@ theorem repMarks_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
     rw [show (m :: rest).length - 1 - (i + 1) = rest.length - 1 - i by simp only [List.length_cons]; omega] at this
     exact this
   · have hne : rest ≠ [] := List.ne_nil_of_mem hm'
-    change DepUndoAt { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } m'
+    change DepUndoAt { s1 with env := e, names := im, levels := im1, exprs := im2, views := finishViewCommit mv m.cp.parent, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } m'
     rw [hundo' hne]
     exact hm.depUndo m' (List.mem_cons_of_mem _ hm')
   · subst hnil
@@ -1563,7 +1563,7 @@ theorem rep_phys_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {rest
   obtain ⟨-, -, hnames, hkeys, -⟩ := env_commit_journaled hj hcom
   obtain ⟨hbk, -, hkF, hrF, hpsF, heF⟩ := env_commit_frame (rows := rows) hcom
   have hTB : TermsBackingKept s1.t s1.t := by simp [TermsBackingKept]
-  have hphys : RepPhys { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } rows :=
+  have hphys : RepPhys { s1 with env := e, names := im, levels := im1, exprs := im2, views := finishViewCommit mv m.cp.parent, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } rows :=
     ⟨⟨hrF hp.core.envRows, hkF hp.core.keys, hp.core.terms,
       by change TermNamesIn s1.t e.names; rw [hnames]; exact hp.core.termNames,
       by change EnvNamesIn rows (arenaLen e.names); rw [hnames]; exact hp.core.envNames,
@@ -1661,8 +1661,8 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
   obtain ⟨hbk, -, -, hrF, -, -⟩ := env_commit_frame (rows := rows) hcom
   have hmark : m.cp.views.current = none := hm.savedIdle m (List.mem_cons_self ..)
   obtain ⟨hloc, hcur, hcl⟩ := views_commit_fields hm.views.current hmark hvc
-  have hv' : ViewsIdle { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } rest.length :=
-    (hm.views.commit hmark hvc).congr rfl rfl
+  have hv' : ViewsIdle { s1 with env := e, names := im, levels := im1, exprs := im2, views := finishViewCommit mv m.cp.parent, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } rest.length :=
+    (finishViewCommit_idle (hm.views.commit hmark hvc) m.cp.parent).congr rfl rfl
   have hwS := hp.core.terms.store.terms
   have hxN : TermArenasExtend s1.t.scope s1.t.scope := TermArenasExtend.refl _
   have hxL : ArenaExtends s1.t.u.levels s1.t.u.levels := fun _ _ h => h
@@ -1670,7 +1670,7 @@ theorem rep_caches_commit {s s' : parse.Input} {k : Model.K} {m : SavedMark} {re
   have hwK : ArenaWF e.name_keys := by rw [hkeys]; exact hp.core.keys.tables.2.1
   have hxK : ArenaExtends s1.env.name_keys e.name_keys := fun i x h => by rw [hkeys]; exact h
   have hrowsE : EnvRows e rows := hrF hp.core.envRows
-  have hspell : ∀ text, parse.views.Input.spelling { s1 with env := e, names := im, levels := im1, exprs := im2, views := mv, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } text =
+  have hspell : ∀ text, parse.views.Input.spelling { s1 with env := e, names := im, levels := im1, exprs := im2, views := finishViewCommit mv m.cp.parent, transaction := m.cp.parent, dependency_undo := undo, transaction_failed := false } text =
       parse.views.Input.spelling s1 text :=
     spelling_agree hag hloc hcur hcl (fun n => (owner_idle hv' n).trans (owner_idle hm.views n).symm)
   have hspelled : ∀ nm, Spelled s1.env nm → Spelled e nm := fun nm ⟨k, d, h1, h2, h3⟩ =>

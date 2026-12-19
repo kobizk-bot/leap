@@ -3565,13 +3565,14 @@ theorem commit_checkpoint_repM_sim
               (cp.parent = none → undo.val = []) ∧
               (cp.parent ≠ none → undo = sFl.dependency_undo) ∧
               s' = { sFl with
-                env := e5, names := im, levels := im1, exprs := im2, views := mv,
+                env := e5, names := im, levels := im1, exprs := im2, views := finishViewCommit mv cp.parent,
                 transaction := cp.parent, dependency_undo := undo, transaction_failed := false } := by
           dsimp only at hfin
           cases hpar : cp.parent with
           | none =>
             simp only [hpar, core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at hfin
             obtain ⟨v, hv, hfin⟩ := bind_eq_ok hfin
+            simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at hfin
             have hvNil : v.val = [] := by
               unfold alloc.vec.Vec.clear at hv
               cases Result.ok_injective hv
@@ -3667,7 +3668,8 @@ theorem commit_checkpoint_repM_sim
             hviews', hmarks', hcaches', hjobs', hId', hrepFl.prefixSafeRowRefs⟩
         exact ⟨k', g', hExtFl.trans hExt2,
           fun _ => ⟨htx, by simp [g', hgMarks], by simp [k', hkMarks],
-            .commit hrep.notFailed.2 hFlushOK hkMarks hmKind hmViewGuard, hrep'⟩,
+            .commit hrep.notFailed.2 hFlushOK hkMarks hmKind hmViewGuard,
+            NameNativeModuleProof.finishViewCommit_rep hrep' cp.parent⟩,
           fun _ h => by cases h⟩
 
 /-- Failed-input refusal for `Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint`:
@@ -4369,7 +4371,7 @@ private theorem commit_transaction_body_names {e e' : env.Environment}
   exact ⟨rfl, rfl⟩
 
 private noncomputable def commitCheckpointAfterFlush
-    (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes : Bool) :
+    (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes hadOpaque : Bool) :
     Body pureSignature (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) :=
   (if closes = true then Twin.Body.Kernel.parse.views.Input.restore_partial_definitions flushed
     else Body.lift (.ok flushed)).bind fun restored =>
@@ -4381,19 +4383,20 @@ private noncomputable def commitCheckpointAfterFlush
   let committed := { restored with env := environment, names, levels, exprs, views }
   (if closes = true then
       (Body.lift committed.clear_dependencies).bind fun cleared =>
-        Twin.Body.Kernel.parse.views.Input.refresh_context cleared false
+        Twin.Body.Kernel.parse.views.Input.refresh_context cleared hadOpaque
     else Body.lift (.ok committed)).bind fun prepared =>
   Body.lift (if core.option.Option.is_none cp.parent = true then do
     let undo ← alloc.vec.Vec.clear alloc.alloc.Global prepared.dependency_undo
-    .ok (.Ok (), { prepared with transaction := cp.parent, dependency_undo := undo, transaction_failed := false })
+    let views ← parse.views.ModuleViews.clear_unexposed_undo prepared.views
+    .ok (.Ok (), { prepared with views, transaction := cp.parent, dependency_undo := undo, transaction_failed := false })
   else .ok (.Ok (), { prepared with transaction := cp.parent, transaction_failed := false }))
 
 /-- The successful flush continuation commits the checkpoint and preserves its arena storage
 and queued work. A mark outside a view leaves the returned input outside a view. -/
-theorem commit_checkpoint_after_flush (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes : Bool)
+theorem commit_checkpoint_after_flush (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes : Bool) {hadOpaque : Bool}
     {out : parse.Input} {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {used rest : Cursor pureSignature}
-    (run : BodyRun (commitCheckpointAfterFlush flushed cp closes) used rest (status, out)) :
+    (run : BodyRun (commitCheckpointAfterFlush flushed cp closes hadOpaque) used rest (status, out)) :
     status = .Ok () ∧ out.transaction = cp.parent ∧ out.transaction_failed = false ∧
       ArenasExtend flushed out ∧ out.jobs = flushed.jobs ∧ out.clique = flushed.clique ∧
       (cp.views.current = none → out.views.current = none) := by
@@ -4436,7 +4439,7 @@ theorem commit_checkpoint_after_flush (flushed : parse.Input) (cp : parse.transa
   have inactive (mark : cp.views.current = none) : prepared.views.current = none :=
     (congrArg (·.current) views').trans (views_commit_mark_inactive viewsAt mark)
   split at finish
-  · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+  · simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at finish
     cases Result.ok_injective finish
     exact ⟨rfl, rfl, rfl, growth, jobs'.trans jobs, clique'.trans clique, inactive⟩
   · cases Result.ok_injective finish

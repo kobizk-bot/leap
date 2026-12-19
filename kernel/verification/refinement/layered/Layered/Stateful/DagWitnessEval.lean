@@ -1349,7 +1349,7 @@ private theorem quietEval_refresh_context_empty {p : Nat} {tls : ThreadLocal p}
 private theorem quietEval_enter_module_view {p : Nat} {tls : ThreadLocal p} :
     QuietEval tls
       (Body.Kernel.parse.views.Input.enter_module_view witnessInpCp2 0#u32 strM
-        (Slice.from [] (by simp)) (Slice.from [] (by simp)))
+        (Slice.from [] (by simp)) (Slice.from [] (by simp)) true (Slice.from [] (by simp)))
       (.Ok (), witnessInpOpened) := by
   unfold Body.Kernel.parse.views.Input.enter_module_view
   simp only [witnessInpCp2, witnessInpCp1, witnessInp1M6, witnessInp0,
@@ -1395,9 +1395,9 @@ private theorem quietEval_enter_module_view {p : Nat} {tls : ThreadLocal p} :
     exact MQuietEval.lift rfl
   -- and_then select_all (empty repeated -> 0 iters)
   apply QuietEval.bind (a := (core.result.Result.Ok (), (frozenTermsInit, envTx2, viewsEntered)))
-  · unfold Body.Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
+  · unfold Body.Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_2
     dsimp only
-    unfold Body.Kernel.parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+    unfold Body.Kernel.parse.views.Input.enter_module_view.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
     apply QuietEval.bind
     · apply QuietEval.bind
       · apply QuietEval.bind (a := (core.result.Result.Ok (), viewsEntered))

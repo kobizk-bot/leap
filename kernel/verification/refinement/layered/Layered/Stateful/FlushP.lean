@@ -7538,7 +7538,9 @@ private theorem rollback_idle_views_src {q rest : Cursor pureSignature}
   iterate 12
     obtain ⟨_, ran, run⟩ := body_bind_lift_ok run
     rw [ran, bind_ok]
-  obtain ⟨⟨imports, partials⟩, lists, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨owners, natives, undo⟩, journal, run⟩ := body_bind_lift_ok run
+  simp only [journal, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨⟨imports, partials, visibility⟩, lists, run⟩ := body_bind_lift_ok run
   simp only [lists, bind_ok, Aeneas.Std.uncurry_apply_pair]
   obtain ⟨cleared, clear, run⟩ := body_bind_lift_ok run
   have current : cleared.current = none := by

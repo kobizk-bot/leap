@@ -1211,6 +1211,7 @@ private theorem commit_checkpoint_tx {inp inp' : parse.Input} {cp : parse.transa
         obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
         split at h
         · obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+          simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at h
           cases Result.ok_injective h
           exact Or.inr rfl
         · cases Result.ok_injective h

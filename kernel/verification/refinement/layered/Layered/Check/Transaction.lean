@@ -571,6 +571,11 @@ private theorem clear_dependencies_fields {a b : parse.Input}
   cases Result.ok_injective h
   exact ⟨rfl, rfl, rfl, rfl⟩
 
+/-- The outermost commit releases the visibility journal. Nested checkpoints retain
+the journal for their parent. -/
+def finishViewCommit (mv : parse.views.ModuleViews) (parent : Option U64) : parse.views.ModuleViews :=
+  { mv with unexposed_undo := if parent.isNone then alloc.vec.Vec.new U32 else mv.unexposed_undo }
+
 /-- `Input::commit_checkpoint` (`parse/transaction.rs:546-571`) flushes, restores the partial
 definitions exactly when it closes a module, commits the environment's transaction and the module
 views' journal, and reopens the enclosing transaction. -/
@@ -581,7 +586,8 @@ theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Chec
       (closes = true → parse.views.Input.restore_partial_definitions inp1 = Result.ok inp2) ∧
       (closes = false → inp2 = inp1) ∧
       env.Environment.commit_transaction inp2.env = Result.ok inp'.env ∧
-      parse.views.ModuleViews.commit inp2.views cp.views = Result.ok inp'.views ∧
+      (∃ mv, parse.views.ModuleViews.commit inp2.views cp.views = Result.ok mv ∧
+        inp'.views = finishViewCommit mv cp.parent) ∧
       inp'.t = inp2.t ∧ inp'.jobs = inp2.jobs ∧ inp'.transaction = cp.parent ∧ inp'.transaction_failed = false := by
   unfold parse.transaction.Input.commit_checkpoint at h
   obtain ⟨r, -, h⟩ := bind_eq_ok h
@@ -638,17 +644,22 @@ theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Chec
             exact ⟨by rw [hrf]; exact h4t, by rw [hrf]; exact h4e, by rw [hrf]; exact h4v, by rw [hrf]; exact h4j⟩
           · cases Result.ok_injective hinp3
             exact ⟨rfl, rfl, rfl, rfl⟩
-        have hfin : inp'.t = inp3.t ∧ inp'.env = inp3.env ∧ inp'.views = inp3.views ∧ inp'.jobs = inp3.jobs ∧
+        have hfin : inp'.t = inp3.t ∧ inp'.env = inp3.env ∧ inp'.views = finishViewCommit inp3.views cp.parent ∧
+            inp'.jobs = inp3.jobs ∧
             inp'.transaction = cp.parent ∧ inp'.transaction_failed = false := by
           dsimp only at h
-          split at h
-          · obtain ⟨_, -, h⟩ := bind_eq_ok h
+          cases parent : cp.parent with
+          | none =>
+            simp only [parent, core.option.Option.is_none, Option.isNone_none, ↓reduceIte,
+              parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at h
             obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-          · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          | some owner =>
+            simp only [parent, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at h
+            obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
         exact ⟨inp1, inp2, closes, hfl, hclIff, hrestTrue, hrestFalse,
-          hfin.2.1 ▸ h3.2.1 ▸ he, hfin.2.2.1 ▸ h3.2.2.1 ▸ hmv,
+          hfin.2.1 ▸ h3.2.1 ▸ he, ⟨mv, hmv, hfin.2.2.1.trans (congrArg (finishViewCommit · cp.parent) h3.2.2.1)⟩,
           hfin.1.trans h3.1, hfin.2.2.2.1.trans h3.2.2.2, hfin.2.2.2.2.1, hfin.2.2.2.2.2⟩
 
 

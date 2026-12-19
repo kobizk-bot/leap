@@ -1792,7 +1792,7 @@ theorem ownerMapOK_of_defaultViews {mv : parse.views.ModuleViews}
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
   iterate 5 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨om, madeOwners, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  iterate 14 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  repeat obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨base, localEmpty, _, _⟩ := Layered.Session.owner_default_idle madeOwners
   intro n
@@ -2226,6 +2226,7 @@ theorem mvDefault {mv : parse.views.ModuleViews}
   obtain ⟨m7, hm7, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨m8, hm8, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨v2, hv2, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  iterate 4 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨b5, hb5, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   have hshape := Result.ok_injective h
   subst mv
@@ -3593,6 +3594,53 @@ theorem repMarksM_native_frame {s : parse.Input}
   · intro i m mk hi
     rw [hmarks] at hi
     simp at hi
+
+/-- Registration preserves all resolution tables, including the active view. -/
+def registered (s : parse.Input) (v : parse.views.ModuleViews) : parse.Input :=
+  { s with views := registryViews s.views s.views.native_modules s.views.native_indices
+      v.unexposed_owner v.unexposed_native v.unexposed_undo }
+
+private theorem registered_marks {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (prior : RepMarksM s k g ctr) (v : parse.views.ModuleViews) :
+    RepMarksM (registered s v) k g ctr := by
+  refine ⟨prior.mark, prior.readers, prior.transaction, prior.parents, prior.owners, prior.journaled,
+    prior.modules, prior.ordinals, prior.artifacts, prior.copies, prior.copyOf, prior.ownerUndo,
+    prior.repeatedWF, prior.parentsIdentitiesWF, ?_, prior.chain, prior.nameChain, prior.depUndo,
+    prior.outermost, prior.depUndoDesc, prior.outermostUndo, prior.constant, prior.natives,
+    prior.savedBaseLen, prior.savedPackedHints, prior.savedBaseImage, prior.model, prior.markViews,
+    prior.rootView⟩
+  obtain ⟨saved, _, frames⟩ := List.pairwise_append.mp prior.viewChain
+  refine List.pairwise_append.mpr ⟨saved, List.pairwise_singleton _ _, ?_⟩
+  intro a present b equal
+  obtain rfl := List.mem_singleton.mp equal
+  have p := frames a present s.views (List.mem_singleton_self _)
+  exact ⟨p.lengths, p.closures, p.names, p.parents, p.identities, p.repeated, p.blocks, p.active⟩
+
+theorem registered_rep {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (h : RepM s k g ctr) (v : parse.views.ModuleViews) : RepM (registered s v) k g ctr := by
+  refine {
+    notFailed := h.notFailed
+    packed := repPacked_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
+      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo) h.packed
+    partialShape := h.partialShape
+    live := h.live
+    views := repViews_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
+      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo)
+      (natives := k.natives) h.views h.views.nativesByIdx h.views.nativesByName h.views.nativesValid
+      h.views.nativeIndicesFlatNone (fun _ _ => rfl)
+    marks := registered_marks h.marks v
+    caches := repCaches_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
+      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo) h.caches
+    jobs := repJobs_registry_frame (modules := s.views.native_modules) (names := s.views.native_indices)
+      (owner := v.unexposed_owner) (native := v.unexposed_native) (undo := v.unexposed_undo) h.jobs
+    identityOK := DeclIdentityOK.of_arenasExtend arenas_extend_of_views h.identityOK
+    prefixSafeRowRefs := h.prefixSafeRowRefs }
+
+theorem finishViewCommit_rep {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    (h : RepM s k g ctr) (parent : Option U64) :
+    RepM { s with views := finishViewCommit s.views parent } k g ctr :=
+  registered_rep h (finishViewCommit s.views parent)
+
 end NameNativeModuleProof
 
 section
@@ -25125,7 +25173,8 @@ private theorem viewRollbackTrace {before after : parse.views.ModuleViews}
   obtain ⟨parents, parentAt, call⟩ := bind_eq_ok call
   obtain ⟨repeated, repeatedAt, call⟩ := bind_eq_ok call
   obtain ⟨blocks, blocksAt, call⟩ := bind_eq_ok call
-  obtain ⟨⟨direct, partials⟩, drained, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, _, _⟩, _, call⟩ := bind_eq_ok call
+  obtain ⟨⟨direct, partials, _⟩, drained, call⟩ := bind_eq_ok call
   obtain ⟨cleared, clearedAt, call⟩ := bind_eq_ok call
   have clearing := Layered.Check.clear_view_fields clearedAt
   have imports : direct = if mark.current = none then alloc.vec.Vec.new _ else before.direct_imports := by
@@ -25144,8 +25193,8 @@ private theorem viewRollbackTrace {before after : parse.views.ModuleViews}
       obtain ⟨_, clear, drained⟩ := bind_eq_ok drained
       unfold alloc.vec.Vec.clear at clear
       cases Result.ok_injective clear
-      exact (Prod.mk.inj (Result.ok_injective drained)).2.symm
-    · exact (Prod.mk.inj (Result.ok_injective drained)).2.symm
+      exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective drained)).2).1.symm
+    · exact (Prod.mk.inj (Prod.mk.inj (Result.ok_injective drained)).2).1.symm
   dsimp only at call
   split at call
   · obtain ⟨⟨verdict, selected⟩, selectedAt, call⟩ := bind_eq_ok call
@@ -26474,7 +26523,7 @@ private theorem restoreViewRoutes {before after : parse.views.ModuleViews} {term
         lookupModU32 after.«local» disp = .ok (some key))) := by
   unfold parse.views.ModuleViews.rollback at call
   iterate 12 obtain ⟨_, _, call⟩ := bind_eq_ok call
-  obtain ⟨⟨_, _⟩, _, call⟩ := bind_eq_ok call
+  iterate 2 obtain ⟨⟨_, _, _⟩, _, call⟩ := bind_eq_ok call
   obtain ⟨cleared, clearedAt, call⟩ := bind_eq_ok call
   obtain ⟨empty, minted⟩ := clearViewEmpty clearedAt
   dsimp only at call
@@ -33758,7 +33807,7 @@ private theorem defaultViewCurrent {v : parse.views.ModuleViews}
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at call
   iterate 15 obtain ⟨_, _, call⟩ := bind_eq_ok call
   simp only [core.option.Option.Insts.CoreDefaultDefault.default, bind_ok] at call
-  iterate 4 obtain ⟨_, _, call⟩ := bind_eq_ok call
+  repeat obtain ⟨_, _, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
   rfl
 
@@ -33779,7 +33828,9 @@ private theorem shareViewsParts {v w : parse.views.ModuleViews} (bases : ViewBas
         identities := v.identities
         copies := v.copies
         copy_of := v.copy_of
-        repeated := v.repeated } ∧
+        repeated := v.repeated
+        unexposed_owner := v.unexposed_owner
+        unexposed_native := v.unexposed_native } ∧
       parse.views.ModuleViews.share w = .ok w := by
   unfold parse.views.ModuleViews.share at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -33788,7 +33839,7 @@ private theorem shareViewsParts {v w : parse.views.ModuleViews} (bases : ViewBas
     map_clone_eq core.clone.CloneU32 (core.clone.CloneArc Str) (fun _ => rfl) (fun _ => rfl),
     map_clone_eq core.clone.CloneU32 (core.clone.CloneArc parse.artifact.Installed) (fun _ => rfl) (fun _ => rfl),
     map_clone_eq core.clone.CloneU32 (core.clone.CloneallocvecVec core.clone.CloneU32) (fun _ => rfl)
-      (fun x => vec_clone_builtin x), shareOwnerEq, bind_ok] at call
+      (fun x => vec_clone_builtin x), shareOwnerEq, lift, alloc.sync.Arc.clone, vec_clone_builtin, bind_ok] at call
   obtain ⟨nm, hn, call⟩ := bind_eq_ok call
   obtain ⟨pa, hp, call⟩ := bind_eq_ok call
   obtain ⟨cl, hc, call⟩ := bind_eq_ok call
@@ -33811,7 +33862,7 @@ private theorem shareViewsParts {v w : parse.views.ModuleViews} (bases : ViewBas
     map_clone_eq core.clone.CloneU32 (core.clone.CloneArc Str) (fun _ => rfl) (fun _ => rfl),
     map_clone_eq core.clone.CloneU32 (core.clone.CloneArc parse.artifact.Installed) (fun _ => rfl) (fun _ => rfl),
     map_clone_eq core.clone.CloneU32 (core.clone.CloneallocvecVec core.clone.CloneU32) (fun _ => rfl)
-      (fun x => vec_clone_builtin x), shareOwnerEq, bind_ok]
+      (fun x => vec_clone_builtin x), shareOwnerEq, lift, alloc.sync.Arc.clone, vec_clone_builtin, bind_ok]
   rw [hn, bind_ok, hp, bind_ok, hc, bind_ok, hi, bind_ok, hr, bind_ok, hd, bind_ok, defaultViewCurrent hd]
 
 private theorem freezeViewsReadFrame {s out : parse.Input} {v : parse.FrozenViews}
@@ -33857,7 +33908,7 @@ private theorem defaultViewIdle {v : parse.views.ModuleViews}
   simp only [core.option.Option.Insts.CoreDefaultDefault.default, bind_ok] at call
   obtain ⟨_, localMap, call⟩ := bind_eq_ok call
   obtain ⟨_, mintedMap, call⟩ := bind_eq_ok call
-  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  repeat obtain ⟨_, _, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
   exact ⟨rfl, rfl, rfl, rfl, (mapEmpty_default localMap).1, (mapEmpty_default mintedMap).1⟩
 
@@ -36594,6 +36645,7 @@ private theorem ViewsSamePages.share_self {v v' : parse.views.ModuleViews}
   have hcop : v'.copies = v.copies := by rw [same.shape]
   have hco : v'.copy_of = v.copy_of := by rw [same.shape]
   unfold parse.views.ModuleViews.share at hcall ⊢
+  simp only [lift, alloc.sync.Arc.clone, vec_clone_builtin, bind_ok] at hcall ⊢
   obtain ⟨_, hassert, hcall⟩ := bind_eq_ok hcall
   obtain ⟨m1, hm1, hcall⟩ := bind_eq_ok hcall
   obtain ⟨m2, hm2, hcall⟩ := bind_eq_ok hcall
@@ -36649,12 +36701,14 @@ private theorem ViewsSamePages.share_self {v v' : parse.views.ModuleViews}
   have hEq15 := congrArg parse.views.ModuleViews.partial_definitions veq
   have hEq16 := congrArg parse.views.ModuleViews.generation veq
   have hEq17 := congrArg parse.views.ModuleViews.read_copy_component veq
+  have hEq18 := congrArg parse.views.ModuleViews.unexposed_undo veq
+  have hEq19 := congrArg parse.views.ModuleViews.current_opaque veq
   have hsh := same.shape
   cases v; cases v'
-  dsimp only at hsh hbase hEq1 hEq2 hEq3 hEq4 hEq5 hEq6 hEq7 hEq8 hEq9 hEq10 hEq11 hEq12 hEq13 hEq14 hEq15 hEq16 hEq17 ⊢
+  dsimp only at hsh hbase hEq1 hEq2 hEq3 hEq4 hEq5 hEq6 hEq7 hEq8 hEq9 hEq10 hEq11 hEq12 hEq13 hEq14 hEq15 hEq16 hEq17 hEq18 hEq19 ⊢
   rw [hsh]
   simp only [hEq1, hEq2, hEq3, hEq4, hEq5, hEq6, hEq7, hEq8, hEq9, hEq10, hEq11, hEq12, hEq13,
-    hEq14, hEq15, hEq16, hEq17, ← hbase]
+    hEq14, hEq15, hEq16, hEq17, hEq18, hEq19, ← hbase]
 
 private theorem ViewsSamePages.repViews {s : parse.Input} {v v' : parse.views.ModuleViews}
     {k : Model.KM} {rows : U32 → Option env.Decl}
@@ -38200,13 +38254,15 @@ private theorem freeze_views_share_twin {o : Option InputId} {sealed shared : pa
   obtain ⟨rpS, hrpS, hprp⟩ := freeze_base_share_u32_L000_7 legal hrp
   rw [hrpS, bind_ok]
   have hret := (body_lift_ok hsh).1
+  simp only [lift, alloc.sync.Arc.clone, vec_clone_builtin, bind_ok] at hret ⊢
   obtain ⟨mv, hmv, hret⟩ := bind_eq_ok hret
   cases Result.ok_injective hret
   rw [hmv, bind_ok]
   let source : parse.FrozenViews := { mv with
     modules := m1, ordinals_by_name := m2, names := nmS, parents := paS, closures := clS
     base := sealed.base, owners := ow, native_modules := nmo, native_indices := nin
-    artifacts := ar, identities := idS, copies := cp, copy_of := co, repeated := rpS }
+    artifacts := ar, identities := idS, copies := cp, copy_of := co, repeated := rpS
+    unexposed_owner := sealed.unexposed_owner, unexposed_native := sealed.unexposed_native }
   exact ⟨source, by simp only [source], ⟨rfl, hpnm, hppa, hpcl, hpid, hprp⟩⟩
 
 private theorem freeze_views_twin {o : Option InputId} {inp outInp : parse.Input}
@@ -43848,7 +43904,7 @@ private theorem freshOwnerMapOK {init : parse.Input} {threads : NonZeroUsize}
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at madeViews
   iterate 5 obtain ⟨_, _, madeViews⟩ := bind_eq_ok madeViews
   obtain ⟨om, madeOwners, madeViews⟩ := bind_eq_ok madeViews
-  iterate 14 obtain ⟨_, _, madeViews⟩ := bind_eq_ok madeViews
+  repeat obtain ⟨_, _, madeViews⟩ := bind_eq_ok madeViews
   cases Result.ok_injective madeViews
   obtain ⟨base, localEmpty, _, _⟩ := Layered.Session.owner_default_idle madeOwners
   intro n
@@ -44890,7 +44946,7 @@ private theorem defaultViews_backing {v : parse.views.ModuleViews}
   obtain ⟨ordinals, hord, h⟩ := bind_eq_ok h
   iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨natIdx, hni, h⟩ := bind_eq_ok h
-  iterate 12 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  repeat obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   exact ⟨(Layered.Session.mapEmpty_default hord).1.1,
     (Layered.Session.mapEmpty_default hni).1.1, hcur⟩
@@ -49797,7 +49853,7 @@ private theorem bootstrapSeedRegistry {image : flat.Image} {seen : Slice U64} {k
   obtain ⟨blocks, blocksMade, fresh⟩ := bind_eq_ok fresh
   iterate 2 obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
   obtain ⟨_, repeatedMade, fresh⟩ := bind_eq_ok fresh
-  iterate 5 obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
+  repeat obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
   have shape := (Result.ok_injective fresh).symm
   have initModule : ∀ idx : U32, lookupModU32 s.views.modules idx = .ok none := by
     intro idx

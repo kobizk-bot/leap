@@ -100,7 +100,7 @@ theorem views_default_partial {mv : parse.views.ModuleViews}
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
   iterate 18 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  repeat obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   unfold alloc.vec.Vec.Insts.CoreDefaultDefault.default at hv2
   cases Result.ok_injective hv2
@@ -122,7 +122,7 @@ theorem views_default_idle {mv : parse.views.ModuleViews}
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   obtain ⟨_, localAt, h⟩ := bind_eq_ok h
   obtain ⟨_, mintedAt, h⟩ := bind_eq_ok h
-  iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  repeat obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   unfold core.option.Option.Insts.CoreDefaultDefault.default at ho
   cases Result.ok_injective ho
