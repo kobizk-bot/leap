@@ -2790,7 +2790,13 @@ impl<H: Host> Rt<H> {
                 }
                 let native = if !self.trace {
                     let cached = fun.native;
-                    cached.or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
+                    // The entry keeps what an earlier call found: native code, or none once the body was prepared.
+                    let known = match self.entry[f as usize] {
+                        Entry::Native(n) => Some(Some(n)),
+                        Entry::Ir(_) => Some(None),
+                        _ => None,
+                    };
+                    cached.or_else(|| known.unwrap_or_else(|| self.resolve_image_native(f).map(|(n, _)| n)))
                 } else {
                     None
                 };
