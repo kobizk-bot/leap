@@ -8707,13 +8707,7 @@ private theorem worker_lambda_loop (own : Option InputId) (t : term.Terms) (ev :
   by_cases lambdas : both = true
   · worker_conversion_recur ((evalWith_dite_pos lambdas).symm.trans run)
   replace run := (evalWith_dite_neg lambdas).symm.trans run
-  iterate 3 worker_frame_child (exact kept)
-  rename_i equal _
-  by_cases yes : equal = true
-  case neg =>
-    replace run := (evalWith_dite_neg yes).symm.trans run
-    worker_family_exit
-  worker_conversion_exit ((evalWith_dite_pos yes).symm.trans run)
+  worker_conversion_exit run
 
 private theorem Worker.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
     (own : Option InputId) (t : term.Terms) (ev : env.Environment) (c : synthetic.Context)

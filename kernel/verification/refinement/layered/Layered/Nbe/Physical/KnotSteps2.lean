@@ -363,8 +363,6 @@ theorem step.Engine_conv_lambdas_closure_Insts_CoreOpsFunctionFnMutTupleResultBo
       (fun q hq => of_post.Engine_lam_domain (fun x w mid h => (hcc Engine.lam_domain.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_conv (fun x w mid h => (hcc Engine.conv.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_apply (fun x w mid h => (hcc Engine.apply.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_body_type (fun x w mid h => (hcc Engine.body_type.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_conv_types (fun x w mid h => (hcc Engine.conv_types.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_conv_lambdas_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop (fun x w mid h => (hcc Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index x q w mid h).2 hq))
       q
       hleg

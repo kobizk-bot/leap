@@ -16,7 +16,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.snapshot.encode.new_hint_entries_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.snapshot.encode.order_hint_bucket_loop1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.synthetic.known
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_8 Kernel.term.Terms.freeze

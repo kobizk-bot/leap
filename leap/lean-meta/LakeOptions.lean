@@ -692,6 +692,148 @@ unsafe def stock (ws : Workspace) (modules out : System.FilePath) (githash : Str
     return Job.collectArray jobs "stock"
   IO.FS.writeFile out (Json.mkObj (rows.toList.filterMap id |>.map fun (m, f) => (m, toJson f))).compress
 
+/-- The jobs registered in `jobs` (those registered while they run included) that would build something or, being
+required, failed, each with its log. -/
+def wouldBuild (jobs : JobQueue) : BaseIO (Array String) := do
+  let mut found := #[]
+  let mut i := 0
+  repeat
+    let registered ← jobs.get
+    if i >= registered.size then break
+    let j := registered[i]!
+    i := i + 1
+    let r := j.task.get
+    -- A failure as Lake's monitor counts one: an error, or an error-level entry in the job's log.
+    let errored := match r with | .error .. => true | .ok .. => false
+    let logFailed := r.state.log.hasEntries && r.state.log.maxLv ≥ .error
+    if r.state.wantsRebuild || (!j.optional && (errored || logFailed)) then
+      found := found.push s!"{j.caption}: {r.state.log.toString}"
+  return found
+
+/-- How Lake's build of the modules the file `modules` lists (`lake --old --no-cache build +M…`, as stock's measured
+builds run it, each module's default facet) runs, for
+stock Lean of `githash` (as `stock`), from Lake's own build graph, checked without building. Written to the file `out`:
+a JSON object with the toolchain's C compiler `cc`, Lake's `LEAN_PATH` (`leanPath`), by module (`modules`) and by
+library (`libraries`).
+
+A module's `lean`: `lean ARGS FILE -o OLEAN -i ILEAN -c C --setup SETUP --json`, ARGS its `leanArgs`, SETUP the
+JSON `setup` (Lake's `setup` facet: its options, import artifacts and the libraries loaded into it); `depHash`, the
+hash of Lake's inputs of the module's build (its source, its imports' artifacts, the libraries it loads, its options and
+the toolchain). A module that postpones its compilation (`compiler.postponeCompile`), whose C file Lake's `leanir`
+writes in a run of its own, is refused. Every job of Lake's graph this reads must be up to date: Lake's build would
+build nothing.
+
+Its native work, from the jobs Lake's build registers: `object`, when Lake compiles its C file (`M:c.o`): the
+arguments ARGS of `cc -c -o OBJECT C ARGS`; `dynlib`, when Lake links its shared library (`M:dynlib`): the library's
+file name `file` and the arguments `link` of `cc -shared -o FILE @RSP`, the response file listing OBJECT and then
+`link`; and `libraries`, the libraries of the root package whose link (`L:shared`) is charged to the module. A
+library's link (`libraries`: its file name `file`, the modules whose objects it links in order, `objects`, and the
+arguments `link` after them) is charged to the one module that imports a module of the library from another library
+with the fewest transitive imports (ties by name), the earliest of its importers Lake can build. The native work of
+dependency packages' modules and libraries is their build's, not the listed modules'. -/
+unsafe def stockNative (ws : Workspace) (modules out : System.FilePath) (githash : String) : IO Unit := do
+  let ws := { ws with lakeEnv := { ws.lakeEnv with githashOverride := githash } }
+  let lean := ws.lakeEnv.lean
+  if Lean.Internal.hasLLVMBackend () then
+    throw <| IO.userError "stock-native: a toolchain with the LLVM backend writes bitcode, which this does not run"
+  let mods ← (← IO.FS.lines modules).mapM fun name => do
+    let some mod := ws.findTargetModule? name.toName |
+      throw <| IO.userError s!"module {name} has no Lake target in {ws.dir}"
+    return mod
+  let jobs ← mkJobQueue
+  -- Stock's measured builds run `lake --old --no-cache build` (bench/stock-wall.py): their freshness is Lake's
+  -- modification-time check.
+  let bctx ← mkNoBuildContext ws jobs
+  let bctx := { bctx with toBuildConfig := { bctx.toBuildConfig with oldMode := true } }
+  let fetch : FetchM (Job (Array ((ModuleSetup × String) × Array Lake.Module × Nat))) := do
+    let js ← mods.mapM fun mod => withCurrPackage mod.pkg do
+      let build ← mod.irArts.fetch
+      let presetup ← mod.presetup.fetch
+      let imports ← (← mod.imports.fetch).await
+      let closure ← (← mod.transImports.fetch).await
+      let setup := ((← mod.setup.fetch).zipWith (fun setup pre => (setup, toString pre.trace.hash)) presetup).add build
+      return setup.map (sync := true) fun setup => (setup, imports, closure.size)
+    return Job.collectArray js "stock-native"
+  let refuseStale : IO Unit := do
+    let stale ← wouldBuild jobs
+    unless stale.isEmpty do
+      throw <| IO.userError s!"stock-native: Lake's build would build {stale.size} jobs:\n{"\n".intercalate (stale.toList.take 20)}"
+  let setups ← match ← (fetch.run.run'.run bctx).run Log.empty with
+    | .ok job _ => match job.task.get with
+      | .ok setups _ => pure setups
+      | .error _ s => do refuseStale; throw <| IO.userError s!"stock-native: Lake's setups failed:\n{s.log.toString}"
+    | .error _ log => throw <| IO.userError s!"stock-native: Lake's build graph failed:\n{log.toString}"
+  let mut objects : NameSet := {}
+  let mut dynlibs : NameSet := {}
+  let mut libraries : Array LeanLib := #[]
+  for job in ← jobs.get do
+    let (target, kind) := match job.caption.splitOn ":" with
+      | [t, k] => (t.toName, k)
+      | _ => (.anonymous, "")
+    if kind == "shared" then
+      if let some lib := ws.root.leanLibs.find? (·.name == target) then
+        libraries := libraries.push lib
+    else if kind == "c.o" || kind == "dynlib" then
+      let some mod := ws.findModule? target | throw <| IO.userError s!"stock-native: no module {target} for {job.caption}"
+      if mod.pkg.baseName == ws.root.baseName then
+        unless mods.any (·.name == target) do
+          throw <| IO.userError s!"stock-native: Lake builds {job.caption} of a module not listed"
+        if kind == "c.o" then objects := objects.insert target else dynlibs := dynlibs.insert target
+  let linkFlags := #["-L", lean.leanLibDir.toString] ++ lean.ccLinkFlags true
+  let refuseLinked (lib : LeanLib) := do
+    unless lib.moreLinkObjs.isEmpty && lib.moreLinkLibs.isEmpty && lib.pkg.externLibs.isEmpty do
+      throw <| IO.userError s!"stock-native: library {lib.name} links objects or libraries of its own"
+  let mut libRows : Array (String × Json) := #[]
+  let mut charged : NameMap (Array String) := {}
+  for lib in libraries do
+    refuseLinked lib
+    let libModules : FetchM (Array Lake.Module) := do (← lib.modules.fetch).await
+    let libMods ← match ← (libModules.run.run'.run bctx).run Log.empty with
+      | .ok ms _ => pure ms
+      | .error _ log => throw <| IO.userError s!"stock-native: modules of {lib.name}:\n{log.toString}"
+    for m in libMods do
+      unless objects.contains m.name do
+        throw <| IO.userError s!"stock-native: {lib.name}'s link has no object of {m.name}"
+    let importers := (mods.zip setups).filter fun (mod, _, imports, _) =>
+      mod.lib.name != lib.name && imports.any fun i => i.lib.name == lib.name && i.pkg.baseName == lib.pkg.baseName
+    let some (importer, _) := importers.foldl (init := none) fun best (mod, _, _, size) =>
+        match best with
+        | some (b, bsize) => if size < bsize || (size == bsize && mod.name.toString < b.name.toString) then some (mod, size) else best
+        | none => some (mod, size)
+      | throw <| IO.userError s!"stock-native: no listed module imports library {lib.name}"
+    charged := charged.insert importer.name ((charged.getD importer.name #[]).push lib.name.toString)
+    libRows := libRows.push (lib.name.toString, Json.mkObj [
+      ("file", toJson lib.sharedLibFileName.toString),
+      ("objects", toJson (libMods.map (·.name.toString))),
+      ("link", toJson (lib.weakLinkArgs ++ lib.linkArgs ++ linkFlags))])
+  refuseStale
+  let rows ← (mods.zip setups).mapM fun (mod, (setup, depHash), _, _) => do
+    if setup.isModule && Lean.Compiler.compiler.postponeCompile.get setup.options.toOptions then
+      throw <| IO.userError s!"module {mod.name}: its C file is written by `leanir` (`compiler.postponeCompile`)"
+    let native := objects.contains mod.name || dynlibs.contains mod.name
+    if native then
+      -- Lake's object of a module on Linux: `Module.coExport` (the default `nativeFacets`, the C backend), compiled
+      -- with the toolchain's own include directory from the C file its `lean -c` wrote.
+      unless mod.backend matches .default | .c do
+        throw <| IO.userError s!"module {mod.name}: compiled with the LLVM backend"
+      unless (mod.nativeFacets true).map (·.name) == #[Module.oExportFacet] do
+        throw <| IO.userError s!"module {mod.name}: compiled with its library's own `nativeFacets`"
+      if mod.pkg.bootstrap then
+        throw <| IO.userError s!"module {mod.name}: compiled in a bootstrap package"
+    if dynlibs.contains mod.name then refuseLinked mod.lib
+    let object := if objects.contains mod.name then
+      toJson (#["-I", lean.includeDir.toString] ++ lean.ccFlags ++ mod.weakLeancArgs ++ mod.leancArgs ++ #["-DLEAN_EXPORTING"])
+    else Json.null
+    let dynlib := if dynlibs.contains mod.name then
+      Json.mkObj [("file", toJson s!"{mod.dynlibName}.{sharedLibExt}"), ("link", toJson (mod.weakLinkArgs ++ mod.linkArgs ++ linkFlags))]
+    else Json.null
+    return (mod.name.toString, Json.mkObj [
+      ("setup", toJson setup), ("depHash", toJson depHash), ("leanArgs", toJson (mod.weakLeanArgs ++ mod.leanArgs)),
+      ("object", object), ("dynlib", dynlib), ("libraries", toJson (charged.getD mod.name #[]))])
+  IO.FS.writeFile out (Json.mkObj [
+    ("cc", toJson lean.cc.toString), ("leanPath", toJson ws.leanPath.toString),
+    ("modules", Json.mkObj rows.toList), ("libraries", Json.mkObj libRows.toList)]).compress
+
 /-- Emit slim workspace metadata (packages, libraries, globs, target roots) to `out` so the Rust driver scans all
 module headers in parallel; when `nativesOut` is non-empty, read reached `PACKAGE LIBRARY` lines from stdin, build
 their native inputs inside the already-loaded workspace without a second resolver invocation, and immediately run a
@@ -904,6 +1046,8 @@ in the file OUT (`natives`);
 `leap-lake-options custom-targets TARGETS PREFIX`: run custom Lake targets listed in TARGETS (`customTargets`);
 `leap-lake-options stock MODULES OUT PREFIX GITHASH`: the modules the file MODULES lists whose `.olean` files are up to
 date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`);
+`leap-lake-options stock-native MODULES OUT PREFIX GITHASH`: how Lake's build of the modules the file MODULES lists runs
+their `lean` and their native work, for stock Lean of GITHASH, in the file OUT (`stockNative`);
 `leap-lake-options driver KIND OUT PREFIX`: the root package's test or lint driver, in the file OUT (`driver`);
 `leap-lake-options script PACKAGE NAME PREFIX ARG…`: package PACKAGE's script NAME run with the ARGs (`script`);
 `leap-lake-options update PREFIX PACKAGE…`: `lake update` of the PACKAGEs, or of all (`update`). PREFIX is the
@@ -918,12 +1062,15 @@ unsafe def runMain : List String → IO Unit
   | ["natives-check", libraries, out, installPath] => do nativesCheck (← loadWorkspaceHere installPath) libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
   | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
+  | ["stock-native", modules, out, installPath, githash] => do
+      stockNative (← loadWorkspaceHere installPath) modules out githash
   | ["driver", kind, out, installPath] => do driver (← loadWorkspaceHere installPath) kind out
   | "script" :: pkg :: name :: installPath :: args => do script (← loadWorkspaceForCLI installPath) pkg name args
   | "update" :: installPath :: packages => do update installPath packages
   | _ => throw <| IO.userError <|
       "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX`, " ++
-      "`custom-targets TARGETS PREFIX`, `stock MODULES OUT PREFIX GITHASH`, `driver KIND OUT PREFIX`, " ++
+      "`custom-targets TARGETS PREFIX`, `stock MODULES OUT PREFIX GITHASH`, " ++
+      "`stock-native MODULES OUT PREFIX GITHASH`, `driver KIND OUT PREFIX`, " ++
       "`script PACKAGE NAME PREFIX ARG…` or `update PREFIX PACKAGE…`"
 
 end Leap.LakeOptions
