@@ -2459,7 +2459,7 @@ impl<'a> Zygote<'a> {
         let out = &self.cx.out;
         let stripe_artifacts = self.stripe.artifacts();
         let stripe_dir = &self.stripe.dir;
-        let make_row = |&(k, ref hit): &(usize, PrecomputedHit)| -> Value {
+        let make_row = |&(k, ref hit): &(usize, PrecomputedHit)| -> (Value, std::path::PathBuf) {
             c.cache.fetch(&hit.entry.artifact, &stripe_artifacts);
             let is_stand_in = super::user_cache::stand_in(c.cache, &hit.entry);
             let m = &layout.names[k];
@@ -2477,15 +2477,18 @@ impl<'a> Zygote<'a> {
             });
             if hit.from_iface { row["ifaceHit"] = serde_json::json!(true); }
             if is_stand_in { row["olean"] = serde_json::json!(true); }
-            publish(stripe_dir, k, &row);
-            row
+            let staging = stage_publish(stripe_dir, k, &row);
+            (row, staging)
         };
-        let rows: Vec<Value> = if batch.len() >= 4 {
+        let staged: Vec<(Value, std::path::PathBuf)> = if batch.len() >= 4 {
             super::par::map(&batch, make_row)
         } else {
             batch.iter().map(make_row).collect()
         };
-        for ((k, hit), row) in batch.into_iter().zip(rows) {
+        // Rename staged checkpoints into place in strict topological `batch` order so an interruption
+        // can never leave a dependent module published before its imports in a resumable store.
+        for ((k, hit), (row, staging)) in batch.into_iter().zip(staged) {
+            commit_staged_publish(&self.stripe.dir, k, &staging);
             // A plan's build stands nothing in but the conversions of stock's `.olean` files the cache kept.
             self.needs_verify[k] = true;
             self.cached_from_user[k] = true;
@@ -2525,7 +2528,7 @@ impl<'a> Zygote<'a> {
             }
             if let Some(mut pre) = self.precomputed_hits.take() {
                 let mut queue: std::collections::VecDeque<usize> = ready.into_iter().collect();
-                let mut tentative_unpub: rustc_hash::FxHashMap<usize, usize> = Default::default();
+                let mut tentative_unpub: rustc_hash::FxHashMap<usize, u32> = Default::default();
                 let mut hits_batch: Vec<(usize, PrecomputedHit)> = Vec::new();
                 let mut misses: Vec<usize> = Vec::new();
                 let mut unevaluated: Vec<usize> = Vec::new();
@@ -2572,7 +2575,7 @@ impl<'a> Zygote<'a> {
                     self.ensure_source_paths(&unpub_selected);
                 }
                 let mut queue: std::collections::VecDeque<usize> = ready.into_iter().collect();
-                let mut tentative_unpub: rustc_hash::FxHashMap<usize, usize> = Default::default();
+                let mut tentative_unpub: rustc_hash::FxHashMap<usize, u32> = Default::default();
                 let mut tentative_art: rustc_hash::FxHashMap<usize, crate::artifact::Hash> = Default::default();
                 let mut tentative_digests: rustc_hash::FxHashMap<usize, super::interface::ModuleDigests> = Default::default();
                 let mut tentative_iface: rustc_hash::FxHashMap<usize, bool> = Default::default();
@@ -5092,17 +5095,22 @@ fn withdraw_stale_with(stripe: &Stripe, artifacts: &super::artifacts::Artifacts,
     let n = layout.names.len();
     let mut valid: Vec<Option<(crate::artifact::Hash, bool)>> = vec![None; n];
     let mut withdrawn = vec![false; n];
+    let mut published_failed = vec![false; n];
     // Why each withdrawn checkpoint is not this build's, by reason, and the first module of each reason.
     let mut reasons: std::collections::BTreeMap<&'static str, (usize, String)> = Default::default();
     let mut verify_buf: Option<Vec<u8>> = None;
     for k in layout.deps..n {
         if !selected[k] || !stripe.published(k) { continue; }
         let row = stripe.load(k, false).expect("a published module's checkpoint");
-        let Some(hex) = row["artifact"].as_str() else { continue };
+        let Some(hex) = row["artifact"].as_str() else {
+            published_failed[k] = true;
+            continue;
+        };
         let hash = crate::artifact::of_hex(hex).expect("an artifact hash");
         let manifest = artifacts.manifest_of(k, |j| valid[j]);
         let stale: Result<bool, &'static str> = match (&manifest, Artifact::open(&artifacts.dir, &hash)) {
             (Err(j), _) if withdrawn[*j] => Err("imports a module withdrawn"),
+            (Err(j), _) if !published_failed[*j] => Err("imports a module not published"),
             (_, Err(_)) => Err("no artifact in the store"),
             (manifest, Ok(artifact)) => {
                 let expected = artifacts.header(k, artifact.header.origin);
@@ -5138,22 +5146,33 @@ pub(super) const LANE_MEMORY: u64 = 1536 << 20;
 
 fn published(dir: &Path, k: usize) -> bool { dir.join(k.to_string()).join("status.json").is_file() }
 
-/// Publish module `k`'s status row in the checkpoints `dir`: staged under a name of this publisher's own, then renamed
-/// into place. A module another publisher made first keeps that checkpoint, and this one's is dropped.
-fn publish(dir: &Path, k: usize, row: &Value) {
+/// Stage module `k`'s status row into a unique hidden directory under `dir` without making it visible yet.
+fn stage_publish(dir: &Path, k: usize, row: &Value) -> PathBuf {
     static STAGED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let staging = dir.join(format!(".{k}.{}.{n}", std::process::id()));
     if staging.exists() { fs::remove_dir_all(&staging).expect("discard an incomplete checkpoint"); }
     fs::create_dir(&staging).expect("stage module checkpoint");
     fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
-    match fs::rename(&staging, dir.join(k.to_string())) {
+    staging
+}
+
+/// Atomically rename a staged checkpoint directory into `dir/k`, dropping it if another publisher won.
+fn commit_staged_publish(dir: &Path, k: usize, staging: &Path) {
+    match fs::rename(staging, dir.join(k.to_string())) {
         Ok(()) => {}
         Err(e) if matches!(e.kind(), std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::AlreadyExists) => {
-            fs::remove_dir_all(&staging).expect("drop a checkpoint published already");
+            fs::remove_dir_all(staging).expect("drop a checkpoint published already");
         }
         Err(e) => panic!("publish module checkpoint: {e}"),
     }
+}
+
+/// Publish module `k`'s status row in the checkpoints `dir`: staged under a name of this publisher's own, then renamed
+/// into place. A module another publisher made first keeps that checkpoint, and this one's is dropped.
+fn publish(dir: &Path, k: usize, row: &Value) {
+    let staging = stage_publish(dir, k, row);
+    commit_staged_publish(dir, k, &staging);
 }
 
 /// Once every lane of a build ended: publish `row(name)` for each selected module (by build index) that no lane
@@ -8273,8 +8292,8 @@ mod stand_in_validation_tests {
         let exact_a = super::super::user_cache::UserCache::key(&mk_a, &[]);
         let (trace_a, trans_a) = super::super::interface::compute_import_and_trans(true, std::iter::empty::<(super::super::interface::ImportEdge<'_>, super::super::interface::ModuleDigests)>());
         let ik_a = super::super::user_cache::UserCache::interface_key(&mk_a, true, &trace_a);
-        let sd_a_stale = super::super::interface::SelfDigests { pub_hash: [11; 32], meta_hash: [12; 32], all_hash: [13; 32] };
-        let sd_a_iface = super::super::interface::SelfDigests { pub_hash: [21; 32], meta_hash: [22; 32], all_hash: [23; 32] };
+        let sd_a_stale = super::super::interface::SelfDigests { pub_hash: [11; 32], kernel_pub_hash: [11; 32], meta_hash: [12; 32], all_hash: [13; 32] };
+        let sd_a_iface = super::super::interface::SelfDigests { pub_hash: [21; 32], kernel_pub_hash: [21; 32], meta_hash: [22; 32], all_hash: [23; 32] };
         let md_a_iface = super::super::interface::ModuleDigests { self_d: sd_a_iface, trans_d: trans_a };
 
         // Record stale exact entry for A (depends on `read_stale`), and a distinct valid interface entry for A.
@@ -8303,7 +8322,7 @@ mod stand_in_validation_tests {
             [(super::super::interface::ImportEdge { module: "A", public: true, all: false, meta: false }, md_a_iface)],
         );
         let ik_b = super::super::user_cache::UserCache::interface_key(&mk_b, true, &trace_b);
-        let sd_b = super::super::interface::SelfDigests { pub_hash: [31; 32], meta_hash: [32; 32], all_hash: [33; 32] };
+        let sd_b = super::super::interface::SelfDigests { pub_hash: [31; 32], kernel_pub_hash: [31; 32], meta_hash: [32; 32], all_hash: [33; 32] };
         let md_b = super::super::interface::ModuleDigests { self_d: sd_b, trans_d: trans_b };
         assert!(cache.record_with_interface(
             &mk_b, &ik_b, None, Some(sd_b), &art_b, "",
@@ -8317,7 +8336,7 @@ mod stand_in_validation_tests {
             [(super::super::interface::ImportEdge { module: "B", public: true, all: false, meta: false }, md_b)],
         );
         let ik_c = super::super::user_cache::UserCache::interface_key(&mk_c, true, &trace_c);
-        let sd_c = super::super::interface::SelfDigests { pub_hash: [41; 32], meta_hash: [42; 32], all_hash: [43; 32] };
+        let sd_c = super::super::interface::SelfDigests { pub_hash: [41; 32], kernel_pub_hash: [41; 32], meta_hash: [42; 32], all_hash: [43; 32] };
         assert!(cache.record_with_interface(
             &mk_c, &ik_c, None, Some(sd_c), &art_c, "",
             &[], &file_c, &ws, None, &build,
@@ -8345,6 +8364,70 @@ mod stand_in_validation_tests {
         assert!(hit_c.from_iface);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn withdraw_stale_withdraws_orphan_with_missing_import_but_preserves_published_failure() {
+        let root = std::env::temp_dir().join(format!("leap-withdraw-orphan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let ckpts = root.join("checkpoints");
+        let store = ckpts.join("artifacts");
+        fs::create_dir_all(&store).unwrap();
+        let stripe = Stripe::lane(ckpts.clone(), 0, 1);
+
+        let layout = Layout {
+            deps: 0,
+            dep_end: 0,
+            names: ["A", "B", "F", "G"].map(String::from).to_vec(),
+            imports: vec![vec![], vec![(0, "p".into())], vec![], vec![(2, "p".into())]],
+            stock: vec![0; 4],
+            files: vec![PathBuf::new(); 4],
+            module: vec![true; 4],
+            unbuildable: Default::default(),
+            sourceless: vec![false; 4],
+            oleans: vec![None; 4],
+        };
+        let set = super::super::deps::DependencySet {
+            dir: PathBuf::new(),
+            modules: vec![],
+            layers: None,
+            lossy_modules: vec![],
+            reader_lease: None,
+        };
+        let artifacts = super::super::artifacts::Artifacts::new(store.clone(), &set, &layout, vec![]);
+        let write_art = |k: usize, manifest: &[(String, crate::artifact::Hash, bool)]| {
+            let header = artifacts.header(k, crate::artifact::Origin::Built);
+            let m: Vec<crate::artifact::Import> = manifest
+                .iter()
+                .map(|(name, hash, stand_in)| crate::artifact::Import {
+                    module: name.clone(),
+                    hash: *hash,
+                    stand_in: *stand_in,
+                })
+                .collect();
+            let body = b"{}";
+            let sections: [(Section, &[u8]); 1] = [(Section::Module, body)];
+            crate::artifact::store(&store, &header, &m, &sections)
+                .expect("write test artifact")
+        };
+
+        // Case 1: B is published with a valid artifact, but its import A is absent (simulating interrupted publish).
+        let fake_a = [0xaa; 32];
+        let hash_b = write_art(1, &[("A".into(), fake_a, false)]);
+        stripe.publish(1, &serde_json::json!({"module": "B", "status": "built", "artifact": crate::artifact::hex(&hash_b)}));
+
+        // Case 2: F is a published failure (no artifact), and G imports F.
+        stripe.publish(2, &serde_json::json!({"module": "F", "status": "failed"}));
+        let fake_f = [0xff; 32];
+        let hash_g = write_art(3, &[("F".into(), fake_f, false)]);
+        stripe.publish(3, &serde_json::json!({"module": "G", "status": "built", "artifact": crate::artifact::hex(&hash_g)}));
+
+        withdraw_stale_with(&stripe, &artifacts, &layout, &[true, true, true, true]);
+        assert!(!stripe.published(1), "orphan B with absent import A must be withdrawn");
+        assert!(stripe.published(2), "published failure F must be preserved");
+        assert!(stripe.published(3), "checkpoint G importing published failure F must be preserved");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
 

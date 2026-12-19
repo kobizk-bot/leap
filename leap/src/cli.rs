@@ -2973,10 +2973,19 @@ fn publish_dir_preserving_old(src: &Path, dest: &Path) -> Result<(), String> {
 }
 
 /// Remove a retired build output directory, deleting large flat subdirectories (`artifacts/`,
-/// `lanes/checkpoints/`) in parallel without following symlinks before removing the root.
+/// `lanes/checkpoints/`) in parallel without following symlinks at the root, intermediate
+/// components, or leaf entries before removing the root.
 fn remove_dir_all_parallel(dir: &Path) {
+    let is_real_dir = |p: &Path| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_dir())
+    };
+    let Ok(meta) = std::fs::symlink_metadata(dir) else { return };
+    if !meta.file_type().is_dir() {
+        let _ = std::fs::remove_file(dir);
+        return;
+    }
     let clear_entries = |sub: &Path| {
-        if !std::fs::symlink_metadata(sub).is_ok_and(|m| m.file_type().is_dir()) {
+        if !is_real_dir(sub) {
             return;
         }
         let Ok(rd) = std::fs::read_dir(sub) else { return };
@@ -2995,7 +3004,10 @@ fn remove_dir_all_parallel(dir: &Path) {
         }
     };
     clear_entries(&dir.join("artifacts"));
-    clear_entries(&dir.join("lanes/checkpoints"));
+    let lanes = dir.join("lanes");
+    if is_real_dir(&lanes) {
+        clear_entries(&lanes.join("checkpoints"));
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -10384,6 +10396,40 @@ mod tests {
             "intact",
             "symlink target outside removed directory must remain untouched"
         );
+
+        // Intermediate ancestor symlink (`lanes -> ext_lanes`) with >= 16 checkpoint dirs.
+        let ext_lanes = root.join("ext-lanes");
+        let ext_ckpts = ext_lanes.join("checkpoints");
+        std::fs::create_dir_all(&ext_ckpts).unwrap();
+        for i in 0..20 {
+            let d = ext_ckpts.join(i.to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("status.json"), "{}\n").unwrap();
+        }
+        let target_lanes_link = root.join("old-build-lanes-link");
+        std::fs::create_dir_all(&target_lanes_link).unwrap();
+        std::os::unix::fs::symlink(&ext_lanes, target_lanes_link.join("lanes")).unwrap();
+        super::remove_dir_all_parallel(&target_lanes_link);
+        assert!(!target_lanes_link.exists());
+        assert_eq!(std::fs::read_dir(&ext_ckpts).unwrap().count(), 20, "external lanes/checkpoints must stay intact");
+
+        // Root symlink (`old-build-root-link -> ext_root`) with >= 16 artifacts and checkpoints.
+        let ext_root = root.join("ext-root");
+        std::fs::create_dir_all(ext_root.join("artifacts")).unwrap();
+        std::fs::create_dir_all(ext_root.join("lanes/checkpoints")).unwrap();
+        for i in 0..20 {
+            std::fs::write(ext_root.join("artifacts").join(format!("b{i}.oleap")), "y").unwrap();
+            let d = ext_root.join("lanes/checkpoints").join(i.to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("status.json"), "{}\n").unwrap();
+        }
+        let target_root_link = root.join("old-build-root-link");
+        std::os::unix::fs::symlink(&ext_root, &target_root_link).unwrap();
+        super::remove_dir_all_parallel(&target_root_link);
+        assert!(std::fs::symlink_metadata(&target_root_link).is_err(), "root symlink itself must be removed");
+        assert_eq!(std::fs::read_dir(ext_root.join("artifacts")).unwrap().count(), 20, "external root artifacts must stay intact");
+        assert_eq!(std::fs::read_dir(ext_root.join("lanes/checkpoints")).unwrap().count(), 20, "external root checkpoints must stay intact");
+
         let _ = std::fs::remove_dir_all(&root);
     }
 
