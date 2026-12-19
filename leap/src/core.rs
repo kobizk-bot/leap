@@ -477,6 +477,11 @@ pub trait Core: 'static {
     fn delayed_wb_epoch(&self) -> u64;
     fn has_delayed_writebacks(&self) -> bool;
     fn is_delayed_written_back(&self, mid: u32) -> bool;
+    fn delayed_wb_ancestor(&self, mid: u32, e: Expr) -> Option<u64>;
+    fn overwrite_epoch(&self) -> u64;
+    fn compressed_from_epoch(&self, mid: u32, e: Expr) -> Option<u64>;
+    fn assigned_at(&self, mid: u32) -> u64;
+    fn lassigned_at(&self, u: u32) -> u64;
     /// Unique identifier for the current trail state (invariant under path compression).
     fn state_id(&self) -> u64;
     /// Monotonic counter incremented whenever assignments or declarations are undone or overwritten.
@@ -1745,6 +1750,21 @@ impl Core for Meta {
     }
     fn is_delayed_written_back(&self, mid: u32) -> bool {
         Meta::is_delayed_written_back(self, mid)
+    }
+    fn delayed_wb_ancestor(&self, mid: u32, e: Expr) -> Option<u64> {
+        Meta::delayed_wb_ancestor(self, mid, e)
+    }
+    fn overwrite_epoch(&self) -> u64 {
+        Meta::overwrite_epoch(self)
+    }
+    fn compressed_from_epoch(&self, mid: u32, e: Expr) -> Option<u64> {
+        Meta::compressed_from_epoch(self, mid, e)
+    }
+    fn assigned_at(&self, mid: u32) -> u64 {
+        Meta::assigned_at(self, mid)
+    }
+    fn lassigned_at(&self, u: u32) -> u64 {
+        Meta::lassigned_at(self, u)
     }
     fn state_id(&self) -> u64 {
         Meta::state_id(self)

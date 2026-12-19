@@ -302,7 +302,17 @@ impl BranchContext {
             .map(|l| l.map(|i| levels[i as usize]))
             .collect();
         m.assign_epoch += 1;
-        m.last_lassign_change = m.assign_epoch;
+        m.delayed_wb_epoch += 1;
+        m.last_lassign_change = m.imv_epoch();
+        m.delayed_wb_prev.clear();
+        m.wb_prev_undo.clear();
+        m.overwrite_epoch += 1;
+        m.compressed_from.clear();
+        let ep = m.assign_epoch;
+        m.massign_epoch = (0..m.massign.len())
+            .map(|i| if m.massign[i].is_some() || m.dassign.contains_key(&(i as u32)) { ep } else { 0 })
+            .collect();
+        m.lassign_epoch = m.lassign.iter().map(|l| if l.is_some() { ep } else { 0 }).collect();
         if m.st.fvar_alias != self.fvar_alias {
             m.st.fvar_alias_ver = m.st.fvar_alias_ver.wrapping_add(1);
         }
