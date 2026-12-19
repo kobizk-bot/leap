@@ -571,7 +571,7 @@ impl Meta {
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
             if self.restore_view_only {
-                self.local.base = self.info.instances.len();
+                self.prepare_instance_indexes();
             } else {
                 for index in first..self.info.instances.len() {
                     self.index_instance_registration(index as u32);
@@ -847,7 +847,7 @@ impl Meta {
         self.import_revision = Some((self.env.revision(), self.env.len()));
         self.loaded = Some(modules.loaded(m));
         self.clear_local_instance_suffix();
-        self.local.base = self.info.instances.len();
+        self.prepare_instance_indexes();
         self.inst_trie = Default::default();
         self.environment_generation += 1;
         self.visible_constants = Some(visible.clone());
@@ -898,7 +898,7 @@ impl Meta {
         self.lasting.begin_module();
         self.import_revision = Some((self.env.revision(), self.env.len()));
         self.clear_local_instance_suffix();
-        self.local.base = self.info.instances.len();
+        self.prepare_instance_indexes();
         self.inst_trie = Default::default();
         self.environment_generation += 1;
         self.restore_view_only = true;
@@ -1361,11 +1361,16 @@ mod tests {
             scope: None,
             keys: vec!["const:Base.C:0".into()],
         });
-        // `warm_restored_keyed_decodes` freezes an imported realization environment right after restore;
-        // `local.base` must stay synced with `info.instances.len()` so `clone_module_view` does not
-        // truncate registered instances below `info.instance_records`.
+        // Consecutive restore without an intervening `enter_module` (`warm_restored_keyed_decodes`):
+        // `prepare_instance_indexes` must keep `local.base`, `xcache` prefixes, and `xcands.lparams`
+        // synced so `clone_module_view` does not truncate and `fork_realization` can look up instances.
         assert_eq!(meta.local.base, meta.info.instances.len());
-        let _ = meta.realization_environment(true);
+        meta.enter_module_for_restore(user_m, true);
+        let env = meta.realization_environment(true);
+        let mut inner = meta.fork_realization(&env);
+        assert_eq!(inner.info.instances.len(), meta.info.instances.len());
+        assert_eq!(inner.get_instances(cls_ty).unwrap().len(), 2);
+        meta.restore_realization(inner);
 
         // 4. Next elaboration rebuilds `inst_trie` cleanly and sees both installed instances.
         meta.enter_module(user_m);
