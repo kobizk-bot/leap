@@ -14,7 +14,8 @@
 #   core-tests    Lean core, the Lean tests and the unit tests (bench/gate/shard-core-tests.sh), judged by verdict.py
 #   projects      CompPoly's, CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh), judged by verdict.py
 #   cli           the CLI smoke test and the paired performance comparison with BASE (bench/gate/shard-cli.sh,
-#                 bench/gate/pr-performance.py)
+#                 bench/gate/pr-performance.py); a success that says so when BASE and the merge need different
+#                 toolchain data, which leaves them nothing to compare
 set -uo pipefail
 command=$1 job=$2
 scratch=$HOME/code/leap-scratch
@@ -103,7 +104,8 @@ run() {
       inputs
       (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
         result failure "Native library link failed (native.sh)"
-      bash bench/gate/shard-cli.sh "$out"
+      bash bench/gate/shard-cli.sh "$out" || status=$?
+      [ "$status" != 2 ] || result success "not comparable: the base and the merge need different toolchain data (LeapMeta or Lean core changed)"
       [ -s "$out/samples.json" ] || result error "CLI build or measurement failed before all four pairs completed"
       python3 -B bench/gate/pr-performance.py report "$out" "$BASE" "$(git rev-parse HEAD)" ||
         result error "The performance report failed"
