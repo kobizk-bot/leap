@@ -455,6 +455,8 @@ fn empty_simp_base(s: Ref<'_, lean::MetaSimpTheorems>) -> bool {
     let names = s.lemma_names();
     phm_empty(s.to_unfold())
         && phm_empty(s.erased())
+        && phm_empty(s.pre())
+        && phm_empty(s.post())
         && phm_empty(names.added())
         && phm_empty(names.imported().foreign())
         && names.imported().owned_keys().iter().all(|keys| keys.is_empty())
@@ -2458,6 +2460,17 @@ mod tests {
         let slots = mk(Obj::array_of([Obj::empty(), Obj::empty()].into_iter()), empty());
         assert!(empty_simp_base(slots.borrow()));
         assert_eq!(closest(&[(Obj::of_str("blank"), blank.clone())], slots.borrow()), None);
+        // An extension can populate the lookup trees independently of the name table.
+        let root = || {
+            let t = Obj::<DiscrTrie<lean::MetaSimpTheorem>>::node(Obj::empty(), Obj::empty());
+            Obj::collision(Obj::array_of([key("theorem")].into_iter()), Obj::array_of([t].into_iter()))
+        };
+        let mut pre = slots.clone().into_mut();
+        pre.set_pre(root());
+        assert!(!empty_simp_base(pre.get()));
+        let mut post = slots.clone().into_mut();
+        post.set_post(root());
+        assert!(!empty_simp_base(post.get()));
         let mut local = slots.clone().into_mut();
         local.set_to_unfold(node(&[1]));
         assert!(!empty_simp_base(local.get()));
