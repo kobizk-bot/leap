@@ -1,16 +1,17 @@
-//! The release server's cache of workspaces' dependency builds: an archive of the user's cache entries
-//! (`build::user_cache`: each module's index entry and its artifact) of the modules of a workspace's other packages,
-//! as a build of them over the toolchain's base set makes them, published at `URL/FORMAT/KEY.tar.zst` with its SHA-256 in
-//! `KEY.tar.zst.sha256`. FORMAT is the artifact format (`artifact::toolchain`); KEY ([`key`]) names a dependency
-//! package at its revision with the packages its own manifest pins, as the workspace's manifests give them before
-//! anything is built, and the binary's build identity and base set: an archive of Mathlib's serves every workspace on
-//! that Mathlib, whatever it imports of it. What it holds is checked module by module: the user's cache takes a module's
-//! entry only under the module's own key (`build::user_cache`), so a module of other content builds from source. A
-//! module's index entry is under a key of the binary that built it, so an archive serves the binary of that identity:
-//! the one a release's install has. `LEAP_CACHE_URL` names the server's directory of the binary's Lean version, by default
-//! [`DEFAULT_URL`]'s. The archive holds each artifact's prefix up to its first theorem-proof node with its record
-//! (`partial/HASH.json`, [`super::partial`]); the rest of each artifact is in `KEY.deferred` beside it, in independent
-//! zstd frames of [`FRAME`] artifacts each, which a reader that needs a deferred part fetches by range.
+//! The release server's cache of workspaces' dependency builds: the user's cache entries (`build::user_cache`: each
+//! module's index entry and its artifact) of the modules of a workspace's other packages, as a build of them over the
+//! toolchain's base set makes them. FORMAT is the artifact format (`artifact::toolchain`). A package's build by a binary is
+//! its manifest, `URL/FORMAT/manifests/KEY.json.zst` ([`Manifest`]): KEY ([`key`]) names the package at its revision
+//! with the packages its own manifest pins, as the workspace's manifests give them before anything is built, and the
+//! binary's build identity and base set, so that a manifest serves the binary that built it, and every workspace on that
+//! revision whatever it imports of it. The manifest holds the package's index entries, which are under keys of that binary,
+//! and names its packs, `URL/FORMAT/packs/ID.tar.zst`, which hold its artifacts and are named by their content (ID, their
+//! SHA-256): a binary that builds the same artifacts publishes only its manifest. What a manifest brings is checked module by
+//! module: the user's cache takes a module's entry only under the module's own key (`build::user_cache`), so a module of
+//! other content builds from source. `LEAP_CACHE_URL` names the server's directory of the binary's Lean version, by
+//! default [`DEFAULT_URL`]'s. A pack holds each artifact's prefix up to its first theorem-proof node with its record
+//! (`partial/HASH.json`, [`super::partial`]); the rest of each artifact is in `ID.deferred` beside the pack, in
+//! independent zstd frames of [`FRAME`] artifacts each, which a reader that needs a deferred part fetches by range.
 use crate::artifact::Hash;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -18,15 +19,15 @@ use std::path::{Path, PathBuf};
 /// The release server's cache of the binary's Lean version: `https://leap.mitscha-baude.at/cache/LEAN`.
 pub(crate) const DEFAULT_URL: &str = concat!("https://leap.mitscha-baude.at/cache/", env!("LEAN_VERSION"));
 
-/// What an archive's record names as the deferred pack: the one beside the archive, whose URL `get` gives it.
+/// What a pack's record names as the deferred pack: the one beside the pack, whose URL `get` gives it.
 const DEFERRED: &str = "beside";
 
 /// How many artifacts' deferred suffixes a frame of the deferred pack holds: a reader that needs one fetches its frame.
 const FRAME: usize = 16;
 
-/// The zstd window of an archive and of its deferred pack's frames (`--long=23`): a decoder takes up to 8 MiB for it, which
-/// `leap cache get` holds while the archive streams in and `leap cache get --full` once per frame it decodes. Mathlib's
-/// archive is about 3% larger than with a 128 MiB window, whose decoder would hold about 120 MiB more.
+/// The zstd window of a pack and of its deferred pack's frames (`--long=23`): a decoder takes up to 8 MiB for it, which
+/// `leap cache get` holds while a pack streams in and `leap cache get --full` once per frame it decodes. Mathlib's
+/// pack is about 3% larger than with a 128 MiB window, whose decoder would hold about 120 MiB more.
 pub(super) const WINDOW_LOG: u32 = 23;
 
 /// The server's directory of the binary's Lean version: `LEAP_CACHE_URL`, else [`DEFAULT_URL`].
@@ -34,7 +35,7 @@ pub(crate) fn url() -> String {
     std::env::var("LEAP_CACHE_URL").unwrap_or_else(|_| DEFAULT_URL.to_string()).trim_end_matches('/').to_string()
 }
 
-/// How long a server's answer that it has no archive of a key stands.
+/// How long a server's answer that it has no manifest of a key stands.
 const MISSING_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// The key of package `package` at revision `rev`, whose own manifest pins the packages `pinned` (name and revision),
@@ -44,7 +45,7 @@ pub(crate) fn key(base: &Hash, package: &str, rev: &str, pinned: &[(String, Stri
 }
 
 /// [`key`] for the binary of build identity `build_id`, which release/cache-key.py computes too: the release server
-/// checks an archive's key with it, from the release's metadata (`leap-elab cache-identity`).
+/// checks a manifest's key with it, from the release's metadata (`leap-elab cache-identity`).
 fn key_of(build_id: &str, base: &Hash, package: &str, rev: &str, pinned: &[(String, String)]) -> Hash {
     let mut h = blake3::Hasher::new_derive_key("leap dependency cache v1");
     h.update(build_id.as_bytes());
@@ -68,16 +69,32 @@ pub(crate) fn pinned(manifest: &str) -> Result<Vec<(String, String)>, String> {
     }).collect())
 }
 
-/// The archive's path on the server and in a published directory: `FORMAT/KEY.tar.zst`.
-pub(crate) fn deferred_path(key: &Hash) -> String {
-    format!("{}/{}.deferred", crate::artifact::hex(&crate::artifact::toolchain()), crate::artifact::hex(key))
+/// The path on the server and in a published directory of the manifest of `key`: `FORMAT/manifests/KEY.json.zst`.
+pub(crate) fn manifest_path(key: &Hash) -> String {
+    format!("{}/manifests/{}.json.zst", crate::artifact::hex(&crate::artifact::toolchain()), crate::artifact::hex(key))
 }
 
-pub(crate) fn archive_path(key: &Hash) -> String {
-    format!("{}/{}.tar.zst", crate::artifact::hex(&crate::artifact::toolchain()), crate::artifact::hex(key))
+/// The path of the pack `id` (its SHA-256 in hex): `FORMAT/packs/ID.tar.zst`.
+fn pack_path(id: &str) -> String {
+    format!("{}/packs/{id}.tar.zst", crate::artifact::hex(&crate::artifact::toolchain()))
 }
 
-/// The artifacts the server's archive of `key` brought into the user's cache `cache`, which a `get` unpacked
+/// The path of the deferred pack of the pack `id`, beside it: `FORMAT/packs/ID.deferred`.
+fn deferred_path(id: &str) -> String {
+    format!("{}/packs/{id}.deferred", crate::artifact::hex(&crate::artifact::toolchain()))
+}
+
+/// A package's build by a binary, in the server's cache: the packs that hold its artifacts, by ID; its index entries,
+/// by key in hex; and, of the package whose closure a workspace's dependency set is, the pack of what that binary's
+/// build derived from the set (its snapshot, kernel image and startup caches).
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+pub(crate) struct Manifest {
+    pub packs: Vec<String>,
+    pub index: std::collections::BTreeMap<String, serde_json::Value>,
+    pub derived: Option<String>,
+}
+
+/// The artifacts the server's manifest of `key` brought into the user's cache `cache`, which a `get` unpacked
 /// (`downloads/KEY`): none when it did not.
 pub(crate) fn admitted(cache: &Path, key: &Hash) -> Result<Vec<Hash>, String> {
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
@@ -91,34 +108,36 @@ pub(crate) fn admitted(cache: &Path, key: &Hash) -> Result<Vec<Hash>, String> {
 
 /// What a download did.
 pub(crate) enum Got {
-    /// The server's archive, unpacked into the user's cache: its compressed size and the modules it held.
+    /// The server's manifest and packs, unpacked into the user's cache: the packs' compressed size and the modules they held.
     Unpacked { bytes: u64, modules: usize },
-    /// The user's cache holds the archive already: an earlier `get` unpacked it (`downloads/KEY` in the cache).
+    /// The user's cache holds the manifest's build already: an earlier `get` unpacked it (`downloads/KEY` in the cache).
     Had,
-    /// The server has no archive of the key.
+    /// The server has no manifest of the key.
     Missing,
 }
 
-/// The server's archive of `key`, verified against its SHA-256 and unpacked into the user's cache `cache`
-/// (`~/.cache/leap`): each file written beside its place and renamed into it, a file the cache already has kept. Once
-/// unpacked, `downloads/KEY` in the cache records it, and a later `get` of the key downloads nothing. A server without
-/// the archive is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`). With `progress`, curl's progress bar
-/// on standard error when it is a terminal: for one of the downloads that run at once, whose bars would overwrite each other.
+/// The server's manifest of `key` and its packs, each checked against its SHA-256, staged beside the user's cache `cache`
+/// (`~/.cache/leap`) for its admission ([`Staged`]), which writes each file beside its place and renames it into it, a
+/// file the cache already has kept. With `derived`, also the pack of what the build derived from the dependency set
+/// ([`Manifest::derived`]). Once admitted, `downloads/KEY` in the cache records it, and a later `get` of the key
+/// downloads nothing. A server without the manifest is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`).
+/// With `progress`, curl's progress bar on standard error when it is a terminal: for one of the downloads that run at
+/// once, whose bars would overwrite each other.
 pub(crate) fn download(key: &Hash, cache: &Path, derived: bool, progress: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
     download_from(&url(), key, cache, derived, progress, downloading)
 }
 
 /// What [`download`] found.
 pub(crate) enum Fetched {
-    /// The server's archive, checked and staged ([`Staged::admit_artifacts`], [`Staged::admit`]).
+    /// The server's manifest and packs, checked and staged ([`Staged::admit_artifacts`], [`Staged::admit`]).
     Staged(Staged),
-    /// The user's cache holds the archive already.
+    /// The user's cache holds the manifest's build already.
     Had,
-    /// The server has no archive of the key.
+    /// The server has no manifest of the key.
     Missing,
 }
 
-/// An artifact of a staged archive, checked against its hash: of the module its header names, a prefix with its record
+/// An artifact of a staged pack, checked against its hash: of the module its header names, a prefix with its record
 /// ([`super::partial`]) or whole.
 struct StagedArtifact {
     rel: PathBuf,
@@ -127,7 +146,7 @@ struct StagedArtifact {
     record: Option<super::partial::Record>,
 }
 
-/// A downloaded archive, checked against its SHA-256, its artifacts against their hashes and its index entries for
+/// A downloaded manifest with its packs, each checked against its SHA-256, its artifacts against their hashes and its index entries for
 /// their form, beside the user's cache, not yet in it: its artifacts enter first ([`Staged::admit_artifacts`]), then its
 /// index entries and derived files ([`Staged::admit`]).
 pub(crate) struct Staged {
@@ -142,26 +161,26 @@ pub(crate) struct Staged {
 }
 
 impl Staged {
-    /// The directory of the archive's index entries, which [`super::user_cache::UserCache::with_staged`] reads.
+    /// The directory of the manifest's index entries, which [`super::user_cache::UserCache::with_staged`] reads.
     pub(crate) fn index(&self) -> PathBuf {
         self.staging.join("files/index")
     }
 
-    /// The keys of the archive's index entries.
+    /// The keys of the manifest's index entries.
     pub(crate) fn index_keys(&self) -> Vec<Hash> {
         self.files.iter().filter_map(|rel| rel.strip_prefix("index").ok())
             .map(|name| crate::artifact::of_hex(name.to_str().expect("an index entry named by its key")).expect("an index entry named by its key"))
             .collect()
     }
 
-    /// The modules of the archive's artifacts, as their headers, which their hashes bind, name them.
+    /// The modules of the packs' artifacts, as their headers, which their hashes bind, name them.
     pub(crate) fn modules(&self) -> impl Iterator<Item = &str> {
         self.artifacts.iter().map(|a| a.module.as_str())
     }
 
-    /// Admit the archive's artifacts into the user's cache `cache`, which content-addresses them: refused whole, none
-    /// entering, when one is of a module that `owns` does not hold, its caller's of the archive's package. The cache
-    /// takes an artifact's prefix with its record, which it checks no further than its hash binds it, from the archive of
+    /// Admit the packs' artifacts into the user's cache `cache`, which content-addresses them: refused whole, none
+    /// entering, when one is of a module that `owns` does not hold, its caller's of the manifest's package. The cache
+    /// takes an artifact's prefix with its record, which it checks no further than its hash binds it, from the manifest of
     /// the artifact's own package alone.
     pub(crate) fn admit_artifacts(&mut self, cache: &Path, owns: impl Fn(&str) -> bool) -> Result<(), String> {
         if let Some(a) = self.artifacts.iter().find(|a| !owns(&a.module)) {
@@ -172,16 +191,16 @@ impl Staged {
         Ok(())
     }
 
-    /// Admit the archive's index entries and derived files into the user's cache `cache`, its artifacts there
+    /// Admit the manifest's index entries and derived files into the user's cache `cache`, its artifacts there
     /// ([`Staged::admit_artifacts`]), and record it: refused whole when it has an index entry under a key outside
     /// `keys`, which its caller computed for the package's own modules.
     pub(crate) fn admit(self, cache: &Path, keys: &std::collections::HashSet<Hash>) -> Result<Got, String> {
-        assert!(self.artifacts_admitted, "an archive's artifacts admitted before its entries");
+        assert!(self.artifacts_admitted, "a manifest's artifacts admitted before its entries");
         if let Some(key) = self.index_keys().iter().find(|k| !keys.contains(*k)) {
             return Err(format!("{}: an index entry under {}, not a key of the package's own modules", self.url, crate::artifact::hex(key)));
         }
         admit_entries(&self.files, &self.url, &self.staging.join("files"), cache, self.derived)?;
-        // The marker names the archive and the artifacts it brought, which `get --full` completes.
+        // The marker names the manifest and the artifacts it brought, which `get --full` completes.
         let artifacts: String = self.files.iter().filter_map(|rel| rel.strip_prefix("artifacts").ok()?.to_str()?.strip_suffix(".oleap"))
             .map(|hash| format!("{hash}\n")).collect();
         // Written whole beside it and renamed into place: a marker read is never one being written.
@@ -198,15 +217,14 @@ impl Drop for Staged {
     }
 }
 
-/// Whether `cache` has the archive of `key` unpacked.
+/// Whether `cache` has the manifest of `key` unpacked.
 pub(crate) fn had(key: &Hash, cache: &Path) -> bool {
     cache.join("downloads").join(crate::artifact::hex(key)).exists()
 }
 
-/// [`get`] from the server directory `server`.
+/// [`download`] from the server directory `server`.
 fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, progress: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
-    let url = format!("{server}/{}", archive_path(key));
-    let deferred_url = format!("{server}/{}", deferred_path(key));
+    let url = format!("{server}/{}", manifest_path(key));
     if had(key, cache) { return Ok(Fetched::Had); }
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
     let missing = marker.with_extension("missing");
@@ -217,60 +235,41 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, progress
     let staging = tempdir(cache, "download")?;
     leap_sys::process::remove_dir_at_exit(staging.clone());
     let result = (|| {
-        // The SHA-256 first, small: an archive the server lacks is known before anything large downloads.
-        let sum = staging.join("archive.sha256");
-        if !fetch(&format!("{url}.sha256"), &sum, false)? {
+        // The manifest first, small: a package the server lacks is known before anything large downloads.
+        let compressed = staging.join("manifest.json.zst");
+        if !fetch(&url, &compressed, false)? {
             std::fs::write(&missing, format!("{url}\n")).map_err(|e| format!("{}: {e}", missing.display()))?;
             return Ok(None);
         }
-        let expected = std::fs::read_to_string(&sum).map_err(|e| format!("{}: {e}", sum.display()))?;
-        let expected = expected.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        let file = std::fs::File::open(&compressed).map_err(|e| format!("{}: {e}", compressed.display()))?;
+        let manifest: Manifest = serde_json::from_reader(zstd::stream::read::Decoder::new(file).map_err(|e| format!("{url}: {e}"))?)
+            .map_err(|e| format!("{url}: {e}"))?;
         downloading();
-        // The archive streams from curl through the SHA-256 into the decoder and the untar, so that it is unpacked when it
-        // has arrived. Its files enter the cache only after the whole archive matched its SHA-256.
-        let mut curl = std::process::Command::new("curl");
-        let progress = progress && std::io::IsTerminal::is_terminal(&std::io::stderr());
-        let curl_err = staging.join("curl.err");
-        // curl retries a server's transient error (HTTP 408, 429, 5xx), which comes before any of the archive's bytes; a
-        // retry after some had been written would fail the SHA-256.
-        curl.args([if progress { "--progress-bar" } else { "--silent" }, "--show-error", "--location", "--fail", "--retry", "2", "--output", "-"])
-            .arg(&url)
-            .stdout(std::process::Stdio::piped());
-        leap_sys::process::die_with_parent_cmd(&mut curl);
-        if progress {
-            curl.stderr(std::process::Stdio::inherit());
-        } else {
-            curl.stderr(std::fs::File::create(&curl_err).map_err(|e| format!("{}: {e}", curl_err.display()))?);
+        let files_dir = staging.join("files");
+        let mut files = Vec::new();
+        let mut artifacts = Vec::new();
+        let mut bytes = 0;
+        // Of the package whose closure the workspace's set is, also the pack of what the build derived from the set.
+        let derived_pack = manifest.derived.iter().filter(|_| derived);
+        for id in manifest.packs.iter().chain(derived_pack) {
+            if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+                return Err(format!("{url}: a pack not named by a SHA-256: {id}"));
+            }
+            let pack_url = format!("{server}/{}", pack_path(id));
+            let (pack_files, pack_bytes) = stream_pack(&pack_url, id, &staging, progress)?;
+            artifacts.extend(check_artifacts(&pack_files, &pack_url, &files_dir, &format!("{server}/{}", deferred_path(id)))?);
+            files.extend(pack_files);
+            bytes += pack_bytes;
         }
-        let mut child = curl.spawn().map_err(|e| format!("curl: {e}"))?;
-        let mut reader = Hashing::new(std::io::BufReader::with_capacity(1 << 20, child.stdout.take().expect("curl's output")));
-        let curl_failed = |status: std::process::ExitStatus| {
-            let err = std::fs::read_to_string(&curl_err).unwrap_or_default();
-            match err.trim() {
-                "" => format!("{url}: curl {status}"),
-                err => format!("{url}: {err} ({status})"),
-            }
-        };
-        let files = match extract(&mut reader, &url, &staging.join("files")) {
-            Ok(files) => files,
-            Err(e) => {
-                // A curl that failed itself (a server error, a dropped connection) ended the stream early: its error is
-                // the cause. One still running is stopped before its output closes, so that it does not fail writing.
-                let _ = child.kill();
-                drop(reader);
-                let status = child.wait().map_err(|e| format!("curl: {e}"))?;
-                return Err(if status.code().is_some_and(|c| c != 0) { curl_failed(status) } else { e });
-            }
-        };
-        // The rest of the stream, which the untar did not need, still counts for the SHA-256.
-        let drained = std::io::copy(&mut reader, &mut std::io::sink());
-        let status = child.wait().map_err(|e| format!("curl: {e}"))?;
-        if !status.success() { return Err(curl_failed(status)); }
-        drained.map_err(|e| format!("{url}: {e}"))?;
-        let (actual, bytes) = reader.finish();
-        if actual != expected { return Err(format!("{url}: SHA-256 {actual}, the server's {expected}")); }
-        let artifacts = check_artifacts(&files, &url, &staging.join("files"), &deferred_url)?;
-        check_entries(&files, &url, &staging.join("files"))?;
+        // The index entries, which the manifest holds.
+        for (name, entry) in &manifest.index {
+            let rel = Path::new("index").join(name);
+            let to = files_dir.join(&rel);
+            std::fs::create_dir_all(to.parent().expect("the index's directory")).map_err(|e| format!("{}: {e}", to.display()))?;
+            std::fs::write(&to, serde_json::to_vec(entry).expect("an index entry")).map_err(|e| format!("{}: {e}", to.display()))?;
+            files.push(rel);
+        }
+        check_entries(&files, &url, &files_dir)?;
         Ok(Some((files, artifacts, bytes)))
     })();
     match result {
@@ -285,6 +284,55 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: bool, progress
             Err(e)
         }
     }
+}
+
+/// The pack `id` at `url`, unpacked into `staging`'s `files` as it streams in and checked against its SHA-256, which `id`
+/// is: its files and its size. With `progress`, curl's progress bar on standard error when it is a terminal.
+fn stream_pack(url: &str, id: &str, staging: &Path, progress: bool) -> Result<(Vec<PathBuf>, u64), String> {
+    let mut curl = std::process::Command::new("curl");
+    let progress = progress && std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let curl_err = staging.join(format!("curl-{id}.err"));
+    // curl retries a server's transient error (HTTP 408, 429, 5xx), which comes before any of the pack's bytes; a retry
+    // after some had been written would fail the SHA-256.
+    curl.args([if progress { "--progress-bar" } else { "--silent" }, "--show-error", "--location", "--fail", "--retry", "2", "--output", "-"])
+        .arg(url)
+        .stdout(std::process::Stdio::piped());
+    leap_sys::process::die_with_parent_cmd(&mut curl);
+    if progress {
+        curl.stderr(std::process::Stdio::inherit());
+    } else {
+        curl.stderr(std::fs::File::create(&curl_err).map_err(|e| format!("{}: {e}", curl_err.display()))?);
+    }
+    let mut child = curl.spawn().map_err(|e| format!("curl: {e}"))?;
+    let mut reader = Hashing::new(std::io::BufReader::with_capacity(1 << 20, child.stdout.take().expect("curl's output")));
+    let curl_failed = |status: std::process::ExitStatus| {
+        let err = std::fs::read_to_string(&curl_err).unwrap_or_default();
+        match err.trim() {
+            "" => format!("{url}: curl {status}"),
+            err => format!("{url}: {err} ({status})"),
+        }
+    };
+    // The pack streams from curl through the SHA-256 into the decoder and the untar, so that it is unpacked when it has
+    // arrived. Its files enter the cache only after the whole pack matched its SHA-256.
+    let files = match extract(&mut reader, url, &staging.join("files")) {
+        Ok(files) => files,
+        Err(e) => {
+            // A curl that failed itself (a server error, a dropped connection) ended the stream early: its error is the
+            // cause. One still running is stopped before its output closes, so that it does not fail writing.
+            let _ = child.kill();
+            drop(reader);
+            let status = child.wait().map_err(|e| format!("curl: {e}"))?;
+            return Err(if status.code().is_some_and(|c| c != 0) { curl_failed(status) } else { e });
+        }
+    };
+    // The rest of the stream, which the untar did not need, still counts for the SHA-256.
+    let drained = std::io::copy(&mut reader, &mut std::io::sink());
+    let status = child.wait().map_err(|e| format!("curl: {e}"))?;
+    if !status.success() { return Err(curl_failed(status)); }
+    drained.map_err(|e| format!("{url}: {e}"))?;
+    let (actual, bytes) = reader.finish();
+    if actual != id { return Err(format!("{url}: SHA-256 {actual}, not the pack's")); }
+    Ok((files, bytes))
 }
 
 /// `url` into `to` with curl: false when the server has none (404). With `progress`, curl's progress bar on standard
@@ -346,9 +394,9 @@ fn sha256(file: &Path) -> Result<String, String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// The zstd-compressed tar archive `archive` (named `what` in errors) unpacked into `staging`: its files' paths. An archive
-/// holds regular files: `artifacts/NAME` and `index/NAME`, and under `snapshots/NAME/` and `startup/NAME/` what a build
-/// derived from the set ([`derived_files`]).
+/// The zstd-compressed tar archive of a pack, `archive` (named `what` in errors), unpacked into `staging`: its files'
+/// paths. A pack holds regular files: `artifacts/NAME` and `partial/NAME`, or under `snapshots/NAME/` and `startup/NAME/`
+/// what a build derived from the set ([`derived_files`]).
 fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf>, String> {
     let mut decoder = zstd::stream::read::Decoder::new(archive).map_err(|e| format!("{what}: {e}"))?;
     decoder.window_log_max(WINDOW_LOG).map_err(|e| format!("{what}: {e}"))?;
@@ -360,7 +408,7 @@ fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf
         let depth = rel.components().count();
         let safe = rel.components().all(|c| matches!(c, std::path::Component::Normal(_)))
             && match rel.components().next().map(|c| c.as_os_str()) {
-                Some(d) if d == "artifacts" || d == "index" || d == "partial" => depth == 2,
+                Some(d) if d == "artifacts" || d == "partial" => depth == 2,
                 Some(d) if d == "snapshots" || d == "startup" => depth >= 3,
                 _ => false,
             };
@@ -375,9 +423,9 @@ fn extract(archive: impl Read, what: &str, staging: &Path) -> Result<Vec<PathBuf
     Ok(files)
 }
 
-/// The artifacts among the files `files` an archive (named `what` in errors) unpacked into `staging`, each checked
+/// The artifacts among the files `files` a pack (named `what` in errors) unpacked into `staging`, each checked
 /// against its hash, a prefix against its hash and its record, whose deferred pack becomes `deferred_url`'s, the one
-/// this archive came with. Each is checked while its bytes are fresh: the sets made from the store take its artifacts as
+/// beside this pack. Each is checked while its bytes are fresh: the sets made from the store take its artifacts as
 /// they are ([`super::deps::DependencySet::write`]).
 fn check_artifacts(files: &[PathBuf], what: &str, staging: &Path, deferred_url: &str) -> Result<Vec<StagedArtifact>, String> {
     let artifacts = staging.join("artifacts");
@@ -400,7 +448,7 @@ fn check_artifacts(files: &[PathBuf], what: &str, staging: &Path, deferred_url: 
     Ok(checked.into_iter().collect::<Result<Vec<_>, String>>()?.into_iter().flatten().collect())
 }
 
-/// The checked artifacts `artifacts` of an archive (named `what` in errors) staged in `staging` into the user's cache
+/// The checked artifacts `artifacts` of a manifest's packs (named `what` in errors) staged in `staging` into the user's cache
 /// `cache`, which content-addresses them, unless it has them: each prefix with its record, which admits it, first.
 fn move_artifacts(artifacts: &[StagedArtifact], what: &str, staging: &Path, cache: &Path) -> Result<(), String> {
     for a in artifacts {
@@ -416,7 +464,7 @@ fn move_artifacts(artifacts: &[StagedArtifact], what: &str, staging: &Path, cach
     Ok(())
 }
 
-/// Check the index entries among the files `files` an archive (named `what` in errors) unpacked into `staging` for the
+/// Check the index entries among the files `files` a manifest (named `what` in errors) staged in `staging` for the
 /// form a lookup reads (`build::user_cache`): each named by its key in lowercase hex, an object with its artifact's hash,
 /// its reads and its messages.
 fn check_entries(files: &[PathBuf], what: &str, staging: &Path) -> Result<(), String> {
@@ -435,13 +483,13 @@ fn check_entries(files: &[PathBuf], what: &str, staging: &Path) -> Result<(), St
     Ok(())
 }
 
-/// The index entries of a staged archive's files `files` (named `what`) in `staging`, whose artifacts are in the user's
+/// The index entries of a staged manifest's files `files` (named `what`) in `staging`, whose artifacts are in the user's
 /// cache `cache` ([`move_artifacts`]), into it, and with `derived` what its packer's build derived from its dependency
 /// set: each directory unless the cache has it, a snapshot as a build here would publish it, a startup cache by a
 /// rename (one that a build here wrote meanwhile stays).
 fn admit_entries(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, derived: bool) -> Result<(), String> {
-    // What its packer's build derived from its dependency set enters only from the archive of the package whose closure
-    // the workspace's set is: the archive of a package it depends on carries that package's set's.
+    // What its packer's build derived from its dependency set enters only from the manifest of the package whose closure
+    // the workspace's set is: the manifest of a package it depends on names that package's set's.
     let mut dirs: Vec<PathBuf> = if derived { files.iter().filter_map(|rel| derived_dir(rel)).collect() } else { Vec::new() };
     dirs.sort_unstable();
     dirs.dedup();
@@ -453,7 +501,7 @@ fn admit_entries(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, de
     }
     for rel in files.iter().filter(|rel| rel.starts_with("index")) {
         let to = cache.join(rel);
-        // A file the cache has stays, but an index entry scoped to source paths yields to the archive's portable one.
+        // A file the cache has stays, but an index entry scoped to source paths yields to the manifest's portable one.
         if to.exists() && !super::user_cache::yields_to(&to, &staging.join(rel)) { continue; }
         std::fs::create_dir_all(to.parent().expect("a cache directory")).map_err(|e| format!("{}: {e}", to.display()))?;
         std::fs::rename(staging.join(rel), &to).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -532,28 +580,43 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Derived, String>
     Ok(Derived { files, snapshots })
 }
 
-/// The archive of the cache files `files` (paths relative to the user's cache `cache`), as `OUT/FORMAT/KEY.tar.zst`
-/// with its SHA-256 beside it: zstd at level 19 with a window of 2^`WINDOW_LOG`, compressed on `threads` threads. Its path.
-pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, threads: u32) -> Result<PathBuf, String> {
-    let archive = out.join(archive_path(key));
-    // An archive is one workspace's dependency set with what its build derived from that set: another workspace's pack
-    // under the same key would replace it with a set its consumers do not have.
-    if archive.exists() { return Err(format!("{}: packed already", archive.display())); }
-    let dir = archive.parent().expect("the format's directory");
+/// The manifest `manifest` of `key`, as `OUT/FORMAT/manifests/KEY.json.zst`: refused when `OUT` has one, a manifest of
+/// another workspace's build that its consumers rely on. Its path.
+pub(crate) fn write_manifest(key: &Hash, manifest: &Manifest, out: &Path) -> Result<PathBuf, String> {
+    let path = out.join(manifest_path(key));
+    if path.exists() { return Err(format!("{}: packed already", path.display())); }
+    let dir = path.parent().expect("the manifests' directory");
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let staging = archive.with_extension(format!("zst.{}.tmp", std::process::id()));
+    let staging = path.with_extension(format!("zst.{}.tmp", std::process::id()));
+    let bytes = zstd::encode_all(&serde_json::to_vec(manifest).expect("a manifest")[..], 19).map_err(|e| format!("{}: {e}", staging.display()))?;
+    std::fs::write(&staging, bytes).map_err(|e| format!("{}: {e}", staging.display()))?;
+    std::fs::rename(&staging, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// The pack of the cache files `files` (paths relative to the user's cache `cache`): zstd at level 19 with a window of
+/// 2^`WINDOW_LOG`, compressed on `threads` threads, its files in the order `files` gives them and their tar headers
+/// without owner or time, so that the same files make the same bytes. It goes to `OUT/FORMAT/packs/ID.tar.zst`, ID its
+/// SHA-256, with its artifacts' deferred parts in `ID.deferred` beside it; `OUT` keeps a pack it has already. Its ID and
+/// path.
+pub(crate) fn write_pack(cache: &Path, files: &[PathBuf], out: &Path, threads: u32) -> Result<(String, PathBuf), String> {
+    let dir = out.join(pack_path("x")).parent().expect("the packs' directory").to_path_buf();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging = dir.join(format!(".pack-{}-{n}.tmp", std::process::id()));
     let file = std::fs::File::create(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     let mut encoder = zstd::stream::write::Encoder::new(file, 19).map_err(|e| format!("{}: {e}", staging.display()))?;
     encoder.long_distance_matching(true).and_then(|_| encoder.window_log(WINDOW_LOG)).and_then(|_| encoder.multithread(threads))
         .map_err(|e| format!("{}: {e}", staging.display()))?;
     // Each artifact's cut. One that has nothing past it goes whole; the others' suffixes go to the deferred pack in
-    // frames of FRAME artifacts in the archive's order, compressed in parallel and written in order.
+    // frames of FRAME artifacts in the pack's order, compressed in parallel and written in order.
     let artifacts: Vec<(&PathBuf, Hash)> = files.iter().filter_map(|rel| {
         let name = rel.strip_prefix("artifacts").ok()?.to_str()?.strip_suffix(".oleap")?;
         Some((rel, crate::artifact::of_hex(name).ok()?))
     }).collect();
     let cuts = super::par::map(&artifacts, |(rel, hash)| {
-        // A partial artifact of the packer's cache, which a `get` put there, completes first: an archive holds artifacts
+        // A partial artifact of the packer's cache, which a `get` put there, completes first: a pack holds artifacts
         // whole, cut here.
         let path = super::partial::whole(&cache.join(rel), hash).map_err(|e| format!("{}: {e}", rel.display()))?;
         let a = crate::artifact::Artifact::map(&path, hash).map_err(|e| format!("{}: {e}", rel.display()))?;
@@ -592,8 +655,7 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
         encoder.write_all(&bytes).map_err(|e| e.to_string())?;
         Ok((encoder.finish().map_err(|e| e.to_string())?, records))
     });
-    let deferred = out.join(deferred_path(key));
-    let deferred_staging = deferred.with_extension(format!("deferred.{}.tmp", std::process::id()));
+    let deferred_staging = staging.with_extension("deferred.tmp");
     let fail = |e: std::io::Error| format!("{}: {e}", deferred_staging.display());
     let mut pack_file = std::io::BufWriter::new(std::fs::File::create(&deferred_staging).map_err(fail)?);
     let mut records = std::collections::HashMap::with_capacity(split.len());
@@ -636,12 +698,22 @@ pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, thre
     let mut file = encoder.finish().map_err(|e| format!("{}: {e}", staging.display()))?;
     file.flush().map_err(|e| format!("{}: {e}", staging.display()))?;
     drop(file);
-    let sum = sha256(&staging)?;
-    let name = archive.file_name().expect("the archive's name").to_string_lossy().into_owned();
-    std::fs::write(archive.with_extension("zst.sha256"), format!("{sum}  {name}\n")).map_err(|e| format!("{}: {e}", archive.display()))?;
-    std::fs::rename(&deferred_staging, &deferred).map_err(|e| format!("{}: {e}", deferred.display()))?;
-    std::fs::rename(&staging, &archive).map_err(|e| format!("{}: {e}", archive.display()))?;
-    Ok(archive)
+    let id = sha256(&staging)?;
+    let pack = out.join(pack_path(&id));
+    let deferred = out.join(deferred_path(&id));
+    if pack.exists() {
+        // The same files packed before: the same bytes.
+        let _ = std::fs::remove_file(&staging);
+        let _ = std::fs::remove_file(&deferred_staging);
+        return Ok((id, pack));
+    }
+    if split.is_empty() {
+        let _ = std::fs::remove_file(&deferred_staging);
+    } else {
+        std::fs::rename(&deferred_staging, &deferred).map_err(|e| format!("{}: {e}", deferred.display()))?;
+    }
+    std::fs::rename(&staging, &pack).map_err(|e| format!("{}: {e}", pack.display()))?;
+    Ok((id, pack))
 }
 
 /// Remove the staging directories in `cache` of downloads whose process is gone (killed by a signal, which skips the
@@ -657,7 +729,7 @@ fn remove_abandoned_downloads(cache: &Path) {
     }
 }
 
-/// A new directory in `dir` of this process, apart from its others: a `get` stages each package's archive.
+/// A new directory in `dir` of this process, apart from its others: a `get` stages each package's manifest and packs.
 fn tempdir(dir: &Path, what: &str) -> Result<PathBuf, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -684,33 +756,50 @@ pub(super) mod tests {
         }
     }
 
-    /// The artifacts of the files `files` an archive (named `what`) unpacked into `staging`, checked, into the cache
-    /// `cache`.
+    /// The artifacts of the files `files` a pack (named `what`) unpacked into `staging`, checked, into the cache `cache`.
     fn admit_artifacts(files: &[PathBuf], what: &str, staging: &Path, cache: &Path) -> Result<(), String> {
         move_artifacts(&check_artifacts(files, what, staging, "")?, what, staging, cache)
     }
 
-    /// An archive's artifacts enter only when they are of its package's modules, and its index entries only under the
-    /// keys its caller computed for them: an artifact of another module refuses the archive, nothing of it entering; an
-    /// entry under another key refuses it, its entries, derived files and marker kept out, its artifacts, which the
+    /// The index entry of an artifact `hash`, as a build writes it.
+    fn entry(hash: &Hash) -> serde_json::Value {
+        serde_json::json!({"artifact": crate::artifact::hex(hash), "reads": [], "messages": ""})
+    }
+
+    /// A pack of `files` of `from` taken whole, as `write_pack` would were they not artifacts it cuts, in `out` under its
+    /// SHA-256: for inputs `write_pack` refuses. Its ID.
+    fn pack_of(from: &Path, files: &[PathBuf], out: &Path) -> String {
+        let staging = out.join("pack.tmp");
+        std::fs::create_dir_all(out).unwrap();
+        let mut tar = tar::Builder::new(zstd::stream::write::Encoder::new(std::fs::File::create(&staging).unwrap(), 3).unwrap());
+        for rel in files { tar.append_path_with_name(from.join(rel), rel).unwrap(); }
+        tar.into_inner().unwrap().finish().unwrap();
+        let id = sha256(&staging).unwrap();
+        let pack = out.join(pack_path(&id));
+        std::fs::create_dir_all(pack.parent().unwrap()).unwrap();
+        std::fs::rename(&staging, &pack).unwrap();
+        id
+    }
+
+    /// A manifest's packs' artifacts enter only when they are of its package's modules, and its index entries only under
+    /// the keys its caller computed for them: an artifact of another module refuses the manifest, nothing of it entering;
+    /// an entry under another key refuses it, its entries, derived files and marker kept out, its artifacts, which the
     /// store content-addresses, in. An entry not named by its key, or not of an entry's form, refuses it at download.
     #[test]
-    fn an_archive_enters_under_its_keys_alone() {
+    fn a_manifest_enters_under_its_keys_alone() {
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-keys-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let from = root.join("from");
         let hash = super::super::partial::tests::artifact(&from.join("artifacts"), b"records");
         let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
-        std::fs::create_dir_all(from.join("index")).unwrap();
-        let entry = format!("{{\"artifact\":\"{}\",\"reads\":[],\"messages\":\"\"}}", crate::artifact::hex(&hash));
         let (own, other) = ([1u8; 32], [2u8; 32]);
-        for key in [own, other] {
-            std::fs::write(from.join("index").join(crate::artifact::hex(&key)), &entry).unwrap();
-        }
-        let files = [artifact.clone(), Path::new("index").join(crate::artifact::hex(&own)), Path::new("index").join(crate::artifact::hex(&other))];
         let key = [7; 32];
         let out = root.join("out");
-        pack(&key, &from, &files, &out, 2).unwrap();
+        let (id, _) = write_pack(&from, std::slice::from_ref(&artifact), &out, 2).unwrap();
+        let index = [own, other].iter().map(|k| (crate::artifact::hex(k), entry(&hash))).collect();
+        write_manifest(&key, &Manifest { packs: vec![id.clone()], index, derived: None }, &out).unwrap();
+        // A manifest once written stays: another under its key is refused.
+        assert!(write_manifest(&key, &Manifest::default(), &out).is_err());
         let server = serve(out.clone());
         let admitted = |cache: &Path, module: &str, keys: &[[u8; 32]]| match download_from(&server, &key, cache, true, false, || {}).unwrap() {
             Fetched::Staged(mut staged) => {
@@ -734,15 +823,12 @@ pub(super) mod tests {
         assert!(matches!(admitted(&taken, "P", &[own, other]), Ok(Got::Unpacked { .. })));
         assert!(taken.join("index").join(crate::artifact::hex(&other)).exists());
         let lettered = crate::artifact::hex(&[0xab; 32]);
-        for (name, text) in [(lettered.to_uppercase(), entry.clone()), ("k".to_string(), entry.clone()), (lettered, "{\"artifact\":\"a\"}".to_string())] {
-            let bad = root.join("bad");
-            let _ = std::fs::remove_dir_all(&bad);
-            std::fs::create_dir_all(bad.join("index")).unwrap();
-            std::fs::write(bad.join("index").join(&name), &text).unwrap();
+        for (name, value) in [(lettered.to_uppercase(), entry(&hash)), ("k".to_string(), entry(&hash)), (lettered, serde_json::json!({"artifact": "a"}))] {
             let out = root.join("out-bad");
             let _ = std::fs::remove_dir_all(&out);
-            archive_of(&bad, &[Path::new("index").join(&name)], &out);
-            std::fs::write(out.join(archive_path(&[8; 32])).with_extension("zst.sha256"), sha256(&out.join(archive_path(&[8; 32]))).unwrap()).unwrap();
+            write_manifest(&[8; 32], &Manifest { packs: vec![id.clone()], index: [(name.clone(), value)].into(), derived: None }, &out).unwrap();
+            std::fs::create_dir_all(out.join(pack_path(&id)).parent().unwrap()).unwrap();
+            std::fs::copy(root.join("out").join(pack_path(&id)), out.join(pack_path(&id))).unwrap();
             let into = root.join("into");
             assert!(download_from(&serve(out), &[8; 32], &into, true, false, || {}).is_err(), "{name}");
             assert!(!into.join("index").join(&name).exists(), "{name}");
@@ -750,68 +836,57 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// An archive of `files` of `from` taken whole, as `pack` would were they not artifacts it cuts: for inputs `pack`
-    /// refuses.
-    fn archive_of(from: &Path, files: &[PathBuf], out: &Path) -> PathBuf {
-        let archive = out.join(archive_path(&[8; 32]));
-        std::fs::create_dir_all(archive.parent().unwrap()).unwrap();
-        let mut tar = tar::Builder::new(zstd::stream::write::Encoder::new(std::fs::File::create(&archive).unwrap(), 3).unwrap());
-        for rel in files { tar.append_path_with_name(from.join(rel), rel).unwrap(); }
-        tar.into_inner().unwrap().finish().unwrap();
-        archive
-    }
-
-    /// A packed archive unpacks into another cache as the files it was packed from; a cache's own copy stays.
+    /// A pack unpacks into another cache as the files it was packed from; the same files make the same pack, whatever
+    /// the threads that compress it. A pack holds no index entries, and an artifact not named by its hash, or whose bytes
+    /// are not its hash's, enters no store.
     #[test]
     fn pack_then_unpack() {
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (from, to, out) = (root.join("from"), root.join("to"), root.join("out"));
-        // A store artifact, named by its hash, and an index entry.
         let hash = super::super::partial::tests::artifact(&from.join("artifacts"), b"records");
         let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
-        std::fs::create_dir_all(from.join("index")).unwrap();
-        std::fs::write(from.join("index/k"), "{\"artifact\":\"a\"}").unwrap();
-        let files = [artifact.clone(), PathBuf::from("index/k")];
-        let key = [7; 32];
-        let archive = pack(&key, &from, &files, &out, 2).unwrap();
-        assert!(archive.with_extension("zst.sha256").is_file());
-        // An archive once packed stays: another pack under its key is refused.
-        assert!(pack(&key, &from, &files, &out, 2).is_err());
-        std::fs::create_dir_all(to.join("index")).unwrap();
-        std::fs::write(to.join("index/k"), "kept").unwrap();
+        let files = [artifact.clone()];
+        let (id, pack) = write_pack(&from, &files, &out, 2).unwrap();
+        assert_eq!(id, sha256(&pack).unwrap());
+        for threads in [1, 4] {
+            assert_eq!(write_pack(&from, &files, &root.join(format!("out-{threads}")), threads).unwrap().0, id, "{threads} threads");
+        }
+        assert_eq!(write_pack(&from, &files, &out, 2).unwrap().0, id, "packed again");
         let staging = tempdir(&to, "test").unwrap();
-        let unpack = |archive: &Path, staging: &Path, cache: &Path| -> Result<usize, String> {
-            let what = archive.display().to_string();
-            let files = extract(std::fs::File::open(archive).unwrap(), &what, staging)?;
+        let unpack = |pack: &Path, staging: &Path, cache: &Path| -> Result<usize, String> {
+            let what = pack.display().to_string();
+            let files = extract(std::fs::File::open(pack).unwrap(), &what, staging)?;
             admit_artifacts(&files, &what, staging, cache)?;
             admit_entries(&files, &what, staging, cache, true)?;
             Ok(files.len())
         };
-        // The artifact's prefix, its record and the index entry; the deferred pack beside the archive.
-        assert_eq!(unpack(&archive, &staging, &to).unwrap(), 3);
+        // The artifact's prefix and its record; the deferred pack beside the pack.
+        assert_eq!(unpack(&pack, &staging, &to).unwrap(), 2);
         let record = super::super::partial::record(&to, &hash).unwrap().unwrap();
         assert_eq!(record.cold_exts, Some(vec!["Lean.declRangeExt".to_string()]), "the cold extensions the module data names");
         let whole = std::fs::read(from.join(&artifact)).unwrap();
         assert_eq!(std::fs::read(to.join(&artifact)).unwrap(), &whole[..record.cut as usize]);
-        assert!(out.join(deferred_path(&key)).is_file());
-        assert_eq!(std::fs::read_to_string(to.join("index/k")).unwrap(), "kept");
-        // An artifact not named by its hash, or whose bytes are not its hash's, enters no store.
-        for (name, bytes) in [("a.oleap", std::fs::read(from.join(&artifact)).unwrap()), (artifact.file_name().unwrap().to_str().unwrap(), b"other".to_vec())] {
+        assert!(out.join(deferred_path(&id)).is_file());
+        std::fs::create_dir_all(from.join("index")).unwrap();
+        std::fs::write(from.join("index/k"), "{}").unwrap();
+        for (name, bytes) in [("a.oleap", std::fs::read(from.join(&artifact)).unwrap()), (artifact.file_name().unwrap().to_str().unwrap(), b"other".to_vec()), ("k", b"{}".to_vec())] {
             let bad = root.join("bad");
             let _ = std::fs::remove_dir_all(&bad);
-            std::fs::create_dir_all(bad.join("artifacts")).unwrap();
-            std::fs::write(bad.join("artifacts").join(name), bytes).unwrap();
-            let archive = archive_of(&bad, &[PathBuf::from("artifacts").join(name)], &root.join("out-bad").join(name));
+            let rel = if name == "k" { PathBuf::from("index/k") } else { PathBuf::from("artifacts").join(name) };
+            std::fs::create_dir_all(bad.join(rel.parent().unwrap())).unwrap();
+            std::fs::write(bad.join(&rel), bytes).unwrap();
+            let out = root.join("out-bad").join(name);
+            let id = pack_of(&bad, std::slice::from_ref(&rel), &out);
             let into = root.join("into");
             let staging = tempdir(&into, "test").unwrap();
-            assert!(unpack(&archive, &staging, &into).is_err(), "{name}");
-            assert!(!into.join("artifacts").join(name).exists(), "{name}");
+            assert!(unpack(&out.join(pack_path(&id)), &staging, &into).is_err(), "{name}");
+            assert!(!into.join(&rel).exists(), "{name}");
         }
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// What a build derived from a set travels with the archive: its dependency snapshot and kernel image are installed
+    /// What a build derived from a set travels in its own pack: its dependency snapshot and kernel image are installed
     /// whole in the snapshot cache, a startup cache in `startup`; a snapshot that is not complete is refused.
     #[test]
     fn derived_files_travel_and_install() {
@@ -840,11 +915,11 @@ pub(super) mod tests {
         let files = derived.files;
         assert!(files.iter().all(|f| f.starts_with("snapshots") || f.starts_with("startup/abc")), "{files:?}");
         assert!(files.iter().all(|f| f.extension().is_none_or(|e| e != "tmp" && e != "new")), "{files:?}");
-        let archive = pack(&[5; 32], &from, &files, &out, 2).unwrap();
+        let (_, pack) = write_pack(&from, &files, &out, 2).unwrap();
         let to = root.join("to");
         let staging = tempdir(&to, "test").unwrap();
-        let what = archive.display().to_string();
-        let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
+        let what = pack.display().to_string();
+        let extracted = extract(std::fs::File::open(&pack).unwrap(), &what, &staging).unwrap();
         admit_artifacts(&extracted, &what, &staging, &to).unwrap();
         admit_entries(&extracted, &what, &staging, &to, true).unwrap();
         for name in &names {
@@ -861,10 +936,10 @@ pub(super) mod tests {
         assert!(!derived.snapshots && derived.files.is_empty(), "{:?}", derived.files);
         let files: Vec<PathBuf> = names.iter().map(|n| Path::new("snapshots").join(n).join("data.bin"))
             .chain(names.iter().map(|n| Path::new("snapshots").join(n).join("snapshot.json"))).collect();
-        let archive = pack(&[6; 32], &bad, &files, &out, 2).unwrap();
+        let (_, pack) = write_pack(&bad, &files, &out, 2).unwrap();
         let into = root.join("into");
         let staging = tempdir(&into, "test").unwrap();
-        let extracted = extract(std::fs::File::open(&archive).unwrap(), &what, &staging).unwrap();
+        let extracted = extract(std::fs::File::open(&pack).unwrap(), &what, &staging).unwrap();
         assert!(admit_artifacts(&extracted, &what, &staging, &into).and_then(|()| admit_entries(&extracted, &what, &staging, &into, true)).is_err());
         assert!(!into.join("snapshots").join(&names[0]).exists());
         let _ = std::fs::remove_dir_all(&root);
@@ -910,33 +985,33 @@ pub(super) mod tests {
         format!("http://{address}")
     }
 
-    /// A served archive streams into the cache; one the server lacks, that arrives cut off, or whose bytes are not its
-    /// SHA-256's leaves nothing in the cache and no staging behind, and says why. A dead process's staging goes.
+    /// A served manifest's pack streams into the cache; a manifest the server lacks is missing, and a pack the server
+    /// lacks, that arrives cut off, or whose bytes are not its SHA-256's leaves nothing in the cache and no staging behind,
+    /// and says why. A dead process's staging goes.
     #[test]
     fn get_streams_and_fails_closed() {
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-get-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let from = root.join("from");
-        // Incompressible, so that the archive is still arriving when a corrupt start fails the untar.
+        // Incompressible, so that the pack is still arriving when a corrupt start fails the untar.
         let mut state = 0x9e37_79b9_7f4a_7c15u64;
         let records: Vec<u8> = (0..4 << 20).map(|_| { state ^= state << 13; state ^= state >> 7; state ^= state << 17; state as u8 }).collect();
         let hash = super::super::partial::tests::artifact(&from.join("artifacts"), &records);
         let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
-        std::fs::create_dir_all(from.join("index")).unwrap();
-        let entry = Path::new("index").join(crate::artifact::hex(&[1; 32]));
-        std::fs::write(from.join(&entry), format!("{{\"artifact\":\"{}\",\"reads\":[],\"messages\":\"\"}}", crate::artifact::hex(&hash))).unwrap();
+        let entry_key = [1; 32];
         let key = [7; 32];
         let good = root.join("good");
-        let archive = pack(&key, &from, &[artifact.clone(), entry.clone()], &good, 2).unwrap();
-        let sum = archive.with_extension("zst.sha256");
-        let bytes = std::fs::read(&archive).unwrap();
-        // A server like the good one, with `archive` as given or none.
-        let server = |name: &str, archive: Option<&[u8]>| {
+        let (id, pack) = write_pack(&from, std::slice::from_ref(&artifact), &good, 2).unwrap();
+        let manifest = Manifest { packs: vec![id.clone()], index: [(crate::artifact::hex(&entry_key), entry(&hash))].into(), derived: None };
+        write_manifest(&key, &manifest, &good).unwrap();
+        let bytes = std::fs::read(&pack).unwrap();
+        // A server like the good one, with its pack as given or none.
+        let server = |name: &str, pack: Option<&[u8]>| {
             let dir = root.join(name);
-            let at = dir.join(archive_path(&key));
+            write_manifest(&key, &manifest, &dir).unwrap();
+            let at = dir.join(pack_path(&id));
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-            std::fs::copy(&sum, at.with_extension("zst.sha256")).unwrap();
-            if let Some(archive) = archive { std::fs::write(&at, archive).unwrap(); }
+            if let Some(pack) = pack { std::fs::write(&at, pack).unwrap(); }
             (dir, at)
         };
         let staged = |cache: &Path| std::fs::read_dir(cache).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".download-"));
@@ -945,23 +1020,27 @@ pub(super) mod tests {
         std::fs::create_dir_all(cache.join(".download-4294967295")).unwrap();
         let good_server = serve(good.clone());
         assert!(matches!(get_from(&good_server, &key, &cache, true, || {}), Ok(Got::Unpacked { modules: 1, .. })));
-        // The artifact's prefix and its record, which names the deferred pack the server has beside the archive; the
+        // The artifact's prefix and its record, which names the deferred pack the server has beside the pack; the
         // artifact completes from it.
         let whole = std::fs::read(from.join(&artifact)).unwrap();
         let record = super::super::partial::record(&cache, &hash).unwrap().unwrap();
-        assert_eq!(record.deferred.url, format!("{good_server}/{}", deferred_path(&key)));
+        assert_eq!(record.deferred.url, format!("{good_server}/{}", deferred_path(&id)));
         assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), &whole[..record.cut as usize]);
         super::super::partial::complete(&cache, &hash, &cache.join(&artifact)).unwrap();
         assert_eq!(std::fs::read(cache.join(&artifact)).unwrap(), whole);
         assert!(cache.join("downloads").join(crate::artifact::hex(&key)).is_file());
         assert!(!staged(&cache));
-        // `get --full`'s completion: the deferred pack downloaded whole, its artifacts completed from it.
+        // `get --full`'s completion: the deferred frames downloaded together, the artifacts completed from them.
         let full = root.join("cache-full");
         assert!(matches!(get_from(&good_server, &key, &full, true, || {}), Ok(Got::Unpacked { modules: 1, .. })));
-        assert_eq!(admitted(&full, &key).unwrap(), vec![hash], "the marker names the archive's artifacts");
+        assert_eq!(admitted(&full, &key).unwrap(), vec![hash], "the marker names the manifest's artifacts");
         assert_eq!(super::super::partial::complete_all(&full, &[hash]).unwrap(), 1);
         assert_eq!(std::fs::read(full.join(&artifact)).unwrap(), whole);
         assert_eq!(super::super::partial::complete_all(&full, &[hash]).unwrap(), 0);
+        // A server without the manifest: missing, and not asked again for a while.
+        let none = root.join("cache-none");
+        assert!(matches!(get_from(&serve(root.join("empty")), &key, &none, true, || {}), Ok(Got::Missing)));
+        assert!(none.join("downloads").join(format!("{}.missing", crate::artifact::hex(&key))).is_file());
 
         let mut corrupt = bytes.clone();
         corrupt[64] ^= 0xff;
@@ -980,7 +1059,7 @@ pub(super) mod tests {
                 None => assert!(!e.contains("curl"), "{name}: {e}"),
             }
             assert!(!cache.join(&artifact).exists(), "{name}");
-            assert!(!cache.join(&entry).exists(), "{name}");
+            assert!(!cache.join("index").join(crate::artifact::hex(&entry_key)).exists(), "{name}");
             assert!(!cache.join("downloads").join(crate::artifact::hex(&key)).exists(), "{name}");
             assert!(!staged(&cache), "{name}");
         }

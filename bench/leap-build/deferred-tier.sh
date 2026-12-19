@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # deferred-tier.sh: the leap cache's deferred tier end to end (leap/src/build/partial.rs). A producer builds a
-# workspace whose dependency is a git package, itself on another git package, and packs each (`leap cache pack`): an
-# archive per package, each with the dependency set's snapshot and kernel image, which a consumer takes from the archive
-# of the package that depends on the other alone; a range-answering server serves the archives and their deferred packs
-# (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
+# workspace whose dependency is a git package, itself on another git package, and packs each (`leap cache pack`): a
+# manifest per package with a pack of its artifacts, and the dependency set's snapshot and kernel image in a pack the
+# manifest of the package that depends on the other alone names; a range-answering server serves the manifests, the
+# packs and their deferred packs (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
 # set (deps/leap/NAME, NAME what `leapmeta-key.py dir HEAD` names), downloads it (`leap cache get`), which leaves the
 # dependency's artifacts partial, and builds the workspace. A deferred part the build cannot have (the server down or
 # serving corrupt suffixes, --offline, --no-cache) evicts its partial artifact, whose module then builds from source,
@@ -113,7 +113,12 @@ for p in dep base; do
 done
 grep -q "^packed dep .*with the set's snapshot and kernel image" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "dep's archive has no kernel image"; }
 grep -q "^packed base (1 modules, [0-9]* MB)" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "base's archive does not hold base alone, without the set's derived files"; }
-[ "$(find "$work/served" -name '*.tar.zst' | wc -l)" = 2 ] || { find "$work/served" >&2; fail "not an archive per package"; }
+[ "$(find "$work/served" -path '*/manifests/*.json.zst' | wc -l)" = 2 ] || { find "$work/served" >&2; fail "not a manifest per package"; }
+# Packed again, the same files make the same pack.
+leap cache pack "$work/served-again" base > "$work/pack-again.log" 2>&1 || { cat "$work/pack-again.log" >&2; fail "leap cache pack of base again failed"; }
+for f in $(cd "$work/served-again" && find . -path '*/packs/*.tar.zst'); do
+  [ -e "$work/served/$f" ] || fail "base's pack is not the same packed again"
+done
 
 # consumer NAME: a fresh home and copy of the workspace, its dependency downloaded partial; HOME and the working
 # directory its.
@@ -135,7 +140,7 @@ consumer() {
   serve
   leap cache get > "$work/$1-get.log" 2>&1 || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get failed"; }
   for p in dep base; do
-    grep -q "^downloaded $p " "$work/$1-get.log" || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get did not download $p's archive"; }
+    grep -q "^downloaded $p " "$work/$1-get.log" || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get did not download $p"; }
   done
   ls "$HOME/.cache/leap/partial/"*.json > /dev/null 2>&1 || fail "$1: leap cache get left no partial artifact"
 }
