@@ -91,6 +91,80 @@ fn context_maps_release_each_owned_reference_at_declaration_end() {
 }
 
 #[test]
+fn collect_locals_reclaims_unreferenced_lean_contexts_and_keeps_engine_caches() {
+    use lean_rt::view::Opt;
+    let mut sync = Sync::<crate::meta::Meta>::new(Fns::default());
+    let mk_decl = |name: &str| {
+        let n = Obj::<lean::Name>::of_str(name);
+        Obj::<lean::LocalDecl>::cdecl(Obj::small(0), n.clone(), n, Obj::<lean::Expr>::bvar_impl(0, Obj::small(0)), 0, 0)
+    };
+    let mk_lctx = |decl: &Obj<lean::LocalDecl>| {
+        let slot = Obj::<Opt<lean::LocalDecl>>::some(decl.clone());
+        let decls = Obj::<lean::PersistentArray<Opt<lean::LocalDecl>>>::new(
+            Obj::<lean::PersistentArrayNode<Opt<lean::LocalDecl>>>::node(Obj::<Array<_>>::empty()),
+            Obj::<Array<_>>::array_of(std::iter::once(slot.clone())), Obj::small(1), 5, Obj::small(0));
+        let lctx = Obj::<lean::LocalContext>::new(super::super::metam::testing::empty_map(), decls, Obj::<lean::TreeImpl<_, _>>::leaf());
+        (slot, lctx)
+    };
+    let mk_inst = |name: &str| {
+        Obj::<lean::LocalInstance>::new(Obj::<lean::Name>::of_str(name), Obj::<lean::Expr>::bvar_impl(0, Obj::small(0)))
+    };
+
+    // 1. Lean-side context held only by `ctx_of`: swept from `ctx_of`, `by_last_slot`, and `matched`.
+    let dead_decl = mk_decl("dead");
+    let (dead_slot, dead_lctx) = mk_lctx(&dead_decl);
+    let dead_addr = dead_lctx.borrow().addr();
+    let dead_slot_addr = dead_slot.borrow().addr();
+    sync.cache_context(dead_lctx.borrow(), Ctx(1));
+    sync.locals.matched.insert(1, dead_decl.clone());
+    drop((dead_decl, dead_slot, dead_lctx));
+
+    // 2. Lean-side context still held externally: survives in `ctx_of`, `by_last_slot`, and `matched`.
+    let live_decl = mk_decl("live");
+    let (live_slot, live_lctx) = mk_lctx(&live_decl);
+    let live_addr = live_lctx.borrow().addr();
+    sync.cache_context(live_lctx.borrow(), Ctx(2));
+    sync.locals.matched.insert(2, live_decl.clone());
+
+    // 3. Engine-side context held by `lctx_of` + `converted` + `insts_of`: kept hot even after external drop.
+    let eng_decl = mk_decl("engine");
+    let (eng_slot, eng_lctx) = mk_lctx(&eng_decl);
+    let eng_addr = eng_lctx.borrow().addr();
+    sync.locals.converted.push(Converted { lctx: eng_lctx.clone() });
+    sync.locals.converted_step.insert((None, 3, crate::name::Name(3), crate::expr::BI::Default), 0);
+    sync.locals.converted_ctx.insert(3, Some(0));
+    sync.locals.lctx_of.insert(3, eng_lctx.clone());
+    sync.cache_context(eng_lctx.borrow(), Ctx(3));
+    sync.locals.matched.insert(3, eng_decl.clone());
+    let eng_insts = Obj::<Array<lean::LocalInstance>>::array_of(std::iter::once(mk_inst("EngInst")));
+    sync.locals.insts_of.insert(3, eng_insts);
+    drop((eng_decl, eng_slot, eng_lctx));
+
+    sync.collect_locals();
+
+    assert!(!sync.locals.ctx_of.contains_key(&dead_addr));
+    assert!(!sync.locals.by_last_slot.contains_key(&dead_slot_addr));
+    assert!(!sync.locals.matched.contains_key(&1));
+
+    assert!(sync.locals.ctx_of.contains_key(&live_addr));
+    assert!(sync.locals.matched.contains_key(&2));
+    assert_eq!(sync.converted_prefix(&[live_slot.borrow()]), Some((1, Ctx(2))));
+
+    assert!(sync.locals.ctx_of.contains_key(&eng_addr));
+    assert!(sync.locals.lctx_of.contains_key(&3));
+    assert_eq!(sync.locals.converted.len(), 1);
+    assert!(sync.locals.insts_of.contains_key(&3));
+    assert!(sync.locals.matched.contains_key(&3));
+    assert_eq!(sync.locals.collected_at, 2);
+    assert_eq!(sync.locals.matched_collected_at, 2);
+
+    drop((live_decl, live_slot, live_lctx));
+    sync.end_declaration();
+    assert_eq!(sync.locals.collected_at, 0);
+    assert_eq!(sync.locals.matched_collected_at, 0);
+}
+
+#[test]
 #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
 fn fresh_and_retyped_goal_tags_survive_round_trip() {
     std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(check_goal_tags).unwrap().join().unwrap();
