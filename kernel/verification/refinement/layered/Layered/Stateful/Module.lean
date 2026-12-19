@@ -1792,7 +1792,7 @@ theorem ownerMapOK_of_defaultViews {mv : parse.views.ModuleViews}
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
   iterate 5 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨om, madeOwners, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  repeat obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+  iterate 18 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   cases Result.ok_injective h
   obtain ⟨base, localEmpty, _, _⟩ := Layered.Session.owner_default_idle madeOwners
   intro n
@@ -33851,7 +33851,7 @@ private theorem defaultViewCurrent {v : parse.views.ModuleViews}
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at call
   iterate 15 obtain ⟨_, _, call⟩ := bind_eq_ok call
   simp only [core.option.Option.Insts.CoreDefaultDefault.default, bind_ok] at call
-  repeat obtain ⟨_, _, call⟩ := bind_eq_ok call
+  iterate 7 obtain ⟨_, _, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
   rfl
 
@@ -33952,7 +33952,7 @@ private theorem defaultViewIdle {v : parse.views.ModuleViews}
   simp only [core.option.Option.Insts.CoreDefaultDefault.default, bind_ok] at call
   obtain ⟨_, localMap, call⟩ := bind_eq_ok call
   obtain ⟨_, mintedMap, call⟩ := bind_eq_ok call
-  repeat obtain ⟨_, _, call⟩ := bind_eq_ok call
+  iterate 2 obtain ⟨_, _, call⟩ := bind_eq_ok call
   cases Result.ok_injective call
   exact ⟨rfl, rfl, rfl, rfl, (mapEmpty_default localMap).1, (mapEmpty_default mintedMap).1⟩
 
@@ -43948,7 +43948,7 @@ private theorem freshOwnerMapOK {init : parse.Input} {threads : NonZeroUsize}
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at madeViews
   iterate 5 obtain ⟨_, _, madeViews⟩ := bind_eq_ok madeViews
   obtain ⟨om, madeOwners, madeViews⟩ := bind_eq_ok madeViews
-  repeat obtain ⟨_, _, madeViews⟩ := bind_eq_ok madeViews
+  iterate 18 obtain ⟨_, _, madeViews⟩ := bind_eq_ok madeViews
   cases Result.ok_injective madeViews
   obtain ⟨base, localEmpty, _, _⟩ := Layered.Session.owner_default_idle madeOwners
   intro n
@@ -44990,7 +44990,7 @@ private theorem defaultViews_backing {v : parse.views.ModuleViews}
   obtain ⟨ordinals, hord, h⟩ := bind_eq_ok h
   iterate 5 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨natIdx, hni, h⟩ := bind_eq_ok h
-  repeat obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 16 obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   exact ⟨(Layered.Session.mapEmpty_default hord).1.1,
     (Layered.Session.mapEmpty_default hni).1.1, hcur⟩
@@ -49897,7 +49897,7 @@ private theorem bootstrapSeedRegistry {image : flat.Image} {seen : Slice U64} {k
   obtain ⟨blocks, blocksMade, fresh⟩ := bind_eq_ok fresh
   iterate 2 obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
   obtain ⟨_, repeatedMade, fresh⟩ := bind_eq_ok fresh
-  repeat obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
+  iterate 9 obtain ⟨_, _, fresh⟩ := bind_eq_ok fresh
   have shape := (Result.ok_injective fresh).symm
   have initModule : ∀ idx : U32, lookupModU32 s.views.modules idx = .ok none := by
     intro idx

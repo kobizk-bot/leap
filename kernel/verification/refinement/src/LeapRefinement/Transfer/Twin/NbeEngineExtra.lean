@@ -951,7 +951,7 @@ theorem nbe.Engine.absent_arguments_src {self : nbe.Engine} {n : U32} {own : Opt
   · simp only [hide, ↓reduceIte]
     exact (body_lift_ok ((body_dite_pos hide).symm.trans h)).1
   replace h := (body_dite_neg hide).symm.trans h
-  simp only [hide, ↓reduceIte]
+  simp only [hide]
   obtain ⟨v, hv, h⟩ := body_bind_lift_ok h; rw [hv, bind_ok]
   have hvF := engine_view_fields hv
   obtain ⟨o, mid1, hd, h⟩ := body_bind_ok h

@@ -2031,7 +2031,7 @@ theorem Inv.of_absent_arguments {W G Δ} {en en' : nbe.Engine} {n : U32} {mask :
   · simp only [hide, ↓reduceIte] at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨rfl, fun i _ htb => by simp at htb⟩
-  simp only [hide, ↓reduceIte] at h
+  simp only [hide] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   simp only [hvw, bind_ok] at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h

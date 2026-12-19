@@ -109,7 +109,7 @@ theorem views_default_closures {mv : parse.views.ModuleViews}
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default at h
   iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
-  repeat obtain ⟨_, _, h⟩ := bind_eq_ok h
+  iterate 19 obtain ⟨_, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   unfold storage.Base.Insts.CoreDefaultDefault.default storage.Base.new at hb2
   cases Result.ok_injective hb2
